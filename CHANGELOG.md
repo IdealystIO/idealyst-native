@@ -4065,6 +4065,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A `scroll_y` table's header takes its columns' widths** (`idea-ui` patch). The header lays out
+  above the rows' scroller in a grid whose tracks follow the body's measured column widths, but each
+  header cell also kept its column's own `width` / `max-width`. When the body stretched fixed columns
+  to the table's width (they sum to less than it), a header cell stayed at its spec width inside the
+  wider track, so its band, divider and resize handle, and any right- or centre-aligned label, sat
+  left of its column. Header cells of a split head now take their width from the tracks alone.
+
 - **A scrolled `virtual_grid` tells Android it can scroll** (`backend-android-mobile` patch).
   `RustVirtualGrid` scrolls itself with `scrollTo` but kept `View`'s default scroll range, so
   `canScrollVertically` and `canScrollHorizontally` answered `false` at every offset and its

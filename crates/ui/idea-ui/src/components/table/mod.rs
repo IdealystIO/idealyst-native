@@ -291,7 +291,9 @@
 //! The header rows lay out OUTSIDE the rows' scroller, above it, so the
 //! vertical scrollbar runs beside the rows only — under the header, not
 //! beside it. The header keeps the rows' column tracks (it measures and
-//! follows them, including a resize drag and a fill column) and, with
+//! follows them, including a resize drag, a fill column and fixed columns
+//! the table stretches to its width; the header cells take their width
+//! from those tracks alone) and, with
 //! `scroll_x` too, their horizontal scroll: scrolling the rows sideways
 //! moves the header with them, and scrolling over the header moves the
 //! rows. Frozen columns stay frozen in both, and a frozen header cell —
@@ -1209,13 +1211,17 @@ pub fn Table(mut props: TableProps) -> Element {
     // shift their positions).
     let widths = props.column_widths.unwrap_or_else(|| signal(ColumnWidths::new()));
     let model = ColumnModel::new(props.columns, widths, lead_pin_width.clone());
+    // The leading children that become a `scroll_y` table's split head
+    // (laid out in a grid of their own above the rows' scroller).
+    let split_head = if props.scroll_y { split_head_children(&children, &kinds) } else { 0 };
     if !model.is_empty() {
         let last_head = kinds.iter().rposition(|k| *k == RowKind::Head);
         let mut row_i = 0usize;
-        for child in children.iter_mut() {
+        for (child_i, child) in children.iter_mut().enumerate() {
+            let tracked = child_i < split_head;
             table::visit_rows_mut(child, |row| {
                 let resize_here = Some(row_i) == last_head;
-                model.apply_to_row(row, resize_here.then(|| props.on_column_resize.clone()));
+                model.apply_to_row(row, resize_here.then(|| props.on_column_resize.clone()), tracked);
                 row_i += 1;
             });
         }
@@ -1586,24 +1592,10 @@ pub fn Table(mut props: TableProps) -> Element {
     // A scroll-y table's leading header rows form its head section: the
     // SDK lays them out above the rows' scroller, so the vertical
     // scrollbar runs beside the body only, under the header.
-    if props.scroll_y {
-        let mut row_i = 0usize;
-        let mut lead = 0usize;
-        for child in &children {
-            let mut rows = 0usize;
-            table::visit_rows(child, |_| rows += 1);
-            let head = rows > 0 && (row_i..row_i + rows).all(|i| kinds.get(i) == Some(&RowKind::Head));
-            if !head || table::is_footer(child) {
-                break;
-            }
-            row_i += rows;
-            lead += 1;
-        }
-        if lead > 0 {
-            let rest = children.split_off(lead);
-            let head = std::mem::replace(&mut children, rest);
-            children.insert(0, table::table_head(table::TableHeadProps { children: head }));
-        }
+    if split_head > 0 {
+        let rest = children.split_off(split_head);
+        let head = std::mem::replace(&mut children, rest);
+        children.insert(0, table::table_head(table::TableHeadProps { children: head }));
     }
     // In grid-column mode every column is one track: the added columns
     // at their widths (`lead_width`), the author's from the column model.
@@ -1678,6 +1670,25 @@ pub fn Table(mut props: TableProps) -> Element {
         Some(edges) => table.on_scroll_edges(move |e| edges.set(e)).into_element(),
         None => table.into_element(),
     }
+}
+
+/// How many leading children of a `scroll_y` table form its split head:
+/// the run of children whose rows are all header rows (a footer section
+/// ends it).
+fn split_head_children(children: &[Element], kinds: &[RowKind]) -> usize {
+    let mut row_i = 0usize;
+    let mut lead = 0usize;
+    for child in children {
+        let mut rows = 0usize;
+        table::visit_rows(child, |_| rows += 1);
+        let head = rows > 0 && (row_i..row_i + rows).all(|i| kinds.get(i) == Some(&RowKind::Head));
+        if !head || table::is_footer(child) {
+            break;
+        }
+        row_i += rows;
+        lead += 1;
+    }
+    lead
 }
 
 /// A frame slot's view: its sheet resolved once for a static inset (the

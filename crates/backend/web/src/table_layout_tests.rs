@@ -533,3 +533,76 @@ async fn regression_a_left_screen_is_garbage_collected_in_a_robot_build() {
     crate::newcore::set_mounted_world_for_tests(None);
     drop(realized);
 }
+
+/// The CrewForge repro's columns: a fill column, then two fixed ones, over
+/// three rows, in each layout mode the plain (non-virtualized) table has.
+fn fill_and_fixed(fill: bool, scroll_x: bool, scroll_y: bool) -> runtime_scene::Element {
+    use idea_ui::{Table, TableColumn, TableProps, TableRow, TableRowProps};
+    let row = |header: bool, cells: [&str; 3]| {
+        TableRow(TableRowProps {
+            children: cells.iter().map(|t| text_cell(header, t)).collect(),
+            ..Default::default()
+        })
+    };
+    let first = if fill { TableColumn::new("name").fill().min_width(180.0) } else { TableColumn::new("name").width(180.0) };
+    Table(TableProps {
+        scroll_x,
+        scroll_y,
+        columns: vec![first, TableColumn::new("status").width(180.0), TableColumn::new("due").width(220.0)],
+        children: vec![
+            row(true, ["Name", "Status", "Due"]),
+            row(false, ["US Customs Invoice (USMCA)", "Draft", "Dec 4"]),
+            row(false, ["Bill of lading", "Sent", "Dec 9"]),
+            row(false, ["Packing list", "Signed", "Dec 12"]),
+        ],
+        ..Default::default()
+    })
+}
+
+/// Every header cell's left edge and width against its column's first
+/// body cell, as `(column, head, body)` for each mismatch.
+fn header_body_mismatches(host: &web_glue::dom::Element) -> Vec<String> {
+    let heads = host.query_selector_all("th").unwrap();
+    let body = host.query_selector_all("tr:not([aria-hidden]) td").unwrap();
+    let mut out = Vec::new();
+    for i in 0..heads.length() {
+        let th: web_glue::dom::Element = heads.item(i).unwrap().unchecked_into();
+        let td: web_glue::dom::Element = body.item(i).unwrap().unchecked_into();
+        let (h, b) = (rect(&th), rect(&td));
+        if (h.left() - b.left()).abs() >= 1.0 || (h.width() - b.width()).abs() >= 1.0 {
+            out.push(format!("column {i}: header {}+{} vs body {}+{}", h.left(), h.width(), b.left(), b.width()));
+        }
+    }
+    out
+}
+
+/// CrewForge (idea-ui 24.4.0): in a `scroll_y` table the header (a grid of
+/// its own above the rows' scroller, its tracks held to the body's measured
+/// widths) did not take the body's column widths. The body stretches fixed
+/// columns to the table's width when they sum to less than it, and each
+/// header cell kept its column's spec `width` / `max-width`, so a 180px
+/// header cell sat in a 446px track — its band, divider and any right- or
+/// centre-aligned label left of the column. At 1440px, in every plain
+/// layout mode, with a fill column and without, each header cell has its
+/// column's left edge and width.
+#[wasm_bindgen_test]
+async fn regression_header_shares_fill_and_stretched_column_widths_with_the_body() {
+    let mut failures = Vec::new();
+    for fill in [true, false] {
+        for (scroll_x, scroll_y) in [(false, false), (true, false), (false, true), (true, true)] {
+            let (backend, registry, world) = harness();
+            let realized = world.enter(|| {
+                idea_theme::theme::install_idea_theme(idea_theme::theme::light_theme());
+                realize(&backend, &registry, view().child(fill_and_fixed(fill, scroll_x, scroll_y)).build())
+            });
+            let root = realized.collect_nodes().pop().expect("one root");
+            let host = mount_in(1440.0, root);
+            settle(&world).await;
+            for m in header_body_mismatches(&host) {
+                failures.push(format!("fill={fill} scroll_x={scroll_x} scroll_y={scroll_y}: {m}"));
+            }
+            drop(realized);
+        }
+    }
+    assert!(failures.is_empty(), "header and body disagree:\n{}", failures.join("\n"));
+}

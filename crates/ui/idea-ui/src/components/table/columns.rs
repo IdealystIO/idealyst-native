@@ -597,7 +597,10 @@ impl ColumnModel {
     }
 
     /// The inline geometry column `i` puts on its cells, if any.
-    fn geometry(&self, i: usize) -> Option<Geometry> {
+    /// `tracked` cells (a split head's, see [`apply_to_row`](Self::apply_to_row))
+    /// take their size from their grid track alone, so only a frozen
+    /// inset applies to them.
+    fn geometry(&self, i: usize, tracked: bool) -> Option<Geometry> {
         use runtime_core::{Length, StyleRules, Tokenized};
         let col = &self.cols[i];
         let size = self.sizes[i];
@@ -624,18 +627,23 @@ impl ColumnModel {
         }
         let lead = if col.pinned == Some(ColumnPin::Left) { self.lead_pin.clone() } else { Reactive::Static(0.0) };
         let has_inset = col.pinned.is_some() && (!matches!(lead, Reactive::Static(w) if w == 0.0) || !before.is_empty());
-        let has_size = col.width.is_some() || col.min_width.is_some() || size.is_live() || size.get().is_some();
+        let has_size =
+            !tracked && (col.width.is_some() || col.min_width.is_some() || size.is_live() || size.get().is_some());
         if !has_inset && !has_size {
             return None;
         }
-        let live = size.is_live() || before.iter().any(ColWidth::is_live) || !lead.is_static();
+        let live = (has_size && size.is_live()) || before.iter().any(ColWidth::is_live) || !lead.is_static();
         let (pin, fill, min) = (col.pinned, col.fill, col.min_width);
         let rules = move || {
             let px = |v: f32| Tokenized::Literal(Length::Px(v));
             let w = size.get();
             let inset = (lead.get() + before.iter().filter_map(|b| b.get()).sum::<f32>()).max(0.0);
             let inset = has_inset.then(|| px(inset));
-            let (width, min_width) = if fill { (None, w.or(min)) } else { (w, min) };
+            let (width, min_width) = match (has_size, fill) {
+                (false, _) => (None, None),
+                (true, true) => (None, w.or(min)),
+                (true, false) => (w, min),
+            };
             StyleRules {
                 // An EXACT column: `width` alone is only a floor in a
                 // browser's auto table; `max-width` at the same value is
@@ -654,7 +662,22 @@ impl ColumnModel {
     /// Apply the model to one built row's cells. `resize` is `Some` on the
     /// header row that carries the resize handles (with the release
     /// callback, if any).
-    pub(super) fn apply_to_row(&self, row: &mut Element, resize: Option<Option<ColumnResizeCallback>>) {
+    ///
+    /// `tracked` is set on the rows of a `scroll_y` table's split head:
+    /// they lay out in a grid of their own whose tracks the table SDK
+    /// holds to the body's measured column widths, so those tracks are
+    /// the cells' only width. Not `width` / `max-width` on the cells too:
+    /// the body stretches a fixed column past its spec when the columns
+    /// sum to less than the table (a browser's auto table does), and a
+    /// header cell capped at the spec then sat inside a wider track — its
+    /// band, divider, resize handle and a right- or centre-aligned label
+    /// all left of the column.
+    pub(super) fn apply_to_row(
+        &self,
+        row: &mut Element,
+        resize: Option<Option<ColumnResizeCallback>>,
+        tracked: bool,
+    ) {
         let Some(cells) = table::row_cells_mut(row) else { return };
         let mut at = 0usize;
         for cell in cells.iter_mut() {
@@ -663,13 +686,19 @@ impl ColumnModel {
                 table::ColSpan::Columns(n) => (n as usize).max(1),
             };
             if n == 1 && at < self.cols.len() {
-                self.apply_to_cell(at, cell, resize.as_ref());
+                self.apply_to_cell(at, cell, resize.as_ref(), tracked);
             }
             at = at.saturating_add(n);
         }
     }
 
-    fn apply_to_cell(&self, i: usize, cell: &mut Element, resize: Option<&Option<ColumnResizeCallback>>) {
+    fn apply_to_cell(
+        &self,
+        i: usize,
+        cell: &mut Element,
+        resize: Option<&Option<ColumnResizeCallback>>,
+        tracked: bool,
+    ) {
         let col = &self.cols[i];
         let align = col.align.as_variant_str();
         let truncate = if col.truncate { "on" } else { "off" };
@@ -695,7 +724,7 @@ impl ColumnModel {
             }),
         );
         super::reselect_content(cell, align, truncate);
-        if let Some(g) = self.geometry(i) {
+        if let Some(g) = self.geometry(i, tracked) {
             let rules = g.rules.clone();
             if g.live {
                 table::map_cell_style(cell, Rc::new(move |app| app.with_inline_merged(rules())));
