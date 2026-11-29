@@ -103,6 +103,14 @@ shape — static logo constants pass straight through.
 human-readable description on a parse failure (`resvg`'s parse error on
 native; a stub on web, where the failure path isn't observable).
 
+## Size
+
+An `Svg` with no `width` / `height` in its style lays out at its document's
+size — the `<svg>`'s `width` / `height`, else its `viewBox` — on every
+backend (iOS reports it as the view's `intrinsicContentSize`, which the
+backend measures). A size in its style wins, and the drawing scales to fit
+it, keeping its aspect ratio.
+
 ## Imperative ops
 
 Through the bound `Ref<SvgHandle>`: `intrinsic_size()` returns the SVG's
@@ -135,7 +143,12 @@ item as you exercise it.
   `examples/svg-filters`: the left (svg SDK) column matches the right
   (resvg) one for the glow and the drop shadow — present, same spread and
   softness, not clipped; the `feColorMatrix` row's left copy stays orange.
-  Host tests cover the planning and the blur (`cargo test -p svg`).
+  Host tests cover the planning and the blur (`cargo test -p svg`); the
+  iOS painter's tests (glow drawn, shadow direction, mask content, an
+  unsized view's intrinsic size) run on the simulator: `cargo test -p svg
+  --lib --target aarch64-apple-ios-sim --no-run`, then `xcrun simctl spawn
+  <booted udid> <test binary>`. iOS glow / shadow checked on the iPhone Air
+  simulator against resvg in `examples/svg-filters`.
 - [ ] **Android** — ⚠️ not yet device-confirmed. `usvg` → `Picture` → `PictureDrawable`
   on an `ImageView` scales crisply with bounds; same observable output as iOS + web.
 - [x] **Windows** — `tests/windows_svg.rs` on a real Windows 11 HWND (the

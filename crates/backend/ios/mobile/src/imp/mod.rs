@@ -1250,11 +1250,36 @@ impl IosBackend {
         }
     }
 
-    /// Install a Taffy `measure_fn` for an image view so flex layout
-    /// reads its `intrinsicContentSize` (driven by the assigned
-    /// `UIImage.size`) instead of collapsing it to 0×0. Re-installable
-    /// — `update_image_src` calls this again after swapping the
-    /// image so a new bitmap's size is picked up immediately.
+    /// Install a Taffy `measure_fn` that sizes `view` by its
+    /// `intrinsicContentSize`, so flex layout gives it its natural size
+    /// instead of collapsing it to 0×0 (Taffy has no other way to learn
+    /// it). An axis the author's style pins (`width` / `height`) wins; an
+    /// axis with no intrinsic metric (`-1`, `UIViewNoIntrinsicMetric`)
+    /// measures 0. The image primitive uses it (an image view's intrinsic
+    /// size is its `UIImage.size`), and so can an SDK's own view that
+    /// overrides `intrinsicContentSize` (the `svg` SDK's view reports its
+    /// document's size). When the intrinsic size changes, call
+    /// [`Self::intrinsic_content_size_changed`] — Taffy re-measures only a
+    /// dirty node.
+    pub fn install_intrinsic_content_measure(&mut self, view: &UIView) {
+        let view: objc2::rc::Retained<UIView> = unsafe {
+            objc2::rc::Retained::retain(view as *const _ as *mut UIView).unwrap()
+        };
+        self.install_image_measure(&view);
+    }
+
+    /// `view`'s `intrinsicContentSize` changed: re-measure it on the next
+    /// layout pass (and schedule one). Pairs with
+    /// [`Self::install_intrinsic_content_measure`].
+    pub fn intrinsic_content_size_changed(&mut self, view: &UIView) {
+        let layout = self.layout_for_view(view);
+        self.layout.mark_dirty(layout);
+        schedule_layout_pass();
+    }
+
+    /// [`Self::install_intrinsic_content_measure`] for a view already
+    /// held. Re-installable — `update_image_src` calls this again after
+    /// swapping the image so a new bitmap's size is picked up immediately.
     pub(crate) fn install_image_measure(&mut self, view: &objc2::rc::Retained<UIView>) {
         let layout = self.layout_for_view(view);
         let view_for_measure = view.clone();

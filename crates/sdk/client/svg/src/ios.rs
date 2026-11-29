@@ -131,6 +131,12 @@ extern "C" {
     /// Inside `drawRect:` UIKit has already pushed the view's context;
     /// outside drawing entry points this returns NULL.
     fn UIGraphicsGetCurrentContext() -> CGContextRef;
+    /// Make `c` UIKit's current context (a per-thread stack), so
+    /// `-[UIBezierPath fill]` / `stroke` / `addClip` and `-[UIColor set*]`
+    /// — which draw into the current context, not a context we name —
+    /// reach it. Paired with `UIGraphicsPopContext`.
+    fn UIGraphicsPushContext(c: CGContextRef);
+    fn UIGraphicsPopContext();
 
     fn CGContextSaveGState(c: CGContextRef);
     fn CGContextRestoreGState(c: CGContextRef);
@@ -281,6 +287,20 @@ declare_class!(
         // layoutSubviews too — covers the case where the parent uses
         // sublayer transforms and our bounds technically stay the
         // same while our visual size changes.
+        // The document's size (`usvg::Tree::size`, from its width/height
+        // or viewBox), so the backend's intrinsic-content measure lays an
+        // unsized `Svg` out at its natural size, as web (an inline-block
+        // `<svg>`), Android (`View.measure` of the PictureDrawable) and
+        // Windows (an `image()`) do. `UIViewNoIntrinsicMetric` (-1) until
+        // the first parse lands.
+        #[method(intrinsicContentSize)]
+        fn intrinsic_content_size(&self) -> CGSize {
+            match self.intrinsic_size() {
+                Some((w, h)) => CGSize::new(w as CGFloat, h as CGFloat),
+                None => CGSize::new(-1.0, -1.0),
+            }
+        }
+
         #[method(layoutSubviews)]
         fn layout_subviews(&self) {
             let _: () = unsafe { msg_send![super(self), layoutSubviews] };
@@ -793,9 +813,7 @@ impl SvgPainter for IosSvgPainter {
         }
 
         // Render mask content into the offscreen.
-        self.ctx = mask_ctx;
-        render_mask(self);
-        self.ctx = original_ctx;
+        self.draw_into(mask_ctx, render_mask);
 
         let mask_image = unsafe { CGBitmapContextCreateImage(mask_ctx) };
         unsafe {
@@ -840,6 +858,20 @@ impl SvgPainter for IosSvgPainter {
 // ============================================================================
 
 impl IosSvgPainter {
+    /// Run `f` drawing into the offscreen `ctx`. Swapping `self.ctx` alone
+    /// is not enough: paths fill and stroke through `UIBezierPath` and set
+    /// colours through `UIColor`, which draw into UIKit's *current*
+    /// context, so without the push they painted onto the view and left
+    /// the offscreen empty (a filter's glow and shadow vanished).
+    fn draw_into<R>(&mut self, ctx: CGContextRef, f: impl FnOnce(&mut Self) -> R) -> R {
+        let parent = std::mem::replace(&mut self.ctx, ctx);
+        unsafe { UIGraphicsPushContext(ctx) };
+        let result = f(self);
+        unsafe { UIGraphicsPopContext() };
+        self.ctx = parent;
+        result
+    }
+
     /// `SvgPainter::draw_raster_layer` (an inherent fn so the trait impl
     /// stays a list of one-line delegations for the long ones).
     fn raster_layer(
@@ -889,10 +921,7 @@ impl IosSvgPainter {
             CGContextScaleCTM(layer_ctx, scale_x as CGFloat, scale_y as CGFloat);
             CGContextTranslateCTM(layer_ctx, -region.x as CGFloat, -region.y as CGFloat);
         }
-        let parent_ctx = self.ctx;
-        self.ctx = layer_ctx;
-        render(self);
-        self.ctx = parent_ctx;
+        self.draw_into(layer_ctx, |painter| render(painter));
 
         let data = unsafe { CGBitmapContextGetData(layer_ctx) } as *mut u8;
         let stride = unsafe { CGBitmapContextGetBytesPerRow(layer_ctx) };
@@ -946,7 +975,9 @@ fn ui_color(c: SvgColor, opacity: f32) -> Retained<NSObject> {
     }
 }
 
-fn cg_line_cap(c: LineCap) -> i64 {
+/// `CGLineCap` — an `int32_t` enum. Passing an `i64` makes objc2's
+/// message-send encoding check panic in debug builds.
+fn cg_line_cap(c: LineCap) -> i32 {
     match c {
         LineCap::Butt => 0,
         LineCap::Round => 1,
@@ -954,7 +985,8 @@ fn cg_line_cap(c: LineCap) -> i64 {
     }
 }
 
-fn cg_line_join(j: LineJoin) -> i64 {
+/// `CGLineJoin` — an `int32_t` enum (see `cg_line_cap`).
+fn cg_line_join(j: LineJoin) -> i32 {
     // CoreGraphics has no MiterClip — substitute plain Miter
     // (visual difference is invisible at typical stroke widths and
     // CG clamps with miterLimit anyway).
@@ -1030,13 +1062,19 @@ pub(crate) static OPS: &dyn SvgOps = &IosSvgOps;
 
 /// Build the native iOS SVG view for `props`. Called by the
 /// `Registry<IosBackend>` mount handler in lib.rs.
-pub(crate) fn build_svg(props: &Rc<SvgProps>, b: &mut IosBackend) -> IosNode {
+pub(crate) fn build_svg(props: &Rc<SvgProps>, backend: &Rc<RefCell<IosBackend>>) -> IosNode {
+    let mut b = backend.borrow_mut();
     let view = IdealystSvgView::new(b.mtm());
     // Cast to UIView so we can register it with the backend's
     // layout tree + return a generic IosNode::View. Obj-C dispatch
     // still reaches IdealystSvgView's drawRect on the same pointer.
     let view_uiview: Retained<UIView> = unsafe { Retained::cast(view) };
     b.register_external_view(&view_uiview);
+    // Lay out at the document's size unless the author's style sizes it
+    // (`intrinsicContentSize` above).
+    b.install_intrinsic_content_measure(&view_uiview);
+    drop(b);
+    let backend_for_effect = Rc::downgrade(backend);
     // Re-cast back to IdealystSvgView for install_tree access. The
     // raw pointer is identical; the cast is a Rust type-system
     // dance, not a runtime conversion.
@@ -1049,7 +1087,21 @@ pub(crate) fn build_svg(props: &Rc<SvgProps>, b: &mut IosBackend) -> IosNode {
         let markup = (props_clone.markup)();
         match usvg::Tree::from_str(&markup, &usvg::Options::default()) {
             Ok(tree) => {
+                let size_changed =
+                    view_for_effect.intrinsic_size() != Some((tree.size().width(), tree.size().height()));
                 view_for_effect.install_tree(tree);
+                // A new document size needs a re-measure (Taffy caches a
+                // clean node's size). Skipped when the backend is busy:
+                // that is only inside a backend call, and the layout pass
+                // that follows it measures the new size anyway.
+                if size_changed {
+                    if let Some(b) = backend_for_effect.upgrade() {
+                        if let Ok(mut b) = b.try_borrow_mut() {
+                            let view: &UIView = &view_for_effect;
+                            b.intrinsic_content_size_changed(view);
+                        }
+                    }
+                }
                 if let Some(cb) = &props_clone.on_load {
                     cb();
                 }
@@ -1085,5 +1137,115 @@ impl SvgOps for IosSvgOps {
         let svg_view: &IdealystSvgView =
             unsafe { &*(&**view as *const UIView as *const IdealystSvgView) };
         svg_view.intrinsic_size()
+    }
+}
+
+// These run on the iOS simulator, not the host (the painter is UIKit +
+// Core Graphics): `cargo test -p svg --lib --target aarch64-apple-ios-sim
+// --no-run`, then `xcrun simctl spawn <booted udid> <the test binary>`.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SIZE: usize = 120;
+
+    /// Paint `svg` the way `drawRect:` does — into a context that is
+    /// UIKit's current one, with UIKit's flipped (y-down) CTM — and
+    /// return the RGBA bytes, row 0 at the top.
+    fn paint(svg: &str) -> Vec<u8> {
+        let tree = usvg::Tree::from_str(svg, &usvg::Options::default()).expect("parses");
+        let mut pixels = vec![0u8; SIZE * SIZE * 4];
+        unsafe {
+            let cs = CGColorSpaceCreateDeviceRGB();
+            let ctx = CGBitmapContextCreate(
+                pixels.as_mut_ptr() as *mut c_void,
+                SIZE,
+                SIZE,
+                8,
+                SIZE * 4,
+                cs,
+                CG_BITMAP_INFO_RGBA8_BYTES,
+            );
+            CGColorSpaceRelease(cs);
+            assert!(!ctx.is_null());
+            CGContextTranslateCTM(ctx, 0.0, SIZE as CGFloat);
+            CGContextScaleCTM(ctx, 1.0, -1.0);
+            UIGraphicsPushContext(ctx);
+            let mut painter = IosSvgPainter { ctx };
+            render_tree(&mut painter, &tree);
+            UIGraphicsPopContext();
+            CGContextRelease(ctx);
+        }
+        pixels
+    }
+
+    fn alpha(px: &[u8], x: usize, y: usize) -> u8 {
+        px[(y * SIZE + x) * 4 + 3]
+    }
+
+    /// REGRESSION (LumiTask): the glow under a check mark drew nothing on
+    /// iOS — the filter layer's offscreen got no paint, because
+    /// `UIBezierPath` draws into UIKit's current context and the layer
+    /// never became it. (78, 66) sits 8 units off the stroke's long leg
+    /// (outside its 5-unit half-width) and inside the filter region, where
+    /// only the glow reaches.
+    #[test]
+    fn regression_ios_filter_glow_is_drawn() {
+        let px = paint(crate::filter::CHECK_GLOW);
+        assert!(alpha(&px, 52, 84) > 200, "the sharp stroke draws");
+        assert!(alpha(&px, 78, 66) > 20, "the glow draws: alpha {}", alpha(&px, 78, 66));
+        assert_eq!(alpha(&px, 2, 2), 0, "nothing far outside");
+    }
+
+    /// The shadow (dy = +8) lands below the square, not above it: the
+    /// offscreen's rows come back the right way up.
+    #[test]
+    fn ios_drop_shadow_points_down() {
+        let px = paint(r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120">
+            <filter id="s" x="-50%" y="-50%" width="200%" height="200%">
+                <feDropShadow dx="0" dy="8" stdDeviation="2" flood-color="#000"/>
+            </filter>
+            <rect x="40" y="40" width="40" height="40" fill="#ff0000" filter="url(#s)"/></svg>"##);
+        assert!(alpha(&px, 60, 85) > 100, "shadow below: {}", alpha(&px, 60, 85));
+        assert_eq!(alpha(&px, 60, 35), 0, "nothing above");
+    }
+
+    /// A mask's offscreen gets its content too (the same current-context
+    /// rule): a white mask over the left half keeps the left half only.
+    #[test]
+    fn ios_mask_content_reaches_the_mask() {
+        let px = paint(r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120">
+            <mask id="m"><rect width="60" height="120" fill="#fff"/></mask>
+            <rect width="120" height="120" fill="#0000ff" mask="url(#m)"/></svg>"##);
+        let i = (60 * SIZE + 30) * 4;
+        assert_eq!(
+            (px[i] < 20, px[i + 2] > 200, px[i + 3] > 200),
+            (true, true, true),
+            "masked-in half is the blue content (not the white mask): {:?}",
+            &px[i..i + 4]
+        );
+        assert_eq!(alpha(&px, 90, 60), 0, "masked-out half hidden");
+    }
+
+    /// REGRESSION: an `Svg` with no size of its own collapsed to 0×0 on
+    /// iOS — the view reported no intrinsic size, so the backend's
+    /// intrinsic-content measure (which `build_svg` installs) had nothing
+    /// to lay out. The view must report its document's size once parsed.
+    /// (Taffy reading `intrinsicContentSize` is the image primitive's
+    /// measure, exercised by every iOS image.)
+    #[test]
+    fn regression_ios_unsized_svg_reports_its_document_size() {
+        // SAFETY: the test harness runs off the main thread; creating and
+        // querying a detached UIView (never shown) there is safe in
+        // practice and is all this test does.
+        let mtm = unsafe { MainThreadMarker::new_unchecked() };
+        let view = IdealystSvgView::new(mtm);
+        let before: CGSize = unsafe { msg_send![&view, intrinsicContentSize] };
+        assert_eq!((before.width, before.height), (-1.0, -1.0), "no metric before a parse");
+        let tree = usvg::Tree::from_str(crate::filter::CHECK_GLOW, &usvg::Options::default())
+            .expect("parses");
+        view.install_tree(tree);
+        let after: CGSize = unsafe { msg_send![&view, intrinsicContentSize] };
+        assert_eq!((after.width, after.height), (120.0, 120.0));
     }
 }

@@ -436,7 +436,7 @@ fn mount_svg_ios(
     _children: Vec<Element>,
 ) -> backend_ios::IosNode {
     let backend = cx.backend().clone();
-    let node = crate::ios::build_svg(&prim.props, &mut backend.borrow_mut());
+    let node = crate::ios::build_svg(&prim.props, &backend);
     finish_mount(&backend, &node, prim);
     node
 }
