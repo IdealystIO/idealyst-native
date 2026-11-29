@@ -11,6 +11,14 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **On web, a portal root's `z_index` orders it among the portals** (`backend-web` minor, `css`
+  minor). The web portal root carried an inline `z-index: 1000` that beat any `z_index` in the
+  portal's style, so a portal's `z_index` did nothing on web while iOS, macOS and Android stacked
+  portals by it. The base `z-index: 1000` is now a zero-specificity rule
+  (`css::PORTAL_ROOT_RESET`), so a portal style's `z_index` replaces it. A portal whose style sets a
+  `z_index` below 1000 can now sit under app content that sets a higher one; give it 1000 or more,
+  or leave `z_index` unset.
+
 - **iOS text breaks lines as every other backend does** (`backend-ios-mobile` patch). A `UILabel`
   moved a word down so the last line never held one word alone; the web, Android and iOS text
   views never do. Text on iOS now keeps a lone last word where the others do, so a paragraph wraps
@@ -1494,6 +1502,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   `scroll_y` from `Default`.
 
 ### Added
+
+- **A portal can stack above every other overlay** (`runtime-shared` minor, `runtime-vocabulary`
+  minor; `backend-windows`, `backend-linux` and `render-wgpu` patch). `PortalLayer::Topmost` on
+  `portal()`, `overlay()` and `anchored_overlay()` (`.layer(…)`) gives the portal's root
+  `z_index: TOPMOST_PORTAL_Z`, so it stays above every normal portal, including ones mounted after
+  it; topmost portals among themselves keep mount order. Every backend orders portal roots by
+  `z_index`, then mount order (`portal_paint_order` is the shared rule): web by `z-index`, iOS and
+  macOS by `zPosition` and the window-subview reorder, Android by `translationZ` among the decor
+  view's children, and Windows and GTK now sort their portal roots the same way. The GPU renderer
+  paints its portals in that order; its pointer hit-test still walks the tree, as it always has
+  for portals, so there a later overlay still takes a press over a topmost one.
 
 - **`splash_dismissed()` says when the launch screen gave way to the app** (`runtime-shared`
   minor, `runtime-vocabulary` minor, `backend-ios-mobile` minor, `backend-android-mobile` minor).
@@ -4064,6 +4083,11 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   nested expressions stay rust-analyzer's.
 
 ### Fixed
+
+- **Toasts show above modals and drawers** (`idea-ui` patch). Portals stacked by mount order and
+  `ToastHost` mounts first, so a modal's scrim dimmed a toast pushed while it was open (and it
+  could not be dismissed) and a drawer hid it. The host's overlay is in the topmost portal layer
+  now; it stays click-through outside its cards.
 
 - **A `scroll_y` table's header takes its columns' widths** (`idea-ui` patch). The header lays out
   above the rows' scroller in a grid whose tracks follow the body's measured column widths, but each

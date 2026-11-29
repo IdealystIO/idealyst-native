@@ -67,6 +67,8 @@ mod premint_guard;
 mod tests;
 #[cfg(test)]
 mod table_layout_tests;
+#[cfg(test)]
+mod portal_layer_tests;
 #[cfg(feature = "async-driver")]
 pub mod async_executor;
 mod assets;

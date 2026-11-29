@@ -221,6 +221,51 @@ fn attach_to_overlay(window: &gtk4::Window, view: &IdealystView) {
         return;
     };
     overlay.add_overlay(view);
+    restack(&overlay);
+}
+
+/// The widget-data key holding a portal container's stacking value (its
+/// style's `z_index`, written by `apply_style`).
+const PORTAL_Z_KEY: &str = "idealyst-portal-z";
+
+/// Record a portal container's stacking value and restack its overlay.
+pub(crate) fn set_z(view: &gtk4::Widget, z: f32) {
+    // SAFETY: the key is only ever read back as `f32` (`z_of`).
+    unsafe { view.set_data(PORTAL_Z_KEY, z) };
+    if let Some(overlay) = view.parent().and_then(|p| p.downcast::<gtk4::Overlay>().ok()) {
+        restack(&overlay);
+    }
+}
+
+fn z_of(view: &gtk4::Widget) -> f32 {
+    // SAFETY: `PORTAL_Z_KEY` only ever holds an `f32` (`set_z`).
+    unsafe { view.data::<f32>(PORTAL_Z_KEY).map_or(0.0, |z| *z.as_ptr()) }
+}
+
+/// Order the overlay's portal containers by their `z_index`, ties in the
+/// order they were added (mount order): the shared
+/// `runtime_shared::style::z_paint_order` rule, which keeps a
+/// `PortalLayer::Topmost` container above the normal ones added after it.
+/// `Overlay` paints (and picks) its overlay children in child order, the
+/// last on top; the main child stays first.
+fn restack(overlay: &gtk4::Overlay) {
+    let main = overlay.child();
+    let mut portals = Vec::new();
+    let mut next = overlay.first_child();
+    while let Some(w) = next {
+        next = w.next_sibling();
+        if Some(&w) != main.as_ref() {
+            portals.push(w);
+        }
+    }
+    let zs: Vec<f32> = portals.iter().map(z_of).collect();
+    let order = runtime_shared::style::z_paint_order(&zs);
+    if order.iter().enumerate().all(|(i, &j)| i == j) {
+        return;
+    }
+    for i in order {
+        portals[i].insert_before(overlay, None::<&gtk4::Widget>);
+    }
 }
 
 /// Return the window's `gtk::Overlay`, wrapping the current child in one

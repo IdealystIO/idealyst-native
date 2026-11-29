@@ -50,7 +50,7 @@ use std::rc::Rc;
 
 use idea_theme::compat::SignalModify as _;
 use runtime_core::primitives::overlay::BackdropMode;
-use runtime_core::primitives::portal::ViewportPlacement;
+use runtime_core::primitives::portal::{PortalLayer, ViewportPlacement};
 use runtime_core::{
     after_ms_detached, component, component_styles, presence, ui, unscope, AlignItems, Easing, Element,
     FlexDirection, IdealystSchema, IntoElement, JustifyContent, Length, PointerEvents, PresenceAnim, PresenceState,
@@ -712,6 +712,10 @@ pub fn ToastHost(props: &ToastHostProps) -> Element {
         // passes pointer events through; only the cards (which re-enable
         // hit-testing) are interactive. See `ToastCard`.
         .click_through(true)
+        // Above every other overlay, whenever it opened: a toast pushed
+        // while a modal or drawer is up shows over its scrim and can be
+        // dismissed, though the host mounted first.
+        .layer(PortalLayer::Topmost)
         .into_element()
 }
 
@@ -804,6 +808,27 @@ mod tests {
     /// read through its title. The card's animated content must sit on an
     /// opaque, shadowed layer — inside `presence`, so it fades with the
     /// content rather than lingering as a blank box on exit.
+    /// CrewForge: a toast pushed with a modal or drawer open drew under it —
+    /// dimmed by the scrim, hidden by the drawer, not dismissable — because
+    /// portals stacked by mount order and the host mounts first. The host's
+    /// portal root is in the topmost layer (`TOPMOST_PORTAL_Z`, which every
+    /// backend stacks above later normal portals) and still takes no hits.
+    #[test]
+    fn regression_toast_host_stacks_above_later_overlays() {
+        use runtime_core::primitives::portal::TOPMOST_PORTAL_Z;
+        with_test_world(|| {
+            let host = ToastHost(&ToastHostProps::default());
+            let mut portals = crate::test_support::portals(host);
+            assert_eq!(portals.len(), 1, "one portal: the host has no backdrop");
+            let rules = match portals.remove(0) {
+                P::Portal { style: Some(TStyle::Rules(r)), .. } => r,
+                _ => panic!("the host's portal root carries static rules"),
+            };
+            assert_eq!(rules.z_index, Some(TOPMOST_PORTAL_Z));
+            assert_eq!(rules.pointer_events, Some(PointerEvents::None), "the strip stays click-through");
+        });
+    }
+
     #[test]
     fn regression_dark_toast_sits_on_an_opaque_surface() {
         with_test_world(|| {

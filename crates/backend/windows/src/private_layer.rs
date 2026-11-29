@@ -98,7 +98,13 @@ pub(crate) fn input_roots(b: &WindowsBackend) -> Vec<u64> {
     if let Some(root) = INPUT_ROOT.with(|r| r.get()) {
         return vec![root];
     }
-    let mut roots: Vec<u64> = b.portals.roots().rev().filter(|&id| b.portals.placed(id)).collect();
+    let mut roots: Vec<u64> = b
+        .portals
+        .stacked(|id| crate::scene::portal_z(b, id))
+        .into_iter()
+        .rev()
+        .filter(|&id| b.portals.placed(id))
+        .collect();
     roots.extend(b.root_id);
     roots
 }

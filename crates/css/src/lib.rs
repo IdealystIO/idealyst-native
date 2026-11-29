@@ -115,6 +115,16 @@ pub const DEFAULT_TEXT_COLOR_RESET: &str = ":where(html) { color: var(--color-te
 pub const GRAPHICS_FILL_RESET: &str =
     ":where(canvas[data-graphics-id]) { display: block; width: 100%; height: 100%; }";
 
+/// A portal root's base stacking: above the app's own content, which lives
+/// in `#app` beside the portal roots under `<body>`. Zero specificity, so a
+/// `z_index` in the portal's style (a minted class) replaces it — how a
+/// `PortalLayer::Topmost` portal (`TOPMOST_PORTAL_Z`) stays above the
+/// normal portals mounted after it. Keyed on the `data-portal-id` the web
+/// backend stamps on every portal root.
+///
+/// Web-only: NOT part of [`base_reset_css`]. SSR emits no portal roots.
+pub const PORTAL_ROOT_RESET: &str = ":where([data-portal-id]) { z-index: 1000; }";
+
 /// Every framework container (`view`, `pressable`, `scroll_view` content,
 /// `link`) is a flex COLUMN, as it is on every native backend, where Taffy
 /// lays out every node as a flex column. The backends mark those elements

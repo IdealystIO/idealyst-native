@@ -67,9 +67,19 @@ impl Portals {
         self.entries.contains_key(&id)
     }
 
-    /// Roots in paint order (bottom first).
+    /// Roots in creation order.
     pub(crate) fn roots(&self) -> impl DoubleEndedIterator<Item = u64> + '_ {
         self.order.iter().copied()
+    }
+
+    /// Roots in paint order (bottom first): by each root's `z_index`
+    /// (`z_of`), ties in creation order — the shared
+    /// `runtime_shared::style::z_paint_order` rule every backend orders
+    /// portals by, so a `PortalLayer::Topmost` root stays above the normal
+    /// ones created after it.
+    pub(crate) fn stacked(&self, z_of: impl Fn(u64) -> f32) -> Vec<u64> {
+        let zs: Vec<f32> = self.order.iter().map(|&id| z_of(id)).collect();
+        runtime_shared::style::z_paint_order(&zs).into_iter().map(|i| self.order[i]).collect()
     }
 
     pub(crate) fn get(&self, id: u64) -> Option<&Entry> {
@@ -193,6 +203,20 @@ mod tests {
         assert_eq!(*hits.borrow(), [9, 5], "the topmost visible one");
         p.remove(5);
         assert_eq!(p.roots().collect::<Vec<_>>(), [3, 9]);
+    }
+
+    /// A toast host is created first and carries `TOPMOST_PORTAL_Z`; the
+    /// modal and drawer created after it still stack beneath it.
+    #[test]
+    fn a_topmost_root_stacks_above_later_portals() {
+        use runtime_shared::primitives::portal::TOPMOST_PORTAL_Z;
+        let mut p = Portals::default();
+        for id in [1u64, 2, 3] {
+            p.add(id, &PortalTarget::Viewport(ViewportPlacement::Center), None);
+        }
+        let z = |id: u64| if id == 1 { TOPMOST_PORTAL_Z as f32 } else { 0.0 };
+        assert_eq!(p.stacked(z), [2, 3, 1]);
+        assert_eq!(p.stacked(|_| 0.0), [1, 2, 3], "without a z, creation order");
     }
 
     #[test]

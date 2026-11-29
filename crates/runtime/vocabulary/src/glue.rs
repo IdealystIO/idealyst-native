@@ -2374,7 +2374,7 @@ pub mod primitives {
         use super::super::*;
         pub use runtime_shared::primitives::overlay::BackdropMode;
         pub use runtime_shared::primitives::portal::{
-            AnchorTarget, ElementAlign, ElementSide, PortalHandle, ViewportPlacement,
+            AnchorTarget, ElementAlign, ElementSide, PortalHandle, PortalLayer, ViewportPlacement,
         };
 
         /// Viewport-anchored overlay (modal, drawer, sheet). Defaults:
@@ -2417,6 +2417,12 @@ pub mod primitives {
 
             pub fn click_through(mut self, t: bool) -> Self {
                 self.b = self.b.click_through(t);
+                self
+            }
+
+            /// Stacking layer — see [`OverlayBuilder::layer`](builders::OverlayBuilder::layer).
+            pub fn layer(mut self, layer: PortalLayer) -> Self {
+                self.b = self.b.layer(layer);
                 self
             }
 
@@ -2502,6 +2508,12 @@ pub mod primitives {
 
             pub fn trap_focus(mut self, t: bool) -> Self {
                 self.b = self.b.trap_focus(t);
+                self
+            }
+
+            /// Stacking layer — see [`OverlayBuilder::layer`](builders::OverlayBuilder::layer).
+            pub fn layer(mut self, layer: PortalLayer) -> Self {
+                self.b = self.b.layer(layer);
                 self
             }
 
@@ -2877,8 +2889,8 @@ pub mod primitives {
     /// [`overlay`](super::primitives::overlay)).
     pub mod portal {
         pub use runtime_shared::primitives::portal::{
-            AnchorTarget, AnchorableHandle, ElementAlign, ElementSide, PortalHandle, PortalTarget,
-            ViewportPlacement, ViewportRect,
+            AnchorTarget, AnchorableHandle, ElementAlign, ElementSide, PortalHandle, PortalLayer,
+            PortalTarget, ViewportPlacement, ViewportRect, TOPMOST_PORTAL_Z,
         };
     }
 

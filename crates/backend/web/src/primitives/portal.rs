@@ -126,7 +126,14 @@ pub(crate) type PortalInstances = FxHashMap<u32, PortalInstance>;
 /// `pointer-events: none` on the portal root via its `style` and has
 /// its interactive descendants (the toast cards) opt back into
 /// `pointer-events: auto`.
-const PORTAL_ROOT_BASE_STYLE: &str = "position: fixed; z-index: 1000;";
+///
+/// `z-index` is not inline either, for the same reason: the root's base
+/// `z-index` (above the app's own content) is the zero-specificity
+/// [`css::PORTAL_ROOT_RESET`] rule, so a `z_index` in the portal's style —
+/// a [`PortalLayer::Topmost`](runtime_shared::primitives::portal::PortalLayer)
+/// portal's [`TOPMOST_PORTAL_Z`](runtime_shared::primitives::portal::TOPMOST_PORTAL_Z)
+/// — orders it among the portals as it does on every native backend.
+const PORTAL_ROOT_BASE_STYLE: &str = "position: fixed;";
 
 /// Gutter (CSS px) between the portal and the viewport edges when
 /// the anchor-positioning clamp kicks in.

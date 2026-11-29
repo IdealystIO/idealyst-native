@@ -336,8 +336,8 @@ pub use primitives::virtualizer::{
 };
 pub use primitives::link::NavKind;
 pub use primitives::portal::{
-    AnchorTarget, AnchorableHandle, ElementAlign, ElementSide, PortalHandle, PortalOps,
-    PortalTarget, ViewportPlacement, ViewportRect,
+    AnchorTarget, AnchorableHandle, ElementAlign, ElementSide, PortalHandle, PortalLayer, PortalOps,
+    PortalTarget, ViewportPlacement, ViewportRect, TOPMOST_PORTAL_Z,
 };
 pub use primitives::presence::{PresenceAnim, PresenceHandle, PresenceOps, PresenceState};
 pub use primitives::activity_indicator::{

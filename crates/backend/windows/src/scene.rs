@@ -826,9 +826,10 @@ pub(crate) unsafe fn paint_scene(b: &mut WindowsBackend, target: HDC, w: i32, h:
         if let Some(root) = b.root_id {
             paint_node(b, g, root, 1.0, LayerFilter { plan: &plan, layer: 0 });
         }
-        // Portals over the main tree, in creation order (`crate::portal`);
+        // Portals over the main tree, in stacking order (`Portals::stacked`);
         // an anchored one only once placed next to its anchor.
-        let portals: Vec<u64> = b.portals.roots().filter(|&id| b.portals.placed(id)).collect();
+        let portals: Vec<u64> =
+            b.portals.stacked(|id| portal_z(b, id)).into_iter().filter(|&id| b.portals.placed(id)).collect();
         for root in portals {
             paint_node(b, g, root, 1.0, LayerFilter { plan: &plan, layer: 0 });
         }
@@ -1147,6 +1148,11 @@ unsafe fn paint_node(b: &WindowsBackend, g: *mut GpGraphics, id: u64, alpha: f32
 pub(crate) struct PathNode {
     pub id: u64,
     pub origin: (f32, f32),
+}
+
+/// A portal root's stacking value (its style's `z_index`).
+pub(crate) fn portal_z(b: &WindowsBackend, id: u64) -> f32 {
+    b.nodes.get(&id).map_or(0.0, |m| m.z)
 }
 
 /// The hit target under client-space `(px, py)` followed by its

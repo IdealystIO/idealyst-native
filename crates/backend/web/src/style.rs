@@ -255,10 +255,14 @@ impl WebBackend {
 
             // Index 8 — a horizontal scroller's content is as wide as what
             // it holds, as on native. See `css::HSCROLL_CONTENT_RESET`.
-            // These nine fixed resets occupy indices 0–8; author rules
-            // append at sheet length (index 9+) or recycle deleted author
-            // slots, so these indices never collide.
             let _ = sheet.insert_rule_with_index(css::HSCROLL_CONTENT_RESET, 8);
+
+            // Index 9 — a portal root's base `z-index`, below any `z_index`
+            // its style sets. See `css::PORTAL_ROOT_RESET`. Web-only.
+            // These ten fixed resets occupy indices 0–9; author rules
+            // append at sheet length (index 10+) or recycle deleted author
+            // slots, so these indices never collide.
+            let _ = sheet.insert_rule_with_index(css::PORTAL_ROOT_RESET, 9);
         }
         self.style_element.as_ref().unwrap().clone()
     }

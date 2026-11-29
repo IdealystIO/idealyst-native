@@ -52,10 +52,19 @@
 //!
 //! Portals stack freely. Mounting a second portal while the first
 //! is alive layers it on top. Backends order by mount order
-//! (z-index on web, addSubview order on iOS, attachment order on
+//! (document order on web, addSubview order on iOS, attachment order on
 //! Android). Platform dismiss events (Android back, web Escape,
 //! iOS swipe-down) are routed to the topmost portal whose
 //! `on_dismiss` is set.
+//!
+//! A portal root's `z_index` orders it among the other portals before
+//! mount order does: the higher one paints (and takes hits) on top,
+//! equal ones stack by mount order — the shared
+//! [`z_paint_order`](crate::style::z_paint_order) rule. [`PortalLayer`]
+//! names the one layer the framework reserves: a
+//! [`PortalLayer::Topmost`] portal (a toast stack) gets
+//! [`TOPMOST_PORTAL_Z`] on its root, so a modal, drawer or popover
+//! mounted after it still stacks beneath it.
 //!
 //! # Dismissal
 //!
@@ -835,6 +844,85 @@ pub enum PortalTarget {
     },
     /// Named slot (reserved for future use).
     Named(&'static str),
+}
+
+// =============================================================================
+// Layer
+// =============================================================================
+
+/// Which stacking layer a portal mounts in — see the module's
+/// "Stacking" section.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PortalLayer {
+    /// Mount order among the other normal portals: a later one covers
+    /// an earlier one.
+    #[default]
+    Normal,
+    /// Above every [`Normal`](Self::Normal) portal, whenever either
+    /// mounted; topmost portals among themselves stack by mount order.
+    /// For content that must never be covered by a later overlay and
+    /// never blocks it either — a toast stack, which stays click-through.
+    Topmost,
+}
+
+/// The `z_index` a [`PortalLayer::Topmost`] portal's root carries.
+///
+/// Every backend already orders portal roots by their `z_index` (web
+/// `z-index` on the root under `<body>`, iOS/macOS `zPosition` plus the
+/// window-subview reorder, Android `translationZ` among the decor view's
+/// children, the GPU renderer's overlay pass), so the layer is that one
+/// value. Far above any `z_index` an app gives a portal of its own, and
+/// small enough for Android's linear z → `translationZ` mapping to stay
+/// shadow-free.
+pub const TOPMOST_PORTAL_Z: i32 = 10_000;
+
+impl PortalLayer {
+    /// The `z_index` this layer puts on a portal root, or `None` for the
+    /// normal layer (the root keeps whatever its own style says).
+    pub fn root_z_index(self) -> Option<i32> {
+        match self {
+            PortalLayer::Normal => None,
+            PortalLayer::Topmost => Some(TOPMOST_PORTAL_Z),
+        }
+    }
+}
+
+/// Paint order (bottom first) of live portals given in mount order:
+/// what every backend's z-ordering produces from
+/// [`PortalLayer::root_z_index`]. The policy the backends realize, named
+/// so it can be tested on its own.
+pub fn portal_paint_order(layers: &[PortalLayer]) -> Vec<usize> {
+    let zs: Vec<f32> = layers.iter().map(|l| l.root_z_index().unwrap_or(0) as f32).collect();
+    crate::style::z_paint_order(&zs)
+}
+
+#[cfg(test)]
+mod layer_tests {
+    use super::*;
+
+    /// A toast host mounts first; a modal (scrim + content) and a drawer
+    /// mounted after it still paint beneath it.
+    #[test]
+    fn a_topmost_portal_stays_above_later_normal_portals() {
+        use PortalLayer::*;
+        assert_eq!(portal_paint_order(&[Topmost, Normal, Normal, Normal]), vec![1, 2, 3, 0]);
+    }
+
+    /// Without a topmost portal the order is mount order, and topmost
+    /// portals among themselves keep theirs.
+    #[test]
+    fn mount_order_breaks_ties_within_a_layer() {
+        use PortalLayer::*;
+        assert_eq!(portal_paint_order(&[Normal, Normal, Normal]), vec![0, 1, 2]);
+        assert_eq!(portal_paint_order(&[Topmost, Normal, Topmost, Normal]), vec![1, 3, 0, 2]);
+    }
+
+    #[test]
+    fn only_the_topmost_layer_sets_a_z_index() {
+        assert_eq!(PortalLayer::default(), PortalLayer::Normal);
+        assert_eq!(PortalLayer::Normal.root_z_index(), None);
+        assert_eq!(PortalLayer::Topmost.root_z_index(), Some(TOPMOST_PORTAL_Z));
+    }
 }
 
 // =============================================================================

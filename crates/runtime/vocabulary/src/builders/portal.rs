@@ -11,7 +11,7 @@ use std::rc::Rc;
 use runtime_shared::accessibility::AccessibilityProps;
 use runtime_shared::primitives::overlay::BackdropMode;
 use runtime_shared::primitives::portal::{
-    AnchorTarget, ElementAlign, ElementSide, PortalHandle, PortalTarget, ViewportPlacement,
+    AnchorTarget, ElementAlign, ElementSide, PortalHandle, PortalLayer, PortalTarget, ViewportPlacement,
 };
 use runtime_shared::{
     pointer_button, EdgeInsets, Length, PointerEvents, Position, StyleRules, TouchEvent,
@@ -38,12 +38,14 @@ pub fn portal(target: PortalTarget) -> PortalBuilder {
             ref_fill: None,
         },
         children: Vec::new(),
+        layer: PortalLayer::Normal,
     }
 }
 
 pub struct PortalBuilder {
     prim: PortalPrim,
     children: Vec<Element>,
+    layer: PortalLayer,
 }
 
 impl PortalBuilder {
@@ -89,9 +91,33 @@ impl PortalBuilder {
         self
     }
 
-    pub fn build(self) -> Element {
-        item(PrimCell::new(self.prim), self.children)
+    /// The stacking layer ([`PortalLayer`]): `Topmost` keeps this portal
+    /// above every normal portal, including ones mounted after it. It is
+    /// the root's `z_index` ([`TOPMOST_PORTAL_Z`](runtime_shared::primitives::portal::TOPMOST_PORTAL_Z)),
+    /// added to this portal's own `style` (a signal-class style, which
+    /// carries no rules, cannot take it).
+    pub fn layer(mut self, layer: PortalLayer) -> Self {
+        self.layer = layer;
+        self
     }
+
+    pub fn build(self) -> Element {
+        let mut prim = self.prim;
+        if let Some(z) = layer_rules(self.layer) {
+            prim.style = Some(match prim.style.take() {
+                None => StyleProp::Static(Rc::new(z)),
+                Some(style) => match with_unset_rules(style, z) {
+                    Ok(style) | Err(style) => style,
+                },
+            });
+        }
+        item(PrimCell::new(prim), self.children)
+    }
+}
+
+/// The root rules a portal layer adds (`None` for the normal layer).
+fn layer_rules(layer: PortalLayer) -> Option<StyleRules> {
+    layer.root_z_index().map(|z| StyleRules { z_index: Some(z), ..Default::default() })
 }
 
 // ===========================================================================
@@ -111,6 +137,7 @@ pub fn overlay() -> OverlayBuilder {
         content_style: None,
         ref_fill: None,
         click_through: false,
+        layer: PortalLayer::Normal,
     }
 }
 
@@ -124,6 +151,7 @@ pub struct OverlayBuilder {
     content_style: Option<StyleProp>,
     ref_fill: Option<Box<dyn FnOnce(PortalHandle)>>,
     click_through: bool,
+    layer: PortalLayer,
 }
 
 impl OverlayBuilder {
@@ -186,6 +214,14 @@ impl OverlayBuilder {
         self
     }
 
+    /// The stacking layer ([`PortalLayer`]): `Topmost` keeps the overlay
+    /// (its backdrop included) above every normal portal, including ones
+    /// mounted after it — the ToastHost case.
+    pub fn layer(mut self, layer: PortalLayer) -> Self {
+        self.layer = layer;
+        self
+    }
+
     /// Style for the content wrapper view (the layer above the
     /// backdrop that hosts the caller's children).
     pub fn style(mut self, s: impl IntoStyleProp) -> Self {
@@ -209,6 +245,7 @@ impl OverlayBuilder {
             self.content_style,
             self.ref_fill,
             self.click_through,
+            self.layer,
         )
     }
 }
@@ -235,6 +272,7 @@ pub fn anchored_overlay(target: AnchorTarget) -> AnchoredOverlayBuilder {
         trap_focus: false,
         content_style: None,
         ref_fill: None,
+        layer: PortalLayer::Normal,
     }
 }
 
@@ -255,6 +293,7 @@ pub struct AnchoredOverlayBuilder {
     trap_focus: bool,
     content_style: Option<StyleProp>,
     ref_fill: Option<Box<dyn FnOnce(PortalHandle)>>,
+    layer: PortalLayer,
 }
 
 /// The context entry behind [`provide_overlay_insets`].
@@ -357,6 +396,12 @@ impl AnchoredOverlayBuilder {
         self
     }
 
+    /// The stacking layer ([`PortalLayer`]) — see [`OverlayBuilder::layer`].
+    pub fn layer(mut self, layer: PortalLayer) -> Self {
+        self.layer = layer;
+        self
+    }
+
     pub fn build(self) -> Element {
         lower_overlay_portal(
             PortalTarget::Anchor {
@@ -374,6 +419,7 @@ impl AnchoredOverlayBuilder {
             self.content_style,
             self.ref_fill,
             false,
+            self.layer,
         )
     }
 }
@@ -414,22 +460,25 @@ fn pointer_events_rules(pe: PointerEvents) -> StyleProp {
     StyleProp::Static(Rc::new(StyleRules { pointer_events: Some(pe), ..Default::default() }))
 }
 
-/// `style` with `pointer_events: pe` layered on (an unset field only, for
-/// the rule-carrying variants; the override layer for sheets), or `Err`
-/// with `style` back when the variant can't carry an extra rule.
+/// `style` with `pointer_events: pe` layered on — see [`with_unset_rules`].
 fn with_pointer_events(style: StyleProp, pe: PointerEvents) -> Result<StyleProp, StyleProp> {
-    let add = move |r: &StyleRules| {
-        let mut r = r.clone();
-        r.pointer_events.get_or_insert(pe);
-        Rc::new(r)
+    with_unset_rules(style, StyleRules { pointer_events: Some(pe), ..Default::default() })
+}
+
+/// `style` with `extra`'s fields layered on where the style leaves them
+/// unset (for the rule-carrying variants; the override layer for sheets),
+/// or `Err` with `style` back when the variant can't carry an extra rule.
+fn with_unset_rules(style: StyleProp, extra: StyleRules) -> Result<StyleProp, StyleProp> {
+    let add = {
+        let extra = extra.clone();
+        move |r: &StyleRules| Rc::new(extra.clone().merge(r))
     };
-    let only = StyleRules { pointer_events: Some(pe), ..Default::default() };
     Ok(match style {
         StyleProp::Static(r) => StyleProp::Static(add(&r)),
         StyleProp::Dynamic(f) => StyleProp::Dynamic(Box::new(move || add(&f()))),
-        StyleProp::Sheet(app) => StyleProp::Sheet(Box::new(app.with_overrides(only))),
+        StyleProp::Sheet(app) => StyleProp::Sheet(Box::new(app.with_overrides(extra))),
         StyleProp::SheetDynamic(f) => {
-            StyleProp::SheetDynamic(Box::new(move || f().with_overrides(only.clone())))
+            StyleProp::SheetDynamic(Box::new(move || f().with_overrides(extra.clone())))
         }
         StyleProp::Preminted { class, overrides, inline } => StyleProp::Preminted {
             class,
@@ -473,6 +522,7 @@ fn lower_overlay_portal(
     content_style: Option<StyleProp>,
     ref_fill: Option<Box<dyn FnOnce(PortalHandle)>>,
     click_through: bool,
+    layer: PortalLayer,
 ) -> Element {
     // An overlay with no children — every dismiss catcher
     // (`overlay(vec![])` + a `Dismiss` backdrop) — has nothing to hit, and
@@ -481,12 +531,19 @@ fn lower_overlay_portal(
     // wrapper is the whole viewport under `FullScreen`, so it inherits the
     // root's `none` instead.
     let content_pe = (!click_through && !children.is_empty()).then_some(PointerEvents::Auto);
+    // Both roots (the backdrop's and the content's) take no hits and carry
+    // the layer's `z_index`, so a topmost overlay's backdrop stays with it.
+    let root_style = || {
+        let mut rules = layer_rules(layer).unwrap_or_default();
+        rules.pointer_events = Some(PointerEvents::None);
+        StyleProp::Static(Rc::new(rules))
+    };
     let content = item(
         PrimCell::new(PortalPrim {
             target,
             on_dismiss: on_dismiss.clone(),
             trap_focus,
-            style: Some(pointer_events_rules(PointerEvents::None)),
+            style: Some(root_style()),
             a11y: AccessibilityProps::default(),
             ref_fill,
         }),
@@ -502,7 +559,7 @@ fn lower_overlay_portal(
             // portal; a second listener here would dismiss twice.
             on_dismiss: None,
             trap_focus: false,
-            style: Some(pointer_events_rules(PointerEvents::None)),
+            style: Some(root_style()),
             a11y: AccessibilityProps::default(),
             ref_fill: None,
         }),
@@ -730,6 +787,55 @@ mod tests {
         assert!(portals(&overlay().backdrop(BackdropMode::None).build()).0.is_none());
     }
 
+    /// ToastHost drew under every modal and drawer opened after it: portals
+    /// stacked by mount order alone, and the host mounts first. A
+    /// `Topmost` overlay's roots — its backdrop's too — carry
+    /// `TOPMOST_PORTAL_Z`, the `z_index` every backend orders portal roots
+    /// by; a normal overlay's carry none, so mount order still decides
+    /// among them.
+    #[test]
+    fn regression_a_topmost_overlay_carries_the_topmost_z_on_every_root() {
+        use runtime_shared::primitives::portal::TOPMOST_PORTAL_Z;
+        let body = || super::super::view().build();
+        let topmost = overlay().layer(PortalLayer::Topmost).child(body()).build();
+        let (backdrop, content) = portals(&topmost);
+        for portal in backdrop.into_iter().chain([content]) {
+            let rules = static_rules(&portal_prim_of(portal).take().style);
+            assert_eq!(rules.z_index, Some(TOPMOST_PORTAL_Z));
+            assert_eq!(rules.pointer_events, Some(PointerEvents::None), "still takes no hits");
+        }
+        let anchor: runtime_shared::Ref<runtime_shared::ViewHandle> = runtime_shared::Ref::new();
+        let anchored = anchored_overlay(AnchorTarget::from(anchor))
+            .layer(PortalLayer::Topmost)
+            .child(body())
+            .build();
+        assert_eq!(static_rules(&portal_prim_of(portals(&anchored).1).take().style).z_index, Some(TOPMOST_PORTAL_Z));
+
+        let normal = overlay().child(body()).build();
+        let (backdrop, content) = portals(&normal);
+        for portal in backdrop.into_iter().chain([content]) {
+            assert_eq!(static_rules(&portal_prim_of(portal).take().style).z_index, None);
+        }
+    }
+
+    /// A raw `portal().layer(Topmost)` adds the z to its own style and keeps
+    /// the rest of it; without a style it gets one carrying only the z.
+    #[test]
+    fn a_raw_topmost_portal_keeps_its_own_style() {
+        use runtime_shared::primitives::portal::TOPMOST_PORTAL_Z;
+        let styled = portal(PortalTarget::Viewport(ViewportPlacement::Top))
+            .style(StyleProp::Static(Rc::new(StyleRules { opacity: Some(runtime_shared::Tokenized::Literal(0.5)), ..Default::default() })))
+            .layer(PortalLayer::Topmost)
+            .build();
+        let rules = static_rules(&portal_prim_of(&styled).take().style);
+        assert_eq!(rules.z_index, Some(TOPMOST_PORTAL_Z));
+        assert!(rules.opacity.is_some(), "its own rules stay");
+        let bare = portal(PortalTarget::Viewport(ViewportPlacement::Top)).layer(PortalLayer::Topmost).build();
+        assert_eq!(static_rules(&portal_prim_of(&bare).take().style).z_index, Some(TOPMOST_PORTAL_Z));
+        let normal = portal(PortalTarget::Viewport(ViewportPlacement::Top)).build();
+        assert!(portal_prim_of(&normal).take().style.is_none(), "the normal layer adds nothing");
+    }
+
     /// The backdrop pressable's children.
     fn backdrop_children(el: &Element) -> &Vec<Element> {
         let backdrop = portals(el).0.expect("a backdrop portal");
@@ -750,7 +856,7 @@ mod tests {
     #[test]
     fn backdrop_style_paints_a_layer_inside_the_backdrop() {
         let el = overlay()
-            .backdrop_style(StyleProp::Static(Rc::new(StyleRules { opacity: Some(0.5.into()), ..Default::default() })))
+            .backdrop_style(StyleProp::Static(Rc::new(StyleRules { opacity: Some(runtime_shared::Tokenized::Literal(0.5)), ..Default::default() })))
             .on_dismiss(|| {})
             .build();
         let kids = backdrop_children(&el);

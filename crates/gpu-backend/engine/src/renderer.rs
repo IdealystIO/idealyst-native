@@ -687,6 +687,10 @@ impl Renderer {
         // (added last) wins against under-screen header taps.
         host.header_hits.borrow_mut().extend(drawer_scrim_hits);
 
+        // Portals paint by their root's `z_index`, ties in mount order — a
+        // `PortalLayer::Topmost` portal (`TOPMOST_PORTAL_Z`) above the
+        // normal ones whenever they mounted, as on every other backend.
+        crate::node::sort_into_paint_order(&mut deferred_overlays, |(n, _)| n);
         for (overlay_node, _) in &deferred_overlays {
             walk_overlay(
                 &backend,

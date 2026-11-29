@@ -2853,6 +2853,12 @@ impl LinuxBackend {
         }
         if let Some(pid) = restack {
             self.reorder_siblings(pid);
+        } else if z_changed && self.portal_roots.contains(&id) {
+            // A portal container has no tracked parent: it stacks among the
+            // window overlay's portals.
+            if let Some(st) = self.nodes.get(&id) {
+                portal::set_z(&st.widget, z);
+            }
         } else if z_changed {
             virtualizer::cell_z_changed(id, z);
         }
