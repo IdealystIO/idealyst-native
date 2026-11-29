@@ -1515,6 +1515,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **An email can carry extra headers** (`email` major: `Email` has a new public field, `headers`).
+  `Email::header(name, value)` adds a message header, such as the RFC 8058 one-click unsubscribe
+  pair (`List-Unsubscribe`, `List-Unsubscribe-Post: List-Unsubscribe=One-Click`) Gmail and Yahoo
+  require of bulk senders. The memory provider keeps them on each captured message
+  (`Email::header_value`), and SES sends them in the simple message's `Headers` list; a message
+  without headers sends as before. `email::send` refuses a header with a CR or LF (or any other
+  byte outside printable ASCII) in its name or value, one over the length limits, and one the crate
+  or SES sets itself (`From`, `To`, `Subject`, `Content-Type`, `MIME-Version`, …; see
+  `email::RESERVED_HEADERS`). The `ses` feature needs `aws-sdk-sesv2` 1.123 or later.
+
 - **A swap navigator can keep a back history** (`runtime-vocabulary` minor, `swap-navigator`
   minor, `runtime-shared` minor). `swap_navigator(..).back_history(true)` (`SwapBuilder::back_history`)
   remembers the screen each selection leaves, and Back returns to it: Android's Back button and

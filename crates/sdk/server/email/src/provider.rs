@@ -7,9 +7,11 @@ use async_trait::async_trait;
 /// shared behind an `Arc` across every send.
 ///
 /// Implementors handle only transport — validation (recipient present,
-/// subject non-empty, a body part exists, a sender is resolvable) is done once
-/// in [`crate::send`] before dispatch, so a provider's `send` can assume a
-/// well-formed [`Email`] whose `from` is already filled in.
+/// subject non-empty, a body part exists, a sender is resolvable, headers
+/// pass [`Email::validate_headers`]) is done once in [`crate::send`] before
+/// dispatch, so a provider's `send` can assume a well-formed [`Email`] whose
+/// `from` is already filled in. A provider must pass every entry of
+/// [`Email::headers`] through to the delivered message.
 #[async_trait]
 pub trait EmailProvider: Send + Sync {
     /// Deliver `email`. `email.from` is guaranteed `Some` (resolved from the

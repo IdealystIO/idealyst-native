@@ -29,7 +29,8 @@ pub fn configured_provider() -> Option<Arc<dyn EmailProvider>> {
 /// Validates the message and resolves its sender first: if `email.from` is
 /// `None` it's filled from the provider's [`EmailProvider::default_from`].
 /// Fails with [`EmailError::Invalid`] if there's no recipient, no resolvable
-/// sender, or no body part; with [`EmailError::NotConfigured`] if no provider
+/// sender, no body part, or a header that breaks the rules on
+/// [`Email::header`]; with [`EmailError::NotConfigured`] if no provider
 /// was installed.
 pub async fn send(mut email: Email) -> Result<EmailId, EmailError> {
     let provider = configured_provider().ok_or(EmailError::NotConfigured)?;
@@ -51,6 +52,7 @@ pub async fn send(mut email: Email) -> Result<EmailId, EmailError> {
             "no body: set `.html(...)`, `.text(...)`, or `.template(...)`".into(),
         ));
     }
+    email.validate_headers()?;
 
     provider.send(&email).await
 }

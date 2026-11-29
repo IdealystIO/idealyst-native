@@ -62,7 +62,7 @@ async-trait = "0.1"
 
 # SES provider deps (behind `ses`).
 aws-config = { version = "1", optional = true }
-aws-sdk-sesv2 = { version = "1", optional = true }
+aws-sdk-sesv2 = { version = "1.123", optional = true }
 tokio = { version = "1", features = ["rt"], optional = true }
 
 [dev-dependencies]

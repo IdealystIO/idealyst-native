@@ -4,7 +4,9 @@
 //! message in a shared buffer you can inspect. That makes it the right
 //! provider for local development (see what your app *would* send), for the
 //! test suite (assert on the composed message), and for a preview server that
-//! renders the captured HTML.
+//! renders the captured HTML. Captured messages keep their extra headers
+//! ([`Email::headers`], [`Email::header_value`]), so a test can assert that a
+//! send carried `List-Unsubscribe`.
 
 use crate::{Email, EmailError, EmailId, EmailProvider, Mailbox};
 use async_trait::async_trait;
@@ -50,6 +52,9 @@ impl MemoryProvider {
 #[async_trait]
 impl EmailProvider for MemoryProvider {
     async fn send(&self, email: &Email) -> Result<EmailId, EmailError> {
+        // Refuse what a real provider would, even when called directly
+        // rather than through `crate::send`.
+        email.validate_headers()?;
         let mut counter = self.counter.lock().unwrap();
         *counter += 1;
         let id = EmailId(format!("mem-{counter}"));
