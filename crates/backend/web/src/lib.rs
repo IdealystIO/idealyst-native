@@ -69,6 +69,8 @@ mod tests;
 mod table_layout_tests;
 #[cfg(test)]
 mod portal_layer_tests;
+#[cfg(test)]
+mod header_layout_tests;
 #[cfg(feature = "async-driver")]
 pub mod async_executor;
 mod assets;

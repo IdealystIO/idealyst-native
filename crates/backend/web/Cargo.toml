@@ -137,3 +137,7 @@ idea-theme = { workspace = true }
 # `src/table_layout_tests.rs`: idea-ui tables laid out by a real browser,
 # which needs the table SDK's web handlers registered.
 table = { workspace = true }
+# `src/header_layout_tests.rs`: idea-ui-layout's PageHeader laid out by a
+# real browser at a phone's width.
+idea-ui-layout = { workspace = true }
+icons-lucide = { workspace = true }

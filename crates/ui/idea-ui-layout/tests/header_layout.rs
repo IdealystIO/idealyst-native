@@ -1,0 +1,75 @@
+//! Real layout of a `PageHeader` row (`tests/common`: host-mock tree
+//! mirrored into Taffy) at a phone's width and a desktop's.
+
+mod common;
+
+use std::rc::Rc;
+
+use common::{lay_out, Laid};
+use idea_ui_layout::{layout_labels, Action, PageHeader};
+use runtime_core::ui;
+use runtime_layout::Frame;
+
+const PHONE: f32 = 390.0;
+
+fn noop() -> Rc<dyn Fn()> {
+    Rc::new(|| {})
+}
+
+/// The frame of the pressable whose accessible name is `label`.
+fn pressable(laid: &Laid, label: &str) -> Frame {
+    let node = laid
+        .h
+        .shared
+        .a11y
+        .borrow()
+        .iter()
+        .find(|(_, (props, _))| props.label.as_deref() == Some(label))
+        .map(|(n, _)| *n)
+        .unwrap_or_else(|| panic!("no control named {label:?}:\n{}", laid.h.tree(laid.root)));
+    laid.frames[&node]
+}
+
+/// The title frame.
+fn title(laid: &Laid, text: &str) -> Frame {
+    laid.frame(&format!("text \"{text}"))
+}
+
+/// The reported crumb, with the rest of a header row that held it: more
+/// title than a 390 px row has room for beside two glyph buttons.
+const LONG: &str = "US Customs Invoice (USMCA) for shipment 4471";
+
+/// On a phone a long title truncates and the header's buttons keep their
+/// size. The reported squeeze (the primary's glyph at about 26 of 34 px,
+/// CrewForge) is a browser's flex sizing of a `<button>`, which a Taffy
+/// row does not reproduce; backend-web's
+/// `regression_a_long_title_does_not_squeeze_the_phone_header_buttons` is
+/// the regression test. This one holds the native layout to the same
+/// outcome.
+#[test]
+fn a_long_title_truncates_and_the_header_buttons_keep_their_size() {
+    let laid = lay_out(PHONE, 800.0, || {
+        ui! {
+            PageHeader(
+                title = LONG.to_string(),
+                actions = vec![
+                    Action::new("Add line", noop()).icon(icons_lucide::PLUS).primary(),
+                    Action::new("Export", noop()).icon(icons_lucide::DOWNLOAD),
+                ],
+                menu = vec![Action::new("Archive", noop())],
+            )
+        }
+    });
+    let primary = pressable(&laid, "Add line");
+    let more = pressable(&laid, &layout_labels().more_actions);
+    assert!(
+        (primary.width - more.width).abs() < 0.5 && (primary.height - more.height).abs() < 0.5,
+        "the primary's glyph is the ⋮'s size: {primary:?} vs {more:?}\n{}",
+        laid.h.tree(laid.root)
+    );
+    assert!(primary.width >= primary.height - 0.5, "the glyph button is not squeezed narrow: {primary:?}");
+    let t = title(&laid, LONG);
+    assert!(t.x + t.width <= primary.x + 0.5, "the title ends before the buttons: {t:?} / {primary:?}");
+    assert!(t.width < LONG.chars().count() as f32 * common::CHAR_ADVANCE, "the title is the one that gave: {t:?}");
+    assert!(more.x + more.width <= PHONE + 0.5, "the ⋮ stays inside the row");
+}

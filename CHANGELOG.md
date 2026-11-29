@@ -4084,6 +4084,11 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A long page title no longer squeezes the header's buttons** (`idea-ui-layout` patch). A flex
+  row shrinks its items together, so on a phone a long title (a trail's last crumb) squeezed the
+  primary's glyph button to its content's width (26 of 32 px) beside the ⋮. A `PageHeader`'s verbs
+  now sit in one seat that keeps its size, at every width; the title truncates instead.
+
 - **Toasts show above modals and drawers** (`idea-ui` patch). Portals stacked by mount order and
   `ToastHost` mounts first, so a modal's scrim dimmed a toast pushed while it was open (and it
   could not be dismissed) and a drawer hid it. The host's overlay is in the topmost portal layer

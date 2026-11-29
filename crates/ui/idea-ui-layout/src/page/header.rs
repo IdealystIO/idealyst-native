@@ -128,6 +128,8 @@ impl Default for PageHeaderProps {
 ///   phone the primary is its glyph alone and every other verb folds
 ///   into ONE ⋮ with the record's menu. A label is never shortened.
 /// - The `status` and `trailing` slots are drawn from 640 up.
+/// - The verbs (buttons, glyphs, ⋮) keep their size. When the row is too
+///   narrow, the title truncates; nothing else gives.
 ///
 /// The menus are [`ActionMenu`]s, so on a phone they open as action
 /// sheets.
@@ -172,6 +174,10 @@ pub fn PageHeader(props: PageHeaderProps) -> Element {
     // stopped a gap short of the gutter, off the toolbar's edge).
     let folded_menu: Option<Vec<Action>> = (!folded.is_empty()).then_some(folded);
     let record_menu: Option<Vec<Action>> = (!menu.is_empty()).then(|| menu.clone());
+    // Each form's verb seat, `None` when it would be empty (an empty seat
+    // still takes the row's gap).
+    let phone_verbs = (primary.is_some() || folded_menu.is_some()).then(|| (primary.clone(), folded_menu));
+    let wide_verbs = (primary.is_some() || !others.is_empty()).then(|| (others, primary));
     ui! {
         view(style = HeaderRow()) {
             if let Some(leading) = leading {
@@ -194,19 +200,20 @@ pub fn PageHeader(props: PageHeaderProps) -> Element {
             }
             // The two forms hold different elements, so they are a
             // `match`; it lives here so no screen writes one.
+            // The verbs sit in a seat that never shrinks (`HeaderVerbs`):
+            // the title is the one that gives.
             match is_phone() {
                 true => {
                     Spacer()
-                    if let Some(a) = primary.clone() {
-                        HeaderPrimary(action = a, compact = true)
-                    }
-                    if let Some(actions) = folded_menu.clone() {
-                        ActionMenu(actions = actions, size = IconButtonSize::Md)
+                    if let Some((primary, menu)) = phone_verbs.clone() {
+                        PhoneVerbs(primary = primary, menu = menu)
                     }
                 }
                 false => {
                     if let Some(actions) = record_menu.clone() {
-                        ActionMenu(actions = actions, size = IconButtonSize::Md)
+                        view(style = HeaderVerbs()) {
+                            ActionMenu(actions = actions, size = IconButtonSize::Md)
+                        }
                     }
                     if let Some(build) = status.0.clone() {
                         { build() }
@@ -215,20 +222,8 @@ pub fn PageHeader(props: PageHeaderProps) -> Element {
                     if let Some(build) = trailing.0.clone() {
                         { build() }
                     }
-                    for a in others.iter(), key = a.label.clone() {
-                        Button(
-                            label = a.label.clone(),
-                            on_click = a.on_press.clone(),
-                            tone = a.tone.clone().unwrap_or_else(|| tone::Neutral.into()),
-                            variant = variant::Outlined,
-                            loading = a.busy_now(),
-                            disabled = a.disabled_now(),
-                            leading_icon = a.icon,
-                            test_id = a.test_id,
-                        )
-                    }
-                    if let Some(a) = primary.clone() {
-                        HeaderPrimary(action = a, compact = false)
+                    if let Some((others, primary)) = wide_verbs.clone() {
+                        WideVerbs(others = others, primary = primary)
                     }
                 }
             }
@@ -428,6 +423,79 @@ fn HeaderCrumb(props: &HeaderCrumbProps) -> Element {
 
 #[runtime_core::props]
 #[derive(IdealystSchema, Default)]
+struct PhoneVerbsProps {
+    /// The screen's primary verb.
+    #[prop(static)]
+    pub primary: Option<Action>,
+    /// The ⋮'s entries; `None` draws no ⋮.
+    #[prop(static)]
+    pub menu: Option<Vec<Action>>,
+}
+
+/// A phone header's verbs: the primary's glyph and the ⋮, in one seat
+/// that never shrinks.
+///
+/// ```ignore
+/// PhoneVerbs(primary = Some(add), menu = Some(folded))
+/// ```
+#[component]
+fn PhoneVerbs(props: &PhoneVerbsProps) -> Element {
+    let (primary, menu) = (props.primary.clone(), props.menu.clone());
+    ui! {
+        view(style = HeaderVerbs()) {
+            if let Some(a) = primary.clone() {
+                HeaderPrimary(action = a, compact = true)
+            }
+            if let Some(actions) = menu.clone() {
+                ActionMenu(actions = actions, size = IconButtonSize::Md)
+            }
+        }
+    }
+}
+
+#[runtime_core::props]
+#[derive(IdealystSchema, Default)]
+struct WideVerbsProps {
+    /// The labelled verbs before the primary.
+    #[prop(static)]
+    pub others: Vec<Action>,
+    /// The screen's primary verb, last.
+    #[prop(static)]
+    pub primary: Option<Action>,
+}
+
+/// A wide header's verbs: labelled buttons, the primary last, in one seat
+/// that never shrinks.
+///
+/// ```ignore
+/// WideVerbs(others = others, primary = Some(add))
+/// ```
+#[component]
+fn WideVerbs(props: &WideVerbsProps) -> Element {
+    let (others, primary) = (props.others.clone(), props.primary.clone());
+    ui! {
+        view(style = HeaderVerbs()) {
+            for a in others.iter(), key = a.label.clone() {
+                Button(
+                    label = a.label.clone(),
+                    on_click = a.on_press.clone(),
+                    tone = a.tone.clone().unwrap_or_else(|| tone::Neutral.into()),
+                    variant = variant::Outlined,
+                    loading = a.busy_now(),
+                    disabled = a.disabled_now(),
+                    leading_icon = a.icon,
+                    test_id = a.test_id,
+                )
+            }
+            if let Some(a) = primary.clone() {
+                HeaderPrimary(action = a, compact = false)
+            }
+        }
+    }
+}
+
+#[runtime_core::props]
+#[derive(IdealystSchema, Default)]
 struct HeaderPrimaryProps {
     /// The screen's primary verb.
     #[prop(static)]
@@ -509,6 +577,21 @@ stylesheet! {
         breakpoint lg(t) {
             padding_left: LayoutTheme::tokens().gutter.desktop(),
             padding_right: LayoutTheme::tokens().gutter.desktop(),
+        }
+    }
+}
+
+stylesheet! {
+    // The header's verbs, side by side at the row's gap, at their own
+    // size: a row too narrow for the title and the buttons truncates the
+    // title instead of squeezing a button (a phone's glyph button shrank
+    // to 26 of its 34 px beside a long crumb).
+    HeaderVerbs<idea_ui::IdeaThemeRef> {
+        base(t) {
+            flex_direction: FlexDirection::Row,
+            align_items: AlignItems::Center,
+            gap: t.spacing.sm(),
+            flex_shrink: 0.0,
         }
     }
 }

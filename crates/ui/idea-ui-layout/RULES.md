@@ -314,6 +314,7 @@ primary act is.
 - Tablet, desktop: labelled buttons, the primary last.
 - Phone: the primary as its glyph alone. Every other verb folds into
   ONE ⋮. The primary never folds.
+- The buttons keep their size; a title too long for the row truncates.
 - A verb collapses to its glyph or moves into the menu whole. Its label
   is never shortened: a short label is a second piece of copy and reads
   as a different verb.
