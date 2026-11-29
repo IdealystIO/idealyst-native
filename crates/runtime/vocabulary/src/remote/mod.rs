@@ -100,7 +100,9 @@ pub mod wasm;
 ///   `placeholder_color`.
 /// - 16: [`Node::TextInput`] carries `content_sensitivity`.
 /// - 17: [`Node::TextInput`] carries `return_key`.
-pub const CODEC_VERSION: u32 = 17;
+/// - 18: [`Node::SwapNavigator`] carries `back_history`, and its
+///   `WireSwapNav` carries `can_go_back` and `back`.
+pub const CODEC_VERSION: u32 = 18;
 
 /// A bundle-side callback id. Local to one bundle: a host serving several
 /// bundles holds one [`host::Link`] per bundle.
