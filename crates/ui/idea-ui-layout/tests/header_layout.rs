@@ -6,11 +6,12 @@ mod common;
 use std::rc::Rc;
 
 use common::{lay_out, Laid};
-use idea_ui_layout::{layout_labels, Action, PageHeader};
-use runtime_core::ui;
+use idea_ui_layout::{layout_labels, Action, PageHeader, HEADER_MAX_KEPT_ON_PHONE};
+use runtime_core::{ui, Element};
 use runtime_layout::Frame;
 
 const PHONE: f32 = 390.0;
+const DESKTOP: f32 = 1440.0;
 
 fn noop() -> Rc<dyn Fn()> {
     Rc::new(|| {})
@@ -28,6 +29,10 @@ fn pressable(laid: &Laid, label: &str) -> Frame {
         .map(|(n, _)| *n)
         .unwrap_or_else(|| panic!("no control named {label:?}:\n{}", laid.h.tree(laid.root)));
     laid.frames[&node]
+}
+
+fn has_control(laid: &Laid, label: &str) -> bool {
+    laid.h.shared.a11y.borrow().values().any(|(props, _)| props.label.as_deref() == Some(label))
 }
 
 /// The title frame.
@@ -72,4 +77,63 @@ fn a_long_title_truncates_and_the_header_buttons_keep_their_size() {
     assert!(t.x + t.width <= primary.x + 0.5, "the title ends before the buttons: {t:?} / {primary:?}");
     assert!(t.width < LONG.chars().count() as f32 * common::CHAR_ADVANCE, "the title is the one that gave: {t:?}");
     assert!(more.x + more.width <= PHONE + 0.5, "the ⋮ stays inside the row");
+}
+
+fn search_header() -> Element {
+    ui! {
+        PageHeader(
+            title = "Tasks".to_string(),
+            actions = vec![
+                Action::new("Search", noop()).icon(icons_lucide::SEARCH).keep_on_phone(),
+                Action::new("Add task", noop()).icon(icons_lucide::PLUS).primary(),
+                Action::new("Export", noop()).icon(icons_lucide::DOWNLOAD),
+            ],
+        )
+    }
+}
+
+/// LumiTask: a kept verb stays on a phone as its glyph, before the
+/// primary, the ⋮ last; it is not also in the ⋮.
+#[test]
+fn a_kept_verb_is_a_glyph_before_the_primary_on_a_phone() {
+    let laid = lay_out(PHONE, 800.0, search_header);
+    let search = pressable(&laid, "Search");
+    let primary = pressable(&laid, "Add task");
+    let more = pressable(&laid, &layout_labels().more_actions);
+    assert!(search.x + search.width <= primary.x + 0.5 && primary.x + primary.width <= more.x + 0.5, "Search, +, ⋮");
+    assert!((search.width - more.width).abs() < 0.5, "a glyph button: {search:?} vs {more:?}");
+    assert!(laid.find("text \"Search").is_none(), "the glyph alone, no label");
+}
+
+/// Wide layouts are unchanged: the kept verb is a labelled button like
+/// the rest.
+#[test]
+fn a_kept_verb_is_a_labelled_button_on_a_wide_header() {
+    let laid = lay_out(DESKTOP, 800.0, search_header);
+    assert!(laid.find("text \"Search").is_some(), "labelled:\n{}", laid.h.tree(laid.root));
+    assert!(laid.find("text \"Export").is_some());
+    assert!(laid.find("text \"Add task").is_some());
+}
+
+/// Past the cap, and without an icon, a verb asked to stay folds into
+/// the ⋮ as before.
+#[test]
+fn kept_verbs_past_the_cap_or_without_a_glyph_fold() {
+    assert_eq!(HEADER_MAX_KEPT_ON_PHONE, 1);
+    let laid = lay_out(PHONE, 800.0, || {
+        ui! {
+            PageHeader(
+                title = "Tasks".to_string(),
+                actions = vec![
+                    Action::new("Filter", noop()).keep_on_phone(),
+                    Action::new("Search", noop()).icon(icons_lucide::SEARCH).keep_on_phone(),
+                    Action::new("Sort", noop()).icon(icons_lucide::ARROW_LEFT).keep_on_phone(),
+                ],
+            )
+        }
+    });
+    assert!(has_control(&laid, "Search"), "the first kept verb with a glyph stays");
+    assert!(!has_control(&laid, "Filter"), "no glyph: it folds");
+    assert!(!has_control(&laid, "Sort"), "past the cap: it folds");
+    assert!(has_control(&laid, &layout_labels().more_actions), "into the ⋮");
 }

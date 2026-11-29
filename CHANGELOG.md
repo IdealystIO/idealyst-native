@@ -1503,6 +1503,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **A header verb can stay on a phone** (`idea-ui-layout` minor). `Action::keep_on_phone()` keeps
+  a verb in a phone `PageHeader`'s row as its glyph, before the primary (`Search  (+)  ⋮`),
+  instead of folding it into the ⋮. It needs an `icon` (without one it folds as before), and a
+  header keeps at most `HEADER_MAX_KEPT_ON_PHONE` (1) so the title keeps room; the rest fold.
+  Wide headers are unchanged. `HEADER_MAX_ACTIONS` is now exported from the crate root too.
+
 - **A portal can stack above every other overlay** (`runtime-shared` minor, `runtime-vocabulary`
   minor; `backend-windows`, `backend-linux` and `render-wgpu` patch). `PortalLayer::Topmost` on
   `portal()`, `overlay()` and `anchored_overlay()` (`.layer(…)`) gives the portal's root

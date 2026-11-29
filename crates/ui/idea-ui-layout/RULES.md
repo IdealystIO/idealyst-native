@@ -313,7 +313,10 @@ primary act is.
 
 - Tablet, desktop: labelled buttons, the primary last.
 - Phone: the primary as its glyph alone. Every other verb folds into
-  ONE ⋮. The primary never folds.
+  ONE ⋮. The primary never folds. One verb the phone screen needs at a
+  thumb's reach (Search) may stay as its glyph before the primary
+  (`Action::keep_on_phone`, with an icon); one at most, so the title
+  keeps room. Order: kept glyph, primary, ⋮.
 - The buttons keep their size; a title too long for the row truncates.
 - A verb collapses to its glyph or moves into the menu whole. Its label
   is never shortened: a short label is a second piece of copy and reads

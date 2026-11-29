@@ -22,6 +22,12 @@ use crate::LayoutTheme;
 /// means the screen has not decided what its primary act is.
 pub const HEADER_MAX_ACTIONS: usize = 3;
 
+/// The most verbs a phone header keeps in its row as glyphs beside the
+/// primary ([`Action::keep_on_phone`]). One: with a back arrow, the kept
+/// glyph, the primary and the ⋮ a 390 px row still leaves the title about
+/// half its width; a second kept glyph would leave it a third.
+pub const HEADER_MAX_KEPT_ON_PHONE: usize = 1;
+
 /// The header row's least height, so a header with no action is as tall
 /// as one with a button and the body does not shift between screens.
 const HEADER_MIN_HEIGHT: f32 = 48.0;
@@ -117,8 +123,8 @@ impl Default for PageHeaderProps {
 /// them and the header arranges them for the width.
 ///
 /// ```text
-/// wide   [leading] [nav] Title  ⋮ [status]            [trailing] [Export] [Add heading]
-/// phone  [leading] [nav] Title                                             (+)  ⋮
+/// wide   [leading] [nav] Title  ⋮ [status]   [trailing] [Search] [Export] [Add heading]
+/// phone  [leading] [nav] Title                                           🔍  (+)  ⋮
 /// ```
 ///
 /// - What goes in a slot is the app's. The header decides only where
@@ -126,7 +132,10 @@ impl Default for PageHeaderProps {
 ///   title gives ground first.
 /// - The verbs are labelled buttons from 640 up, the primary last. On a
 ///   phone the primary is its glyph alone and every other verb folds
-///   into ONE ⋮ with the record's menu. A label is never shortened.
+///   into ONE ⋮ with the record's menu — except a verb marked
+///   [`keep_on_phone`](Action::keep_on_phone) (and given an icon), which
+///   stays as its glyph before the primary, at most
+///   [`HEADER_MAX_KEPT_ON_PHONE`]. A label is never shortened.
 /// - The `status` and `trailing` slots are drawn from 640 up.
 /// - The verbs (buttons, glyphs, ⋮) keep their size. When the row is too
 ///   narrow, the title truncates; nothing else gives.
@@ -166,9 +175,10 @@ pub fn PageHeader(props: PageHeaderProps) -> Element {
     let menu = props.menu;
     let primary: Option<Action> = props.actions.iter().find(|a| a.primary).cloned();
     let others: Vec<Action> = props.actions.iter().filter(|a| !a.primary).cloned().collect();
-    // The phone's one menu: the verbs that lost their button, then what
-    // the record's menu holds.
-    let folded: Vec<Action> = others.iter().chain(menu.iter()).cloned().collect();
+    // On a phone: the verbs that stay as glyphs (the first ones asked for,
+    // with an icon, up to the cap), then the phone's one menu — the verbs
+    // that lost their button, then what the record's menu holds.
+    let (kept, folded) = phone_split(&others, &menu);
     // An empty menu is left out, not drawn empty: even with no trigger it
     // is a node in the row, which takes the row's gap (the primary then
     // stopped a gap short of the gutter, off the toolbar's edge).
@@ -176,7 +186,8 @@ pub fn PageHeader(props: PageHeaderProps) -> Element {
     let record_menu: Option<Vec<Action>> = (!menu.is_empty()).then(|| menu.clone());
     // Each form's verb seat, `None` when it would be empty (an empty seat
     // still takes the row's gap).
-    let phone_verbs = (primary.is_some() || folded_menu.is_some()).then(|| (primary.clone(), folded_menu));
+    let phone_verbs = (primary.is_some() || folded_menu.is_some() || !kept.is_empty())
+        .then(|| (kept, primary.clone(), folded_menu));
     let wide_verbs = (primary.is_some() || !others.is_empty()).then(|| (others, primary));
     ui! {
         view(style = HeaderRow()) {
@@ -205,8 +216,8 @@ pub fn PageHeader(props: PageHeaderProps) -> Element {
             match is_phone() {
                 true => {
                     Spacer()
-                    if let Some((primary, menu)) = phone_verbs.clone() {
-                        PhoneVerbs(primary = primary, menu = menu)
+                    if let Some((kept, primary, menu)) = phone_verbs.clone() {
+                        PhoneVerbs(kept = kept, primary = primary, menu = menu)
                     }
                 }
                 false => {
@@ -424,6 +435,9 @@ fn HeaderCrumb(props: &HeaderCrumbProps) -> Element {
 #[runtime_core::props]
 #[derive(IdealystSchema, Default)]
 struct PhoneVerbsProps {
+    /// The verbs kept as glyphs, before the primary.
+    #[prop(static)]
+    pub kept: Vec<Action>,
     /// The screen's primary verb.
     #[prop(static)]
     pub primary: Option<Action>,
@@ -432,17 +446,20 @@ struct PhoneVerbsProps {
     pub menu: Option<Vec<Action>>,
 }
 
-/// A phone header's verbs: the primary's glyph and the ⋮, in one seat
-/// that never shrinks.
+/// A phone header's verbs: the kept glyphs, the primary's glyph, the ⋮,
+/// in one seat that never shrinks.
 ///
 /// ```ignore
-/// PhoneVerbs(primary = Some(add), menu = Some(folded))
+/// PhoneVerbs(kept = kept, primary = Some(add), menu = Some(folded))
 /// ```
 #[component]
 fn PhoneVerbs(props: &PhoneVerbsProps) -> Element {
-    let (primary, menu) = (props.primary.clone(), props.menu.clone());
+    let (kept, primary, menu) = (props.kept.clone(), props.primary.clone(), props.menu.clone());
     ui! {
         view(style = HeaderVerbs()) {
+            for a in kept.iter(), key = a.label.clone() {
+                HeaderKept(action = a.clone())
+            }
             if let Some(a) = primary.clone() {
                 HeaderPrimary(action = a, compact = true)
             }
@@ -491,6 +508,55 @@ fn WideVerbs(props: &WideVerbsProps) -> Element {
                 HeaderPrimary(action = a, compact = false)
             }
         }
+    }
+}
+
+/// A phone header's verbs that keep a glyph button (the first
+/// [`HEADER_MAX_KEPT_ON_PHONE`] of `others` marked
+/// [`keep_on_phone`](Action::keep_on_phone) that have an icon), and the
+/// ⋮'s entries: every other verb in order, then the record's menu.
+fn phone_split(others: &[Action], menu: &[Action]) -> (Vec<Action>, Vec<Action>) {
+    let mut kept = Vec::new();
+    let mut folded = Vec::new();
+    for a in others {
+        if a.keep_on_phone && a.icon.is_some() && kept.len() < HEADER_MAX_KEPT_ON_PHONE {
+            kept.push(a.clone());
+        } else {
+            folded.push(a.clone());
+        }
+    }
+    folded.extend(menu.iter().cloned());
+    (kept, folded)
+}
+
+#[runtime_core::props]
+#[derive(IdealystSchema, Default)]
+struct HeaderKeptProps {
+    /// The verb kept on a phone.
+    #[prop(static)]
+    pub action: Action,
+}
+
+/// A verb a phone header keeps in its row: its glyph alone, unfilled, as
+/// the ⋮ beside it is, named by its label.
+///
+/// ```ignore
+/// HeaderKept(action = search)
+/// ```
+#[component]
+fn HeaderKept(props: &HeaderKeptProps) -> Element {
+    let a = props.action.clone();
+    ui! {
+        IconButton(
+            icon = a.icon,
+            on_click = a.on_press.clone(),
+            tone = a.tone.clone().unwrap_or_else(|| tone::Neutral.into()),
+            variant = variant::Ghost,
+            size = IconButtonSize::Md,
+            disabled = a.disabled_now(),
+            label = Some(a.label.clone()),
+            test_id = a.test_id,
+        )
     }
 }
 

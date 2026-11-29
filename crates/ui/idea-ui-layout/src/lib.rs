@@ -91,6 +91,7 @@ pub use overlay::{
 };
 pub use page::{
     HeaderBackButton, HeaderBackButtonProps, HeaderTrail, HeaderTrailProps, HeaderWayBack, HeaderWayBackProps, WayBack,
+    HEADER_MAX_ACTIONS, HEADER_MAX_KEPT_ON_PHONE,
 };
 pub use page::{Page, PageFrame, PageHeader, PageHeaderProps, PageProps, PageVariant, PinnedPane, PinnedPaneProps};
 pub use slot::{OptionalSlot, Slot};

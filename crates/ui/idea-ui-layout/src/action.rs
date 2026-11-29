@@ -23,6 +23,7 @@ pub struct Action {
     pub(crate) icon: Option<IconData>,
     pub(crate) on_press: Rc<dyn Fn()>,
     pub(crate) primary: bool,
+    pub(crate) keep_on_phone: bool,
     pub(crate) tone: Option<ToneRef>,
     pub(crate) busy: Option<Reactive<bool>>,
     pub(crate) disabled: Option<Reactive<bool>>,
@@ -37,6 +38,7 @@ impl Action {
             icon: None,
             on_press,
             primary: false,
+            keep_on_phone: false,
             tone: None,
             busy: None,
             disabled: None,
@@ -54,6 +56,18 @@ impl Action {
     /// The screen's one filled verb (rule `header-actions`).
     pub fn primary(mut self) -> Self {
         self.primary = true;
+        self
+    }
+
+    /// On a phone, keep this verb in a [`PageHeader`](crate::PageHeader)'s
+    /// row as its glyph alone, before the primary, instead of folding it
+    /// into the ⋮ (Search beside +). It needs an [`icon`](Self::icon):
+    /// without one it folds as any other verb does. A header keeps at most
+    /// [`HEADER_MAX_KEPT_ON_PHONE`](crate::HEADER_MAX_KEPT_ON_PHONE) so the
+    /// title keeps room; the rest fold. Wide layouts draw it as a labelled
+    /// button like the others.
+    pub fn keep_on_phone(mut self) -> Self {
+        self.keep_on_phone = true;
         self
     }
 

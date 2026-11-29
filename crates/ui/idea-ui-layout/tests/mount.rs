@@ -99,6 +99,30 @@ fn a_phone_header_collapses_its_primary_and_folds_the_rest_into_one_sheet() {
     assert!(!open.contains("\"Add heading\""), "the primary never folds into the menu:\n{open}");
 }
 
+/// A verb kept on a phone is not also in the ⋮; the verbs that fold are.
+#[test]
+fn a_kept_verb_is_not_in_the_phone_menu() {
+    let m = mount_at(PHONE, || {
+        ui! {
+            PageHeader(
+                title = "Tasks".to_string(),
+                actions = vec![
+                    Action::new("Search", noop()).icon(icons_lucide::SEARCH).keep_on_phone(),
+                    Action::new("Add task", noop()).icon(GLYPH).primary(),
+                    Action::new("Export", noop()),
+                ],
+            )
+        }
+    });
+    let _ = m.log();
+    // Pressable 0 is the kept Search glyph, 1 the primary, 2 the ⋮.
+    (m.h.press_handler(2))();
+    m.h.flush();
+    let open = m.log();
+    assert!(open.contains("\"Export\""), "the folded verb is in the menu:\n{open}");
+    assert!(!open.contains("\"Search\""), "the kept verb is not:\n{open}");
+}
+
 #[test]
 fn a_wide_header_labels_its_verbs_and_keeps_the_record_menu_anchored() {
     for width in [TABLET, DESKTOP] {
