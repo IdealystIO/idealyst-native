@@ -14,7 +14,8 @@ license.workspace = true
 # - **iOS / Android**: `usvg` parses to a normalized tree; we then
 #   walk that tree and emit *native vector primitives* — UIBezierPath
 #   + CGContext on iOS, `android.graphics.Path` + `Canvas` recorded
-#   into a `Picture` on Android. No rasterization step. The view's
+#   into a `Picture` on Android. No rasterization step, outside a
+#   filter's blurred layers (src/filter.rs blurs those). The view's
 #   `drawRect:` / `PictureDrawable.draw(canvas)` re-runs at the
 #   layout-time pixel resolution, so the output stays crisp at any
 #   scale and through transform animations.
@@ -39,16 +40,13 @@ license.workspace = true
 #   code (fetch bytes via the standard image pipeline, pass the
 #   markup string here).
 #
-# Known gaps for v2:
-# - Filters (`feGaussianBlur`, color matrices, etc.) — skipped.
-# - Masks + clipPaths — skipped (paths still draw, but unclipped).
-# - Group opacity != 1 — applied directly to children's fills/strokes
-#   rather than via proper offscreen compositing.
-# - Embedded raster `<image>` elements — skipped.
-#
-# The walker can be extended for any of these without touching the
-# per-backend painter surface — see `src/tree_walker.rs` for the
-# `SvgPainter` trait that bridges to native primitives.
+# The iOS / Android walker also draws group opacity, clipPaths, masks,
+# embedded `<image>`s and filters made of `feGaussianBlur`, `feOffset`,
+# `feMerge`, `feFlood`, `feComposite` (in / over) and `feDropShadow`
+# (glows, drop shadows). Any other filter primitive renders the filtered
+# group unfiltered — `src/filter.rs` lists the rules. See
+# `src/tree_walker.rs` for the `SvgPainter` trait that bridges to native
+# primitives.
 description = "Third-party SVG renderer SDK — browser SVG on web, native vector walk on iOS/Android, resvg raster on Linux and Windows."
 
 [dependencies]
@@ -97,8 +95,8 @@ wasm-bindgen-test = "0.3"
 # exposes. The resulting `Text::flattened()` group is a tree of
 # paths the walker can render like any other group — no
 # text-specific path in the painter. No `resvg` or `tiny-skia` deps
-# — we're a *vector* renderer; the rasterizer is intentionally
-# absent.
+# — we're a *vector* renderer; the platform draws, and the one pixel
+# operation of our own is a filter layer's blur (src/filter.rs).
 #
 # `fontdb` is exposed publicly so we can construct a `Database` and
 # load system fonts at registration time.

@@ -3,7 +3,8 @@
 //! Parses the markup with `usvg`, walks the resulting tree against a
 //! recording `android.graphics.Canvas` (via `Picture.beginRecording`),
 //! and wraps the recorded `Picture` in a `PictureDrawable` set on the
-//! ImageView. No rasterization step — `PictureDrawable.draw(canvas)`
+//! ImageView. No rasterization step (a filter's blurred layers aside,
+//! see "Filters") — `PictureDrawable.draw(canvas)`
 //! re-plays the recorded vector operations into the destination
 //! canvas at the ImageView's current bounds every frame, so output
 //! stays crisp through resize and transform.
@@ -19,6 +20,17 @@
 //! `[package.metadata.idealyst.android]` plus a JNI bridge, all to
 //! match what Picture+PictureDrawable already do.
 //!
+//! # Filters
+//!
+//! A filtered group's layers come from [`crate::filter::plan`]. The plain
+//! source layer records as vectors like any path; every other layer
+//! renders into an ARGB_8888 `Bitmap` through its own `Canvas` (at the
+//! screen density), is tinted and blurred in place by
+//! [`crate::filter::process_layer`], and is recorded into the Picture with
+//! `drawBitmap`. The pixel work runs in Rust because `RenderEffect` (API
+//! 31+) applies only to a view or `RenderNode`, not to a `Picture`'s
+//! recording canvas, and `BlurMaskFilter` blurs one shape, not a group.
+//!
 //! # Per-instance lifetime
 //!
 //! Each Picture is built fresh on every markup change. The previous
@@ -33,7 +45,7 @@ use crate::{SvgOps, SvgProps};
 use backend_android::{with_jni_env, AndroidBackend};
 use runtime_world::effect;
 
-use jni::objects::{GlobalRef, JObject, JValue};
+use jni::objects::{GlobalRef, JByteBuffer, JObject, JValue};
 use jni::sys::{jfloat, jint};
 use jni::JNIEnv;
 use usvg::tiny_skia_path::{PathSegment, Point as SvgPoint};
@@ -248,7 +260,14 @@ fn paint_into_view(view: &GlobalRef, tree: &usvg::Tree, intrinsic: (f32, f32)) {
 // `with_jni_env` closure) from using env again afterwards.
 struct AndroidSvgPainter<'p, 'env> {
     env: &'p mut JNIEnv<'env>,
-    canvas: &'p JObject<'env>,
+    /// The canvas being drawn into: the Picture's recording canvas, or a
+    /// filter layer's bitmap canvas while `draw_raster_layer` renders
+    /// into it (owned, so it can be swapped).
+    canvas: JObject<'env>,
+    /// Screen density (px per dp), the pixel scale filter layers render
+    /// at: the Picture is recorded in SVG units and the ImageView shows it
+    /// at about one dp per unit.
+    density: f32,
     /// Cached `Paint.Style.FILL` and `STROKE` references. Looked up
     /// once at painter construction so each fill/stroke doesn't
     /// re-walk the static field tables.
@@ -278,9 +297,12 @@ impl<'p, 'env> AndroidSvgPainter<'p, 'env> {
             .ok()?;
         let stroke_style = env.new_global_ref(&stroke_local).ok()?;
         let paint_global = env.new_global_ref(&paint).ok()?;
+        let canvas = env.new_local_ref(canvas).ok()?;
+        let density = screen_density(env).unwrap_or(1.0);
         Some(Self {
             env,
             canvas,
+            density,
             fill_style,
             stroke_style,
             paint: paint_global,
@@ -333,7 +355,7 @@ impl<'p, 'env> AndroidSvgPainter<'p, 'env> {
 
     fn draw_path_with_paint(&mut self, path: &JObject<'env>) {
         let _ = self.env.call_method(
-            self.canvas,
+            &self.canvas,
             "drawPath",
             "(Landroid/graphics/Path;Landroid/graphics/Paint;)V",
             &[
@@ -538,18 +560,18 @@ impl<'p, 'env> SvgPainter for AndroidSvgPainter<'p, 'env> {
         // canvas.save() returns the save count, used by `restoreToCount`.
         // We pair with `restore()` (pops the most recent save) which
         // is equivalent for the single-save case.
-        let _ = self.env.call_method(self.canvas, "save", "()I", &[]);
+        let _ = self.env.call_method(&self.canvas, "save", "()I", &[]);
         let matrix = make_matrix(self.env, transform);
         if let Some(m) = matrix {
             let _ = self.env.call_method(
-                self.canvas,
+                &self.canvas,
                 "concat",
                 "(Landroid/graphics/Matrix;)V",
                 &[JValue::Object(&m)],
             );
         }
         let result = f(self);
-        let _ = self.env.call_method(self.canvas, "restore", "()V", &[]);
+        let _ = self.env.call_method(&self.canvas, "restore", "()V", &[]);
         result
     }
 
@@ -654,7 +676,7 @@ impl<'p, 'env> SvgPainter for AndroidSvgPainter<'p, 'env> {
             &[JValue::Bool(1)],
         );
         let _ = self.env.call_method(
-            self.canvas,
+            &self.canvas,
             "drawBitmap",
             "(Landroid/graphics/Bitmap;Landroid/graphics/Rect;Landroid/graphics/RectF;Landroid/graphics/Paint;)V",
             &[
@@ -673,15 +695,15 @@ impl<'p, 'env> SvgPainter for AndroidSvgPainter<'p, 'env> {
         f: impl FnOnce(&mut Self) -> R,
     ) -> R {
         apply_fill_rule(self.env, clip.as_obj(), rule);
-        let _ = self.env.call_method(self.canvas, "save", "()I", &[]);
+        let _ = self.env.call_method(&self.canvas, "save", "()I", &[]);
         let _ = self.env.call_method(
-            self.canvas,
+            &self.canvas,
             "clipPath",
             "(Landroid/graphics/Path;)Z",
             &[JValue::Object(clip.as_obj())],
         );
         let result = f(self);
-        let _ = self.env.call_method(self.canvas, "restore", "()V", &[]);
+        let _ = self.env.call_method(&self.canvas, "restore", "()V", &[]);
         result
     }
 
@@ -693,13 +715,13 @@ impl<'p, 'env> SvgPainter for AndroidSvgPainter<'p, 'env> {
         // semantic as iOS's `TransparencyLayer + SetAlpha`.
         let alpha_int = (alpha.clamp(0.0, 1.0) * 255.0).round() as jint;
         let _ = self.env.call_method(
-            self.canvas,
+            &self.canvas,
             "saveLayerAlpha",
             "(Landroid/graphics/RectF;I)I",
             &[JValue::Object(&JObject::null()), JValue::Int(alpha_int)],
         );
         let result = f(self);
-        let _ = self.env.call_method(self.canvas, "restore", "()V", &[]);
+        let _ = self.env.call_method(&self.canvas, "restore", "()V", &[]);
         result
     }
 
@@ -739,7 +761,7 @@ impl<'p, 'env> SvgPainter for AndroidSvgPainter<'p, 'env> {
 
         // Outer layer L1.
         let _ = self.env.call_method(
-            self.canvas,
+            &self.canvas,
             "saveLayer",
             "(Landroid/graphics/RectF;Landroid/graphics/Paint;)I",
             &[
@@ -753,7 +775,7 @@ impl<'p, 'env> SvgPainter for AndroidSvgPainter<'p, 'env> {
         // Build the Xfermode + (if luminance) ColorFilter Paint for L2.
         if let Some(mask_paint) = build_mask_paint(self.env, kind) {
             let _ = self.env.call_method(
-                self.canvas,
+                &self.canvas,
                 "saveLayer",
                 "(Landroid/graphics/RectF;Landroid/graphics/Paint;)I",
                 &[
@@ -763,12 +785,166 @@ impl<'p, 'env> SvgPainter for AndroidSvgPainter<'p, 'env> {
             );
             // Mask content into L2.
             render_mask(self);
-            let _ = self.env.call_method(self.canvas, "restore", "()V", &[]);
+            let _ = self.env.call_method(&self.canvas, "restore", "()V", &[]);
         }
         // Restore L1.
-        let _ = self.env.call_method(self.canvas, "restore", "()V", &[]);
+        let _ = self.env.call_method(&self.canvas, "restore", "()V", &[]);
         result
     }
+
+    fn draw_raster_layer(
+        &mut self,
+        region: SvgRect,
+        offset: (f32, f32),
+        render: &mut dyn FnMut(&mut Self),
+        process: &mut dyn FnMut(&mut crate::filter::RasterLayer<'_>),
+    ) {
+        // A failed JNI call drops this layer; the others still draw.
+        let _ = self.raster_layer(region, offset, render, process);
+    }
+}
+
+impl<'p, 'env> AndroidSvgPainter<'p, 'env> {
+    /// `SvgPainter::draw_raster_layer`. Returns `None` when a JNI call
+    /// fails, which drops the layer.
+    fn raster_layer(
+        &mut self,
+        region: SvgRect,
+        offset: (f32, f32),
+        render: &mut dyn FnMut(&mut Self),
+        process: &mut dyn FnMut(&mut crate::filter::RasterLayer<'_>),
+    ) -> Option<()> {
+        let mut scale = self.density.max(1.0);
+        let longest = region.width.max(region.height) * scale;
+        if longest > MAX_FILTER_LAYER_PX {
+            scale *= MAX_FILTER_LAYER_PX / longest;
+        }
+        let w = (region.width * scale).ceil() as i32;
+        let h = (region.height * scale).ceil() as i32;
+        if w <= 0 || h <= 0 {
+            return Some(());
+        }
+
+        // Bitmap.createBitmap(w, h, ARGB_8888) + a Canvas drawing into it,
+        // mapping canvas space onto its pixels.
+        let config_class = self.env.find_class("android/graphics/Bitmap$Config").ok()?;
+        let argb = self
+            .env
+            .get_static_field(&config_class, "ARGB_8888", "Landroid/graphics/Bitmap$Config;")
+            .ok()?
+            .l()
+            .ok()?;
+        let bitmap_class = self.env.find_class("android/graphics/Bitmap").ok()?;
+        let bitmap = self
+            .env
+            .call_static_method(
+                &bitmap_class,
+                "createBitmap",
+                "(IILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;",
+                &[JValue::Int(w), JValue::Int(h), JValue::Object(&argb)],
+            )
+            .ok()?
+            .l()
+            .ok()?;
+        let canvas_class = self.env.find_class("android/graphics/Canvas").ok()?;
+        let layer_canvas = self
+            .env
+            .new_object(&canvas_class, "(Landroid/graphics/Bitmap;)V", &[JValue::Object(&bitmap)])
+            .ok()?;
+        let _ = self.env.call_method(
+            &layer_canvas,
+            "scale",
+            "(FF)V",
+            &[JValue::Float(scale), JValue::Float(scale)],
+        );
+        let _ = self.env.call_method(
+            &layer_canvas,
+            "translate",
+            "(FF)V",
+            &[JValue::Float(-region.x), JValue::Float(-region.y)],
+        );
+        let parent = std::mem::replace(&mut self.canvas, layer_canvas);
+        render(self);
+        let _ = std::mem::replace(&mut self.canvas, parent);
+
+        // Pixels out (ARGB_8888 copies as premultiplied R, G, B, A bytes),
+        // reworked, and back in, through one direct ByteBuffer.
+        let len = (w * h * 4) as usize;
+        let buffer_class = self.env.find_class("java/nio/ByteBuffer").ok()?;
+        let buffer = self
+            .env
+            .call_static_method(&buffer_class, "allocateDirect", "(I)Ljava/nio/ByteBuffer;", &[JValue::Int(len as jint)])
+            .ok()?
+            .l()
+            .ok()?;
+        self.env
+            .call_method(&bitmap, "copyPixelsToBuffer", "(Ljava/nio/Buffer;)V", &[JValue::Object(&buffer)])
+            .ok()?;
+        let buffer = JByteBuffer::from(buffer);
+        let data = self.env.get_direct_buffer_address(&buffer).ok()?;
+        if data.is_null() {
+            return None;
+        }
+        // SAFETY: a direct buffer of `len` bytes, kept alive by `buffer`,
+        // and no Java code touches it until `copyPixelsFromBuffer` below.
+        let pixels = unsafe { std::slice::from_raw_parts_mut(data, len) };
+        process(&mut crate::filter::RasterLayer {
+            pixels,
+            width: w as usize,
+            height: h as usize,
+            stride: w as usize * 4,
+            scale: (scale, scale),
+        });
+        self.env.call_method(&buffer, "rewind", "()Ljava/nio/Buffer;", &[]).ok()?;
+        self.env
+            .call_method(&bitmap, "copyPixelsFromBuffer", "(Ljava/nio/Buffer;)V", &[JValue::Object(&buffer)])
+            .ok()?;
+
+        let dst = make_rectf(
+            self.env,
+            SvgRect {
+                x: region.x + offset.0,
+                y: region.y + offset.1,
+                width: w as f32 / scale,
+                height: h as f32 / scale,
+            },
+        )?;
+        self.reset_paint();
+        let _ = self.env.call_method(self.paint.as_obj(), "setFilterBitmap", "(Z)V", &[JValue::Bool(1)]);
+        let _ = self.env.call_method(
+            &self.canvas,
+            "drawBitmap",
+            "(Landroid/graphics/Bitmap;Landroid/graphics/Rect;Landroid/graphics/RectF;Landroid/graphics/Paint;)V",
+            &[
+                JValue::Object(&bitmap),
+                JValue::Object(&JObject::null()),
+                JValue::Object(&dst),
+                JValue::Object(self.paint.as_obj()),
+            ],
+        );
+        Some(())
+    }
+}
+
+/// Longest side of a filter layer's bitmap, in pixels. A larger region
+/// renders at a lower density (the blur is scaled to match), so one
+/// filter can't allocate hundreds of megabytes.
+const MAX_FILTER_LAYER_PX: f32 = 2048.0;
+
+/// `Resources.getSystem().getDisplayMetrics().density`.
+fn screen_density(env: &mut JNIEnv) -> Option<f32> {
+    let resources_class = env.find_class("android/content/res/Resources").ok()?;
+    let resources = env
+        .call_static_method(&resources_class, "getSystem", "()Landroid/content/res/Resources;", &[])
+        .ok()?
+        .l()
+        .ok()?;
+    let metrics = env
+        .call_method(&resources, "getDisplayMetrics", "()Landroid/util/DisplayMetrics;", &[])
+        .ok()?
+        .l()
+        .ok()?;
+    env.get_field(&metrics, "density", "F").ok()?.f().ok()
 }
 
 // ============================================================================

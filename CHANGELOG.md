@@ -1515,6 +1515,18 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`svg` draws blur filters on iOS and Android** (`svg` minor). A filter made of
+  `feGaussianBlur`, `feOffset`, `feMerge`, `feFlood`, `feComposite` (`in` / `over`) and
+  `feDropShadow`, which covers a glow (a blurred copy merged under the source) and a drop shadow,
+  now draws on the native vector renderer instead of rendering the group unfiltered, so a logo's
+  glow no longer vanishes there while resvg (a splash, `image()`) draws it. The filter region
+  (default -10% / 120% of the bounding box) and `stdDeviation` scale with the drawing's transform
+  as in resvg; the sharp source stays vector, and the blurred layers are rasterized at the screen's
+  density and blurred with the SVG-specified blur, in linearRGB by default. Every other primitive
+  (`feColorMatrix`, `feBlend`, `feMorphology`, lighting, …), a primitive subregion, or two filters
+  on one element still render unfiltered; the crate README lists exactly what is drawn.
+  `examples/svg-filters` draws each case next to resvg's rendering.
+
 - **`IDEALYST_CHROME_ARGS` adds arguments to the headless Chromium the CLI launches**
   (`idealyst-cli`). Both `idealyst dev`'s headless web client and `idealyst test --web` append
   them after their own flags. Whitespace separates arguments, single or double quotes keep spaces

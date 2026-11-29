@@ -446,6 +446,7 @@ members = [
     "examples/inspector",
     "examples/login-demo",
     "examples/keyboard-avoid",
+    "examples/svg-filters",
     "examples/pull-refresh-demo",
     "examples/user-activity",
     "examples/press-down-demo",

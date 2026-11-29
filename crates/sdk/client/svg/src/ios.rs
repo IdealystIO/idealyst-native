@@ -2,7 +2,8 @@
 //!
 //! Parses the markup with `usvg`, stashes the resulting tree on a
 //! `UIView` subclass, and replays it into the current `CGContext`
-//! from the view's `drawRect:`. No rasterization step — the view
+//! from the view's `drawRect:`. No rasterization step (a filter's
+//! blurred layers aside, see "Filters") — the view
 //! re-draws at the device's pixel resolution every time UIKit asks,
 //! so the output stays crisp through resize, scroll, transform, and
 //! retina-vs-non-retina screen scale changes.
@@ -17,6 +18,15 @@
 //!   UIViewContentModeRedraw` would also work but `layoutSubviews` is
 //!   more explicit).
 //! - Stores the parsed tree + intrinsic size in ivars (`SvgViewIvars`).
+//!
+//! # Filters
+//!
+//! A filtered group's layers come from [`crate::filter::plan`]. The plain
+//! source layer draws as vectors like any path; every other layer renders
+//! into a `CGBitmapContext` at the context's pixel scale, is tinted and
+//! blurred in place by [`crate::filter::process_layer`], and is drawn back
+//! with `CGContextDrawImage`. `drawRect:` re-runs that blur, so it stays
+//! at the screen's resolution.
 //!
 //! # Re-parsing
 //!
@@ -183,6 +193,8 @@ extern "C" {
         bitmap_info: u32,
     ) -> CGContextRef;
     fn CGBitmapContextCreateImage(c: CGContextRef) -> CGImageRef;
+    fn CGBitmapContextGetData(c: CGContextRef) -> *mut c_void;
+    fn CGBitmapContextGetBytesPerRow(c: CGContextRef) -> usize;
     fn CGContextRelease(c: CGContextRef);
     fn CGImageRelease(img: CGImageRef);
 
@@ -207,6 +219,14 @@ extern "C" {
 const CG_BITMAP_ALPHA_PREMUL_LAST: u32 = 1;
 const CG_BITMAP_BYTE_ORDER_32_LITTLE: u32 = 2 << 12;
 const CG_BITMAP_INFO_RGBA8: u32 = CG_BITMAP_ALPHA_PREMUL_LAST | CG_BITMAP_BYTE_ORDER_32_LITTLE;
+// Premultiplied-last with the default (big-endian) byte order: bytes R, G,
+// B, A in memory — the layout `filter::process_layer` reads. (The
+// 32-little order above stores A, B, G, R.)
+const CG_BITMAP_INFO_RGBA8_BYTES: u32 = CG_BITMAP_ALPHA_PREMUL_LAST;
+/// Longest side of a filter layer's bitmap, in pixels. A larger region
+/// renders at a lower density (the blur is scaled to match), so one
+/// filter can't allocate hundreds of megabytes.
+const MAX_FILTER_LAYER_PX: f32 = 2048.0;
 
 // ============================================================================
 // Per-view state (lives in ivars)
@@ -803,11 +823,113 @@ impl SvgPainter for IosSvgPainter {
         }
         result
     }
+
+    fn draw_raster_layer(
+        &mut self,
+        region: SvgRect,
+        offset: (f32, f32),
+        render: &mut dyn FnMut(&mut Self),
+        process: &mut dyn FnMut(&mut crate::filter::RasterLayer<'_>),
+    ) {
+        self.raster_layer(region, offset, render, process);
+    }
 }
 
 // ============================================================================
 // Painter helpers
 // ============================================================================
+
+impl IosSvgPainter {
+    /// `SvgPainter::draw_raster_layer` (an inherent fn so the trait impl
+    /// stays a list of one-line delegations for the long ones).
+    fn raster_layer(
+        &mut self,
+        region: SvgRect,
+        offset: (f32, f32),
+        render: &mut dyn FnMut(&mut Self),
+        process: &mut dyn FnMut(&mut crate::filter::RasterLayer<'_>),
+    ) {
+        // Pixel density: the current CTM's scale on each axis (the view's
+        // aspect-fit scale times the screen scale inside `drawRect:`).
+        let ctm = unsafe { CGContextGetCTM(self.ctx) };
+        let mut scale_x = ((ctm.a * ctm.a + ctm.b * ctm.b) as f64).sqrt() as f32;
+        let mut scale_y = ((ctm.c * ctm.c + ctm.d * ctm.d) as f64).sqrt() as f32;
+        let longest = (region.width * scale_x).max(region.height * scale_y);
+        if longest > MAX_FILTER_LAYER_PX {
+            let k = MAX_FILTER_LAYER_PX / longest;
+            scale_x *= k;
+            scale_y *= k;
+        }
+        let buf_w = (region.width * scale_x).ceil() as usize;
+        let buf_h = (region.height * scale_y).ceil() as usize;
+        if buf_w == 0 || buf_h == 0 {
+            return;
+        }
+
+        let color_space = unsafe { CGColorSpaceCreateDeviceRGB() };
+        let layer_ctx = unsafe {
+            CGBitmapContextCreate(
+                std::ptr::null_mut(),
+                buf_w,
+                buf_h,
+                8,
+                buf_w * 4,
+                color_space,
+                CG_BITMAP_INFO_RGBA8_BYTES,
+            )
+        };
+        unsafe { CGColorSpaceRelease(color_space) };
+        if layer_ctx.is_null() {
+            return;
+        }
+        // Canvas space → bitmap pixels, as `with_mask` maps its offscreen.
+        // No y-flip: the bitmap's rows come out mirrored, and drawing it
+        // back through UIKit's flipped CTM below mirrors them again.
+        unsafe {
+            CGContextScaleCTM(layer_ctx, scale_x as CGFloat, scale_y as CGFloat);
+            CGContextTranslateCTM(layer_ctx, -region.x as CGFloat, -region.y as CGFloat);
+        }
+        let parent_ctx = self.ctx;
+        self.ctx = layer_ctx;
+        render(self);
+        self.ctx = parent_ctx;
+
+        let data = unsafe { CGBitmapContextGetData(layer_ctx) } as *mut u8;
+        let stride = unsafe { CGBitmapContextGetBytesPerRow(layer_ctx) };
+        if !data.is_null() {
+            // SAFETY: the bitmap context owns `stride * buf_h` bytes at
+            // `data` until it is released below, and nothing else draws
+            // into it meanwhile.
+            let pixels = unsafe { std::slice::from_raw_parts_mut(data, stride * buf_h) };
+            process(&mut crate::filter::RasterLayer {
+                pixels,
+                width: buf_w,
+                height: buf_h,
+                stride,
+                scale: (scale_x, scale_y),
+            });
+        }
+        let image = unsafe { CGBitmapContextCreateImage(layer_ctx) };
+        unsafe { CGContextRelease(layer_ctx) };
+        if image.is_null() {
+            return;
+        }
+        unsafe {
+            CGContextDrawImage(
+                self.ctx,
+                CGRect::new(
+                    CGPoint::new((region.x + offset.0) as CGFloat, (region.y + offset.1) as CGFloat),
+                    CGSize::new(
+                        (buf_w as f32 / scale_x) as CGFloat,
+                        (buf_h as f32 / scale_y) as CGFloat,
+                    ),
+                ),
+                image,
+            );
+            CGImageRelease(image);
+        }
+    }
+}
 
 /// `+[UIColor colorWithRed:green:blue:alpha:]`. The repo doesn't
 /// expose typed `UIColor` through `objc2_ui_kit`'s feature set, so

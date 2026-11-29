@@ -15,16 +15,14 @@
 //! - Text (when usvg's `text` feature is on, we walk
 //!   `Text::flattened()` like any other group)
 //!
-//! # Still not supported
-//!
-//! - SVG **filters** (`feGaussianBlur`, etc.) — these need an
-//!   offscreen rasterize-and-process pipeline that's per-platform
-//!   (CIFilter on iOS, RenderEffect on Android API 31+, with no
-//!   pre-31 fallback that isn't deprecated). Groups carrying
-//!   `filter` attributes still render their children, just without
-//!   the filter effect applied. The trait surface deliberately
-//!   leaves this slot open — adding `apply_filter` later means one
-//!   new trait method, not a tree-walker rewrite.
+//! - Filters: `feGaussianBlur`, `feOffset`, `feMerge`, `feFlood`,
+//!   `feComposite` (`in` / `over`) and `feDropShadow` — the glow and
+//!   drop-shadow shapes. [`crate::filter::plan`] resolves a group's filter
+//!   into layers; a layer that is the plain source draws as vectors
+//!   (clipped to the filter region), the rest go through
+//!   [`SvgPainter::draw_raster_layer`] and [`crate::filter::process_layer`].
+//!   A filter using anything else renders its children unfiltered — the
+//!   exact list is in the `filter` module docs.
 //!
 //! # What's pre-resolved by usvg
 //!
@@ -134,6 +132,24 @@ pub trait SvgPainter {
         render_mask: impl FnOnce(&mut Self),
         f: impl FnOnce(&mut Self) -> R,
     ) -> R;
+
+    /// One rasterized layer of a filter's output. Paint `render` into an
+    /// offscreen RGBA8 premultiplied bitmap covering `region` (canvas
+    /// coordinates) at the painter's own pixel density, hand the pixels
+    /// to `process` (which tints and blurs them in place), then draw the
+    /// bitmap over `region` moved by `offset` (canvas units). The walker
+    /// has already clipped to the filter region.
+    ///
+    /// `render` and `process` are trait objects for the reason
+    /// [`apply_mask`]'s callback is: `render` walks children, which may
+    /// hold another filtered group.
+    fn draw_raster_layer(
+        &mut self,
+        region: Rect,
+        offset: (f32, f32),
+        render: &mut dyn FnMut(&mut Self),
+        process: &mut dyn FnMut(&mut crate::filter::RasterLayer<'_>),
+    );
 }
 
 /// Stroke parameters extracted from a `usvg::Stroke` so the painter
@@ -150,7 +166,7 @@ pub struct StrokeParams<'a> {
 
 /// Axis-aligned rectangle in canvas (user-space) coordinates. Used
 /// for image destination rects.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {
     pub x: f32,
     pub y: f32,
@@ -193,7 +209,18 @@ fn walk_group<P: SvgPainter>(painter: &mut P, group: &usvg::Group) {
     // Composition order (per the SVG spec): the masked-and-clipped
     // children render at the group's alpha. So opacity wraps clip
     // wraps mask wraps the child walk.
-    let paint_children = |painter: &mut P| walk_group_children(painter, group);
+    // The filter is innermost (SVG: filter, then clip, then mask, then
+    // opacity). A filter the painters can't draw is `None`, and the
+    // children render unfiltered.
+    let filter_plan = if group.filters().is_empty() {
+        None
+    } else {
+        crate::filter::plan(group.filters(), group.abs_transform())
+    };
+    let paint_children = |painter: &mut P| match &filter_plan {
+        Some(plan) => apply_filter(painter, plan, group),
+        None => walk_group_children(painter, group),
+    };
     let paint_with_mask = |painter: &mut P| {
         if let Some(m) = mask {
             apply_mask(painter, m, &mut |painter: &mut P| paint_children(painter));
@@ -214,9 +241,41 @@ fn walk_group<P: SvgPainter>(painter: &mut P, group: &usvg::Group) {
     } else {
         paint_with_clip(painter);
     }
+}
 
-    // `group.filters()` are NOT applied here — see module-level
-    // doc. The children render as if the filter were the identity.
+/// Paint `group`'s children through `plan`: each layer bottom to top,
+/// all clipped to the filter region.
+fn apply_filter<P: SvgPainter>(painter: &mut P, plan: &crate::filter::FilterPlan, group: &usvg::Group) {
+    let r = plan.region;
+    let clip = painter.build_path(
+        [
+            PathSegment::MoveTo(Point { x: r.x, y: r.y }),
+            PathSegment::LineTo(Point { x: r.x + r.width, y: r.y }),
+            PathSegment::LineTo(Point { x: r.x + r.width, y: r.y + r.height }),
+            PathSegment::LineTo(Point { x: r.x, y: r.y + r.height }),
+            PathSegment::Close,
+        ]
+        .into_iter(),
+    );
+    painter.with_clip(&clip, FillRule::NonZero, |painter| {
+        for layer in &plan.layers {
+            if layer.is_plain_source() {
+                walk_group_children(painter, group);
+                continue;
+            }
+            let needs_source = layer.needs_source();
+            painter.draw_raster_layer(
+                r,
+                layer.offset,
+                &mut |painter: &mut P| {
+                    if needs_source {
+                        walk_group_children(painter, group);
+                    }
+                },
+                &mut |raster| crate::filter::process_layer(raster, layer),
+            );
+        }
+    });
 }
 
 fn walk_group_children<P: SvgPainter>(painter: &mut P, group: &usvg::Group) {
@@ -459,13 +518,18 @@ mod tests {
         }
         fn fill_linear_gradient(&mut self, _: &(), _: &usvg::LinearGradient, _: f32, _: FillRule) {}
         fn fill_radial_gradient(&mut self, _: &(), _: &usvg::RadialGradient, _: f32, _: FillRule) {}
-        fn stroke_solid(&mut self, _: &(), _: Color, _: f32, _: StrokeParams) {}
+        fn stroke_solid(&mut self, _: &(), _: Color, _: f32, _: StrokeParams) {
+            self.0.push("stroke".into());
+        }
         fn draw_image(&mut self, _: &usvg::ImageKind, _: Rect) {}
         fn with_transform<R>(&mut self, _: Transform, f: impl FnOnce(&mut Self) -> R) -> R {
             f(self)
         }
         fn with_clip<R>(&mut self, _: &(), _: FillRule, f: impl FnOnce(&mut Self) -> R) -> R {
-            f(self)
+            self.0.push("clip(".into());
+            let r = f(self);
+            self.0.push(")".into());
+            r
         }
         fn with_opacity<R>(&mut self, _: f32, f: impl FnOnce(&mut Self) -> R) -> R {
             f(self)
@@ -481,6 +545,17 @@ mod tests {
             render_mask(self);
             self.0.push(")".into());
             f(self)
+        }
+        fn draw_raster_layer(
+            &mut self,
+            _: Rect,
+            offset: (f32, f32),
+            render: &mut dyn FnMut(&mut Self),
+            _: &mut dyn FnMut(&mut crate::filter::RasterLayer<'_>),
+        ) {
+            self.0.push(format!("raster@{},{}(", offset.0, offset.1));
+            render(self);
+            self.0.push(")".into());
         }
     }
 
@@ -503,5 +578,30 @@ mod tests {
             painter.0,
             ["mask(", "mask(", "fill #111111", ")", "fill #222222", ")", "fill #333333"]
         );
+    }
+
+    /// The LumiTask logo's glow: a blurred raster copy of the check mark,
+    /// then the sharp vector copy on top, both inside the filter region's
+    /// clip.
+    #[test]
+    fn glow_paints_a_raster_blur_under_the_vector_source() {
+        let tree = usvg::Tree::from_str(crate::filter::CHECK_GLOW, &usvg::Options::default())
+            .expect("parses");
+        let mut painter = Recorder::default();
+        render_tree(&mut painter, &tree);
+        assert_eq!(painter.0, ["clip(", "raster@0,0(", "stroke", ")", "stroke", ")"]);
+    }
+
+    /// REGRESSION (LumiTask): a filter the painters can't draw keeps the
+    /// documented behaviour — the children render, unfiltered.
+    #[test]
+    fn unsupported_filter_renders_children_unfiltered() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">
+            <filter id="f"><feColorMatrix type="saturate" values="0"/></filter>
+            <rect width="10" height="10" fill="#ff0000" filter="url(#f)"/></svg>"##;
+        let tree = usvg::Tree::from_str(svg, &usvg::Options::default()).expect("parses");
+        let mut painter = Recorder::default();
+        render_tree(&mut painter, &tree);
+        assert_eq!(painter.0, ["fill #ff0000"]);
     }
 }

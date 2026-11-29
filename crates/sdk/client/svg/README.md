@@ -46,11 +46,43 @@ output. The *mechanism* differs per platform:
 | Target | Mechanism |
 | --- | --- |
 | Web (wasm32) | `innerHTML` into a wrapper `<div>` (built with web-glue, the framework's own JS bindings) — the browser is the SVG renderer |
-| iOS | `usvg` parse → replay into a `UIView` subclass's `drawRect:` `CGContext` (resolution-independent, no raster step) |
-| Android | `usvg` parse → walk into a `Picture` → `PictureDrawable` on an `ImageView` (scales with bounds, no raster step) |
+| iOS | `usvg` parse → replay into a `UIView` subclass's `drawRect:` `CGContext` (resolution-independent; only a filter's blurred layers are rasterized) |
+| Android | `usvg` parse → walk into a `Picture` → `PictureDrawable` on an `ImageView` (scales with bounds; only a filter's blurred layers are rasterized) |
 | Linux (GTK4) | `resvg` raster into a `gtk::Picture` texture, supersampled 2× |
 | Windows | one `image()` node whose `src` is the markup as a `data:image/svg+xml,` URI — the backend's own `resvg` path, re-rasterized at the displayed size and DPI. SVG `<text>` is not drawn (the native image decoder carries no fonts) |
 | Other (macOS, SSR, wgpu desktop, terminal, …) | the frozen External "not supported" placeholder |
+
+## Filters
+
+Web, Linux and Windows draw every SVG filter (the browser, resvg). On iOS
+and Android the vector walker draws the filters made of these primitives:
+
+| Drawn natively | Notes |
+| --- | --- |
+| `feGaussianBlur` | `stdDeviation` (one or two values), on `SourceGraphic`, `SourceAlpha` or an earlier one-layer result; in linearRGB unless `color-interpolation-filters="sRGB"` |
+| `feMerge` | layers in order — a blurred copy under `SourceGraphic` is a glow |
+| `feOffset` | `dx` / `dy` |
+| `feFlood` | the filter region in one colour |
+| `feComposite` | `operator="in"` of a flood into a layer (a tinted silhouette) and `"over"` |
+| `feDropShadow` | and the CSS `blur()` / `drop-shadow()` functions |
+
+Anything else — `feColorMatrix`, `feComponentTransfer`, `feBlend`,
+`feMorphology`, `feTurbulence`, the lighting primitives, `feImage`,
+`feTile`, `feConvolveMatrix`, `feDisplacementMap`, other `feComposite`
+operators, a primitive with its own `x`/`y`/`width`/`height` subregion, a
+blur of a merged stack, or more than one filter in an element's `filter`
+list — renders the filtered group's children **unfiltered**.
+
+Lengths follow resvg: the filter region (default -10% / 120% of the
+bounding box, so a glow isn't clipped) and `stdDeviation` are in the
+element's user units, scaled by the drawing's transform. The source
+layer of a glow stays vector; blurred layers are rasterized at the screen's
+pixel density (iOS: the `drawRect:` context's scale; Android: the display
+density, since the `Picture` is recorded in SVG units), at most 2048 px
+on a side, and blurred by the SDK itself with the SVG-specified blur, so
+both platforms produce the same pixels. `examples/svg-filters` draws a
+glow, a drop shadow and an unsupported filter next to the same markup
+rendered by resvg.
 
 The native backends re-draw the parsed vector tree at the view's
 current bounds every frame, so output stays crisp through resize,
@@ -99,6 +131,11 @@ item as you exercise it.
   redraws the vector tree crisply at the view's current bounds through resize /
   scroll / retina scale changes (resolution-independent, no raster step);
   `on_load`/`on_error` fire; `intrinsic_size()` populated.
+- [ ] **iOS / Android filters** — ⚠️ not yet device-confirmed.
+  `examples/svg-filters`: the left (svg SDK) column matches the right
+  (resvg) one for the glow and the drop shadow — present, same spread and
+  softness, not clipped; the `feColorMatrix` row's left copy stays orange.
+  Host tests cover the planning and the blur (`cargo test -p svg`).
 - [ ] **Android** — ⚠️ not yet device-confirmed. `usvg` → `Picture` → `PictureDrawable`
   on an `ImageView` scales crisply with bounds; same observable output as iOS + web.
 - [x] **Windows** — `tests/windows_svg.rs` on a real Windows 11 HWND (the

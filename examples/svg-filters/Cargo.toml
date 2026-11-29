@@ -1,0 +1,33 @@
+[package]
+name = "svg-filters"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "SVG filters side by side: each drawing through the svg SDK's native renderer next to the same markup as an image() (resvg on native, the browser on web)."
+# Not published to the idealyst registry: a runnable example.
+publish = false
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+# The platform surface, used by `src/main.rs` only.
+idealyst = { workspace = true }
+# The author surface (aliased `runtime_core` at the crate root);
+# `runtime-vocabulary` because `ui!` spells `::runtime_vocabulary::glue::…`
+# paths; `runtime-scene` for the generic registration seam.
+runtime-core = { workspace = true }
+runtime-vocabulary = { workspace = true }
+runtime-scene = { workspace = true }
+svg = { workspace = true }
+
+# Web: `svg::register` takes the web backend's concrete registry there, so
+# the generic registration seam downcasts to it (src/lib.rs).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+backend-web = { workspace = true }
+
+[package.metadata.idealyst.app]
+name      = "SVG Filters"
+bundle_id = "io.idealyst.svgfilters"
+version   = "0.0.1"
+targets   = ["web", "ios", "android"]

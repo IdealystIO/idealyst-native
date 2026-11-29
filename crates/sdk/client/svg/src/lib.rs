@@ -13,7 +13,7 @@
 //!   walker in [`tree_walker`](crate) emits *native vector primitives*:
 //!   `UIBezierPath` + `CGContext` on iOS, `android.graphics.Path` +
 //!   `Canvas` recorded into a `Picture` on Android. No rasterization
-//!   step — the view's `drawRect:` / `PictureDrawable.draw(canvas)`
+//!   step outside a filter's blurred layers — the view's `drawRect:` / `PictureDrawable.draw(canvas)`
 //!   re-runs at the layout-time pixel resolution, so the output stays
 //!   crisp at any scale and through transform animations.
 //! - **Linux** — resvg rasterizes into a `gtk::Picture` texture.
@@ -58,8 +58,14 @@
 //! On iOS / Android the walker also covers group opacity, clipPaths,
 //! masks and embedded raster / nested-SVG `<image>`s (see
 //! `src/tree_walker.rs` for the `SvgPainter` trait that bridges to native
-//! primitives). Known gap: filters (`feGaussianBlur`, color matrices, …)
-//! — the filtered group's children render unfiltered.
+//! primitives), and filters built from `feGaussianBlur`, `feOffset`,
+//! `feMerge`, `feFlood`, `feComposite` (`in` / `over`) and `feDropShadow`
+//! — a glow (a blurred copy merged under the source) or a drop shadow
+//! draws as resvg draws it. A filter using any other primitive (color
+//! matrices, morphology, lighting, turbulence, `feBlend`, …), a primitive
+//! subregion, or more than one filter on an element renders the filtered
+//! group's children unfiltered; `src/filter.rs` has the exact rules.
+//! Web, Linux and Windows draw every filter (the browser, resvg).
 //!
 //! # Usage
 //!
@@ -108,6 +114,14 @@ mod windows;
 ))]
 #[cfg_attr(not(any(target_os = "ios", target_os = "android")), allow(dead_code))]
 pub(crate) mod tree_walker;
+// Filter planning + the pixel work for blurred layers, beside the walker
+// that drives them.
+#[cfg(all(
+    any(test, target_os = "ios", target_os = "android"),
+    not(target_arch = "wasm32")
+))]
+#[cfg_attr(not(any(target_os = "ios", target_os = "android")), allow(dead_code))]
+pub(crate) mod filter;
 
 use std::any::Any;
 use std::cell::RefCell;
