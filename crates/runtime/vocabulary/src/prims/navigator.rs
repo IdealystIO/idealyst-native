@@ -262,6 +262,14 @@ pub struct SwapNav {
     /// Switch to a sibling screen by route name (`Select`). Handler-safe:
     /// stages a command + tick, the driver effect commits on flush.
     pub on_select: Rc<dyn Fn(&'static str)>,
+    /// Whether [`back`](Self::back) has a screen to return to: always
+    /// `false` unless the navigator keeps a back history
+    /// (`back_history(true)`).
+    pub can_go_back: Signal<bool>,
+    /// Return to the screen selected before this one (what the platform's
+    /// Back does). Nothing happens without a back history or with nothing
+    /// in it. Handler-safe like `on_select`.
+    pub back: Rc<dyn Fn()>,
 }
 
 /// Stack-navigator context (`inject::<StackNav>()`).
@@ -513,6 +521,10 @@ pub struct SwapNavigatorPrim {
     /// `None` ⇒ the builder name (`"swap_navigator"`). The SDK sets its
     /// presentation type name.
     pub nav_label: Option<&'static str>,
+    /// Keep a back history: the platform's Back returns to the screen
+    /// selected before (see `handlers::swap_history`). Off: Back leaves
+    /// the navigator alone, as tabs want.
+    pub back_history: bool,
 }
 
 /// The `stack_navigator` primitive — push/pop over a back-stack, chrome

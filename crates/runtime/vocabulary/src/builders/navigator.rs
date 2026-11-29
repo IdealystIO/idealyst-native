@@ -39,6 +39,7 @@ pub fn swap_navigator(initial: &Route<()>) -> SwapNavigatorBuilder {
             a11y: AccessibilityProps::default(),
             on_handle: None,
             nav_label: None,
+            back_history: false,
         },
     }
 }
@@ -74,6 +75,20 @@ impl SwapNavigatorBuilder {
     /// Screen mount lifecycle — see [`MountPolicy`].
     pub fn mount_policy(mut self, policy: MountPolicy) -> Self {
         self.prim.mount_policy = policy;
+        self
+    }
+
+    /// Keep a back history (default off): each selection remembers the
+    /// screen it left, and Back returns to it — Android's Back button and
+    /// gesture (before the app's `on_back` handlers), Cmd+[ on macOS,
+    /// Alt+Left on Windows and Linux, the Browser Back key and a mouse's
+    /// back button on those desktops, and `NavHandle::pop`. With nothing
+    /// to return to, Back passes on as before. On web the browser's own
+    /// Back already walks the selections (URL sync pushes an entry per
+    /// selection) and the history follows it. Leave it off for tabs: Back
+    /// should not walk through every tab tapped.
+    pub fn back_history(mut self, keep: bool) -> Self {
+        self.prim.back_history = keep;
         self
     }
 

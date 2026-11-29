@@ -104,7 +104,9 @@ declares.
 
 Android's Back button and back gesture go to the app's navigators first: a
 stack pops its pushed screens and keeps Back on a screen marked
-`back_enabled(false)`, including its root. A Back no navigator takes goes
+`back_enabled(false)`, including its root, and a swap navigator built with
+`back_history(true)` returns to the screen selected before (tabs leave it
+off, so Back does not walk through every tab). A Back no navigator takes goes
 to the app's `on_back` handlers (newest first), and only then finishes the
 Activity (or moves its task to the back):
 

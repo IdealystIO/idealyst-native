@@ -34,6 +34,7 @@ mod navigator;
 mod portal;
 mod presence;
 mod repeat;
+mod swap_history;
 mod text;
 mod view;
 mod virtual_grid;

@@ -2041,3 +2041,113 @@ fn stack_with_a_presenter_registers_no_app_back_handler() {
     drop(realized);
     clear_stack_presenter();
 }
+
+/// A swap navigator over HOME / ABOUT / SETTINGS, keeping a back history
+/// when `history` is set, with its handle and the `SwapNav` its layout saw.
+fn swap_history_fixture(
+    h: &Harness,
+    history: bool,
+) -> (runtime_scene::Realized<host_mock::Node>, NavHandle, SwapNav) {
+    let handle_slot: Rc<RefCell<Option<NavHandle>>> = Rc::new(RefCell::new(None));
+    let nav_slot: Rc<RefCell<Option<SwapNav>>> = Rc::new(RefCell::new(None));
+    let realized = h.mount({
+        let (handle_slot, nav_slot) = (handle_slot.clone(), nav_slot.clone());
+        swap_navigator(&HOME)
+            .screen(HOME, |_| view().child(text().content("HOME")).build())
+            .screen(ABOUT, |_| view().child(text().content("ABOUT")).build())
+            .screen(SETTINGS, |_| view().child(text().content("SETTINGS")).build())
+            .back_history(history)
+            .layout(move || {
+                *nav_slot.borrow_mut() = inject::<SwapNav>();
+                view().child(navigator_outlet()).build()
+            })
+            .on_handle(move |handle| *handle_slot.borrow_mut() = Some(handle))
+            .build()
+    });
+    let handle = handle_slot.borrow().clone().expect("bound");
+    let nav = nav_slot.borrow().clone().expect("layout built");
+    (realized, handle, nav)
+}
+
+/// LumiTask: nothing walked a swap navigator's history on the platform's
+/// Back. With `back_history(true)` Back returns to the screens selected
+/// before, newest first, and passes on once there is none; `can_go_back`
+/// follows.
+#[test]
+fn a_swap_navigator_keeping_history_goes_back_through_its_selections() {
+    use runtime_shared::system_back;
+    system_back::reset_for_tests();
+    let h = Harness::new();
+    let (realized, handle, nav) = swap_history_fixture(&h, true);
+    h.flush();
+    let root = one_root(&realized);
+    assert!(!system_back::wants_back(), "nothing behind the first screen: Back is the platform's");
+    assert!(!h.world.enter(|| nav.can_go_back.get()));
+
+    handle.select(&ABOUT, ());
+    h.flush();
+    handle.select(&SETTINGS, ());
+    h.flush();
+    assert!(shows(&h, root, "SETTINGS"));
+    assert!(h.world.enter(|| nav.can_go_back.get()));
+    assert!(system_back::wants_back());
+
+    assert!(system_back::dispatch(), "Back returns to ABOUT");
+    h.flush();
+    assert!(shows(&h, root, "ABOUT") && !shows(&h, root, "SETTINGS"));
+    h.world.enter(|| (nav.back)());
+    h.flush();
+    assert!(shows(&h, root, "HOME"), "SwapNav::back walks the same history");
+    assert!(!h.world.enter(|| nav.can_go_back.get()));
+    assert!(!system_back::wants_back(), "at the first screen the handler is gone");
+    assert!(!system_back::dispatch(), "and Back passes on");
+    drop(realized);
+}
+
+/// Off by default: a swap navigator (tabs) keeps no history, takes no
+/// Back, and `pop` does nothing.
+#[test]
+fn a_swap_navigator_keeps_no_history_by_default() {
+    use runtime_shared::system_back;
+    system_back::reset_for_tests();
+    let h = Harness::new();
+    let (realized, handle, nav) = swap_history_fixture(&h, false);
+    h.flush();
+    let root = one_root(&realized);
+    handle.select(&ABOUT, ());
+    h.flush();
+    assert!(!system_back::wants_back(), "a tab bar does not take Back");
+    assert!(!h.world.enter(|| nav.can_go_back.get()));
+    handle.pop();
+    h.flush();
+    assert!(shows(&h, root, "ABOUT"), "pop does nothing without a history");
+    drop(realized);
+}
+
+/// The navigator takes Back before the app's `on_back` handlers — even one
+/// registered after it — and the app's handler hears the Back the
+/// navigator has nothing left for.
+#[test]
+fn a_swap_navigator_takes_back_before_app_handlers() {
+    use runtime_shared::system_back::{self, BackOutcome};
+    system_back::reset_for_tests();
+    let h = Harness::new();
+    let (realized, handle, _nav) = swap_history_fixture(&h, true);
+    h.flush();
+    let root = one_root(&realized);
+    handle.select(&ABOUT, ());
+    h.flush();
+    let app_heard = Rc::new(Cell::new(0));
+    let heard = app_heard.clone();
+    let _app = system_back::add_handler(move || {
+        heard.set(heard.get() + 1);
+        BackOutcome::Consume
+    });
+    assert!(system_back::dispatch());
+    h.flush();
+    assert!(shows(&h, root, "HOME"), "the navigator went back");
+    assert_eq!(app_heard.get(), 0, "the app's handler did not run");
+    assert!(system_back::dispatch());
+    assert_eq!(app_heard.get(), 1, "with no history left, the app's handler has it");
+    drop(realized);
+}

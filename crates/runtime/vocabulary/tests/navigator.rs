@@ -1019,7 +1019,7 @@ fn robot_navigate_drives_the_stack_like_a_link() {
 }
 
 /// A swap navigator's only verb is select: every path action selects,
-/// and there is no back stack to pop.
+/// and without a back history there is nothing to pop.
 #[cfg(feature = "robot")]
 #[test]
 fn robot_navigate_selects_on_a_swap_navigator() {
@@ -1036,7 +1036,7 @@ fn robot_navigate_selects_on_a_swap_navigator() {
         world.flush();
         assert_eq!(all_navigators()[0].active_route, "about");
         let err = navigate(id, NavAction::Pop).unwrap_err();
-        assert!(err.contains("no back stack"), "{err}");
+        assert!(err.contains("nothing to go back to"), "{err}");
     });
     robot.reset();
 }

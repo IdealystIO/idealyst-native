@@ -123,6 +123,7 @@ use runtime_scene::{component_scope, realize, Element, MountCx, Realized, Regist
 use runtime_world::{collect_owned, effect, provide, signal, Owned, Signal};
 
 use crate::caps::{IntrospectionOps, LifecycleOps, ViewOps};
+use super::swap_history::{SwapHistory, SwapStep, SwapVisit};
 use crate::prims::{
     LinkActivator, MountPolicy, NavConfig, NavHandle, NavScreenEntry, NavigatorOutletPrim,
     PrimCell, ScreenChrome, StackNav, StackNavigatorPrim, StackRetention, SwapNav,
@@ -1347,6 +1348,23 @@ fn compose_url(base: &str, cmd: NavCommand) -> NavCommand {
     }
 }
 
+/// Record a dispatched command in a swap navigator's back history: what
+/// kind of step it was (`back`: the navigator going back; `from_platform`:
+/// URL sync replaying the platform's own history walk), and where it lands.
+fn note_swap_step(history: &RefCell<SwapHistory>, cmd: &NavCommand, back: bool, from_platform: bool) {
+    let (step, route, url, query) = match cmd {
+        NavCommand::Select { name, url, query, .. } => {
+            (if from_platform { SwapStep::PlatformSelect } else { SwapStep::Select }, *name, url, query)
+        }
+        NavCommand::Replace { name, url, query, .. } => {
+            (if back { SwapStep::Back } else { SwapStep::Replace }, *name, url, query)
+        }
+        _ => return,
+    };
+    let visit = SwapVisit { route, path: split_query(url).0.to_string(), query: query.clone() };
+    history.borrow_mut().note(visit, step);
+}
+
 /// Mirror a route-carrying command into the active route/path signals
 /// BEFORE the handler commits it, so chrome effects and the structural
 /// swap land in the same flush. `Pop` carries no route; the driver
@@ -1726,6 +1744,16 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
     let active_route = signal(initial_route);
     let active_path = signal(initial_path.clone());
     let active_query = signal(initial_query.clone());
+    // The opt-in back history (`swap_history`); `None` keeps tab
+    // semantics, where nothing remembers the screens left.
+    let history: Option<Rc<RefCell<SwapHistory>>> = prim.back_history.then(|| {
+        Rc::new(RefCell::new(SwapHistory::new(SwapVisit {
+            route: initial_route,
+            path: initial_path.clone(),
+            query: initial_query.clone(),
+        })))
+    });
+    let can_go_back = signal(false);
 
     let shared = Rc::new(SwapShared {
         backend: backend.clone(),
@@ -1746,11 +1774,13 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
     // Weak of the shared state (liveness gate: a dead `Weak` prunes the
     // entry); deregistration rides a teardown probe owned by
     // the navigator's Realized. A swap navigator is depth-less: depth 1,
-    // no back, stack = its single active entry.
+    // no back, stack = its single active entry — unless it keeps a back
+    // history, which is then its stack.
     #[cfg(feature = "robot")]
     let nav_id = {
         let weak = Rc::downgrade(&shared);
         let base = base.clone();
+        let snapshot_history = history.clone();
         let nav_id = crate::robot::register_navigator(
             // Presentation label: the SDK supplies its presentation type
             // name; bare vocabulary mounts fall back to the builder name.
@@ -1760,14 +1790,18 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
                 let _live = weak.upgrade()?;
                 let route = active_route.peek().to_string();
                 let path = active_path.peek();
+                let stack: Vec<(String, String)> = match &snapshot_history {
+                    Some(h) => h.borrow().visits().map(|v| (v.route.to_string(), v.path.clone())).collect(),
+                    None => vec![(route.clone(), path.clone())],
+                };
                 Some(crate::robot::NavSnapshotData {
-                    active_route: route.clone(),
-                    active_path: path.clone(),
+                    active_route: route,
+                    active_path: path,
                     query: active_query.peek(),
-                    depth: 1,
-                    can_go_back: false,
+                    depth: stack.len(),
+                    can_go_back: stack.len() > 1,
                     base: base.clone(),
-                    stack: vec![(route, path)],
+                    stack,
                 })
             }),
         );
@@ -1793,14 +1827,32 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
         let base = base.clone();
         let sync = sync.clone();
         let screens = shared.screens.clone();
+        let history = history.clone();
         Rc::new(move |cmd, link| {
             // Last-driven navigator = the inspector's "current".
             #[cfg(feature = "robot")]
             crate::robot::mark_active_navigator(nav_id);
+            // Back, on a navigator keeping history: show the newest entry.
+            // A `Replace`, so on web the address bar swaps in place rather
+            // than growing a forward entry. Without history (or with none
+            // left) a `Pop` reaches the driver, which ignores it.
+            let (cmd, back) = match (&history, cmd) {
+                (Some(h), NavCommand::Pop) => {
+                    let Some(to) = h.borrow_mut().take_back() else { return };
+                    let url = match_prefix(&to.path, &base).map(|(_, rel)| rel).unwrap_or_else(|| to.path.clone());
+                    let params: Box<dyn Any> = Box::new(crate::prims::ParamsFromUrl);
+                    (NavCommand::Replace { name: to.route, url, params, query: to.query }, true)
+                }
+                (_, cmd) => (cmd, false),
+            };
             let Some(cmd) = params_from_url(&screens, cmd) else { return };
             let cmd = compose_url(&base, cmd);
             mirror_command(&cmd, active_route, active_path, active_query);
             let suppress = sync.before(&cmd);
+            if let Some(h) = &history {
+                note_swap_step(h, &cmd, back, suppress);
+                can_go_back.set(h.borrow().can_go_back());
+            }
             channel.dispatch(cmd, suppress, link);
         })
     };
@@ -1836,8 +1888,15 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
                 use crate::robot::NavAction;
                 let path = match action {
                     NavAction::Push(p) | NavAction::Replace(p) | NavAction::Reset(p) => p,
+                    NavAction::Pop if can_go_back.peek() => {
+                        dispatch(NavCommand::Pop);
+                        return Ok(());
+                    }
                     NavAction::Pop => {
-                        return Err("a swap navigator has no back stack to pop".to_string())
+                        return Err(
+                            "this swap navigator has nothing to go back to (no back_history, or none left)"
+                                .to_string(),
+                        )
                     }
                 };
                 let (name, url, params, query) = robot_resolve(&screens, &base, &path)?;
@@ -1957,7 +2016,45 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
     // rebuilds reactively after mount. Don't use a save/restore-`prev`
     // idiom here: it leaves the entry published FOREVER at the top level,
     // so a destroyed navigator's signals stay reachable through `inject`.
-    provide(SwapNav { active_route, active_path, query: active_query, on_select });
+    let back: Rc<dyn Fn()> = {
+        let dispatch = dispatch.clone();
+        Rc::new(move || dispatch(NavCommand::Pop))
+    };
+    provide(SwapNav { active_route, active_path, query: active_query, on_select, can_go_back, back });
+    // The platform's Back (Android's button and gesture, the desktop back
+    // shortcut — `runtime_shared::system_back`) takes the history as a
+    // navigator handler, ahead of the app's `on_back` handlers, while
+    // there is somewhere to go back to: with nothing behind, no handler,
+    // so Back passes on and an Android app keeps its predictive
+    // back-to-home.
+    if let Some(history) = history.clone() {
+        let guard: Rc<RefCell<Option<runtime_shared::system_back::BackHandler>>> = Rc::default();
+        let held = guard.clone();
+        let dispatch = dispatch.clone();
+        let history = Rc::downgrade(&history);
+        let _back = effect(move || {
+            if !can_go_back.get() {
+                drop(held.borrow_mut().take());
+                return;
+            }
+            if held.borrow().is_some() {
+                return;
+            }
+            let (dispatch, history) = (dispatch.clone(), history.clone());
+            let handler = runtime_shared::system_back::add_navigator_handler(move || {
+                use runtime_shared::system_back::BackOutcome;
+                match history.upgrade() {
+                    Some(h) if h.borrow().can_go_back() => {
+                        dispatch(NavCommand::Pop);
+                        BackOutcome::Consume
+                    }
+                    _ => BackOutcome::Default,
+                }
+            });
+            *held.borrow_mut() = Some(handler);
+        });
+        crate::style_attach::on_teardown(move || drop(guard.borrow_mut().take()));
+    }
     // Chrome links target this navigator too (a nav bar of
     // `link(route = …)`s) — same ownership.
     provide(link_activator.clone());
@@ -2082,7 +2179,7 @@ impl<H: NavCaps + 'static> StackBackFallback<H> {
     /// stack registered later stays ahead of it (handlers run newest
     /// first).
     fn sync(&self, back_enabled: bool) {
-        use runtime_shared::system_back::{add_handler, BackOutcome};
+        use runtime_shared::system_back::{add_navigator_handler, BackOutcome};
         self.locked.set(!back_enabled);
         let depth = self.shared.upgrade().map(|s| s.stack.borrow().len()).unwrap_or(0);
         let needed = !back_enabled || depth > 1;
@@ -2096,7 +2193,7 @@ impl<H: NavCaps + 'static> StackBackFallback<H> {
         let locked = self.locked.clone();
         let shared = self.shared.clone();
         let dispatch = self.dispatch.clone();
-        let handler = add_handler(move || {
+        let handler = add_navigator_handler(move || {
             if locked.get() {
                 return BackOutcome::Consume;
             }

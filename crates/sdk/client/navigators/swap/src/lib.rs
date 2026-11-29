@@ -124,6 +124,12 @@ pub struct SwapContext {
     pub active_path: Signal<String>,
     /// Switch to a sibling screen by route name (`Select`).
     pub on_select: Rc<dyn Fn(&'static str)>,
+    /// Whether [`back`](Self::back) has a screen to return to — only ever
+    /// `true` with [`SwapBuilder::back_history`] on.
+    pub can_go_back: Signal<bool>,
+    /// Return to the screen selected before (what the platform's Back
+    /// does with a back history). A "back" button in the layout calls it.
+    pub back: Rc<dyn Fn()>,
 }
 
 /// Typed runtime handle to a live swap navigator, filled into the
@@ -221,6 +227,11 @@ pub trait SwapBuilder: Sized {
         F: Fn(SwapContext) -> Element + 'static;
     /// Set the screen mount lifecycle — see [`MountPolicy`].
     fn mount_policy(self, policy: MountPolicy) -> Self;
+    /// Keep a back history (off by default): Back returns to the screen
+    /// selected before — Android's Back, Cmd+[ on macOS, Alt+Left on
+    /// Windows and Linux, a mouse's back button. Leave it off for tabs.
+    /// See the vocabulary's `SwapNavigatorBuilder::back_history`.
+    fn back_history(self, keep: bool) -> Self;
     /// Bind a [`Ref<SwapHandle>`] so the app can switch screens
     /// imperatively.
     fn bind(self, r: Ref<SwapHandle>) -> Self;
@@ -256,6 +267,8 @@ impl SwapBuilder for SwapNavigator {
                 active_route: nav.active_route,
                 active_path: nav.active_path,
                 on_select: nav.on_select,
+                can_go_back: nav.can_go_back,
+                back: nav.back,
             })
         });
         self
@@ -263,6 +276,11 @@ impl SwapBuilder for SwapNavigator {
 
     fn mount_policy(mut self, policy: MountPolicy) -> Self {
         self.b = self.b.mount_policy(policy);
+        self
+    }
+
+    fn back_history(mut self, keep: bool) -> Self {
+        self.b = self.b.back_history(keep);
         self
     }
 

@@ -762,6 +762,7 @@ fn encode_item(data: Box<dyn Any>, children: Vec<Element>) -> Node {
             a11y: wire_a11y(p.a11y).map(Box::new),
             on_handle: nav_fill(p.on_handle),
             nav_label: p.nav_label.map(str::to_owned),
+            back_history: p.back_history,
         };
     }
     if let Some(cell) = data.downcast_ref::<PrimCell<NavigatorOutletPrim>>() {
@@ -1158,12 +1159,17 @@ fn import_stack_nav(w: &WireStackNav) -> crate::prims::StackNav {
 fn import_swap_nav(w: &WireSwapNav) -> crate::prims::SwapNav {
     use runtime_world::remote_guest::import_signal;
     let select = super::handles::app_call(w.on_select);
+    let back = super::handles::app_call(w.back);
     crate::prims::SwapNav {
         active_route: import_signal(w.active_route, nav_codecs::route()),
         active_path: import_signal(w.active_path, signal_codec::<String>()),
         query: import_signal(w.query, nav_codecs::query()),
         on_select: Rc::new(move |route: &'static str| {
             select(&to_bytes(route));
+        }),
+        can_go_back: import_signal(w.can_go_back, signal_codec::<bool>()),
+        back: Rc::new(move || {
+            back(&[]);
         }),
     }
 }

@@ -369,6 +369,7 @@ pub enum Node {
         a11y: Option<Box<A11y>>,
         on_handle: Option<Cb>,
         nav_label: Option<String>,
+        back_history: bool,
     },
     NavigatorOutlet {
         style: Option<Box<Style>>,
@@ -2668,6 +2669,8 @@ pub struct WireSwapNav {
     pub active_path: SignalHandle,
     pub query: SignalHandle,
     pub on_select: u32,
+    pub can_go_back: SignalHandle,
+    pub back: u32,
 }
 
 /// Codecs for the navigation signals' value types.

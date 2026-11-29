@@ -10,18 +10,22 @@
 //! }
 //! ```
 //!
-//! A handler sees the Back that would otherwise leave the app: native
-//! navigators take Back first (a stack pops its pushed screens, and a
-//! screen with `back_enabled(false)` keeps it). Handlers run newest first;
-//! the first to return [`BackOutcome::Consume`] ends it, and when all
-//! return [`BackOutcome::Default`] the platform does its default (Android
-//! finishes the Activity or moves its task to the back).
+//! A handler sees the Back that would otherwise leave the app: navigators
+//! take Back first (a stack pops its pushed screens, a screen with
+//! `back_enabled(false)` keeps it, and a swap navigator with
+//! `back_history(true)` returns to the screen selected before), ahead of
+//! every handler registered here, whenever either registered. Handlers run
+//! newest first; the first to return [`BackOutcome::Consume`] ends it, and
+//! when all return [`BackOutcome::Default`] the platform does its default
+//! (Android finishes the Activity or moves its task to the back).
 //!
 //! Platforms without a system Back (iOS, macOS, desktop, terminal) never
 //! run a handler, and the web's history Back cannot be intercepted, so the
 //! same tree compiles and behaves on every backend: the handler is simply
-//! never offered a Back there. See `runtime_shared::system_back` for the
-//! substrate contract.
+//! never offered a Back there. (On macOS, Windows and Linux the desktop
+//! back shortcut — Cmd+[, Alt+Left, the Browser Back key, a mouse's back
+//! button — goes to the navigators only.) See `runtime_shared::system_back`
+//! for the substrate contract.
 
 use runtime_shared::system_back::{self as substrate, BackHandler, BackOutcome};
 

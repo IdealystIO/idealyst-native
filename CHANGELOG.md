@@ -11,6 +11,18 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **Navigators take Back before the app's `on_back` handlers, and the desktop back shortcut pops
+  a stack** (`runtime-shared` minor, `runtime-vocabulary` minor). A stack navigator with no native
+  presenter took Android's Back through an ordinary app handler, so an `on_back` registered after
+  it (a screen's) ran first; navigators now register in their own band, offered Back before every
+  app handler, as a native presenter takes it in the platform. On macOS, Windows and Linux,
+  Cmd+[ / Alt+Left, the Browser Back key and a mouse's back button now go to those navigator
+  handlers (and only them — app `on_back` handlers still never run on a desktop): a stack with a
+  pushed screen pops it there, which it did not before. The web is unchanged (the browser owns
+  those keys). `SwapNav` gained `can_go_back` and `back`, and the remote wire's swap-navigator node
+  and `SwapNav` carry them, so a struct literal of `SwapNav`, and a remote bundle built against the
+  previous wire, need updating.
+
 - **On web, a portal root's `z_index` orders it among the portals** (`backend-web` minor, `css`
   minor). The web portal root carried an inline `z-index: 1000` that beat any `z_index` in the
   portal's style, so a portal's `z_index` did nothing on web while iOS, macOS and Android stacked
@@ -1502,6 +1514,18 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   `scroll_y` from `Default`.
 
 ### Added
+
+- **A swap navigator can keep a back history** (`runtime-vocabulary` minor, `swap-navigator`
+  minor, `runtime-shared` minor). `swap_navigator(..).back_history(true)` (`SwapBuilder::back_history`)
+  remembers the screen each selection leaves, and Back returns to it: Android's Back button and
+  gesture, Cmd+[ on macOS, Alt+Left on Windows and Linux, the Browser Back key and a mouse's back
+  button there, `NavHandle::pop` and `SwapNav::back` / `SwapContext::back`. With nothing behind,
+  Back passes on as before. Off by default, so tab bars keep their behaviour. `can_go_back` (on
+  `SwapNav`, `SwapContext` and the robot's navigator snapshot, whose stack is the history) follows
+  it. On web the browser's Back already walks the selections (URL sync pushes an entry for each),
+  and the history follows the browser: a popstate onto the previous screen is that step back; an
+  in-app back replaces the URL instead of pushing one. `system_back::add_navigator_handler` and
+  `dispatch_navigators` are the substrate for any navigator.
 
 - **A header verb can stay on a phone** (`idea-ui-layout` minor). `Action::keep_on_phone()` keeps
   a verb in a phone `PageHeader`'s row as its glyph, before the primary (`Search  (+)  ⋮`),
