@@ -632,7 +632,11 @@ desktop = { web = "1280x800", macos = "1280x800", linux = "1280x800", windows = 
 - `web`: `[engine:]preset` or `[engine:]WxH`. Engines: `chromium` (the
   default, everything emulated), `firefox` (headless, WebDriver BiDi, no
   geckodriver) and `webkit` (Safari through `safaridriver`, macOS only, a
-  real window, size only; `safaridriver --enable` once).
+  real window, size only; `safaridriver --enable` once). `IDEALYST_CHROME`
+  picks the Chromium binary; `IDEALYST_CHROME_ARGS` adds arguments to it
+  (whitespace-separated, quotes keep spaces, no backslash escapes). On
+  Linux it runs with `--no-sandbox --disable-dev-shm-usage`, so a host that
+  restricts user namespaces (Ubuntu 24.04) or a container still starts it.
 - `ios`: a simulator name, `@ iOS <version>` to pin the runtime.
 - `android`: `<hardware profile> @ <API level>` (runs on the runner's own
   `idealyst_<profile>_<api>` AVD, made when missing, never on another AVD

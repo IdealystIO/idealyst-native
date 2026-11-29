@@ -13,6 +13,11 @@
 //! `IDEALYST_BROWSER` env wins outright — and fails loudly when the path is
 //! wrong rather than silently running a different browser — else fixed
 //! install locations, else a Playwright-managed Chromium.
+//!
+//! The host-dependent launch arguments (Linux's `--no-sandbox` /
+//! `--disable-dev-shm-usage`, the user's `IDEALYST_CHROME_ARGS`) live here
+//! too, in [`browser_host_args`], which `idealyst test --web`'s launch
+//! (`cmd::test::browser`) uses as well.
 
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -70,6 +75,91 @@ pub fn has_display() -> bool {
 /// in Playwright's Chromium 1243/1247 — a bundle past that is fetched
 /// every load again.
 pub const DISK_CACHE_SIZE_ARG: &str = "--disk-cache-size=2147483647";
+
+/// Extra arguments for every headless Chromium the CLI launches (`idealyst
+/// dev`'s web client and `idealyst test --web`), appended after the CLI's
+/// own flags. Split by [`split_browser_args`].
+pub const CHROME_ARGS_ENV: &str = "IDEALYST_CHROME_ARGS";
+
+/// The host-dependent arguments both headless Chromium launches add to their
+/// own flags: [`host_browser_args`] for this host and the current
+/// [`CHROME_ARGS_ENV`].
+pub fn browser_host_args() -> Result<Vec<String>> {
+    host_browser_args(cfg!(target_os = "linux"), std::env::var(CHROME_ARGS_ENV).ok().as_deref())
+}
+
+/// Pure core of [`browser_host_args`]: `linux` is whether the host is Linux,
+/// `extra` the raw value of [`CHROME_ARGS_ENV`].
+///
+/// On Linux:
+/// - `--no-sandbox`: Chromium's sandbox needs unprivileged user namespaces
+///   (or a setuid helper), and a host that restricts them (Ubuntu 24.04's
+///   `kernel.apparmor_restrict_unprivileged_userns = 1`, most containers)
+///   makes it abort at startup with "No usable sandbox!" before DevTools
+///   opens. The CLI only drives the developer's own app, so the sandbox
+///   buys nothing here.
+/// - `--disable-dev-shm-usage`: Docker's default `/dev/shm` is 64 MB, and
+///   without this flag the renderer dies there silently (no console output,
+///   empty DOM) the moment a multi-MB wasm app initializes. Routes shared
+///   memory to `/tmp` instead.
+///
+/// macOS and Windows have neither problem, so they keep the sandbox.
+/// `extra`'s arguments come last, so one can override a flag before it.
+pub fn host_browser_args(linux: bool, extra: Option<&str>) -> Result<Vec<String>> {
+    let mut args = Vec::new();
+    if linux {
+        args.push("--no-sandbox".to_string());
+        args.push("--disable-dev-shm-usage".to_string());
+    }
+    if let Some(extra) = extra {
+        args.extend(
+            split_browser_args(extra)
+                .with_context(|| format!("reading {CHROME_ARGS_ENV}={extra:?}"))?,
+        );
+    }
+    Ok(args)
+}
+
+/// Split [`CHROME_ARGS_ENV`] into arguments. Whitespace separates them;
+/// single or double quotes keep whitespace inside one and are removed
+/// (`--user-agent="My Agent"` is one argument, `--user-agent=My Agent`).
+/// No backslash escapes and no variable expansion: a quote character
+/// inside the other kind of quotes is literal. An unclosed quote is an
+/// error rather than a guess. Empty or all-whitespace input gives no
+/// arguments.
+pub fn split_browser_args(raw: &str) -> Result<Vec<String>> {
+    let mut args = Vec::new();
+    let mut current = String::new();
+    let mut in_arg = false;
+    let mut quote: Option<char> = None;
+    for c in raw.chars() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some(_) => current.push(c),
+            None if c == '\'' || c == '"' => {
+                quote = Some(c);
+                in_arg = true;
+            }
+            None if c.is_whitespace() => {
+                if in_arg {
+                    args.push(std::mem::take(&mut current));
+                    in_arg = false;
+                }
+            }
+            None => {
+                current.push(c);
+                in_arg = true;
+            }
+        }
+    }
+    if let Some(q) = quote {
+        anyhow::bail!("unclosed {q} quote");
+    }
+    if in_arg {
+        args.push(current);
+    }
+    Ok(args)
+}
 
 /// The files Chromium uses to claim a profile for one running instance.
 /// `SingletonLock` is a symlink naming `<hostname>-<pid>`.
@@ -158,18 +248,14 @@ pub fn launch(url: &str, profile_dir: &Path) -> Result<Child> {
         .args([
             "--headless=new",
             "--disable-gpu",
-            "--no-sandbox",
-            // Docker's default /dev/shm is 64MB; without this flag chromium's
-            // renderer dies there SILENTLY (no console output, empty DOM) the
-            // moment a multi-MB wasm app initializes — the page loads, the
-            // app never mounts, the robot relay never sees a dial-in. Routes
-            // shared memory to /tmp instead.
-            "--disable-dev-shm-usage",
             "--no-first-run",
             "--no-default-browser-check",
             "--remote-debugging-port=0",
             DISK_CACHE_SIZE_ARG,
         ])
+        // Linux's --no-sandbox / --disable-dev-shm-usage and the user's
+        // IDEALYST_CHROME_ARGS, shared with `idealyst test --web`.
+        .args(browser_host_args()?)
         .arg(format!("--user-data-dir={}", profile_dir.display()))
         .arg(url)
         .stdout(Stdio::null())
@@ -241,6 +327,46 @@ fn playwright_chromium() -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn regression_linux_launch_passes_no_sandbox() {
+        // A Linux host that restricts unprivileged user namespaces aborts
+        // Chromium's sandbox at startup ("No usable sandbox!"), so every
+        // Linux launch must carry --no-sandbox (and --disable-dev-shm-usage).
+        assert_eq!(
+            host_browser_args(true, None).unwrap(),
+            ["--no-sandbox", "--disable-dev-shm-usage"]
+        );
+        assert!(host_browser_args(false, None).unwrap().is_empty());
+    }
+
+    #[test]
+    fn chrome_args_env_is_appended_after_host_flags() {
+        assert_eq!(
+            host_browser_args(true, Some("--lang=fr --proxy-server=http://p:8080")).unwrap(),
+            ["--no-sandbox", "--disable-dev-shm-usage", "--lang=fr", "--proxy-server=http://p:8080"]
+        );
+        assert_eq!(host_browser_args(false, Some("--lang=fr")).unwrap(), ["--lang=fr"]);
+    }
+
+    #[test]
+    fn empty_chrome_args_env_adds_nothing() {
+        assert!(host_browser_args(false, Some("")).unwrap().is_empty());
+        assert!(host_browser_args(false, Some("  \t \n")).unwrap().is_empty());
+        assert_eq!(host_browser_args(true, Some(" ")).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn chrome_args_quotes_keep_spaces() {
+        assert_eq!(
+            split_browser_args(r#"--user-agent="My Agent 1.0" --a='b c'  --x"#).unwrap(),
+            ["--user-agent=My Agent 1.0", "--a=b c", "--x"]
+        );
+        assert_eq!(split_browser_args(r#"'it"s'"#).unwrap(), [r#"it"s"#]);
+        assert_eq!(split_browser_args(r#"--empty="""#).unwrap(), ["--empty="]);
+        assert_eq!(split_browser_args(r#""""#).unwrap(), [""]);
+        assert!(split_browser_args(r#"--user-agent="open"#).is_err());
+    }
+
     use super::*;
 
     /// Regression (CrewForge): a project volume reattached to a new host

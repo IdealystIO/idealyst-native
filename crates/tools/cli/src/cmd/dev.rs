@@ -620,7 +620,9 @@ pub struct Args {
     /// flag forces it on even with a display. Its profile is
     /// `.idealyst/headless-client-profile-<port>` and its stderr goes to the
     /// `.log` beside it; a browser that exits on launch is reported in the
-    /// session log.
+    /// session log. `IDEALYST_BROWSER` picks the browser; on Linux it runs
+    /// with `--no-sandbox --disable-dev-shm-usage`; `IDEALYST_CHROME_ARGS`
+    /// adds arguments (whitespace-separated, quotes keep spaces).
     #[arg(long)]
     pub headless_client: bool,
 

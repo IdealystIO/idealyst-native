@@ -1515,6 +1515,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`IDEALYST_CHROME_ARGS` adds arguments to the headless Chromium the CLI launches**
+  (`idealyst-cli`). Both `idealyst dev`'s headless web client and `idealyst test --web` append
+  them after their own flags. Whitespace separates arguments, single or double quotes keep spaces
+  inside one (`IDEALYST_CHROME_ARGS='--lang=fr --user-agent="My Agent"'`), there are no backslash
+  escapes, an unclosed quote is an error, and an empty value adds nothing.
+
 - **An email can carry extra headers** (`email` major: `Email` has a new public field, `headers`).
   `Email::header(name, value)` adds a message header, such as the RFC 8058 one-click unsubscribe
   pair (`List-Unsubscribe`, `List-Unsubscribe-Post: List-Unsubscribe=One-Click`) Gmail and Yahoo
@@ -4123,6 +4129,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   nested expressions stay rust-analyzer's.
 
 ### Fixed
+
+- **`idealyst test --web` starts Chromium on Linux hosts that restrict user namespaces**
+  (`idealyst-cli`). On Ubuntu 24.04 (`kernel.apparmor_restrict_unprivileged_userns = 1`) and in
+  most containers, Chromium's sandbox aborts at startup ("No usable sandbox!"), so every device
+  class failed with "the headless browser never opened DevTools" before a test ran. On Linux the
+  runner now passes `--no-sandbox --disable-dev-shm-usage`, from the same source as `idealyst
+  dev`'s headless web client. That client now passes them on Linux only, so on macOS and Windows
+  it keeps Chromium's sandbox, as the test runner always has.
 
 - **A long page title no longer squeezes the header's buttons** (`idea-ui-layout` patch). A flex
   row shrinks its items together, so on a phone a long title (a trail's last crumb) squeezed the

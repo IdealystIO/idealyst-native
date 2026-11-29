@@ -861,6 +861,18 @@ desktop = { web = "1440x900", macos = "1440x900", linux = "1440x900", windows = 
   (the default), `firefox` or `webkit`:
   - `chromium`: headless Chrome over DevTools, emulating everything a
     preset names (viewport, pixel ratio, touch, mobile layout, user agent).
+    The browser is `IDEALYST_CHROME` (a path, or a command on `PATH`), else
+    the first Chrome/Chromium/Brave/Edge install found. On Linux it starts
+    with `--no-sandbox --disable-dev-shm-usage`, as `idealyst dev`'s headless
+    web client does: a host that restricts unprivileged user namespaces
+    (Ubuntu 24.04's `kernel.apparmor_restrict_unprivileged_userns = 1`, most
+    containers) otherwise aborts Chromium's sandbox ("No usable sandbox!")
+    before DevTools opens, and Docker's 64 MB `/dev/shm` kills the renderer.
+    `IDEALYST_CHROME_ARGS` adds arguments to both launches, after the CLI's
+    own: whitespace separates them, single or double quotes keep spaces in
+    one (`IDEALYST_CHROME_ARGS='--lang=fr --user-agent="My Agent"'`), with no
+    backslash escapes; an unclosed quote is an error, and an empty value adds
+    nothing.
   - `firefox`: headless Firefox over WebDriver BiDi (Firefox ships it; no
     geckodriver). Viewport and pixel ratio change in place; touch, the
     coarse pointer and the user agent are launch preferences, so a size

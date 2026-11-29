@@ -278,6 +278,9 @@ impl HeadlessBrowser {
             // loads (see the constant).
             crate::headless_client::DISK_CACHE_SIZE_ARG,
         ])
+        // Linux's --no-sandbox / --disable-dev-shm-usage and the user's
+        // IDEALYST_CHROME_ARGS, shared with `idealyst dev`'s web client.
+        .args(crate::headless_client::browser_host_args()?)
         .arg(format!("--user-data-dir={}", profile.display()))
         .arg("about:blank")
         .stdout(Stdio::null())
