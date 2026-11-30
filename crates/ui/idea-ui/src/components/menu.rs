@@ -499,6 +499,10 @@ fn menu_sheet(
 ) -> Element {
     let probe = signal(true);
     MENU_SHEETS.with(|s| s.borrow_mut().push(probe));
+    // Registers no press-drag panel (`press_drag::register_panel`), so no
+    // row here is ever under a dragged press: drag-to-pick is the anchored
+    // panel's gesture. A drag from the trigger crosses the scrim, and a
+    // release on a row would pick for a press that only opened the menu.
     // Each slot and the rows mount once: the sheet builds its sections when
     // it opens, and this sheet opens once (the host's `if` builds a new
     // `Menu` for the next open).

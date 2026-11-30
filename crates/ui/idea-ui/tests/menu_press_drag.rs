@@ -372,3 +372,44 @@ fn regression_a_parent_row_covered_by_the_flyout_is_not_picked() {
     assert_eq!((archives.get(), deletes.get()), (1, 0), "only the row on top is picked");
     drop(realized);
 }
+
+/// Press-drag-release is the anchored panel's gesture. A menu open as a
+/// phone sheet sits at the screen's foot over a scrim, so a drag from the
+/// trigger to a row would pick on a release that only meant to open it.
+/// The sheet registers no press-drag panel, so neither the mouse nor a
+/// finger picks or lights a row there, on any backend. Its rows still pick
+/// on a press of their own.
+#[test]
+fn regression_press_drag_picks_nothing_in_a_menu_sheet() {
+    use runtime_shared::held_press::{report, HeldPressPhase};
+    let (renames, rename) = counter();
+    let (deletes, delete) = counter();
+    let (h, realized) = mount(|| {
+        let trigger: Ref<PressableHandle> = Ref::new();
+        ui! {
+            Menu(target = Some(AnchorTarget::from(trigger)), sheet_on_phone = true) {
+                MenuItem(label = "Rename", on_select = rename)
+                MenuItem(label = "Delete", on_select = delete)
+            }
+        }
+    });
+    assert!(
+        h.take_log().join("\n").contains("mark_keyboard_avoiding"),
+        "the harness window is a phone's: the menu is a sheet"
+    );
+    place_rows(&h, &["Rename", "Delete"]);
+
+    send(&h, PointerPhase::Down, Some(MouseButton::Primary), TRIGGER);
+    send(&h, PointerPhase::Move, None, over_row(1));
+    send(&h, PointerPhase::Up, Some(MouseButton::Primary), over_row(1));
+    let (x, y) = over_row(0);
+    report(HeldPressPhase::Moved, x, y);
+    report(HeldPressPhase::Released, x, y);
+    h.flush();
+    assert_eq!((renames.get(), deletes.get()), (0, 0), "a drag-release picks nothing in a sheet");
+
+    h.press_labelled("Delete");
+    h.flush();
+    assert_eq!(deletes.get(), 1, "a row's own press still picks");
+    drop(realized);
+}
