@@ -84,6 +84,17 @@ same way; only Roku still re-resolves per run:
   small app's dev + non-dev iOS simulator builds, flat across releases;
   1.93 GB for `examples/inspector`'s macOS build, unchanged by a no-op
   rebuild), instead of one more generation per framework release.
+- **It builds with the app workspace's debug-info settings.** Cargo reads
+  `[profile.*]` only from the workspace it is building, and the wrapper is its
+  own, so the app's profiles would not apply. The generated manifest carries
+  `debug`, `split-debuginfo` and `incremental` from the app workspace's `dev`
+  and `release` profiles, their `build-override` and each `package` override
+  for a crate the wrapper builds (`build_ios::wrapper_profile`). Only those
+  three: they size the build's output, where `opt-level`, `panic`, `lto` and
+  the assertion switches change the program and are usually tuned for one
+  target. A key the wrapper sets itself wins. Measured before this on
+  CrewForge (`debug = false` for dependencies): `libruntime_layout` 412 MB in
+  the iOS wrapper's target against 42 MB in the workspace's own.
 
 The dev and non-dev variants share every unit below the framework
 (third-party crates, `runtime-world`, `runtime-scene`); they differ from

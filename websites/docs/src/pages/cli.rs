@@ -104,8 +104,15 @@ pub fn page() -> Element {
                 Typography(
                     content = "`check` runs `cargo check` across configured platforms. `clean` \
                                removes the build output the CLI owns (the web, dev-server and MCP \
-                               target dirs); `clean --stale` keeps what current builds use and \
-                               drops only superseded output. `sync` regenerates derived assets \
+                               target dirs, and the copies an isolated session keeps under \
+                               `target/isolated/`); `clean --stale` keeps what current builds \
+                               use and drops only superseded output. Across every project on \
+                               the machine, `clean --builds` lists each target dir the CLI has \
+                               built into, and `clean --older-than <DAYS>` / `clean --budget \
+                               <GB>` remove the least recently used of them. A target dir no \
+                               build has used for 30 days is removed automatically; \
+                               `IDEALYST_BUILD_DIR_TTL_DAYS` changes that (`0` turns it off) and \
+                               `IDEALYST_BUILD_BUDGET_GB` adds a size budget. `sync` regenerates derived assets \
                                (icons, splash screens) from the project config. `doctor` checks \
                                your toolchain per target. `brs` collects and emits BrightScript \
                                methods for the Roku backend. `android provisioning-qr` prints the QR \
@@ -118,6 +125,8 @@ pub fn page() -> Element {
                 CodeBlock(
                     code = "idealyst check\n\
                             idealyst clean --stale\n\
+                            idealyst clean --builds\n\
+                            idealyst clean --budget 40 --dry-run\n\
                             idealyst sync\n\
                             idealyst doctor\n\
                             idealyst brs\n\

@@ -43,6 +43,9 @@ use serde::Deserialize;
 
 /// Copying the app crate's `assets/` into each platform's output (`asset!`).
 pub mod android_app;
+/// The machine-wide list of target dirs the CLI builds into, and the
+/// age and size-budget eviction over it.
+pub mod build_dirs;
 pub mod app_assets;
 pub mod capabilities;
 pub mod links;
@@ -64,6 +67,9 @@ pub mod test_support;
 pub mod web_html;
 /// `write_if_changed` + seeding a wrapper's lock from the app's.
 pub mod wrapper_lock;
+/// Carrying the app workspace's debug-info and incremental profile
+/// settings into a generated wrapper's manifest.
+pub mod wrapper_profile;
 
 pub use source::{
     isolated_target, registry_config_block, remap_path_flags, require_workspace_root,
@@ -73,6 +79,7 @@ pub use source::{
 pub use splash::{SplashConfig, SplashLook};
 pub use web_html::{font_preload_tags, inject_into_head};
 pub use wrapper_lock::{record_resolved_lock, seed_wrapper_lockfile, write_if_changed, LockSeed};
+pub use wrapper_profile::with_app_profiles;
 
 #[derive(Clone, Debug)]
 pub struct BuildOptions {
@@ -1020,6 +1027,9 @@ unsafe fn c_url<'a>(url: *const std::os::raw::c_char) -> Option<&'a str> {{
     // Content-compared writes: an identical rewrite of `src/lib.rs` moves
     // its mtime, which dirties the wrapper crate, which re-archives the
     // whole staticlib (~1 GB in debug on a large app) on EVERY run.
+    // The app workspace's debug-info and incremental settings: a wrapper is
+    // its own workspace, so cargo reads no `[profile]` but this manifest's.
+    let cargo_toml = with_app_profiles(&cargo_toml, wrapper_dir, project_dir);
     write_if_changed(&wrapper_dir.join("Cargo.toml"), &cargo_toml)?;
     write_if_changed(&wrapper_dir.join("src/lib.rs"), &lib_rs)?;
     fs::create_dir_all(wrapper_dir.join(".cargo"))
@@ -1727,6 +1737,46 @@ mod regression_tests {
             changed.is_empty(),
             "an unchanged regeneration must not touch the wrapper's files; rewritten: {changed:?}"
         );
+    }
+
+    /// Regression (CrewForge): the wrapper is its own workspace, so the
+    /// app workspace's `debug = false` for dependencies never reached it
+    /// and every crate compiled with full debug info (`libruntime_layout`
+    /// 412 MB against 42 MB in the workspace's own target). The generated
+    /// manifest carries those settings, cargo accepts it, the wrapper's own
+    /// `objc2` override survives, and once cargo has pruned the wrapper's
+    /// lock the manifest stops changing.
+    #[test]
+    fn regression_ios_wrapper_built_with_default_debug_info() {
+        let w = LockWorld::new();
+        let app_manifest = w.app.join("Cargo.toml");
+        let mut body = fs::read_to_string(&app_manifest).unwrap();
+        body.push_str(
+            "\n[profile.dev]\ndebug = \"line-tables-only\"\nopt-level = 1\n\n\
+             [profile.dev.package.\"*\"]\ndebug = false\n\n\
+             [profile.dev.package.not-in-the-wrapper]\nincremental = false\n",
+        );
+        fs::write(&app_manifest, body).unwrap();
+
+        w.generate();
+        assert_eq!(w.wrapper_fakedep(), "1.0.0", "cargo must accept the merged manifest");
+        w.generate();
+        let after_prune = w.snapshot();
+        let manifest: toml::Value =
+            toml::from_str(&fs::read_to_string(w.wrapper.join("Cargo.toml")).unwrap()).unwrap();
+        let dev = &manifest["profile"]["dev"];
+        assert_eq!(dev["debug"].as_str(), Some("line-tables-only"));
+        assert_eq!(dev["package"]["*"]["debug"].as_bool(), Some(false));
+        assert_eq!(dev["package"]["objc2"]["debug-assertions"].as_bool(), Some(false));
+        assert!(dev.get("opt-level").is_none(), "only the on-disk settings are carried");
+        assert!(
+            dev["package"].get("not-in-the-wrapper").is_none(),
+            "an override for a crate outside the wrapper's graph draws a cargo warning"
+        );
+
+        w.generate();
+        let again = w.snapshot();
+        assert_eq!(after_prune, again, "a settled wrapper must not be rewritten");
     }
 
     /// The wrapper builds into its OWN target dir, pinned on the cargo

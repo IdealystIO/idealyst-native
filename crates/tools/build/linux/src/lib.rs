@@ -188,6 +188,9 @@ edition = "2021"
     // Written only on a content change: cargo dirties a path package on a
     // newer source mtime, so an identical rewrite relinked the binary on
     // every run.
+    // The app workspace's debug-info and incremental settings: a wrapper is
+    // its own workspace, so cargo reads no `[profile]` but this manifest's.
+    let cargo_toml = build_ios::with_app_profiles(&cargo_toml, wrapper_dir, project_dir);
     build_ios::write_if_changed(&wrapper_dir.join("Cargo.toml"), &cargo_toml)?;
     build_ios::write_if_changed(&wrapper_dir.join("src/main.rs"), &main_rs)?;
     // Build exactly the versions the app locked (re-seeded whenever the

@@ -885,6 +885,9 @@ rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]
     // Written only on a content change: an identical rewrite of
     // `src/lib.rs` dirties the wrapper crate and relinks the cdylib on
     // every run.
+    // The app workspace's debug-info and incremental settings: a wrapper is
+    // its own workspace, so cargo reads no `[profile]` but this manifest's.
+    let cargo_toml = build_ios::with_app_profiles(&cargo_toml, wrapper_dir, project_dir);
     write_if_changed(&wrapper_dir.join("Cargo.toml"), &cargo_toml)?;
     write_if_changed(&wrapper_dir.join("src/lib.rs"), &lib_rs)?;
     write_if_changed(&wrapper_dir.join(".cargo/config.toml"), &cargo_config)?;

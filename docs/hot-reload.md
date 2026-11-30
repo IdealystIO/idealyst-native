@@ -788,6 +788,16 @@ is running is skipped. The dev server's build (`idealyst-dev-server`, shared by
 every app of a workspace) and the MCP catalog's (`idealyst-mcp`) record and
 prune the same way; a `--shared-target` server build never prunes.
 
+Inside a cache that stays, rustc keeps two sessions from a crate's second
+compile on: the one it just wrote and the one that was copied from, which
+nothing reads again and which rustc only deletes when that crate next
+compiles. Each has its own dependency graph and query cache, so the dead one
+is close to half the cache (CrewForge's web build: 2.2 GB of a 4.9 GB
+`incremental/`, 2.0 GB of a 4.6 GB `incremental-hotpatch/`). The same prune
+removes it, and so does every replay once it finishes, in the incremental dir
+it compiled into (`target_gc::prune_superseded_sessions`): under the session's
+own rustc lock, never the newest session, never one still `-working`.
+
 Each app's dev and release builds, with and without the tier, record the
 key of the `idealyst-web-<key>` dir they last used
 (`<target>/idealyst-web-keys/`). When a config change moves a slot to a
@@ -798,6 +808,20 @@ holds its lock. `idealyst clean --stale` sweeps the web dirs no slot records
 prunes every recorded target dir — web, dev server, catalog, the wrappers'
 private targets — by its records; a dir built before the records existed
 falls back to keeping the newest unit and incremental caches per crate.
+
+All of that is the inside of a dir a build still uses. A dir no build returns
+to (an isolated session's copy under `target/isolated/<key>/`, a checkout you
+stopped working in) is found another way: every recorded build lists its
+target dir in `~/.idealyst/build-dirs/` with when it was last used and its
+size (`build_ios::build_dirs`), and a dir unused for 30 days is removed the
+next time any build on the machine re-measures (hourly at most per dir).
+`IDEALYST_BUILD_DIR_TTL_DAYS` sets the age (`0`: never);
+`IDEALYST_BUILD_BUDGET_GB` adds a budget over every listed dir together,
+taken least recently used first and never from a dir used in the last day,
+which may be a running session's. `idealyst clean --builds` prints the list
+and `--older-than` / `--budget` apply either rule on demand. A removal holds
+every cargo build lock in the dir, and a listed path that is not a cargo
+target dir is never deleted.
 
 ### The session pins the `idealyst` binary
 

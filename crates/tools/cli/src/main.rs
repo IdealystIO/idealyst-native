@@ -169,6 +169,13 @@ fn main() -> anyhow::Result<()> {
     // get their own budget; this does not constrain compilation.
     memory_limit::apply(memory_limit::DEFAULT_LIMIT_MB);
 
+    // List every target dir this process builds into, so a dir no build
+    // returns to can be found and removed later (`build_ios::build_dirs`).
+    // After the rustc-capture short-circuit: a rustc wrapper builds nothing.
+    if let Some(registry) = build_ios::build_dirs::default_registry() {
+        build_ios::build_dirs::enable(registry);
+    }
+
     // Auto-load `.env` / `.env.local` from the invocation dir (walking up
     // to a parent) so credentials — App Store Connect API key, signing
     // team — resolve without a manual `source`. Precedence is

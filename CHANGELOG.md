@@ -23,6 +23,17 @@ releases.
   phone rows follow the menu's (44 pt, 16 px icons), and a closed one no longer keeps a sheet
   mounted.
 
+- **A target dir no build has used for 30 days is removed automatically** (`idealyst-cli` minor,
+  `build-ios` minor). Every build the CLI runs now lists its target dir in
+  `~/.idealyst/build-dirs/` with when it was last used, and a listed dir unused for 30 days is
+  deleted the next time any build on the machine runs. This is what finally removes an isolated
+  session's copy under `target/isolated/<key>/`, or the builds of a checkout you stopped working
+  in; the cost is a cold build if you come back later. Only dirs built by this CLI or newer are
+  listed, a dir a build holds is skipped, and a listed path that is not a cargo target dir is
+  never deleted. Set `IDEALYST_BUILD_DIR_TTL_DAYS` to change the age (`0` turns it off) and
+  `IDEALYST_BUILD_BUDGET_GB` to also cap what all listed dirs hold together (off by default;
+  least recently used first, never a dir used in the last day).
+
 - **Navigators take Back before the app's `on_back` handlers, and the desktop back shortcut pops
   a stack** (`runtime-shared` minor, `runtime-vocabulary` minor). A stack navigator with no native
   presenter took Android's Back through an ordinary app handler, so an `on_back` registered after
@@ -1534,6 +1545,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   on Android, TZif files on Linux, ICU on Windows 10 1903 and later. `Zone::to_chrono` (with
   `chrono`) stands in for `chrono_tz`. A name is checked the same way on every platform before
   the platform sees it; past that, aliases and case spellings depend on the platform's database.
+
+- **`idealyst clean` works across projects, and covers isolated sessions** (`idealyst-cli` minor,
+  `build-ios` minor). `clean --builds` lists every target dir the CLI has built into on the
+  machine with its size, how long it has been idle and what built it; `clean --older-than <DAYS>`
+  and `clean --budget <GB>` remove the least recently used of them now (`--dry-run` reports
+  only). `clean`, `clean --deep` and `clean --stale` also reach the copies `idealyst dev
+  --isolated <key>` and `idealyst test` keep under `target/isolated/<key>/`, which they never
+  looked at (CrewForge: 30 GB under one key). The list is `build_ios::build_dirs`.
 
 - **Remote push: the `push` server crate, and push on web, Apple and Android** (`push` and
   `notifications-fcm` new at 0.1.0, `notifications` minor, `build-ios` minor, `run-ios` minor,
@@ -4184,6 +4203,25 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   nested expressions stay rust-analyzer's.
 
 ### Fixed
+
+- **Generated wrappers build with the app workspace's debug-info settings** (`build-ios` minor,
+  `build-android` patch, `build-macos` patch, `build-linux` patch, `build-windows` patch,
+  `build-terminal` patch, `build-sim` patch, `build-ssr` patch). A wrapper is its own cargo
+  workspace, so the `[profile.*]` of the app's workspace never applied to it and every crate
+  compiled with cargo's default full debug info. With `debug = false` for dependencies, CrewForge's
+  iOS wrapper still held a 412 MB `libruntime_layout` (42 MB in the workspace's own target) and a
+  7.4 GB `deps/`. The generated manifest now carries `debug`, `split-debuginfo` and `incremental`
+  from the app workspace's `dev` and `release` profiles (`build_ios::with_app_profiles`); settings
+  that change the program (`opt-level`, `panic`, `lto`, …) are not carried. The first build after
+  upgrading recompiles the wrapper's graph once if your workspace sets any of the three.
+
+- **A build no longer leaves a dead incremental session per crate** (`build-ios` minor,
+  `build-runtime-server` patch). From a crate's second compile on, rustc keeps the session it
+  copied from beside the new one until the crate's next compile, each with its own dependency
+  graph and query cache. On CrewForge that was 2.2 GB of the web build's 4.9 GB `incremental/`,
+  2.0 GB of its 4.6 GB `incremental-hotpatch/` and 1.8 GB of the dev server's 4.5 GB. The
+  post-build prune, `idealyst clean --stale` and every hot-patch replay now remove it
+  (`target_gc::prune_superseded_sessions`), under the session's own rustc lock.
 
 - **An `svg` with no size of its own lays out at its document's size on iOS and Android** (`svg`
   patch, `backend-ios-mobile` minor, `backend-android-mobile` minor). Neither native view had a

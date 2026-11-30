@@ -432,6 +432,13 @@ fn run_args(
         );
     }
 
+    // The session this compile was copied from is dead now, and rustc
+    // would keep it until the crate's next compile: on a large crate,
+    // hundreds of MB of dependency graph per patched crate, in a dev
+    // session whose replays run for hours between cargo builds.
+    if let Some(incremental) = codegen_value(args, "incremental") {
+        build_ios::target_gc::prune_superseded_sessions_in(Path::new(&incremental), false);
+    }
     Ok(())
 }
 
@@ -910,6 +917,9 @@ mod tests {
         let reused = objects.iter().filter(|o| std::fs::metadata(o).unwrap().nlink() > 1).count();
         assert_eq!(reused, objects.len(), "{reused} of {} units were reused", objects.len());
         assert!(!tmp.path().join("incremental-hotpatch").exists(), "the replay kept a session of its own");
+        // rustc would keep the base's session, now dead, beside the replay's
+        // until the crate's next compile; the replay drops it.
+        assert_eq!(finalized_sessions(&incremental).len(), 1, "the session the replay superseded stays on disk");
         assert!(tmp.path().join("deps").join("libkilltest-shared.rlib").is_file(), "the base's rlib stays");
         let out_dir = replay_out_dir(&captured.args).unwrap();
         assert!(!out_dir.join("libkilltest-shared.rlib").exists(), "the replay's rlib is removed");

@@ -24,6 +24,10 @@
 //!   cargo, so nothing reports it ([`prune_incremental_dirs`](crate::target_gc::prune_incremental_dirs),
 //!   [`prune_units_keep_newest`](crate::target_gc::prune_units_keep_newest)).
 //!
+//! Either way, a cache that stays is also trimmed to its newest session:
+//! rustc keeps the one it copied from until the crate's next compile
+//! ([`prune_superseded_sessions`](crate::target_gc::prune_superseded_sessions)).
+//!
 //! Both go through the same guard: a profile dir is only touched while
 //! holding cargo's own exclusive build locks on it ([`CargoBuildLocks`](crate::target_gc::CargoBuildLocks)).
 //! Deleting a unit that was still wanted is never a correctness problem —
@@ -234,6 +238,9 @@ pub struct GcReport {
     pub units_removed: usize,
     /// Incremental cache dirs.
     pub incremental_removed: usize,
+    /// Superseded sessions inside incremental cache dirs that stay
+    /// ([`prune_superseded_sessions`]).
+    pub sessions_removed: usize,
     /// Bytes freed.
     pub bytes_freed: u64,
     /// Profile dirs skipped because a build held cargo's lock on them.
@@ -246,13 +253,14 @@ pub struct GcReport {
 impl GcReport {
     /// One line for the build log; `None` when nothing happened.
     pub fn summary(&self) -> Option<String> {
-        if self.units_removed + self.incremental_removed == 0 && self.unidentified.is_empty() {
+        if self.units_removed + self.incremental_removed + self.sessions_removed == 0 && self.unidentified.is_empty() {
             return None;
         }
         let mut s = format!(
-            "pruned {} superseded unit file(s) and {} incremental cache(s), freed {:.2} GB",
+            "pruned {} superseded unit file(s), {} incremental cache(s) and {} incremental session(s), freed {:.2} GB",
             self.units_removed,
             self.incremental_removed,
+            self.sessions_removed,
             self.bytes_freed as f64 / 1e9,
         );
         if !self.unidentified.is_empty() {
@@ -267,6 +275,7 @@ impl GcReport {
     fn absorb(&mut self, other: GcReport) {
         self.units_removed += other.units_removed;
         self.incremental_removed += other.incremental_removed;
+        self.sessions_removed += other.sessions_removed;
         self.bytes_freed += other.bytes_freed;
         self.skipped_locked += other.skipped_locked;
         self.unidentified.extend(other.unidentified);
@@ -351,7 +360,7 @@ pub fn variant_key(raw: &str) -> String {
     format!("{}-{:016x}", short.trim_start_matches(['.', '_']), fnv1a(raw.as_bytes()))
 }
 
-fn fnv1a(bytes: &[u8]) -> u64 {
+pub(crate) fn fnv1a(bytes: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for b in bytes {
         h ^= u64::from(*b);
@@ -695,6 +704,8 @@ pub fn record_and_prune(
     for profile in &profiles {
         report.absorb(prune_profile_by_records(target, profile, false));
     }
+    // After the prune, so the size on record is what the build left.
+    crate::build_dirs::note_build(target, &spec.variant);
     Ok(report)
 }
 
@@ -825,6 +836,7 @@ fn prune_profile_by_records(target: &Path, profile: &Path, dry_run: bool) -> GcR
             report.bytes_freed += bytes;
         }
     }
+    report.absorb(prune_superseded_sessions(profile, dry_run));
     report
 }
 
@@ -948,8 +960,8 @@ fn fingerprint_deps(dir: &Path) -> Option<Vec<u64>> {
 /// locks on it; a profile whose build is running is skipped.
 ///
 /// "Newest" is the cache dir's own mtime, which moves when rustc
-/// finalises a session into it (it creates the new session dir and deletes
-/// the old one), i.e. whenever that unit was last compiled.
+/// finalises a session into it (it renames the new session dir into
+/// place), i.e. whenever that unit was last compiled.
 pub fn prune_incremental(target_dir: &Path, keep: usize) -> usize {
     let per_dir: Vec<(&str, usize)> = INCREMENTAL_DIRS.iter().map(|d| (*d, keep)).collect();
     prune_incremental_dirs(target_dir, &per_dir)
@@ -976,7 +988,106 @@ pub fn prune_incremental_in_profile(profile: &Path, per_dir: &[(&str, usize)], d
         report.incremental_removed += n;
         report.bytes_freed += bytes;
     }
+    report.absorb(prune_superseded_sessions(profile, dry_run));
     report
+}
+
+/// Remove, from every incremental cache dir of `profile` (both
+/// [`INCREMENTAL_DIRS`]), each finalized session that is not the cache's
+/// newest.
+///
+/// rustc collects a cache's old sessions when a compile STARTS, before
+/// the session that compile will finalize exists. So from a crate's
+/// second compile on, its cache holds two finalized sessions: the one
+/// just written and the one it was copied from. The older is never read
+/// again (a compile loads only the newest finalized session) and rustc
+/// deletes it at the start of that crate's next compile, whenever that
+/// is. Reproduced with rustc 1.97.1 on a two-function crate: one session
+/// after the first compile, two after every later one, changed or not.
+/// Object files are hard-linked between the two, but each session has its
+/// own `dep-graph.bin` and `query-cache.bin`, which are most of a cache:
+/// measured on CrewForge's web build, 2.1 GB of the 4.7 GB in
+/// `incremental/` was the dead session, and the same again in
+/// `incremental-hotpatch/`.
+///
+/// This removes what rustc would, the way rustc does: a session is
+/// deleted only while holding its `s-<timestamp>-<random>.lock`
+/// exclusively (a compile holds it shared while copying the session), the
+/// directory first and the lock file after. A `-working` session belongs
+/// to a running or killed compile and is rustc's to collect. So it is safe
+/// beside a hot-patch replay, which runs rustc outside cargo's build
+/// locks; no cargo lock is taken here.
+pub fn prune_superseded_sessions(profile: &Path, dry_run: bool) -> GcReport {
+    let mut report = GcReport::default();
+    for dir in INCREMENTAL_DIRS {
+        let (n, bytes) = prune_superseded_sessions_in(&profile.join(dir), dry_run);
+        report.sessions_removed += n;
+        report.bytes_freed += bytes;
+    }
+    report
+}
+
+/// [`prune_superseded_sessions`] for one incremental dir (the value of a
+/// `-C incremental=`). Returns `(sessions removed, bytes freed)`.
+pub fn prune_superseded_sessions_in(incremental: &Path, dry_run: bool) -> (usize, u64) {
+    let (mut removed, mut bytes) = (0, 0);
+    for (cache, _) in incremental_caches(incremental) {
+        let mut finalized: Vec<(u64, PathBuf)> = fs::read_dir(&cache)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.path().is_dir())
+            .filter_map(|e| Some((finalized_session_timestamp(e.file_name().to_str()?)?, e.path())))
+            .collect();
+        finalized.sort();
+        // The newest stays: it is the one the next compile loads.
+        finalized.pop();
+        for (_, session) in finalized {
+            let Some(lock_path) = session_lock_path(&session) else {
+                continue;
+            };
+            // Held by a compile that is still copying this session, or not
+            // there at all (not a layout this knows): leave it to rustc.
+            let Ok(lock) = fs::OpenOptions::new().read(true).write(true).open(&lock_path) else {
+                continue;
+            };
+            if lock.try_lock().is_err() {
+                continue;
+            }
+            if let Some(b) = remove(&session, dry_run) {
+                removed += 1;
+                bytes += b;
+                if !dry_run {
+                    let _ = fs::remove_file(&lock_path);
+                }
+            }
+        }
+    }
+    (removed, bytes)
+}
+
+/// The timestamp of a FINALIZED rustc incremental session dir,
+/// `s-<base36 timestamp>-<base36 random>-<base36 crate hash>`. `None` for
+/// anything else, including a session still `…-working`.
+fn finalized_session_timestamp(name: &str) -> Option<u64> {
+    let mut parts = name.split('-');
+    let (Some("s"), Some(timestamp), Some(_random), Some(hash), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return None;
+    };
+    if hash == "working" {
+        return None;
+    }
+    u64::from_str_radix(timestamp, 36).ok()
+}
+
+/// The lock file rustc pairs with a session dir: `s-<timestamp>-<random>.lock`
+/// beside it.
+fn session_lock_path(session: &Path) -> Option<PathBuf> {
+    let name = session.file_name()?.to_str()?;
+    let (stem, _hash) = name.rsplit_once('-')?;
+    Some(session.with_file_name(format!("{stem}.lock")))
 }
 
 /// Pure core for one incremental dir: group the `<crate>-<hash>` cache
@@ -1206,6 +1317,122 @@ pub(crate) mod tests {
     fn age(path: &Path, secs: u64) {
         let t = SystemTime::now() - Duration::from_secs(secs);
         fs::File::open(path).unwrap().set_modified(t).unwrap();
+    }
+
+    // ── Superseded incremental sessions ──────────────────────────────
+
+    /// Compile a two-function lib incrementally into `<root>/incremental`.
+    fn rustc_incremental(root: &Path, source: &str) {
+        fs::create_dir_all(root.join("out")).unwrap();
+        fs::write(root.join("a.rs"), source).unwrap();
+        let out = Command::new("rustc")
+            .args(["a.rs", "--crate-type", "lib", "--crate-name", "a", "--edition", "2021", "-C", "metadata=a"])
+            .arg("-C")
+            .arg(format!("incremental={}", root.join("incremental").display()))
+            .arg("--out-dir")
+            .arg(root.join("out"))
+            .current_dir(root)
+            .output()
+            .expect("run rustc");
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    /// The session dirs (not lock files) in every cache of `incremental`.
+    fn sessions(incremental: &Path) -> Vec<String> {
+        let mut out: Vec<String> = incremental_caches(incremental)
+            .into_iter()
+            .flat_map(|(cache, _)| fs::read_dir(cache).unwrap().flatten())
+            .filter(|e| e.path().is_dir())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        out.sort();
+        out
+    }
+
+    /// Regression (CrewForge): every crate's incremental cache held two
+    /// sessions, the second a dead copy rustc only collects at the crate's
+    /// NEXT compile: 2.1 GB of a 4.7 GB `incremental/`. Against real
+    /// rustc: the second compile leaves two, the prune leaves the newest
+    /// and takes the dead one's lock file, and the next compile still
+    /// reuses the surviving session.
+    #[test]
+    fn regression_rustc_keeps_a_dead_incremental_session_until_the_next_compile() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let profile = root.to_path_buf();
+        let incremental = root.join("incremental");
+        rustc_incremental(root, "pub fn f() -> u32 { 1 }\n");
+        assert_eq!(sessions(&incremental).len(), 1);
+        rustc_incremental(root, "pub fn f() -> u32 { 1 }\npub fn g() -> u32 { 2 }\n");
+        let two = sessions(&incremental);
+        assert_eq!(two.len(), 2, "rustc's own steady state: {two:?}");
+
+        let dry = prune_superseded_sessions(&profile, true);
+        assert_eq!(dry.sessions_removed, 1);
+        assert!(dry.bytes_freed > 0);
+        assert_eq!(sessions(&incremental), two, "a dry run removes nothing");
+
+        let report = prune_superseded_sessions(&profile, false);
+        assert_eq!(report.sessions_removed, 1);
+        assert_eq!(sessions(&incremental), vec![two[1].clone()], "the newest session stays");
+        let cache = incremental_caches(&incremental).remove(0).0;
+        let locks = fs::read_dir(&cache).unwrap().flatten().filter(|e| e.path().is_file()).count();
+        assert_eq!(locks, 1, "the dead session's lock file goes with it");
+        assert_eq!(prune_superseded_sessions(&profile, false).sessions_removed, 0);
+
+        // The survivor is a session rustc accepts: the next compile starts
+        // from it (two again: the survivor and its successor).
+        rustc_incremental(root, "pub fn f() -> u32 { 1 }\npub fn g() -> u32 { 3 }\n");
+        let after = sessions(&incremental);
+        assert_eq!(after.len(), 2, "{after:?}");
+        assert!(after.contains(&two[1]), "the next compile must have loaded the kept session: {after:?}");
+    }
+
+    /// A session a compile is still copying (it holds the lock) and a
+    /// `-working` session are rustc's; only an unlocked, finalized,
+    /// non-newest session goes.
+    #[test]
+    fn a_locked_or_working_session_is_left_to_rustc() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = tmp.path().join("incremental-hotpatch/app-1abc");
+        let session = |stem: &str, suffix: &str| {
+            fs::create_dir_all(cache.join(format!("{stem}-{suffix}"))).unwrap();
+            fs::write(cache.join(format!("{stem}-{suffix}/dep-graph.bin")), [0u8; 64]).unwrap();
+            fs::write(cache.join(format!("{stem}.lock")), "").unwrap();
+        };
+        session("s-aaa1-r1", "hash");
+        session("s-aaa2-r2", "hash");
+        session("s-aaa3-r3", "hash");
+        session("s-aaa4-r4", "working");
+        let held = fs::File::open(cache.join("s-aaa1-r1.lock")).unwrap();
+        held.lock_shared().unwrap();
+
+        let report = prune_superseded_sessions(tmp.path(), false);
+        assert_eq!(report.sessions_removed, 1);
+        assert_eq!(report.bytes_freed, 64);
+        assert_eq!(
+            sessions(&tmp.path().join("incremental-hotpatch")),
+            ["s-aaa1-r1-hash", "s-aaa3-r3-hash", "s-aaa4-r4-working"]
+        );
+        assert!(!cache.join("s-aaa2-r2.lock").exists());
+
+        drop(held);
+        assert_eq!(prune_superseded_sessions(tmp.path(), false).sessions_removed, 1);
+    }
+
+    /// Timestamps compare as numbers: rustc writes them in base 36, and a
+    /// longer one is later whatever its first digit.
+    #[test]
+    fn session_names_parse() {
+        assert_eq!(finalized_session_timestamp("s-10-r-hash"), Some(36));
+        assert!(finalized_session_timestamp("s-zz-r-hash") < finalized_session_timestamp("s-100-r-hash"));
+        assert_eq!(finalized_session_timestamp("s-10-r-working"), None);
+        assert_eq!(finalized_session_timestamp("s-10-r"), None);
+        assert_eq!(finalized_session_timestamp("query-cache.bin"), None);
+        assert_eq!(
+            session_lock_path(Path::new("/c/s-10-r-hash")),
+            Some(PathBuf::from("/c/s-10-r.lock"))
+        );
     }
 
     // ── Recency fallback ─────────────────────────────────────────────

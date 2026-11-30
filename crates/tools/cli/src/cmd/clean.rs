@@ -40,6 +40,20 @@
 //!
 //! Nothing is touched while a build holds its cargo locks; such a dir is
 //! reported as skipped.
+//!
+//! ## Isolated sessions
+//!
+//! `idealyst dev --isolated <key>` (and `idealyst test`, which runs one)
+//! puts all of the above under `target/isolated/<key>/` instead, a full
+//! second copy. Every mode here covers those roots too.
+//!
+//! ## Across projects: `--builds`, `--older-than`, `--budget`
+//!
+//! Everything above is one project's. The CLI also lists every target dir
+//! it builds into, on the whole machine (`build_ios::build_dirs`), and
+//! removes the ones unused for a month as builds run. `--builds` prints
+//! that list; `--older-than <DAYS>` and `--budget <GB>` evict from it now,
+//! least recently used first.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -68,6 +82,24 @@ pub struct Args {
     #[arg(long, conflicts_with = "deep")]
     pub stale: bool,
 
+    /// List every target dir the CLI has built into on this machine, in
+    /// any project: size, when a build last used it, and what built it.
+    /// Removes nothing.
+    #[arg(long, conflicts_with_all = ["deep", "stale"])]
+    pub builds: bool,
+
+    /// Across every project on this machine: remove each listed target
+    /// dir (see `--builds`) no build has used for this many days.
+    #[arg(long, value_name = "DAYS", conflicts_with_all = ["deep", "stale", "builds"])]
+    pub older_than: Option<u64>,
+
+    /// Across every project on this machine: remove listed target dirs,
+    /// least recently used first, until they total at most this many GB.
+    /// A dir a build used in the last day is kept even over budget (it may
+    /// be a running dev session's). Combines with `--older-than`.
+    #[arg(long, value_name = "GB", value_parser = parse_budget_gb, conflicts_with_all = ["deep", "stale", "builds"])]
+    pub budget: Option<f64>,
+
     /// Report what would be removed without deleting anything.
     #[arg(long)]
     pub dry_run: bool,
@@ -77,18 +109,40 @@ pub struct Args {
     pub dir: PathBuf,
 }
 
+/// `--budget`: a positive, finite number of GB. Not `0`, a negative or
+/// NaN: each converts to a budget of 0 bytes, which removes every listed
+/// dir idle for a day.
+fn parse_budget_gb(v: &str) -> std::result::Result<f64, String> {
+    match v.trim().parse::<f64>() {
+        Ok(gb) if gb.is_finite() && gb > 0.0 => Ok(gb),
+        Ok(_) => Err(format!("`{v}` is not a positive number of GB")),
+        Err(e) => Err(format!("`{v}`: {e}")),
+    }
+}
+
 pub fn run(args: Args) -> Result<()> {
+    if args.builds || args.older_than.is_some() || args.budget.is_some() {
+        let registry = build_ios::build_dirs::default_registry()
+            .context("no home directory to keep the build-dir list in")?;
+        let report = run_machine_wide(&args, &registry);
+        if args.budget.is_some_and(|gb| report.remaining_bytes > build_ios::build_dirs::gb_to_bytes(gb)) {
+            eprintln!(
+                "[idealyst clean] still over budget: every dir left was used in the last day or is being built in"
+            );
+        }
+        return Ok(());
+    }
     let dir = crate::framework_source::abs_project_dir(&args.dir)?;
     let source = crate::framework_source::resolve(&dir)?;
-    let dirs = CliDirs::resolve(&source, &dir);
-    let platform_root = source.wrapper_root(&dir);
 
     let mut reclaimed = 0u64;
     let mut skipped = Vec::new();
 
-    if args.stale {
-        reclaimed += sweep_stale(&dirs, &platform_root, args.dry_run, &mut skipped)?;
-    } else {
+    for (dirs, platform_root) in CliDirs::resolve_sessions(&source, &dir) {
+        if args.stale {
+            reclaimed += sweep_stale(&dirs, &platform_root, args.dry_run, &mut skipped)?;
+            continue;
+        }
         for target in dirs.all_build_dirs() {
             reclaimed += remove_build_dir(&target, args.dry_run, &mut skipped)?;
         }
@@ -121,6 +175,64 @@ pub fn run(args: Args) -> Result<()> {
     Ok(())
 }
 
+/// `--builds`, `--older-than`, `--budget`: the machine-wide list kept in
+/// `registry` (`build_ios::build_dirs`), measured now. `--builds` removes
+/// nothing and reports what is listed as remaining.
+fn run_machine_wide(args: &Args, registry: &Path) -> build_ios::build_dirs::EvictReport {
+    use build_ios::build_dirs;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let listed = build_dirs::measured_entries(registry, now);
+    if args.builds {
+        let total: u64 = listed.iter().filter_map(|e| e.bytes).sum();
+        // Most recently used first: the dirs at the bottom are the ones
+        // an eviction takes.
+        for entry in listed.iter().rev() {
+            println!("{}", build_dir_line(entry, now));
+        }
+        eprintln!("[idealyst clean] {} target dir(s), {}", listed.len(), human_bytes(total));
+        return build_dirs::EvictReport { remaining_bytes: total, ..Default::default() };
+    }
+    let policy = build_dirs::Policy {
+        max_age: args.older_than.map(|days| std::time::Duration::from_secs(days * 86_400)),
+        budget_bytes: args.budget.map(build_dirs::gb_to_bytes),
+        min_idle: build_dirs::DEFAULT_MIN_IDLE,
+    };
+    let report = build_dirs::evict(registry, &policy, &[], now, args.dry_run);
+    let verb = if args.dry_run { "would remove" } else { "removed" };
+    for gone in &report.removed {
+        eprintln!(
+            "[idealyst clean] {verb} {} ({}, unused for {} day(s))",
+            gone.path.display(),
+            human_bytes(gone.bytes),
+            now.saturating_sub(gone.last_used) / 86_400,
+        );
+    }
+    for dir in &report.skipped_locked {
+        eprintln!("[idealyst clean] skipped {} — a build is using it", dir.display());
+    }
+    let verb = if args.dry_run { "would reclaim" } else { "reclaimed" };
+    eprintln!(
+        "[idealyst clean] {verb} {}; {} still listed",
+        human_bytes(report.bytes_freed()),
+        human_bytes(report.remaining_bytes),
+    );
+    report
+}
+
+/// One `--builds` row: size, idle time, what built it, path.
+fn build_dir_line(entry: &build_ios::build_dirs::Entry, now: u64) -> String {
+    let idle = now.saturating_sub(entry.last_used);
+    let idle = match idle {
+        s if s < 3_600 => format!("{}m", s / 60),
+        s if s < 86_400 => format!("{}h", s / 3_600),
+        s => format!("{}d", s / 86_400),
+    };
+    format!("{:>10}  {:>4}  {:<24}  {}", human_bytes(entry.bytes.unwrap_or(0)), idle, entry.built, entry.path.display())
+}
+
 /// Every target dir the CLI's own builds use for one project.
 struct CliDirs {
     /// Where the `idealyst-web-<key>` dirs (and their key records) live.
@@ -132,9 +244,42 @@ struct CliDirs {
 }
 
 impl CliDirs {
+    /// The project's own session, then one per isolated session found on
+    /// disk (`<root>/isolated/<key>/`, see
+    /// `build_ios::set_session_isolation`), each with the root its
+    /// generated platform projects live under. An isolated session mirrors
+    /// the whole layout, so each is cleaned exactly as the project's own.
+    fn resolve_sessions(source: &build_ios::FrameworkSource, project: &Path) -> Vec<(Self, PathBuf)> {
+        let web_root = source.cargo_target_dir(project);
+        let cli_root = crate::framework_source::cli_target_root(source, project, None);
+        let mut keys: Vec<std::ffi::OsString> = [&web_root, &cli_root]
+            .iter()
+            .flat_map(|root| fs::read_dir(root.join("isolated")).into_iter().flatten().flatten())
+            .filter(|e| e.path().is_dir())
+            .map(|e| e.file_name())
+            .collect();
+        keys.sort();
+        keys.dedup();
+        let mut out = vec![(Self::resolve_at(web_root.clone(), cli_root.clone(), project), source.wrapper_root(project))];
+        for key in keys {
+            let web = web_root.join("isolated").join(&key);
+            let cli = cli_root.join("isolated").join(&key);
+            let platform_root = web.join("idealyst");
+            out.push((Self::resolve_at(web, cli, project), platform_root));
+        }
+        out
+    }
+
+    #[cfg(test)]
     fn resolve(source: &build_ios::FrameworkSource, project: &Path) -> Self {
         let web_root = source.cargo_target_dir(project);
         let cli_root = crate::framework_source::cli_target_root(source, project, None);
+        Self::resolve_at(web_root, cli_root, project)
+    }
+
+    /// The dirs under one session's two roots: `web_root` holds its
+    /// `idealyst-web-<key>` dirs, `cli_root` its side builds.
+    fn resolve_at(web_root: PathBuf, cli_root: PathBuf, project: &Path) -> Self {
         let side_builds = vec![
             cli_root.join("idealyst-dev-server"),
             cli_root.join(super::catalog_wrapper::SIDECAR_TARGET_DIR),
@@ -242,6 +387,7 @@ fn prune_each_profile(target: &Path, f: impl Fn(&Path) -> GcReport) -> u64 {
 fn absorb(into: &mut GcReport, other: GcReport) {
     into.units_removed += other.units_removed;
     into.incremental_removed += other.incremental_removed;
+    into.sessions_removed += other.sessions_removed;
     into.bytes_freed += other.bytes_freed;
     into.skipped_locked += other.skipped_locked;
 }
@@ -401,6 +547,95 @@ mod tests {
         assert!(!CliDirs::resolve(&source, &app)
             .all_build_dirs()
             .contains(&app.join("target/idealyst-web-keys")));
+    }
+
+    /// Regression (CrewForge): `idealyst dev --isolated robot-web` kept a
+    /// second copy of every build under `target/isolated/robot-web/`
+    /// (30 GB) and `clean` never looked there. Each isolated session on
+    /// disk is a session to clean: its web dirs, its side builds under the
+    /// workspace target, and its wrappers' nested target dirs.
+    #[test]
+    fn regression_clean_never_looked_under_isolated_sessions() {
+        let root = tempfile::tempdir().unwrap();
+        let (app, source) = registry_app(root.path());
+        let ws_target = crate::framework_source::cargo_workspace_target_dir(root.path()).unwrap();
+        let session = app.join("target/isolated/robot-web");
+        let web = session.join("idealyst-web-ab29e66a");
+        let wrapper_target = session.join("idealyst/app/ios/wrapper/target");
+        let server = ws_target.join("isolated/robot-web/idealyst-dev-server");
+        for d in [&web, &wrapper_target, &server] {
+            touch(&d.join("debug/deps/libx-0123456789abcdef.rlib"), 64);
+        }
+
+        let sessions = CliDirs::resolve_sessions(&source, &app);
+        assert_eq!(sessions.len(), 2, "the project's own session and `robot-web`");
+        let (dirs, platform_root) = &sessions[1];
+        assert_eq!(platform_root, &session.join("idealyst"));
+        let all = dirs.all_build_dirs();
+        assert!(all.contains(&web), "{all:?}");
+        assert!(all.contains(&server), "{all:?}");
+        assert_eq!(nested_target_dirs(platform_root), [wrapper_target]);
+        // The project's own session does not claim them.
+        assert!(!sessions[0].0.all_build_dirs().contains(&web));
+    }
+
+    /// Regression: `--budget 0`, `-1` or `NaN` each became a 0-byte budget
+    /// and removed every listed dir idle for a day, on a typo.
+    #[test]
+    fn regression_a_non_positive_budget_is_refused() {
+        for bad in ["0", "-1", "NaN", "inf", "forty"] {
+            assert!(parse_budget_gb(bad).is_err(), "{bad}");
+        }
+        assert_eq!(parse_budget_gb("2.5"), Ok(2.5));
+        use clap::Parser;
+        #[derive(clap::Parser)]
+        struct Cli {
+            #[command(flatten)]
+            args: Args,
+        }
+        assert!(Cli::try_parse_from(["clean", "--budget", "0"]).is_err());
+        assert!(Cli::try_parse_from(["clean", "--budget", "40"]).is_ok());
+    }
+
+    fn machine_args(builds: bool, older_than: Option<u64>, budget: Option<f64>, dry_run: bool) -> Args {
+        Args { deep: false, stale: false, builds, older_than, budget, dry_run, dir: PathBuf::from(".") }
+    }
+
+    /// `--builds` lists and removes nothing; `--older-than` and `--budget`
+    /// evict from the same list, a dry run only reporting.
+    #[test]
+    fn machine_wide_modes_list_and_evict_listed_dirs() {
+        use build_ios::build_dirs;
+        let root = tempfile::tempdir().unwrap();
+        let registry = root.path().join("registry");
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let listed = |name: &str, idle_days: u64| {
+            let dir = root.path().join(name);
+            touch(&dir.join("debug/deps/libx-0123456789abcdef.rlib"), 1_000);
+            build_dirs::touch(&registry, &dir, "app", now - idle_days * 86_400).unwrap();
+            dir
+        };
+        let old = listed("old", 45);
+        let mid = listed("mid", 10);
+        let new = listed("new", 2);
+
+        let report = run_machine_wide(&machine_args(true, None, None, false), &registry);
+        assert!(report.removed.is_empty());
+        assert_eq!(report.remaining_bytes, 3_000);
+
+        let dry = run_machine_wide(&machine_args(false, Some(30), None, true), &registry);
+        assert_eq!(dry.removed.len(), 1);
+        assert!(old.is_dir(), "a dry run removes nothing");
+
+        let aged = run_machine_wide(&machine_args(false, Some(30), None, false), &registry);
+        assert_eq!(aged.bytes_freed(), 1_000);
+        assert!(!old.exists() && mid.is_dir() && new.is_dir());
+
+        // 1.5 kB for 2 kB of dirs: the less recently used one goes.
+        let budgeted = run_machine_wide(&machine_args(false, None, Some(1.5e-6), false), &registry);
+        assert_eq!(budgeted.removed.len(), 1);
+        assert!(!mid.exists() && new.is_dir());
+        assert_eq!(budgeted.remaining_bytes, 1_000);
     }
 
     /// `--stale` drops the web dirs no slot records and the legacy dirs,

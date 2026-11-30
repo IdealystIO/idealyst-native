@@ -345,6 +345,9 @@ dev = ["runtime-core/dev", "runtime-shared/robot", "host-win32/robot"]
     );
 
     write_target_config(wrapper_dir, cargo_target_dir, triple_for(opts.arch))?;
+    // The app workspace's debug-info and incremental settings: a wrapper is
+    // its own workspace, so cargo reads no `[profile]` but this manifest's.
+    let cargo_toml = build_ios::with_app_profiles(&cargo_toml, wrapper_dir, project_dir);
     write_replacing(&wrapper_dir.join("Cargo.toml"), &cargo_toml, "#")?;
     write_replacing(&wrapper_dir.join("src/main.rs"), &main_rs, "//")?;
     // Build exactly the versions the app locked (re-seeded whenever the
