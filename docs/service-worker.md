@@ -17,6 +17,7 @@ service_worker = ["sw/notifications.js"]
 - **Isolation:** each file runs in its own function scope, labelled `// --- <package> : <path> ---`, so a stack trace or syntax error points at the package that shipped it.
 - **Language:** handlers are plain JavaScript. A worker has no DOM, and loading the app's wasm to answer a single event would cost megabytes on every wake-up. Register listeners at the top level of the file (`self.addEventListener("push", …)`): browsers only dispatch to listeners added while the worker script first runs.
 - **Errors:** a declared file that can't be read fails the build, naming the package.
+- **Sharing an event:** several contributions can listen for the same event. Each should act only on what is its own, as the `notifications` SDK's `push` handler does: it shows a push whose payload is marked `"idealyst": 1` and leaves any other push to the app's handlers.
 
 The prelude creates `self.idealyst`, the namespace contributions share, with the channel described below. It also has a new version take over at once (`skipWaiting` + `clients.claim`): contributions are event handlers with no cache an open page depends on, so a fixed handler shouldn't wait for every tab to close.
 

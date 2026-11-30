@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Firebase app configuration the google-services Gradle plugin would
+     generate from google-services.json. `FirebaseInitProvider` reads these at
+     process start, including the start Firebase makes to deliver a push.
+     Empty here: the app fills them in under
+     `[package.metadata.idealyst.app.android.strings]`. With `google_app_id`
+     empty Firebase stays uninitialized and `push_token()` says so. -->
+<resources>
+    <string name="google_app_id" translatable="false"></string>
+    <string name="gcm_defaultSenderId" translatable="false"></string>
+    <string name="google_api_key" translatable="false"></string>
+    <string name="project_id" translatable="false"></string>
+</resources>

@@ -226,6 +226,37 @@ pub fn NotificationsPanel() -> Element {
             status.set("Cancelled all.".to_string());
         });
     }) as Rc<dyn Fn()>;
+    // Apple shows a push's buttons only from a set registered beforehand:
+    // the chat push the `push` crate's `send` example sends has these.
+    spawn_detached(async move {
+        notifications::register_push_actions(&chat().actions).await;
+    });
+    // The token, copied for the `push` crate's `send` example. Web needs
+    // the VAPID public key it pairs with, from `send --generate`, baked in
+    // at build time.
+    let push_token = Rc::new(move || {
+        spawn_detached(async move {
+            let mut config = notifications::PushConfig::new();
+            if let Some(key) = option_env!("GALLERY_VAPID_KEY") {
+                config = config.web_key(key);
+            }
+            notifications::configure_push(config);
+            if !notifications::authorize().await.is_usable() {
+                status.set("Not allowed — turn notifications on in Settings.".to_string());
+                return;
+            }
+            status.set(match notifications::push_token().await {
+                Ok(token) => match clipboard::set_text(token.as_str()).await {
+                    Ok(()) => format!("Push token copied ({} chars).", token.as_str().len()),
+                    Err(e) => format!("Push token: {} (copy failed: {e})", token.as_str()),
+                },
+                Err(notifications::NotifyError::NotSupported) if option_env!("GALLERY_VAPID_KEY").is_none() => {
+                    "No push here — on web, build with GALLERY_VAPID_KEY set.".to_string()
+                }
+                Err(e) => format!("No push token: {e}"),
+            });
+        });
+    }) as Rc<dyn Fn()>;
     ui! {
         Panel(title = "notifications".to_string()) {
             view(style = styles::Row()) {
@@ -236,6 +267,7 @@ pub fn NotificationsPanel() -> Element {
                 Button(label = "Progress (quiet)".to_string(), tone = tone::Neutral, variant = variant::Soft, on_click = post(status, progress, None))
                 Button(label = "In 10 s".to_string(), tone = tone::Neutral, variant = variant::Soft, on_click = post(status, plain, Some(10)))
                 Button(label = "Cancel all".to_string(), tone = tone::Neutral, variant = variant::Soft, on_click = cancel_all)
+                Button(label = "Push token".to_string(), tone = tone::Neutral, variant = variant::Soft, on_click = push_token)
             }
             Status(line = rx!(status.get()))
             Status(line = rx!(response.get()))

@@ -320,7 +320,7 @@ pub(crate) fn prepare_xcode_project(
 
     // Entitlements: universal-link domains need the associated-domains
     // entitlement, and capabilities can need their own (Core NFC's reader
-    // formats). Signed into the app, so automatic signing adds each
+    // formats, remote push's `aps-environment`). Signed into the app, so automatic signing adds each
     // capability to the provisioning profile. Only written when there is
     // one; a stale file from an earlier build is removed so dropping
     // `domains` or an SDK really drops the entitlement.
@@ -333,7 +333,10 @@ pub(crate) fn prepare_xcode_project(
         .into_iter()
         .chain(capability_artifacts.entitlements)
         .collect();
-    let entitlements = match build_ios::capabilities::entitlements_plist(&entitlement_entries) {
+    let entitlements = match build_ios::capabilities::entitlements_plist(
+        &entitlement_entries,
+        &capability_artifacts.string_entitlements,
+    ) {
         Some(plist) => {
             std::fs::write(&entitlements_path, plist)
                 .with_context(|| format!("write {}", entitlements_path.display()))?;

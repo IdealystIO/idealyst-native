@@ -280,6 +280,7 @@ members = [
     # (notifications, location) build on.
     "crates/sdk/client/permissions",
     "crates/sdk/client/notifications",
+    "crates/sdk/client/notifications-fcm",
     "crates/sdk/client/nfc",
     "crates/sdk/client/nfc/examples/nfc-demo",
     "crates/sdk/client/clipboard",
@@ -320,6 +321,7 @@ members = [
     "crates/sdk/server/email",
     "crates/sdk/server/cache",
     "crates/sdk/server/config",
+    "crates/sdk/server/push",
 
     # SDK — navigator-kind extensions (scene-Registry payloads).
     # Grouped under navigators/: the three SDK features (stack/tab/
@@ -710,6 +712,7 @@ i18n-macros = { path = "crates/sdk/client/i18n/macros", version = "1.5.2", regis
 # re-implementing an OS grant flow.
 permissions = { path = "crates/sdk/client/permissions", version = "8.0.1", registry = "idealyst" }
 notifications = { path = "crates/sdk/client/notifications", version = "9.0.0", registry = "idealyst" }
+notifications-fcm = { path = "crates/sdk/client/notifications-fcm", version = "0.1.0", registry = "idealyst" }
 nfc = { path = "crates/sdk/client/nfc", version = "5.0.0", registry = "idealyst" }
 clipboard = { path = "crates/sdk/client/clipboard", version = "8.0.0", registry = "idealyst" }
 location = { path = "crates/sdk/client/location", version = "9.0.0", registry = "idealyst" }
@@ -736,6 +739,7 @@ pubsub = { path = "crates/sdk/server/pubsub", version = "9.0.0", registry = "ide
 email = { path = "crates/sdk/server/email", version = "9.0.0", registry = "idealyst" }
 cache = { path = "crates/sdk/server/cache", version = "9.0.0", registry = "idealyst" }
 idealyst-config = { path = "crates/sdk/server/config", version = "9.0.0", registry = "idealyst" }
+push = { path = "crates/sdk/server/push", version = "0.1.0", registry = "idealyst" }
 swap-navigator = { path = "crates/sdk/client/navigators/swap", version = "8.0.0", registry = "idealyst" }
 stack-navigator = { path = "crates/sdk/client/navigators/stack", version = "9.1.0", registry = "idealyst" }
 android-navigator-helpers = { path = "crates/sdk/client/navigators/helpers/android", version = "9.0.0", registry = "idealyst" }

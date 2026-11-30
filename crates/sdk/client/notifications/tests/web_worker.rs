@@ -19,7 +19,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use notifications::{
-    cancel, notify, on_response, Action, Notification, NotificationId, NotificationResponse, ResponseAction,
+    cancel, configure_push, notify, on_response, push_token, Action, Notification, NotificationId,
+    NotificationResponse, NotifyError, PushConfig, ResponseAction,
 };
 use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
 use web_glue::{JsFuture, JsValue};
@@ -87,6 +88,23 @@ async fn fresh_worker(page_open: bool) {
             }},
             getNotifications: async (filter) =>
               sw.shown.filter((n) => !n.closed && (!filter || !filter.tag || n.tag === filter.tag)),
+            // The push service: one subscription, bound to the key it was
+            // made with, serialized through `toJSON` as the browser's is.
+            pushManager: {{
+              getSubscription: async () => sw.subscription,
+              subscribe: async (options) => {{
+                const key = Array.from(new Uint8Array(options.applicationServerKey)).join(".");
+                sw.calls.push("subscribe:" + key + ":" + options.userVisibleOnly);
+                const sub = {{
+                  options: {{ applicationServerKey: new Uint8Array(options.applicationServerKey).buffer }},
+                  unsubscribe: async () => {{ sw.calls.push("unsubscribe"); sw.subscription = null; return true; }},
+                  toJSON: () => ({{ endpoint: "https://push.example/" + key, expirationTime: null,
+                    keys: {{ p256dh: "pk", auth: "au" }} }}),
+                }};
+                sw.subscription = sub;
+                return sub;
+              }},
+            }},
           }};
           container.ready = Promise.resolve(sw.registration);
           container.controller = sw.worker;
@@ -102,6 +120,8 @@ async fn fresh_worker(page_open: bool) {
         sw.calls = [];
         sw.log = [];
         sw.pageOpen = {page_open};
+        sw.subscription = null;
+        globalThis.Notification.permission = "granted";
         const self = new EventTarget();
         self.indexedDB = indexedDB;
         self.skipWaiting = () => {{}};
@@ -114,6 +134,16 @@ async fn fresh_worker(page_open: bool) {
         sw.self = self;
         new Function("self", globalThis.__prelude)(self);
         new Function("self", globalThis.__handlers)(self);
+        // What the browser does when a push arrives: a `push` event whose
+        // `data.json()` is the payload; resolves once the handler is done.
+        sw.push = (payload) => {{
+          const e = new Event("push");
+          Object.defineProperty(e, "data", {{ value: {{ json: () => payload }} }});
+          let done = Promise.resolve();
+          e.waitUntil = (p) => {{ done = p; }};
+          self.dispatchEvent(e);
+          return done;
+        }};
         // What the browser does when the user acts on a shown notification.
         sw.user = (type, id, action) => {{
           const notification = sw.shown.find((n) => n.data.id === id && !n.closed);
@@ -275,4 +305,101 @@ async fn alert_once_replaces_the_worker_shown_one_quietly() {
     notify(Notification::new("Upload", "60%").id("upload").alert_once()).await.unwrap();
     assert_eq!(eval("globalThis.__sw.calls.join()"), "");
     assert_eq!(eval("globalThis.__sw.shown.map((n) => n.body + ':' + n.renotify).join()"), "60%:false");
+}
+
+/// A VAPID public key's base64url (bytes 4.1.2.3), and another.
+const KEY: &str = "BAECAw";
+const OTHER_KEY: &str = "BAkICg";
+
+/// `push_token` subscribes the worker registration with the configured key
+/// (decoded from base64url, user-visible only) and hands back the
+/// subscription's JSON; asking again reuses that subscription.
+#[wasm_bindgen_test]
+async fn push_token_subscribes_with_the_configured_key() {
+    fresh_worker(true).await;
+    configure_push(PushConfig::new().web_key(KEY));
+    let token = push_token().await.unwrap();
+    assert_eq!(
+        token.as_str(),
+        r#"{"endpoint":"https://push.example/4.1.2.3","expirationTime":null,"keys":{"p256dh":"pk","auth":"au"}}"#
+    );
+    assert_eq!(push_token().await.unwrap(), token);
+    assert_eq!(eval("globalThis.__sw.calls.join()"), "subscribe:4.1.2.3:true", "subscribed once");
+}
+
+/// A subscription is bound to the key it was made with: one made for
+/// another key would refuse the server's sends, so it is replaced.
+#[wasm_bindgen_test]
+async fn push_token_replaces_a_subscription_for_another_key() {
+    fresh_worker(true).await;
+    configure_push(PushConfig::new().web_key(OTHER_KEY));
+    push_token().await.unwrap();
+    configure_push(PushConfig::new().web_key(KEY));
+    let token = push_token().await.unwrap();
+    assert!(token.as_str().contains("push.example/4.1.2.3"), "{token:?}");
+    assert_eq!(eval("globalThis.__sw.calls.join()"), "subscribe:4.9.8.10:true,unsubscribe,subscribe:4.1.2.3:true");
+}
+
+#[wasm_bindgen_test]
+async fn push_token_needs_the_permission_and_a_key() {
+    fresh_worker(true).await;
+    configure_push(PushConfig::new());
+    assert_eq!(push_token().await, Err(NotifyError::NotSupported), "no key");
+    configure_push(PushConfig::new().web_key(KEY));
+    run("globalThis.Notification.permission = 'default';");
+    assert_eq!(push_token().await, Err(NotifyError::NotAuthorized));
+    assert_eq!(eval("globalThis.__sw.calls.join()"), "", "never subscribed");
+}
+
+async fn push(payload: &str) {
+    let f = JsValue::global()
+        .get("Function")
+        .unwrap()
+        .construct(&[&JsValue::from_str(&format!("return globalThis.__sw.push({payload});"))])
+        .unwrap();
+    JsFuture::new(&f.call(&JsValue::undefined(), &[]).unwrap()).await.unwrap();
+}
+
+/// A push from the `push` server SDK is shown as `notify` shows one through
+/// the worker — same options and data — so its click reaches
+/// `on_response` with the id and payload, like a local notification's.
+#[wasm_bindgen_test]
+async fn a_push_shows_like_notify_and_its_click_reports_open() {
+    fresh_worker(true).await;
+    let (seen, _sub) = responses();
+    // What the `push` crate sends for its chat example (its own test pins
+    // the same file).
+    push(include_str!("../../../server/push/tests/fixtures/chat-push.json")).await;
+    assert_eq!(
+        eval("JSON.stringify((({ close, tag, ...n }) => n)(globalThis.__sw.shown[0]))"),
+        r#"{"title":"Sam","body":"Team\nLunch?","renotify":true,"data":{"idealyst":1,"id":"chat-sam","payload":{"chat":"sam"},"background":["mute"]},"actions":[{"action":"reply","title":"Reply"},{"action":"mute","title":"Mute"}],"requireInteraction":true}"#
+    );
+    assert!(eval("globalThis.__sw.shown[0].tag").starts_with("chat-sam#"));
+
+    run("globalThis.__sw.user('notificationclick', 'chat-sam');");
+    settle().await;
+    assert_eq!(*seen.borrow(), vec![response("chat-sam", ResponseAction::Open)]);
+}
+
+/// Pushes replace by id as posts do: a fresh tag and the old one closed
+/// after, or with `alert_once` the shown one's tag without `renotify`.
+#[wasm_bindgen_test]
+async fn pushes_replace_by_id_like_posts() {
+    fresh_worker(true).await;
+    push(r#"{ idealyst: 1, id: "inbox", title: "Inbox", body: "1" }"#).await;
+    push(r#"{ idealyst: 1, id: "inbox", title: "Inbox", body: "2" }"#).await;
+    assert_eq!(eval("globalThis.__sw.log.join()"), "show:inbox,show:inbox,close:inbox");
+    push(r#"{ idealyst: 1, id: "inbox", title: "Inbox", body: "3", alert_once: true }"#).await;
+    assert_eq!(eval("globalThis.__sw.shown.map((n) => n.body + ':' + n.renotify + ':' + !!n.closed).join()"), "1:true:true,3:false:false");
+}
+
+/// A push without the `idealyst` marker belongs to the app's own handlers;
+/// one without an id still shows, under an id of its own.
+#[wasm_bindgen_test]
+async fn only_idealyst_pushes_are_shown() {
+    fresh_worker(true).await;
+    push(r#"{ title: "Someone else's" }"#).await;
+    assert_eq!(eval("globalThis.__sw.shown.length"), "0");
+    push(r#"{ idealyst: 1, title: "Hi", body: "there" }"#).await;
+    assert!(eval("globalThis.__sw.shown[0].data.id").starts_with("push-"));
 }

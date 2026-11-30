@@ -4,13 +4,13 @@ version = "9.0.0"
 edition.workspace = true
 license.workspace = true
 
-# Cross-platform LOCAL notifications and their responses (+ a raw push-token
-# seam).
+# Cross-platform LOCAL notifications and their responses, and the device side
+# of remote push (the `push` server crate sends).
 #
 # Show a notification now or after a delay — with action buttons, a reply
 # field, a priority, a sound choice, a group and an image — update/cancel it
 # by id, hear what the user did with it (`on_response`), and read the
-# device's push token for *app-owned* remote delivery. One author API, every
+# device's push token for the `push` server crate. One author API, every
 # backend, identical observable behavior; per-platform hooks hand over the
 # platform's own notification object for everything else:
 #
@@ -23,14 +23,14 @@ license.workspace = true
 #
 # Authorization is NOT re-implemented here — it goes through the `permissions`
 # crate (`Permission::Notifications`). This crate declares the manifest
-# capability; remote push needs deeper build wiring (APNs entitlement / FCM
-# project / a service worker) which is a documented seam, not built here.
+# capability; remote push on iOS needs the app's own `push` capability (the
+# `aps-environment` entitlement); see the README's "Remote push".
 
 # Capability requirement. The CLI injects the matching manifest entry per
 # target: Android `android.permission.POST_NOTIFICATIONS` (API 33+); iOS/macOS
 # need no plist key (runtime prompt via `permissions`). Remote push additionally
-# needs the iOS `aps-environment` entitlement + a `remote-notification`
-# background mode — a deeper build seam, declared by the app, not here.
+# needs the `push` capability, declared by the app (not here: an app that only
+# posts local notifications must not demand it on its provisioning profile).
 [package.metadata.idealyst]
 capabilities = ["notifications"]
 
@@ -41,7 +41,8 @@ runtime_kotlin = ["runtime/kotlin/io/idealyst/notifications/RustNotifications.kt
 manifest_application = ["manifest/application.xml"]
 
 # Web: the handlers for clicks, action buttons and dismissals of
-# notifications shown through the app's service worker (src/web.rs), composed
+# notifications shown through the app's service worker (src/web.rs), and for
+# pushes from the `push` server crate, composed
 # into the app's `idealyst-sw.js` by the web build (docs/service-worker.md).
 [package.metadata.idealyst.web]
 service_worker = ["sw/notifications.js"]
@@ -69,9 +70,8 @@ permissions = { workspace = true }
 runtime-core = { workspace = true, features = ["async-driver"] }
 runtime-vocabulary = { workspace = true }
 
-# Web (wasm): the Notification Web API through a web-glue binding
-# (`src/web.rs`). Web-push is a service-worker seam that reports
-# `NotSupported` and binds nothing.
+# Web (wasm): the Notification and Push APIs through web-glue bindings
+# (`src/web.rs`).
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 web-glue = { workspace = true }
 

@@ -225,6 +225,9 @@ pub fn run(project_dir: &Path, opts: RunOptions) -> Result<RunArtifact> {
     // on-device — runtime-server mode runs it on the dev host, so the
     // device process needs no app permissions).
     let mut permission_plist = String::new();
+    // Entitlements the capabilities need (local mode only, as above),
+    // signed into the simulator bundle ad hoc in step 6.
+    let mut capability_entitlements: (Vec<(String, Vec<String>)>, Vec<(String, String)>) = Default::default();
     // The wrapper manifest (local mode only) is what `cargo metadata` walks to
     // derive the linked frameworks from the dep graph. runtime-server mode
     // walks the shell crate's closure instead (step 4).
@@ -241,8 +244,9 @@ pub fn run(project_dir: &Path, opts: RunOptions) -> Result<RunArtifact> {
                 },
             )?;
             let manifest_path = artifact.wrapper_dir.join("Cargo.toml");
-            permission_plist =
-                ios_capability_artifacts(&manifest_path, &manifest.app.permissions).plist;
+            let artifacts = ios_capability_artifacts(&manifest_path, &manifest.app.permissions);
+            permission_plist = artifacts.plist;
+            capability_entitlements = (artifacts.entitlements, artifacts.string_entitlements);
             wrapper_manifest = Some(manifest_path);
             let dir = artifact
                 .staticlib
@@ -366,6 +370,7 @@ pub fn run(project_dir: &Path, opts: RunOptions) -> Result<RunArtifact> {
         )?,
     )?;
     fs::write(app_bundle.join("PkgInfo"), b"APPL????")?;
+    sign_simulator_entitlements(&manifest, &bundle_root, &app_bundle, capability_entitlements)?;
 
     // ── 6. Simulator: boot, then run the (re)install plan ─────────
     let udid = ensure_simulator_booted(&sim_choice.sim)?;
@@ -384,6 +389,35 @@ pub fn run(project_dir: &Path, opts: RunOptions) -> Result<RunArtifact> {
         simulator_udid: udid,
         mode: opts.mode,
     })
+}
+
+/// Sign the simulator bundle ad hoc with the entitlements the app needs,
+/// as Xcode's "Sign to Run Locally" does. The simulator runs unsigned apps,
+/// but an entitlement check still reads the signature: without
+/// `aps-environment` in it, `registerForRemoteNotifications` fails. No
+/// entitlements, no signing — the bundle stays as it was built.
+fn sign_simulator_entitlements(
+    manifest: &Manifest,
+    bundle_root: &Path,
+    app_bundle: &Path,
+    (arrays, strings): (Vec<(String, Vec<String>)>, Vec<(String, String)>),
+) -> Result<()> {
+    let arrays: Vec<(String, Vec<String>)> = manifest.app.links.entitlement().into_iter().chain(arrays).collect();
+    let Some(plist) = capabilities::entitlements_plist(&arrays, &strings) else {
+        return Ok(());
+    };
+    let path = bundle_root.join("App.entitlements");
+    fs::write(&path, plist).with_context(|| format!("write {}", path.display()))?;
+    let status = Command::new("codesign")
+        .args(["--force", "--sign", "-", "--entitlements"])
+        .arg(&path)
+        .arg(app_bundle)
+        .status()
+        .context("run codesign")?;
+    if !status.success() {
+        anyhow::bail!("codesign of {} with its entitlements failed", app_bundle.display());
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -573,13 +607,15 @@ pub(crate) fn sync_ios_asset_catalog_into_project(
 }
 
 /// What the app's capabilities add to an iOS build: Info.plist
-/// usage-description entries and array-valued entitlements.
+/// usage-description entries and entitlements.
 #[derive(Debug, Default)]
 pub(crate) struct IosCapabilityArtifacts {
     /// Rendered `<key>…</key><string>…</string>` Info.plist entries.
     pub plist: String,
     /// `(key, values)` entitlements to sign into the app.
     pub entitlements: Vec<(String, Vec<String>)>,
+    /// `(key, value)` entitlements to sign into the app.
+    pub string_entitlements: Vec<(String, String)>,
 }
 
 /// Discover the capabilities the app's dependency graph declares, resolve
@@ -622,7 +658,11 @@ pub(crate) fn ios_capability_artifacts(
         })
         .collect::<Vec<_>>()
         .join("\n    ");
-    IosCapabilityArtifacts { plist, entitlements: resolved.ios_entitlements }
+    IosCapabilityArtifacts {
+        plist,
+        entitlements: resolved.ios_entitlements,
+        string_entitlements: resolved.ios_string_entitlements,
+    }
 }
 
 fn render_info_plist(

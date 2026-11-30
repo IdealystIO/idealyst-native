@@ -56,6 +56,9 @@ pub struct Capability {
     /// app, so automatic signing adds the matching capability to the
     /// provisioning profile.
     pub ios_entitlements: &'static [(&'static str, &'static [&'static str])],
+    /// iOS entitlements with string values, `(key, value)`, signed in
+    /// like the array-valued ones.
+    pub ios_string_entitlements: &'static [(&'static str, &'static str)],
     /// Android `<uses-permission>` names.
     pub android_permissions: &'static [&'static str],
     /// Fully-qualified Android `<service>` class this capability needs
@@ -78,6 +81,7 @@ pub const REGISTRY: &[Capability] = &[
         macos_plist_key: Some("NSMicrophoneUsageDescription"),
         macos_entitlement: Some("com.apple.security.device.audio-input"),
         ios_entitlements: &[],
+        ios_string_entitlements: &[],
         android_permissions: &["android.permission.RECORD_AUDIO"],
         android_service: None,
         default_reason: "This app uses the microphone to capture audio.",
@@ -88,6 +92,7 @@ pub const REGISTRY: &[Capability] = &[
         macos_plist_key: Some("NSCameraUsageDescription"),
         macos_entitlement: Some("com.apple.security.device.camera"),
         ios_entitlements: &[],
+        ios_string_entitlements: &[],
         android_permissions: &["android.permission.CAMERA"],
         android_service: None,
         default_reason: "This app uses the camera.",
@@ -105,6 +110,7 @@ pub const REGISTRY: &[Capability] = &[
         macos_plist_key: None,
         macos_entitlement: None,
         ios_entitlements: &[],
+        ios_string_entitlements: &[],
         android_permissions: &[
             "android.permission.FOREGROUND_SERVICE",
             "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION",
@@ -122,6 +128,7 @@ pub const REGISTRY: &[Capability] = &[
         macos_plist_key: None,
         macos_entitlement: None,
         ios_entitlements: &[],
+        ios_string_entitlements: &[],
         android_permissions: &[
             "android.permission.INTERNET",
             "android.permission.ACCESS_NETWORK_STATE",
@@ -129,11 +136,9 @@ pub const REGISTRY: &[Capability] = &[
         android_service: None,
         default_reason: "",
     },
-    // Local / push notifications. iOS authorization is a runtime prompt
+    // Local notifications. iOS authorization is a runtime prompt
     // (UNUserNotificationCenter), so there's no plist usage key; Android 13+
     // gates posting behind the runtime `POST_NOTIFICATIONS` permission.
-    // Remote push additionally needs the iOS `aps-environment` entitlement +
-    // `remote-notification` background mode — a deeper seam not modelled here.
     // Declared by the `notifications` SDK.
     Capability {
         name: "notifications",
@@ -141,9 +146,28 @@ pub const REGISTRY: &[Capability] = &[
         macos_plist_key: None,
         macos_entitlement: None,
         ios_entitlements: &[],
+        ios_string_entitlements: &[],
         android_permissions: &["android.permission.POST_NOTIFICATIONS"],
         android_service: None,
         default_reason: "This app sends you notifications.",
+    },
+    // Remote push (APNs): the `aps-environment` entitlement, without which
+    // `registerForRemoteNotifications` fails. `development` is what Xcode
+    // writes too: exporting an archive for distribution re-signs it with
+    // the distribution profile's `production`. The app declares it (an app
+    // that only posts local notifications must not demand the push
+    // capability on its provisioning profile); `notifications::push_token`
+    // reads the token.
+    Capability {
+        name: "push",
+        ios_plist_key: None,
+        macos_plist_key: None,
+        macos_entitlement: None,
+        ios_entitlements: &[],
+        ios_string_entitlements: &[("aps-environment", "development")],
+        android_permissions: &[],
+        android_service: None,
+        default_reason: "",
     },
     // Device location (when-in-use). iOS/macOS show the reason string from the
     // plist usage key; Android gates fine+coarse location behind runtime
@@ -155,6 +179,7 @@ pub const REGISTRY: &[Capability] = &[
         macos_plist_key: Some("NSLocationUsageDescription"),
         macos_entitlement: Some("com.apple.security.personal-information.location"),
         ios_entitlements: &[],
+        ios_string_entitlements: &[],
         android_permissions: &[
             "android.permission.ACCESS_FINE_LOCATION",
             "android.permission.ACCESS_COARSE_LOCATION",
@@ -173,6 +198,7 @@ pub const REGISTRY: &[Capability] = &[
         macos_plist_key: None,
         macos_entitlement: None,
         ios_entitlements: &[],
+        ios_string_entitlements: &[],
         android_permissions: &[
             "android.permission.ACCESS_FINE_LOCATION",
             "android.permission.ACCESS_COARSE_LOCATION",
@@ -189,6 +215,7 @@ pub const REGISTRY: &[Capability] = &[
         macos_plist_key: None,
         macos_entitlement: None,
         ios_entitlements: &[],
+        ios_string_entitlements: &[],
         android_permissions: &["android.permission.VIBRATE"],
         android_service: None,
         default_reason: "",
@@ -204,6 +231,7 @@ pub const REGISTRY: &[Capability] = &[
         macos_plist_key: None,
         macos_entitlement: None,
         ios_entitlements: &[],
+        ios_string_entitlements: &[],
         android_permissions: &["android.permission.ACCESS_NETWORK_STATE"],
         android_service: None,
         default_reason: "",
@@ -220,6 +248,7 @@ pub const REGISTRY: &[Capability] = &[
         macos_plist_key: None,
         macos_entitlement: Some("com.apple.security.smartcard"),
         ios_entitlements: &[("com.apple.developer.nfc.readersession.formats", &["TAG"])],
+        ios_string_entitlements: &[],
         android_permissions: &["android.permission.NFC"],
         android_service: None,
         default_reason: "This app reads NFC tags.",
@@ -312,6 +341,9 @@ pub struct Resolved {
     /// iOS array-valued entitlements, `(key, values)`, merged across
     /// capabilities with values deduplicated.
     pub ios_entitlements: Vec<(String, Vec<String>)>,
+    /// iOS string-valued entitlements, `(key, value)`; the first
+    /// capability to set a key wins.
+    pub ios_string_entitlements: Vec<(String, String)>,
     /// Android `<uses-permission>` names.
     pub android_permissions: Vec<String>,
     /// Fully-qualified Android `<service>` class names to inject into
@@ -397,6 +429,11 @@ pub fn resolve(
                 }
             }
         }
+        for (key, value) in cap.ios_string_entitlements {
+            if !out.ios_string_entitlements.iter().any(|(k, _)| k == key) {
+                out.ios_string_entitlements.push((key.to_string(), value.to_string()));
+            }
+        }
         for p in cap.android_permissions {
             out.android_permissions.push((*p).to_string());
         }
@@ -418,16 +455,17 @@ pub fn resolve(
 }
 
 /// A complete iOS entitlements plist from array-valued entitlements
-/// (`(key, values)`, e.g. associated domains plus capability entitlements),
-/// for code signing. `None` when there are none: a build that needs no
+/// (`(key, values)`, e.g. associated domains plus capability entitlements)
+/// and string-valued ones (`(key, value)`, e.g. `aps-environment`), for
+/// code signing. `None` when there are none: a build that needs no
 /// entitlement gets no entitlements file, so its provisioning profile is not
 /// asked for a capability it doesn't use.
-pub fn entitlements_plist(entries: &[(String, Vec<String>)]) -> Option<String> {
-    if entries.is_empty() {
+pub fn entitlements_plist(arrays: &[(String, Vec<String>)], strings: &[(String, String)]) -> Option<String> {
+    if arrays.is_empty() && strings.is_empty() {
         return None;
     }
     let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
-    let body: String = entries
+    let mut body: String = arrays
         .iter()
         .map(|(key, values)| {
             let items: String =
@@ -435,6 +473,9 @@ pub fn entitlements_plist(entries: &[(String, Vec<String>)]) -> Option<String> {
             format!("    <key>{}</key>\n    <array>\n{items}    </array>\n", esc(key))
         })
         .collect();
+    for (key, value) in strings {
+        body.push_str(&format!("    <key>{}</key>\n    <string>{}</string>\n", esc(key), esc(value)));
+    }
     Some(format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \
@@ -588,12 +629,16 @@ mod tests {
 
     #[test]
     fn entitlements_plist_merges_entries_and_is_none_when_empty() {
-        assert!(entitlements_plist(&[]).is_none());
-        let plist = entitlements_plist(&[
-            ("com.apple.developer.associated-domains".into(), vec!["applinks:example.com".into()]),
-            ("com.apple.developer.nfc.readersession.formats".into(), vec!["TAG".into()]),
-        ])
+        assert!(entitlements_plist(&[], &[]).is_none());
+        let plist = entitlements_plist(
+            &[
+                ("com.apple.developer.associated-domains".into(), vec!["applinks:example.com".into()]),
+                ("com.apple.developer.nfc.readersession.formats".into(), vec!["TAG".into()]),
+            ],
+            &[("aps-environment".into(), "development".into())],
+        )
         .unwrap();
+        assert!(plist.contains("    <key>aps-environment</key>\n    <string>development</string>\n"));
         assert!(plist.starts_with("<?xml"));
         assert!(plist.contains(
             "    <key>com.apple.developer.associated-domains</key>\n    <array>\n        \
@@ -602,6 +647,21 @@ mod tests {
         assert!(plist.contains("<key>com.apple.developer.nfc.readersession.formats</key>"));
         assert!(plist.contains("<string>TAG</string>"));
         assert!(plist.ends_with("</dict>\n</plist>\n"));
+    }
+
+    /// Remote push is the app's opt-in, and brings the `aps-environment`
+    /// entitlement `registerForRemoteNotifications` needs; local
+    /// notifications alone don't.
+    #[test]
+    fn push_adds_the_aps_environment_entitlement() {
+        let sdk = json!({ "name": "notifications", "metadata": { "idealyst": { "capabilities": ["notifications"] } } });
+        let local = resolve(&collect(&json!({ "packages": [sdk] })), &reasons(&[]));
+        assert!(local.ios_string_entitlements.is_empty());
+
+        let app = json!({ "name": "chat", "metadata": { "idealyst": { "capabilities": ["push"] } } });
+        let push = resolve(&collect(&json!({ "packages": [sdk, app] })), &reasons(&[]));
+        assert_eq!(push.ios_string_entitlements, vec![("aps-environment".to_string(), "development".to_string())]);
+        assert!(push.warnings.is_empty(), "no reason string to ask for: {:?}", push.warnings);
     }
 
     /// Background location is the app's opt-in: the app declares it, and

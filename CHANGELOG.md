@@ -1515,6 +1515,27 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Remote push: the `push` server crate, and push on web, Apple and Android** (`push` and
+  `notifications-fcm` new at 0.1.0, `notifications` minor, `build-ios` minor, `run-ios` minor,
+  `run-android` minor). `push::Pusher` sends a
+  `PushMessage` (title, body, id, payload, buttons, priority) to a device's token over Web Push
+  (RFC 8030/8291/8292), APNs (`.p8` key) or FCM HTTP v1 (service account), and reports a token the
+  device no longer holds as `PushError::Gone`. On the device, `notifications::configure_push`
+  takes the web VAPID public key, `push_token()` now returns the browser's `PushSubscription`
+  (web) or the APNs device token (iOS, macOS) instead of `NotSupported`, and
+  `register_push_actions` registers the button sets a push may carry for Apple, which shows a
+  push's buttons only from a set registered beforehand. A push is shown like a local notification
+  and its response reaches `on_response` with its id and payload; on web the service worker's new
+  `push` handler shows it. A new `push` capability, declared by the app, signs the iOS
+  `aps-environment` entitlement into device builds, and simulator builds with entitlements are
+  now signed locally with them. On Android, the new `notifications-fcm` crate (0.1.0) brings
+  Firebase messaging: with it `push_token()` returns the FCM token, and its messaging service
+  posts each push through the same builder as a local post; the app fills in four Firebase
+  strings from `google-services.json`. Without it `push_token()` stays `NotSupported`. The
+  Android build now merges the children of a component several libraries declare (`run-android`
+  minor), as Gradle does: Firebase's discovery service carries one registrar per library. See
+  the `notifications` README's "Remote push", and the `push` and `notifications-fcm` READMEs.
+
 - **`svg` draws blur filters on iOS and Android** (`svg` minor). A filter made of
   `feGaussianBlur`, `feOffset`, `feMerge`, `feFlood`, `feComposite` (`in` / `over`) and
   `feDropShadow`, which covers a glow (a blurred copy merged under the source) and a drop shadow,

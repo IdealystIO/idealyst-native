@@ -1,0 +1,42 @@
+[package]
+name = "push"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+# Server-tier remote-push sender — the other half of the `notifications`
+# client SDK's `push_token()`.
+#
+# The app's client hands its server a push token; the server sends a
+# `PushMessage` to it through one `Pusher`, which speaks each platform's push
+# service:
+#
+#   - web     : Web Push (RFC 8030) with an aes128gcm-encrypted payload
+#               (RFC 8291) and VAPID (RFC 8292)
+#   - Apple   : APNs over HTTP/2 with a token (.p8) key
+#   - Android : FCM HTTP v1 with a service account
+#
+# A message arrives as a notification the client SDK shows the way it shows a
+# local one, so its tap, buttons and dismissal reach `on_response` with the
+# same id and payload.
+#
+# Server-tier only: apps depend on it as an OPTIONAL dep enabled by their
+# `server` feature, so the wasm client never compiles it.
+
+[dependencies]
+# HTTP/2 is required by APNs (negotiated over ALPN).
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2", "json"] }
+# ECDSA P-256 (VAPID and APNs JWTs), RS256 (FCM's OAuth assertion), HMAC
+# and AES-128-GCM (RFC 8291), and the system RNG.
+ring = "0.17"
+# ECDH with a chosen key, which ring's ephemeral-only agreement can't do:
+# RFC 8291's test vector fixes the sender's key. Also derives a VAPID
+# public key from its private half.
+p256 = { version = "0.13", features = ["ecdh"] }
+base64 = "0.22"
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt", "net", "io-util"] }

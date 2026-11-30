@@ -24,6 +24,9 @@ svg = { workspace = true }
 clipboard = { workspace = true }
 connectivity = { workspace = true }
 notifications = { workspace = true }
+# Android push (FCM). A token needs the Firebase strings in
+# [package.metadata.idealyst.app.android.strings] (crates/sdk/client/notifications-fcm/README.md).
+notifications-fcm = { workspace = true }
 webview = { workspace = true }
 video = { workspace = true }
 audio = { workspace = true }

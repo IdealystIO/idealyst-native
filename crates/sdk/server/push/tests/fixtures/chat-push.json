@@ -1,0 +1,28 @@
+{
+  "actions": [
+    {
+      "id": "reply",
+      "input": {
+        "button": "Send",
+        "placeholder": "Message"
+      },
+      "title": "Reply"
+    },
+    {
+      "destructive": true,
+      "id": "mute",
+      "opens_app": false,
+      "title": "Mute"
+    }
+  ],
+  "body": "Lunch?",
+  "data": {
+    "chat": "sam"
+  },
+  "group": "chats",
+  "id": "chat-sam",
+  "idealyst": 1,
+  "priority": "urgent",
+  "subtitle": "Team",
+  "title": "Sam"
+}

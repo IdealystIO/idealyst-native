@@ -71,10 +71,24 @@
 //! through the `permissions` crate, which on web calls
 //! `Notification.requestPermission()`.
 //!
-//! ## Web-push token
+//! ## Web push
 //!
-//! [`push_token`] needs a VAPID key the app supplies; until that lands it
-//! reports `NotSupported`.
+//! [`push_token`] is the worker registration's `PushSubscription` as JSON
+//! (`endpoint` plus the `p256dh` / `auth` keys a sender encrypts to),
+//! subscribed with the VAPID public key from
+//! [`PushConfig::web_key`](crate::PushConfig::web_key) — `NotSupported`
+//! without one, or without an active service worker or the Push API;
+//! `NotAuthorized` before the notification permission is granted. A
+//! subscription is bound to the key it was made with, so one made for
+//! another key is replaced. `userVisibleOnly` is the only kind browsers
+//! allow: every push shows a notification.
+//!
+//! `sw/notifications.js` shows each push whose JSON payload carries
+//! `"idealyst": 1` (what the `push` server SDK sends) the way
+//! [`notify`](crate::notify) does on the worker path — same options, same
+//! "Replacing" rules — so its click, buttons and dismissal arrive through
+//! [`on_response`](crate::on_response) like a local notification's. A
+//! push without that marker is left to the app's own worker handlers.
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
@@ -157,6 +171,30 @@ web_glue::import! {
              .then((list) => { for (const n of list || []) \
                if (n.data && n.data.idealyst && (all || n.data.id === id)) n.close(); }) \
              .catch(() => {}); }";
+    // The worker registration's push subscription for the VAPID public key
+    // `key` (base64url), subscribing when there is none or it was made for
+    // another key (a subscription is bound to one key). Resolves
+    // "token:<subscription JSON>", "denied" (no notification permission) or
+    // "unsupported:<why>"; rejects when the push service refuses.
+    #[catch]
+    fn js_push_subscription(kp: usize, kl: usize, wait: u32) -> u32 =
+        "(kp, kl, wait) => { const b64 = G.str(kp, kl); return G.add((async () => { \
+           const c = globalThis.navigator && navigator.serviceWorker; \
+           if (!c) return 'unsupported:no service worker in this browser or origin'; \
+           const reg = (await c.getRegistration()) && await Promise.race([c.ready, \
+             new Promise((r) => setTimeout(() => r(null), wait))]); \
+           if (!reg) return 'unsupported:no active service worker (the app has none, or it is in import mode and not registered)'; \
+           if (!reg.pushManager) return 'unsupported:no Push API in this browser'; \
+           if (globalThis.Notification && Notification.permission !== 'granted') return 'denied'; \
+           const pad = '='.repeat((4 - b64.length % 4) % 4); \
+           const raw = atob((b64 + pad).replace(/-/g, '+').replace(/_/g, '/')); \
+           const key = Uint8Array.from(raw, (ch) => ch.charCodeAt(0)); \
+           let sub = await reg.pushManager.getSubscription(); \
+           const bound = sub && sub.options && sub.options.applicationServerKey; \
+           if (sub && !(bound && new Uint8Array(bound).join() === key.join())) { \
+             await sub.unsubscribe(); sub = null; } \
+           if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }); \
+           return 'token:' + JSON.stringify(sub); })()); }";
     // `JSON.stringify(v)` into `out` (`{}` for undefined / null).
     fn js_stringify(v: u32, out: usize) = "(v, o) => { G.retStr(JSON.stringify(G.get(v) ?? {}), o); }";
 }
@@ -314,6 +352,27 @@ pub(super) async fn cancel_all() {
 }
 
 pub(super) async fn push_token() -> Result<PushToken, NotifyError> {
-    // Web-push needs a VAPID key the app owns (see module docs).
-    Err(NotifyError::NotSupported)
+    let Some(key) = crate::push_config().web_key else {
+        return Err(NotifyError::NotSupported);
+    };
+    let (kp, kl) = string::abi(&key);
+    let promise =
+        unsafe { js_push_subscription(kp, kl, ACTIVATION_WAIT_MS) }.map_err(|e| NotifyError::Backend(e.message()))?;
+    let outcome = JsFuture::new(&unsafe { JsValue::from_raw(promise) })
+        .await
+        .map_err(|e| NotifyError::Backend(e.message()))?
+        .as_string()
+        .unwrap_or_default();
+    push_outcome(&outcome)
+}
+
+/// [`js_push_subscription`]'s answer as a token or an error.
+pub(crate) fn push_outcome(outcome: &str) -> Result<PushToken, NotifyError> {
+    if let Some(json) = outcome.strip_prefix("token:") {
+        Ok(PushToken(json.to_string()))
+    } else if outcome == "denied" {
+        Err(NotifyError::NotAuthorized)
+    } else {
+        Err(NotifyError::NotSupported)
+    }
 }

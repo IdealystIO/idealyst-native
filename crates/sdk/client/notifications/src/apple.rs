@@ -62,13 +62,26 @@
 //! tool. Every entry point checks for one first and reports
 //! [`NotifyError::Backend`] (or does nothing) instead.
 //!
-//! ## APNs token = host seam
+//! ## Remote push (APNs)
 //!
-//! [`push_token`] needs `registerForRemoteNotifications` and the token
-//! delivered to the app delegate's
-//! `didRegisterForRemoteNotificationsWithDeviceToken:`, plus the
-//! `aps-environment` entitlement. Until the host installs that bridge, it
-//! reports `NotSupported`.
+//! [`push_token`] calls `registerForRemoteNotifications` and answers with
+//! the device token, as hex, that the system hands the *application*
+//! delegate's `didRegisterForRemoteNotificationsWithDeviceToken:` (or the
+//! error from `didFailToRegister…`). The delegate is the host's, so the
+//! two callbacks are added to its class at runtime (see
+//! `install_registration_callbacks`); under the AppKit backend, which sets
+//! no application delegate, a stand-in carries them. The app needs the
+//! `aps-environment` entitlement (the `push` capability); without it
+//! registration fails with the system's "no valid aps-environment
+//! entitlement" error, reported as [`NotifyError::Backend`].
+//!
+//! A push from the `push` server SDK is shown by the system, not by this
+//! crate: its `apns-collapse-id` is the request identifier (the response's
+//! id), its payload entries sit beside `aps` in `userInfo` (the response's
+//! data), and its category is the one
+//! [`register_push_actions`](crate::register_push_actions) registered
+//! for its buttons. `willPresent` shows it in the foreground like a local
+//! notification.
 
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap};
@@ -77,7 +90,7 @@ use std::sync::Mutex;
 
 use block2::{Block, RcBlock};
 use objc2::rc::Retained;
-use objc2::runtime::{AnyClass, AnyObject, Bool, NSObjectProtocol};
+use objc2::runtime::{AnyClass, AnyObject, Bool, NSObjectProtocol, Sel};
 use objc2::{class, declare_class, msg_send, msg_send_id, mutability, sel, ClassType, DeclaredClass};
 use objc2_foundation::{NSObject, NSString};
 
@@ -458,10 +471,146 @@ pub(super) async fn cancel_all() {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Remote push (APNs).
+// ---------------------------------------------------------------------------
+
+/// The registrations waiting on the app delegate's answer.
+static PUSH_WAITERS: Mutex<Vec<async_channel::Sender<Result<String, String>>>> = Mutex::new(Vec::new());
+
+fn finish_registration(outcome: Result<String, String>) {
+    let waiters = std::mem::take(&mut *PUSH_WAITERS.lock().unwrap_or_else(|e| e.into_inner()));
+    for tx in waiters {
+        let _ = tx.try_send(outcome.clone());
+    }
+}
+
+/// `application:didRegisterForRemoteNotificationsWithDeviceToken:` — the
+/// token's bytes as lowercase hex, the form APNs's device path takes.
+extern "C" fn did_register(_this: *mut AnyObject, _cmd: Sel, _app: *mut AnyObject, token: *mut AnyObject) {
+    guard_callback("didRegisterForRemoteNotifications", || {
+        let hex = unsafe {
+            let len: usize = msg_send![token, length];
+            let bytes: *const u8 = msg_send![token, bytes];
+            if bytes.is_null() {
+                String::new()
+            } else {
+                std::slice::from_raw_parts(bytes, len).iter().map(|b| format!("{b:02x}")).collect()
+            }
+        };
+        finish_registration(Ok(hex));
+    });
+}
+
+/// `application:didFailToRegisterForRemoteNotificationsWithError:`.
+extern "C" fn did_fail(_this: *mut AnyObject, _cmd: Sel, _app: *mut AnyObject, error: *mut AnyObject) {
+    guard_callback("didFailToRegisterForRemoteNotifications", || {
+        let message = unsafe { ns_to_string(msg_send![error, localizedDescription]) };
+        finish_registration(Err(message.unwrap_or_else(|| "registration failed".into())));
+    });
+}
+
+declare_class!(
+    /// The application delegate installed when the host set none (the
+    /// AppKit backend): only here to carry the two callbacks above.
+    struct PushAppDelegate;
+
+    unsafe impl ClassType for PushAppDelegate {
+        type Super = NSObject;
+        type Mutability = mutability::InteriorMutable;
+        const NAME: &'static str = "IdealystPushAppDelegate";
+    }
+
+    impl DeclaredClass for PushAppDelegate {}
+
+    unsafe impl NSObjectProtocol for PushAppDelegate {}
+);
+
+thread_local! {
+    /// Our stand-in application delegate, kept alive: the application
+    /// references its delegate weakly.
+    static APP_DELEGATE: OnceCell<Retained<PushAppDelegate>> = const { OnceCell::new() };
+}
+
+/// `[UIApplication sharedApplication]` / `[NSApplication sharedApplication]`.
+unsafe fn shared_application() -> *mut AnyObject {
+    #[cfg(target_os = "macos")]
+    let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+    #[cfg(not(target_os = "macos"))]
+    let app: *mut AnyObject = msg_send![class!(UIApplication), sharedApplication];
+    app
+}
+
+/// Give the application delegate the two registration callbacks.
+///
+/// The token reaches only the application delegate, which belongs to the
+/// host (the generated iOS `AppDelegate`, or none under the AppKit
+/// backend). So they are added to the delegate's class at runtime, before
+/// `registerForRemoteNotifications` — UIKit / AppKit look the selector up
+/// when the answer arrives. `class_addMethod` never replaces a method the
+/// class implements itself: a host delegate with its own
+/// `didRegisterForRemoteNotifications…` keeps it, and is reported, since
+/// the token would never reach us.
+unsafe fn install_registration_callbacks() -> Result<(), NotifyError> {
+    let app = shared_application();
+    let mut delegate: *mut AnyObject = msg_send![app, delegate];
+    if delegate.is_null() {
+        let ours = APP_DELEGATE.with(|cell| {
+            Retained::as_ptr(cell.get_or_init(|| {
+                let this = PushAppDelegate::alloc().set_ivars(());
+                msg_send_id![super(this), init]
+            })) as *mut AnyObject
+        });
+        let _: () = msg_send![app, setDelegate: ours];
+        delegate = ours;
+    }
+    let cls = objc2::ffi::object_getClass(delegate as *const objc2::ffi::objc_object) as *mut objc2::ffi::objc_class;
+    type Callback = extern "C" fn(*mut AnyObject, Sel, *mut AnyObject, *mut AnyObject);
+    let methods: [(Sel, Callback); 2] = [
+        (sel!(application:didRegisterForRemoteNotificationsWithDeviceToken:), did_register),
+        (sel!(application:didFailToRegisterForRemoteNotificationsWithError:), did_fail),
+    ];
+    for (sel, callback) in methods {
+        // `IMP` is the runtime's untyped function pointer.
+        let imp: objc2::ffi::IMP = std::mem::transmute::<Callback, objc2::ffi::IMP>(callback);
+        let existing = objc2::ffi::class_getInstanceMethod(cls, sel.as_ptr());
+        if !existing.is_null()
+            && objc2::ffi::method_getImplementation(existing).map(|f| f as usize) == imp.map(|f| f as usize)
+        {
+            continue;
+        }
+        let added = objc2::ffi::class_addMethod(cls, sel.as_ptr(), imp, c"v@:@@".as_ptr());
+        if added == objc2::ffi::NO {
+            return Err(NotifyError::Backend(format!(
+                "the app delegate implements {} itself, so the push token never reaches this SDK",
+                sel.name()
+            )));
+        }
+    }
+    Ok(())
+}
+
 pub(super) async fn push_token() -> Result<PushToken, NotifyError> {
-    // APNs token comes from `registerForRemoteNotifications` + the app
-    // delegate callback — a host seam (see module docs).
-    Err(NotifyError::NotSupported)
+    require_bundle()?;
+    if !permissions::status(permissions::Permission::Notifications).await.is_granted() {
+        return Err(NotifyError::NotAuthorized);
+    }
+    let (tx, rx) = async_channel::bounded(1);
+    PUSH_WAITERS.lock().unwrap_or_else(|e| e.into_inner()).push(tx);
+    unsafe {
+        if let Err(e) = install_registration_callbacks() {
+            PUSH_WAITERS.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            return Err(e);
+        }
+        // Every launch, as Apple asks: the token can change, and a repeat
+        // answers at once with the current one.
+        let _: () = msg_send![shared_application(), registerForRemoteNotifications];
+    }
+    match rx.recv().await {
+        Ok(Ok(hex)) => Ok(PushToken(hex)),
+        Ok(Err(message)) => Err(NotifyError::Backend(message)),
+        Err(_) => Err(NotifyError::Backend("push registration was dropped".into())),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -499,6 +648,14 @@ pub(crate) fn category_id(actions: &[Action]) -> String {
         eat(&[a.opens_app as u8, a.destructive as u8, a.requires_unlock as u8, a.input.is_some() as u8]);
     }
     format!("idealyst.{hash:016x}")
+}
+
+/// Register the category a push carrying `actions` names, so the system
+/// shows its buttons (module docs).
+pub(super) async fn register_push_actions(actions: &[Action]) {
+    if has_bundle() {
+        ensure_category(actions).await;
+    }
 }
 
 /// Register the category for `actions` if it is new, and wait until the OS
@@ -659,6 +816,26 @@ mod tests {
         // Order matters: the buttons show in list order.
         let mute = Action::new("mute", "Mute");
         assert_ne!(category_id(&[reply.clone(), mute.clone()]), category_id(&[mute, reply]));
+    }
+
+    /// Golden values shared with the `push` server SDK's
+    /// `category_ids_match_the_client_sdk`: an APNs push names the category
+    /// for its buttons by this hash, so both crates must compute it alike.
+    #[test]
+    fn category_ids_match_the_push_server_sdk() {
+        let reply = Action::new("reply", "Reply").text_input("Send", "Message");
+        let mute = Action::new("mute", "Mute").opens_app(false).destructive();
+        assert_eq!(category_id(&[]), "idealyst.plain");
+        assert_eq!(category_id(&[reply.clone()]), "idealyst.980c117f8506c57f");
+        assert_eq!(category_id(&[reply, mute]), "idealyst.30fa9ac4574190f9");
+    }
+
+    /// Without a bundle there is no app to register: an error, not an
+    /// abort, as for posting.
+    #[test]
+    fn push_token_without_a_bundle_reports_instead_of_aborting() {
+        assert!(matches!(pollster::block_on(push_token()), Err(NotifyError::Backend(_))));
+        pollster::block_on(register_push_actions(&[Action::new("a", "A")]));
     }
 
     /// The bug: in a process without a bundle identifier (this test binary)

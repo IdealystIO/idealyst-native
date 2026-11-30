@@ -18,6 +18,8 @@ import android.os.SystemClock
 import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 
 /**
  * Android half of the `notifications` SDK. Rust (`src/android.rs`) calls
@@ -197,6 +199,108 @@ object RustNotifications {
             builder.addRemoteInput(RemoteInput.Builder(REPLY_KEY).setLabel(input.getString("placeholder")).build())
         }
         return builder.build()
+    }
+
+    /**
+     * Post a push from the `push` server crate, delivered by the
+     * `notifications-fcm` crate's messaging service: [payloadJson] is its
+     * client payload (`{ idealyst, id?, title, body, subtitle?, data?,
+     * actions?, priority?, silent?, image?, group?, alert_once? }`, the
+     * shape `PushMessage::client_payload` writes). Built by [builder] like
+     * a local post, so its tap, buttons and dismissal report the same way,
+     * and posted under the same int tag a local post of that id uses.
+     * Background thread (the image is downloaded here).
+     */
+    @JvmStatic
+    fun showPush(context: Context, payloadJson: String) {
+        val m = try {
+            JSONObject(payloadJson)
+        } catch (e: Exception) {
+            Log.w(TAG, "push payload is not JSON", e)
+            return
+        }
+        val id = m.optString("id").ifEmpty { "push-" + System.currentTimeMillis().toString(36) }
+        val tag = intTag(id)
+        val priority = when (m.optString("priority")) {
+            "low" -> 0
+            "high" -> 2
+            "urgent" -> 3
+            else -> 1
+        }
+        val silent = m.optBoolean("silent", false)
+        val b = builder(
+            context,
+            id,
+            tag,
+            m.optString("title"),
+            m.optString("body"),
+            m.optString("subtitle").ifEmpty { null },
+            m.optString("group").ifEmpty { null },
+            priority,
+            channelName(context, priority, silent),
+            silent,
+            null,
+            (m.optJSONObject("data") ?: JSONObject()).toString(),
+            (m.optJSONArray("actions") ?: JSONArray()).toString(),
+        )
+        m.optString("image").ifEmpty { null }?.let { url ->
+            download(url)?.let { bitmap ->
+                b.setLargeIcon(bitmap)
+                b.setStyle(Notification.BigPictureStyle().bigPicture(bitmap))
+            }
+        }
+        if (m.optBoolean("alert_once", false)) b.setOnlyAlertOnce(true)
+        show(context, tag, b, 0)
+    }
+
+    /**
+     * The int tag for a string id: FNV-1a over its UTF-8 bytes, the same as
+     * `int_tag` in `src/lib.rs`, so a push and a local post of one id
+     * replace each other and `cancel(id)` finds either. `intTag("chat-sam")`
+     * is 949044609 (pinned by `int_tag_matches_the_kotlin_port`).
+     */
+    @JvmStatic
+    fun intTag(id: String): Int {
+        var hash = 0x811c9dc5.toInt()
+        for (b in id.toByteArray(Charsets.UTF_8)) {
+            hash = hash xor (b.toInt() and 0xff)
+            hash *= 0x01000193
+        }
+        return hash
+    }
+
+    /**
+     * The name for a push's channel: the existing channel's (the app's
+     * labels named it when it last posted locally), else the English default
+     * `notifications::Labels` starts from. A push arrives with no Rust
+     * running, so the installed labels aren't at hand.
+     */
+    private fun channelName(context: Context, priority: Int, silent: Boolean): String {
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val id = if (silent) "idealyst_silent" else when (priority) {
+            0 -> "idealyst_low"
+            2 -> "idealyst_high"
+            3 -> "idealyst_urgent"
+            else -> "idealyst_default"
+        }
+        manager.getNotificationChannel(id)?.name?.toString()?.let { return it }
+        return if (silent) "Silent notifications" else when (priority) {
+            0 -> "Quiet notifications"
+            2 -> "Important notifications"
+            3 -> "Urgent notifications"
+            else -> "Notifications"
+        }
+    }
+
+    /** A push's image URL as a bitmap, or null (logged) when it can't be fetched. */
+    private fun download(url: String): android.graphics.Bitmap? = try {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.connectTimeout = 10_000
+        conn.readTimeout = 10_000
+        conn.inputStream.use { BitmapFactory.decodeStream(it) }
+    } catch (e: Exception) {
+        Log.w(TAG, "could not fetch push image $url", e)
+        null
     }
 
     /** Post [builder] now, or after [delayMs] through `AlarmManager`. */

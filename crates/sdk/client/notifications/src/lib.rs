@@ -1,7 +1,7 @@
 //! Cross-platform **local notifications** and their **responses** — show a
 //! notification now or after a delay, with action buttons and a reply
 //! field, update or cancel it by id, and hear what the user did with it —
-//! plus a raw **push-token** seam for app-owned remote delivery.
+//! and receive **remote pushes** sent by the `push` server crate.
 //!
 //! One author API, every backend, identical observable behavior. You build
 //! a [`Notification`], then [`notify`] it immediately or [`schedule`] it
@@ -39,14 +39,18 @@
 //! `permissions::request(Permission::Notifications)`, the shared grant
 //! substrate.
 //!
-//! # Push is a *seam*, not a delivery service
+//! # Remote push
 //!
-//! [`push_token`] hands you the platform's remote-push token (an APNs device
-//! token / an FCM token / a web-push `PushSubscription` JSON). Sending the
-//! actual remote message is your server's job. Where obtaining the token
-//! needs host wiring that is not installed, [`push_token`] returns
-//! [`NotifyError::NotSupported`]. See the README's *Per-platform mechanism*
-//! table.
+//! [`push_token`] registers the device with its platform's push service
+//! (with [`configure_push`]'s key on web) and returns the token your server
+//! sends to through the `push` server crate. A push arrives as a
+//! notification shown like a local one, so its tap, buttons and dismissal
+//! reach [`on_response`] with its id and payload. On iOS and macOS the
+//! system shows it and takes its buttons from a set registered beforehand
+//! ([`register_push_actions`]). Android registers through FCM when the app
+//! adds the `notifications-fcm` crate. Where a platform can't register
+//! (Windows, Linux), [`push_token`] returns
+//! [`NotifyError::NotSupported`]. See the README's *Remote push* section.
 //!
 //! ```ignore
 //! use notifications::{authorize, notify, on_response, Action, Notification, ResponseAction};
@@ -496,10 +500,10 @@ pub fn labels() -> Labels {
 /// The platform's remote-push registration token, returned by
 /// [`push_token`].
 ///
-/// Its meaning is platform-specific — an APNs device token, an FCM
+/// Its meaning is platform-specific: an APNs device token (hex), an FCM
 /// registration token, or a web-push `PushSubscription` serialized as JSON.
-/// It's an opaque string you forward to *your* server, which performs the
-/// actual remote delivery. This SDK never sends a remote push.
+/// Forward it to your server with the platform it came from; the `push`
+/// server crate sends to it (`push::Device::Apple` / `Android` / `Web`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PushToken(pub String);
 
@@ -520,7 +524,7 @@ pub enum NotifyError {
     Backend(String),
     /// This operation isn't available on this platform — e.g. delay-based
     /// [`schedule`] on web (no native scheduling API), or [`push_token`]
-    /// before the host has installed the remote-push wiring it needs.
+    /// where the platform can't register for push.
     NotSupported,
 }
 
@@ -643,13 +647,71 @@ runtime_vocabulary::robot_only! {
     mod robot_controls;
 }
 
-/// The platform's remote-push token for *app-owned* delivery — an APNs
-/// device token / FCM token / web-push `PushSubscription` JSON.
+/// What [`push_token`] needs from the app to register for remote push,
+/// installed with [`configure_push`].
 ///
-/// Forward it to your server, which sends the actual remote push. Returns
-/// [`NotifyError::NotSupported`] on platforms where obtaining the token
-/// needs host wiring the app hasn't installed (see the crate docs and
-/// README *push seam* notes).
+/// Each field is one platform's; a platform whose field is unset reports
+/// [`NotifyError::NotSupported`] from [`push_token`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PushConfig {
+    pub(crate) web_key: Option<String>,
+}
+
+impl PushConfig {
+    /// An empty config.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Web: the VAPID public key the browser's push service checks your
+    /// server's sends against (the `applicationServerKey`), base64url as
+    /// a key generator prints it. Its private half signs the sends.
+    pub fn web_key(mut self, key: impl Into<String>) -> Self {
+        self.web_key = Some(key.into());
+        self
+    }
+}
+
+static PUSH_CONFIG: Mutex<Option<PushConfig>> = Mutex::new(None);
+
+/// Install what [`push_token`] needs to register for remote push (see
+/// [`PushConfig`]). Call at boot; a later call replaces it.
+pub fn configure_push(config: PushConfig) {
+    *PUSH_CONFIG.lock().unwrap_or_else(|e| e.into_inner()) = Some(config);
+}
+
+/// The installed [`PushConfig`] (empty until [`configure_push`]).
+#[allow(dead_code)]
+pub(crate) fn push_config() -> PushConfig {
+    PUSH_CONFIG.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default()
+}
+
+/// Make the buttons a push may carry show on Apple platforms. Call at
+/// boot with each action list your server sends (the `push` SDK's
+/// `PushAction`s, mirrored here as [`Action`]s); elsewhere a no-op.
+///
+/// A web or Android push carries its buttons and this SDK builds them on
+/// arrival. On iOS and macOS the system shows a push itself and attaches
+/// buttons only from a category registered on the device beforehand, named
+/// by a hash of the list that the `push` SDK computes alike.
+pub async fn register_push_actions(actions: &[Action]) {
+    #[cfg(all(not(target_arch = "wasm32"), any(target_os = "ios", target_os = "macos", target_os = "tvos")))]
+    imp::register_push_actions(actions).await;
+    #[cfg(not(all(not(target_arch = "wasm32"), any(target_os = "ios", target_os = "macos", target_os = "tvos"))))]
+    let _ = actions;
+}
+
+/// The device's remote-push token: an APNs device token (hex), an FCM
+/// registration token (Android, with the `notifications-fcm` crate), or a
+/// web-push `PushSubscription` as JSON.
+///
+/// Forward it to your server, which sends through the `push` crate. Ask
+/// at every launch: the token can change. Returns
+/// [`NotifyError::NotAuthorized`] before the notification permission is
+/// granted, and [`NotifyError::NotSupported`] where this platform can't
+/// register (web without [`PushConfig::web_key`] or a service worker;
+/// Android without the `notifications-fcm` crate; Windows, Linux). See the
+/// README's *Remote push* section.
 pub async fn push_token() -> Result<PushToken, NotifyError> {
     imp::push_token().await
 }
@@ -682,6 +744,20 @@ pub(crate) fn body_with_subtitle(n: &Notification) -> String {
         Some(sub) if !sub.is_empty() => format!("{sub}\n{}", n.body),
         _ => n.body.clone(),
     }
+}
+
+/// Android's int tag for a string id — Android keys notifications by an
+/// int, and re-posting the same int replaces the notification. FNV-1a over
+/// the id bytes. The Kotlin shim's `intTag` (which posts a push) is a port
+/// and must agree: see `int_tag_matches_the_kotlin_port`.
+#[allow(dead_code)]
+pub(crate) fn int_tag(id: &str) -> i32 {
+    let mut hash: u32 = 0x811c_9dc5;
+    for b in id.as_bytes() {
+        hash ^= *b as u32;
+        hash = hash.wrapping_mul(0x0100_0193);
+    }
+    hash as i32
 }
 
 /// The most buttons any backend shows; a notification's further actions
@@ -964,5 +1040,12 @@ mod tests {
     #[tokio::test]
     async fn host_authorize_is_usable() {
         assert!(authorize().await.is_usable());
+    }
+
+    /// The Kotlin shim's `intTag` posts a push under the tag this gives a
+    /// local post of the same id; the same golden value is in its doc.
+    #[test]
+    fn int_tag_matches_the_kotlin_port() {
+        assert_eq!(int_tag("chat-sam"), 949_044_609);
     }
 }

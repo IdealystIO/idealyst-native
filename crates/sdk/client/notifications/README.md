@@ -1,6 +1,6 @@
 # `notifications`
 
-Cross-platform **local notifications and their responses**. Show a notification now or after a delay, with action buttons and a reply field. Update or cancel it by id, and hear what the user did with it. A raw **push-token** seam covers app-owned remote delivery. One author API covers every backend; the platforms differ in *mechanism*, not in the surface you call. What a platform does beyond the shared surface is reached through that platform's **hook**, which hands you its own notification object before it is posted.
+Cross-platform **local notifications and their responses**. Show a notification now or after a delay, with action buttons and a reply field. Update or cancel it by id, and hear what the user did with it. **Remote push** arrives the same way: `push_token()` gives your server the device's token, the [`push`](../../server/push) server crate sends to it, and the push shows and responds like a local notification. One author API covers every backend; the platforms differ in *mechanism*, not in the surface you call. What a platform does beyond the shared surface is reached through that platform's **hook**, which hands you its own notification object before it is posted.
 
 Authorization goes through the [`permissions`](../permissions) crate (`Permission::Notifications`). `authorize()` is a thin convenience over `permissions::request(...)`.
 
@@ -55,7 +55,12 @@ if authorize().await.is_granted() {
 - `notify(n)` delivers now and `schedule(n, after)` delivers after a delay. Both return the `NotificationId` used.
 - `cancel(&id)` / `cancel_all()` take back pending and delivered notifications.
 - `authorize() -> PermissionStatus` asks for the permission. Gate posting on `.is_granted()`.
-- `push_token()` returns the device's APNs / FCM / web-push token for *app-owned* delivery. This SDK never sends a remote push.
+
+**Remote push** (see [Remote push](#remote-push))
+
+- `configure_push(PushConfig::new().web_key(…))` installs what registering needs (web: the VAPID public key).
+- `push_token()` returns the device's push token for your server: an APNs device token (hex), an FCM registration token (Android, with the [`notifications-fcm`](../notifications-fcm) crate), or a web-push `PushSubscription` as JSON.
+- `register_push_actions(&[Action])` makes a push's buttons show on iOS and macOS (a no-op elsewhere).
 
 **Responses**
 
@@ -126,16 +131,77 @@ let n = n.android(|env, builder| {
 
 | Target | Post / schedule | Push token |
 | --- | --- | --- |
-| web (wasm32) | `registration.showNotification` through the app's service worker, else `new Notification(title, options)`; `cancel` closes both (`getNotifications`, and a page-wide map by id). `schedule` → `NotSupported`. **Runnable** (browser tests; the worker path also live in Chromium). | `NotSupported` (needs a VAPID key) |
-| iOS / macOS / tvOS | `UNUserNotificationCenter`. Categories are registered on demand and awaited before the post (`getNotificationCategories` answers once the set is applied). `schedule` → `UNTimeIntervalNotificationTrigger`. Without an app bundle (a test binary) every call reports `Backend` instead of aborting. **Compile-checked only ⚠️** | `NotSupported` (host seam) |
-| Android | Kotlin shim (`runtime/kotlin/…/RustNotifications.kt`) + manifest fragment, both picked up by the run tool. `schedule` → `AlarmManager`; the alarm carries the built notification. It is exact with `SCHEDULE_EXACT_ALARM`, inexact otherwise, and lost on reboot. **Compile-checked only ⚠️** (Rust and Kotlin) | `NotSupported` (needs Firebase) |
+| web (wasm32) | `registration.showNotification` through the app's service worker, else `new Notification(title, options)`; `cancel` closes both (`getNotifications`, and a page-wide map by id). `schedule` → `NotSupported`. **Runnable** (browser tests; the worker path also live in Chromium). | the worker registration's `PushSubscription` JSON, subscribed with `PushConfig::web_key`. **Verified** end to end against FCM's web push service (Chrome engine). |
+| iOS / macOS / tvOS | `UNUserNotificationCenter`. Categories are registered on demand and awaited before the post (`getNotificationCategories` answers once the set is applied). `schedule` → `UNTimeIntervalNotificationTrigger`. Without an app bundle (a test binary) every call reports `Backend` instead of aborting. **Compile-checked only ⚠️** | `registerForRemoteNotifications`; the hex device token from the app delegate's callback. Needs the `push` capability. **Compile-checked only ⚠️** |
+| Android | Kotlin shim (`runtime/kotlin/…/RustNotifications.kt`) + manifest fragment, both picked up by the run tool. `schedule` → `AlarmManager`; the alarm carries the built notification. It is exact with `SCHEDULE_EXACT_ALARM`, inexact otherwise, and lost on reboot. **Compile-checked only ⚠️** (Rust and Kotlin) | the FCM token, with the `notifications-fcm` crate (`NotSupported` without it). **Compile-checked only ⚠️** |
 | Linux (desktop) | `org.freedesktop.Notifications` over the session D-Bus (`zbus`); re-posting an id replaces via `replaces_id`. `schedule` → `NotSupported`. | `NotSupported` |
 | Windows | WinRT toasts; the id is the toast `Tag`. `schedule` → `ScheduledToastNotification`. Posting and scheduling **verified on a Windows 11 VM**; actions and responses compile-checked only ⚠️ | `NotSupported` (WNS needs a packaged app) |
 | other native (incl. test host) | `notify`/`schedule` are no-op successes; nothing responds | `NotSupported` |
 
-## Push is a *seam*, not a service
+## Remote push
 
-`push_token()` is the only remote-push surface here. Registering for remote push and *delivering* a message need host wiring the app owns: the iOS `registerForRemoteNotifications` app-delegate callback and `aps-environment` entitlement, an FCM project, a web service worker. They also need a server to send through. Where that wiring isn't present, `push_token()` returns `NotSupported` rather than fabricating a token.
+Push has two halves. This crate registers the device and shows what arrives. The [`push`](../../server/push) server crate sends.
+
+1. **At boot,** install the config and, for iOS and macOS buttons, the action lists your server sends:
+
+   ```rust
+   notifications::configure_push(PushConfig::new().web_key("BMo_yo…")); // the VAPID *public* key
+   notifications::register_push_actions(&[
+       Action::new("reply", "Reply").text_input("Send", "Message"),
+       Action::new("mute", "Mute").opens_app(false).destructive(),
+   ]).await;
+   ```
+
+2. **Once the permission is granted,** read the token and hand it to your server along with the platform it came from. The server needs that platform to pick `push::Device::Web`, `Apple` or `Android`.
+
+   ```rust
+   if authorize().await.is_granted() {
+       let token = notifications::push_token().await?;
+       // Your own server function; `platform` says web, Apple or Android.
+       register_device(platform, token.as_str().to_string()).await?;
+   }
+   ```
+
+   Ask again at every launch: the token can change, and asking for an unchanged one is cheap.
+
+3. **On the server,** send a `push::PushMessage` with the same shape as a `Notification` (title, body, id, payload, buttons, priority). On the device the push is shown like a local post, so a tap, button or dismissal reaches `on_response` with its id and payload. A later push or local post with the same id replaces it.
+
+`push_token()` errors:
+
+- `NotAuthorized`: the notification permission isn't granted.
+- `NotSupported`: this platform can't register here. Causes: web without `web_key` or without an active service worker; Android without the `notifications-fcm` crate; Windows, Linux.
+- `Backend`: the platform refused. On iOS that is usually a missing entitlement ("no valid aps-environment entitlement"). On Android, Firebase not configured or Play services missing. On web, a browser with push switched off: Brave, until "Use Google services for push messaging" is on, answers `AbortError: Registration failed - push service error`.
+
+### Per platform
+
+| | Registering (`push_token`) | Showing a push | Not available |
+| --- | --- | --- | --- |
+| **Web** | `pushManager.subscribe({ userVisibleOnly, applicationServerKey })` on the app's service worker. A subscription made with a different key is replaced, since a subscription is bound to its key. | `sw/notifications.js`'s `push` handler shows any payload marked `"idealyst": 1`, with the same options and replace rules as `notify` through the worker. Other pushes are left to the app's own worker handlers. | Reply field and group (as for a local post). Browsers allow only visible pushes. |
+| **iOS / macOS** | `registerForRemoteNotifications`. The token arrives at the *application* delegate, which belongs to the host, so this crate adds the two callbacks to the delegate's class at runtime. Under the AppKit backend, which sets no delegate, a stand-in delegate holds them. A host delegate that implements the callbacks itself keeps them, and `push_token` reports a `Backend` error. | The system shows it. The `apns-collapse-id` becomes the notification's identifier (the response's `id`), the payload entries sit beside `aps` (the response's `data`), and buttons come from the category `register_push_actions` registered (same id hash on both sides). | Image (needs a notification service extension), `alert_once` (the push alerts again). |
+| **Android** | The [`notifications-fcm`](../notifications-fcm) crate, which the app adds: Firebase's messaging library and its configuration strings. `RustFcm.token`, loaded through the app's class loader and asked on a thread of its own (Firebase refuses the main thread). | FCM data messages reach that crate's messaging service, even with the app not running. It posts them through `RustNotifications.showPush`: the same builder, channels and response intents as a local post, under the same int tag, so a push and a local post with one id replace each other. | Nothing beyond what a local post lacks. |
+| **Windows, Linux** | No push service for an unpackaged app / a desktop session. `NotSupported`. | | |
+
+### Build setup
+
+- **Web:** generate a VAPID key pair once (`cargo run -p push --example send -- --generate`). The public half goes in `web_key`. The private half stays on the server.
+- **iOS:** the app declares the `push` capability, which signs the `aps-environment` entitlement into device builds (`development`; exporting for distribution re-signs it as `production`). Simulator builds get it too, signed locally, so the simulator can register.
+
+  ```toml
+  [package.metadata.idealyst]
+  capabilities = ["push"]
+  ```
+
+  Local notifications alone don't need it, and declaring it makes the provisioning profile carry the Push Notifications capability.
+- **Android:** add the `notifications-fcm` crate and copy four values from `google-services.json` into `[package.metadata.idealyst.app.android.strings]` (see [its README](../notifications-fcm)). The device needs Google Play services.
+- **macOS:** the entitlement is `com.apple.developer.aps-environment` and needs a provisioning profile. The build doesn't add it.
+
+### Trying it by hand
+
+The SDK gallery (`examples/sdk-gallery`) has a **Push token** button that copies the token. Build the web gallery with `GALLERY_VAPID_KEY=<public key>` and send from the `push` crate's example:
+
+```sh
+VAPID_PRIVATE_KEY=<private key> cargo run -p push --example send -- web "$(pbpaste)" chat
+```
 
 ## Permissions
 
@@ -144,6 +210,8 @@ Declares the `notifications` capability in `[package.metadata.idealyst]`. The CL
 - **Android** → `android.permission.POST_NOTIFICATIONS` (runtime, API 33+), plus this crate's `NotificationOpenActivity` and `NotificationReceiver` (`manifest/application.xml`).
 - **iOS / macOS** → no plist key; the runtime prompt is shown by `authorize()`. Links `UserNotifications`. `Priority::Urgent` (time-sensitive) needs the `com.apple.developer.usernotifications.time-sensitive` entitlement, declared by the app; without it the OS delivers the notification as active.
 - **web** → no manifest entry; `authorize()` calls `Notification.requestPermission()`.
+
+Remote push on iOS additionally needs the app's own `push` capability (see [Build setup](#build-setup)).
 
 ## Robot test controls
 
@@ -172,7 +240,7 @@ An unchecked **native** box means the code compiles for that target but isn't co
 **Automated**
 - [x] `cargo test -p notifications`: builder, labels, the response queue (launch response held for the first handler), Apple category ids and the no-bundle guard (macOS), Linux hint/action mapping and signal handling (Linux), Windows toast XML and activation arguments (Windows), Android shim encodings (Android), robot log + respond.
 - [x] `cargo build -p notifications --features catalog`: recipes compile.
-- [x] `cargo test -p notifications --target wasm32-unknown-unknown` (through the workspace runner): `tests/web_notify.rs` (page-level path) and `tests/web_worker.rs` (the worker path: the real prelude and `sw/notifications.js` in a stand-in worker scope — show with actions and data, click, actions with and without `opens_app`, dismiss, a click with no tab open, cancel).
+- [x] `cargo test -p notifications --target wasm32-unknown-unknown` (through the workspace runner): `tests/web_notify.rs` (page-level path) and `tests/web_worker.rs` (the worker path: the real prelude and `sw/notifications.js` in a stand-in worker scope — show with actions and data, click, actions with and without `opens_app`, dismiss, a click with no tab open, cancel, and the push side: `push_token` subscribing with the key, replacing a subscription made for another key, `NotAuthorized` / `NotSupported`; a push shown like a post and its click reported, replace rules, only `"idealyst": 1` pushes shown). The pushed payload is the `push` crate's own fixture (`crates/sdk/server/push/tests/fixtures/chat-push.json`), which its test pins too.
 - [x] Kotlin shim compiles against `android.jar` (API 36).
 
 **Behavior**
@@ -185,4 +253,7 @@ An unchecked **native** box means the code compiles for that target but isn't co
   - `schedule` fires, and `cancel` / `cancel_all` remove the pending alarm.
 - [ ] **Windows**: buttons and the reply field show; the reply text arrives; dismissing reports `Dismiss`.
 - [ ] **Linux**: GNOME (buttons) and KDE (inline reply); an action is not followed by a `Dismiss`.
-- [ ] **Push seam**: `push_token()` returns `NotSupported` until the host wiring lands.
+- [x] **Web push**: a token from the gallery's **Push token**, sent with `push`'s `send` example through FCM's web push service, shows; clicking it reports `Open` with the payload.
+- [ ] **Web push** in Firefox (Mozilla's push service) and Safari (Apple's).
+- [ ] **Android push**: see the [`notifications-fcm` checklist](../notifications-fcm/README.md#testing).
+- [ ] **iOS push**: `push_token()` returns a token on a device and on the simulator with the `push` capability; an APNs push shows with its buttons; its tap reports the collapse id and payload; `xcrun simctl push` shows one in the simulator.

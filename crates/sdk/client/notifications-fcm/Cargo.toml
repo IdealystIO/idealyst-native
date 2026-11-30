@@ -1,0 +1,39 @@
+[package]
+name = "notifications-fcm"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Android remote push for the `notifications` SDK, through Firebase Cloud Messaging."
+
+# Add this crate to an app to give `notifications::push_token()` an FCM token
+# on Android and to show the pushes the `push` server crate sends there. It
+# has no Rust API: what it carries is Android build input.
+#
+#   - the Firebase Cloud Messaging client library (`androidx` below),
+#   - `RustFcm` (the token) and `IdealystMessagingService` (an arriving push,
+#     posted through the `notifications` shim so it looks and responds like a
+#     local notification), in runtime/kotlin,
+#   - the service's manifest entry,
+#   - empty Firebase configuration strings (res/values), which the app fills
+#     in from its google-services.json under
+#     `[package.metadata.idealyst.app.android.strings]`.
+#
+# A crate of its own so an app that only posts local notifications doesn't
+# ship Firebase. Elsewhere than Android it adds nothing.
+
+[package.metadata.idealyst.android]
+runtime_kotlin = ["runtime/kotlin/io/idealyst/notifications/fcm/RustFcm.kt"]
+manifest_application = ["manifest/application.xml"]
+res = ["res/values/notifications_fcm.xml"]
+# Its closure (firebase-common, -installations, play-services-*, the
+# datatransport libraries) resolves from Google's Maven; each library's own
+# manifest (FirebaseInitProvider, ComponentDiscoveryService and its
+# registrars, the GMS receiver) is merged into the app's.
+androidx = [
+    ["com.google.firebase", "firebase-messaging", "24.1.0"],
+]
+
+[dependencies]
+# The shim this crate's Kotlin posts through (`RustNotifications`), and the
+# `push_token()` that calls into `RustFcm`.
+notifications = { workspace = true }

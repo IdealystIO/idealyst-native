@@ -1,0 +1,8 @@
+<!-- Receives the FCM messages the `push` server crate sends and posts each
+     through the notifications shim. Only Firebase delivers to it. -->
+<service android:name="io.idealyst.notifications.fcm.IdealystMessagingService"
+    android:exported="false">
+    <intent-filter>
+        <action android:name="com.google.firebase.MESSAGING_EVENT" />
+    </intent-filter>
+</service>

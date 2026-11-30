@@ -113,6 +113,44 @@ pub struct SdkManifestContributions {
     pub manifest_root: Vec<Fragment>,
     pub manifest_application: Vec<Fragment>,
     pub res: Vec<ResFile>,
+    /// The named elements taken from library manifests, by `(tag,
+    /// android:name)`, so a later library declaring the same one merges
+    /// its children in ([`Self::add_library_manifest`]).
+    library_elements: BTreeMap<(String, String), LibraryElement>,
+}
+
+/// A library manifest element in the output: its own [`Fragment`], kept
+/// apart so children can still be merged into it.
+#[derive(Debug)]
+struct LibraryElement {
+    /// In `manifest_application` (else `manifest_root`), at this index.
+    application: bool,
+    index: usize,
+    /// `<tag attr="…"` — the start tag without its end.
+    open: String,
+    tag: String,
+    children: Vec<String>,
+    /// Each child's `(tag, android:name)`, or its markup when unnamed.
+    child_keys: BTreeSet<String>,
+}
+
+impl LibraryElement {
+    fn xml(&self) -> String {
+        if self.children.is_empty() {
+            format!("{} />", self.open)
+        } else {
+            format!("{}>{}</{}>", self.open, self.children.concat(), self.tag)
+        }
+    }
+
+    /// Add the children it doesn't have yet.
+    fn merge(&mut self, children: Vec<(String, String)>) {
+        for (key, xml) in children {
+            if self.child_keys.insert(key) {
+                self.children.push(xml);
+            }
+        }
+    }
 }
 
 impl SdkManifestContributions {
@@ -339,38 +377,56 @@ impl SdkManifestContributions {
         let root = doc.root_element();
         let lib_package = root.attribute("package").unwrap_or_default().to_string();
         let mut seen = self.declared_names(already);
-        let mut take = |node: roxmltree::Node, allowed: &[&str]| -> Option<String> {
-            let tag = node.tag_name().name();
-            if !allowed.contains(&tag) || node.attribute((TOOLS_NS, "node")).is_some_and(|v| v.starts_with("remove")) {
-                return None;
-            }
-            if let Some(name) = node.attribute((ANDROID_NS, "name")) {
-                let name = absolute_class(tag, name, &lib_package);
-                if !seen.insert((tag.to_string(), name)) {
-                    return None;
-                }
-            }
-            let mut out = String::new();
-            write_element(node, &lib_package, &mut out);
-            Some(out)
-        };
-        let mut root_xml = Vec::new();
-        let mut app_xml = Vec::new();
+        let mut elements: Vec<(roxmltree::Node, bool)> = Vec::new();
         for child in root.children().filter(|c| c.is_element()) {
             if child.tag_name().name() == "application" {
-                for el in child.children().filter(|c| c.is_element()) {
-                    app_xml.extend(take(el, APPLICATION_ELEMENTS));
-                }
+                elements.extend(child.children().filter(|c| c.is_element()).map(|el| (el, true)));
             } else {
-                root_xml.extend(take(child, ROOT_ELEMENTS));
+                elements.push((child, false));
             }
         }
         let package = format!("library {label}");
-        if !root_xml.is_empty() {
-            self.manifest_root.push(Fragment { package: package.clone(), xml: root_xml.join("\n") });
-        }
-        if !app_xml.is_empty() {
-            self.manifest_application.push(Fragment { package, xml: app_xml.join("\n") });
+        for (node, application) in elements {
+            let tag = node.tag_name().name();
+            let allowed = if application { APPLICATION_ELEMENTS } else { ROOT_ELEMENTS };
+            if !allowed.contains(&tag) || node.attribute((TOOLS_NS, "node")).is_some_and(|v| v.starts_with("remove")) {
+                continue;
+            }
+            let (open, children) = split_element(node, &lib_package);
+            let key = node.attribute((ANDROID_NS, "name")).map(|n| (tag.to_string(), absolute_class(tag, n, &lib_package)));
+            if let Some(key) = &key {
+                // Another library declared it too: union the children, as
+                // Gradle's merger does. Firebase depends on this — every
+                // Firebase library declares `ComponentDiscoveryService` with
+                // its own `<meta-data>` registrar, and a component whose
+                // registrar is dropped is missing at runtime.
+                if let Some(existing) = self.library_elements.get_mut(key) {
+                    existing.merge(children);
+                    let xml = existing.xml();
+                    let list = if existing.application { &mut self.manifest_application } else { &mut self.manifest_root };
+                    list[existing.index].xml = xml;
+                    continue;
+                }
+                // The app or an SDK declares it: theirs stands.
+                if !seen.insert(key.clone()) {
+                    continue;
+                }
+            }
+            let mut element = LibraryElement {
+                application,
+                index: 0,
+                open,
+                tag: tag.to_string(),
+                children: Vec::new(),
+                child_keys: BTreeSet::new(),
+            };
+            element.merge(children);
+            let list = if application { &mut self.manifest_application } else { &mut self.manifest_root };
+            element.index = list.len();
+            list.push(Fragment { package: package.clone(), xml: element.xml() });
+            if let Some(key) = key {
+                self.library_elements.insert(key, element);
+            }
         }
         Ok(())
     }
@@ -405,9 +461,46 @@ fn absolute_class(tag: &str, name: &str, lib_package: &str) -> String {
     }
 }
 
+/// `node`'s start tag without its end, and each child element as
+/// `(merge key, markup)` — see [`LibraryElement`].
+fn split_element(node: roxmltree::Node, lib_package: &str) -> (String, Vec<(String, String)>) {
+    let mut open = String::new();
+    write_open(node, lib_package, &mut open);
+    let children = node
+        .children()
+        .filter(|c| c.is_element())
+        .map(|c| {
+            let mut xml = String::new();
+            write_element(c, lib_package, &mut xml);
+            let key = match c.attribute((ANDROID_NS, "name")) {
+                Some(name) => format!("{} {name}", c.tag_name().name()),
+                None => xml.clone(),
+            };
+            (key, xml)
+        })
+        .collect();
+    (open, children)
+}
+
 /// Serialize `node` with the `android:` prefix, without `tools:` attributes
 /// or attributes of any other namespace.
 fn write_element(node: roxmltree::Node, lib_package: &str, out: &mut String) {
+    let tag = node.tag_name().name();
+    write_open(node, lib_package, out);
+    let children: Vec<_> = node.children().filter(|c| c.is_element()).collect();
+    if children.is_empty() {
+        out.push_str(" />");
+        return;
+    }
+    out.push('>');
+    for c in children {
+        write_element(c, lib_package, out);
+    }
+    out.push_str(&format!("</{tag}>"));
+}
+
+/// `<tag attr="…"`, without the end of the start tag.
+fn write_open(node: roxmltree::Node, lib_package: &str, out: &mut String) {
     let tag = node.tag_name().name();
     out.push('<');
     out.push_str(tag);
@@ -424,16 +517,6 @@ fn write_element(node: roxmltree::Node, lib_package: &str, out: &mut String) {
         };
         out.push_str(&format!(" {name}=\"{}\"", attr_escape(&value)));
     }
-    let children: Vec<_> = node.children().filter(|c| c.is_element()).collect();
-    if children.is_empty() {
-        out.push_str(" />");
-        return;
-    }
-    out.push('>');
-    for c in children {
-        write_element(c, lib_package, out);
-    }
-    out.push_str(&format!("</{tag}>"));
 }
 
 fn attr_escape(v: &str) -> String {
@@ -791,6 +874,51 @@ mod tests {
         // A second library naming the same permission adds nothing twice.
         c.add_library_manifest("other", BILLING_MANIFEST, already).unwrap();
         assert_eq!(c.render_root("io.app").matches("com.android.vending.BILLING").count(), 1);
+    }
+
+    /// Two Firebase libraries' manifests, trimmed: each declares the same
+    /// discovery service with its own registrar.
+    const FIREBASE_COMMON: &str = r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.google.firebase">
+  <application>
+    <service android:name="com.google.firebase.components.ComponentDiscoveryService"
+        android:directBootAware="true" android:exported="false">
+      <meta-data android:name="com.google.firebase.components:com.google.firebase.FirebaseCommonKtxRegistrar"
+          android:value="com.google.firebase.components.ComponentRegistrar" />
+    </service>
+    <provider android:name="com.google.firebase.provider.FirebaseInitProvider"
+        android:authorities="${applicationId}.firebaseinitprovider" android:exported="false" />
+  </application>
+</manifest>"#;
+    const FIREBASE_MESSAGING: &str = r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.google.firebase.messaging">
+  <application>
+    <service android:name="com.google.firebase.components.ComponentDiscoveryService" android:exported="false">
+      <meta-data android:name="com.google.firebase.components:com.google.firebase.messaging.FirebaseMessagingKtxRegistrar"
+          android:value="com.google.firebase.components.ComponentRegistrar" />
+      <meta-data android:name="com.google.firebase.components:com.google.firebase.FirebaseCommonKtxRegistrar"
+          android:value="com.google.firebase.components.ComponentRegistrar" />
+    </service>
+  </application>
+</manifest>"#;
+
+    /// Regression: a component a second library also declared was dropped
+    /// whole, children included, so Firebase's discovery service carried
+    /// only the first library's registrar and `FirebaseMessaging` was
+    /// missing at runtime. Gradle merges the children; so must we.
+    #[test]
+    fn regression_a_component_two_libraries_declare_merges_their_children() {
+        let mut c = SdkManifestContributions::default();
+        c.add_library_manifest("com.google.firebase.firebase-common", FIREBASE_COMMON, "").unwrap();
+        c.add_library_manifest("com.google.firebase.firebase-messaging", FIREBASE_MESSAGING, "").unwrap();
+        let app = c.render_application("io.app");
+        assert_eq!(app.matches("ComponentDiscoveryService").count(), 1, "{app}");
+        assert!(app.contains("FirebaseCommonKtxRegistrar") && app.contains("FirebaseMessagingKtxRegistrar"), "{app}");
+        assert_eq!(app.matches("FirebaseCommonKtxRegistrar").count(), 1, "a shared child once: {app}");
+        assert!(app.contains(r#"android:authorities="io.app.firebaseinitprovider""#), "{app}");
+        for f in &c.manifest_application {
+            validate_fragment(&f.xml, APPLICATION_ELEMENTS).unwrap();
+        }
     }
 
     #[test]

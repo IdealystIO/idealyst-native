@@ -4031,6 +4031,7 @@ dependencies = [
  "ff",
  "generic-array",
  "group",
+ "hkdf",
  "pem-rfc7468",
  "pkcs8",
  "rand_core 0.6.4",
@@ -8580,6 +8581,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "notifications-fcm"
+version = "0.1.0"
+dependencies = [
+ "notifications",
+]
+
+[[package]]
 name = "notify"
 version = "6.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10149,6 +10157,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "push"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "p256",
+ "reqwest",
+ "ring",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+ "tokio",
+]
+
+[[package]]
 name = "pxfm"
 version = "0.1.29"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -11563,6 +11585,7 @@ dependencies = [
  "location",
  "media-writer",
  "notifications",
+ "notifications-fcm",
  "runtime-core",
  "runtime-scene",
  "runtime-vocabulary",

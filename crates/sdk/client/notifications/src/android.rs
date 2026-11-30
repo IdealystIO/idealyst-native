@@ -41,10 +41,22 @@
 //! by this crate's capability metadata, granted through the `permissions`
 //! crate).
 //!
-//! ## FCM = host seam
+//! ## Remote push
 //!
-//! [`push_token`] is the FCM registration token, which needs a Firebase
-//! project + `google-services.json` the app supplies → `NotSupported`.
+//! FCM lives in the `notifications-fcm` crate, which the app adds: the
+//! Firebase messaging library, `RustFcm` and `IdealystMessagingService` in
+//! its Kotlin, and the Firebase configuration strings. [`push_token`] loads
+//! `RustFcm` through the app's class loader — `NotSupported` when the app
+//! doesn't depend on that crate — and asks it for the token on a thread of
+//! its own (Firebase won't be waited on from the main thread). A
+//! not-configured Firebase or a refusal comes back as
+//! [`NotifyError::Backend`] with Firebase's message.
+//!
+//! An arriving push is posted by the service through the shim's
+//! `RustNotifications.showPush`, which builds it with `RustNotifications.builder`
+//! like a local post, under the same int tag (`int_tag`, ported to Kotlin as
+//! `intTag`): a push and a local post of one id replace each other, and
+//! its responses come back through the same activity and receiver.
 //!
 //! [`nativeResponse`]: Java_io_idealyst_notifications_RustNotifications_nativeResponse
 
@@ -83,17 +95,7 @@ fn context<'a>() -> JObject<'a> {
     unsafe { JObject::from_raw(ctx.context().cast()) }
 }
 
-/// A stable int tag from the string id — Android keys notifications by an
-/// int, and re-posting the same int replaces the notification. FNV-1a over
-/// the id bytes.
-pub(crate) fn int_tag(id: &str) -> i32 {
-    let mut hash: u32 = 0x811c_9dc5;
-    for b in id.as_bytes() {
-        hash ^= *b as u32;
-        hash = hash.wrapping_mul(0x0100_0193);
-    }
-    hash as i32
-}
+use crate::int_tag;
 
 /// The shim's priority index (`RustNotifications.builder`).
 fn priority_index(p: Priority) -> i32 {
@@ -282,10 +284,75 @@ fn call_with_context(method: &str, sig: &str, tag: Option<i32>) -> Result<(), No
     Ok(())
 }
 
+/// The `notifications-fcm` crate's Kotlin (module docs).
+const FCM_CLASS: &str = "io.idealyst.notifications.fcm.RustFcm";
+
 pub(super) async fn push_token() -> Result<PushToken, NotifyError> {
-    // FCM token needs a Firebase project + google-services.json the app
-    // supplies (host seam — see module docs).
-    Err(NotifyError::NotSupported)
+    if !permissions::status(permissions::Permission::Notifications).await.is_granted() {
+        return Err(NotifyError::NotAuthorized);
+    }
+    // `RustFcm.token` waits on Firebase, which refuses to be waited on from
+    // the main thread: ask from a thread of its own.
+    let (tx, rx) = async_channel::bounded(1);
+    std::thread::spawn(move || {
+        let _ = tx.try_send(fcm_token());
+    });
+    rx.recv().await.map_err(|_| NotifyError::Backend("FCM token thread ended".into()))?
+}
+
+fn fcm_token() -> Result<PushToken, NotifyError> {
+    let vm = java_vm()?;
+    let mut env = vm.attach_current_thread().map_err(map_jni)?;
+    let ctx = context();
+    // A thread JNI attached sees only the system class loader, so the
+    // app's classes are looked up through the context's loader.
+    let loader = env
+        .call_method(&ctx, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])
+        .and_then(|v| v.l())
+        .map_err(map_jni)?;
+    let name = env.new_string(FCM_CLASS).map_err(map_jni)?;
+    let class = match env.call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])
+    {
+        Ok(v) => JClass::from(v.l().map_err(map_jni)?),
+        Err(_) => {
+            // ClassNotFoundException: the app doesn't depend on
+            // `notifications-fcm`.
+            let _ = env.exception_clear();
+            return Err(NotifyError::NotSupported);
+        }
+    };
+    let token = env.call_static_method(&class, "token", "(Landroid/content/Context;)Ljava/lang/String;", &[JValue::Object(&ctx)]);
+    match token {
+        Ok(v) => {
+            let s = JString::from(v.l().map_err(map_jni)?);
+            let token: String = env.get_string(&s).map_err(map_jni)?.into();
+            Ok(PushToken(token))
+        }
+        Err(jni::errors::Error::JavaException) => Err(NotifyError::Backend(take_exception_message(&mut env))),
+        Err(e) => Err(map_jni(e)),
+    }
+}
+
+/// The pending Java exception's message (its cause's, when it wraps one —
+/// `Tasks.await` wraps Firebase's in an `ExecutionException`), cleared.
+fn take_exception_message(env: &mut JNIEnv) -> String {
+    let Ok(throwable) = env.exception_occurred() else { return "Java exception".into() };
+    let _ = env.exception_clear();
+    let message = |env: &mut JNIEnv, t: &JObject| -> Option<String> {
+        let s = env.call_method(t, "toString", "()Ljava/lang/String;", &[]).ok()?.l().ok()?;
+        env.get_string(&JString::from(s)).ok().map(Into::into)
+    };
+    let cause = env
+        .call_method(&throwable, "getCause", "()Ljava/lang/Throwable;", &[])
+        .ok()
+        .and_then(|v| v.l().ok())
+        .filter(|c| !c.is_null());
+    let text = match cause {
+        Some(c) => message(env, &c),
+        None => message(env, &throwable),
+    };
+    let _ = env.exception_clear();
+    text.unwrap_or_else(|| "Java exception".into())
 }
 
 /// `RustNotifications.nativeResponse` — one response, on the main thread.
