@@ -1527,6 +1527,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Named time zones** (`datetime` minor). `Zone::named("Europe/Paris")` and
+  `zone_offset_at(name, at)` give any IANA zone's UTC offset at any instant, past rules and
+  today's carried forward, from the platform's own zone database, so an app bundles no zone data
+  and follows the system's updates: `Intl` on the web, `CFTimeZone` on Apple, the system `tzdata`
+  on Android, TZif files on Linux, ICU on Windows 10 1903 and later. `Zone::to_chrono` (with
+  `chrono`) stands in for `chrono_tz`. A name is checked the same way on every platform before
+  the platform sees it; past that, aliases and case spellings depend on the platform's database.
+
 - **Remote push: the `push` server crate, and push on web, Apple and Android** (`push` and
   `notifications-fcm` new at 0.1.0, `notifications` minor, `build-ios` minor, `run-ios` minor,
   `run-android` minor). `push::Pusher` sends a

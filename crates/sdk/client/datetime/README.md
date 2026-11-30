@@ -1,8 +1,9 @@
 # datetime
 
 The current date and time on every target the framework builds for: the
-wall-clock instant, the local UTC offset at any instant, and the local IANA
-zone name. An optional `chrono` feature hands the same readings over as
+wall-clock instant, the local UTC offset at any instant, the local IANA
+zone name, and the UTC offset of any named IANA zone at any instant (from
+the platform's own zone database: nothing is bundled). An optional `chrono` feature hands the same readings over as
 chrono values.
 
 ```toml
@@ -16,6 +17,7 @@ let ms = now.unix_millis();
 let offset = datetime::local_offset_at(now);   // UtcOffset at that instant (DST-correct)
 let here = datetime::local_offset();           // the offset right now
 let zone = datetime::local_timezone();         // Some("Europe/Berlin") when known
+let paris = datetime::Zone::named("Europe/Paris")?.offset_at(now); // any zone, +02:00 in July
 ```
 
 ## API
@@ -28,6 +30,9 @@ let zone = datetime::local_timezone();         // Some("Europe/Berlin") when kno
 | `local_timezone() -> Option<String>` | The IANA zone name (`"America/New_York"`), or `None` when the platform doesn't report one. |
 | `Timestamp` | An instant. `from_unix_{micros,millis,seconds}`, `unix_{micros,millis,seconds}` (rounded toward the past), `micros_since`. Ordered, hashable, `Copy`. |
 | `UtcOffset` | Seconds to add to UTC to get local time, always within ±24 h. `from_seconds` / `from_minutes` (`None` out of range), `seconds()`, `minutes()`, `Display` as `+05:30`. |
+| `Zone::named(&str) -> Option<Zone>` | An IANA zone by name (`"America/Toronto"`), or `None` when the platform's zone database doesn't know it. Cheap to clone; each name is looked up once per process. |
+| `Zone::offset_at(Timestamp) -> UtcOffset`, `Zone::name() -> &str` | The zone's offset at that instant, under the rule in force then (past rules, today's, and today's carried forward). |
+| `zone_offset_at(&str, Timestamp) -> Option<UtcOffset>` | `Zone::named` then `offset_at`. |
 | `Clock`, `SystemClock`, `FixedClock` | Where reads come from. See "Fake time" below. |
 | `with_clock(clock, f)`, `set_clock(clock)`, `reset_clock()` | Swap the clock for one thread for the length of a closure, or for the whole process. |
 
@@ -38,11 +43,12 @@ With the `chrono` feature:
 | `now_chrono_utc() -> DateTime<Utc>` | `chrono::Utc::now()` |
 | `now_chrono_local() -> DateTime<FixedOffset>` | `chrono::Local::now()` |
 | `to_chrono_local(Timestamp) -> DateTime<FixedOffset>` | `dt.with_timezone(&chrono::Local)` |
+| `Zone::to_chrono(Timestamp) -> DateTime<FixedOffset>` | `dt.with_timezone(&chrono_tz::Tz)`, with no zone data bundled |
 | `From<Timestamp> for DateTime<Utc>`, `From<DateTime<Tz>> for Timestamp`, `UtcOffset` ⇄ `FixedOffset` | conversions both ways |
 
 That is the whole surface. Formatting, parsing and calendar arithmetic are
 chrono's job (or whichever date library the app uses); this crate only reads
-the clock and the zone.
+the clock and the zones.
 
 ## Moving an app off chrono's clock
 
@@ -105,6 +111,34 @@ offsets, but `local_timezone()` returns `None`, because no zone name
 describes such a rule. Every read is fresh (`tzset` runs before each
 `localtime_r`), so a zone change in the system settings mid-run shows up on
 the next call.
+
+## Named zones
+
+`Zone::named("Asia/Kolkata")` asks the platform's own zone database, the
+one the system keeps up to date, so an app ships no zone data (chrono-tz's
+is about 130 KB of gzipped wasm) and follows the system's updates:
+
+| Target | Source |
+| --- | --- |
+| Web (wasm32) | `Intl.DateTimeFormat` with `timeZone`, through web-glue: the zone's wall time at the instant, less the instant (every engine with `Intl`; `timeZoneName: 'longOffset'` is missing from older Safari). One formatter per zone, kept on the JS side. |
+| iOS, macOS | CoreFoundation `CFTimeZoneCreateWithName` + `CFTimeZoneGetSecondsFromGMT` |
+| Android | the system `tzdata` file (the tzdata APEX's, else the system image's): the file bionic reads, so no JVM or JNI is involved and any thread can ask |
+| Linux, BSD | TZif files in `$TZDIR`, else `/usr/share/zoneinfo` |
+| Windows | ICU in `icu.dll` (Windows 10 1903 and later), loaded when first needed; without it, only `UTC` is known |
+
+Android and Linux share one TZif reader (RFC 8536, with the footer's POSIX
+rule for every instant past the file's last transition, which today's
+"slim" files rely on).
+
+The same name check runs on every platform before the platform sees the
+name (letters, digits and `/ _ - +`; no `..`, no leading `/`, at most 64
+bytes), so a name is refused alike everywhere, and `UTC` needs no data at
+all. Past that, a zone is what the platform's database knows: canonical
+IANA names work everywhere; old aliases (`US/Eastern`) and other case
+spellings depend on the platform.
+
+Named zones are pure data, so they don't go through the `Clock`: a fake
+clock changes "now" and the local zone, not what `Europe/Paris` is.
 
 ## Fake time
 
@@ -182,6 +216,14 @@ not depend on the runtime.
   (browser, through the workspace runner): every reading is checked against
   `Date` / `Intl` called independently. Chrome takes its zone from `$TZ`, so
   `TZ=America/New_York cargo test …` also checks exact New York DST values.
+- Named zones: `tests/named_zones.rs` (the host's source: known offsets in
+  both seasons, half-hour and 45-minute zones, both hemispheres, 2006's US
+  rule, a far-future instant, the transition instant, unknown and malformed
+  names); unit tests of the TZif reader and POSIX rules (also on Apple,
+  against `/usr/share/zoneinfo`) and of Android's `tzdata` index; and on
+  Apple, the TZif reader against CoreFoundation for every zone in
+  `/usr/share/zoneinfo`, every nine days from 1900 to 2100.
+  `tests/web_zones.rs` checks the same offsets in the browser.
 - The wasm32 graph has no wasm-bindgen:
   `cargo tree --target wasm32-unknown-unknown -i wasm-bindgen -p datetime
   --features chrono -e normal,build` prints nothing. Without `-e`, the only

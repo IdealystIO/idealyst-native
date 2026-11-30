@@ -3,13 +3,15 @@ name = "datetime"
 version = "1.7.0"
 edition.workspace = true
 license.workspace = true
-description = "Current wall-clock time and the local UTC offset / IANA zone on every target, with optional chrono conversions. No wasm-bindgen."
+description = "Current wall-clock time, the local UTC offset / IANA zone, and any named zone's offsets, on every target from the platform's own zone data, with optional chrono conversions. No wasm-bindgen."
 
 # The current date and time, on every target the framework builds for.
 #
 #   - `now_utc()`                the current instant (µs since the Unix epoch)
 #   - `local_offset_at(t)`       the local UTC offset at an instant (DST-correct)
 #   - `local_timezone()`         the local IANA zone name, when the platform knows it
+#   - `Zone::named(name)`        any IANA zone's offsets, from the platform's
+#                                zone database (README "Named zones")
 #   - `now_chrono_utc()` / `now_chrono_local()`   behind the `chrono` feature
 #
 # Why an SDK and not `runtime_core::time`: see the README ("Where it lives").

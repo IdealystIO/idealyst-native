@@ -66,3 +66,13 @@ impl From<FixedOffset> for UtcOffset {
         UtcOffset::from_seconds(o.local_minus_utc()).expect("FixedOffset is always within ±24 h")
     }
 }
+
+impl crate::Zone {
+    /// `at` as a date and time in this zone, with the offset it had at
+    /// that instant — what `dt.with_timezone(&chrono_tz::Tz)` gives, with
+    /// no zone data bundled.
+    pub fn to_chrono(&self, at: Timestamp) -> DateTime<FixedOffset> {
+        let offset: FixedOffset = self.offset_at(at).into();
+        DateTime::<Utc>::from(at).with_timezone(&offset)
+    }
+}

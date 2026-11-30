@@ -41,3 +41,51 @@ pub(crate) fn timezone() -> Option<String> {
     let name = string::receive(|o| hit = unsafe { js_tz_name(o) });
     (hit != 0).then_some(name)
 }
+
+// ---------------------------------------------------------------------------
+// Named zones (`Zone`)
+// ---------------------------------------------------------------------------
+
+web_glue::import! {
+    // 1 when `Intl` knows the zone (its constructor throws a RangeError
+    // otherwise). The formatter is kept per name on `globalThis`, so each
+    // zone builds one once.
+    fn js_zone_open(p: usize, l: usize) -> u32 =
+        "(p, l) => { const n = G.str(p, l); \
+           const c = globalThis.__idealystZones || (globalThis.__idealystZones = new Map()); \
+           if (!c.has(n)) { let f = null; \
+             try { f = new Intl.DateTimeFormat('en-US', { timeZone: n, hourCycle: 'h23', era: 'short', \
+               year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', \
+               second: 'numeric' }); } catch (e) {} \
+             c.set(n, f); } \
+           return c.get(n) ? 1 : 0; }";
+    // Seconds east of UTC in zone `n` at Unix second `s`: the zone's wall
+    // time there, read as if it were UTC, minus the instant. Works in every
+    // engine with `Intl` (unlike `timeZoneName: 'longOffset'`, which older
+    // Safari lacks). NaN for a zone not opened.
+    fn js_zone_offset(p: usize, l: usize, s: f64) -> f64 =
+        "(p, l, s) => { const c = globalThis.__idealystZones; const f = c && c.get(G.str(p, l)); \
+           if (!f) return NaN; const v = {}; \
+           for (const x of f.formatToParts(new Date(s * 1000))) v[x.type] = x.value; \
+           let y = +v.year; if (v.era === 'BC' || v.era === 'B') y = 1 - y; \
+           const d = new Date(0); d.setUTCFullYear(y, +v.month - 1, +v.day); \
+           d.setUTCHours(+v.hour % 24, +v.minute, +v.second, 0); \
+           return d.getTime() / 1000 - s; }";
+}
+
+/// Whether the browser knows zone `name` (and its formatter is ready).
+pub(crate) fn zone_open(name: &str) -> bool {
+    let (p, l) = string::abi(name);
+    unsafe { js_zone_open(p, l) != 0 }
+}
+
+/// Seconds east of UTC in zone `name` (opened) at Unix second `t`.
+pub(crate) fn zone_offset_seconds(name: &str, t: i64) -> i32 {
+    let (p, l) = string::abi(name);
+    let s = unsafe { js_zone_offset(p, l, t as f64) };
+    if s.is_finite() {
+        s.round() as i32
+    } else {
+        0
+    }
+}

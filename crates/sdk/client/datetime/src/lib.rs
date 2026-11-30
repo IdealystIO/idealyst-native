@@ -1,12 +1,14 @@
 //! The current **date and time** on every target: the wall-clock instant,
-//! the local UTC offset at any instant, and the local IANA zone name.
+//! the local UTC offset at any instant, the local IANA zone name, and the
+//! offset of any named zone.
 //!
 //! ```
 //! let now = datetime::now_utc();                 // Timestamp, µs since 1970-01-01T00:00:00Z
 //! let ms = now.unix_millis();
 //! let offset = datetime::local_offset_at(now);   // UtcOffset, DST-correct for that instant
 //! let zone = datetime::local_timezone();         // Some("Europe/Berlin") when known
-//! # let _ = (ms, offset, zone);
+//! let paris = datetime::Zone::named("Europe/Paris").map(|z| z.offset_at(now)); // any zone
+//! # let _ = (ms, offset, zone, paris);
 //! ```
 //!
 //! With the `chrono` feature, one call replaces each chrono clock read:
@@ -30,10 +32,12 @@
 //!
 //! # Scope
 //!
-//! Reading the clock and the local zone, nothing more. Calendar arithmetic,
-//! parsing and formatting stay with chrono (or whichever date library the app
-//! uses) — the `chrono` feature hands over chrono values, and [`Timestamp`]
-//! converts to and from plain Unix epoch numbers for anything else.
+//! Reading the clock, the local zone, and named zones' offsets ([`Zone`],
+//! from the platform's own zone database, so nothing is bundled), nothing
+//! more. Calendar arithmetic, parsing and formatting stay with chrono (or
+//! whichever date library the app uses) — the `chrono` feature hands over
+//! chrono values, and [`Timestamp`] converts to and from plain Unix epoch
+//! numbers for anything else.
 //!
 //! # Fake time in tests
 //!
@@ -72,6 +76,9 @@ use native as platform;
 mod web;
 #[cfg(target_arch = "wasm32")]
 use web as platform;
+
+mod zone;
+pub use zone::{zone_offset_at, Zone};
 
 #[cfg(feature = "chrono")]
 mod chrono_support;
