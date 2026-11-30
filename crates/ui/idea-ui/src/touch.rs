@@ -125,3 +125,17 @@ pub fn touch_target<S: ComponentStyles>(slot: &mut SlotRestyle<'_, S>) {
     slot.base(|_| touch_target_rules());
     slot.breakpoint(touch_target_release(), |_| no_touch_target());
 }
+
+/// [`touch_target`] on the height alone, for a full-width row: a menu row
+/// already spans its panel, and carries a `min_width` of its own that the
+/// width half of the floor (and its `auto` release) would replace.
+pub fn touch_target_height<S: ComponentStyles>(slot: &mut SlotRestyle<'_, S>) {
+    slot.base(|_| StyleRules {
+        min_height: Some(Tokenized::Literal(Length::Px(MIN_TOUCH_TARGET_PX))),
+        ..Default::default()
+    });
+    slot.breakpoint(touch_target_release(), |_| StyleRules {
+        min_height: Some(Tokenized::Literal(Length::Auto)),
+        ..Default::default()
+    });
+}

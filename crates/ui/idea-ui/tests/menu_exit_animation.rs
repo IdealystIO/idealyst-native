@@ -46,7 +46,7 @@ fn mount() -> Mounted {
             view {
                 if open.get() {
                     Probe(gone = Some(gone.clone()))
-                    Menu(target = Some(AnchorTarget::from(trigger))) {
+                    Menu(target = Some(AnchorTarget::from(trigger)), sheet_on_phone = false) {
                         MenuItem(label = "Rename", on_select = on_select.clone())
                     }
                 }

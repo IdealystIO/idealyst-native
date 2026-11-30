@@ -143,7 +143,11 @@ component_styles! {
     /// the checkable rows' box. The panel surface itself is `SelectStyles`'
     /// `menu` slot, shared with every dropdown.
     pub Menu<IdeaThemeRef> {
+        /// A row. On a phone it is floored at the tap target's height
+        /// ([`crate::touch`]) whatever holds it: the sheet a phone opens,
+        /// or an anchored panel kept with `sheet_on_phone = false`.
         slot item {
+            extend(item_touch_target)
             base(t) {
                 flex_direction: FlexDirection::Row,
                 align_items: AlignItems::Center,
@@ -278,8 +282,17 @@ component_styles! {
     }
 }
 
+/// A row's phone tap target: the height half of the shared floor. A row
+/// spans its panel already, and keeps its own `min_width`.
+fn item_touch_target(s: &mut runtime_core::SlotRestyle<'_, MenuStyles>) {
+    crate::touch::touch_target_height(s);
+}
+
 /// Right-pointing chevron shown on SubMenu rows.
 const CHEVRON: &str = "\u{203A}";
+
+/// Left-pointing chevron on the back row of a SubMenu's phone sheet.
+const BACK_CHEVRON: &str = "\u{2039}";
 
 fn grow() -> Element {
     runtime_core::view(Vec::new())
@@ -318,7 +331,8 @@ use crate::components::press_drag::{follow_pointer_over, follow_press};
 #[derive(IdealystSchema)]
 pub struct MenuProps {
     /// Element to anchor against — `AnchorTarget::from(some_ref)`.
-    /// Required; the component panics if `None`.
+    /// Required for the anchored panel, which panics if `None`; the phone
+    /// sheet has nothing to anchor and ignores it.
     // TODO(reactive-sweep): route `target` to the anchored_overlay anchor
     // (structural — a live target re-anchors the panel). Kept bare for now.
     #[prop(static)]
@@ -365,6 +379,12 @@ pub struct MenuProps {
     #[prop(static)]
     #[schema(constraint = "pixels, > 0")]
     pub max_width: Option<f32>,
+    /// Below `Sm`, open the rows in a bottom sheet rather than beside
+    /// `target`: `header` pinned at the top, `footer` at the bottom, and a
+    /// [`SubMenu`] opening its entries in a second sheet over this one.
+    /// Default `true`; `false` keeps the anchored panel at every width.
+    #[prop(static)]
+    pub sheet_on_phone: bool,
 }
 
 impl Default for MenuProps {
@@ -379,6 +399,7 @@ impl Default for MenuProps {
             header: None,
             footer: None,
             max_width: None,
+            sheet_on_phone: true,
         }
     }
 }
@@ -387,14 +408,18 @@ impl Default for MenuProps {
 /// positioned relative to `target`. Dismisses on Escape and on **outside
 /// click** (a fullscreen transparent catcher behind the panel fires
 /// `on_dismiss`, the universal dropdown/menu behavior — mirrors `Popover`).
+///
+/// Below `Sm` (unless `sheet_on_phone = false`) the same rows open in a
+/// bottom sheet instead, chosen when the menu mounts: a thumb cannot
+/// reliably reach a panel pinned to a small trigger, and the screen's edge
+/// clips one near it. The sheet slides out when the host's `if` drops the
+/// menu, and its scrim, Escape and back close it even without
+/// `on_dismiss`, because a sheet covers the screen.
 #[component(children)]
 pub fn Menu(props: MenuProps) -> Element {
     // A pick usually closes the menu; work it starts keeps its reply while
     // whatever opened the menu stays (see `mark_overlay`).
     runtime_core::mark_overlay();
-    let target = props
-        .target
-        .expect("Menu: required `target` prop missing — set it to an AnchorTarget from a Ref");
 
     let mut content: Vec<Element> = Vec::with_capacity(props.children.len());
     for c in props.children {
@@ -402,6 +427,14 @@ pub fn Menu(props: MenuProps) -> Element {
     }
 
     let on_dismiss = props.on_dismiss;
+
+    // Mounting a menu is opening it, so the width now decides.
+    if super::picker_sheet::SheetChoice::new(props.sheet_on_phone).now() {
+        return menu_sheet(content, props.header, props.footer, on_dismiss);
+    }
+    let target = props
+        .target
+        .expect("Menu: required `target` prop missing — set it to an AnchorTarget from a Ref");
 
     // The anchored panel itself carries NO backdrop — the catcher (below) owns
     // outside-click dismissal; this `on_dismiss` is the Escape-key path.
@@ -428,6 +461,73 @@ pub fn Menu(props: MenuProps) -> Element {
     runtime_core::view(vec![catcher, anchored])
         .with_style(crate::components::popover::out_of_flow_wrapper_sheet())
         .into_element()
+}
+
+runtime_tls::thread_local! {
+    /// Liveness probes of the menus open as sheets right now, one per
+    /// sheet, each owned by its `Menu`'s scope.
+    ///
+    /// A [`SubMenu`] is built by the caller BEFORE the `Menu` holding it
+    /// runs, so it cannot be told at build time which surface it sits in,
+    /// nor reach the menu through `provide`/`inject`. It asks here when it
+    /// is PRESSED instead, which is always after its menu mounted. A sheet
+    /// covers the screen, so while one is up any submenu row that can be
+    /// pressed is in it. A probe dies with its menu's scope, which is what
+    /// takes it off the list; no cleanup hook has to run.
+    static MENU_SHEETS: RefCell<Vec<Signal<bool>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Whether a menu is open as a sheet: a [`SubMenu`] pressed now opens its
+/// entries in a sheet of their own, and hover does not open a flyout.
+fn menu_sheet_open() -> bool {
+    MENU_SHEETS.with(|s| {
+        let mut s = s.borrow_mut();
+        s.retain(|probe| probe.is_alive());
+        !s.is_empty()
+    })
+}
+
+/// A `Menu`'s phone form: its rows in a column in a bottom sheet, `header`
+/// pinned above them and `footer` below.
+fn menu_sheet(
+    content: Vec<Element>,
+    header: Option<Element>,
+    footer: Option<Element>,
+    on_dismiss: Option<Rc<dyn Fn()>>,
+) -> Element {
+    let probe = signal(true);
+    MENU_SHEETS.with(|s| s.borrow_mut().push(probe));
+    // Each slot and the rows mount once: the sheet builds its sections when
+    // it opens, and this sheet opens once (the host's `if` builds a new
+    // `Menu` for the next open).
+    let head: Option<super::picker_sheet::SheetHead> = header.map(|h| {
+        let h = RefCell::new(Some(h));
+        let head: super::picker_sheet::SheetHead =
+            Rc::new(move |_close| h.borrow_mut().take().unwrap_or_else(|| runtime_core::view(Vec::new()).into_element()));
+        head
+    });
+    let foot: Option<Rc<dyn Fn() -> Element>> = footer.map(|f| {
+        let f = RefCell::new(Some(f));
+        let foot: Rc<dyn Fn() -> Element> =
+            Rc::new(move || f.borrow_mut().take().unwrap_or_else(|| runtime_core::view(Vec::new()).into_element()));
+        foot
+    });
+    let rows = RefCell::new(Some(content));
+    super::picker_sheet::picker_sheet_framed(on_dismiss, head, foot, move || {
+        let rows = rows.borrow_mut().take().unwrap_or_default();
+        vec![runtime_core::view(rows).with_style(MenuSheetRowsSheet::sheet()).into_element()]
+    })
+}
+
+runtime_core::stylesheet! {
+    // A sheet's rows, each the sheet's width, with no gap between them:
+    // the anchored panel's column.
+    MenuSheetRowsSheet<()> {
+        base(_t) {
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Stretch,
+        }
+    }
 }
 
 // =============================================================================
@@ -1015,6 +1115,63 @@ fn flyout_panel(
     slotted_panel(flyout_rows(items, close, styles), header, footer, max_width)
 }
 
+/// A [`SubMenu`]'s entries when its `Menu` is a phone sheet: a second sheet
+/// over the menu's, headed by a back row and the `header` slot, `footer`
+/// pinned at its foot. The slots take a `dismiss` that returns to the menu,
+/// as a flyout's collapse it.
+///
+/// A second sheet rather than a pane pushed inside the menu's: the menu's
+/// rows are elements the caller built, which mount once, so they cannot be
+/// taken down for the pane and put back; and a reactive hide would leave
+/// them in front of a screen reader.
+fn submenu_sheet(
+    label: Reactive<String>,
+    items: &Reactive<Vec<MenuEntry>>,
+    header: Option<&SubMenuSlot>,
+    footer: Option<&SubMenuSlot>,
+    close: Rc<dyn Fn()>,
+    styles: &MenuSlotStyles,
+) -> Element {
+    let cx = SubMenuSlotCx { dismiss: close.clone() };
+    let head: super::picker_sheet::SheetHead = {
+        let header = header.cloned();
+        let cx = cx.clone();
+        let styles = styles.clone();
+        Rc::new(move |sheet_close| {
+            let back = back_row(label.clone(), sheet_close, &styles);
+            match &header {
+                Some(h) => runtime_core::view(vec![back, h.build(cx.clone())])
+                    .with_style(MenuSheetRowsSheet::sheet())
+                    .into_element(),
+                None => back,
+            }
+        })
+    };
+    let foot: Option<Rc<dyn Fn() -> Element>> = footer.cloned().map(|f| {
+        let foot: Rc<dyn Fn() -> Element> = Rc::new(move || f.build(cx.clone()));
+        foot
+    });
+    let items = items.clone();
+    let styles = styles.clone();
+    let rows_close = close.clone();
+    super::picker_sheet::picker_sheet_framed(Some(close), Some(head), foot, move || {
+        vec![runtime_core::view(flyout_rows(&items, rows_close.clone(), &styles))
+            .with_style(MenuSheetRowsSheet::sheet())
+            .into_element()]
+    })
+}
+
+/// The back row heading a [`SubMenu`]'s sheet: ‹ and the submenu's label,
+/// styled as a menu row. Pressing it returns to the menu.
+fn back_row(label: Reactive<String>, back: Rc<dyn Fn()>, styles: &MenuSlotStyles) -> Element {
+    let chevron = runtime_core::text(BACK_CHEVRON.to_string())
+        .with_style(MenuStyles::chevron().overridden(styles.chevron.as_ref()))
+        .into_element();
+    runtime_core::pressable(vec![chevron, menu_label(label, styles)], move || (back)())
+        .with_style(MenuStyles::item().overridden(styles.item.as_ref()))
+        .into_element()
+}
+
 /// Renders a menu row with a trailing chevron whose nested flyout opens on
 /// HOVER — the desktop/web standard for nested menus. Only one submenu per
 /// level is open at a time: hovering a sibling row means the pointer has LEFT
@@ -1037,8 +1194,17 @@ fn flyout_panel(
 /// level opens. Pair a slot with a LIVE `items` (`rx!`) — a plain `Vec` is
 /// snapshotted at open and no query will move it.
 ///
-/// Touch has no hover (`on_hover` is a no-op on iOS/Android), so the flyout
-/// won't expand there — mobile menus are a separate consideration.
+/// Touch has no hover (`on_hover` is a no-op on iOS/Android), so a press on
+/// the row opens the flyout too.
+///
+/// # In a menu's phone sheet
+///
+/// When its `Menu` has opened as a bottom sheet, the row opens on a press
+/// only, and its entries arrive in a second sheet over the menu's: a back
+/// row (‹ and this row's label) at the top with `header` under it, `footer`
+/// pinned at the bottom. The back row, the scrim, Escape and back return to
+/// the menu; a plain entry runs its handler and returns too, and a
+/// checkable one stays.
 #[component]
 pub fn SubMenu(props: SubMenuProps) -> Element {
     let open: Signal<bool> = signal(false);
@@ -1095,27 +1261,48 @@ pub fn SubMenu(props: SubMenuProps) -> Element {
         runtime_core::hold_on_exit(0, move || (close)());
     }
 
-    // Hover-in: cancel any pending close, take the level (collapsing any
-    // other open flyout), and open immediately.
-    let open_now = {
+    // Whether the open surface is a sheet (the menu is a phone sheet) rather
+    // than the anchored flyout. Decided by the press that opens it.
+    let as_sheet = Rc::new(Cell::new(false));
+
+    // Cancel any pending close, take the level (collapsing any other open
+    // flyout), and open immediately, as a sheet or a flyout.
+    let open_as = {
         let ct = close_task.clone();
         let close = close.clone();
-        move || {
+        let as_sheet = as_sheet.clone();
+        move |sheet: bool| {
             if let Some(mut t) = ct.borrow_mut().take() {
                 t.cancel();
             }
+            as_sheet.set(sheet);
             claim_flyout_level(level_id, open, close.clone());
             open.set(true);
         }
     };
+    // Hover-in, and a held press dragged onto the row: the flyout. Never
+    // while the menu is a sheet: a flyout beside a row of a full-width sheet
+    // would cover the sheet, and a pointer over a phone-width window must
+    // not open one by passing over the row.
+    let open_now = {
+        let open_as = open_as.clone();
+        move || {
+            if !menu_sheet_open() {
+                open_as(false);
+            }
+        }
+    };
     // Hover-out: collapse after the grace, unless re-hovered first — or
-    // unless the flyout has latched (a slot is being used).
+    // unless the flyout has latched (a slot is being used). A sheet ignores
+    // hover: the pointer leaving the row underneath it is not leaving the
+    // sheet.
     let schedule_close = {
         let ct = close_task.clone();
         let latch = latch.clone();
         let close = close.clone();
+        let as_sheet = as_sheet.clone();
         move || {
-            if !latch.closes_on_hover_out() {
+            if as_sheet.get() || !latch.closes_on_hover_out() {
                 return;
             }
             if let Some(mut t) = ct.borrow_mut().take() {
@@ -1149,11 +1336,15 @@ pub fn SubMenu(props: SubMenuProps) -> Element {
     let chevron = runtime_core::text(CHEVRON.to_string())
         .with_style(MenuStyles::chevron().overridden(styles.chevron.as_ref()))
         .into_element();
-    let label_node = menu_label(props.label, &styles);
+    let label_node = menu_label(props.label.clone(), &styles);
     let trigger = {
         let open_now = open_now.clone();
         let schedule_close = schedule_close.clone();
-        let press_open = open_now.clone();
+        // A press opens the sheet while the menu is one, the flyout otherwise.
+        let press_open = {
+            let open_as = open_as.clone();
+            move || open_as(menu_sheet_open())
+        };
         // A press dragged onto the row opens the flyout as hovering does:
         // while a press is held the row gets no hover of its own (the
         // press belongs to the control that took it — see `press_drag`).
@@ -1224,7 +1415,11 @@ pub fn SubMenu(props: SubMenuProps) -> Element {
         let latch = latch.clone();
         let open_now = open_now.clone();
         let schedule_close = schedule_close.clone();
+        let label = props.label.clone();
         move || {
+            if as_sheet.get() {
+                return submenu_sheet(label.clone(), &items, header.as_ref(), footer.as_ref(), close.clone(), &styles);
+            }
             let panel =
                 flyout_panel(&items, header.as_ref(), footer.as_ref(), max_width, close.clone(), &styles);
             let on_enter = open_now.clone();
@@ -1304,6 +1499,8 @@ mod tests {
             let trigger: Ref<ViewHandle> = Ref::new();
             let el = Menu(MenuProps {
                 target: Some(AnchorTarget::from(trigger)),
+                // The anchored panel: the harness window is a phone's.
+                sheet_on_phone: false,
                 children: vec![runtime_core::text("Item".to_string()).into_element()],
                 ..Default::default()
             });
@@ -1352,6 +1549,8 @@ mod tests {
             let trigger: Ref<ViewHandle> = Ref::new();
             let el = Menu(MenuProps {
                 target: Some(AnchorTarget::from(trigger)),
+                // The anchored panel: the harness window is a phone's.
+                sheet_on_phone: false,
                 children: vec![runtime_core::text("Row".to_string()).into_element()],
                 header: Some(runtime_core::text("Search".to_string()).into_element()),
                 footer: Some(runtime_core::text("Clear".to_string()).into_element()),
@@ -1411,6 +1610,8 @@ mod tests {
             let trigger: Ref<ViewHandle> = Ref::new();
             let el = Menu(MenuProps {
                 target: Some(AnchorTarget::from(trigger)),
+                // The anchored panel: the harness window is a phone's.
+                sheet_on_phone: false,
                 children: vec![runtime_core::text("Item".to_string()).into_element()],
                 ..Default::default()
             });

@@ -58,8 +58,8 @@ fn header() -> Element {
     }
 }
 
-/// What the sheet form mounts and the anchored form does not: the
-/// sheet is a `Modal`, which stays mounted while closed.
+/// What the sheet form mounts as it opens and the anchored form does not:
+/// the sheet is a `Modal`.
 const SHEET_MARK: &str = "presence_placeholder";
 
 /// Regression: a phone header with nothing to fold (a primary alone, no
@@ -78,7 +78,8 @@ fn regression_a_phone_header_with_nothing_to_fold_has_no_menu() {
     });
     let log = m.log();
     assert!(log.contains("\"Home\""), "{log}");
-    assert!(!log.contains(SHEET_MARK), "no ⋮ sheet with nothing in it:\n{log}");
+    let pressables = m.h.shared.press_by_node.borrow().len();
+    assert_eq!(pressables, 1, "the primary's glyph alone, no ⋮ with nothing in it:\n{log}");
 }
 
 #[test]
@@ -88,12 +89,13 @@ fn a_phone_header_collapses_its_primary_and_folds_the_rest_into_one_sheet() {
     assert!(closed.contains("\"Ramp 4\""), "{closed}");
     assert!(!closed.contains("\"Add heading\""), "the primary is its glyph alone on a phone:\n{closed}");
     assert!(!closed.contains("\"Export\""), "a second verb has no button on a phone:\n{closed}");
-    assert!(closed.contains(SHEET_MARK), "the phone's menu is a sheet:\n{closed}");
+    assert!(!closed.contains(SHEET_MARK), "a closed menu mounts no sheet:\n{closed}");
 
     // Pressable 0 is the primary's glyph, 1 the one ⋮.
     (m.h.press_handler(1))();
     m.h.flush();
     let open = m.log();
+    assert!(open.contains(SHEET_MARK), "the phone's menu is a sheet:\n{open}");
     assert!(open.contains("\"Export\""), "the folded verb is in the menu:\n{open}");
     assert!(open.contains("\"Archive\""), "so is the record's menu:\n{open}");
     assert!(!open.contains("\"Add heading\""), "the primary never folds into the menu:\n{open}");
@@ -130,12 +132,12 @@ fn a_wide_header_labels_its_verbs_and_keeps_the_record_menu_anchored() {
         let closed = m.log();
         assert!(closed.contains("\"Add heading\""), "{width}:\n{closed}");
         assert!(closed.contains("\"Export\""), "{width}:\n{closed}");
-        assert!(!closed.contains(SHEET_MARK), "{width}: an anchored menu, not a sheet:\n{closed}");
 
         // Pressable 0 is the record's ⋮, right after the title.
         (m.h.press_handler(0))();
         m.h.flush();
         let open = m.log();
+        assert!(!open.contains(SHEET_MARK), "{width}: an anchored menu, not a sheet:\n{open}");
         assert!(open.contains("\"Archive\""), "{width}:\n{open}");
         assert!(!open.contains("\"Export\""), "{width}: a verb with a button is not also in the menu:\n{open}");
     }

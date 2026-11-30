@@ -13,13 +13,10 @@ use runtime_core::{
     ScopeAlive, Signal,
 };
 
-use super::{sheet_serves, Sheet, SheetActionRow};
 use crate::Action;
 
 /// A menu row's leading glyph, in px.
 const MENU_ICON_PX: f32 = 16.0;
-/// A sheet row's leading glyph, in px: a touch row is taller.
-const SHEET_ICON_PX: f32 = 18.0;
 
 #[runtime_core::props]
 #[derive(IdealystSchema)]
@@ -114,7 +111,8 @@ pub struct ActionMenuSurfaceProps {
     /// The open state. The surface closes itself through it: on a
     /// dismissal, and before an entry's handler runs.
     pub open: Signal<bool>,
-    /// What the anchored menu opens beside. The sheet ignores it.
+    /// What the anchored menu opens beside. The phone sheet ignores it;
+    /// the anchored menu panics without one.
     #[prop(static)]
     pub target: Option<AnchorTarget>,
     /// A label row above the entries.
@@ -139,8 +137,8 @@ impl Default for ActionMenuSurfaceProps {
 /// screen opens from something of its own: a right-click, a long press,
 /// a row's visible button.
 ///
-/// Mount it once, ungated, and drive `open`: the sheet form has to stay
-/// mounted to play its exit.
+/// Mount it once, ungated, and drive `open`. It is an idea-ui `Menu`,
+/// which opens as a bottom sheet below `Sm` and plays its own exit.
 ///
 /// ```ignore
 /// ActionMenuSurface(open = open, target = Some(AnchorTarget::from(row_ref)), actions = actions.clone())
@@ -170,47 +168,12 @@ pub fn ActionMenuSurface(props: &ActionMenuSurfaceProps) -> Element {
         .collect();
     let on_dismiss: Rc<dyn Fn()> = Rc::new(move || open.set(false));
     ui! {
-        match sheet_serves() {
-            true => {
-                {
-                    let heading = heading.clone();
-                    let actions = actions.clone();
-                    let content: Rc<dyn Fn() -> Element> = Rc::new(move || {
-                        ui! {
-                            Stack(gap = StackGap::Xs) {
-                                MenuHeading(source = heading.clone())
-                                // A static list: keyed for identity only.
-                                for a in actions.iter(), key = a.label.clone() {
-                                    SheetEntry(action = a.clone())
-                                }
-                            }
-                        }
-                    });
-                    ui! {
-                        Sheet(open = rx!(open.get()), on_dismiss = on_dismiss.clone(), content = { let content = content.clone(); move || content() })
-                    }
-                }
-            }
-            false => {
-                {
-                    // Gated on `open`, unlike the sheet: a `Menu` has no
-                    // `open` prop (mounting it IS opening it), while the
-                    // sheet takes one and must stay mounted through its
-                    // exit.
-                    let actions = actions.clone();
-                    let heading = heading.clone();
-                    let dismiss = on_dismiss.clone();
-                    let target = target.clone();
-                    ui! {
-                        if open.get() {
-                            Menu(target = target.clone(), on_dismiss = Some(dismiss.clone())) {
-                                MenuHeading(source = heading.clone())
-                                for a in actions.iter(), key = a.label.clone() {
-                                    MenuEntry(action = a.clone())
-                                }
-                            }
-                        }
-                    }
+        if open.get() {
+            Menu(target = target.clone(), on_dismiss = Some(on_dismiss.clone())) {
+                MenuHeading(source = heading.clone())
+                // A static list: keyed for identity only.
+                for a in actions.iter(), key = a.label.clone() {
+                    MenuEntry(action = a.clone())
                 }
             }
         }
@@ -274,42 +237,13 @@ fn LiveMenuLabel(props: &LiveMenuLabelProps) -> Element {
 
 #[runtime_core::props]
 #[derive(IdealystSchema, Default)]
-struct SheetEntryProps {
-    /// The entry this row presses.
-    #[prop(static)]
-    pub action: Action,
-}
-
-/// One entry as a sheet row. Not a `MenuItem`: that takes its keyboard
-/// and roving focus from a `Menu` above it, and a sheet has none.
-///
-/// ```ignore
-/// SheetEntry(action = a.clone())
-/// ```
-#[component]
-fn SheetEntry(props: &SheetEntryProps) -> Element {
-    let action = props.action.clone();
-    let tone = action.tone.clone();
-    let leading = action.icon.map(|d| ui! { Icon(data = d, size = SHEET_ICON_PX, tone = tone.clone()) });
-    ui! {
-        SheetActionRow(
-            label = action.label.clone(),
-            leading = leading,
-            on_press = action.on_press.clone(),
-            tone = action.tone.clone(),
-        )
-    }
-}
-
-#[runtime_core::props]
-#[derive(IdealystSchema, Default)]
 struct MenuEntryProps {
     /// The entry this row presses.
     #[prop(static)]
     pub action: Action,
 }
 
-/// One entry as an anchored menu's row.
+/// One entry as a menu row, anchored or in the phone sheet.
 ///
 /// ```ignore
 /// MenuEntry(action = a.clone())

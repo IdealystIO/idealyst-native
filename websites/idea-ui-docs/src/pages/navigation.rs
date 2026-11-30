@@ -350,7 +350,8 @@ pub fn menu() -> Element {
                 P(content = "An anchored command surface composed from MenuItem / MenuLabel / \
                     MenuSeparator / SubMenu. The host owns an open-state signal and gates \
                     mounting — the same shape as Popover. Items carry leading icons, trailing \
-                    keyboard shortcuts, and a destructive row.".to_string())
+                    keyboard shortcuts, and a destructive row. Below Sm the same rows open in a \
+                    bottom sheet, and a SubMenu there opens its entries in a second sheet.".to_string())
                 DemoSurface {
                     Button(
                         label = "Actions".to_string(),
@@ -418,7 +419,8 @@ ui! {
         ui! {
             Section(title = "Props".to_string()) {
                 PropsTable(rows = vec![
-                    Prop { name: "target",     ty: "Option<AnchorTarget>", desc: "Menu: element to anchor against — AnchorTarget::from(some_ref). Required." },
+                    Prop { name: "target",     ty: "Option<AnchorTarget>", desc: "Menu: element to anchor against — AnchorTarget::from(some_ref). Required for the anchored panel; the phone sheet ignores it." },
+                    Prop { name: "sheet_on_phone", ty: "bool", desc: "Menu: below Sm, open the rows in a bottom sheet (header and footer pinned; a SubMenu opens its entries in a second sheet). Default true; false keeps the anchored panel at every width." },
                     Prop { name: "on_dismiss", ty: "Option<Rc<dyn Fn()>>", desc: "Menu: fires on click-outside / Escape; flip your open-state signal here." },
                     Prop { name: "children",   ty: "Vec<Element>",         desc: "Menu: rows — MenuItem / MenuLabel / MenuSeparator / SubMenu." },
                     Prop { name: "label",      ty: "Reactive<String>",     desc: "MenuItem: row label. Static or live." },

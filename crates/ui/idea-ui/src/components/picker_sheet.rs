@@ -2,8 +2,9 @@
 //! its trigger elsewhere, in a bottom sheet. A thumb cannot reliably reach
 //! a panel pinned to a small trigger, and a popover near the screen's edge
 //! is clipped by it, leaving nothing pressable. `Select`, `Autocomplete`,
-//! the date inputs and pickers, and `Popover` open this below `Sm` unless
-//! told not to (`sheet_on_phone = false`).
+//! the date inputs and pickers, `Popover` and `Menu` (and a `SubMenu` in a
+//! `Menu`'s sheet) open this below `Sm` unless told not to
+//! (`sheet_on_phone = false`).
 //!
 //! The sheet exists only while its picker is open: the picker builds it
 //! inside its own `if`, so a closed picker mounts nothing for it. It slides
@@ -66,6 +67,17 @@ pub(crate) fn picker_sheet_with_head(
     head: Option<SheetHead>,
     content: impl Fn() -> Vec<Element> + 'static,
 ) -> Element {
+    picker_sheet_framed(on_dismiss, head, None, content)
+}
+
+/// [`picker_sheet_with_head`] with a `foot` pinned below the content too: a
+/// `Menu`'s footer, which stays reachable however long its rows run.
+pub(crate) fn picker_sheet_framed(
+    on_dismiss: Option<Rc<dyn Fn()>>,
+    head: Option<SheetHead>,
+    foot: Option<Rc<dyn Fn() -> Element>>,
+    content: impl Fn() -> Vec<Element> + 'static,
+) -> Element {
     let shown = signal(true);
     hold_on_exit(SHEET_EXIT_MS as u32, move || shown.set(false));
     let dismiss: Rc<dyn Fn()> = Rc::new(move || {
@@ -91,12 +103,14 @@ pub(crate) fn picker_sheet_with_head(
         }
         None => ModalSection(None),
     };
+    let footer = ModalSection(foot);
     ui! {
         Modal(
             open = shown,
             presentation = ModalPresentation::Sheet,
             on_dismiss = Some(dismiss),
             header = header,
+            footer = footer,
             content = body,
         )
     }
