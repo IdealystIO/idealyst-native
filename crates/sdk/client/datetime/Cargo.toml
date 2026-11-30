@@ -1,6 +1,6 @@
 [package]
 name = "datetime"
-version = "1.7.0"
+version = "1.8.0"
 edition.workspace = true
 license.workspace = true
 description = "Current wall-clock time, the local UTC offset / IANA zone, and any named zone's offsets, on every target from the platform's own zone data, with optional chrono conversions. No wasm-bindgen."

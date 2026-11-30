@@ -577,25 +577,25 @@ dev-overlay = { path = "crates/dev/overlay", version = "4.0.0", registry = "idea
 dev-events = { path = "crates/dev/events", version = "2.4.0", registry = "idealyst" }
 dev-reload = { path = "crates/dev/reload", version = "10.0.0", registry = "idealyst" }
 web-dev-host = { path = "crates/dev/web-host" }
-build-ios = { path = "crates/tools/build/ios", version = "4.4.0", registry = "idealyst" }
+build-ios = { path = "crates/tools/build/ios", version = "4.5.0", registry = "idealyst" }
 run-ios = { path = "crates/tools/run/ios", version = "5.2.0", registry = "idealyst" }
-build-runtime-server = { path = "crates/tools/build/runtime-server", version = "7.0.0", registry = "idealyst" }
-build-android = { path = "crates/tools/build/android", version = "4.0.0", registry = "idealyst" }
+build-runtime-server = { path = "crates/tools/build/runtime-server", version = "7.0.1", registry = "idealyst" }
+build-android = { path = "crates/tools/build/android", version = "4.0.1", registry = "idealyst" }
 run-android = { path = "crates/tools/run/android", version = "6.3.0", registry = "idealyst" }
 build-roku = { path = "crates/tools/build/roku", version = "4.0.0", registry = "idealyst" }
 run-roku = { path = "crates/tools/run/roku", version = "4.0.0", registry = "idealyst" }
-build-sim = { path = "crates/tools/build/sim", version = "4.0.0", registry = "idealyst" }
+build-sim = { path = "crates/tools/build/sim", version = "4.0.1", registry = "idealyst" }
 build-web = { path = "crates/tools/build/web", version = "9.1.0", registry = "idealyst" }
-build-macos = { path = "crates/tools/build/macos", version = "4.0.0", registry = "idealyst" }
-build-ssr = { path = "crates/tools/build/ssr", version = "4.0.0", registry = "idealyst" }
+build-macos = { path = "crates/tools/build/macos", version = "4.0.1", registry = "idealyst" }
+build-ssr = { path = "crates/tools/build/ssr", version = "4.0.1", registry = "idealyst" }
 build-remote = { path = "crates/tools/build/remote", version = "1.5.2", registry = "idealyst" }
 build-serverless-lambda = { path = "crates/tools/build/serverless-lambda", version = "4.0.0", registry = "idealyst" }
 run-macos = { path = "crates/tools/run/macos", version = "4.0.0", registry = "idealyst" }
-build-terminal = { path = "crates/tools/build/terminal", version = "4.0.0", registry = "idealyst" }
+build-terminal = { path = "crates/tools/build/terminal", version = "4.0.1", registry = "idealyst" }
 run-terminal = { path = "crates/tools/run/terminal", version = "4.0.0", registry = "idealyst" }
-build-linux = { path = "crates/tools/build/linux", version = "4.0.0", registry = "idealyst" }
+build-linux = { path = "crates/tools/build/linux", version = "4.0.1", registry = "idealyst" }
 run-linux = { path = "crates/tools/run/linux", version = "4.0.0", registry = "idealyst" }
-build-windows = { path = "crates/tools/build/windows", version = "5.0.0", registry = "idealyst" }
+build-windows = { path = "crates/tools/build/windows", version = "5.0.1", registry = "idealyst" }
 run-windows = { path = "crates/tools/run/windows", version = "5.0.0", registry = "idealyst" }
 dev-tui = { path = "crates/tools/dev-tui", version = "23.0.0", registry = "idealyst" }
 lint = { path = "crates/tools/lint", version = "1.7.0", registry = "idealyst" }
@@ -623,7 +623,7 @@ backend-windows = { path = "crates/backend/windows", version = "9.2.0", registry
 backend-linux = { path = "crates/backend/linux", version = "8.2.0", registry = "idealyst" }
 host-gtk = { path = "crates/host/gtk", version = "8.0.1", registry = "idealyst" }
 welcome = { path = "examples/welcome" }
-idea-ui-docs = { path = "websites/idea-ui-docs", default-features = false, version = "25.0.0", registry = "idealyst" }
+idea-ui-docs = { path = "websites/idea-ui-docs", default-features = false, version = "25.1.0", registry = "idealyst" }
 render-api = { path = "crates/gpu-backend/api", version = "7.0.0", registry = "idealyst" }
 render-wgpu = { path = "crates/gpu-backend/engine", version = "9.1.0", registry = "idealyst" }
 ios-sim = { path = "crates/gpu-backend/painter/ios-sim" }
@@ -649,10 +649,10 @@ runtime-server-shell-native = { path = "crates/dev/runtime-server-shell", versio
 # crate's own defaults.
 idea-theme = { path = "crates/ui/idea-theme", version = "14.3.0", registry = "idealyst" }
 idea-theme-editor = { path = "crates/ui/idea-theme-editor", version = "21.0.0", registry = "idealyst" }
-idea-ui = { path = "crates/ui/idea-ui", version = "24.5.0", registry = "idealyst" }
+idea-ui = { path = "crates/ui/idea-ui", version = "24.6.0", registry = "idealyst" }
 idea-ui-mail = { path = "crates/ui/idea-ui-mail", version = "8.0.0", registry = "idealyst" }
 idea-ui-nav = { path = "crates/ui/idea-ui-nav", version = "21.0.0", registry = "idealyst" }
-idea-ui-layout = { path = "crates/ui/idea-ui-layout", version = "1.4.0", registry = "idealyst" }
+idea-ui-layout = { path = "crates/ui/idea-ui-layout", version = "1.5.0", registry = "idealyst" }
 icons-lucide = { path = "crates/ui/icons-lucide", version = "8.0.0", registry = "idealyst" }
 pan = { path = "crates/sdk/client/pan", version = "8.0.0", registry = "idealyst" }
 zoom = { path = "crates/sdk/client/zoom", version = "8.0.0", registry = "idealyst" }
@@ -725,7 +725,7 @@ video-codec = { path = "crates/sdk/client/video-codec", version = "0.1.0", regis
 haptics = { path = "crates/sdk/client/haptics", version = "8.0.0", registry = "idealyst" }
 keep-awake = { path = "crates/sdk/client/keep-awake", version = "0.1.0", registry = "idealyst" }
 pull-refresh = { path = "crates/sdk/client/pull-refresh", version = "0.1.0", registry = "idealyst" }
-datetime = { path = "crates/sdk/client/datetime", version = "1.7.0", registry = "idealyst" }
+datetime = { path = "crates/sdk/client/datetime", version = "1.8.0", registry = "idealyst" }
 audio = { path = "crates/sdk/client/audio", version = "8.0.0", registry = "idealyst" }
 synth = { path = "crates/sdk/client/synth", version = "7.0.0", registry = "idealyst" }
 audio-engine = { path = "crates/sdk/client/audio-engine", version = "7.0.0", registry = "idealyst" }
@@ -815,7 +815,7 @@ swap-demo = { path = "crates/sdk/client/navigators/swap/examples/swap-demo", ver
 todo-sync-demo = { path = "crates/sdk/client/sync/examples/todo-sync-demo", version = "1.5.2", registry = "idealyst" }
 toolbar-demo = { path = "crates/sdk/client/toolbar/examples/toolbar-demo", version = "1.5.2", registry = "idealyst" }
 video-compose-demo = { path = "crates/sdk/client/video-compose/examples/video-compose-demo", version = "1.5.2", registry = "idealyst" }
-idealyst-cli = { path = "crates/tools/cli", version = "2.10.0", registry = "idealyst" }
+idealyst-cli = { path = "crates/tools/cli", version = "2.11.0", registry = "idealyst" }
 ota-publish = { path = "crates/ota/publish", version = "0.1.0", registry = "idealyst" }
 
 # Dev profile: `opt-level = "z"` works around a wasm OOB seen at

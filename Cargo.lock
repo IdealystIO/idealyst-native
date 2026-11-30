@@ -1952,7 +1952,7 @@ dependencies = [
 
 [[package]]
 name = "build-android"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "anyhow",
  "build-ios",
@@ -1962,7 +1962,7 @@ dependencies = [
 
 [[package]]
 name = "build-ios"
-version = "4.4.0"
+version = "4.5.0"
 dependencies = [
  "anyhow",
  "semver",
@@ -1975,7 +1975,7 @@ dependencies = [
 
 [[package]]
 name = "build-linux"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "anyhow",
  "build-ios",
@@ -1985,7 +1985,7 @@ dependencies = [
 
 [[package]]
 name = "build-macos"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "anyhow",
  "build-ios",
@@ -2027,7 +2027,7 @@ dependencies = [
 
 [[package]]
 name = "build-runtime-server"
-version = "7.0.0"
+version = "7.0.1"
 dependencies = [
  "anyhow",
  "build-ios",
@@ -2053,7 +2053,7 @@ dependencies = [
 
 [[package]]
 name = "build-sim"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "anyhow",
  "build-ios",
@@ -2063,7 +2063,7 @@ dependencies = [
 
 [[package]]
 name = "build-ssr"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "anyhow",
  "build-ios",
@@ -2073,7 +2073,7 @@ dependencies = [
 
 [[package]]
 name = "build-terminal"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "anyhow",
  "build-ios",
@@ -2106,7 +2106,7 @@ dependencies = [
 
 [[package]]
 name = "build-windows"
-version = "5.0.0"
+version = "5.0.1"
 dependencies = [
  "anyhow",
  "build-ios",
@@ -3357,7 +3357,7 @@ checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 
 [[package]]
 name = "datetime"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "chrono",
  "iana-time-zone",
@@ -6475,7 +6475,7 @@ dependencies = [
 
 [[package]]
 name = "idea-ui"
-version = "24.5.0"
+version = "24.6.0"
 dependencies = [
  "backend-ssr",
  "dnd",
@@ -6495,7 +6495,7 @@ dependencies = [
 
 [[package]]
 name = "idea-ui-docs"
-version = "25.0.0"
+version = "25.1.0"
 dependencies = [
  "anyhow",
  "backend-android-mobile",
@@ -6558,7 +6558,7 @@ dependencies = [
 
 [[package]]
 name = "idea-ui-layout"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "host-mock",
  "icons-lucide",
@@ -6610,7 +6610,7 @@ dependencies = [
 
 [[package]]
 name = "idealyst-cli"
-version = "2.10.0"
+version = "2.11.0"
 dependencies = [
  "anyhow",
  "backend-roku-transpile",
