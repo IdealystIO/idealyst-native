@@ -2,9 +2,10 @@
 //! its trigger elsewhere, in a bottom sheet. A thumb cannot reliably reach
 //! a panel pinned to a small trigger, and a popover near the screen's edge
 //! is clipped by it, leaving nothing pressable. `Select`, `Autocomplete`,
-//! the date inputs and pickers, `Popover` and `Menu` (and a `SubMenu` in a
-//! `Menu`'s sheet) open this below `Sm` unless told not to
-//! (`sheet_on_phone = false`).
+//! the date inputs and pickers and `Popover` open this below `Sm` unless
+//! told not to (`sheet_on_phone = false`); a `Menu` opens it only when told
+//! to (`sheet_on_phone = true`), and a `SubMenu` in that `Menu`'s sheet
+//! opens a second one.
 //!
 //! The sheet exists only while its picker is open: the picker builds it
 //! inside its own `if`, so a closed picker mounts nothing for it. It slides

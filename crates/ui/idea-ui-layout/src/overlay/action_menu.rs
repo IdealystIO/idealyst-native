@@ -137,8 +137,9 @@ impl Default for ActionMenuSurfaceProps {
 /// screen opens from something of its own: a right-click, a long press,
 /// a row's visible button.
 ///
-/// Mount it once, ungated, and drive `open`. It is an idea-ui `Menu`,
-/// which opens as a bottom sheet below `Sm` and plays its own exit.
+/// Mount it once, ungated, and drive `open`. It is an idea-ui `Menu`
+/// with `sheet_on_phone`, so it opens as a bottom sheet below `Sm` and
+/// plays its own exit.
 ///
 /// ```ignore
 /// ActionMenuSurface(open = open, target = Some(AnchorTarget::from(row_ref)), actions = actions.clone())
@@ -169,7 +170,7 @@ pub fn ActionMenuSurface(props: &ActionMenuSurfaceProps) -> Element {
     let on_dismiss: Rc<dyn Fn()> = Rc::new(move || open.set(false));
     ui! {
         if open.get() {
-            Menu(target = target.clone(), on_dismiss = Some(on_dismiss.clone())) {
+            Menu(target = target.clone(), on_dismiss = Some(on_dismiss.clone()), sheet_on_phone = true) {
                 MenuHeading(source = heading.clone())
                 // A static list: keyed for identity only.
                 for a in actions.iter(), key = a.label.clone() {

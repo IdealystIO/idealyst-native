@@ -11,15 +11,17 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
-- **On a phone, a `Menu` opens in a bottom sheet** (`idea-ui` minor, `idea-ui-layout` patch).
-  Below `Sm`, `Menu` shows its rows in a bottom sheet instead of a panel anchored to the trigger,
-  as `Popover` and the pickers already do: `header` pinned at the top, `footer` at the bottom, and
-  the scrim, Escape and back closing it even without `on_dismiss`. A `SubMenu` in that sheet opens
-  on a press and shows its entries in a second sheet over the menu's, under a back row; hover
-  opens nothing there. `sheet_on_phone = false` keeps the anchored panel at every width. A sheet
-  menu needs no `target`. Menu rows (`MenuItem`, flyout and sheet rows) are now at least 44 pt
-  tall below `Md`, whatever surface holds them. `ActionMenu` and `ActionMenuSurface` are this
-  `Menu` on a phone too, and a closed one no longer keeps a sheet mounted.
+- **Menu rows are 44 pt tall on a phone, and `Menu` can open in a bottom sheet** (`idea-ui`
+  minor, `idea-ui-layout` patch). Menu rows (`MenuItem`, flyout and sheet rows) are now at least
+  44 pt tall below `Md`. `Menu` takes `sheet_on_phone` (default `false`): set it and, below `Sm`,
+  the rows open in a bottom sheet instead of a panel anchored to the trigger, with `header` pinned
+  at the top, `footer` at the bottom, and the scrim, Escape and back closing it even without
+  `on_dismiss`. A sheet menu needs no `target`. A `SubMenu` in that sheet opens on a press and
+  shows its entries in a second sheet over the menu's, under a back row; hover opens nothing
+  there. A menu without it keeps the anchored panel, with its press-drag and hover flyouts, at
+  every width. `ActionMenu` and `ActionMenuSurface` are now a `Menu` with the sheet on, so their
+  phone rows follow the menu's (44 pt, 16 px icons), and a closed one no longer keeps a sheet
+  mounted.
 
 - **Navigators take Back before the app's `on_back` handlers, and the desktop back shortcut pops
   a stack** (`runtime-shared` minor, `runtime-vocabulary` minor). A stack navigator with no native

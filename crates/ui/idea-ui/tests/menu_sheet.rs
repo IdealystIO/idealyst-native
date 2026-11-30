@@ -1,5 +1,6 @@
-//! A `Menu` opens its rows in a bottom sheet below `Sm`, and beside its
-//! trigger from `Sm` up or when told `sheet_on_phone = false`. A `SubMenu`
+//! A `Menu` told `sheet_on_phone = true` opens its rows in a bottom sheet
+//! below `Sm`, and beside its trigger from `Sm` up; one not told keeps the
+//! anchored panel at every width. A `SubMenu`
 //! in a menu's sheet opens its entries in a second sheet over it; a menu
 //! row is floored at the phone tap target whatever surface holds it.
 
@@ -148,6 +149,31 @@ fn a_phone_menu_opens_its_rows_in_a_sheet_and_a_row_picks() {
     assert!(!screen(&h).contains("\"Rename\""), "the sheet leaves with the menu:\n{}", screen(&h));
 }
 
+/// A menu has press-drag and hover flyouts of its own, so the sheet is
+/// opt-in: a `Menu` that does not ask for it stays anchored on a phone.
+#[test]
+fn regression_a_menu_stays_anchored_on_a_phone_unless_it_asks_for_the_sheet() {
+    let (h, _r) = boot(PHONE, || {
+        let open = signal(false);
+        let trigger: Ref<PressableHandle> = Ref::new();
+        let on_open: Rc<dyn Fn()> = Rc::new(move || open.set(true));
+        let rename: Rc<dyn Fn()> = Rc::new(|| {});
+        ui! {
+            view {
+                Button(label = "Actions", on_click = on_open.clone(), bind_to = Some(trigger))
+                if open.get() {
+                    Menu(target = Some(AnchorTarget::from(trigger))) {
+                        MenuItem(label = "Rename", on_select = rename.clone())
+                    }
+                }
+            }
+        }
+    });
+    let log = open_menu(&h);
+    assert_eq!(sheets_in(&log), 0, "no sheet unless asked:\n{log}");
+    assert!(log.contains("portal") && log.contains("text \"Rename\""), "{log}");
+}
+
 #[test]
 fn a_wide_menu_and_one_told_not_to_open_beside_the_trigger() {
     for (width, sheet_on_phone) in [(DESKTOP, true), (PHONE, false)] {
@@ -166,7 +192,7 @@ fn a_phone_menu_sheet_without_on_dismiss_closes_on_its_scrim() {
     let (h, _r) = boot(PHONE, || {
         let trigger: Ref<PressableHandle> = Ref::new();
         ui! {
-            Menu(target = Some(AnchorTarget::from(trigger))) {
+            Menu(target = Some(AnchorTarget::from(trigger)), sheet_on_phone = true) {
                 MenuItem(label = "Rename", on_select = Rc::new(|| {}) as Rc<dyn Fn()>)
             }
         }

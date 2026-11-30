@@ -144,8 +144,8 @@ component_styles! {
     /// `menu` slot, shared with every dropdown.
     pub Menu<IdeaThemeRef> {
         /// A row. On a phone it is floored at the tap target's height
-        /// ([`crate::touch`]) whatever holds it: the sheet a phone opens,
-        /// or an anchored panel kept with `sheet_on_phone = false`.
+        /// ([`crate::touch`]) whatever holds it: the anchored panel or the
+        /// sheet `sheet_on_phone` opens.
         slot item {
             extend(item_touch_target)
             base(t) {
@@ -382,7 +382,9 @@ pub struct MenuProps {
     /// Below `Sm`, open the rows in a bottom sheet rather than beside
     /// `target`: `header` pinned at the top, `footer` at the bottom, and a
     /// [`SubMenu`] opening its entries in a second sheet over this one.
-    /// Default `true`; `false` keeps the anchored panel at every width.
+    /// Default `false`: a menu keeps its anchored panel, with its
+    /// press-drag and hover flyouts, at every width unless it asks for the
+    /// sheet.
     #[prop(static)]
     pub sheet_on_phone: bool,
 }
@@ -399,7 +401,7 @@ impl Default for MenuProps {
             header: None,
             footer: None,
             max_width: None,
-            sheet_on_phone: true,
+            sheet_on_phone: false,
         }
     }
 }
@@ -409,7 +411,7 @@ impl Default for MenuProps {
 /// click** (a fullscreen transparent catcher behind the panel fires
 /// `on_dismiss`, the universal dropdown/menu behavior — mirrors `Popover`).
 ///
-/// Below `Sm` (unless `sheet_on_phone = false`) the same rows open in a
+/// With `sheet_on_phone = true`, below `Sm` the same rows open in a
 /// bottom sheet instead, chosen when the menu mounts: a thumb cannot
 /// reliably reach a panel pinned to a small trigger, and the screen's edge
 /// clips one near it. The sheet slides out when the host's `if` drops the
@@ -1499,8 +1501,6 @@ mod tests {
             let trigger: Ref<ViewHandle> = Ref::new();
             let el = Menu(MenuProps {
                 target: Some(AnchorTarget::from(trigger)),
-                // The anchored panel: the harness window is a phone's.
-                sheet_on_phone: false,
                 children: vec![runtime_core::text("Item".to_string()).into_element()],
                 ..Default::default()
             });
@@ -1549,8 +1549,6 @@ mod tests {
             let trigger: Ref<ViewHandle> = Ref::new();
             let el = Menu(MenuProps {
                 target: Some(AnchorTarget::from(trigger)),
-                // The anchored panel: the harness window is a phone's.
-                sheet_on_phone: false,
                 children: vec![runtime_core::text("Row".to_string()).into_element()],
                 header: Some(runtime_core::text("Search".to_string()).into_element()),
                 footer: Some(runtime_core::text("Clear".to_string()).into_element()),
@@ -1610,8 +1608,6 @@ mod tests {
             let trigger: Ref<ViewHandle> = Ref::new();
             let el = Menu(MenuProps {
                 target: Some(AnchorTarget::from(trigger)),
-                // The anchored panel: the harness window is a phone's.
-                sheet_on_phone: false,
                 children: vec![runtime_core::text("Item".to_string()).into_element()],
                 ..Default::default()
             });

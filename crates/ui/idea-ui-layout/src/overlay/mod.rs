@@ -18,8 +18,9 @@
 //! Same content and handlers either way; only the surface changes, and
 //! [`sheet_serves`] is the one switch that says which.
 //!
-//! idea-ui's own `Menu`, `Popover` and pickers make the same move below
-//! `Sm` themselves; [`ActionMenu`] is a `Menu` over a list of
+//! idea-ui's own `Popover` and pickers make the same move below `Sm`
+//! themselves, and a `Menu` does when told `sheet_on_phone`.
+//! [`ActionMenu`] is such a `Menu` over a list of
 //! [`Action`](crate::Action)s, and a `SubMenu` in a menu's sheet opens its
 //! entries in a second sheet. [`DrillSheet`] is for panes that push within
 //! one sheet.

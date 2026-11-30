@@ -25,8 +25,6 @@ use runtime_core::{
 const ROW_H: f32 = 30.0;
 const PANEL: ViewportRect = ViewportRect { x: 100.0, y: 100.0, width: 200.0, height: 300.0 };
 
-/// Every `Menu` here pins `sheet_on_phone = false`: press-drag is the anchored
-/// panel's gesture, and the harness window is a phone's.
 fn mount(build: impl FnOnce() -> Element) -> (Harness, runtime_scene::Realized<Node>) {
     runtime_shared::pointer_input::reset_for_tests();
     runtime_shared::held_press::reset_for_tests();
@@ -97,7 +95,7 @@ fn counter() -> (Rc<Cell<u32>>, Rc<dyn Fn()>) {
 fn menu(rename: Rc<dyn Fn()>, delete: Rc<dyn Fn()>) -> Element {
     let trigger: Ref<PressableHandle> = Ref::new();
     ui! {
-        Menu(target = Some(AnchorTarget::from(trigger)), sheet_on_phone = false) {
+        Menu(target = Some(AnchorTarget::from(trigger))) {
             MenuItem(label = "Rename", on_select = rename)
             MenuItem(label = "Delete", on_select = delete)
         }
@@ -184,7 +182,7 @@ fn press_dragged_through_a_submenu_picks_a_flyout_row() {
     let (h, realized) = mount(move || {
         let trigger: Ref<PressableHandle> = Ref::new();
         ui! {
-            Menu(target = Some(AnchorTarget::from(trigger)), sheet_on_phone = false) {
+            Menu(target = Some(AnchorTarget::from(trigger))) {
                 MenuItem(label = "Rename")
                 SubMenu(label = "Move to", items = vec![MenuEntry::new("Archive", pick.clone())])
             }
@@ -285,7 +283,7 @@ fn regression_flyout_overlapping_its_row_stays_open_under_the_finger() {
     let (h, realized) = mount(move || {
         let trigger: Ref<PressableHandle> = Ref::new();
         ui! {
-            Menu(target = Some(AnchorTarget::from(trigger)), sheet_on_phone = false) {
+            Menu(target = Some(AnchorTarget::from(trigger))) {
                 MenuItem(label = "Rename")
                 SubMenu(label = "Move to", items = vec![MenuEntry::new("Archive", pick.clone())])
             }
@@ -337,7 +335,7 @@ fn regression_a_parent_row_covered_by_the_flyout_is_not_picked() {
     let (h, realized) = mount(move || {
         let trigger: Ref<PressableHandle> = Ref::new();
         ui! {
-            Menu(target = Some(AnchorTarget::from(trigger)), sheet_on_phone = false) {
+            Menu(target = Some(AnchorTarget::from(trigger))) {
                 SubMenu(label = "Move to", items = vec![MenuEntry::new("Archive", archive_pick.clone())])
                 MenuItem(label = "Delete", on_select = delete)
             }

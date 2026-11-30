@@ -24,7 +24,7 @@ fn mount() -> Mounted {
         let tree = ui! {
             view {
                 if open.get() {
-                    Menu(target = Some(AnchorTarget::from(trigger)), on_dismiss = Some(on_dismiss.clone()), sheet_on_phone = false) {
+                    Menu(target = Some(AnchorTarget::from(trigger)), on_dismiss = Some(on_dismiss.clone())) {
                         MenuItem(label = "Rename", on_select = Rc::new(|| {}) as Rc<dyn Fn()>)
                     }
                 }
