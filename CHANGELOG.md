@@ -1533,7 +1533,9 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   inside one (`IDEALYST_CHROME_ARGS='--lang=fr --user-agent="My Agent"'`), there are no backslash
   escapes, an unclosed quote is an error, and an empty value adds nothing.
 
-- **An email can carry extra headers** (`email` major: `Email` has a new public field, `headers`).
+- **An email can carry extra headers** (`email` minor). `Email` has a new public field, `headers`;
+  a struct literal that names every field by hand needs it added, while `..Default::default()` and
+  the builder are unaffected.
   `Email::header(name, value)` adds a message header, such as the RFC 8058 one-click unsubscribe
   pair (`List-Unsubscribe`, `List-Unsubscribe-Post: List-Unsubscribe=One-Click`) Gmail and Yahoo
   require of bulk senders. The memory provider keeps them on each captured message
