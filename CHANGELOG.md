@@ -4142,12 +4142,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
-- **An `svg` with no size of its own lays out at its document's size on iOS** (`svg` patch,
-  `backend-ios-mobile` minor). The iOS view reported no intrinsic size, so an `Svg` without a
-  `width` / `height` in its style collapsed to 0×0 and drew nothing; web, Android and Windows
-  sized it from the document. It now reports the document's size, measured through the new
+- **An `svg` with no size of its own lays out at its document's size on iOS and Android** (`svg`
+  patch, `backend-ios-mobile` minor, `backend-android-mobile` minor). Neither native view had a
+  layout measure, so an `Svg` without a `width` / `height` in its style collapsed to 0×0 and drew
+  nothing; web and Windows sized it from the document. iOS now reports the document's size as the
+  view's `intrinsicContentSize`, measured through the new
   `IosBackend::install_intrinsic_content_measure` (re-measured with
-  `intrinsic_content_size_changed` when new markup changes the size). The same fix also covers
+  `intrinsic_content_size_changed` when new markup changes the size); Android sizes it through the
+  new `AndroidBackend::install_intrinsic_size_measure` (one dp per SVG unit, re-measured with
+  `backend_android::intrinsic_size_changed`). A `width` / `height` in the style still wins. The same fix also covers
   SVG masks on iOS, which drew their mask content onto the view and hid the masked content: the
   offscreen a mask (or a filter layer) renders into is now UIKit's current context, which
   `UIBezierPath` draws into. Strokes no longer panic objc2's encoding check in debug builds

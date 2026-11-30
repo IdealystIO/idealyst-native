@@ -52,7 +52,7 @@ use usvg::tiny_skia_path::{PathSegment, Point as SvgPoint};
 use usvg::{Color as SvgColor, FillRule, LineCap, LineJoin, Transform};
 
 use std::any::Any;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -125,6 +125,12 @@ pub(crate) fn build_svg(props: &Rc<SvgProps>, b: &mut AndroidBackend) -> GlobalR
         env.new_global_ref(local).expect("new_global_ref")
     });
 
+    // Lay out at the document's size (in dp, one per SVG unit, as iOS uses
+    // points) unless the author's style sizes it. The backend's generic
+    // `View.measure` probe would read the PictureDrawable's size in px.
+    let document_size = Rc::new(Cell::new(None));
+    b.install_intrinsic_size_measure(&view, document_size.clone());
+
     let view_for_effect = view.clone();
     let props_clone = props.clone();
     effect(move || {
@@ -134,6 +140,10 @@ pub(crate) fn build_svg(props: &Rc<SvgProps>, b: &mut AndroidBackend) -> GlobalR
                 let size = tree.size();
                 let intrinsic = (size.width(), size.height());
                 store_intrinsic_size(&view_for_effect, intrinsic);
+                if document_size.get() != Some(intrinsic) {
+                    document_size.set(Some(intrinsic));
+                    backend_android::intrinsic_size_changed(&view_for_effect);
+                }
                 paint_into_view(&view_for_effect, &tree, intrinsic);
                 if let Some(cb) = &props_clone.on_load {
                     cb();

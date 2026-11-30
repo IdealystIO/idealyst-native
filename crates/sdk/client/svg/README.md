@@ -107,8 +107,9 @@ native; a stub on web, where the failure path isn't observable).
 
 An `Svg` with no `width` / `height` in its style lays out at its document's
 size — the `<svg>`'s `width` / `height`, else its `viewBox` — on every
-backend (iOS reports it as the view's `intrinsicContentSize`, which the
-backend measures). A size in its style wins, and the drawing scales to fit
+backend (iOS reports it as the view's `intrinsicContentSize`; Android
+through `AndroidBackend::install_intrinsic_size_measure`, one dp per SVG
+unit). A size in its style wins, and the drawing scales to fit
 it, keeping its aspect ratio.
 
 ## Imperative ops

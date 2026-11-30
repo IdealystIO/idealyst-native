@@ -365,6 +365,15 @@ pub fn notify_config_changed() {
 #[cfg(not(target_os = "android"))]
 pub fn notify_config_changed() {}
 
+/// An SDK view sized by `AndroidBackend::install_intrinsic_size_measure`
+/// has a new intrinsic size: re-measure it on the next layout pass (and
+/// schedule one). Needs no backend borrow, so it is safe from an effect or
+/// a looper task.
+#[cfg(target_os = "android")]
+pub fn intrinsic_size_changed(view: &jni::objects::GlobalRef) {
+    imp::mark_natural_size_dirty(node_key_of(view));
+}
+
 #[cfg(not(target_os = "android"))]
 pub use stub::AndroidBackend;
 

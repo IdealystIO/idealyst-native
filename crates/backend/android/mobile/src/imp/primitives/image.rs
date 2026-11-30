@@ -130,7 +130,9 @@ runtime_tls::thread_local! {
     static IMAGE_VIEW_CLASS: std::cell::RefCell<Option<jni::objects::GlobalRef>> =
         std::cell::RefCell::new(None);
 
-    /// Image views whose natural size changed since the last layout pass.
+    /// Image views (and SDK views sized by
+    /// `AndroidBackend::install_intrinsic_size_measure`) whose natural size
+    /// changed since the last layout pass.
     /// `run_layout_pass` drains it and `mark_dirty`s their Taffy nodes —
     /// Taffy caches leaf measurements, so without the dirty mark an image
     /// that finished loading would keep its pre-load 0×0 box. A queue
@@ -145,7 +147,14 @@ pub(crate) fn take_natural_size_dirty() -> Vec<usize> {
 }
 
 fn natural_size_changed(state: &ImageState) {
-    NATURAL_SIZE_DIRTY.with(|d| d.borrow_mut().push(state.key()));
+    mark_natural_size_dirty(state.key());
+}
+
+/// Queue the view keyed `key` for a re-measure on the next layout pass, and
+/// schedule one. The image primitive's loads and an SDK view's
+/// [`crate::intrinsic_size_changed`] both come through here.
+pub(crate) fn mark_natural_size_dirty(key: usize) {
+    NATURAL_SIZE_DIRTY.with(|d| d.borrow_mut().push(key));
     crate::imp::scheduler::schedule_layout_pass_retry(0);
 }
 

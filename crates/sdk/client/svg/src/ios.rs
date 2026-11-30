@@ -290,8 +290,8 @@ declare_class!(
         // The document's size (`usvg::Tree::size`, from its width/height
         // or viewBox), so the backend's intrinsic-content measure lays an
         // unsized `Svg` out at its natural size, as web (an inline-block
-        // `<svg>`), Android (`View.measure` of the PictureDrawable) and
-        // Windows (an `image()`) do. `UIViewNoIntrinsicMetric` (-1) until
+        // `<svg>`), Android (`install_intrinsic_size_measure`) and Windows
+        // (an `image()`) do. `UIViewNoIntrinsicMetric` (-1) until
         // the first parse lands.
         #[method(intrinsicContentSize)]
         fn intrinsic_content_size(&self) -> CGSize {

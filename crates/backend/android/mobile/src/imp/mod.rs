@@ -24,6 +24,7 @@ pub(crate) mod keyboard;
 pub(crate) mod pending_focus;
 pub(crate) mod pointer;
 mod primitives;
+pub(crate) use primitives::image::mark_natural_size_dirty;
 pub(crate) mod scheduler;
 pub(crate) mod soft_keyboard;
 pub(crate) mod system_back;
@@ -2737,6 +2738,32 @@ pub fn set_animated_color(
 // keeps the adapter's call sites unambiguous.
 // ---------------------------------------------------------------------------
 impl AndroidBackend {
+
+    /// Size an SDK's own view by an intrinsic size it supplies, so flex
+    /// layout gives an unsized instance its natural box instead of 0×0
+    /// (Taffy has no other way to learn it — the backend's generic
+    /// `View.measure` probe reads pixels, and a drawable's pixel size is
+    /// not its size in dp). `size` is in dp, `None` until known (measures
+    /// 0×0). An axis the author's style pins wins, exactly as for
+    /// `image()` ([`crate::image_policy::intrinsic_measure`]). After
+    /// changing `size`, call [`crate::intrinsic_size_changed`] — Taffy
+    /// re-measures only a dirty node. Mirrors iOS's
+    /// `install_intrinsic_content_measure`.
+    pub fn install_intrinsic_size_measure(
+        &mut self,
+        view: &GlobalRef,
+        size: std::rc::Rc<std::cell::Cell<Option<(f32, f32)>>>,
+    ) {
+        let layout = self.layout_for_view(view);
+        let measure = crate::image_policy::intrinsic_measure(size);
+        self.layout.set_measure_fn(
+            layout,
+            std::rc::Rc::new(move |known, _available| {
+                let (width, height) = measure((known.width, known.height));
+                runtime_layout::Size { width, height }
+            }),
+        );
+    }
 
     /// Navigator abstraction calls this after every command (see the trait doc).
     pub(crate) fn schedule_layout_pass_impl() {

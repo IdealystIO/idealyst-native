@@ -164,6 +164,17 @@ pub(crate) fn measure(known: (Option<f32>, Option<f32>), natural: Option<(f32, f
     (known.0.unwrap_or(nw), known.1.unwrap_or(nh))
 }
 
+/// The measure behind `AndroidBackend::install_intrinsic_size_measure`:
+/// [`measure`] against a size the caller updates later (an SDK view whose
+/// content arrives after mount). Read at every measure, so a new size
+/// takes effect once the node is marked dirty.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn intrinsic_measure(
+    size: std::rc::Rc<std::cell::Cell<Option<(f32, f32)>>>,
+) -> impl Fn((Option<f32>, Option<f32>)) -> (f32, f32) {
+    move |known| measure(known, size.get())
+}
+
 /// The SVG raster density (px per intrinsic dp) a view displayed at
 /// `frame_dp` on a `density` screen needs, or `None` when the current
 /// raster (`current_scale`, 0 = none) is already that density. The scale
@@ -216,6 +227,21 @@ mod tests {
         assert_eq!(measure((None, None), None), (0.0, 0.0), "nothing decoded yet");
         assert_eq!(measure((Some(100.0), None), Some((64.0, 32.0))), (100.0, 32.0));
         assert_eq!(measure((None, Some(10.0)), Some((64.0, 32.0))), (64.0, 10.0));
+    }
+
+    /// REGRESSION: an unsized `svg::Svg` collapsed to 0×0 on Android — the
+    /// SDK's view had no measure. `install_intrinsic_size_measure` runs this
+    /// against the size the SDK fills in once its markup parses (the JNI
+    /// half can't run on the host; the emulator check is
+    /// `examples/svg-filters`).
+    #[test]
+    fn regression_intrinsic_measure_follows_the_size_set_after_mount() {
+        let size = std::rc::Rc::new(std::cell::Cell::new(None));
+        let m = intrinsic_measure(size.clone());
+        assert_eq!(m((None, None)), (0.0, 0.0), "before the markup parses");
+        size.set(Some((120.0, 60.0)));
+        assert_eq!(m((None, None)), (120.0, 60.0), "unsized: the document's size");
+        assert_eq!(m((Some(40.0), None)), (40.0, 60.0), "a styled width wins");
     }
 
     #[test]
