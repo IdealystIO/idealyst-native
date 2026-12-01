@@ -192,6 +192,14 @@ sdk!(
     guide = "sdks",
     dep = server_dep!("server-aws")
 );
+sdk!(
+    "push",
+    SdkCategory::Server,
+    SdkKind::Api,
+    "Server-tier remote push to the token a device got from `notifications::push_token()`. `Pusher::new().web(VapidKey, contact).apple(ApnsKey, bundle_id, ApnsEnvironment).android(FcmAccount)`, then `pusher.send(&Device::Web|Apple|Android(token), &PushMessage::new(title, body).id(..).with(key, value)).await`. Web Push (VAPID, aes128gcm), APNs over HTTP/2 (.p8 key), FCM HTTP v1 (service account; the client needs `notifications-fcm`). The push shows like a local notification, so taps and buttons reach `on_response`. `PushError::Gone` means the device dropped the token: stop sending to it.",
+    guide = "sdks",
+    dep = server_dep!("push")
+);
 
 // ---------------------------------------------------------------------
 // Media — capture, playback, drawing
@@ -497,7 +505,13 @@ sdk!(
     "notifications",
     SdkCategory::Device,
     SdkKind::Api,
-    "Local + scheduled notifications and the raw device push token. `notify`/`schedule`/`cancel`; authorization goes through `permissions`. Server-side push delivery is the app's job. Robot tests: `notifications::register_robot_controls()` adds `notifications.log` (what the app posted) / `notifications.clear_log` (see the `testing` guide)."
+    "Local + scheduled notifications and the raw device push token. `notify`/`schedule`/`cancel`; authorization goes through `permissions`. The server sends remote pushes to that token with the `push` crate; Android also needs `notifications-fcm`. Robot tests: `notifications::register_robot_controls()` adds `notifications.log` (what the app posted) / `notifications.clear_log` (see the `testing` guide)."
+);
+sdk!(
+    "notifications-fcm",
+    SdkCategory::Device,
+    SdkKind::Api,
+    "Android remote push for `notifications`, through Firebase Cloud Messaging. No Rust API: add the dependency and `notifications::push_token()` returns an FCM token on Android, and pushes from the `push` server crate are shown like local notifications (same id, payload, buttons, `on_response`). Fill the Firebase config strings from the app's google-services.json under `[package.metadata.idealyst.app.android.strings]`."
 );
 sdk!(
     "clipboard",
