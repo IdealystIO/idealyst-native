@@ -600,8 +600,8 @@ pub struct RunDevArgs {
     /// Every platform the host can build.
     #[serde(default)]
     pub all: bool,
-    /// Local mode: each platform builds and runs the app (required for web
-    /// Robot). Default true; false runs through the runtime-server sidecar.
+    /// Default true: each platform builds and runs the app. false: the
+    /// runtime-server sidecar.
     #[serde(default = "local_by_default")]
     pub local: bool,
     /// Force a headless Chromium for web.
