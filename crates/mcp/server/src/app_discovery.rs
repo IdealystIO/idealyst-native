@@ -29,6 +29,29 @@
 //! not live). An entry whose port an `~/.idealyst/apps` entry already
 //! names is the same relay seen from inside, and is skipped.
 //!
+//! ## The relay catalog
+//!
+//! `robot.json` is found only at or above the MCP server's working
+//! directory, so a session at a project root misses an app whose
+//! `dev.toml` sits in a sub-crate, and a session in one project never sees
+//! another project's apps. `~/.idealyst/relays.toml` closes both gaps: a
+//! machine-wide list of pinned relays, one `[[relay]]` per app.
+//!
+//! ```toml
+//! [[relay]]
+//! app = "crewforge admin"                                     # label
+//! dir = "~/Development/crewforge-rs/crates/app-main"          # the app's dir
+//! port = 3103                                                 # its robot_port
+//! ```
+//!
+//! Each scan connects to every listed port. A live one is added with the
+//! identity from `<dir>/.idealyst/robot.json` when that file names the
+//! same port, else under the `app` label, and in both cases with `dir` as
+//! its `project_root`: the host path, which a session can compare with its
+//! own, rather than the container path the relay recorded. It is added
+//! before the working directory's `robot.json`, so it wins over that view
+//! of the same relay.
+//!
 //! ## Wine registrations
 //!
 //! A Windows app running under Wine registers in `~/.idealyst/apps-wine`
@@ -137,6 +160,9 @@ fn run_scanner(table: DiscoveryTable) {
         if let Some(dir) = apps_dir().map(|d| d.with_file_name(WINE_APPS_DIR_NAME)) {
             add_wine_registrations(&dir, &mut found, relay_is_live);
         }
+        if let Some(catalog) = apps_dir().map(|d| d.with_file_name(RELAY_CATALOG)) {
+            add_catalog_relays(&catalog, &mut found, relay_is_live);
+        }
         if let Some(cwd) = &cwd {
             add_project_registration(cwd, &mut found, relay_is_live);
         }
@@ -172,6 +198,69 @@ fn add_project_registration(
         return;
     }
     found.insert(format!("{}@{}", app.name, app.bridge_addr), app);
+}
+
+/// The relay catalog's file name, beside `~/.idealyst/apps` — see "The
+/// relay catalog" in the module docs.
+pub const RELAY_CATALOG: &str = "relays.toml";
+
+/// One `[[relay]]` entry of the catalog.
+#[derive(Debug, serde::Deserialize)]
+struct CatalogRelay {
+    app: String,
+    dir: String,
+    port: u16,
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+struct Catalog {
+    #[serde(default)]
+    relay: Vec<CatalogRelay>,
+}
+
+/// `~/` at the start of a catalog `dir`, expanded against `HOME`.
+fn expand_home(dir: &str) -> PathBuf {
+    match (dir.strip_prefix("~/"), std::env::var_os("HOME")) {
+        (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
+        _ => PathBuf::from(dir),
+    }
+}
+
+/// Add every relay in the catalog at `path` whose port `live` says answers
+/// and that no entry in `found` already names. A missing or malformed
+/// catalog adds nothing.
+fn add_catalog_relays(
+    path: &Path,
+    found: &mut HashMap<String, DiscoveredApp>,
+    live: impl Fn(&str) -> bool,
+) {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return;
+    };
+    let Ok(catalog) = toml::from_str::<Catalog>(&raw) else {
+        return;
+    };
+    for relay in catalog.relay {
+        let addr = format!("127.0.0.1:{}", relay.port);
+        if found.values().any(|a| a.bridge_addr == addr) || !live(&addr) {
+            continue;
+        }
+        let dir = expand_home(&relay.dir);
+        let registered = parse_registration_file(&dir.join(".idealyst").join(PROJECT_REGISTRATION))
+            .filter(|a| a.bridge_addr == addr);
+        let mut app = registered.unwrap_or_else(|| DiscoveredApp {
+            name: relay.app.clone(),
+            bundle_id: None,
+            project_root: None,
+            catalog_bin: None,
+            pid: 0,
+            bridge_addr: addr.clone(),
+            platform: None,
+            under_test: false,
+        });
+        app.project_root = Some(dir.to_string_lossy().into_owned());
+        found.insert(format!("{}@{}", app.name, addr), app);
+    }
 }
 
 /// Registry directory, beside `~/.idealyst/apps`, that Wine apps register
@@ -360,6 +449,71 @@ fn writable(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A catalog relay is added when live, takes the identity of its
+    /// dir's `robot.json` when that names the same port, falls back to the
+    /// label otherwise, reports the catalog dir as its root, and never
+    /// duplicates a relay already found.
+    #[test]
+    fn catalog_relays_are_added_when_live() {
+        let root = std::env::temp_dir().join(format!("relay_catalog_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let admin = root.join("admin");
+        std::fs::create_dir_all(admin.join(".idealyst")).unwrap();
+        std::fs::write(
+            admin.join(".idealyst").join("robot.json"),
+            r#"{"name":"crewforge","pid":7,"port":3103,"project_root":"/workspaces/x","platform":"web"}"#,
+        )
+        .unwrap();
+        let catalog = root.join("relays.toml");
+        std::fs::write(
+            &catalog,
+            format!(
+                "[[relay]]\napp = \"admin\"\ndir = \"{}\"\nport = 3103\n\n\
+                 [[relay]]\napp = \"kiosk\"\ndir = \"{}\"\nport = 3104\n\n\
+                 [[relay]]\napp = \"mdm\"\ndir = \"/nowhere\"\nport = 3105\n\n\
+                 [[relay]]\napp = \"seen\"\ndir = \"/nowhere\"\nport = 3106\n",
+                admin.display(),
+                root.join("kiosk").display(),
+            ),
+        )
+        .unwrap();
+
+        let mut found = HashMap::new();
+        found.insert(
+            "seen".to_string(),
+            DiscoveredApp {
+                name: "seen".into(),
+                bundle_id: None,
+                project_root: None,
+                catalog_bin: None,
+                pid: 1,
+                bridge_addr: "127.0.0.1:3106".into(),
+                platform: None,
+                under_test: false,
+            },
+        );
+        add_catalog_relays(&catalog, &mut found, |a| a != "127.0.0.1:3105");
+
+        let by_addr = |addr: &str| found.values().find(|a| a.bridge_addr == addr).cloned();
+        let a = by_addr("127.0.0.1:3103").expect("admin relay");
+        assert_eq!(a.name, "crewforge");
+        assert_eq!(a.platform.as_deref(), Some("web"));
+        assert_eq!(a.project_root.as_deref(), Some(admin.to_str().unwrap()));
+        let k = by_addr("127.0.0.1:3104").expect("kiosk relay, no robot.json");
+        assert_eq!(k.name, "kiosk");
+        assert!(by_addr("127.0.0.1:3105").is_none(), "dead port is skipped");
+        assert_eq!(found.values().filter(|a| a.bridge_addr == "127.0.0.1:3106").count(), 1);
+        assert_eq!(found.len(), 3);
+
+        // Missing or malformed catalogs add nothing.
+        let mut none = HashMap::new();
+        add_catalog_relays(&root.join("absent.toml"), &mut none, |_| true);
+        std::fs::write(root.join("bad.toml"), "relay = 3").unwrap();
+        add_catalog_relays(&root.join("bad.toml"), &mut none, |_| true);
+        assert!(none.is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn apps_dir_description_names_each_state() {
