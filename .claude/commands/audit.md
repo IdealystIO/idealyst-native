@@ -44,7 +44,7 @@ run by a subagent against one crate at a time.
    ```
    You are running the "[audit-name]" audit against the crate at
    `[crate-path]` in the idealyst-native workspace
-   (/Users/nicho/Desktop/idealyst-native).
+   (/Users/nicho/Development/idealyst-native).
 
    Read the audit spec at `.claude/audits/[audit-name].md` for the
    checklist and output format. Apply every checklist item to the
