@@ -11,7 +11,7 @@
 //! ## Run it
 //!
 //! ```text
-//! idealyst dev --macos --local    # or --ios / --android / --web / --terminal
+//! idealyst dev --macos    # or --ios / --android / --web / --terminal
 //! ```
 //!
 //! The suite auto-runs ~1s after launch. Each step logs an `[e2e]` line and
@@ -26,7 +26,7 @@
 //! ## Web build
 //!
 //! ```text
-//! idealyst dev --web --local crates/dev/robot-e2e/examples/conformance
+//! idealyst dev --web crates/dev/robot-e2e/examples/conformance
 //! ```
 //!
 //! (`src/main.rs` is the one-line `idealyst::entry!` that boots every

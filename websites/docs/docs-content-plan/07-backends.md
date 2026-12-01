@@ -203,14 +203,14 @@ build. There's no code change to switch.
 For one-off runs:
 
 ```bash
-idealyst dev --web           # only the web backend
-idealyst dev --ios           # only the iOS backend
-idealyst dev --web --local   # build and run the app in the browser itself
+idealyst dev --web                    # only the web backend
+idealyst dev --ios                    # only the iOS backend
+idealyst dev --web --runtime-server   # run the app in a sidecar; the browser is a thin client
 ```
 
-`idealyst dev` runs in runtime-server mode by default: one sidecar
-process runs your app and each platform connects as a thin client.
-`--local` builds and runs the app on each platform instead.
+`idealyst dev` builds and runs the app on each platform by default.
+`--runtime-server` runs it in one sidecar process instead, and each
+platform connects as a thin client.
 
 ## Writing your own backend
 

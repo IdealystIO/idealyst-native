@@ -261,6 +261,6 @@ pub fn app() -> Element {
 }
 ```
 
-Run it with `idealyst dev --web --local` from `websites/idea-ui-docs-branded`.
+Run it with `idealyst dev --web` from `websites/idea-ui-docs-branded`.
 Every idea-ui component's slots are documented on its `*Styles` type
 (`ButtonStyles`, `FieldStyles`, `TableStyles`, …).

@@ -529,9 +529,9 @@ docs! {
         p("The framework does not interpret any of it. The GPU context is \
            type-erased, so runtime-core stays wgpu-free even though backends \
            that support graphics carry the dependency."),
-        p("Not supported in runtime-server dev mode — the wire protocol can't ship GPU \
-           work, so an runtime-server host renders a placeholder. Local-render mode is \
-           required."),
+        p("Not supported in runtime-server dev mode (", code("--runtime-server"), ") — \
+           the wire protocol can't ship GPU work, so a runtime-server host renders a \
+           placeholder. Local mode, the default, is required."),
         p("See Graphics for the lifecycle, surface configuration, and the \
            constraints."),
     },

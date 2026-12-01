@@ -52,7 +52,7 @@ runtime-server = ["dep:dev-client", "dep:wire", "dev-client/dev-hot-reload"]
 # `runtime-world/hot-reload` (the state carry). The SPLIT half — the
 # `__*_hot_impl` functions a jump table redirects — is not reachable from
 # here and comes from the app crate enabling `runtime-core/hot-reload`,
-# which is what `idealyst dev --web --local` passes. `build --web` never
+# which is what `idealyst dev --web` passes in local mode. `build --web` never
 # does, so a shipped bundle carries none of it.
 hot-reload = [
     "dep:dev-hot",

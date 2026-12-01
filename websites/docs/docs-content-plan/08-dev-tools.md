@@ -116,8 +116,8 @@ save into one of three tiers before doing any work:
 - **Rebuild** — anything that changes a file's shape (a signature, a
   struct, a new item). In runtime-server mode the sidecar rebuilds
   and restarts, and clients keep their connections and receive a
-  fresh snapshot. With `--local` on the web the bundle rebuilds and
-  the page reloads.
+  fresh snapshot. In local mode (the default) on the web the bundle
+  rebuilds and the page reloads.
 
 The hot-patch tier rests on two pieces: a jump-table function
 dispatcher, and carrying state across a re-run of the tree.
@@ -186,14 +186,26 @@ and the change is structural enough that I'm starting over."
 This is the part that's worth understanding even if you never use
 it for anything fancy: it changes what "running the app" means.
 
-### The default — runtime-server mode
+### The default — local mode
 
-`idealyst dev` (with `--web`, `--ios`, `--android`, or any mix)
-builds **one sidecar binary** that runs your app's reactive
-runtime, and starts a WebSocket server. The CLI points every client
-it launches at that server — native clients get the address baked
-into their build — so there is no network discovery and no URL to
-type.
+`idealyst dev` (with `--web`, `--ios`, …) builds the app for each
+platform and runs it there, with its own watch loop. On the web the
+page runs the app as wasm and saves land in the same three tiers;
+native platforms rebuild and relaunch on every save.
+
+Local mode runs the real wasm build, needs no framework workspace for
+a sidecar build, and bypasses the wire protocol. Robot on the web,
+the Robot relay and the Inspector relay run in this mode.
+
+### Runtime-server mode — `--runtime-server`
+
+`idealyst dev --runtime-server` (with `--web`, `--ios`, `--android`,
+or any mix) builds **one sidecar binary** that runs your app's
+reactive runtime, and starts a WebSocket server. `local = false` in
+the project's `[package.metadata.idealyst.dev]` makes it the
+project's default. The CLI points every client it launches at that
+server — native clients get the address baked into their build — so
+there is no network discovery and no URL to type.
 
 Then clients connect:
 
@@ -230,17 +242,6 @@ edit is applied inside the running sidecar, so signal values on its
 side survive. A shape change rebuilds and restarts the sidecar;
 clients keep their connections and receive a fresh snapshot.
 
-### Local-render mode
-
-`idealyst dev --local` (with `--web`, `--ios`, …) builds the app for
-each platform and runs it there, with its own watch loop. On the
-web the page runs the app as wasm and saves land in the same three
-tiers; native platforms rebuild and relaunch on every save.
-
-Use it to run the real wasm build, when the framework workspace
-isn't reachable for the sidecar build, or to bypass the wire
-protocol.
-
 ### What runtime-server is good for
 
 - **Cross-platform comparison.** Run web, iOS, and Android
@@ -261,7 +262,8 @@ protocol.
 
 - **GPU work.** `graphics` primitives don't ship over the wire.
   They emit a placeholder in runtime-server mode. If you're
-  building anything with a `wgpu` canvas, run with `--local`.
+  building anything with a `wgpu` canvas, stay in local mode (the
+  default).
 - **Performance testing.** Every interaction pays a WebSocket
   round-trip. runtime-server is for development, not perf measurement.
 - **Production.** runtime-server is a development tool. Shipping an
@@ -393,9 +395,10 @@ To recap how the pieces fit:
 - **Hot reload** patches a running app without restarting it.
   Component bodies update through a function-pointer dispatcher;
   the mounted tree then re-runs with signal values carried over.
-- **runtime-server** is a dev mode where the framework runs once on your
-  machine and thin clients connect over WebSocket. State lives
-  in one place; every client sees it.
+- **runtime-server** is an opt-in dev mode (`--runtime-server`)
+  where the framework runs once on your machine and thin clients
+  connect over WebSocket. State lives in one place; every client
+  sees it.
 - **Robot** is the introspection layer that lets external
   processes drive a running app.
 - **The MCP proxy** is the bridge from MCP-speaking tools (Claude

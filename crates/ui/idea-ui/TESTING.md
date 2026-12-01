@@ -25,10 +25,10 @@ to catch.
    you changed anything visual or interactive, exercise it on at least web **and** one Apple
    backend; ideally Android too, since Android has the most divergent quirks (see §4).
 2. **Run it the way the user runs it.** `idealyst dev --web` / `--ios` / `--macos`. For
-   native, `--local` bypasses the wire (runtime-server) and is the fallback when the
-   wire build is broken; the **default** mode is the only one that exercises the wire path.
-   Know which one you're in — a bug that only reproduces over the wire won't show under
-   `--local`, and vice versa.
+   native, the **default** local mode builds and runs the app on each platform and bypasses
+   the wire; `--runtime-server` is the only mode that exercises the wire path.
+   Know which one you're in — a bug that only reproduces over the wire won't show in
+   local mode, and vice versa.
 3. **First paint counts.** Several bugs here were "renders correctly after a resize / a
    tap / a navigation, but the *first* frame is wrong." Don't resize the window to make it
    look right and then call it fixed — watch the very first paint.
@@ -127,7 +127,7 @@ Android has bitten this project the most. When a component "works everywhere but
 - **Keyboard/IME reflow.** Closing the soft keyboard must restore the viewport (root layout
   listener → layout pass). Test: focus a text input, type, dismiss the keyboard, confirm the
   layout returns to full height.
-- **Some example apps are pre-broken on `--local` Android** (navigator apps blank under a
+- **Some example apps are pre-broken on local-mode Android** (navigator apps blank under a
   non-FragmentActivity, etc.). Don't attribute a pre-existing example breakage to your
   change — verify against a known-good vehicle (canvas-demo) first.
 

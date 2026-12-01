@@ -17,7 +17,7 @@
 //! to pick up on touch.
 //!
 //! ```text
-//! idealyst dev --macos --local
+//! idealyst dev --macos
 //! idealyst dev --web
 //! ```
 

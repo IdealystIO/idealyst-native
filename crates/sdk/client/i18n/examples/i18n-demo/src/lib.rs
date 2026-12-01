@@ -68,13 +68,13 @@ pub fn app() -> Element {
     install_idea_theme(light_theme());
 
     // Install the opt-in-locale loader. It must be installed regardless of
-    // where the tree runs: in the default `dev --web` (runtime-server) mode
-    // the app tree executes on the HOST and only proxies Backend calls to
+    // where the tree runs: in `dev --web --runtime-server` mode the app
+    // tree executes on the HOST and only proxies Backend calls to
     // the browser, so a `cfg(wasm32)`-only install would never fire.
     //
-    //   - real wasm (production `build --web`): fetch `/locales/<code>.json`
+    //   - real wasm (`build --web`, and `dev --web` in local mode): fetch `/locales/<code>.json`
     //     from the served bundle over the network.
-    //   - host / native (runtime-server dev, `--local`, SSR): read the pack
+    //   - host / native (runtime-server dev, local native dev, SSR): read the pack
     //     straight off disk — there's no browser origin to fetch against.
     i18n::set_pack_loader(|code: &str| {
         #[cfg(target_arch = "wasm32")]

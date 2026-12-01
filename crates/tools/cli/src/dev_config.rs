@@ -34,6 +34,8 @@ use serde::Deserialize;
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectBuildConfig {
+    /// `false` runs through the runtime-server sidecar, as `--runtime-server`
+    /// does; absent or `true` is local mode, the default.
     pub local: Option<bool>,
     pub features: Option<Vec<String>>,
     /// `--debuginfo`: `line-tables` (or cargo's `line-tables-only`), `full`, `none`.

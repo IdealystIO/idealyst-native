@@ -52,8 +52,9 @@ pub struct SessionEntry {
     pub app: String,
     /// The platforms it runs (`web`, `ios`, …).
     pub targets: Vec<String>,
-    /// `--local`: each platform builds the app itself, rather than
-    /// streaming from a runtime-server host.
+    /// Local mode (the default): each platform builds the app itself,
+    /// rather than streaming from a runtime-server host
+    /// (`--runtime-server`).
     pub local: bool,
     /// `--no-watch`: saves wait for a rebuild request.
     pub no_watch: bool,

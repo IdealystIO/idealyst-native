@@ -218,10 +218,10 @@ docs! {
           ") to run multiple platforms in parallel; each gets its own watch + \
            rebuild loop and Ctrl-C tears them all down together."),
 
-        p("By default ", code("idealyst dev"), " runs your app in one sidecar \
-           process on your machine, and each platform connects to it as a thin \
-           client. ", code("--local"), " builds and runs the app on each \
-           platform instead. See ", link("Dev tools", to = "dev-tools"), "."),
+        p("By default ", code("idealyst dev"), " builds and runs the app on each \
+           platform. ", code("--runtime-server"), " runs your app in one sidecar \
+           process on your machine instead, and each platform connects to it as \
+           a thin client. See ", link("Dev tools", to = "dev-tools"), "."),
 
         p("Hot reload is on by default. A literal edit inside ", code("ui!"),
           " applies in milliseconds; an edit to function bodies is hot-patched \

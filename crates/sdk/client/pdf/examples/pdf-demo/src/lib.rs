@@ -8,9 +8,9 @@
 //! GPU (vello/Metal here), falling back to `canvas-native` (CPU) where the GPU
 //! can't run vello. A small built-in document shows until you load your own.
 //!
-//! **Run with `--local`** (`idealyst dev --macos --local`). The canvas carries a
-//! `draw` closure in its scene payload, which can't be serialized
-//! across the default dev-server wire — so canvas-based SDKs (this one,
+//! **Run in local mode** (`idealyst dev --macos`, the default). The canvas
+//! carries a `draw` closure in its scene payload, which can't be serialized
+//! across the `--runtime-server` dev wire — so canvas-based SDKs (this one,
 //! `whiteboard-demo`, `canvas-demo`) need single-process local-render mode.
 
 use std::rc::Rc;

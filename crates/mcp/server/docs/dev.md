@@ -27,7 +27,7 @@ Arguments:
 
 - `platforms`: any of `web`, `ios`, `android`, `macos`, `terminal`, `linux`, `windows` (the last two are native desktop targets and build only on that host). Omit, with `all` false, to use the project manifest's `targets`.
 - `all`: every platform the host can build (web + android everywhere, plus ios + macos on macOS hosts).
-- `local`: build natively per platform with a file-watch rebuild loop, bypassing the runtime-server wire. State does not survive saves. Default false (runtime-server hot reload). For WEB targets, Robot introspection requires `local: true`; the robot feature and relay dial-out are only wired in local mode.
+- `local`: each platform builds and runs the app itself, with a file-watch loop. Default true, passed to the CLI as `--local` so an older CLI gets local mode too. `local: false` passes `--runtime-server`: one sidecar holds the app and every platform connects to it over the wire (needs a CLI that has the flag). For WEB targets, Robot introspection requires local mode; the robot feature and relay dial-out are only wired there.
 - `headless_client`: force a headless Chromium at the served web URL. Usually unnecessary: when the relay is active and there is no display (container/CI), dev launches one automatically so the web app loads and registers.
 - `no_robot`: disable the Robot bridge/relay. Default false, so the Robot tools can drive the app.
 - `bridge_port`: pin the Robot bridge to a fixed port instead of an ephemeral one.
@@ -45,7 +45,7 @@ Refuses, naming the running session's pid and who started it, when a session alr
 
 Returns `{ id, pid, dir, platforms, local, no_robot, log_path, status }`. Output goes to `~/.idealyst/dev-logs/<name>-<id>.log` (`log_path`); follow it with `dev_session` `log`. The process runs until `dev_session` `stop`.
 
-Rust edits are picked up WITHOUT re-running this tool. The default runtime-server mode hot-patches the running app on save and keeps component state. `local` mode's watcher rebuilds and reloads: web does a full page reload, native platforms restart the app, and state is lost.
+Rust edits are picked up WITHOUT re-running this tool. On web, in either mode, a literal edit inside a `ui!` body patches in milliseconds, a function-body edit hot patches with page state kept, and a shape change (a signature, a struct, a new item) rebuilds and reloads the page. In local mode native platforms rebuild and relaunch the app on every save; in runtime-server mode every platform takes the same three tiers at once.
 
 The tool returns as soon as the build starts: `dev_session` `wait` waits for the first build to finish (and reports its errors if it fails), then `wait_for_app` before calling Robot tools.
 
@@ -56,7 +56,7 @@ Blocks until a running app registers its Robot bridge, then returns it in `list_
 - `name` waits for a specific app (the registration name); omit it to wait for ANY app.
 - `timeout_secs` defaults to 60, max 600.
 
-On timeout it returns an error that says which wait failed: an app registered but never answered a ping (the page or process hasn't dialed in — for web, `run_dev` needs `local=true` and something must load the page), or nothing registered at all, with the state of `~/.idealyst/apps` (missing, not creatable, not writable, or empty). For the latter, `dev_session` `log` shows whether the build is still running or failed, and warns if the relay could not write its registration. Errors immediately when robot control is disabled (`--no-robot`).
+On timeout it returns an error that says which wait failed: an app registered but never answered a ping (the page or process hasn't dialed in — for web, `run_dev` must be in local mode (the default) and something must load the page), or nothing registered at all, with the state of `~/.idealyst/apps` (missing, not creatable, not writable, or empty). For the latter, `dev_session` `log` shows whether the build is still running or failed, and warns if the relay could not write its registration. Errors immediately when robot control is disabled (`--no-robot`).
 
 ## dev_session
 

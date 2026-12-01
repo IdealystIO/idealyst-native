@@ -23,7 +23,7 @@
 //!
 //! ```text
 //! idealyst dev --web
-//! idealyst dev --macos --local
+//! idealyst dev --macos
 //! ```
 
 use dnd::{Activation, DragContext, Draggable, Droppable};

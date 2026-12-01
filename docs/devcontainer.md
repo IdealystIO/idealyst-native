@@ -188,7 +188,7 @@ relay listens on a random loopback port of the dev process, which a host
 browser cannot reach through a container. So the page reaches the relay
 on its own origin instead, the same way it reaches the dev stream:
 
-- `--web --local` without a server: the dev web server answers
+- `--web` in local mode, without a server: the dev web server answers
   `/__idealyst/relay` on the app's port and splices it to the relay.
 - A full-stack app whose server is built on `server::router()`: the
   server proxies `/__idealyst/relay` to the relay (it names the relay in

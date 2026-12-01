@@ -310,8 +310,8 @@ crate-type = ["rlib"]
 # registration seams compile.
 sidecar = ["dep:dev-server"]
 # `dev-session`: enabled by nothing. It lists the framework features
-# `idealyst dev --web` turns on — in both modes, `--local` and the default
-# runtime-server one — which is what makes Cargo.lock record the packages
+# `idealyst dev --web` turns on — in both modes, local (the default) and
+# `--runtime-server` — which is what makes Cargo.lock record the packages
 # they pull in: cargo locks a dependency's feature only when a feature of
 # this crate names it, so without this every dev build re-resolves them
 # from the registry.
@@ -959,8 +959,8 @@ mod tests {
 
     /// A scaffolded project's `dev-session` feature list must name every
     /// framework feature an `idealyst dev --web` build turns on, in both
-    /// modes. It named only the `--local` ones, so the default
-    /// runtime-server mode's `idealyst/runtime-server` (and `dev-client`
+    /// modes. It named only the local-mode ones, so runtime-server
+    /// mode's `idealyst/runtime-server` (and `dev-client`
     /// with it) went unlocked: every wire-mode build re-resolved it from
     /// the registry and warned about it. Read from the same functions the
     /// dev command builds with, so a feature added there fails here until

@@ -13,7 +13,7 @@
 //! ## Run it
 //!
 //! ```text
-//! idealyst dev --macos --local     # or --android / --ios / --web / --terminal
+//! idealyst dev --macos     # or --android / --ios / --web / --terminal
 //! ```
 //!
 //! The suite auto-runs ~1s after launch (and again whenever you press

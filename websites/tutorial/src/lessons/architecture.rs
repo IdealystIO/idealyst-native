@@ -158,7 +158,8 @@ pub fn backends() -> Element {
 
             Typography(content = "The hosted-runtime path".to_string(), kind = typography_kind::H2)
             Typography(
-                content = "In dev mode, three layers slot in between the Core and the device's \
+                content = "In runtime-server dev mode (idealyst dev --runtime-server), three \
+                    layers slot in between the Core and the device's \
                     real backend: the recording backend, the Wire, and the Dev Client. Together \
                     they host the Core on a server and connect it to any platform over websockets \
                     — possible precisely because the backend interface is an abstraction the wire \

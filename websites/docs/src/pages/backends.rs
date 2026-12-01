@@ -218,14 +218,13 @@ docs! {
            build. There's no code change to switch."),
         p("For one-off runs:"),
         code(bash, r##"
-            idealyst dev --web           # only the web backend
-            idealyst dev --ios           # only the iOS backend
-            idealyst dev --web --local   # build and run the app in the browser itself
+            idealyst dev --web                    # only the web backend
+            idealyst dev --ios                    # only the iOS backend
+            idealyst dev --web --runtime-server   # run the app in a sidecar; the browser is a thin client
         "##),
-        p(code("idealyst dev"), " runs in runtime-server mode by default: one \
-           sidecar process runs your app and each platform connects as a thin \
-           client. ", code("--local"), " builds and runs the app on each \
-           platform instead."),
+        p(code("idealyst dev"), " builds and runs the app on each platform by \
+           default. ", code("--runtime-server"), " runs it in one sidecar \
+           process instead, and each platform connects as a thin client."),
     },
 
     section(heading = "Writing your own backend") {

@@ -144,7 +144,7 @@ is therefore treated as the launch link: it becomes `initial_link()` and
 routes without reaching observers or interceptors, the same as on the other
 platforms. Its navigation commits before the first frame is drawn.
 
-Runtime-server mode (`idealyst dev` without `--local`) does not forward links.
+Runtime-server mode (`idealyst dev --runtime-server`) does not forward links.
 The app renders a tree streamed from the dev server and has no local
 navigators to route them through.
 

@@ -131,7 +131,7 @@ module — on a large app, ~10 s for a handful of chunks. `--split` opts back in
 when you want to check the split posture before a release:
 
 ```bash
-idealyst dev --web --local --split
+idealyst dev --web --split
 ```
 
 A non-splitting build does not merely skip the pass — it stops building *for*

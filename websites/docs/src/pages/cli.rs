@@ -34,13 +34,13 @@ pub fn page() -> Element {
 
             SectionWithCode(
                 title = "Dev server".to_string(),
-                body = "`dev` runs your app in one sidecar process and connects each \
-                        platform to it as a thin client over a WebSocket (`--local` builds and \
-                        runs the app on each platform instead). Saves that change only literals \
+                body = "`dev` builds and runs the app on each platform (`--runtime-server` \
+                        runs it in one sidecar process instead and connects each platform to \
+                        it as a thin client over a WebSocket). Saves that change only literals \
                         or function bodies apply in place with signal values kept; a shape \
                         change rebuilds and restarts the app.".to_string(),
                 code = "idealyst dev\n\
-                        idealyst dev --web --local".to_string(),
+                        idealyst dev --web --runtime-server".to_string(),
             )
 
             SectionWithCode(
@@ -67,13 +67,13 @@ pub fn page() -> Element {
                         `--premint-only`, which compiles the style engine out of the \
                         wasm entirely. Web-only; native targets always keep the full \
                         engine and render identically. The same three flags work on \
-                        `idealyst dev --web --local`: the dev loop rebuilds the CSS \
+                        `idealyst dev --web` (local mode): the dev loop rebuilds the CSS \
                         asset on every save and serves the real premint bundle, so \
                         the guard warnings (and `--premint-only` panics) surface \
                         while you iterate instead of after a deploy.".to_string(),
                 code = "idealyst build --release --web --premint-report\n\
                         idealyst build --release --web --premint-only\n\
-                        idealyst dev --web --local --premint".to_string(),
+                        idealyst dev --web --premint".to_string(),
             )
 
             SectionWithCode(

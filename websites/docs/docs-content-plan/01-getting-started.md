@@ -194,10 +194,10 @@ You can combine flags (`idealyst dev --web --ios`) to run multiple
 platforms in parallel; each gets its own watch + rebuild loop and
 Ctrl-C tears them all down together.
 
-By default `idealyst dev` runs your app in one sidecar process on
-your machine, and each platform connects to it as a thin client.
-`--local` builds and runs the app on each platform instead. See
-[Dev tools](dev-tools).
+By default `idealyst dev` builds and runs the app on each platform.
+`--runtime-server` runs your app in one sidecar process on your
+machine instead, and each platform connects to it as a thin client.
+See [Dev tools](dev-tools).
 
 Hot reload is on by default. A literal edit inside `ui!` applies in
 milliseconds; an edit to function bodies is hot-patched in seconds

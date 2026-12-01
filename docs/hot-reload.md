@@ -13,16 +13,21 @@ the sorting is worth more than any of the individual mechanisms.
 The last boundary is a safety boundary, not a speed tier. See
 [Why a shape change cannot be patched](#why-a-shape-change-cannot-be-patched).
 
-Both live tiers exist in wire mode (also called runtime-server mode:
-`idealyst dev` without `--local`, which is the default), where the app
-runs in a native sidecar. `--local` mode, where the app is compiled to
-wasm and runs in the browser, has the hot-patch tier too: the patch is a
-wasm side module the page instantiates next to the running one. See
+Both live tiers exist in local mode (the default), where the app is
+compiled to wasm and runs in the browser: the hot patch is a wasm side
+module the page instantiates next to the running one. They exist in wire
+mode too (also called runtime-server mode: `idealyst dev
+--runtime-server`, or `local = false` in the project's
+`[package.metadata.idealyst.dev]`), where the app runs in a native
+sidecar. See
 [The web save loop](#the-web-save-loop) for how, and
 [What a save costs on the web](#what-a-save-costs-on-the-web) for
 measured numbers.
 
 ## Wire mode
+
+Wire mode is opt-in: pass `--runtime-server`, or set `local = false` in
+`[package.metadata.idealyst.dev]` to make it the project's default.
 
 The app runs NATIVELY, in a sidecar process on your machine. The
 browser is a thin client: it opens a WebSocket, replays the commands the
@@ -100,11 +105,11 @@ takes the NATIVE arm. If that arm was written for a phone or for an SSR
 prerender, it may be wrong here — a boot probe skipped "because SSR has
 no reactor" will also be skipped in the sidecar, which does have one.
 
-### Parity with `--local` — what is still different
+### Parity with local mode — what is still different
 
 Wire mode moves the app out of the browser, so anything the browser's
 own engine was doing has to be reproduced over the protocol. Most of it
-is; some is not yet. Measured against the same app in `--local`:
+is; some is not yet. Measured against the same app in local mode:
 
 **Fixed (was wrong, now matches):**
 
@@ -128,8 +133,9 @@ is; some is not yet. Measured against the same app in `--local`:
 | Dark-mode switch does nothing | `ColorSchemeChanged` is a no-op in the sidecar. |
 | No programmatic scroll or focus | Those capability handles resolve to their no-op defaults. |
 
-If one of these is in your way, `--local` is the escape hatch for that
-session.
+If one of these is in your way, local mode is the escape hatch for that
+session: drop `--runtime-server` (or pass `--local` when the project sets
+`local = false`).
 
 ### Two sessions of one project
 
@@ -154,7 +160,7 @@ The sidecar has no address bar. What works and what does not:
 The missing half is a wire message pair (sidecar → browser "the URL is
 now X"; browser → sidecar "the user pressed Back"). Until it lands,
 wire mode is for iterating on a screen you can reach by clicking, and
-`--local` remains the way to exercise URL-driven behavior.
+local mode is the way to exercise URL-driven behavior.
 
 ## What the decision looks at
 
@@ -270,7 +276,7 @@ The overlay tier never handles a const edit. A const's literal is not a
 
 ### Adding items
 
-EXPERIMENTAL, and off unless `idealyst dev --web --local` is started with
+EXPERIMENTAL, and off unless `idealyst dev --web` (local mode) is started with
 `--experimental-build` or `--experimental-web-additive`. Without one of them
 every save below that moves a file's shape rebuilds.
 
@@ -977,7 +983,7 @@ to zero rather than being skipped.
 
 ### The web save loop
 
-Armed by `idealyst dev --web --local`, and only when the splitter is off
+Armed by `idealyst dev --web` in local mode, and only when the splitter is off
 (`--split` stands the tier down: it moves functions into lazy chunks and
 renumbers the main module's table, so a patch built against the base pairs
 with the wrong slots or with nothing). Splitting is off by default in dev,
@@ -1198,7 +1204,7 @@ the newer save arrived. So a steady stream of writes still gets built:
 after 3 s, the work in flight is applied, and later writes are the next
 save.
 
-Measured on the lab (`dev --web --local`, a one-token body edit, seven
+Measured on the lab (`dev --web`, local mode, a one-token body edit, seven
 saves):
 
 | | before | after |
@@ -1440,7 +1446,7 @@ there respawns.
 
 ### One session per project
 
-Run one `idealyst dev --web --local` session per project at a time. The
+Run one local `idealyst dev --web` session per project at a time. The
 staged bundle, and the patches written into it, live in
 `target/idealyst/<package name>/web` — keyed by the package NAME, not by
 the project's path. Two sessions of one project overwrite each other's
@@ -1452,13 +1458,13 @@ Commands:
 
 ```sh
 # the lab (a copy; any small app)
-idealyst dev --web --local --port 8096
+idealyst dev --web --port 8096
 
 # CrewForge (full-stack; its own server serves the staged bundle)
 cd crates/app-main
 RUSTUP_TOOLCHAIN=1.97.1-aarch64-apple-darwin \
   PATH=<wasm-bindgen 0.2.126>/bin:$PATH \
-  idealyst dev --web --local --port 3150
+  idealyst dev --web --port 3150
 ```
 
 ### A restart resumes the patched base
@@ -1819,7 +1825,7 @@ page, the session log and any tool are consumers of that one stream.
 (`/__idealyst/reload`, with `/__idealyst/ack` for the page's reports and
 `/__idealyst/events`) is served by `idealyst dev` itself:
 
-- *`dev --web --local`, static*: `dev-http` serves the page and the stream
+- *`dev --web` in local mode, static*: `dev-http` serves the page and the stream
   on one port; the page uses relative URLs.
 - *Full-stack* (the project's own server serves the page): the stream is
   on a port of the session's own, and the injected script tries the
@@ -1969,7 +1975,7 @@ file) keeps it. Measured on CrewForge, nothing changed, launch → page
 connected: 10.1–17.9 s before, 2.9–7.1 s after; the server answers
 0.7–1.6 s after its build instead of 7–13 s.
 
-A `--local` session hosts a Robot relay, and on a terminal at least 128
+A local-mode session hosts a Robot relay, and on a terminal at least 128
 columns wide the panel splits into two columns. The rows and saves stay on
 the left. On the right are the apps connected to the relay, each with the
 session time it connected; with several, the one Robot requests go to is
@@ -2327,7 +2333,7 @@ crates/app-main` needs no build flags:
 
 ```toml
 [package.metadata.idealyst.dev]
-local = true
+local = true                # the default; false runs the runtime-server sidecar
 features = ["beta"]
 debuginfo = "line-tables"   # or cargo's "line-tables-only"; "full", "none"
 dev_opt = "optimized"       # or "fast"
@@ -2371,7 +2377,8 @@ Platform filters (`--web` selects from `targets`) and behaviour flags (ports,
 stay flags and warn about nothing.
 
 A cache-affecting flag (`--features`, `--debuginfo`, `--dev-opt`, `--premint`,
-`--premint-only`, `--premint-report`, `--split`, `--no-robot`, `--local`) still
+`--premint-only`, `--premint-report`, `--split`, `--no-robot`, `--local`,
+`--runtime-server`) still
 works and wins, `--features` replacing the configured list, and warns before
 anything builds when it differs from the table, naming the cost: a separate
 directory, so a full dependency rebuild. `--no-config` turns off what the table
@@ -2525,8 +2532,8 @@ is waiting on this patch too.
 ### The server is patched in place
 
 Experimental: `idealyst dev --experimental-server-patch` turns it on alone,
-and `--experimental-build` turns it on with additive web patches. Neither
-needs `--local`. Without one of them every server save rebuilds and respawns
+and `--experimental-build` turns it on with additive web patches. Both work
+in local mode and with `--runtime-server`. Without one of them every server save rebuilds and respawns
 the server.
 
 A full-stack session's server is the app's own binary — an axum router,
@@ -2650,7 +2657,7 @@ about that mount; put the target directory on a container-local volume.
 
 Everything the session advertises to its apps — `IDEALYST_SERVER_URL`
 for a full-stack project, `IDEALYST_TEST_DRIVER` under `idealyst test`,
-the robot relay URL with `--local`, the bridge port settings, and each
+the robot relay URL in local mode, the bridge port settings, and each
 `--app-env KEY=VALUE` (or bare `--app-env KEY`, passing this process's
 value; repeatable) — reaches the app on every platform:
 
@@ -2676,10 +2683,10 @@ is booted.
 - `IDEALYST_RUNTIME_SERVER_NO_HOTPATCH=1` forces every save through the
   respawn path. Useful for A/B timing and for isolating a suspected
   patch bug.
-- `--split` on `dev --web --local` stands the web hot-patch tier down;
+- `--split` on a local `dev --web` stands the web hot-patch tier down;
   body edits rebuild and reload.
 - `--experimental-build` turns on the experimental tiers, off by
-  default: on `dev --web --local` a save that only adds items is hot
+  default: on a local `dev --web` a save that only adds items is hot
   patched instead of rebuilt ([Adding items](#adding-items)), and a
   full-stack session on arm64 macOS or Linux patches its running
   server in place
@@ -2749,7 +2756,7 @@ The whole substrate is behind one cargo feature,
   the kernel's state carry.
 
 Off by default. Two things turn it on: `idealyst dev`'s generated
-sidecar, and `idealyst dev --web --local` (the `hot-reload` framework
+sidecar, and `idealyst dev --web` in local mode (the `hot-reload` framework
 feature, which the `idealyst` entry crate forwards to the same crates plus
 `backend-web`'s patch applier) unless `--split` is given. A production
 build — `idealyst build` — carries none of it, and `runtime-macros`

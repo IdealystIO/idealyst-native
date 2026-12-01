@@ -10,7 +10,7 @@ light theme for the session.
 
 ```text
 idealyst inspect                    # the Inspector, at http://127.0.0.1:9719
-idealyst dev --web --local --inspect   # run an app and open the Inspector on it
+idealyst dev --web --inspect        # run an app and open the Inspector on it
 ```
 
 ## Who owns what
@@ -45,7 +45,7 @@ refresh and sends each front end its own snapshot.
 
 The app side is unchanged. The server speaks the same newline-JSON
 bridge protocol the MCP server and `idealyst test` use, to a native
-app's bridge or to the relay an `idealyst dev --local` app dials. A web
+app's bridge or to the relay a local-mode `idealyst dev` app dials. A web
 app dials the relay at `/__idealyst/relay` on the page's own origin
 first, then at the relay's own port, so the relay also works when the
 browser is outside the dev container (see
@@ -63,7 +63,8 @@ instead of failing on the busy port.
 the server in the dev process, or reuses one that's already running, and
 opens the page with `?app=<id>`. The id is the relay's registration file
 stem, so the page attaches as soon as the server lists the app. Without
-a relay (the relay only runs with `--local`) there's no id to name, and
+a relay (the relay only runs in local mode, so not with
+`--runtime-server`) there's no id to name, and
 the page opens on the app list.
 
 An app's id is its registration's file stem: `<name>-<pid>`, where the

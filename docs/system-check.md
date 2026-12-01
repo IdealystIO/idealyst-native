@@ -70,7 +70,7 @@ section shows its verdict as the run reaches it, and the run ends with the
 usual `[E2E-RESULT]` line, which now counts `skip` separately:
 
 ```text
-idealyst dev --macos --local crates/dev/robot-e2e/examples/conformance
+idealyst dev --macos crates/dev/robot-e2e/examples/conformance
 # … [E2E-RESULT] {"suites":7,"tests":20,"pass":20,"fail":0,"skip":0,…}
 ```
 

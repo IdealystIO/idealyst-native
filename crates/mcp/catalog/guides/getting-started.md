@@ -16,7 +16,7 @@ cd my-app
 idealyst dev
 ```
 
-`idealyst new` scaffolds a library crate plus a `.claude/mcp.json` that wires Claude Code into the project's MCP server. `idealyst dev` builds the runtime-server host binary, launches it, and serves the wasm bundle so you can see the app in a browser while the native targets stream the same wire log.
+`idealyst new` scaffolds a library crate plus a `.claude/mcp.json` that wires Claude Code into the project's MCP server. `idealyst dev` builds the app for each platform you pick and runs it there, rebuilding or hot-patching on every save; on the web it serves the wasm bundle so you can see the app in a browser. `idealyst dev --runtime-server` runs the app once in a host sidecar instead, and each platform connects to it over WebSocket.
 
 ## The minimum app
 

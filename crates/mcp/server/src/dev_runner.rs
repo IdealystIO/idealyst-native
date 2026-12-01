@@ -31,12 +31,13 @@ use std::time::{Duration, Instant, SystemTime};
 
 /// What a caller wants launched. Mirrors the subset of `idealyst dev`
 /// flags that make sense to drive from MCP: target platforms, the
-/// `--local` mode toggle, and the robot knobs.
+/// local / runtime-server mode, and the robot knobs.
 ///
 /// `#[non_exhaustive]` because it grows with the CLI's flags: build one
 /// with `DevLaunch::default()` and set the fields you need, so a new
-/// option is not a breaking change.
-#[derive(Debug, Clone, Default)]
+/// option is not a breaking change. The default is local mode, as it is
+/// for `idealyst dev` itself.
+#[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct DevLaunch {
     /// Project directory (the `dir` positional). `None` → the MCP
@@ -49,8 +50,10 @@ pub struct DevLaunch {
     pub platforms: Vec<String>,
     /// `--all`: every platform the host can build for.
     pub all: bool,
-    /// `--local`: build the app natively per platform (no runtime-server
-    /// wire). See the CLI docs for the trade-off.
+    /// `true` passes `--local`: build and run the app on each platform
+    /// (no runtime-server wire), the CLI's default. `false` passes
+    /// `--runtime-server`. Named explicitly either way, so a CLI from
+    /// before local became the default still gets local mode.
     pub local: bool,
     /// `--headless-client`: force-launch a headless Chromium at the served
     /// web URL. Dev already AUTO-launches one when the relay is active and
@@ -81,6 +84,27 @@ pub struct DevLaunch {
     pub metrics_diffs: bool,
 }
 
+impl Default for DevLaunch {
+    fn default() -> Self {
+        Self {
+            dir: None,
+            platforms: Vec::new(),
+            all: false,
+            local: true,
+            headless_client: false,
+            no_robot: false,
+            bridge_port: None,
+            screenshot_dir: None,
+            no_build: false,
+            no_watch: false,
+            experimental_build: false,
+            experimental_server_patch: false,
+            metrics: false,
+            metrics_diffs: false,
+        }
+    }
+}
+
 /// The `idealyst dev` flags `launch` asks for, after the project dir.
 fn dev_flags(launch: &DevLaunch) -> Vec<std::ffi::OsString> {
     let mut args: Vec<std::ffi::OsString> =
@@ -88,6 +112,7 @@ fn dev_flags(launch: &DevLaunch) -> Vec<std::ffi::OsString> {
     let switches = [
         (launch.all, "--all"),
         (launch.local, "--local"),
+        (!launch.local, "--runtime-server"),
         (launch.no_robot, "--no-robot"),
         (launch.headless_client, "--headless-client"),
         (launch.no_build, "--no-build"),
@@ -567,18 +592,19 @@ mod tests {
         );
         assert_eq!(
             flags(DevLaunch { metrics: true, metrics_diffs: true, ..Default::default() }),
-            ["--metrics-diffs"],
+            ["--local", "--metrics-diffs"],
             "diffs imply metrics"
         );
         assert_eq!(
             flags(DevLaunch { no_watch: true, bridge_port: Some(9000), ..Default::default() }),
-            ["--no-watch", "--bridge-port", "9000"]
+            ["--local", "--no-watch", "--bridge-port", "9000"]
         );
         assert_eq!(
             flags(DevLaunch { experimental_server_patch: true, ..Default::default() }),
-            ["--experimental-server-patch"]
+            ["--local", "--experimental-server-patch"]
         );
-        assert!(flags(DevLaunch::default()).is_empty());
+        assert_eq!(flags(DevLaunch::default()), ["--local"], "local by default, named for older CLIs");
+        assert_eq!(flags(DevLaunch { local: false, ..Default::default() }), ["--runtime-server"]);
     }
 
     #[test]

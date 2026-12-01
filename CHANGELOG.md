@@ -11,6 +11,15 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **`idealyst dev` runs in local mode by default** (`idealyst-cli` major, `mcp-server` minor).
+  Each platform builds and runs the app itself, which is what `--local` used to ask for; on web
+  the page runs the real wasm build. `--runtime-server` runs through the sidecar instead, and
+  `local = false` in `[package.metadata.idealyst.dev]` makes that the project's default.
+  `--local` is still accepted, names the default, and overrides a project's `local = false`;
+  the two flags conflict. The MCP's `run_dev` takes local mode unless told `local: false`, and
+  always names the mode to the CLI (`--local` or `--runtime-server`), so an older CLI still
+  launches local mode from it.
+
 - **Menu rows are 44 pt tall on a phone, and `Menu` can open in a bottom sheet** (`idea-ui`
   minor, `idea-ui-layout` patch). Menu rows (`MenuItem`, flyout and sheet rows) are now at least
   44 pt tall below `Md`. `Menu` takes `sheet_on_phone` (default `false`): set it and, below `Sm`,

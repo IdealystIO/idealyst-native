@@ -103,7 +103,7 @@ docs! {
         list(
             ["Overlay patch — only literals inside ", code("ui!"), " bodies changed. The running app edits its own mounted tree. No compiler; milliseconds."],
             ["Hot patch — only function bodies changed. The edited crate is rebuilt into a patch, a jump table rebinds the patched functions, and the mounted tree re-runs in place with signal values carried over. Seconds."],
-            ["Rebuild — anything that changes a file's shape (a signature, a struct, a new item). In runtime-server mode the sidecar rebuilds and restarts, and clients keep their connections and receive a fresh snapshot. With ", code("--local"), " on the web the bundle rebuilds and the page reloads."],
+            ["Rebuild — anything that changes a file's shape (a signature, a struct, a new item). In runtime-server mode the sidecar rebuilds and restarts, and clients keep their connections and receive a fresh snapshot. In local mode (the default) on the web the bundle rebuilds and the page reloads."],
         ),
         p("The hot-patch tier rests on two pieces: a jump-table function \
            dispatcher, and carrying state across a re-run of the tree."),
@@ -159,11 +159,24 @@ docs! {
            it for anything fancy: it changes what \"running the app\" means."),
     },
 
-    section(heading = "The default — runtime-server mode") {
-        p(code("idealyst dev"), " (with ", code("--web"), ", ", code("--ios"),
-          ", ", code("--android"), ", or any mix) builds one sidecar binary \
-           that runs your app's reactive runtime, and starts a WebSocket \
-           server. The CLI points every client it launches at that server — \
+    section(heading = "The default — local mode") {
+        p(code("idealyst dev"), " (with ", code("--web"), ", ",
+          code("--ios"), ", …) builds the app for each platform and runs it \
+           there, with its own watch loop. On the web the page runs the app as \
+           wasm and saves land in the same three tiers; native platforms \
+           rebuild and relaunch on every save."),
+        p("Local mode runs the real wasm build, needs no framework workspace \
+           for a sidecar build, and bypasses the wire protocol. Robot on the \
+           web, the Robot relay and the Inspector relay run in this mode."),
+    },
+
+    section(heading = "Runtime-server mode (opt-in)") {
+        p(code("idealyst dev --runtime-server"), " (with ", code("--web"), ", ",
+          code("--ios"), ", ", code("--android"), ", or any mix) builds one \
+           sidecar binary that runs your app's reactive runtime, and starts a \
+           WebSocket server. ", code("local = false"), " in the project's ",
+          code("[package.metadata.idealyst.dev]"), " makes it the project's \
+           default. The CLI points every client it launches at that server — \
            native clients get the address baked into their build — so there \
            is no network discovery and no URL to type."),
         p("Then clients connect:"),
@@ -199,17 +212,6 @@ docs! {
            snapshot."),
     },
 
-    section(heading = "Local-render mode") {
-        p(code("idealyst dev --local"), " (with ", code("--web"), ", ",
-          code("--ios"), ", …) builds the app for each platform and runs it \
-           there, with its own watch loop. On the web the page runs the app as \
-           wasm and saves land in the same three tiers; native platforms \
-           rebuild and relaunch on every save."),
-        p("Use it to run the real wasm build, when the framework workspace \
-           isn't reachable for the sidecar build, or to bypass the wire \
-           protocol."),
-    },
-
     section(heading = "What runtime-server is good for") {
         list(
             ["Cross-platform comparison. Run web, iOS, and Android clients side by side, navigate on one, watch the others follow. Useful for spotting platform-specific rendering differences in real time."],
@@ -221,7 +223,7 @@ docs! {
 
     section(heading = "What runtime-server isn't good for") {
         list(
-            ["GPU work. ", code("graphics"), " primitives don't ship over the wire. They emit a placeholder in runtime-server mode. If you're building anything with a ", code("wgpu"), " canvas, run with ", code("--local"), "."],
+            ["GPU work. ", code("graphics"), " primitives don't ship over the wire. They emit a placeholder in runtime-server mode. If you're building anything with a ", code("wgpu"), " canvas, stay in local mode (the default)."],
             ["Performance testing. Every interaction pays a WebSocket round-trip. runtime-server is for development, not perf measurement."],
             ["Production. runtime-server is a development tool. Shipping an app-as-server architecture has security implications that the current implementation doesn't address."],
         ),
@@ -328,7 +330,7 @@ docs! {
         list(
             ["The CLI turns your one-crate project into platform builds. Per-platform wrappers live in a build cache, generated on demand."],
             ["Hot reload patches a running app without restarting it. Component bodies update through a function-pointer dispatcher; the mounted tree then re-runs with signal values carried over."],
-            ["runtime-server is a dev mode where the framework runs once on your machine and thin clients connect over WebSocket. State lives in one place; every client sees it."],
+            ["runtime-server is an opt-in dev mode (", code("--runtime-server"), ") where the framework runs once on your machine and thin clients connect over WebSocket. State lives in one place; every client sees it."],
             ["Robot is the introspection layer that lets external processes drive a running app."],
             ["The MCP proxy is the bridge from MCP-speaking tools (Claude Desktop, etc.) to Robot."],
         ),

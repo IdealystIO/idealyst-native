@@ -70,6 +70,6 @@ With `"import"` the build still writes `idealyst-sw.js`, but the page doesn't re
 | | Where `idealyst-sw.js` comes from | How the page is marked |
 | --- | --- | --- |
 | `idealyst build --web` | written into the staged bundle | the staged `index.html` |
-| `idealyst dev --web --local` | written into the dev overlay (`target/idealyst/dev/web/`) and served at `/idealyst-sw.js` | injected into every served page |
+| `idealyst dev --web` (local mode) | written into the dev overlay (`target/idealyst/dev/web/`) and served at `/idealyst-sw.js` | injected into every served page |
 
 In dev, editing a contributed file (or the app's `Cargo.toml`) recomposes the worker and reloads the page.

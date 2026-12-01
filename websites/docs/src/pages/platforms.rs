@@ -86,8 +86,8 @@ pub fn page() -> Element {
             Card {
                 Typography(content = "runtime-server — App-as-Server".to_string(), kind = idea_ui::typography_kind::H2)
                 Typography(
-                    content = "runtime-server is the default mode of `idealyst dev`. Your app \
-                               runs in one sidecar process on your machine and ships a \
+                    content = "runtime-server is an opt-in mode of `idealyst dev` \
+                               (`--runtime-server`). Your app runs in one sidecar process on your machine and ships a \
                                wire-format command stream to thin clients on each platform; \
                                the sidecar owns state, clients render. Fresh clients receive \
                                a snapshot (a `SceneModel`) rather than the full command log, \

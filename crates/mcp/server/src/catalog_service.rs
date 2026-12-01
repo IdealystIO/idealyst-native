@@ -584,6 +584,10 @@ pub struct RobotScreenshotArgs {
     pub source: Option<String>,
 }
 
+fn local_by_default() -> bool {
+    true
+}
+
 /// Args for `run_dev`: launch a tracked `idealyst dev` session.
 #[derive(Debug, Default, serde::Deserialize, schemars::JsonSchema)]
 pub struct RunDevArgs {
@@ -596,8 +600,9 @@ pub struct RunDevArgs {
     /// Every platform the host can build.
     #[serde(default)]
     pub all: bool,
-    /// Native build + file-watch rebuilds (required for web Robot).
-    #[serde(default)]
+    /// Local mode: each platform builds and runs the app (required for web
+    /// Robot). Default true; false runs through the runtime-server sidecar.
+    #[serde(default = "local_by_default")]
     pub local: bool,
     /// Force a headless Chromium for web.
     #[serde(default)]
@@ -5281,7 +5286,8 @@ fn wait_for_app_timeout_message(
         return format!(
             "timed out after {secs}s: {} registered but never answered a bridge ping, so \
              it can't be driven yet. The relay is up; the app hasn't dialed in. For a WEB \
-             target, run_dev needs local=true (the relay only exists in local mode) and \
+             target, run_dev needs local mode (the default; not local=false — the relay \
+             only exists in local mode) and \
              something must load the served page — on a display-less machine dev \
              auto-launches a headless browser client (or pass headless_client=true). \
              dev_session log shows the page's progress.",
@@ -7019,8 +7025,18 @@ mod tests {
 
         let silent = wait_for_app_timeout_message("any app", 60, &["App".into()], "unused");
         assert!(silent.contains("App registered but never answered"), "{silent}");
-        assert!(silent.contains("local=true"), "{silent}");
+        assert!(silent.contains("local mode"), "{silent}");
         assert!(!silent.contains("unused"), "{silent}");
+    }
+
+    /// `run_dev` with no `local` runs local mode, the CLI's default, and asks
+    /// for the sidecar only when told `local: false`.
+    #[test]
+    fn run_dev_is_local_unless_told_otherwise() {
+        let plain: RunDevArgs = serde_json::from_str("{}").unwrap();
+        assert!(plain.local);
+        let wire: RunDevArgs = serde_json::from_str(r#"{"local": false}"#).unwrap();
+        assert!(!wire.local);
     }
 
     #[test]

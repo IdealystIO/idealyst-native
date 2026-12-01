@@ -193,18 +193,18 @@ idealyst dev --macos    # a native macOS window"##.to_string(),
                 content = "The steps on the right play one of each against this app.rs: dev \
                     starting up, then a string edit, a change inside the function, and a change to \
                     a signature, with the line dev prints for each. The patch tiers shown are the \
-                    in-page ones, which --local enables on the web.".to_string()
+                    in-page ones, which dev runs on the web by default.".to_string()
             )
             CodePanel(src = include_str!("../fiddles/getting_started/edit.rs").to_string())
 
             Callout(label = "Where the app runs during dev".to_string()) {
                 Typography(
-                    content = "By default dev runs your app() in a host process and streams what it \
-                        renders to the browser or device, so one session can drive several screens \
-                        at once. Add --local to compile the app into the target itself instead \
-                        \u{2014} the mode to use when testing a platform capability like the \
-                        camera, which then uses the device's hardware rather than your \
-                        computer's.".to_string(),
+                    content = "By default dev compiles the app into the target itself, so a \
+                        platform capability like the camera uses the device's hardware. Add \
+                        --runtime-server to run your app() in a host process instead and stream \
+                        what it renders to the browser or device, so one session can drive \
+                        several screens at once \u{2014} a capability like the camera then uses \
+                        your computer's hardware rather than the device's.".to_string(),
                     muted = true,
                 )
             }
@@ -916,7 +916,7 @@ const CREATE_STEPS: &[TermStep] = &[
 // ---- 0.3 Hot reload & the dev loop ------------------------------------------
 
 fn dev_local(_: Os, _: Targets) -> String {
-    "idealyst dev --web --local".to_string()
+    "idealyst dev --web".to_string()
 }
 
 fn edit_literal(_: Os, _: Targets) -> String {

@@ -63,7 +63,7 @@ Open the UI URL in a browser.
 
 The ticking line is the cross-platform `net::EventSource`. On the web it's the browser's `EventSource`; on iOS it's an `NSURLSession` streaming delegate; on Android it's a streaming `HttpURLConnection` read. To exercise the **native mobile arms** end-to-end:
 
-> **Use `--local`.** In the default runtime-server dev mode the reactive tree (and therefore `use_sse`) runs on the *host* sidecar, so the device's native `EventSource` never runs. `--local` builds the app natively, so `use_sse` runs on the device — which is the whole point.
+> **Stay in local mode (the default).** Local mode builds the app natively, so `use_sse` runs on the device — which is the whole point. With `--runtime-server` the reactive tree (and therefore `use_sse`) runs on the *host* sidecar, so the device's native `EventSource` never runs.
 
 **1. Start the server on your host** (same as web):
 
@@ -74,8 +74,8 @@ cargo run -p server-fn-demo --bin server --features server
 **2. Launch the app on a simulator / emulator:**
 
 ```sh
-idealyst dev --ios --local crates/api/server/examples/server-fn-demo       # iOS simulator
-idealyst dev --android --local crates/api/server/examples/server-fn-demo   # Android emulator
+idealyst dev --ios crates/api/server/examples/server-fn-demo       # iOS simulator
+idealyst dev --android crates/api/server/examples/server-fn-demo   # Android emulator
 ```
 
 The app points at the host automatically: `http://127.0.0.1:3000` on the iOS simulator (it shares the host loopback) and `http://10.0.2.2:3000` on the Android emulator (its host-loopback alias) — see `configure_server()` in `src/lib.rs`.

@@ -585,7 +585,7 @@ inside function bodies — see [`hot-reload.md`](./hot-reload.md)), or a
 rebuild. An edit the overlay refuses is NOT a rebuild by itself: it is
 still an edit inside a function body, so it falls to the hot-patch tier
 when the rest of the file's shape is unchanged and that tier is armed
-(`--local` without `--split`, or wire mode), and rebuilds otherwise.
+(local mode without `--split`, or wire mode), and rebuilds otherwise.
 "Hot patch" below means exactly that.
 
 | the edit | what happens |

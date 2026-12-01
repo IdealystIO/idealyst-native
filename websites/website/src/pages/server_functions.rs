@@ -422,7 +422,7 @@ fn cli_flow() -> Element {
                    server_bin = \"server\"      # opt the project into the full-stack flow\n\
                    \n\
                    # one command — builds wasm, runs the server bin, watches src/ for changes:\n\
-                   idealyst dev --web --local my-app";
+                   idealyst dev --web my-app";
     ui! {
         Stack(gap = StackGap::Md) {
             Typography(content = "Running it".to_string(), kind = idea_ui::typography_kind::H2)

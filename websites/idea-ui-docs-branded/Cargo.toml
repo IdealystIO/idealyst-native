@@ -4,7 +4,7 @@
 # differs. It is the worked example the design-systems guide links for
 # "how to brand idea-ui".
 #
-# Run with: `idealyst dev --web --local -p idea-ui-docs-branded`
+# Run with: `idealyst dev --web -p idea-ui-docs-branded`
 [package]
 name = "idea-ui-docs-branded"
 version = "16.0.0"

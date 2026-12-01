@@ -1124,7 +1124,7 @@ mod regression_tests {
 
     /// Regression: the runtime-server wrapper depended on
     /// `crates/sdk/client/navigators/drawer` after that crate was deleted,
-    /// so `idealyst dev --android` (runtime-server mode, the default) could
+    /// so `idealyst dev --android --runtime-server` could
     /// not build any app. Every workspace path the wrapper names must exist
     /// in this checkout.
     #[test]

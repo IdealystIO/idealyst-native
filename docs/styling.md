@@ -846,12 +846,13 @@ shared naming scheme:
    dev actually exercises; the lint covers the untested ones.
 
    The whole pipeline also runs in the dev loop: `idealyst dev --web
-   --local --premint` (or `--premint-report` / `--premint-only`)
+   --premint` (or `--premint-report` / `--premint-only`)
    re-runs the dump on every save, serves the fresh `pkg/premint.css`
    with the `<link>` spliced into the served HTML, and compiles the
    wasm with the same cfgs the deploy build gets — so guard warnings
    and po panics surface while iterating, not after a deploy. Requires
-   `--local` (runtime-server mode resolves styles server-side).
+   local mode, so it is refused with `--runtime-server` (runtime-server
+   mode resolves styles server-side).
    Composes with `dev --ssr`: the SSR wrapper builds with the same
    premint cfgs, stamps the same classes, and links `premint.css` from
    every served page.

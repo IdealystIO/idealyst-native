@@ -67,10 +67,10 @@ On every backend, key presses and mouse presses or wheel events that reach
 the app-wide key and mouse sources (`on_key`, `on_pointer`) also count,
 while those sources are installed.
 
-Under runtime-server dev, author code runs in the dev server, not on the
+Under runtime-server dev (`idealyst dev --runtime-server`), author code runs in the dev server, not on the
 device. The device's shell sends `AppToDev::UserActivity` (wire protocol
 23) whenever its count moves, and the server ticks the session's
-`user_activity()` once per message. This works the same as `--local`.
+`user_activity()` once per message. This works the same as in local mode.
 
 **Known limits.**
 - macOS: events that an AppKit tracking loop takes (an open menu, a

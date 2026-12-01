@@ -247,5 +247,5 @@ permission (`camera` declares `capabilities = ["camera"]`).
 - `cargo test -p qr --target wasm32-unknown-unknown --test web_scanner` (with
   `CHROMEDRIVER` set to a driver that matches your Chrome) runs the live scan in
   a browser, with the decode inside a real Web Worker.
-- `examples/qr-demo` (`idealyst dev --web --local`): type text to generate a
+- `examples/qr-demo` (`idealyst dev --web`): type text to generate a
   code; start the camera to scan, with the outline drawn over the frame.

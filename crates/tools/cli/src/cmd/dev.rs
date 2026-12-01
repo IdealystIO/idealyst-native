@@ -3,23 +3,23 @@
 //!
 //! Two orthogonal axes:
 //!
-//! - **Mode**: runtime-server (default) or local-render (`--local`).
-//!   - runtime-server (default): a single dev-server process runs the
+//! - **Mode**: local (default, `--local`) or runtime-server
+//!   (`--runtime-server`, or `local = false` in the project's
+//!   `[package.metadata.idealyst.dev]`).
+//!   - `--runtime-server`: a single dev-server process runs the
 //!     user's reactive runtime; every platform's client connects over a
 //!     WebSocket and renders whatever wire commands arrive. Source
 //!     changes only rebuild the dev-host binary, the navigator stack
 //!     survives, every client stays in sync. This is the hot-reload
 //!     experience — saves apply in place with state preserved.
-//!   - `--local`: each platform builds the user's `app()` for itself
+//!   - local: each platform builds the user's `app()` for itself
 //!     with a file-watcher loop. On web the page runs the app as wasm
 //!     and a save lands in one of three tiers: a literal edit inside a
 //!     `ui!` body is an overlay patch (no compiler), a function-body
 //!     edit is a wasm hot patch (seconds, page state kept), and a shape
 //!     change rebuilds the bundle and reloads the page (state reset).
-//!     Native platforms rebuild and relaunch the app on every save. Use
-//!     it to run the real wasm build, when the workspace isn't available
-//!     for the runtime-server sidecar build, or to bypass the wire
-//!     protocol entirely. `docs/hot-reload.md` has the tiers.
+//!     Native platforms rebuild and relaunch the app on every save.
+//!     `docs/hot-reload.md` has the tiers.
 //!
 //! - **Targets**: `--web`, `--ios`, `--android`, `--macos`. If none
 //!   are passed explicitly, the active set comes from `[package
@@ -362,8 +362,10 @@ pub struct Args {
     #[arg(default_value = ".")]
     pub dir: PathBuf,
 
-    /// Opt out of the runtime-server: build + run the user's `app()`
-    /// on each platform itself, with its own file-watcher loop.
+    /// Build + run the user's `app()` on each platform itself, with its
+    /// own file-watcher loop. The default mode; the flag names it
+    /// explicitly, which overrides `local = false` in the project's
+    /// `[package.metadata.idealyst.dev]`.
     ///
     /// On web the page runs the app as wasm, and each save lands in one
     /// of three tiers. A literal edit inside a `ui!` body is an overlay
@@ -371,29 +373,35 @@ pub struct Args {
     /// is a wasm hot patch: applied in seconds, with page state kept. A
     /// shape change (a signature, a struct, a new item) rebuilds the
     /// bundle and reloads the page, which resets page state. Native
-    /// platforms rebuild and relaunch the app on every save.
-    ///
-    /// The default (off) starts the runtime-server sidecar — a single
-    /// dev process holds the user's reactive tree and every platform
-    /// client connects over WebSocket. Saves land in the same three
-    /// tiers, on every platform at once.
-    ///
-    /// Use `--local` to run the real wasm build in the browser, when
-    /// the framework workspace isn't reachable for the sidecar build,
-    /// or to bypass the wire protocol. See `docs/hot-reload.md`.
-    #[arg(long)]
+    /// platforms rebuild and relaunch the app on every save. See
+    /// `docs/hot-reload.md`.
+    //
+    // Parsed, it says only whether the flag was given. `run` settles it
+    // to the session's mode before anything reads it
+    // (`apply_project_config` / `resolve_mode_unconfigured`): `true`
+    // unless `--runtime-server` or the configuration chose the sidecar.
+    #[arg(long, conflicts_with = "runtime_server")]
     pub local: bool,
+
+    /// Run through the runtime-server sidecar instead of `--local`: a
+    /// single dev process holds the user's reactive tree and every
+    /// platform client connects to it over WebSocket. Saves land in the
+    /// same three tiers as `--local`, on every platform at once.
+    /// `local = false` in `[package.metadata.idealyst.dev]` makes it the
+    /// project's default.
+    #[arg(long)]
+    pub runtime_server: bool,
 
     /// Accepted no-op alias: runtime v2 is the only runtime, so every
     /// dev session already runs on it. Kept so existing invocations,
     /// scripts, and CI files don't break (see `crate::core_mode`).
     ///
-    /// In runtime-server mode (the default) the sidecar mounts the app
+    /// In runtime-server mode the sidecar mounts the app
     /// through a per-session `World` + scene `realize`
     /// (`dev_server::sidecar::run_newcore`); the wire protocol is
     /// unchanged, so clients are identical. Saves apply in three tiers
-    /// — literal, body, shape — see `docs/hot-reload.md`. In `--local`
-    /// mode each platform wrapper boots its own `newcore` entry; on web
+    /// — literal, body, shape — see `docs/hot-reload.md`. In local
+    /// mode (the default) each platform wrapper boots its own `newcore` entry; on web
     /// the same three tiers apply, a body edit landing as a wasm hot
     /// patch with page state kept.
     #[arg(long)]
@@ -983,6 +991,7 @@ fn apply_project_config(args: &mut Args, config: &crate::dev_config::ProjectBuil
         });
     }
 
+    resolve_mode(args, config.local, flags_only, &mut differences);
     let mut flag = |on: &mut bool, name: &'static str, key: &'static str, configured: Option<bool>| {
         let configured = configured.unwrap_or(false);
         if *on && !configured {
@@ -995,7 +1004,6 @@ fn apply_project_config(args: &mut Args, config: &crate::dev_config::ProjectBuil
             }
         }
     };
-    flag(&mut args.local, "--local", "local", config.local);
     flag(&mut args.premint, "--premint", "premint", config.premint);
     flag(&mut args.premint_only, "--premint-only", "premint_only", config.premint_only);
     flag(&mut args.premint_report, "--premint-report", "premint_report", config.premint_report);
@@ -1009,6 +1017,41 @@ fn apply_project_config(args: &mut Args, config: &crate::dev_config::ProjectBuil
     Ok(differences)
 }
 
+/// Settle `args.local` from the two mode flags and the configured `local`.
+///
+/// Local is the default, so this is not the plain `flag` rule: `--local`
+/// and `--runtime-server` each name a side, and either one that disagrees
+/// with the configuration (default included) warns and wins. `--no-config`
+/// falls back to the default, and warns when the table chose the sidecar.
+fn resolve_mode(args: &mut Args, configured: Option<bool>, flags_only: bool, differences: &mut Vec<ConfigDifference>) {
+    let configured_local = configured.unwrap_or(true);
+    let (local, flag) = if args.runtime_server {
+        (false, Some("--runtime-server"))
+    } else if args.local {
+        (true, Some("--local"))
+    } else if flags_only {
+        (true, Some("--no-config"))
+    } else {
+        (configured_local, None)
+    };
+    if let Some(flag) = flag {
+        if local != configured_local {
+            differences.push(ConfigDifference {
+                flag: flag.to_string(),
+                configured: format!("local = {configured_local}"),
+                key: "local",
+            });
+        }
+    }
+    args.local = local;
+}
+
+/// `args.local` for a project with no `[package.metadata.idealyst.dev]`:
+/// local unless `--runtime-server`, with nothing to compare against.
+fn resolve_mode_unconfigured(args: &mut Args) {
+    args.local = !args.runtime_server;
+}
+
 /// The arguments of this session with every cache-affecting setting taken from
 /// the configuration alone: what a plain `idealyst dev` of the project builds,
 /// whatever flags this one was given.
@@ -1019,6 +1062,7 @@ fn configured_args(args: &Args, config: &crate::dev_config::ProjectBuildConfig) 
     configured.dev_opt = None;
     configured.features = Vec::new();
     configured.local = false;
+    configured.runtime_server = false;
     configured.premint = false;
     configured.premint_only = false;
     configured.premint_report = false;
@@ -1064,7 +1108,10 @@ pub fn run(mut args: Args) -> Result<()> {
     // defaults stand, with nothing to compare them with.
     let config_differences = match crate::dev_config::ProjectBuildConfig::load(&dir)? {
         Some(config) => apply_project_config(&mut args, &config)?,
-        None => Vec::new(),
+        None => {
+            resolve_mode_unconfigured(&mut args);
+            Vec::new()
+        }
     };
 
     // Before anything resolves a path: every target dir, wrapper root,
@@ -1082,9 +1129,10 @@ pub fn run(mut args: Args) -> Result<()> {
     // refuse the pair rather than silently ignoring the flags.
     if (args.premint || args.premint_only || args.premint_report) && !args.local {
         anyhow::bail!(
-            "--premint/--premint-only/--premint-report need `--local`: the default \
-             runtime-server dev mode resolves styles server-side, so the premint attach \
-             paths never run. Retry as `idealyst dev --web --local --premint…`."
+            "--premint/--premint-only/--premint-report need local mode: the runtime-server \
+             dev mode resolves styles server-side, so the premint attach paths never run. \
+             Retry without `--runtime-server` (or with `--local` when the project sets \
+             `local = false`)."
         );
     }
 
@@ -1341,7 +1389,7 @@ pub fn run(mut args: Args) -> Result<()> {
     }
 
 
-    // In runtime-server mode (the default), start the dev-server once
+    // In runtime-server mode, start the dev-server once
     // before launching any platform — all clients connect to the same
     // server. The host self-execs on source change so we don't need
     // to restart it.
@@ -2473,16 +2521,16 @@ fn launch_terminal(dir: &Path, args: &Args, runtime_server_port: Option<u16>) ->
 
 /// Web launcher.
 ///
-/// - runtime-server mode (default): build the wasm bundle with the
+/// - runtime-server mode: build the wasm bundle with the
 ///   `dev-hot-reload` feature, then start `web-dev-host` which serves
 ///   the bundle + reads the dev-server's port-file sentinel +
 ///   injects `window.IDEALYST_RUNTIME_SERVER_URL` into served HTML.
 ///   Source changes apply as hot-patches; the page survives saves.
-/// - `--local` mode: build the wasm bundle without `dev-hot-reload`,
-///   then serve via `dev-http::serve_static` with livereload polling.
-///   A file watcher rebuilds the bundle on source change and bumps
-///   the generation counter so the browser reloads (full page
-///   reload — state does not survive saves).
+/// - local mode (the default): build the wasm bundle without `dev-hot-reload`,
+///   then serve via `dev-http::serve_static`. A file watcher takes
+///   each save through the three tiers in the module doc: an overlay
+///   patch, a wasm hot patch with page state kept, or a rebuild that
+///   reloads the page.
 fn launch_web(
     dir: &Path,
     args: &Args,
@@ -2587,7 +2635,7 @@ fn launch_web(
                     // Not wire mode: only the full-stack dev loop stages a sidecar URL.
                     runtime_server_url: None,
                     // Unreachable with premint flags set: run() bails on
-                    // premint without --local, and this is the !local arm.
+                    // premint in runtime-server mode, and this is that arm.
                     premint: false,
                     premint_only: false,
                     premint_report: false,
@@ -5524,9 +5572,9 @@ pub(crate) fn open_url_in_browser(url: &str) {
 /// builds the staticlib (with or without the runtime-server shell feature),
 /// drops it into an Xcode bundle, and launches the simulator.
 ///
-/// Default (runtime-server) is the live path: the dev-server handles
-/// reload on source change, the iOS app re-renders automatically.
-/// `--local` builds and runs once, then rebuilds and relaunches on a
+/// In runtime-server mode the dev-server handles reload on source
+/// change and the iOS app re-renders automatically. Local mode (the
+/// default) builds and runs once, then rebuilds and relaunches on a
 /// rebuild request (the panel's `r`, the control endpoint, the MCP's
 /// `dev_session` `rebuild`) — not on every save, which would kill the app's state
 /// mid-edit ([`register_local_relauncher`]).
@@ -6004,6 +6052,7 @@ impl Args {
         Self {
             dir: self.dir.clone(),
             local: self.local,
+            runtime_server: self.runtime_server,
             web: self.web,
             premint: self.premint,
             premint_only: self.premint_only,
@@ -6220,6 +6269,7 @@ mod tests {
             ("local = true\npremint_report = true", &["--local", "--premint-report"]),
             ("local = true\nsplit = true", &["--local", "--split"]),
             ("local = true\nno_robot = true", &["--local", "--no-robot"]),
+            ("local = false", &["--runtime-server"]),
             ("", &[]),
         ];
         for (toml, flags) in cases {
@@ -6228,7 +6278,8 @@ mod tests {
             assert_eq!(differences, [], "{toml}");
             let mut argv = vec!["x", "dev"];
             argv.extend_from_slice(flags);
-            let flagged = parse_dev(&argv);
+            let mut flagged = parse_dev(&argv);
+            resolve_mode_unconfigured(&mut flagged);
             assert_eq!(web_dir(&plain), web_dir(&flagged), "`{toml}` against {flags:?}");
         }
     }
@@ -6237,11 +6288,59 @@ mod tests {
     /// the directory it had before the table existed.
     #[test]
     fn with_no_flags_and_no_configuration_the_defaults_stand() {
-        let args = parse_dev(&["x", "dev"]);
+        let mut args = parse_dev(&["x", "dev"]);
+        resolve_mode_unconfigured(&mut args);
         assert_eq!(args.debuginfo, None);
         assert_eq!(args.debuginfo_setting().unwrap(), build_web::DebugInfo::LineTables);
         assert_eq!(args.dev_opt_setting().unwrap(), build_web::DevOpt::Optimized);
-        assert!(!args.local);
+        assert!(args.local, "local is the default mode");
+    }
+
+    /// Local mode is the default, and `--runtime-server` is the way out, from
+    /// the command line or from `local = false` in the table. `--local` stays
+    /// accepted and wins over a table that chose the sidecar.
+    #[test]
+    fn local_is_the_default_and_runtime_server_opts_out() {
+        let unconfigured = |argv: &[&str]| {
+            let mut args = parse_dev(argv);
+            resolve_mode_unconfigured(&mut args);
+            args.local
+        };
+        assert!(unconfigured(&["x", "dev"]));
+        assert!(unconfigured(&["x", "dev", "--local"]), "the old opt-in spelling still parses");
+        assert!(!unconfigured(&["x", "dev", "--runtime-server"]));
+
+        let configured = |argv: &[&str], table: &str| {
+            let mut args = parse_dev(argv);
+            let differences = apply_project_config(&mut args, &config(table)).unwrap();
+            let flags: Vec<String> = differences.iter().map(|d| d.flag.clone()).collect();
+            (args.local, flags)
+        };
+        assert_eq!(configured(&["x", "dev"], ""), (true, vec![]), "a table without `local`");
+        assert_eq!(configured(&["x", "dev"], "local = false"), (false, vec![]));
+        assert_eq!(configured(&["x", "dev", "--runtime-server"], "local = false"), (false, vec![]));
+        assert_eq!(configured(&["x", "dev", "--local"], "local = true"), (true, vec![]));
+        assert_eq!(
+            configured(&["x", "dev", "--local"], "local = false"),
+            (true, vec!["--local".to_string()]),
+            "--local wins over the table, and warns",
+        );
+        assert_eq!(
+            configured(&["x", "dev", "--runtime-server"], ""),
+            (false, vec!["--runtime-server".to_string()]),
+            "--runtime-server against the default warns",
+        );
+
+        use clap::Parser;
+        #[derive(Parser)]
+        struct Both {
+            #[command(flatten)]
+            args: Args,
+        }
+        assert!(
+            Both::try_parse_from(["x", "--local", "--runtime-server"]).is_err(),
+            "the two modes conflict",
+        );
     }
 
     /// Each differing cache-affecting flag warns and still wins; a flag that
@@ -6311,10 +6410,10 @@ mod tests {
     /// The way to turn off what the table turns on: flags alone, and it says so.
     #[test]
     fn no_config_ignores_the_table_and_warns_what_that_turns_off() {
-        let table = "local = true\nfeatures = [\"beta\"]\ndebuginfo = \"full\"";
+        let table = "local = false\nfeatures = [\"beta\"]\ndebuginfo = \"full\"";
         let mut args = parse_dev(&["x", "dev", "--no-config"]);
         let differences = apply_project_config(&mut args, &config(table)).unwrap();
-        assert!(!args.local);
+        assert!(args.local, "flags alone: the default, local");
         assert!(args.features.is_empty());
         assert_eq!(args.debuginfo, None);
         let keys: Vec<&str> = differences.iter().map(|d| d.key).collect();

@@ -161,7 +161,7 @@ cargo run -p login-demo --bin server --features server
 #    src/lib.rs to the dev machine's LAN IP and join the same network.
 
 # 3. Build + run:
-idealyst dev --android --local examples/login-demo
+idealyst dev --android examples/login-demo
 ```
 
 Log in, then **kill and relaunch the app** and hit **Call protected me()** — it

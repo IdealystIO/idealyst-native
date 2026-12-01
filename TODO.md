@@ -5,7 +5,7 @@ This is a temporary list of todos so I don't forget.
 ## Open gaps
 
 - **macOS button icons** — `create_button_impl` (`crates/backend/macos/src/imp/mod.rs`) builds a real `NSButton` but ignores `leading_icon` / `trailing_icon`; NSButton's single image slot needs a custom container to composite icon + label.
-- **Remote (wire) replay of virtualizers** — `apply_create_virtualizer` in `crates/dev/client/src/lib.rs` is a stub, so a `flat_list` / virtualizer in a non-`--local` `idealyst dev` session never registers its node. Since `ac621e29` the client skips the resulting `UnknownNode` commands (logged once) instead of blanking the app, so the symptom is "the virtualized list is missing". `--local` mode is unaffected.
+- **Remote (wire) replay of virtualizers** — `apply_create_virtualizer` in `crates/dev/client/src/lib.rs` is a stub, so a `flat_list` / virtualizer in a runtime-server (`idealyst dev --runtime-server`) session never registers its node. Since `ac621e29` the client skips the resulting `UnknownNode` commands (logged once) instead of blanking the app, so the symptom is "the virtualized list is missing". Local mode is unaffected.
 
 ## A11y
 

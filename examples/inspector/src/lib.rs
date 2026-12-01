@@ -27,7 +27,7 @@
 //! ## Run it
 //!
 //! ```text
-//! idealyst dev --web --local crates/dev/robot-e2e/examples/conformance --inspect
+//! idealyst dev --web crates/dev/robot-e2e/examples/conformance --inspect
 //! #   builds + runs the target and opens the Inspector on it in the browser
 //! idealyst inspect
 //! #   just the Inspector: every running app, at http://127.0.0.1:9719

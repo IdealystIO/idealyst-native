@@ -65,7 +65,7 @@ fn build_run() -> Element {
                  artifacts per platform. The web release build content-addresses the \
                  bundle (one hash in every filename), so it deploys behind immutable \
                  caching headers as-is.".to_string(),
-                "For a project with a `server_bin`, `dev --web --local` runs the full \
+                "For a project with a `server_bin`, `dev --web` runs the full \
                  stack \u{2014} wasm bundle, API server, file watcher \u{2014} as one \
                  command on one port.".to_string(),
             ],

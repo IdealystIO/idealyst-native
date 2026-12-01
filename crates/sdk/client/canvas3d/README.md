@@ -201,4 +201,4 @@ Surface setup, the frame target and the present step come from
     WebGL2 without a browser, plus a check that every shader translates to
     GLSL ES 3.00.
 - The web WebGPU/WebGL2 setup and real input need a browser: run the demo with
-  `idealyst dev --web --local` and reload with the WebGL flag set.
+  `idealyst dev --web` and reload with the WebGL flag set.

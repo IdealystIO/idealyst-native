@@ -203,7 +203,7 @@ keyboard animation, so this is the one platform where the motion isn't the
 platform's own. The avoider's inline `transition` replaces any author
 transition on that same element.
 
-## Runtime-server dev (`idealyst dev` without `--local`)
+## Runtime-server dev (`idealyst dev --runtime-server`)
 
 The opt-in crosses the wire as
 `Command::MarkKeyboardAvoiding { node, behavior, animated }`

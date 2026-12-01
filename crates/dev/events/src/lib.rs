@@ -107,10 +107,10 @@ use serde::{Deserialize, Serialize};
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Mode {
-    /// `--local`: each target runs the app itself.
+    /// The default (`--local` names it): each target runs the app itself.
     Local,
-    /// The default: the app runs in a host-side sidecar and targets are
-    /// thin wire clients.
+    /// `--runtime-server`: the app runs in a host-side sidecar and targets
+    /// are thin wire clients.
     RuntimeServer,
 }
 
@@ -139,9 +139,9 @@ pub enum HotTier {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ServerKind {
-    /// `dev --web --local`: static files plus the livereload stream.
+    /// `dev --web` in local mode: static files plus the livereload stream.
     Livereload,
-    /// `dev --web` in runtime-server mode: static files plus the
+    /// `dev --web --runtime-server`: static files plus the
     /// sidecar's URL.
     RuntimeServerBridged,
     /// A full-stack project's own server (bundle and API). Announced

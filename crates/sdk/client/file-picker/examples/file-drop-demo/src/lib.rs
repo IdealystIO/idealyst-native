@@ -13,10 +13,10 @@
 //!
 //! ```text
 //! idealyst dev --web                              # opens a browser tab
-//! idealyst dev --macos --local                    # native AppKit window
+//! idealyst dev --macos                            # native AppKit window
 //! # or, from the repo root:
 //! idealyst dev --web crates/sdk/client/file-picker/examples/file-drop-demo
-//! idealyst dev --macos --local crates/sdk/client/file-picker/examples/file-drop-demo
+//! idealyst dev --macos crates/sdk/client/file-picker/examples/file-drop-demo
 //! ```
 //!
 //! Then drag a file from Finder / the desktop / another tab onto the dashed
