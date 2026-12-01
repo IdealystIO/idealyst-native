@@ -4220,6 +4220,9 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **`describe` and `search` find the `push` and `notifications-fcm` SDKs** (`mcp-catalog`
+  2.7.2). Both crates shipped without catalog entries; the `notifications` entry also no
+  longer says server-side push delivery is the app's job.
 - **A web recording asks for H.264 `avc3`, not `avc1`** (`media-writer` patch). On Chromium,
   `MediaRecorder` turns a bare `video/mp4` into avc1, which fixes the codec parameters once for
   the whole file. Recording a GPU surface's capture, Chrome logged `When using "avc1" for mp4
