@@ -378,11 +378,13 @@ fn active_query_is_none_while_another_screen_is_active() {
     let h = harness();
     let world = h.world.clone();
     world.enter(|| {
-        let active = runtime_world::signal("inbox");
+        let route = runtime_world::signal("inbox");
+        let active = runtime_world::signal("/inbox".to_string());
         let query = runtime_world::signal(QueryParams::new().with("tab", "a"));
-        let nav = ScreenNav { active_route: active.read_only(), route: "inbox", query: query.read_only() };
+        let nav = ScreenNav::new(route.read_only(), "inbox", query.read_only(), "/inbox".into(), active.read_only(), None);
         assert_eq!(nav.active_query().as_ref().and_then(|q| q.get("tab")), Some("a"));
-        active.set("detail");
+        route.set("detail");
+        active.set("/items/1".to_string());
         world.flush();
         assert!(nav.active_query().is_none());
     });

@@ -30,7 +30,7 @@
 use std::rc::Rc;
 
 use runtime_shared::key_input::{self as substrate, KeyListener};
-use runtime_shared::primitives::key::{AppKeyEvent, KeyOutcome};
+use runtime_shared::primitives::key::{AppKeyEvent, KeyOutcome, KeyPhase};
 
 /// Listen to every app-level key down and up for as long as the calling
 /// scope lives — a component body (until it unmounts), an effect run
@@ -43,12 +43,25 @@ use runtime_shared::primitives::key::{AppKeyEvent, KeyOutcome};
 /// `true`, so typing a `t` into any field is just typing: every
 /// `text_input` and `text_area` reports its focus there without opting in.
 ///
+/// Inside a navigator's screen, the listener hears key downs only while
+/// that screen is on show ([`ScreenNav::is_shown`](crate::prims::ScreenNav::is_shown)).
+/// Navigators keep screens alive behind the one in front, and a kept
+/// screen's `T`-for-new-task would otherwise fire alongside the visible
+/// one's. Key ups still arrive, so a listener tracking held keys sees the
+/// release of a key pressed before its screen went behind.
+///
 /// Outside any scope (e.g. a button's `on_click`) there is no lifetime to
 /// tie it to: use [`add_key_listener`] and hold the guard yourself. Calling
 /// this there logs a warning and registers nothing — mirroring the scoped
 /// timers, rather than leaking a listener for the rest of the app's life.
 pub fn on_key(handler: impl Fn(&AppKeyEvent) -> KeyOutcome + 'static) {
-    let listener = substrate::add_listener(handler);
+    // Captured at registration: the component body runs inside its
+    // screen's build, where `inject` resolves that screen.
+    let screen = runtime_world::inject::<crate::prims::ScreenNav>().filter(|n| n.active_route.is_alive());
+    let listener = substrate::add_listener(move |e| match &screen {
+        Some(screen) if e.phase == KeyPhase::Down && !screen.is_shown_untracked() => KeyOutcome::Default,
+        _ => handler(e),
+    });
     if let Err(listener) = crate::scoped_scheduling::own_in_scope(listener) {
         drop(listener);
         runtime_shared::logging::log(
@@ -61,7 +74,8 @@ pub fn on_key(handler: impl Fn(&AppKeyEvent) -> KeyOutcome + 'static) {
 
 /// Register an app-level key listener with an explicit lifetime: it stays
 /// live until the returned guard drops. The imperative counterpart of
-/// [`on_key`] for code that runs outside a scope.
+/// [`on_key`] for code that runs outside a scope. It hears every key,
+/// whichever screen is on show.
 pub fn add_key_listener(handler: impl Fn(&AppKeyEvent) -> KeyOutcome + 'static) -> KeyListener {
     substrate::add_listener(handler)
 }

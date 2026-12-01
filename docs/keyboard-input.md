@@ -39,9 +39,9 @@ fn Game() -> Element {
 
 | Item | What it does |
 | --- | --- |
-| `on_key(f)` | Listen to every key down and up while the calling component (or effect run) lives. |
+| `on_key(f)` | Listen to every key down and up while the calling component (or effect run) lives. In a navigator's screen it hears key downs only while that screen is on show (see below). |
 | `key_state()` | A `KeyState` handle: `is_down(code)`, `any_down(&[codes])`, `keys_down()`. Tracks held keys while the component lives. |
-| `add_key_listener(f) -> KeyListener` | Same as `on_key` with an explicit lifetime: the listener lives until the guard drops. Use it outside a component (e.g. from a button's `on_click`); `on_key` there registers nothing and logs a warning. |
+| `add_key_listener(f) -> KeyListener` | Same as `on_key` with an explicit lifetime: the listener lives until the guard drops, and hears every key whichever screen is on show. Use it outside a component (e.g. from a button's `on_click`); `on_key` there registers nothing and logs a warning. |
 | `text_entry_focused() -> bool` | Whether a text field holds keyboard focus, so a shortcut on a bare key can stand down while keys are typing. See below. |
 | `set_app_key_handler(Option<handler>)` | The older single-slot hook: key-downs only, one handler app-wide. Kept for existing code. |
 
@@ -50,6 +50,21 @@ listener returns `KeyOutcome::PreventDefault`. Listeners also see keys typed
 into a focused text input, so act only on the keys you care about — including
 a key the field's `on_key_down` prevented: the field doesn't type it, but the
 listeners still hear it, as a `document` listener does on the web.
+
+### Shortcuts in a screen stand down while it is behind
+
+Navigators keep screens alive that are not on show: a swap navigator keeps
+one per URL visited, a stack the screens under its top. Their components
+stay mounted, and so do their `on_key` listeners. An `on_key` registered in
+a screen therefore ignores key downs while that screen is not the one on
+show, or inside a screen that is not: with three project pages visited, `T`
+reaches only the one in front. Key ups still arrive, so a listener that
+tracks held keys sees the release of a key pressed before its screen went
+behind. An `on_key` outside any screen (an app shell around the navigator)
+hears every key.
+
+To ask the same question elsewhere, `inject::<ScreenNav>()` in the screen
+and call `is_shown()` (tracked) or `is_shown_untracked()`.
 
 ### Shortcuts on bare keys: `text_entry_focused()`
 

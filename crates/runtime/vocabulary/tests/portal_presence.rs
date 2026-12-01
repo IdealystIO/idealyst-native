@@ -36,6 +36,20 @@ fn harness() -> host_mock::Harness {
     h
 }
 
+/// The `ScreenNav` a navigator gives its `/home` screen, with `active` as
+/// the navigator's active path: the screen is on show while it reads
+/// `/home`.
+fn home_screen(active: runtime_world::Signal<String>) -> ScreenNav {
+    ScreenNav::new(
+        signal("home").read_only(),
+        "home",
+        signal(Default::default()).read_only(),
+        "/home".to_string(),
+        active.read_only(),
+        None,
+    )
+}
+
 /// Register a probe effect in the CURRENT build scope whose cleanup
 /// bumps `drops` — makes subtree teardown observable.
 fn drop_probe(drops: &Rc<Cell<usize>>) {
@@ -115,15 +129,12 @@ fn portal_mounts_children_and_releases_on_swap_out() {
 #[test]
 fn portal_visibility_tracks_screen_nav_active_route() {
     let h = harness();
-    let active = h.world.enter(|| signal("home"));
+    let active = h.world.enter(|| signal("/home".to_string()));
     let _root = h.world.enter(|| {
         // What a navigator's mount_screen will do: provide the screen's
         // nav context so portals inside the screen can follow the
         // active route.
-        provide(ScreenNav {
-            active_route: active.read_only(),
-            route: "home", query: signal(Default::default()).read_only(),
-        });
+        provide(home_screen(active));
         realize(
             &h.backend,
             &h.registry,
@@ -138,11 +149,11 @@ fn portal_visibility_tracks_screen_nav_active_route() {
         "mount applies the initial visibility: {log:?}"
     );
 
-    active.set("settings");
+    active.set("/settings".to_string());
     h.flush();
     assert_eq!(h.take_log(), ["set_portal_hidden n0 true"]);
 
-    active.set("home");
+    active.set("/home".to_string());
     h.flush();
     assert_eq!(h.take_log(), ["set_portal_hidden n0 false"]);
 }
@@ -155,7 +166,7 @@ fn portal_visibility_tracks_screen_nav_active_route() {
 fn escape_stack_skips_hidden_portals_and_drops_released_ones() {
     use runtime_vocabulary::escape_dismiss::{dismiss_topmost, has_dismissable};
     let h = harness();
-    let (active, open) = h.world.enter(|| (signal("home"), signal(true)));
+    let (active, open) = h.world.enter(|| (signal("/home".to_string()), signal(true)));
     let base_dismissed = Rc::new(Cell::new(0usize));
     let screen_dismissed = Rc::new(Cell::new(0usize));
     let (b, sd) = (base_dismissed.clone(), screen_dismissed.clone());
@@ -178,7 +189,7 @@ fn escape_stack_skips_hidden_portals_and_drops_released_ones() {
                             return text().content("closed").build();
                         }
                         // A screen's portal: hidden while "home" is not active.
-                        provide(ScreenNav { active_route: active.read_only(), route: "home", query: signal(Default::default()).read_only() });
+                        provide(home_screen(active));
                         let sd = sd.clone();
                         portal(PortalTarget::Viewport(ViewportPlacement::Center))
                             .on_dismiss(move || sd.set(sd.get() + 1))
@@ -192,12 +203,12 @@ fn escape_stack_skips_hidden_portals_and_drops_released_ones() {
     assert!(dismiss_topmost());
     assert_eq!((base_dismissed.get(), screen_dismissed.get()), (0, 1), "the topmost shown portal");
 
-    active.set("settings");
+    active.set("/settings".to_string());
     h.flush();
     assert!(dismiss_topmost());
     assert_eq!((base_dismissed.get(), screen_dismissed.get()), (1, 1), "a hidden portal is passed over");
 
-    active.set("home");
+    active.set("/home".to_string());
     open.set(false);
     h.flush();
     assert!(dismiss_topmost());
@@ -230,8 +241,8 @@ fn regression_portal_mounts_after_screen_nav_scope_is_torn_down() {
     // A navigator scope: owns `active_route` and publishes it.
     let (active, nav_scope) = h.world.enter(|| {
         runtime_world::collect_owned(|| {
-            let active = signal("home");
-            provide(ScreenNav { active_route: active.read_only(), route: "home", query: signal(Default::default()).read_only() });
+            let active = signal("/home".to_string());
+            provide(home_screen(active));
             active
         })
     });

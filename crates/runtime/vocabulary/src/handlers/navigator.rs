@@ -494,7 +494,9 @@ fn realize_screen<H: NavCaps + 'static>(
     screens: &Rc<HashMap<&'static str, NavScreenEntry>>,
     screen_path: &str,
     active_route: Signal<&'static str>,
+    active_path: Signal<String>,
     active_query: Signal<QueryParams>,
+    enclosing: Option<crate::prims::ScreenNav>,
     link_activator: &LinkActivator,
     name: &'static str,
     params: Box<dyn Any>,
@@ -523,11 +525,14 @@ fn realize_screen<H: NavCaps + 'static>(
     // wraps only the provides: everything the builder creates belongs to
     // `component_scope`'s nested collector below.
     let ((), ctx_scope) = collect_owned(|| {
-        provide(crate::prims::ScreenNav {
-            active_route: active_route.read_only(),
-            route: name,
-            query: active_query.read_only(),
-        });
+        provide(crate::prims::ScreenNav::new(
+            active_route.read_only(),
+            name,
+            active_query.read_only(),
+            screen_path.to_string(),
+            active_path.read_only(),
+            enclosing,
+        ));
         // The ambient route-link seam: a `link(route = …)` mounted in
         // THIS screen's subtree resolves to THIS navigator's dispatch —
         // push-vs-select decided by the navigator kind. Owned by the screen so a
@@ -1537,6 +1542,16 @@ fn resolve_initial(config: &NavConfig, base: &str) -> InitialResolution {
 
 /// Trailing-slash-tolerant URL key (`/docs` == `/docs/`) — the swap
 /// cache key normalizer (matches the substrate URL layer's tolerance).
+/// The screen a navigator being mounted sits in, captured at mount for
+/// every screen it will show (`ScreenNav::is_shown` asks it too). Read
+/// here, not when a later screen realizes: world context is a per-type
+/// stack, so from a driver effect `inject` returns whichever screen
+/// provided last, while during this navigator's mount it is the screen
+/// being built around it.
+fn enclosing_screen() -> Option<crate::prims::ScreenNav> {
+    runtime_world::inject::<crate::prims::ScreenNav>().filter(|n| n.active_route.is_alive())
+}
+
 fn url_key(url: &str) -> String {
     let t = url.trim_end_matches('/');
     if t.is_empty() {
@@ -1576,8 +1591,14 @@ struct SwapShared<H: NavCaps + 'static> {
     /// The route mirror, captured for `ScreenNav` provision at screen
     /// mount (the dispatch closure owns the write side).
     active_route: Signal<&'static str>,
+    /// The path mirror, captured the same way: a screen is on show while
+    /// it equals the screen's own path.
+    active_path: Signal<String>,
     /// The query mirror, captured the same way.
     active_query: Signal<QueryParams>,
+    /// The screen this navigator is mounted in, if any. See
+    /// [`enclosing_screen`].
+    enclosing: Option<crate::prims::ScreenNav>,
     /// The ambient route-link seam provided around every screen build
     /// (this navigator's `Select` dispatch). A cell because the
     /// activator closes over `dispatch`, which is built AFTER `shared`
@@ -1665,7 +1686,9 @@ impl<H: NavCaps + 'static> SwapShared<H> {
                         &self.screens,
                         &key,
                         self.active_route,
+                        self.active_path,
                         self.active_query,
+                        self.enclosing.clone(),
                         &self.activator(),
                         name,
                         params,
@@ -1766,7 +1789,9 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
         active: RefCell::new(None),
         mount_policy: prim.mount_policy,
         active_route,
+        active_path,
         active_query,
+        enclosing: enclosing_screen(),
         link_activator: RefCell::new(None),
     });
 
@@ -1959,7 +1984,9 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
         &shared.screens,
         &initial_path,
         active_route,
+        active_path,
         active_query,
+        shared.enclosing.clone(),
         &link_activator,
         initial_route,
         initial_params,
@@ -2243,6 +2270,9 @@ struct StackShared<H: NavCaps + 'static> {
     active_route: Signal<&'static str>,
     active_path: Signal<String>,
     active_query: Signal<QueryParams>,
+    /// The screen this navigator is mounted in, if any. See
+    /// [`enclosing_screen`].
+    enclosing: Option<crate::prims::ScreenNav>,
     depth: Signal<usize>,
     can_go_back: Signal<bool>,
     /// The active screen's chrome slot (see [`StackNav::screen_chrome`])
@@ -2279,7 +2309,9 @@ impl<H: NavCaps + 'static> StackShared<H> {
                     &self.screens,
                     path,
                     self.active_route,
+                    self.active_path,
                     self.active_query,
+                    self.enclosing.clone(),
                     &self.activator(),
                     name,
                     params,
@@ -2646,6 +2678,7 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
         active_route,
         active_path,
         active_query,
+        enclosing: enclosing_screen(),
         depth,
         can_go_back,
         screen_chrome,

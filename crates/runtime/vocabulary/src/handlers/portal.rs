@@ -85,8 +85,8 @@ where
         fill(handle);
     }
 
-    // Hide this portal while its owning screen isn't the active route,
-    // and show it again on return. A portal escapes its screen's view
+    // Hide this portal while its owning screen isn't on show, and show
+    // it again on return. A portal escapes its screen's view
     // tree to mount on the window, so it isn't detached when the
     // navigator swaps screens; with a persistent mount policy the
     // screen's scope (and thus this portal) also stays alive. Without
@@ -110,7 +110,10 @@ where
         let node_c = node.clone();
         let hidden_c = hidden.clone();
         let _visibility = effect(move || {
-            let hidden = nav.active_route.get() != nav.route;
+            // Not `active_route != route`: kept screens of one route
+            // (`/items/1`, `/items/2`) share the name, and a screen inside
+            // a nested navigator is hidden when the screen around it is.
+            let hidden = !nav.is_shown();
             hidden_c.set(hidden);
             backend_c.borrow_mut().set_portal_hidden(&node_c, hidden);
         });

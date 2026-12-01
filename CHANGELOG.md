@@ -11,6 +11,16 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **A screen kept behind the one on show knows it is not shown** (`runtime-vocabulary`).
+  Navigators keep visited screens alive, and several can share a route (`/items/1` behind
+  `/items/2`). `ScreenNav::is_shown()` (tracked) and `is_shown_untracked()` say whether a screen
+  is the one in front, inside a screen that is itself in front. Three things now follow it
+  instead of comparing route names: `active_query()` is `None` for a kept screen of the same
+  route; a screen's portals hide while it is behind, including inside a nested navigator
+  whose screen is behind; and an `on_key` registered in a screen ignores key downs while the
+  screen is behind (key ups still arrive). Before, every kept screen of the shown route
+  answered, so a `T` shortcut opened one dialog per project page visited. `ScreenNav` now has a
+  private field, so it can no longer be built with a struct literal; only navigators make one.
 - **`idealyst dev` runs in local mode by default** (`idealyst-cli` major, `mcp-server` minor).
   Each platform builds and runs the app itself, which is what `--local` used to ask for; on web
   the page runs the real wasm build. `--runtime-server` runs through the sidecar instead, and
