@@ -4211,6 +4211,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A web recording asks for H.264 `avc3`, not `avc1`** (`media-writer` patch). On Chromium,
+  `MediaRecorder` turns a bare `video/mp4` into avc1, which fixes the codec parameters once for
+  the whole file. Recording a GPU surface's capture, Chrome logged `When using "avc1" for mp4
+  encoding, the codec description is not supposed to change` at the start of every take, with
+  no resize in the app. The writer now asks for `video/mp4;codecs=avc3` first; it keeps the
+  parameters in the stream, so the file is still MP4 and plays the same. Browsers without
+  `avc3` fall back to `video/mp4`, then WebM, as before.
+
 - **A table group's band lines up with the rows' text under a pixel edge inset** (`idea-ui`
   patch). With `inset_x` (or `inset_left`) set to `TableInset::Px`, a `TableGroup` band's
   toggle and title sat one inset further in than the rows' text: the pixel inset padded the

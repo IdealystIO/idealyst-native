@@ -76,15 +76,23 @@ sources on different threads.
 
 `MediaRecorder`'s output container is browser-chosen. **Safari has always
 yielded real MP4; recent Chromium versions now also support `video/mp4`
-(H.264/avc1) and pick it, where older versions fell back to WebM.** The writer
-requests `video/mp4` first and falls back to `video/webm`, writing whatever the
-browser produces to the path you gave. The bytes are always a valid, playable
-file; only the container may differ from `.mp4` on a Chromium that lacks MP4
-support. This is a genuine platform constraint of the web encoder.
+(H.264) and pick it, where older versions fell back to WebM.** The writer
+requests `video/mp4;codecs=avc3` first, then bare `video/mp4`, then
+`video/webm`, writing whatever the browser produces to the path you gave. The
+bytes are always a valid, playable file; only the container may differ from
+`.mp4` on a Chromium that lacks MP4 support. This is a genuine platform constraint of the web encoder.
 
-Because Chromium now commonly encodes as H.264/avc1 — a codec that **cannot
-change resolution mid-stream** — the CPU-producer canvas-capture fallback sizes
-its `<canvas>` to the real frame dimensions *before* `captureStream()`. A bare
+`avc3` comes first because Chromium resolves bare `video/mp4` to H.264
+**avc1**, which keeps the codec parameters in the file header and cannot take a
+change of them mid-recording. A GPU surface capture can hand the encoder a first
+frame that disagrees with its initial configuration, and Chrome then logs
+`When using "avc1" for mp4 encoding, the codec description is not supposed to
+change` at the start of the take. `avc3` carries the parameters in-band, so the
+same change is legal and the file is still MP4.
+
+A browser that records MP4 without `avc3` still encodes avc1, so the
+CPU-producer canvas-capture fallback sizes its `<canvas>` to the real frame
+dimensions *before* `captureStream()`. A bare
 `<canvas>` defaults to 300×150; capturing at that size and resizing on the first
 frame would make avc1 see a mid-stream resolution change (`avc1.* … codec
 description is not supposed to change`) and corrupt the file.

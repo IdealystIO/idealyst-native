@@ -28,18 +28,19 @@
 //! # Container caveat
 //!
 //! `MediaRecorder`'s output format is browser-chosen. Safari has always yielded
-//! real MP4; recent Chromium versions now also support `video/mp4` (H.264/avc1)
+//! real MP4; recent Chromium versions now also support `video/mp4` (H.264)
 //! in `MediaRecorder` and pick it from our candidate list, where older versions
-//! fell back to WebM. We request `video/mp4` first and fall back to
-//! `video/webm`, writing whatever the browser produces to the path you gave.
+//! fell back to WebM. We request `video/mp4;codecs=avc3` first (see
+//! [`MIME_CANDIDATES`]), then bare `video/mp4`, then `video/webm`, writing
+//! whatever the browser produces to the path you gave.
 //! The bytes are always a valid, playable file; only the container may differ
 //! from `.mp4` on a Chromium that lacks MP4 support. This is a genuine platform
 //! constraint, documented in the README.
 //!
-//! Because Chromium now commonly encodes the canvas-capture fallback as
-//! H.264/avc1 — a codec that **cannot change resolution mid-stream** — the
-//! canvas MUST be sized to the real frame dimensions before `captureStream()`;
-//! see [`canvas_capture`].
+//! A browser that records MP4 without `avc3` encodes H.264/avc1 — a codec
+//! that **cannot change resolution mid-stream** — so the canvas-capture
+//! fallback MUST still size its canvas to the real frame dimensions before
+//! `captureStream()`; see [`canvas_capture`].
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -52,7 +53,20 @@ use crate::{MediaInputs, MediaWriterError, RecordConfig};
 use media_stream::Subscription;
 
 /// Candidate MIME types, best (real MP4) first.
+///
+/// `avc3` comes before bare `video/mp4` because Chromium resolves bare
+/// `video/mp4` to H.264 **avc1**, which stores the SPS/PPS once in the file
+/// header and so cannot take a change of codec description mid-recording.
+/// A native source (a GPU surface's `captureStream()`) can hand the encoder a
+/// first frame whose parameters differ from the ones it was configured with,
+/// and the recorder then logs "When using "avc1" for mp4 encoding, the codec
+/// description is not supposed to change" — once, at take start, with no
+/// resize anywhere in the app. `avc3` carries the parameter sets in-band, so
+/// the same change is legal; the container is still MP4. The listed audio
+/// codec is filled in by the browser (`avc3` + an audio track records as
+/// `avc3,opus`), so one entry serves video-only and A/V recordings.
 const MIME_CANDIDATES: &[&str] = &[
+    "video/mp4;codecs=avc3",
     "video/mp4",
     "video/webm;codecs=vp9,opus",
     "video/webm;codecs=vp8,opus",
@@ -265,8 +279,8 @@ fn pick_mime() -> Option<String> {
 ///
 /// A bare `<canvas>` is 300×150 until something sizes it. If we captured the
 /// stream at that default and let the first frame resize the canvas afterward,
-/// the captured video track would change resolution one frame in. The browser
-/// now commonly encodes this fallback as H.264/avc1 (see the module-level
+/// the captured video track would change resolution one frame in. A browser
+/// without `avc3` encodes this fallback as H.264/avc1 (see the module-level
 /// container note), and **avc1 cannot change resolution mid-stream** — Chrome
 /// logs `avc1.* … codec description is not supposed to change` and the recorded
 /// file is corrupt. So we lock the canvas to the real frame dimensions *before*
@@ -389,6 +403,25 @@ mod tests {
         // The captured track exists and carries the locked resolution.
         let tracks = combined.get_video_tracks();
         assert_eq!(tracks.length(), 1, "exactly one captured video track");
+    }
+
+    /// Regression: on a Chromium that can encode `avc3`, the recorder must ask
+    /// for it rather than bare `video/mp4`. Bare `video/mp4` resolves to avc1,
+    /// and a native surface capture whose first frame disagrees with the
+    /// encoder's initial configuration made Chrome log "codec description is
+    /// not supposed to change" at the start of every take (lumiboard, web).
+    /// The log itself isn't observable from JS, so the test pins the choice
+    /// that avoids it. Browsers without `avc3` in `MediaRecorder` (Safari)
+    /// skip the assertion and keep the plain `video/mp4` fallback.
+    #[wasm_bindgen_test]
+    fn regression_recorder_prefers_avc3_over_avc1() {
+        let avc3 = "video/mp4;codecs=avc3";
+        let (p, l) = string::abi(avc3);
+        // SAFETY: a borrowed string for the call.
+        if unsafe { js_is_type_supported(p, l) } == 0 {
+            return;
+        }
+        assert_eq!(pick_mime().as_deref(), Some(avc3));
     }
 
     /// When no frame is buffered yet, `canvas_capture` parks until the first
