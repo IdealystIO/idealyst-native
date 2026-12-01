@@ -3066,6 +3066,40 @@ fn band_content_pins_to_the_scrollers_edges() {
     });
 }
 
+/// CrewForge: with a pixel edge inset (`inset_x = Px(28)`, the page
+/// gutter), a band's toggle and title sat 28px right of the rows' text.
+/// A pixel inset pads an edge cell inline, which outranks the band cell's
+/// `row_kind: band` arm, so the band's cell kept the inset AND its lead
+/// took it too. The band's cell must hand the inset to its lead only.
+#[test]
+fn regression_band_lead_takes_a_pixel_inset_once() {
+    with_test_world(|| {
+        // header: name, role; band: its one cell; then the group's row.
+        let cells = || {
+            let g = TableGroup(TableGroupProps {
+                children: vec![row_of(vec![body_cell("Ana"), body_cell("Lead")])],
+                title: Reactive::Static("Operations".into()),
+                ..Default::default()
+            });
+            let t = Table(TableProps {
+                scroll_x: true,
+                inset_x: Reactive::Static(TableInset::Px(28.0)),
+                columns: vec![TableColumn::new("name").width(160.0), TableColumn::new("role")],
+                children: vec![row_of(vec![head_cell("Name"), head_cell("Role")]), g],
+                ..Default::default()
+            });
+            any_grid_cells(t, true, false, true).into_iter().filter(|c| !is_backdrop(c)).collect::<Vec<_>>()
+        };
+        let head = cells().into_iter().next().expect("the header's first cell");
+        assert_eq!(px_of(&rules_of(head).padding_left), Some(28.0), "the rows' text sits at the inset");
+        let band_cell = || cells().into_iter().nth(2).expect("the band's cell");
+        let band_pad = px_of(&rules_of(band_cell()).padding_left).unwrap_or(0.0);
+        let (_, parts) = band_parts(band_cell());
+        let lead_pad = px_of(&parts[0].padding_left).unwrap_or(0.0);
+        assert_eq!(band_pad + lead_pad, 28.0, "the title lines up with the rows' text (cell {band_pad} + lead {lead_pad})");
+    });
+}
+
 /// A band cell's bar and its parts (lead, spacer, actions), resolved.
 fn band_parts(band_cell: Element) -> (Rc<runtime_core::StyleRules>, Vec<Rc<runtime_core::StyleRules>>) {
     let inner = cell_content(band_cell).into_iter().next().expect("the band content");

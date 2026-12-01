@@ -1469,7 +1469,11 @@ pub fn Table(mut props: TableProps) -> Element {
     // actions column) keeps its compact padding: its width is sized for
     // its icon, and the inset would squeeze the icon out of it. The added
     // column at the leading edge takes the inset: its track grew by the
-    // difference (`lead_growth`), so its icon keeps its room.
+    // difference (`lead_growth`), so its icon keeps its room. A band's
+    // cell skips the leading side: its lead takes that inset instead
+    // (`BandLead::inset`), and a pixel inset is inline, which the band
+    // cell's `row_kind: band` arm cannot zero — the band would be padded
+    // twice.
     let inset_left = side_inset(&props.inset_left, &props.inset_x);
     let inset_right = side_inset(&props.inset_right, &props.inset_x);
     let pads = |i: &Reactive<TableInset>| !matches!(i, Reactive::Static(TableInset::None));
@@ -1486,7 +1490,7 @@ pub fn Table(mut props: TableProps) -> Element {
                     if (!first && !last) || (is_icon_cell(cell) && !added) {
                         return;
                     }
-                    if first && pads(&inset_left) {
+                    if first && pads(&inset_left) && !is_band_cell(cell) {
                         apply_edge_inset(cell, &inset_left, InsetSide::Left);
                     }
                     if last && pads(&inset_right) {
@@ -1751,6 +1755,12 @@ fn grown(base: f32, growth: Option<&Reactive<f32>>) -> Reactive<f32> {
 fn is_icon_cell(cell: &Element) -> bool {
     table::cell_application(cell)
         .is_some_and(|app| app.variants.0.get("cell_padding").map(String::as_str) == Some("icon"))
+}
+
+/// Whether a built cell is a `TableGroup` band's spanning cell.
+fn is_band_cell(cell: &Element) -> bool {
+    table::cell_application(cell)
+        .is_some_and(|app| app.variants.0.get("row_kind").map(String::as_str) == Some("band"))
 }
 
 /// Pad one side of an edge cell with the table's inset — see

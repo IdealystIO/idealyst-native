@@ -4211,6 +4211,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A table group's band lines up with the rows' text under a pixel edge inset** (`idea-ui`
+  patch). With `inset_x` (or `inset_left`) set to `TableInset::Px`, a `TableGroup` band's
+  toggle and title sat one inset further in than the rows' text: the pixel inset padded the
+  band's cell inline, which the band's own `row_kind: band` arm cannot override, and the band's
+  lead took the inset as well. The band's cell now leaves the leading inset to its lead. Token
+  insets were not affected.
+
 - **Generated wrappers build with the app workspace's debug-info settings** (`build-ios` minor,
   `build-android` patch, `build-macos` patch, `build-linux` patch, `build-windows` patch,
   `build-terminal` patch, `build-sim` patch, `build-ssr` patch). A wrapper is its own cargo
