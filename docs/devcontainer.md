@@ -221,11 +221,26 @@ robot_port = 4778
 - inside a container, the bridge listens on every interface;
 - `idealyst configure devcontainer` adds the port to `forwardPorts`,
   labelled `idealyst robot bridge`;
-- the session writes `<project>/.idealyst/robot.json`. The project
-  directory is shared with the host, so an `idealyst mcp` started in the
-  project there finds the app through this file and connects to the
-  forwarded port. You can also pass it directly with `idealyst mcp
-  --robot-port 4778`.
+- the session writes `<project>/.idealyst/robot.json`, in the app's own
+  directory. The project directory is shared with the host, so an
+  `idealyst mcp` started in that directory or below it finds the app
+  through this file and connects to the forwarded port. You can also
+  pass it directly with `idealyst mcp --robot-port 4778`.
+
+An MCP server started anywhere else, such as the workspace root of an
+app in `crates/app`, or another project, does not see that file. To
+list the app to every MCP server on the host, add it to the relay
+catalog, `~/.idealyst/relays.toml`:
+
+```toml
+[[relay]]
+app = "my app"                       # label, used when robot.json is absent
+dir = "~/code/my-project/crates/app" # the app's directory on the host
+port = 4778                          # its robot_port
+```
+
+Each scan connects to every listed port and lists the live ones, with
+`dir` as the app's `project_root`.
 
 If the port is already taken, the session warns and falls back to a
 random loopback port. The panel's header and its robot block show

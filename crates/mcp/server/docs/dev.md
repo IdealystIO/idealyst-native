@@ -12,7 +12,12 @@ Every running idealyst app, as `{ name, selector, bundle_id, project_root, bridg
 
 Apps are discovered from the per-process registration files `~/.idealyst/apps/<name>-<pid>.json` that an app's Robot bridge writes on bind. An entry disappears when the app exits: it is removed on graceful shutdown, and a stale one is pruned at scan time once `kill(pid, 0)` reports the process gone.
 
-It also lists a dev session's pinned Robot relay from `<project>/.idealyst/robot.json` in this server's working directory or above (a devcontainer's app, seen from the host through its forwarded port) while that port answers.
+It also lists a dev session's pinned Robot relay (a devcontainer's app, seen from the host through its forwarded port) while that port answers. Two sources name these relays:
+
+- the relay catalog `~/.idealyst/relays.toml`, one `[[relay]]` per app with `app` (a label), `dir` (the app's directory on the host, `~/` allowed) and `port` (its `robot_port`). Every listed relay is listed to every session, whatever its working directory, with `dir` as its `project_root`. Its name comes from `<dir>/.idealyst/robot.json` when that file names the same port, else from `app`.
+- `<project>/.idealyst/robot.json` in this server's working directory or above. This misses an app in a workspace member below the working directory (`idealyst dev crates/app` writes the file in `crates/app`), so list such an app in the catalog.
+
+A relay both sources name is listed once, from the catalog.
 
 ## run_dev
 
