@@ -1538,6 +1538,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **The Robot relay catalog** (`mcp-server` minor, `idealyst-cli` minor). `list_apps` reads
+  `~/.idealyst/relays.toml`, one `[[relay]]` per devcontainer app (`app`, `dir`, `port`), and
+  lists every live relay in it to every session on the host, with `dir` as its `project_root`.
+  It covers what `robot.json` in the MCP's working directory or above cannot: an app in a
+  workspace member below the root (`idealyst dev crates/app`), and other projects' container
+  apps. See `docs/devcontainer.md`.
+
 - **Named time zones** (`datetime` minor). `Zone::named("Europe/Paris")` and
   `zone_offset_at(name, at)` give any IANA zone's UTC offset at any instant, past rules and
   today's carried forward, from the platform's own zone database, so an app bundles no zone data

@@ -549,7 +549,7 @@ runtime-macros-parse = { path = "crates/runtime/macros-parse", version = "2.0.0"
 runtime-macros-expand = { path = "crates/runtime/macros-expand", version = "4.7.0", registry = "idealyst" }
 mcp-catalog = { path = "crates/mcp/catalog", version = "2.7.1", registry = "idealyst" }
 catalog-scan = { path = "crates/mcp/catalog-scan", version = "5.0.0", registry = "idealyst" }
-mcp-server = { path = "crates/mcp/server", version = "7.0.1", registry = "idealyst" }
+mcp-server = { path = "crates/mcp/server", version = "7.1.0", registry = "idealyst" }
 mcp-design-server = { path = "crates/mcp/design-server", version = "3.1.0", registry = "idealyst" }
 docs-macro = { path = "websites/docs-macro" }
 runtime-layout = { path = "crates/runtime/layout", version = "6.2.1", registry = "idealyst" }
@@ -815,7 +815,7 @@ swap-demo = { path = "crates/sdk/client/navigators/swap/examples/swap-demo", ver
 todo-sync-demo = { path = "crates/sdk/client/sync/examples/todo-sync-demo", version = "1.5.2", registry = "idealyst" }
 toolbar-demo = { path = "crates/sdk/client/toolbar/examples/toolbar-demo", version = "1.5.2", registry = "idealyst" }
 video-compose-demo = { path = "crates/sdk/client/video-compose/examples/video-compose-demo", version = "1.5.2", registry = "idealyst" }
-idealyst-cli = { path = "crates/tools/cli", version = "2.11.0", registry = "idealyst" }
+idealyst-cli = { path = "crates/tools/cli", version = "2.12.0", registry = "idealyst" }
 ota-publish = { path = "crates/ota/publish", version = "0.1.0", registry = "idealyst" }
 
 # Dev profile: `opt-level = "z"` works around a wasm OOB seen at
