@@ -2144,6 +2144,54 @@ pub(crate) fn web_dev_features_with(no_robot: bool, hot_patch: bool) -> Vec<Stri
     f
 }
 
+/// The first `idealyst` facade release that declares the `dev` feature
+/// [`web_dev_features`] passes as `idealyst/dev`.
+const FACADE_DEV_FEATURE_SINCE: semver::Version = semver::Version::new(6, 0, 0);
+
+/// Refuse a `--local` web dev session up front when the project's locked
+/// `idealyst` predates the `dev` feature. Without this, cargo stops the
+/// first build with a bare "does not have that feature" error that names
+/// neither the version gap nor the way out.
+///
+/// Reads the project's `Cargo.lock` rather than running `cargo metadata`:
+/// the lock already holds the resolved version, and reading it costs no
+/// resolution. No lock, or no `idealyst` in it, passes: the first build
+/// resolves and reports for itself.
+fn check_facade_has_dev_feature(dir: &Path) -> Result<()> {
+    let Some(lock) = dir.ancestors().map(|a| a.join("Cargo.lock")).find(|p| p.is_file()) else {
+        return Ok(());
+    };
+    let Ok(text) = std::fs::read_to_string(&lock) else {
+        return Ok(());
+    };
+    match facade_without_dev_feature(&text) {
+        Some(old) => anyhow::bail!(
+            "this project's idealyst {old} (locked in {}) is older than this CLI supports: \
+             `idealyst dev --web` builds with the facade's `dev` feature, which idealyst \
+             {FACADE_DEV_FEATURE_SINCE} introduced. Bump the project's idealyst to \
+             {FACADE_DEV_FEATURE_SINCE} or later, or run it with idealyst CLI 1.29 or older.",
+            lock.display(),
+        ),
+        None => Ok(()),
+    }
+}
+
+/// The locked `idealyst` version when it predates the `dev` feature, from a
+/// `Cargo.lock`'s text. A lock holding several `idealyst` versions is judged
+/// by its newest, which is the one an app built against it would name.
+fn facade_without_dev_feature(lock: &str) -> Option<semver::Version> {
+    let doc: toml::Table = lock.parse().ok()?;
+    let newest = doc
+        .get("package")?
+        .as_array()?
+        .iter()
+        .filter_map(|p| p.as_table())
+        .filter(|p| p.get("name").and_then(|n| n.as_str()) == Some("idealyst"))
+        .filter_map(|p| semver::Version::parse(p.get("version")?.as_str()?).ok())
+        .max()?;
+    (newest < FACADE_DEV_FEATURE_SINCE).then_some(newest)
+}
+
 /// Cargo features every dev web bundle is built with.
 ///
 /// `idealyst/dev` activates the Robot bridge auto-start + the MCP catalog
@@ -2445,6 +2493,11 @@ fn launch_web(
 
     let source = crate::framework_source::resolve(dir)?;
     protect_configured_web_build(dir, args, &source, runtime_server_port.is_some())?;
+    // Wire mode builds only the thin client (`wire_web_features`), which
+    // names no `idealyst/dev`.
+    if runtime_server_port.is_none() {
+        check_facade_has_dev_feature(dir)?;
+    }
 
     // Full-stack projects (those declaring a `server_bin` or a
     // standalone `server_manifest`) bypass the built-in static-file dev
@@ -6567,6 +6620,43 @@ mod tests {
         assert!(local.contains("runtime-core feature \"dev\""), "the forward reaches runtime-core: {local}");
         assert!(local.contains("runtime-core feature \"hot-reload\""), "{local}");
         resolve(wire_web_features());
+    }
+
+    /// `idealyst dev --web` on a project locked to idealyst 4.0.0 died in its
+    /// first build with cargo's bare "does not have that feature" for
+    /// `idealyst/dev`, which only exists from 6.0.0. The CLI now names the
+    /// version and the way out before building.
+    #[test]
+    fn regression_dev_web_on_a_pre_dev_feature_facade_names_the_version() {
+        let lock = |versions: &[&str]| {
+            let mut s = String::from("version = 4\n");
+            for v in versions {
+                s.push_str(&format!("\n[[package]]\nname = \"idealyst\"\nversion = \"{v}\"\n"));
+            }
+            s.push_str("\n[[package]]\nname = \"runtime-core\"\nversion = \"3.2.0\"\n");
+            s
+        };
+        assert_eq!(facade_without_dev_feature(&lock(&["4.0.0"])), Some(semver::Version::new(4, 0, 0)));
+        assert_eq!(facade_without_dev_feature(&lock(&["5.0.0"])), Some(semver::Version::new(5, 0, 0)));
+        assert_eq!(facade_without_dev_feature(&lock(&["6.0.0"])), None);
+        assert_eq!(facade_without_dev_feature(&lock(&["9.1.0"])), None);
+        assert_eq!(facade_without_dev_feature(&lock(&[])), None, "no idealyst: the build reports for itself");
+        assert_eq!(facade_without_dev_feature(&lock(&["4.0.0", "6.0.0"])), None, "judged by the newest");
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let app = dir.path().join("crates/app");
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::write(dir.path().join("Cargo.lock"), lock(&["4.0.0"])).unwrap();
+        let e = check_facade_has_dev_feature(&app).expect_err("a 4.0.0 lock is refused");
+        let msg = format!("{e:#}");
+        assert!(msg.contains("idealyst 4.0.0"), "{msg}");
+        assert!(msg.contains("6.0.0"), "{msg}");
+        assert!(msg.contains("1.29"), "{msg}");
+
+        std::fs::write(dir.path().join("Cargo.lock"), lock(&["6.0.0"])).unwrap();
+        check_facade_has_dev_feature(&app).expect("a 6.0.0 lock passes");
+        let bare = tempfile::tempdir().expect("tempdir");
+        check_facade_has_dev_feature(bare.path()).expect("no lock passes");
     }
 
     /// The overlay is a DEV capability, on BOTH sides. `idealyst build

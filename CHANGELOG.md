@@ -4219,6 +4219,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   parameters in the stream, so the file is still MP4 and plays the same. Browsers without
   `avc3` fall back to `video/mp4`, then WebM, as before.
 
+- **`idealyst dev --web` names the version gap on a project older than idealyst 6.0.0**
+  (`idealyst-cli` patch). A local web dev session builds with the facade's `dev` feature, which
+  idealyst 6.0.0 introduced, so a project locked to an older idealyst stopped in its first
+  build with cargo's bare "does not have that feature". The CLI now reads the project's
+  `Cargo.lock` first and says which idealyst it found, and that the way out is to bump it to
+  6.0.0 or later or to run CLI 1.29 or older.
+
 - **A table group's band lines up with the rows' text under a pixel edge inset** (`idea-ui`
   patch). With `inset_x` (or `inset_left`) set to `TableInset::Px`, a `TableGroup` band's
   toggle and title sat one inset further in than the rows' text: the pixel inset padded the
