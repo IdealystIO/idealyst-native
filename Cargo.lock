@@ -6610,7 +6610,7 @@ dependencies = [
 
 [[package]]
 name = "idealyst-cli"
-version = "2.12.0"
+version = "3.0.0"
 dependencies = [
  "anyhow",
  "backend-roku-transpile",
@@ -7830,7 +7830,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-catalog"
-version = "2.7.1"
+version = "2.7.2"
 dependencies = [
  "catalog-scan",
  "inventory",
@@ -7887,7 +7887,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-server"
-version = "7.1.0"
+version = "7.2.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -7967,7 +7967,7 @@ dependencies = [
 
 [[package]]
 name = "media-writer"
-version = "1.8.1"
+version = "1.8.2"
 dependencies = [
  "async-channel",
  "block2 0.5.1",
