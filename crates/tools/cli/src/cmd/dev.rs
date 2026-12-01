@@ -383,10 +383,10 @@ pub struct Args {
     #[arg(long, conflicts_with = "runtime_server")]
     pub local: bool,
 
-    /// Run through the runtime-server sidecar instead of `--local`: a
+    /// Run through the runtime-server sidecar instead of local mode: a
     /// single dev process holds the user's reactive tree and every
     /// platform client connects to it over WebSocket. Saves land in the
-    /// same three tiers as `--local`, on every platform at once.
+    /// same three tiers as local mode, on every platform at once.
     /// `local = false` in `[package.metadata.idealyst.dev]` makes it the
     /// project's default.
     #[arg(long)]
@@ -418,14 +418,14 @@ pub struct Args {
     #[arg(long)]
     pub web: bool,
 
-    /// Web + `--local` only: premint static styles on every dev rebuild —
+    /// Web, local mode only: premint static styles on every dev rebuild —
     /// the dev loop serves the same premint bundle `idealyst build --web
     /// --premint` ships (dump-emitted `pkg/premint.css`, wasm compiled
     /// with `--cfg idealyst_premint`, the stylesheet `<link>` spliced
     /// into served HTML). Use it to exercise the premint attach paths
     /// live: the minted-class guard's once-per-class console warning
-    /// fires here for any sheet the dump's crawl missed. Requires
-    /// `--local` (runtime-server mode resolves styles server-side, so
+    /// fires here for any sheet the dump's crawl missed. Not with
+    /// `--runtime-server` (runtime-server mode resolves styles server-side, so
     /// there is nothing to premint client-side). Each rebuild re-runs
     /// the native style dump. Composes with `dev --ssr`: the SSR wrapper
     /// is built with the same premint cfgs, stamps the same classes, and
@@ -433,7 +433,7 @@ pub struct Args {
     #[arg(long)]
     pub premint: bool,
 
-    /// Web + `--local` only: premint AND compile the style engine out —
+    /// Web, local mode only: premint AND compile the style engine out —
     /// the strict verification loop for `--premint-only` deploys. Any
     /// style the dump's crawl missed panics in the browser on the
     /// interaction that reaches it, exactly as the shipped po bundle
@@ -441,13 +441,13 @@ pub struct Args {
     #[arg(long)]
     pub premint_only: bool,
 
-    /// Web + `--local` only: premint and log every style that still
+    /// Web, local mode only: premint and log every style that still
     /// falls through to the live engine (`[premint-report] …` console
     /// lines). Implies `--premint`.
     #[arg(long)]
     pub premint_report: bool,
 
-    /// Web + `--local` only: how much debug info each rebuild's wasm
+    /// Web, local mode only: how much debug info each rebuild's wasm
     /// carries. `line-tables` (default) keeps panic traces mapping to
     /// source lines while dropping the DWARF for locals and types, which
     /// on a large app is most of the module — and every byte is
@@ -482,7 +482,7 @@ pub struct Args {
     #[arg(long)]
     pub no_config: bool,
 
-    /// Web + `--local` only: run the `wasm-split` pass on every rebuild,
+    /// Web, local mode only: run the `wasm-split` pass on every rebuild,
     /// the way a release build does. OFF by default: lazy loading is a
     /// deploy-time optimization, and in dev the splitter is a fixed cost
     /// per save that scales with the whole module. `#[component(lazy)]`
@@ -500,7 +500,7 @@ pub struct Args {
     /// EXPERIMENTAL hot-patch tiers, off by default. Anything a tier
     /// cannot prove safe rebuilds as it does without the flag.
     ///
-    /// - Web + `--local`: hot patch a save that only ADDS items — a new
+    /// - Web, local mode: hot patch a save that only ADDS items — a new
     ///   helper and its first call, a new `#[component]`, a type with its
     ///   impls, a name added to an import list — instead of rebuilding
     ///   every crate above the edit. Each such patch is checked from
@@ -522,8 +522,8 @@ pub struct Args {
     #[arg(long)]
     pub experimental_server_patch: bool,
 
-    /// EXPERIMENTAL: only the web half of `--experimental-build`. With
-    /// `--local`, a save that only adds items is hot patched instead of
+    /// EXPERIMENTAL: only the web half of `--experimental-build`. In
+    /// local mode, a save that only adds items is hot patched instead of
     /// rebuilt; every server save still rebuilds and respawns the server.
     #[arg(long)]
     pub experimental_web_additive: bool,
@@ -567,7 +567,7 @@ pub struct Args {
     /// Open the Inspector on this app in the browser. The Inspector server
     /// (the same one `idealyst inspect` runs) is hosted in this process for
     /// the session, unless one is already running on its port, in which
-    /// case that one is reused. With the robot relay active (`--local`) the
+    /// case that one is reused. With the robot relay active (local mode) the
     /// page opens straight on this app; otherwise it opens on the app list.
     #[arg(long)]
     pub inspect: bool,
