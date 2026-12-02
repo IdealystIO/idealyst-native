@@ -260,6 +260,6 @@ fn golden_edge_branches() {
     assert_eq!(
         css::rules_to_css(&radial),
         "background-image: radial-gradient(ellipse 106.066% 106.066% at 25% 75%, \
-         #ff0000 0%, #0000ff 100%); font-family: \"Golden Sans\""
+         #ff0000 0%, #0000ff 100%); font-family: \"Golden Sans\", system-ui, sans-serif"
     );
 }
