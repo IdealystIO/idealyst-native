@@ -100,7 +100,9 @@
 //!   others, which slide aside, and the drop calls `cb(id, to)` with its
 //!   new index among `columns`. A mouse drags once it moves a few px (a
 //!   click still sorts); a finger holds first. Frozen and icon columns
-//!   stay put and are never dropped past.
+//!   stay put and are never dropped past. A virtualized table moves its
+//!   columns the same way, scrolling sideways when the held column nears
+//!   an edge.
 //! - **Frozen columns** are inset automatically: a pinned column clears
 //!   the widths of the pinned columns between it and its edge (give each
 //!   a `width`), and only the innermost draws the frozen block's edge.
@@ -546,6 +548,7 @@ mod row_press;
 mod rows;
 mod scroller;
 mod select;
+mod virtual_column_reorder;
 mod virtual_reorder;
 mod virtual_table;
 

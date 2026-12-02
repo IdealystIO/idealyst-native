@@ -23,7 +23,8 @@
 //!
 //! Drop targets are the header cells, whose rects the drag context
 //! snapshots at drag start, so the slide never moves a target under the
-//! pointer.
+//! pointer. A virtualized table, whose cells come and go as it scrolls,
+//! does the same from geometry instead ([`super::virtual_column_reorder`]).
 
 use std::cell::RefCell;
 use std::rc::Rc;

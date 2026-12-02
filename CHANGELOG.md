@@ -1557,6 +1557,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **A virtualized `Table` moves columns by their headers** (`idea-ui` minor).
+  `Table(on_column_reorder = …)` with `virtualized = Some(…)` no longer panics: dragging a movable
+  column's header moves every mounted cell of the column with the pointer, slides the columns it
+  passes aside, scrolls sideways near either edge of the scrolling columns, and calls
+  `on_column_reorder(id, to)` on the drop, as on the built table. The held column stays mounted
+  while held (`VirtualGridHandle::keep_col_mounted`); frozen and icon columns stay put.
 - **A virtual grid can keep a column mounted** (`runtime-shared` minor, `runtime-vocabulary` minor,
   `backend-web`, `backend-macos`, `backend-ios-mobile`, `backend-android-mobile` minor,
   `host-mock`). `VirtualGridHandle::keep_col_mounted(Some(c))` keeps column `c`'s cells mounted in

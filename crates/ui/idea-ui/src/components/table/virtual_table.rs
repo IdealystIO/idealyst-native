@@ -64,7 +64,9 @@
 //! overrides), `header_cell` (a column header's own content) and `hidden`
 //! (rows folded in place, at no height).
 //! `on_reorder` adds a frozen grip column and drag-to-reorder over row
-//! indices, with autoscroll — see [`super::virtual_reorder`]. Row groups
+//! indices, with autoscroll — see [`super::virtual_reorder`].
+//! `on_column_reorder` moves a column by its header, with sideways
+//! autoscroll — see [`super::virtual_column_reorder`]. Row groups
 //! need every row mounted, so a virtualized table refuses
 //! `on_group_reorder` and children with a panic naming the prop.
 //!
@@ -90,6 +92,7 @@ use super::row_press::{row_drag_touch, row_press, RowMenu};
 use super::scroller::detach_on_cleanup;
 use super::select::{select_all_line, select_row_box_live};
 use super::styles::{TableSlotStyles, TableStyles};
+use super::virtual_column_reorder::VirtualColumnReorder;
 use super::virtual_reorder::VirtualReorder;
 use super::{
     added_column_growth, cell_text_children, select_cell_axes, side_inset, sort_indicator, CellTone, ColumnId,
@@ -488,6 +491,9 @@ struct Shared {
     /// Column `c`'s left edge in the scrollport now, for measuring a row
     /// drag from its row's corner. Set once the column widths are known.
     cell_left: RefCell<Option<Rc<dyn Fn(usize) -> f32>>>,
+    /// Column reorder (`Table(on_column_reorder = …)`). Set once the
+    /// column widths are known, before the grid mounts a cell.
+    col_reorder: RefCell<Option<Rc<VirtualColumnReorder>>>,
 }
 
 impl Shared {
@@ -568,11 +574,6 @@ pub(super) fn virtual_table(mut props: TableProps, rows: VirtualRows) -> Element
         rows.hidden.is_none() || props.on_reorder.is_none(),
         "virtualized Table: `VirtualRows::hidden` can't be combined with `on_reorder` — a drag \
          measures rows by one row height, and a folded row has none"
-    );
-    assert!(
-        props.on_column_reorder.is_none(),
-        "virtualized Table: `on_column_reorder` is not supported yet — its drag moves every cell of \
-         a column, and the grid mounts only the cells in view"
     );
     assert!(
         props.on_group_reorder.is_none(),
@@ -682,6 +683,7 @@ pub(super) fn virtual_table(mut props: TableProps, rows: VirtualRows) -> Element
         grip_on_hover: props.grip_on_hover,
         drag_from_row: props.drag_from_row,
         cell_left: RefCell::new(None),
+        col_reorder: RefCell::new(None),
     });
 
     // Column widths: live entries (a resize drag) and fixed specs keep
@@ -719,6 +721,20 @@ pub(super) fn virtual_table(mut props: TableProps, rows: VirtualRows) -> Element
             column_widths(viewport_w.get(), &specs)
         })
     };
+
+    if let Some(on_reorder) = props.on_column_reorder.clone() {
+        let cols: Vec<Option<&TableColumn>> = shared
+            .cols
+            .iter()
+            .map(|c| match c {
+                GridCol::Author(c) => Some(c),
+                GridCol::Grip | GridCol::Select => None,
+            })
+            .collect();
+        let widths: Rc<dyn Fn() -> Vec<f32>> = Rc::new(move || runtime_core::untrack(|| col_widths.get()));
+        *shared.col_reorder.borrow_mut() =
+            Some(VirtualColumnReorder::new(&cols, shared.frozen, widths, handle.clone(), on_reorder));
+    }
 
     if shared.drag_from_row {
         let (frozen, handle) = (shared.frozen, handle.clone());
@@ -838,6 +854,9 @@ pub(super) fn virtual_table(mut props: TableProps, rows: VirtualRows) -> Element
         let (shared, handle, check_end) = (shared.clone(), handle.clone(), check_end.clone());
         move |x: f32, y: f32| {
             if let Some(r) = shared.reorder.as_ref() {
+                r.scrolled(x, y);
+            }
+            if let Some(r) = shared.col_reorder.borrow().as_ref() {
                 r.scrolled(x, y);
             }
             shared.head_scrolled.set(super::rows_scrolled_under_head(y));
@@ -1102,13 +1121,18 @@ fn head_cell(shared: &Rc<Shared>, col: usize) -> Element {
     };
     let inner = cell_inner(shared, col, true);
     let anchor = column.resizable;
+    let col_reorder = shared.col_reorder.borrow().clone();
     let style = {
-        let shared = shared.clone();
+        let (shared, col_reorder) = (shared.clone(), col_reorder.clone());
         move || {
             let app = shared.inset(col, shared.frozen_axes(col, base.clone()));
             let app = super::head_edge(app, shared.head_scrolled.get());
             let app = if sortable { app.with("interactive", "on") } else { app };
-            if anchor { app.with("anchor", "on") } else { app }
+            let app = if anchor { app.with("anchor", "on") } else { app };
+            match col_reorder.as_ref() {
+                Some(r) => r.drag_arm(col, app),
+                None => app,
+            }
         }
     };
     let press = match (sortable, sort, shared.rows.on_sort.clone()) {
@@ -1119,7 +1143,26 @@ fn head_cell(shared: &Rc<Shared>, col: usize) -> Element {
         }
         _ => None,
     };
+    // A movable column's header takes the column drag beside its sort tap:
+    // both hear every event, and the tap's slop cancels it once the pointer
+    // travels far enough to start the drag.
+    let press = match col_reorder.as_ref().filter(|r| r.movable(col)) {
+        Some(r) => {
+            let drag = r.header_handler(col);
+            Some(match press {
+                Some(press) => Rc::new(move |ev: &runtime_core::TouchEvent| {
+                    let (d, p) = (drag(ev), press(ev));
+                    runtime_core::TouchResponse { consumed: d.consumed || p.consumed, claim: d.claim || p.claim }
+                }) as runtime_core::TouchHandler,
+                None => drag,
+            })
+        }
+        None => press,
+    };
     let cell_ref: Ref<ViewHandle> = Ref::new();
+    if let Some(r) = col_reorder.as_ref() {
+        r.bind_cell(col, cell_ref);
+    }
     let heading_hovered = signal(false);
     let handle = column.resizable.then(|| {
         let on_resize = shared.on_column_resize.clone();
@@ -1261,6 +1304,10 @@ fn body_cell(shared: &Rc<Shared>, col: usize, row: Memo<usize>) -> Element {
             // the hover tint (opaque), and the rows it crosses paint their
             // surface — with no background or opacity fade (see
             // `virtual_reorder`, "No fades").
+            let app = match shared.col_reorder.borrow().as_ref() {
+                Some(r) => r.drag_arm(col, app),
+                None => app,
+            };
             let Some(reorder) = shared.reorder.as_ref() else { return app };
             let app = match reorder.drag_arm(row.get()) {
                 Some("lifted") => app.with("drag", "lifted").with("row_hovered", "on"),
@@ -1273,6 +1320,9 @@ fn body_cell(shared: &Rc<Shared>, col: usize, row: Memo<usize>) -> Element {
     let cell_ref: Ref<ViewHandle> = Ref::new();
     if let Some(reorder) = shared.reorder.as_ref() {
         reorder.bind_cell(row, cell_ref);
+    }
+    if let Some(r) = shared.col_reorder.borrow().as_ref() {
+        r.bind_cell(col, cell_ref);
     }
     let here = move || runtime_core::untrack(|| row.get());
     // The grip takes the drag; the other cells of a clickable row its press.

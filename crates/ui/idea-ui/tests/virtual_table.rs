@@ -1278,3 +1278,103 @@ fn hidden_rows_refuse_on_reorder() {
         r.hidden(|_| false)
     });
 }
+
+/// A pointer event at `x` px right of the press, for a header drag.
+fn press_x(phase: runtime_core::TouchPhase, x: f32, t_ms: u64) -> runtime_core::TouchEvent {
+    runtime_core::TouchEvent {
+        id: runtime_core::TouchId(1),
+        phase,
+        position: runtime_core::TouchPoint::new(10.0 + x, 12.0),
+        window_position: runtime_core::TouchPoint::new(300.0 + x, 50.0),
+        timestamp_ns: t_ms * 1_000_000,
+        force: None,
+    }
+}
+
+impl Fixture {
+    /// The last sideways translate written to `node`.
+    fn translate_x(&self, log: &[String], node: host_mock::Node) -> Option<f32> {
+        let prefix = format!("set_animated_f32 n{node} TranslateX ");
+        log.iter().rev().find_map(|l| l.strip_prefix(&prefix)?.parse().ok())
+    }
+}
+
+/// A virtualized table with `on_column_reorder`, recording each move. Grid
+/// columns: selection (0), name (1, frozen), email (2), role (3), menu (4,
+/// frozen).
+fn column_reorderable() -> (Fixture, Rc<RefCell<Vec<(String, usize)>>>) {
+    let moves: Rc<RefCell<Vec<(String, usize)>>> = Rc::new(RefCell::new(Vec::new()));
+    let m = moves.clone();
+    let f = table(100, move |r, p| {
+        p.on_column_reorder =
+            Some(Rc::new(move |id: ColumnId, to| m.borrow_mut().push((id.as_str().to_string(), to))));
+        r.row_height(40.0)
+    });
+    host_mock::set_virtual_grid_scrollport(f.grid_node(), Scrollport::overlay(800.0, 400.0));
+    f.h.flush();
+    (f, moves)
+}
+
+/// LumiTask #78: a virtualized table refused `on_column_reorder` with a
+/// panic. Dragging a header now keeps its column mounted while held, moves
+/// every mounted cell of the column with the pointer, slides the column it
+/// passes aside by the held one's width, and reports the author index on
+/// the drop.
+#[test]
+fn regression_dragging_a_virtual_header_moves_the_column() {
+    use runtime_core::TouchPhase;
+    let (f, moves) = column_reorderable();
+    let email_w = (f.grid().col_width)(2);
+    let email_head = f.mount(2, 0);
+    let email_body = f.mount(2, 5);
+    let role_body = f.mount(3, 5);
+    let name_body = f.mount(1, 5);
+    host_mock::take_handle_log();
+    host_mock::take_animated_log();
+
+    // Press, a slop step, then far right: clamped to the run's last column.
+    f.touch(email_head, press_x(TouchPhase::Began, 0.0, 0));
+    f.touch(email_head, press_x(TouchPhase::Moved, 12.0, 16));
+    f.touch(email_head, press_x(TouchPhase::Moved, 300.0, 32));
+    let handles = host_mock::take_handle_log();
+    assert!(handles.iter().any(|l| l.starts_with("keep_col_mounted Some(2)")), "{handles:?}");
+    settle_springs();
+    let anim = host_mock::take_animated_log();
+    assert_eq!(f.translate_x(&anim, email_body), Some(300.0), "the held column follows the pointer");
+    assert_eq!(f.translate_x(&anim, email_head), Some(300.0), "its header too");
+    assert_eq!(f.translate_x(&anim, role_body), Some(-email_w), "the column it passed slides over");
+    assert_eq!(f.translate_x(&anim, name_body), None, "a frozen column never moves");
+
+    f.touch(email_head, press_x(TouchPhase::Ended, 300.0, 1_000));
+    assert_eq!(*moves.borrow(), vec![("email".to_string(), 2)], "email to author index 2, role's");
+    let handles = host_mock::take_handle_log();
+    assert!(handles.iter().any(|l| l.starts_with("keep_col_mounted None")), "{handles:?}");
+    settle_springs();
+    let anim = host_mock::take_animated_log();
+    assert_eq!(f.translate_x(&anim, role_body), Some(0.0), "every column back in its slot");
+}
+
+/// A cell of the held column mounted mid-drag (scrolled into view) takes
+/// the column's offset at once, and only movable headers take a drag.
+#[test]
+fn a_cell_mounted_mid_drag_joins_its_column_and_frozen_headers_take_no_drag() {
+    use runtime_core::TouchPhase;
+    // The bound value reaches a freshly mounted cell from a 0-delay timer.
+    host_mock::pump::install_scheduler();
+    let (f, _moves) = column_reorderable();
+    let takes_touch = |n| f.h.shared.touch_handlers.borrow().iter().any(|(m, _)| *m == n);
+    let name_head = f.mount(1, 0);
+    assert!(!takes_touch(name_head), "a frozen column's header starts no drag");
+    let email_head = f.mount(2, 0);
+    f.touch(email_head, press_x(TouchPhase::Began, 0.0, 0));
+    f.touch(email_head, press_x(TouchPhase::Moved, 12.0, 16));
+    f.touch(email_head, press_x(TouchPhase::Moved, 40.0, 32));
+    host_mock::take_animated_log();
+    let late = f.mount(2, 30);
+    // The bound value is applied once the cell's ref fills, a turn later.
+    f.h.world.enter(host_mock::pump::pump_timers);
+    f.h.flush();
+    let anim = host_mock::take_animated_log();
+    assert_eq!(f.translate_x(&anim, late), Some(40.0), "placed with its column, no spring from 0");
+    f.touch(email_head, press_x(TouchPhase::Cancelled, 40.0, 100));
+}
