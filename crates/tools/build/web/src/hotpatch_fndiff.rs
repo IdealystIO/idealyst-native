@@ -30,11 +30,14 @@
 //!
 //! A patch does not write to the page's `__indirect_function_table`: its jump
 //! table is a map only `dev_hot::call` reads, and only a component's
-//! `__<Name>_hot_impl` is called that way. Every other call in base code,
-//! direct or through a vtable or `fn` pointer, runs the base's copy. So an
-//! unchanged function that calls a changed one, takes its address, or refers
-//! to a vtable holding it must be redirected too, up to the component whose
-//! rebuild reaches it ([`plan`]). A closure built by base code that outlives
+//! `__<Name>_hot_impl` and the app root (`glue::__hot_root`) are called that
+//! way. Every other call in base code, direct or through a vtable or `fn`
+//! pointer, runs the base's copy. So an unchanged function that calls a
+//! changed one, takes its address, or refers to a vtable holding it must be
+//! redirected too, up to the component or root whose rebuild reaches it
+//! ([`plan`]). A changed function some path reaches from neither is an
+//! escape ([`RedirectPlan::escapes`]): the patch could not make the page run
+//! it there, so the build rebuilds instead. A closure built by base code that outlives
 //! the rebuild keeps its base body, which is why the slots are not simply
 //! overwritten: a new body could read an old instance whose
 //! captures have a different layout.
@@ -75,6 +78,10 @@ pub struct CrateFns {
     pub data_data_of: Vec<(String, String)>,
     /// What each object file defines and needs, for [`keep_objects`].
     pub objects: Vec<ObjectFacts>,
+    /// The constructors the crate's objects declare (`__ctor` from
+    /// `ctor`, a `web_glue::import!` registration): the page runs a patch's
+    /// own when it loads it, so a changed one runs without any redirect.
+    pub ctors: std::collections::BTreeSet<String>,
 }
 
 /// One object file of a crate's replay, as the link sees it.
@@ -137,6 +144,7 @@ impl CrateFns {
         self.data_addr_of.extend(other.data_addr_of);
         self.data_data_of.extend(other.data_data_of);
         self.objects.extend(other.objects);
+        self.ctors.extend(other.ctors);
     }
 }
 
@@ -199,18 +207,60 @@ pub struct RedirectPlan {
     pub slotted: BTreeSet<String>,
     /// How many functions differ from the base.
     pub changed: usize,
+    /// Changed functions the patch cannot make the page run, each with the
+    /// function its callers top out at: `(changed, top)`. A redirect only
+    /// takes effect where the page calls through `dev_hot::call`, which is a
+    /// component's hot impl or a hot entry (`is_entry`). A changed function
+    /// with a chain of callers that reaches neither, ending at a function
+    /// nothing in the patch calls (the app root, called from outside), runs
+    /// its base body on that path however the table is set. A patch with
+    /// any of these must rebuild instead.
+    pub escapes: Vec<(String, String)>,
 }
 
 /// The plan for a patch of these crates: each crate's facts now, beside
 /// its baseline. `None` when any crate has no baseline — nothing can be
 /// proven unchanged there, so every function is redirected.
 pub fn plan(crates: &[(&CrateFns, Option<&CrateFns>)]) -> Option<RedirectPlan> {
+    plan_with(crates, &|_| false, &|_| true, &|_| true)
+}
+
+/// [`plan`], with `is_entry` naming functions the page calls through
+/// `dev_hot::call` besides components' hot impls (the app root, when the
+/// boot path calls it that way), and `is_own` the functions an escape is
+/// looked for from: those the patched crates' source defines, not a
+/// dependency's generic instantiated here, whose digest can differ with no
+/// edit. `escapes_at` says whether a function nothing in the patch calls
+/// counts as an escape when a path tops out there: a plain function (the
+/// app root, a boot function) does; a trait method the framework dispatches
+/// to (`<T as BuildElement>::build`, `<T as OverlayProps>::overlay_build`)
+/// is macro glue that only an edit changing the component's shape changes,
+/// and such an edit rebuilds anyway, while codegen shuffles it on unrelated
+/// saves.
+pub fn plan_with(
+    crates: &[(&CrateFns, Option<&CrateFns>)],
+    is_entry: &dyn Fn(&str) -> bool,
+    is_own: &dyn Fn(&str) -> bool,
+    escapes_at: &dyn Fn(&str) -> bool,
+) -> Option<RedirectPlan> {
     let mut changed: HashSet<&str> = HashSet::new();
+    // Changed functions the base has: a function new to the base is in no
+    // running code path yet, so it cannot be stuck on an old body.
+    let mut changed_existing: Vec<&str> = Vec::new();
     for (now, baseline) in crates {
         let baseline = (*baseline)?;
         for (name, facts) in &now.fns {
-            if baseline.fns.get(name).map(|b| b.digest) != Some(facts.digest) {
-                changed.insert(name.as_str());
+            match baseline.fns.get(name).map(|b| b.digest) {
+                Some(d) if d == facts.digest => {}
+                Some(_) => {
+                    changed.insert(name.as_str());
+                    if is_own(name) {
+                        changed_existing.push(name.as_str());
+                    }
+                }
+                None => {
+                    changed.insert(name.as_str());
+                }
             }
         }
     }
@@ -264,6 +314,46 @@ pub fn plan(crates: &[(&CrateFns, Option<&CrateFns>)]) -> Option<RedirectPlan> {
         }
     }
 
+    // Upward from each changed function, stopping at what the page calls
+    // through `dev_hot::call`: every path must end at one of those. The
+    // walk above goes PAST a hot impl on purpose (its wrapper is
+    // redirected too), so this one is separate.
+    let up = |f: &str| -> Vec<&str> {
+        let mut out: Vec<&str> = callers.get(f).cloned().unwrap_or_default();
+        out.extend(takers.get(f).into_iter().flatten().copied());
+        let mut holders: Vec<&str> = data_holders_of_fn.get(f).cloned().unwrap_or_default();
+        let mut seen: HashSet<&str> = HashSet::new();
+        while let Some(data) = holders.pop() {
+            if seen.insert(data) {
+                out.extend(data_readers.get(data).into_iter().flatten().copied());
+                holders.extend(data_holders_of_data.get(data).into_iter().flatten().copied());
+            }
+        }
+        out
+    };
+    // A constructor runs when the page loads the patch: an entry too.
+    let ctors: HashSet<&str> = crates.iter().flat_map(|(now, _)| now.ctors.iter().map(String::as_str)).collect();
+    let mut escapes: Vec<(String, String)> = Vec::new();
+    changed_existing.sort_unstable();
+    for start in changed_existing {
+        let mut seen: HashSet<&str> = HashSet::new();
+        let mut stack = vec![start];
+        while let Some(f) = stack.pop() {
+            if !seen.insert(f) || is_hot_impl(f) || is_entry(f) || ctors.contains(f) {
+                continue;
+            }
+            let above = up(f);
+            if above.is_empty() {
+                if escapes_at(f) {
+                    escapes.push((start.to_string(), f.to_string()));
+                    break;
+                }
+                continue;
+            }
+            stack.extend(above);
+        }
+    }
+
     let mut slotted = BTreeSet::new();
     for (now, _) in crates {
         for facts in now.fns.values() {
@@ -287,7 +377,7 @@ pub fn plan(crates: &[(&CrateFns, Option<&CrateFns>)]) -> Option<RedirectPlan> {
             }
         }
     }
-    Some(RedirectPlan { redirect, roots, slotted, changed: changed.len() })
+    Some(RedirectPlan { redirect, roots, slotted, changed: changed.len(), escapes })
 }
 
 /// Whether `symbol` is a non-generic component's `__<Name>_hot_impl` itself
@@ -332,6 +422,7 @@ pub fn analyze_object(bytes: &[u8]) -> Result<CrateFns> {
     let mut code_section = None;
     let mut data_section = None;
     let mut has_init = false;
+    let mut init_symbols: Vec<u32> = Vec::new();
 
     for payload in Parser::new(0).parse_all(bytes) {
         let payload = payload?;
@@ -384,7 +475,10 @@ pub fn analyze_object(bytes: &[u8]) -> Result<CrateFns> {
                     let table = match sub? {
                         wasmparser::Linking::SymbolTable(table) => table,
                         wasmparser::Linking::InitFuncs(funcs) => {
-                            has_init |= funcs.into_iter().next().is_some();
+                            for f in funcs {
+                                init_symbols.push(f?.symbol_index);
+                            }
+                            has_init |= !init_symbols.is_empty();
                             continue;
                         }
                         _ => continue,
@@ -507,6 +601,11 @@ pub fn analyze_object(bytes: &[u8]) -> Result<CrateFns> {
     }
 
     let mut out = CrateFns::default();
+    for i in &init_symbols {
+        if let Some(Sym::Func { name: Some(n), .. }) = symbols.get(*i as usize) {
+            out.ctors.insert(n.clone());
+        }
+    }
     let mut facts = ObjectFacts { init: has_init, ..ObjectFacts::default() };
     for s in &symbols {
         match s {
@@ -740,6 +839,87 @@ use core::hint::black_box;
 
     fn name<'a>(c: &'a CrateFns, part: &str) -> &'a str {
         c.fns.keys().find(|k| k.contains(part)).unwrap_or_else(|| panic!("no {part} in {:?}", c.fns.keys()))
+    }
+
+    const ROOTED: &str = r#"
+use core::hint::black_box;
+#[inline(never)] pub fn boot_line(i: usize) -> u8 { black_box("boot1").as_bytes()[i % 5] }
+#[inline(never)] pub fn boot_app(i: usize) -> u32 { black_box(boot_line(i)) as u32 }
+#[inline(never)] pub fn app(i: usize) -> u32 { black_box(boot_app(i)) + 1 }
+#[inline(never)] pub fn row_line(i: usize) -> u8 { black_box("row01").as_bytes()[i % 5] }
+#[allow(non_snake_case)]
+#[inline(never)] pub fn __Row_hot_impl(i: usize) -> u32 { black_box(row_line(i)) as u32 }
+#[allow(non_snake_case)]
+#[inline(never)] pub fn Row(i: usize) -> u32 { let f: fn(usize) -> u32 = __Row_hot_impl; black_box(f)(i) }
+#[inline(never)] pub fn mount(i: usize) -> u32 { black_box(Row(i)) + black_box(app(i)) }
+"#;
+
+    /// Regression (lumiboard): an edit in a plain function reached from the
+    /// app root by direct calls patched "N functions redirected" and the page
+    /// kept running the old body, because nothing on its path is called
+    /// through `dev_hot::call`. The plan names it, with the function its
+    /// callers top out at, so the build rebuilds instead.
+    #[test]
+    fn regression_an_edit_reached_only_from_the_root_escapes() {
+        let base = compile(ROOTED);
+        let now = compile(&ROOTED.replace("\"boot1\"", "\"boot2\""));
+        let p = plan(&[(&now, Some(&base))]).unwrap();
+        let (line, mount) = (name(&now, "9boot_line"), name(&now, "5mount"));
+        assert_eq!(p.escapes, vec![(line.to_string(), mount.to_string())], "{p:?}");
+
+        // Naming the root an entry (the boot path calls it through
+        // `dev_hot::call`): the chain ends there, nothing escapes.
+        let root = name(&now, "3app").to_string();
+        let p = plan_with(&[(&now, Some(&base))], &|f| f == root, &|_| true, &|_| true).unwrap();
+        assert!(p.escapes.is_empty(), "{p:?}");
+    }
+
+    /// An edit only a component's hot impl reaches stops there: the rebuild
+    /// of that component runs it. Its wrapper's callers (up to the root)
+    /// are not consulted.
+    #[test]
+    fn an_edit_under_a_hot_impl_does_not_escape() {
+        let base = compile(ROOTED);
+        let now = compile(&ROOTED.replace("\"row01\"", "\"row02\""));
+        let p = plan(&[(&now, Some(&base))]).unwrap();
+        assert!(p.changed > 0 && p.escapes.is_empty(), "{p:?}");
+    }
+
+    /// A constructor runs when the page loads the patch, so a changed one
+    /// is reached without a redirect (a `web_glue::import!` added to a body
+    /// changes the crate's registration constructor).
+    #[test]
+    fn a_changed_constructor_does_not_escape() {
+        const CTOR: &str = r#"
+#[used]
+#[link_section = ".init_array"]
+static INIT: extern "C" fn() = init;
+#[no_mangle]
+pub extern "C" fn init() { core::hint::black_box("ctor1"); }
+"#;
+        let base = compile(CTOR);
+        let now = compile(&CTOR.replace("ctor1", "ctor2"));
+        assert!(now.ctors.iter().any(|c| c == "init"), "the init function is recorded: {:?}", now.ctors);
+        let p = plan(&[(&now, Some(&base))]).unwrap();
+        assert!(p.changed > 0, "{p:?}");
+        assert!(p.escapes.is_empty(), "{p:?}");
+    }
+
+    /// A function new to the base is on no running path: an addition nothing
+    /// calls yet never starts an escape. (Adding it can renumber the
+    /// anonymous literals other functions use, which makes THEM differ; with
+    /// the root an entry those reach it and do not escape either.)
+    #[test]
+    fn a_new_uncalled_function_does_not_escape() {
+        let base = compile(ROOTED);
+        let now = compile(&format!("{ROOTED}\n#[inline(never)] pub fn added(x: u32) -> u32 {{ x ^ 9 }}\n"));
+        let added = name(&now, "5added").to_string();
+        let p = plan(&[(&now, Some(&base))]).unwrap();
+        assert!(!p.escapes.iter().any(|(start, _)| *start == added), "{p:?}");
+        let root = name(&now, "3app").to_string();
+        let mount = name(&now, "5mount").to_string();
+        let p = plan_with(&[(&now, Some(&base))], &|f| f == root || f == mount, &|_| true, &|_| true).unwrap();
+        assert!(p.escapes.is_empty(), "{p:?}");
     }
 
     /// Against real rustc output. The same source digests the same; a

@@ -919,10 +919,40 @@ impl WasmPatchBuilder {
             });
         }
 
+        // A changed function some path of the page reaches only through
+        // plain calls from outside the patch (the app root, when the boot
+        // path does not call it through `dev_hot`) would keep running its
+        // base body there, with the patch reported as applied. Rebuild.
+        if let Some((changed, top)) = plan.as_ref().and_then(|t| t.plan.escapes.first()) {
+            let readable = |s: &str| {
+                rustc_demangle::try_demangle(s).map(|d| format!("{d:#}")).unwrap_or_else(|_| s.to_string())
+            };
+            bail!(
+                "`{}` changed, and it runs on a path from `{}`, which nothing re-runs through the hot \
+                 patch table (not a `#[component]`, not the app root's hot entry): a patch would leave \
+                 the page running its old body there",
+                readable(changed),
+                readable(top),
+            );
+        }
+
         // The trimmed patch first; the whole one whenever the trimmed one
-        // cannot be shown to redirect everything it must.
+        // cannot be shown to redirect everything it must. Either way the
+        // plan's hot entries are exported and slotted.
+        let entries: Vec<String> = match &plan {
+            Some(t) => t.entries.clone(),
+            // Untrimmed: every function the patch takes the address of is
+            // redirected, and the root (whose address it does not take)
+            // has to be too, or this patch's table, which replaces the
+            // page's, drops the root an earlier patch redirected.
+            None => {
+                let app = self.crate_name.replace('-', "_");
+                let has_app = per_crate.iter().any(|(k, _)| k.crate_name.replace('-', "_") == app);
+                self.root_symbol().filter(|_| has_app).into_iter().collect()
+            }
+        };
         let trimmed = match &plan {
-            Some(plan) => match self.assemble(&objects, serial, Some(plan), &paired, &checkpoint, &mut timings) {
+            Some(plan) => match self.assemble(&objects, serial, Some(plan), &entries, &paired, &checkpoint, &mut timings) {
                 Ok(Some(done)) => Some(done),
                 Ok(None) => None,
                 Err(e) if e.is::<replay::Cancelled>() => return Err(e),
@@ -939,7 +969,7 @@ impl WasmPatchBuilder {
         let (resolved, jump_table) = match trimmed {
             Some(done) => done,
             None => self
-                .assemble(&objects, serial, None, &paired, &checkpoint, &mut timings)?
+                .assemble(&objects, serial, None, &entries, &paired, &checkpoint, &mut timings)?
                 .expect("an untrimmed patch always pairs or fails"),
         };
 
@@ -1164,9 +1194,89 @@ impl WasmPatchBuilder {
             .zip(&nows)
             .map(|((krate, _), now)| (now.as_ref(), baselines.get(&krate.crate_name).map(|(_, b)| b.as_ref())))
             .collect();
-        let plan = crate::hotpatch_fndiff::plan(&pairs)?;
+        // The app root is a hot entry when the base boots through
+        // `glue::__hot_root`: the page then calls it through `dev_hot`,
+        // like a component's hot impl.
+        let root = self.root_symbol();
+        // `scene_app` is the runtime-server / native seam (what a sidecar
+        // calls); the web boot never calls it, so a path that tops out there
+        // does not run on the page and is no escape.
+        let scene = self.app_fn(per_crate, &nows, "scene_app");
+        // Escapes are looked for from functions the patched crates' own
+        // source defines (`my_app::…`, `<my_app::T as Trait>::…`, a framework
+        // generic over one of their closures). A framework generic over
+        // framework types (`runtime_world::typed::<String>`) instantiated
+        // here can digest differently from its baseline without any edit
+        // (anonymous literals renumber); it is not code the save changed.
+        let own: Vec<String> = per_crate.iter().map(|(k, _)| format!("{}::", k.crate_name.replace('-', "_"))).collect();
+        let is_own = |f: &str| {
+            rustc_demangle::try_demangle(f)
+                .map(|d| {
+                    let d = format!("{d:#}");
+                    own.iter().any(|c| d.contains(c.as_str()))
+                })
+                .unwrap_or(true)
+        };
+        // A path counts as an escape only when it tops out at a plain
+        // function (`my_app::app`, a boot fn), not at a method the framework
+        // dispatches to (`<T as Trait>::…`, `<T>::…`): see `plan_with`.
+        let plain_fn = |f: &str| {
+            rustc_demangle::try_demangle(f).map(|d| !format!("{d:#}").starts_with('<')).unwrap_or(false)
+        };
+        let mut plan = crate::hotpatch_fndiff::plan_with(
+            &pairs,
+            &|f| root.as_deref() == Some(f) || scene.as_deref() == Some(f),
+            &is_own,
+            &plain_fn,
+        )?;
         drop(pairs);
-        Some(Trim { plan, crates: nows })
+        // Nothing in the patch takes the root's address, so the link gives
+        // it no table slot of its own: export it, and the page installs it
+        // in one (`Plan::entries`).
+        let mut entries = Vec::new();
+        if let Some(root) = root {
+            if plan.redirect.contains(&root) && !plan.slotted.contains(&root) && self.has_base_slot(&root) {
+                plan.roots.insert(root.clone());
+                entries.push(root);
+            }
+        }
+        Some(Trim { plan, crates: nows, entries })
+    }
+
+    /// The app root's symbol, when the base boots it through
+    /// `glue::__hot_root` (what `idealyst::entry!` emits): that function's
+    /// instantiation in the base is named after the root
+    /// (`__hot_root::<my_app::app>`, re-exports resolved), and the root's
+    /// own symbol is the base function of that path. The patch defines it
+    /// under the same name. An app booted another way has no hot root: a
+    /// change only it reaches escapes, and the patch rebuilds.
+    fn root_symbol(&self) -> Option<String> {
+        let demangled = |k: &str| rustc_demangle::try_demangle(k).ok().map(|d| format!("{d:#}"));
+        let path = self.base_slots.keys().filter(|k| k.contains("__hot_root")).find_map(|k| {
+            let d = demangled(k)?;
+            let (_, args) = d.split_once("__hot_root::<")?;
+            Some(args.strip_suffix('>')?.to_string())
+        })?;
+        self.base_slots.keys().find(|k| demangled(k).as_deref() == Some(path.as_str())).cloned()
+    }
+
+    /// The app crate's function named `name`, wherever in the crate it is
+    /// defined (a re-export moves its path), by mangled symbol.
+    fn app_fn(&self, per_crate: &[(&PatchCrate, Vec<PathBuf>)], nows: &[Arc<CrateFns>], name: &str) -> Option<String> {
+        // `crate_name` is the package's name, which may have hyphens; the
+        // crate (and every symbol path in it) has underscores.
+        let krate = self.crate_name.replace('-', "_");
+        let (prefix, suffix) = (format!("{krate}::"), format!("::{name}"));
+        let (_, now) = per_crate.iter().zip(nows).find(|((k, _), _)| k.crate_name.replace('-', "_") == krate)?;
+        now.fns
+            .keys()
+            .find(|k| {
+                rustc_demangle::try_demangle(k).is_ok_and(|d| {
+                    let d = format!("{d:#}");
+                    d.starts_with(&prefix) && d.ends_with(&suffix) && !d.contains('<') && !d.contains('{')
+                })
+            })
+            .cloned()
     }
 
     /// Give `krate` a baseline from this patch's own replay of it, when
@@ -1213,11 +1323,13 @@ impl WasmPatchBuilder {
     /// kept), or nothing pairs at all. Without a
     /// plan, everything, as before digests. Each step goes to `steps` as
     /// it ends, an untrusted result's included.
+    #[allow(clippy::too_many_arguments)]
     fn assemble(
         &self,
         objects: &[PathBuf],
         serial: u64,
         plan: Option<&Trim>,
+        entries: &[String],
         paired: &BTreeSet<String>,
         checkpoint: &dyn Fn() -> Result<()>,
         steps: &mut Steps<'_>,
@@ -1239,7 +1351,7 @@ impl WasmPatchBuilder {
         let _ = std::fs::remove_dir_all(&bound_dir);
         let objects = &crate::hotpatch_statics::bind(objects, &self.base.statics, &bound_dir)
             .context("binding the patch's statics to the running module's")?[..];
-        self.link(objects, &linked)?;
+        self.link(objects, &linked, entries)?;
         let _ = std::fs::remove_dir_all(&bound_dir);
         steps.push("link", started.elapsed());
         if let Err(e) = checkpoint() {
@@ -1256,7 +1368,16 @@ impl WasmPatchBuilder {
         let _ = std::fs::remove_file(&linked);
         // Read, not rewritten: the page supplies each import as the plan
         // appended here says (see `hotpatch_prepare`).
-        let resolved = crate::hotpatch_prepare::prepare(&raw, &self.base)?.wasm;
+        // Each hot entry by its base slot: the page puts the export in a
+        // fresh slot and redirects that one to it.
+        let slotted_entries: Vec<(u32, String)> = entries
+            .iter()
+            .filter_map(|name| {
+                let slot = self.base_slots.get(name).or_else(|| self.aliases.get(name).and_then(|c| self.base_slots.get(c)))?;
+                Some((*slot, name.clone()))
+            })
+            .collect();
+        let resolved = crate::hotpatch_prepare::prepare_with_entries(&raw, &self.base, slotted_entries.clone())?.wasm;
         self.check_paired_signatures(&resolved, paired)?;
         steps.push("resolve", started.elapsed());
         checkpoint()?;
@@ -1264,9 +1385,15 @@ impl WasmPatchBuilder {
         // Pair while the names are still there: the jump table matches
         // functions BY NAME, from the `name` section.
         let started = Instant::now();
-        let (jump_table, patch_slots) =
+        let (mut jump_table, patch_slots) =
             build_jump_table_keeping(&self.base_slots, &resolved, &self.aliases, plan.map(|p| &p.plan.redirect))
                 .context("pairing the patch's functions to the base's table slots")?;
+        // A hot entry has no patch slot until the page makes one: marked so
+        // the table is not empty (a page skips an empty one unloaded) and
+        // so the page knows which values to take from the plan.
+        for (slot, _) in &slotted_entries {
+            jump_table.map.insert(*slot as u64, crate::hotpatch_prepare::ENTRY_SLOT);
+        }
         steps.push("jump-table", started.elapsed());
         if let Some(plan) = plan {
             let has_base_slot = |name: &String| self.has_base_slot(name);
@@ -1328,8 +1455,8 @@ impl WasmPatchBuilder {
     /// would produce a self-contained module that duplicates the whole
     /// program in the page's memory.
     ///
-    fn link(&self, objects: &[PathBuf], out: &Path) -> Result<()> {
-        link_patch(&self.wasm_ld, objects, out)
+    fn link(&self, objects: &[PathBuf], out: &Path, exports: &[String]) -> Result<()> {
+        link_patch_exporting(&self.wasm_ld, objects, out, exports)
     }
 }
 
@@ -1340,8 +1467,17 @@ impl WasmPatchBuilder {
 /// paths, past macOS's ARG_MAX (`Argument list too long`, os error 7 —
 /// CrewForge's `crewforge-core`).
 pub fn link_patch(wasm_ld: &Path, objects: &[PathBuf], out: &Path) -> Result<()> {
+    link_patch_exporting(wasm_ld, objects, out, &[])
+}
+
+/// [`link_patch`], exporting `exports` by symbol name (a hot entry's,
+/// which `Plan::entries` names).
+pub fn link_patch_exporting(wasm_ld: &Path, objects: &[PathBuf], out: &Path, exports: &[String]) -> Result<()> {
     let mut cmd = Command::new(wasm_ld);
     cmd.args(PATCH_LINK_ARGS);
+    for name in exports {
+        cmd.arg(format!("--export={name}"));
+    }
     cmd.arg("-o").arg(out);
     let rsp = out.with_extension("objects.rsp");
     std::fs::write(&rsp, response_file(objects))
@@ -1397,6 +1533,8 @@ fn digested_from(facts: &CrateFns, objects: &[PathBuf]) -> bool {
 struct Trim {
     plan: RedirectPlan,
     crates: Vec<Arc<CrateFns>>,
+    /// Hot entries the patch exports for the page to slot (the app root).
+    entries: Vec<String>,
 }
 
 /// The patch link's flags, in one place so the roundtrip test links

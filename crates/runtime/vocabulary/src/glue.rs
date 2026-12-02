@@ -261,6 +261,31 @@ pub use crate::previews;
 #[doc(hidden)]
 pub use ::dev_hot as __hot;
 
+/// The app root, called the way a component's body is: through the
+/// hot-reload jump table in a `hot-reload` build, directly otherwise.
+/// `idealyst::entry!` boots through it, so a hot patch reaches the root
+/// function and every plain function it calls, not only `#[component]`
+/// bodies.
+///
+/// It takes the root twice: `root` by its own function type, and `ptr` as
+/// the pointer it dispatches through. The type is what names the root in
+/// this function's instantiation (`__hot_root::<my_app::app>`, whatever
+/// re-exports the call went through), which is how the patch build finds
+/// the root in the base. Never inlined, so that instantiation is there.
+#[doc(hidden)]
+#[inline(never)]
+pub fn __hot_root<F: Fn() -> Element>(root: F, ptr: fn() -> Element) -> Element {
+    let _ = root;
+    #[cfg(feature = "hot-reload")]
+    {
+        __hot::call(ptr, ())
+    }
+    #[cfg(not(feature = "hot-reload"))]
+    {
+        ptr()
+    }
+}
+
 // Premint style-dump registry anchor. `stylesheet!` emits its
 // `cfg(idealyst_premint_dump)` linkme registration as
 // `::runtime_core::premint::{linkme, PREMINT_SHEETS, PremintSheet}`, and

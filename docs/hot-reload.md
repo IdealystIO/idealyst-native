@@ -849,7 +849,8 @@ the session's web target directory.
 A patch re-emits whole crates, but its jump table redirects only the
 functions whose code differs from the base's, plus every function that
 reaches one of them by a direct call, by taking its address or through a
-vtable, up to the component whose rebuild reaches it. The table is a map only
+vtable, up to the component (or the [app root](#the-app-root-is-a-hot-entry))
+whose rebuild reaches it. The table is a map only
 `dev_hot::call` reads, so every other call in base code runs the base's copy:
 without this, a body edit that runs in a closure a component only boxes (a
 reactive `text`, an `on_click`) reports a patch and changes nothing. Slots are
@@ -877,27 +878,39 @@ digested, and when the trimmed patch would leave a redirected function
 without its table slot or pair nothing. The `[hotpatch]` line's `diff`
 step is the digest time.
 
-### The app root has to be a `#[component]`
+### The app root is a hot entry
 
-A jump table redirects a function by its slot in
-`__indirect_function_table`, and only a function whose address something
-took has one. `#[component]` takes it — that is what the
-`__<Name>_hot_impl` split is for.
+A jump table redirects a function only where the page calls it through
+`dev_hot::call`: a component's `__<Name>_hot_impl`, and the app root.
+`idealyst::entry!` boots through `glue::__hot_root(app, app)`, which calls
+the root through the table, and a patch that changes anything the root
+reaches redirects the root too. So a root written as a plain `pub fn app()`,
+and the plain functions it calls (an `effect!` or a `spawn_then` callback
+set up there), patch like a component's body: the rebuild after the patch
+runs the root again, and with it the new code.
 
-A root written as a plain `pub fn app()` has no slot, so it cannot be
-redirected, and nothing below it is reached through the patch either: the
-patch holds a fresh copy of the whole crate, but only a redirected
-function is ever entered. Keep `app()` thin and put the tree in a
-component:
+Nothing in the patch takes the root's address, so the patch has no table
+slot for it. The build exports it instead (`--export=<root>`), lists it in
+the plan's entries (plan version 4), and the page puts the export in a
+fresh slot and redirects the root's base slot there. `__hot_root` takes the
+root twice, once by its own function type: the base's instantiation is then
+named after it (`__hot_root::<my_app::app>`, re-exports resolved), which is
+how the build finds the root.
 
-```rust
-#[component]
-fn Root() -> Element { /* … */ }
-
-pub fn app() -> Element {
-    ui! { Root() }
-}
-```
+A change that the page reaches only through code nothing calls through the
+table, such as the root of an app that boots without `entry!`, would leave
+the page running its old body there while the patch reported itself as
+applied. The build refuses such a patch and the session rebuilds; the log
+names the function and where its callers end: ``hot patch: `my_app::boot`
+changed, and it runs on a path from `my_app::app`, which nothing re-runs
+through the hot patch table``. The check starts from functions the patched
+crates' own source defines (a framework generic instantiated there can
+digest differently with no edit), and a path counts only when it tops out at
+a plain function: not at `scene_app` (the runtime-server seam, never called
+on the web), not at a constructor (the page runs a patch's constructors when
+it loads it), and not at a trait or inherent method the framework dispatches
+to (`<T as BuildElement>::build`), which is macro glue that only a shape
+edit changes.
 
 ### The page supplies the patch's imports
 
@@ -1644,9 +1657,9 @@ host pairs it by ADDRESS instead: the sidecar reports the root's runtime
 address on its `Hello` frame, the host subtracts the ASLR slide, and
 looks up which symbol sits at that link-time address. Without this, an
 app whose whole tree lives in `app()` would apply a patch that rebound
-nothing. The web tier has no equivalent: there the root has to be a
-component (see [The app root has to be a
-`#[component]`](#the-app-root-has-to-be-a-component)).
+nothing. The web tier finds its root by name instead, from the base's
+`__hot_root` instantiation, and slots it through the plan's entries (see
+[The app root is a hot entry](#the-app-root-is-a-hot-entry)).
 
 ## What survives a patch, and what does not
 

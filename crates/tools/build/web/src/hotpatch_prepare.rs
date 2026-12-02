@@ -96,6 +96,19 @@ pub const PLAN_SECTION: &str = "idealyst.hotpatch";
 /// version it does not know rather than misreading one.
 pub const PLAN_VERSION: u32 = 3;
 
+/// The plan's version when it carries [`Plan::entries`]. Only such a plan
+/// is written at this version, so every other patch still loads on a page
+/// that reads only [`PLAN_VERSION`]; a page that cannot install an entry
+/// refuses the plan, and the dev loop rebuilds.
+pub const PLAN_VERSION_ENTRIES: u32 = 4;
+
+/// A jump-table value meaning "the slot the page makes for this base
+/// slot's entry in [`Plan::entries`]", not a patch table index. A table
+/// index is a `u32`, so this is never one; and the table reaches the page
+/// through JavaScript, whose numbers are doubles, so it has to be exact
+/// as one (`u64::MAX` arrived as `1.8446744073709552e+19`).
+pub const ENTRY_SLOT: u64 = u32::MAX as u64;
+
 /// Where one import comes from. See the module docs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ImportSource {
@@ -120,6 +133,12 @@ pub struct Plan {
     pub memory_align: u32,
     /// One entry per import, in import-section order.
     pub imports: Vec<ImportSource>,
+    /// Functions the page calls through `dev_hot::call` that nothing in
+    /// the patch takes the address of, so the patch has no table slot for
+    /// them: `(base table slot, export name)`. The page puts each export
+    /// in a fresh slot and redirects the base slot to it. The app root is
+    /// one (`glue::__hot_root`).
+    pub entries: Vec<(u32, String)>,
 }
 
 impl Plan {
@@ -135,11 +154,13 @@ impl Plan {
     ///   4 trap     u32 len, UTF-8 reason
     ///   5 glue     (the page compiles the import from its name)
     ///   6 global   u32 value, minus the patch's __memory_base (immutable)
+    /// version 4 only, after the imports:
+    /// entries  entries × ( u32 base_slot  u32 len, UTF-8 export name )
     /// ```
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(20 + self.imports.len() * 5);
         let u32le = |out: &mut Vec<u8>, v: u32| out.extend_from_slice(&v.to_le_bytes());
-        u32le(&mut out, PLAN_VERSION);
+        u32le(&mut out, if self.entries.is_empty() { PLAN_VERSION } else { PLAN_VERSION_ENTRIES });
         u32le(&mut out, self.memory_size.is_some() as u32);
         u32le(&mut out, self.memory_size.unwrap_or(0));
         u32le(&mut out, self.memory_align);
@@ -167,6 +188,14 @@ impl Plan {
                 }
             }
         }
+        if !self.entries.is_empty() {
+            u32le(&mut out, self.entries.len() as u32);
+            for (slot, name) in &self.entries {
+                u32le(&mut out, *slot);
+                u32le(&mut out, name.len() as u32);
+                out.extend_from_slice(name.as_bytes());
+            }
+        }
         out
     }
 
@@ -181,8 +210,8 @@ impl Plan {
             Ok(u32::from_le_bytes(b.try_into().expect("four bytes")))
         };
         let version = u32le(&mut at)?;
-        if version != PLAN_VERSION {
-            bail!("plan version {version}, expected {PLAN_VERSION}");
+        if version != PLAN_VERSION && version != PLAN_VERSION_ENTRIES {
+            bail!("plan version {version}, expected {PLAN_VERSION} or {PLAN_VERSION_ENTRIES}");
         }
         let has_size = u32le(&mut at)? != 0;
         let size = u32le(&mut at)?;
@@ -207,7 +236,18 @@ impl Plan {
                 other => bail!("unknown plan tag {other}"),
             });
         }
-        Ok(Plan { memory_size: has_size.then_some(size), memory_align, imports })
+        let mut entries = Vec::new();
+        if version == PLAN_VERSION_ENTRIES {
+            let n = u32le(&mut at)?;
+            for _ in 0..n {
+                let slot = u32le(&mut at)?;
+                let len = u32le(&mut at)? as usize;
+                let name = bytes.get(at..at + len).context("plan truncated")?;
+                at += len;
+                entries.push((slot, String::from_utf8_lossy(name).into_owned()));
+            }
+        }
+        Ok(Plan { memory_size: has_size.then_some(size), memory_align, imports, entries })
     }
 }
 
@@ -226,6 +266,11 @@ pub struct Prepared {
 /// `patch` is `wasm-ld`'s output, as linked. Fails — naming every import
 /// nothing can supply — when the patch cannot be loaded against `base`.
 pub fn prepare(patch: &[u8], base: &BaseIndex) -> Result<Prepared> {
+    prepare_with_entries(patch, base, Vec::new())
+}
+
+/// [`prepare`], with [`Plan::entries`] for the page to install.
+pub fn prepare_with_entries(patch: &[u8], base: &BaseIndex, entries: Vec<(u32, String)>) -> Result<Prepared> {
     let module = Module::read(patch)?;
     let mut unresolved: Vec<String> = Vec::new();
 
@@ -287,6 +332,7 @@ pub fn prepare(patch: &[u8], base: &BaseIndex) -> Result<Prepared> {
         memory_size: module.mem_info.map(|(size, _)| size),
         memory_align: module.mem_info.map(|(_, align)| align).unwrap_or(0),
         imports,
+        entries,
     };
     let wasm = splice(patch, &module, &replaced_bodies, drop_start, add_export, &plan)?;
     Ok(Prepared { wasm, plan })
@@ -1043,7 +1089,7 @@ mod tests {
             source_of(&prepared, &format!("{}.{name}", wasm_carve::glue::IMPORT_MODULE)),
             ImportSource::Glue
         );
-        let plan = Plan::decode(&Plan { memory_size: None, memory_align: 0, imports: vec![ImportSource::Glue] }.encode())
+        let plan = Plan::decode(&Plan { memory_size: None, memory_align: 0, imports: vec![ImportSource::Glue], entries: Vec::new() }.encode())
             .unwrap();
         assert_eq!(plan.imports, [ImportSource::Glue], "tag 5 round-trips");
 
@@ -1358,6 +1404,7 @@ mod tests {
                 ImportSource::Glue,
                 ImportSource::MemoryRelative(0x0304),
             ],
+            entries: Vec::new(),
         };
         let bytes = plan.encode();
         #[rustfmt::skip]
@@ -1373,5 +1420,30 @@ mod tests {
         ];
         assert_eq!(bytes, expected);
         assert_eq!(Plan::decode(&bytes).unwrap(), plan);
+    }
+
+    /// A plan with entries (the app root as a hot entry) is version 4, the
+    /// entries after the imports; one without stays version 3, byte for
+    /// byte, so a page that reads only 3 still loads every other patch.
+    /// `backend-web`'s `hot_patch::decode_plan` reads this layout.
+    #[test]
+    fn a_plan_with_entries_is_version_4() {
+        let plan = Plan {
+            memory_size: None,
+            memory_align: 0,
+            imports: vec![ImportSource::Slot(7)],
+            entries: vec![(0x0105, "ab".into())],
+        };
+        let bytes = plan.encode();
+        #[rustfmt::skip]
+        let expected: Vec<u8> = vec![
+            4,0,0,0,  0,0,0,0,  0,0,0,0,  0,0,0,0,  1,0,0,0,
+            1, 7,0,0,0,
+            1,0,0,0,  5,1,0,0,  2,0,0,0, b'a', b'b',
+        ];
+        assert_eq!(bytes, expected);
+        assert_eq!(Plan::decode(&bytes).unwrap(), plan);
+        let without = Plan { entries: Vec::new(), ..plan };
+        assert_eq!(without.encode()[0..4], [3, 0, 0, 0]);
     }
 }

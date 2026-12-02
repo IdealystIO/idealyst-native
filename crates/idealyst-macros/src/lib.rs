@@ -130,7 +130,9 @@ pub fn entry(input: TokenStream) -> TokenStream {
 
         fn main() {
             ::idealyst::boot::run::<__IdealystExtensions, #builtin_ty>(
-                || #app_crate::app(),
+                // Through the hot-reload table, so a patch reaches the root
+                // and the plain functions it calls (`glue::__hot_root`).
+                || ::idealyst::runtime_core::__hot_root(#app_crate::app, #app_crate::app),
                 ::idealyst::AppConfig {
                     name: #name,
                     bundle_id: #bundle_id,

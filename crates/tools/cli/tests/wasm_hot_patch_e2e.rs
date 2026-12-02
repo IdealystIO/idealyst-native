@@ -39,6 +39,13 @@
 //! `a_patch_keeps_text_from_the_mount_walk_and_resets_a_screen_opened_since`
 //! pins which `text_input`s keep their text across a patch.
 //!
+//! `regression_boot_effects_and_tasks_run_patched_code_across_reload_and_restart`
+//! is the lumiboard shape: a root that is a plain function (no
+//! `#[component]`) with an `effect!` and a `spawn_then` callback. Edits to
+//! both, `log_info!` lines added included, must reach the page by a patch
+//! (no reload), survive a reload and a burst of saves, and a restart with an
+//! offline edit. It reads the console over DevTools to see the logs fire.
+//!
 //! Both apps link no wasm-bindgen, so they build in own mode — the
 //! wasm-bindgen CLI never runs, and the test asserts it from the build's
 //! timing line.
@@ -314,6 +321,9 @@ fn http_get(port: u16, path: &str) -> Option<String> {
 struct Page {
     ws: tungstenite::WebSocket<TcpStream>,
     next_id: u64,
+    /// The text of every `console.*` call the page made since
+    /// [`Page::capture_console`], in order (read as replies arrive).
+    console: Vec<String>,
 }
 
 impl Page {
@@ -341,7 +351,7 @@ impl Page {
         };
         let stream = TcpStream::connect(("127.0.0.1", debug_port)).unwrap();
         let (ws, _) = tungstenite::client(ws_url.as_str(), stream).expect("CDP handshake");
-        Page { ws, next_id: 1 }
+        Page { ws, next_id: 1, console: Vec::new() }
     }
 
     /// Evaluate `expr` in the page and return its JSON value.
@@ -361,7 +371,47 @@ impl Page {
             if v["id"].as_u64() == Some(id) {
                 return v["result"]["result"]["value"].clone();
             }
+            if v["method"] == "Runtime.consoleAPICalled" {
+                let line: Vec<String> = v["params"]["args"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|a| a["value"].as_str().map(str::to_string).unwrap_or_else(|| a.to_string()))
+                    .collect();
+                self.console.push(line.join(" "));
+            }
         }
+    }
+
+    /// Start recording console calls (`Runtime.enable`). The domain stays
+    /// on across navigations, so a reload's boot logs are recorded too.
+    fn capture_console(&mut self) {
+        let id = self.next_id;
+        self.next_id += 1;
+        let msg = json!({ "id": id, "method": "Runtime.enable" });
+        self.ws.send(tungstenite::Message::text(msg.to_string())).unwrap();
+        loop {
+            let reply = self.ws.read().expect("CDP read");
+            let tungstenite::Message::Text(text) = reply else { continue };
+            let v: Value = serde_json::from_str(&text).unwrap();
+            if v["id"].as_u64() == Some(id) {
+                return;
+            }
+        }
+    }
+
+    /// Whether a console line containing `needle` arrives within `budget`.
+    fn wait_for_console(&mut self, needle: &str, budget: Duration) -> bool {
+        let deadline = Instant::now() + budget;
+        while Instant::now() < deadline {
+            // Any round trip drains the events that queued before it.
+            let _ = self.eval("0");
+            if self.console.iter().any(|l| l.contains(needle)) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        false
     }
 
     fn text(&mut self) -> String {
@@ -1103,6 +1153,169 @@ fn regression_a_page_opened_after_patches_made_with_no_page_runs_them() {
         page.text(),
         tail(&session.log())
     );
+}
+
+// ── boot code: effects and tasks in a root function ─────────────────
+
+/// The lumiboard shape: the app root is a plain function (not a
+/// `#[component]`) that creates an effect and starts a `spawn_then` task
+/// while it builds. The edits that went stale there ADDED `log_info!`
+/// statements to those closures.
+const BOOT_APP_RS: &str = r#"
+use runtime_core::{effect, signal, ui, Element, Signal};
+
+pub fn app() -> Element {
+    boot_app()
+}
+
+pub fn boot_app() -> Element {
+    let note: Signal<String> = signal(String::new());
+    let task: Signal<String> = signal(String::new());
+    effect!({
+        note.set("effect v1".to_string());
+    });
+    runtime_core::spawn_then(async { 7 }, move |n: i32| {
+        task.set(format!("task v1 {n}"));
+    });
+    ui! {
+        view {
+            text { move || note.get() }
+            text { move || task.get() }
+        }
+    }
+}
+"#;
+
+/// Regression (lumiboard, CLI 3.0): after hot patches, edits to an
+/// `effect!` and a `spawn_then` callback in the root function, including
+/// added `log_info!` lines, were not running: not after the patch, not
+/// after a page reload, and not after a restart that resumed the base.
+/// Each step here checks the screen AND the console.
+#[test]
+#[ignore = "compiles the framework for wasm32 and drives headless Chrome; run with --ignored"]
+fn regression_boot_effects_and_tasks_run_patched_code_across_reload_and_restart() {
+    let repo = repo_root();
+    let tmp = tempfile::tempdir().unwrap();
+    let project = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wasm_hot_patch_boot_e2e");
+    let _ = std::fs::remove_dir_all(&project);
+    materialize(&project, &repo);
+    std::fs::write(project.join("src/app.rs"), BOOT_APP_RS).unwrap();
+    // Settle the lockfile before the first build (see the resume test).
+    let settled = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
+        .args(["metadata", "--format-version", "1", "--manifest-path"])
+        .arg(project.join("Cargo.toml"))
+        .stdout(Stdio::null())
+        .status()
+        .expect("run cargo metadata");
+    assert!(settled.success());
+    let app_rs = project.join("src/app.rs");
+    let edit = |from: &str, to: &str| {
+        let source = std::fs::read_to_string(&app_rs).unwrap();
+        assert!(source.contains(from), "{from} not in the source");
+        std::fs::write(&app_rs, source.replace(from, to)).unwrap();
+    };
+    // The whole session log, kept where a failed run can be read: the
+    // assertion messages carry only its tail.
+    let log_file = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wasm_hot_patch_boot_e2e.log");
+    let keep = |session: &Session| {
+        let _ = std::fs::write(&log_file, session.log());
+    };
+
+    {
+        let (session, mut page) = start(&project, tmp.path().join("one").as_path());
+        page.capture_console();
+        assert!(page.wait_for_text("effect v1", Duration::from_secs(60)), "{:?}", page.text());
+        assert!(page.wait_for_text("task v1 7", Duration::from_secs(30)), "{:?}", page.text());
+        page.eval("window.__kept = 1");
+
+        // 1. A literal edit in both closures: a hot patch, no reload.
+        edit("effect v1", "effect v2");
+        edit("task v1", "task v2");
+        keep(&session);
+        assert!(
+            page.wait_for_text("effect v2", Duration::from_secs(120))
+                && page.wait_for_text("task v2 7", Duration::from_secs(30)),
+            "step 1: the patch never reached the boot closures: {:?}\n{}",
+            page.text(),
+            tail(&session.log())
+        );
+        keep(&session);
+        assert_eq!(page.eval("window.__kept"), json!(1), "step 1 reloaded:\n{}", tail(&session.log()));
+
+        // 2. ADD log_info! statements to both closures, as lumiboard did.
+        edit(
+            "note.set(\"effect v2\".to_string());",
+            "runtime_core::log_info!(\"boot effect ran v3\");\n        note.set(\"effect v3\".to_string());",
+        );
+        edit(
+            "task.set(format!(\"task v2 {n}\"));",
+            "runtime_core::log_info!(\"boot task ran v3\");\n        task.set(format!(\"task v3 {n}\"));",
+        );
+        let shown = page.wait_for_text("effect v3", Duration::from_secs(180))
+            && page.wait_for_text("task v3 7", Duration::from_secs(30));
+        let logged = page.wait_for_console("boot effect ran v3", Duration::from_secs(10))
+            && page.wait_for_console("boot task ran v3", Duration::from_secs(10));
+        keep(&session);
+        assert!(
+            shown && logged,
+            "step 2: added log lines (shown {shown}, logged {logged}): {:?}\nconsole: {:?}\n{}",
+            page.text(),
+            page.console,
+            tail(&session.log())
+        );
+
+        // 3. Reload: the page loads the base and is replayed the patches.
+        page.console.clear();
+        page.eval("location.reload()");
+        std::thread::sleep(Duration::from_secs(1));
+        let shown = page.wait_for_text("effect v3", Duration::from_secs(60))
+            && page.wait_for_text("task v3 7", Duration::from_secs(30));
+        let logged = page.wait_for_console("boot effect ran v3", Duration::from_secs(10));
+        keep(&session);
+        assert!(
+            shown && logged,
+            "step 3: after a reload (shown {shown}, logged {logged}): {:?}\nconsole: {:?}\n{}",
+            page.text(),
+            page.console,
+            tail(&session.log())
+        );
+
+        // 4. Several saves in a row, the last one wins.
+        for v in ["v4", "v5", "v6"] {
+            let source = std::fs::read_to_string(&app_rs).unwrap();
+            let prev = source.split("boot effect ran ").nth(1).unwrap()[..2].to_string();
+            edit(&format!("boot effect ran {prev}"), &format!("boot effect ran {v}"));
+            edit(&format!("effect {prev}"), &format!("effect {v}"));
+            std::thread::sleep(Duration::from_millis(400));
+        }
+        keep(&session);
+        assert!(
+            page.wait_for_text("effect v6", Duration::from_secs(180)),
+            "step 4: after a burst of saves: {:?}\n{}",
+            page.text(),
+            tail(&session.log())
+        );
+        std::thread::sleep(Duration::from_secs(3));
+    }
+
+    // 5. Restart with an edit made while no session ran.
+    edit("effect v6", "effect v7");
+    edit("boot effect ran v6", "boot effect ran v7");
+    {
+        let (session, mut page) = start(&project, tmp.path().join("two").as_path());
+        page.capture_console();
+        let shown = page.wait_for_text("effect v7", Duration::from_secs(180));
+        let logged = page.wait_for_console("boot effect ran v7", Duration::from_secs(20));
+        keep(&session);
+        assert!(
+            shown && logged,
+            "step 5: after a restart (shown {shown}, logged {logged}): {:?}\nconsole: {:?}\n{}",
+            page.text(),
+            page.console,
+            tail(&session.log())
+        );
+    }
+    let _ = std::fs::remove_dir_all(&project);
 }
 
 // ── the two-crate workspace ──────────────────────────────────────────

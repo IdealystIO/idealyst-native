@@ -4254,6 +4254,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A web hot patch reaches the app root and the plain functions it calls** (`idealyst-cli`,
+  `build-web`, `backend-web`, `runtime-vocabulary`, `idealyst-macros`). A patch took effect only
+  in code reached through a `#[component]`: an edit in a plain root `fn app()` or a function it
+  calls, an `effect!` or `spawn_then` callback set up there included, was built, reported as
+  "N function(s) redirected" and never ran, through reloads and restarts too. `idealyst::entry!`
+  now boots through `glue::__hot_root`, the build finds the root from that instantiation's name,
+  exports it from the patch, and the page slots it (a plan at version 4, which a page that reads
+  only version 3 refuses, so it rebuilds). A change some path reaches from neither a component
+  nor the root (an app that boots without `entry!`) no longer patches silently: the build names
+  it and the session rebuilds. An app picks up the hot root when it moves to the new `idealyst`.
 - **A table group's band lines up with the rows' actions under a pixel edge inset** (`idea-ui`
   patch). With `inset_x` / `inset_right` set to `TableInset::Px`, the band's spanning cell took
   the trailing inset as inline padding, which its `row_kind: band` arm cannot zero: in a table

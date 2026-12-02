@@ -341,6 +341,8 @@ web_glue::import! {
     fn js_table_grow(n: u32) -> u32 = "(n) => G.exports().__indirect_function_table.grow(n) >>> 0";
     fn js_table_get(slot: u32) -> u32 = "(s) => G.add(G.exports().__indirect_function_table.get(s))";
     #[catch]
+    fn js_table_set(slot: u32, f: u32) = "(s, f) => { G.exports().__indirect_function_table.set(s, G.get(f)); }";
+    #[catch]
     fn js_i32_global(v: i32, mutable: u32) -> u32 =
         "(v, m) => G.add(new WebAssembly.Global({ value: 'i32', mutable: m !== 0 }, v))";
     fn js_exports() -> u32 = "() => G.add(G.exports())";
@@ -367,6 +369,14 @@ fn glue_register_records(section: &JsValue) -> Result<(), web_glue::JsError> {
 const PLAN_SECTION: &str = "idealyst.hotpatch";
 #[cfg(target_arch = "wasm32")]
 const PLAN_VERSION: u32 = 3;
+/// The plan's version when it carries hot entries (the app root) the page
+/// must put in table slots of their own.
+#[cfg(target_arch = "wasm32")]
+const PLAN_VERSION_ENTRIES: u32 = 4;
+/// A jump-table value standing for "the slot made for this base slot's
+/// hot entry" (`build_web::hotpatch_prepare::ENTRY_SLOT`).
+#[cfg(target_arch = "wasm32")]
+const ENTRY_SLOT: u64 = u32::MAX as u64;
 
 #[cfg(target_arch = "wasm32")]
 /// Where one import comes from (`build_web::hotpatch_prepare::ImportSource`).
@@ -393,6 +403,9 @@ struct Plan {
     memory_size: Option<u32>,
     memory_align: u32,
     imports: Vec<ImportSource>,
+    /// `(base slot, export name)`: functions the page calls through
+    /// `dev_hot` that the patch has no slot for, exported instead.
+    entries: Vec<(u32, String)>,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -406,9 +419,10 @@ fn decode_plan(bytes: &[u8]) -> Result<Plan, String> {
         Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
     };
     let version = u32le(&mut at)?;
-    if version != PLAN_VERSION {
+    if version != PLAN_VERSION && version != PLAN_VERSION_ENTRIES {
         return Err(format!(
-            "import plan version {version}, this page reads {PLAN_VERSION} — reload the page"
+            "import plan version {version}, this page reads {PLAN_VERSION} and {PLAN_VERSION_ENTRIES} \
+             — reload the page"
         ));
     }
     let has_size = u32le(&mut at)? != 0;
@@ -434,7 +448,18 @@ fn decode_plan(bytes: &[u8]) -> Result<Plan, String> {
             other => return Err(format!("unknown import plan tag {other}")),
         });
     }
-    Ok(Plan { memory_size: has_size.then_some(size), memory_align, imports })
+    let mut entries = Vec::new();
+    if version == PLAN_VERSION_ENTRIES {
+        let n = u32le(&mut at)?;
+        for _ in 0..n {
+            let slot = u32le(&mut at)?;
+            let len = u32le(&mut at)? as usize;
+            let name = bytes.get(at..at + len).ok_or("the import plan is truncated")?;
+            at += len;
+            entries.push((slot, String::from_utf8_lossy(name).into_owned()));
+        }
+    }
+    Ok(Plan { memory_size: has_size.then_some(size), memory_align, imports, entries })
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -588,9 +613,32 @@ async fn load(
         }
     }
 
+    // Each hot entry (the app root) into a slot of its own: nothing in the
+    // patch took its address, so its element segment has no slot for it.
+    let mut entry_slots: std::collections::HashMap<u64, u64> = std::collections::HashMap::new();
+    for (base_slot, name) in &plan.entries {
+        let f = Reflect::get(&instance_exports, &name.as_str().into())?;
+        if !f.is_function() {
+            return Err(format!("the patch does not export its hot entry `{name}`").into());
+        }
+        let slot = unsafe { js_table_grow(1) }?;
+        unsafe { js_table_set(slot, f.raw()) }?;
+        entry_slots.insert(*base_slot as u64, slot as u64);
+    }
+
     // The table's values are indices within the patch's element segment,
-    // which now starts at `table_base`.
-    Ok(table.map.iter().map(|(k, v)| (*k, *v + table_base as u64)).collect())
+    // which now starts at `table_base`; an entry's is the slot made above.
+    table
+        .map
+        .iter()
+        .map(|(k, v)| match *v {
+            ENTRY_SLOT => entry_slots
+                .get(k)
+                .map(|slot| (*k, *slot))
+                .ok_or_else(|| JsValue::from_str(&format!("no hot entry in the plan for base slot {k}"))),
+            v => Ok((*k, v + table_base as u64)),
+        })
+        .collect()
 }
 
 /// Rebuild the tree against the patched code, carrying signal values.
