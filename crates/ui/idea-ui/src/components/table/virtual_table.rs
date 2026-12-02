@@ -570,6 +570,11 @@ pub(super) fn virtual_table(mut props: TableProps, rows: VirtualRows) -> Element
          measures rows by one row height, and a folded row has none"
     );
     assert!(
+        props.on_column_reorder.is_none(),
+        "virtualized Table: `on_column_reorder` is not supported yet — its drag moves every cell of \
+         a column, and the grid mounts only the cells in view"
+    );
+    assert!(
         props.on_group_reorder.is_none(),
         "virtualized Table: `on_group_reorder` needs row groups, which a virtualized table doesn't \
          have"

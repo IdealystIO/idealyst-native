@@ -1557,6 +1557,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Drag a table column's header to move the column** (`idea-ui` minor). `Table(on_column_reorder =
+  Some(cb))`: the held column (header and body cells) follows the pointer above the others, which
+  slide aside by its width, and the drop calls `cb(id, to)` with its new index among `columns`.
+  With a mouse the drag starts once the pointer moves a few px, so a click still sorts; a finger
+  holds first. Frozen columns and icon columns (the actions column) stay put and are never dropped
+  past. Needs `columns`; a virtualized table refuses it.
+
 - **`idealyst` is the one import and the one dependency for app code** (`idealyst` minor,
   `runtime-macros-expand` minor, `idealyst-cli`). `idealyst` re-exports `runtime_core::*` at its
   root, so an app writes `use idealyst::{component, signal, ui, Element, handle};`, and the

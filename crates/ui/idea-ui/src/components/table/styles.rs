@@ -348,6 +348,18 @@ component_styles! {
                 hidden(_t) {}
                 scrolled(_t) {}
             }
+            // A column drag (`Table(on_column_reorder = …)`): the held
+            // column's header rides above the ones it slides past, which
+            // keep the header band's own fill.
+            variant drag {
+                #[default]
+                idle(_t) {}
+                behind(_t) {}
+                lifted(_t) {
+                    position: Position::Relative,
+                    z_index: 2,
+                }
+            }
             // A frozen column's inner-edge hairline, for a `plain` table:
             // `Table` selects `hidden` while nothing is scrolled beneath that
             // edge, so the line appears only once content slides under the

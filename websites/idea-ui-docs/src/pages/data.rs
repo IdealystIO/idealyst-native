@@ -753,6 +753,11 @@ TableFooter {
                         desc: "Called when a resize drag is released (Some(width)) or a column is reset by double-clicking its handle (None). Save the layout here.",
                     },
                     Prop {
+                        name: "on_column_reorder",
+                        ty: "Option<Rc<dyn Fn(ColumnId, usize)>>",
+                        desc: "Lets a person drag a column's header to move it: called on the drop with the column and its new index among `columns`. Move it there in your list (move_in_place) and save the order. Frozen and icon columns stay put. Needs `columns`; not on a virtualized table.",
+                    },
+                    Prop {
                         name: "selection",
                         ty: "Option<Signal<BTreeSet<RowId>>>",
                         desc: "Adds a leading checkbox column: a tri-state select-all over the visible selectable rows, and a box per row with an id. Frozen with a pinned first column. Default None.",

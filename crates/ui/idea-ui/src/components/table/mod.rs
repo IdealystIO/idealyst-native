@@ -95,6 +95,12 @@
 //!   from its saved layout, so a resized column keeps its width when the
 //!   table is rebuilt from a new data snapshot. An entry overrides the
 //!   spec's `width`; a column with neither keeps its natural width.
+//! - **Moving columns.** `on_column_reorder = Some(cb)` lets a person drag
+//!   a column's header sideways: the column follows the pointer above the
+//!   others, which slide aside, and the drop calls `cb(id, to)` with its
+//!   new index among `columns`. A mouse drags once it moves a few px (a
+//!   click still sorts); a finger holds first. Frozen and icon columns
+//!   stay put and are never dropped past.
 //! - **Frozen columns** are inset automatically: a pinned column clears
 //!   the widths of the pinned columns between it and its edge (give each
 //!   a `width`), and only the innermost draws the frozen block's edge.
@@ -533,6 +539,7 @@ mod cards;
 mod columns;
 mod group;
 mod pager;
+mod column_reorder;
 mod reorder;
 mod row_drag;
 mod row_press;
@@ -934,6 +941,12 @@ pub struct TableProps {
     /// width (whole px) — save it — and with `None` when a double-click
     /// resets the column to its spec width.
     pub on_column_resize: Option<Rc<dyn Fn(ColumnId, Option<f32>)>>,
+    /// Lets a person drag a column's header to move the column: called on
+    /// the drop with the column and its new index among `columns`. Move it
+    /// there in the app's own list (`move_in_place`) and save the order;
+    /// the table follows. Frozen columns and icon columns (the actions
+    /// column) stay put and are never dropped past. Needs `columns`.
+    pub on_column_reorder: Option<Rc<dyn Fn(ColumnId, usize)>>,
     /// Adds a leading selection column: a tri-state header box that
     /// selects every visible row, and a box per row with an `id` that is
     /// `selectable`. The set is the screen's; the table only reads and
@@ -1218,6 +1231,14 @@ pub fn Table(mut props: TableProps) -> Element {
     // The column model on the author's cells (before the added columns
     // shift their positions).
     let widths = props.column_widths.unwrap_or_else(|| signal(ColumnWidths::new()));
+    assert!(
+        props.on_column_reorder.is_none() || !props.columns.is_empty(),
+        "Table: `on_column_reorder` moves the columns of the column model, so it needs `columns`"
+    );
+    let column_reorder = props
+        .on_column_reorder
+        .clone()
+        .map(|cb| column_reorder::ColumnReorder::new(&props.columns, cb));
     let model = ColumnModel::new(props.columns, widths, lead_pin_width.clone());
     // The leading children that become a `scroll_y` table's split head
     // (laid out in a grid of their own above the rows' scroller).
@@ -1230,6 +1251,11 @@ pub fn Table(mut props: TableProps) -> Element {
             table::visit_rows_mut(child, |row| {
                 let resize_here = Some(row_i) == last_head;
                 model.apply_to_row(row, resize_here.then(|| props.on_column_resize.clone()), tracked);
+                // Before the table adds its own leading cells, so the
+                // cells count from the first author column.
+                if let Some(reorder) = &column_reorder {
+                    reorder.wire_row(row, resize_here);
+                }
                 row_i += 1;
             });
         }
@@ -1831,7 +1857,7 @@ fn is_icon_cell(cell: &Element) -> bool {
 /// lead's gap (where the title starts), plus the `group_row` step. Read
 /// from the sheets, so a restyle of the toggle, the lead or the step
 /// moves the rows with it.
-pub(super) fn indent_first_cell(app: StyleApplication, indent: RowIndent) -> StyleApplication {
+fn indent_first_cell(app: StyleApplication, indent: RowIndent) -> StyleApplication {
     let px = |l: &Option<Tokenized<Length>>| match l.as_ref().map(|l| l.resolve()) {
         Some(Length::Px(v)) => v,
         _ => 0.0,
