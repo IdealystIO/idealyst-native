@@ -1858,7 +1858,21 @@ fn emit_user(
     }
     // Under `ui-overlay`, brackets the whole BUILD with this node's
     // address, which the generated `build` reads. A no-op otherwise.
-    crate::ui_overlay::component_props(built, name, node, &set)
+    let call = crate::ui_overlay::component_props(built, name, node, &set);
+    with_required_check(name, &set, call)
+}
+
+/// `call` (a component's built `Element`), with a compile-time check that
+/// the call site set every prop the component requires
+/// (`BuildElement::REQUIRED`, from `#[prop(required)]`). A `const` item, so
+/// it is evaluated by `cargo check` and rust-analyzer too; its span is the
+/// tag's, so the error lands on the call. Empty for nearly every
+/// component, where it evaluates to nothing.
+pub(crate) fn with_required_check(name: &Ident, set: &[String], call: TokenStream2) -> TokenStream2 {
+    let check = quote::quote_spanned! {name.span()=>
+        const _: () = ::runtime_vocabulary::glue::__req::<#name>(&[#(#set),*]);
+    };
+    quote! {{ #check #call }}
 }
 
 /// An empty, **layout-neutral** `View`, coerced to `Element` — used as

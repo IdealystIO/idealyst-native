@@ -1,0 +1,19 @@
+error[E0277]: the prop type `Member` has no `Default`, so the prop can't be left out of a call
+  --> tests/required_ui/no_default_without_required.rs:12:42
+   |
+12 | pub fn MemberRow(#[prop(static)] member: Member) -> Element {
+   |                                          ^^^^^^ this prop has no default
+   |
+   = help: the trait `std::default::Default` is not implemented for `Member`
+   = note: mark the parameter `#[prop(required)]` — every `ui!` call must then set it — or give it `#[prop(default = …)]`
+   = note: required for `Member` to implement `PropDefault`
+note: required by a bound in `runtime_vocabulary::glue::__prop_default`
+  --> $WORKSPACE/crates/runtime/vocabulary/src/glue.rs
+   |
+   | pub fn __prop_default<T: PropDefault>() -> T {
+   |                          ^^^^^^^^^^^ required by this bound in `__prop_default`
+help: consider annotating `Member` with `#[derive(Default)]`
+   |
+ 7 + #[derive(Default)]
+ 8 | pub struct Member {
+   |

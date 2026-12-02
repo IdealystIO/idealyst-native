@@ -1,0 +1,21 @@
+error[E0080]: evaluation panicked: `MemberRow` needs the prop `member`: it is `#[prop(required)]` (its type has no default) — set `member = …` at this call
+  --> tests/required_ui/missing_required_prop.rs:17:11
+   |
+17 |     ui! { MemberRow(note = "x") }
+   |           ^^^^^^^^^ evaluation of `row::_` failed inside this call
+   |
+note: inside `runtime_vocabulary::glue::__req::<MemberRowProps>`
+  --> $WORKSPACE/crates/runtime/vocabulary/src/glue.rs
+   |
+   |     __require_props(P::REQUIRED, set)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: inside `runtime_vocabulary::glue::__require_props`
+  --> $RUST/core/src/panic.rs
+   |
+   |         $crate::panicking::panic_display(&$arg);
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the failure occurred here
+   |
+  ::: $WORKSPACE/crates/runtime/vocabulary/src/glue.rs
+   |
+   |             panic!("{}", required[i].message);
+   |             --------------------------------- in this macro invocation

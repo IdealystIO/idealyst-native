@@ -88,4 +88,6 @@ const BUDGET_INLINE: usize = 2360;
 const BUDGET_PROPS: usize = 465;
 const BUDGET_SHEET_PLAIN: usize = 2095;
 const BUDGET_SHEET_AXIS: usize = 8435;
-const BUDGET_UI_CALL: usize = 432;
+// Includes the required-props check (`const _: () = __req::<Foo>(&[…]);`),
+// about 78 characters per component call.
+const BUDGET_UI_CALL: usize = 512;

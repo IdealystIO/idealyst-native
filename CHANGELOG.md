@@ -1557,6 +1557,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Required props: an inline-props component can take a type with no `Default`**
+  (`runtime-macros-expand` minor, `runtime-vocabulary` minor). `#[prop(required)]` on a parameter
+  (`#[component] fn MemberRow(#[prop(required)] member: Member, …)`) stores it as `Option<T>`,
+  hands the fn `T`, and lists it in the new `BuildElement::REQUIRED`. Every `ui!` / `jsx!` component
+  call now carries `const _: () = __req::<Foo>(&[…]);`, so a call that leaves a required prop out is
+  a compile error naming the prop and the component, under `cargo check` and rust-analyzer too. A
+  required prop is static and takes no `default`; on a `#[props]` struct field the attribute is
+  an error (use an `Option<T>` field). A prop type with no `Default` and neither attribute now
+  gets an error that names both fixes instead of a bare `Member: Default` bound. The check adds
+  about 78 characters of expansion per component call.
+
 - **`idea_ui` re-exports `register_tone` and `registered_tones`** (`idea-ui` minor). An app that adds
   its own tone no longer needs a direct `idea-theme` dependency to register it:
   `idea_ui::register_tone(Brand)` at boot. `tone!`, `app_theme!` and `ToneRef` were already there.

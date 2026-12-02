@@ -184,6 +184,15 @@ pub(crate) fn emit(item: TokenStream2) -> TokenStream2 {
         if let Some(e) = err {
             return e.to_compile_error();
         }
+        if let Some(span) = prop.required {
+            return syn::Error::new(
+                span,
+                "`#[prop(required)]` is for inline-props components (a prop declared as a fn \
+                 parameter); a `#[props]` struct needs a `Default`, so give the field an \
+                 `Option<T>` type instead",
+            )
+            .to_compile_error();
+        }
         if let Some(default) = &prop.default {
             return syn::Error::new_spanned(
                 default,

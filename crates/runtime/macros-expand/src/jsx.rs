@@ -728,7 +728,7 @@ fn emit_user(name: &Ident, props: &[Prop], children: Option<&[JsxNode]>) -> Toke
 
     // `glue::__site` is `build_set`; `__remote_site!` spells the set for
     // this build (a slice, or a per-site type in a remote bundle build).
-    quote! {
+    let call = quote! {
         ::runtime_vocabulary::glue::__site(
             #props_ty {
                 #(#field_assignments)*
@@ -737,7 +737,9 @@ fn emit_user(name: &Ident, props: &[Prop], children: Option<&[JsxNode]>) -> Toke
             },
             ::runtime_vocabulary::__remote_site!([#(#set),*]),
         )
-    }
+    };
+    // Every required prop set, as `ui!` checks it.
+    crate::ui::with_required_check(name, &set, call)
 }
 
 fn emit_if(cond: &Expr, then_body: &[JsxNode], else_body: Option<&[JsxNode]>) -> TokenStream2 {

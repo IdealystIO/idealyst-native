@@ -3815,6 +3815,12 @@ impl TextContent for Reactive<String> {
 pub trait BuildElement: Default {
     fn build(self) -> Element;
 
+    /// The props a call site must set: `#[prop(required)]` on an
+    /// inline-props `#[component]`. A `ui!` / `jsx!` call that leaves one
+    /// out does not compile (`__require_props`). Empty for every other
+    /// component.
+    const REQUIRED: &'static [RequiredProp] = &[];
+
     fn defaults() -> Self {
         Self::default()
     }
@@ -3897,6 +3903,86 @@ impl<T: PartialEq + Default + 'static> DefaultSignalProp for WriteSignal<T> {
     fn make() -> Self {
         signal(T::default()).write_only()
     }
+}
+
+/// A prop a call site must set — see [`BuildElement::REQUIRED`]. `message`
+/// is the compile error a call site without it gets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RequiredProp {
+    pub name: &'static str,
+    pub message: &'static str,
+}
+
+/// The check `ui!` / `jsx!` put beside each component call, in a `const`:
+/// every one of `required` is in `set` (the props the call site wrote),
+/// or the constant fails to evaluate with that prop's message — a compile
+/// error at the call site, under `cargo check` too.
+#[doc(hidden)]
+pub const fn __require_props(required: &[RequiredProp], set: &[&str]) {
+    let mut i = 0;
+    while i < required.len() {
+        let mut found = false;
+        let mut j = 0;
+        while j < set.len() {
+            if const_str_eq(set[j], required[i].name) {
+                found = true;
+                break;
+            }
+            j += 1;
+        }
+        if !found {
+            panic!("{}", required[i].message);
+        }
+        i += 1;
+    }
+}
+
+/// [`__require_props`] for component `P` — the one call `ui!` / `jsx!`
+/// emit per component, kept short because every call site carries it.
+#[doc(hidden)]
+pub const fn __req<P: BuildElement>(set: &[&str]) {
+    __require_props(P::REQUIRED, set)
+}
+
+const fn const_str_eq(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// The default an inline-props field without `#[prop(default = …)]`
+/// starts at. A trait of its own, not `Default` itself, so a prop type
+/// with no default gets an error that names the fix.
+#[diagnostic::on_unimplemented(
+    message = "the prop type `{Self}` has no `Default`, so the prop can't be left out of a call",
+    label = "this prop has no default",
+    note = "mark the parameter `#[prop(required)]` — every `ui!` call must then set it — or give it \
+            `#[prop(default = …)]`"
+)]
+pub trait PropDefault {
+    fn prop_default() -> Self;
+}
+
+impl<T: Default> PropDefault for T {
+    fn prop_default() -> Self {
+        T::default()
+    }
+}
+
+/// `#[component]`'s inline-props glue emits this for a field's `Default`
+/// (see [`PropDefault`]).
+#[doc(hidden)]
+pub fn __prop_default<T: PropDefault>() -> T {
+    T::prop_default()
 }
 
 /// `#[component]`'s inline-props glue emits this for signal-typed

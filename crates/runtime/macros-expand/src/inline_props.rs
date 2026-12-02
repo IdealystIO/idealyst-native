@@ -33,6 +33,15 @@
 //!   back to `Default::default()` — which is why a bare `Rc<dyn Fn()>`
 //!   prop needs either an explicit default (`Rc::new(|| {}) as Rc<dyn
 //!   Fn()>`) or, better, the `Option<Rc<dyn Fn()>>` shape.
+//! - `required` — a call site must set it: for a type with no `Default`
+//!   (a model row, a handle struct, an enum with no natural first value,
+//!   `Memo<T>`, `Element`). The struct stores `Option<T>` and starts it at
+//!   `None`; the fn still receives `T`. Every `ui!` / `jsx!` call is checked
+//!   against `BuildElement::REQUIRED` in a `const`, so leaving one out is a
+//!   compile error at the call that names the prop. A required prop is
+//!   static (pass a signal type for a value that changes) and has no
+//!   `default`. A prop type with no `Default` and neither attribute gets an
+//!   error that names both.
 //! - `static` / `reactive` — force the wrap decision, same as on
 //!   `#[props]` struct fields.
 //! - `example = expr` — the value an `idealyst docs` preview starts the
@@ -73,6 +82,13 @@ struct Field {
     default: Option<Expr>,
     /// `#[prop(example = …)]` — the docs preview's starting value.
     example: Option<Expr>,
+    /// `#[prop(required)]`: stored as `Option<T>` (`ty` is the `Option`),
+    /// `None` until a call site sets it, and listed in
+    /// `BuildElement::REQUIRED` so a `ui!` call without it does not compile.
+    required: bool,
+    /// The parameter's written type's span: where a missing `Default` is
+    /// reported.
+    ty_span: proc_macro2::Span,
 }
 
 /// Detects the inline-props shape and, when it applies, rewrites the fn
@@ -156,6 +172,33 @@ pub(crate) fn try_expand(
         }
         pt.attrs = kept;
 
+        let ty_span = syn::spanned::Spanned::span(&*pt.ty);
+        if let Some(span) = prop.required {
+            if prop.default.is_some() {
+                return Err(syn::Error::new(span, "a prop is either `required` or has a `default`, not both"));
+            }
+            if prop.forced_wrap == Some(true) {
+                return Err(syn::Error::new(
+                    span,
+                    "a `required` prop is static: pass a `Signal`, `ReadSignal` or `Memo` typed \
+                     parameter for a value that changes",
+                ));
+            }
+            // The fn keeps `T`; the struct stores `Option<T>`, which needs
+            // no `Default` from `T` and takes `value.into()` at a call site.
+            let inner = (*pt.ty).clone();
+            fields.push(Field {
+                name,
+                ty: syn::parse_quote! { ::core::option::Option<#inner> },
+                docs,
+                default: None,
+                example: prop.example,
+                required: true,
+                ty_span,
+            });
+            continue;
+        }
+
         // Same reactive-by-default rule as `#[props]` struct fields; the
         // parameter's type is rewritten so the body sees what the struct
         // stores.
@@ -171,6 +214,8 @@ pub(crate) fn try_expand(
             docs,
             default: prop.default,
             example: prop.example,
+            required: false,
+            ty_span,
         });
     }
 
@@ -247,10 +292,16 @@ fn emit_glue(item_fn: &ItemFn, fields: &[Field], attr: &ComponentAttr, import_ke
             // reached through the retargeted path), so OMITTING a
             // required signal prop reads a fresh default-valued signal
             // (glue docs).
+            None if f.required => quote! { #name: ::core::option::Option::None, },
             None if is_signal_handle_type(&f.ty) => {
                 quote! { #name: ::runtime_core::__default_signal_prop(), }
             }
-            None => quote! { #name: ::core::default::Default::default(), },
+            // `PropDefault`, not `Default` directly: a type with no default
+            // gets an error that points at `#[prop(required)]`.
+            None => {
+                let value = quote::quote_spanned! {f.ty_span=> ::runtime_core::__prop_default() };
+                quote! { #name: #value, }
+            }
         }
     });
 
@@ -287,8 +338,31 @@ fn emit_glue(item_fn: &ItemFn, fields: &[Field], attr: &ComponentAttr, import_ke
 
     let build_args = fields.iter().map(|f| {
         let name = &f.name;
-        quote! { self.#name }
+        if f.required {
+            // A `ui!` call cannot leave it unset (`REQUIRED`); only a props
+            // struct built by hand can.
+            let msg = format!(
+                "`{fn_name}`'s required prop `{name}` was not set — a props struct built by hand \
+                 must set it (`{name}: Some(…)`)"
+            );
+            quote! { self.#name.expect(#msg) }
+        } else {
+            quote! { self.#name }
+        }
     });
+    let required = fields.iter().filter(|f| f.required).map(|f| {
+        let name_str = f.name.to_string();
+        let message = format!(
+            "`{fn_name}` needs the prop `{name_str}`: it is `#[prop(required)]` (its type has no \
+             default) — set `{name_str} = …` at this call"
+        );
+        quote! { ::runtime_core::RequiredProp { name: #name_str, message: #message } }
+    });
+    let required_const = if fields.iter().any(|f| f.required) {
+        quote! { const REQUIRED: &'static [::runtime_core::RequiredProp] = &[#(#required),*]; }
+    } else {
+        quote!()
+    };
 
     // The overlay's literal applier, from the same field list
     // (see `props_attr::apply_literal_impl` for why it is an inherent
@@ -332,6 +406,7 @@ fn emit_glue(item_fn: &ItemFn, fields: &[Field], attr: &ComponentAttr, import_ke
 
             #[automatically_derived]
             impl ::runtime_core::BuildElement for #props_ident {
+                #required_const
                 fn build(#build_mut self) -> ::runtime_core::Element {
                     #overlay_prologue
                     // Coerce via `IntoElement` so a component returning a
@@ -381,6 +456,8 @@ pub(crate) struct PropArgAttr {
     /// `example = expr`: the value a generated docs preview starts this
     /// prop at. Only the `previews` emission reads it.
     pub(crate) example: Option<Expr>,
+    /// `required`: a call site must set it (inline props only).
+    pub(crate) required: Option<proc_macro2::Span>,
 }
 
 impl PropArgAttr {
@@ -401,6 +478,7 @@ impl PropArgAttr {
                     }
                     self.example = Some(expr);
                 }
+                PropArgEntry::Required(span) => self.required = Some(span),
                 PropArgEntry::Static => self.forced_wrap = Some(false),
                 PropArgEntry::Reactive => self.forced_wrap = Some(true),
                 PropArgEntry::Noop => {}
@@ -413,6 +491,7 @@ impl PropArgAttr {
 enum PropArgEntry {
     Default(proc_macro2::Span, Expr),
     Example(proc_macro2::Span, Expr),
+    Required(proc_macro2::Span),
     Static,
     Reactive,
     /// `optional` / `into` — Leptos-parity spellings whose semantics are
@@ -439,6 +518,7 @@ impl Parse for PropArgList {
                     let _: Token![=] = input.parse()?;
                     PropArgEntry::Example(ident.span(), input.parse()?)
                 }
+                "required" => PropArgEntry::Required(ident.span()),
                 "static" => PropArgEntry::Static,
                 "reactive" => PropArgEntry::Reactive,
                 "optional" | "into" => PropArgEntry::Noop,
@@ -447,7 +527,7 @@ impl Parse for PropArgList {
                         ident.span(),
                         format!(
                             "unknown prop argument `{other}`; supported: `default = expr`, \
-                             `example = expr`, `static`, `reactive`, `optional`, `into`"
+                             `example = expr`, `required`, `static`, `reactive`, `optional`, `into`"
                         ),
                     ));
                 }
@@ -532,10 +612,45 @@ mod tests {
     }
 
     #[test]
-    fn missing_default_falls_back_to_default_default() {
+    fn missing_default_falls_back_to_the_types_default() {
+        // Through `PropDefault` (any `T: Default`), whose missing-impl error
+        // names `#[prop(required)]`.
         let (_, glue) = expand(quote! { fn Badge(label: String) -> Element { body() } });
         let glue = glue.unwrap();
-        assert!(glue.contains("label:::core::default::Default::default()"), "{glue}");
+        assert!(glue.contains("label:::runtime_core::__prop_default()"), "{glue}");
+    }
+
+    /// LumiTask #77: a prop whose type has no `Default` (a model row) could
+    /// not be an inline prop at all. `#[prop(required)]` stores it as
+    /// `Option<T>` starting at `None`, hands the fn `T`, and lists it in
+    /// `REQUIRED` so a call site without it does not compile.
+    #[test]
+    fn regression_a_required_prop_needs_no_default() {
+        let (item_fn, glue) = expand(quote! {
+            fn Row(#[prop(required)] member: Member, label: String) -> Element { body() }
+        });
+        let glue = glue.unwrap();
+        assert!(glue.contains("pubmember:::core::option::Option<Member>"), "{glue}");
+        assert!(glue.contains("member:::core::option::Option::None"), "{glue}");
+        assert!(glue.contains("constREQUIRED:&'static[::runtime_core::RequiredProp]"), "{glue}");
+        assert!(glue.contains("name:\"member\""), "{glue}");
+        assert!(glue.contains("self.member.expect("), "{glue}");
+        // The fn keeps the plain type; a required prop is not wrapped.
+        let sig = squash(quote! { #item_fn });
+        assert!(sig.contains("member:Member"), "{sig}");
+        assert!(!sig.contains("Reactive<Member>"), "{sig}");
+    }
+
+    #[test]
+    fn a_required_prop_takes_no_default_and_is_not_reactive() {
+        for sig in [
+            quote! { fn Row(#[prop(required, default = m())] member: Member) -> Element { body() } },
+            quote! { fn Row(#[prop(required, reactive)] member: Member) -> Element { body() } },
+        ] {
+            let mut item_fn: ItemFn = syn::parse2(sig).unwrap();
+            let attr = parse_component_attr(TokenStream2::new()).unwrap();
+            assert!(try_expand(&mut item_fn, &attr, None).is_err());
+        }
     }
 
     #[test]
