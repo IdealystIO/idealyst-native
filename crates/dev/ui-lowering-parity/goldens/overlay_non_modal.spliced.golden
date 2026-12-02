@@ -10,8 +10,6 @@ insert_at n0 <- n1 @ 0
 
 -- close --
 remove_child n0 -x n1
-create n4 view
-insert_at n0 <- n4 @ 0
 
 -- unmount --
 (none)
@@ -34,18 +32,12 @@ on_node_unstyled n2
 on_node_unstyled n1
 release_portal n1
 release_subtree n1
-create n4 view
-apply_default_text_font none
-register_stylesheet rules=1
-apply_style n4 width=none
-insert_at n0 <- n4 @ 0
 
 -- unmount --
-on_node_unstyled n4
+(none)
 
 === scene ===
 n0 view
-  n4 view
 n1 portal
   n2 view
     n3 text "passthrough"

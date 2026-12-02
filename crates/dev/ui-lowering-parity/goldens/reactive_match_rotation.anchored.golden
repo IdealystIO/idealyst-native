@@ -8,30 +8,26 @@ insert n0 <- n1
 
 -- to-Busy --
 clear_children n1
-create n3 view
-create n4 text "busy"
-insert n3 <- n4
-create n5 text "spinner"
-insert n3 <- n5
+create n3 text "busy"
 insert n1 <- n3
+create n4 text "spinner"
+insert n1 <- n4
 
 -- to-Done --
 clear_children n1
-create n6 text "done"
-insert n1 <- n6
+create n5 text "done"
+insert n1 <- n5
 
 -- back-to-Idle --
 clear_children n1
-create n7 text "idle"
-insert n1 <- n7
+create n6 text "idle"
+insert n1 <- n6
 
 -- to-Busy-again --
 clear_children n1
-create n8 view
-create n9 text "busy"
-insert n8 <- n9
-create n10 text "spinner"
-insert n8 <- n10
+create n7 text "busy"
+insert n1 <- n7
+create n8 text "spinner"
 insert n1 <- n8
 
 -- unmount --
@@ -48,33 +44,30 @@ insert n0 <- n1
 -- to-Busy --
 release_subtree n2
 clear_children n1
-create n3 view
-create n4 text "busy"
-insert n3 <- n4
-create n5 text "spinner"
-insert n3 <- n5
+create n3 text "busy"
 insert n1 <- n3
+create n4 text "spinner"
+insert n1 <- n4
 
 -- to-Done --
 release_subtree n3
+release_subtree n4
 clear_children n1
-create n6 text "done"
-insert n1 <- n6
+create n5 text "done"
+insert n1 <- n5
 
 -- back-to-Idle --
-release_subtree n6
+release_subtree n5
 clear_children n1
-create n7 text "idle"
-insert n1 <- n7
+create n6 text "idle"
+insert n1 <- n6
 
 -- to-Busy-again --
-release_subtree n7
+release_subtree n6
 clear_children n1
-create n8 view
-create n9 text "busy"
-insert n8 <- n9
-create n10 text "spinner"
-insert n8 <- n10
+create n7 text "busy"
+insert n1 <- n7
+create n8 text "spinner"
 insert n1 <- n8
 
 -- unmount --
@@ -83,12 +76,10 @@ insert n1 <- n8
 === scene ===
 n0 view
   n1 anchor
-    n8 view
-      n9 text "busy"
-      n10 text "spinner"
+    n7 text "busy"
+    n8 text "spinner"
 n2 text "idle"
-n3 view
-  n4 text "busy"
-  n5 text "spinner"
-n6 text "done"
-n7 text "idle"
+n3 text "busy"
+n4 text "spinner"
+n5 text "done"
+n6 text "idle"

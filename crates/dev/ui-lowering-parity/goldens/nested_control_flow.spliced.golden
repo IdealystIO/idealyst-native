@@ -1,11 +1,11 @@
 === structural ===
 -- mount --
 create n0 view
-create n1 view
+create n1 anchor
 create n2 view
 create n3 text "x"
 insert n2 <- n3
-insert_at n1 <- n2 @ 0
+insert n1 <- n2
 insert_at n0 <- n1 @ 0
 
 -- flag=false --
@@ -19,11 +19,11 @@ insert_at n0 <- n4 @ 0
 === full ===
 -- mount --
 create n0 view
-create n1 view
+create n1 anchor
 create n2 view
 create n3 text "x"
 insert n2 <- n3
-insert_at n1 <- n2 @ 0
+insert n1 <- n2
 insert_at n0 <- n1 @ 0
 
 -- flag=false --
@@ -38,6 +38,6 @@ insert_at n0 <- n4 @ 0
 === scene ===
 n0 view
   n4 text "hidden"
-n1 view
+n1 anchor
   n2 view
     n3 text "x"

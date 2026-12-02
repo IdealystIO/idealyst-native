@@ -24,6 +24,7 @@ insert n0 <- n3
 -- mount --
 create n0 view
 create n1 text_input
+set_text_input_focus_handler n1
 update_text_input_value n1 ""
 insert n0 <- n1
 create n2 toggle false

@@ -6,65 +6,55 @@ create n2 view
 create n3 text "one"
 insert n2 <- n3
 create n4 anchor
-create n5 view
-insert n4 <- n5
 insert n2 <- n4
 insert n1 <- n2
-create n6 view
-create n7 text "two"
-insert n6 <- n7
-create n8 anchor
-create n9 view
-insert n8 <- n9
-insert n6 <- n8
-insert n1 <- n6
+create n5 view
+create n6 text "two"
+insert n5 <- n6
+create n7 anchor
+insert n5 <- n7
+insert n1 <- n5
 insert n0 <- n1
 
 -- expand --
 clear_children n4
-create n10 text "detail"
-insert n4 <- n10
-clear_children n8
-create n11 text "detail"
-insert n8 <- n11
+create n8 text "detail"
+insert n4 <- n8
+clear_children n7
+create n9 text "detail"
+insert n7 <- n9
 
 -- append --
 clear_children n1
-create n12 view
-create n13 text "one"
+create n10 view
+create n11 text "one"
+insert n10 <- n11
+create n12 anchor
+create n13 text "detail"
 insert n12 <- n13
-create n14 anchor
-create n15 text "detail"
+insert n10 <- n12
+insert n1 <- n10
+create n14 view
+create n15 text "two"
 insert n14 <- n15
-insert n12 <- n14
-insert n1 <- n12
-create n16 view
-create n17 text "two"
+create n16 anchor
+create n17 text "detail"
 insert n16 <- n17
-create n18 anchor
-create n19 text "detail"
+insert n14 <- n16
+insert n1 <- n14
+create n18 view
+create n19 text "three"
 insert n18 <- n19
-insert n16 <- n18
-insert n1 <- n16
-create n20 view
-create n21 text "three"
+create n20 anchor
+create n21 text "detail"
 insert n20 <- n21
-create n22 anchor
-create n23 text "detail"
-insert n22 <- n23
-insert n20 <- n22
-insert n1 <- n20
+insert n18 <- n20
+insert n1 <- n18
 
 -- collapse --
-clear_children n14
-create n24 view
-insert n14 <- n24
-clear_children n18
-create n25 view
-insert n18 <- n25
-clear_children n22
-create n26 view
-insert n22 <- n26
+clear_children n12
+clear_children n16
+clear_children n20
 
 -- unmount --
 (none)
@@ -77,112 +67,84 @@ create n2 view
 create n3 text "one"
 insert n2 <- n3
 create n4 anchor
-create n5 view
-apply_default_text_font none
-register_stylesheet rules=1
-apply_style n5 width=none
-insert n4 <- n5
 insert n2 <- n4
 insert n1 <- n2
-create n6 view
-create n7 text "two"
-insert n6 <- n7
-create n8 anchor
-create n9 view
-apply_style n9 width=none
-insert n8 <- n9
-insert n6 <- n8
-insert n1 <- n6
+create n5 view
+create n6 text "two"
+insert n5 <- n6
+create n7 anchor
+insert n5 <- n7
+insert n1 <- n5
 insert n0 <- n1
 
 -- expand --
-on_node_unstyled n5
-release_subtree n5
 clear_children n4
-create n10 text "detail"
-insert n4 <- n10
-on_node_unstyled n9
-release_subtree n9
-clear_children n8
-create n11 text "detail"
-insert n8 <- n11
+create n8 text "detail"
+insert n4 <- n8
+clear_children n7
+create n9 text "detail"
+insert n7 <- n9
 
 -- append --
 release_subtree n2
-release_subtree n6
+release_subtree n5
 clear_children n1
-create n12 view
-create n13 text "one"
+create n10 view
+create n11 text "one"
+insert n10 <- n11
+create n12 anchor
+create n13 text "detail"
 insert n12 <- n13
-create n14 anchor
-create n15 text "detail"
+insert n10 <- n12
+insert n1 <- n10
+create n14 view
+create n15 text "two"
 insert n14 <- n15
-insert n12 <- n14
-insert n1 <- n12
-create n16 view
-create n17 text "two"
+create n16 anchor
+create n17 text "detail"
 insert n16 <- n17
-create n18 anchor
-create n19 text "detail"
+insert n14 <- n16
+insert n1 <- n14
+create n18 view
+create n19 text "three"
 insert n18 <- n19
-insert n16 <- n18
-insert n1 <- n16
-create n20 view
-create n21 text "three"
+create n20 anchor
+create n21 text "detail"
 insert n20 <- n21
-create n22 anchor
-create n23 text "detail"
-insert n22 <- n23
-insert n20 <- n22
-insert n1 <- n20
+insert n18 <- n20
+insert n1 <- n18
 
 -- collapse --
-release_subtree n15
-clear_children n14
-create n24 view
-apply_style n24 width=none
-insert n14 <- n24
-release_subtree n19
-clear_children n18
-create n25 view
-apply_style n25 width=none
-insert n18 <- n25
-release_subtree n23
-clear_children n22
-create n26 view
-apply_style n26 width=none
-insert n22 <- n26
+release_subtree n13
+clear_children n12
+release_subtree n17
+clear_children n16
+release_subtree n21
+clear_children n20
 
 -- unmount --
-on_node_unstyled n24
-on_node_unstyled n25
-on_node_unstyled n26
+(none)
 
 === scene ===
 n0 view
   n1 anchor
-    n12 view
-      n13 text "one"
-      n14 anchor
-        n24 view
-    n16 view
-      n17 text "two"
-      n18 anchor
-        n25 view
-    n20 view
-      n21 text "three"
-      n22 anchor
-        n26 view
+    n10 view
+      n11 text "one"
+      n12 anchor
+    n14 view
+      n15 text "two"
+      n16 anchor
+    n18 view
+      n19 text "three"
+      n20 anchor
 n2 view
   n3 text "one"
   n4 anchor
-    n10 text "detail"
+    n8 text "detail"
 n5 view
-n6 view
-  n7 text "two"
-  n8 anchor
-    n11 text "detail"
-n9 view
-n15 text "detail"
-n19 text "detail"
-n23 text "detail"
+  n6 text "two"
+  n7 anchor
+    n9 text "detail"
+n13 text "detail"
+n17 text "detail"
+n21 text "detail"

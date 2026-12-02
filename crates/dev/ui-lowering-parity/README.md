@@ -179,11 +179,33 @@ go beyond.
 
 ### Sanctioned divergences from the frozen reference
 
-None from the EMITTER. Every fixture's `ui!` emission reproduces the
-pre-rewrite recording in both modes, with `ui-overlay` on and off.
+One from the emitter, a deliberate behaviour change; the slot-list
+rewrite itself reproduces the pre-rewrite recording in both modes, with
+`ui-overlay` on and off.
+
+- **Several nodes are a fragment, never a view** (`15c627345`;
+  `multi_root_nodes`, `nested_control_flow`, `overlay_and_presence`,
+  `overlay_non_modal`, `reactive_if_in_keyed_row`,
+  `reactive_if_no_else`, `reactive_match_rotation`, both modes). A
+  multi-node root nests under a layout-transparent `anchor` instead of a
+  `view`; a multi-node reactive branch inserts its nodes straight into
+  the parent (`insert_at … @ 0`, `@ 1`, …) instead of inside a wrapper
+  `view`; an empty branch mounts nothing where it mounted a placeholder
+  `view`, so its `apply_style … width=none` and the later
+  `remove_child`/`release_subtree` of the placeholder go too. Node ids
+  shift down by the wrappers removed. Pinned by `runtime-vocabulary`
+  `tests/ui_fragment.rs` on anchored and spliced hosts.
 
 Op-stream changes made by the runtime underneath, not by `ui!`, are
 recorded in the goldens:
+
+- **Text fields report their focus** (`e303812ae`;
+  `input_primitives`, `uncontrolled_inputs`, both modes). Every
+  `text_input` registers `set_text_input_focus_handler` right after its
+  `create`, which is how `text_entry_focused()` knows a field holds
+  keyboard focus. One added line per field; node ids and every other op
+  are unchanged. `scene-parity` sanctions the same line as its
+  divergence 10.
 
 - **`release_subtree` after a spliced keyed row's `remove_child`**
   (`for_keyed_reactive`, `for_keyed_reorder_and_insert`,

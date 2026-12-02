@@ -1,6 +1,6 @@
 === structural ===
 -- mount --
-create n0 view
+create n0 anchor
 create n1 text "one"
 insert n0 <- n1
 create n2 text "two"
@@ -13,7 +13,7 @@ insert n0 <- n3
 
 === full ===
 -- mount --
-create n0 view
+create n0 anchor
 create n1 text "one"
 insert n0 <- n1
 create n2 text "two"
@@ -25,7 +25,7 @@ insert n0 <- n3
 (none)
 
 === scene ===
-n0 view
+n0 anchor
   n1 text "one"
   n2 text "two"
   n3 text "three"
