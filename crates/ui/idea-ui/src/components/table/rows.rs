@@ -96,6 +96,17 @@ pub(super) struct RowMeta {
     pub density: Option<TableDensity>,
     /// Set on a `TableGroup`'s band row.
     pub band: Option<BandMeta>,
+    /// Set on the rows of a `TableGroup` that indents them under its band.
+    pub indent: Option<RowIndent>,
+}
+
+/// How far a group's row indents its first cell — see
+/// `TableGroup(indent_rows = …)`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) struct RowIndent {
+    /// The band has a collapse toggle, so its title starts past it: the
+    /// row clears the toggle's width and the lead's gap as well.
+    pub past_toggle: bool,
 }
 
 /// What a group's band row tells its table.
@@ -105,8 +116,8 @@ pub(super) struct BandMeta {
     pub draggable: bool,
     /// The band content's left pin — the width of the frozen columns the
     /// table adds before it — the scroller's visible width in a `scroll_x`
-    /// table, and, when the band's cell is the row's first, the table's
-    /// leading edge inset. The table sets them while it builds; the
+    /// table, the table's leading edge inset when the band's cell is the
+    /// row's first, and its trailing edge inset. The table sets them while it builds; the
     /// band's style reads them when it resolves.
     pub lead: Rc<std::cell::RefCell<BandLead>>,
 }
@@ -116,16 +127,47 @@ pub(super) struct BandMeta {
 pub(super) struct BandLead {
     pub pin: Reactive<f32>,
     pub inset: Reactive<super::TableInset>,
+    /// The table's trailing edge inset, for the band's actions — `None`
+    /// when the rows' last column is an icon column (the actions column),
+    /// which keeps its compact padding at the edge, so the actions line
+    /// up with it.
+    pub trail_inset: Reactive<super::TableInset>,
     /// A `scroll_x` table's scroller viewport width, once measured
     /// (`table::TableBound::on_viewport_width`). `None` outside a
     /// `scroll_x` table, where the band's cell is already the visible
     /// width.
     pub viewport: Option<runtime_core::Signal<Option<f32>>>,
+    /// The frozen blocks' inner edges the band's bar draws across itself
+    /// in a plain `scroll_x` table — see [`BandEdges`]. `None` elsewhere.
+    pub edges: Option<BandEdges>,
+}
+
+/// The frozen columns' inner-edge hairlines, continued across a band: a
+/// band's one spanning cell has no frozen cell of its own to draw them,
+/// so its pinned bar draws a line at each frozen block's width while the
+/// table's `ScrollEdges` say columns are scrolled beneath that edge.
+#[derive(Clone)]
+pub(super) struct BandEdges {
+    pub scroll: runtime_core::Signal<table::ScrollEdges>,
+    /// The left frozen block's width (the table's added columns with the
+    /// author's left-pinned ones), when a column is pinned left.
+    pub left: Option<Rc<dyn Fn() -> Option<f32>>>,
+    /// The right frozen block's width, when a column is pinned right.
+    pub right: Option<Rc<dyn Fn() -> Option<f32>>>,
+    /// The band cell's resolved style, whose vertical padding and divider
+    /// the lines reach across so they run the row's full height.
+    pub cell: runtime_core::StyleApplication,
 }
 
 impl Default for BandLead {
     fn default() -> Self {
-        BandLead { pin: Reactive::Static(0.0), inset: Reactive::Static(super::TableInset::None), viewport: None }
+        BandLead {
+            pin: Reactive::Static(0.0),
+            inset: Reactive::Static(super::TableInset::None),
+            trail_inset: Reactive::Static(super::TableInset::None),
+            viewport: None,
+            edges: None,
+        }
     }
 }
 

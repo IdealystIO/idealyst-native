@@ -42,6 +42,10 @@
 //!   is their `reorder_group` (a row's own `reorder_group` still wins).
 //!   With `Table(on_group_reorder = …)` the band carries a grip, and
 //!   dragging it moves the band with its rows among the draggable groups.
+//! - **Indent.** A collapsible group's rows indent under the band: each
+//!   row's first cell starts past the band's title by one `group_row`
+//!   step, so a row reads as the band's child. `indent_rows = Some(…)`
+//!   turns it on or off for any group.
 //! - **Density.** `density` sets the band's own row padding — a band is
 //!   usually denser than its rows.
 
@@ -53,9 +57,9 @@ use runtime_core::{
     Easing, Reactive, Signal, StyleApplication, StyleRules, Transition,
 };
 
-use super::rows::{BandLead, BandMeta, RowMeta};
+use super::rows::{BandLead, BandMeta, RowIndent, RowMeta};
 use super::styles::TableStyles;
-use super::{ColSpan, InsetSide, RowId, RowTone, TableCell, TableDensity, TableRow};
+use super::{ColSpan, ColumnPin, InsetSide, RowId, RowTone, TableCell, TableDensity, TableRow};
 use crate::components::icon::Icon;
 
 /// The collapse toggle's chevron size, px.
@@ -123,6 +127,13 @@ pub struct TableGroupProps {
     /// Default `true`.
     #[prop(static)]
     pub draggable: bool,
+    /// Whether the group's rows indent under the band, so a row reads as
+    /// its band's child: each row's first cell starts past the band's
+    /// title (past the collapse toggle, when there is one) by one
+    /// `group_row` step. `None` (the default) indents a collapsible
+    /// group's rows and leaves a fixed group's alone.
+    #[prop(static)]
+    pub indent_rows: Option<bool>,
 }
 
 impl Default for TableGroupProps {
@@ -137,6 +148,7 @@ impl Default for TableGroupProps {
             tone: Reactive::Static(RowTone::Group),
             density: None,
             draggable: true,
+            indent_rows: None,
         }
     }
 }
@@ -152,12 +164,18 @@ pub fn TableGroup(props: TableGroupProps) -> Element {
     let label = props.title.get();
     let collapsed = props.collapsed;
 
-    // The rows: scoped to the group for reorder, and collapsible.
+    // The rows: scoped to the group for reorder, indented under the band,
+    // and collapsible.
+    let indent = props
+        .indent_rows
+        .unwrap_or(collapsed.is_some())
+        .then_some(RowIndent { past_toggle: collapsed.is_some() });
     for row in &rows {
         RowMeta::update(row, |m| {
             if m.group.is_none() {
                 m.group = props.id.clone();
             }
+            m.indent = indent;
         });
         if let Some(c) = collapsed {
             table::set_row_collapsed(row, Rc::new(move || c.get()));
@@ -187,7 +205,15 @@ pub fn TableGroup(props: TableGroupProps) -> Element {
         None => band_title(title),
     };
     let toggle = collapsed.map(|c| ui! { GroupToggle(collapsed = c, title = label.clone()) });
-    let trail = props.actions.map(|a| ui! { view(style = TableStyles::band_trail()) { a } });
+    let trail_of = band_lead.clone();
+    let trail_style = move || {
+        let lead = trail_of.borrow();
+        lead.trail_inset.get().apply(TableStyles::band_trail().into_style_application(), InsetSide::Right)
+    };
+    let trail = props.actions.map(|a| ui! { view(style = trail_style) { a } });
+    let (left_of, right_of) = (band_lead.clone(), band_lead.clone());
+    let left_edge = move || band_edge_style(&left_of.borrow(), ColumnPin::Left);
+    let right_edge = move || band_edge_style(&right_of.borrow(), ColumnPin::Right);
     let band = ui! {
         TableRow(tone = props.tone, selectable = false, draggable = false, density = props.density) {
             TableCell(span = ColSpan::Rest) {
@@ -198,6 +224,8 @@ pub fn TableGroup(props: TableGroupProps) -> Element {
                     }
                     view(style = TableStyles::band_spacer()) {}
                     trail
+                    view(style = left_edge) {}
+                    view(style = right_edge) {}
                 }
             }
         }
@@ -224,6 +252,44 @@ pub(super) fn band_bar_rules(pin: f32, viewport: Option<f32>) -> runtime_core::S
         max_width: viewport.and_then(|w| px((w - pin).max(0.0))),
         ..Default::default()
     }
+}
+
+/// One of the frozen blocks' inner-edge lines across the band's bar (see
+/// `BandEdges`): at the block's width from the scroller's edge (the bar
+/// starts `pin` px in on the left, and ends at the viewport on the right
+/// while columns overflow it), reaching across the band cell's vertical
+/// padding and divider so it runs the row's height like a frozen cell's
+/// border. Not drawn outside a plain `scroll_x` table, or while the
+/// table's `ScrollEdges` say nothing is scrolled beneath that edge.
+pub(super) fn band_edge_style(lead: &BandLead, side: ColumnPin) -> StyleApplication {
+    use runtime_core::{Length, Tokenized};
+    let app = TableStyles::band_edge().into_style_application();
+    let Some(edges) = &lead.edges else { return app };
+    let (block, behind) = match side {
+        ColumnPin::Left => (&edges.left, edges.scroll.get().left),
+        ColumnPin::Right => (&edges.right, edges.scroll.get().right),
+    };
+    let Some(width) = block.as_ref().and_then(|w| w()) else { return app };
+    let cell = runtime_core::resolve_style(&edges.cell);
+    let px = |l: &Option<Tokenized<Length>>| match l.as_ref().map(|l| l.resolve()) {
+        Some(Length::Px(v)) => v,
+        _ => 0.0,
+    };
+    let lit = |v: f32| Some(Tokenized::Literal(Length::Px(v)));
+    let above = px(&cell.padding_top);
+    let below = px(&cell.padding_bottom) + cell.border_bottom_width.as_ref().map_or(0.0, |w| w.resolve());
+    // The frozen cell's border is its innermost pixel: the block's width
+    // less one, from its edge.
+    let offset = width - 1.0;
+    let rules = match side {
+        ColumnPin::Left => StyleRules { left: lit(offset - lead.pin.get()), ..Default::default() },
+        ColumnPin::Right => StyleRules { right: lit(offset), ..Default::default() },
+    };
+    app.with("drawn", if behind { "shown" } else { "hidden" }).with_inline_merged(StyleRules {
+        top: lit(-above),
+        bottom: lit(-below),
+        ..rules
+    })
 }
 
 /// The band's title text.

@@ -154,6 +154,13 @@
 //!   the table added) while the columns scroll beneath it: the title at
 //!   the left, the actions at the viewport's right edge, and a long title
 //!   truncates before the actions. `density` sets the band's own padding.
+//!   Under an edge inset the band's title lines up with the rows' text,
+//!   and its actions with the rows' last column (the actions column's
+//!   compact padding, or the trailing inset over a text column).
+//! - **Indent**: a collapsible group's rows indent under its band — each
+//!   row's first cell starts one `group_row` step past the band's title,
+//!   so a row reads as the band's child. `indent_rows = Some(…)` sets it
+//!   for any group.
 //! - **Collapsing**: `collapsed = Some(signal)` adds the toggle (announced
 //!   as expanded / collapsed). A collapsed group's rows keep their place
 //!   but take no height — nothing is rebuilt — and a column model keeps
@@ -570,7 +577,7 @@ pub use styles::*;
 /// [`TableRestyle::row_tone`], which keeps that composition; a plain
 /// `body_cell` arm does not.
 pub type RowTone = TableTone;
-use rows::{decorate_added_cell, row_meta, RowInteraction, RowMeta};
+use rows::{decorate_added_cell, row_meta, BandEdges, RowIndent, RowInteraction, RowMeta};
 use row_press::row_drag_touch;
 use select::{select_all_box, select_row_box};
 use crate::components::icon::Icon;
@@ -1268,6 +1275,14 @@ pub fn Table(mut props: TableProps) -> Element {
     // title would otherwise never truncate and run under its actions.
     let band_viewport = (props.scroll_x && metas.iter().flatten().any(|m| m.band.is_some()))
         .then(|| signal(None::<f32>));
+    // The band's cell spans to the row's trailing edge, so its actions take
+    // the trailing inset the rows' last cell takes — none when that cell is
+    // an icon column (the actions column keeps its compact padding).
+    let band_trail_inset = if last_column_is_icon(&children, &metas) {
+        Reactive::Static(TableInset::None)
+    } else {
+        side_inset(&props.inset_right, &props.inset_x)
+    };
     for meta in metas.iter().flatten() {
         if let Some(band) = &meta.band {
             let mut lead_of = band.lead.borrow_mut();
@@ -1276,6 +1291,7 @@ pub fn Table(mut props: TableProps) -> Element {
             if lead.is_empty() {
                 lead_of.inset = side_inset(&props.inset_left, &props.inset_x);
             }
+            lead_of.trail_inset = band_trail_inset.clone();
         }
     }
     let grip_on_hover = props.grip_on_hover;
@@ -1470,10 +1486,13 @@ pub fn Table(mut props: TableProps) -> Element {
     // its icon, and the inset would squeeze the icon out of it. The added
     // column at the leading edge takes the inset: its track grew by the
     // difference (`lead_growth`), so its icon keeps its room. A band's
-    // cell skips the leading side: its lead takes that inset instead
-    // (`BandLead::inset`), and a pixel inset is inline, which the band
-    // cell's `row_kind: band` arm cannot zero — the band would be padded
-    // twice.
+    // cell skips both sides: its lead and its actions take the inset
+    // instead (`BandLead::inset` / `trail_inset`). A pixel inset is
+    // inline, which the band cell's `row_kind: band` arm cannot zero, so
+    // padding the cell would pad the band twice on the leading side and,
+    // on the trailing side, push its actions off the actions column and
+    // past a `scroll_x` table's viewport (the bar is capped at the
+    // viewport, not at the cell's content box).
     let inset_left = side_inset(&props.inset_left, &props.inset_x);
     let inset_right = side_inset(&props.inset_right, &props.inset_x);
     let pads = |i: &Reactive<TableInset>| !matches!(i, Reactive::Static(TableInset::None));
@@ -1493,7 +1512,7 @@ pub fn Table(mut props: TableProps) -> Element {
                     if first && pads(&inset_left) && !is_band_cell(cell) {
                         apply_edge_inset(cell, &inset_left, InsetSide::Left);
                     }
-                    if last && pads(&inset_right) {
+                    if last && pads(&inset_right) && !is_band_cell(cell) {
                         apply_edge_inset(cell, &inset_right, InsetSide::Right);
                     }
                 });
@@ -1528,6 +1547,27 @@ pub fn Table(mut props: TableProps) -> Element {
             });
         }
     }
+    // A group's indented rows: the author's first cell (past the columns
+    // the table added) pads in past the band's title. Last among the
+    // padding passes, so it adds to whatever padding the cell resolved to
+    // — its density, an edge inset, an override.
+    {
+        let mut row_i = 0usize;
+        for child in &children {
+            table::visit_rows(child, |row| {
+                let indent = metas.get(row_i).and_then(|m| m.as_ref()).and_then(|m| m.indent);
+                row_i += 1;
+                let Some(indent) = indent else { return };
+                let mut i = 0usize;
+                table::visit_row_cells(row, |cell| {
+                    if i == lead.len() {
+                        table::map_cell_style(cell, Rc::new(move |app| indent_first_cell(app, indent)));
+                    }
+                    i += 1;
+                });
+            });
+        }
+    }
     // `head_edge`: the pinned header's bottom edge, selected on the LAST
     // header row's cells from whether the rows' scroller has left the top.
     // A scroll-y table pins its header; without one nothing scrolls under it.
@@ -1554,6 +1594,33 @@ pub fn Table(mut props: TableProps) -> Element {
     // column's pin is fixed for the cell's lifetime.
     let edges = (plain && props.scroll_x).then(|| {
         let edges = signal(table::ScrollEdges::default());
+        // A band's spanning cell has no frozen cell to draw the edges, so
+        // its pinned bar draws them (`BandEdges`).
+        let (frozen_left, frozen_right) =
+            (model.frozen_width(ColumnPin::Left), model.frozen_width(ColumnPin::Right));
+        if frozen_left.is_some() || frozen_right.is_some() {
+            let mut row_i = 0usize;
+            for child in &children {
+                table::visit_rows(child, |row| {
+                    let band = metas.get(row_i).and_then(|m| m.as_ref()).and_then(|m| m.band.clone());
+                    row_i += 1;
+                    let Some(band) = band else { return };
+                    table::visit_row_cells(row, |cell| {
+                        if !is_band_cell(cell) {
+                            return;
+                        }
+                        if let Some(app) = table::cell_application(cell) {
+                            band.lead.borrow_mut().edges = Some(BandEdges {
+                                scroll: edges,
+                                left: frozen_left.clone(),
+                                right: frozen_right.clone(),
+                                cell: app,
+                            });
+                        }
+                    });
+                });
+            }
+        }
         for child in &children {
             table::visit_rows(child, |row| {
                 table::visit_row_cells(row, |cell| {
@@ -1755,6 +1822,53 @@ fn grown(base: f32, growth: Option<&Reactive<f32>>) -> Reactive<f32> {
 fn is_icon_cell(cell: &Element) -> bool {
     table::cell_application(cell)
         .is_some_and(|app| app.variants.0.get("cell_padding").map(String::as_str) == Some("icon"))
+}
+
+/// A group row's first cell, padded in past its band's title by the
+/// group's indent: the cell's own resolved leading padding, plus — when
+/// the band has a collapse toggle — the toggle's width and the band
+/// lead's gap (where the title starts), plus the `group_row` step. Read
+/// from the sheets, so a restyle of the toggle, the lead or the step
+/// moves the rows with it.
+pub(super) fn indent_first_cell(app: StyleApplication, indent: RowIndent) -> StyleApplication {
+    let px = |l: &Option<Tokenized<Length>>| match l.as_ref().map(|l| l.resolve()) {
+        Some(Length::Px(v)) => v,
+        _ => 0.0,
+    };
+    let own = px(&runtime_core::resolve_style(&app).padding_left);
+    let toggle = if indent.past_toggle {
+        let toggle = runtime_core::resolve_style(&TableStyles::group_toggle().into_style_application());
+        let lead = runtime_core::resolve_style(&TableStyles::band_lead().into_style_application());
+        px(&toggle.width) + px(&lead.gap)
+    } else {
+        0.0
+    };
+    let step = px(&runtime_core::resolve_style(&TableStyles::group_row().into_style_application()).padding_left);
+    app.with_inline_merged(StyleRules {
+        padding_left: Some(Tokenized::Literal(Length::Px(own + toggle + step))),
+        ..Default::default()
+    })
+}
+
+/// Whether the rows' last column is an icon column (`CellPadding::Icon`,
+/// e.g. `TableColumn::actions`), judged by the first row that is not a
+/// group's band.
+fn last_column_is_icon(children: &[Element], metas: &[Option<Rc<RowMeta>>]) -> bool {
+    let mut row_i = 0usize;
+    let mut found: Option<bool> = None;
+    for child in children {
+        table::visit_rows(child, |row| {
+            let is_band = metas.get(row_i).and_then(|m| m.as_ref()).is_some_and(|m| m.band.is_some());
+            row_i += 1;
+            if found.is_some() || is_band {
+                return;
+            }
+            let mut last = None;
+            table::visit_row_cells(row, |cell| last = Some(is_icon_cell(cell)));
+            found = last;
+        });
+    }
+    found.unwrap_or(false)
 }
 
 /// Whether a built cell is a `TableGroup` band's spanning cell.
@@ -2123,6 +2237,7 @@ pub fn TableRow(props: TableRowProps) -> Element {
             interaction,
             density: props.density,
             band: None,
+            indent: None,
         }),
     );
     row

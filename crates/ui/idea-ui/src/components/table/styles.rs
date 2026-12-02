@@ -935,6 +935,54 @@ component_styles! {
                 padding_horizontal: t.spacing.sm(),
                 justify_content: JustifyContent::Center,
             }
+            // The table's trailing edge inset, when the rows' last column
+            // is not an icon column — see the cell sheets' `inset_right`.
+            variant inset_right {
+                #[default]
+                none(_t) {}
+                xs(t) { padding_right: t.spacing.xs() }
+                sm(t) { padding_right: t.spacing.sm() }
+                md(t) { padding_right: t.spacing.md() }
+                lg(t) { padding_right: t.spacing.lg() }
+                xl(t) { padding_right: t.spacing.xl() }
+                xxl(t) { padding_right: t.spacing.xxl() }
+            }
+        }
+
+        /// A frozen block's inner-edge hairline continued across a band's
+        /// bar (`TableGroup` in a plain `scroll_x` table with frozen
+        /// columns), so the line the frozen cells draw does not break at
+        /// each band. The table places it (inline `left` / `right`, `top`,
+        /// `bottom`) and selects `drawn`; outside such a table it stays
+        /// `none` and draws nothing. Restyle with the frozen cells'
+        /// `pinned` arms.
+        slot band_edge {
+            base(_t) {
+                position: Position::Absolute,
+                width: 0.0,
+            }
+            variant drawn {
+                #[default]
+                none(_t) {}
+                shown(t) {
+                    border_left_width: 1.0,
+                    border_left_color: t.color.border(),
+                }
+                hidden(_t) {
+                    border_left_width: 1.0,
+                    border_left_color: Color("transparent".into()),
+                }
+            }
+        }
+
+        /// A group's indented row (`TableGroup(indent_rows = …)`): how far
+        /// its first cell's content starts past the band's title, so a row
+        /// reads as a child of its band. Only `padding_left` is read — the
+        /// table adds it to the cell's own leading padding.
+        slot group_row {
+            base(t) {
+                padding_left: t.spacing.md(),
+            }
         }
 
         /// The band's title: one line, truncated when the band is narrower

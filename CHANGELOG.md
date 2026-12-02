@@ -4254,6 +4254,25 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A table group's band lines up with the rows' actions under a pixel edge inset** (`idea-ui`
+  patch). With `inset_x` / `inset_right` set to `TableInset::Px`, the band's spanning cell took
+  the trailing inset as inline padding, which its `row_kind: band` arm cannot zero: in a table
+  that fits, the band's trailing `⋯` stood one inset left of the rows' `⋯` in
+  `TableColumn::actions`; in a `scroll_x` table, where the band's bar is capped at the viewport,
+  the actions ran one inset past the viewport's edge and were clipped. The band's cell now takes
+  no trailing inset. Its actions keep the actions column's compact padding over an icon column,
+  and take the trailing inset over a text column, ending where the rows' text ends.
+- **A collapsible table group's rows indent under its band** (`idea-ui` minor). The band's title
+  sits past its collapse toggle, while the rows' first cell started at the plain cell padding,
+  so a child row read further left than its band. A collapsible group's rows now start one
+  `group_row` step (`spacing.md`, restyleable) past the band's title. `TableGroup(indent_rows =
+  Some(…))` turns it on or off for any group; a group with no toggle keeps its rows where they
+  were unless it asks.
+- **A table group's band continues the frozen columns' scroll-edge hairline** (`idea-ui` patch).
+  In a plain `scroll_x` table, each frozen cell draws its inner-edge line while columns scroll
+  beneath it; a band is one spanning cell with no frozen cell, so the line broke at every band.
+  The band's bar now draws both edges at the frozen blocks' widths, across the row's full height,
+  from the same scroll state (`band_edge` slot).
 - **`overlay(layer = …)` and `anchored_overlay(layer = …)` work in `ui!`**
   (`runtime-macros-expand` patch). `PortalLayer` came with a `.layer(…)` setter on both overlays
   but no entry in the macro's prop tables, so the inline form was rejected and a toast could only

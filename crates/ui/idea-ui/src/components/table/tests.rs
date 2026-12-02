@@ -3059,7 +3059,7 @@ fn band_content_pins_to_the_scrollers_edges() {
         let (bar, parts) = band_parts(band_cell);
         assert_eq!(bar.position, Some(runtime_core::Position::Sticky));
         assert_eq!(px_of(&bar.left), Some(SELECT_COLUMN_WIDTH_PX), "past the frozen selection column");
-        assert_eq!(parts.len(), 3, "lead, spacer, actions");
+        assert_eq!(parts.len(), 5, "lead, spacer, actions, and the two frozen-edge lines");
         // Inside the pinned bar nothing pins on its own: a sticky inside a
         // sticky would be translated twice on the native backends.
         assert!(parts.iter().all(|p| p.position != Some(runtime_core::Position::Sticky)));
@@ -3097,6 +3097,223 @@ fn regression_band_lead_takes_a_pixel_inset_once() {
         let (_, parts) = band_parts(band_cell());
         let lead_pad = px_of(&parts[0].padding_left).unwrap_or(0.0);
         assert_eq!(band_pad + lead_pad, 28.0, "the title lines up with the rows' text (cell {band_pad} + lead {lead_pad})");
+    });
+}
+
+/// CrewForge (LumiTask #57, #43): under a pixel `inset_x` the band's
+/// spanning cell took the trailing inset as inline padding, which its
+/// `row_kind: band` arm cannot zero. In a table that fits, the band's `⋯`
+/// stood one inset left of the rows' `⋯` in the actions column; in a
+/// `scroll_x` table the bar (capped at the viewport) ran one inset past
+/// the viewport and clipped its actions. The band's cell takes no
+/// trailing inset; over an actions column its actions keep the column's
+/// compact padding.
+#[test]
+fn regression_band_actions_skip_the_trailing_pixel_inset_over_an_actions_column() {
+    with_test_world(|| {
+        let cells = || {
+            let g = TableGroup(TableGroupProps {
+                children: vec![row_of(vec![body_cell("Ana"), body_cell("⋯")])],
+                title: Reactive::Static("Operations".into()),
+                actions: Some(runtime_core::text("⋯".to_string()).into_element()),
+                ..Default::default()
+            });
+            let t = Table(TableProps {
+                scroll_x: true,
+                inset_x: Reactive::Static(TableInset::Px(28.0)),
+                columns: vec![TableColumn::new("name").width(160.0), TableColumn::actions("menu")],
+                children: vec![row_of(vec![head_cell("Name"), head_cell("")]), g],
+                ..Default::default()
+            });
+            any_grid_cells(t, true, false, true).into_iter().filter(|c| !is_backdrop(c)).collect::<Vec<_>>()
+        };
+        let band_cell = || cells().into_iter().nth(2).expect("the band's cell");
+        assert_eq!(px_of(&rules_of(band_cell()).padding_right).unwrap_or(0.0), 0.0, "the band's cell is not inset");
+        let (_, parts) = band_parts(band_cell());
+        assert_eq!(px_of(&parts[2].padding_right), Some(icon_pad()), "the actions keep the actions column's padding");
+        let row_menu = cells().into_iter().nth(4).expect("the row's actions cell");
+        assert_eq!(px_of(&rules_of(row_menu).padding_right), Some(icon_pad()), "as the row's actions cell does");
+    });
+}
+
+/// The other side of the case above: when the rows' last column is plain
+/// text, it takes the trailing inset, so the band's actions take it too and
+/// end where the rows' text ends.
+#[test]
+fn band_actions_take_the_trailing_inset_over_a_text_column() {
+    with_test_world(|| {
+        let g = TableGroup(TableGroupProps {
+            children: vec![row_of(vec![body_cell("Ana"), body_cell("Lead")])],
+            title: Reactive::Static("Operations".into()),
+            actions: Some(runtime_core::text("+".to_string()).into_element()),
+            ..Default::default()
+        });
+        let t = Table(TableProps {
+            scroll_x: true,
+            inset_x: Reactive::Static(TableInset::Px(28.0)),
+            children: vec![row_of(vec![head_cell("Name"), head_cell("Role")]), g],
+            ..Default::default()
+        });
+        let band_cell = any_grid_cells(t, true, false, true)
+            .into_iter()
+            .filter(|c| !is_backdrop(c))
+            .nth(2)
+            .expect("the band's cell");
+        let app = table::cell_application(&band_cell).expect("the band cell's style");
+        let cell_pad = px_of(&runtime_core::resolve_style(&app).padding_right);
+        assert_eq!(cell_pad.unwrap_or(0.0), 0.0);
+        let (_, parts) = band_parts(band_cell);
+        assert_eq!(px_of(&parts[2].padding_right), Some(28.0), "the actions end at the inset");
+    });
+}
+
+/// CrewForge (LumiTask #42): in a collapsible group the band's title sat
+/// past its 24px toggle while the rows' first cell started at the plain
+/// cell padding, so each child row read further LEFT than its parent. The
+/// rows indent past the band's title by one `group_row` step; a fixed
+/// group (no toggle) keeps its rows where they were unless it asks.
+#[test]
+fn regression_collapsible_group_rows_indent_past_the_band_title() {
+    with_test_world(|| {
+        let px = |l: &Option<Tokenized<Length>>| px_of(l).unwrap_or(0.0);
+        let resolved = |slot: StyleApplication| runtime_core::resolve_style(&slot);
+        let step = px(&resolved(TableStyles::group_row().into_style_application()).padding_left);
+        let toggle = px(&resolved(TableStyles::group_toggle().into_style_application()).width);
+        let gap = px(&resolved(TableStyles::band_lead().into_style_application()).gap);
+        assert!(step > 0.0 && toggle > 0.0, "the sheets size the indent");
+        // header: name, role; band: its cell; then the group's row.
+        let first_row_pad = |collapsed: Option<runtime_core::Signal<bool>>, indent_rows: Option<bool>, inset: TableInset| {
+            let g = TableGroup(TableGroupProps {
+                children: vec![row_of(vec![body_cell("L-1402"), body_cell("Running")])],
+                title: Reactive::Static("Loader".into()),
+                collapsed,
+                indent_rows,
+                ..Default::default()
+            });
+            let t = Table(TableProps {
+                scroll_x: true,
+                inset_x: Reactive::Static(inset),
+                children: vec![row_of(vec![head_cell("Unit"), head_cell("State")]), g],
+                ..Default::default()
+            });
+            let mut cells =
+                any_grid_cells(t, true, false, true).into_iter().filter(|c| !is_backdrop(c));
+            let head = px(&rules_of(cells.next().expect("the header's first cell")).padding_left);
+            let _ = cells.next();
+            let (_, parts) = band_parts(cells.next().expect("the band's cell"));
+            let lead = px(&parts[0].padding_left);
+            let row = px(&rules_of(cells.next().expect("the row's first cell")).padding_left);
+            (head, lead, row)
+        };
+        for inset in [TableInset::None, TableInset::Px(28.0)] {
+            let (head, lead, row) = first_row_pad(Some(runtime_core::signal(false)), None, inset);
+            let title_start = lead + toggle + gap;
+            assert_eq!(row, title_start + step, "{inset:?}: a collapsible group's row starts past the title");
+            assert!(row > title_start, "the child reads to the right of its band");
+            assert_eq!(head, lead, "the header stays at the band's leading edge");
+            // A fixed group's rows stay put by default…
+            let (_, lead, row) = first_row_pad(None, None, inset);
+            assert_eq!(row, lead, "{inset:?}: no toggle, no indent by default");
+            // …and indent by one step when asked.
+            let (_, lead, row) = first_row_pad(None, Some(true), inset);
+            assert_eq!(row, lead + step, "{inset:?}: indent_rows on a fixed group");
+        }
+        // Opting out of the default.
+        let (_, lead, row) = first_row_pad(Some(runtime_core::signal(false)), Some(false), TableInset::None);
+        assert_eq!(row, lead);
+    });
+}
+
+/// CrewForge (LumiTask #60): in a plain `scroll_x` table with frozen
+/// columns, every row's frozen cell draws its inner-edge hairline while
+/// columns scroll beneath it — but a band is one spanning cell with no
+/// frozen cell, so the line stopped at every band. The band's bar draws
+/// both edges at the frozen blocks' widths, across the cell's full
+/// height, from the same `ScrollEdges`.
+#[test]
+fn regression_band_continues_the_frozen_columns_scroll_edge_hairline() {
+    with_test_world(|| {
+        const NAME_W: f32 = 120.0;
+        let g = TableGroup(TableGroupProps {
+            children: vec![row_of(vec![body_cell("L-1402"), body_cell("Running"), body_cell("Pit 3"), body_cell("⋮")])],
+            title: Reactive::Static("Loader".into()),
+            actions: Some(runtime_core::text("⋮".to_string()).into_element()),
+            ..Default::default()
+        });
+        let mut lead = None;
+        table::visit_rows(&g, |row| {
+            if let Some(b) = rows::row_meta(row).and_then(|m| m.band.clone()) {
+                lead = Some(b.lead);
+            }
+        });
+        let lead = lead.expect("the band row");
+        let t = Table(TableProps {
+            scroll_x: true,
+            variant: TableVariant::Plain,
+            columns: vec![
+                TableColumn::new("name").width(NAME_W).pinned(ColumnPin::Left),
+                TableColumn::new("state").width(300.0),
+                TableColumn::new("site").width(300.0),
+                TableColumn::actions("menu"),
+            ],
+            children: vec![
+                row_of(vec![head_cell("Unit"), head_cell("State"), head_cell("Site"), head_cell("")]),
+                g,
+            ],
+            ..Default::default()
+        });
+        let edges = lead.borrow().edges.clone().expect("a plain scroll_x table with frozen columns draws them");
+        let resolved = |side| runtime_core::resolve_style(&group::band_edge_style(&lead.borrow(), side));
+        let transparent = |r: &StyleRules| is_transparent(&r.border_left_color);
+        // Nothing scrolled: both lines hidden, like the frozen cells'.
+        let (l, r) = (resolved(ColumnPin::Left), resolved(ColumnPin::Right));
+        assert!(transparent(&l) && transparent(&r), "no edge before anything scrolls beneath it");
+        assert_eq!(px_of(&l.left), Some(NAME_W - 1.0), "on the name column's inner border");
+        assert_eq!(px_of(&r.right), Some(ACTIONS_COLUMN_WIDTH_PX - 1.0), "on the actions column's inner border");
+        // The line spans the band cell's padding and divider, as a frozen
+        // cell's border spans its box.
+        let cell = runtime_core::resolve_style(&edges.cell);
+        assert!(px_of(&cell.padding_top).unwrap_or(0.0) > 0.0, "the band cell has vertical padding to span");
+        assert_eq!(px_of(&l.top), Some(-px_of(&cell.padding_top).unwrap()));
+        // Scrolled to the middle: both edges draw.
+        edges.scroll.set(table::ScrollEdges { left: true, right: true });
+        idea_theme::testing::commit();
+        let (l, r) = (resolved(ColumnPin::Left), resolved(ColumnPin::Right));
+        assert!(!transparent(&l) && !transparent(&r), "both edges continue across the band");
+        assert_eq!(l.border_left_width.as_ref().map(|w| w.resolve()), Some(1.0));
+        // Scrolled to the end: only the left one.
+        edges.scroll.set(table::ScrollEdges { left: true, right: false });
+        idea_theme::testing::commit();
+        assert!(!transparent(&resolved(ColumnPin::Left)) && transparent(&resolved(ColumnPin::Right)));
+        drop(t);
+    });
+}
+
+/// Outside a plain `scroll_x` table the band's edge lines stay inert.
+#[test]
+fn band_edges_draw_only_in_a_plain_scroll_x_table() {
+    with_test_world(|| {
+        let g = TableGroup(TableGroupProps {
+            children: vec![row_of(vec![body_cell("Ana"), body_cell("⋮")])],
+            title: Reactive::Static("Ops".into()),
+            ..Default::default()
+        });
+        let mut lead = None;
+        table::visit_rows(&g, |row| {
+            if let Some(b) = rows::row_meta(row).and_then(|m| m.band.clone()) {
+                lead = Some(b.lead);
+            }
+        });
+        let lead = lead.expect("the band row");
+        let _t = Table(TableProps {
+            scroll_x: true,
+            columns: vec![TableColumn::new("name").width(120.0).pinned(ColumnPin::Left), TableColumn::actions("menu")],
+            children: vec![row_of(vec![head_cell("Name"), head_cell("")]), g],
+            ..Default::default()
+        });
+        assert!(lead.borrow().edges.is_none(), "a framed table draws no frozen edges");
+        let r = runtime_core::resolve_style(&group::band_edge_style(&lead.borrow(), ColumnPin::Left));
+        assert!(r.border_left_width.is_none(), "an inert line draws nothing");
     });
 }
 

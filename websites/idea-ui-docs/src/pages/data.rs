@@ -471,7 +471,8 @@ done.attach(view(vec![label]).with_style(move || DropBox().over(over.get())))
                     survives a rebuild) and trailing `actions`. Collapsing keeps the rows in \
                     place at zero height — no rebuild — and the column model keeps every column \
                     still. Each group is announced as a row group named by its title, and the \
-                    toggle as expanded or collapsed. Rows reorder within their group by the \
+                    toggle as expanded or collapsed. A collapsible group's rows indent past the \
+                    band's title, so each reads as the band's child. Rows reorder within their group by the \
                     grip, which `grip_on_hover` reveals on row hover; `on_group_reorder` puts a \
                     grip on each band, and dragging it moves the band with its rows. The grab is \
                     the grip only, so the row stays clickable (click a name). On a narrow \
@@ -857,6 +858,7 @@ TableFooter {
                     Prop { name: "tone", ty: "Reactive<RowTone>", desc: "The band's tint. Default RowTone::Group (the header band's neutral tint)." },
                     Prop { name: "density", ty: "Option<TableDensity>", desc: "The band's padding, over the table's." },
                     Prop { name: "draggable", ty: "bool", desc: "Whether the band carries a grip in Table(on_group_reorder). Default true." },
+                    Prop { name: "indent_rows", ty: "Option<bool>", desc: "Whether the rows indent under the band: each row's first cell starts one group_row step past the band's title. Default None: a collapsible group indents, a fixed one does not." },
                 ])
             }
         },

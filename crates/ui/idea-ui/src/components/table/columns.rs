@@ -585,6 +585,27 @@ impl ColumnModel {
             .collect()
     }
 
+    /// The width of the frozen block on one side — the columns pinned to
+    /// it, and on the left the frozen columns the table added — or `None`
+    /// when no author column is pinned there. The closure answers `None`
+    /// while a frozen column has no width (its inner edge's position is
+    /// then the browser's to decide, so nothing can be drawn at it).
+    pub(super) fn frozen_width(&self, side: ColumnPin) -> Option<Rc<dyn Fn() -> Option<f32>>> {
+        let sizes: Vec<ColWidth> =
+            self.cols.iter().zip(&self.sizes).filter(|(c, _)| c.pinned == Some(side)).map(|(_, s)| *s).collect();
+        if sizes.is_empty() {
+            return None;
+        }
+        let lead = if side == ColumnPin::Left { self.lead_pin.clone() } else { Reactive::Static(0.0) };
+        Some(Rc::new(move || {
+            let mut sum = lead.get();
+            for s in &sizes {
+                sum += s.get()?;
+            }
+            Some(sum)
+        }))
+    }
+
     /// Whether column `i` is frozen with another frozen column between it
     /// and the scrolling columns — its inner edge is not the frozen
     /// block's edge, so it never draws.
