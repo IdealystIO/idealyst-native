@@ -38,6 +38,27 @@
 //!
 //! Outside a build (no world entered), `handle` captures nothing and the
 //! handler is the closure as written.
+//!
+//! # What changes for a handler, and what to keep out of one
+//!
+//! A handler made this way runs with its component's world entered, so:
+//!
+//! - **`inject` does not panic, but cannot be trusted.** World context is a
+//!   per-type stack, not a tree: after the build, `inject` returns whichever
+//!   live component provided that type most recently. Inject in the body and
+//!   move the value into the handler.
+//! - **An `effect()` or `watch` it creates keeps running** until the
+//!   component unmounts, one more per event. Create those in the body.
+//! - **A handler kept past its component** (stored in an app-wide store)
+//!   still runs, but has no owner for what it creates, which is freed at
+//!   once: a signal it puts somewhere long-lived panics with
+//!   `idealyst[stale-signal-handle]` when it is read later.
+//! - **`runtime_world::is_entered()` is true** inside it, so code that forks
+//!   on it takes its "entered" path, against the component's own world.
+//!
+//! Reading and setting signals behave exactly as in a plain handler, so a
+//! handler that does only that converts from `Rc::new` unchanged. The
+//! `create-in-handler` lint flags the first two cases.
 
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};

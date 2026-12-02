@@ -248,9 +248,15 @@ intended.
   of items that each keep their own signal. It returns a `Handler` (an
   alias of `Rc<dyn Fn…>`), the type handler props are declared with. Even
   in `handle`, create effects and `watch` in the body (each event would
-  start another), and `inject` in the body (a handler has no context).
-  The `create-in-handler` lint flags all of it, through same-file helpers
-  and methods too.
+  start another), and `inject` in the body: inside `handle` it does not
+  panic, but after the build it returns whichever live component provided
+  that type last, which need not be this one. The `create-in-handler` lint
+  flags all of it, through same-file helpers and methods too. A handler
+  kept past its component (in an app-wide store) frees what it creates at
+  once, so a signal it stores there panics with
+  `idealyst[stale-signal-handle]` when read later. Converting an existing
+  `Rc::new(move || …)` handler to `handle(move || …)` is otherwise safe:
+  see `docs/reactivity.md`, "Converting existing handlers".
 - **`set` is equality-guarded — a same-value write wakes nobody.** The default
   `.set(v)` (`T: PartialEq`) skips the fan-out when the value is unchanged.
   Code that used a same-value write as a *retrigger* (re-firing a `switch`

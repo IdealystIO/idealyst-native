@@ -493,7 +493,11 @@ for. Concretely (`crates/runtime/vocabulary/src/handle.rs`):
 - **A handler kept longer than its component** (stored somewhere that
   outlives it) still runs, but no one owns what it creates then, so that
   is freed straight away. The handler holds its component's list only
-  weakly.
+  weakly. A signal it creates and puts somewhere long-lived (an app-wide
+  store) is therefore already freed, and whatever reads it later panics
+  with `idealyst[stale-signal-handle]`, far from the handler. Make such a
+  handler where its state should live, or give the state an explicit
+  owner (`unscope`).
 - **Cost:** about 25 ns per handler to make on web (12 ns native), shared
   per component, and about 50 ns (12 ns native) per call to enter the
   world. Measured against `Rc::new` under both shipped profiles.
@@ -509,8 +513,11 @@ it is one rule, and it costs a few nanoseconds when nothing is created.
 Effects are the exception to "create anything": an `effect()` or
 `watch` in a handler would start another reaction each time the event
 fires, running until the component unmounts, so create those in the
-component body. `inject` has no context in a handler either: call it in
-the body and move the value in.
+component body. And call `inject` in the body and move the value in, never
+in a handler. Inside `handle` it does not panic as it does in a plain
+handler, but its answer is unreliable: world context is a per-type stack,
+not a tree, so after the build `inject` returns whichever live component
+provided that type most recently, which need not be this one.
 
 The `create-in-handler` lint (an error by default) flags creation in a
 handler that isn't made with `handle`, including through same-file fns
@@ -522,6 +529,44 @@ Free fns that resolve ambient per-world state (the theme-install family,
 `install_tokens(…)` & co.) need the build too: capture the ctx at build
 time and call its methods, which are handler-safe
 (`crates/runtime/vocabulary/src/theme.rs`).
+
+### Converting existing handlers
+
+Replacing `Rc::new(move || …)` with `handle(move || …)` keeps a handler's
+behaviour as long as it only reads and sets signals: writes stage and
+flush exactly as before, a panic still propagates (anything it created is
+freed first), and it costs about 50 ns more per call on web. What changes
+is that the handler now runs with its component's world entered, so check
+each one for:
+
+- **`inject` or `provide`.** A plain handler panicked on them; in `handle`
+  `inject` returns a value that may belong to another component (see
+  above). Move it to the body. The `create-in-handler` lint flags both.
+- **`effect()` / `watch` / `resource`.** These panicked too; in `handle`
+  each event starts another reaction that runs until the component
+  unmounts. Create them in the body. Flagged by the lint.
+- **A handler stored beyond its component** (passed to an app-wide store,
+  a global callback list): see "A handler kept longer than its component"
+  above. The lint cannot see this one.
+- **Code that branches on `runtime_world::is_entered()`**, such as the
+  theme-install free fns' fallback to a context captured at build time,
+  takes its "entered" path in a `handle` handler. It is the component's
+  own world, so the outcome is the same; the path is different.
+
+Some conversions do not compile, which is the point at which to decide:
+
+- A handler taking a reference (`Handler<dyn Fn(&KeyEvent) -> KeyOutcome>`)
+  stays `Rc::new`.
+- An argument the body only calls methods on needs its type written
+  (`move |v: String| …`).
+- An existing `Handler` / `Rc<dyn Fn()>` value is not a closure, so
+  `handle(existing)` does not compile. `handle(move || existing())` does,
+  and its owner is the component where that line runs, which is not
+  necessarily the one that made `existing`.
+
+Where `handle` is called decides the owner: a component body (that
+component), a row (the row), the app root or a `static` (the world, for
+the app's lifetime).
 
 ### Handler props
 
