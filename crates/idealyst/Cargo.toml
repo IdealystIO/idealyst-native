@@ -100,11 +100,11 @@ hydrate = ["backend-web/hydrate"]
 # `thread_local!` that costs Android one pthread key per process
 # instead of one per static (bionic allows 128).
 runtime-tls = { workspace = true }
-idealyst-macros = { path = "../idealyst-macros", version = "1.5.3", registry = "idealyst" }
+idealyst-macros = { workspace = true }
 # `async-driver` here is the other half: it forwards to the
 # vocabulary so `driver::spawn_async` / `render_loop` resolve.
 runtime-core = { path = "../runtime/core", features = ["async-driver"], version = "8.0.0", registry = "idealyst" }
-runtime-vocabulary = { path = "../runtime/vocabulary", version = "9.9.0", registry = "idealyst" }
+runtime-vocabulary = { workspace = true }
 runtime-scene = { path = "../runtime/scene", version = "2.2.0", registry = "idealyst" }
 
 # --- Web --------------------------------------------------------------
