@@ -391,8 +391,9 @@
 //!   frozen column (the `color-table-row-*` tokens are opaque). Applies
 //!   to body cells.
 //! - `Table(density = TableDensity::Comfortable)` — row padding:
-//!   `Compact`, `Standard` (default) or `Comfortable`, which puts a
-//!   single-line row in the 44–52pt touch-target band.
+//!   `Dense` (about 32px for a one-line row), `Compact`, `Standard`
+//!   (default) or `Comfortable`, which puts a single-line row in the
+//!   44–52pt touch-target band.
 //!
 //! # Theming the header band
 //!

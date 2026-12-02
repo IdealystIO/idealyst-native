@@ -13,8 +13,8 @@ use std::rc::Rc;
 
 use idea_theme::theme::{install_idea_theme, light_theme};
 use idea_ui::components::table::{
-    ColumnId, ColumnPin, RowId, RowTone, Table, TableColumn, TableEmpty, TableProps, TableScroller,
-    VirtualRows, SELECT_COLUMN_WIDTH_PX,
+    ColumnId, ColumnPin, RowId, RowTone, Table, TableColumn, TableDensity, TableEmpty, TableProps, TableScroller,
+    TableSlotStyles, VirtualRows, SELECT_COLUMN_WIDTH_PX,
 };
 use runtime_core::primitives::virtual_grid::Scrollport;
 use runtime_core::{signal, text, ui, IntoElement, Signal};
@@ -1125,4 +1125,156 @@ fn drag_from_row_on_touch_holds_for_the_menu_then_moves_to_drag() {
     assert_eq!(*moves.borrow(), vec![(3, 6)]);
     assert!(events.clicks.borrow().is_empty());
     runtime_shared::host::install_current_platform(runtime_core::Platform::Custom(""));
+}
+
+/// CrewForge (LumiTask #69): only `on_row_click` rows got a hover tint, and
+/// a row's hover could not be read, so a ⋯ revealed on row hover could not
+/// be built. `highlight_on_hover` tints without making rows clickable.
+#[test]
+fn regression_highlight_on_hover_tints_a_row_without_on_row_click() {
+    let f = table(10, |r, _| r.highlight_on_hover());
+    let (a, b, other) = (f.mount(1, 3), f.mount(2, 3), f.mount(2, 4));
+    let rest = f.bg(b);
+    f.hover(a, true);
+    assert_ne!(f.bg(b), rest, "the row's other cell takes the hover tint");
+    assert_eq!(f.bg(other), rest, "another row stays as it was");
+    f.hover(a, false);
+    assert_eq!(f.bg(b), rest);
+}
+
+/// `hovered_row` keeps the app's signal at the row under the pointer.
+#[test]
+fn hovered_row_reports_the_row_under_the_pointer() {
+    let out: Rc<std::cell::Cell<Option<Signal<Option<usize>>>>> = Rc::default();
+    let o = out.clone();
+    let f = table(10, move |r, _| {
+        let hovered = signal(None);
+        o.set(Some(hovered));
+        r.hovered_row(hovered)
+    });
+    let hovered = out.get().unwrap();
+    let cell = f.mount(2, 4);
+    f.hover(cell, true);
+    assert_eq!(f.h.world.enter(|| hovered.get()), Some(3), "grid row 4 is body row 3");
+    f.hover(cell, false);
+    assert_eq!(f.h.world.enter(|| hovered.get()), None);
+}
+
+/// LumiTask #70: rows could be no tighter than `Compact`. `Dense` is, and
+/// the default row height follows it.
+#[test]
+fn regression_dense_rows_are_shorter_than_compact() {
+    let height = |density: TableDensity| {
+        let f = table(10, move |r, p| {
+            p.density = density;
+            r
+        });
+        (f.grid().row_height)(1)
+    };
+    let (dense, compact) = (height(TableDensity::Dense), height(TableDensity::Compact));
+    assert!(dense < compact, "dense {dense} under compact {compact}");
+}
+
+/// LumiTask #70: per-column overrides reach a virtualized table's body
+/// cells — a `cell_inner` that grows lets a value span its column — and
+/// leave the other columns and the header alone.
+#[test]
+fn regression_column_styles_reach_that_columns_body_cells() {
+    let f = table(10, |r, _| {
+        r.column_styles(|c| {
+            (c.as_str() == "email").then(|| TableSlotStyles {
+                cell_inner: Some(runtime_core::SlotOverride::from(runtime_core::StyleRules {
+                    flex_grow: Some(runtime_core::Tokenized::Literal(7.0)),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            })
+        })
+    });
+    fn subtree(h: &host_mock::Harness, node: host_mock::Node, out: &mut Vec<host_mock::Node>) {
+        out.push(node);
+        for c in h.children_of(node) {
+            subtree(h, c, out);
+        }
+    }
+    let grown = |node: host_mock::Node| {
+        let mut nodes = Vec::new();
+        subtree(&f.h, node, &mut nodes);
+        nodes.into_iter().any(|n| f.grows.borrow().get(&n).copied().flatten() == Some(7.0))
+    };
+    // Grid columns: select, name, email, role, menu.
+    assert!(grown(f.mount(2, 3)), "the email column's body cell takes its override");
+    assert!(!grown(f.mount(3, 3)), "another column does not");
+    assert!(!grown(f.mount(2, 0)), "nor does the header");
+}
+
+/// LumiTask #68: the header was labels only. `header_cell` puts the app's
+/// content in a column's header in place of its label.
+#[test]
+fn regression_header_cell_content_replaces_a_columns_label() {
+    let f = table(10, |r, _| {
+        r.header_cell(|c| (c.as_str() == "menu").then(|| ui! { text { "add field".to_string() } }))
+    });
+    // Grid columns: select, name, email, role, menu.
+    let menu = f.mount(4, 0);
+    assert!(f.text_of(menu).contains("add field"), "{}", f.text_of(menu));
+    let name = f.mount(1, 0);
+    assert!(f.text_of(name).contains("Name"), "other columns keep their label: {}", f.text_of(name));
+}
+
+/// LumiTask #71: folding rows meant rebuilding the row list. `hidden(i)`
+/// folds a row in place: its grid row takes no height, and a fold is a
+/// signal write that keeps the count and identities.
+#[test]
+fn regression_hidden_rows_fold_in_place() {
+    let out: Rc<std::cell::Cell<Option<Signal<bool>>>> = Rc::default();
+    let o = out.clone();
+    let f = table(10, move |r, _| {
+        let folded = signal(true);
+        o.set(Some(folded));
+        r.row_height(40.0).hidden(move |i| folded.get() && (3..6).contains(&i))
+    });
+    let folded = out.get().unwrap();
+    let g = f.grid();
+    let heights = || (0..=10).map(|r| (g.row_height)(r)).collect::<Vec<f32>>();
+    // Grid row 0 is the header; body rows 3..6 are grid rows 4..7.
+    assert_eq!(heights(), vec![40.0, 40.0, 40.0, 40.0, 0.0, 0.0, 0.0, 40.0, 40.0, 40.0, 40.0]);
+    assert_eq!((g.row_count)(), 11, "folding keeps the rows");
+    f.h.world.enter(|| folded.set(false));
+    f.h.flush();
+    assert!(heights().iter().all(|h| *h == 40.0), "unfolded: every row has its height");
+}
+
+/// A folded row's content is shorter by its rows: `on_end_reached` and the
+/// scroller measure what is shown.
+#[test]
+fn hidden_rows_are_left_out_of_end_reached_and_scroll_to_row() {
+    let hits = Rc::new(std::cell::Cell::new(0));
+    let h2 = hits.clone();
+    let scroller = TableScroller::new();
+    let s = scroller.clone();
+    let f = table(100, move |r, p| {
+        p.scroller = Some(s);
+        r.row_height(40.0).hidden(|i| i < 50).on_end_reached(100.0, move || h2.set(h2.get() + 1))
+    });
+    host_mock::set_virtual_grid_scrollport(f.grid_node(), Scrollport::overlay(800.0, 400.0));
+    f.h.flush();
+    let scroll = f.grid().on_scroll.expect("the table observes the grid's scroll");
+    // 50 shown rows + header = 51 x 40 = 2040: near the end once y + 400 >= 1940.
+    f.h.world.enter(|| scroll(0.0, 1600.0));
+    assert_eq!(hits.get(), 1, "the end is where the shown rows end");
+    host_mock::take_handle_log();
+    f.h.world.enter(|| scroller.scroll_to_row(&RowId::from("row 60")));
+    let log = host_mock::take_handle_log();
+    assert!(log.iter().any(|l| l.starts_with("scroll_to 0 400")), "10 shown rows above row 60: {log:?}");
+}
+
+/// Folding and dragging don't mix: a drag measures rows by one height.
+#[test]
+#[should_panic(expected = "VirtualRows::hidden")]
+fn hidden_rows_refuse_on_reorder() {
+    let _ = table(10, |r, p| {
+        p.on_reorder = Some(Rc::new(|_, _| {}));
+        r.hidden(|_| false)
+    });
 }

@@ -1557,6 +1557,26 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`idealyst` is the one import and the one dependency for app code** (`idealyst` minor,
+  `runtime-macros-expand` minor, `idealyst-cli`). `idealyst` re-exports `runtime_core::*` at its
+  root, so an app writes `use idealyst::{component, signal, ui, Element, handle};`, and the
+  registration seam's types are `idealyst::scene::{Host, Registry}`. An app's `Cargo.toml` can name
+  `idealyst` alone: the framework macros read the crate's manifest and, when it depends on
+  `idealyst` but not on `runtime-vocabulary`, root their output at `::idealyst::__private` instead
+  of `::runtime_vocabulary`. Nothing existing changes: a crate that lists the runtime crates (every
+  app so far, the framework's crates, idea-ui, the SDKs) keeps the paths it had, and its
+  `runtime_core::` imports keep working. `idealyst new` now scaffolds the one-dependency form.
+  idea-ui and the other SDKs stay separate dependencies.
+- **A virtualized table takes hover, per-column styles, header content and folded rows**
+  (`idea-ui` minor). `VirtualRows` gains `highlight_on_hover()` (the row hover tint without
+  `on_row_click`), `hovered_row(signal)` (the app's signal holds the row under the pointer, for a
+  ⋯ shown on row hover), `column_styles(|col| …)` (a column's `body_cell` / `cell_inner`
+  overrides, so a value can span its cell), `header_cell(|col| …)` (a column header's own content,
+  such as a + over the actions column) and `hidden(|i| …)` (rows folded in place: no height, no
+  change to the row count or identities, so a fold is a signal write). `hidden` refuses
+  `on_reorder`. `TableDensity::Dense` gives rows tighter than `Compact` (about 32px for one line),
+  on every table.
+
 - **A header verb can open a menu of verbs** (`idea-ui-layout` minor). `Action::menu(label,
   items)` is a verb whose press opens `items` instead of running one handler:
   `Action::menu("Add", vec![Action::new("Unit", …), Action::new("Type", …)]).icon(PLUS).primary()`.

@@ -57,6 +57,12 @@
 //! The header cells select `head_edge: scrolled` while rows are scrolled
 //! beneath the frozen header, from the grid's scroll report — the same
 //! axis a `scroll_y` table's header selects.
+//! [`VirtualRows`] also takes what the built grid's per-row and per-cell
+//! wiring does there: `highlight_on_hover` (the hover tint without a
+//! click), `hovered_row` (the row under the pointer, for content that
+//! reacts to it), `column_styles` (a column's body-cell and `cell_inner`
+//! overrides), `header_cell` (a column header's own content) and `hidden`
+//! (rows folded in place, at no height).
 //! `on_reorder` adds a frozen grip column and drag-to-reorder over row
 //! indices, with autoscroll — see [`super::virtual_reorder`]. Row groups
 //! need every row mounted, so a virtualized table refuses
@@ -124,6 +130,11 @@ pub struct VirtualRows {
     pub(super) on_end_reached: Option<Rc<dyn Fn()>>,
     pub(super) end_threshold: f32,
     pub(super) on_row_menu: Option<Rc<dyn Fn(usize, TouchPoint)>>,
+    pub(super) hover_tint: bool,
+    pub(super) hovered: Option<Signal<Option<usize>>>,
+    pub(super) column_styles: Option<Rc<dyn Fn(&ColumnId) -> Option<TableSlotStyles>>>,
+    pub(super) header_cell: Option<Rc<dyn Fn(&ColumnId) -> Option<Element>>>,
+    pub(super) hidden: Option<Rc<dyn Fn(usize) -> bool>>,
 }
 
 impl VirtualRows {
@@ -182,6 +193,11 @@ impl VirtualRows {
             on_end_reached: None,
             end_threshold: 0.0,
             on_row_menu: None,
+            hover_tint: false,
+            hovered: None,
+            column_styles: None,
+            header_cell: None,
+            hidden: None,
         }
     }
 
@@ -214,6 +230,55 @@ impl VirtualRows {
     /// the menu and not the row. A row's own controls keep their presses.
     pub fn on_row_menu(mut self, f: impl Fn(usize, TouchPoint) + 'static) -> Self {
         self.on_row_menu = Some(Rc::new(f));
+        self
+    }
+
+    /// Tint the row under the pointer, as a clickable row is tinted, without
+    /// making rows clickable (no pointer cursor, no press).
+    pub fn highlight_on_hover(mut self) -> Self {
+        self.hover_tint = true;
+        self
+    }
+
+    /// Keep `hovered` at the index of the row under the pointer (`None`
+    /// when it is over no row), for cell content that reacts to its row
+    /// being hovered — a row's ⋯ shown only then:
+    /// `rx!(hovered.get() == Some(row.get()) || menu_open.get())`. The
+    /// app owns the signal; the table writes it.
+    pub fn hovered_row(mut self, hovered: Signal<Option<usize>>) -> Self {
+        self.hovered = Some(hovered);
+        self
+    }
+
+    /// Per-column overrides of the body cells' slots, over the table's
+    /// `styles`: `body_cell` (its padding, say) and `cell_inner` (a
+    /// `flex_grow` that lets content span the cell). `None` for a column
+    /// keeps the table's. A column's body cells share one row height, so
+    /// keep vertical padding in step with [`Self::row_height`] or the
+    /// table's `density`.
+    pub fn column_styles(mut self, f: impl Fn(&ColumnId) -> Option<TableSlotStyles> + 'static) -> Self {
+        self.column_styles = Some(Rc::new(f));
+        self
+    }
+
+    /// A header cell's content in place of the column's label: a +
+    /// button over the actions column, an icon. `None` for a column keeps
+    /// its label (and its sort arrow). Called each time the cell is built,
+    /// as the header scrolls sideways.
+    pub fn header_cell(mut self, f: impl Fn(&ColumnId) -> Option<Element> + 'static) -> Self {
+        self.header_cell = Some(Rc::new(f));
+        self
+    }
+
+    /// Fold rows away in place: a row for which `hidden(i)` holds takes no
+    /// height and draws nothing, and the rest close up — read reactively,
+    /// so a fold is a signal write, with no change to the row count, the
+    /// rows' identities or the scroll position above it. A type's units
+    /// under its row, opened from a chevron on it, is the usual case.
+    ///
+    /// Not with `on_reorder`: a drag measures rows by one row height.
+    pub fn hidden(mut self, f: impl Fn(usize) -> bool + 'static) -> Self {
+        self.hidden = Some(Rc::new(f));
         self
     }
 
@@ -461,6 +526,15 @@ impl Shared {
         }
     }
 
+    /// The app's overrides for an author column's body cells
+    /// (`VirtualRows::column_styles`).
+    fn column_styles(&self, col: usize) -> Option<TableSlotStyles> {
+        match (&self.cols[col], self.rows.column_styles.as_ref()) {
+            (GridCol::Author(c), Some(f)) => f(&c.id),
+            _ => None,
+        }
+    }
+
     fn column_axes(&self, col: usize) -> (&'static str, &'static str, &'static str) {
         match &self.cols[col] {
             GridCol::Grip | GridCol::Select => ("center", "off", "icon"),
@@ -489,6 +563,11 @@ pub(super) fn virtual_table(mut props: TableProps, rows: VirtualRows) -> Element
         props.row_drag.is_none() || props.on_reorder.is_some(),
         "virtualized Table: `row_drag` offers the reorder drag to a drag context, so it needs \
          `on_reorder`"
+    );
+    assert!(
+        rows.hidden.is_none() || props.on_reorder.is_none(),
+        "virtualized Table: `VirtualRows::hidden` can't be combined with `on_reorder` — a drag \
+         measures rows by one row height, and a folded row has none"
     );
     assert!(
         props.on_group_reorder.is_none(),
@@ -561,7 +640,9 @@ pub(super) fn virtual_table(mut props: TableProps, rows: VirtualRows) -> Element
     let widths = props.column_widths.unwrap_or_else(|| signal(ColumnWidths::new()));
     let viewport_w = signal(0.0f32);
     let handle: Rc<RefCell<Option<VirtualGridHandle>>> = Rc::new(RefCell::new(None));
-    let hovered = signal(None);
+    // The app's signal when it asked to read the hovered row
+    // (`VirtualRows::hovered_row`), the table's own otherwise.
+    let hovered = rows.hovered.unwrap_or_else(|| signal(None));
     let reorder = props.on_reorder.clone().map(|on_reorder| {
         let count: Rc<dyn Fn() -> usize> = Rc::new(move || items.with_untracked(|v| v.len()));
         VirtualReorder::new(
@@ -677,14 +758,18 @@ pub(super) fn virtual_table(mut props: TableProps, rows: VirtualRows) -> Element
         });
     }
     if let Some(scroller) = props.scroller.clone() {
-        let (handle, items) = (handle.clone(), shared.items);
+        let (handle, items, hidden) = (handle.clone(), shared.items, shared.rows.hidden.clone());
         let token = scroller.attach(Rc::new(move |id: &RowId| {
             let Some(r) = items.with_untracked(|v| v.iter().position(|(i, _)| i == id)) else { return };
             if let Some(h) = handle.borrow().as_ref() {
                 // Under the frozen header: row `r` is grid row `r + 1`, whose
-                // offset less the header's is `r` rows.
+                // offset less the header's is the rows shown before it.
+                let shown = match hidden.as_ref() {
+                    Some(hidden) => runtime_core::untrack(|| (0..r).filter(|&i| !hidden(i)).count()),
+                    None => r,
+                };
                 let (x, _) = h.scroll_offset();
-                h.scroll_to(x, r as f32 * row_height);
+                h.scroll_to(x, shown as f32 * row_height);
             }
         }));
         detach_on_cleanup(scroller, token);
@@ -700,11 +785,19 @@ pub(super) fn virtual_table(mut props: TableProps, rows: VirtualRows) -> Element
     // runs before the scrollport is known: a 0-high viewport would read as
     // "near the end" of any short list.
     let end_armed = Rc::new(std::cell::Cell::new(true));
+    // How many rows are folded away (`VirtualRows::hidden`): the content is
+    // that many rows shorter. A memo, so a scroll reads it without walking
+    // every row.
+    let folded: Option<Memo<usize>> = shared.rows.hidden.clone().map(|hidden| {
+        let items = shared.items;
+        memo(move || (0..items.with(|v| v.len())).filter(|&i| hidden(i)).count())
+    });
     let check_end: Rc<dyn Fn(f32, f32)> = {
         let (shared, end_armed) = (shared.clone(), end_armed.clone());
         Rc::new(move |y: f32, vh: f32| {
             let Some(f) = shared.rows.on_end_reached.as_ref() else { return };
-            let count = shared.items.with_untracked(|v| v.len());
+            let count = shared.items.with_untracked(|v| v.len())
+                - folded.map_or(0, |m| runtime_core::untrack(|| m.get()));
             let content_h = (count + 1) as f32 * row_height;
             let near = y + vh >= content_h - shared.rows.end_threshold;
             if near && end_armed.get() {
@@ -820,7 +913,14 @@ pub(super) fn virtual_table(mut props: TableProps, rows: VirtualRows) -> Element
         move || n_cols,
         move || count.with(|v| v.len()) + 1,
         move |c| col_widths.with(|w| w.get(c).copied().unwrap_or(0.0)),
-        move |_| row_height,
+        {
+            // A folded body row takes no height (grid row 0 is the header).
+            let hidden = shared.rows.hidden.clone();
+            move |r: usize| match hidden.as_ref() {
+                Some(hidden) if r > 0 && hidden(r - 1) => 0.0,
+                _ => row_height,
+            }
+        },
         key,
         reuse_class,
         render,
@@ -916,7 +1016,11 @@ fn cell_app(shared: &Shared, head: bool, col: usize) -> StyleApplication {
             .into_style_application()
             .with("sticky_header", "off")
     } else {
-        TableStyles::body_cell().overridden(shared.styles.body_cell.as_ref()).into_style_application()
+        let column = shared.column_styles(col);
+        TableStyles::body_cell()
+            .overridden(shared.styles.body_cell.as_ref())
+            .overridden(column.as_ref().and_then(|c| c.body_cell.as_ref()))
+            .into_style_application()
     };
     let (align, truncate, padding) = shared.column_axes(col);
     let app = select_cell_axes(app, None, align, truncate, padding)
@@ -932,10 +1036,13 @@ fn cell_app(shared: &Shared, head: bool, col: usize) -> StyleApplication {
 }
 
 /// The row inside every cell, header and body alike, that places the
-/// cell's content by its column's `align`.
-fn cell_inner(shared: &Shared, col: usize) -> StyleApplication {
+/// cell's content by its column's `align`. A body cell's takes its
+/// column's override (`VirtualRows::column_styles`) too.
+fn cell_inner(shared: &Shared, col: usize, head: bool) -> StyleApplication {
+    let column = if head { None } else { shared.column_styles(col) };
     TableStyles::cell_inner()
         .overridden(shared.styles.cell_inner.as_ref())
+        .overridden(column.as_ref().and_then(|c| c.cell_inner.as_ref()))
         .into_style_application()
         .with("align", shared.column_axes(col).0)
 }
@@ -957,7 +1064,7 @@ fn head_cell(shared: &Rc<Shared>, col: usize) -> Element {
             // select-all box centres in its column exactly as the row boxes
             // do (straight in the column flex it sat at the start, 3.5px
             // left of them).
-            let inner = cell_inner(shared, col);
+            let inner = cell_inner(shared, col, true);
             return ui! { view(style = style) { view(style = inner) { content } } };
         }
         GridCol::Author(c) => c.clone(),
@@ -967,19 +1074,28 @@ fn head_cell(shared: &Rc<Shared>, col: usize) -> Element {
         let (f, id) = (f.clone(), column.id.clone());
         Reactive::Dynamic(Rc::new(move || f(&id)))
     });
-    let sortable = sort.as_ref().is_some_and(|s| s.get().is_some());
-    let mut content = cell_text_children(
-        true,
-        Reactive::Static(column.label.clone()),
-        align,
-        truncate,
-        Reactive::Static(CellTone::None),
-        &shared.styles,
-    );
-    if let (true, Some(sort)) = (sortable, sort.clone()) {
-        content.push(sort_indicator(sort));
-    }
-    let inner = cell_inner(shared, col);
+    // The app's own header content (`VirtualRows::header_cell`) replaces
+    // the label and the sort arrow.
+    let custom = shared.rows.header_cell.as_ref().and_then(|f| f(&column.id));
+    let sortable = custom.is_none() && sort.as_ref().is_some_and(|s| s.get().is_some());
+    let content = match custom {
+        Some(content) => vec![content],
+        None => {
+            let mut content = cell_text_children(
+                true,
+                Reactive::Static(column.label.clone()),
+                align,
+                truncate,
+                Reactive::Static(CellTone::None),
+                &shared.styles,
+            );
+            if let (true, Some(sort)) = (sortable, sort.clone()) {
+                content.push(sort_indicator(sort));
+            }
+            content
+        }
+    };
+    let inner = cell_inner(shared, col, true);
     let anchor = column.resizable;
     let style = {
         let shared = shared.clone();
@@ -1088,15 +1204,17 @@ fn body_cell(shared: &Rc<Shared>, col: usize, row: Memo<usize>) -> Element {
             }
         },
     };
-    let inner = cell_inner(shared, col);
+    let inner = cell_inner(shared, col, false);
     let tone = shared.rows.tone.clone();
     let clickable = shared.rows.on_row_click.is_some();
+    let tinted = clickable || shared.rows.hover_tint;
+    let hidden = shared.rows.hidden.clone();
     // Whether THIS row is lit (hovered or pressed). The style reads this
     // memo, not the table-wide signals: a memo re-runs on every pointer move
     // but only re-runs the style when its own answer changes, so moving the
     // pointer one row restyles that row and the row it left — not every
     // mounted cell (each restyle also dirties the cell's layout on native).
-    let lit = clickable.then(|| {
+    let lit = tinted.then(|| {
         let (hovered, pressed) = (shared.hovered, shared.pressed);
         memo(move || {
             let r = Some(row.get());
@@ -1113,7 +1231,26 @@ fn body_cell(shared: &Rc<Shared>, col: usize, row: Memo<usize>) -> Element {
             };
             let app = match lit {
                 None => app,
-                Some(lit) => app.with("interactive", "on").with("row_hovered", if lit.get() { "on" } else { "off" }),
+                Some(lit) => {
+                    let app = if clickable { app.with("interactive", "on") } else { app };
+                    app.with("row_hovered", if lit.get() { "on" } else { "off" })
+                }
+            };
+            // A folded row (`VirtualRows::hidden`): its grid row has no
+            // height, so the cell draws nothing — no padding, divider or
+            // content spilling out of the empty row.
+            let app = match hidden.as_ref() {
+                Some(hidden) if hidden(row.get()) => {
+                    let zero = || Some(Tokenized::Literal(Length::Px(0.0)));
+                    app.with_inline_merged(StyleRules {
+                        padding_top: zero(),
+                        padding_bottom: zero(),
+                        border_bottom_width: Some(Tokenized::Literal(0.0)),
+                        overflow: Some(runtime_core::Overflow::Hidden),
+                        ..Default::default()
+                    })
+                }
+                _ => app,
             };
             // While a row is held or landing: it rides above the rest with
             // the hover tint (opaque), and the rows it crosses paint their
@@ -1147,7 +1284,9 @@ fn body_cell(shared: &Rc<Shared>, col: usize, row: Memo<usize>) -> Element {
     };
     // The row under the pointer: for a clickable row's tint, and for a grip
     // revealed on hover.
-    let tracks_hover = clickable || (shared.reorder.is_some() && shared.grip_on_hover);
+    let tracks_hover = tinted
+        || shared.rows.hovered.is_some()
+        || (shared.reorder.is_some() && shared.grip_on_hover);
     let hover = tracks_hover.then(|| {
         let hovered = shared.hovered;
         Rc::new(move |entering: bool| {
@@ -1280,7 +1419,7 @@ fn preview_cell(shared: &Rc<Shared>, row: usize, col: usize, width: f32, height:
     ui! {
         view(style = seat) {
             view(style = cell) {
-                view(style = cell_inner(shared, col)) { content }
+                view(style = cell_inner(shared, col, false)) { content }
             }
         }
     }

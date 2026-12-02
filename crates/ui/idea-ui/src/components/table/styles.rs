@@ -118,6 +118,9 @@ component_styles! {
             // "at least", unlike a native box). `comfortable` puts a single-
             // line row at the 44–52pt touch-target band.
             variant density {
+                // Tighter than `compact`: a one-line row about 32px tall,
+                // for dense lists read at a glance (an equipment register).
+                dense(t) { padding_vertical: t.spacing.xs() }
                 compact(t) { padding_vertical: t.spacing.sm() }
                 #[default]
                 standard(t) { padding_vertical: t.spacing.md() }
@@ -399,6 +402,9 @@ component_styles! {
             // "at least", unlike a native box). `comfortable` puts a single-
             // line row at the 44–52pt touch-target band.
             variant density {
+                // Tighter than `compact`: a one-line row about 32px tall,
+                // for dense lists read at a glance (an equipment register).
+                dense(t) { padding_vertical: t.spacing.xs() }
                 compact(t) { padding_vertical: t.spacing.sm() }
                 #[default]
                 standard(t) { padding_vertical: t.spacing.md() }
