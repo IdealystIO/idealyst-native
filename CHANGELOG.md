@@ -4279,6 +4279,11 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   weight's file arrived its text was invisible, then set in Times. The family now carries its
   declared `SystemFallback` as a generic stack (`system-ui, sans-serif` for sans or none, `serif`,
   `ui-monospace, monospace`), and every `@font-face` declares `font-display: swap`.
+- **The Robot's `get_logs` shows panics** (`runtime-shared` patch, `backend-web` patch,
+  `backend-apple-core` patch). A panic went only to the platform log (`console.error` on web,
+  NSLog on Apple); on web the page kept running, so an agent driving it saw a click do nothing
+  and no error anywhere it could read. The panic hooks now also record the report in the Robot's
+  log buffer under source `"panic"` (`runtime_shared::logging::record_panic`).
 - **`overlay(layer = …)` and `anchored_overlay(layer = …)` work in `ui!`**
   (`runtime-macros-expand` patch). `PortalLayer` came with a `.layer(…)` setter on both overlays
   but no entry in the macro's prop tables, so the inline form was rejected and a toast could only

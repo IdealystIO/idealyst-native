@@ -43,4 +43,14 @@ fn regression_ios_local_panic_message_reaches_unified_log() {
     // A forced backtrace, not "disabled backtrace" — RUST_BACKTRACE is never
     // set on a device.
     assert!(!report.contains("disabled backtrace"), "backtrace not captured: {report}");
+
+    // LumiTask #36: the Robot's `get_logs` never saw a panic — only the
+    // platform log did, so an agent driving the app saw an action do
+    // nothing with no error anywhere it could read.
+    let logged: Vec<_> = runtime_shared::robot::logs::recent(4096)
+        .into_iter()
+        .filter(|e| e.source == "panic")
+        .collect();
+    assert_eq!(logged.len(), 1, "the panic reaches get_logs: {logged:?}");
+    assert!(logged[0].text.contains("kiosk timer body exploded: 42"), "{logged:?}");
 }

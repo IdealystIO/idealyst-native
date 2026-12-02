@@ -124,6 +124,18 @@ pub fn log(level: LogLevel, msg: &str) {
     crate::robot::logs::push("log", format!("[{}] {}", level.tag(), msg));
 }
 
+/// Hand a panic's report to the framework's log consumers beyond the
+/// platform log: in a Robot build, the `get_logs` buffer (source
+/// `"panic"`). Every backend's panic hook calls this alongside its own
+/// platform output (`console.error` on web, NSLog on Apple). Safe to call
+/// from inside a panic hook — it never blocks.
+pub fn record_panic(report: &str) {
+    #[cfg(feature = "robot")]
+    crate::robot::logs::push_panic(report);
+    #[cfg(not(feature = "robot"))]
+    let _ = report;
+}
+
 /// Emit a `Debug`-level message. Accepts `format!`-style arguments.
 #[macro_export]
 macro_rules! log_debug {

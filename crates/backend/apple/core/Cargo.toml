@@ -55,6 +55,11 @@ harness = false
 name = "layer_paint_order_calayer"
 harness = false
 
+[dev-dependencies]
+# `robot`: `panic_hook_nslog` checks the hook also records the report for
+# the Robot's `get_logs`.
+runtime-shared = { workspace = true, features = ["embed-font-bytes", "robot"] }
+
 [dependencies]
 # `embed-font-bytes`: CoreText registers fonts from their raw bytes
 # (`CTFontManagerRegisterGraphicsFont`), so iOS/macOS builds need the

@@ -29,7 +29,8 @@ use std::sync::Once;
 
 static INSTALL: Once = Once::new();
 
-/// Route every Rust panic's report through NSLog. Idempotent (first call
+/// Route every Rust panic's report through NSLog (and to the Robot's
+/// `get_logs`). Idempotent (first call
 /// wins), so each boot path can call it without coordinating.
 pub fn install_panic_hook() {
     install_panic_hook_with_sink(crate::log::apple_log);
@@ -41,7 +42,11 @@ pub fn install_panic_hook() {
 #[doc(hidden)]
 pub fn install_panic_hook_with_sink(sink: fn(&str)) {
     INSTALL.call_once(|| {
-        std::panic::set_hook(Box::new(move |info| sink(&panic_report(info))));
+        std::panic::set_hook(Box::new(move |info| {
+            let report = panic_report(info);
+            runtime_shared::logging::record_panic(&report);
+            sink(&report);
+        }));
     });
 }
 

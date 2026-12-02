@@ -1,17 +1,23 @@
 //! Log capture for the robot.
 //!
-//! Three sources feed a shared ring buffer:
+//! Four sources feed a shared ring buffer:
 //!
 //! 1. **The framework log macros** — `log_debug!` / `log_info!` /
 //!    `log_warn!` / `log_error!` (and `logging::log`) record every
 //!    line here with source `"log"` and text `"[LEVEL] msg"`, on every
 //!    backend, in addition to the platform logger (`console.*` on web).
 //!
-//! 2. **Direct calls** — framework / backend code calls
+//! 2. **Panics** — each backend's panic hook passes its report to
+//!    [`crate::logging::record_panic`], recorded with source `"panic"`
+//!    ([`push_panic`]). On web a panic aborts the wasm call but the page
+//!    keeps running, so without this an agent driving it saw a click do
+//!    nothing and no error anywhere `get_logs` reaches.
+//!
+//! 3. **Direct calls** — framework / backend code calls
 //!    [`push`] (or the [`robot_log!`] macro) to record a structured
 //!    log entry under its own source label.
 //!
-//! 3. **Stdout / stderr capture** — opt-in, and no backend installs a
+//! 4. **Stdout / stderr capture** — opt-in, and no backend installs a
 //!    [`LogCapture`] today, so raw `println!` / `eprintln!` output is NOT
 //!    captured anywhere. When [`start_stdio_capture`] is
 //!    called early in startup, the platform's stdout and stderr file
@@ -61,6 +67,23 @@ pub fn push(source: impl Into<String>, text: impl Into<String>) {
         }
     }
     // Live-update subscribers should see the new log line.
+    super::bump_revision();
+}
+
+/// Record a panic's report under source `"panic"`, so `get_logs` shows
+/// why the app stopped answering. Called from inside a panic hook: it
+/// takes the buffer with `try_lock`, because the panic may have been
+/// raised while this thread held it (a `push` mid-way), and blocking
+/// there would hang the hook instead of reporting. A report that finds
+/// the buffer held is dropped — the platform log still has it.
+pub fn push_panic(report: &str) {
+    let entry = LogEntry { timestamp_ms: now_ms(), source: "panic".into(), text: report.to_string() };
+    if let Ok(mut buf) = BUFFER.try_lock() {
+        buf.push_back(entry);
+        while buf.len() > MAX_ENTRIES {
+            buf.pop_front();
+        }
+    }
     super::bump_revision();
 }
 
@@ -165,5 +188,25 @@ fn now_ms() -> u64 {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A panic raised while this thread holds the buffer (mid-`push`) must
+    /// not hang the panic hook that reports it: `push_panic` gives up on a
+    /// held buffer instead of blocking.
+    #[test]
+    fn push_panic_never_blocks_on_a_held_buffer() {
+        {
+            let _held = BUFFER.lock().unwrap();
+            push_panic("logs::tests::held marker");
+        }
+        assert!(recent(MAX_ENTRIES).iter().all(|e| e.text != "logs::tests::held marker"));
+        push_panic("logs::tests::free marker");
+        let hit = recent(MAX_ENTRIES).into_iter().find(|e| e.text == "logs::tests::free marker");
+        assert_eq!(hit.map(|e| e.source), Some("panic".to_string()));
     }
 }

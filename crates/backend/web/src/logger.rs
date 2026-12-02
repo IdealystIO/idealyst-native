@@ -26,7 +26,8 @@ pub fn install_logger() {
     runtime_shared::logging::install_logger(Box::new(WebLogger));
 }
 
-/// Route Rust panics to `console.error` with a JS stack — the boot's
+/// Route Rust panics to `console.error` with a JS stack, and to the
+/// Robot's `get_logs` (`runtime_shared::logging::record_panic`) — the boot's
 /// replacement for `console_error_panic_hook::set_once`. Without a hook a
 /// wasm32 panic message goes to the no-op stderr and the page only sees
 /// `RuntimeError: unreachable`. Idempotent: installs once per thread.
@@ -36,6 +37,9 @@ pub fn install_panic_hook() {
     SET.call_once(|| {
         std::panic::set_hook(Box::new(|info| {
             let msg = info.to_string();
+            // Before the console: the Robot's `get_logs` is where an agent
+            // driving the page looks, and the page keeps running after.
+            runtime_shared::logging::record_panic(&msg);
             let (p, l) = string::abi(&msg);
             unsafe { js_console_panic(p, l) }
         }));
