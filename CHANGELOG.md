@@ -1557,6 +1557,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **A ⋮ menu opens as the pointer goes down** (`idea-ui` minor, `idea-ui-layout` minor).
+  `IconButton` takes `activation`, as `Button` does: `PressActivation::Down` fires `on_click` as
+  the primary pointer goes down. `ActionMenu`'s trigger uses it where the primary pointer is a
+  mouse, trackpad or pen, so a person can press the ⋮, drag to an entry and release on it in one
+  motion; with a finger it keeps opening on release, so a scroll that starts on the ⋮ does not
+  open it. `ActionMenu(activation = Some(…))` chooses either everywhere.
+
 - **`handle(…)` and the `Handler` type** (`runtime-vocabulary` minor, `runtime-world` minor,
   `runtime-shared` minor, `runtime-macros-expand` patch). `handle(move || …)`, called in a
   component body, makes an event handler that may create reactive state: it remembers the

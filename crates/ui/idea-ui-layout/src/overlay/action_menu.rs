@@ -9,8 +9,8 @@ use idea_ui::{
     StackAxis, StackGap, StackJustify, ToneRef,
 };
 use runtime_core::{
-    component, rx, signal, ui, AnchorTarget, Element, IconData, IdealystSchema, PressableHandle, Reactive, Ref,
-    ScopeAlive, Signal,
+    component, rx, signal, ui, AnchorTarget, Element, IconData, IdealystSchema, PointerKind, PressActivation,
+    PressableHandle, Reactive, Ref, ScopeAlive, Signal,
 };
 
 use crate::Action;
@@ -40,6 +40,14 @@ pub struct ActionMenuProps {
     /// The trigger's robot/E2E id.
     #[prop(static)]
     pub test_id: Option<&'static str>,
+    /// When a press on the trigger opens the menu. `None` (the default)
+    /// opens it as the pointer goes down where the primary pointer is a
+    /// mouse, trackpad or pen — the menu is up while the button is held,
+    /// so a drag onto an entry and a release picks it — and on release
+    /// where it is a finger, so a scroll that starts on the ⋮ does not
+    /// open it. `Some(…)` uses that activation everywhere.
+    #[prop(static)]
+    pub activation: Option<PressActivation>,
 }
 
 impl Default for ActionMenuProps {
@@ -51,6 +59,7 @@ impl Default for ActionMenuProps {
             label: crate::layout_labels().more_actions.clone(),
             size: IconButtonSize::Sm,
             test_id: None,
+            activation: None,
         }
     }
 }
@@ -78,6 +87,7 @@ pub fn ActionMenu(props: &ActionMenuProps) -> Element {
     let open = signal(false);
     let trigger: Ref<PressableHandle> = Ref::new();
     let on_open: Rc<dyn Fn()> = Rc::new(move || open.set(true));
+    let activation = trigger_activation(props.activation, runtime_core::primary_pointer().with_untracked(|p| *p));
     ui! {
         // No gap: the open surface is a second child of this row. Its
         // content is a portal, but the node holding it is a zero-size
@@ -90,6 +100,7 @@ pub fn ActionMenu(props: &ActionMenuProps) -> Element {
                     variant = variant::Ghost,
                     size = size,
                     on_click = on_open.clone(),
+                    activation = activation,
                     bind_to = Some(trigger),
                     label = Some(label.clone()),
                     test_id = test_id,
@@ -179,6 +190,15 @@ pub fn ActionMenuSurface(props: &ActionMenuSurfaceProps) -> Element {
             }
         }
     }
+}
+
+/// The trigger's press activation — see [`ActionMenuProps::activation`].
+/// The pointer kind is read once, when the trigger builds.
+pub(crate) fn trigger_activation(asked: Option<PressActivation>, pointer: PointerKind) -> PressActivation {
+    asked.unwrap_or(match pointer {
+        PointerKind::Coarse => PressActivation::Release,
+        PointerKind::Fine | PointerKind::None => PressActivation::Down,
+    })
 }
 
 #[runtime_core::props]
@@ -279,5 +299,23 @@ fn toned_item(tone: Option<&ToneRef>) -> MenuSlotStyles {
             ..Default::default()
         }),
         None => MenuSlotStyles::default(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// LumiTask #65: a ⋮ opened its menu on release, so a person could not
+    /// press, drag to an entry and release on it. With a mouse, trackpad or
+    /// pen it opens on press-down; with a finger it keeps release, so a
+    /// scroll that starts on the ⋮ does not open it; an app can choose.
+    #[test]
+    fn regression_action_menu_opens_on_press_down_with_a_fine_pointer() {
+        assert_eq!(trigger_activation(None, PointerKind::Fine), PressActivation::Down);
+        assert_eq!(trigger_activation(None, PointerKind::None), PressActivation::Down);
+        assert_eq!(trigger_activation(None, PointerKind::Coarse), PressActivation::Release);
+        assert_eq!(trigger_activation(Some(PressActivation::Down), PointerKind::Coarse), PressActivation::Down);
+        assert_eq!(trigger_activation(Some(PressActivation::Release), PointerKind::Fine), PressActivation::Release);
     }
 }

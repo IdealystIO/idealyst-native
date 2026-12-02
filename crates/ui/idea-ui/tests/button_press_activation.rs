@@ -8,7 +8,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use idea_ui::{install_idea_theme, light_theme, Button};
+use idea_ui::{install_idea_theme, light_theme, Button, IconButton};
 use runtime_core::{signal, ui, Element, PressActivation, Signal};
 
 fn mount<T>(build: impl FnOnce() -> (Element, T)) -> (host_mock::Harness, runtime_scene::Realized<u32>, T) {
@@ -66,5 +66,34 @@ fn regression_button_press_down_survives_structural_rebuild() {
     h.world.enter(|| busy.set(true));
     h.flush();
     assert_eq!(pressables_created(&h), vec!["pressable_on_down"], "the rebuilt arm keeps the mode");
+    drop(realized);
+}
+
+/// LumiTask #65: `IconButton` had no `activation`, so a ⋮ that opens a
+/// menu could only open it on release, and a press-drag-release onto an
+/// entry was impossible.
+#[test]
+fn regression_icon_button_press_down_mounts_a_press_down_pressable() {
+    let presses = Rc::new(Cell::new(0u32));
+    let p = presses.clone();
+    let (h, realized, ()) = mount(move || {
+        let on_click = Rc::new(move || p.set(p.get() + 1)) as Rc<dyn Fn()>;
+        (
+            ui! { IconButton(glyph = "⋮".to_string(), label = Some("More".into()), activation = PressActivation::Down, on_click = on_click) },
+            (),
+        )
+    });
+    assert_eq!(pressables_created(&h), vec!["pressable_on_down"]);
+    h.world.enter(|| h.press_labelled("⋮"));
+    h.flush();
+    assert_eq!(presses.get(), 1);
+    drop(realized);
+}
+
+#[test]
+fn icon_button_defaults_to_release_activation() {
+    let (h, realized, ()) =
+        mount(|| (ui! { IconButton(glyph = "⋮".to_string(), label = Some("More".into())) }, ()));
+    assert_eq!(pressables_created(&h), vec!["pressable"]);
     drop(realized);
 }

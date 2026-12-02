@@ -24,7 +24,8 @@ use std::rc::Rc;
 
 use runtime_core::{
     component, component_styles, icon, resolve_style, text, ui, AlignItems, Color, Cursor, Element,
-    FontWeight, IconData, IdealystSchema, IntoElement, JustifyContent, Length, PressableHandle, Reactive, Ref,
+    FontWeight, IconData, IdealystSchema, IntoElement, JustifyContent, Length, PressActivation, PressableHandle,
+    Reactive, Ref,
     SlotRestyle, StyleRules, TextAlign, Tokenized, UserSelect,
 };
 
@@ -225,8 +226,17 @@ pub struct IconButtonProps {
     /// no cascade to inherit it from. Override with `color`.
     #[prop(example = <IconData as runtime_core::previews::PropControl>::example())]
     pub icon: Option<IconData>,
-    /// Fires on press/click.
+    /// Fires on press/click — on release by default, or the moment the
+    /// pointer goes down with `activation = PressActivation::Down`.
     pub on_click: Rc<dyn Fn()>,
+    /// Which moment of a pointer press fires `on_click`. Default
+    /// `PressActivation::Release`, a normal click. `PressActivation::Down`
+    /// fires as the primary pointer goes down, which is how a button that
+    /// opens a `Menu` (a row's ⋮) should behave: the menu is open while the
+    /// pointer is still held, so a drag onto a row and a release picks it.
+    /// Keyboard and screen-reader activation fire once either way.
+    #[prop(static)]
+    pub activation: PressActivation,
     /// Semantic color palette (Neutral, Primary, Danger, …). Default Neutral.
     pub tone: ToneRef,
     /// Surface treatment (Filled, Ghost, Soft, …, or an app value). Default
@@ -286,6 +296,7 @@ impl Default for IconButtonProps {
             glyph: Reactive::Static(String::new()),
             icon: Reactive::Static(None),
             on_click: Rc::new(|| {}),
+            activation: PressActivation::Release,
             tone: tone::Neutral.into(),
             variant: Reactive::Static(IconButtonVariant::default()),
             size: Reactive::Static(IconButtonSize::default()),
@@ -454,7 +465,9 @@ pub fn IconButton(props: &IconButtonProps) -> Element {
             text(glyph).with_style(glyph_style.overridden(styles.glyph.as_ref())).into_element()
         }
     };
-    let bound = runtime_core::pressable(vec![child], move || (on_click)()).with_style(make_style());
+    let bound = runtime_core::pressable(vec![child], move || (on_click)())
+        .activation(props.activation)
+        .with_style(make_style());
     let mut bound = bound;
 
     // `disabled` routes reactively: `.disabled()` accepts a `Fn() -> bool`, so
