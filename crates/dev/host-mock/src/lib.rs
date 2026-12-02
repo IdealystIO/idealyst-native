@@ -612,6 +612,9 @@ impl primitives::virtual_grid::VirtualGridOps for RecordingHandleOps {
     fn keep_row_mounted(&self, node: &dyn Any, row: Option<usize>) {
         handle_rec(node, format!("keep_row_mounted {row:?}"))
     }
+    fn keep_col_mounted(&self, node: &dyn Any, col: Option<usize>) {
+        handle_rec(node, format!("keep_col_mounted {col:?}"))
+    }
     fn scrollport(&self, node: &dyn Any) -> Option<primitives::virtual_grid::Scrollport> {
         handle_rec(node, "scrollport".into());
         let n = node.downcast_ref::<Node>().copied()?;

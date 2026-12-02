@@ -99,6 +99,8 @@ pub(crate) struct VirtualGridInstance {
     frozen: Rc<std::cell::Cell<FrozenPanes>>,
     /// `VirtualGridHandle::keep_row_mounted`'s row.
     kept_row: Rc<std::cell::Cell<Option<usize>>>,
+    /// `VirtualGridHandle::keep_col_mounted`'s column.
+    kept_col: Rc<std::cell::Cell<Option<usize>>>,
     /// The last `scroll_to` / `scroll_to_cell`, until the re-window has
     /// written the content size and the grid has a viewport to land it
     /// in (`GridMetrics::landed_offset`).
@@ -179,6 +181,7 @@ pub(crate) fn create(
             last_window: Rc::new(RefCell::new(None)),
             frozen: Rc::new(std::cell::Cell::new(FrozenPanes::NONE)),
             kept_row: Rc::new(std::cell::Cell::new(None)),
+            kept_col: Rc::new(std::cell::Cell::new(None)),
             pending_offset: Rc::new(std::cell::Cell::new(None)),
             overscan,
             recycling: Rc::new(RefCell::new(None)),
@@ -213,6 +216,7 @@ struct GridHandles {
     last_window: Rc<RefCell<Option<MountedWindow>>>,
     frozen: Rc<std::cell::Cell<FrozenPanes>>,
     kept_row: Rc<std::cell::Cell<Option<usize>>>,
+    kept_col: Rc<std::cell::Cell<Option<usize>>>,
     pending_offset: Rc<std::cell::Cell<Option<(f32, f32)>>>,
     overscan: f32,
     recycling: Rc<RefCell<Option<GridRecycling>>>,
@@ -408,6 +412,20 @@ fn set_kept_row(backend: &mut crate::imp::IosBackend, key: usize, row: Option<us
     crate::imp::schedule_layout_pass();
 }
 
+/// Keep column `col` mounted outside the window (`VirtualGridHandle::
+/// keep_col_mounted`) and re-window.
+fn set_kept_col(backend: &mut crate::imp::IosBackend, key: usize, col: Option<usize>) {
+    {
+        let Some(inst) = backend.virtual_grid_registry.get(&key) else { return };
+        if inst.kept_col.replace(col) == col {
+            return;
+        }
+        *inst.last_window.borrow_mut() = None;
+    }
+    sync(backend, key);
+    crate::imp::schedule_layout_pass();
+}
+
 /// Reuse cells from now on (module docs, "Cell reuse").
 pub(crate) fn set_recycling(backend: &mut crate::imp::IosBackend, node: &IosNode, recycling: GridRecycling) {
     let key = node.as_view() as *const UIView as usize;
@@ -451,6 +469,7 @@ pub(crate) fn sync(backend: &mut crate::imp::IosBackend, key: usize) {
             last_window: inst.last_window.clone(),
             frozen: inst.frozen.clone(),
             kept_row: inst.kept_row.clone(),
+            kept_col: inst.kept_col.clone(),
             pending_offset: inst.pending_offset.clone(),
             overscan: inst.overscan,
             recycling: inst.recycling.clone(),
@@ -498,7 +517,7 @@ fn sync_now(h: &GridHandles) {
     let frozen = h.frozen.get();
     let scroll_at = (offset.x as f32, offset.y as f32);
     let viewport = (bounds.size.width as f32, bounds.size.height as f32);
-    let window = metrics.borrow().pane_window(scroll_at, viewport, overscan, frozen).keeping_row(h.kept_row.get());
+    let window = metrics.borrow().pane_window(scroll_at, viewport, overscan, frozen).keeping_row(h.kept_row.get()).keeping_col(h.kept_col.get());
 
     // Frozen cells follow every scroll, whether or not the window moved.
     if !frozen.is_none() {
@@ -786,6 +805,14 @@ impl runtime_shared::primitives::virtual_grid::VirtualGridOps for IosVirtualGrid
         };
         let key = n.as_view() as *const UIView as usize;
         crate::imp::with_backend(|b| set_kept_row(b, key, row));
+    }
+
+    fn keep_col_mounted(&self, node: &dyn std::any::Any, col: Option<usize>) {
+        let Some(n) = node.downcast_ref::<IosNode>() else {
+            return;
+        };
+        let key = n.as_view() as *const UIView as usize;
+        crate::imp::with_backend(|b| set_kept_col(b, key, col));
     }
 
     fn scroll_to_cell(&self, node: &dyn std::any::Any, col: usize, row: usize) {

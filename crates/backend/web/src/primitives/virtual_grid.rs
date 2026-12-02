@@ -490,6 +490,25 @@ impl runtime_shared::primitives::virtual_grid::VirtualGridOps for WebVirtualGrid
             .map(|f| f.call1(&instance, &JsValue::from_f64(row)));
     }
 
+    /// Delegates to the shim's `setKeptCol`, the column twin of
+    /// `setKeptRow`.
+    fn keep_col_mounted(&self, node: &dyn std::any::Any, col: Option<usize>) {
+        let Some(el) = node.downcast_ref::<web_glue::dom::HtmlElement>() else {
+            return;
+        };
+        let Ok(instance) = web_glue::js::Reflect::get(el, &JsValue::from_str(JS_INSTANCE_PROP)) else {
+            return;
+        };
+        if instance.is_undefined() || instance.is_null() {
+            return;
+        }
+        let col = col.map_or(-1.0, |c| c as f64);
+        let _ = web_glue::js::Reflect::get(&instance, &JsValue::from_str("setKeptCol"))
+            .ok()
+            .and_then(|f| f.dyn_into::<web_glue::js::Function>().ok())
+            .map(|f| f.call1(&instance, &JsValue::from_f64(col)));
+    }
+
     fn scroll_offset(&self, node: &dyn std::any::Any) -> (f32, f32) {
         match node.downcast_ref::<web_glue::dom::HtmlElement>() {
             Some(el) => (el.scroll_left() as f32, el.scroll_top() as f32),

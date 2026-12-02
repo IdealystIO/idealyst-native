@@ -80,6 +80,8 @@ pub(crate) struct GridState {
     frozen: std::cell::Cell<FrozenPanes>,
     /// `VirtualGridHandle::keep_row_mounted`'s row.
     kept_row: std::cell::Cell<Option<usize>>,
+    /// `VirtualGridHandle::keep_col_mounted`'s column.
+    kept_col: std::cell::Cell<Option<usize>>,
     recycling: RefCell<Option<GridRecycling>>,
     /// Viewport in dp, reported by Kotlin's `onLayout`. Zero until the
     /// first layout pass — windowing against zero would mount nothing
@@ -135,6 +137,7 @@ pub(crate) fn create(
         last_window: RefCell::new(None),
         frozen: std::cell::Cell::new(FrozenPanes::NONE),
         kept_row: std::cell::Cell::new(None),
+        kept_col: std::cell::Cell::new(None),
         recycling: RefCell::new(None),
         viewport: RefCell::new((0.0, 0.0)),
         overscan,
@@ -256,6 +259,22 @@ pub(crate) fn set_kept_row(backend: &AndroidBackend, node: &GlobalRef, row: Opti
         return;
     };
     if state.kept_row.replace(row) == row {
+        return;
+    }
+    *state.last_window.borrow_mut() = None;
+    queue_sync(key, state);
+    crate::schedule_layout_pass();
+}
+
+/// Keep column `col` mounted outside the window (`VirtualGridHandle::
+/// keep_col_mounted`) and re-window. Needs only the registry lookup, so a
+/// shared borrow does — the handle reaches the backend through one.
+pub(crate) fn set_kept_col(backend: &AndroidBackend, node: &GlobalRef, col: Option<usize>) {
+    let key = node.as_obj().as_raw() as usize;
+    let Some(state) = backend.virtual_grid_registry.get(&key).cloned() else {
+        return;
+    };
+    if state.kept_col.replace(col) == col {
         return;
     }
     *state.last_window.borrow_mut() = None;
@@ -435,7 +454,8 @@ fn sync_now(state: &GridState) {
         .metrics
         .borrow()
         .pane_window(scroll, viewport, state.overscan, frozen)
-        .keeping_row(state.kept_row.get());
+        .keeping_row(state.kept_row.get())
+        .keeping_col(state.kept_col.get());
 
     // Frozen cells follow every scroll, whether or not the window moved.
     if !frozen.is_none() {

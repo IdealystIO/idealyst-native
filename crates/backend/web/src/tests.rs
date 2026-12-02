@@ -3990,6 +3990,72 @@ async fn virtual_grid_kept_row_stays_mounted_while_scrolled_away() {
     grid_el.remove();
 }
 
+/// `VirtualGridHandle::keep_col_mounted` on the web grid, the column twin:
+/// the kept column's cells stay the same nodes, in every mounted row,
+/// however far the grid scrolls sideways, and go once it is let go.
+#[wasm_bindgen_test]
+async fn virtual_grid_kept_col_stays_mounted_while_scrolled_away() {
+    use runtime_shared::primitives::virtual_grid::VirtualGridOps;
+    use std::rc::Rc;
+
+    install_mount();
+    let mut backend = WebBackend::new("#app");
+    let doc = web_glue::dom::window().unwrap().document().unwrap();
+    let mount_doc = doc.clone();
+    let callbacks = runtime_shared::primitives::virtual_grid::GridCallbacks::<web_glue::dom::Node> {
+        col_count: Rc::new(|| 100usize),
+        row_count: Rc::new(|| 3usize),
+        col_width: Rc::new(|_| 50.0_f32),
+        row_height: Rc::new(|_| 40.0_f32),
+        cell_key: Rc::new(|c, r| (r * 100 + c) as u64),
+        mount_cell: Rc::new(move |c, r| {
+            let el = mount_doc.create_element("div").unwrap();
+            let _ = el.set_attribute("data-cell", &format!("{c}:{r}"));
+            (el.unchecked_into(), (r * 100 + c) as u64)
+        }),
+        release_cell: Rc::new(|_| {}),
+        on_scroll: None,
+    };
+    let grid = crate::primitives::virtual_grid::create(&mut backend, callbacks, 0.01);
+    let grid_el: web_glue::dom::HtmlElement = grid.clone().unchecked_into();
+    let _ = grid_el.set_attribute("style", "height: 120px; width: 150px; overflow: auto;");
+    doc.body().unwrap().append_child(&grid_el).unwrap();
+    sleep_ms(20).await;
+
+    let scroll_to = |x: f64| {
+        grid_el.set_scroll_left(x as i32);
+        let ev = web_glue::dom::Event::new("scroll").unwrap();
+        grid_el.dispatch_event(&ev).unwrap();
+    };
+    let cell = |c: usize, r: usize| grid_el.query_selector(&format!("[data-cell=\"{c}:{r}\"]")).unwrap();
+    let ops = crate::primitives::virtual_grid::WebVirtualGridOps;
+
+    let held: Vec<web_glue::dom::Node> =
+        (0..3).map(|r| cell(1, r).expect("column 1 is in view").unchecked_into()).collect();
+    ops.keep_col_mounted(&grid_el, Some(1));
+    sleep_ms(20).await;
+    scroll_to(2500.0);
+    sleep_ms(20).await;
+    for (r, node) in held.iter().enumerate() {
+        let now: web_glue::dom::Node = cell(1, r).expect("the kept column is still mounted").unchecked_into();
+        assert!(now.is_same_node(Some(node)), "row {r}: the same node, never re-created");
+    }
+    assert!(cell(50, 1).is_some(), "the window followed the scroll");
+
+    ops.keep_col_mounted(&grid_el, None);
+    sleep_ms(20).await;
+    assert!(cell(1, 1).is_none(), "let go, the column leaves with the window");
+
+    // Control: scrolled away with nothing kept, a column is dropped.
+    scroll_to(0.0);
+    sleep_ms(20).await;
+    assert!(cell(1, 1).is_some());
+    scroll_to(2500.0);
+    sleep_ms(20).await;
+    assert!(cell(1, 1).is_none());
+    grid_el.remove();
+}
+
 /// Frozen panes on the web grid: after scrolling on both axes, the header
 /// row is held at the grid's top edge, the left pin at its left edge, the
 /// right pin at its right edge, and the corner at the top-left — the CSS

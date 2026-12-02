@@ -926,8 +926,8 @@ mod refs {
         assert_eq!(native.1, Some(native.0[1]));
     }
 
-    /// `keep_row_mounted` from a bundle reaches the app's grid as the same
-    /// call native code makes.
+    /// `keep_row_mounted` and `keep_col_mounted` from a bundle reach the
+    /// app's grid as the same calls native code makes.
     #[test]
     fn a_grid_kept_row_crosses_exactly_like_the_native_one() {
         use runtime_shared::primitives::virtual_grid::VirtualGridHandle;
@@ -952,6 +952,8 @@ mod refs {
             let g = handle.borrow().clone().expect("ref filled");
             g.keep_row_mounted(Some(7));
             g.keep_row_mounted(None);
+            g.keep_col_mounted(Some(2));
+            g.keep_col_mounted(None);
             let log = host_mock::take_handle_log();
             drop(g);
             drop(realized);
@@ -959,7 +961,15 @@ mod refs {
             log
         };
         let native = run(false);
-        assert_eq!(native, ["keep_row_mounted Some(7) n0", "keep_row_mounted None n0"]);
+        assert_eq!(
+            native,
+            [
+                "keep_row_mounted Some(7) n0",
+                "keep_row_mounted None n0",
+                "keep_col_mounted Some(2) n0",
+                "keep_col_mounted None n0"
+            ]
+        );
         assert_eq!(run(true), native);
     }
 
@@ -1025,6 +1035,9 @@ mod refs {
         // Nor does a kept row (level 2): the trait default, a no-op.
         handle.keep_row_mounted(Some(3));
         assert_eq!(host_mock::take_handle_log(), Vec::<String>::new(), "keep_row_mounted reached an older app");
+        // Nor a kept column (level 3).
+        handle.keep_col_mounted(Some(1));
+        assert_eq!(host_mock::take_handle_log(), Vec::<String>::new(), "keep_col_mounted reached an older app");
 
         // Older calls still go through.
         handle.scroll_to(0.0, 40.0);

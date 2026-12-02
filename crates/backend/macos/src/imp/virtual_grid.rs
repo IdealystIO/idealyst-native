@@ -98,6 +98,8 @@ pub(crate) struct VirtualGridInstance {
     frozen: Rc<std::cell::Cell<FrozenPanes>>,
     /// `VirtualGridHandle::keep_row_mounted`'s row.
     kept_row: Rc<std::cell::Cell<Option<usize>>>,
+    /// `VirtualGridHandle::keep_col_mounted`'s column.
+    kept_col: Rc<std::cell::Cell<Option<usize>>>,
     /// The last `scroll_to` / `scroll_to_cell`, until the re-window has
     /// sized the document and the clip view has a size to land it in
     /// (`GridMetrics::landed_offset`).
@@ -203,6 +205,7 @@ pub(crate) fn create(
             last_window: Rc::new(RefCell::new(None)),
             frozen: Rc::new(std::cell::Cell::new(FrozenPanes::NONE)),
             kept_row: Rc::new(std::cell::Cell::new(None)),
+            kept_col: Rc::new(std::cell::Cell::new(None)),
             pending_offset: Rc::new(std::cell::Cell::new(None)),
             overscan,
             incomplete: Rc::new(std::cell::Cell::new(false)),
@@ -341,6 +344,17 @@ fn set_kept_row_in(registry: &GridRegistry, key: usize, row: Option<usize>) {
     sync_in(registry, key);
 }
 
+/// Keep column `col` mounted outside the window (`VirtualGridHandle::
+/// keep_col_mounted`) and re-window.
+fn set_kept_col_in(registry: &GridRegistry, key: usize, col: Option<usize>) {
+    let Some(inst) = registry.get(&key) else { return };
+    if inst.kept_col.replace(col) == col {
+        return;
+    }
+    *inst.last_window.borrow_mut() = None;
+    sync_in(registry, key);
+}
+
 /// Reuse cells from now on (module docs, "Cell reuse").
 pub(crate) fn set_recycling(backend: &mut crate::imp::MacosBackend, node: &MacosNode, recycling: GridRecycling) {
     set_recycling_in(&backend.virtual_grid_registry, node, recycling);
@@ -369,6 +383,7 @@ struct GridHandles {
     last_window: Rc<RefCell<Option<MountedWindow>>>,
     frozen: Rc<std::cell::Cell<FrozenPanes>>,
     kept_row: Rc<std::cell::Cell<Option<usize>>>,
+    kept_col: Rc<std::cell::Cell<Option<usize>>>,
     pending_offset: Rc<std::cell::Cell<Option<(f32, f32)>>>,
     overscan: f32,
     /// The registry key, for the follow-up sync that finishes the overscan.
@@ -518,6 +533,7 @@ fn sync_in(registry: &GridRegistry, key: usize) {
             last_window: inst.last_window.clone(),
             frozen: inst.frozen.clone(),
             kept_row: inst.kept_row.clone(),
+            kept_col: inst.kept_col.clone(),
             pending_offset: inst.pending_offset.clone(),
             overscan: inst.overscan,
             key,
@@ -585,7 +601,7 @@ fn sync_now(h: &GridHandles) {
     let frozen = h.frozen.get();
     let scroll_at = (clip_bounds.origin.x as f32, clip_bounds.origin.y as f32);
     let viewport = (clip_bounds.size.width as f32, clip_bounds.size.height as f32);
-    let window = metrics.borrow().pane_window(scroll_at, viewport, overscan, frozen).keeping_row(h.kept_row.get());
+    let window = metrics.borrow().pane_window(scroll_at, viewport, overscan, frozen).keeping_row(h.kept_row.get()).keeping_col(h.kept_col.get());
 
     // The cells actually in view: these mount in this sync whatever it
     // costs; the rest of `window` (the overscan) within `OVERSCAN_BUDGET`.
@@ -979,6 +995,16 @@ impl runtime_shared::primitives::virtual_grid::VirtualGridOps for MacosVirtualGr
         crate::imp::schedule_layout_pass();
     }
 
+    fn keep_col_mounted(&self, node: &dyn std::any::Any, col: Option<usize>) {
+        let Some(MacosNode::View(view)) = node.downcast_ref::<MacosNode>() else {
+            return;
+        };
+        let key = &**view as *const NSView as usize;
+        crate::imp::with_backend(|b| set_kept_col_in(&b.virtual_grid_registry, key, col));
+        // The queued sync drains with the pass this arms.
+        crate::imp::schedule_layout_pass();
+    }
+
     fn scroll_offset(&self, node: &dyn std::any::Any) -> (f32, f32) {
         let Some(MacosNode::View(view)) = node.downcast_ref::<MacosNode>() else {
             return (0.0, 0.0);
@@ -1326,6 +1352,53 @@ mod pending_tests {
         set_kept_row_in(&f.registry, f.key, None);
         drain_pending();
         assert!(views_of_row(2).is_empty(), "let go, the row leaves with the window");
+    }
+
+    /// The column twin (`keep_col_mounted`): a column dragged by its header
+    /// keeps its views, in every mounted row, through a sideways jump.
+    #[test]
+    fn a_kept_col_keeps_its_views_through_a_jump() {
+        drain_pending();
+        let f = grid(400, 5); // 40x40 cells, 200x200 viewport
+        set_recycling_in(
+            &f.registry,
+            &f.node,
+            GridRecycling { reuse_class: Rc::new(|c, _| c as u64), rebind_cell: Rc::new(|_, _, _| {}) },
+        );
+        sync_in(&f.registry, f.key);
+        drain_pending();
+        let inst = f.registry.get(&f.key).unwrap();
+        while inst.incomplete.get() {
+            sync_in(&f.registry, f.key);
+            drain_pending();
+        }
+        let views_of_col = |c: usize| -> Vec<usize> {
+            (0..5)
+                .filter_map(|r| inst.mounted.borrow().get(&(c, r)).map(|m| &*m.view as *const NSView as usize))
+                .collect()
+        };
+        let held = views_of_col(2);
+        assert_eq!(held.len(), 5);
+
+        set_kept_col_in(&f.registry, f.key, Some(2));
+        drain_pending();
+        let MacosNode::View(scroll) = f.node.clone() else { unreachable!() };
+        scroll_clip_to(&scroll, 8000.0, 0.0);
+        sync_in(&f.registry, f.key);
+        drain_pending();
+        while inst.incomplete.get() {
+            sync_in(&f.registry, f.key);
+            drain_pending();
+        }
+        assert_eq!(views_of_col(2), held, "the kept column's own views, never parked or rebound");
+        let cell = inst.mounted.borrow().get(&(2, 1)).map(|m| m.view.clone()).unwrap();
+        let frame: CGRect = unsafe { msg_send![&*cell, frame] };
+        assert_eq!((frame.origin.x, frame.origin.y), (80.0, 40.0), "still at its own slot");
+        assert!(inst.mounted.borrow().contains_key(&(200, 1)), "the window followed the jump");
+
+        set_kept_col_in(&f.registry, f.key, None);
+        drain_pending();
+        assert!(views_of_col(2).is_empty(), "let go, the column leaves with the window");
     }
 
     /// Cell reuse: a jump that replaces the whole window reuses every cell

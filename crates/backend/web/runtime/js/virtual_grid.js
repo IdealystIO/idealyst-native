@@ -136,6 +136,9 @@
 
             /** A row kept mounted outside the window (`setKeptRow`), or -1. */
             this.keepRow = -1;
+            /** A column kept mounted outside the window, in every mounted
+             *  row (`setKeptCol`), or -1. */
+            this.keepCol = -1;
 
             /** @type {Map<string, {node: Element, scopeId: number, col: number, row: number, key: number}>} */
             this.mounted = new Map();
@@ -224,6 +227,21 @@
             });
         }
 
+        /** Keep column `col` mounted (-1: none) in every mounted row,
+         *  however far the window scrolls sideways from it — the column
+         *  a header drag is moving — and re-window. Its cells stack by
+         *  their own styles (the table's `drag: lifted`), as cells of
+         *  one row are siblings. */
+        setKeptCol(col) {
+            if (this._released || this.keepCol === col) return;
+            this.keepCol = col;
+            queueMicrotask(() => {
+                if (this._released) return;
+                this.lastWindow = null;
+                this.update();
+            });
+        }
+
         /** Map key for a mounted cell. Cells are addressed by position,
          *  not by identity: the same `(col, row)` slot is what the
          *  window diff adds and removes. */
@@ -300,6 +318,11 @@
                 rows.sort((a, b) => a - b);
             }
             const cols = this._axis(w.left, w.colStart, w.colEnd, w.right, w.colCount);
+            const keptCol = this.keepCol;
+            if (keptCol >= 0 && keptCol < w.colCount && !cols.includes(keptCol)) {
+                cols.push(keptCol);
+                cols.sort((a, b) => a - b);
+            }
             const rowSet = new Set(rows);
             const colSet = new Set(cols);
 

@@ -1557,6 +1557,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **A virtual grid can keep a column mounted** (`runtime-shared` minor, `runtime-vocabulary` minor,
+  `backend-web`, `backend-macos`, `backend-ios-mobile`, `backend-android-mobile` minor,
+  `host-mock`). `VirtualGridHandle::keep_col_mounted(Some(c))` keeps column `c`'s cells mounted in
+  every mounted row, header included, however far the grid scrolls sideways — the column twin of
+  `keep_row_mounted`, for a drag that starts in a column's header. `MountedWindow` gains
+  `kept_col` and `keeping_col`. A bundle sends the call only to an app at handle-call level 3
+  (`HANDLE_CALL_LEVEL`); an older app gets the trait default, a no-op.
 - **Required props: an inline-props component can take a type with no `Default`**
   (`runtime-macros-expand` minor, `runtime-vocabulary` minor). `#[prop(required)]` on a parameter
   (`#[component] fn MemberRow(#[prop(required)] member: Member, …)`) stores it as `Option<T>`,

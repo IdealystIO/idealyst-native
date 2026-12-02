@@ -40,9 +40,10 @@ use runtime_shared::Easing;
 /// - `0` — every call up to `Invoke`.
 /// - `1` — `Scrollport`, `SubscribeScrollport`.
 /// - `2` — `KeepRowMounted`.
+/// - `3` — `KeepColMounted`.
 ///
 /// Bump it when appending a call, and gate the new call on the new level.
-pub const HANDLE_CALL_LEVEL: u32 = 2;
+pub const HANDLE_CALL_LEVEL: u32 = 3;
 
 /// One handle method, as it crosses. Each reply is postcard-encoded: the
 /// method's return value, `()` when it has none.
@@ -92,6 +93,8 @@ pub enum HandleCall {
     SubscribeScrollport { callback: super::Cb },
     /// `VirtualGridHandle::keep_row_mounted`.
     KeepRowMounted(Option<usize>),
+    /// `VirtualGridHandle::keep_col_mounted`.
+    KeepColMounted(Option<usize>),
 }
 
 /// A `NavCommand` as it crosses. Typed params never do: the receiving
@@ -361,6 +364,11 @@ mod bundle_side {
             // call does, the trait default.
             if app_answers(2) {
                 send(node, HandleCall::KeepRowMounted(row))
+            }
+        }
+        fn keep_col_mounted(&self, node: &dyn Any, col: Option<usize>) {
+            if app_answers(3) {
+                send(node, HandleCall::KeepColMounted(col))
             }
         }
         fn scrollport(&self, node: &dyn Any) -> Option<Scrollport> {
@@ -782,6 +790,7 @@ mod host_side {
             (H::Virtualizer(h), C::ScrollToIndex(i)) => unit(h.scroll_to_index(i)),
             (H::VirtualGrid(h), C::ScrollToCell { col, row }) => unit(h.scroll_to_cell(col, row)),
             (H::VirtualGrid(h), C::KeepRowMounted(row)) => unit(h.keep_row_mounted(row)),
+            (H::VirtualGrid(h), C::KeepColMounted(col)) => unit(h.keep_col_mounted(col)),
             (H::Virtualizer(h), C::ScrollOffset) => to_bytes(&h.scroll_offset()),
             (H::VirtualGrid(h), C::ScrollOffset) => to_bytes(&h.scroll_offset()),
             (H::Nav(nav), C::Nav(cmd)) => unit(nav.dispatch(nav_command(cmd))),

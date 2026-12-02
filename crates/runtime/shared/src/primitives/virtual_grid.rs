@@ -95,8 +95,14 @@
 //! in the DOM drops its pointer capture). A drag that starts in a cell —
 //! a reorder grip — keeps its row mounted until the drag ends, so the
 //! gesture survives the grid scrolling under it. [`MountedWindow`] — a
-//! [`PaneWindow`] plus the kept row ([`PaneWindow::keeping_row`]) — is the
-//! set every backend's window diff mounts.
+//! [`PaneWindow`] plus the kept row ([`PaneWindow::keeping_row`]) and kept
+//! column ([`MountedWindow::keeping_col`]) — is the set every backend's
+//! window diff mounts.
+//!
+//! [`VirtualGridHandle::keep_col_mounted`] does the same for one column,
+//! in every mounted row (the frozen header included): a column dragged by
+//! its header keeps its header, and the cells that follow it, while the
+//! grid scrolls sideways under the drag.
 //!
 //! ## The grid's own size
 //!
@@ -611,7 +617,7 @@ impl PaneWindow {
     /// one the window mounts anyway, adds nothing.
     pub fn keeping_row(self, row: Option<usize>) -> MountedWindow {
         let kept_row = row.filter(|&r| r < self.counts.1 && !self.mounts_row(r));
-        MountedWindow { pane: self, kept_row }
+        MountedWindow { pane: self, kept_row, kept_col: None }
     }
 
     /// Whether column `col` is in the frozen bands or the scrolling window.
@@ -690,9 +696,12 @@ impl PaneWindow {
     }
 }
 
-/// The cells a grid mounts: its [`PaneWindow`] plus a row kept mounted
-/// outside it — see the module docs, "Keeping a row mounted". Built by
-/// [`PaneWindow::keeping_row`]; the methods mirror [`PaneWindow`]'s.
+/// The cells a grid mounts: its [`PaneWindow`] plus a row and a column
+/// kept mounted outside it — see the module docs, "Keeping a row mounted".
+/// Built by [`PaneWindow::keeping_row`] and [`MountedWindow::keeping_col`];
+/// the methods mirror [`PaneWindow`]'s. The set is still the product of
+/// its rows and its columns, so the kept column has a cell in every
+/// mounted row and the kept row one in every mounted column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct MountedWindow {
@@ -700,9 +709,28 @@ pub struct MountedWindow {
     /// The kept row — only while it is in range and outside the pane
     /// window, so two windows that mount the same cells compare equal.
     pub kept_row: Option<usize>,
+    /// The kept column, on the same terms as `kept_row`.
+    pub kept_col: Option<usize>,
 }
 
 impl MountedWindow {
+    /// This window, also mounting column `col` in every mounted row. A
+    /// column past the end, or one the window mounts anyway, adds nothing.
+    pub fn keeping_col(self, col: Option<usize>) -> MountedWindow {
+        let kept_col = col.filter(|&c| c < self.pane.counts.0 && !self.pane.mounts_col(c));
+        MountedWindow { kept_col, ..self }
+    }
+
+    /// Whether column `col` is mounted: in the pane window or kept.
+    fn mounts_col(self, col: usize) -> bool {
+        self.kept_col == Some(col) || self.pane.mounts_col(col)
+    }
+
+    /// Whether row `row` is mounted: in the pane window or kept.
+    fn mounts_row(self, row: usize) -> bool {
+        self.kept_row == Some(row) || self.pane.mounts_row(row)
+    }
+
     /// The rows mounted, ascending, each once.
     pub fn rows(self) -> impl Iterator<Item = usize> {
         let p = self.pane;
@@ -720,7 +748,16 @@ impl MountedWindow {
 
     /// The columns mounted, ascending, each once.
     pub fn cols(self) -> impl Iterator<Item = usize> {
-        self.pane.cols()
+        let p = self.pane;
+        let (left, right) = p.cols_frozen;
+        let n = p.counts.0;
+        let (s, e) = (p.scrolling.col_start, p.scrolling.col_end);
+        let scroll = if p.scrolling.is_empty() { 1..=0 } else { s..=e };
+        // As the kept row: before the window's columns or after them.
+        let kept = self.kept_col;
+        let before = kept.filter(|&k| p.scrolling.is_empty() || k < s);
+        let after = kept.filter(|&k| !p.scrolling.is_empty() && k > e);
+        (0..left).chain(before).chain(scroll).chain(after).chain(n - right..n)
     }
 
     /// Every mounted `(col, row)`, row-major.
@@ -730,11 +767,8 @@ impl MountedWindow {
 
     /// Whether `(col, row)` is mounted.
     pub fn contains(self, col: usize, row: usize) -> bool {
-        if self.kept_row == Some(row) {
-            col < self.pane.counts.0 && self.pane.mounts_col(col)
-        } else {
-            self.pane.contains(col, row)
-        }
+        let (cols, rows) = self.pane.counts;
+        col < cols && row < rows && self.mounts_col(col) && self.mounts_row(row)
     }
 
     /// `(column band, row band)` of a cell — [`PaneWindow::bands`].
@@ -874,6 +908,15 @@ impl VirtualGridHandle {
         self.ops.keep_row_mounted(&*self.node, row);
     }
 
+    /// Keep column `col`'s cells mounted, in every mounted row, however far
+    /// the grid scrolls sideways from it (`None` lets the window decide
+    /// again). One column at a time, independent of the kept row. For a
+    /// gesture that starts in a column's cell — a header dragged to move
+    /// its column.
+    pub fn keep_col_mounted(&self, col: Option<usize>) {
+        self.ops.keep_col_mounted(&*self.node, col);
+    }
+
     /// The box the cells show through right now — the grid's size minus
     /// any scrollbar that takes room — and each scrollbar's thickness.
     /// `None` until the grid has been laid out. See [`Scrollport`].
@@ -959,6 +1002,12 @@ pub trait VirtualGridOps {
     /// row the window just left is not released first.
     #[allow(unused_variables)]
     fn keep_row_mounted(&self, node: &dyn Any, row: Option<usize>) {}
+
+    /// Mount column `col` beside the window from the next sync on (see
+    /// [`MountedWindow::keeping_col`]); `None` stops. Re-window at once, as
+    /// `keep_row_mounted` does.
+    #[allow(unused_variables)]
+    fn keep_col_mounted(&self, node: &dyn Any, col: Option<usize>) {}
 
     /// The grid's current [`Scrollport`]; `None` before the grid is laid
     /// out (or on a backend without a grid engine).
@@ -1479,6 +1528,48 @@ mod tests {
         assert_eq!(w.rows().collect::<Vec<_>>(), vec![0, 4, 9]);
         assert!(w.contains(0, 4));
         assert_eq!(w.cells().count(), 3, "the frozen column on each mounted row");
+    }
+
+    /// A kept column stays mounted in every mounted row — the frozen
+    /// header and the window's rows — however far the window scrolls
+    /// sideways from it, listed in column order, once.
+    #[test]
+    fn a_kept_col_stays_mounted_outside_the_window() {
+        let m = table();
+        let f = frozen(1, 0, 1, 0);
+        // Window around columns 16..=19 (100 px each); column 2 kept.
+        let w = m.pane_window((1600.0, 0.0), (400.0, 200.0), 0.0, f).keeping_row(None).keeping_col(Some(2));
+        assert_eq!(w.kept_col, Some(2));
+        let cols: Vec<usize> = w.cols().collect();
+        assert_eq!(&cols[..2], &[0, 2], "frozen, then the kept column, then the window: {cols:?}");
+        assert!(cols[2..].iter().all(|c| (16..=19).contains(c)), "{cols:?}");
+        assert!(w.contains(2, 0), "the kept column's header");
+        assert!(w.contains(2, 3), "a window row of the kept column");
+        assert!(!w.contains(1, 3), "only the kept column");
+        assert!(!w.contains(2, 900), "only the mounted rows");
+        assert_eq!(w.cells().count(), w.rows().count() * cols.len());
+
+        // Kept from the far right, alongside a kept row.
+        let w = m.pane_window((0.0, 0.0), (400.0, 200.0), 0.0, f).keeping_row(Some(900)).keeping_col(Some(19));
+        assert_eq!(w.cols().last(), Some(19));
+        assert!(w.contains(19, 900), "the kept row's cell in the kept column");
+        let mut sorted: Vec<usize> = w.cols().collect();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(w.cols().collect::<Vec<_>>(), sorted, "ascending, each once");
+    }
+
+    /// Keeping a column the window mounts anyway, or one past the end,
+    /// changes nothing.
+    #[test]
+    fn keeping_a_mounted_or_missing_col_adds_nothing() {
+        let m = table();
+        let plain = m.pane_window((0.0, 0.0), (400.0, 200.0), 0.0, frozen(1, 0, 1, 0)).keeping_row(None);
+        assert_eq!(plain.keeping_col(None), plain);
+        assert_eq!(plain.keeping_col(Some(1)), plain, "in the window");
+        assert_eq!(plain.keeping_col(Some(0)), plain, "frozen");
+        assert_eq!(plain.keeping_col(Some(20)), plain, "past the end");
+        assert_ne!(plain.keeping_col(Some(15)), plain, "a column outside the window");
     }
 
     #[test]
