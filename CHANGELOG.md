@@ -4311,6 +4311,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **The "target dir drops sub-second file times" warning says what it measured** (`build-ios`
+  patch). The warning that cargo will rebuild everything on a filesystem that rounds the file times
+  it sets now names the two fractions it read back and the mount the directory is really on, and
+  says that a volume configured there is not mounted at that path when its mount point was removed
+  from the host side. It fired, correctly, for a target dir whose compose volume had been shadowed
+  that way, and its old text sent the reader to check a setting that was already right.
+
 - **A dragged table row stays under the pointer as it crosses other rows** (`idea-ui` patch). The
   held row's slide spring, on the same translate as its pointer-follow offset, was re-aimed at the
   0 it rested at each time the landing slot changed, and a spring re-aimed at rest still writes a

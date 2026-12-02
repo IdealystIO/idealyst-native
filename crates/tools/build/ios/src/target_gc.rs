@@ -1198,6 +1198,14 @@ const PROBE_NANOS: u32 = 512_151_383;
 /// does a write that happened to land on a whole second, where the probe
 /// cannot tell.
 pub fn set_mtime_loses_subsecond(dir: &Path) -> std::io::Result<bool> {
+    let (written, set) = set_mtime_probe(dir)?;
+    Ok(rounds_set_time(written, set))
+}
+
+/// The fractional seconds a written file's mtime and a set mtime read back
+/// with in `dir` — what [`set_mtime_loses_subsecond`] judges, and what the
+/// warning reports.
+pub fn set_mtime_probe(dir: &Path) -> std::io::Result<(u32, u32)> {
     use std::io::Write;
     fs::create_dir_all(dir)?;
     let probe = dir.join(format!(".idealyst-mtime-probe-{}", std::process::id()));
@@ -1215,7 +1223,7 @@ pub fn set_mtime_loses_subsecond(dir: &Path) -> std::io::Result<bool> {
         // mount that rebuilds.
         fs::OpenOptions::new().write(true).open(&probe)?.set_modified(UNIX_EPOCH + Duration::new(second, PROBE_NANOS))?;
         let set = fs::metadata(&probe)?.modified()?;
-        Ok(rounds_set_time(subsec_nanos(written), subsec_nanos(set)))
+        Ok((subsec_nanos(written), subsec_nanos(set)))
     })();
     let _ = fs::remove_file(&probe);
     result
@@ -1243,16 +1251,66 @@ pub fn rounds_set_mtimes(dir: &Path) -> bool {
 
 /// Why cargo keeps recompiling into `dir`, when it is on a filesystem
 /// that rounds set file times ([`rounds_set_mtimes`]); `None` otherwise.
+///
+/// It names what was measured and the mount `dir` is on: a target dir a
+/// compose file mounts a volume over can still be on the shared folder —
+/// when the volume's mount point was deleted from the host side, the
+/// container keeps the volume mounted at a path that no longer exists and
+/// a new `target/` is an ordinary host directory — so "put it on a
+/// volume" alone sent people to check a setting that was already right.
 pub fn rounded_mtime_cause(dir: &Path) -> Option<String> {
-    rounds_set_mtimes(dir).then(|| {
-        format!(
-            "{} is on a filesystem that drops the fraction of a second from a file time cargo \
-             sets (a Docker Desktop bind mount of a macOS folder does), so cargo sees build-script \
-             output as newer than the build and recompiles most of the dependency graph on every \
-             build — put the target dir on a container-local volume",
-            dir.display()
-        )
-    })
+    if !rounds_set_mtimes(dir) {
+        return None;
+    }
+    let measured = match set_mtime_probe(dir) {
+        Ok((written, set)) => {
+            format!("a file time written here read back .{written:09} and one set as cargo sets it .{set:09}")
+        }
+        Err(_) => "a set file time lost its fraction of a second".to_string(),
+    };
+    let mount = mount_of(dir)
+        .map(|(point, fstype)| format!(" It is on `{fstype}` mounted at {point}."))
+        .unwrap_or_default();
+    Some(format!(
+        "{} is on a filesystem that drops the fraction of a second from a file time cargo sets \
+         ({measured}), so cargo sees build-script output as newer than the build and recompiles \
+         most of the dependency graph on every build — a Docker Desktop bind mount of a macOS \
+         folder does this.{mount} Put the target dir on a container-local volume; if one is \
+         already configured here it is not mounted at this path (its mount point was likely \
+         removed from the host side; recreate the container).",
+        dir.display()
+    ))
+}
+
+/// The mount `dir` is on, as `(mount point, filesystem type)`: the longest
+/// mount point in `/proc/self/mounts` that `dir` is under. Linux only —
+/// where a devcontainer runs — and best effort.
+#[cfg(target_os = "linux")]
+fn mount_of(dir: &Path) -> Option<(String, String)> {
+    let mounts = fs::read_to_string("/proc/self/mounts").ok()?;
+    let dir = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    longest_mount(&mounts, &dir)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn mount_of(_dir: &Path) -> Option<(String, String)> {
+    None
+}
+
+/// The entry of `mounts` (`/proc/self/mounts` text) whose mount point is
+/// the longest prefix of `dir`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn longest_mount(mounts: &str, dir: &Path) -> Option<(String, String)> {
+    mounts
+        .lines()
+        .filter_map(|l| {
+            let mut f = l.split_whitespace();
+            let (_src, point, fstype) = (f.next()?, f.next()?, f.next()?);
+            // `/proc/self/mounts` escapes a space in a path as `\040`.
+            let point = point.replace("\\040", " ");
+            dir.starts_with(&point).then(|| (point, fstype.to_string()))
+        })
+        .max_by_key(|(point, _)| point.len())
 }
 
 #[cfg(test)]
@@ -1281,6 +1339,29 @@ pub(crate) mod tests {
         assert_eq!(fs::read_dir(&dir).expect("dir").count(), 0, "the probe file is removed");
         assert_eq!(rounded_mtime_cause(&dir), None);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// LumiTask #76: the warning said only "put the target dir on a
+    /// volume", for a target dir whose compose file already mounted one —
+    /// but the volume's mount point had been removed from the host side,
+    /// and the path was an ordinary folder on the bind mount. It names the
+    /// mount `dir` is really on.
+    #[test]
+    fn regression_the_mount_a_dir_is_on_is_named() {
+        let mounts = "/run/host_mark/Users/nicho /workspaces/crewforge-rs fakeowner rw 0 0\n\
+                      /dev/vda1 /workspaces/crewforge-rs/crates/app-main/target ext4 rw 0 0\n\
+                      overlay / overlay rw 0 0\n";
+        let at = |p: &str| longest_mount(mounts, Path::new(p));
+        assert_eq!(
+            at("/workspaces/crewforge-rs/target/idealyst-dev-server"),
+            Some(("/workspaces/crewforge-rs".into(), "fakeowner".into())),
+            "a shadowed volume: the dir is on the host bind mount"
+        );
+        assert_eq!(
+            at("/workspaces/crewforge-rs/crates/app-main/target/x"),
+            Some(("/workspaces/crewforge-rs/crates/app-main/target".into(), "ext4".into()))
+        );
+        assert_eq!(at("/tmp"), Some(("/".into(), "overlay".into())));
     }
 
     /// Retry `f` until it returns `Some`, for up to ~1 s. A test that drops
