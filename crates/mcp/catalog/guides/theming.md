@@ -11,7 +11,7 @@ stack: install a **theme** (one plain struct of design tokens) once at startup,
 swap it at runtime, and every styled surface re-resolves automatically. This is
 NOT an idea-ui-only facility:
 
-- **Any app** — including one built on bare `runtime-core` primitives — themes
+- **Any app** — including one built on bare `idealyst` primitives — themes
   through the `idea-theme` crate's generic runtime (`install_theme`,
   `set_theme`, `install_themes`) plus token-referencing `stylesheet!` rules.
   That path, with a complete light/dark example and the signal-driven swap
@@ -96,7 +96,7 @@ fields are `Tokenized<Color>`; scales are plain `f32`.
 
 ```rust
 use idea_ui::{install_idea_theme, light_theme, Tokenized};
-use runtime_core::Color;
+use idealyst::Color;
 
 let mut theme = light_theme();
 theme.intents.primary.solid_bg = Tokenized::Literal(Color("#0066ff".into()));
@@ -165,7 +165,7 @@ it reads changes — no hand-rolled effect required:
 
 ```rust
 use idea_ui::{dark_theme, install_idea_theme_reactive, light_theme};
-use runtime_core::signal;
+use idealyst::signal;
 
 let dark = signal(false);
 install_idea_theme_reactive(move || if dark.get() { dark_theme() } else { light_theme() });
@@ -230,11 +230,11 @@ for d in token_descriptors() {
 }
 ```
 
-`runtime_core::token_value(name)` reads the value the app is CURRENTLY painting
+`idealyst::token_value(name)` reads the value the app is CURRENTLY painting
 (not the base palette's default), so a control seeds with the live theme:
 
 ```rust
-use runtime_core::{token_value, update_tokens, TokenEntry, TokenValue, Color};
+use idealyst::{token_value, update_tokens, TokenEntry, TokenValue, Color};
 
 let current = token_value("color-table-header");
 update_tokens(&[TokenEntry {
@@ -251,7 +251,7 @@ Two caveats worth designing around:
 - **`token_descriptors()` is the STATIC vocabulary** — it lists what has an
   accessor. Extension tokens (a `tone!`'s `tokens = [...]` block) reach the live
   world through their theme's `tokens()` and have no accessor to be described by.
-  Pair the descriptors with `runtime_core::token_names()`, which enumerates the
+  Pair the descriptors with `idealyst::token_names()`, which enumerates the
   live per-world table, to reach those too. They have no `field_path`, so
   generated source has to emit a token list for them rather than a field
   assignment.

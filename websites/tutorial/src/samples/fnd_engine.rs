@@ -1,4 +1,4 @@
-use runtime_core::{rx, signal, ui, Element, Signal};
+use idealyst::{rx, signal, ui, Element, Signal};
 
 fn counter() -> Element {
     let count: Signal<i32> = signal(0);

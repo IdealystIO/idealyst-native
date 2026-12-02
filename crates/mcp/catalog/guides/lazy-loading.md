@@ -22,7 +22,7 @@ the split, so there's nothing new to learn at the call site.
 Add `lazy` to `#[component]`, or use the `#[lazy_component]` shorthand:
 
 ```rust
-use runtime_core::{lazy_component, ui, Element};
+use idealyst::{lazy_component, ui, Element};
 
 /// A heavy editor — its whole subtree ships in a separate chunk.
 #[lazy_component]
@@ -239,8 +239,8 @@ The practical recipe:
 // Boot: declare the payload kind late-bound. `main.wasm` never names the
 // handler. (Swap this line for `heavy_sdk::register(registry)` if you'd
 // rather pay for the handler up front.)
-pub fn register_scene_extensions<H: runtime_scene::Host>(
-    registry: &mut runtime_scene::Registry<H>,
+pub fn register_scene_extensions<H: idealyst::scene::Host>(
+    registry: &mut idealyst::scene::Registry<H>,
 ) {
     registry.defer::<heavy_sdk::HeavyProps>();
 }

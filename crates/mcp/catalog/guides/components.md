@@ -24,7 +24,7 @@ leaf, owned `Props` for a container). See [[idiomatic-components]] for the full
 authoring shape; here's the smallest form:
 
 ```rust
-use runtime_core::{component, ui, Element, IdealystSchema};
+use idealyst::{component, ui, Element, IdealystSchema};
 
 #[derive(Default, IdealystSchema)]
 pub struct GreetingProps {
@@ -61,7 +61,7 @@ Documentation is plain Rust doc comments — there's no separate doc format.
 - **Prop docs**: a `///` on each field of the props struct. These are captured **only when the struct derives `IdealystSchema`** — that derive is what records the per-field docs (and optional `#[schema(constraint = "…")]` hints) into the catalog. Without it, the prop docs stay in your source but never reach the catalog.
 
 ```rust
-use runtime_core::{component, ui, Element, IdealystSchema};
+use idealyst::{component, ui, Element, IdealystSchema};
 
 /// Props for the [`Card`] component.
 #[derive(Default, IdealystSchema)]
@@ -96,14 +96,14 @@ Notes:
 
 ### Enforcing docs at compile time — the `strict-docs` feature
 
-Turning on the `strict-docs` feature (`runtime-core/strict-docs`, forwarded to the macros) makes the **compiler** reject undocumented surface:
+Turning on `idealyst`'s `strict-docs` feature makes the **compiler** reject undocumented surface:
 
 - a `#[component]` with no `///` →
   `error: component \`Card\` is missing documentation. Add a \`///\` doc comment …`
 - a field of an `#[derive(IdealystSchema)]` struct (or an enum variant) with no `///` →
   `error: prop \`subtitle\` is missing documentation. Add a \`///\` doc comment …`
 
-This is a deliberately strict gate — not the everyday workflow — for catching gaps at build time instead of in a later catalog audit. It's off by default; enable it per build (`cargo build --features runtime-core/strict-docs`, or expose your own `strict-docs = ["runtime-core/strict-docs"]` passthrough) — typically in CI.
+This is a deliberately strict gate — not the everyday workflow — for catching gaps at build time instead of in a later catalog audit. It's off by default; enable it per build (`cargo build --features idealyst/strict-docs`, or expose your own `strict-docs = ["idealyst/strict-docs"]` passthrough) — typically in CI.
 
 Two things to know:
 - It's independent of `mcp`: you can enforce docs without building a catalog. (The `IdealystSchema` derive resolves under either feature.)
@@ -255,7 +255,7 @@ inference. See `describe(kind: "primitive", name: "flat_list")` for its props.
 
 Every primitive accepts a11y props (`a11y_label`, `a11y_role`, `a11y_hint`,
 `a11y_hidden`) and each primitive's builder exposes the same as methods
-(`.a11y_role(Role::Header)`). Highlights of `runtime_core::accessibility::Role`:
+(`.a11y_role(Role::Header)`). Highlights of `idealyst::accessibility::Role`:
 `Header`, `Link`, `List`, `ListItem`, `Button`.
 
 The rule that trips people: **visual style does not imply semantics** — but

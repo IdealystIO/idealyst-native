@@ -60,7 +60,7 @@ docs! {
            navigators, in ", code("Link"), "s, in pushes:"),
 
         code(rust, r##"
-            use runtime_core::Route;
+            use idealyst::Route;
 
             pub const HOME:    Route<()>            = Route::new("home",    "/");
             pub const PROFILE: Route<ProfileParams> = Route::new("profile", "/profile/:id");
@@ -79,7 +79,7 @@ docs! {
            data, declare a struct and implement ", code("RouteParams"), ":"),
 
         code(rust, r##"
-            use runtime_core::RouteParams;
+            use idealyst::RouteParams;
             use std::collections::HashMap;
 
             pub struct ProfileParams {
@@ -125,7 +125,7 @@ docs! {
            primitive tree plus optional per-screen options."),
 
         code(rust, r##"
-            use runtime_core::{Screen, ui};
+            use idealyst::{Screen, ui};
             use stack_navigator::StackScreenExt;
 
             fn render_home(_params: ()) -> Screen {
@@ -185,7 +185,7 @@ docs! {
         code(rust, r##"
             use swap_navigator::{SwapBuilder, SwapHandle, SwapNavigator};
             use idea_ui_nav::{TabBar, TabItem};
-            use runtime_core::{ui, Ref, Screen};
+            use idealyst::{ui, Ref, Screen};
 
             let nav: Ref<SwapHandle> = Ref::new();
 
@@ -285,7 +285,7 @@ docs! {
                 header_state, StackBuilder, StackHandle, StackNavigator, StackScreenExt,
             };
             use idea_ui_nav::StackHeader;
-            use runtime_core::{rx, ui, Ref, Screen};
+            use idealyst::{rx, ui, Ref, Screen};
 
             let nav: Ref<StackHandle> = Ref::new();
 
@@ -398,7 +398,7 @@ docs! {
            wants to start from:"),
 
         code(rust, r##"
-            use runtime_core::{screen_state, QueryParams, ScreenState};
+            use idealyst::{screen_state, QueryParams, ScreenState};
 
             #[derive(Clone, Debug, Default, PartialEq)]
             struct Filters { tab: String, page: u32 }
@@ -448,7 +448,7 @@ docs! {
               reactive ", code("query"), " signal on the navigator's world \
               context — ", code("inject::<StackNav>()"), " or ",
              code("inject::<SwapNav>()"), " (from ",
-             code("runtime_vocabulary::prims"),
+             code("idealyst::prims"),
              ") — rather than the build-time ", code("screen_state()"),
              " snapshot. The layout's ", code("StackContext"), " / ",
              code("SwapContext"), " do not carry it."],

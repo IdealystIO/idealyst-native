@@ -1,4 +1,4 @@
-use runtime_core::{ui, Element};
+use idealyst::{ui, Element};
 
 // Change the greeting, add a second `text`, then press Run (or ⌘/Ctrl-Enter).
 pub fn app() -> Element {

@@ -1,4 +1,4 @@
-use runtime_core::{signal, ui, Element};
+use idealyst::{signal, ui, Element};
 
 pub fn app() -> Element {
     // A signal holds a value that can change. Reading it in the UI

@@ -1,4 +1,4 @@
-use runtime_core::{effect, signal, Signal};
+use idealyst::{effect, signal, Signal};
 
 fn subscribe_by_reading() {
     let count: Signal<i32> = signal(0);

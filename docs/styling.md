@@ -7,7 +7,7 @@ however suits its platform: the web backend mints CSS classes, native
 backends call view setters directly.
 
 Implementation: `runtime_shared::style` (the data model, re-exported under
-`runtime_core::…`) plus `runtime_vocabulary::style_attach` (the attach engine)
+`idealyst::…`) plus `runtime_vocabulary::style_attach` (the attach engine)
 and `runtime_macros::stylesheet`.
 
 ---
@@ -351,7 +351,7 @@ An app declares its tokens as ordinary structs. The struct *is* the
 vocabulary; a value of it *is* a theme.
 
 ```rust
-use runtime_core::{stylesheet, Color, Length, Tokens};
+use idealyst::{stylesheet, Color, Length, Tokens};
 
 /// A colour role. A SHAPE: reusable under any field name.
 #[derive(Tokens, Clone)]
@@ -1467,7 +1467,7 @@ The model is **mobile-first and min-width only**:
   media features.** Authors widen a narrow base rather than narrowing a
   wide one.
 
-Thresholds come from [`runtime_core::breakpoints`] — Tailwind-style
+Thresholds come from [`idealyst::breakpoints`] — Tailwind-style
 defaults (`sm` 640, `md` 768, `lg` 1024, `xl` 1280 dp), overridable
 once at startup via `install_breakpoints`.
 

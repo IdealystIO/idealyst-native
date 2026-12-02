@@ -20,11 +20,11 @@ Three pieces, always in this order:
 ## The full skeleton
 
 ```rust
-use runtime_core::{component, ui, ChildList, Element, IdealystSchema, Reactive};
+use idealyst::{component, ui, ChildList, Element, IdealystSchema, Reactive};
 
 // `#[props]` MUST sit ABOVE the derives — it rewrites the field types
 // before `IdealystSchema` / `Default` see them.
-#[runtime_core::props]
+#[idealyst::props]
 #[derive(Default, IdealystSchema)]
 pub struct BadgeProps {
     /// The text shown in the badge. `#[props]` rewrote this to
@@ -59,7 +59,7 @@ ui! {
 
 ### `#[props]` makes every data field reactive-by-default
 
-`#[props]` (spell it `#[runtime_core::props]` when `runtime_core` isn't
+`#[props]` (spell it `#[idealyst::props]` when `idealyst` isn't
 glob-imported) rewrites each scalar **data** field `T` → `Reactive<T>`, so
 a `ui!` call site can hand it a `Signal`/`rx!` and it carries through live —
 without you hand-wrapping every field. A bare (non-signal) value stays a
@@ -92,7 +92,7 @@ struct is re-emitted. `default` is for inline props only; a struct's
 defaults are its `Default` impl.
 
 ```rust
-#[runtime_core::props]
+#[idealyst::props]
 #[derive(IdealystSchema)]
 pub struct ButtonProps {
     pub label: String,                     // → Reactive<String>
@@ -237,7 +237,7 @@ A multi-way choice is a `match` in the macro (`match zoom.get() { Zoom::Days
 changes, don't branch at all — use live text (`text { move || … }` or an
 f-string `text { "{count} items" }`), which updates in place.
 
-Don't hand-call `runtime_core::when(…)` / `switch(…)`: those are what the
+Don't hand-call `idealyst::when(…)` / `switch(…)`: those are what the
 macro generates, and the `prefer-ui-control-flow` lint flags them. The macro
 can't express only two shapes, and those sites keep the call with a reasoned
 `// idealyst-lint-disable-next-line prefer-ui-control-flow -- <why>`:
@@ -305,7 +305,7 @@ mod tests {
     use crate::test_support::{classify, P};
     use idea_theme::testing::with_test_world;
     use idea_theme::theme::{install_idea_theme, light_theme};
-    use runtime_core::AlignItems;
+    use idealyst::AlignItems;
 
     #[test]
     fn row_align_center_resolves_to_align_items_center() {
@@ -334,7 +334,7 @@ can't drift from the harness.
 
 ## Checklist
 
-- [ ] `#[runtime_core::props]` sits **above** the derives.
+- [ ] `#[idealyst::props]` sits **above** the derives.
 - [ ] Data fields are bare (`#[props]` wraps them); handlers/children/refs
       are left as-is; non-reactive fields carry `#[prop(static)]`.
 - [ ] `#[derive(IdealystSchema)]` + a `///` on every field.

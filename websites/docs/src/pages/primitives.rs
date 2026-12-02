@@ -103,7 +103,7 @@ docs! {
            its children and style say it is. It is a function, not a ",
           code("ui!"), " tag: ", code("pressable(children, on_click)"), "."),
         code(rust, r##"
-            use runtime_core::{pressable, ui};
+            use idealyst::{pressable, ui};
 
             let row = ui! { text { "Open" } };
             ui! {

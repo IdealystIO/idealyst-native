@@ -26,7 +26,7 @@ surface decomposes "write" and "notify" independently:
 - `set_always(v)` — write, always notify (deliberate same-value retriggers).
   It is *not* a way around the `PartialEq` bound: a type with no `PartialEq`
   cannot be put in a signal at all. Give the type a pointer-identity impl, or
-  wrap it in `runtime_core::ByIdentity<T>` if it is not yours to change
+  wrap it in `idealyst::ByIdentity<T>` if it is not yours to change
 - `touch()` — notify without writing (e.g. re-fire a `switch` discriminant)
 - `set_untracked(v)` — write without notifying (rare, deliberate bookkeeping)
 - `update(f)` — in-place mutation, always notifies (`update_if_changed(f)`

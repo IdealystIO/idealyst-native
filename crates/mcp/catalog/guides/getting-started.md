@@ -23,7 +23,7 @@ idealyst dev
 Every Idealyst app exposes an `app()` function that returns a [[View]] (or any `Element`). The framework's host calls this once at startup, and reactive signals inside it drive incremental updates.
 
 ```rust
-use runtime_core::*;
+use idealyst::*;
 
 pub fn app() -> Element {
     ui! {

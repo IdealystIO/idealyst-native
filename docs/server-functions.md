@@ -915,7 +915,7 @@ future, every signal touch goes in the callback.
 
 ```rust
 let on_click = move || {
-    runtime_core::spawn_then(
+    idealyst::spawn_then(
         async move { create_todo(input).await },
         move |result| match result {
             Ok(todo) => todos.update(|t| t.push(todo)),
@@ -952,7 +952,7 @@ control you build out of primitives must do the same — take
 The `spawn-then-handler-anchor` lint flags the unanchored shape. A press
 that closes its own dialog, menu or popover is covered without either:
 idea-ui's overlays call `mark_overlay`, which keeps the reply while
-whatever opened the overlay stays mounted. See `runtime_core::spawn_then`'s
+whatever opened the overlay stays mounted. See `idealyst::spawn_then`'s
 module docs.
 
 ### Batching (opt-in)

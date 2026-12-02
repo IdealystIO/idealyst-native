@@ -54,7 +54,7 @@ closes when the last clone drops.
 - `set_master_gain(gain, ramp_secs)`, `sample_rate()`, `output_latency()`,
   `active_voices()`.
 - `resume()` — web: `AudioContext.resume()`, call from a gesture (or after
-  `runtime_core::user_activated()` turns true); native: restarts a suspended
+  `idealyst::user_activated()` turns true); native: restarts a suspended
   stream. `suspend()` — pause output, e.g. when `app_visible()` goes false.
 - `AudioEngine::offline(sample_rate, channels) -> (AudioEngine,
   OfflineRenderer)` — the same mixer with no device; `render(&mut [f32])`,
@@ -188,7 +188,7 @@ The browser is the mixer: each voice is a chain of native Web Audio nodes,
   Rust mixer applies it one render quantum later.
 - **Starting suspended**: a context created before any user gesture starts
   `suspended`. The engine keeps that context. `resume()` wakes it, and so does
-  the first `play` after `runtime_core::user_activated()` is true, unless the
+  the first `play` after `idealyst::user_activated()` is true, unless the
   app called `suspend()` itself.
 - **Latency**: `output_latency()` = `baseLatency + outputLatency`, with a
   missing `outputLatency` counted as 0 (older Safari).

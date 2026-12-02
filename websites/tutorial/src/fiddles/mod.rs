@@ -8,7 +8,7 @@
 //! is byte-for-byte what was checked.
 //!
 //! Rules for a starter: it defines `pub fn app() -> Element`; it uses only
-//! what the fiddle template depends on (`runtime_core`, `idea_ui`); its
+//! what the fiddle template depends on (`idealyst`, `idea_ui`); its
 //! comments are written to the reader; and it carries no `#[allow]` (those
 //! live on the `mod` lines in each track's own `mod.rs`, where `app` is
 //! otherwise unused).

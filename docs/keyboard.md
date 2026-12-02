@@ -20,7 +20,7 @@ idea-ui `Field`'s `keyboard`). See the `TextInput` section of
 [`primitives.md`](primitives.md).
 
 ```rust
-use runtime_core::{keyboard_avoiding_view, ui, Element, KeyboardAvoidBehavior, SafeAreaSides};
+use idealyst::{keyboard_avoiding_view, ui, Element, KeyboardAvoidBehavior, SafeAreaSides};
 
 pub fn app() -> Element {
     ui! {

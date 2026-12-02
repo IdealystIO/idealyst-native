@@ -1,4 +1,4 @@
-use runtime_core::{component, stylesheet, ui, Color, Element};
+use idealyst::{component, stylesheet, ui, Color, Element};
 
 // A border so each card's edge is visible. Stylesheets get their own
 // track later; for now, read this as "draw a box".

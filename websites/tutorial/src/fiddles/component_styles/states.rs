@@ -1,5 +1,5 @@
 use idea_ui::{install_idea_theme, light_theme, IdeaThemeRef};
-use runtime_core::{
+use idealyst::{
     signal, stylesheet, ui, AlignItems, Color, Element, FlexDirection, FontWeight, Transform,
 };
 

@@ -14,7 +14,7 @@ splits a shared core from per-backend leaf crates.)
 
 ```rust,ignore
 use webview::prelude::*;
-use runtime_core::{signal, Ref};
+use idealyst::{signal, Ref};
 
 // App bootstrap — one line per third-party SDK. `register` IS the boot
 // registration seam (it takes the scene `Registry`, not the backend):

@@ -119,10 +119,10 @@ sync::sync_transport!(ProjectTransport, Project,
 ```rust
 // At the app root:
 let engine = sync::SyncEngine::new(storage::platform_storage("sync"), device_id);
-runtime_core::provide(engine.clone());
+idealyst::provide(engine.clone());
 
 // Anywhere below, in a component body (ideally a long-lived provider):
-let engine = runtime_core::inject::<sync::SyncEngine>().unwrap();
+let engine = idealyst::inject::<sync::SyncEngine>().unwrap();
 let projects = engine.partition::<Project>("project:123", std::rc::Rc::new(ProjectTransport));
 
 // Bind the UI reactively. Empty until the persisted state has loaded:

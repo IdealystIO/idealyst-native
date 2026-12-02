@@ -32,12 +32,12 @@ higher-SDK policy.
 
 ```rust
 use virtualized::{responsive_grid, fixed_size};
-use runtime_core::{signal, Axis, Element};
-use runtime_core::primitives::flat_list::GlueFlatList;
+use idealyst::{signal, Axis, Element};
+use idealyst::primitives::flat_list::GlueFlatList;
 
 struct Cell { key: u64 /* ... */ }
 
-fn icon_grid(cells: runtime_core::Signal<Vec<Cell>>) -> GlueFlatList {
+fn icon_grid(cells: idealyst::Signal<Vec<Cell>>) -> GlueFlatList {
     responsive_grid(
         cells,
         |_idx, c: &Cell| c.key,            // stable item key
@@ -50,12 +50,12 @@ fn icon_grid(cells: runtime_core::Signal<Vec<Cell>>) -> GlueFlatList {
 }
 
 // A fixed 3-column grid, or a plain list:
-fn examples(items: runtime_core::Signal<Vec<Cell>>) {
+fn examples(items: idealyst::Signal<Vec<Cell>>) {
     let _g = grid_three(items.clone());
     let _l = virtualized::list(items, |i, _| i as u64, fixed_size(44.0), render_row);
 }
 
-fn grid_three(items: runtime_core::Signal<Vec<Cell>>) -> GlueFlatList {
+fn grid_three(items: idealyst::Signal<Vec<Cell>>) -> GlueFlatList {
     virtualized::grid(items, |_, c: &Cell| c.key, fixed_size(120.0), |_, c| render_cell(c), 3)
         .gap(8.0)
         .axis(Axis::Vertical)

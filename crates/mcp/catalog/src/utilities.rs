@@ -11,8 +11,8 @@ use crate::{ParamSpec, UtilityCategory, UtilityEntry};
 inventory::submit! {
     UtilityEntry {
         name: "signal",
-        module_path: "runtime_core",
-        docs: "Create a reactive `Signal<T>` from an initial value — the unit of mutable state in a component. A plain function (the historical `signal!` macro was removed; drop the `!`). `T` is inferred. Read with `.get()` (subscribes the surrounding reactive scope). Write surface: `.set(v)` is equality-guarded (`T: PartialEq` — a same-value write wakes no subscribers); `.set_always(v)` writes and always notifies (for deliberate same-value retriggers — NOT an escape from the `PartialEq` bound, which is on the whole handle: a type with no `PartialEq` cannot be stored in a signal at all; give it a pointer-identity impl, or wrap it in `runtime_core::ByIdentity<T>` / `ByIdentityArc<T>` when it is not yours to change); `.touch()` notifies without writing; `.set_untracked(v)` writes without notifying; `.update(|v| …)` mutates in place and always notifies. Equivalent to `Signal::new(value)`; the fn form is canonical. Capability halves: `.split()` → `(ReadSignal, WriteSignal)`, `.read_only()`, `.write_only()` — same slot, but the type only permits reading / writing. Type a prop `ReadSignal<T>` when the component observes without mutating. See [[reactivity]].",
+        module_path: "idealyst",
+        docs: "Create a reactive `Signal<T>` from an initial value — the unit of mutable state in a component. A plain function (the historical `signal!` macro was removed; drop the `!`). `T` is inferred. Read with `.get()` (subscribes the surrounding reactive scope). Write surface: `.set(v)` is equality-guarded (`T: PartialEq` — a same-value write wakes no subscribers); `.set_always(v)` writes and always notifies (for deliberate same-value retriggers — NOT an escape from the `PartialEq` bound, which is on the whole handle: a type with no `PartialEq` cannot be stored in a signal at all; give it a pointer-identity impl, or wrap it in `idealyst::ByIdentity<T>` / `ByIdentityArc<T>` when it is not yours to change); `.touch()` notifies without writing; `.set_untracked(v)` writes without notifying; `.update(|v| …)` mutates in place and always notifies. Equivalent to `Signal::new(value)`; the fn form is canonical. Capability halves: `.split()` → `(ReadSignal, WriteSignal)`, `.read_only()`, `.write_only()` — same slot, but the type only permits reading / writing. Type a prop `ReadSignal<T>` when the component observes without mutating. See [[reactivity]].",
         params: &[
             ParamSpec {
                 name: "value",
@@ -31,8 +31,8 @@ inventory::submit! {
 inventory::submit! {
     UtilityEntry {
         name: "spawn_then",
-        module_path: "runtime_core",
-        docs: "Bridge async APIs into synchronous UI code: `spawn_then(future, |result| { … })` runs `future` detached, then applies `result` in the callback. THE way to call an `async` SDK/server fn from a handler or component body (crate feature `async-driver`; generated wrappers enable it). Put ALL signal reads and writes in the CALLBACK, never in the future. Why: every `.await` is a flush boundary — the host flushes after each future poll, so the world commits, structural drivers run, and scopes are torn down BETWEEN two adjacent lines of one async block. A `Signal<T>` is `Copy` and captures into an `async move` with nothing in the types objecting, so a write after the await lands on a freed slot and aborts the app with `idealyst[stale-signal-handle]` (the classic case: a save handler that navigates on success — the navigation drops the screen and the trailing `busy.set(false)` dies every time). The callback is `FnOnce`, not a future, so it cannot suspend: it runs inside one turn with the liveness check immediately before it, making the update ATOMIC — every write lands or none does, which no per-write `is_alive()` guard can promise. Reads are covered too, and that matters more: a stale READ can never be made benign (there is no value to synthesize). The in-flight IO still completes; only its result is discarded, so a save is never abandoned mid-write. For declarative async state prefer `resource(deps, fetcher)` (fetch-and-store) or `mutation(handler)` (submit-and-settle), which carry the same guard. `runtime_core::driver::spawn_detached` remains for genuinely detached work that must OUTLIVE the component (a background upload, a storage write-through). Anchoring: a call from a component body or effect binds to that scope; a call from an event handler binds to the node that mounted the handler — so if the handler's own write rebuilds that control (a `busy` flag driving its `loading`), use `spawn_then_in` with the component's `ScopeAlive`. The `signal-across-await` lint flags the raw form. See [[reactivity-in-depth]].",
+        module_path: "idealyst",
+        docs: "Bridge async APIs into synchronous UI code: `spawn_then(future, |result| { … })` runs `future` detached, then applies `result` in the callback. THE way to call an `async` SDK/server fn from a handler or component body (crate feature `async-driver`; generated wrappers enable it). Put ALL signal reads and writes in the CALLBACK, never in the future. Why: every `.await` is a flush boundary — the host flushes after each future poll, so the world commits, structural drivers run, and scopes are torn down BETWEEN two adjacent lines of one async block. A `Signal<T>` is `Copy` and captures into an `async move` with nothing in the types objecting, so a write after the await lands on a freed slot and aborts the app with `idealyst[stale-signal-handle]` (the classic case: a save handler that navigates on success — the navigation drops the screen and the trailing `busy.set(false)` dies every time). The callback is `FnOnce`, not a future, so it cannot suspend: it runs inside one turn with the liveness check immediately before it, making the update ATOMIC — every write lands or none does, which no per-write `is_alive()` guard can promise. Reads are covered too, and that matters more: a stale READ can never be made benign (there is no value to synthesize). The in-flight IO still completes; only its result is discarded, so a save is never abandoned mid-write. For declarative async state prefer `resource(deps, fetcher)` (fetch-and-store) or `mutation(handler)` (submit-and-settle), which carry the same guard. `idealyst::driver::spawn_detached` remains for genuinely detached work that must OUTLIVE the component (a background upload, a storage write-through). Anchoring: a call from a component body or effect binds to that scope; a call from an event handler binds to the node that mounted the handler — so if the handler's own write rebuilds that control (a `busy` flag driving its `loading`), use `spawn_then_in` with the component's `ScopeAlive`. The `signal-across-await` lint flags the raw form. See [[reactivity-in-depth]].",
         params: &[
             ParamSpec {
                 name: "task",
@@ -56,7 +56,7 @@ inventory::submit! {
 inventory::submit! {
     UtilityEntry {
         name: "spawn_then_in",
-        module_path: "runtime_core",
+        module_path: "idealyst",
         docs: "`spawn_then` with an explicit lifetime: `spawn_then_in(&alive, future, |result| { … })` applies `result` only while `alive`'s scope is up, instead of the scope ambient at the call. Needed in exactly one common place — an event handler whose own write rebuilds the control it is mounted on (`busy.set(true)` with `busy` driving the button's `loading` / `disabled`, or an `if` around it). There plain `spawn_then` binds to that control, the rebuild flips its token, and the result is silently dropped (spinner forever). Take `let alive = ScopeAlive::current();` in the COMPONENT BODY and pass it here: the task survives the control's rebuild and still dies when the component unmounts. idea-ui's `Button` already re-anchors its `on_click`. A press that closes its own dialog, menu or popover needs neither: idea-ui's overlays call `mark_overlay`, so the reply runs while whatever opened the overlay stays mounted. The `spawn-then-handler-anchor` lint flags the unanchored shape. See [[reactivity-in-depth]].",
         params: &[
             ParamSpec {
@@ -86,8 +86,8 @@ inventory::submit! {
 inventory::submit! {
     UtilityEntry {
         name: "memo",
-        module_path: "runtime_core",
-        docs: "Cached derived signal: `memo(move || expr)` recomputes when a signal the closure reads changes, and notifies subscribers only when the value actually differs (`T: PartialEq`). A plain function (the historical `memo!` macro was removed — write the `move ||` yourself). Returns the READ half only (`ReadSignal<T>`): a memo is a pure derivation, so its output is not writable. Use for derived state read in several places or expensive to compute — the work runs once per dependency change, not once per read. For a cheap derivation, a plain closure or `rx!` is lighter; for a near-equality comparison (float tolerance) call `memo_with(eq, f)` — it narrows the comparison but does not lift the bound, so a type with no equality at all still needs a `PartialEq` impl or a `runtime_core::ByIdentity<T>` wrapper. Body must be pure — a `.set()` inside the compute panics. See [[reactivity]].",
+        module_path: "idealyst",
+        docs: "Cached derived signal: `memo(move || expr)` recomputes when a signal the closure reads changes, and notifies subscribers only when the value actually differs (`T: PartialEq`). A plain function (the historical `memo!` macro was removed — write the `move ||` yourself). Returns the READ half only (`ReadSignal<T>`): a memo is a pure derivation, so its output is not writable. Use for derived state read in several places or expensive to compute — the work runs once per dependency change, not once per read. For a cheap derivation, a plain closure or `rx!` is lighter; for a near-equality comparison (float tolerance) call `memo_with(eq, f)` — it narrows the comparison but does not lift the bound, so a type with no equality at all still needs a `PartialEq` impl or a `idealyst::ByIdentity<T>` wrapper. Body must be pure — a `.set()` inside the compute panics. See [[reactivity]].",
         params: &[
             ParamSpec {
                 name: "f",
@@ -106,7 +106,7 @@ inventory::submit! {
 inventory::submit! {
     UtilityEntry {
         name: "platform",
-        module_path: "runtime_core",
+        module_path: "idealyst",
         docs: "Returns the current runtime platform (`Ios`, `Android`, `Web`, `MacOs`). Use to branch on backend for legitimate platform variance (different keyboard shortcuts, different copy). Do NOT use this to paper over rendering differences — a primitive that looks different on one backend is a bug in that backend.",
         params: &[],
         return_type: "Platform",
@@ -120,7 +120,7 @@ inventory::submit! {
 inventory::submit! {
     UtilityEntry {
         name: "open_url",
-        module_path: "runtime_core",
+        module_path: "idealyst",
         docs: "Open an external URL in the host's default handler — a new browser tab on web, Safari/Mail via `UIApplication.open` on iOS, an `ACTION_VIEW` intent on Android, the default browser via `NSWorkspace` on macOS. For *leaving* the app (external pages, `mailto:`, `tel:`); in-app navigation must use the `link` primitive so web stays single-page. Fire-and-forget — a logged no-op on backends with no opener (terminal, CPU, runtime-server). To leave the app in its own tab instead (a hosted checkout that returns to the app), use `open_url_in_place`.",
         params: &[
             ParamSpec {
@@ -140,7 +140,7 @@ inventory::submit! {
 inventory::submit! {
     UtilityEntry {
         name: "open_url_in_place",
-        module_path: "runtime_core",
+        module_path: "idealyst",
         docs: "Open an external URL in place of the app: on web the app's own tab navigates to it (`location.assign`), so a hosted checkout, billing portal or sign-in page returns the person to the app in the same tab instead of leaving two copies open. The app unloads; carry what it needs in the return URL or storage. On every native backend it is exactly `open_url` (the system browser or handler; the hosted page comes back through a deep link). A logged no-op where `open_url` is (terminal, CPU, runtime-server).",
         params: &[
             ParamSpec {
@@ -160,7 +160,7 @@ inventory::submit! {
 inventory::submit! {
     UtilityEntry {
         name: "parse",
-        module_path: "runtime_core::color",
+        module_path: "idealyst::color",
         docs: "Parse a CSS-ish color string (`#abc`, `#aabbcc`, `#aabbccdd`, `rgb(r,g,b)`, `rgba(r,g,b,a)`, named colors) into the canonical `Rgba` byte intermediate. Centralized in runtime-core; backends use 1-line shims. See `parse_or` for an infallible variant with a fallback.",
         params: &[
             ParamSpec {
@@ -180,7 +180,7 @@ inventory::submit! {
 inventory::submit! {
     UtilityEntry {
         name: "now_micros",
-        module_path: "runtime_core::time",
+        module_path: "idealyst::time",
         docs: "Current time in microseconds since the platform's monotonic reference. Wraps the active backend's clock (web: `performance.now()`, native: `mach_absolute_time` / `clock_gettime`). The backend MUST install a time source via `install_time_source(...)` before this returns non-zero on wasm32.",
         params: &[],
         return_type: "u64",
@@ -194,7 +194,7 @@ inventory::submit! {
 inventory::submit! {
     UtilityEntry {
         name: "color_scheme",
-        module_path: "runtime_core",
+        module_path: "idealyst",
         docs: "Returns the platform's light/dark preference (`Auto`, `Light`, `Dark`): read at mount, then updated when the OS switches. A plain read — use `system_color_scheme()` (a signal) to re-run on a change. Install a matching theme at startup to avoid a flash; `Tokens::follow_system` and idea-theme's `ColorScheme::Auto` follow the OS on their own. The framework-level accessor; theme objects themselves live in the `idea-theme` SDK, not here.",
         params: &[],
         return_type: "ColorScheme",
@@ -208,7 +208,7 @@ inventory::submit! {
 inventory::submit! {
     UtilityEntry {
         name: "system_color_scheme",
-        module_path: "runtime_core",
+        module_path: "idealyst",
         docs: "The platform's light/dark preference as a `ReadSignal<ColorScheme>`, followed live (macOS sunset schedule, iOS Control Centre, Android dark theme, a browser following the OS). Read it in an effect to keep app-local colours in step with the OS; a theme installed with `Tokens::follow_system` or idea-theme's `ColorScheme::Auto` already follows it.",
         params: &[],
         return_type: "ReadSignal<ColorScheme>",
@@ -222,7 +222,7 @@ inventory::submit! {
 inventory::submit! {
     UtilityEntry {
         name: "safe_area_insets",
-        module_path: "runtime_core",
+        module_path: "idealyst",
         docs: "Current platform safe-area insets (top, right, bottom, left) in device-independent pixels, as a reactive `Signal<EdgeInsets>`. Orientation flips and dynamic-island changes propagate without a rebuild. Prefer `View::safe_area_sides` for the typical per-side opt-in.",
         params: &[],
         return_type: "Signal<EdgeInsets>",
@@ -236,7 +236,7 @@ inventory::submit! {
 inventory::submit! {
     UtilityEntry {
         name: "viewport_size",
-        module_path: "runtime_core",
+        module_path: "idealyst",
         docs: "Reactive `Signal<ViewportSize>` carrying the host window / root view's logical size in device-independent pixels. Updates on rotation / window-resize / browser-resize. Read inside an effect or derived to subscribe; build a `current_breakpoint()`-style helper on top by comparing width against the theme's thresholds.",
         params: &[],
         return_type: "Signal<ViewportSize>",
@@ -250,7 +250,7 @@ inventory::submit! {
 inventory::submit! {
     UtilityEntry {
         name: "keyboard_inset",
-        module_path: "runtime_core",
+        module_path: "idealyst",
         docs: "Reactive `ReadSignal<KeyboardInset>`: how much of the app root's bottom edge the soft keyboard covers once its current animation settles (`height`, 0 when hidden) plus that animation's timing (`transition`: the platform's real duration and keyboard curve on iOS/Android, an estimate on web). To keep content clear of the keyboard use the `keyboard_avoiding_view` primitive (wrap the app root, and each portal's content); read this to react in app code (hide a tab bar while typing, animate in lockstep via `transition`). Updates once per keyboard move, not per frame. Always hidden on platforms without a soft keyboard.",
         params: &[],
         return_type: "ReadSignal<KeyboardInset>",
@@ -264,7 +264,7 @@ inventory::submit! {
 inventory::submit! {
     UtilityEntry {
         name: "user_activity",
-        module_path: "runtime_core",
+        module_path: "idealyst",
         docs: "Reactive `ReadSignal<u64>` that ticks whenever the person uses the app: a touch, click, key press, wheel, scroll or typing in a text field, in any window or portal (modals and sheets included), at most once per frame. Read it in an effect to restart an idle clock (kiosk \"still there?\", session timeout, auto-lock). The value is only a tick count; compare for change. It only observes: no event is consumed or delayed. For code without a reactive scope use `add_user_activity_listener(f)`, which returns a guard.",
         params: &[],
         return_type: "ReadSignal<u64>",
@@ -278,7 +278,7 @@ inventory::submit! {
 inventory::submit! {
     UtilityEntry {
         name: "on_back",
-        module_path: "runtime_core",
+        module_path: "idealyst",
         docs: "Handle the platform's system Back (Android's back button and gesture) for as long as the calling component is mounted: `on_back(|| BackOutcome::Consume)` keeps the app in front (a kiosk), `BackOutcome::Default` passes it on. Handlers run newest first and only see the Back that would otherwise leave the app: native navigators take Back first (a stack pops, a `back_enabled(false)` screen keeps it). When every handler passes, the platform does its default. A no-op on platforms without a system Back (iOS, desktop, terminal; a browser's Back can't be held). Outside a component use `add_back_handler(f)`, which returns a guard.",
         params: &[ParamSpec {
             name: "handler",
@@ -296,7 +296,7 @@ inventory::submit! {
 inventory::submit! {
     UtilityEntry {
         name: "current_breakpoint",
-        module_path: "runtime_core",
+        module_path: "idealyst",
         docs: "Reactive `Signal<Breakpoint>` derived from the active theme's breakpoint thresholds and `viewport_size()`. Use in `.responsive()`-style flows; prefer this over hand-comparing widths so the threshold lives in the theme, not the call site.",
         params: &[],
         return_type: "Signal<Breakpoint>",
@@ -310,7 +310,7 @@ inventory::submit! {
 inventory::submit! {
     UtilityEntry {
         name: "memo_with",
-        module_path: "runtime_core",
+        module_path: "idealyst",
         docs: "`memo` for a `T` without `PartialEq`: you supply the equality the change gate uses (`memo_with(|a, b| a.id == b.id, move || …)`). Same contract otherwise — pure body, no `.set()` inside, read-only output. See [[reactivity-in-depth]].",
         params: &[
             ParamSpec {
@@ -335,7 +335,7 @@ inventory::submit! {
 inventory::submit! {
     UtilityEntry {
         name: "untrack",
-        module_path: "runtime_core",
+        module_path: "idealyst",
         docs: "Read signals inside `f` WITHOUT subscribing the running effect or memo to them — a deliberate snapshot. Use it when an effect must react to signal A but merely consult signal B (`effect!({ let a = a.get(); let b = untrack(|| b.get()); … })`). Suspension is global to the code region, so nested reads and cross-world reads are covered. For a single signal outside any effect, `.peek()` says the same thing more directly. See [[reactivity-in-depth]].",
         params: &[
             ParamSpec {
@@ -355,7 +355,7 @@ inventory::submit! {
 inventory::submit! {
     UtilityEntry {
         name: "on_cleanup",
-        module_path: "runtime_core",
+        module_path: "idealyst",
         docs: "Register teardown for the RUNNING effect: `f` fires before the effect's next re-run and once more when the effect is disposed. Must be called inside an effect body — it panics otherwise (a component body is not an effect: the mount walk runs unanchored). For a component-lifetime teardown use `on_scope_drop`. See [[reactivity]].",
         params: &[
             ParamSpec {
@@ -375,7 +375,7 @@ inventory::submit! {
 inventory::submit! {
     UtilityEntry {
         name: "on_scope_drop",
-        module_path: "runtime_core",
+        module_path: "idealyst",
         docs: "Register teardown that fires when the enclosing scope is dropped — a component's unmount, a `when` branch hiding, a navigator screen popping. Inside an effect it degrades to `on_cleanup`; inside a world but outside an effect it anchors to a dependency-free keepalive effect owned by the enclosing collector; outside any world it is inert. The right hook for releasing a platform resource a component body acquired (a listener, a timer handle, an observer). See [[reactivity-in-depth]].",
         params: &[
             ParamSpec {
@@ -395,7 +395,7 @@ inventory::submit! {
 inventory::submit! {
     UtilityEntry {
         name: "provide",
-        module_path: "runtime_core",
+        module_path: "idealyst",
         docs: "Publish a value to every descendant scope, keyed by its TYPE — newtype to disambiguate two values of the same type (`provide(Theme(dark))`). Owned by the providing scope and retracted when it drops, like a signal; a world-lifetime service is `unscoped(|| provide(v))`. Read it below with `inject::<T>()`. Panics outside a scope. See [[reactivity-in-depth]].",
         params: &[
             ParamSpec {
@@ -415,7 +415,7 @@ inventory::submit! {
 inventory::submit! {
     UtilityEntry {
         name: "inject",
-        module_path: "runtime_core",
+        module_path: "idealyst",
         docs: "Read the nearest ancestor's `provide`d value of type `T` — `None` when no ancestor provided one (a component rendered outside the provider). Lookup walks the scope tree at call time; it does not subscribe, so provide a `Signal<T>` when descendants must react to changes. See [[reactivity-in-depth]].",
         params: &[
         ],
@@ -430,7 +430,7 @@ inventory::submit! {
 inventory::submit! {
     UtilityEntry {
         name: "watch",
-        module_path: "runtime_core",
+        module_path: "idealyst",
         docs: "React to signals from OUTSIDE the component tree — app init, an async callback, a platform/service install — where `effect!` has no owning scope. Runs `f` now and re-runs it whenever a signal it read changes, until the returned `Subscription` drops: `#[must_use]`, so store it, or `.leak()` for a process-lifetime pin. Inside a component body prefer `effect!`. See [[reactivity]].",
         params: &[
             ParamSpec {
@@ -450,7 +450,7 @@ inventory::submit! {
 inventory::submit! {
     UtilityEntry {
         name: "reducer",
-        module_path: "runtime_core",
+        module_path: "idealyst",
         docs: "Action-dispatched state: `let (state, dispatch) = reducer(initial, |state, action| next)` returns a `Signal<S>` plus a dispatch fn. Each dispatch folds on the STAGED value, so several dispatches in one turn compose; it always notifies and never subscribes the caller. Reach for it when a component's transitions are easier to name than to inline (`Increment`, `Reset`, `Load(page)`). See [[reactivity-in-depth]].",
         params: &[
             ParamSpec {
@@ -475,7 +475,7 @@ inventory::submit! {
 inventory::submit! {
     UtilityEntry {
         name: "resource",
-        module_path: "runtime_core",
+        module_path: "idealyst",
         docs: "Declarative async data keyed on signals: `resource(deps, |deps, cancel| async move { … })` runs the fetcher eagerly and again whenever `deps` (a signal, a tuple of signals, or any `Trackable`) changes, cancelling the previous run (`cancel.on_cancel(…)` bridges to an AbortController or similar). The result is a `Resource<T, E>` read as `Loading` / `Error` / `Success` / `Idle`; `.refetch()` re-runs with the current deps. Carries the same stale-scope guard as `spawn_then`, so completion after unmount is discarded, never applied. For submit-and-settle flows use `mutation`. See [[reactivity-in-depth]].",
         params: &[
             ParamSpec {
@@ -500,7 +500,7 @@ inventory::submit! {
 inventory::submit! {
     UtilityEntry {
         name: "mutation",
-        module_path: "runtime_core",
+        module_path: "idealyst",
         docs: "Callback-driven async state for submit-and-settle flows: `let save = mutation(|input| async move { … })`, then `save.trigger(value)` from a handler and read `save.loading()` / the settled result in the UI. `Clone` — capture it into several closures; clones share one state slot. Anchors to the registering scope like `resource`, so do not trigger it after its creating component unmounts. See [[reactivity-in-depth]].",
         params: &[
             ParamSpec {
@@ -520,8 +520,8 @@ inventory::submit! {
 inventory::submit! {
     UtilityEntry {
         name: "after_ms_scoped",
-        module_path: "runtime_core",
-        docs: "One-shot timer that DIES WITH THE REGISTERING SCOPE: `after_ms_scoped(delay_ms, move || …)` fires once after `delay_ms` unless the component (or `when` branch, or screen) that registered it has been torn down. Re-enters the registering scope on fire, so a nested re-arm attaches to the same anchor. The only author-facing timer — the older `runtime_core::scheduling::*` spellings are crate-private. See [[reactivity-in-depth]].",
+        module_path: "idealyst",
+        docs: "One-shot timer that DIES WITH THE REGISTERING SCOPE: `after_ms_scoped(delay_ms, move || …)` fires once after `delay_ms` unless the component (or `when` branch, or screen) that registered it has been torn down. Re-enters the registering scope on fire, so a nested re-arm attaches to the same anchor. The only author-facing timer — the older `idealyst::scheduling::*` spellings are crate-private. See [[reactivity-in-depth]].",
         params: &[
             ParamSpec {
                 name: "delay_ms",
@@ -545,7 +545,7 @@ inventory::submit! {
 inventory::submit! {
     UtilityEntry {
         name: "raf_loop_scoped",
-        module_path: "runtime_core",
+        module_path: "idealyst",
         docs: "Recurring animation-frame loop that dies with the registering scope: `raf_loop_scoped(move || …)` runs `f` every frame until the component unmounts. For value animation prefer `animated!` + an animator; reach for this when something must be sampled per frame (a scroll-linked read, a canvas redraw). See [[reactivity-in-depth]].",
         params: &[
             ParamSpec {

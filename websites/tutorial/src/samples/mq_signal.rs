@@ -1,4 +1,4 @@
-use runtime_core::{current_breakpoint, effect, Breakpoint, Signal};
+use idealyst::{current_breakpoint, effect, Breakpoint, Signal};
 
 fn choose_layout(stacked: Signal<bool>) {
     // Resolve the handle at build time (it needs the world), then read it

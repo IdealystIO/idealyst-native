@@ -176,7 +176,7 @@ docs! {
 
     section(heading = "Bridging to other cancel systems") {
         p(code("net::CancelToken"), " doesn't know about ",
-          code("runtime-core::ResourceCancel"), " or anything else. To bridge:"),
+          code("idealyst::ResourceCancel"), " or anything else. To bridge:"),
         code(rust, r##"
             let (handle, token) = net::cancel_token();
             resource_cancel.on_cancel(move || handle.cancel());

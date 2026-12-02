@@ -2,7 +2,7 @@ use idea_ui::{
     install_idea_theme, light_theme, Button, ButtonShape, ButtonSlotStyles, ButtonStyles,
     ButtonVariant, Stack, StackGap, StackPadding,
 };
-use runtime_core::{axis_values, ui, Element, FontWeight, Shadow, StyleRules};
+use idealyst::{axis_values, ui, Element, FontWeight, Shadow, StyleRules};
 
 // A new value on idea-ui's own `variant` axis. `ButtonVariant` belongs to
 // another crate, so the value arrives on a trait; with the trait in scope,

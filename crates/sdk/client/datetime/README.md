@@ -170,7 +170,7 @@ call.
 
 ## Where it lives
 
-This is an SDK crate, not part of `runtime_core::time`. `runtime_core::time`
+This is an SDK crate, not part of `idealyst::time`. `idealyst::time`
 already has a wall clock (`epoch_millis()`, `local_offset_minutes()`, the
 `WallClockSource` a backend installs), and it serves UI inside a mounted app,
 such as a date picker's "today". It doesn't fit this job, for three reasons:
@@ -196,7 +196,7 @@ the `zone-offset` crate (libc `localtime_r` on unix,
 `local_offset_at` calls it, and so does core's default native wall clock
 (`SystemWallClockSource`), which every non-web backend installs at mount.
 On web both read `Date`. So inside a mounted app
-`runtime_core::time::local_offset_minutes()` and `datetime::local_offset()`
+`idealyst::time::local_offset_minutes()` and `datetime::local_offset()`
 report the same offset on every backend. `zone-offset` sits below both
 because runtime crates may not depend on SDK crates, and this crate must
 not depend on the runtime.

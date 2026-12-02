@@ -1,4 +1,4 @@
-use runtime_core::{signal, stylesheet, ui, Color, Element, Length, Tokens};
+use idealyst::{signal, stylesheet, ui, Color, Element, Length, Tokens};
 
 // A theme is a struct of named values. Each field becomes a style token —
 // `surface`, `accent`, `space` — and a value of the struct is one theme.

@@ -13,7 +13,7 @@ the same rationale on why one crate beats the `maps`-style split).
 
 ```rust,ignore
 use video::prelude::*;
-use runtime_core::{signal, Ref};
+use idealyst::{signal, Ref};
 
 // App bootstrap — one line per third-party SDK. `register` IS the boot
 // registration seam (it takes the scene `Registry`, not the backend):

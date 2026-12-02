@@ -48,7 +48,7 @@ docs! {
     section(heading = "resource — load on dep change") {
         p("The dep-driven primitive. Use it for reads."),
         code(rust, r##"
-            use runtime_core::{resource, signal, Resource};
+            use idealyst::{resource, signal, Resource};
 
             let user_id = signal(1u64);
 
@@ -118,7 +118,7 @@ docs! {
            whose success is acknowledged by the UI flipping a checkmark, anything \
            where the response IS its own state."),
         code(rust, r##"
-            use runtime_core::{mutation, Mutation};
+            use idealyst::{mutation, Mutation};
 
             let log_event: Mutation<EventName, (), AnalyticsError> =
                 mutation(|name| async move {
@@ -162,7 +162,7 @@ docs! {
         p("The reducer shape, async. This is the workhorse for any mutation whose \
            response is a piece of state your app already manages."),
         code(rust, r##"
-            use runtime_core::{async_reducer, signal, AsyncReducer, AsyncStatus};
+            use idealyst::{async_reducer, signal, AsyncReducer, AsyncStatus};
 
             let todos: Signal<Vec<Todo>> = signal(Vec::new());
 

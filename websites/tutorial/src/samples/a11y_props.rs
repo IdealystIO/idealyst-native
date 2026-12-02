@@ -1,4 +1,4 @@
-use runtime_core::accessibility::{AccessibilityProps, AccessibilityTraits, Role};
+use idealyst::accessibility::{AccessibilityProps, AccessibilityTraits, Role};
 
 fn close_button_props() -> AccessibilityProps {
     AccessibilityProps {

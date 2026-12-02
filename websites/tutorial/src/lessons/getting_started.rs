@@ -449,10 +449,9 @@ pub fn anatomy() -> Element {
 
             Typography(content = "Cargo.toml".to_string(), kind = typography_kind::H2)
             Typography(
-                content = "Four framework dependencies: idealyst (the platform shell, used only by \
-                    main.rs), runtime-core (everything you write with: ui!, signal, stylesheet!), \
-                    and runtime-vocabulary and runtime-scene, which the macros and the \
-                    registration function name. The sidecar and dev-session features belong to \
+                content = "One framework dependency: idealyst. It is the platform shell main.rs \
+                    boots and everything you write with (use idealyst::{ui, signal, Element}), and \
+                    the macros route their output through it. The sidecar and dev-session features belong to \
                     idealyst dev; leave them be. The app's own settings live in one table the CLI \
                     reads:".to_string()
             )
@@ -503,10 +502,10 @@ codeblock = { version = "5.0", registry = "idealyst" }
 
 // src/lib.rs
 pub fn register_scene_extensions<H>(
-    registry: &mut runtime_scene::Registry<H>,
+    registry: &mut idealyst::scene::Registry<H>,
 )
 where
-    H: runtime_scene::Host
+    H: idealyst::scene::Host
         + runtime_vocabulary::caps::TextOps
         + runtime_vocabulary::style_attach::StyleServices
         + 'static,

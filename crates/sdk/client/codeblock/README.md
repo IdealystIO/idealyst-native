@@ -12,7 +12,7 @@ Two code-surface primitives:
 
 ```rust
 use codeblock::{code_block, CodeBlockProps};
-use runtime_core::Color;
+use idealyst::Color;
 
 // At app bootstrap, once per backend:
 // `register` IS the boot registration seam:

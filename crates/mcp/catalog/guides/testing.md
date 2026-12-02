@@ -64,7 +64,7 @@ For app state with no element, expose it by name or as a function:
 runtime_vocabulary::robot::watch_signal("cart_count", cart_count);
 
 /// Fill the inbox with `count` sample messages.
-#[runtime_core::robot_fn(name = "demo.seed")]
+#[idealyst::robot_fn(name = "demo.seed")]
 fn seed_inbox(count: u32) -> Result<Vec<String>, String> { /* … */ }
 
 // At boot, on the UI thread:
@@ -719,7 +719,7 @@ idealyst test --web \
   (passed as `idealyst dev --app-env`: a desktop app's environment, an iOS
   simulator app's, an Android app's `IdealystEnv`, a web page's
   `window.IDEALYST_APP_ENV`); app code reads it on any platform with
-  `runtime_core::app_env("KEY")`. It is also set for the dev session, so a
+  `idealyst::app_env("KEY")`. It is also set for the dev session, so a
   full-stack app's server sees it, and for the tests and hooks.
 - `--before <cmd>` runs in the project directory before the app launches.
   It must exit, so a service it starts has to detach. A non-zero exit

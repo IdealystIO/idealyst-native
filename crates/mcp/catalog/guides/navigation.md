@@ -22,8 +22,8 @@ Per [[native_first_layout_for_web]], per-screen chrome data (title, header butto
 Navigators are built with a fluent **builder** — there is no `ui!` tag sugar for the stack navigator. `ui! { StackNavigator { Screen(name = ...) } }` **does not compile**; routes are typed consts and screens are registered with `.screen(route, |params| ...)`:
 
 ```rust
-use runtime_core::primitives::navigator::HeaderButton;
-use runtime_core::{component, ui, Element, Ref, Route, Screen};
+use idealyst::primitives::navigator::HeaderButton;
+use idealyst::{component, ui, Element, Ref, Route, Screen};
 // BOTH extension traits must be in scope: `StackBuilder` provides
 // `.screen(...)` / `.layout(...)` / `.bind(...)` on the builder, and
 // `StackScreenExt` provides `.title(...)` / `.header_right(...)` on `Screen`.
@@ -73,7 +73,7 @@ Route params answer *which* screen (`/items/5`). **Screen state** answers *how i
 Implement `ScreenState` on the struct the screen wants pre-populated, then use the `_with_state` verbs:
 
 ```rust
-use runtime_core::{QueryParams, ScreenState, screen_state};
+use idealyst::{QueryParams, ScreenState, screen_state};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Filters { tab: String, page: u32 }
@@ -155,7 +155,7 @@ Same fluent builder as the stack — there is **no `ui!` tag sugar**. Import the
 
 ```rust
 use idea_ui_nav::{TabBar, TabItem};
-use runtime_core::{component, ui, Element, Ref, Route, Screen};
+use idealyst::{component, ui, Element, Ref, Route, Screen};
 // SwapBuilder is the EXTENSION TRAIT that adds `.screen(...)` / `.layout(...)` /
 // `.bind(...)` to the builder — omitting it fails with "no method named `screen`".
 use swap_navigator::{SwapBuilder, SwapHandle, SwapNavigator};

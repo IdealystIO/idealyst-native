@@ -534,7 +534,7 @@ ui! {
 bundle it crosses as a field of the node (`CODEC_VERSION` 4).
 
 **`keyboard`** tells a phone or tablet which on-screen keyboard to
-show. It takes a `KeyboardKind` (`runtime_core::KeyboardKind`), either
+show. It takes a `KeyboardKind` (`idealyst::KeyboardKind`), either
 plain or as a live source (`Signal`, `rx!`), which changes the keyboard
 in place:
 

@@ -40,7 +40,7 @@ fingers fixed.
 
 ```rust
 use zoom::Zoom;
-use runtime_core::{view, Ref, ViewHandle};
+use idealyst::{view, Ref, ViewHandle};
 
 fn pinch_zoomable() -> Element {
     let view_ref: Ref<ViewHandle> = Ref::new();

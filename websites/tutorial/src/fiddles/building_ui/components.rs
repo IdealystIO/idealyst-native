@@ -1,4 +1,4 @@
-use runtime_core::{component, signal, ui, Element};
+use idealyst::{component, signal, ui, Element};
 
 // A component is a function marked `#[component]`. Its name is PascalCase,
 // and its parameters are its props.

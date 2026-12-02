@@ -15,10 +15,10 @@ feature on `runtime-core` through their own dep; the macro reacts to
 the unified feature set. A pure web (DOM) build links none of them, so
 `face!` emits a bytes-free path and the web backend serves the font as
 a normal static file via `@font-face { src: url(...) }` — keeping the
-fonts out of the wasm download. See `runtime_core::assets` for the
+fonts out of the wasm download. See `idealyst::assets` for the
 `embed-font-bytes` / `__face_source!` mechanism.
 
-Implementation: `runtime_core::assets` (declaration macros + types,
+Implementation: `idealyst::assets` (declaration macros + types,
 `crates/runtime/shared/src/assets.rs`),
 `ensure_typefaces_registered_with` (registration walk over
 `StyleRules`, `crates/runtime/shared/src/style.rs`), and
@@ -32,7 +32,7 @@ per-platform receivers).
 Every project, every platform, one shape:
 
 ```rust
-use runtime_core::{face, typeface, FontStyle, FontWeight, SystemFallback, Typeface};
+use idealyst::{face, typeface, FontStyle, FontWeight, SystemFallback, Typeface};
 
 pub static INTER: Typeface = typeface! {
     name: "Inter",

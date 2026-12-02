@@ -1,4 +1,4 @@
-use runtime_core::{effect, memo, signal, Memo, ReadSignal, Signal};
+use idealyst::{effect, memo, signal, Memo, ReadSignal, Signal};
 
 fn derived_state() {
     let count: Signal<i32> = signal(0);

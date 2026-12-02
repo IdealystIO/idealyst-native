@@ -401,8 +401,10 @@ pub struct MacroEntry {
     /// Carries the `!` / attribute shape the bare `name` drops.
     pub invocation: &'static str,
     pub kind: MacroKind,
-    /// Crate the macro is exported from — `"runtime_core"` for the
-    /// `macro_rules!` set, `"runtime_macros"` for the proc-macros.
+    /// Path an app imports the macro from — `"idealyst"` for everything
+    /// the facade re-exports (the `macro_rules!` set and the
+    /// proc-macros), `"runtime_vocabulary"` for the few that only that
+    /// crate exports.
     pub module_path: &'static str,
     pub docs: &'static str,
     /// One-line sketch of what the macro expands to, so a reader sees

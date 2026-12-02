@@ -13,7 +13,7 @@ native vector renderer on iOS/Android).
 
 ```rust,ignore
 use svg::prelude::*;
-use runtime_core::{signal, Ref};
+use idealyst::{signal, Ref};
 use std::rc::Rc;
 
 // App bootstrap — one line per third-party SDK. `register` IS the boot

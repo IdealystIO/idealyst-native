@@ -1,4 +1,4 @@
-use runtime_core::Signal;
+use idealyst::Signal;
 
 fn write_variants(flag: Signal<bool>) {
     flag.set(true); // stage; notify only if it commits DIFFERENT

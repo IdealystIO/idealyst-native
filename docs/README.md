@@ -188,7 +188,8 @@ The repo is grouped by concern (`crates/runtime/`, `crates/backend/`,
 | `runtime-scene` | `crates/runtime/scene` | `Element`, `Host`, `Registry`, `realize` + the structural drivers |
 | `runtime-vocabulary` | `crates/runtime/vocabulary` | The primitives (payloads + handlers), the 31 `caps::*Ops` traits, `glue` (the author surface) |
 | `runtime-shared` | `crates/runtime/shared` | The permanent substrate: style engine, colors, assets/fonts, animation, event types, scheduling, robot registry, per-primitive handles |
-| `runtime-core` | `crates/runtime/core` | The author surface: the `runtime_core::…` spelling — re-exports `glue::*` plus the macro set. No implementation lives here |
+| `runtime-core` | `crates/runtime/core` | The author surface's root — re-exports `glue::*` plus the macro set. No implementation lives here |
+| `idealyst` | `crates/idealyst` | The app facade, and the one framework crate an app names: re-exports `runtime_core::*` (apps spell it `idealyst::…`), the scene types the registration seam names (`idealyst::scene::{Host, Registry, MountCx}`), and `entry!` / `boot`, carrying whatever backend the target needs |
 | `runtime-macros` | `crates/runtime/macros` | `#[component]`, `ui!`, `jsx!`, `stylesheet!` proc-macros |
 | `runtime-layout` | `crates/runtime/layout` | Taffy flex-layout helper used by native backends |
 | `css` | `crates/css` | `StyleRules` → CSS, shared by the web and SSR backends |
@@ -204,9 +205,9 @@ The repo is grouped by concern (`crates/runtime/`, `crates/backend/`,
 Per-backend behaviour notes live in `README.md` files next to each backend
 crate. Start there if you're investigating a platform-specific quirk.
 
-Application crates depend on `runtime-core`, `runtime-vocabulary`, and
-`runtime-scene`. They do **not** depend on any backend; the platform host crate is the only place
-that names a concrete backend. `examples/welcome` is the scaffold's
+Application crates depend on `idealyst` alone. They do **not** depend on
+any backend or runtime crate: the facade brings the backend the target
+needs, and the framework macros route their output through it. `examples/welcome` is the scaffold's
 source of truth for the dep set.
 
 ## One-screen summary

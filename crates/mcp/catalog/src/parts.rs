@@ -466,7 +466,7 @@ mod tests {
     /// The scan's copy of an entry replaces the extractor's; everything
     /// else of both is kept — including an extractor entry whose
     /// `module_path` merely names a scanned crate (the framework's "Core"
-    /// scope is registered by the catalog crate under `runtime_core`).
+    /// scope is registered by the catalog crate under `idealyst`).
     #[test]
     fn extend_replacing_drops_only_true_duplicates() {
         static CORE: ScopeEntry = ScopeEntry { slug: "core", title: "Core", docs: "", module_path: "app", order: 0 };

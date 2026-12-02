@@ -53,7 +53,7 @@ docs! {
         p("Build a value, subscribe it to a backend property, and animate it:"),
 
         code(rust, r##"
-            use runtime_core::animation::*;
+            use idealyst::animation::*;
             use std::time::Duration;
 
             let scale = AnimatedValue::new(1.0_f32);
@@ -472,7 +472,7 @@ docs! {
            handles:"),
 
         code(rust, r##"
-            use runtime_core::animated;
+            use idealyst::animated;
 
             let opacity = animated!(0.0_f32);                // AnimatedValue<f32>
             let scale   = animated!(1.0_f32);
@@ -493,8 +493,8 @@ docs! {
            alive."),
 
         code(rust, r##"
-            use runtime_core::{animated, effect, timeline};
-            use runtime_core::animation::{SpringTo, TweenTo};
+            use idealyst::{animated, effect, timeline};
+            use idealyst::animation::{SpringTo, TweenTo};
             use std::time::Duration;
 
             let opacity = animated!(0.0_f32);
@@ -607,7 +607,7 @@ docs! {
     },
 
     section(heading = "Module map") {
-        p("Everything lives under ", code("runtime_core::animation"),
+        p("Everything lives under ", code("idealyst::animation"),
           ". The pieces split as:"),
 
         list(

@@ -89,7 +89,7 @@ fn Badge(
     #[prop(default = 3, example = 12)] count: i32,
 ) -> Element { /* … */ }
 
-#[runtime_core::props]
+#[idealyst::props]
 pub struct CardProps {
     #[prop(example = "Settings")]
     pub title: String,
@@ -100,7 +100,7 @@ pub struct CardProps {
 `example` only affects the preview. Outside a docs build the attribute is
 accepted and has no effect; `ui! { Badge() }` still gets the default. The
 expression only compiles in docs builds, so it may use the preview API — an
-image prop can start at `runtime_core::previews::SAMPLE_IMAGE_URL`.
+image prop can start at `idealyst::previews::SAMPLE_IMAGE_URL`.
 
 This is the component's say in what a realistic value looks like. A type
 can also offer a representative value of its own (see `example()` below);
@@ -155,7 +155,7 @@ don't compile the example.
 For a unit-only enum, derive it:
 
 ```rust
-#[derive(Clone, Copy, Default, PartialEq, runtime_core::PropControl)]
+#[derive(Clone, Copy, Default, PartialEq, idealyst::PropControl)]
 pub enum Expand {
     #[default]
     Single,
@@ -168,25 +168,25 @@ Usage and imported from the enum's module. Like `#[prop_control]`, it
 expands to nothing outside `idealyst docs` builds. An enum whose variants
 carry data needs a hand-written impl.
 
-Implement `runtime_core::previews::PropControl` for a type to give it a
+Implement `idealyst::previews::PropControl` for a type to give it a
 control. Write the impl inside `#[prop_control]`, which removes it from
 every build except `idealyst docs` — dev and release builds never compile
 it, and the `previews` module it names doesn't exist there.
 
 ```rust
-use runtime_core::prop_control;
+use idealyst::prop_control;
 
 #[prop_control]
-impl runtime_core::previews::PropControl for Rating {
-    fn control() -> runtime_core::previews::Control {
-        runtime_core::previews::Control::Number { min: Some(0.0), max: Some(5.0), step: 1.0, integer: true }
+impl idealyst::previews::PropControl for Rating {
+    fn control() -> idealyst::previews::Control {
+        idealyst::previews::Control::Number { min: Some(0.0), max: Some(5.0), step: 1.0, integer: true }
     }
-    fn to_value(&self) -> runtime_core::previews::ControlValue {
-        runtime_core::previews::ControlValue::Number(self.0 as f64)
+    fn to_value(&self) -> idealyst::previews::ControlValue {
+        idealyst::previews::ControlValue::Number(self.0 as f64)
     }
-    fn from_value(value: &runtime_core::previews::ControlValue) -> Option<Self> {
+    fn from_value(value: &idealyst::previews::ControlValue) -> Option<Self> {
         match value {
-            runtime_core::previews::ControlValue::Number(n) => Some(Rating(*n as u8)),
+            idealyst::previews::ControlValue::Number(n) => Some(Rating(*n as u8)),
             _ => None,
         }
     }
@@ -236,7 +236,7 @@ built-in picker an axis enum would otherwise get.
 
 The framework ships no icon pack, so an `IconData` prop's picker offers
 whatever the renderer registered with
-`runtime_core::previews::set_icon_choices(vec![("star", STAR), …])`. The
+`idealyst::previews::set_icon_choices(vec![("star", STAR), …])`. The
 docs site registers a set of common Lucide glyphs at startup; the first is
 the icon an optional icon prop starts at. An icon that isn't in the set
 shows as no selection.

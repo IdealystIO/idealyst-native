@@ -41,7 +41,7 @@ docs! {
           ". The other props (", code("color"), ", ", code("size"), ", ",
           code("stroke"), ", ", code("draw_in"), ", ", code("animate"),
           ") add reactive behavior; we'll cover them below. Outside ", code("ui!"),
-          ", the same thing is ", code("runtime_core::icon(SEARCH).color(...)"), "."),
+          ", the same thing is ", code("idealyst::icon(SEARCH).color(...)"), "."),
     },
 
     section(heading = "What IconData actually is") {
@@ -175,7 +175,7 @@ docs! {
     section(heading = "Animate-in on mount") {
         p("For a one-shot draw-on when the icon first appears:"),
         code(rust, r##"
-            use runtime_core::{Easing, StrokeAnimation};
+            use idealyst::{Easing, StrokeAnimation};
 
             ui! {
                 icon(data = LOGO, draw_in = (600, Easing::EaseOut))
@@ -206,7 +206,7 @@ docs! {
           " constants:"),
         code(rust, r##"
             // my_icons/src/lib.rs
-            use runtime_core::{FillRule, IconData};
+            use idealyst::{FillRule, IconData};
 
             pub const STAR: IconData = IconData {
                 view_box: (24, 24),
@@ -278,11 +278,11 @@ docs! {
                     let (vb, paths) = parse_svg(&path);
 
                     out.push_str(&format!(
-                        "pub const {name}: ::runtime_core::IconData = \
-                         ::runtime_core::IconData {{ \
+                        "pub const {name}: ::idealyst::IconData = \
+                         ::idealyst::IconData {{ \
                             view_box: ({}, {}), \
                             paths: &[{}], \
-                            fill_rule: ::runtime_core::FillRule::NonZero, \
+                            fill_rule: ::idealyst::FillRule::NonZero, \
                             filled: false, \
                          }};\n",
                         vb.0, vb.1,

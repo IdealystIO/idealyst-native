@@ -19,7 +19,7 @@ A `src` starting with a single `/` (`/uploads/x.png`) is joined to the image
 base before any backend sees it: `https://api.example.com` + `/uploads/x.png`
 → `https://api.example.com/uploads/x.png`, on every platform.
 `server::configure(ClientConfig::new(url))` sets the base; an app without a
-server sets it with `runtime_core::set_image_base_url(url)`. Only an absolute
+server sets it with `idealyst::set_image_base_url(url)`. Only an absolute
 `http(s)://` base counts.
 
 With no base set (`server::configure` with `""`, the usual same-origin web

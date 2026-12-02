@@ -1,5 +1,5 @@
 use idea_ui::{install_idea_theme, light_theme, IdeaThemeRef, Stack, StackGap, StackPadding};
-use runtime_core::{component, component_styles, ui, Element, FlexDirection, FontWeight, StyleRules};
+use idealyst::{component, component_styles, ui, Element, FlexDirection, FontWeight, StyleRules};
 
 // A component library declares each component's styled sections once, as
 // named slots. Every slot body is a stylesheet.
@@ -35,7 +35,7 @@ component_styles! {
 
 // `styles = BannerStyles` adds a `styles` prop: one optional override per
 // slot, for the caller who needs this one banner to look different.
-#[runtime_core::props(styles = BannerStyles)]
+#[idealyst::props(styles = BannerStyles)]
 #[derive(Default)]
 pub struct BannerProps {
     pub message: String,

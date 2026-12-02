@@ -1,4 +1,4 @@
-use runtime_core::{component, signal, ui, Element, Signal};
+use idealyst::{component, signal, ui, Element, Signal};
 
 #[derive(Clone, PartialEq)]
 struct Todo {

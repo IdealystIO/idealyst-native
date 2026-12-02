@@ -5,7 +5,7 @@ Gesture arbitration: drive several recognizers against one view's single
 `UIGestureRecognizer` + `UIGestureRecognizerDelegate` coordination layer in
 pure Rust, on top of the raw `TouchEvent` stream the framework already unifies
 across mouse, touch, and pen. The recognizers themselves (tap / long-press /
-pan / pinch / rotate, and any third-party FSM) live in `runtime_core`; this
+pan / pinch / rotate, and any third-party FSM) live in `idealyst`; this
 crate only arbitrates between them — no backend code, no per-platform branching.
 
 A view has exactly one `on_touch` slot, so without arbitration a tap and a pan
@@ -38,11 +38,11 @@ unilaterally, so the group can still gate or cancel it.
 
 ```rust
 use gesture::GestureGroup;
-use runtime_core::{
+use idealyst::{
     view, Pan, PanRecognizer, Tap, TapRecognizer,
 };
 
-fn item() -> runtime_core::Element {
+fn item() -> idealyst::Element {
     let mut g = GestureGroup::new();
 
     // Tap is added first → higher priority. Pan is the prerequisite.
@@ -61,7 +61,7 @@ Simultaneous recognition (two-finger manipulation):
 
 ```rust
 use gesture::GestureGroup;
-use runtime_core::{Pinch, PinchRecognizer, Rotate, RotateRecognizer};
+use idealyst::{Pinch, PinchRecognizer, Rotate, RotateRecognizer};
 
 let mut g = GestureGroup::new();
 let pinch  = g.add(Pinch::new(PinchRecognizer::new(), |e| zoom(e)));
@@ -71,7 +71,7 @@ let handler = g.handler();
 ```
 
 The recognizer constructors (`Tap::new`, `Pan::new`, `Pinch::new`,
-`Rotate::new`, `LongPress::new`, …) come from `runtime_core`; `add` accepts any
+`Rotate::new`, `LongPress::new`, …) come from `idealyst`; `add` accepts any
 `impl Recognizer`, including third-party FSMs and `dnd::DragRecognizer`.
 
 Writing your own: implement `Recognizer::update`. The group drives it through

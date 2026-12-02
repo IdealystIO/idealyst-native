@@ -70,7 +70,7 @@ docs! {
           " (the reactive kernel), ", code("runtime-scene"), ", ",
           code("runtime-vocabulary"), ", ", code("runtime-shared"),
           ", and the macro crates — re-exported to your app through ",
-          code("runtime-core"), ". It compiles once. The \
+          code("idealyst"), ". It compiles once. The \
            same compiled Runtime hands its output to whichever Backend the \
            build target picked."),
     },

@@ -542,7 +542,7 @@ fn macros_table_documents_effect_and_signal() {
     // surface `effect`, mark it the recommended form, and show what it
     // expands to (the primitive underneath).
     let effect = catalog::lookup_macro("effect").expect("`effect!` macro registered");
-    assert_eq!(effect.module_path, "runtime_core");
+    assert_eq!(effect.module_path, "idealyst");
     assert_eq!(effect.kind, catalog::MacroKind::Reactive);
     assert!(
         effect.expansion.contains("Effect::scoped"),
@@ -565,7 +565,7 @@ fn macros_table_documents_effect_and_signal() {
     // finds `signal(value)` there).
     assert!(catalog::lookup_macro("signal").is_none(), "signal! macro was removed");
     let sig = catalog::lookup_utility("signal").expect("`signal` fn documented as utility");
-    assert_eq!(sig.module_path, "runtime_core");
+    assert_eq!(sig.module_path, "idealyst");
     assert_eq!(sig.category, catalog::UtilityCategory::Reactive);
     assert!(
         sig.docs.contains("macro was removed"),
@@ -1684,7 +1684,7 @@ const EXPECTED_EMITTED_INVENTORY: &[&str] = &[
     "recipe stack_two_screens target=StackNavigator uses=[button,text,view] source_bytes=6234",
     "recipe swap_three_screens_tab_bar target=SwapNavigator uses=[button,text,view] source_bytes=5113",
     "schema registers_component::BadgeProps [label,count,color]",
-    "scope core title=\"Core\" order=0 module=runtime_core",
+    "scope core title=\"Core\" order=0 module=idealyst",
     "scope demo title=\"Demo Feature\" order=5 module=registers_component::scoped",
     "scope inner-feature title=\"Inner Feature\" order=0 module=registers_component::scoped::inner",
     "tool registers_component::darken params=[_hex:str,_amount:f32] -> String",

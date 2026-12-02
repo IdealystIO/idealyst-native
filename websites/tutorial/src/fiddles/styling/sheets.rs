@@ -1,4 +1,4 @@
-use runtime_core::{stylesheet, ui, Color, Element, FontWeight};
+use idealyst::{stylesheet, ui, Color, Element, FontWeight};
 
 // A stylesheet is declared once, outside your components. `<()>` means it
 // reads no theme yet — every value here is a literal.

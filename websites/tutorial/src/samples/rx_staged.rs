@@ -1,4 +1,4 @@
-use runtime_core::Signal;
+use idealyst::Signal;
 
 // An event handler runs BEFORE the flush, so every read inside it sees
 // the value that was committed when the handler started.

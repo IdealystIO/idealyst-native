@@ -8,11 +8,11 @@ tags = ["style", "theme"]
 
 Style in Idealyst is declared with the `stylesheet!` macro, theme-aware via **named tokens**, and applied to primitives via the `style` slot.
 
-**Where the pieces live:** `stylesheet!` is re-exported from `runtime_core` — no extra dependency. The theme runtime (`install_theme`, `set_theme`, `install_themes`) lives in the **`idea-theme` crate** (`idea_theme::install_theme`), NOT in `runtime-core`. Add it the same way your project references `runtime-core` (same git rev / path / workspace source):
+**Where the pieces live:** `stylesheet!` is re-exported from `idealyst` — no extra dependency. The theme runtime (`install_theme`, `set_theme`, `install_themes`) lives in the **`idea-theme` crate** (`idea_theme::install_theme`), NOT in `idealyst`. Add it the same way your project references `idealyst` (same git rev / path / workspace source):
 
 ```toml
 [dependencies]
-idea-theme = { git = "...", rev = "<same rev as runtime-core>" }  # or path/workspace
+idea-theme = { git = "...", rev = "<same rev as idealyst>" }  # or path/workspace
 ```
 
 `idea-theme` has no third-party dependencies — it depends only on `runtime-core` — so adding it never pulls anything new into the build.
@@ -20,7 +20,7 @@ idea-theme = { git = "...", rev = "<same rev as runtime-core>" }  # or path/work
 ## Anatomy of a stylesheet
 
 ```rust
-use runtime_core::{stylesheet, Color, Tokenized};
+use idealyst::{stylesheet, Color, Tokenized};
 
 stylesheet! {
     pub PrimaryButton<()> {
@@ -91,7 +91,7 @@ A stylesheet references theme values by **token name** (`Tokenized::token("color
 
 ```rust
 use idea_theme::{install_theme, set_theme, ThemeTokens, TokenEntry, TokenValue};
-use runtime_core::{signal, stylesheet, ui, Color, Element, Tokenized};
+use idealyst::{signal, stylesheet, ui, Color, Element, Tokenized};
 
 // 1. The theme is ONE struct. Fields are whatever your design needs.
 #[derive(Clone, Copy)]
@@ -194,7 +194,7 @@ Note that **theme swaps never need a reactive style**: a static sheet whose valu
 
 ## Appendix: StyleRules properties
 
-Every `stylesheet!` rule body sets fields of `runtime_core::StyleRules`. All fields are optional. Values wrapped `Into::into(...)` — so `padding: 16` works for `Length` fields, `"#fff"` strings need `Color(...)`.
+Every `stylesheet!` rule body sets fields of `idealyst::StyleRules`. All fields are optional. Values wrapped `Into::into(...)` — so `padding: 16` works for `Length` fields, `"#fff"` strings need `Color(...)`.
 
 **Color + text**: `background`, `color`, `caret_color`, `font_size`.
 

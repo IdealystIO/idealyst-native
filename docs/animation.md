@@ -15,7 +15,7 @@ hover/focus chrome. Use the animation system for gestures, springs,
 custom motion, and anything that needs interruption with velocity
 preservation.
 
-Implementation: [`runtime_core::animation`](../crates/runtime/shared/src/animation/)
+Implementation: [`idealyst::animation`](../crates/runtime/shared/src/animation/)
 (the shared substrate), with the world-aware `bind*` wrapper in
 [`runtime_vocabulary::glue::animation`](../crates/runtime/vocabulary/src/glue.rs).
 
@@ -24,7 +24,7 @@ Implementation: [`runtime_core::animation`](../crates/runtime/shared/src/animati
 ## The end-to-end shape
 
 ```rust
-use runtime_core::animation::*;
+use idealyst::animation::*;
 use std::time::Duration;
 
 let scale = AnimatedValue::new(1.0_f32);
@@ -487,7 +487,7 @@ plumbing above: they resolve the handle behind a `Ref<H>` and write the
 value through `AnimationOps` every frame.
 
 The subscription's lifetime is anchored to the **component scope**. The
-`animated!` macro and `runtime_core::animation::AnimatedValue` resolve to
+`animated!` macro and `idealyst::animation::AnimatedValue` resolve to
 the vocabulary's wrapper (`runtime_vocabulary::glue::animation`), whose
 `bind*` keeps the per-frame subscription alive through a world effect
 collected into the surrounding component scope — so the subscription dies

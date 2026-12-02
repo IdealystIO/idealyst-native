@@ -17,7 +17,7 @@ on its props (the derive is what publishes the prop names + types the
 generator reads):
 
 ```rust
-use runtime_core::{component, text, ui, Element, IdealystSchema, Reactive};
+use idealyst::{component, text, ui, Element, IdealystSchema, Reactive};
 use std::rc::Rc;
 
 #[derive(Default, IdealystSchema)]

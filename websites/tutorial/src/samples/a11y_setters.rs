@@ -1,4 +1,4 @@
-use runtime_core::{signal, ui, Element, Role, Signal};
+use idealyst::{signal, ui, Element, Role, Signal};
 
 fn save_button() -> Element {
     let saves: Signal<u32> = signal(0);

@@ -55,7 +55,7 @@ fn app_vs_host() -> Element {
         ui! { Typography(content = "App crate vs host crate".to_string(), kind = idea_ui::typography_kind::H2) },
         ui! {
             Typography(content = "Your code lives in an app crate that depends only on \
-                `runtime-core`. It declares components, styles, and a root tree, and knows \
+                `idealyst`. It declares components, styles, and a root tree, and knows \
                 nothing about the platform it will run on.".to_string())
         },
         ui! {
@@ -74,7 +74,7 @@ fn app_vs_host() -> Element {
 }
 
 fn primitives() -> Element {
-    let snippet = "// Built-in primitives in runtime-core::Element:\n\
+    let snippet = "// Built-in primitives in idealyst::Element:\n\
                    View · Text · Button · Image · TextInput · TextArea · ScrollView\n\
                    Slider · Toggle · Icon · Link · ActivityIndicator · Graphics\n\
                    Video · Virtualizer · Navigator · External (third-party SDKs)";

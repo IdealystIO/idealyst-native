@@ -1,4 +1,4 @@
-use runtime_core::{after_ms, effect, Signal};
+use idealyst::{after_ms, effect, Signal};
 
 fn polling(deps: Signal<i32>, tick: Signal<u32>) {
     // The `effect(..)` fn (rather than the `effect!` block macro) lets the

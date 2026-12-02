@@ -1,4 +1,4 @@
-use runtime_core::{ui, Element};
+use idealyst::{ui, Element};
 
 // `app()` is the root of your app. The platform shell calls it once at
 // startup and mounts what it returns.

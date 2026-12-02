@@ -1,4 +1,4 @@
-use runtime_core::{component, signal, ui, Element};
+use idealyst::{component, signal, ui, Element};
 
 // Every prop arrives as a `Reactive<T>`: a fixed value or a live one,
 // depending on what the caller passed. `#[prop(static)]` opts a prop out:

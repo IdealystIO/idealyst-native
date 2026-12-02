@@ -153,7 +153,7 @@ fn build_profile() -> Element {
             Typography(content = "The Robot bridge + registry compile in only when the \
                 `robot` feature is on. Production release builds leave it off; there's \
                 no runtime overhead and no exposed surface in shipped binaries. Dev \
-                builds auto-enable it via the `runtime-core/dev` feature.".to_string())
+                builds auto-enable it via the `idealyst/dev` feature.".to_string())
         }
     }
 }

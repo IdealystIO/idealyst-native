@@ -600,7 +600,7 @@ install a changed theme after the idea theme:
 
 ```rust
 use idea_ui_layout::LayoutTheme;
-use runtime_core::Tokens;
+use idealyst::Tokens;
 
 LayoutTheme::install(LayoutTheme::standard().with(|t| {
     t.gutter.tablet = 16.0.into();

@@ -135,7 +135,7 @@ docs! {
            component. The minimal shape looks like this:"),
 
         code(rust, r##"
-            use runtime_core::{component, signal, ui, Element};
+            use idealyst::{component, signal, ui, Element};
 
             #[component]
             fn Root() -> Element {
@@ -180,7 +180,7 @@ docs! {
     },
 
     section(heading = "Building UI: components, not just primitives") {
-        p("The example above uses runtime-core primitives (", code("view"), ", ",
+        p("The example above uses the framework's primitives (", code("view"), ", ",
           code("text"), ", ", code("button"), ") directly. For most projects you'll \
            want higher-level pieces too — headings, cards, themed buttons, layout \
            stacks."),
@@ -192,7 +192,7 @@ docs! {
               with it. See idea-ui for what's included and how to use it."],
             ["Build your own with the framework's theme and stylesheet system on \
               top of the primitive vocabulary. See Styles for how that system works."],
-            ["Use a third-party library built on runtime-core."],
+            ["Use a third-party library built on idealyst."],
             ["Skip it. Primitives alone are a complete option."],
         ),
 

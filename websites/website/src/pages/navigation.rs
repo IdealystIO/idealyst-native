@@ -112,7 +112,7 @@ fn navigators() -> Element {
 }
 
 fn routes() -> Element {
-    let snippet = "use runtime_core::Route;\n\
+    let snippet = "use idealyst::Route;\n\
                    \n\
                    // A route with no params:\n\
                    const HOME: Route<()> = Route::<()>::new(\"home\", \"/\");\n\

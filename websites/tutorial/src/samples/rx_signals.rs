@@ -1,4 +1,4 @@
-use runtime_core::{signal, Signal};
+use idealyst::{signal, Signal};
 
 fn signal_basics() {
     let count: Signal<i32> = signal(0);

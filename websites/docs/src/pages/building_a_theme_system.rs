@@ -25,7 +25,7 @@ docs! {
     concepts = [Theme],
 
     section(heading = "Why this lives in user space") {
-        p(code("runtime-core"),
+        p(code("idealyst"),
           " ships ", code("Tokenized<T>"),
           " (the primitive) plus ", code("install_tokens(...)"),
           " / ", code("update_tokens(...)"),
@@ -61,7 +61,7 @@ docs! {
               registry; the framework re-applies styles from there."],
         ),
         code(rust, r##"
-            use runtime_core::{Color, Length, Tokenized, TokenEntry, TokenValue};
+            use idealyst::{Color, Length, Tokenized, TokenEntry, TokenValue};
             use idea_ui::ThemeTokens;
 
             // Your theme struct. Shape is yours — the framework
@@ -174,7 +174,7 @@ docs! {
            with the same sheet. A minimal vocabulary for ",
           code("MyTheme"), "'s tokens:"),
         code(rust, r##"
-            use runtime_core::{stylesheet, Color, Length, TokenVocabulary, Tokenized};
+            use idealyst::{stylesheet, Color, Length, TokenVocabulary, Tokenized};
 
             // Zero-sized: it carries token names, not values.
             #[derive(Default, Clone, Copy)]
@@ -328,7 +328,7 @@ docs! {
     section(heading = "Rolling your own (without idea-ui)") {
         p("If the ", code("idea-ui"),
           " convention isn't a fit, skip it entirely. ",
-          code("runtime-core"),
+          code("idealyst"),
           " gives you everything you need:"),
         list(
             [code("install_tokens(entries)"),
@@ -345,7 +345,7 @@ docs! {
               effect re-runs on the next token swap."],
         ),
         code(rust, r##"
-            use runtime_core::{install_tokens, update_tokens, TokenEntry, TokenValue, Color};
+            use idealyst::{install_tokens, update_tokens, TokenEntry, TokenValue, Color};
 
             // Boot — no theme struct involved.
             install_tokens(&[

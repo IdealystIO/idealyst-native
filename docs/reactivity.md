@@ -7,9 +7,9 @@ navigation stages its commands into it. Understanding this layer makes
 the rest of the framework legible.
 
 The kernel lives in `crates/runtime/world` (`runtime_world`). Author code
-reaches it through `runtime_core::…`, whose root is a paper-thin
-re-export of `runtime_vocabulary::glue` — see
-[`migrating-to-runtime-v2.md` § `runtime_core::` is the author-facing path](migrating-to-runtime-v2.md#runtime_core-is-the-author-facing-path-and-stays-that-way).
+reaches it through `idealyst::…`: the `idealyst` crate re-exports
+`runtime_core`, whose root is a paper-thin re-export of
+`runtime_vocabulary::glue`.
 
 ## Model
 
@@ -227,7 +227,7 @@ immediately to collect dependencies. The returned handle is `Copy` and
 **non-owning** — the effect's lifetime belongs to the enclosing
 ownership scope (see [Ownership](#ownership-and-teardown)), not to the
 binding. Authors normally write `effect!({ … })`, the macro form
-re-exported by the `runtime-core` root.
+re-exported at the `idealyst` root.
 
 Four properties worth internalizing:
 
@@ -637,7 +637,7 @@ dependencies are whatever the closure read — nothing is declared:
 
 ## `schedule_microtask` and deferred teardown
 
-`runtime_core::scheduling::schedule_microtask` is the single-shot
+`idealyst::scheduling::schedule_microtask` is the single-shot
 microtask helper (`crates/runtime/shared/src/scheduling.rs`, re-exported
 through glue). The web build uses
 `js_sys::Promise::resolve().then(...)`; native builds install a

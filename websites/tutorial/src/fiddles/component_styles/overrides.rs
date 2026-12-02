@@ -1,5 +1,5 @@
 use idea_ui::{install_idea_theme, light_theme, IdeaThemeRef};
-use runtime_core::{derived, signal, stylesheet, ui, Element};
+use idealyst::{derived, signal, stylesheet, ui, Element};
 
 stylesheet! {
     pub Card<IdeaThemeRef> {

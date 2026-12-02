@@ -1,5 +1,5 @@
 use idea_ui::{dark_theme, set_idea_theme};
-use runtime_core::{signal, ui, Element, Signal};
+use idealyst::{signal, ui, Element, Signal};
 
 fn build() -> Element {
     // Creation happens at build time, while the world is entered.

@@ -31,8 +31,8 @@ line in `on_end`; snapping and dismissal are a comparison on `PanEnd`.
 
 ```rust
 use pan::Pan;
-use runtime_core::animation::DecayFrom;
-use runtime_core::{view, Ref, ViewHandle};
+use idealyst::animation::DecayFrom;
+use idealyst::{view, Ref, ViewHandle};
 
 fn draggable_card() -> Element {
     let view_ref: Ref<ViewHandle> = Ref::new();

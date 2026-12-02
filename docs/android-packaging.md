@@ -111,7 +111,7 @@ to the app's `on_back` handlers (newest first), and only then finishes the
 Activity (or moves its task to the back):
 
 ```rust
-use runtime_core::{on_back, BackOutcome};
+use idealyst::{on_back, BackOutcome};
 
 // In a component: while it is mounted, Back never leaves the app.
 on_back(|| BackOutcome::Consume);

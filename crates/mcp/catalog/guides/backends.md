@@ -28,7 +28,7 @@ Idealyst targets four backends, each via its own native toolkit:
 Reach for the [[platform]] utility:
 
 ```rust
-let p = runtime_core::platform();
+let p = idealyst::platform();
 let shortcut_text = match p {
     Platform::MacOs => "⌘S",
     Platform::Web => "Ctrl+S",

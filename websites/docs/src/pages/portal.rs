@@ -69,9 +69,7 @@ docs! {
     section(heading = "Direct portal use") {
         p("Most apps reach for the compositions below instead, but if \
            you're building a novel floating UX, ", code("portal(target)"),
-          " is the entry point. It lives in ", code("runtime_vocabulary"),
-          " (not re-exported from ", code("runtime_core"),
-          "), takes the target, and takes children through ",
+          " is the entry point. It takes the target, and takes children through ",
           code(".child(...)"), " / ", code(".children(...)"),
           ". It also exposes ", code(".on_dismiss(...)"), ", ",
           code(".trap_focus(...)"), ", ", code(".style(...)"), ", ",
@@ -80,8 +78,7 @@ docs! {
           " at mount); ", code(".build()"), " returns the ",
           code("Element"), "."),
         code(rust, r##"
-            use runtime_core::{ui, PortalTarget, ViewportPlacement};
-            use runtime_vocabulary::portal;
+            use idealyst::{portal, ui, PortalTarget, ViewportPlacement};
 
             portal(PortalTarget::Viewport(ViewportPlacement::Center))
                 .child(ui! { view { text { "Custom floating layer" } } })
@@ -104,7 +101,7 @@ docs! {
           code("portal"), " at conversion time, adding the \
            backdrop layer + content wrapper around your children:"),
         code(rust, r##"
-            use runtime_core::{overlay, BackdropMode, ViewportPlacement, view, text};
+            use idealyst::{overlay, BackdropMode, ViewportPlacement, view, text};
 
             overlay(vec![
                 view(vec![

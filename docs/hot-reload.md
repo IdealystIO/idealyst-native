@@ -299,7 +299,7 @@ What the decision checks, from source (`runtime_macros_parse::additive`,
   by digest, scoped by inline module; an inherent `impl` block may gain
   members. Imports compare as a set, one per imported name: each the file
   had must still be there, and a name added to an import list
-  (`use runtime_core::{component, ui}`) is an addition. A changed
+  (`use idealyst::{component, ui}`) is an addition. A changed
   signature, a removed item or import, or a reordered item rebuilds
   (`Reason::NotAdditive`), and the message names each item: `fn display`
   lost its doc comment (an item inserted below a `///` takes it), was
@@ -2682,7 +2682,7 @@ value; repeatable) — reaches the app on every platform:
 | browser | `window.IDEALYST_TEST_DRIVER`, and `window.IDEALYST_APP_ENV` (an object of the `--app-env` strings) |
 
 App code reads an `--app-env` variable the same way everywhere with
-`runtime_core::app_env("KEY") -> Option<String>`: the process environment
+`idealyst::app_env("KEY") -> Option<String>`: the process environment
 on native, the injected `IDEALYST_APP_ENV` object on web (the web boot
 installs that reader before mounting).
 

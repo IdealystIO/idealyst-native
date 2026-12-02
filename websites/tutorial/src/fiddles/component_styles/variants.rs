@@ -1,5 +1,5 @@
 use idea_ui::{install_idea_theme, light_theme, IdeaThemeRef};
-use runtime_core::{component, derived, signal, stylesheet, ui, Element, FlexDirection};
+use idealyst::{component, derived, signal, stylesheet, ui, Element, FlexDirection};
 
 // One stylesheet, two variant axes. `#[default]` marks the value used
 // when the call site doesn't pick one.

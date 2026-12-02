@@ -43,7 +43,7 @@ docs! {
         p("Make a signal:"),
 
         code(rust, r##"
-            use runtime_core::signal;
+            use idealyst::signal;
 
             let count = signal(0);
             let name = signal(String::from("Ada"));
@@ -192,7 +192,7 @@ docs! {
            the effect and frees it on teardown."),
 
         code(rust, r##"
-            use runtime_core::{effect, signal};
+            use idealyst::{effect, signal};
 
             let count = signal(0);
             effect!({
@@ -261,7 +261,7 @@ docs! {
            is what ", code("watch"), " is for."),
 
         code(rust, r##"
-            use runtime_core::watch;
+            use idealyst::watch;
 
             // Caller-owned: lives as long as `sub`, not as long as a scope.
             let sub = watch(move || apply_drawer_class(is_open.get()));
@@ -299,7 +299,7 @@ docs! {
            with any reactive run that allocates an external resource — \
            timers, sockets, native handles, third-party subscriptions:"),
         code(rust, r##"
-            use runtime_core::{effect, on_cleanup, after_ms};
+            use idealyst::{effect, on_cleanup, after_ms};
 
             effect!({
                 let task = after_ms(500, || tick());
@@ -336,7 +336,7 @@ docs! {
            where there is no running effect for ", code("on_cleanup"),
           " to attach to:"),
         code(rust, r##"
-            use runtime_core::{on_scope_drop, after_animation_frame};
+            use idealyst::{on_scope_drop, after_animation_frame};
 
             #[component]
             fn Measured() -> Element {
@@ -365,7 +365,7 @@ docs! {
            N. The cache invalidates only when one of the memo's \
            tracked dependencies changes:"),
         code(rust, r##"
-            use runtime_core::{signal, memo};
+            use idealyst::{signal, memo};
 
             let items = signal(vec![1, 2, 3, 4, 5]);
             let total = memo(move || items.get().iter().sum::<i32>());
@@ -430,7 +430,7 @@ docs! {
            when this specific set of deps changes, and not on the first \
            pass\":"),
         code(rust, r##"
-            use runtime_core::{signal, on_defer};
+            use idealyst::{signal, on_defer};
 
             let count = signal(0);
             let mood  = signal("ok");
@@ -461,7 +461,7 @@ docs! {
           code("reducer(initial, fold)"),
           " gives you. It returns the state signal and a dispatch function:"),
         code(rust, r##"
-            use runtime_core::reducer;
+            use idealyst::reducer;
 
             enum CounterAction { Inc, Dec, Reset }
 
@@ -499,7 +499,7 @@ docs! {
           " as signals, plus a ", code("refetch()"),
           " trigger and a cancellation token:"),
         code(rust, r##"
-            use runtime_core::{resource, signal};
+            use idealyst::{resource, signal};
 
             let user_id = signal(42u32);
 
@@ -548,7 +548,7 @@ docs! {
            the value visible to ", code("inject::<T>()"),
           " in any descendant:"),
         code(rust, r##"
-            use runtime_core::{provide, inject};
+            use idealyst::{provide, inject};
 
             #[derive(Clone, Default)]
             struct Theme { primary: Color }
@@ -601,7 +601,7 @@ docs! {
            component answers the same id however many other ids it asked for \
            first:"),
         code(rust, r##"
-            use runtime_core::{use_id, use_id_keyed};
+            use idealyst::{use_id, use_id_keyed};
 
             let field = use_id();                  // this field's own id
             let hint = use_id_keyed(&"hint");      // its help text's id
@@ -614,7 +614,7 @@ docs! {
            the current value, but I don't want to re-run if it changes\")."),
 
         code(rust, r##"
-            use runtime_core::untrack;
+            use idealyst::untrack;
 
             effect!({
                 let user = current_user.get();              // tracked: re-fire if user changes
@@ -699,7 +699,7 @@ docs! {
            fills with a handle when the primitive mounts."),
 
         code(rust, r##"
-            use runtime_core::{Ref, TextInputHandle};
+            use idealyst::{Ref, TextInputHandle};
 
             let draft = signal(String::new());
             let input: Ref<TextInputHandle> = Ref::new();

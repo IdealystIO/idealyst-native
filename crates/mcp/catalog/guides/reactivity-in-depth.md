@@ -14,7 +14,7 @@ sometimes but need to recognize when you do. The kernel is
 `on_cleanup`, `provide`/`inject`) and the author surface that wraps it is
 `crates/runtime/vocabulary/src/glue.rs` (`memo_with`, `reducer`, `watch`,
 `when`/`switch`) plus `async_reactive.rs` (`resource`, `mutation`); everything
-is re-exported under `runtime_core::…`. Reach for these when the plain
+is re-exported under `idealyst::…`. Reach for these when the plain
 signal/effect pair isn't enough.
 
 ## Derived state
@@ -57,7 +57,7 @@ unified `Signal<T>` stays the right type for genuinely two-way props
 - For a "close enough" comparison (float tolerance, trait-object contents),
   call `memo_with(eq, f)` directly. It does not lift the `PartialEq` bound —
   world signal storage is `PartialEq`-bounded end to end — so a type with no
-  equality at all needs the impl on the type, or `runtime_core::ByIdentity<T>`
+  equality at all needs the impl on the type, or `idealyst::ByIdentity<T>`
   when it is not yours to change.
 - A memo's body must be a **pure derivation** — calling `.set()`/`.update()`
   inside it panics loudly (a `MemoComputeGuard` catches the side effect).
@@ -264,7 +264,7 @@ intended.
   notifies without writing, `set_always(v)` writes and always notifies.
   `set_always` does NOT admit non-`PartialEq` payloads — the bound is on the
   whole handle, so such a type cannot be stored at all; give it a
-  pointer-identity `PartialEq`, or wrap it in `runtime_core::ByIdentity<T>` if
+  pointer-identity `PartialEq`, or wrap it in `idealyst::ByIdentity<T>` if
   you do not own it. `set_untracked(v)` is the
   inverse — write silently, notify never. `update(|&cur| next)` is guarded the
   same way, and composes on the *staged* value, which is why two increments in
@@ -343,7 +343,7 @@ intended.
   overlays call `mark_overlay`, so the reply still runs while whatever
   opened the overlay is mounted, and writes to the closed overlay's own
   state land harmlessly. A custom overlay built from primitives calls
-  `runtime_core::mark_overlay()` in its body to get the same.
+  `idealyst::mark_overlay()` in its body to get the same.
 - **Never `.set()` inside a `Ref::with` / `handle.with` closure.** That closure
   holds the arena borrow; a signal write inside it aborts with *"RefCell already
   borrowed"* (the `is_reactive_busy` guard does **not** catch this). Read the

@@ -126,7 +126,7 @@ fn run_native() -> Element {
 }
 
 fn edit_and_reload() -> Element {
-    let snippet = "use runtime_core::{component, signal, ui, Element};\n\
+    let snippet = "use idealyst::{component, signal, ui, Element};\n\
                    \n\
                    #[component]\n\
                    pub fn app() -> Element {\n    \

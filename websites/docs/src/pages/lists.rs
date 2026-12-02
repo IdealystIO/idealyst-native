@@ -29,7 +29,7 @@ docs! {
 
     section(heading = "The shape") {
         code(rust, r##"
-            use runtime_core::{component, fixed_size, signal, ui, Element, Signal};
+            use idealyst::{component, fixed_size, signal, ui, Element, Signal};
 
             #[derive(Clone, PartialEq)]
             pub struct Message {
@@ -197,7 +197,7 @@ docs! {
                     size = fixed_size(120.0),
                     render = |_, item| card_view(item),
                     overscan = 2.0,
-                    axis = Axis::Horizontal,   // runtime_core::primitives::flat_list::Axis
+                    axis = Axis::Horizontal,   // idealyst::primitives::flat_list::Axis
                 )
             }
         "##),

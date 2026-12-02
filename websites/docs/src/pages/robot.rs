@@ -133,7 +133,7 @@ docs! {
             fn seed_inbox(count: u32) -> Result<Vec<String>, String> { /* … */ }
 
             // At boot, on the UI thread (no cfg):
-            runtime_vocabulary::robot_fn::register(seed_inbox::robot());
+            idealyst::robot_fn::register(seed_inbox::robot());
         "##),
 
         list(

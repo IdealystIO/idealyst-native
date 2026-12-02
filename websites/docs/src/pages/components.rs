@@ -25,7 +25,7 @@ docs! {
 
     section(heading = "The shape") {
         code(rust, r##"
-            use runtime_core::{component, signal, ui, Element};
+            use idealyst::{component, signal, ui, Element};
 
             #[component]
             pub fn Counter(#[prop(static, default = 0)] initial: i32) -> Element {
@@ -141,7 +141,7 @@ docs! {
           " inside the component body:"),
 
         code(rust, r##"
-            use runtime_core::{component, signal, ui, Element};
+            use idealyst::{component, signal, ui, Element};
 
             #[component]
             pub fn Counter(#[prop(static, default = 0)] initial: i32) -> Element {
@@ -175,7 +175,7 @@ docs! {
         p("The parent passes a ", code("Ref"), " through that prop:"),
 
         code(rust, r##"
-            use runtime_core::Ref;
+            use idealyst::Ref;
 
             #[component]
             pub fn ParentApp() -> Element {
@@ -330,7 +330,7 @@ docs! {
 
     section(heading = "With no macro at all") {
         code(rust, r##"
-            use runtime_core::{button, component, signal, text, view, Element, IntoElement};
+            use idealyst::{button, component, signal, text, view, Element, IntoElement};
 
             #[component]
             pub fn Counter(#[prop(static, default = 0)] initial: i32) -> Element {
@@ -449,7 +449,7 @@ docs! {
         p("Tying everything together:"),
 
         code(rust, r##"
-            use runtime_core::{component, signal, ui, Element};
+            use idealyst::{component, signal, ui, Element};
 
             #[component]
             pub fn Counter(#[prop(static, default = 0)] initial: i32) -> Element {

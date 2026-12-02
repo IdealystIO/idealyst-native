@@ -327,7 +327,7 @@ docs! {
           "'s deps change, the in-flight fetch should abort. Wrap the fetcher's \
            future in ", code("server::with_cancel"), ":"),
         code(rust, r##"
-            use runtime_core::resource;
+            use idealyst::resource;
             use server::with_cancel;
 
             let user_id = signal(1u64);

@@ -16,7 +16,7 @@ Add the dep ([[sdks|SDKs guide]]):
 
 ```toml
 [dependencies]
-server = { workspace = true } # or git/rev, matching your runtime-core line
+server = { workspace = true } # or git/rev, matching your idealyst line
 ```
 
 ## Defining a server function

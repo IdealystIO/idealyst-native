@@ -29,7 +29,7 @@ capability that carries a11y is `runtime_vocabulary::caps::A11yOps`
 
 Every primitive ships a default semantic role: `button` → button,
 `text` → text, `image` → image, `slider` → slider, and so on
-(`runtime_core::accessibility::default_role`). For standard controls,
+(`idealyst::accessibility::default_role`). For standard controls,
 the platform derives the spoken label from the control's visible content
 — a button announces its title, a text node announces its string, an
 image announces its `alt`. So the common case needs no author work: a
@@ -45,7 +45,7 @@ disabled, expanded), or when content is decorative and should be hidden.
 
 ## The model
 
-The per-element data is `runtime_core::accessibility::AccessibilityProps`.
+The per-element data is `idealyst::accessibility::AccessibilityProps`.
 Every field is optional; `AccessibilityProps::default()` means "infer
 everything from the primitive."
 
@@ -61,7 +61,7 @@ everything from the primitive."
 | `identifier` | `Option<String>` | Stable id for external AX tooling (XCUITest, UIAutomator, web `id`). Distinct from the Robot harness `test_id`. |
 
 ```rust
-use runtime_core::accessibility::{AccessibilityProps, Role, AccessibilityTraits};
+use idealyst::accessibility::{AccessibilityProps, Role, AccessibilityTraits};
 
 let props = AccessibilityProps {
     label: Some("Close dialog".to_string()),
@@ -136,7 +136,7 @@ per-card "Copy link", per-message "Reply".
 
 ```rust
 use std::rc::Rc;
-use runtime_core::accessibility::AccessibilityAction;
+use idealyst::accessibility::AccessibilityAction;
 
 let archive = AccessibilityAction {
     name: "Archive".to_string(),
@@ -187,7 +187,7 @@ named-prop form) and as builder methods, the names are identical:
 | `live_region` | `live_region` | `LiveRegionPriority` |
 
 ```rust
-use runtime_core::{ui, Role};
+use idealyst::{ui, Role};
 
 // `ui!` named-prop form — attributes live inside the parens:
 ui! {
@@ -217,7 +217,7 @@ pass a full `AccessibilityProps`. Available as a builder method and as a
 `ui!` attribute:
 
 ```rust
-use runtime_core::{ui, AccessibilityProps, Role};
+use idealyst::{ui, AccessibilityProps, Role};
 
 ui! {
     view(accessibility = AccessibilityProps {
@@ -245,14 +245,9 @@ announce("Saved", LiveRegionPriority::Polite);
 ```
 
 The function lives in the shared substrate
-(`crates/runtime/shared/src/host.rs::announce`). It is **not currently
-re-exported on the `runtime_core::` author path**:
-`runtime_vocabulary::glue` re-exports its neighbours (`platform`,
-`Platform`, `ColorScheme`) from the same group but not `announce` (nor
-`color_scheme`, `open_url`, `set_fullscreen`), so
-`use runtime_core::announce;` does not resolve. Reaching it today means
-depending on `runtime-shared` directly. The fix belongs in glue's host
-re-export block.
+(`crates/runtime/shared/src/host.rs::announce`) and reaches the author
+path through glue's host re-export block, so an app writes
+`use idealyst::announce;`.
 
 It routes to the active backend's announcer (web `aria-live`, iOS/macOS
 AX post, Android `announceForAccessibility`, GPU pending-announcement

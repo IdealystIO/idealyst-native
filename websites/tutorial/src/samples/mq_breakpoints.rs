@@ -1,4 +1,4 @@
-use runtime_core::{stylesheet, FlexDirection};
+use idealyst::{stylesheet, FlexDirection};
 
 stylesheet! {
     pub Panel<()> {

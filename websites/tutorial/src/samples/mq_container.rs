@@ -1,4 +1,4 @@
-use runtime_core::{stylesheet, view, Element, FlexDirection, IntoElement};
+use idealyst::{stylesheet, view, Element, FlexDirection, IntoElement};
 
 stylesheet! {
     pub Card<()> {

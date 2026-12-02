@@ -13,7 +13,7 @@ any backend.
 ```rust
 use std::rc::Rc;
 use pull_refresh::Refreshable;
-use runtime_core::{after_ms_detached, fixed_size, signal, ui, Color};
+use idealyst::{after_ms_detached, fixed_size, signal, ui, Color};
 
 let loading = signal(false);
 let rows = signal(vec!["first".to_string()]);
@@ -40,8 +40,8 @@ ui! {
 Install the handler at the boot seam, with the app's other SDK registrations:
 
 ```rust
-pub fn register_scene_extensions<H: runtime_scene::Host + 'static>(
-    registry: &mut runtime_scene::Registry<H>,
+pub fn register_scene_extensions<H: idealyst::scene::Host + 'static>(
+    registry: &mut idealyst::scene::Registry<H>,
 ) {
     pull_refresh::register(registry);
 }

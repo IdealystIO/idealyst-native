@@ -55,7 +55,7 @@ pub fn page() -> Element {
 // =============================================================================
 
 fn lazy_components() -> Element {
-    let example = "use runtime_core::{component, ui, Element};\n\
+    let example = "use idealyst::{component, ui, Element};\n\
                    \n\
                    /// The whole subtree \u{2014} and every dependency only it\n\
                    /// reaches \u{2014} ships in a separate chunk.\n\

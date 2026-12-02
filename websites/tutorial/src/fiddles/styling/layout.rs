@@ -1,4 +1,4 @@
-use runtime_core::{
+use idealyst::{
     stylesheet, ui, AlignItems, Color, Element, FlexDirection, FlexWrap, JustifyContent,
 };
 

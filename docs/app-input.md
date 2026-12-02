@@ -16,7 +16,7 @@ design for the mouse. To know whether the person is using the app at all
 (idle clocks, session timeouts), see [`user-activity.md`](user-activity.md).
 
 ```rust
-use runtime_core::{
+use idealyst::{
     app_focused, on_pointer, pointer_locked, pointer_state, raf_loop_scoped,
     request_pointer_lock, MouseButton, PointerOutcome, PointerPhase,
 };

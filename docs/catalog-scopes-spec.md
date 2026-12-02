@@ -147,8 +147,8 @@ scope argument on the macro.**
 
 Base-framework utilities are registered in hand-maintained tables
 ([`utilities.rs`](../crates/mcp/catalog/src/utilities.rs)) with `module_path`
-values like `runtime_core` / `runtime_core::color`. The framework ships a `core`
-scope at `module_path: "runtime_core"` ([`scopes.rs`](../crates/mcp/catalog/src/scopes.rs)),
+values like `idealyst` / `idealyst::color` (the path an app imports from). The framework ships a `core`
+scope at `module_path: "idealyst"` ([`scopes.rs`](../crates/mcp/catalog/src/scopes.rs)),
 so every such utility resolves to it by the same ambient proximity rule as
 components — no per-entry scope field. (The scope is a table submit rather than a
 `doc_scope!` because `runtime-core` can't self-reference `::runtime_core::__mcp`.)
@@ -281,7 +281,7 @@ boundary.
 
 idea-ui declares a single `components` scope (`crates/ui/idea-ui/src/components/mod.rs`)
 that every component resolves to by ambient proximity; mcp-catalog ships a
-`core` scope for the `runtime_core` utilities (a table in `scopes.rs`, not
+`core` scope for the `idealyst` utilities (a table in `scopes.rs`, not
 `doc_scope!`, since `runtime-core` can't self-reference `::runtime_core::__mcp`).
 `every_idea_ui_component_is_scoped` (`crates/tools/docs-app/src/catalog.rs`)
 pins it, and `--check --strict-scopes` passes for idea-ui. Finer idea-ui scopes

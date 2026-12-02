@@ -417,7 +417,7 @@ by name.
 fn seed_inbox(count: u32) -> Result<Vec<String>, String> { … }
 
 // At boot, on the UI thread (no cfg: inert outside robot builds):
-runtime_vocabulary::robot_fn::register(seed_inbox::robot());
+idealyst::robot_fn::register(seed_inbox::robot());
 ```
 
 `#[robot_fn]` keeps the function as written and adds `<name>::robot()`, its
@@ -455,7 +455,7 @@ wall clock to the moment a time rule applies instead of waiting for it:
 | `clock.now` | `{epoch_ms, offset_minutes}` as the app reads them |
 
 Both clocks an app reads follow the fake: the framework's
-(`runtime_core::time::epoch_millis`, a date picker's "today") and the
+(`idealyst::time::epoch_millis`, a date picker's "today") and the
 `datetime` SDK's (`now_utc`, `now_chrono_utc`, `local_offset`). The fake
 lives in the `test-clock` crate below both. The monotonic clock and timers
 keep real time (`after_ms(60_000)` still waits a minute), and the app's
@@ -993,7 +993,7 @@ The same suite passes unchanged on web, macOS, iOS (simulator), Android
 (emulator) and Windows — `crates/dev/robot-e2e/examples/robot-e2e-demo`.
 
 An app with an in-app self-test should stand it down when a driver owns
-it: `runtime_vocabulary::robot::is_test_driven()`. `idealyst test` sets
+it: `idealyst::robot::is_test_driven()`. `idealyst test` sets
 `IDEALYST_TEST_DRIVER`, which the tooling carries to every platform — a
 child process inherits it; Android gets it through the manifest
 (`IdealystEnv`), iOS through `simctl`, a remote Windows app through its

@@ -225,7 +225,7 @@ inventory::submit! {
     PrimitiveEntry {
         name: "pressable",
         pascal_name: "Pressable",
-        docs: "Tappable region with no native chrome — for building custom-looking interactive surfaces. Use `button` if you want the platform's native button. CAVEAT: `pressable` is NOT an author `ui!`/`jsx!` tag — it's absent from the macro's primitive tag table, so `ui! { pressable() { … } }` will NOT compile. It's the function `pressable(children, on_click)` (in `runtime_core`), called as an expression — inside `ui!`, `{ pressable(vec![row], move || open()) }`. The framework builds `overlay`'s dismiss backdrop with it.",
+        docs: "Tappable region with no native chrome — for building custom-looking interactive surfaces. Use `button` if you want the platform's native button. CAVEAT: `pressable` is NOT an author `ui!`/`jsx!` tag — it's absent from the macro's primitive tag table, so `ui! { pressable() { … } }` will NOT compile. It's the function `pressable(children, on_click)` (in `idealyst`), called as an expression — inside `ui!`, `{ pressable(vec![row], move || open()) }`. The framework builds `overlay`'s dismiss backdrop with it.",
         props: &[
             PropFieldSpec {
                 name: "children",
@@ -705,7 +705,7 @@ inventory::submit! {
     PrimitiveEntry {
         name: "flat_list",
         pascal_name: "FlatList",
-        docs: "Virtualized (recycled-row) list primitive — the virtualizer. Renders only the items currently in the viewport; intended for long lists where `scroll_view` over `for` would blow up the view tree. Written `flat_list(data = …, render = …)` in `ui!`, or `flat_list(..)` from `runtime_core::primitives::flat_list`; the primitive-set name (`primitives = [...]`) is `virtualizer`. Sized as a viewport: it fills its parent's main axis — bound it with `max_height`, not a bare `height`.",
+        docs: "Virtualized (recycled-row) list primitive — the virtualizer. Renders only the items currently in the viewport; intended for long lists where `scroll_view` over `for` would blow up the view tree. Written `flat_list(data = …, render = …)` in `ui!`, or `flat_list(..)` from `idealyst::primitives::flat_list`; the primitive-set name (`primitives = [...]`) is `virtualizer`. Sized as a viewport: it fills its parent's main axis — bound it with `max_height`, not a bare `height`.",
         props: &[
             PropFieldSpec {
                 name: "data",
@@ -845,7 +845,7 @@ inventory::submit! {
     PrimitiveEntry {
         name: "when",
         pascal_name: "When",
-        docs: "Reactive two-way branch — what `ui!` lowers an `if` whose condition reads a signal to. **Write `if open.get() { … } else { … }` inside `ui!`**; the macro decides static vs reactive and gives a missing `else` an out-of-flow placeholder so the toggle never shifts layout. The active branch is rebuilt from scratch when the condition flips (dispose-on-hide: state in the hidden branch is lost) and is NOT rebuilt while the condition stays the same. The `when(cond = …, then = …, otherwise = …)` tag and the `runtime_core::when(cond, then, otherwise)` fn are the lowering, not the authoring form — the `prefer-ui-control-flow` lint flags hand calls.",
+        docs: "Reactive two-way branch — what `ui!` lowers an `if` whose condition reads a signal to. **Write `if open.get() { … } else { … }` inside `ui!`**; the macro decides static vs reactive and gives a missing `else` an out-of-flow placeholder so the toggle never shifts layout. The active branch is rebuilt from scratch when the condition flips (dispose-on-hide: state in the hidden branch is lost) and is NOT rebuilt while the condition stays the same. The `when(cond = …, then = …, otherwise = …)` tag and the `idealyst::when(cond, then, otherwise)` fn are the lowering, not the authoring form — the `prefer-ui-control-flow` lint flags hand calls.",
         props: &[
             PropFieldSpec {
                 name: "cond",
@@ -876,7 +876,7 @@ inventory::submit! {
     PrimitiveEntry {
         name: "switch",
         pascal_name: "Switch",
-        docs: "Reactive multi-way branch keyed on a value — what `ui!` lowers a `match` whose scrutinee reads a signal to. **Write `match mode.get() { Mode::A => { … } Mode::B => { … } }` inside `ui!`** (a tuple scrutinee works too). The arm is rebuilt only when the key changes by `PartialEq`, so an equal re-fire keeps the mounted subtree. No `ui!` tag; `runtime_core::switch(scrutinee, render)` is the lowering, and the `prefer-ui-control-flow` lint flags hand calls. Two shapes the macro can't express keep the direct call with a reasoned suppression: a static-prop fast path (branching on a value derived from a `Reactive<T>` prop with no reactive hole when the prop is static) and a keyed rebuild of one shape (one subtree rebuilt when a derived key changes).",
+        docs: "Reactive multi-way branch keyed on a value — what `ui!` lowers a `match` whose scrutinee reads a signal to. **Write `match mode.get() { Mode::A => { … } Mode::B => { … } }` inside `ui!`** (a tuple scrutinee works too). The arm is rebuilt only when the key changes by `PartialEq`, so an equal re-fire keeps the mounted subtree. No `ui!` tag; `idealyst::switch(scrutinee, render)` is the lowering, and the `prefer-ui-control-flow` lint flags hand calls. Two shapes the macro can't express keep the direct call with a reasoned suppression: a static-prop fast path (branching on a value derived from a `Reactive<T>` prop with no reactive hole when the prop is static) and a keyed rebuild of one shape (one subtree rebuilt when a derived key changes).",
         props: &[
             PropFieldSpec {
                 name: "scrutinee",

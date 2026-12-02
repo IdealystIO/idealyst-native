@@ -7,7 +7,7 @@ These tools run the same engines as the `idealyst lint` and `idealyst configure`
 Runs the idealyst source linter and returns its findings as JSON. Same engine and rules as `idealyst lint`. It flags idiom drift in un-expanded Rust source:
 
 - Drift from the canonical reactive surface: `Signal::new` and the removed `signal!` macro → the `signal(…)` function; the removed `memo!` macro → `memo(move || …)`; `Effect::new` → `effect!`.
-- Hand-built elements instead of `ui!` / `jsx!`: a primitive constructor called directly (`runtime_core::view(…)`, `builders::…`, or a bare `view(…)` imported from the framework), plus `BuildElement::build` and `Element::Variant {…}`.
+- Hand-built elements instead of `ui!` / `jsx!`: a primitive constructor called directly (`idealyst::view(…)`, `builders::…`, or a bare `view(…)` imported from the framework), plus `BuildElement::build` and `Element::Variant {…}`.
 - Non-PascalCase `#[component]` functions.
 
 It respects `idealyst-lint.toml` (rule levels) and inline `// idealyst-lint-disable` directives. Directories are walked recursively, skipping `target/`, `.git/` and `node_modules/`.

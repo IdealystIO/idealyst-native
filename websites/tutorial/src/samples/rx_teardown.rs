@@ -1,4 +1,4 @@
-use runtime_core::{signal, Signal};
+use idealyst::{signal, Signal};
 
 // Everything a component body creates — signals, effects, memos — is
 // collected into that component's scope and freed when it unmounts.

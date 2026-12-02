@@ -19,13 +19,13 @@ primitives. This guide is the index for them.
 
 ## Adding an SDK
 
-Add the crate the same way your project references `runtime-core` — by the bare
+Add the crate the same way your project references `idealyst` — by the bare
 crate name (no `idealyst-` prefix), pointing at the same source your
-`runtime-core` line uses (git `rev`, path, or workspace):
+`idealyst` line uses (git `rev`, path, or workspace):
 
 ```toml
 [dependencies]
-net = { git = "https://github.com/.../idealyst-native", rev = "<same rev as runtime-core>" }
+net = { git = "https://github.com/.../idealyst-native", rev = "<same rev as idealyst>" }
 storage = { git = "...", rev = "..." }
 ```
 
@@ -203,8 +203,8 @@ Call it from your crate's `register_scene_extensions` — the seam the
 CLI-generated wrapper invokes after `runtime_vocabulary::register_builtins`:
 
 ```rust
-pub fn register_scene_extensions<H: runtime_scene::Host>(
-    registry: &mut runtime_scene::Registry<H>,
+pub fn register_scene_extensions<H: idealyst::scene::Host>(
+    registry: &mut idealyst::scene::Registry<H>,
 ) {
     table::register(registry);      // real <table> on web, CSS-grid on native
     markdown::register(registry);   // CommonMark handler
@@ -336,11 +336,11 @@ server relay → `server`, camera/mic/recording → the media crates.
 ## Calling async APIs from UI code
 
 Several SDK surfaces (`storage`, `net`, …) are `async`. UI handlers and
-component bodies are synchronous — bridge with `runtime_core::spawn_then`:
+component bodies are synchronous — bridge with `idealyst::spawn_then`:
 IO in the future, every signal read and write in the callback.
 
 ```rust
-use runtime_core::spawn_then;
+use idealyst::spawn_then;
 
 let items = signal(Vec::new());
 spawn_then(
@@ -365,17 +365,13 @@ reads are safe too. The in-flight IO still completes — only its result is
 discarded — so a save is never abandoned mid-write. The
 `signal-across-await` lint flags the raw form.
 
-`runtime_core::driver::spawn_detached` remains for genuinely detached work
+`idealyst::driver::spawn_detached` remains for genuinely detached work
 that must outlive the component (a background upload, a storage
 write-through). No `Send` bound is required, and the executor is
 pre-installed by the CLI-generated app wrappers on every platform — no
 setup in app code. Signal writes from the callback notify the UI exactly
 like writes from a handler.
 
-`spawn_then` and `spawn_detached` exist only when the `runtime-core` dependency enables the
-`async-driver` feature — CLI-generated wrapper Cargo.tomls do, but a
-hand-written dep line must add it:
-
-```toml
-runtime-core = { path = "…", features = ["async-driver"] }
-```
+`spawn_then` and `spawn_detached` are compiled in by the framework's
+`async-driver` feature, which the `idealyst` dependency always turns on, so an
+app needs no feature line for them.

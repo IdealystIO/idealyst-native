@@ -31,7 +31,7 @@ of its slots on that one element.
 A third-party library declaring a `Banner` component:
 
 ```rust
-use runtime_core::{component_styles, FlexDirection, FontWeight, StyleRules};
+use idealyst::{component_styles, FlexDirection, FontWeight, StyleRules};
 use idea_ui::IdeaThemeRef; // or your own token vocabulary
 
 component_styles! {
@@ -85,7 +85,7 @@ tone-aware component).
 ## Using the slots in the component
 
 ```rust
-#[runtime_core::props(styles = BannerStyles)] // adds `styles: BannerSlotStyles`
+#[idealyst::props(styles = BannerStyles)] // adds `styles: BannerSlotStyles`
 pub struct BannerProps {
     pub message: Reactive<String>,
     pub emphasis: BannerEmphasis,               // reactive, like any data prop
@@ -244,7 +244,7 @@ value. For MCP completion, every declared axis value is a `list(kind: "value")` 
 under its axis type (`list(kind: "value", filter: "ButtonVariant")`). Under the
 `idealyst_premint_dump` cfg every linked component composes during the dump —
 a component no crawled screen rendered still ships its restyled CSS — and
-`runtime_core::component_styles::composed_slots()` names each composed slot.
+`idealyst::component_styles::composed_slots()` names each composed slot.
 
 ## Branding idea-ui
 

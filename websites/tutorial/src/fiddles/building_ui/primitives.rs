@@ -1,4 +1,4 @@
-use runtime_core::{signal, ui, Element};
+use idealyst::{signal, ui, Element};
 
 // Primitives are the framework's built-in leaves, always lowercase. Each
 // renders as the platform's own widget: a <button> on the web, a UIButton

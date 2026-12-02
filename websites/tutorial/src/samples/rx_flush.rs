@@ -1,4 +1,4 @@
-use runtime_core::{effect, signal, Signal};
+use idealyst::{effect, signal, Signal};
 
 fn one_logical_update() {
     let first: Signal<i32> = signal(0);

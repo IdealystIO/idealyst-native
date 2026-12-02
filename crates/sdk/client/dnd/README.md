@@ -4,7 +4,7 @@ In-app drag and drop — reorderable lists, kanban boards, drag-into-trash,
 sortable grids — that behaves identically on every backend with no
 per-platform code. The framework converges pointer input below this crate
 (web Pointer Events fold mouse + touch + pen into one stream; the native
-backends deliver touches through the same `runtime_core::TouchEvent`, each
+backends deliver touches through the same `idealyst::TouchEvent`, each
 carrying a `window_position`), so a drag is just a gesture and drop targets
 are hit-tested in window space. One pure-Rust crate, no platform crates.
 
@@ -45,7 +45,7 @@ participant; sources and targets that share a context can interact.
 - `Activation` — `Immediate { slop_px }` or `LongPress { threshold_ms, slop_px }`,
   with `Activation::immediate()`, `Activation::long_press()`, and
   `Activation::platform_default()` (long-press on phones/tablets, immediate
-  elsewhere — reads `runtime_core::platform()`). A long press commits when
+  elsewhere — reads `idealyst::platform()`). A long press commits when
   its timer fires, or when a `Moved` (still within slop) is stamped past
   the hold, whichever comes first. The second path is what lets the robot's
   `drag` with `hold_ms` pick up an item without real time passing.
@@ -56,7 +56,7 @@ participant; sources and targets that share a context can interact.
 
 ```rust
 use dnd::{Activation, DragContext, Draggable, Droppable};
-use runtime_core::{signal, text, view, Element, Ref, Signal, ViewHandle};
+use idealyst::{signal, text, view, Element, Ref, Signal, ViewHandle};
 
 #[derive(Clone, Copy)]
 struct ChipData { label: &'static str }

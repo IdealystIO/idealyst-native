@@ -43,7 +43,7 @@ dependency on the `server` (server-functions) SDK** — the same decoupling the
 ## Reactive use
 
 `use_query` and `use_mutation` bind operations to the reactive runtime — they
-wrap `runtime_core`'s `resource` / `mutation`, so a component re-renders as
+wrap `idealyst`'s `resource` / `mutation`, so a component re-renders as
 results arrive and you get `data()` / `error()` / `loading()` / `refetch()`
 (queries) and `trigger()` / `state()` (mutations) for free.
 

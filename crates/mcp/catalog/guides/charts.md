@@ -315,7 +315,7 @@ fn resolve((ax, ay): (f32, f32), (bw, bh): (f32, f32), (vw, vh): (f32, f32)) -> 
 The bubble's size comes from measuring it — `bind` a `Ref<ViewHandle>` and
 subscribe with `on_layout` (deferred one frame with `after_animation_frame`,
 since the handle is not filled until mount). The viewport comes from
-`runtime_core::viewport_size()`, which is reactive, so the placement
+`idealyst::viewport_size()`, which is reactive, so the placement
 re-resolves on window resize for free. Before the first measurement the size
 is `(0, 0)` and `resolve` degrades to "no flip", which is harmless — the
 layout callback lands before paint.

@@ -1,4 +1,4 @@
-use runtime_core::{install_breakpoints, Breakpoints};
+use idealyst::{install_breakpoints, Breakpoints};
 
 // Call once before mounting (or before the first current_breakpoint read).
 // First install wins.

@@ -15,7 +15,7 @@ capability (§9.6a).
 ## 1. The smallest component: local state + reactive text
 
 ```rust
-use runtime_core::{component, signal, ui, Element};
+use idealyst::{component, signal, ui, Element};
 
 #[component]
 pub fn Counter(#[prop(default = 0)] start: i32) -> Element {
@@ -177,7 +177,7 @@ A `Ref<H>` is a `Copy` arena handle the backend fills at mount with a typed
 platform-neutral handle (`TextInputHandle`, `ViewHandle`, …).
 
 ```rust
-use runtime_core::{node_ref, text_input, Ref, TextInputHandle};
+use idealyst::{node_ref, text_input, Ref, TextInputHandle};
 
 let query = signal(String::new());
 let input_ref: Ref<TextInputHandle> = node_ref!(); // or Ref::new()
@@ -469,7 +469,7 @@ Slots are for when the owner is several levels up and the components in
 between know nothing about the content:
 
 ```rust
-use runtime_core::{fill_slot, slot_outlet, Slot};
+use idealyst::{fill_slot, slot_outlet, Slot};
 
 // A slot is identified by a marker TYPE — same disambiguation rule as
 // `provide`/`inject`. Two crates can both ship `HeaderActions`.
@@ -558,7 +558,7 @@ Everything above, composed — the shape most real components take:
 
 ```rust
 use std::rc::Rc;
-use runtime_core::{component, effect, memo, signal, ui, Element, ReadSignal, Signal};
+use idealyst::{component, effect, memo, signal, ui, Element, ReadSignal, Signal};
 
 #[component]
 pub fn ContactPicker(

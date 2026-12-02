@@ -1,4 +1,4 @@
-use runtime_core::{effect, untrack, Signal};
+use idealyst::{effect, untrack, Signal};
 
 fn read_without_subscribing(query: Signal<String>, page: Signal<u32>) {
     effect!({

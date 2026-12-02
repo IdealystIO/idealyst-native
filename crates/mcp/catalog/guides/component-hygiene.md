@@ -86,7 +86,7 @@ flattening *received* children, not authoring new ones in a loop.
 
 If a child only sometimes appears, express it with `if` / `if let` /
 `match` *inside* `ui!` — not by conditionally pushing into a `Vec`
-before the macro call, and not by hand-calling `runtime_core::when(…)` /
+before the macro call, and not by hand-calling `idealyst::when(…)` /
 `switch(…)` (the functions `ui!` lowers a reactive `if` / `match` to). Same
 for iteration: `for … { … }` inside the macro is the standard form.
 
@@ -161,11 +161,11 @@ command checks them over your source:
   (the raw `Effect::new` is sealed — the "my signal stopped updating"
   footgun).
 - `prefer-ui-macro` — flags elements built by hand instead of `ui!` /
-  `jsx!`: a primitive constructor called directly (`runtime_core::view(…)`,
+  `jsx!`: a primitive constructor called directly (`idealyst::view(…)`,
   `glue::text(…)`, `builders::view()`, or a bare `view(…)` / `text(…)` the
   file imports from the framework), `BuildElement::build`, and the old
   `Element::View { … }` literal.
-- `prefer-ui-control-flow` — flags a hand-called `runtime_core::when(…)` /
+- `prefer-ui-control-flow` — flags a hand-called `idealyst::when(…)` /
   `switch(…)` (also inside `vec![…]`, or bare when the file imports it).
   Write `if` / `match` inside `ui!`; for the two shapes above, suppress
   with the reason:

@@ -13,7 +13,7 @@ outside the app's root view, so nothing the app draws sees touches inside
 them. Each backend therefore watches input at the window level instead.
 
 ```rust
-use runtime_core::{after_ms_scoped, effect, signal, user_activity};
+use idealyst::{after_ms_scoped, effect, signal, user_activity};
 
 const IDLE_SECONDS: u32 = 60;
 

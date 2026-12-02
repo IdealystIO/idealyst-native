@@ -150,7 +150,7 @@ docs! {
           code("Tokenized::token(\"name\", fallback)"), ". Grammar:"),
 
         code(rust, r##"
-            use runtime_core::{stylesheet, Color, Length, Shadow, Tokenized};
+            use idealyst::{stylesheet, Color, Length, Shadow, Tokenized};
 
             // No vocabulary (`<()>`): the stylesheet names its
             // tokens directly as strings.
@@ -421,7 +421,7 @@ docs! {
 
     section(heading = "Building your own stylesheets") {
         p("The ", code("stylesheet!"),
-          " macro is part of ", code("runtime-core"),
+          " macro is part of ", code("idealyst"),
           ". Nothing in it is idea-ui-specific. To build your own \
            component library or just some app-local styles:"),
         list(

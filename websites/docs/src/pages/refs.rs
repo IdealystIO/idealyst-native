@@ -58,7 +58,7 @@ docs! {
           code("#[method]"), " to declare the imperative methods the component exposes:"),
 
         code(rust, r##"
-            use runtime_core::{component, signal, ui, Element};
+            use idealyst::{component, signal, ui, Element};
 
             #[component]
             pub fn Counter(#[prop(static, default = 0)] initial: i32) -> Element {
@@ -118,7 +118,7 @@ docs! {
           " and passes it through ", code("bind_to"), ":"),
 
         code(rust, r##"
-            use runtime_core::Ref;
+            use idealyst::Ref;
 
             #[component]
             pub fn ParentApp() -> Element {
@@ -208,7 +208,7 @@ docs! {
           ", call methods:"),
 
         code(rust, r##"
-            use runtime_core::{Ref, ScrollViewHandle};
+            use idealyst::{Ref, ScrollViewHandle};
 
             let list: Ref<ScrollViewHandle> = Ref::new();
 
@@ -255,7 +255,7 @@ docs! {
           " with ", code(".post_message()"), " / ", code(".reload()"), " / ",
           code(".execute_js()"), "."),
         p("Every handle a ", code("bind"), " or ", code("on_handle"),
-          " takes is exported from ", code("runtime_core"), " — ",
+          " takes is exported from ", code("idealyst"), " — ",
           code("let b: Ref<ButtonHandle> = Ref::new();"), " for ",
           code("button(bind = b, …)"), "."),
     },
@@ -296,7 +296,7 @@ docs! {
           " reads it to position itself relative to the anchor:"),
 
         code(rust, r##"
-            use runtime_core::{AnchorTarget, ElementAlign, ElementSide, Ref, ViewHandle};
+            use idealyst::{AnchorTarget, ElementAlign, ElementSide, Ref, ViewHandle};
 
             let trigger: Ref<ViewHandle> = Ref::new();
             let is_open = signal(false);

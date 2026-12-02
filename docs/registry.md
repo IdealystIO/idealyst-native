@@ -148,7 +148,6 @@ Then depend on crates by version instead of by git. The `registry` key is
 ```toml
 [workspace.dependencies]
 idealyst       = { version = "1.5.2", registry = "idealyst" }
-runtime-core   = { version = "1.5.2", registry = "idealyst" }
 idea-ui        = { version = "1.8.0", registry = "idealyst" }
 ```
 
@@ -174,7 +173,7 @@ same way you used to patch the git URL:
 
 ```toml
 [patch.idealyst]
-runtime-core = { path = "../idealyst-native/crates/runtime/core" }
+idealyst = { path = "../idealyst-native/crates/idealyst" }
 ```
 
 As before, patch **every** crate that resolves from the registry or cargo will
