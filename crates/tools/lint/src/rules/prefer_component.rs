@@ -117,6 +117,14 @@ fn check_fn(item: &syn::ItemFn, facts: &FileFacts, out: &mut Vec<RawDiag>) {
         return;
     }
 
+    // Signatures inline props can't express: a generated props struct can't
+    // carry a fn's type parameters, and an `impl Trait` argument names no
+    // field type. Advising `#[component]` there gave advice that does not
+    // compile.
+    if !sig.generics.params.is_empty() || sig.inputs.iter().any(is_impl_trait_param) {
+        return;
+    }
+
     let calls = facts.calls.get(&name).copied().unwrap_or(0);
     let rename = if is_pascal_case(&name) {
         String::new()
@@ -151,14 +159,31 @@ fn check_fn(item: &syn::ItemFn, facts: &FileFacts, out: &mut Vec<RawDiag>) {
                 syn::FnArg::Receiver(_) => None,
             })
             .unwrap_or_else(|| "arg".to_string());
+        // Inline props own their values: a borrowed param must be taken by
+        // value (or as an `Rc`) first.
+        let borrowed = sig.inputs.iter().any(|a| {
+            matches!(a, syn::FnArg::Typed(pt) if matches!(pt.ty.as_ref(), syn::Type::Reference(_)))
+        });
+        let borrow_note = if borrowed {
+            " Take the `&…` params by value (or as an `Rc`) first: a prop owns its value."
+        } else {
+            ""
+        };
         (
             format!("`{name}` returns `Element` from positional arguments — likely a component outside the `#[component]` paradigm"),
             format!(
-                "annotate with `#[component]`{rename}: the params become inline props, and call sites move into `ui!` as `{tag}({arg} = …)`"
+                "annotate with `#[component]`{rename}: the params become inline props, and call sites move into `ui!` as \
+                 `{tag}({arg} = …)`. A param whose type has no `Default` (a model row, `Element`, `Memo<T>`) takes \
+                 `#[prop(required)]`, and every call must set it.{borrow_note}"
             ),
         )
     };
     out.push(RawDiag::new(RULE, message, sig.ident.span()).with_help(help));
+}
+
+/// A parameter typed `impl Trait`.
+fn is_impl_trait_param(arg: &syn::FnArg) -> bool {
+    matches!(arg, syn::FnArg::Typed(pt) if matches!(pt.ty.as_ref(), syn::Type::ImplTrait(_)))
 }
 
 /// `-> Element` / `-> runtime_core::Element` — the bare type, not
@@ -365,6 +390,23 @@ mod tests {
             .into_iter()
             .filter(|d| d.rule == super::RULE)
             .collect()
+    }
+
+    /// LumiTask #77: the help advised `#[component]` for signatures that
+    /// can't become inline props, and said nothing about a param type with
+    /// no `Default`. It skips generic and `impl Trait` signatures, names
+    /// `#[prop(required)]`, and says a borrowed param must be owned.
+    #[test]
+    fn regression_help_fits_what_inline_props_can_express() {
+        assert!(lint("fn rows<T: Clone>(items: Vec<T>) -> Element { ui! { view() } }").is_empty());
+        assert!(lint("fn row(on: impl Fn()) -> Element { ui! { view() } }").is_empty());
+        let d = lint("fn member_row(member: &Member) -> Element { ui! { view() } }");
+        let help = d[0].help.as_deref().unwrap();
+        assert!(help.contains("#[prop(required)]"), "{help}");
+        assert!(help.contains("by value"), "{help}");
+        let d = lint("fn member_row(member: Member) -> Element { ui! { view() } }");
+        let help = d[0].help.as_deref().unwrap();
+        assert!(help.contains("#[prop(required)]") && !help.contains("by value"), "{help}");
     }
 
     #[test]
