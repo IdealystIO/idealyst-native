@@ -1152,6 +1152,11 @@ fn dispatch(robot: &Robot, cmd: &str, args: &serde_json::Value) -> Result<String
     }
     match cmd {
         "ping" => Ok("\"pong\"".into()),
+        // Whether the app is still sound: a panic leaves a web page running
+        // with its state half-updated, so a driver must be told rather than
+        // see its next action do nothing. `panicked` is the first panic's
+        // report, or null.
+        "health" => Ok(serde_json::json!({ "panicked": super::logs::first_panic() }).to_string()),
         "get_identity" => {
             // Hand back what the app advertised via mDNS so the MCP
             // server can verify it's talking to the right project.
@@ -1949,6 +1954,16 @@ mod tests {
         );
         // No assertion needed: the function should just return
         // without panicking when there's no env var to point at.
+    }
+
+    /// LumiTask #36: after a panic a web page keeps running, so a driver
+    /// saw its next action do nothing. `health` reports the first panic.
+    #[test]
+    fn regression_health_reports_a_panic() {
+        crate::robot::logs::push_panic("bridge::tests::health marker");
+        let health: serde_json::Value =
+            serde_json::from_str(&invoke_command("health", &serde_json::json!({})).unwrap()).unwrap();
+        assert!(health["panicked"].is_string(), "{health}");
     }
 
     #[test]

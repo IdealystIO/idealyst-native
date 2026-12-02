@@ -142,7 +142,9 @@ The whole element tree of the running app.
 
 ## get_logs, clear_logs
 
-The running app's captured logs. `clear_logs` empties the buffer, so a later `get_logs` shows only what happened after.
+The running app's captured logs: the framework's log lines (source `log`) and any panic's report (source `panic`). `clear_logs` empties the buffer, so a later `get_logs` shows only what happened after.
+
+A web app keeps running after a panic, with its state half-updated. Once an app has panicked, `wait_for_app` lists its first panic as `panicked`, and every Robot call adds a warning naming it. Reload the app before trusting what it reports.
 
 ## list_navigators, get_navigator_state
 

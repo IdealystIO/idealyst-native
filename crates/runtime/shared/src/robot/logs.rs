@@ -13,6 +13,9 @@
 //!    keeps running, so without this an agent driving it saw a click do
 //!    nothing and no error anywhere `get_logs` reaches.
 //!
+//!    On web, uncaught JS errors and unhandled promise rejections are
+//!    recorded too (source `js-error`, `backend_web::install_panic_hook`).
+//!
 //! 3. **Direct calls** — framework / backend code calls
 //!    [`push`] (or the [`robot_log!`] macro) to record a structured
 //!    log entry under its own source label.
@@ -51,6 +54,16 @@ pub struct LogEntry {
 
 static BUFFER: Mutex<VecDeque<LogEntry>> = Mutex::new(VecDeque::new());
 
+/// The first panic's report, kept apart from the ring buffer so neither
+/// `clear_logs` nor 4096 later lines lose it: the app's state is suspect
+/// from that panic on, and the bridge's `health` verb says so.
+static FIRST_PANIC: Mutex<Option<String>> = Mutex::new(None);
+
+/// The first panic this process reported (see [`push_panic`]), if any.
+pub fn first_panic() -> Option<String> {
+    FIRST_PANIC.lock().ok().and_then(|p| p.clone())
+}
+
 /// Push a structured log entry into the buffer. The framework /
 /// backend uses this to record events that aren't otherwise emitted
 /// via stdout / stderr.
@@ -77,7 +90,20 @@ pub fn push(source: impl Into<String>, text: impl Into<String>) {
 /// there would hang the hook instead of reporting. A report that finds
 /// the buffer held is dropped — the platform log still has it.
 pub fn push_panic(report: &str) {
-    let entry = LogEntry { timestamp_ms: now_ms(), source: "panic".into(), text: report.to_string() };
+    if let Ok(mut first) = FIRST_PANIC.try_lock() {
+        if first.is_none() {
+            *first = Some(report.to_string());
+        }
+    }
+    push_nonblocking("panic", report);
+}
+
+/// [`push`] for a caller that must never block: a panic hook, or a JS
+/// listener that can run after a wasm abort left the buffer locked. Drops
+/// the entry if the buffer is held. Not for ordinary logging — on a native
+/// backend another thread holding the buffer would drop the line.
+pub fn push_nonblocking(source: &str, text: &str) {
+    let entry = LogEntry { timestamp_ms: now_ms(), source: source.into(), text: text.to_string() };
     if let Ok(mut buf) = BUFFER.try_lock() {
         buf.push_back(entry);
         while buf.len() > MAX_ENTRIES {
@@ -208,5 +234,11 @@ mod tests {
         push_panic("logs::tests::free marker");
         let hit = recent(MAX_ENTRIES).into_iter().find(|e| e.text == "logs::tests::free marker");
         assert_eq!(hit.map(|e| e.source), Some("panic".to_string()));
+        // The first panic outlives clearing the log.
+        clear();
+        assert!(first_panic().is_some(), "the first panic is kept");
+        let first = first_panic().unwrap();
+        push_panic("logs::tests::later marker");
+        assert_eq!(first_panic().unwrap(), first, "a later panic does not replace it");
     }
 }

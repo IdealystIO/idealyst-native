@@ -2678,12 +2678,12 @@ impl CatalogService {
             // live: arena run-2, screenshot right after wait_for_app). Only
             // count an app as arrived when its bridge answers `ping`.
             let mut drivable = Vec::with_capacity(matched.len());
+            let mut panics = Vec::with_capacity(matched.len());
             for a in matched.drain(..) {
-                let ok = crate::robot_bridge::RobotBridge::new(a.bridge_addr.clone())
-                    .call("ping", serde_json::json!({}))
-                    .await
-                    .is_ok();
+                let bridge = crate::robot_bridge::RobotBridge::new(a.bridge_addr.clone());
+                let ok = bridge.call("ping", serde_json::json!({})).await.is_ok();
                 if ok {
+                    panics.push(app_panic(&bridge).await);
                     drivable.push(a);
                 }
             }
@@ -2693,7 +2693,8 @@ impl CatalogService {
                 let json: Vec<serde_json::Value> = matched
                     .iter()
                     .zip(&selectors)
-                    .map(|(a, selector)| {
+                    .zip(&panics)
+                    .map(|((a, selector), panicked)| {
                         json!({
                             "name": a.name,
                             "platform": a.platform,
@@ -2702,6 +2703,7 @@ impl CatalogService {
                             "project_root": a.project_root,
                             "bridge_addr": a.bridge_addr,
                             "pid": a.pid,
+                            "panicked": panicked,
                         })
                     })
                     .collect();
@@ -2734,12 +2736,24 @@ impl CatalogService {
         args: serde_json::Value,
     ) -> Result<CallToolResult, McpError> {
         let bridge = self.resolve_bridge(app).await?;
-        match bridge.call(cmd, args).await {
-            Ok(value) => Ok(CallToolResult::success(vec![Content::text(
-                serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string()),
-            )])),
-            Err(e) => Ok(CallToolResult::error(vec![Content::text(e.to_string())])),
+        let result = bridge.call(cmd, args).await;
+        // A panicked app keeps answering (a web page outlives its wasm
+        // panic) but its state is suspect, and an action may silently do
+        // nothing: say so on every call until it is reloaded.
+        let panicked = app_panic(&bridge).await;
+        let mut content = match &result {
+            Ok(value) => vec![Content::text(
+                serde_json::to_string_pretty(value).unwrap_or_else(|_| value.to_string()),
+            )],
+            Err(e) => vec![Content::text(e.to_string())],
+        };
+        if let Some(report) = panicked {
+            content.push(Content::text(panic_warning(&report)));
         }
+        Ok(match result {
+            Ok(_) => CallToolResult::success(content),
+            Err(_) => CallToolResult::error(content),
+        })
     }
 
     /// Read one element's native node over `bridge`. `Ok(None)` when the
@@ -5270,6 +5284,23 @@ impl ServerHandler for CatalogService {
 
 }
 
+/// The first panic a running app reported over its bridge's `health` verb,
+/// if any. `None` too for an app whose bridge predates the verb.
+async fn app_panic(bridge: &RobotBridge) -> Option<String> {
+    let health = bridge.call("health", json!({})).await.ok()?;
+    health.get("panicked")?.as_str().map(str::to_string)
+}
+
+/// The note a Robot call carries once its app has panicked.
+fn panic_warning(report: &str) -> String {
+    // A web report is `panicked at file:line:col:` then the message: keep both.
+    let first_line = report.lines().take(2).collect::<Vec<_>>().join(" ");
+    format!(
+        "WARNING: this app panicked and may no longer respond to actions; reload it before \
+         trusting results. First panic: {first_line} (full report: get_logs, source \"panic\")"
+    )
+}
+
 /// `wait_for_app`'s timeout, by what the wait actually saw: apps that
 /// registered but never answered a ping (the page/process hasn't dialed in),
 /// or no registration at all — where the apps dir's state, and the dev log,
@@ -7012,6 +7043,18 @@ mod tests {
     /// `~/.idealyst`) left `wait_for_app` blaming a build that had finished.
     /// The message now tells the two failures apart.
     #[test]
+    fn regression_robot_calls_warn_once_the_app_panicked() {
+        // LumiTask #36: a web app keeps answering after a panic, so an
+        // agent saw a click do nothing with no error anywhere it looked.
+        let w = panic_warning("panicked at src/lib.rs:3:5:\nsignal() called outside World::enter\nstack…");
+        assert!(w.contains("panicked"), "{w}");
+        assert!(w.contains("src/lib.rs:3:5"), "{w}");
+        assert!(w.contains("signal() called outside World::enter"), "{w}");
+        assert!(!w.contains("stack"), "only the location and message: {w}");
+        assert!(w.contains("get_logs"), "points at the full report: {w}");
+    }
+
+    #[test]
     fn regression_wait_for_app_timeout_says_what_was_missing() {
         let none = wait_for_app_timeout_message(
             "any app",
@@ -7346,7 +7389,11 @@ mod tests {
             ("release_native", json!({ "element_id": 6 })),
             ("context_click", json!({ "element_id": 6 })),
         ];
-        let got: Vec<(&str, serde_json::Value)> = seen.iter().map(|(c, a)| (c.as_str(), a.clone())).collect();
+        // Each Robot call is followed by a `health` check (does the app
+        // still stand after a panic?); set those aside to compare the verbs.
+        assert!(seen.iter().any(|(c, _)| c == "health"), "robot calls check the app's health");
+        let got: Vec<(&str, serde_json::Value)> =
+            seen.iter().filter(|(c, _)| c != "health").map(|(c, a)| (c.as_str(), a.clone())).collect();
         assert_eq!(got, expected);
     }
 

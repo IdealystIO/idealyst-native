@@ -4299,7 +4299,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   `backend-apple-core` patch). A panic went only to the platform log (`console.error` on web,
   NSLog on Apple); on web the page kept running, so an agent driving it saw a click do nothing
   and no error anywhere it could read. The panic hooks now also record the report in the Robot's
-  log buffer under source `"panic"` (`runtime_shared::logging::record_panic`).
+  log buffer under source `"panic"` (`runtime_shared::logging::record_panic`). A web Robot build
+  also records uncaught JS errors and unhandled promise rejections (source `"js-error"`).
+- **The MCP says when a driven app has panicked** (`runtime-shared` patch, `mcp-server` minor). The
+  bridge's new `health` verb reports the app's first panic. `wait_for_app` lists it as `panicked`,
+  and every Robot call adds a warning naming it, so an action that silently did nothing in a
+  half-updated page is explained. Apps built before `health` simply report nothing.
 - **`overlay(layer = …)` and `anchored_overlay(layer = …)` work in `ui!`**
   (`runtime-macros-expand` patch). `PortalLayer` came with a `.layer(…)` setter on both overlays
   but no entry in the macro's prop tables, so the inline form was rejected and a toast could only
