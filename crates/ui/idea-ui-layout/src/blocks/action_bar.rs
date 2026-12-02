@@ -1,6 +1,8 @@
 //! [`ActionBar`] — a screen's closing actions (rule `action-bar`).
 
-use idea_ui::{tone, typography_kind, variant, Button, Typography};
+use std::rc::Rc;
+
+use idea_ui::{tone, typography_kind, variant, Button, ButtonVariant, ToneRef, Typography};
 use runtime_core::Tokens as _;
 use runtime_core::{
     component, rx, stylesheet, ui, AlignItems, Element, FlexDirection, FlexWrap, IdealystSchema, JustifyContent,
@@ -8,6 +10,7 @@ use runtime_core::{
 };
 
 use crate::width::is_phone;
+use crate::overlay::{VerbPress, VerbTrigger};
 use crate::Action;
 use crate::LayoutTheme;
 
@@ -66,6 +69,31 @@ pub struct ActionBarProps {
 ///     pinned = true,
 /// )
 /// ```
+/// An action bar's verb button — the primary filled, the others outlined,
+/// each a whole row's width on a phone — pressing as [`VerbTrigger`] says.
+fn bar_verb(a: Action, primary: bool) -> Rc<dyn Fn(VerbPress) -> Element> {
+    Rc::new(move |p: VerbPress| {
+        let a = a.clone();
+        let fallback: ToneRef = if primary { tone::Primary.into() } else { tone::Neutral.into() };
+        let look: ButtonVariant = if primary { variant::Filled.into() } else { variant::Outlined.into() };
+        ui! {
+            Button(
+                label = a.label.clone(),
+                on_click = p.on_click.clone(),
+                activation = p.activation,
+                bind_to = p.bind_to,
+                tone = a.tone.clone().unwrap_or(fallback),
+                variant = look,
+                loading = a.busy_now(),
+                disabled = a.disabled_now(),
+                block = rx!(is_phone()),
+                leading_icon = a.icon,
+                test_id = a.test_id,
+            )
+        }
+    })
+}
+
 #[component]
 pub fn ActionBar(props: &ActionBarProps) -> Element {
     debug_assert!(
@@ -94,31 +122,12 @@ pub fn ActionBar(props: &ActionBarProps) -> Element {
         view(style = bar_style) {
             if let Some(a) = primary {
                 view(style = share(ActionBarSlotShare::Primary)) {
-                Button(
-                    label = a.label.clone(),
-                    on_click = a.on_press.clone(),
-                    tone = a.tone.clone().unwrap_or_else(|| tone::Primary.into()),
-                    loading = a.busy_now(),
-                    disabled = a.disabled_now(),
-                    block = rx!(is_phone()),
-                    leading_icon = a.icon,
-                    test_id = a.test_id,
-                )
+                    VerbTrigger(action = a.clone(), trigger = bar_verb(a.clone(), true))
                 }
             }
             for a in secondary.iter(), key = a.label.clone() {
                 view(style = share(ActionBarSlotShare::Other)) {
-                Button(
-                    label = a.label.clone(),
-                    on_click = a.on_press.clone(),
-                    tone = a.tone.clone().unwrap_or_else(|| tone::Neutral.into()),
-                    variant = variant::Outlined,
-                    loading = a.busy_now(),
-                    disabled = a.disabled_now(),
-                    block = rx!(is_phone()),
-                    leading_icon = a.icon,
-                    test_id = a.test_id,
-                )
+                    VerbTrigger(action = a.clone(), trigger = bar_verb(a.clone(), false))
                 }
             }
             // Last in the source, so the reversed row puts it first.

@@ -164,8 +164,8 @@ pub fn ActionMenuSurface(props: &ActionMenuSurfaceProps) -> Element {
     // closing the surface tears down the subtree that mounted the row,
     // and work an entry spawns there would die before its callback ran.
     let anchor = ScopeAlive::current();
-    let actions: Vec<Action> = props
-        .actions
+    // A menu verb among the entries lists the verbs it opens in its place.
+    let actions: Vec<Action> = Action::flatten(&props.actions)
         .iter()
         .map(|a| {
             let run = a.guarded_press();
@@ -188,6 +188,70 @@ pub fn ActionMenuSurface(props: &ActionMenuSurfaceProps) -> Element {
                     MenuEntry(action = a.clone())
                 }
             }
+        }
+    }
+}
+
+/// How a verb's button presses: what `on_click` does, the handle a menu
+/// anchors to, and when a press fires — see [`VerbTrigger`].
+#[derive(Clone)]
+pub(crate) struct VerbPress {
+    pub on_click: Rc<dyn Fn()>,
+    pub bind_to: Option<Ref<PressableHandle>>,
+    pub activation: PressActivation,
+}
+
+#[runtime_core::props]
+#[derive(IdealystSchema)]
+pub(crate) struct VerbTriggerProps {
+    /// The verb.
+    #[prop(static)]
+    pub action: Action,
+    /// Builds the verb's button from how it presses.
+    #[prop(static)]
+    pub trigger: Rc<dyn Fn(VerbPress) -> Element>,
+}
+
+impl Default for VerbTriggerProps {
+    fn default() -> Self {
+        Self { action: Action::default(), trigger: Rc::new(|_| ui! { view {} }) }
+    }
+}
+
+/// A verb drawn as a button: the caller's button, pressing as the verb
+/// does. A plain verb's button runs its handler. A [`menu`](Action::menu)
+/// verb's button opens its items anchored under it (an action sheet on a
+/// phone) — on press-down where the pointer is fine, like `ActionMenu`'s
+/// ⋮ — and sits beside the menu's surface with no gap, so the seat's
+/// spacing does not shift.
+///
+/// ```ignore
+/// VerbTrigger(action = a.clone(), trigger = Rc::new(move |p: VerbPress| ui! {
+///     Button(label = label.clone(), on_click = p.on_click, bind_to = p.bind_to, activation = p.activation)
+/// }))
+/// ```
+#[component]
+pub(crate) fn VerbTrigger(props: &VerbTriggerProps) -> Element {
+    let a = props.action.clone();
+    if !a.is_menu() {
+        return (props.trigger)(VerbPress {
+            on_click: a.on_press.clone(),
+            bind_to: None,
+            activation: PressActivation::Release,
+        });
+    }
+    let open = signal(false);
+    let target: Ref<PressableHandle> = Ref::new();
+    let button = (props.trigger)(VerbPress {
+        on_click: Rc::new(move || open.set(true)),
+        bind_to: Some(target),
+        activation: trigger_activation(None, runtime_core::primary_pointer().with_untracked(|p| *p)),
+    });
+    let items = a.items.clone();
+    ui! {
+        Stack(axis = StackAxis::Row, justify = StackJustify::Center, gap = StackGap::None) {
+            button
+            ActionMenuSurface(open = open, target = Some(AnchorTarget::from(target)), actions = items.clone())
         }
     }
 }

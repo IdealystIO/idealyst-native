@@ -28,6 +28,9 @@ pub struct Action {
     pub(crate) busy: Option<Reactive<bool>>,
     pub(crate) disabled: Option<Reactive<bool>>,
     pub(crate) test_id: Option<&'static str>,
+    /// The verbs a menu verb opens ([`Action::menu`]); empty for a verb
+    /// that runs its handler.
+    pub(crate) items: Vec<Action>,
 }
 
 impl Action {
@@ -43,7 +46,22 @@ impl Action {
             busy: None,
             disabled: None,
             test_id: None,
+            items: Vec::new(),
         }
+    }
+
+    /// A verb that opens a menu of other verbs instead of running one
+    /// handler: `Action::menu("Add", vec![Action::new("Unit", add_unit),
+    /// Action::new("Type", add_type)]).icon(PLUS).primary()`. Wherever it
+    /// is drawn as a button — a header's verb or primary, an action bar —
+    /// pressing it opens `items` anchored under it (a phone's action sheet
+    /// below `Sm`), on press-down with a mouse, trackpad or pen, so a drag
+    /// onto an entry and a release picks it. Folded into a menu itself (a
+    /// phone header's ⋮, an [`ActionMenu`](crate::ActionMenu)), its items
+    /// stand in its place.
+    pub fn menu(label: impl Into<String>, items: Vec<Action>) -> Self {
+        debug_assert!(!items.is_empty(), "Action::menu with no items opens an empty menu");
+        Self { items, ..Self::new(label, Rc::new(|| {})) }
     }
 
     /// The verb's glyph: drawn before the label, and ALONE where a
@@ -102,6 +120,29 @@ impl Action {
         &self.label
     }
 
+    /// The verbs a [`menu`](Self::menu) verb opens; empty for any other.
+    pub fn items(&self) -> &[Action] {
+        &self.items
+    }
+
+    pub(crate) fn is_menu(&self) -> bool {
+        !self.items.is_empty()
+    }
+
+    /// `actions` as a menu lists them: each menu verb replaced, in place,
+    /// by the verbs it opens.
+    pub(crate) fn flatten(actions: &[Action]) -> Vec<Action> {
+        let mut out = Vec::with_capacity(actions.len());
+        for a in actions {
+            if a.is_menu() {
+                out.extend(Action::flatten(&a.items));
+            } else {
+                out.push(a.clone());
+            }
+        }
+        out
+    }
+
     pub(crate) fn busy_now(&self) -> Reactive<bool> {
         self.busy.clone().unwrap_or(Reactive::Static(false))
     }
@@ -133,5 +174,24 @@ impl Default for Action {
     /// props struct's `Default` needs.
     fn default() -> Self {
         Self::new(String::new(), Rc::new(|| {}))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flatten_puts_a_menu_verbs_items_in_its_place() {
+        let noop: Rc<dyn Fn()> = Rc::new(|| {});
+        let actions = vec![
+            Action::new("A", noop.clone()),
+            Action::menu("Add", vec![Action::new("Unit", noop.clone()), Action::new("Type", noop.clone())]),
+            Action::new("Z", noop.clone()),
+        ];
+        let labels: Vec<String> = Action::flatten(&actions).iter().map(|a| a.label().to_string()).collect();
+        assert_eq!(labels, ["A", "Unit", "Type", "Z"]);
+        assert_eq!(actions[1].items().len(), 2);
+        assert!(!actions[0].is_menu() && actions[1].is_menu());
     }
 }

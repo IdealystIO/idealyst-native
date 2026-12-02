@@ -125,6 +125,64 @@ fn a_kept_verb_is_not_in_the_phone_menu() {
     assert!(!open.contains("\"Search\""), "the kept verb is not:\n{open}");
 }
 
+/// LumiTask #64: a header verb could run only one handler, so two creating
+/// verbs ("New type", "Add unit") could not become one "+ Add" with a menu.
+/// `Action::menu` opens its verbs under the button, wide or on a phone.
+#[test]
+fn regression_a_header_menu_verb_opens_its_verbs() {
+    for width in [PHONE, TABLET, DESKTOP] {
+        let ran = Rc::new(Cell::new(0));
+        let count = ran.clone();
+        let m = mount_at(width, move || {
+            let add_unit: Rc<dyn Fn()> = Rc::new(move || count.set(count.get() + 1));
+            ui! {
+                PageHeader(
+                    title = "Equipment".to_string(),
+                    actions = vec![
+                        Action::menu("Add", vec![Action::new("Unit", add_unit), Action::new("Type", noop())])
+                            .icon(GLYPH)
+                            .primary(),
+                    ],
+                )
+            }
+        });
+        let closed = m.log();
+        assert!(!closed.contains("\"Unit\""), "{width}: closed until pressed:\n{closed}");
+        // The header's only pressable is the primary.
+        (m.h.press_handler(0))();
+        m.h.flush();
+        let open = m.log();
+        assert!(open.contains("\"Unit\"") && open.contains("\"Type\""), "{width}: its verbs open:\n{open}");
+        assert_eq!(open.contains(SHEET_MARK), width == PHONE, "{width}: a sheet on a phone only:\n{open}");
+        m.h.press_labelled("Unit");
+        m.h.flush();
+        assert_eq!(ran.get(), 1, "{width}: an entry runs its verb");
+    }
+}
+
+/// Folded into a phone's ⋮, a menu verb's entries stand in its place.
+#[test]
+fn a_folded_menu_verb_lists_its_verbs_in_the_phone_menu() {
+    let m = mount_at(PHONE, || {
+        ui! {
+            PageHeader(
+                title = "Equipment".to_string(),
+                actions = vec![
+                    Action::new("Export", noop()),
+                    Action::menu("Import", vec![Action::new("From CSV", noop()), Action::new("From Excel", noop())]),
+                ],
+            )
+        }
+    });
+    let _ = m.log();
+    // No primary and no kept verbs: pressable 0 is the ⋮.
+    (m.h.press_handler(0))();
+    m.h.flush();
+    let open = m.log();
+    assert!(open.contains("\"From CSV\"") && open.contains("\"From Excel\""), "{open}");
+    assert!(!open.contains("\"Import\""), "the menu verb itself is not a row:\n{open}");
+}
+
 #[test]
 fn a_wide_header_labels_its_verbs_and_keeps_the_record_menu_anchored() {
     for width in [TABLET, DESKTOP] {

@@ -11,6 +11,7 @@ use runtime_core::{
 };
 
 use crate::blocks::StateMessage;
+use crate::overlay::{VerbPress, VerbTrigger};
 use crate::{Action, OptionalSlot, Slot};
 
 /// Where a list's load stands.
@@ -213,8 +214,22 @@ pub fn ListStates(props: &ListStatesProps) -> Element {
             }
             Shown::Blank => {
                 {
-                    let action = blank.action.clone().map(|a| ui! {
-                        Button(label = a.label.clone(), on_click = a.on_press.clone(), leading_icon = a.icon, test_id = a.test_id)
+                    let action = blank.action.clone().map(|a| {
+                        let verb = a.clone();
+                        let trigger: Rc<dyn Fn(VerbPress) -> Element> = Rc::new(move |p: VerbPress| {
+                            let a = verb.clone();
+                            ui! {
+                                Button(
+                                    label = a.label.clone(),
+                                    on_click = p.on_click.clone(),
+                                    activation = p.activation,
+                                    bind_to = p.bind_to,
+                                    leading_icon = a.icon,
+                                    test_id = a.test_id,
+                                )
+                            }
+                        });
+                        ui! { VerbTrigger(action = a, trigger = trigger) }
                     });
                     ui! {
                         StateMessage(

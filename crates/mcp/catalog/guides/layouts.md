@@ -563,6 +563,16 @@ Dialog(
   makes it full-width in the sheet and label-wide in the card.
 - `ActionMenuSurface` is the menu without its trigger, for a right-click
   or a long press.
+- `ActionMenu`'s ⋮ opens as the pointer goes down with a mouse, trackpad
+  or pen (press, drag to an entry, release), and on release with a finger.
+  `activation = Some(PressActivation::…)` picks one everywhere.
+- A verb that opens a menu of verbs is `Action::menu("Add",
+  vec![Action::new("Unit", add_unit), Action::new("Type", add_type)])`.
+  Anywhere a verb is a button (a `PageHeader`'s actions or primary, an
+  `ActionBar`) it opens its verbs under the button, as an action sheet on
+  a phone. Folded into a ⋮, its verbs stand in its place. Do not anchor
+  your own `Menu` to a header button: the header never hands out its
+  buttons.
 - `Sheet` with `SheetActionRow` (does something and closes),
   `SheetCheckRow` (toggles and stays), `SheetPickRow` (one of a set: a
   check at the end of the chosen row) and `SheetPushRow` (pushes a pane)

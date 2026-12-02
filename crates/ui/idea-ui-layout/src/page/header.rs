@@ -13,7 +13,7 @@ use runtime_core::{
     FlexDirection, IdealystSchema, IntoElement, Length, Platform, Reactive, StyleApplication,
 };
 
-use crate::overlay::ActionMenu;
+use crate::overlay::{ActionMenu, VerbPress, VerbTrigger};
 use crate::width::is_phone;
 use crate::{Action, OptionalSlot};
 use crate::LayoutTheme;
@@ -493,16 +493,7 @@ fn WideVerbs(props: &WideVerbsProps) -> Element {
     ui! {
         view(style = HeaderVerbs()) {
             for a in others.iter(), key = a.label.clone() {
-                Button(
-                    label = a.label.clone(),
-                    on_click = a.on_press.clone(),
-                    tone = a.tone.clone().unwrap_or_else(|| tone::Neutral.into()),
-                    variant = variant::Outlined,
-                    loading = a.busy_now(),
-                    disabled = a.disabled_now(),
-                    leading_icon = a.icon,
-                    test_id = a.test_id,
-                )
+                VerbTrigger(action = a.clone(), trigger = outlined_verb(a.clone()))
             }
             if let Some(a) = primary.clone() {
                 HeaderPrimary(action = a, compact = false)
@@ -546,18 +537,47 @@ struct HeaderKeptProps {
 #[component]
 fn HeaderKept(props: &HeaderKeptProps) -> Element {
     let a = props.action.clone();
-    ui! {
-        IconButton(
-            icon = a.icon,
-            on_click = a.on_press.clone(),
-            tone = a.tone.clone().unwrap_or_else(|| tone::Neutral.into()),
-            variant = variant::Ghost,
-            size = IconButtonSize::Md,
-            disabled = a.disabled_now(),
-            label = Some(a.label.clone()),
-            test_id = a.test_id,
-        )
-    }
+    let verb = a.clone();
+    let trigger: Rc<dyn Fn(VerbPress) -> Element> = Rc::new(move |p: VerbPress| {
+        let a = verb.clone();
+        ui! {
+            IconButton(
+                icon = a.icon,
+                on_click = p.on_click.clone(),
+                activation = p.activation,
+                bind_to = p.bind_to,
+                tone = a.tone.clone().unwrap_or_else(|| tone::Neutral.into()),
+                variant = variant::Ghost,
+                size = IconButtonSize::Md,
+                disabled = a.disabled_now(),
+                label = Some(a.label.clone()),
+                test_id = a.test_id,
+            )
+        }
+    });
+    ui! { VerbTrigger(action = a, trigger = trigger) }
+}
+
+/// A labelled, outlined verb button — a wide header's other verbs — pressing
+/// as [`VerbTrigger`] says.
+fn outlined_verb(a: Action) -> Rc<dyn Fn(VerbPress) -> Element> {
+    Rc::new(move |p: VerbPress| {
+        let a = a.clone();
+        ui! {
+            Button(
+                label = a.label.clone(),
+                on_click = p.on_click.clone(),
+                activation = p.activation,
+                bind_to = p.bind_to,
+                tone = a.tone.clone().unwrap_or_else(|| tone::Neutral.into()),
+                variant = variant::Outlined,
+                loading = a.busy_now(),
+                disabled = a.disabled_now(),
+                leading_icon = a.icon,
+                test_id = a.test_id,
+            )
+        }
+    })
 }
 
 #[runtime_core::props]
@@ -580,32 +600,42 @@ struct HeaderPrimaryProps {
 #[component]
 fn HeaderPrimary(props: &HeaderPrimaryProps) -> Element {
     let a = props.action.clone();
-    let tone = a.tone.clone().unwrap_or_else(|| tone::Primary.into());
-    match (props.compact, a.icon) {
-        (true, Some(glyph)) => ui! {
-            IconButton(
-                icon = Some(glyph),
-                on_click = a.on_press.clone(),
-                tone = tone,
-                variant = variant::Filled,
-                size = IconButtonSize::Md,
-                disabled = a.disabled_now(),
-                label = Some(a.label.clone()),
-                test_id = a.test_id,
-            )
-        },
-        _ => ui! {
-            Button(
-                label = a.label.clone(),
-                on_click = a.on_press.clone(),
-                tone = tone,
-                loading = a.busy_now(),
-                disabled = a.disabled_now(),
-                leading_icon = a.icon,
-                test_id = a.test_id,
-            )
-        },
-    }
+    let compact = props.compact;
+    let verb = a.clone();
+    let trigger: Rc<dyn Fn(VerbPress) -> Element> = Rc::new(move |p: VerbPress| {
+        let a = verb.clone();
+        let tone = a.tone.clone().unwrap_or_else(|| tone::Primary.into());
+        match (compact, a.icon) {
+            (true, Some(glyph)) => ui! {
+                IconButton(
+                    icon = Some(glyph),
+                    on_click = p.on_click.clone(),
+                    activation = p.activation,
+                    bind_to = p.bind_to,
+                    tone = tone,
+                    variant = variant::Filled,
+                    size = IconButtonSize::Md,
+                    disabled = a.disabled_now(),
+                    label = Some(a.label.clone()),
+                    test_id = a.test_id,
+                )
+            },
+            _ => ui! {
+                Button(
+                    label = a.label.clone(),
+                    on_click = p.on_click.clone(),
+                    activation = p.activation,
+                    bind_to = p.bind_to,
+                    tone = tone,
+                    loading = a.busy_now(),
+                    disabled = a.disabled_now(),
+                    leading_icon = a.icon,
+                    test_id = a.test_id,
+                )
+            },
+        }
+    });
+    ui! { VerbTrigger(action = a, trigger = trigger) }
 }
 
 stylesheet! {

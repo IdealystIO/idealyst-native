@@ -41,6 +41,7 @@ mod drill_sheet;
 mod rows;
 
 pub use action_menu::{ActionMenu, ActionMenuProps, ActionMenuSurface, ActionMenuSurfaceProps};
+pub(crate) use action_menu::{VerbPress, VerbTrigger};
 pub use adaptive_popover::{AdaptivePopover, AdaptivePopoverProps};
 pub use dialog::{Dialog, DialogProps, DIALOG_WIDTH};
 pub use dialog_footer::{DialogFooter, DialogFooterProps};

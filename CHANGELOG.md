@@ -1557,6 +1557,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **A header verb can open a menu of verbs** (`idea-ui-layout` minor). `Action::menu(label,
+  items)` is a verb whose press opens `items` instead of running one handler:
+  `Action::menu("Add", vec![Action::new("Unit", …), Action::new("Type", …)]).icon(PLUS).primary()`.
+  Wherever a verb is drawn as a button (a `PageHeader`'s verbs and primary, including a phone's
+  glyph, an `ActionBar`, a `ListStates` blank action) it opens the items anchored under it, as an
+  action sheet below `Sm`, on press-down with a fine pointer. Folded into a menu (a phone header's
+  ⋮, an `ActionMenu`), its items stand in its place. `Action::items()` reads them.
+
 - **A ⋮ menu opens as the pointer goes down** (`idea-ui` minor, `idea-ui-layout` minor).
   `IconButton` takes `activation`, as `Button` does: `PressActivation::Down` fires `on_click` as
   the primary pointer goes down. `ActionMenu`'s trigger uses it where the primary pointer is a
