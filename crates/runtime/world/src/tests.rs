@@ -299,6 +299,33 @@ fn ambient_api_requires_a_world() {
     let _ = signal(0);
 }
 
+/// The panic an app author sees when an event handler creates state
+/// (idealyst#35: a `MenuItem`'s `on_select` creating option signals). It
+/// names the function that was called and says where the state belongs,
+/// rather than only that no world was entered.
+fn outside_world_panic(f: impl FnOnce() + std::panic::UnwindSafe) -> String {
+    let err = std::panic::catch_unwind(f).expect_err("no world is entered, so this panics");
+    err.downcast_ref::<String>().cloned().expect("a formatted panic message")
+}
+
+#[test]
+fn regression_creating_state_outside_a_build_names_the_call_and_the_fix() {
+    for (what, call) in [
+        ("signal()", Box::new(|| drop(signal(0))) as Box<dyn FnOnce() + std::panic::UnwindSafe>),
+        ("effect()", Box::new(|| drop(effect(|| {})))),
+        ("provide()", Box::new(|| provide(1u8))),
+        ("inject()", Box::new(|| drop(inject::<u8>()))),
+    ] {
+        let msg = outside_world_panic(call);
+        assert!(
+            msg.starts_with(&format!("idealyst[created-outside-build] {what} called outside World::enter")),
+            "{what}: {msg}"
+        );
+        assert!(msg.contains("event handler"), "{what}: names the usual cause: {msg}");
+        assert!(msg.contains("component body"), "{what}: names the fix: {msg}");
+    }
+}
+
 // ============================================================================
 // Cleanups: both styles, ordering, drop
 // ============================================================================

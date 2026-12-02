@@ -195,17 +195,39 @@ pub(crate) fn try_ambient() -> Option<Rc<WorldArena>> {
     .flatten()
 }
 
-pub(crate) fn with_ambient<R>(f: impl FnOnce(&Rc<WorldArena>) -> R) -> R {
+/// Run `f` against the ambient world, or panic with
+/// [`outside_world_message`] naming `what` (`"signal()"`, `"inject()"`, …)
+/// when no world is entered.
+pub(crate) fn with_ambient<R>(what: &str, f: impl FnOnce(&Rc<WorldArena>) -> R) -> R {
     let arena = TLS.with(|t| {
         let t = t.borrow();
         t.enter_stack.last().and_then(|&id| t.lookup(id))
     });
     match arena {
         Some(arena) => f(&arena),
-        None => panic!(
-            "signal()/effect() called outside World::enter — components must run inside a reactive context"
-        ),
+        None => panic!("{}", outside_world_message(what)),
     }
+}
+
+/// The panic for creating reactive state, or injecting context, with no
+/// world entered. Almost always a call from an event handler or another
+/// callback (a timer, a task, a platform listener): those run outside any
+/// build, so there is nothing to own what they would create, and entering
+/// a world for them would only turn the panic into a leak. The message
+/// says that and names the fix, because the bare fact ("outside
+/// World::enter") does not tell an app author what they did. Keeps the
+/// phrase "called outside World::enter", which tests and docs match on.
+pub(crate) fn outside_world_message(what: &str) -> String {
+    format!(
+        "idealyst[created-outside-build] {what} called outside World::enter: reactive state can only \
+         be created while a component builds. This is usually a call in an event handler or \
+         another callback (on_click, on_select, on_key, a timer, an async task), which runs \
+         after the build with nothing to own what it creates. Create the state in the \
+         component body and set it from the callback (`let items = signal(Vec::new())` in the \
+         body, `items.set(…)` in the handler); per-item state belongs in the component that \
+         renders the item. For inject(), inject in the body and move the value into the \
+         callback. The `create-in-handler` lint flags the direct cases."
+    )
 }
 
 
@@ -839,7 +861,7 @@ fn reconcile_deps(arena: &WorldArena, data: &EffectData, new_deps: Vec<(u32, u32
 /// Push `value` into the ambient world's context and return its entry id,
 /// which is what an owning scope later retracts.
 pub(crate) fn push_context(key: CtxKey, value: Box<dyn Any>) -> (WorldId, CtxKey, u64) {
-    with_ambient(|arena| {
+    with_ambient("provide()", |arena| {
         let id = arena.next_ctx_id.get();
         arena.next_ctx_id.set(id.wrapping_add(1));
         arena
@@ -1430,7 +1452,7 @@ impl Engine for Native {
             (arena.id, slot, gen, collected)
         };
         match world {
-            None => with_ambient(create),
+            None => with_ambient("signal()", create),
             Some(world) => match arena_of(world) {
                 Some(arena) => create(&arena),
                 None => panic!("runtime-world: signal created in a dead world {world}"),
@@ -1508,7 +1530,7 @@ impl Engine for Native {
             (arena.id, slot, gen)
         };
         match world {
-            None => with_ambient(create),
+            None => with_ambient("effect()", create),
             Some(world) => match arena_of(world) {
                 Some(arena) => create(&arena),
                 None => panic!("runtime-world: effect created in a dead world {world}"),
@@ -1567,6 +1589,6 @@ impl Engine for Native {
     }
     #[inline]
     fn ctx_inject<R>(key: TypeId, f: impl FnOnce(&dyn Any) -> R) -> Option<R> {
-        with_ambient(|arena| context_top(arena, CtxKey::Type(key), f))
+        with_ambient("inject()", |arena| context_top(arena, CtxKey::Type(key), f))
     }
 }

@@ -408,7 +408,7 @@ fn resolve(world: Option<WorldId>, what: &str) -> Option<Rc<WorldArena>> {
     };
     if arena.is_none() {
         fault(match world {
-            None => format!("{what}() called outside World::enter — components must run inside a reactive context"),
+            None => native::outside_world_message(&format!("{what}()")),
             Some(world) => format!("runtime-world: {what} created in a dead world {world}"),
         });
     }
