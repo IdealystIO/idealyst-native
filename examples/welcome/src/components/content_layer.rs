@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use runtime_core::{
+use idealyst::{
     component, ui, AlignItems, FlexDirection, JustifyContent, Position, Element, StyleRules,
     StyleSheet,
 };

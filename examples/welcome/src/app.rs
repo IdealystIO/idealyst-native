@@ -3,7 +3,7 @@
 //! creates every ref + wires the animations; this function just
 //! lays out the tree.
 
-use runtime_core::{ui, Element};
+use idealyst::{ui, Element};
 
 use crate::components::content_layer::ContentLayer;
 use crate::components::page::page_sheet;

@@ -267,16 +267,10 @@ fn project_cargo_toml(
     bundle_id: &str,
     source: &FrameworkSource,
 ) -> String {
-    // The author surface: `runtime-core` is what the project aliases
-    // to `runtime_core` at its crate root, `runtime-vocabulary` is where
-    // the `ui!` emission's absolute `::runtime_vocabulary::glue::…`
-    // paths land, and `runtime-scene` carries the `Registry` the
-    // registration seam is generic over. Mirrors
-    // `examples/welcome/Cargo.toml` — the scaffold's source of truth.
+    // `idealyst` is the one framework dependency: platform surface and
+    // author surface both. Mirrors `examples/welcome/Cargo.toml`, the
+    // scaffold's source of truth.
     let idealyst_dep = source.dep("crates/idealyst", &[]);
-    let runtime_core_dep = source.dep("crates/runtime/core", &[]);
-    let vocab_dep = source.dep("crates/runtime/vocabulary", &[]);
-    let scene_dep = source.dep("crates/runtime/scene", &[]);
     let dev_server_dep = source.dep("crates/dev/server", &[]);
 
     format!(
@@ -318,19 +312,13 @@ sidecar = ["dep:dev-server"]
 dev-session = ["idealyst/dev", "idealyst/hot-reload", "idealyst/hydrate", "idealyst/robot", "idealyst/runtime-server", "idealyst/ui-overlay"]
 
 [dependencies]
-# The platform surface, used by `src/main.rs` only. It carries whatever
-# the target needs — `backend-web` (on the framework's own web-glue,
-# no wasm-bindgen) on wasm, a native shell otherwise — so this manifest names no backend directly
-# and `cargo build` alone produces a runnable artifact.
+# The one framework dependency. It is the platform surface (`src/main.rs`'s
+# `idealyst::entry!`, carrying whatever the target needs: backend-web on
+# wasm, a native shell otherwise, so this manifest names no backend) and the
+# author surface (`use idealyst::{{component, signal, ui, Element, …}}` in
+# `src/`). The framework macros see that this crate depends on `idealyst`
+# alone and root their output at `::idealyst::__private`.
 idealyst = {idealyst_dep}
-# The author surface. `runtime-core` is the crate this project aliases
-# to `runtime_core` at its root (see src/lib.rs). `runtime-vocabulary` is
-# needed because the `ui!` emission spells absolute
-# `::runtime_vocabulary::glue::…` paths, and `runtime-scene` because
-# `register_scene_extensions` is generic over the scene `Registry` host.
-runtime-core = {runtime_core_dep}
-runtime-vocabulary = {vocab_dep}
-runtime-scene = {scene_dep}
 # Recorder backend for the runtime-server sidecar wrapper. Optional —
 # pulled in only by the `sidecar` feature (host-side sidecar build);
 # never compiled for device/web targets.
@@ -362,9 +350,6 @@ version   = "0.0.1"
 targets   = ["web"]
 "##,
         idealyst_dep = idealyst_dep,
-        runtime_core_dep = runtime_core_dep,
-        vocab_dep = vocab_dep,
-        scene_dep = scene_dep,
         dev_server_dep_opt = optional_dep(&dev_server_dep),
     )
 }

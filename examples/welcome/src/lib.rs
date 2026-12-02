@@ -43,8 +43,8 @@ pub fn register_scene_extensions_recorder(_registry: &mut dev_server::newcore::S
 //
 // Registration is mandatory for anything the tree renders: an
 // unregistered payload panics at realize.
-pub fn register_scene_extensions<H: runtime_scene::Host>(
-    _registry: &mut runtime_scene::Registry<H>,
+pub fn register_scene_extensions<H: idealyst::scene::Host>(
+    _registry: &mut idealyst::scene::Registry<H>,
 ) {
 }
 
@@ -53,6 +53,6 @@ pub fn register_scene_extensions<H: runtime_scene::Host>(
 // crates/tools/build/android). `app()` already returns the scene
 // `Element`, so this is a plain re-export shim with the conventional
 // name.
-pub fn scene_app() -> runtime_core::Element {
+pub fn scene_app() -> idealyst::Element {
     app()
 }

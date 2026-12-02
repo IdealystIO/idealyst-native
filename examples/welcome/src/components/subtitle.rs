@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use runtime_core::{
+use idealyst::{
     component, ui, AlignItems, FlexDirection, FontWeight, Element, StyleRules, StyleSheet,
     TextAlign, Tokenized,
 };
@@ -29,7 +29,7 @@ pub fn Subtitle(props: &SubtitleProps) -> Element {
     let text = text_sheet();
     let label = format!(
         "Your {} app starts here.",
-        runtime_core::platform().canonical(),
+        idealyst::platform().canonical(),
     );
     ui! {
         view(style = wrapper) {

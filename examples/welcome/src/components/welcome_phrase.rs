@@ -6,7 +6,7 @@
 
 use std::rc::Rc;
 
-use runtime_core::{
+use idealyst::{
     component, ui, AlignItems, FlexDirection, FontWeight, Element, StyleRules, StyleSheet,
     TextAlign, Tokenized,
 };

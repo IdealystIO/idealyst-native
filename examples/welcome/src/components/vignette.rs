@@ -8,7 +8,7 @@
 
 use std::rc::Rc;
 
-use runtime_core::{
+use idealyst::{
     component, ui, Color, Gradient, GradientKind, GradientStop, Position, Element, StyleRules,
     StyleSheet, Tokenized,
 };

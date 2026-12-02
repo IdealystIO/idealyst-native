@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use runtime_core::{Color, Length, StyleRules, StyleSheet, Tokenized};
+use idealyst::{Color, Length, StyleRules, StyleSheet, Tokenized};
 
 /// A named static sheet. The identity feeds `premint_as`, so every
 /// welcome style ships as build-time CSS under `--premint` instead of
