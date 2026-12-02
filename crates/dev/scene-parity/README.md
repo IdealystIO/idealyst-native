@@ -387,6 +387,19 @@ same override machinery). ONE new full-op divergence:
    about the content itself moves.
    *Pinned by:* the same two overrides as #8.
 
+10. **Text fields report their focus (post-freeze behaviour).** Every
+    `text_input` registers a focus handler right after it is created
+    (`set_text_input_focus_handler`, `e303812ae`), and every `text_area`
+    one through the general focus hook (`install_focus_handler`,
+    `710953fb2`). That is how `text_entry_focused()` knows a field holds
+    keyboard focus, so a bare-key shortcut stands down while the user
+    types; the walker had no such report. The op stream gains that one
+    line per field, between the field's `create_*` and its first write;
+    node ids and every other op are unchanged.
+    *Pinned by:* `goldens_full_newcore/full_prop_updates.spliced.golden`
+    (one `text_input`) and `full_static_kitchen_sink.spliced.golden` (one
+    `text_input`, one `text_area`).
+
    All the pairs above are the closed `FULL_NEWCORE_OVERRIDES` set.
 
 ### Known walker-shape facts the full-op goldens pin (worth naming)

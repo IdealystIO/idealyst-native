@@ -170,6 +170,11 @@ pub const FULL_NEWCORE_OVERRIDES: &[(&str, Mode)] = &[
     // insert under the backdrop pressable, later node ids shift by one.
     // (`full_overlay_toggle` is already listed above for #5.)
     ("full_overlay_static", Mode::Spliced),
+    // Divergence #10: every text input registers a focus handler
+    // (`set_text_input_focus_handler`) right after it is created, so
+    // `text_entry_focused()` knows when a field holds focus.
+    ("full_prop_updates", Mode::Spliced),
+    ("full_static_kitchen_sink", Mode::Spliced),
 ];
 
 fn override_path(name: &str, mode: Mode) -> PathBuf {

@@ -1,0 +1,51 @@
+# scene-parity FULL-OP NEW-CORE override — scenario `full_prop_updates`, mode `spliced`
+#
+# Sanctioned divergences only (README + the FULL_NEWCORE_OVERRIDES
+# docs): teardown release interleaving (#5, old LIFO vs new
+# creation-order effect free — same release SET, only the order
+# within teardown windows); where noted, cross-effect firing order
+# across sibling effects (#3); and, for the presence pairs, the
+# Dyn-driver + retire-hook re-expression (#6 — hole structural
+# path, retire-owned detach; identical apply_presence sequence);
+# and post-freeze fixes to a SHARED runtime-shared rule constant
+# (#7 — apply_style payload fields only, op stream unchanged;
+# each instance is listed in the README).
+# Regenerate: UPDATE_NEWCORE_GOLDENS=1 cargo test -p scene-parity
+
+== mount ==
+create n0 view
+create n1 toggle false on_change=<fn>
+update_toggle_value n1 false
+insert n0 <- n1
+create n2 slider 0 [0,1] step=none on_change=<fn>
+update_slider_value n2 0
+insert n0 <- n2
+create n3 image src="a.png" alt=none
+update_image_src n3 "a.png"
+insert n0 <- n3
+create n4 text_input "" placeholder=none secure=false on_change=<fn> on_key_down=none on_blur=none
+set_text_input_focus_handler n4
+update_text_input_value n4 ""
+update_text_input_secure n4 false
+insert n0 <- n4
+create n5 button "Start" on_click=<fn>
+update_button_label n5 "Start"
+insert n0 <- n5
+
+== toggle checked = true ==
+update_toggle_value n1 true
+
+== slider value = 0.7 ==
+update_slider_value n2 0.7
+
+== image src = b.png ==
+update_image_src n3 "b.png"
+
+== input value = 'abc' ==
+update_text_input_value n4 "abc"
+
+== input secure = true ==
+update_text_input_secure n4 true
+
+== button label = 'Stop' ==
+update_button_label n5 "Stop"
