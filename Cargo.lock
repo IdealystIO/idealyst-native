@@ -6609,6 +6609,7 @@ dependencies = [
  "idealyst-macros",
  "lol_alloc",
  "runtime-core",
+ "runtime-macros",
  "runtime-scene",
  "runtime-tls",
  "runtime-vocabulary",

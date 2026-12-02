@@ -76,6 +76,15 @@ hot-reload = ["runtime-core/hot-reload", "backend-web/hot-reload"]
 # needs the machinery compiled in.
 hydrate = ["backend-web/hydrate"]
 
+# Fail the build on a public component or prop without a doc comment.
+# The check lives in the macro crate, which is why this forwards there.
+strict-docs = ["runtime-macros/strict-docs"]
+
+# Host `#[component(remote)]` bodies streamed from a server (`remote`), or
+# run them in-process as native code to measure against (`remote-inline`).
+remote = ["runtime-vocabulary/remote"]
+remote-inline = ["runtime-vocabulary/remote-inline"]
+
 # --- Allocator --------------------------------------------------------
 #
 # There is deliberately NO allocator feature here. The wasm global
@@ -109,6 +118,9 @@ runtime-scene = { workspace = true }
 # Named by macro output in an app that depends only on idealyst
 # (`__private`, see src/lib.rs).
 runtime-world = { workspace = true }
+# Only so `strict-docs` can forward to it; app code reaches the macros
+# through `runtime_core`'s re-exports.
+runtime-macros = { workspace = true }
 
 # --- Web --------------------------------------------------------------
 [target.'cfg(target_arch = "wasm32")'.dependencies]

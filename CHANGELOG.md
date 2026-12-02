@@ -1573,7 +1573,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   of `::runtime_vocabulary`. Nothing existing changes: a crate that lists the runtime crates (every
   app so far, the framework's crates, idea-ui, the SDKs) keeps the paths it had, and its
   `runtime_core::` imports keep working. `idealyst new` now scaffolds the one-dependency form.
-  idea-ui and the other SDKs stay separate dependencies.
+  The vocabulary paths app code names outside `ui!` come through too: `idealyst::{caps, prims,
+  style_attach, escape_dismiss, builders, robot, robot_fn}`, the `portal` / `overlay` /
+  `anchored_overlay` builders and the `robot_only!` / `robot_select!` macros; and `idealyst`
+  forwards the `strict-docs`, `remote` and `remote-inline` features, so an app turns them on
+  without naming `runtime-macros` or `runtime-vocabulary`. idea-ui and the other SDKs stay
+  separate dependencies.
 - **A virtualized table takes hover, per-column styles, header content and folded rows**
   (`idea-ui` minor). `VirtualRows` gains `highlight_on_hover()` (the row hover tint without
   `on_row_click`), `hovered_row(signal)` (the app's signal holds the row under the pointer, for a

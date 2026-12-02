@@ -102,6 +102,23 @@ pub use runtime_vocabulary;
 #[doc(inline)]
 pub use runtime_core::*;
 
+/// Vocabulary modules app code names by path, outside `ui!`: the
+/// capability traits an extension's mount handler bounds its host on
+/// (`H: caps::TextOps`), the primitive payloads (`prims::StackNav`), the
+/// style attach engine that handler calls, the escape-to-dismiss stack,
+/// and the Robot test seams
+/// (`robot::is_test_driven()`, `robot_fn::register`), which are inert
+/// unless the app is built with `robot`.
+pub use runtime_vocabulary::{builders, caps, escape_dismiss, prims, robot, robot_fn, style_attach};
+
+/// The builders written as plain calls rather than `ui!` tags: a portal
+/// or overlay is often made in a handler and mounted later.
+pub use runtime_vocabulary::{anchored_overlay, overlay, portal};
+
+/// Items compiled only into a Robot-driven build (`robot_only!`), or one
+/// set or the other (`robot_select!`).
+pub use runtime_vocabulary::{robot_only, robot_select};
+
 /// The scene model an app names when it registers extensions:
 /// `register_scene_extensions<H: Host>(registry: &mut Registry<H>)`.
 pub mod scene {

@@ -122,7 +122,10 @@ pub(crate) fn root_for_manifest(text: &str) -> Root {
 
 /// Rewrite absolute `::runtime_core` path heads to
 /// `::runtime_vocabulary::glue` throughout `stream` (recursing into
-/// groups), preserving spans. [`retarget_to`] with [`Root::Vocabulary`].
+/// groups), preserving spans. [`retarget_to`] with [`Root::Vocabulary`];
+/// the macros call `retarget_to` with the crate's own root, so only the
+/// tests pin this fixed one.
+#[cfg(test)]
 pub(crate) fn retarget(stream: TokenStream2) -> TokenStream2 {
     retarget_to(stream, &Root::Vocabulary)
 }
