@@ -189,6 +189,11 @@ pub struct TableColumn {
     /// width map — is its floor, not a fixed width, so it keeps filling
     /// (on a virtualized table too).
     /// Lays the table out as grid columns.
+    ///
+    /// With no fill column, when every column that is neither frozen nor
+    /// an icon column has a width, those columns share the spare width in
+    /// proportion to their widths, and frozen and icon columns (the
+    /// actions column) keep theirs.
     pub fill: bool,
     /// Draw a drag handle on the header cell's trailing edge, revealed
     /// while the header cell is hovered: dragging it resizes the whole
@@ -528,6 +533,9 @@ pub(super) struct ColumnModel {
     cols: Vec<TableColumn>,
     widths: Signal<ColumnWidths>,
     sizes: Vec<ColWidth>,
+    /// Each column's share of the spare width (a grid `fr`), or `None` for
+    /// a column that keeps its size — see [`spare_width_shares`].
+    grow: Vec<Option<f32>>,
     /// Width of the frozen columns the table added before the author's —
     /// live while the leading edge inset is.
     lead_pin: Reactive<f32>,
@@ -538,6 +546,34 @@ pub(super) struct ColumnModel {
 struct Geometry {
     live: bool,
     rules: Rc<dyn Fn() -> runtime_core::StyleRules>,
+}
+
+/// Which columns take the spare width when the table is wider than its
+/// columns, and in what shares (grid `fr`).
+///
+/// With a `fill` column, the fill columns take it, a share each. Without
+/// one, when every column that is neither frozen nor an icon column has a
+/// width, those columns take it in proportion to their widths. A browser's
+/// auto table would otherwise share it among EVERY column, since `width`
+/// and `max-width` on a table cell are only hints there: the 52px actions
+/// column grew to 105px in a 1280px table and its menu buttons left the
+/// band's. Frozen and icon columns keep their widths. A column sized by its
+/// content leaves the auto table to give it the spare width, as before.
+fn spare_width_shares(cols: &[TableColumn], widths: Signal<ColumnWidths>) -> Vec<Option<f32>> {
+    if cols.iter().any(|c| c.fill) {
+        return cols.iter().map(|c| c.fill.then_some(1.0)).collect();
+    }
+    let grows = |c: &TableColumn| c.pinned.is_none() && c.padding != CellPadding::Icon;
+    // Read once, untracked: the shares are fixed when the table builds (a
+    // resize moves a growing column's floor, not its share).
+    let widths: Vec<Option<f32>> =
+        cols.iter().map(|c| widths.with_untracked(|w| w.get(&c.id).copied()).or(c.width)).collect();
+    let all_sized = cols.iter().zip(&widths).filter(|(c, _)| grows(c)).all(|(_, w)| w.is_some());
+    let any = cols.iter().any(grows);
+    cols.iter()
+        .zip(&widths)
+        .map(|(c, w)| (all_sized && any && grows(c)).then(|| w.unwrap_or(1.0).max(1.0)))
+        .collect()
 }
 
 impl ColumnModel {
@@ -555,8 +591,9 @@ impl ColumnModel {
                     ColWidth::Static(widths.with_untracked(|w| w.get(&id).copied()).or(c.width))
                 }
             })
-            .collect();
-        ColumnModel { cols, widths, sizes, lead_pin }
+            .collect::<Vec<ColWidth>>();
+        let grow = spare_width_shares(&cols, widths);
+        ColumnModel { cols, widths, sizes, grow, lead_pin }
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -568,15 +605,16 @@ impl ColumnModel {
         self.cols
             .iter()
             .zip(&self.sizes)
-            .map(|(c, size)| {
-                let (size, min, max, fill) = (*size, c.min_width, c.max_width, c.fill);
+            .zip(&self.grow)
+            .map(|((c, size), grow)| {
+                let (size, min, max, grow) = (*size, c.min_width, c.max_width, *grow);
                 Some(table::ColumnSpec::live(move || {
                     let w = size.get();
-                    if fill {
-                        // A fill column keeps filling: a dragged width
+                    if let Some(share) = grow {
+                        // A growing column keeps growing: a dragged width
                         // becomes its floor, not a fixed track that would
                         // leave the spare width nowhere to go.
-                        table::ColumnTrack { width: None, min_width: w.or(min), max_width: max, flex: Some(1.0) }
+                        table::ColumnTrack { width: None, min_width: w.or(min), max_width: max, flex: Some(share) }
                     } else {
                         table::ColumnTrack { width: w, min_width: min, max_width: max, flex: None }
                     }
@@ -654,7 +692,7 @@ impl ColumnModel {
             return None;
         }
         let live = (has_size && size.is_live()) || before.iter().any(ColWidth::is_live) || !lead.is_static();
-        let (pin, fill, min) = (col.pinned, col.fill, col.min_width);
+        let (pin, fill, min) = (col.pinned, self.grow[i].is_some(), col.min_width);
         let rules = move || {
             let px = |v: f32| Tokenized::Literal(Length::Px(v));
             let w = size.get();
@@ -667,8 +705,11 @@ impl ColumnModel {
             };
             StyleRules {
                 // An EXACT column: `width` alone is only a floor in a
-                // browser's auto table; `max-width` at the same value is
-                // what holds it.
+                // browser's auto table, so `max-width` caps it. Neither
+                // holds a column when every column has a width and the
+                // table is wider than their sum — the browser then shares
+                // the spare width among them all; `spare_width_shares`
+                // keeps that case out of the auto table.
                 width: width.map(px),
                 max_width: width.map(px),
                 min_width: min_width.map(px),

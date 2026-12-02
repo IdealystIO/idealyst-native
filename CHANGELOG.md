@@ -4283,6 +4283,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   beneath it; a band is one spanning cell with no frozen cell, so the line broke at every band.
   The band's bar now draws both edges at the frozen blocks' widths, across the row's full height,
   from the same scroll state (`band_edge` slot).
+- **A table's actions column keeps its width when no column fills** (`idea-ui` patch). With every
+  column given a width and none `fill`, a table wider than its columns stayed a browser auto table,
+  which shares the spare width among every column: the 52px actions column grew to 105px in a 1280px
+  table, and its menu buttons left a group band's. The unfrozen, non-icon columns now share the spare
+  width in proportion to their widths, and frozen and icon columns keep theirs. A table with a
+  content-sized column is unchanged.
 - **A typeface's text falls back to its own generic family on web, not the browser's serif**
   (`css` patch, `backend-web` patch, `backend-ssr` patch). A `Typeface`'s `font-family` named only
   its family and its `@font-face` rules left `font-display` at the browser's default, so until a

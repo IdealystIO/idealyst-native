@@ -557,6 +557,10 @@ fn cell_app(cell: Element) -> runtime_core::StyleApplication {
     }
 }
 
+fn rules_of_ref(cell: &Element) -> Rc<StyleRules> {
+    runtime_core::resolve_style(&table::cell_application(cell).expect("a styled cell"))
+}
+
 fn rules_of(cell: Element) -> Rc<StyleRules> {
     runtime_core::resolve_style(&cell_app(cell))
 }
@@ -2145,6 +2149,67 @@ fn column_model_fill_column_lays_the_table_out_as_tracks() {
                 TrackSize::Minmax(Box::new(TrackSize::Px(80.0)), Box::new(TrackSize::Fr(1.0))),
             ])
         );
+    });
+}
+
+/// LumiTask #62: with every column sized and none `fill`, the table stayed
+/// a browser auto table, which shares the spare width among EVERY column
+/// — `width` / `max-width` on a cell are only hints there. In a 1280px
+/// table the 52px actions column grew to 105px and its menu buttons left
+/// a group band's. The unfrozen, non-icon columns now take the spare
+/// width in proportion to their widths, as grid tracks; the frozen and
+/// actions columns keep theirs.
+#[test]
+fn regression_sized_columns_without_fill_keep_the_actions_column_exact() {
+    use runtime_core::TrackSize;
+    with_test_world(|| {
+        let grows = |w: f32| TrackSize::Minmax(Box::new(TrackSize::Px(w)), Box::new(TrackSize::Fr(w)));
+        let t = Table(TableProps {
+            scroll_x: false,
+            columns: vec![
+                TableColumn::new("unit").width(140.0).pinned(ColumnPin::Left),
+                TableColumn::new("state").width(160.0),
+                TableColumn::new("hours").width(120.0),
+                TableColumn::actions("menu"),
+            ],
+            children: vec![row_of(vec![head_cell("Unit"), head_cell("State"), head_cell("Hours"), head_cell("")])],
+            ..Default::default()
+        });
+        assert_eq!(
+            grid_rules_of(t).grid_template_columns,
+            Some(vec![
+                TrackSize::Px(140.0),
+                grows(160.0),
+                grows(120.0),
+                TrackSize::Px(ACTIONS_COLUMN_WIDTH_PX),
+            ])
+        );
+        // A growing column's cells fill their track: a floor, no cap.
+        let t = Table(TableProps {
+            columns: vec![TableColumn::new("state").width(160.0), TableColumn::actions("menu")],
+            children: vec![row_of(vec![head_cell("State"), head_cell("")])],
+            ..Default::default()
+        });
+        let cells = grid_cells(t);
+        let (state, menu) = (rules_of_ref(&cells[0]), rules_of_ref(&cells[1]));
+        assert_eq!((px_of(&state.width), px_of(&state.max_width), px_of(&state.min_width)), (None, None, Some(160.0)));
+        assert_eq!(px_of(&menu.max_width), Some(ACTIONS_COLUMN_WIDTH_PX), "the actions column stays exact");
+    });
+}
+
+/// A content-sized column still takes the spare width the browser's way:
+/// with one, the table stays an auto table and the sized columns keep
+/// their exact cells.
+#[test]
+fn a_content_sized_column_keeps_the_auto_table() {
+    with_test_world(|| {
+        let t = Table(TableProps {
+            columns: vec![TableColumn::new("name"), TableColumn::new("hours").width(120.0), TableColumn::actions("menu")],
+            children: vec![row_of(vec![head_cell("Name"), head_cell("Hours"), head_cell("")])],
+            ..Default::default()
+        });
+        let cells = grid_cells(t);
+        assert_eq!(px_of(&rules_of_ref(&cells[1]).max_width), Some(120.0), "an exact column");
     });
 }
 
