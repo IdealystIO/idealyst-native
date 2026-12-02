@@ -574,6 +574,18 @@ mod tests {
         assert!(glue.contains("pubon_press:Option<Rc<dynFn()>>"), "{glue}");
     }
 
+    /// Inline parameters share the skip-list: a `Handler` parameter stays a
+    /// handler.
+    #[test]
+    fn handler_alias_parameters_stay_unwrapped() {
+        let (_, glue) = expand(quote! {
+            fn Row(on_open: Handler, on_rename: Option<Handler<dyn Fn(String)>>) -> Element { body() }
+        });
+        let glue = glue.unwrap();
+        assert!(glue.contains("pubon_open:Handler"), "{glue}");
+        assert!(glue.contains("pubon_rename:Option<Handler<dynFn(String)>>"), "{glue}");
+    }
+
     #[test]
     fn optional_and_into_are_accepted_noops() {
         let (_, glue) = expand(quote! {

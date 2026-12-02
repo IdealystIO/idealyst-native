@@ -215,6 +215,15 @@ impl IntoAction for Action {
     }
 }
 
+/// A ready-made handler (`runtime_core::Handler`, what `handle(…)`
+/// returns), so `button(on_click = handler)` takes it as it takes a
+/// closure.
+impl IntoAction for Rc<dyn Fn()> {
+    fn into_action(self) -> Action {
+        Action { method: "", inputs: Vec::new(), initial: Vec::new(), output: None, fire: self }
+    }
+}
+
 impl<F> IntoAction for F
 where
     F: Fn() + 'static,

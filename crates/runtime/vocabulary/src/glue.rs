@@ -920,6 +920,8 @@ pub use runtime_shared::color;
 // `add_key_listener`, and the event types. `set_app_key_handler` is the
 // older single-slot key-down hook, now a wrapper over a listener.
 pub use crate::key_input::{add_key_listener, key_state, on_key, KeyState};
+// `handle(…)`: an event handler that may create state, owned by its component.
+pub use crate::handle::{handle, Handler, IntoHandler};
 pub use runtime_shared::key_input::KeyListener;
 /// Whether a text field holds keyboard focus — what an app-wide shortcut
 /// checks before acting on a bare key (see `on_key`).

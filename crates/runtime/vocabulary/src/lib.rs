@@ -97,6 +97,7 @@ pub mod glue;
 // `#[component(lazy)]` emission surface.
 #[doc(hidden)]
 pub mod glue_lazy;
+pub mod handle;
 pub mod handlers;
 /// The bounds generic `#[host_fn]`s are written against (`Key`, `Opaque`,
 /// `Numeric`). In every build: such a function compiles with or without

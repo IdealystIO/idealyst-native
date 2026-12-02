@@ -14,7 +14,8 @@
 //! reactive *data* (a `Reactive<Rc<dyn Fn()>>` is meaningless — handlers
 //! aren't sink-consumed; children/refs have their own reactivity):
 //!
-//! - handlers / callbacks: `Rc`/`Arc`/`Box<dyn Fn…>`, bare `fn(…)`
+//! - handlers / callbacks: `Handler` (the alias), `Rc`/`Arc`/`Box<dyn Fn…>`,
+//!   bare `fn(…)`
 //! - children / elements: `Element`, `Vec<…>`, `ChildList`
 //! - imperative handles: `Ref`, `Bound`, `Bindable`, `RefFill`, `Action`
 //! - reactive sources already: `Signal`, `Reactive`, `Rx` (idempotent —
@@ -51,6 +52,10 @@ const SKIP: &[&str] = &[
     // smart-pointer prop is virtually always a handler/shared resource —
     // wrapping it in Reactive is never what's wanted; override with
     // `#[prop(reactive)]` in the rare case)
+    // `runtime_core::Handler`, the alias for `Rc<dyn Fn…>` that handler
+    // props are declared with (the skip is by spelling, so the alias
+    // needs its own entry)
+    "Handler",
     // reactive sources (idempotent)
     "Signal", "ReadSignal", "WriteSignal", "Reactive", "Rx", // imperative handles
     "Ref", "Bound", "Bindable", "RefFill", "Action", // children / collections
@@ -817,6 +822,23 @@ mod tests {
     fn looks_through_option() {
         let out = rendered(quote! { struct P { label: Option<String> } });
         assert!(out.contains("label:::runtime_core::Reactive<Option<String>>"), "{out}");
+    }
+
+    /// `Handler` is `Rc<dyn Fn…>` by another name. The skip-list matches
+    /// spellings, so without its own entry a prop declared with the alias
+    /// came out `Reactive<Handler>`: a handler wrapped as data.
+    #[test]
+    fn regression_the_handler_alias_is_not_wrapped() {
+        let out = rendered(quote! {
+            struct P {
+                on_click: Handler,
+                on_rename: Option<Handler<dyn Fn(String)>>,
+                label: String,
+            }
+        });
+        assert!(out.contains("on_click:Handler,"), "{out}");
+        assert!(out.contains("on_rename:Option<Handler<dynFn(String)>>"), "{out}");
+        assert!(out.contains("label:runtime_core::Reactive<String>") || out.contains("label:Reactive<String>") || out.contains("Reactive<String>"), "data still wraps: {out}");
     }
 
     #[test]
