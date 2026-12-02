@@ -11,7 +11,7 @@
 # `Element`").
 [package]
 name = "idealyst"
-version = "9.1.0"
+version = "9.1.1"
 edition.workspace = true
 license.workspace = true
 description = "Build and run idealyst apps with plain `cargo build` — no generated wrapper crate"
@@ -114,11 +114,11 @@ runtime-scene = { path = "../runtime/scene", version = "2.2.0", registry = "idea
 # `install_render_loop()` / `install_async_executor()` exist at all.
 # Without it the app renders and then panics at the first `spawn_async`
 # — i.e. the first server-fn call or resource fetch.
-backend-web = { path = "../backend/web", features = ["async-driver"], version = "10.5.0", registry = "idealyst" }
+backend-web = { path = "../backend/web", features = ["async-driver"], version = "10.7.1", registry = "idealyst" }
 # The framework-owned JS boundary: boot's window check. The panic hook
 # is backend-web's (`install_panic_hook`), replacing
 # `console_error_panic_hook`.
-web-glue = { path = "../runtime/web-glue", version = "2.5.0", registry = "idealyst" }
+web-glue = { path = "../runtime/web-glue", version = "2.6.0", registry = "idealyst" }
 # Backs `alloc::Small`, the opt-in small-bundle allocator. NOT optional
 # and NOT the default: the type is only instantiated by the
 # `#[global_allocator]` `entry!` emits for `allocator = "small"`, so an
