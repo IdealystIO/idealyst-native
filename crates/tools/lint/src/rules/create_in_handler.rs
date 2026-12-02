@@ -22,6 +22,14 @@
 //! MenuItem(label = "Choice", on_select = move || options.set(vec!["A".into(), "B".into()]))
 //! ```
 //!
+//! The fix this rule points to is [`handle`]: a handler made with
+//! `handle(move || …)` may create signals and memos, which its component
+//! then owns. Inside `handle` the rule still flags effects and `watch`
+//! (each event would start another reaction, running until the component
+//! unmounts) and `provide` / `inject` (a handler has no context).
+//!
+//! [`handle`]: https://docs.rs/runtime-vocabulary/latest/runtime_vocabulary/handle/
+//!
 //! This is the idealyst form of React's rules of hooks. `signal()`,
 //! `memo()`, `effect()`, `watch()`, `provide()` and `inject()` only work while
 //! a component builds: the build is what owns the state it creates (and
@@ -94,9 +102,21 @@ const OWNER_FNS: &[&str] = &["unscope", "world_local"];
 /// a handler.
 const LISTENER_FNS: &[&str] = &["on_key", "on_pointer", "add_key_listener", "add_pointer_listener"];
 
-const HELP: &str = "keep plain data in a signal created in the component body and `.set()` it \
-here; per-item state belongs in the component that renders the item (a keyed `for` row). For \
-`inject()`, call it in the component body and move the value into the handler.";
+const HELP: &str = "make the handler with `handle(…)` (`let add: Handler = handle(move || …)`): \
+`handle` remembers the component, which then owns what the handler creates. Or keep plain data \
+in a signal made in the component body and `.set()` it here.";
+
+const HELP_INJECT: &str = "call `inject()` in the component body and move the value into the handler.";
+
+const HELP_EFFECT: &str = "create the effect in the component body, reading signals the handler \
+sets; a handler should change state, not start new reactions.";
+
+/// What `handle(…)` lets a handler create: state, which the component then
+/// owns. Effects and `watch` stay flagged inside it (each event would
+/// start another reaction that runs until the component unmounts), and so
+/// do `provide` / `inject` (a handler has no context to read).
+const OWNED_BY_HANDLE: &[&str] =
+    &["signal()", "memo()", "reducer()", "persisted_signal()", "Signal::new()", "Memo::new()"];
 
 /// The fns, methods and associated fns of this file that create reactive
 /// state, directly or through each other, keyed `name` (free fn) or
@@ -155,7 +175,7 @@ impl FileContext {
 
         let mut cx = FileContext { creating: HashMap::new(), methods };
         for (key, f) in &facts {
-            if let Some((what, _)) = f.direct.first() {
+            if let Some((what, _, _)) = f.direct.first() {
                 cx.creating.insert(key.clone(), what.clone());
             }
         }
@@ -166,7 +186,7 @@ impl FileContext {
                 if cx.creating.contains_key(key) {
                     continue;
                 }
-                let found = f.callees.iter().find_map(|(callee, _)| cx.resolve(callee));
+                let found = f.callees.iter().find_map(|(callee, _, _)| cx.resolve(callee));
                 if let Some((callee_key, chain)) = found {
                     cx.creating.insert(key.clone(), format!("{callee_key}() → {chain}"));
                     grew = true;
@@ -396,37 +416,62 @@ fn is_handler_name(name: &str) -> bool {
 fn check_handler(expr: &syn::Expr, cx: &FileContext, out: &mut Vec<RawDiag>) {
     let mut c = Collector::new(true, None);
     c.visit_expr(expr);
-    for (what, span) in c.facts.direct {
-        let message = if what == "inject()" {
-            "`inject()` in an event handler: context can only be read while a component builds, \
-             and a handler runs after the build: this panics at runtime"
-                .to_string()
-        } else {
-            format!(
-                "`{what}` in an event handler: the handler runs after the build with nothing to own \
-                 what it creates, so this panics at runtime"
-            )
-        };
-        out.push(RawDiag::new(RULE, message, span).with_help(HELP));
+    for (what, span, in_handle) in c.facts.direct {
+        if in_handle && OWNED_BY_HANDLE.contains(&what.as_str()) {
+            continue;
+        }
+        out.push(diagnostic(&what, None, in_handle, span));
     }
-    for (callee, span) in c.facts.callees {
+    for (callee, span, in_handle) in c.facts.callees {
         if let Some((key, chain)) = cx.resolve(&callee) {
-            let message = format!(
-                "`{key}()` creates reactive state ({key}() → {chain}) and is called from an event \
-                 handler, which runs after the build with nothing to own it: this panics at runtime"
-            );
-            out.push(RawDiag::new(RULE, message, span).with_help(HELP));
+            let what = chain.rsplit(" → ").next().unwrap_or(&chain).to_string();
+            if in_handle && OWNED_BY_HANDLE.contains(&what.as_str()) {
+                continue;
+            }
+            out.push(diagnostic(&what, Some(format!("`{key}()`, which reaches `{what}` ({key}() → {chain}),")), in_handle, span));
         }
     }
+}
+
+/// The finding for creator `what`, reached directly or through `via`.
+fn diagnostic(what: &str, via: Option<String>, in_handle: bool, span: proc_macro2::Span) -> RawDiag {
+    let subject = via.unwrap_or_else(|| format!("`{what}`"));
+    let (message, help) = if matches!(what, "inject()" | "provide()") {
+        (
+            format!(
+                "{subject} in an event handler: context only exists while a component builds, and a \
+                 handler runs after the build, so this panics at runtime"
+            ),
+            HELP_INJECT,
+        )
+    } else if in_handle {
+        (
+            format!(
+                "{subject} in a `handle(…)` handler: the component owns it, but every event starts \
+                 another one that runs until the component unmounts"
+            ),
+            HELP_EFFECT,
+        )
+    } else {
+        (
+            format!(
+                "{subject} in an event handler: the handler runs after the build with nothing to own \
+                 what it creates, so this panics at runtime"
+            ),
+            HELP,
+        )
+    };
+    RawDiag::new(RULE, message, span).with_help(help)
 }
 
 /// What a body does that matters here: creators it calls itself, and
 /// same-file fns it calls (unresolved; `FileContext` decides which create).
 #[derive(Default)]
 struct Facts {
-    direct: Vec<(String, proc_macro2::Span)>,
-    /// `name`, `Type::name`, or `.name` for a method call.
-    callees: Vec<(String, proc_macro2::Span)>,
+    /// Creator, where, and whether it sits inside a `handle(…)`.
+    direct: Vec<(String, proc_macro2::Span, bool)>,
+    /// `name`, `Type::name`, or `.name` for a method call; same flag.
+    callees: Vec<(String, proc_macro2::Span, bool)>,
 }
 
 /// Walks a handler expression or a fn body for [`Facts`]. For a handler
@@ -439,12 +484,14 @@ struct Collector {
     closure_depth: usize,
     /// The `impl` type when walking a method, so `Self::x` resolves.
     self_ty: Option<String>,
+    /// Inside the argument of a `handle(…)` call.
+    handle_depth: usize,
     facts: Facts,
 }
 
 impl Collector {
     fn new(in_closures: bool, self_ty: Option<String>) -> Self {
-        Collector { in_closures, closure_depth: 0, self_ty, facts: Facts::default() }
+        Collector { in_closures, closure_depth: 0, self_ty, handle_depth: 0, facts: Facts::default() }
     }
 
     fn counting(&self) -> bool {
@@ -460,19 +507,20 @@ impl Collector {
         let segs = &path.segments;
         let last = segs.last().map(|s| s.ident.to_string()).unwrap_or_default();
         let prev = (segs.len() >= 2).then(|| segs[segs.len() - 2].ident.to_string());
+        let in_handle = self.handle_depth > 0;
         if CREATORS.contains(&last.as_str()) && segs.len() <= 3 {
-            self.facts.direct.push((format!("{last}()"), span));
+            self.facts.direct.push((format!("{last}()"), span, in_handle));
         } else if last == "new" && prev.as_deref().is_some_and(|t| CREATOR_TYPES.contains(&t)) {
-            self.facts.direct.push((format!("{}::new()", prev.unwrap()), span));
+            self.facts.direct.push((format!("{}::new()", prev.unwrap()), span, in_handle));
         } else if segs.len() == 1 {
-            self.facts.callees.push((last, span));
+            self.facts.callees.push((last, span, in_handle));
         } else if segs.len() == 2 {
             let ty = match prev.as_deref() {
                 Some("Self") => self.self_ty.clone(),
                 other => other.map(str::to_string),
             };
             if let Some(ty) = ty {
-                self.facts.callees.push((format!("{ty}::{last}"), span));
+                self.facts.callees.push((format!("{ty}::{last}"), span, in_handle));
             }
         }
     }
@@ -504,6 +552,18 @@ impl<'ast> Visit<'ast> for Collector {
                 return;
             }
         }
+        // `handle(move || …)`: the closure may create state, which its
+        // component owns. Effects and context inside it are still flagged.
+        if let syn::Expr::Path(p) = &*node.func {
+            if p.path.segments.last().is_some_and(|s| s.ident == "handle") {
+                self.handle_depth += 1;
+                for arg in &node.args {
+                    self.visit_expr(arg);
+                }
+                self.handle_depth -= 1;
+                return;
+            }
+        }
         // The callee path is recorded here, not again by `visit_expr_path`.
         match &*node.func {
             syn::Expr::Path(p) => self.path_use(&p.path, node.span()),
@@ -524,7 +584,7 @@ impl<'ast> Visit<'ast> for Collector {
     fn visit_expr_method_call(&mut self, node: &'ast syn::ExprMethodCall) {
         let name = node.method.to_string();
         if self.counting() && !SIGNAL_METHODS.contains(&name.as_str()) {
-            self.facts.callees.push((format!(".{name}"), node.method.span()));
+            self.facts.callees.push((format!(".{name}"), node.method.span(), self.handle_depth > 0));
         }
         visit::visit_expr_method_call(self, node);
     }
@@ -533,7 +593,7 @@ impl<'ast> Visit<'ast> for Collector {
         let name = node.path.segments.last().map(|s| s.ident.to_string()).unwrap_or_default();
         if name == "effect" {
             if self.counting() {
-                self.facts.direct.push(("effect!".into(), node.path.span()));
+                self.facts.direct.push(("effect!".into(), node.path.span(), self.handle_depth > 0));
             }
             return;
         }
@@ -694,7 +754,7 @@ mod tests {
             }
         });
         assert_eq!(out.len(), 1);
-        assert!(out[0].message.starts_with("`new_option()` creates reactive state (new_option() → signal())"), "{}", out[0].message);
+        assert!(out[0].message.starts_with("`new_option()`, which reaches `signal()` (new_option() → signal()), in an event handler"), "{}", out[0].message);
     }
 
 /// The shape LumiTask actually shipped (lumitask 9bc6ce8^): the menu's
@@ -726,7 +786,7 @@ mod tests {
         });
         assert_eq!(out.len(), 1, "{:?}", out.iter().map(|d| &d.message).collect::<Vec<_>>());
         assert!(
-            out[0].message.starts_with("`Draft::pick()` creates reactive state (Draft::pick() → OptionDraft::new() → signal())"),
+            out[0].message.starts_with("`Draft::pick()`, which reaches `signal()` (Draft::pick() → OptionDraft::new() → signal()), in an event handler"),
             "{}",
             out[0].message
         );
@@ -751,7 +811,8 @@ mod tests {
             }
         });
         assert_eq!(out.len(), 1, "{:?}", out.iter().map(|d| &d.message).collect::<Vec<_>>());
-        assert!(out[0].message.starts_with("`OptionDraft::new()` creates reactive state"), "{}", out[0].message);
+        assert!(out[0].message.starts_with("`OptionDraft::new()`, which reaches `signal()`"), "{}", out[0].message);
+        assert!(out[0].help.as_deref().is_some_and(|h| h.contains("handle(")), "the fix names `handle`");
     }
 
     /// A lazily made app-wide signal: `unscope` chooses its owner, and the
@@ -770,6 +831,50 @@ mod tests {
             }
         });
         assert!(out.is_empty(), "{:?}", out.iter().map(|d| &d.message).collect::<Vec<_>>());
+    }
+
+    /// `handle(…)` gives a handler an owner: creating signals and memos in
+    /// it, directly or through same-file helpers, is the point.
+    #[test]
+    fn state_created_inside_handle_is_fine() {
+        let out = diags(quote! {
+            struct OptionDraft { label: Signal<String> }
+            impl OptionDraft {
+                fn new(n: usize) -> Self { Self { label: signal(String::new()) } }
+            }
+            #[component]
+            fn Settings(options: Signal<Vec<OptionDraft>>) -> Element {
+                let add: Handler = handle(move || {
+                    let n = options.peek().len();
+                    let total = memo(move || n + 1);
+                    options.update(|l| { let mut l = l.clone(); l.push(OptionDraft::new(n)); l });
+                });
+                ui! {
+                    Button(label = "Add", on_click = add)
+                    MenuItem(on_select = handle(move || { let s = signal(0); }))
+                }
+            }
+        });
+        assert!(out.is_empty(), "{:?}", out.iter().map(|d| &d.message).collect::<Vec<_>>());
+    }
+
+    /// Inside `handle` an effect is owned, but each event starts another
+    /// that runs until unmount; and a handler still has no context.
+    #[test]
+    fn effects_and_context_inside_handle_are_still_flagged() {
+        let out = diags(quote! {
+            #[component]
+            fn Panel() -> Element {
+                let save: Handler = handle(move || {
+                    effect!({ log() });
+                    let t = inject::<Theme>();
+                });
+                ui! { Button(on_click = save) }
+            }
+        });
+        let found: Vec<_> = out.iter().map(|d| d.message.split('`').nth(1).unwrap_or("").to_string()).collect();
+        assert_eq!(found, ["effect!", "inject()"], "{:?}", out.iter().map(|d| &d.message).collect::<Vec<_>>());
+        assert!(out[0].message.contains("in a `handle(…)` handler"));
     }
 
     /// A same-file method that only uses signals is not a creator.
