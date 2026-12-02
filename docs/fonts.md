@@ -110,10 +110,13 @@ served from the bundle; on native its bytes are embedded.
    below.
 3. Reference it from a stylesheet via `font_family: Some((&MY_FACE).into())`.
 4. Pick a sensible `SystemFallback` for the family
-   (`SansSerif`/`Serif`/`Monospace`/`None`). Used if a backend
-   can't resolve the registered face at runtime — usually only on
-   web pre-`@font-face`-load, but native paths also consult it
-   when the picked face is None.
+   (`SansSerif`/`Serif`/`Monospace`/`None`). On web it is written
+   after the family name as a generic stack (`"Inter", system-ui,
+   sans-serif` for `SansSerif` and `None`; `serif`; `ui-monospace,
+   monospace`), and every `@font-face` declares `font-display: swap`,
+   so text paints at once in that generic while a weight's file is
+   still downloading, then swaps to the face. Native paths consult it
+   when the picked face can't be resolved.
 
 There is no separate "register" call. The framework's
 `ensure_typefaces_registered_with` walks every `StyleRules` it sees,
@@ -197,8 +200,10 @@ bundle path is the one case that still falls back to a `blob:` URL.)
 
 The `@font-face` rule isn't injected until wasm boots and the framework
 walks the tree — by which time the first paint has already happened in
-the fallback font, so when the real font arrives there's a visible
-re-paint. The standard web fix is `<link rel="preload" as="font">` in
+the typeface's generic fallback (`system-ui, sans-serif` for a sans
+family), so when the real font arrives there's a visible re-paint. A
+`--premint` bundle ships the `@font-face` rules in its linked
+stylesheet instead, so the fetch starts with the page. The standard web fix is `<link rel="preload" as="font">` in
 the static `<head>`: the browser starts fetching the font in parallel
 with the wasm download, and by the time the runtime `@font-face` rule
 appears, the font is already cached.
@@ -230,9 +235,12 @@ Trade-offs to keep in mind:
   wasm download; over-preloading rarer weights (Thin, ExtraLight, Black)
   for the marketing site you spend bandwidth that delays the wasm boot.
 - **Empty list is fine.** Leaving `preload_fonts` unset means the
-  runtime `@font-face` swap-in handles everything — there's a brief
-  re-paint when the font arrives, which on a fast connection is barely
-  perceptible. The choice is yours.
+  runtime `@font-face` swap-in handles everything — text shows in the
+  generic fallback, then re-paints when the font arrives, which on a
+  fast connection is barely perceptible. The choice is yours.
+- **Don't hand-edit `index.html` for this.** Preload links written into
+  the source `index.html` work, but `preload_fonts` keeps the list in
+  one place for the dev loop and the bundle.
 - **Source `index.html` stays untouched.** The injection happens in
   the staged bundle / served response. If you eject to a static bundle
   and edit `index.html` by hand, that's where the preload tags get
