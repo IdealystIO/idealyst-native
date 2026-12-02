@@ -191,7 +191,7 @@ A snake_case `fn xyz() -> Element` is fine as a one-off, file-local helper that 
 
 ### 9.6 Optional callbacks: bind only when present
 
-For `Option<Rc<dyn Fn()>>` props, don't wire an unconditional closure that silently no-ops when `None`. Conditionally attach instead:
+Handler props are declared with the `Handler` alias (`Handler`, `Handler<dyn Fn(String)>`; it is `Rc<dyn Fn…>`), and callers make them with `handle(move || …)`, which lets a handler create state its component owns. For `Option<Handler>` props, don't wire an unconditional closure that silently no-ops when `None`. Conditionally attach instead:
 
 ```rust
 if let Some(cb) = on_dismiss {

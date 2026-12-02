@@ -123,9 +123,9 @@ param `T` wrapped to `Reactive<T>`, with `Signal`/handler/`Ref`/
 `#[prop(optional)]` / `#[prop(into)]` are accepted no-ops (every prop is
 already optional, every value already coerced via `.into()`). A param
 named `children: Vec<Element>` receives the call site's `{ … }` block.
-Optional callbacks should use the `Option<Rc<dyn Fn()>>` shape (defaults
-to `None`); a bare `Rc<dyn Fn()>` param needs an explicit
-`#[prop(default = Rc::new(|| {}) as Rc<dyn Fn()>)]` since it has no
+Optional callbacks should use the `Option<Handler>` shape (defaults
+to `None`; `Handler` is the alias of `Rc<dyn Fn…>`); a bare `Handler` param
+needs an explicit `#[prop(default = Rc::new(|| {}) as Handler)]` since it has no
 `Default`.
 
 The explicit-struct form — one `props: &CounterProps` / `props:

@@ -69,7 +69,7 @@ It **skips** shapes that aren't reactive data:
 
 | Skipped | Why |
 | --- | --- |
-| `Rc`/`Arc`/`Box<dyn Fn…>`, bare `fn` | handlers, not sink-consumed data |
+| `Handler`, `Rc`/`Arc`/`Box<dyn Fn…>`, bare `fn` | handlers, not sink-consumed data |
 | `Element`, `Vec<…>`, `ChildList` | children have their own reactivity |
 | `Ref`, `Bound`, `Bindable`, `RefFill`, `Action` | imperative handles |
 | `Signal`, `Reactive`, `Rx` | already reactive (idempotent — never double-wraps) |
@@ -97,7 +97,7 @@ defaults are its `Default` impl.
 pub struct ButtonProps {
     pub label: String,                     // → Reactive<String>
     pub tone: ToneRef,                     // → Reactive<ToneRef>
-    pub on_click: Rc<dyn Fn()>,            // left alone (handler)
+    pub on_click: Handler,                 // left alone (handler)
     pub children: Vec<Element>,            // left alone (children)
     #[prop(static)]
     pub icon_px: f32,                      // stays bare (build-time value)
@@ -264,7 +264,11 @@ back as-is. Never append `.into_element()` to a `ui!` block: it converts an
 
 ### Optional callbacks: bind only when present
 
-For an `Option<Rc<dyn Fn()>>`, attach the handler conditionally — an
+Handler props are `Handler` (`Handler<dyn Fn(String)>` with arguments), an
+alias of `Rc<dyn Fn…>`. Callers make them with `handle(move || …)`, which
+lets the handler create state its component owns.
+
+For an `Option<Handler>`, attach the handler conditionally — an
 unconditional closure that no-ops on `None` can block hit-test fall-through
 on some backends:
 

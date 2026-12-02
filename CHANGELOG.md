@@ -1557,18 +1557,29 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`handle(…)` and the `Handler` type** (`runtime-vocabulary` minor, `runtime-world` minor,
+  `runtime-shared` minor, `runtime-macros-expand` patch). `handle(move || …)`, called in a
+  component body, makes an event handler that may create reactive state: it remembers the
+  component, and what the handler creates belongs to that component, freed when it unmounts. So a
+  handler can build a list whose items each keep their own signal. `Handler` (`Handler`,
+  `Handler<dyn Fn(String)>`, …) is an alias of `Rc<dyn Fn…>` for declaring handler props; existing
+  `Rc<dyn Fn…>` props accept `handle(…)` unchanged, and the props macros leave `Handler` props
+  unwrapped. A `Handler` also goes where a primitive takes a closure action
+  (`button(on_click = …)`). Cost, against `Rc::new`, under the shipped profiles: about 25 ns (web)
+  / 12 ns (native) more per handler made, shared per component, and 50 ns / 12 ns more per call.
+  The kernel gains `WorldRef` (re-enter a world later) and `collector_id()` (which collection is
+  innermost), which cost nothing measurable on ordinary builds.
 - **`create-in-handler` lint** (`lint`, an error by default). Flags reactive state created
-  (`signal()`, `memo()`, `effect()`, `watch()`, `provide()`, `Signal::new()`, …) or context
-  injected inside an event handler: an `on_*` prop in `ui!`, an `on_*` builder method or struct
-  field, a local handed to one of those by name, or an `on_key` / `on_pointer` listener. It
-  follows same-file fns, methods and associated fns (`draft.pick()` → `OptionDraft::new()` →
-  `signal()`). A handler runs after the build with nothing to own what it creates, so these
-  panic at runtime; the message says to keep plain data in a signal made in the component body.
-  State made inside `unscope(…)` / `world_local(…)` is app-lifetime on purpose and is not flagged.
+  (`signal()`, `memo()`, `Signal::new()`, …) in an event handler not made with `handle(…)`, and
+  effects, `watch` and context (`provide` / `inject`) in any handler: an `on_*` prop in `ui!`, an
+  `on_*` builder method or struct field, a local handed to one of those by name, or an `on_key` /
+  `on_pointer` listener. It follows same-file fns, methods and associated fns (`draft.pick()` →
+  `OptionDraft::new()` → `signal()`). Its fix is `handle(…)`. State made inside `unscope(…)` /
+  `world_local(…)` is app-lifetime on purpose and is not flagged.
 - **Creating state outside a build names the call and the fix** (`runtime-world`). The panic is
   now `idealyst[created-outside-build] signal() called outside World::enter: …` (or `effect()`,
-  `provide()`, `inject()`), explaining that this is usually a call in an event handler and where
-  the state belongs. Before, `inject()` and `provide()` reported themselves as
+  `provide()`, `inject()`), explaining that this is usually a call in an event handler and that
+  `handle(…)` is the fix. Before, `inject()` and `provide()` reported themselves as
   `signal()/effect()`, and nothing said what to change.
 - **The Robot relay catalog** (`mcp-server` minor, `idealyst-cli` minor). `list_apps` reads
   `~/.idealyst/relays.toml`, one `[[relay]]` per devcontainer app (`app`, `dir`, `port`), and

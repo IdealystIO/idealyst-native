@@ -352,11 +352,14 @@ On **primitives**, handlers are plain `move` closures — as props in `ui!`
 the builder form (`.on_key_down(move |e: &KeyEvent| …)`, `.on_hover`,
 `.on_touch`). `Copy` signal handles make capture ceremony-free.
 
-On **components**, handlers are `Rc<dyn Fn(Args)>` props, with three
-rules:
+On **components**, handlers are `Handler` props (`Handler<dyn Fn(Args)>`
+with arguments; `Handler` is an alias of `Rc<dyn Fn(…)>`), and the app
+makes them with `handle(move || …)`, which lets the handler create state
+its component then owns (see `reactivity.md`, "What `handle` does").
+Three rules:
 
-1. Required handlers are bare `Rc<dyn Fn()>`; optional ones are
-   `Option<Rc<dyn Fn()>>`, bound **only when present** (§9.6) — never a
+1. Required handlers are bare `Handler`; optional ones are
+   `Option<Handler>`, bound **only when present** (§9.6) — never a
    silent no-op default, which blocks hit-test fall-through on some
    backends.
 2. The props machinery deliberately leaves handler types **unwrapped**
@@ -623,8 +626,9 @@ survives the filter.
 | keyless `for x in sig { … }` | `for x in sig, key = x.id { … }` | reactive lists must reconcile — compile error by design |
 | `for x in sig.get() { … }` in `ui!` | `for x in sig, key = x.id { … }` | `.get()` in the header freezes a build-time snapshot — the list renders once and never updates (`snapshot-loop`; see the `keyed_list_add_remove` recipe) |
 | building children in a `Vec::push` loop outside `ui!`, or `.map(\|x\| ui!{…}).collect()` | write them inside `ui!` with `for … , key = …` (§9.3) | defeats keyed reconciliation + reactive-scope inference (`prefer-keyed-list`) |
-| `signal()` / `memo()` / `effect()` / `inject()` in an event handler (`on_select = move \|\| options.set(vec![signal(…)])`) | keep plain data in a signal made in the component body and `.set()` it; per-item state goes in the component that renders the item | a handler runs after the build with nothing to own what it creates — panics (`create-in-handler`) |
+| `signal()` / `memo()` in a plain handler (`on_select = move \|\| options.set(vec![signal(…)])`) | make it with `handle(move \|\| …)`, which gives the component ownership of what it creates | a plain handler runs after the build with nothing to own what it creates — panics (`create-in-handler`) |
+| `effect()` / `watch` / `inject()` in any handler, `handle` included | create effects in the component body; `inject` there and move the value in | each event would start another reaction that runs until unmount; a handler has no context (`create-in-handler`) |
 | `.set()` inside a memo body | derive from inputs | memos are pure — panics |
 | `.set()` inside `Ref::with` | read out, then set | `with` holds the arena borrow — aborts |
-| a no-op default closure for an optional callback | `Option<Rc<dyn Fn()>>` + bind-when-present (§9.6) | silent handlers block hit-test fall-through |
+| a no-op default closure for an optional callback | `Option<Handler>` + bind-when-present (§9.6) | silent handlers block hit-test fall-through |
 | `Signal<T>` prop on an observe-only component | `ReadSignal<T>` (§9.6a) | the signature should prove what the component can do |

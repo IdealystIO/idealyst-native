@@ -239,14 +239,17 @@ intended.
 
 ## Sharp edges worth knowing
 
-- **Create state in a build, never in a handler.** `signal()`, `memo()`,
-  `effect()`, `watch()`, `provide()` and `inject()` only work while a
-  component builds (the rules of hooks, in idealyst form). A handler (an
-  `on_*` prop, `on_key`, a timer, a task) runs after the build with nothing
-  to own new state, and panics with `idealyst[created-outside-build]`. Keep
-  plain data in a signal made in the body and `.set()` it from the handler;
-  per-item state goes in the component that renders the item (a keyed `for`
-  row). The `create-in-handler` lint catches it, through same-file helpers
+- **Make handlers with `handle(…)`.** A handler runs after the build, with
+  no component building, so creating state in a plain closure (`signal()`,
+  `memo()`) panics with `idealyst[created-outside-build]`: nothing would
+  own it. `handle(move || …)`, called in the component body, remembers the
+  component; when the handler runs, what it creates belongs to that
+  component and is freed when it unmounts. So a handler can build a list
+  of items that each keep their own signal. It returns a `Handler` (an
+  alias of `Rc<dyn Fn…>`), the type handler props are declared with. Even
+  in `handle`, create effects and `watch` in the body (each event would
+  start another), and `inject` in the body (a handler has no context).
+  The `create-in-handler` lint flags all of it, through same-file helpers
   and methods too.
 - **`set` is equality-guarded — a same-value write wakes nobody.** The default
   `.set(v)` (`T: PartialEq`) skips the fan-out when the value is unchanged.

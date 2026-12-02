@@ -447,45 +447,91 @@ outlive a remounted world.
 
 ## Handlers run outside the world
 
-Event handlers (`on_click`, `on_change`, timers, async continuations) run
-*outside* `World::enter` — the world is entered during builds and
-flushes only. Because handles are `Copy` and route to their own world,
-the everyday surface works in a handler: `get`, `peek`, `with`, `set`,
-`set_always`, `touch`, `update` on any signal captured at build time.
-What does not work is anything that needs the *ambient* world:
+A component's body runs once, while it builds. Its event handlers
+(`on_click`, `on_change`, …) run later, called by the platform whenever
+the user acts, with no component building and no world entered (the
+world is entered during builds and flushes only). Because signal handles
+are `Copy` and route to their own world, the everyday surface works in a
+plain handler: `get`, `peek`, `with`, `set`, `set_always`, `touch`,
+`update` on any signal captured at build time.
 
-- **Creating state** — `signal(…)`, `effect(…)`, `memo(…)`,
-  `provide`/`inject` panic with `idealyst[created-outside-build]`, which
-  names the call and the fix. This is the idealyst form of React's rules
-  of hooks: creation is only valid in a build, because the build owns what
-  it creates and frees it with the component. Entering the world for a
-  handler would not help: nothing would own the new state, so it would
-  leak for the app's lifetime, and an effect would outlive its component.
-- **Free fns that resolve ambient per-world state** — the theme-install
-  family (`install_tokens(…)` & co.) resolves the ambient world's
-  `ThemeCtx`. Capture the ctx at build time and call its methods, which
-  are handler-safe (`crates/runtime/vocabulary/src/theme.rs`).
+**Creating** reactive state is different. `signal()`, `memo()`,
+`effect()` and `provide`/`inject` need the build: it is what owns the
+state, and frees it when the component goes. In a plain handler there is
+no owner, so they panic with `idealyst[created-outside-build]`, which
+names the call and the fix.
 
-The shape that hits this is a handler that builds per-item state:
+### What `handle` does
+
+Make handlers with `handle(…)`:
 
 ```rust
-// WRONG: the handler creates signals; `signal()` panics.
-let options = signal(Vec::<Signal<String>>::new());
-MenuItem(on_select = move || options.set(vec![signal("A".into())]))
-
-// RIGHT: the signal holds plain data; per-item state is created by the
-// component that renders the item (a keyed `for` row's own `signal()`).
-let options = signal(Vec::<String>::new());
-MenuItem(on_select = move || options.set(vec!["A".into()]))
+#[component]
+fn NewColumn() -> Element {
+    let options = signal(Vec::<OptionDraft>::new());
+    let add: Handler = handle(move || {
+        // Allowed: this signal belongs to NewColumn from now on.
+        let label = signal(String::new());
+        options.update(|l| { let mut l = l.clone(); l.push(OptionDraft { label }); l });
+    });
+    ui! { Button(label = "Add option", on_click = add) }
+}
 ```
 
-`inject` the same way: call it in the component body and move the value
-into the handler. The `create-in-handler` lint (an error by default)
-flags creation in a handler, including through same-file fns and methods
-(`draft.pick()` → `OptionDraft::new()` → `signal()`). State made inside
-`unscope(…)` or `world_local(…)` is app-lifetime on purpose and is not
-flagged; it still needs a world, so its first call must come from a
-build.
+`handle` is called in the build, and it remembers the component: its
+world and its ownership scope. When the handler runs, it enters that
+world, and what it creates is added to the component's scope, freed when
+the component unmounts. A list that keeps one signal per item, which
+updates only the row that reads it when edited, is the case this exists
+for. Concretely (`crates/runtime/vocabulary/src/handle.rs`):
+
+- **Ownership:** what a handler creates lives as long as the component
+  that called `handle`, not as long as the item it was made for. Removing
+  an option does not free its signal until the component goes. A handler
+  made inside a row component makes the row the owner, so the row's
+  state goes with the row.
+- **A handler kept longer than its component** (stored somewhere that
+  outlives it) still runs, but no one owns what it creates then, so that
+  is freed straight away. The handler holds its component's list only
+  weakly.
+- **Cost:** about 25 ns per handler to make on web (12 ns native), shared
+  per component, and about 50 ns (12 ns native) per call to enter the
+  world. Measured against `Rc::new` under both shipped profiles.
+- **What it returns** is the [`Handler`](#handler-props) for the
+  closure's signature, `Handler` for `move || …`, `Handler<dyn Fn(A)>`
+  for one argument, up to three. An argument the body only calls methods
+  on needs its type written (`move |v: String| n.set(v.len())`): the
+  prop's type does not reach the closure through `handle`. Handlers taking
+  a reference (`&KeyEvent`) are made with `Rc::new`.
+
+Use `handle` for every handler, not only the ones that create state:
+it is one rule, and it costs a few nanoseconds when nothing is created.
+Effects are the exception to "create anything": an `effect()` or
+`watch` in a handler would start another reaction each time the event
+fires, running until the component unmounts, so create those in the
+component body. `inject` has no context in a handler either: call it in
+the body and move the value in.
+
+The `create-in-handler` lint (an error by default) flags creation in a
+handler that isn't made with `handle`, including through same-file fns
+and methods (`draft.pick()` → `OptionDraft::new()` → `signal()`), and
+effects or context inside one that is. State made inside `unscope(…)` or
+`world_local(…)` is app-lifetime on purpose and is not flagged.
+
+Free fns that resolve ambient per-world state (the theme-install family,
+`install_tokens(…)` & co.) need the build too: capture the ctx at build
+time and call its methods, which are handler-safe
+(`crates/runtime/vocabulary/src/theme.rs`).
+
+### Handler props
+
+A component takes a handler as a `Handler` prop: `Handler` for one with
+no arguments, `Handler<dyn Fn(String)>` with one, any signature
+(`Handler<dyn Fn(&KeyEvent) -> KeyOutcome>`). An optional one is
+`Option<Handler…>`, attached only when present. `Handler` is an alias of
+`Rc<dyn Fn(…)>`, so `Rc::new(closure)` still makes one and existing props
+written as `Rc<dyn Fn()>` accept a `handle(…)`. The props macros leave
+`Handler` props unwrapped, like any other handler.
 
 `runtime_world::is_entered()` is the probe code that must serve both
 callers forks on; `runtime_world::in_effect()` is the equivalent probe
