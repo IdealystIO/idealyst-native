@@ -1584,7 +1584,7 @@ fn emit_link(props: &[Prop], children: Option<&[UiNode]>) -> TokenStream2 {
 /// compiled and reached nothing, so a toast strip swallowed the clicks
 /// under it.)
 const OVERLAY_BUILDER_PROPS: &[&str] =
-    &["placement", "backdrop", "backdrop_style", "on_dismiss", "trap_focus", "click_through"];
+    &["placement", "backdrop", "backdrop_style", "on_dismiss", "trap_focus", "click_through", "layer"];
 
 /// `GlueOverlay` setters the emitter does not lower by name, and what to
 /// write instead:
@@ -1602,14 +1602,14 @@ const OVERLAY_BUILDER_ONLY: &[(&str, &str)] = &[
 /// The `anchored_overlay` props lowered by name, in emission order.
 /// `target` is not here: it is positional (see `emit_anchored_overlay`).
 const ANCHORED_OVERLAY_BUILDER_PROPS: &[&str] =
-    &["side", "align", "offset", "collision_insets", "backdrop", "backdrop_style", "on_dismiss", "trap_focus"];
+    &["side", "align", "offset", "collision_insets", "backdrop", "backdrop_style", "on_dismiss", "trap_focus", "layer"];
 
 /// `GlueAnchoredOverlay` setters not lowered by name — same reasons as
 /// [`OVERLAY_BUILDER_ONLY`].
 const ANCHORED_OVERLAY_BUILDER_ONLY: &[(&str, &str)] = OVERLAY_BUILDER_ONLY;
 
 /// `Overlay(placement = ..., backdrop = ..., backdrop_style = ...,
-///          on_dismiss = ..., trap_focus = ..., click_through = ...) { children }`.
+///          on_dismiss = ..., trap_focus = ..., click_through = ..., layer = ...) { children }`.
 /// Lowers to `overlay(children).placement(...).backdrop(...)…` chain.
 /// Viewport-anchored only; for element-anchored cases use
 /// `AnchoredOverlay` (handled by `emit_anchored_overlay`).
@@ -1626,7 +1626,7 @@ fn emit_overlay(props: &[Prop], children: Option<&[UiNode]>) -> TokenStream2 {
 
 /// `AnchoredOverlay(target = ..., side = ..., align = ..., offset = ...,
 ///                  backdrop = ..., backdrop_style = ...,
-///                  on_dismiss = ..., trap_focus = ...) { children }`.
+///                  on_dismiss = ..., trap_focus = ..., layer = ...) { children }`.
 /// Lowers to
 /// `anchored_overlay(target, children).side(...).align(...)…` chain.
 /// Element-anchored only; for viewport-anchored cases use `Overlay`.
@@ -2878,6 +2878,22 @@ mod tests {
             out.contains(". click_through (true)"),
             "the emitted overlay must carry a `.click_through(…)` CALL; got:\n{out}"
         );
+    }
+
+    /// Regression: `PortalLayer` arrived with a `.layer(…)` setter on both
+    /// overlay glues but no entry in their prop tables, so
+    /// `overlay(layer = …)` / `anchored_overlay(layer = …)` were rejected
+    /// inline and a toast could not be lifted above a modal from `ui!`.
+    #[test]
+    fn regression_overlay_layer_lowers_to_a_call() {
+        let out = parse_and_emit(quote::quote! {
+            overlay(layer = PortalLayer::Topmost) { text { "toast" } }
+        });
+        assert!(out.contains(". layer (PortalLayer :: Topmost)"), "overlay: {out}");
+        let out = parse_and_emit(quote::quote! {
+            anchored_overlay(target = anchor, layer = PortalLayer::Topmost) { text { "tip" } }
+        });
+        assert!(out.contains(". layer (PortalLayer :: Topmost)"), "anchored_overlay: {out}");
     }
 
     /// Regression (#49/#62): `view(on_touch = …)` compiled and reached

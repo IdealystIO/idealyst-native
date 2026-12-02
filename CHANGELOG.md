@@ -4254,6 +4254,10 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **`overlay(layer = …)` and `anchored_overlay(layer = …)` work in `ui!`**
+  (`runtime-macros-expand` patch). `PortalLayer` came with a `.layer(…)` setter on both overlays
+  but no entry in the macro's prop tables, so the inline form was rejected and a toast could only
+  be lifted above a modal with the builder chain.
 - **`describe` and `search` find the `push` and `notifications-fcm` SDKs** (`mcp-catalog`
   2.7.2). Both crates shipped without catalog entries; the `notifications` entry also no
   longer says server-side push delivery is the app's job.
