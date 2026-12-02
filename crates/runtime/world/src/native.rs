@@ -72,6 +72,11 @@ struct Tls {
     /// last. Signal/effect creations register into the top collector; with
     /// none active they are world-root-owned.
     collectors: Vec<Vec<OwnedItem>>,
+    /// One id per entry of `collectors`, in step with it: which collection
+    /// is the innermost one (`collector_id`). Never reused on a thread.
+    collector_ids: Vec<u64>,
+    /// The id the next collection gets.
+    next_collector_id: u64,
     /// Depth of nested [`untrack`] scopes. Tracking is suspended globally
     /// (across all worlds) while non-zero — see `untrack` for the rationale.
     untrack_depth: u32,
@@ -154,6 +159,8 @@ runtime_tls::thread_local! {
         effect_stack: Vec::new(),
         pending_deps: Vec::new(),
         collectors: Vec::new(),
+        collector_ids: Vec::new(),
+        next_collector_id: 1,
         untrack_depth: 0,
         flush_depth: 0,
         cached_id: Cell::new(0),
@@ -222,11 +229,11 @@ pub(crate) fn outside_world_message(what: &str) -> String {
         "idealyst[created-outside-build] {what} called outside World::enter: reactive state can only \
          be created while a component builds. This is usually a call in an event handler or \
          another callback (on_click, on_select, on_key, a timer, an async task), which runs \
-         after the build with nothing to own what it creates. Create the state in the \
-         component body and set it from the callback (`let items = signal(Vec::new())` in the \
-         body, `items.set(…)` in the handler); per-item state belongs in the component that \
-         renders the item. For inject(), inject in the body and move the value into the \
-         callback. The `create-in-handler` lint flags the direct cases."
+         after the build with nothing to own what it creates. Make the handler with \
+         `handle(move || …)` in the component body: it remembers the component, which then owns \
+         what the handler creates. Or create the state in the component body and set it from the \
+         callback. For inject(), inject in the body and move the value into the callback. The \
+         `create-in-handler` lint flags the direct cases."
     )
 }
 
@@ -1062,12 +1069,23 @@ pub(crate) fn register_owned(item: OwnedItem) -> bool {
 }
 
 pub(crate) fn collect_begin() {
-    with_tls(|t| t.collectors.push(Vec::new()));
+    with_tls(|t| {
+        t.collectors.push(Vec::new());
+        let id = t.next_collector_id;
+        t.next_collector_id += 1;
+        t.collector_ids.push(id);
+    });
 }
 
 /// Pop the innermost collector. `None` only when the TLS is gone.
 pub(crate) fn collect_end() -> Option<Vec<OwnedItem>> {
-    TLS.try_with(|t| t.borrow_mut().collectors.pop()).ok().flatten()
+    TLS.try_with(|t| {
+        let mut t = t.borrow_mut();
+        t.collector_ids.pop();
+        t.collectors.pop()
+    })
+    .ok()
+    .flatten()
 }
 
 /// Run `f`, collecting every signal and effect it creates (in any world)
@@ -1253,10 +1271,10 @@ fn untrack<R>(f: impl FnOnce() -> R) -> R {
 }
 
 /// The collector stack an `unscoped` region suspended.
-pub(crate) type SavedCollectors = Vec<Vec<OwnedItem>>;
+pub(crate) type SavedCollectors = (Vec<Vec<OwnedItem>>, Vec<u64>);
 
 pub(crate) fn unscoped_begin() -> SavedCollectors {
-    with_tls(|t| std::mem::take(&mut t.collectors))
+    with_tls(|t| (std::mem::take(&mut t.collectors), std::mem::take(&mut t.collector_ids)))
 }
 
 pub(crate) fn unscoped_end(saved: SavedCollectors) {
@@ -1271,7 +1289,7 @@ pub(crate) fn unscoped_end(saved: SavedCollectors) {
             "unscoped: collector stack not empty on exit — a nested \
              collect_owned failed to pop"
         );
-        t.collectors = saved;
+        (t.collectors, t.collector_ids) = saved;
     });
 }
 
@@ -1443,6 +1461,10 @@ impl Engine for Native {
     #[inline]
     fn in_collector() -> bool {
         TLS.try_with(|t| !t.borrow().collectors.is_empty()).unwrap_or(false)
+    }
+    #[inline]
+    fn collector_id() -> Option<u64> {
+        TLS.try_with(|t| t.borrow().collector_ids.last().copied()).ok().flatten()
     }
 
     #[inline]

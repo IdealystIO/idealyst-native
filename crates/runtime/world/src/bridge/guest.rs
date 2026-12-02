@@ -478,6 +478,13 @@ impl<H: HostOps> Engine for Bridged<H> {
         H::in_collector()
     }
 
+    /// A guest cannot see the host's collector stack, so it never says two
+    /// creations share a collection; `collector_id` callers then fall back
+    /// to per-call bookkeeping.
+    fn collector_id() -> Option<u64> {
+        None
+    }
+
     fn signal_create(world: Option<WorldId>, data: Box<dyn AnySignal>, site: SiteLoc) -> (WorldId, u32, u32, bool) {
         let id = with_local(|l| {
             let id = l.next_id();

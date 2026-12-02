@@ -322,7 +322,7 @@ fn regression_creating_state_outside_a_build_names_the_call_and_the_fix() {
             "{what}: {msg}"
         );
         assert!(msg.contains("event handler"), "{what}: names the usual cause: {msg}");
-        assert!(msg.contains("component body"), "{what}: names the fix: {msg}");
+        assert!(msg.contains("handle(move ||"), "{what}: names the fix: {msg}");
     }
 }
 
@@ -3830,4 +3830,30 @@ fn a_teardown_end_callback_sees_the_whole_teardown_and_may_keep_it() {
     assert!(later.is_alive(), "the end callback kept a scope dropped after it registered");
     assert_eq!(teardown_epoch(), None);
     assert!(!on_teardown_end(|| {}), "nothing to end outside a teardown");
+}
+
+/// `collector_id` names the innermost collection: stable through one
+/// build, different in a nested or later one, restored when a nested one
+/// ends, absent inside `unscoped` and outside every collection. `handle`
+/// relies on all of it to share one owner list per component.
+#[test]
+fn collector_id_names_the_innermost_collection() {
+    let world = World::new();
+    world.enter(|| {
+        assert_eq!(collector_id(), None, "outside every collection");
+        let ((outer, inner, outer_again, in_unscoped), _o) = collect_owned(|| {
+            let outer = collector_id().expect("inside a collection");
+            assert_eq!(collector_id(), Some(outer), "stable through one collection");
+            let (inner, _i) = collect_owned(|| collector_id().expect("nested"));
+            let outer_again = collector_id();
+            let in_unscoped = unscoped(collector_id);
+            (outer, inner, outer_again, in_unscoped)
+        });
+        assert_ne!(outer, inner, "a nested collection has its own id");
+        assert_eq!(outer_again, Some(outer), "the outer id is back after it");
+        assert_eq!(in_unscoped, None, "unscoped suspends the collection");
+        let (later, _l) = collect_owned(|| collector_id().expect("later"));
+        assert!(later != outer && later != inner, "ids are never reused");
+        assert_eq!(collector_id(), None);
+    });
 }

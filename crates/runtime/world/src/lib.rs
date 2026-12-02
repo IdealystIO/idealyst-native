@@ -961,6 +961,30 @@ pub fn current_effect() -> Option<Effect> {
     Some(Effect { world, slot, gen, _marker: PhantomData })
 }
 
+/// A copyable reference to a world, taken while it is entered and entered
+/// again later from code that runs outside it: an event handler, which
+/// the platform calls after the build with no world ambient. It does not
+/// keep the world alive. Entering it after the world dropped runs `f`
+/// with no live world ambient, so anything `f` creates panics as it
+/// would with no world at all.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct WorldRef {
+    id: WorldId,
+}
+
+impl WorldRef {
+    /// The innermost entered world, or `None` outside every
+    /// [`World::enter`].
+    pub fn ambient() -> Option<WorldRef> {
+        Active::ambient_world().map(|id| WorldRef { id })
+    }
+
+    /// Run `f` with this world ambient, as [`World::enter`] does.
+    pub fn enter<R>(&self, f: impl FnOnce() -> R) -> R {
+        Active::world_enter(self.id, f)
+    }
+}
+
 /// The ambient world's world-lifetime value of type `T` — created by
 /// `init` the first time it is asked for, then the same value (a clone of
 /// it) every time, until the world drops. `None` outside every
@@ -1001,6 +1025,17 @@ pub fn world_local<T: Clone + 'static>(init: impl FnOnce() -> T) -> Option<T> {
 /// lazy-route-loader stale-signal-handle panic).
 pub fn in_collector() -> bool {
     Active::in_collector()
+}
+
+/// Which ownership collection is innermost right now: the same id for
+/// everything one component build creates, a new one for each
+/// [`collect_owned`]. `None` outside every collection. Ids are never reused
+/// on a thread, so code that set something up for one build can tell a
+/// later call from the same build apart from one in another: `handle`
+/// uses it to give a component one owner list however many handlers it
+/// makes. Always `None` for a streamed guest bundle.
+pub fn collector_id() -> Option<u64> {
+    Active::collector_id()
 }
 
 

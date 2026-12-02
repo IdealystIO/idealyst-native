@@ -122,6 +122,8 @@ pub(crate) trait Engine {
     fn current_effect() -> Option<(WorldId, u32, u32)>;
     /// `in_collector()`.
     fn in_collector() -> bool;
+    /// `collector_id()`.
+    fn collector_id() -> Option<u64>;
 
     // ---- signals ------------------------------------------------------
 
