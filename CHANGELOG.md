@@ -4273,6 +4273,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   beneath it; a band is one spanning cell with no frozen cell, so the line broke at every band.
   The band's bar now draws both edges at the frozen blocks' widths, across the row's full height,
   from the same scroll state (`band_edge` slot).
+- **A typeface's text falls back to its own generic family on web, not the browser's serif**
+  (`css` patch, `backend-web` patch, `backend-ssr` patch). A `Typeface`'s `font-family` named only
+  its family and its `@font-face` rules left `font-display` at the browser's default, so until a
+  weight's file arrived its text was invisible, then set in Times. The family now carries its
+  declared `SystemFallback` as a generic stack (`system-ui, sans-serif` for sans or none, `serif`,
+  `ui-monospace, monospace`), and every `@font-face` declares `font-display: swap`.
 - **`overlay(layer = …)` and `anchored_overlay(layer = …)` work in `ui!`**
   (`runtime-macros-expand` patch). `PortalLayer` came with a `.layer(…)` setter on both overlays
   but no entry in the macro's prop tables, so the inline form was rejected and a toast could only

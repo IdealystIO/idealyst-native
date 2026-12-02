@@ -368,13 +368,33 @@ pub const DEFAULT_TEXT_FONT_VAR: &str = "--iy-default-font";
 
 /// The CSS `font-family` value for a resolved [`runtime_shared::FontFamily`]
 /// — `System` names pass through raw (they can be full fallback stacks),
-/// `Typeface` family names are quoted. Single source for `rules_to_css`,
-/// the styled-text run emitter, and `StyleOps::apply_default_text_font`
-/// impls, so a family formats identically everywhere.
+/// `Typeface` family names are quoted and followed by their declared
+/// [`SystemFallback`](runtime_shared::assets::SystemFallback) as a generic
+/// stack. Single source for `rules_to_css`, the styled-text run emitter,
+/// and `StyleOps::apply_default_text_font` impls, so a family formats
+/// identically everywhere.
+///
+/// The generic stack is what the browser draws while the typeface's font
+/// file is still downloading (and if it fails): without it the fallback is
+/// the browser's default font, a serif, so a sans typeface's text showed
+/// in Times until its weight arrived.
 pub fn font_family_css_value(ff: &runtime_shared::FontFamily) -> String {
     match ff {
         runtime_shared::FontFamily::System(name) => name.clone(),
-        runtime_shared::FontFamily::Typeface(tf) => format!("\"{}\"", tf.family_name),
+        runtime_shared::FontFamily::Typeface(tf) => {
+            format!("\"{}\", {}", tf.family_name, generic_font_stack(tf.fallback))
+        }
+    }
+}
+
+/// The CSS generic families a typeface falls back to — see
+/// [`font_family_css_value`]. `None` is the platform's UI font.
+pub fn generic_font_stack(fallback: runtime_shared::assets::SystemFallback) -> &'static str {
+    use runtime_shared::assets::SystemFallback;
+    match fallback {
+        SystemFallback::Serif => "serif",
+        SystemFallback::SansSerif | SystemFallback::None => "system-ui, sans-serif",
+        SystemFallback::Monospace => "ui-monospace, monospace",
     }
 }
 
@@ -917,12 +937,11 @@ pub fn font_face_css(
     s.push_str(style);
     s.push_str(";font-weight:");
     s.push_str(weight);
-    // No `font-display` declared — uses the browser default (`auto`,
-    // ~`block` with a 3s timeout). When the framework's runtime
-    // `register_typeface` injects this rule after wasm boot, the page
-    // text is already painted in the fallback; the browser then fetches
-    // the font and the swap-in looks like a smooth re-flow rather than
-    // the abrupt flip `font-display: swap` produces. Pre-SSR behavior.
+    // `swap`: text paints at once in the typeface's generic fallback
+    // (`font_family_css_value` appends it) and takes the face when its
+    // file arrives. The browser default (`auto`, ~`block`) hides the text
+    // for up to 3s per weight, then shows the fallback anyway.
+    s.push_str(";font-display:swap");
     s.push_str(";src:url(\"");
     s.push_str(url);
     s.push_str("\")");
@@ -3067,8 +3086,34 @@ mod tests {
         assert_eq!(
             font_face_css("Inter", &face, "/fonts/Inter-Bold.ttf"),
             "@font-face{font-family:\"Inter\";font-style:normal;font-weight:700;\
-             src:url(\"/fonts/Inter-Bold.ttf\") format(\"truetype\");}"
+             font-display:swap;src:url(\"/fonts/Inter-Bold.ttf\") format(\"truetype\");}"
         );
+    }
+
+    /// LumiTask (#37): a typeface's `font-family` named only its family,
+    /// and its `@font-face` left `font-display` at the browser's `auto`.
+    /// Until a weight's file arrived its text was invisible, then set in
+    /// the browser default — a serif — so tabs showed in Times beside
+    /// breadcrumbs already in Inter. The family carries its declared
+    /// fallback as a generic stack, and the face swaps in over it.
+    #[test]
+    fn regression_typeface_falls_back_to_its_generic_family_not_the_browser_serif() {
+        use runtime_shared::assets::{SystemFallback, Typeface};
+        use runtime_shared::FontFamily;
+        let family = |fallback| {
+            font_family_css_value(&FontFamily::Typeface(Typeface {
+                id: runtime_shared::assets::TypefaceId(1),
+                family_name: "Inter",
+                faces: &[],
+                fallback,
+            }))
+        };
+        assert_eq!(family(SystemFallback::SansSerif), "\"Inter\", system-ui, sans-serif");
+        assert_eq!(family(SystemFallback::None), "\"Inter\", system-ui, sans-serif");
+        assert_eq!(family(SystemFallback::Serif), "\"Inter\", serif");
+        assert_eq!(family(SystemFallback::Monospace), "\"Inter\", ui-monospace, monospace");
+        // A system family is the author's own stack, untouched.
+        assert_eq!(font_family_css_value(&FontFamily::System("Georgia".into())), "Georgia");
     }
 
     // `rules_to_css` (web/SSR) emits `var(--name, fallback)` for a token,
