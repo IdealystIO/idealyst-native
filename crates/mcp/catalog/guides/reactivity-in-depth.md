@@ -239,6 +239,15 @@ intended.
 
 ## Sharp edges worth knowing
 
+- **Create state in a build, never in a handler.** `signal()`, `memo()`,
+  `effect()`, `watch()`, `provide()` and `inject()` only work while a
+  component builds (the rules of hooks, in idealyst form). A handler (an
+  `on_*` prop, `on_key`, a timer, a task) runs after the build with nothing
+  to own new state, and panics with `idealyst[created-outside-build]`. Keep
+  plain data in a signal made in the body and `.set()` it from the handler;
+  per-item state goes in the component that renders the item (a keyed `for`
+  row). The `create-in-handler` lint catches it, through same-file helpers
+  and methods too.
 - **`set` is equality-guarded — a same-value write wakes nobody.** The default
   `.set(v)` (`T: PartialEq`) skips the fan-out when the value is unchanged.
   Code that used a same-value write as a *retrigger* (re-firing a `switch`

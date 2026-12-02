@@ -455,12 +455,37 @@ the everyday surface works in a handler: `get`, `peek`, `with`, `set`,
 What does not work is anything that needs the *ambient* world:
 
 - **Creating state** — `signal(…)`, `effect(…)`, `memo(…)`,
-  `provide`/`inject` panic (`with_ambient`'s
-  `"called outside World::enter"` diagnostic).
+  `provide`/`inject` panic with `idealyst[created-outside-build]`, which
+  names the call and the fix. This is the idealyst form of React's rules
+  of hooks: creation is only valid in a build, because the build owns what
+  it creates and frees it with the component. Entering the world for a
+  handler would not help: nothing would own the new state, so it would
+  leak for the app's lifetime, and an effect would outlive its component.
 - **Free fns that resolve ambient per-world state** — the theme-install
   family (`install_tokens(…)` & co.) resolves the ambient world's
   `ThemeCtx`. Capture the ctx at build time and call its methods, which
   are handler-safe (`crates/runtime/vocabulary/src/theme.rs`).
+
+The shape that hits this is a handler that builds per-item state:
+
+```rust
+// WRONG: the handler creates signals; `signal()` panics.
+let options = signal(Vec::<Signal<String>>::new());
+MenuItem(on_select = move || options.set(vec![signal("A".into())]))
+
+// RIGHT: the signal holds plain data; per-item state is created by the
+// component that renders the item (a keyed `for` row's own `signal()`).
+let options = signal(Vec::<String>::new());
+MenuItem(on_select = move || options.set(vec!["A".into()]))
+```
+
+`inject` the same way: call it in the component body and move the value
+into the handler. The `create-in-handler` lint (an error by default)
+flags creation in a handler, including through same-file fns and methods
+(`draft.pick()` → `OptionDraft::new()` → `signal()`). State made inside
+`unscope(…)` or `world_local(…)` is app-lifetime on purpose and is not
+flagged; it still needs a world, so its first call must come from a
+build.
 
 `runtime_world::is_entered()` is the probe code that must serve both
 callers forks on; `runtime_world::in_effect()` is the equivalent probe

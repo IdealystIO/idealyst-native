@@ -25,6 +25,7 @@ use crate::config::Level;
 use crate::diagnostic::RawDiag;
 
 mod component_case;
+mod create_in_handler;
 mod keyed_list;
 mod prefer_component;
 mod prefer_macros;
@@ -115,6 +116,11 @@ pub fn all_rules() -> &'static [RuleInfo] {
             summary: "a handler that writes a component signal and then calls a bare `spawn_then` — the task is anchored to the control, so if the write rebuilds it the result is silently dropped; use `spawn_then_in(&alive, …)`",
         },
         RuleInfo {
+            id: create_in_handler::RULE,
+            default_level: Level::Error,
+            summary: "reactive state created (`signal()`, `memo()`, `effect()`, `provide()`, …) or context injected inside an event handler — the handler runs after the build with nothing to own it, so it panics; create it in the component body and `.set()` it from the handler",
+        },
+        RuleInfo {
             id: premint_crawl::STATE_KEYED_RULE,
             default_level: Level::Warn,
             summary: "sheet identity/cache key selected by a runtime conditional — the arm not taken at mount gets no premint CSS (UNCRAWLED panic under --premint-only); make the state a variant axis",
@@ -138,7 +144,10 @@ pub(crate) fn collect(file: &syn::File) -> Vec<RawDiag> {
     // Same-file struct declarations, so a props struct's signal and
     // callback fields are visible to `signal-across-await`.
     let signal_cx = signal_across_await::FileContext::scan(file);
-    let mut linter = Linter { diags: Vec::new(), file_cx, signal_cx };
+    // Same-file fns that create reactive state, so a handler calling one
+    // is caught one step away.
+    let create_cx = create_in_handler::FileContext::scan(file);
+    let mut linter = Linter { diags: Vec::new(), file_cx, signal_cx, create_cx };
     linter.visit_file(file);
     // Whole-file rule: needs call counts / value uses / imports across
     // the file before it can judge any one fn, so it runs its own walk.
@@ -150,12 +159,14 @@ struct Linter {
     diags: Vec<RawDiag>,
     file_cx: prefer_ui::FileContext,
     signal_cx: signal_across_await::FileContext,
+    create_cx: create_in_handler::FileContext,
 }
 
 impl<'ast> Visit<'ast> for Linter {
     fn visit_item_fn(&mut self, node: &'ast syn::ItemFn) {
         component_case::check_fn(node, &mut self.diags);
         snapshot_condition::check_fn(node, &mut self.diags);
+        create_in_handler::check_fn_body(&node.block, &self.create_cx, &mut self.diags);
         signal_across_await::check_fn(
             &node.attrs,
             &node.sig,
@@ -169,6 +180,7 @@ impl<'ast> Visit<'ast> for Linter {
     // Methods spawn too — a `fn start(&self, on_err: Rc<dyn Fn(String)>)`
     // that calls its callback from a task is the same bug as a free fn.
     fn visit_impl_item_fn(&mut self, node: &'ast syn::ImplItemFn) {
+        create_in_handler::check_fn_body(&node.block, &self.create_cx, &mut self.diags);
         signal_across_await::check_fn(
             &node.attrs,
             &node.sig,
@@ -183,18 +195,26 @@ impl<'ast> Visit<'ast> for Linter {
         prefer_macros::check_call(node, &mut self.diags);
         prefer_ui::check_call(node, &self.file_cx, &mut self.diags);
         premint_crawl::check_call(node, &mut self.diags);
+        create_in_handler::check_call(node, &self.create_cx, &mut self.diags);
         syn::visit::visit_expr_call(self, node);
     }
 
     fn visit_expr_struct(&mut self, node: &'ast syn::ExprStruct) {
         prefer_ui::check_struct(node, &mut self.diags);
+        create_in_handler::check_struct(node, &self.create_cx, &mut self.diags);
         syn::visit::visit_expr_struct(self, node);
     }
 
     fn visit_expr_method_call(&mut self, node: &'ast syn::ExprMethodCall) {
         keyed_list::check_method_call(node, &mut self.diags);
         premint_crawl::check_method_call(node, &mut self.diags);
+        create_in_handler::check_method_call(node, &self.create_cx, &mut self.diags);
         syn::visit::visit_expr_method_call(self, node);
+    }
+
+    fn visit_local(&mut self, node: &'ast syn::Local) {
+        create_in_handler::check_local(node, &self.create_cx, &mut self.diags);
+        syn::visit::visit_local(self, node);
     }
 
     // Macro INVOCATIONS are visible AST nodes (their bodies aren't) —
@@ -204,6 +224,7 @@ impl<'ast> Visit<'ast> for Linter {
     fn visit_macro(&mut self, node: &'ast syn::Macro) {
         prefer_macros::check_macro(node, &mut self.diags);
         snapshot_loop::check_ui_macro(node, &mut self.diags);
+        create_in_handler::check_ui_macro(node, &self.create_cx, &mut self.diags);
         visit_vec_elements(self, node);
         syn::visit::visit_macro(self, node);
     }

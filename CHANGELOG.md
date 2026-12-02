@@ -1557,6 +1557,19 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`create-in-handler` lint** (`lint`, an error by default). Flags reactive state created
+  (`signal()`, `memo()`, `effect()`, `watch()`, `provide()`, `Signal::new()`, …) or context
+  injected inside an event handler: an `on_*` prop in `ui!`, an `on_*` builder method or struct
+  field, a local handed to one of those by name, or an `on_key` / `on_pointer` listener. It
+  follows same-file fns, methods and associated fns (`draft.pick()` → `OptionDraft::new()` →
+  `signal()`). A handler runs after the build with nothing to own what it creates, so these
+  panic at runtime; the message says to keep plain data in a signal made in the component body.
+  State made inside `unscope(…)` / `world_local(…)` is app-lifetime on purpose and is not flagged.
+- **Creating state outside a build names the call and the fix** (`runtime-world`). The panic is
+  now `idealyst[created-outside-build] signal() called outside World::enter: …` (or `effect()`,
+  `provide()`, `inject()`), explaining that this is usually a call in an event handler and where
+  the state belongs. Before, `inject()` and `provide()` reported themselves as
+  `signal()/effect()`, and nothing said what to change.
 - **The Robot relay catalog** (`mcp-server` minor, `idealyst-cli` minor). `list_apps` reads
   `~/.idealyst/relays.toml`, one `[[relay]]` per devcontainer app (`app`, `dir`, `port`), and
   lists every live relay in it to every session on the host, with `dir` as its `project_root`.

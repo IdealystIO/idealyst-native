@@ -623,6 +623,7 @@ survives the filter.
 | keyless `for x in sig { … }` | `for x in sig, key = x.id { … }` | reactive lists must reconcile — compile error by design |
 | `for x in sig.get() { … }` in `ui!` | `for x in sig, key = x.id { … }` | `.get()` in the header freezes a build-time snapshot — the list renders once and never updates (`snapshot-loop`; see the `keyed_list_add_remove` recipe) |
 | building children in a `Vec::push` loop outside `ui!`, or `.map(\|x\| ui!{…}).collect()` | write them inside `ui!` with `for … , key = …` (§9.3) | defeats keyed reconciliation + reactive-scope inference (`prefer-keyed-list`) |
+| `signal()` / `memo()` / `effect()` / `inject()` in an event handler (`on_select = move \|\| options.set(vec![signal(…)])`) | keep plain data in a signal made in the component body and `.set()` it; per-item state goes in the component that renders the item | a handler runs after the build with nothing to own what it creates — panics (`create-in-handler`) |
 | `.set()` inside a memo body | derive from inputs | memos are pure — panics |
 | `.set()` inside `Ref::with` | read out, then set | `with` holds the arena borrow — aborts |
 | a no-op default closure for an optional callback | `Option<Rc<dyn Fn()>>` + bind-when-present (§9.6) | silent handlers block hit-test fall-through |

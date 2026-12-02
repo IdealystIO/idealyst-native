@@ -148,6 +148,7 @@ pub fn Rogue() -> Element {
     ui! {
         view() {
             button(label = "signal outside a world", on_click = move || {
+                // idealyst-lint-disable-next-line create-in-handler -- the invalid request this button exists to send
                 let _ = runtime_world::signal(0u8);
             })
             button(label = "unbalanced pop", on_click = move || rogue::enter_pop())

@@ -1,0 +1,825 @@
+//! `create-in-handler` — reactive state created, or context injected, inside
+//! an event handler. It panics at runtime with
+//! `idealyst[created-outside-build]`.
+//!
+//! ```ignore
+//! #[component]
+//! fn NewColumn() -> Element {
+//!     let options = signal(Vec::<Signal<String>>::new());
+//!     ui! {
+//!         MenuItem(label = "Choice", on_select = move || {
+//!             // WRONG: the handler runs after the build; nothing owns
+//!             // these signals, so `signal()` panics.
+//!             options.set(vec![signal("A".into()), signal("B".into())]);
+//!         })
+//!     }
+//! }
+//!
+//! // RIGHT: the signal holds plain data and the handler sets it. Per-item
+//! // state belongs to the component that renders the item (a keyed `for`
+//! // row creates its own `signal()` in its build).
+//! let options = signal(Vec::<String>::new());
+//! MenuItem(label = "Choice", on_select = move || options.set(vec!["A".into(), "B".into()]))
+//! ```
+//!
+//! This is the idealyst form of React's rules of hooks. `signal()`,
+//! `memo()`, `effect()`, `watch()`, `provide()` and `inject()` only work while
+//! a component builds: the build is what owns the state it creates (and
+//! frees it when the component goes), and what holds the context `inject`
+//! reads. A handler runs later, from the platform's event loop, with no
+//! build and no owner. Entering a world for it would not help: what it
+//! created would belong to the whole app and outlive the component.
+//!
+//! # What counts as a handler
+//!
+//! A closure that is the value of an event-handler prop or registration:
+//!
+//! - a `ui!` / `jsx!` prop named `on_*` (`MenuItem(on_select = move || …)`);
+//! - a builder method named `on_*` (`button().on_click(move || …)`);
+//! - a struct-literal field named `on_*` (`Props { on_change: Rc::new(…) }`);
+//! - a `let` named `on_*` (`let on_save = move || …`), or any local handed
+//!   to one of the handler positions here by name (`let pick = Rc::new(move
+//!   || …)` … `on_select = pick`), the usual way a handler is written;
+//! - the closure given to `on_key`, `on_pointer`, `add_key_listener` or
+//!   `add_pointer_listener`.
+//!
+//! Only calls inside a closure count: `on_select = make_handler(signal(0))`
+//! calls `signal()` during the build, which is fine. A closure nested in
+//! the handler whose body contains `ui!` / `jsx!` is a deferred builder
+//! (the element is realized later, in a build), so it is not searched.
+//!
+//! # One call away
+//!
+//! A handler that reaches a creator through fns of the same file is
+//! flagged at the call, with the chain: free fns, methods (`draft.pick()`),
+//! associated fns (`OptionDraft::new`), and fns passed by name
+//! (`.map(OptionDraft::new)`), through any number of calls. State created
+//! inside `unscope(…)` or `world_local(…)` is app-lifetime on purpose (a
+//! lazily made global) and is not counted. Creation behind another
+//! module's or crate's API (`Store::get()` injecting) is out of reach of a
+//! one-file lint; the runtime panic names that case.
+
+use std::collections::HashMap;
+
+use proc_macro2::{Delimiter, TokenStream, TokenTree};
+use syn::spanned::Spanned;
+use syn::visit::{self, Visit};
+
+use crate::diagnostic::RawDiag;
+
+pub(crate) const RULE: &str = "create-in-handler";
+
+/// Functions that create reactive state, or read build-time context. Each
+/// needs a component building.
+const CREATORS: &[&str] = &[
+    "signal",
+    "memo",
+    "effect",
+    "watch",
+    "provide",
+    "inject",
+    "resource",
+    "reducer",
+    "persisted_signal",
+];
+
+/// `Type::new(…)` constructors that create the same slots as the free fns.
+const CREATOR_TYPES: &[&str] = &["Signal", "Memo", "Effect"];
+
+/// Fns that create what their closure creates for the app's lifetime, an
+/// owner chosen on purpose.
+const OWNER_FNS: &[&str] = &["unscope", "world_local"];
+
+/// Free fns that register an app-level listener; the closure they take is
+/// a handler.
+const LISTENER_FNS: &[&str] = &["on_key", "on_pointer", "add_key_listener", "add_pointer_listener"];
+
+const HELP: &str = "keep plain data in a signal created in the component body and `.set()` it \
+here; per-item state belongs in the component that renders the item (a keyed `for` row). For \
+`inject()`, call it in the component body and move the value into the handler.";
+
+/// The fns, methods and associated fns of this file that create reactive
+/// state, directly or through each other, keyed `name` (free fn) or
+/// `Type::name` (in an `impl Type`), each with the chain that reaches the
+/// creator (`OptionDraft::new() → signal()`).
+#[derive(Default)]
+pub(crate) struct FileContext {
+    creating: HashMap<String, String>,
+    /// Method name → the `Type::name` keys defining it, for `.name(…)`.
+    methods: HashMap<String, Vec<String>>,
+}
+
+/// Method names a signal or memo answers. A same-file method of the same
+/// name is not what `items.set(…)` calls, so they never resolve.
+const SIGNAL_METHODS: &[&str] = &[
+    "set", "get", "update", "peek", "with", "with_untracked", "read_only", "split", "clone", "track",
+];
+
+impl FileContext {
+    pub(crate) fn scan(file: &syn::File) -> Self {
+        // Every same-file fn body, by key.
+        let mut bodies: Vec<(String, &syn::Block)> = Vec::new();
+        let mut methods: HashMap<String, Vec<String>> = HashMap::new();
+        for item in &file.items {
+            match item {
+                syn::Item::Fn(f) if is_plain_fn(&f.attrs, &f.sig) => {
+                    bodies.push((f.sig.ident.to_string(), &f.block));
+                }
+                syn::Item::Impl(imp) => {
+                    let syn::Type::Path(ty) = &*imp.self_ty else { continue };
+                    let Some(ty) = ty.path.segments.last().map(|s| s.ident.to_string()) else { continue };
+                    for it in &imp.items {
+                        let syn::ImplItem::Fn(f) = it else { continue };
+                        if !is_plain_fn(&f.attrs, &f.sig) {
+                            continue;
+                        }
+                        let key = format!("{ty}::{}", f.sig.ident);
+                        if f.sig.receiver().is_some() {
+                            methods.entry(f.sig.ident.to_string()).or_default().push(key.clone());
+                        }
+                        bodies.push((key, &f.block));
+                    }
+                }
+                _ => {}
+            }
+        }
+        let facts: Vec<(String, Facts)> = bodies
+            .into_iter()
+            .map(|(key, block)| {
+                let self_ty = key.split_once("::").map(|(t, _)| t.to_string());
+                let mut c = Collector::new(false, self_ty);
+                c.visit_block(block);
+                (key, c.facts)
+            })
+            .collect();
+
+        let mut cx = FileContext { creating: HashMap::new(), methods };
+        for (key, f) in &facts {
+            if let Some((what, _)) = f.direct.first() {
+                cx.creating.insert(key.clone(), what.clone());
+            }
+        }
+        // Spread through same-file calls until nothing changes.
+        loop {
+            let mut grew = false;
+            for (key, f) in &facts {
+                if cx.creating.contains_key(key) {
+                    continue;
+                }
+                let found = f.callees.iter().find_map(|(callee, _)| cx.resolve(callee));
+                if let Some((callee_key, chain)) = found {
+                    cx.creating.insert(key.clone(), format!("{callee_key}() → {chain}"));
+                    grew = true;
+                }
+            }
+            if !grew {
+                break;
+            }
+        }
+        cx
+    }
+
+    /// A recorded call (`name`, `Type::name`, or `.name` for a method) to
+    /// a same-file fn that creates, with that fn's key and chain.
+    fn resolve(&self, callee: &str) -> Option<(String, String)> {
+        if let Some(method) = callee.strip_prefix('.') {
+            return self
+                .methods
+                .get(method)?
+                .iter()
+                .find_map(|k| self.creating.get(k).map(|c| (k.clone(), c.clone())));
+        }
+        self.creating.get(callee).map(|c| (callee.to_string(), c.clone()))
+    }
+}
+
+/// A fn that a handler could call to create state: not a component, and
+/// not an element builder (calling one of those is a build, not this bug).
+fn is_plain_fn(attrs: &[syn::Attribute], sig: &syn::Signature) -> bool {
+    let is_component = attrs.iter().any(|a| a.path().segments.last().is_some_and(|s| s.ident == "component"));
+    !is_component && !returns_element(sig)
+}
+
+fn returns_element(sig: &syn::Signature) -> bool {
+    match &sig.output {
+        syn::ReturnType::Type(_, ty) => matches!(&**ty, syn::Type::Path(p) if p.path.segments.last().is_some_and(|s| s.ident == "Element")),
+        syn::ReturnType::Default => false,
+    }
+}
+
+/// `.on_select(move || …)`: a builder method registering a handler.
+pub(crate) fn check_method_call(node: &syn::ExprMethodCall, cx: &FileContext, out: &mut Vec<RawDiag>) {
+    if is_handler_name(&node.method.to_string()) {
+        for arg in &node.args {
+            check_handler(arg, cx, out);
+        }
+    }
+}
+
+/// `on_key(move |e| …)`: an app-level listener.
+pub(crate) fn check_call(node: &syn::ExprCall, cx: &FileContext, out: &mut Vec<RawDiag>) {
+    let syn::Expr::Path(p) = &*node.func else { return };
+    if p.path.segments.last().is_some_and(|s| LISTENER_FNS.contains(&s.ident.to_string().as_str())) {
+        for arg in &node.args {
+            check_handler(arg, cx, out);
+        }
+    }
+}
+
+/// `Props { on_change: Rc::new(move |v| …) }`.
+pub(crate) fn check_struct(node: &syn::ExprStruct, cx: &FileContext, out: &mut Vec<RawDiag>) {
+    for field in &node.fields {
+        if let syn::Member::Named(name) = &field.member {
+            if is_handler_name(&name.to_string()) {
+                check_handler(&field.expr, cx, out);
+            }
+        }
+    }
+}
+
+/// `let on_save = move || …`.
+pub(crate) fn check_local(node: &syn::Local, cx: &FileContext, out: &mut Vec<RawDiag>) {
+    let syn::Pat::Ident(pat) = strip_type(&node.pat) else { return };
+    if !is_handler_name(&pat.ident.to_string()) {
+        return;
+    }
+    if let Some(init) = &node.init {
+        check_handler(&init.expr, cx, out);
+    }
+}
+
+fn strip_type(pat: &syn::Pat) -> &syn::Pat {
+    match pat {
+        syn::Pat::Type(t) => &t.pat,
+        other => other,
+    }
+}
+
+/// `on_select = move || …` props inside a `ui!` / `jsx!` body. `syn` never
+/// descends into macro tokens, so the body is tokenized: every group is
+/// split at its top-level commas, and a segment `on_* = <expr>` has its
+/// value parsed as a Rust expression and checked like any other handler.
+pub(crate) fn check_ui_macro(node: &syn::Macro, cx: &FileContext, out: &mut Vec<RawDiag>) {
+    if is_ui_macro(node) {
+        for_each_handler_prop(node.tokens.clone(), &mut |expr| check_handler(expr, cx, out));
+    }
+}
+
+fn is_ui_macro(node: &syn::Macro) -> bool {
+    node.path.segments.last().is_some_and(|s| s.ident == "ui" || s.ident == "jsx")
+}
+
+/// Call `f` with the value of every `on_* = <expr>` prop in a `ui!` body,
+/// at any depth.
+fn for_each_handler_prop(stream: TokenStream, f: &mut dyn FnMut(&syn::Expr)) {
+    let tokens: Vec<TokenTree> = stream.into_iter().collect();
+    for segment in tokens.split(|t| matches!(t, TokenTree::Punct(p) if p.as_char() == ',')) {
+        if let [TokenTree::Ident(name), TokenTree::Punct(eq), value @ ..] = segment {
+            if eq.as_char() == '=' && is_handler_name(&name.to_string()) && !value.is_empty() {
+                let value: TokenStream = value.iter().cloned().collect();
+                if let Ok(expr) = syn::parse2::<syn::Expr>(value) {
+                    f(&expr);
+                    continue;
+                }
+            }
+        }
+        // Not a handler prop (or one that didn't parse): its groups hold
+        // children, nested props and nested `ui!` trees.
+        for t in segment {
+            if let TokenTree::Group(g) = t {
+                if g.delimiter() != Delimiter::None || !g.stream().is_empty() {
+                    for_each_handler_prop(g.stream(), f);
+                }
+            }
+        }
+    }
+}
+
+/// A handler built in a local and handed over by name (`let pick =
+/// Rc::new(move || …)`, then `on_select = pick`): the usual way to write
+/// one. Finds the locals a fn hands to a handler prop, a handler method, a
+/// handler field or a listener, and checks each one's initializer.
+pub(crate) fn check_fn_body(block: &syn::Block, cx: &FileContext, out: &mut Vec<RawDiag>) {
+    let mut uses = HandlerUses::default();
+    uses.visit_block(block);
+    if uses.names.is_empty() {
+        return;
+    }
+    let mut lets = HandlerLets { names: &uses.names, cx, out };
+    lets.visit_block(block);
+}
+
+/// Bare local names in a handler value: `pick`, `Some(pick)`,
+/// `pick.clone()`.
+#[derive(Default)]
+struct HandlerUses {
+    names: std::collections::HashSet<String>,
+}
+
+impl HandlerUses {
+    fn take_names(&mut self, expr: &syn::Expr) {
+        struct Names<'n>(&'n mut std::collections::HashSet<String>);
+        impl<'ast> Visit<'ast> for Names<'_> {
+            fn visit_expr_closure(&mut self, _: &'ast syn::ExprClosure) {}
+            fn visit_expr_path(&mut self, node: &'ast syn::ExprPath) {
+                if let Some(ident) = node.path.get_ident() {
+                    self.0.insert(ident.to_string());
+                }
+            }
+        }
+        Names(&mut self.names).visit_expr(expr);
+    }
+}
+
+impl<'ast> Visit<'ast> for HandlerUses {
+    fn visit_expr_method_call(&mut self, node: &'ast syn::ExprMethodCall) {
+        if is_handler_name(&node.method.to_string()) {
+            node.args.iter().for_each(|a| self.take_names(a));
+        }
+        visit::visit_expr_method_call(self, node);
+    }
+
+    fn visit_expr_struct(&mut self, node: &'ast syn::ExprStruct) {
+        for field in &node.fields {
+            if matches!(&field.member, syn::Member::Named(n) if is_handler_name(&n.to_string())) {
+                self.take_names(&field.expr);
+            }
+        }
+        visit::visit_expr_struct(self, node);
+    }
+
+    fn visit_expr_call(&mut self, node: &'ast syn::ExprCall) {
+        if let syn::Expr::Path(p) = &*node.func {
+            if p.path.segments.last().is_some_and(|s| LISTENER_FNS.contains(&s.ident.to_string().as_str())) {
+                node.args.iter().for_each(|a| self.take_names(a));
+            }
+        }
+        visit::visit_expr_call(self, node);
+    }
+
+    fn visit_macro(&mut self, node: &'ast syn::Macro) {
+        if is_ui_macro(node) {
+            for_each_handler_prop(node.tokens.clone(), &mut |expr| self.take_names(expr));
+        }
+    }
+}
+
+struct HandlerLets<'a> {
+    names: &'a std::collections::HashSet<String>,
+    cx: &'a FileContext,
+    out: &'a mut Vec<RawDiag>,
+}
+
+impl<'ast> Visit<'ast> for HandlerLets<'_> {
+    fn visit_local(&mut self, node: &'ast syn::Local) {
+        if let syn::Pat::Ident(pat) = strip_type(&node.pat) {
+            let name = pat.ident.to_string();
+            // An `on_*` local is already checked on its own (`check_local`).
+            if self.names.contains(&name) && !is_handler_name(&name) {
+                if let Some(init) = &node.init {
+                    check_handler(&init.expr, self.cx, self.out);
+                }
+            }
+        }
+        visit::visit_local(self, node);
+    }
+}
+
+/// `on_close`, `on_select`, … — but not `on_cleanup`, which runs a
+/// teardown, and not the bare word `on`.
+fn is_handler_name(name: &str) -> bool {
+    name.starts_with("on_") && name != "on_cleanup" && name != "on_scope_drop" && name != "on_owned_drop"
+}
+
+/// Report every creator a closure of `expr` calls, directly or through a
+/// same-file fn.
+fn check_handler(expr: &syn::Expr, cx: &FileContext, out: &mut Vec<RawDiag>) {
+    let mut c = Collector::new(true, None);
+    c.visit_expr(expr);
+    for (what, span) in c.facts.direct {
+        let message = if what == "inject()" {
+            "`inject()` in an event handler: context can only be read while a component builds, \
+             and a handler runs after the build: this panics at runtime"
+                .to_string()
+        } else {
+            format!(
+                "`{what}` in an event handler: the handler runs after the build with nothing to own \
+                 what it creates, so this panics at runtime"
+            )
+        };
+        out.push(RawDiag::new(RULE, message, span).with_help(HELP));
+    }
+    for (callee, span) in c.facts.callees {
+        if let Some((key, chain)) = cx.resolve(&callee) {
+            let message = format!(
+                "`{key}()` creates reactive state ({key}() → {chain}) and is called from an event \
+                 handler, which runs after the build with nothing to own it: this panics at runtime"
+            );
+            out.push(RawDiag::new(RULE, message, span).with_help(HELP));
+        }
+    }
+}
+
+/// What a body does that matters here: creators it calls itself, and
+/// same-file fns it calls (unresolved; `FileContext` decides which create).
+#[derive(Default)]
+struct Facts {
+    direct: Vec<(String, proc_macro2::Span)>,
+    /// `name`, `Type::name`, or `.name` for a method call.
+    callees: Vec<(String, proc_macro2::Span)>,
+}
+
+/// Walks a handler expression or a fn body for [`Facts`]. For a handler
+/// (`in_closures`), only what sits inside a closure or async block counts:
+/// that is what runs when the event fires. A closure that builds an
+/// element (`ui!` / `jsx!` in its body) is realized later in a build, and
+/// is not searched, nor is a `ui!` / `jsx!` itself.
+struct Collector {
+    in_closures: bool,
+    closure_depth: usize,
+    /// The `impl` type when walking a method, so `Self::x` resolves.
+    self_ty: Option<String>,
+    facts: Facts,
+}
+
+impl Collector {
+    fn new(in_closures: bool, self_ty: Option<String>) -> Self {
+        Collector { in_closures, closure_depth: 0, self_ty, facts: Facts::default() }
+    }
+
+    fn counting(&self) -> bool {
+        !self.in_closures || self.closure_depth > 0
+    }
+
+    /// A path naming a fn: a creator (recorded as direct) or a possible
+    /// same-file fn (recorded as a callee).
+    fn path_use(&mut self, path: &syn::Path, span: proc_macro2::Span) {
+        if !self.counting() {
+            return;
+        }
+        let segs = &path.segments;
+        let last = segs.last().map(|s| s.ident.to_string()).unwrap_or_default();
+        let prev = (segs.len() >= 2).then(|| segs[segs.len() - 2].ident.to_string());
+        if CREATORS.contains(&last.as_str()) && segs.len() <= 3 {
+            self.facts.direct.push((format!("{last}()"), span));
+        } else if last == "new" && prev.as_deref().is_some_and(|t| CREATOR_TYPES.contains(&t)) {
+            self.facts.direct.push((format!("{}::new()", prev.unwrap()), span));
+        } else if segs.len() == 1 {
+            self.facts.callees.push((last, span));
+        } else if segs.len() == 2 {
+            let ty = match prev.as_deref() {
+                Some("Self") => self.self_ty.clone(),
+                other => other.map(str::to_string),
+            };
+            if let Some(ty) = ty {
+                self.facts.callees.push((format!("{ty}::{last}"), span));
+            }
+        }
+    }
+}
+
+impl<'ast> Visit<'ast> for Collector {
+    fn visit_expr_closure(&mut self, node: &'ast syn::ExprClosure) {
+        if self.closure_depth > 0 && builds_element(&node.body) {
+            return;
+        }
+        self.closure_depth += 1;
+        visit::visit_expr_closure(self, node);
+        self.closure_depth -= 1;
+    }
+
+    fn visit_expr_async(&mut self, node: &'ast syn::ExprAsync) {
+        self.closure_depth += 1;
+        visit::visit_expr_async(self, node);
+        self.closure_depth -= 1;
+    }
+
+    fn visit_expr_call(&mut self, node: &'ast syn::ExprCall) {
+        // `unscope(|| signal(…))` / `world_local(|| …)`: state created on
+        // purpose for the app's lifetime (a lazily made global, cached
+        // after its first build-time call). Choosing the owner is the
+        // point, so it is not this mistake.
+        if let syn::Expr::Path(p) = &*node.func {
+            if p.path.segments.last().is_some_and(|s| OWNER_FNS.contains(&s.ident.to_string().as_str())) {
+                return;
+            }
+        }
+        // The callee path is recorded here, not again by `visit_expr_path`.
+        match &*node.func {
+            syn::Expr::Path(p) => self.path_use(&p.path, node.span()),
+            other => self.visit_expr(other),
+        }
+        for arg in &node.args {
+            self.visit_expr(arg);
+        }
+    }
+
+    /// A fn named as a value: `.map(OptionDraft::new)` calls it.
+    fn visit_expr_path(&mut self, node: &'ast syn::ExprPath) {
+        if node.qself.is_none() && node.path.segments.len() == 2 {
+            self.path_use(&node.path, node.span());
+        }
+    }
+
+    fn visit_expr_method_call(&mut self, node: &'ast syn::ExprMethodCall) {
+        let name = node.method.to_string();
+        if self.counting() && !SIGNAL_METHODS.contains(&name.as_str()) {
+            self.facts.callees.push((format!(".{name}"), node.method.span()));
+        }
+        visit::visit_expr_method_call(self, node);
+    }
+
+    fn visit_macro(&mut self, node: &'ast syn::Macro) {
+        let name = node.path.segments.last().map(|s| s.ident.to_string()).unwrap_or_default();
+        if name == "effect" {
+            if self.counting() {
+                self.facts.direct.push(("effect!".into(), node.path.span()));
+            }
+            return;
+        }
+        // An element built here is realized in a build.
+        if name == "ui" || name == "jsx" {
+            return;
+        }
+        // `syn` never descends into macro tokens, and `vec![signal(…), …]`
+        // is exactly where the #35 shape puts its creators. Ordinary
+        // macros (`vec!`, `format!`, …) take comma-separated expressions:
+        // re-parse those and walk them.
+        let parser = syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated;
+        if let Ok(args) = syn::parse::Parser::parse2(parser, node.tokens.clone()) {
+            for arg in &args {
+                self.visit_expr(arg);
+            }
+        }
+    }
+}
+
+/// Whether a closure body builds an element: it invokes `ui!` / `jsx!`.
+fn builds_element(body: &syn::Expr) -> bool {
+    struct Seen(bool);
+    impl<'ast> Visit<'ast> for Seen {
+        fn visit_macro(&mut self, node: &'ast syn::Macro) {
+            if node.path.segments.last().is_some_and(|s| s.ident == "ui" || s.ident == "jsx") {
+                self.0 = true;
+            }
+        }
+    }
+    let mut seen = Seen(false);
+    seen.visit_expr(body);
+    seen.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use quote::quote;
+
+    fn diags(file: proc_macro2::TokenStream) -> Vec<RawDiag> {
+        // Through the shared visitor, so the wiring in `mod.rs` is tested.
+        let file: syn::File = syn::parse2(file).unwrap();
+        crate::rules::collect(&file).into_iter().filter(|d| d.rule == RULE).collect()
+    }
+
+    /// idealyst#35, as LumiTask hit it: a `MenuItem`'s `on_select` built
+    /// option signals, so picking "Choice" panicked and the dialog never
+    /// opened.
+    #[test]
+    fn regression_flags_signals_created_in_a_ui_on_select() {
+        let out = diags(quote! {
+            #[component]
+            fn NewColumn() -> Element {
+                let options = signal(Vec::new());
+                ui! {
+                    Menu() {
+                        MenuItem(label = "Choice", on_select = move || {
+                            options.set(vec![signal("A".to_string()), signal("B".to_string())]);
+                        })
+                    }
+                }
+            }
+        });
+        assert_eq!(out.len(), 2, "{:?}", out.iter().map(|d| &d.message).collect::<Vec<_>>());
+        assert!(out[0].message.contains("`signal()` in an event handler"));
+    }
+
+    #[test]
+    fn setting_plain_data_from_a_handler_is_fine() {
+        let out = diags(quote! {
+            #[component]
+            fn NewColumn() -> Element {
+                let options = signal(Vec::<String>::new());
+                let picked = memo(move || options.get().len());
+                ui! {
+                    MenuItem(label = "Choice", on_select = move || options.set(vec!["A".into()]))
+                }
+            }
+        });
+        assert!(out.is_empty(), "{:?}", out.iter().map(|d| &d.message).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn flags_builder_methods_struct_fields_lets_and_listeners() {
+        let out = diags(quote! {
+            #[component]
+            fn Panel() -> Element {
+                let on_save = move || { let busy = signal(true); };
+                let props = RowProps { on_change: Rc::new(move |v| { provide(v); }), label: x };
+                on_key(move |e| { let t = inject::<Theme>(); KeyOutcome::Default });
+                button().on_click(move || { effect!({ log() }); }).build()
+            }
+        });
+        let found: Vec<_> = out.iter().map(|d| d.message.split('`').nth(1).unwrap_or("").to_string()).collect();
+        assert_eq!(found, ["signal()", "provide()", "inject()", "effect!"], "{:?}", out.iter().map(|d| &d.message).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn flags_creation_in_a_nested_update_closure_and_an_async_block() {
+        let out = diags(quote! {
+            #[component]
+            fn List() -> Element {
+                let rows = signal(Vec::new());
+                ui! {
+                    button(on_click = move || {
+                        rows.update(|v| { let mut v = v.clone(); v.push(Signal::new(0)); v });
+                        spawn_detached(async move { let s = memo(|| 1); });
+                    })
+                }
+            }
+        });
+        let found: Vec<_> = out.iter().map(|d| d.message.split('`').nth(1).unwrap_or("").to_string()).collect();
+        assert_eq!(found, ["Signal::new()", "memo()"]);
+    }
+
+    /// `on_select = make_handler(signal(0))` evaluates `signal()` in the
+    /// build; only what runs when the event fires is the handler.
+    #[test]
+    fn creation_evaluated_in_the_build_is_fine() {
+        let out = diags(quote! {
+            #[component]
+            fn Picker() -> Element {
+                ui! { MenuItem(on_select = make_handler(signal(0))) }
+            }
+        });
+        assert!(out.is_empty());
+    }
+
+    /// A handler that hands a builder closure to something that realizes
+    /// it later (a toast, a dialog) creates in a build.
+    #[test]
+    fn a_deferred_builder_closure_in_a_handler_is_not_searched() {
+        let out = diags(quote! {
+            #[component]
+            fn Shell() -> Element {
+                ui! {
+                    button(on_click = move || toast::show(move || {
+                        let open = signal(true);
+                        ui! { Toast(open = open) }
+                    }))
+                }
+            }
+        });
+        assert!(out.is_empty(), "{:?}", out.iter().map(|d| &d.message).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn flags_a_same_file_helper_that_creates() {
+        let out = diags(quote! {
+            fn new_option(label: String) -> Signal<String> {
+                signal(label)
+            }
+            #[component]
+            fn NewColumn() -> Element {
+                let options = signal(Vec::new());
+                ui! { MenuItem(on_select = move || options.set(vec![new_option("A".into())])) }
+            }
+        });
+        assert_eq!(out.len(), 1);
+        assert!(out[0].message.starts_with("`new_option()` creates reactive state (new_option() → signal())"), "{}", out[0].message);
+    }
+
+/// The shape LumiTask actually shipped (lumitask 9bc6ce8^): the menu's
+    /// pick calls a method on a `Copy` form-state struct, which maps an
+    /// associated fn over a range, which creates the signals. Two calls
+    /// and a fn passed by name stand between the handler and `signal()`.
+    #[test]
+    fn regression_flags_creation_reached_through_a_method_and_an_assoc_fn() {
+        let out = diags(quote! {
+            struct OptionDraft { label: Signal<String> }
+            impl OptionDraft {
+                fn new(n: usize) -> Self {
+                    Self { label: signal(String::new()) }
+                }
+            }
+            #[derive(Clone, Copy)]
+            struct Draft { options: Signal<Vec<OptionDraft>> }
+            impl Draft {
+                fn pick(self, t: Type) {
+                    if t == Type::Choice {
+                        self.options.set((0..3).map(OptionDraft::new).collect());
+                    }
+                }
+            }
+            #[component]
+            fn TypeMenu(draft: Draft) -> Element {
+                ui! { MenuItem(label = "Choice", on_select = move || draft.pick(Type::Choice)) }
+            }
+        });
+        assert_eq!(out.len(), 1, "{:?}", out.iter().map(|d| &d.message).collect::<Vec<_>>());
+        assert!(
+            out[0].message.starts_with("`Draft::pick()` creates reactive state (Draft::pick() → OptionDraft::new() → signal())"),
+            "{}",
+            out[0].message
+        );
+    }
+
+    /// LumiTask wrote the handler as a local and handed it over by name.
+    #[test]
+    fn regression_flags_a_handler_local_handed_to_a_prop_by_name() {
+        let out = diags(quote! {
+            struct OptionDraft { label: Signal<String> }
+            impl OptionDraft {
+                fn new(n: usize) -> Self { Self { label: signal(String::new()) } }
+            }
+            #[component]
+            fn Settings(options: Signal<Vec<OptionDraft>>) -> Element {
+                let add: Rc<dyn Fn()> = Rc::new(move || {
+                    let n = options.peek().len();
+                    options.update(|l| { let mut l = l.clone(); l.push(OptionDraft::new(n)); l });
+                });
+                let label = signal(String::new());
+                ui! { Button(label = "Add", on_click = add) }
+            }
+        });
+        assert_eq!(out.len(), 1, "{:?}", out.iter().map(|d| &d.message).collect::<Vec<_>>());
+        assert!(out[0].message.starts_with("`OptionDraft::new()` creates reactive state"), "{}", out[0].message);
+    }
+
+    /// A lazily made app-wide signal: `unscope` chooses its owner, and the
+    /// build's first call creates it before any handler runs.
+    #[test]
+    fn creation_inside_unscope_is_not_counted() {
+        let out = diags(quote! {
+            fn widths() -> Signal<u32> {
+                WIDTHS.with(|c| *c.get_or_init(|| unscope(|| signal(0))))
+            }
+            fn set_local(w: u32) { widths().set(w); }
+            #[component]
+            fn Table() -> Element {
+                let on_resize = Rc::new(move |w: u32| set_local(w));
+                ui! { view() }
+            }
+        });
+        assert!(out.is_empty(), "{:?}", out.iter().map(|d| &d.message).collect::<Vec<_>>());
+    }
+
+    /// A same-file method that only uses signals is not a creator.
+    #[test]
+    fn calling_a_method_that_only_sets_is_fine() {
+        let out = diags(quote! {
+            #[derive(Clone, Copy)]
+            struct Draft { kind: Signal<Type> }
+            impl Draft {
+                fn new() -> Self { Self { kind: signal(Type::Text) } }
+                fn pick(self, t: Type) { self.kind.set(t); }
+            }
+            #[component]
+            fn TypeMenu() -> Element {
+                let draft = Draft::new();
+                ui! { MenuItem(on_select = move || draft.pick(Type::Choice)) }
+            }
+        });
+        assert!(out.is_empty(), "{:?}", out.iter().map(|d| &d.message).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn on_cleanup_is_not_a_handler() {
+        let out = diags(quote! {
+            #[component]
+            fn Panel() -> Element {
+                let on_cleanup = move || { let x = signal(0); };
+                Props { on_cleanup: Rc::new(move || { let x = signal(0); }) };
+                ui! { view() }
+            }
+        });
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn handlers_in_nested_ui_children_are_found() {
+        let out = diags(quote! {
+            #[component]
+            fn Page() -> Element {
+                ui! {
+                    view() {
+                        if open {
+                            Card() {
+                                button(label = "x", on_click = move || { let s = signal(1); })
+                            }
+                        }
+                    }
+                }
+            }
+        });
+        assert_eq!(out.len(), 1);
+    }
+}
