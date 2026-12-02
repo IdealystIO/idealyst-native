@@ -89,6 +89,26 @@ pub fn slide_offset(i: usize, from: usize, over: usize, heights: &[f32]) -> f32 
     }
 }
 
+/// A row's (or column's) slide: an animated offset springing to
+/// `target()`, re-read reactively. The spring is only re-aimed when the
+/// target moves: an `animate` toward where it already rests still writes a
+/// frame on the next tick, and the held row's cells carry the slide and the
+/// pointer-follow offset on the same translate — so each row the held one
+/// crossed (re-running this with the same 0 for it) snapped it back to its
+/// slot until the pointer next moved.
+pub(super) fn slide_spring(target: impl Fn() -> f32 + 'static) -> AnimatedValue<f32> {
+    let slide = AnimatedValue::new(0.0);
+    let e_slide = slide.clone();
+    let aimed = Cell::new(0.0_f32);
+    let _ = effect(move || {
+        let t = target();
+        if aimed.replace(t) != t {
+            e_slide.animate(SpringTo::new(t).stiffness(SLIDE_STIFFNESS).damping(SLIDE_DAMPING));
+        }
+    });
+    slide
+}
+
 /// One draggable row's half of the gesture.
 struct DragRow {
     handler: TouchHandler,
@@ -238,17 +258,12 @@ impl Reorder {
             drop.bind(row_ref);
 
             // The gap: displaced rows spring aside by the dragged row's
-            // height. A spring already at its target never ticks, so this
-            // idle 0 never fights the held row's finger-follow offset.
-            let slide = AnimatedValue::new(0.0);
+            // height (see `slide_spring` for why it never fights the held
+            // row's finger-follow offset).
             let heights = self.heights.clone();
-            let e_slide = slide.clone();
-            let _ = effect(move || {
-                let target = match (drag_from.get(), over_slot.get()) {
-                    (Some(f), Some(o)) => slide_offset(k, f, o, &heights.borrow()),
-                    _ => 0.0,
-                };
-                e_slide.animate(SpringTo::new(target).stiffness(SLIDE_STIFFNESS).damping(SLIDE_DAMPING));
+            let slide = slide_spring(move || match (drag_from.get(), over_slot.get()) {
+                (Some(f), Some(o)) => slide_offset(k, f, o, &heights.borrow()),
+                _ => 0.0,
             });
             offsets.push(self.rows[k].offset_y.clone());
             offsets.push(slide);
@@ -355,15 +370,10 @@ impl GroupReorder {
                 .on_drop(move |from| on_reorder(from, g));
             drop.bind(row_ref);
         }
-        let slide = AnimatedValue::new(0.0);
         let heights = self.heights.clone();
-        let e_slide = slide.clone();
-        let _ = effect(move || {
-            let target = match (drag_from.get(), over_slot.get()) {
-                (Some(f), Some(o)) => slide_offset(g, f, o, &heights.borrow()),
-                _ => 0.0,
-            };
-            e_slide.animate(SpringTo::new(target).stiffness(SLIDE_STIFFNESS).damping(SLIDE_DAMPING));
+        let slide = slide_spring(move || match (drag_from.get(), over_slot.get()) {
+            (Some(f), Some(o)) => slide_offset(g, f, o, &heights.borrow()),
+            _ => 0.0,
         });
         let offsets = [self.groups[g].offset_y.clone(), slide];
         table::visit_row_cells(row, |cell| {

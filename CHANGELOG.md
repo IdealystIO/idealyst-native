@@ -4289,6 +4289,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A dragged table row stays under the pointer as it crosses other rows** (`idea-ui` patch). The
+  held row's slide spring, on the same translate as its pointer-follow offset, was re-aimed at the
+  0 it rested at each time the landing slot changed, and a spring re-aimed at rest still writes a
+  frame: the row snapped back to its slot until the pointer next moved, flickering at every row it
+  crossed (row and group drags in a plain `Table`). The springs are now only re-aimed when their
+  target moves.
+
 - **A web hot patch reaches the app root and the plain functions it calls** (`idealyst-cli`,
   `build-web`, `backend-web`, `runtime-vocabulary`, `idealyst-macros`). A patch took effect only
   in code reached through a `#[component]`: an edit in a plain root `fn app()` or a function it
