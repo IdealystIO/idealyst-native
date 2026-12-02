@@ -1557,6 +1557,10 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`idea_ui` re-exports `register_tone` and `registered_tones`** (`idea-ui` minor). An app that adds
+  its own tone no longer needs a direct `idea-theme` dependency to register it:
+  `idea_ui::register_tone(Brand)` at boot. `tone!`, `app_theme!` and `ToneRef` were already there.
+
 - **The host's MCP server drives a dev session running in a devcontainer** (`idealyst-cli` minor,
   `dev-events` minor, `mcp-server` minor, `configure` minor). A session in a container registered
   only in the container's home, on random loopback ports, so `dev_session` `status`, `log`,

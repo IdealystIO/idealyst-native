@@ -327,6 +327,9 @@ pub use components::typography::{
 // `use idea_ui::{tone, variant, size, shape, typography_kind}` for
 // the namespaces.
 pub use idea_theme::extensible::{tone, ResolutionCtx, Tone, ToneRef, Variant};
+// Registering an app's own tone, so `idea_ui` alone is enough to add one
+// (`register_tone(Brand)` at boot; a theme lists them in `app_theme!`).
+pub use idea_theme::extensible::{register_tone, registered_tones};
 pub use modifiers::{shape, size, variant};
 // Macros from idea-theme. `#[macro_export]` macros live at the
 // defining crate's root; re-exported here for convenience: `tone!`

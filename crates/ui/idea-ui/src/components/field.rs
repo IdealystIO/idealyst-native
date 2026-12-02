@@ -1826,7 +1826,7 @@ mod tests {
             reset_styles();
             theme();
             let _ = resolve_input_style(Field(&FieldProps::default()));
-            idea_theme::extensible::register_tone(Brand);
+            crate::register_tone(Brand);
             let props = FieldProps { tone: Reactive::Static(Some(Brand.into())), ..Default::default() };
             let rules = resolve_input_style(Field(&props));
             assert_eq!(rules.border_left_color.as_ref().and_then(|c| c.name()), Some("brand-field-stroke"));

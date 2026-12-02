@@ -339,7 +339,7 @@ tone components (`Button`, `Alert`, `Switch`, …) stay on the seven intents by
 default, because each tone is pre-rendered into the shipped CSS for every
 variant, and adding twelve hues to every component would add roughly 260 KB
 (uncompressed) of CSS to every app. To use a hue on all of them, register it:
-`register_tone(tone::Teal)` at boot (or list it in `app_theme! { tones: [...] }`)
+`idea_ui::register_tone(tone::Teal)` at boot (or list it in `app_theme! { tones: [...] }`)
 — every tone-aware component then draws it. A tone nothing registered renders
 that component's default appearance, and debug builds warn once.
 
@@ -408,7 +408,8 @@ Installing that theme registers the tone, and that is all it takes:
 `Button(tone = Brand)`, `Tag(tone = Brand)`, `Field(tone = Brand)` and every
 other tone-aware component draw it, in every variant, and it premints with the
 rest. An app without its own theme type registers the tone directly with
-`register_tone(Brand)` at boot. Apps that only need to retune existing colors
+`idea_ui::register_tone(Brand)` at boot — `idea_ui` re-exports it, so no direct `idea-theme`
+dependency is needed. Apps that only need to retune existing colors
 never touch this — it's for adding *new* palettes, not editing existing ones.
 
 ## Restyling components and adding variants

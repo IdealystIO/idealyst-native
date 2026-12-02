@@ -34,7 +34,7 @@
 //! `ButtonVariant::define("raised")` adds a variant (give it a look with
 //! a restyle arm, or a tone-aware one with
 //! [`tone_variant_arms`](idea_theme::extensible::tone_variant_arms)), and
-//! [`register_tone`](idea_theme::extensible::register_tone) (or a theme's
+//! [`register_tone`](crate::register_tone) (or a theme's
 //! `extension_tones`) adds a tone every tone-aware component draws.
 
 use crate::components::DISABLED_CONTROL_OPACITY;
