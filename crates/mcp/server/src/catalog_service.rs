@@ -2454,9 +2454,12 @@ impl CatalogService {
             let mut out = json!({ "stopped": stopped });
             // Sessions an exited server left have no other owner; anyone
             // else's only with `include_external`.
+            // Never a devcontainer's: its pid is the container's, and a
+            // signal sent here would reach whatever host process has it.
             let others: Vec<(u32, String, Owner)> = crate::dev_sessions::live()
                 .into_iter()
                 .map(|l| (l.entry.pid, l.entry.dir.clone(), Owner::of(&l.entry, None)))
+                .filter(|(_, _, owner)| *owner != Owner::Container)
                 .filter(|(_, _, owner)| args.include_external || !owner.is_external())
                 .collect();
             let others = tokio::task::spawn_blocking(move || {
@@ -2485,6 +2488,13 @@ impl CatalogService {
                 None => {
                     // Not in the registry: nothing says whose it is.
                     let owner = crate::dev_sessions::find(pid).map(|l| Owner::of(&l.entry, None));
+                    if owner == Some(Owner::Container) {
+                        return Ok(CallToolResult::error(vec![Content::text(format!(
+                            "pid {pid} is a dev session running in a devcontainer: its pid is the \
+                             container's, so it cannot be stopped from here. Stop it in the \
+                             container (Ctrl-C in its terminal)."
+                        ))]));
+                    }
                     if owner.is_none_or(Owner::is_external) && !args.include_external {
                         let whose = owner.map_or("no one this server knows of (it is not in the session registry)", Owner::label);
                         return Ok(CallToolResult::error(vec![Content::text(format!(

@@ -172,6 +172,26 @@ pub struct DevConfig {
     #[serde(default)]
     pub robot_port: Option<u16>,
 
+    /// Pin the session's control endpoint (what `idealyst mcp`'s
+    /// `dev_session`, `rebuild_dev` and `wait_for_build` drive) to a fixed
+    /// port, and its event stream to `events_port`. Inside a container both
+    /// bind every interface, and the session writes
+    /// `<project>/.idealyst/dev-session.json`, so an MCP server on the host
+    /// finds the session through the shared project directory and reaches
+    /// it through the forwarded ports (`idealyst configure devcontainer`
+    /// forwards them). Outside a container they stay on loopback.
+    ///
+    /// ```toml
+    /// control_port = 4211
+    /// events_port = 4212
+    /// ```
+    #[serde(default)]
+    pub control_port: Option<u16>,
+
+    /// The session's event stream port — see `control_port`.
+    #[serde(default)]
+    pub events_port: Option<u16>,
+
     /// Local job-queue backend for `idealyst dev` / `idealyst worker`. Absent
     /// means the in-process `memory` backend: `dev` runs workers inside the
     /// server process (no separate worker process is spawned, since two
@@ -452,6 +472,17 @@ mod tests {
 
     /// `robot_port` in `dev.toml` pins the dev relay's bridge (the flag
     /// overrides it); it is not `bridge_port`, a native app's own.
+    #[test]
+    fn session_ports_are_read_from_dev_toml() {
+        let dir = std::env::temp_dir().join(format!("idealyst-dev-config-ports-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("dev.toml"), "control_port = 4211\nevents_port = 4212\n").unwrap();
+        let cfg = DevConfig::load(&dir).unwrap();
+        assert_eq!((cfg.control_port, cfg.events_port), (Some(4211), Some(4212)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn robot_port_is_read_from_dev_toml() {
         let dir = std::env::temp_dir().join("idealyst-devconfig-test-robot-port");

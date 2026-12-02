@@ -190,16 +190,25 @@ pub fn session_events() -> Option<Arc<dev_events::broadcast::Broadcast>> {
 /// session's `.idealyst/isolated/<key>/`), so a tool finds a session — even
 /// one with no web target — with nothing but the project directory.
 /// Returns the URL.
-pub fn serve_events(project_dir: &Path) -> Option<String> {
+pub fn serve_events(project_dir: &Path, pinned: Option<u16>, in_container: bool) -> Option<String> {
     let events = session_events()?;
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").ok()?;
-    let port = listener.local_addr().ok()?.port();
-    drop(listener);
+    // `events_port` from `dev.toml`: pinned, and on every interface inside
+    // a container, where the host reaches it through a forwarded port
+    // (see `DevConfig::control_port`). Ephemeral and on loopback otherwise.
+    let (host, port) = match pinned {
+        Some(p) => (if in_container { "0.0.0.0" } else { "127.0.0.1" }, p),
+        None => {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").ok()?;
+            let port = listener.local_addr().ok()?.port();
+            drop(listener);
+            ("127.0.0.1", port)
+        }
+    };
     let url = format!("http://127.0.0.1:{port}{}", dev_http::EVENTS_URL);
     std::thread::Builder::new()
         .name("dev-events-http".into())
         .spawn(move || {
-            if let Err(e) = dev_http::serve_events("127.0.0.1", port, events) {
+            if let Err(e) = dev_http::serve_events(host, port, events) {
                 dev_events::global().warn("dev", format!("event stream stopped: {e:#}"));
             }
         })

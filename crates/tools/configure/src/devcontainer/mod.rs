@@ -165,6 +165,15 @@ pub fn apply(dir: &Path, req: &ConfigureRequest) -> Result<ConfigureReport> {
     // The Robot relay's bridge, when `dev.toml` pins it: an MCP server on
     // the host drives the app in the container through it.
     report.wrote.extend(wiring::sync_robot_port(dir, config, read_robot_port(dir)?)?);
+    // The session's control endpoint and event stream, when `dev.toml` pins
+    // them: an MCP server on the host finds the session through the
+    // project's `.idealyst/dev-session.json` and drives it through these.
+    report.wrote.extend(wiring::sync_session_ports(
+        dir,
+        config,
+        read_dev_port(dir, "control_port")?,
+        read_dev_port(dir, "events_port")?,
+    )?);
 
     if after.is_empty() {
         // Tear down: drop the managed file + its reference, keep the base.

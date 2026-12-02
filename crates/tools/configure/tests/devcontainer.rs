@@ -590,3 +590,29 @@ fn the_robot_bridge_port_is_forwarded_beside_the_stream_port() {
     std::fs::write(dir.join("dev.toml"), "robot_port = \"high\"\n").unwrap();
     assert!(devcontainer::apply(dir, &req(vec![])).is_err(), "a robot_port that is not a number is an error");
 }
+
+/// LumiTask #58: `control_port` / `events_port` in `dev.toml` pin the dev
+/// session's control endpoint and event stream, so the host's MCP server
+/// can drive a session in the container (`rebuild_dev`, `wait_for_build`):
+/// configure forwards both, each under its own label, and removes them
+/// with the setting.
+#[test]
+fn the_dev_session_control_and_event_ports_are_forwarded() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    devcontainer::apply(dir, &req(vec![])).unwrap();
+
+    std::fs::write(dir.join("dev.toml"), "robot_port = 4210\ncontrol_port = 4211\nevents_port = 4212\n").unwrap();
+    devcontainer::apply(dir, &req(vec![])).unwrap();
+    let json = devcontainer_json(dir);
+    assert_eq!(json["forwardPorts"], serde_json::json!([4210, 4211, 4212]));
+    assert_eq!(json["portsAttributes"]["4211"]["label"], "idealyst dev control");
+    assert_eq!(json["portsAttributes"]["4212"]["label"], "idealyst dev events");
+    let report = devcontainer::apply(dir, &req(vec![])).unwrap();
+    assert!(report.wrote.is_empty(), "idempotent: {:?}", report.wrote);
+
+    std::fs::write(dir.join("dev.toml"), "robot_port = 4210\n").unwrap();
+    devcontainer::apply(dir, &req(vec![])).unwrap();
+    let json = devcontainer_json(dir);
+    assert_eq!(json["forwardPorts"], serde_json::json!([4210]));
+}

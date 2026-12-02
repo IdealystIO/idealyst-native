@@ -1557,6 +1557,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **The host's MCP server drives a dev session running in a devcontainer** (`idealyst-cli` minor,
+  `dev-events` minor, `mcp-server` minor, `configure` minor). A session in a container registered
+  only in the container's home, on random loopback ports, so `dev_session` `status`, `log`,
+  `rebuild` and `wait` could not reach it. `control_port` and `events_port` in `dev.toml` pin its
+  control endpoint and event stream; in a container they bind every interface and the session
+  writes `<project>/.idealyst/dev-session.json`. The MCP server reads that file in its working
+  directory and above, and in every relay-catalog directory, while the control port answers, and
+  reports the session with host paths. `dev_session` `stop` refuses a container session (its pid
+  is the container's). `idealyst configure devcontainer` forwards both ports.
+
 - **Drag a table column's header to move the column** (`idea-ui` minor). `Table(on_column_reorder =
   Some(cb))`: the held column (header and body cells) follows the pointer above the others, which
   slide aside by its width, and the drop calls `cb(id, to)` with its new index among `columns`.

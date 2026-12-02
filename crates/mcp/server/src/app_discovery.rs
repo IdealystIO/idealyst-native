@@ -226,6 +226,22 @@ fn expand_home(dir: &str) -> PathBuf {
     }
 }
 
+/// The app directories the machine's relay catalog lists (host paths,
+/// `~/` expanded): where a devcontainer's sessions write their project
+/// files. Empty without a catalog.
+pub(crate) fn catalog_dirs() -> Vec<PathBuf> {
+    apps_dir().map(|d| catalog_dirs_in(&d.with_file_name(RELAY_CATALOG))).unwrap_or_default()
+}
+
+/// [`catalog_dirs`] of the catalog at `path`.
+pub(crate) fn catalog_dirs_in(path: &Path) -> Vec<PathBuf> {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| toml::from_str::<Catalog>(&raw).ok())
+        .map(|c| c.relay.iter().map(|r| expand_home(&r.dir)).collect())
+        .unwrap_or_default()
+}
+
 /// Add every relay in the catalog at `path` whose port `live` says answers
 /// and that no entry in `found` already names. A missing or malformed
 /// catalog adds nothing.

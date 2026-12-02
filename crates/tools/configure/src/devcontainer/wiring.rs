@@ -302,6 +302,26 @@ pub const STREAM_PORT_LABEL: &str = "idealyst dev stream";
 /// server on the host drives the app through.
 pub const ROBOT_PORT_LABEL: &str = "idealyst robot bridge";
 
+/// The labels marking the forwarded ports as the dev session's control
+/// endpoint and event stream (`dev.toml` `control_port` / `events_port`):
+/// what an MCP server on the host drives the session through
+/// (`dev_session`, `rebuild_dev`, `wait_for_build`).
+pub const CONTROL_PORT_LABEL: &str = "idealyst dev control";
+pub const EVENTS_PORT_LABEL: &str = "idealyst dev events";
+
+/// [`sync_stream_port`] for the session's control endpoint and event
+/// stream ports, labelled [`CONTROL_PORT_LABEL`] / [`EVENTS_PORT_LABEL`].
+pub fn sync_session_ports(
+    dir: &Path,
+    config: Option<&str>,
+    control: Option<u16>,
+    events: Option<u16>,
+) -> Result<Vec<PathBuf>> {
+    let mut wrote = sync_labelled_port(dir, config, control, CONTROL_PORT_LABEL)?;
+    wrote.extend(sync_labelled_port(dir, config, events, EVENTS_PORT_LABEL)?);
+    Ok(wrote)
+}
+
 /// Forward `port` (the dev session's page stream, `dev.toml`
 /// `stream_port`) with a label, replacing a stream port forwarded
 /// before; with `None`, remove the one we forwarded. Ports the user

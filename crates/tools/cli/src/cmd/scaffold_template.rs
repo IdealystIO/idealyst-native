@@ -851,6 +851,15 @@ const DEV_TOML: &str = r#"# Per-project dev-mode configuration. Read by `idealys
 # `idealyst configure devcontainer` forwards it. `--robot-port <PORT>`
 # overrides this setting per-run.
 # robot_port = 4778
+
+# Pin the session's control endpoint and event stream, so an MCP server on
+# the host drives a session in a devcontainer (`dev_session`, `rebuild_dev`,
+# `wait_for_build`): in a container both bind every interface and the
+# session writes `.idealyst/dev-session.json` for the host to find;
+# `idealyst configure devcontainer` forwards them. Default: random, on
+# loopback.
+# control_port = 4779
+# events_port = 4780
 "#;
 
 fn default_bundle_id(name: &str) -> String {

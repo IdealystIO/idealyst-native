@@ -246,6 +246,33 @@ If the port is already taken, the session warns and falls back to a
 random loopback port. The panel's header and its robot block show
 the port in use, and a pinned port is marked `(pinned)`.
 
+### Driving the dev session from an MCP server on the host
+
+The MCP server's build tools (`dev_session` `status`, `log`, `rebuild`
+and `wait`) talk to the session's control endpoint and event stream. In
+a container both are on random loopback ports, and the session registers
+in the container's `~/.idealyst/dev-sessions`, so an MCP server on the
+host cannot see it. Pin both in `dev.toml`:
+
+```toml
+control_port = 4779
+events_port = 4780
+```
+
+With them set:
+
+- inside a container, both listen on every interface;
+- `idealyst configure devcontainer` adds them to `forwardPorts`,
+  labelled `idealyst dev control` and `idealyst dev events`;
+- the session writes `<project>/.idealyst/dev-session.json` (owner-only:
+  it holds the control token). An MCP server on the host reads it in its
+  working directory and the directories above, and in every `dir` of the
+  relay catalog, while the control port answers. Paths come back as the
+  host's.
+
+`dev_session` `stop` refuses a container session: its pid is the
+container's. Stop it in the container.
+
 ## Interactive mode (default)
 
 Running with no flags (and a real terminal) opens a wizard:

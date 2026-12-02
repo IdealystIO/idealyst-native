@@ -24,6 +24,13 @@
 //! pid before trusting one. `idealyst mcp` and every `idealyst dev` starting
 //! delete the entries of dead processes.
 //!
+//! A session inside a container registers in the CONTAINER's home, out of
+//! a host tool's sight. With its ports pinned in `dev.toml` (`control_port`,
+//! `events_port`) and forwarded, it also writes its entry to
+//! `<project>/.idealyst/dev-session.json` ([`PROJECT_ENTRY`]), which the
+//! host sees through the shared project directory, with
+//! [`SessionEntry::container`] set.
+//!
 //! One project directory has at most one session: its sessions would
 //! share a target directory, a `dev.log` and a metrics file, and two
 //! cargo builds racing in one target directory fail in ways that read as
@@ -97,7 +104,19 @@ pub struct SessionEntry {
     /// dir, staging, log and lock. `None` for the directory's own session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub isolated: Option<String>,
+    /// It runs inside a container (a devcontainer). Its `pid` and paths
+    /// are the container's: a reader on the host finds it through the
+    /// project directory ([`PROJECT_ENTRY`]) and reaches it through the
+    /// forwarded control port, and cannot stop it by signal.
+    #[serde(default)]
+    pub container: bool,
 }
+
+/// The entry of a session running in a container, as it also writes it
+/// into `<project>/.idealyst/` — the directory the container shares with
+/// its host — when its control port is pinned (`control_port` in
+/// `dev.toml`). Owner-only, like the registry's: it holds the token.
+pub const PROJECT_ENTRY: &str = "dev-session.json";
 
 /// Set by whatever starts `idealyst dev` on someone's behalf, to say so
 /// in the session's entry: `idealyst mcp` sets it to `mcp`.
@@ -142,6 +161,7 @@ impl SessionEntry {
             launcher_pid: None,
             reports_watcher_ready: false,
             isolated: None,
+            container: false,
         }
     }
 
@@ -168,8 +188,16 @@ pub fn entry_path(dir: &Path, pid: u32) -> PathBuf {
 /// Write `entry` into `dir`, readable by its owner only (it holds the
 /// token), replacing any entry of the same pid. Returns the file.
 pub fn write(dir: &Path, entry: &SessionEntry) -> std::io::Result<PathBuf> {
-    std::fs::create_dir_all(dir)?;
-    let path = entry_path(dir, entry.pid);
+    write_at(&entry_path(dir, entry.pid), entry)
+}
+
+/// Write `entry` to `path`, owner-only — [`write`]'s file, or a project's
+/// [`PROJECT_ENTRY`].
+pub fn write_at(path: &Path, entry: &SessionEntry) -> std::io::Result<PathBuf> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let path = path.to_path_buf();
     let tmp = path.with_extension("json.tmp");
     let json = serde_json::to_vec_pretty(entry).map_err(std::io::Error::other)?;
     {

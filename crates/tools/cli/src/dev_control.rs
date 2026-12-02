@@ -124,22 +124,58 @@ pub fn handle(
     }
 }
 
-/// Removes the session's registry entry when the session ends normally
-/// (the Ctrl-C path, which exits the process, removes it from the
-/// session's exit-file list instead).
+/// Removes the session's registry entry (and its project entry, if it
+/// wrote one) when the session ends normally (the Ctrl-C path, which exits
+/// the process, removes them from the session's exit-file list instead).
 pub struct Registration {
-    path: PathBuf,
+    paths: Vec<PathBuf>,
 }
 
 impl Registration {
-    pub fn path(&self) -> &Path {
-        &self.path
+    /// Every file this registration wrote.
+    pub fn paths(&self) -> &[PathBuf] {
+        &self.paths
     }
 }
 
 impl Drop for Registration {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
+        for path in &self.paths {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// Where the control endpoint listens, and whether the session also
+/// writes its entry into the project ([`sessions::PROJECT_ENTRY`]).
+pub struct Endpoint {
+    pub host: std::net::IpAddr,
+    /// `0`: an ephemeral port.
+    pub port: u16,
+    /// `<project>/.idealyst/dev-session.json`, for a session in a
+    /// container with its port pinned.
+    pub project_entry: Option<PathBuf>,
+}
+
+impl Endpoint {
+    /// An ephemeral loopback port, in the registry only: a session the
+    /// host's tools read from this machine's registry.
+    pub fn loopback() -> Self {
+        Endpoint { host: std::net::Ipv4Addr::LOCALHOST.into(), port: 0, project_entry: None }
+    }
+
+    /// The endpoint for `control_port` (from `dev.toml`): pinned and on
+    /// every interface inside a container — reached through a forwarded
+    /// port — with its entry in the project for the host to find; pinned
+    /// on loopback outside one; ephemeral on loopback with no port.
+    pub fn for_session(control_port: Option<u16>, in_container: bool, project_entry: PathBuf) -> Self {
+        match (control_port, in_container) {
+            (Some(port), true) => {
+                Endpoint { host: std::net::Ipv4Addr::UNSPECIFIED.into(), port, project_entry: Some(project_entry) }
+            }
+            (Some(port), false) => Endpoint { port, ..Endpoint::loopback() },
+            (None, _) => Endpoint::loopback(),
+        }
     }
 }
 
@@ -147,17 +183,38 @@ impl Drop for Registration {
 /// the session (`entry` filled in but for its address and token, which
 /// this supplies). `None` when there is no registry directory or the
 /// endpoint cannot start: the session runs anyway, just undiscoverable.
-pub fn start(entry: SessionEntry, actions: Actions) -> Option<Registration> {
-    start_in(&sessions::registry_dir()?, entry, actions)
+pub fn start(entry: SessionEntry, actions: Actions, endpoint: Endpoint) -> Option<Registration> {
+    start_in(&sessions::registry_dir()?, entry, actions, endpoint)
 }
 
 /// [`start`], registering into `registry`.
-pub fn start_in(registry: &Path, mut entry: SessionEntry, actions: Actions) -> Option<Registration> {
-    let server = tiny_http::Server::http("127.0.0.1:0").ok()?;
+pub fn start_in(registry: &Path, mut entry: SessionEntry, actions: Actions, endpoint: Endpoint) -> Option<Registration> {
+    let server = match tiny_http::Server::http((endpoint.host, endpoint.port)) {
+        Ok(server) => server,
+        // A pinned port that is taken: still a session, reached from this
+        // machine only.
+        Err(e) if endpoint.port != 0 => {
+            dev_events::global().warn(
+                "dev",
+                format!("cannot bind the control endpoint on {}:{} ({e}); using a random loopback port", endpoint.host, endpoint.port),
+            );
+            return start_in(registry, entry, actions, Endpoint::loopback());
+        }
+        Err(_) => return None,
+    };
     let port = server.server_addr().to_ip()?.port();
+    // Loopback in the URL either way: a forwarded port arrives on the
+    // host's loopback at the same number.
     entry.control_url = format!("http://127.0.0.1:{port}");
     entry.token = token();
-    let path = sessions::write(registry, &entry).ok()?;
+    entry.container = endpoint.project_entry.is_some();
+    let mut paths = vec![sessions::write(registry, &entry).ok()?];
+    if let Some(project) = &endpoint.project_entry {
+        match sessions::write_at(project, &entry) {
+            Ok(p) => paths.push(p),
+            Err(e) => dev_events::global().warn("dev", format!("could not write {}: {e}", project.display())),
+        }
+    }
     let entry = Arc::new(entry);
     std::thread::Builder::new()
         .name("dev-control".into())
@@ -181,7 +238,7 @@ pub fn start_in(registry: &Path, mut entry: SessionEntry, actions: Actions) -> O
             }
         })
         .ok()?;
-    Some(Registration { path })
+    Some(Registration { paths })
 }
 
 /// A project directory claimed for this session; dropping it (or the
@@ -557,11 +614,12 @@ mod tests {
         let registry = std::env::temp_dir().join(format!("idealyst-control-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&registry);
         let n = Arc::new(AtomicUsize::new(0));
-        let reg = start_in(&registry, entry(), actions(n.clone())).expect("the endpoint starts");
+        let reg = start_in(&registry, entry(), actions(n.clone()), Endpoint::loopback()).expect("the endpoint starts");
         let found = sessions::read_all(&registry);
         assert_eq!(found.len(), 1);
         let (path, e) = &found[0];
-        assert_eq!(path, reg.path());
+        assert_eq!(reg.paths(), std::slice::from_ref(path));
+        assert!(!e.container);
         assert_eq!(e.token.len(), 32);
         let (code, _) = sessions::request(e, "POST", "/rebuild", Duration::from_secs(5)).unwrap();
         assert_eq!(code, 202);
@@ -571,5 +629,38 @@ mod tests {
         drop(reg);
         assert!(sessions::read_all(&registry).is_empty(), "the entry outlived the session");
         let _ = std::fs::remove_dir_all(&registry);
+    }
+
+    /// LumiTask #58: a session in a devcontainer registered only in the
+    /// container's home, on a loopback port picked at random, so the
+    /// host's MCP server could never reach it. With `control_port` pinned
+    /// in a container it listens on every interface at that port and also
+    /// writes its entry into the project, marked `container`; outside a
+    /// container a pinned port stays on loopback.
+    #[test]
+    fn regression_a_container_session_pins_its_port_and_writes_a_project_entry() {
+        let project = std::path::PathBuf::from("/p/.idealyst/dev-session.json");
+        let e = Endpoint::for_session(Some(4211), true, project.clone());
+        assert_eq!((e.host, e.port, e.project_entry.as_ref()), (std::net::Ipv4Addr::UNSPECIFIED.into(), 4211, Some(&project)));
+        let e = Endpoint::for_session(Some(4211), false, project.clone());
+        assert_eq!((e.host, e.port, e.project_entry), (std::net::Ipv4Addr::LOCALHOST.into(), 4211, None));
+        let e = Endpoint::for_session(None, true, project);
+        assert_eq!((e.port, e.project_entry), (0, None), "nothing pinned: nothing to forward");
+
+        // A free port, "pinned" — as a container session would bind it.
+        let root = std::env::temp_dir().join(format!("idealyst-control-project-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (registry, project) = (root.join("registry"), root.join("app/.idealyst").join(sessions::PROJECT_ENTRY));
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let endpoint = Endpoint { host: std::net::Ipv4Addr::LOCALHOST.into(), port, project_entry: Some(project.clone()) };
+        let reg = start_in(&registry, entry(), actions(Arc::new(AtomicUsize::new(0))), endpoint).expect("starts");
+        let written: SessionEntry = serde_json::from_slice(&std::fs::read(&project).unwrap()).unwrap();
+        assert!(written.container, "the project entry says it runs in a container");
+        assert_eq!(written.control_url, format!("http://127.0.0.1:{port}"));
+        let (code, _) = sessions::request(&written, "GET", "/status", Duration::from_secs(5)).unwrap();
+        assert_eq!(code, 200, "the project entry drives the session");
+        drop(reg);
+        assert!(!project.exists(), "the project entry goes with the session");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

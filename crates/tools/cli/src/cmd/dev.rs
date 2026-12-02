@@ -1257,7 +1257,12 @@ pub fn run(mut args: Args) -> Result<()> {
         crate::memory_limit::prepare_web_pipeline(&session.reporter);
     }
     // After the session line: a late subscriber's snapshot starts at it.
-    let events_url = crate::dev_log::serve_events(&dir);
+    // `control_port` / `events_port` in `dev.toml`: pinned so a
+    // devcontainer can forward them to the host's MCP server.
+    let session_ports = crate::dev_config::DevConfig::load(&dir)
+        .map(|c| (c.control_port, c.events_port))
+        .unwrap_or_default();
+    let events_url = crate::dev_log::serve_events(&dir, session_ports.1, in_container());
     // In the machine's session registry, with a control endpoint, so a
     // tool (`idealyst mcp` for an agent) finds and drives this session as
     // one it started itself. Kept for the rest of `run`: dropping it
@@ -1303,9 +1308,14 @@ pub fn run(mut args: Args) -> Result<()> {
                 check_state: Box::new(crate::dev_log::check_state),
                 recent_checks: Box::new(crate::dev_log::recent_checks),
             },
+            crate::dev_control::Endpoint::for_session(
+                session_ports.0,
+                in_container(),
+                project_state_dir(&dir).join(dev_events::sessions::PROJECT_ENTRY),
+            ),
         );
         match &registration {
-            Some(r) => remove_on_exit(vec![r.path().to_path_buf()]),
+            Some(r) => remove_on_exit(r.paths().to_vec()),
             None => crate::dlog!("dev", "this session is not in the session registry: its control endpoint did not start"),
         }
         registration
