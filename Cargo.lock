@@ -1620,7 +1620,7 @@ dependencies = [
 
 [[package]]
 name = "backend-web"
-version = "10.7.1"
+version = "10.8.0"
 dependencies = [
  "css",
  "dev-client",
@@ -1962,7 +1962,7 @@ dependencies = [
 
 [[package]]
 name = "build-ios"
-version = "4.5.0"
+version = "4.5.1"
 dependencies = [
  "anyhow",
  "semver",
@@ -2473,7 +2473,7 @@ checksum = "37b2a672a2cb129a2e41c10b1224bb368f9f37a2b16b612598138befd7b37eb5"
 
 [[package]]
 name = "catalog-scan"
-version = "5.0.0"
+version = "6.0.0"
 dependencies = [
  "mcp-catalog",
  "proc-macro2",
@@ -2789,7 +2789,7 @@ dependencies = [
 
 [[package]]
 name = "configure"
-version = "1.5.2"
+version = "1.6.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -3570,7 +3570,7 @@ dependencies = [
 
 [[package]]
 name = "dev-events"
-version = "2.4.0"
+version = "2.5.0"
 dependencies = [
  "dev-events",
  "schemars",
@@ -6482,7 +6482,7 @@ dependencies = [
 
 [[package]]
 name = "idea-ui"
-version = "24.7.0"
+version = "24.8.0"
 dependencies = [
  "backend-ssr",
  "dnd",
@@ -6502,7 +6502,7 @@ dependencies = [
 
 [[package]]
 name = "idea-ui-docs"
-version = "25.1.0"
+version = "25.2.0"
 dependencies = [
  "anyhow",
  "backend-android-mobile",
@@ -6565,7 +6565,7 @@ dependencies = [
 
 [[package]]
 name = "idea-ui-layout"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "host-mock",
  "icons-lucide",
@@ -6601,7 +6601,7 @@ dependencies = [
 
 [[package]]
 name = "idealyst"
-version = "9.1.1"
+version = "9.2.0"
 dependencies = [
  "backend-web",
  "dev-client",
@@ -6619,7 +6619,7 @@ dependencies = [
 
 [[package]]
 name = "idealyst-cli"
-version = "3.1.0"
+version = "3.2.0"
 dependencies = [
  "anyhow",
  "backend-roku-transpile",
@@ -7528,7 +7528,7 @@ dependencies = [
 
 [[package]]
 name = "lint"
-version = "1.8.0"
+version = "1.8.1"
 dependencies = [
  "anyhow",
  "proc-macro2",
@@ -7839,7 +7839,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-catalog"
-version = "2.7.4"
+version = "2.8.0"
 dependencies = [
  "catalog-scan",
  "inventory",
@@ -7896,7 +7896,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-server"
-version = "7.2.0"
+version = "7.3.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -11070,7 +11070,7 @@ dependencies = [
 
 [[package]]
 name = "runtime-core"
-version = "8.0.0"
+version = "8.1.0"
 dependencies = [
  "runtime-macros",
  "runtime-shared",
@@ -11087,14 +11087,14 @@ dependencies = [
 
 [[package]]
 name = "runtime-macros"
-version = "4.3.0"
+version = "5.0.0"
 dependencies = [
  "runtime-macros-expand",
 ]
 
 [[package]]
 name = "runtime-macros-expand"
-version = "4.8.0"
+version = "5.0.0"
 dependencies = [
  "prettyplease",
  "proc-macro2",
@@ -11139,7 +11139,7 @@ dependencies = [
 
 [[package]]
 name = "runtime-shared"
-version = "6.11.0"
+version = "6.12.0"
 dependencies = [
  "base64",
  "bitflags 2.11.1",
@@ -11175,7 +11175,7 @@ version = "0.1.1"
 
 [[package]]
 name = "runtime-vocabulary"
-version = "9.13.0"
+version = "9.14.0"
 dependencies = [
  "dev-hot",
  "host-mock",
@@ -13166,7 +13166,7 @@ dependencies = [
 
 [[package]]
 name = "table"
-version = "12.1.0"
+version = "12.1.1"
 dependencies = [
  "backend-ssr",
  "runtime-scene",

@@ -11,7 +11,7 @@
 
 [package]
 name = "runtime-vocabulary"
-version = "9.13.0"
+version = "9.14.0"
 edition.workspace = true
 license.workspace = true
 
