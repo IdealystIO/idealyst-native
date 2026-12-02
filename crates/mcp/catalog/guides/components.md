@@ -159,6 +159,12 @@ ui! {
 
 `rx!(expr)` wraps a computed expression as a live `Reactive`; a bare `Signal<String>` is live too. The component renders it with plain `text(props.content.clone())` — a live value re-paints just that text node when its signals change, with no parent rebuild. idea-ui's `Typography` (`content`), `Button`/`Badge`/`Tag` (`label`), and `Alert` (`title`) all take `Reactive<String>`.
 
+**Forwarding a prop.** An inline `label: String` parameter arrives as a `Reactive<String>`. Passed on to another component's `Reactive<String>` prop it stays live. Passed to a plain `String` field (`SheetCheckRow(label = label)` where `SheetCheckRow` takes `#[prop(static)] label: String`), it fails with ``the trait `From<Reactive<String>>` is not implemented for `String` ``. Pick one of:
+
+- declare your own parameter `#[prop(static)] label: String`, when the value never changes after the call;
+- pass `label = label.get()`, a snapshot that will not follow later changes;
+- make the receiving prop `Reactive<String>` (drop its `#[prop(static)]`), when it should follow them.
+
 ## Rendering collections
 
 Two mechanisms render a list of items; pick by size and volatility:

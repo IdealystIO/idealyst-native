@@ -80,10 +80,36 @@ fn coerce_return_to_primitive(item_fn: &mut ItemFn) {
     let Some(last) = block.stmts.last_mut() else { return };
     if let Stmt::Expr(expr, None) = last {
         let inner = std::mem::replace(expr, syn::parse_quote!(()));
-        *expr = syn::parse_quote! {
-            ::runtime_core::IntoElement::into_element(#inner)
-        };
+        *expr = into_element_tail(inner);
     }
+}
+
+/// `IntoElement::into_element(#inner)` for a component's tail expression.
+///
+/// The generic form leaves the argument's type open, so a tail that is a
+/// bare `.into()` (`view(..).with_style(s).into()`) has no target and fails
+/// with E0283 — the fn's `-> Element` no longer reaches it once the body is
+/// wrapped. For that one shape the receiver is named as `Element`
+/// (`<Element as IntoElement>::into_element`, the identity), which pins the
+/// `.into()` to `Element` exactly as an unwrapped fn body would.
+pub(crate) fn into_element_tail(inner: Expr) -> Expr {
+    if is_bare_into_call(&inner) {
+        syn::parse_quote! {
+            <::runtime_core::Element as ::runtime_core::IntoElement>::into_element(#inner)
+        }
+    } else {
+        syn::parse_quote! {
+            ::runtime_core::IntoElement::into_element(#inner)
+        }
+    }
+}
+
+/// `x.into()` with no turbofish and no arguments.
+fn is_bare_into_call(expr: &Expr) -> bool {
+    matches!(
+        expr,
+        Expr::MethodCall(m) if m.method == "into" && m.turbofish.is_none() && m.args.is_empty()
+    )
 }
 
 /// Pulls the plain-ident parameter names out of a function signature.
@@ -306,5 +332,39 @@ impl syn::parse::Parse for CommaExprs {
         let p: syn::punctuated::Punctuated<Expr, syn::Token![,]> =
             syn::punctuated::Punctuated::parse_terminated(input)?;
         Ok(CommaExprs { exprs: p.into_iter().collect() })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::into_element_tail;
+    use quote::quote;
+
+    fn squash(e: syn::Expr) -> String {
+        quote!(#e).to_string().chars().filter(|c| !c.is_whitespace()).collect()
+    }
+
+    /// LumiTask #80: the generic wrap left a bare `.into()` tail with no
+    /// target type.
+    #[test]
+    fn regression_a_bare_into_tail_is_pinned_to_element() {
+        let out = squash(into_element_tail(syn::parse_quote!(view(vec![]).into())));
+        assert_eq!(
+            out,
+            "<::runtime_core::Elementas::runtime_core::IntoElement>::into_element(view(vec![]).into())"
+        );
+    }
+
+    #[test]
+    fn other_tails_keep_the_generic_coercion() {
+        for tail in [
+            syn::parse_quote!(view(vec![])),
+            syn::parse_quote!(x.into::<Element>()),
+            syn::parse_quote!(x.into(y)),
+        ] {
+            assert!(
+                squash(into_element_tail(tail)).starts_with("::runtime_core::IntoElement::into_element("),
+            );
+        }
     }
 }

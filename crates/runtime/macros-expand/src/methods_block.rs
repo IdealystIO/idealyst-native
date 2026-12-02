@@ -538,17 +538,13 @@ fn rewrite_body(
             // injected `bind_to` prop, so the component returns a plain
             // `Element`; the element link rides `#[component]`'s own
             // registration bracket.
-            syn::parse_quote! {
-                ::runtime_core::IntoElement::into_element(#inner)
-            }
+            crate::reactivity::into_element_tail(inner)
         } else {
             // Legacy explicit-props path: the handle escapes through the
             // `Bindable` return (fn-call `.bind()` binding).
+            let element = crate::reactivity::into_element_tail(inner);
             syn::parse_quote! {
-                ::runtime_core::Bindable::new(
-                    ::runtime_core::IntoElement::into_element(#inner),
-                    __component_handle,
-                )
+                ::runtime_core::Bindable::new(#element, __component_handle)
             }
         }
     };

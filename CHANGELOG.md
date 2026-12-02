@@ -4326,6 +4326,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A `#[component]` body may end in a bare `.into()`** (`runtime-macros-expand` patch). The
+  macro wraps the body's last expression in `IntoElement::into_element(…)`, which left a trailing
+  `view(..).with_style(s).into()` with no target type (E0283), though the same body compiled in a
+  plain fn returning `Element`. A bare `.into()` tail is now converted to `Element`. The components
+  guide also says what to do when an inline `String` prop (a `Reactive<String>`) is passed on to a
+  plain `String` field.
 - **The "target dir drops sub-second file times" warning says what it measured** (`build-ios`
   patch). The warning that cargo will rebuild everything on a filesystem that rounds the file times
   it sets now names the two fractions it read back and the mount the directory is really on, and
