@@ -1971,7 +1971,11 @@ fn build_table(parts: TableParts) -> Element {
         let sync = split_head::HeadSync::with_body_ref(columns, scroller.as_ref().map(|b| b.handle));
         extracted.insert(
             0,
-            split_head::native_sizer_row(columns, |i| sync.sizer_style(i, true), |i| sync.body_cell(i)),
+            split_head::native_sizer_row(
+                columns,
+                |i| sync.body_sizer_style(i, specs.get(i).cloned().flatten()),
+                |i| sync.body_cell(i),
+            ),
         );
         head.insert(
             0,

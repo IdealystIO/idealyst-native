@@ -4298,6 +4298,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   beneath it; a band is one spanning cell with no frozen cell, so the line broke at every band.
   The band's bar now draws both edges at the frozen blocks' widths, across the row's full height,
   from the same scroll state (`band_edge` slot).
+- **Resetting a resized column brings its header back with the rows** (`table` patch). In a
+  `scroll_y` table, the split head's sizer floored each body column at the header's width as first
+  laid out. For a column with a fixed width, that floor is just the column's width at that moment,
+  so a table laid out at a resized width (334px, say), then reset to its spec (280px), kept a
+  334px floor that overflowed the 280px track. The header followed the overflow and stood 54px out
+  of line with the rows. A fixed-width column's sizer now takes no floor.
 - **A table's actions column keeps its width when no column fills** (`idea-ui` patch). With every
   column given a width and none `fill`, a table wider than its columns stayed a browser auto table,
   which shares the spare width among every column: the 52px actions column grew to 105px in a 1280px

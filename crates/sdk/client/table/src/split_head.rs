@@ -310,10 +310,27 @@ impl HeadSync {
 
     /// A sizer cell's style; the body's carries the head's floor.
     pub(super) fn sizer_style(self: &Rc<Self>, i: usize, floored: bool) -> StyleProp {
+        self.sizer_style_for(i, floored, None)
+    }
+
+    /// The body sizer's style for column `i` with its spec. A column whose
+    /// spec fixes its width takes no floor: its track is that width, and
+    /// the head's natural width there is only the track's width when it
+    /// was measured. Floored, a later narrower width (a resize reset, a
+    /// narrower drag) left the sizer cell overflowing its fixed track —
+    /// a grid's `px` track does not grow for an item's `min-width` — and
+    /// the head followed the sizer's old width, out of line with the rows.
+    pub(super) fn body_sizer_style(self: &Rc<Self>, i: usize, spec: Option<ColumnSpec>) -> StyleProp {
+        self.sizer_style_for(i, true, spec)
+    }
+
+    fn sizer_style_for(self: &Rc<Self>, i: usize, floored: bool, spec: Option<ColumnSpec>) -> StyleProp {
         let floors = self.floors;
         StyleProp::SheetDynamic(Box::new(move || {
             let app = StyleApplication::new(sizer_sheet());
-            let floor = floored.then(|| floors.with(|f| f.as_ref().and_then(|f| f.get(i).copied()))).flatten();
+            let fixed = spec.as_ref().is_some_and(|s| s.get().width.is_some());
+            let floor =
+                (floored && !fixed).then(|| floors.with(|f| f.as_ref().and_then(|f| f.get(i).copied()))).flatten();
             match floor {
                 Some(w) => app.with_inline(StyleRules { min_width: Some(px(w)), ..Default::default() }),
                 None => app,
@@ -660,7 +677,11 @@ pub(super) fn web(
     // Body: the sizer row first, then the rows, in the body's own mode.
     body.insert(
         0,
-        web_sizer_row(columns, |i| sync.sizer_style(i, true), |i| sync.body_cell(i)),
+        web_sizer_row(
+            columns,
+            |i| sync.body_sizer_style(i, specs.get(i).cloned().flatten()),
+            |i| sync.body_cell(i),
+        ),
     );
     let body_fill: Box<dyn FnOnce(ViewHandle)> = {
         let measure = sync.body_grid();
@@ -900,6 +921,46 @@ mod tests {
         });
         assert_eq!(floors(), Some(vec![120.0, 64.0]), "floors are taken once");
         assert_eq!(world.enter(|| widths(&head)), vec![Some(120.0), Some(300.0)], "a wider body column widens the head's");
+    }
+
+    /// LumiTask #72: resetting a resized column (to 280px, from a width
+    /// the table was laid out at, 334px) left the header at 334 while the
+    /// rows went back to 280. The body sizer kept the head's natural width
+    /// as its floor; in a fixed `px` track a `min-width` overflows the
+    /// track instead of growing it, the sizer measured 334, and the head
+    /// followed it. A fixed-width column's sizer takes no floor.
+    #[test]
+    fn regression_a_fixed_width_column_takes_no_floor() {
+        let world = World::new();
+        let (sync, width) = step(&world, || {
+            let sync = HeadSync::new(2);
+            sync.floors.set(Some(vec![334.0, 72.0]));
+            (sync, glue::signal(Some(280.0_f32)))
+        });
+        world.enter(|| {
+            let min = |prop: StyleProp| match prop {
+                StyleProp::SheetDynamic(f) => f().inline().and_then(|r| r.min_width.clone()),
+                _ => panic!("sizer styles are live sheet applications"),
+            };
+            let fixed = ColumnSpec::live(move || ColumnTrack { width: width.get(), ..Default::default() });
+            assert_eq!(min(sync.body_sizer_style(0, Some(fixed.clone()))), None, "a fixed column: no floor");
+            // A content-sized column keeps the floor the header needs.
+            assert_eq!(min(sync.body_sizer_style(1, None)), Some(px(72.0)));
+            let fill = ColumnSpec::new(ColumnTrack { flex: Some(1.0), ..Default::default() });
+            assert_eq!(min(sync.body_sizer_style(1, Some(fill))), Some(px(72.0)), "a fill column too");
+            // A resizable column whose width is cleared goes back to sizing
+            // by content, and takes the floor again.
+            width.set(None);
+        });
+        world.flush();
+        world.enter(|| {
+            let min = |prop: StyleProp| match prop {
+                StyleProp::SheetDynamic(f) => f().inline().and_then(|r| r.min_width.clone()),
+                _ => panic!("sizer styles are live sheet applications"),
+            };
+            let cleared = ColumnSpec::live(move || ColumnTrack { width: width.get(), ..Default::default() });
+            assert_eq!(min(sync.body_sizer_style(0, Some(cleared))), Some(px(334.0)));
+        });
     }
 
     /// A body cell's sizer carries the head's floor; the head's does not.
