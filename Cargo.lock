@@ -4233,6 +4233,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "facade-only"
+version = "0.0.0"
+dependencies = [
+ "idealyst",
+]
+
+[[package]]
 name = "fallible-iterator"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6605,6 +6612,7 @@ dependencies = [
  "runtime-scene",
  "runtime-tls",
  "runtime-vocabulary",
+ "runtime-world",
  "web-glue",
 ]
 
@@ -11094,6 +11102,7 @@ dependencies = [
  "runtime-template",
  "sha2 0.10.9",
  "syn 2.0.117",
+ "toml 0.8.23",
 ]
 
 [[package]]
@@ -15232,9 +15241,6 @@ version = "1.5.2"
 dependencies = [
  "dev-server",
  "idealyst",
- "runtime-core",
- "runtime-scene",
- "runtime-vocabulary",
 ]
 
 [[package]]

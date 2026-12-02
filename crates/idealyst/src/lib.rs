@@ -92,3 +92,30 @@ pub use boot::{AppConfig, SceneExtensions, SceneHost};
 pub use runtime_core;
 pub use runtime_scene;
 pub use runtime_vocabulary;
+
+/// The framework's author surface: everything `runtime_core` exports —
+/// `ui!`, `#[component]`, `signal`, `memo`, `effect!`, `handle`,
+/// `Handler`, `Element`, the primitives and the rest — so an app writes
+/// `use idealyst::{component, signal, ui, Element};` and depends on this
+/// crate alone. This crate's own items (`entry!`, `boot`, `AppConfig`)
+/// are declared explicitly, so they win over a name the glob brings in.
+#[doc(inline)]
+pub use runtime_core::*;
+
+/// The scene model an app names when it registers extensions:
+/// `register_scene_extensions<H: Host>(registry: &mut Registry<H>)`.
+pub mod scene {
+    pub use runtime_scene::{Host, MountCx, Registry};
+}
+
+/// What macro output names in an app that depends only on `idealyst`.
+/// `ui!`, `#[component]` and the other framework macros emit absolute
+/// paths; in such an app they emit `::idealyst::__private::<crate>::…`,
+/// since `::runtime_vocabulary` would not resolve there (see
+/// `runtime_macros_expand::new_core`). Not an API.
+#[doc(hidden)]
+pub mod __private {
+    pub use runtime_scene;
+    pub use runtime_vocabulary;
+    pub use runtime_world;
+}

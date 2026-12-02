@@ -136,6 +136,9 @@ proc-macro2 = { version = "1", features = ["span-locations"] }
 # Stable hashing for `lazy! { … }`'s generated function / split-module
 # names. Per-call-site uniqueness comes from the block's token text.
 sha2 = "0.10"
+# Reads the calling crate's manifest to choose where macro output roots its
+# absolute paths (`new_core::root`).
+toml = "0.8"
 # Formats recipe / prop-example source for the catalog when it has no
 # source text to copy. Optional — only pulled in by the `catalog` feature.
 prettyplease = { version = "0.2", optional = true }

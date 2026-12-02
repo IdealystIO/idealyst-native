@@ -103,9 +103,12 @@ runtime-tls = { workspace = true }
 idealyst-macros = { workspace = true }
 # `async-driver` here is the other half: it forwards to the
 # vocabulary so `driver::spawn_async` / `render_loop` resolve.
-runtime-core = { path = "../runtime/core", features = ["async-driver"], version = "8.0.0", registry = "idealyst" }
+runtime-core = { workspace = true, features = ["async-driver"] }
 runtime-vocabulary = { workspace = true }
-runtime-scene = { path = "../runtime/scene", version = "2.2.0", registry = "idealyst" }
+runtime-scene = { workspace = true }
+# Named by macro output in an app that depends only on idealyst
+# (`__private`, see src/lib.rs).
+runtime-world = { workspace = true }
 
 # --- Web --------------------------------------------------------------
 [target.'cfg(target_arch = "wasm32")'.dependencies]

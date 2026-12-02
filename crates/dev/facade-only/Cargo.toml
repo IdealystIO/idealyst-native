@@ -1,0 +1,14 @@
+[package]
+name = "facade-only"
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "An app crate whose only framework dependency is the idealyst facade: proves macro output and the author surface resolve through it."
+
+# Only `idealyst`: no runtime-core, runtime-vocabulary or runtime-scene. The
+# framework macros read this manifest and root their output at
+# `::idealyst::__private` (`runtime_macros_expand::new_core::root`); a path
+# that does not resolve through the facade fails `cargo check -p facade-only`.
+[dependencies]
+idealyst = { workspace = true }

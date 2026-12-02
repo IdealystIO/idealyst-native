@@ -94,6 +94,9 @@ members = [
 
     # Dev mode — wire protocol, hot reload, dev server, app-side replayer.
     "crates/dev/wire",
+    # An app crate whose only framework dependency is `idealyst`: macro
+    # output and the author surface must resolve through the facade.
+    "crates/dev/facade-only",
     "crates/dev/capability-coverage",
     "crates/dev/hot",
     "crates/dev/client",

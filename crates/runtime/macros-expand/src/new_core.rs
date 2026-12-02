@@ -33,13 +33,114 @@
 //! output is passed through as is: it is that macro's input, and what the
 //! macro emits from it is retargeted by the macro's own `finish()`. A
 //! user path inside one is still rewritten, one expansion later.
+//!
+//! ## An app that depends only on `idealyst`
+//!
+//! An absolute `::runtime_vocabulary::…` path resolves only in a crate that
+//! depends on `runtime-vocabulary` itself. An app may depend on the
+//! `idealyst` facade alone, which re-exports the runtime crates under
+//! `idealyst::__private`. [`root`] reads the manifest of the crate being
+//! compiled (`CARGO_MANIFEST_DIR`, once per crate) and picks
+//! [`Root::Facade`] for such a crate: the runtime crate heads
+//! (`::runtime_core`, `::runtime_vocabulary`, `::runtime_scene`,
+//! `::runtime_world`) are then rewritten to
+//! `::idealyst::__private::<crate>`. A crate that names
+//! `runtime-vocabulary` among its dependencies (the framework's own
+//! crates, idea-ui, the SDKs, an app that lists the runtime crates) keeps
+//! [`Root::Vocabulary`], so its output is what it always was.
 
 use proc_macro2::{Delimiter, Group, Ident, Punct, Spacing, TokenStream as TokenStream2, TokenTree};
 
+/// Where macro output roots its absolute paths, for the crate being
+/// compiled. See the module docs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Root {
+    /// `::runtime_vocabulary::…`, with `::runtime_core` mapped to
+    /// `::runtime_vocabulary::glue`.
+    Vocabulary,
+    /// `::<facade>::__private::<crate>::…`, the facade being the
+    /// dependency's name in the crate (`idealyst`, or its rename).
+    Facade(String),
+}
+
+/// The [`Root`] for the crate being compiled, read from its manifest once
+/// per crate. [`Root::Vocabulary`] when the manifest cannot be read
+/// (a macro expanded outside cargo).
+pub(crate) fn root() -> Root {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    thread_local! {
+        static CACHE: RefCell<HashMap<String, Root>> = RefCell::new(HashMap::new());
+    }
+    let Ok(dir) = std::env::var("CARGO_MANIFEST_DIR") else { return Root::Vocabulary };
+    if let Some(r) = CACHE.with(|c| c.borrow().get(&dir).cloned()) {
+        return r;
+    }
+    let r = std::fs::read_to_string(std::path::Path::new(&dir).join("Cargo.toml"))
+        .map(|text| root_for_manifest(&text))
+        .unwrap_or(Root::Vocabulary);
+    CACHE.with(|c| c.borrow_mut().insert(dir, r.clone()));
+    r
+}
+
+/// [`root`] for a manifest's text: [`Root::Facade`] when a dependency is
+/// the `idealyst` package and none is `runtime-vocabulary`. Every
+/// dependency table counts (`[dependencies]`, `[dev-dependencies]`, and
+/// their `[target.'…'.…]` forms), since the macros expand in tests and
+/// examples too, and a `package = "…"` rename is followed.
+pub(crate) fn root_for_manifest(text: &str) -> Root {
+    let Ok(doc) = text.parse::<toml::Table>() else { return Root::Vocabulary };
+    fn take<'a>(t: &'a toml::Table, tables: &mut Vec<&'a toml::Table>) {
+        for key in ["dependencies", "dev-dependencies"] {
+            if let Some(toml::Value::Table(deps)) = t.get(key) {
+                tables.push(deps);
+            }
+        }
+    }
+    let mut tables: Vec<&toml::Table> = Vec::new();
+    take(&doc, &mut tables);
+    if let Some(toml::Value::Table(targets)) = doc.get("target") {
+        for target in targets.values() {
+            if let toml::Value::Table(t) = target {
+                take(t, &mut tables);
+            }
+        }
+    }
+    let mut facade = None;
+    for deps in tables {
+        for (key, value) in deps {
+            let package = value.get("package").and_then(|p| p.as_str()).unwrap_or(key);
+            match package {
+                "runtime-vocabulary" => return Root::Vocabulary,
+                "idealyst" if facade.is_none() => facade = Some(key.replace('-', "_")),
+                _ => {}
+            }
+        }
+    }
+    facade.map(Root::Facade).unwrap_or(Root::Vocabulary)
+}
+
 /// Rewrite absolute `::runtime_core` path heads to
 /// `::runtime_vocabulary::glue` throughout `stream` (recursing into
-/// groups), preserving spans.
+/// groups), preserving spans. [`retarget_to`] with [`Root::Vocabulary`].
 pub(crate) fn retarget(stream: TokenStream2) -> TokenStream2 {
+    retarget_to(stream, &Root::Vocabulary)
+}
+
+/// The path heads a [`Root::Facade`] rewrites, and the crate each lands on
+/// under `__private` (`runtime_core`'s root is the vocabulary's `glue`).
+fn facade_target(head: &str) -> Option<(&'static str, bool)> {
+    match head {
+        "runtime_core" => Some(("runtime_vocabulary", true)),
+        "runtime_vocabulary" => Some(("runtime_vocabulary", false)),
+        "runtime_scene" => Some(("runtime_scene", false)),
+        "runtime_world" => Some(("runtime_world", false)),
+        _ => None,
+    }
+}
+
+/// Rewrite absolute runtime path heads in `stream` for `root`.
+pub(crate) fn retarget_to(stream: TokenStream2, root: &Root) -> TokenStream2 {
     let tokens: Vec<TokenTree> = stream.into_iter().collect();
     let mut out: Vec<TokenTree> = Vec::with_capacity(tokens.len());
     let mut i = 0;
@@ -64,7 +165,40 @@ pub(crate) fn retarget(stream: TokenStream2) -> TokenStream2 {
                 // inside a real proc-macro server they are round trips
                 // to the compiler. They run only once the cheap checks
                 // have established this really is `::runtime_core`.
-                if p1.as_char() == ':'
+                if let Root::Facade(facade) = root {
+                    if p1.as_char() == ':' && p1.spacing() == Spacing::Joint && p2.as_char() == ':' {
+                        let head = id.to_string();
+                        if let Some((krate, glue)) = facade_target(&head) {
+                            if !matches!(
+                                out.last(),
+                                Some(TokenTree::Ident(prev)) if !is_non_segment_keyword(&prev.to_string())
+                            ) {
+                                let span = id.span();
+                                let sep = |out: &mut Vec<TokenTree>| {
+                                    let mut c1 = Punct::new(':', Spacing::Joint);
+                                    c1.set_span(span);
+                                    let mut c2 = Punct::new(':', Spacing::Alone);
+                                    c2.set_span(span);
+                                    out.push(TokenTree::Punct(c1));
+                                    out.push(TokenTree::Punct(c2));
+                                };
+                                out.push(tokens[i].clone());
+                                out.push(tokens[i + 1].clone());
+                                out.push(TokenTree::Ident(Ident::new(facade, span)));
+                                sep(&mut out);
+                                out.push(TokenTree::Ident(Ident::new("__private", span)));
+                                sep(&mut out);
+                                out.push(TokenTree::Ident(Ident::new(krate, span)));
+                                if glue {
+                                    sep(&mut out);
+                                    out.push(TokenTree::Ident(Ident::new("glue", span)));
+                                }
+                                i += 3;
+                                continue;
+                            }
+                        }
+                    }
+                } else if p1.as_char() == ':'
                     && p1.spacing() == Spacing::Joint
                     && p2.as_char() == ':'
                     && id == "runtime_core"
@@ -107,7 +241,7 @@ pub(crate) fn retarget(stream: TokenStream2) -> TokenStream2 {
         }
         match &tokens[i] {
             TokenTree::Group(g) => {
-                let mut ng = Group::new(g.delimiter(), retarget(g.stream()));
+                let mut ng = Group::new(g.delimiter(), retarget_to(g.stream(), root));
                 ng.set_span(g.span());
                 // Preserve the delimiter kind (None-delimited groups
                 // matter for precedence).
@@ -169,6 +303,46 @@ mod tests {
 
     fn squash(t: TokenStream2) -> String {
         t.to_string().chars().filter(|c| !c.is_whitespace()).collect()
+    }
+
+    /// An app that depends only on `idealyst` has no `runtime_vocabulary`
+    /// in its extern prelude: every runtime crate head goes under the
+    /// facade's `__private`, `runtime_core` landing on the vocabulary's glue.
+    #[test]
+    fn a_facade_root_rewrites_every_runtime_head() {
+        let root = Root::Facade("idealyst".into());
+        let out = retarget_to(
+            quote! {
+                ::runtime_core::view(::runtime_vocabulary::builders::text());
+                let s: ::runtime_world::Signal<u8> = x;
+                ::runtime_scene::component_scope(f);
+                ::std::vec::Vec::new();
+                some::runtime_core::not_a_head();
+            },
+            &root,
+        );
+        let s = squash(out);
+        assert!(s.contains("::idealyst::__private::runtime_vocabulary::glue::view("), "{s}");
+        assert!(s.contains("::idealyst::__private::runtime_vocabulary::builders::text()"), "{s}");
+        assert!(s.contains("::idealyst::__private::runtime_world::Signal<u8>"), "{s}");
+        assert!(s.contains("::idealyst::__private::runtime_scene::component_scope(f)"), "{s}");
+        assert!(s.contains("::std::vec::Vec::new()"), "{s}");
+        assert!(s.contains("some::runtime_core::not_a_head()"), "a mid-path segment is left: {s}");
+    }
+
+    #[test]
+    fn the_root_follows_the_manifest() {
+        let facade = root_for_manifest("[package]\nname = \"app\"\n[dependencies]\nidealyst = \"9\"\n");
+        assert_eq!(facade, Root::Facade("idealyst".into()));
+        let renamed = root_for_manifest("[dependencies]\nfw = { package = \"idealyst\", version = \"9\" }\n");
+        assert_eq!(renamed, Root::Facade("fw".into()));
+        let target = root_for_manifest("[target.'cfg(target_arch = \"wasm32\")'.dependencies]\nidealyst = { workspace = true }\n");
+        assert_eq!(target, Root::Facade("idealyst".into()));
+        let both = root_for_manifest("[dependencies]\nidealyst = \"9\"\nruntime-vocabulary = \"9\"\n");
+        assert_eq!(both, Root::Vocabulary, "a crate naming the vocabulary keeps today's paths");
+        let library = root_for_manifest("[dependencies]\nruntime-core = \"8\"\n");
+        assert_eq!(library, Root::Vocabulary);
+        assert_eq!(root_for_manifest("not toml ["), Root::Vocabulary);
     }
 
     #[test]

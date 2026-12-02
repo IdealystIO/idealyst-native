@@ -139,7 +139,7 @@ use syn::ItemFn;
 /// the assembled expansion is retargeted at `::runtime_vocabulary::glue`
 /// (see [`new_core`]).
 fn finish(out: TokenStream) -> TokenStream {
-    new_core::retarget(out)
+    new_core::retarget_to(out, &new_core::root())
 }
 
 /// The same pass under the name the in-crate unit tests have always
