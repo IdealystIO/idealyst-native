@@ -47,6 +47,16 @@
 //! `set_selection()`, `replace_range()`, `caret_anchor()`, the same calls
 //! `text_area` has. A selection that would end inside an object widens to
 //! the whole object.
+//!
+//! ## Undo
+//!
+//! The editor keeps its own undo history ([`History`]) and takes the
+//! platform's undo keys for it: the widget's history records edits to the
+//! display text, which the editor redraws whenever a chip appears or the
+//! app writes the value, so the platform's steps would undo the wrong text.
+//! The platform's own undo is turned off where it can be (macOS, GTK) and
+//! cleared at each redraw where it cannot (iOS, whose shake and three-finger
+//! gestures bypass the keys).
 
 pub mod doc;
 mod engine;
@@ -111,6 +121,7 @@ pub struct RichTextEditorPrim {
     pub(crate) min_rows: Option<u32>,
     pub(crate) style: RefCell<Option<StyleProp>>,
     pub(crate) ref_fill: RefCell<Option<Box<dyn FnOnce(TextAreaHandle)>>>,
+    pub(crate) history_fill: RefCell<Option<Box<dyn FnOnce(History)>>>,
 }
 
 /// Author-side builder returned by [`rich_text_editor`].
@@ -125,6 +136,7 @@ pub struct RichTextEditorBuilder {
     min_rows: Option<u32>,
     style: Option<StyleProp>,
     ref_fill: Option<Box<dyn FnOnce(TextAreaHandle)>>,
+    history_fill: Option<Box<dyn FnOnce(History)>>,
 }
 
 /// An editor over `value`, the controlled source of truth; `on_change`
@@ -141,6 +153,7 @@ pub fn rich_text_editor(value: Signal<String>, on_change: impl Fn(String) + 'sta
         min_rows: None,
         style: None,
         ref_fill: None,
+        history_fill: None,
     }
 }
 
@@ -204,6 +217,18 @@ impl RichTextEditorBuilder {
         self.ref_fill = Some(Box::new(fill));
         self
     }
+
+    /// Bind the editor's [`History`] into a `Ref`, for Undo and Redo
+    /// buttons of the app's own.
+    pub fn bind_history(self, r: runtime_shared::reactive::Ref<History>) -> Self {
+        self.on_history(move |h| runtime_vocabulary::glue::fill_ref_while_mounted(r, h))
+    }
+
+    /// Receive the editor's [`History`] at mount.
+    pub fn on_history(mut self, fill: impl FnOnce(History) + 'static) -> Self {
+        self.history_fill = Some(Box::new(fill));
+        self
+    }
 }
 
 impl From<RichTextEditorBuilder> for Element {
@@ -226,6 +251,7 @@ impl IntoElement for RichTextEditorBuilder {
                 min_rows: self.min_rows,
                 style: RefCell::new(self.style),
                 ref_fill: RefCell::new(self.ref_fill),
+                history_fill: RefCell::new(self.history_fill),
             },
             Vec::new(),
         )
@@ -387,7 +413,7 @@ where
         prim.min_rows,
         None,
         on_native_change,
-        Some(copy_keys(prim.on_key_down.clone(), Rc::downgrade(&engine))),
+        Some(editor_keys(prim.on_key_down.clone(), Rc::downgrade(&engine))),
         &AccessibilityProps::default(),
     );
     let handle = backend.borrow().make_text_area_handle(&node);
@@ -411,6 +437,7 @@ where
         chips: std::marker::PhantomData,
     }));
     bind_source(&engine, prim);
+    fill_history(&engine, prim);
     if let Some(fill) = prim.ref_fill.borrow_mut().take() {
         fill(engine.handle());
     }
@@ -420,39 +447,121 @@ where
     node
 }
 
-/// The author's key handler, then copy and cut of a selection that holds a
-/// chip. The widget would put each chip's U+FFFC on the clipboard; this
-/// puts the source the chips stand for, so a paste makes the same chips
-/// again. A selection of plain text is left to the widget (the text is the
-/// same either way), and so is everything the author's handler prevents.
-/// The modifier is either Command or Control: the key event carries both,
-/// and the other one is not a copy shortcut on any platform.
-pub(crate) fn copy_keys(author: Option<KeyDownHandler>, engine: std::rc::Weak<Engine>) -> KeyDownHandler {
+/// The author's key handler, then the editor's own keys:
+///
+/// - **Undo and redo** (Cmd/Ctrl+Z, Shift+Cmd/Ctrl+Z, Ctrl+Y) go to the
+///   editor's history (see `engine::History`) and never to the widget's,
+///   which records display edits the editor's redraws invalidate.
+/// - **Copy and cut** of a selection that holds a chip put the source the
+///   chips stand for on the clipboard (the widget would put each chip's
+///   U+FFFC there), so a paste makes the same chips again. A selection of
+///   plain text is left to the widget: the text is the same either way.
+///
+/// The modifier is Command or Control: the key event carries both, and the
+/// other one is not an editing shortcut on any platform.
+pub(crate) fn editor_keys(author: Option<KeyDownHandler>, engine: std::rc::Weak<Engine>) -> KeyDownHandler {
     Rc::new(move |ev: &KeyEvent| {
         if let Some(a) = &author {
             if a(ev) == KeyOutcome::PreventDefault {
                 return KeyOutcome::PreventDefault;
             }
         }
+        if !(ev.meta || ev.ctrl) || ev.alt {
+            return KeyOutcome::Default;
+        }
         let key = ev.key.to_ascii_lowercase();
-        let shortcut = (ev.meta || ev.ctrl) && !ev.alt && (key == "c" || key == "x");
-        let (a, b) = (ev.selection_start.min(ev.selection_end), ev.selection_start.max(ev.selection_end));
-        if !shortcut || a == b {
-            return KeyOutcome::Default;
-        }
         let Some(e) = engine.upgrade() else { return KeyOutcome::Default };
-        if !e.doc().placed_objects().any(|(unit, _)| unit >= a && unit < b) {
-            return KeyOutcome::Default;
+        match key.as_str() {
+            "z" => {
+                if ev.shift {
+                    e.redo();
+                } else {
+                    e.undo();
+                }
+                KeyOutcome::PreventDefault
+            }
+            "y" => {
+                e.redo();
+                KeyOutcome::PreventDefault
+            }
+            "c" | "x" => {
+                let (a, b) = (ev.selection_start.min(ev.selection_end), ev.selection_start.max(ev.selection_end));
+                if a == b || !e.doc().placed_objects().any(|(unit, _)| unit >= a && unit < b) {
+                    return KeyOutcome::Default;
+                }
+                let text = e.copy_text(a..b);
+                runtime_shared::driver::spawn_detached(async move {
+                    let _ = clipboard::set_text(&text).await;
+                });
+                if key == "x" {
+                    e.cut_selection();
+                }
+                KeyOutcome::PreventDefault
+            }
+            _ => KeyOutcome::Default,
         }
-        let text = e.copy_text(a..b);
-        runtime_shared::driver::spawn_detached(async move {
-            let _ = clipboard::set_text(&text).await;
-        });
-        if key == "x" {
-            e.cut_selection();
-        }
-        KeyOutcome::PreventDefault
     })
+}
+
+/// The editor's undo history, for an app's own Undo and Redo buttons.
+/// `can_undo` and `can_redo` are reactive: read them in a closure and the
+/// button follows. Get one with [`RichTextEditorBuilder::on_history`] or
+/// [`RichTextEditorBuilder::bind_history`].
+///
+/// The history is the editor's, in source terms: a step restores the text,
+/// its chips and the selection, and reports the text through `on_change`.
+/// Typing groups into words; a paste, a cut, a `replace_range` or a deleted
+/// chip is a step of its own; a value the app writes is a step too (undo
+/// goes back to the text before it). When the app puts a different
+/// document in the editor, [`clear`](Self::clear) keeps Undo from bringing
+/// back the previous one's text.
+#[derive(Clone)]
+pub struct History {
+    engine: std::rc::Weak<Engine>,
+    can_undo: Signal<bool>,
+    can_redo: Signal<bool>,
+}
+
+impl History {
+    /// Go back one step; `false` when there is none.
+    pub fn undo(&self) -> bool {
+        self.engine.upgrade().is_some_and(|e| e.undo())
+    }
+    /// Redo the last undone step; `false` when there is none.
+    pub fn redo(&self) -> bool {
+        self.engine.upgrade().is_some_and(|e| e.redo())
+    }
+    /// Whether there is a step to undo (tracked).
+    pub fn can_undo(&self) -> bool {
+        self.can_undo.get()
+    }
+    /// Whether there is a step to redo (tracked).
+    pub fn can_redo(&self) -> bool {
+        self.can_redo.get()
+    }
+    /// Forget every step.
+    pub fn clear(&self) {
+        if let Some(e) = self.engine.upgrade() {
+            e.clear_history();
+        }
+    }
+}
+
+/// Give the author the editor's [`History`], with its two signals kept in
+/// step with the engine.
+pub(crate) fn fill_history(engine: &Rc<Engine>, prim: &RichTextEditorPrim) {
+    let Some(fill) = prim.history_fill.borrow_mut().take() else { return };
+    let can_undo = runtime_world::signal(engine.can_undo());
+    let can_redo = runtime_world::signal(engine.can_redo());
+    engine.set_on_history(Rc::new(move |u, r| {
+        if can_undo.peek() != u {
+            can_undo.set(u);
+        }
+        if can_redo.peek() != r {
+            can_redo.set(r);
+        }
+    }));
+    fill(History { engine: Rc::downgrade(engine), can_undo, can_redo });
 }
 
 /// Keep the engine in step with the app's text and the producer's objects.

@@ -110,6 +110,14 @@ impl Chips<IosBackend> for IosChips {
                 let _: () = msg_send![&storage, addAttribute: &*key, value: &*attachment, range: NSRange { location: unit, length: 1 }];
             }
             let _: () = msg_send![&storage, endEditing];
+            // UIKit's undo (shake, three-finger swipe, the edit menu) cannot
+            // be routed to the editor's history. Its steps are display edits;
+            // after a redraw they would apply to text that is gone, so the
+            // redraw drops them. Steps typed since stay valid.
+            let undo: Option<Retained<AnyObject>> = msg_send_id![&tv, undoManager];
+            if let Some(undo) = undo {
+                let _: () = msg_send![&undo, removeAllActions];
+            }
         }
     }
 

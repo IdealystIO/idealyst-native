@@ -15,7 +15,7 @@ use std::rc::Rc;
 use runtime_shared::primitives::portal::ViewportRect;
 use runtime_shared::primitives::text_area::{byte_to_utf16, utf16_to_byte, TextAreaHandle, TextAreaOps};
 
-use crate::doc::{Doc, InlineObject};
+use crate::doc::{Doc, Edit, InlineObject};
 
 /// The widget a backend gives the engine. Every position is a UTF-16 unit
 /// of the DISPLAY text.
@@ -51,7 +51,68 @@ pub(crate) struct Engine {
     /// user's.
     rendering: Cell<bool>,
     last_selection: Cell<Option<(usize, usize)>>,
+    history: RefCell<History>,
+    /// The next widget edit is its own undo step (the handle's
+    /// `insert_text` / `replace_range`, a cut), whatever it looks like.
+    atomic_next: Cell<bool>,
+    /// Told `(can_undo, can_redo)` whenever either changes.
+    on_history: RefCell<Option<Rc<dyn Fn(bool, bool)>>>,
+    now_ms: Box<dyn Fn() -> u64>,
 }
+
+/// One state the editor can go back to.
+#[derive(Clone, Debug, PartialEq)]
+struct Snapshot {
+    source: String,
+    objects: Vec<InlineObject>,
+    /// Source byte range of the selection.
+    selection: Range<usize>,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum Kind {
+    Insert,
+    Delete,
+}
+
+/// The typing run the next edit may join.
+#[derive(Clone, Debug)]
+struct Group {
+    kind: Kind,
+    /// The source offset a contiguous next edit starts at (an insert) or
+    /// ends at (a Backspace).
+    at: usize,
+    last_ms: u64,
+    /// The run so far ended in whitespace: the next word is a new step.
+    ended_in_space: bool,
+}
+
+/// The editor's undo history, in SOURCE terms.
+///
+/// The editor keeps its own instead of the platform's because the widget's
+/// history records edits to the DISPLAY text, and the editor redraws that
+/// text whenever an object appears or the app writes the value: after a
+/// redraw the platform's steps describe text that no longer exists. A step
+/// here is the state before an edit (source, objects, selection); undoing
+/// restores it through the normal render and `on_change` path, so the app's
+/// signal follows.
+///
+/// Typing groups into words: contiguous single insertions within
+/// [`GROUP_MS`] join one step until a space is followed by a non-space;
+/// Backspace and Delete runs group the same way. Anything else (a paste,
+/// a cut, the handle's `replace_range`, a deletion that takes a chip, an
+/// edit away from the last one) is a step of its own.
+#[derive(Default, Debug)]
+struct History {
+    undo: Vec<Snapshot>,
+    redo: Vec<Snapshot>,
+    group: Option<Group>,
+}
+
+/// How long a pause ends a typing run.
+pub(crate) const GROUP_MS: u64 = 1000;
+/// Steps kept; the oldest go first.
+const MAX_STEPS: usize = 500;
 
 impl Engine {
     pub(crate) fn new(source: String, objects: Vec<InlineObject>, callbacks: Callbacks) -> Rc<Self> {
@@ -61,7 +122,144 @@ impl Engine {
             callbacks,
             rendering: Cell::new(false),
             last_selection: Cell::new(None),
+            history: RefCell::new(History::default()),
+            atomic_next: Cell::new(false),
+            on_history: RefCell::new(None),
+            now_ms: Box::new(|| runtime_shared::time::now_micros() / 1000),
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_clock(self: Rc<Self>, now_ms: impl Fn() -> u64 + 'static) -> Rc<Self> {
+        let mut e = Rc::try_unwrap(self).ok().expect("unshared engine");
+        e.now_ms = Box::new(now_ms);
+        Rc::new(e)
+    }
+
+    pub(crate) fn set_on_history(&self, f: Rc<dyn Fn(bool, bool)>) {
+        *self.on_history.borrow_mut() = Some(f);
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        let doc = self.doc.borrow();
+        let selection = self.source_selection().unwrap_or(doc.source().len()..doc.source().len());
+        Snapshot { source: doc.source().to_owned(), objects: doc.objects().to_vec(), selection }
+    }
+
+    fn history_changed(&self) {
+        let (u, r) = {
+            let h = self.history.borrow();
+            (!h.undo.is_empty(), !h.redo.is_empty())
+        };
+        let cb = self.on_history.borrow().clone();
+        if let Some(cb) = cb {
+            cb(u, r);
+        }
+    }
+
+    fn push_step(&self, before: Snapshot) {
+        let mut h = self.history.borrow_mut();
+        if h.undo.last() != Some(&before) {
+            h.undo.push(before);
+            if h.undo.len() > MAX_STEPS {
+                h.undo.remove(0);
+            }
+        }
+        h.redo.clear();
+    }
+
+    /// File `edit` (just made from `before`) in the history: join the open
+    /// typing run, or start a step.
+    fn record(&self, before: Snapshot, edit: &Edit, took_object: bool) {
+        let now = (self.now_ms)();
+        let atomic = self.atomic_next.replace(false);
+        let kind = match (edit.inserted.is_empty(), edit.replaced.is_empty()) {
+            (false, true) if edit.inserted.chars().count() == 1 => Some(Kind::Insert),
+            (true, false) if !took_object => Some(Kind::Delete),
+            _ => None,
+        };
+        let joins = {
+            let h = self.history.borrow();
+            match (&h.group, kind) {
+                (Some(g), Some(k)) if !atomic && g.kind == k && now.saturating_sub(g.last_ms) < GROUP_MS => match k {
+                    Kind::Insert => {
+                        edit.replaced.start == g.at
+                            && !(g.ended_in_space && !edit.inserted.chars().all(char::is_whitespace))
+                    }
+                    Kind::Delete => edit.replaced.end == g.at || edit.replaced.start == g.at,
+                },
+                _ => false,
+            }
+        };
+        if !joins {
+            self.push_step(before);
+        }
+        let mut h = self.history.borrow_mut();
+        h.group = match kind {
+            Some(k) if !atomic => Some(Group {
+                kind: k,
+                at: match k {
+                    Kind::Insert => edit.replaced.start + edit.inserted.len(),
+                    Kind::Delete => edit.replaced.start,
+                },
+                last_ms: now,
+                ended_in_space: edit.inserted.chars().last().is_some_and(char::is_whitespace),
+            }),
+            _ => None,
+        };
+        drop(h);
+        self.history_changed();
+    }
+
+    /// Go back one step. `false` when there is none.
+    pub(crate) fn undo(&self) -> bool {
+        self.step(true)
+    }
+
+    /// Redo the last undone step. `false` when there is none.
+    pub(crate) fn redo(&self) -> bool {
+        self.step(false)
+    }
+
+    fn step(&self, back: bool) -> bool {
+        let current = self.snapshot();
+        let target = {
+            let mut h = self.history.borrow_mut();
+            let target = if back { h.undo.pop() } else { h.redo.pop() };
+            let Some(target) = target else { return false };
+            if back {
+                h.redo.push(current);
+            } else {
+                h.undo.push(current);
+            }
+            h.group = None;
+            target
+        };
+        *self.doc.borrow_mut() = Doc::new(target.source.clone(), target.objects.clone());
+        self.render_with_source_selection(target.selection.clone());
+        self.history_changed();
+        (self.callbacks.on_change)(target.source);
+        true
+    }
+
+    pub(crate) fn can_undo(&self) -> bool {
+        !self.history.borrow().undo.is_empty()
+    }
+
+    pub(crate) fn can_redo(&self) -> bool {
+        !self.history.borrow().redo.is_empty()
+    }
+
+    /// Forget every step — for an editor that now shows a different
+    /// document, whose history is not this one's.
+    pub(crate) fn clear_history(&self) {
+        *self.history.borrow_mut() = History::default();
+        self.history_changed();
+    }
+
+    /// The next widget edit is one undo step of its own.
+    pub(crate) fn mark_atomic(&self) {
+        self.atomic_next.set(true);
     }
 
     pub(crate) fn attach(&self, native: Rc<dyn NativeEditor>) {
@@ -90,15 +288,24 @@ impl Engine {
         let Some(native) = self.native() else { return };
         let units: Vec<u16> = display.encode_utf16().collect();
         let caret = native.selection().map_or(units.len(), |(_, end)| end);
-        let (edit, next) = {
+        let (edit, next, before, took_object) = {
             let doc = self.doc.borrow();
             if doc.display_units() == units.as_slice() {
                 return;
             }
             let edit = doc.apply_edit(&units, caret);
             let next = Doc::new(edit.source.clone(), doc.objects_after(&edit));
-            (edit, next)
+            let took_object = doc.objects().iter().any(|o| o.range.start < edit.replaced.end && o.range.end > edit.replaced.start);
+            // The selection before the edit is gone from the widget; the
+            // caret at the edit's start is where undo puts it back.
+            let before = Snapshot {
+                source: doc.source().to_owned(),
+                objects: doc.objects().to_vec(),
+                selection: edit.replaced.clone(),
+            };
+            (edit, next, before, took_object)
         };
+        self.record(before, &edit, took_object);
         let source_caret = edit.replaced.start + edit.inserted.len();
         let redraw = next.display_units() != units.as_slice();
         *self.doc.borrow_mut() = next;
@@ -114,6 +321,14 @@ impl Engine {
     /// shows would change, keeping the selection where it was in the
     /// source.
     pub(crate) fn sync(&self, source: String, objects: Vec<InlineObject>) {
+        // The app wrote a text the editor did not make: going back to the
+        // text before it is an undo step of its own.
+        if self.doc.borrow().source() != source {
+            let before = self.snapshot();
+            self.push_step(before);
+            self.history.borrow_mut().group = None;
+            self.history_changed();
+        }
         let next = Doc::new(source, objects);
         let selection = self.source_selection();
         let same = {
@@ -183,6 +398,7 @@ impl Engine {
     /// Delete the selection, as a cut does after copying it.
     pub(crate) fn cut_selection(&self) {
         if let Some(n) = self.native() {
+            self.mark_atomic();
             n.insert_text("");
         }
     }
@@ -225,8 +441,11 @@ impl TextAreaOps for EngineOps {
         }
     }
     fn insert_text(&self, node: &dyn Any, text: &str) {
-        if let Some(n) = engine(node).and_then(Engine::native) {
-            n.insert_text(text);
+        if let Some(e) = engine(node) {
+            if let Some(n) = e.native() {
+                e.mark_atomic();
+                n.insert_text(text);
+            }
         }
     }
     fn value(&self, node: &dyn Any) -> String {
@@ -335,10 +554,14 @@ mod tests {
         presses: Rc<RefCell<Vec<Range<usize>>>>,
     }
 
+    fn rig(source: &str) -> Rig {
+        rig_at(source, Rc::new(Cell::new(0)))
+    }
+
     /// An engine over `source`, with the app accepting every change and
     /// the producer re-deriving objects from it (what the mount's effect
-    /// does).
-    fn rig(source: &str) -> Rig {
+    /// does), on a clock the test moves.
+    fn rig_at(source: &str, clock: Rc<Cell<u64>>) -> Rig {
         let changes: Rc<RefCell<Vec<String>>> = Rc::default();
         let selections: Rc<RefCell<Vec<Range<usize>>>> = Rc::default();
         let presses: Rc<RefCell<Vec<Range<usize>>>> = Rc::default();
@@ -351,7 +574,8 @@ mod tests {
                 on_selection_change: Some(Rc::new(move |r| s.borrow_mut().push(r))),
                 on_object_press: Some(Rc::new(move |r| p.borrow_mut().push(r))),
             },
-        );
+        )
+        .with_clock(move || clock.get());
         let native = Rc::new(FakeNative {
             engine: RefCell::new(Rc::downgrade(&engine)),
             text: RefCell::new(engine.doc().display_units().to_vec()),
@@ -368,6 +592,142 @@ mod tests {
             let v = self.changes.borrow().last().cloned().unwrap();
             self.engine.sync(v.clone(), references(&v));
         }
+        /// Type `text` a character at a time, the app accepting each.
+        fn type_chars(&self, text: &str) {
+            for c in text.chars() {
+                self.native.type_text(&c.to_string());
+                self.accept();
+            }
+        }
+        fn source(&self) -> String {
+            self.engine.doc().source().to_owned()
+        }
+        fn undo(&self) {
+            assert!(self.engine.undo(), "a step to undo");
+            self.accept();
+        }
+        fn redo(&self) {
+            assert!(self.engine.redo(), "a step to redo");
+            self.accept();
+        }
+    }
+
+    #[test]
+    fn typing_undoes_a_word_at_a_time() {
+        let r = rig("");
+        r.type_chars("rate * qty");
+        r.undo();
+        assert_eq!(r.source(), "rate * ");
+        r.undo();
+        assert_eq!(r.source(), "rate ");
+        r.undo();
+        assert_eq!(r.source(), "");
+        assert!(!r.engine.can_undo());
+        r.redo();
+        assert_eq!(r.source(), "rate ");
+    }
+
+    #[test]
+    fn a_pause_ends_a_typing_step() {
+        let clock = Rc::new(Cell::new(0));
+        let r = rig_at("", clock.clone());
+        r.type_chars("ab");
+        clock.set(GROUP_MS + 1);
+        r.type_chars("cd");
+        r.undo();
+        assert_eq!(r.source(), "ab");
+    }
+
+    /// The case the native history gets wrong: the chip's redraw is not in
+    /// the platform's history, so its undo applies to the wrong text. Here
+    /// Backspace over a chip and an undo give the reference back, with the
+    /// caret where it was.
+    #[test]
+    fn undo_brings_a_deleted_chip_back_with_the_caret() {
+        let r = rig("{qty} * {rate}");
+        r.native.sel.set((5, 5));
+        r.native.backspace();
+        r.accept();
+        assert_eq!(r.source(), "{qty} * ");
+        r.undo();
+        assert_eq!(r.source(), "{qty} * {rate}");
+        assert_eq!(r.native.text.borrow().as_slice(), "\u{FFFC} * \u{FFFC}".encode_utf16().collect::<Vec<_>>().as_slice());
+        assert_eq!(r.engine.source_selection(), Some(8..14), "the reference it took, selected");
+        r.redo();
+        assert_eq!(r.source(), "{qty} * ");
+    }
+
+    #[test]
+    fn a_typed_reference_turning_into_a_chip_undoes_cleanly() {
+        let r = rig("");
+        r.type_chars("{qty}");
+        assert_eq!(r.engine.doc().display(), "\u{FFFC}");
+        r.undo();
+        assert_eq!(r.source(), "");
+        assert_eq!(r.native.text.borrow().len(), 0, "the widget shows the text it went back to");
+    }
+
+    #[test]
+    fn replace_range_is_one_step_of_its_own() {
+        let r = rig("");
+        r.type_chars("x + {den");
+        let h = r.engine.handle();
+        h.replace_range(4..8, "{density}");
+        r.accept();
+        assert_eq!(r.source(), "x + {density}");
+        r.undo();
+        assert_eq!(r.source(), "x + {den", "the pick comes off, the typing stays");
+    }
+
+    #[test]
+    fn an_app_write_is_a_step_and_an_edit_clears_redo() {
+        let r = rig("");
+        r.type_chars("a");
+        r.engine.sync("loaded".into(), references("loaded"));
+        r.undo();
+        assert_eq!(r.source(), "a", "back to before the app's write");
+        r.type_chars("b");
+        assert!(!r.engine.can_redo(), "a new edit drops what was undone");
+    }
+
+    fn key(k: &str, shift: bool) -> runtime_shared::primitives::key::KeyEvent {
+        runtime_shared::primitives::key::KeyEvent {
+            key: k.into(),
+            shift,
+            ctrl: false,
+            alt: false,
+            meta: true,
+            selection_start: 0,
+            selection_end: 0,
+        }
+    }
+
+    /// Cmd+Z and Shift+Cmd+Z go to the editor's history and are kept from
+    /// the widget (whose own undo would apply to the wrong text), even
+    /// with nothing to undo.
+    #[test]
+    fn the_undo_keys_drive_the_editors_history_not_the_widgets() {
+        use runtime_shared::primitives::key::KeyOutcome;
+        let r = rig("");
+        r.type_chars("ab");
+        let keys = crate::editor_keys(None, Rc::downgrade(&r.engine));
+        assert_eq!(keys(&key("z", false)), KeyOutcome::PreventDefault);
+        r.accept();
+        assert_eq!(r.source(), "");
+        assert_eq!(keys(&key("z", false)), KeyOutcome::PreventDefault, "nothing left: still not the widget's");
+        assert_eq!(keys(&key("Z", true)), KeyOutcome::PreventDefault);
+        r.accept();
+        assert_eq!(r.source(), "ab");
+        assert_eq!(keys(&key("a", false)), KeyOutcome::Default, "other shortcuts pass");
+    }
+
+    #[test]
+    fn clear_history_forgets_every_step() {
+        let r = rig("");
+        r.type_chars("abc");
+        r.engine.clear_history();
+        assert!(!r.engine.can_undo());
+        assert!(!r.engine.undo());
     }
 
     /// The whole loop the ask describes: typing a reference turns it into

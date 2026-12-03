@@ -26,9 +26,9 @@ use crate::doc::Doc;
 use crate::engine::{Engine, NativeEditor};
 
 web_glue::import! {
-    fn js_rte_mount(el: u32, on_change: u32, on_select: u32, on_press: u32, on_key: u32, on_copy: u32, pp: usize, pl: usize, min_rows: u32) = "(el, onChange, onSelect, onPress, onKey, onCopy, pp, pl, minRows) => {
+    fn js_rte_mount(el: u32, on_change: u32, on_select: u32, on_press: u32, on_key: u32, on_copy: u32, on_history: u32, pp: usize, pl: usize, min_rows: u32) = "(el, onChange, onSelect, onPress, onKey, onCopy, onHistory, pp, pl, minRows) => {
         const e = G.get(el);
-        const cb = { change: G.get(onChange), select: G.get(onSelect), press: G.get(onPress), key: G.get(onKey), copy: G.get(onCopy) };
+        const cb = { change: G.get(onChange), select: G.get(onSelect), press: G.get(onPress), key: G.get(onKey), copy: G.get(onCopy), history: G.get(onHistory) };
         e.contentEditable = 'true';
         e.setAttribute('role', 'textbox');
         e.setAttribute('aria-multiline', 'true');
@@ -162,6 +162,11 @@ web_glue::import! {
                 if (t !== 'insertFromDrop') insert(((ev.dataTransfer && ev.dataTransfer.getData('text/plain')) || '').replace(/\\r\\n?/g, '\\n'));
             }
             else if (t.startsWith('format')) ev.preventDefault();
+            // The browser's history records edits the editor's redraws
+            // invalidate; Undo and Redo from the Edit or context menu go to
+            // the editor's own. The keys never get here (the keydown
+            // handler prevents them).
+            else if (t === 'historyUndo' || t === 'historyRedo') { ev.preventDefault(); cb.history(t === 'historyRedo'); }
         });
         e.addEventListener('input', changed);
         e.addEventListener('paste', (ev) => {
@@ -398,7 +403,9 @@ pub(crate) fn mount(
     let on_key = {
         // Copy and cut are the `copy` / `cut` events here, so the author's
         // handler is the whole of it.
-        let handler: KeyDownHandler = prim.on_key_down.clone().unwrap_or_else(|| Rc::new(|_: &KeyEvent| KeyOutcome::Default));
+        // Copy and cut are also the `copy` / `cut` events here; the undo
+        // keys go to the editor's history (see `crate::editor_keys`).
+        let handler: KeyDownHandler = crate::editor_keys(prim.on_key_down.clone(), weak.clone());
         Closure::new_with_args(move |args: &[JsValue]| {
             let Some(ke) = args.first().and_then(|v| v.clone().dyn_into::<web_glue::dom::KeyboardEvent>().ok()) else {
                 return JsValue::from_bool(false);
@@ -426,6 +433,19 @@ pub(crate) fn mount(
         })
         .into_owned_by(owner)
     };
+    let on_history = {
+        let w = weak.clone();
+        Closure::new(move |v: JsValue| {
+            if let Some(e) = w.upgrade() {
+                if v.as_bool().unwrap_or(false) {
+                    e.redo();
+                } else {
+                    e.undo();
+                }
+            }
+        })
+        .into_owned_by(owner)
+    };
     let placeholder = prim.placeholder.clone().unwrap_or_default();
     let (pp, pl) = str_abi(&placeholder);
     unsafe {
@@ -436,6 +456,7 @@ pub(crate) fn mount(
             on_press.raw(),
             on_key.raw(),
             on_copy.raw(),
+            on_history.raw(),
             pp,
             pl,
             prim.min_rows.unwrap_or(0),
@@ -445,6 +466,7 @@ pub(crate) fn mount(
     native.render(&engine.doc(), (0, 0));
     engine.attach(native);
     crate::bind_source(&engine, prim);
+    crate::fill_history(&engine, prim);
     if let Some(fill) = prim.ref_fill.borrow_mut().take() {
         fill(engine.handle());
     }

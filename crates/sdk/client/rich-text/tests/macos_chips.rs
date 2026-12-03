@@ -112,13 +112,15 @@ mod imp {
 
         let source: Rc<RefCell<Option<Signal<String>>>> = Rc::default();
         let handle: Rc<RefCell<Option<TextAreaHandle>>> = Rc::default();
-        let (s, hd) = (source.clone(), handle.clone());
+        let history: Rc<RefCell<Option<rich_text::History>>> = Rc::default();
+        let (s, hd, hs) = (source.clone(), handle.clone(), history.clone());
         let app = backend_macos::newcore::start(backend, rich_text::register, move || {
             let text = signal(String::from("{qty} * {heading.drift_width}"));
             *s.borrow_mut() = Some(text);
             rich_text_editor(text, move |v| text.set(v))
                 .objects(references)
                 .on_handle(move |h| *hd.borrow_mut() = Some(h))
+                .on_history(move |h| *hs.borrow_mut() = Some(h))
                 .into_element()
         });
         pump();
@@ -157,6 +159,25 @@ mod imp {
         let end = "{qty} * {rate}".len();
         assert_eq!(h.selection(), Some(end..end), "the caret after the new chip, in source bytes");
         println!("test a_typed_reference_becomes_a_chip ... ok");
+
+        // Undo goes to the editor's history: the text view keeps none of its
+        // own (its steps would be display edits a redraw invalidated).
+        let allows: bool = unsafe { msg_send![&tv, allowsUndo] };
+        assert!(!allows, "the text view's own undo is off");
+        let hist = history.borrow().clone().expect("history");
+        assert!(app.world().enter(|| hist.can_undo()));
+        assert!(hist.undo(), "the typed reference comes off");
+        pump();
+        assert_eq!(app.world().enter(|| text.get()), "{qty} * ");
+        assert!(hist.undo(), "and the deleted chip comes back");
+        pump();
+        assert_eq!(app.world().enter(|| text.get()), "{qty} * {heading.drift_width}");
+        assert_eq!(text_of(&tv), "\u{FFFC} * \u{FFFC}");
+        assert!(attachment_at(&tv, 4).is_some(), "drawn as a chip again");
+        assert!(hist.redo());
+        pump();
+        assert_eq!(app.world().enter(|| text.get()), "{qty} * ");
+        println!("test undo_restores_chips ... ok");
 
         unsafe {
             let _: () = msg_send![&window, close];

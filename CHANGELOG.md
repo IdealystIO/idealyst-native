@@ -1557,6 +1557,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`rich_text_editor` has its own undo history** (`rich-text` minor). Cmd/Ctrl+Z, Shift+Cmd/Ctrl+Z
+  and Ctrl+Y, and Undo and Redo from the browser's menus, step through a history the editor keeps
+  in source terms. A step restores the text, its chips and the selection, and reports through
+  `on_change`. Typing groups into words. A paste, a cut, a `replace_range` or a deleted chip is
+  one step; so is a value the app writes. Before, undo was the native widget's, which recorded
+  edits to the display text and went wrong after the editor's own redraws (a chip appearing, the
+  app setting the value). The widget's undo is now off on macOS and GTK, and cleared at each
+  redraw on iOS, where the shake and three-finger gestures can't be routed to the editor.
+  `.bind_history(Ref<History>)` / `.on_history(..)` give `undo()`, `redo()`, reactive
+  `can_undo()` / `can_redo()`, and `clear()` for loading a different document.
+
 - **`rich-text`: editable text with inline objects** (`rich-text` 0.1.0, new; `backend-linux`,
   `backend-android-mobile` minor). `rich_text_editor(value, on_change).objects(|text| ..)` draws
   each `InlineObject` (a byte range of the text, a label and a `ChipStyle` with background, color,

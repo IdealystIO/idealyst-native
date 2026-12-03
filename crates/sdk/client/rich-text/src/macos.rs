@@ -137,6 +137,12 @@ impl Chips<MacosBackend> for MacosChips {
 
     fn install(backend: &MacosBackend, node: &MacosNode, engine: Weak<Engine>) {
         let Some(tv) = text_view(node) else { return };
+        // Undo is the editor's (see `crate::editor_keys`); the text view's
+        // own would undo display edits its redraws have invalidated, and its
+        // Edit-menu item would offer them.
+        unsafe {
+            let _: () = msg_send![&tv, setAllowsUndo: false];
+        }
         let target = PressTarget::new(backend.mtm(), Rc::new(move |unit| {
             if let Some(e) = engine.upgrade() {
                 e.object_pressed(unit);

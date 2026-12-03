@@ -4,13 +4,14 @@
 //! reference the editor knows shows as a chip reading its label, and an
 //! unknown one as a red chip. Typing `{` opens a picker at the caret,
 //! filtered by what follows; Enter or a click puts the whole reference in.
-//! Pressing a chip names the reference it stands for.
+//! Pressing a chip names the reference it stands for. Cmd/Ctrl+Z and the
+//! Undo and Redo buttons step through the editor's own history.
 
 use std::ops::Range;
 
-use rich_text::{rich_text_editor, ChipStyle, InlineObject, TextAreaHandle};
+use rich_text::{rich_text_editor, ChipStyle, History, InlineObject, TextAreaHandle};
 use runtime_core::{
-    signal, stylesheet, ui, AnchorTarget, Color, BackdropMode, ElementAlign, ElementSide, Element, KeyEvent, KeyOutcome,
+    signal, stylesheet, ui, AnchorTarget, Color, FlexDirection, BackdropMode, ElementAlign, ElementSide, Element, KeyEvent, KeyOutcome,
     Ref, Signal,
 };
 
@@ -57,6 +58,15 @@ stylesheet! {
     }
 }
 
+
+stylesheet! {
+    pub Buttons<()> {
+        base(_t) {
+            flex_direction: FlexDirection::Row,
+            gap: 8.0,
+        }
+    }
+}
 
 /// Every `{…}` is a reference: a known slug is a blue chip with its label,
 /// anything else a red one.
@@ -112,6 +122,7 @@ pub fn app() -> Element {
     let query: Signal<Option<(usize, String)>> = signal(None);
     let pressed: Signal<Option<Range<usize>>> = signal(None);
     let editor: Ref<TextAreaHandle> = Ref::new();
+    let history: Ref<History> = Ref::new();
 
     let on_selection = move |caret: Range<usize>| {
         let next = if caret.start == caret.end { formula.with(|f| partial_reference(f, caret.end)) } else { None };
@@ -146,7 +157,8 @@ pub fn app() -> Element {
         .placeholder("Type a formula; { starts a reference")
         .min_rows(3)
         .with_style(Editor())
-        .bind(editor);
+        .bind(editor)
+        .bind_history(history);
     let editor_element: Element = editor_element.into();
     let caret = AnchorTarget::from_fn(move || editor.get().and_then(|h| h.caret_rect()));
 
@@ -154,6 +166,18 @@ pub fn app() -> Element {
         view(style = Screen()) {
             text { "Type { to insert a reference. Each reference is one chip: arrow keys step over it, Backspace removes it whole, and a copy keeps the slugs." }
             editor_element
+            view(style = Buttons()) {
+                button(
+                    label = "Undo",
+                    on_click = move || { history.get().map(|h| h.undo()); },
+                    disabled = move || !history.get().is_some_and(|h| h.can_undo()),
+                )
+                button(
+                    label = "Redo",
+                    on_click = move || { history.get().map(|h| h.redo()); },
+                    disabled = move || !history.get().is_some_and(|h| h.can_redo()),
+                )
+            }
             text { move || format!("Stored: {}", formula.get()) }
             text {
                 move || match pressed.get() {

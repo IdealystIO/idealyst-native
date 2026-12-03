@@ -80,6 +80,9 @@ impl Chips<LinuxBackend> for LinuxChips {
 
     fn install(_backend: &LinuxBackend, node: &backend_linux::LinuxNode, engine: Weak<Engine>) {
         let Some(view) = text_view(node) else { return };
+        // Undo is the editor's (see `crate::editor_keys`); the buffer's
+        // would record the editor's own redraws as steps.
+        view.buffer().set_enable_undo(false);
         // Copy and cut: the source the selection stands for.
         for cut in [false, true] {
             let e = engine.clone();
@@ -223,6 +226,20 @@ mod tests {
             ctx.iteration(false);
         }
         assert_eq!(copied.borrow().as_deref(), Some("a {x}!"), "the copy holds the source");
+
+        // Undo is the editor's: the buffer keeps no history of its own, and
+        // the editor's step restores the text with its chip as an anchor.
+        assert!(!buffer.enables_undo(), "the buffer's own undo is off");
+        let mut at = buffer.iter_at_offset(0);
+        let mut end = buffer.iter_at_offset(4);
+        buffer.select_range(&at, &end);
+        buffer.delete(&mut at, &mut end);
+        assert_eq!(changes.borrow().last().map(String::as_str), Some(" b"));
+        assert!(engine.undo());
+        let (s2, z2) = buffer.bounds();
+        assert_eq!(buffer.slice(&s2, &z2, true).as_str(), "a \u{FFFC}! b");
+        assert!(buffer.iter_at_offset(2).child_anchor().is_some(), "the chip is an anchor again");
+        assert_eq!(changes.borrow().last().map(String::as_str), Some("a {x}! b"));
         eprintln!("RAN: gtk_chips_are_child_anchors");
     }
 }
