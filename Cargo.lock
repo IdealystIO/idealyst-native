@@ -1620,7 +1620,7 @@ dependencies = [
 
 [[package]]
 name = "backend-web"
-version = "10.9.0"
+version = "10.9.1"
 dependencies = [
  "css",
  "dev-client",
