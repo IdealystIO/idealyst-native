@@ -16,12 +16,26 @@
 //! each call site honest about which shape it wants.
 
 use std::any::Any;
+use std::ops::Range;
 use std::rc::Rc;
 
+use crate::primitives::portal::{AnchorTarget, ViewportRect};
+
+/// Called when the caret moves or the selection changes, with the new
+/// selection as a byte range into the current value (`start == end` for a
+/// bare caret). Fires for moves that change no text — arrow keys, a click,
+/// a drag-select — and after edits, so a host tracking the caret needs no
+/// other signal. Set with `text_area(..).on_selection_change(..)`.
+pub type SelectionChangeHandler = Rc<dyn Fn(Range<usize>)>;
+
 /// Handle exposed to a parent via `Ref<TextAreaHandle>`. Backends
-/// implement the ops trait below to make `focus()`, `blur()`,
-/// `select_all()`, and `insert_text()` work — same surface as
-/// `TextInputHandle`, just on the multi-line widget.
+/// implement [`TextAreaOps`] to make it work.
+///
+/// Every range on this handle is a **byte range into the current value**
+/// — the index space of `str` slicing, and of `codeblock` decoration
+/// ranges. Native text widgets count UTF-16 code units; the ops trait
+/// speaks those, and the handle converts once, here, so every backend
+/// agrees on what a range means.
 #[derive(Clone)]
 pub struct TextAreaHandle {
     node: Rc<dyn Any>,
@@ -59,6 +73,59 @@ impl TextAreaHandle {
     pub fn insert_text(&self, text: &str) {
         self.ops.insert_text(&*self.node, text);
     }
+
+    /// The text the widget holds right now. Usually equal to the
+    /// controlling signal; it can run ahead of it between a keystroke and
+    /// the signal write.
+    pub fn value(&self) -> String {
+        self.ops.value(&*self.node)
+    }
+
+    /// The caret or selection as a byte range into [`value`](Self::value)
+    /// (`start == end` for a bare caret). `None` when the backend can't
+    /// say (no native widget behind the handle).
+    pub fn selection(&self) -> Option<Range<usize>> {
+        let (start, end) = self.ops.selection_utf16(&*self.node)?;
+        let value = self.value();
+        Some(utf16_to_byte(&value, start)..utf16_to_byte(&value, end))
+    }
+
+    /// Place the caret (`start == end`) or select a byte range. Offsets
+    /// past the end clamp to it, and an offset inside a multi-byte
+    /// character moves back to that character's start. Doesn't move
+    /// focus.
+    pub fn set_selection(&self, range: Range<usize>) {
+        let value = self.value();
+        let start = byte_to_utf16(&value, range.start);
+        let end = byte_to_utf16(&value, range.end.max(range.start));
+        self.ops.set_selection_utf16(&*self.node, start, end);
+    }
+
+    /// Replace the byte range `range` of the value with `text` as one
+    /// edit and leave the caret after it. Goes through the same path as
+    /// [`insert_text`](Self::insert_text): the on-change handler fires
+    /// once, and where the platform keeps an undo stack it is one step.
+    pub fn replace_range(&self, range: Range<usize>, text: &str) {
+        self.set_selection(range);
+        self.insert_text(text);
+    }
+
+    /// The caret's rectangle, viewport-relative like every anchor rect:
+    /// zero-width (or the platform's caret width) and one line tall. With
+    /// a selection it is the rect at the selection's *end*. `None` before
+    /// the widget is laid out, or where the backend can't measure it.
+    pub fn caret_rect(&self) -> Option<ViewportRect> {
+        self.ops.caret_rect(&*self.node)
+    }
+
+    /// An [`AnchorTarget`] that follows the caret, for opening an
+    /// `anchored_overlay` (a typeahead `Menu`) at it. The rect is read each
+    /// time the overlay places itself, so it tracks the caret as text is
+    /// typed.
+    pub fn caret_anchor(&self) -> AnchorTarget {
+        let handle = self.clone();
+        AnchorTarget::from_fn(move || handle.caret_rect())
+    }
 }
 
 pub trait TextAreaOps {
@@ -70,8 +137,54 @@ pub trait TextAreaOps {
     fn select_all(&self, node: &dyn Any);
     /// See [`TextAreaHandle::insert_text`].
     fn insert_text(&self, node: &dyn Any, text: &str);
+    /// The widget's current text. Default: empty, for a handle with no
+    /// widget behind it.
+    #[allow(unused_variables)]
+    fn value(&self, node: &dyn Any) -> String {
+        String::new()
+    }
+    /// `(start, end)` of the selection in UTF-16 code units, `start <=
+    /// end`. Default: `None`.
+    #[allow(unused_variables)]
+    fn selection_utf16(&self, node: &dyn Any) -> Option<(usize, usize)> {
+        None
+    }
+    /// Select `start..end` (UTF-16 code units, already clamped to the
+    /// value and to character boundaries by the handle). Default: no-op.
+    #[allow(unused_variables)]
+    fn set_selection_utf16(&self, node: &dyn Any, start: usize, end: usize) {}
+    /// See [`TextAreaHandle::caret_rect`]. Default: `None`.
+    #[allow(unused_variables)]
+    fn caret_rect(&self, node: &dyn Any) -> Option<ViewportRect> {
+        None
+    }
 }
 
+/// The byte offset of UTF-16 offset `units` in `s`, clamped to `s.len()`.
+/// A unit count that lands inside a surrogate pair rounds down to the
+/// character's start.
+pub fn utf16_to_byte(s: &str, units: usize) -> usize {
+    let mut seen = 0;
+    for (byte, ch) in s.char_indices() {
+        let next = seen + ch.len_utf16();
+        if next > units {
+            return byte;
+        }
+        seen = next;
+    }
+    s.len()
+}
+
+/// The UTF-16 offset of byte offset `byte` in `s`, clamped to the end. A
+/// byte offset inside a multi-byte character counts from that
+/// character's start.
+pub fn byte_to_utf16(s: &str, byte: usize) -> usize {
+    let mut byte = byte.min(s.len());
+    while !s.is_char_boundary(byte) {
+        byte -= 1;
+    }
+    s[..byte].encode_utf16().count()
+}
 
 /// Resolve an autogrowing text area's border-box **height** from its measured
 /// content — the shared cross-backend autosize math. Every backend computes
@@ -151,5 +264,101 @@ mod resolve_height_tests {
     fn zero_rows_treated_as_one_line() {
         // `min_rows(0)` / `max_rows(0)` are nonsense → clamped up to one line.
         assert_eq!(resolve_text_area_height(0.0, 20.0, 0.0, Some(0), Some(0)), 20.0);
+    }
+}
+
+#[cfg(test)]
+mod selection_tests {
+    use super::*;
+    use std::cell::{Cell, RefCell};
+
+    /// A widget that counts in UTF-16, the way every native text control does.
+    struct FakeOps;
+    struct Fake {
+        value: RefCell<String>,
+        sel: Cell<(usize, usize)>,
+    }
+    static FAKE: FakeOps = FakeOps;
+    impl TextAreaOps for FakeOps {
+        fn focus(&self, _: &dyn Any) {}
+        fn blur(&self, _: &dyn Any) {}
+        fn select_all(&self, _: &dyn Any) {}
+        fn insert_text(&self, node: &dyn Any, text: &str) {
+            let f = node.downcast_ref::<Fake>().unwrap();
+            let units: Vec<u16> = f.value.borrow().encode_utf16().collect();
+            let (a, b) = f.sel.get();
+            let mut out: Vec<u16> = units[..a].to_vec();
+            out.extend(text.encode_utf16());
+            let caret = out.len();
+            out.extend_from_slice(&units[b..]);
+            *f.value.borrow_mut() = String::from_utf16(&out).unwrap();
+            f.sel.set((caret, caret));
+        }
+        fn value(&self, node: &dyn Any) -> String {
+            node.downcast_ref::<Fake>().unwrap().value.borrow().clone()
+        }
+        fn selection_utf16(&self, node: &dyn Any) -> Option<(usize, usize)> {
+            Some(node.downcast_ref::<Fake>().unwrap().sel.get())
+        }
+        fn set_selection_utf16(&self, node: &dyn Any, start: usize, end: usize) {
+            node.downcast_ref::<Fake>().unwrap().sel.set((start, end));
+        }
+    }
+
+    fn handle(value: &str, sel: (usize, usize)) -> (TextAreaHandle, Rc<Fake>) {
+        let fake = Rc::new(Fake { value: RefCell::new(value.into()), sel: Cell::new(sel) });
+        (TextAreaHandle::new(fake.clone(), &FAKE), fake)
+    }
+
+    #[test]
+    fn offsets_convert_across_multi_unit_characters() {
+        // é: 2 bytes, 1 unit. 😀: 4 bytes, 2 units.
+        let s = "aé😀b";
+        assert_eq!(byte_to_utf16(s, 0), 0);
+        assert_eq!(byte_to_utf16(s, 3), 2);
+        assert_eq!(byte_to_utf16(s, 7), 4);
+        assert_eq!(byte_to_utf16(s, 8), 5);
+        assert_eq!(utf16_to_byte(s, 2), 3);
+        assert_eq!(utf16_to_byte(s, 4), 7);
+        assert_eq!(utf16_to_byte(s, 5), 8);
+        // Inside a character rounds down; past the end clamps.
+        assert_eq!(byte_to_utf16(s, 2), 1);
+        assert_eq!(utf16_to_byte(s, 3), 3);
+        assert_eq!(byte_to_utf16(s, 99), 5);
+        assert_eq!(utf16_to_byte(s, 99), 8);
+    }
+
+    #[test]
+    fn selection_reads_as_bytes() {
+        let (h, _) = handle("é😀x", (1, 3));
+        assert_eq!(h.selection(), Some(2..6));
+    }
+
+    /// The typeahead case from the ask: replace the partly typed `{dens`
+    /// with the picked reference and leave the caret after it.
+    #[test]
+    fn replace_range_swaps_a_partial_reference_and_puts_the_caret_after() {
+        let (h, fake) = handle("ROUND({adv} * {dens", (19, 19));
+        assert_eq!(h.selection(), Some(19..19));
+        h.replace_range(14..19, "{project.rock_density}");
+        assert_eq!(*fake.value.borrow(), "ROUND({adv} * {project.rock_density}");
+        let end = "ROUND({adv} * {project.rock_density}".len();
+        assert_eq!(h.selection(), Some(end..end));
+    }
+
+    #[test]
+    fn replace_range_counts_bytes_past_multi_byte_text() {
+        let (h, fake) = handle("é {x", (4, 4));
+        // Bytes 3..5 are `{x`; in UTF-16 they are units 2..4.
+        h.replace_range(3..5, "{y}");
+        assert_eq!(*fake.value.borrow(), "é {y}");
+        assert_eq!(h.selection(), Some(6..6));
+    }
+
+    #[test]
+    fn set_selection_collapses_a_reversed_range_to_its_start() {
+        let (h, fake) = handle("abcdef", (0, 0));
+        h.set_selection(4..2);
+        assert_eq!(fake.sel.get(), (4, 4));
     }
 }

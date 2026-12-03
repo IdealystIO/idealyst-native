@@ -652,6 +652,55 @@ impl TextAreaOps for MacosTextAreaOps {
     fn insert_text(&self, node: &dyn Any, text: &str) {
         insert_text_into(node, text);
     }
+    fn value(&self, node: &dyn Any) -> String {
+        let Some(n) = node.downcast_ref::<MacosNode>() else { return String::new() };
+        let tv = crate::imp::editable_text_target(n.as_view());
+        let s: *mut NSString = unsafe { msg_send![&*tv, string] };
+        if s.is_null() { String::new() } else { unsafe { (*s).to_string() } }
+    }
+    fn selection_utf16(&self, node: &dyn Any) -> Option<(usize, usize)> {
+        let n = node.downcast_ref::<MacosNode>()?;
+        let tv = crate::imp::editable_text_target(n.as_view());
+        let r: objc2_foundation::NSRange = unsafe { msg_send![&*tv, selectedRange] };
+        Some((r.location, r.location + r.length))
+    }
+    fn set_selection_utf16(&self, node: &dyn Any, start: usize, end: usize) {
+        let Some(n) = node.downcast_ref::<MacosNode>() else { return };
+        let tv = crate::imp::editable_text_target(n.as_view());
+        let r = objc2_foundation::NSRange { location: start, length: end - start };
+        let _: () = unsafe { msg_send![&*tv, setSelectedRange: r] };
+    }
+    /// `firstRectForCharacterRange:actualRange:` with an empty range is
+    /// the text system's own caret geometry (the rect an input method
+    /// anchors its candidate window to). It answers in SCREEN coordinates;
+    /// the rect is brought back through the window into its flipped
+    /// `contentView`, the space every `ViewportRect` here is in (see
+    /// `absolute_rect_of_node`).
+    fn caret_rect(&self, node: &dyn Any) -> Option<ViewportRect> {
+        let n = node.downcast_ref::<MacosNode>()?;
+        let tv = crate::imp::editable_text_target(n.as_view());
+        let window: *mut objc2::runtime::AnyObject = unsafe { msg_send![&*tv, window] };
+        if window.is_null() {
+            return None;
+        }
+        let sel: objc2_foundation::NSRange = unsafe { msg_send![&*tv, selectedRange] };
+        let caret = objc2_foundation::NSRange { location: sel.location + sel.length, length: 0 };
+        let screen: CGRect = unsafe {
+            msg_send![&*tv, firstRectForCharacterRange: caret, actualRange: std::ptr::null_mut::<objc2_foundation::NSRange>()]
+        };
+        let in_window: CGRect = unsafe { msg_send![window, convertRectFromScreen: screen] };
+        let content: *mut NSView = unsafe { msg_send![window, contentView] };
+        if content.is_null() {
+            return None;
+        }
+        let r: CGRect = unsafe { msg_send![content, convertRect: in_window, fromView: std::ptr::null_mut::<NSView>()] };
+        Some(ViewportRect {
+            x: r.origin.x as f32,
+            y: r.origin.y as f32,
+            width: r.size.width as f32,
+            height: r.size.height as f32,
+        })
+    }
 }
 pub(crate) static MACOS_TEXT_AREA_OPS: MacosTextAreaOps = MacosTextAreaOps;
 

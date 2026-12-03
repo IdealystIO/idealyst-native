@@ -545,6 +545,69 @@ impl primitives::text_input::TextInputOps for RecordingHandleOps {
     }
 }
 
+/// A text area as the mock holds it: the widget's own text and selection
+/// (UTF-16, like every native control), its change handler and its
+/// selection listener — enough for the handle's selection API to behave
+/// as on a real backend.
+struct TextAreaModel {
+    value: String,
+    sel: (usize, usize),
+    on_change: Rc<dyn Fn(String)>,
+    listener: Option<Rc<dyn Fn(usize, usize)>>,
+}
+
+thread_local! {
+    static TEXT_AREAS: RefCell<HashMap<Node, TextAreaModel>> = RefCell::new(HashMap::new());
+}
+
+fn text_area_node(node: &dyn Any) -> Node {
+    node.downcast_ref::<Node>().copied().unwrap_or(Node::MAX)
+}
+
+/// Report text area `node`'s selection to its listener, outside the
+/// model borrow (the listener reads the value back through the handle).
+fn notify_text_area_selection(node: Node) {
+    let hit = TEXT_AREAS.with(|m| m.borrow().get(&node).and_then(|t| t.listener.clone().map(|l| (l, t.sel))));
+    if let Some((listener, (a, b))) = hit {
+        listener(a, b);
+    }
+}
+
+/// Play the user moving text area `node`'s caret or selection to the
+/// UTF-16 range `start..end` (a click, an arrow key), reporting it to the
+/// selection listener as a backend does.
+pub fn move_text_area_selection(node: Node, start: usize, end: usize) {
+    TEXT_AREAS.with(|m| {
+        if let Some(t) = m.borrow_mut().get_mut(&node) {
+            t.sel = (start, end);
+        }
+    });
+    notify_text_area_selection(node);
+}
+
+/// Play the user typing `text` at text area `node`'s selection: the
+/// value changes, the change handler fires, the caret lands after the
+/// text and the selection listener hears it.
+pub fn type_into_text_area(node: Node, text: &str) {
+    let changed = TEXT_AREAS.with(|m| {
+        let mut m = m.borrow_mut();
+        let t = m.get_mut(&node)?;
+        let units: Vec<u16> = t.value.encode_utf16().collect();
+        let (a, b) = (t.sel.0.min(units.len()), t.sel.1.min(units.len()));
+        let mut out = units[..a].to_vec();
+        out.extend(text.encode_utf16());
+        let caret = out.len();
+        out.extend_from_slice(&units[b..]);
+        t.value = String::from_utf16(&out).expect("text area value is valid UTF-16");
+        t.sel = (caret, caret);
+        Some((t.on_change.clone(), t.value.clone()))
+    });
+    if let Some((on_change, value)) = changed {
+        on_change(value);
+        notify_text_area_selection(node);
+    }
+}
+
 impl primitives::text_area::TextAreaOps for RecordingHandleOps {
     fn focus(&self, node: &dyn Any) {
         handle_rec(node, "focus".into())
@@ -556,7 +619,29 @@ impl primitives::text_area::TextAreaOps for RecordingHandleOps {
         handle_rec(node, "select_all".into())
     }
     fn insert_text(&self, node: &dyn Any, text: &str) {
-        handle_rec(node, format!("insert_text {text:?}"))
+        handle_rec(node, format!("insert_text {text:?}"));
+        type_into_text_area(text_area_node(node), text);
+    }
+    fn value(&self, node: &dyn Any) -> String {
+        let n = text_area_node(node);
+        TEXT_AREAS.with(|m| m.borrow().get(&n).map(|t| t.value.clone()).unwrap_or_default())
+    }
+    fn selection_utf16(&self, node: &dyn Any) -> Option<(usize, usize)> {
+        let n = text_area_node(node);
+        TEXT_AREAS.with(|m| m.borrow().get(&n).map(|t| t.sel))
+    }
+    fn set_selection_utf16(&self, node: &dyn Any, start: usize, end: usize) {
+        handle_rec(node, format!("set_selection {start}..{end}"));
+        move_text_area_selection(text_area_node(node), start, end);
+    }
+    fn caret_rect(&self, node: &dyn Any) -> Option<ViewportRect> {
+        handle_rec(node, "caret_rect".into());
+        // One 16-pt line, the caret's x the selection end in units: a
+        // stand-in a test can tell moved.
+        let n = text_area_node(node);
+        TEXT_AREAS.with(|m| {
+            m.borrow().get(&n).map(|t| ViewportRect { x: t.sel.1 as f32, y: 0.0, width: 1.0, height: 16.0 })
+        })
     }
 }
 
@@ -1198,7 +1283,7 @@ impl caps::TextInputOps for HostMock {
 
     fn create_text_area(
         &mut self,
-        _initial_value: &str,
+        initial_value: &str,
         _placeholder: Option<&str>,
         wrap: bool,
         min_rows: Option<u32>,
@@ -1215,7 +1300,25 @@ impl caps::TextInputOps for HostMock {
         self.s.blur_handlers.borrow_mut().push(None);
         // Wrap / row bounds are create-time config with no update op, so
         // the create line is the only place they are observable.
-        self.mint(format!("text_area wrap={wrap} min_rows={min_rows:?} max_rows={max_rows:?}"))
+        let on_change_model = self.s.text_input_changes.borrow().last().cloned().expect("pushed above");
+        let node = self.mint(format!("text_area wrap={wrap} min_rows={min_rows:?} max_rows={max_rows:?}"));
+        let end = initial_value.encode_utf16().count();
+        TEXT_AREAS.with(|m| {
+            m.borrow_mut().insert(
+                node,
+                TextAreaModel { value: initial_value.to_owned(), sel: (end, end), on_change: on_change_model, listener: None },
+            )
+        });
+        node
+    }
+
+    fn set_text_area_selection_listener(&mut self, node: &Node, listener: Rc<dyn Fn(usize, usize)>) {
+        self.s.rec_v("set_text_area_selection_listener", format!("set_text_area_selection_listener n{node}"));
+        TEXT_AREAS.with(|m| {
+            if let Some(t) = m.borrow_mut().get_mut(node) {
+                t.listener = Some(listener);
+            }
+        });
     }
 
     fn update_text_area_value(&mut self, node: &Node, value: &str) {
@@ -1223,6 +1326,17 @@ impl caps::TextInputOps for HostMock {
             "update_text_area_value",
             format!("update_text_area_value n{node} {value:?}"),
         );
+        // A controlled write puts the caret at the end, as a native
+        // widget's `setText` does.
+        TEXT_AREAS.with(|m| {
+            if let Some(t) = m.borrow_mut().get_mut(node) {
+                if t.value != value {
+                    t.value = value.to_owned();
+                    let end = value.encode_utf16().count();
+                    t.sel = (end, end);
+                }
+            }
+        });
     }
 }
 

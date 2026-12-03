@@ -256,6 +256,57 @@ impl StringCallbackTarget {
 }
 
 // =========================================================================
+// SelectionObserverTarget — bridges
+// `NSTextViewDidChangeSelectionNotification` (posted by an NSTextView for
+// every selection change: typing, arrow keys, clicks, drags,
+// `setSelectedRange:`) to a Rust `Fn(usize, usize)` taking the UTF-16
+// `(start, end)` of the new selection.
+// =========================================================================
+
+pub(crate) struct SelectionObserverTargetIvars {
+    pub(crate) callback: RefCell<Option<Rc<dyn Fn(usize, usize)>>>,
+}
+
+declare_class!(
+    pub(crate) struct SelectionObserverTarget;
+
+    unsafe impl ClassType for SelectionObserverTarget {
+        type Super = NSObject;
+        type Mutability = mutability::MainThreadOnly;
+        const NAME: &'static str = "IdealystSelectionObserverTarget";
+    }
+
+    impl DeclaredClass for SelectionObserverTarget {
+        type Ivars = SelectionObserverTargetIvars;
+    }
+
+    unsafe impl NSObjectProtocol for SelectionObserverTarget {}
+
+    unsafe impl SelectionObserverTarget {
+        #[method(selectionDidChange:)]
+        fn selection_did_change(&self, notification: &NSObjectRuntime) {
+            let Some(cb) = self.ivars().callback.borrow().as_ref().cloned() else {
+                return;
+            };
+            let tv: *mut objc2::runtime::AnyObject = unsafe { msg_send![notification, object] };
+            if tv.is_null() {
+                return;
+            }
+            let range: objc2_foundation::NSRange = unsafe { msg_send![tv, selectedRange] };
+            cb(range.location, range.location + range.length);
+        }
+    }
+);
+
+impl SelectionObserverTarget {
+    pub(crate) fn new(mtm: MainThreadMarker, callback: Rc<dyn Fn(usize, usize)>) -> Retained<Self> {
+        let this = mtm.alloc::<Self>();
+        let this = this.set_ivars(SelectionObserverTargetIvars { callback: RefCell::new(Some(callback)) });
+        unsafe { msg_send_id![super(this), init] }
+    }
+}
+
+// =========================================================================
 // ScrollObserverTarget — bridges `NSViewBoundsDidChangeNotification`
 // (fired on an NSScrollView's clipView whenever the user scrolls) to
 // a Rust `Fn(f32, f32)` closure.

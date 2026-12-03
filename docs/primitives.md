@@ -533,6 +533,43 @@ ui! {
 `text_area` takes the same `.disabled(…)` setter. Over a remote
 bundle it crosses as a field of the node (`CODEC_VERSION` 4).
 
+**A text area's caret and selection.** `TextAreaHandle` reads and moves
+the caret, and `text_area(..).on_selection_change(..)` reports every
+move, including the ones that change no text (arrow keys, a click):
+
+- `selection()` is the caret or selection, `set_selection(range)`
+  places or selects it, and `value()` is the text the widget holds;
+- `replace_range(range, text)` replaces a range as one edit, through
+  the same path as typing (`on_change` fires, one undo step where the
+  platform keeps one), and leaves the caret after the new text;
+- `caret_rect()` is the caret's viewport rect, one line tall, and
+  `caret_anchor()` wraps it as an `AnchorTarget` that re-reads it each
+  time the overlay places itself.
+
+Every range is a **byte range into the value**, the index space of
+`str` slicing and of `codeblock` decorations. The native widgets count
+UTF-16 units (and a Windows multi-line `EDIT` holds `\r\n`); the handle
+converts, so a range means the same thing on every backend. Together
+they make a typeahead:
+
+```rust
+let menu_open = signal(false);
+let editor: Ref<TextAreaHandle> = Ref::new();
+text_area(formula, move |v| formula.set(v))
+    .on_selection_change(move |caret| {
+        // Open the picker while the caret sits after an unclosed `{`.
+        let text = formula.get();
+        menu_open.set(text[..caret.start].rfind('{').is_some_and(|i| !text[i..caret.start].contains('}')));
+    })
+    .bind(editor);
+// The picker, anchored at `editor.get().unwrap().caret_anchor()`, on pick:
+// handle.replace_range(open_brace..caret, "{project.rock_density}");
+```
+
+Over a remote bundle the handle calls need handle-call level 4 (an
+older app answers the defaults: an empty value, no selection, no rect)
+and `on_selection_change` crosses in `CODEC_VERSION` 19.
+
 **`keyboard`** tells a phone or tablet which on-screen keyboard to
 show. It takes a `KeyboardKind` (`idealyst::KeyboardKind`), either
 plain or as a live source (`Signal`, `rx!`), which changes the keyboard

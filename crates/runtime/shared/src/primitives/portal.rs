@@ -111,20 +111,17 @@ impl AnchorTarget {
         self.inner.rect()
     }
 
-    /// An anchor whose rect `rect` computes — for a remote component's
-    /// anchor, whose `Ref` lives in the bundle: the app asks the bundle for
-    /// the rect (feature `remote-serde`).
-    #[cfg(feature = "remote-serde")]
-    #[doc(hidden)]
+    /// An anchor whose rect `rect` computes each time the overlay places
+    /// itself — for a point inside a node rather than the node's box (a
+    /// text caret, see `TextAreaHandle::caret_anchor`), and for a remote
+    /// component's anchor, whose `Ref` lives in the bundle.
     pub fn from_fn(rect: impl Fn() -> Option<ViewportRect> + 'static) -> Self {
         Self { inner: Rc::new(AnchorTargetFn(rect)) }
     }
 }
 
-#[cfg(feature = "remote-serde")]
 struct AnchorTargetFn<F>(F);
 
-#[cfg(feature = "remote-serde")]
 impl<F: Fn() -> Option<ViewportRect>> AnchorTargetInner for AnchorTargetFn<F> {
     fn rect(&self) -> Option<ViewportRect> {
         (self.0)()

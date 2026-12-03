@@ -1041,6 +1041,14 @@ impl caps::TextInputOps for LinuxBackend {
         LinuxBackend::update_text_area_value(self, node, value)
     }
 
+    fn set_text_area_selection_listener(&mut self, node: &Self::Node, listener: Rc<dyn Fn(usize, usize)>) {
+        let listener: Rc<dyn Fn(usize, usize)> = Rc::new(move |a, b| {
+            listener(a, b);
+            schedule_flush();
+        });
+        crate::handles::watch_text_area_selection(node, listener);
+    }
+
     fn make_text_area_handle(
         &self,
         node: &Self::Node,

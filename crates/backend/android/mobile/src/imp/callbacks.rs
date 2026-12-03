@@ -59,6 +59,11 @@ pub(crate) struct StateCallback {
 /// calls `nativeChanged(ptr, text)`.
 pub(crate) struct TextChangeCallback(pub(crate) Rc<dyn Fn(String)>);
 
+/// `text_area`'s selection listener, UTF-16 `(start, end)`. JVM-side
+/// `RustEditText.onSelectionChanged` calls `nativeSelectionChanged(ptr,
+/// start, end)`.
+pub(crate) struct SelectionCallback(pub(crate) Rc<dyn Fn(usize, usize)>);
+
 /// `TextInput.on_key_down` / `TextArea.on_key_down`. JVM-side
 /// `RustKeyListener.onKey` calls `nativeKey(ptr, keyCode, metaState,
 /// unicodeChar, selStart, selEnd)` and uses the returned bool as the

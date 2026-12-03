@@ -6,9 +6,10 @@
 //! keydown). Keeping both primitives in one module mirrors that
 //! shared substrate.
 
-use crate::imp::callbacks::{leak, KeyDownCallback, TextChangeCallback};
+use crate::imp::callbacks::{leak, KeyDownCallback, SelectionCallback, TextChangeCallback};
 use backend_android_core::helpers::{apply_default_layout_params, set_text};
 use crate::imp::{with_env, AndroidBackend};
+use runtime_shared::primitives::portal::ViewportRect;
 use runtime_shared::primitives::text_area::{TextAreaHandle, TextAreaOps};
 use runtime_shared::primitives::text_input::{TextInputHandle, TextInputOps};
 use jni::objects::{GlobalRef, JObject, JValue};
@@ -536,8 +537,10 @@ fn insert_text_edit_text(node: &GlobalRef, text: &str) {
             let _ = env.set_field(w, "appEdit", "Z", JValue::Bool(0));
         }
         // Caret to end of inserted text. `setSelection(int)` is the
-        // single-index variant — places the caret with no range.
-        let new_caret = start + text.chars().count() as i32;
+        // single-index variant — places the caret with no range. Java
+        // offsets count UTF-16 units, so a character outside the BMP (an
+        // emoji) moves the caret two.
+        let new_caret = start + text.encode_utf16().count() as i32;
         let _ = env.call_method(
             node.as_obj(),
             "setSelection",
@@ -598,6 +601,65 @@ impl TextAreaOps for AndroidTextAreaOps {
             insert_text_edit_text(g, text);
         }
     }
+    fn value(&self, node: &dyn Any) -> String {
+        let Some(g) = node.downcast_ref::<GlobalRef>() else { return String::new() };
+        with_env(|env| {
+            let text = env.call_method(g.as_obj(), "getText", "()Landroid/text/Editable;", &[]).ok()?.l().ok()?;
+            let s = env.call_method(&text, "toString", "()Ljava/lang/String;", &[]).ok()?.l().ok()?;
+            let s: String = env.get_string(&jni::objects::JString::from(s)).ok()?.into();
+            Some(s)
+        })
+        .unwrap_or_default()
+    }
+    fn selection_utf16(&self, node: &dyn Any) -> Option<(usize, usize)> {
+        let g = node.downcast_ref::<GlobalRef>()?;
+        with_env(|env| {
+            let a = env.call_method(g.as_obj(), "getSelectionStart", "()I", &[]).ok()?.i().ok()?;
+            let b = env.call_method(g.as_obj(), "getSelectionEnd", "()I", &[]).ok()?.i().ok()?;
+            (a >= 0 && b >= 0).then(|| (a.min(b) as usize, a.max(b) as usize))
+        })
+    }
+    fn set_selection_utf16(&self, node: &dyn Any, start: usize, end: usize) {
+        if let Some(g) = node.downcast_ref::<GlobalRef>() {
+            with_env(|env| {
+                let _ = env.call_method(
+                    g.as_obj(),
+                    "setSelection",
+                    "(II)V",
+                    &[JValue::Int(start as i32), JValue::Int(end as i32)],
+                );
+            });
+        }
+    }
+    /// The caret from the field's text `Layout`: `getPrimaryHorizontal`
+    /// for x and the line's top and bottom for y, offset by the field's
+    /// total padding and scroll, then from the field's screen position into
+    /// viewport dp like every anchor rect (`view_rect`).
+    fn caret_rect(&self, node: &dyn Any) -> Option<ViewportRect> {
+        let g = node.downcast_ref::<GlobalRef>()?;
+        let local = with_env(|env| -> Option<(f32, f32, f32)> {
+            let obj = g.as_obj();
+            let off = env.call_method(obj, "getSelectionEnd", "()I", &[]).ok()?.i().ok()?.max(0);
+            let layout = env.call_method(obj, "getLayout", "()Landroid/text/Layout;", &[]).ok()?.l().ok()?;
+            if layout.is_null() {
+                return None;
+            }
+            let line = env.call_method(&layout, "getLineForOffset", "(I)I", &[JValue::Int(off)]).ok()?.i().ok()?;
+            let x = env.call_method(&layout, "getPrimaryHorizontal", "(I)F", &[JValue::Int(off)]).ok()?.f().ok()?;
+            let top = env.call_method(&layout, "getLineTop", "(I)I", &[JValue::Int(line)]).ok()?.i().ok()?;
+            let bottom = env.call_method(&layout, "getLineBottom", "(I)I", &[JValue::Int(line)]).ok()?.i().ok()?;
+            let int = |env: &mut jni::JNIEnv, m: &str| env.call_method(obj, m, "()I", &[]).ok().and_then(|v| v.i().ok()).unwrap_or(0);
+            let (pad_l, pad_t) = (int(env, "getTotalPaddingLeft"), int(env, "getTotalPaddingTop"));
+            let (sx, sy) = (int(env, "getScrollX"), int(env, "getScrollY"));
+            Some((x + (pad_l - sx) as f32, (top + pad_t - sy) as f32, (bottom - top) as f32))
+        })?;
+        let field = crate::imp::view_rect::view_screen_rect(g);
+        if field.width <= 0.0 && field.height <= 0.0 {
+            return None;
+        }
+        let caret_px = ViewportRect { x: field.x + local.0, y: field.y + local.1, width: 0.0, height: local.2 };
+        crate::imp::view_rect::screen_rect_to_viewport(caret_px)
+    }
 }
 pub(crate) static ANDROID_TEXT_AREA_OPS: AndroidTextAreaOps = AndroidTextAreaOps;
 
@@ -638,4 +700,14 @@ mod input_type_tests {
         }
         assert_eq!(super::kind_of_input_type(0x81), Some(K::Default), "masked text reads as text");
     }
+}
+
+/// Hand `listener` to the field's `RustEditText.selectionPtr` — see
+/// `TextInputOps::set_text_area_selection_listener`. The box is leaked
+/// like every other callback this backend gives a Java listener.
+pub(crate) fn set_selection_listener(node: &GlobalRef, listener: Rc<dyn Fn(usize, usize)>) {
+    let ptr: jlong = leak(SelectionCallback(listener));
+    with_env(|env| {
+        let _ = env.set_field(node.as_obj(), "selectionPtr", "J", JValue::Long(ptr));
+    });
 }

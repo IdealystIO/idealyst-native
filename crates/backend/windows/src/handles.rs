@@ -355,10 +355,45 @@ impl runtime_shared::primitives::text_area::TextAreaOps for Win32FieldOps {
         field_blur(node)
     }
     fn select_all(&self, node: &dyn Any) {
-        field_select_all(node)
+        field_select_all(node);
+        if let Some(h) = field_hwnd(node) {
+            crate::field_keys::report_selection(h);
+        }
     }
+    /// A multi-line `EDIT` breaks lines only on CRLF, so the text's `\n`s
+    /// go in as `\r\n`, as `update_edit_value` writes them.
     fn insert_text(&self, node: &dyn Any, text: &str) {
-        field_insert_text(node, text)
+        field_insert_text(node, &crate::to_crlf(text));
+        if let Some(h) = field_hwnd(node) {
+            crate::field_keys::report_selection(h);
+        }
+    }
+    fn value(&self, node: &dyn Any) -> String {
+        let Some(h) = field_hwnd(node) else { return String::new() };
+        crate::from_crlf(&String::from_utf16_lossy(&crate::field_keys::native_text(h)))
+    }
+    fn selection_utf16(&self, node: &dyn Any) -> Option<(usize, usize)> {
+        let h = field_hwnd(node)?;
+        let native = crate::field_keys::native_text(h);
+        let (a, b) = crate::field_keys::native_selection(h);
+        Some((crate::field_keys::crlf_to_lf(&native, a), crate::field_keys::crlf_to_lf(&native, b)))
+    }
+    fn set_selection_utf16(&self, node: &dyn Any, start: usize, end: usize) {
+        let Some(h) = field_hwnd(node) else { return };
+        let native = crate::field_keys::native_text(h);
+        let (a, b) = (crate::field_keys::lf_to_crlf(&native, start), crate::field_keys::lf_to_crlf(&native, end));
+        unsafe {
+            windows::Win32::UI::WindowsAndMessaging::SendMessageW(
+                h,
+                crate::EM_SETSEL,
+                Some(windows::Win32::Foundation::WPARAM(a)),
+                Some(windows::Win32::Foundation::LPARAM(b as isize)),
+            );
+        }
+        crate::field_keys::report_selection(h);
+    }
+    fn caret_rect(&self, node: &dyn Any) -> Option<ViewportRect> {
+        crate::edit_caret::caret_rect(field_hwnd(node)?)
     }
 }
 

@@ -94,6 +94,18 @@ pub(crate) fn view_viewport_rect(
 }
 
 
+/// A rect in screen px (a point inside a view, like a text caret) in
+/// viewport space — [`view_viewport_rect`] for a rect that is not a whole
+/// view. `None` before the root exists.
+pub(crate) fn screen_rect_to_viewport(
+    rect_px: runtime_shared::primitives::portal::ViewportRect,
+) -> Option<runtime_shared::primitives::portal::ViewportRect> {
+    let root = VIEWPORT_ROOT.with(|r| r.borrow().clone())?;
+    let root_rect = view_screen_rect(&root);
+    let density = super::with_env(|env| super::density_of(env, &root.as_obj())).unwrap_or(1.0);
+    Some(crate::anchored_portal_policy::screen_px_to_viewport_dp(rect_px, (root_rect.x, root_rect.y), density))
+}
+
 /// A screen point (physical px, as `getLocationOnScreen` + a `MotionEvent`
 /// offset give it) in viewport space: dp from the Activity root's top-left,
 /// the space [`view_viewport_rect`] reports. `None` before the root exists.

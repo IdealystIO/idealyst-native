@@ -155,6 +155,9 @@ pub struct TextAreaPrim {
     pub value: Value<String>,
     pub on_change: Rc<dyn Fn(String)>,
     pub on_key_down: Option<KeyDownHandler>,
+    /// Caret and selection moves, as byte ranges into the value — see
+    /// [`SelectionChangeHandler`](runtime_shared::SelectionChangeHandler).
+    pub on_selection_change: Option<runtime_shared::SelectionChangeHandler>,
     pub placeholder: Option<String>,
     /// The placeholder's ink — same contract as
     /// [`TextInputPrim::placeholder_color`].

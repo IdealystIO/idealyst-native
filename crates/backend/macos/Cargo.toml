@@ -162,6 +162,13 @@ harness = false
 name = "focus_attach"
 harness = false
 
+# Real-AppKit test of a text area's caret and selection (`TextAreaHandle`
+# selection calls, `on_selection_change`, `caret_rect`). Main-thread only, as
+# `focus_attach`.
+[[test]]
+name = "text_area_selection"
+harness = false
+
 [[test]]
 name = "activity_indicator_size"
 harness = false

@@ -115,6 +115,17 @@ pub trait TextInputOps: ExternalOps {
         self.missing_primitive_placeholder("text_area (backend compiled without `prim-text-input`)")
     }
 
+    /// Report caret and selection moves on a text area to `listener`,
+    /// as `(start, end)` in UTF-16 code units (the mount handler turns
+    /// them into byte ranges). Called once after `create_text_area`, only
+    /// when the author set `on_selection_change`. The listener must fire
+    /// for every change of the native selection — a typed character, an
+    /// arrow key, a click, a programmatic `set_selection` — and may fire
+    /// again with an unchanged range (the handler drops repeats).
+    /// Default: no-op, for a backend with no native selection.
+    #[allow(unused_variables)]
+    fn set_text_area_selection_listener(&mut self, node: &Self::Node, listener: Rc<dyn Fn(usize, usize)>) {}
+
     /// Controlled-value write-back for the text area.
     #[allow(unused_variables)]
     fn update_text_area_value(&mut self, node: &Self::Node, value: &str) {}

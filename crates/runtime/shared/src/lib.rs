@@ -326,7 +326,7 @@ pub use primitives::image::{
 pub use primitives::key::{AppKeyEvent, KeyEvent, KeyOutcome, KeyPhase, KeyboardSink};
 pub use key_input::set_app_key_handler;
 pub use primitives::text_input::{TextInputHandle, TextInputOps};
-pub use primitives::text_area::{TextAreaHandle, TextAreaOps};
+pub use primitives::text_area::{SelectionChangeHandler, TextAreaHandle, TextAreaOps};
 pub use primitives::toggle::{ToggleHandle, ToggleOps};
 pub use primitives::overlay::BackdropMode;
 pub use primitives::pressable::PressActivation;

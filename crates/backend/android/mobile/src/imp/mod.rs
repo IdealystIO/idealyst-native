@@ -3470,6 +3470,10 @@ impl AndroidBackend {
         primitives::text_input::make_text_area_handle(node)
     }
 
+    pub(crate) fn set_text_area_selection_listener_impl(&mut self, node: &GlobalRef, listener: Rc<dyn Fn(usize, usize)>) {
+        primitives::text_input::set_selection_listener(node, listener);
+    }
+
     pub(crate) fn create_toggle_impl(&mut self, initial_value: bool, on_change: Rc<dyn Fn(bool)>, a11y: &runtime_shared::accessibility::AccessibilityProps) -> GlobalRef {
         // `primitives::toggle::create` now installs an intrinsic-size
         // `measure_fn`, so it needs `&mut self` to reach Taffy. Without

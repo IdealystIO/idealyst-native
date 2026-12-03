@@ -2972,6 +2972,14 @@ pub mod primitives {
                 self
             }
 
+            /// The caret or selection moved — a byte range into the value
+            /// (`start == end` for a bare caret). Fires for moves that
+            /// change no text too, so a typeahead can follow the caret.
+            pub fn on_selection_change(mut self, f: impl Fn(std::ops::Range<usize>) + 'static) -> Self {
+                self.b = self.b.on_selection_change(f);
+                self
+            }
+
             pub fn placeholder(mut self, text: String) -> Self {
                 self.b = self.b.placeholder(text);
                 self

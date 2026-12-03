@@ -368,7 +368,57 @@ impl TextAreaOps for IosTextAreaOps {
         if let Some(view) = node.downcast_ref::<Retained<UITextView>>() {
             let ns = NSString::from_str(text);
             let _: () = unsafe { msg_send![&**view, insertText: &*ns] };
+            report_selection(view);
         }
+    }
+    fn value(&self, node: &dyn Any) -> String {
+        let Some(view) = node.downcast_ref::<Retained<UITextView>>() else { return String::new() };
+        let text: Option<Retained<NSString>> = unsafe { objc2::msg_send_id![&**view, text] };
+        text.map(|t| t.to_string()).unwrap_or_default()
+    }
+    fn selection_utf16(&self, node: &dyn Any) -> Option<(usize, usize)> {
+        let view = node.downcast_ref::<Retained<UITextView>>()?;
+        let r: objc2_foundation::NSRange = unsafe { msg_send![&**view, selectedRange] };
+        Some((r.location, r.location + r.length))
+    }
+    fn set_selection_utf16(&self, node: &dyn Any, start: usize, end: usize) {
+        if let Some(view) = node.downcast_ref::<Retained<UITextView>>() {
+            let r = objc2_foundation::NSRange { location: start, length: end - start };
+            let _: () = unsafe { msg_send![&**view, setSelectedRange: r] };
+            report_selection(view);
+        }
+    }
+    /// `caretRectForPosition:` (UITextInput) at the selection's end, in
+    /// the text view's coordinates, brought into its window — the space
+    /// `rect_of_node` answers in.
+    fn caret_rect(&self, node: &dyn Any) -> Option<ViewportRect> {
+        let view = node.downcast_ref::<Retained<UITextView>>()?;
+        let window: Option<Retained<UIView>> = unsafe { objc2::msg_send_id![&**view, window] };
+        let window = window?;
+        let r: objc2_foundation::NSRange = unsafe { msg_send![&**view, selectedRange] };
+        let rect: CGRect = unsafe {
+            let begin: Retained<NSObject> = objc2::msg_send_id![&**view, beginningOfDocument];
+            let pos: Option<Retained<NSObject>> =
+                objc2::msg_send_id![&**view, positionFromPosition: &*begin, offset: (r.location + r.length) as isize];
+            let pos = pos.unwrap_or(begin);
+            let local: CGRect = msg_send![&**view, caretRectForPosition: &*pos];
+            msg_send![&**view, convertRect: local, toView: &*window]
+        };
+        Some(ViewportRect {
+            x: rect.origin.x as f32,
+            y: rect.origin.y as f32,
+            width: rect.size.width as f32,
+            height: rect.size.height as f32,
+        })
+    }
+}
+
+/// A programmatic move reaches the listener even where UIKit stays quiet
+/// about it (it does not call `textViewDidChangeSelection:` for every
+/// `selectedRange` write); a repeat is dropped by the vocabulary.
+fn report_selection(view: &UITextView) {
+    if let Some(delegate) = crate::imp::callbacks::TextKeyDelegate::of_text_view(view) {
+        delegate.report_selection(view);
     }
 }
 pub(crate) static IOS_TEXT_AREA_OPS: IosTextAreaOps = IosTextAreaOps;

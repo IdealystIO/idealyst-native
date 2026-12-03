@@ -973,6 +973,53 @@ mod refs {
         assert_eq!(run(true), native);
     }
 
+    /// A text area's caret and selection calls (handle-call level 4) and
+    /// its `on_selection_change` (CODEC_VERSION 19) from a bundle do what
+    /// they do natively: the same handle log, the same byte ranges back,
+    /// the same reports.
+    #[test]
+    fn a_text_area_selection_crosses_exactly_like_the_native_one() {
+        use runtime_shared::primitives::text_area::TextAreaHandle;
+        use runtime_vocabulary::builders::text_area;
+        let run = |remote: bool| {
+            let h = Harness::new();
+            let handle: Rc<RefCell<Option<TextAreaHandle>>> = Rc::new(RefCell::new(None));
+            let seen: Rc<RefCell<Vec<std::ops::Range<usize>>>> = Rc::default();
+            let (sink, s) = (handle.clone(), seen.clone());
+            let tree = h.world.enter(|| {
+                component_scope(move || {
+                    text_area()
+                        .value("é {dens")
+                        .on_change(|_| {})
+                        .on_selection_change(move |r| s.borrow_mut().push(r))
+                        .on_handle(move |t| *sink.borrow_mut() = Some(t))
+                        .build()
+                })
+            });
+            let tree = if remote { cross(tree) } else { tree };
+            let realized = h.mount(tree);
+            h.flush();
+            host_mock::take_handle_log();
+            let t = handle.borrow().clone().expect("ref filled");
+            let caret = t.selection();
+            t.replace_range(3..8, "{rock}");
+            h.flush();
+            let after = (t.value(), t.selection(), t.caret_rect());
+            let log = host_mock::take_handle_log();
+            drop(t);
+            drop(realized);
+            h.flush();
+            let seen = seen.borrow().clone();
+            (caret, after, log, seen)
+        };
+        let native = run(false);
+        assert_eq!(native.0, Some(8..8));
+        assert_eq!(native.1 .0, "é {rock}");
+        assert_eq!(native.1 .1, Some(9..9));
+        assert_eq!(native.3, [3..8, 9..9]);
+        assert_eq!(run(true), native);
+    }
+
     /// The bundle's grid handle and the native grid behind it, filled the
     /// way an app from before handle-call levels fills a ref: the id
     /// alone. Returns the bundle's handle and the native grid's node.
@@ -1003,6 +1050,46 @@ mod refs {
         bundle::release(cb);
         let handle = theirs.borrow().clone().expect("filled");
         (handle, 0, guard, realized)
+    }
+
+    /// Wire compatibility for the text area's selection calls (level 4):
+    /// a bundle running in an app that can't decode them answers the trait
+    /// defaults itself and sends nothing; the older calls still go through.
+    #[test]
+    fn a_newer_bundle_sends_no_selection_call_to_an_older_app() {
+        use runtime_shared::primitives::text_area::TextAreaHandle;
+        use runtime_vocabulary::builders::text_area;
+        use runtime_vocabulary::remote::handles::{fill, hold_scoped, Held, REMOTE_OPS};
+        let h = Harness::new();
+        let native: Rc<RefCell<Option<TextAreaHandle>>> = Rc::new(RefCell::new(None));
+        let sink = native.clone();
+        let tree = h.world.enter(|| text_area().value("abc").on_handle(move |t| *sink.borrow_mut() = Some(t)).build());
+        let realized = h.mount(tree);
+        h.flush();
+        let (id, guard) = hold_scoped(Held::TextArea(native.borrow().clone().expect("native handle")));
+        let theirs: Rc<RefCell<Option<TextAreaHandle>>> = Rc::new(RefCell::new(None));
+        let t = theirs.clone();
+        let cb = fill(Some(Box::new(move |a: TextAreaHandle| *t.borrow_mut() = Some(a))), |n| {
+            TextAreaHandle::new(n, &REMOTE_OPS)
+        })
+        .expect("a fill callback");
+        bundle::invoke(cb, &to_bytes(&id)); // an older app: the id, no level
+        bundle::release(cb);
+        let handle = theirs.borrow().clone().expect("filled");
+        host_mock::take_handle_log();
+
+        assert_eq!(handle.value(), "");
+        assert_eq!(handle.selection(), None);
+        assert_eq!(handle.caret_rect(), None);
+        handle.set_selection(0..1);
+        assert_eq!(host_mock::take_handle_log(), Vec::<String>::new(), "a selection call reached an older app");
+
+        handle.select_all();
+        assert_eq!(host_mock::take_handle_log(), ["select_all n0"]);
+        drop(handle);
+        drop(guard);
+        drop(realized);
+        h.flush();
     }
 
     /// Regression (wire compatibility): a bundle built with `scrollport`

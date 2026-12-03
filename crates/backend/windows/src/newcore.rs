@@ -901,6 +901,16 @@ impl caps::TextInputOps for WindowsBackend {
         WindowsBackend::update_edit_value(self, node, value, true)
     }
 
+    fn set_text_area_selection_listener(&mut self, node: &Self::Node, listener: Rc<dyn Fn(usize, usize)>) {
+        if !node.hwnd.is_invalid() {
+            let listener: Rc<dyn Fn(usize, usize)> = Rc::new(move |a, b| {
+                listener(a, b);
+                schedule_flush();
+            });
+            crate::field_keys::watch_selection(node.hwnd, listener);
+        }
+    }
+
     fn update_text_input_secure(&mut self, node: &Self::Node, secure: bool) {
         WindowsBackend::update_text_input_secure(self, node, secure)
     }

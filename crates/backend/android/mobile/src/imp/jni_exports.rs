@@ -18,7 +18,7 @@
 use super::callbacks::{
     ClickCallback, HeaderButtonCallback, KeyDownCallback, KeyboardSinkCallback, OverlayDismissCallback,
     PointerSinkCallback,
-    SliderChangeCallback, StateCallback, TextChangeCallback, ToggleChangeCallback, TouchCallback,
+    SelectionCallback, SliderChangeCallback, StateCallback, TextChangeCallback, ToggleChangeCallback, TouchCallback,
 };
 use jni::objects::{JObject, JValue};
 use jni::sys::{jboolean, jfloat, jfloatArray, jint, jlong};
@@ -361,6 +361,25 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustTextWatcher_nativeCha
         .unwrap_or_default();
     let cb = &*(ptr as *const TextChangeCallback);
     run_void_callback("text-change", std::panic::AssertUnwindSafe(|| (cb.0)(s)));
+}
+
+/// `RustEditText.onSelectionChanged` dispatch: the field's new selection,
+/// UTF-16 offsets as Java counts them. Android reports `-1` for a field
+/// with no selection yet; that is no selection to report.
+#[no_mangle]
+pub unsafe extern "system" fn Java_io_idealyst_runtime_RustEditText_nativeSelectionChanged(
+    _env: JNIEnv,
+    _this: JObject,
+    ptr: jlong,
+    start: jint,
+    end: jint,
+) {
+    if ptr == 0 || start < 0 || end < 0 {
+        return;
+    }
+    let cb = &*(ptr as *const SelectionCallback);
+    let (a, b) = (start.min(end) as usize, start.max(end) as usize);
+    run_void_callback("selection-change", std::panic::AssertUnwindSafe(|| (cb.0)(a, b)));
 }
 
 /// `RustKeyListener.onKey` dispatch. Maps the Android keycode +

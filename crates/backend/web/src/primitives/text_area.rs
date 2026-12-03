@@ -10,6 +10,7 @@ use crate::WebBackend;
 // ~12-15 KB flt2dec float formatter in every bundle (see css::css_num).
 use css::css_num;
 use runtime_shared::primitives::key::{KeyDownHandler, KeyEvent, KeyOutcome};
+use runtime_shared::primitives::portal::ViewportRect;
 use runtime_shared::primitives::text_area::{TextAreaHandle, TextAreaOps};
 use std::any::Any;
 use std::rc::Rc;
@@ -467,11 +468,71 @@ impl TextAreaOps for WebTextAreaOps {
         if let Some(t) = node.downcast_ref::<web_glue::dom::HtmlTextAreaElement>() {
             let start = t.selection_start().ok().flatten().unwrap_or(0);
             let end = t.selection_end().ok().flatten().unwrap_or(start);
+            // `setRangeText`'s default mode leaves a collapsed caret where
+            // it was, i.e. BEFORE the inserted text; the contract puts it
+            // after.
             let _ = t.set_range_text_with_start_and_end(text, start, end);
+            let caret = start + text.encode_utf16().count() as u32;
+            let _ = t.set_selection_range(caret, caret);
             if let Ok(event) = web_glue::dom::Event::new("input") {
                 let _ = t.dispatch_event(&event);
             }
+            notify_selection(t);
         }
+    }
+    fn value(&self, node: &dyn Any) -> String {
+        node.downcast_ref::<web_glue::dom::HtmlTextAreaElement>().map(|t| t.value()).unwrap_or_default()
+    }
+    fn selection_utf16(&self, node: &dyn Any) -> Option<(usize, usize)> {
+        let t = node.downcast_ref::<web_glue::dom::HtmlTextAreaElement>()?;
+        let start = t.selection_start().ok().flatten()? as usize;
+        let end = t.selection_end().ok().flatten().map_or(start, |e| e as usize);
+        Some((start.min(end), end.max(start)))
+    }
+    fn set_selection_utf16(&self, node: &dyn Any, start: usize, end: usize) {
+        if let Some(t) = node.downcast_ref::<web_glue::dom::HtmlTextAreaElement>() {
+            let _ = t.set_selection_range(start as u32, end as u32);
+            notify_selection(t);
+        }
+    }
+    fn caret_rect(&self, node: &dyn Any) -> Option<ViewportRect> {
+        let t = node.downcast_ref::<web_glue::dom::HtmlTextAreaElement>()?;
+        let pos = t.selection_end().ok().flatten()?;
+        let r = t.caret_rect(pos)?;
+        Some(ViewportRect { x: r.x() as f32, y: r.y() as f32, width: r.width() as f32, height: r.height() as f32 })
+    }
+}
+
+/// The event a programmatic selection move dispatches on the textarea.
+/// The DOM's own `selectionchange` is queued as a task and only fires for
+/// a change it can see; a handle call wants its report to arrive the same
+/// way every time, so it says so itself.
+const SELECTION_MOVED: &str = "idealyst-selection";
+
+fn notify_selection(t: &web_glue::dom::HtmlTextAreaElement) {
+    if let Ok(event) = web_glue::dom::Event::new(SELECTION_MOVED) {
+        let _ = t.dispatch_event(&event);
+    }
+}
+
+/// Report every caret and selection move on `node` to `listener` in UTF-16
+/// units. `selectionchange` on the element covers typing, arrow keys,
+/// clicks and drags in every current engine; `input` and `select` repeat
+/// it for engines that queue it late, and [`SELECTION_MOVED`] covers the
+/// handle's own moves. Repeats are dropped by the vocabulary.
+pub(crate) fn set_selection_listener(b: &mut WebBackend, node: &Node, listener: Rc<dyn Fn(usize, usize)>) {
+    let Ok(textarea) = node.clone().dyn_into::<web_glue::dom::HtmlTextAreaElement>() else {
+        return;
+    };
+    let id = b.node_id(node);
+    for event in ["selectionchange", "input", "select", SELECTION_MOVED] {
+        let t = textarea.clone();
+        let l = listener.clone();
+        b.track_listener(id, &textarea, event, false, move |_| {
+            let start = t.selection_start().ok().flatten().unwrap_or(0) as usize;
+            let end = t.selection_end().ok().flatten().map_or(start, |e| e as usize);
+            l(start.min(end), end.max(start));
+        });
     }
 }
 
@@ -810,4 +871,46 @@ mod tests {
 
         doc.body().unwrap().remove_child(&ta).unwrap();
     }
+
+    /// The handle's selection API on a real `<textarea>`: UTF-16 offsets
+    /// in and out, `insert_text` leaving the caret AFTER the text (a bare
+    /// `setRangeText` leaves it before — the bug a typeahead would hit on
+    /// its second pick), the listener hearing programmatic moves, and a
+    /// caret rect that moves right along a line and down a line break.
+    #[wasm_bindgen_test]
+    fn regression_text_area_selection_and_caret_rect() {
+        crate::tests::install_mount();
+        let mut backend = WebBackend::new("#app");
+        let node = create(&mut backend, "ab😀cd\nnext", None, true, None, None, Rc::new(|_| {}), None);
+        let doc = web_glue::dom::window().unwrap().document().unwrap();
+        doc.body().unwrap().append_child(&node).unwrap();
+        let heard: Rc<std::cell::RefCell<Vec<(usize, usize)>>> = Rc::default();
+        let h = heard.clone();
+        set_selection_listener(&mut backend, &node, Rc::new(move |a, b| h.borrow_mut().push((a, b))));
+        let ops = &WebTextAreaOps;
+        let t: web_glue::dom::HtmlTextAreaElement = node.clone().unchecked_into();
+
+        ops.set_selection_utf16(&t, 2, 4);
+        assert_eq!(ops.selection_utf16(&t), Some((2, 4)));
+        assert_eq!(heard.borrow().last(), Some(&(2, 4)), "a programmatic move is reported");
+
+        ops.insert_text(&t, "{x}");
+        assert_eq!(ops.value(&t), "ab{x}cd\nnext");
+        assert_eq!(ops.selection_utf16(&t), Some((5, 5)), "the caret lands after the inserted text");
+        assert_eq!(heard.borrow().last(), Some(&(5, 5)));
+
+        ops.set_selection_utf16(&t, 1, 1);
+        let a = ops.caret_rect(&t).expect("attached: measurable");
+        ops.set_selection_utf16(&t, 4, 4);
+        let b = ops.caret_rect(&t).expect("measurable");
+        assert!(b.x > a.x && (b.y - a.y).abs() < 0.5, "same line, further right: {a:?} then {b:?}");
+        assert!(a.height > 0.0, "one line tall: {a:?}");
+        ops.set_selection_utf16(&t, 9, 9);
+        let c = ops.caret_rect(&t).expect("measurable");
+        assert!(c.y > a.y, "after the line break, a line lower: {a:?} then {c:?}");
+        let tr = t.get_bounding_client_rect();
+        assert!(a.x >= tr.x() as f32 && a.y >= tr.y() as f32, "inside the box: {a:?}");
+        t.remove();
+    }
+
 }

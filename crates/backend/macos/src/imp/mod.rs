@@ -4198,6 +4198,25 @@ impl MacosBackend {
         view::set_text_area_placeholder_color(&tv, color.map(color_to_nscolor));
     }
 
+    /// Observe the inner text view's selection — see
+    /// `TextInputOps::set_text_area_selection_listener`.
+    pub(crate) fn set_text_area_selection_listener_impl(&mut self, node: &MacosNode, listener: Rc<dyn Fn(usize, usize)>) {
+        let tv = editable_text_target(node.as_view());
+        let target = callbacks::SelectionObserverTarget::new(self.mtm, listener);
+        let name = NSString::from_str("NSTextViewDidChangeSelectionNotification");
+        let center: Retained<NSObject> = unsafe { msg_send_id![objc2::class!(NSNotificationCenter), defaultCenter] };
+        let _: () = unsafe {
+            msg_send![
+                &center,
+                addObserver: &*target,
+                selector: objc2::sel!(selectionDidChange:),
+                name: &*name,
+                object: &*tv,
+            ]
+        };
+        self.callback_targets.push(unsafe { Retained::cast::<NSObject>(target) });
+    }
+
     pub(crate) fn update_text_area_value_impl(&mut self, node: &MacosNode, value: &str) {
         let view = node.as_view();
         // String ops target the inner NSTextView (the node is its NSScrollView

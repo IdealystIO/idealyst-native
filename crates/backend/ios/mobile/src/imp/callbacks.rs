@@ -1271,6 +1271,10 @@ pub(crate) struct TextKeyDelegateIvars {
     /// Consulted by `textFieldShouldEndEditing:` — the native veto point that
     /// `endEditing:` (our outside-tap dismiss) honors.
     pub(crate) on_blur: RefCell<Option<BlurHandler>>,
+    /// The text view's selection listener (`text_area`'s
+    /// `on_selection_change`), UTF-16 `(start, end)`. Set after create by
+    /// `set_text_area_selection_listener`.
+    pub(crate) selection: RefCell<Option<Rc<dyn Fn(usize, usize)>>>,
 }
 
 declare_class!(
@@ -1330,6 +1334,14 @@ declare_class!(
             }
         }
 
+        /// `UITextViewDelegate.textViewDidChangeSelection:` — every caret
+        /// or selection move: typing, arrow keys on a hardware keyboard,
+        /// taps, the loupe, `selectedRange` writes.
+        #[method(textViewDidChangeSelection:)]
+        fn text_view_did_change_selection(&self, text_view: &UITextView) {
+            self.report_selection(text_view);
+        }
+
         /// `UITextFieldDelegate.textFieldShouldEndEditing:` — UIKit's native
         /// blur veto. Returning `NO` keeps the field editing (focus + keyboard
         /// stay), which `[view endEditing:]` (our outside-tap dismiss) respects.
@@ -1358,8 +1370,29 @@ impl TextKeyDelegate {
             key: RefCell::new(key),
             on_change: RefCell::new(on_change),
             on_blur: RefCell::new(on_blur),
+            selection: RefCell::new(None),
         });
         unsafe { msg_send_id![super(this), init] }
+    }
+
+    /// Tell the selection listener where `text_view`'s selection is now.
+    /// Cloned out of the `RefCell` first, like `should_end_editing`.
+    pub(crate) fn report_selection(&self, text_view: &UITextView) {
+        let cb = self.ivars().selection.borrow().clone();
+        if let Some(cb) = cb {
+            let r: NSRange = unsafe { msg_send![text_view, selectedRange] };
+            cb(r.location, r.location + r.length);
+        }
+    }
+
+    /// The `TextKeyDelegate` every `text_area` view is created with.
+    pub(crate) fn of_text_view(text_view: &UITextView) -> Option<Retained<Self>> {
+        let d: Option<Retained<NSObject>> = unsafe { msg_send_id![text_view, delegate] };
+        let d = d?;
+        if !objc2_foundation::NSObjectProtocol::is_kind_of::<Self>(&*d) {
+            return None;
+        }
+        Some(unsafe { Retained::cast::<Self>(d) })
     }
 
     /// Whether the field may end editing now. `Keep` → `false` (veto); no

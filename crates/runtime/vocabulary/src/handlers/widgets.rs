@@ -705,6 +705,37 @@ fn bind_placeholder_color(value: Value<Option<runtime_shared::Color>>, apply: im
     }
 }
 
+/// Wire a text area's native selection listener to the author's
+/// byte-range callback. The native side reports UTF-16 offsets; they are
+/// converted against the widget's own value through a handle made once
+/// here, so the listener never borrows the backend — native toolkits
+/// report a selection move synchronously from inside a value write, which
+/// runs under `borrow_mut`. Repeats of the same range are dropped: a
+/// backend may report one move twice (a value write and the caret
+/// placement after it).
+fn install_selection_listener<H>(
+    backend: &Rc<std::cell::RefCell<H>>,
+    node: &H::Node,
+    on_selection: Rc<dyn Fn(std::ops::Range<usize>)>,
+) where
+    H: TextInputOps,
+{
+    let handle = backend.borrow().make_text_area_handle(node);
+    let last: std::cell::Cell<Option<(usize, usize)>> = std::cell::Cell::new(None);
+    let listener = Rc::new(move |start: usize, end: usize| {
+        let value = handle.value();
+        let range = runtime_shared::primitives::text_area::utf16_to_byte(&value, start)
+            ..runtime_shared::primitives::text_area::utf16_to_byte(&value, end.max(start));
+        let key = (range.start, range.end);
+        if last.get() == Some(key) {
+            return;
+        }
+        last.set(Some(key));
+        on_selection(range);
+    });
+    backend.borrow_mut().set_text_area_selection_listener(node, listener);
+}
+
 /// Mount a `text_area`. Placeholder/wrap/rows are
 /// create-time config; the controlled `value` write-back binding fires
 /// once at mount then per change, then the `disabled` binding (same
@@ -741,6 +772,9 @@ where
         key_down,
         &prim.a11y,
     );
+    if let Some(on_selection) = prim.on_selection_change {
+        install_selection_listener(&backend, &node, alive.wrap1(on_selection));
+    }
     {
         let b = backend.clone();
         let n = node.clone();

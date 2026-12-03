@@ -1557,6 +1557,18 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **A text area's caret and selection** (`runtime-shared` minor, `runtime-vocabulary` minor,
+  `backend-web`, `backend-macos`, `backend-ios-mobile`, `backend-android-mobile`, `backend-linux`,
+  `backend-windows`, `host-win32`, `web-glue`, `codeblock` minor). `TextAreaHandle` gains
+  `value()`, `selection()`, `set_selection(range)`, `replace_range(range, text)`, `caret_rect()`
+  and `caret_anchor()`, and `text_area(..)` / `code_editor(..)` take `on_selection_change`. Every
+  range is a byte range into the value, the index space of `str` and of `codeblock` decorations;
+  the backends speak UTF-16 and the handle converts. `replace_range` is one edit through the
+  change path, with the caret after the new text, and `caret_anchor()` opens an
+  `anchored_overlay` at the caret: together, a typeahead. Remote components reach them at
+  handle-call level 4 (an older app answers the trait defaults) and `CODEC_VERSION` 19.
+  `AnchorTarget::from_fn` is public: an anchor for a point inside a node.
+
 - **A virtualized `Table` moves columns by their headers** (`idea-ui` minor).
   `Table(on_column_reorder = …)` with `virtualized = Some(…)` no longer panics: dragging a movable
   column's header moves every mounted cell of the column with the pointer, slides the columns it
@@ -4338,6 +4350,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   nested expressions stay rust-analyzer's.
 
 ### Fixed
+
+- **`insert_text` on a text area leaves the caret after the text everywhere** (`backend-web`,
+  `backend-android-mobile`, `backend-windows` patch). Web's `setRangeText` left a collapsed caret
+  before the inserted text; Android counted the inserted text in characters where Java counts
+  UTF-16 units, so after an emoji the caret landed short; a Windows text area took a `\n` in
+  the inserted text as a bare line feed, which a multi-line `EDIT` does not break on.
 
 - **A `#[component]` body may end in a bare `.into()`** (`runtime-macros-expand` patch). The
   macro wraps the body's last expression in `IntoElement::into_element(…)`, which left a trailing

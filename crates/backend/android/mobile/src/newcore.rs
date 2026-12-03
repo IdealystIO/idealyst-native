@@ -410,6 +410,14 @@ fn flushing0(f: Rc<dyn Fn()>) -> Rc<dyn Fn()> {
 /// Wrap a one-value author callback (`on_change(String/bool/f32)`,
 /// hover, focus …).
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+/// Wrap a two-value author callback (a selection's `(start, end)`).
+fn flushing2<A: 'static, B: 'static>(f: Rc<dyn Fn(A, B)>) -> Rc<dyn Fn(A, B)> {
+    Rc::new(move |a, b| {
+        f(a, b);
+        schedule_flush();
+    })
+}
+
 fn flushing1<A: 'static>(f: Rc<dyn Fn(A)>) -> Rc<dyn Fn(A)> {
     Rc::new(move |a| {
         f(a);
@@ -511,7 +519,7 @@ mod native {
     use runtime_world::World;
 
     use super::{
-        flushing0, flushing1, flushing_key, flushing_pointer_sink, flushing_sink, schedule_flush, set_flush_world, set_viewport_sink,
+        flushing0, flushing1, flushing2, flushing_key, flushing_pointer_sink, flushing_sink, schedule_flush, set_flush_world, set_viewport_sink,
     };
     use crate::imp::{self, AndroidBackend};
 
@@ -1272,6 +1280,10 @@ mod native {
 
         fn update_text_area_value(&mut self, node: &Self::Node, value: &str) {
             AndroidBackend::update_text_area_value_impl(self, node, value)
+        }
+
+        fn set_text_area_selection_listener(&mut self, node: &Self::Node, listener: Rc<dyn Fn(usize, usize)>) {
+            AndroidBackend::set_text_area_selection_listener_impl(self, node, flushing2(listener));
         }
 
         fn make_text_input_handle(

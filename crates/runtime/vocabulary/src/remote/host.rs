@@ -541,7 +541,7 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                 Vec::new(),
             )
         }
-        Node::TextArea { common, value: v, on_change, on_key_down, placeholder, placeholder_color, wrap, min_rows, max_rows, disabled } => {
+        Node::TextArea { common, value: v, on_change, on_key_down, on_selection_change, placeholder, placeholder_color, wrap, min_rows, max_rows, disabled } => {
             let (test_id, style, a11y, fill) = self::common(conn, common);
             let change = handler::<String, ()>(conn, on_change, || ());
             runtime_scene::item(
@@ -550,6 +550,10 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                     value: value(conn, v),
                     on_change: Rc::new(move |t: String| change(&t)),
                     on_key_down: on_key_down.map(|id| Rc::new(handler(conn, id, || KeyOutcome::Default)) as _),
+                    on_selection_change: on_selection_change.map(|id| {
+                        let f = handler::<std::ops::Range<usize>, ()>(conn, id, || ());
+                        Rc::new(move |r: std::ops::Range<usize>| f(&r)) as runtime_shared::SelectionChangeHandler
+                    }),
                     placeholder,
                     placeholder_color: value(conn, placeholder_color),
                     wrap,

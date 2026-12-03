@@ -424,6 +424,7 @@ pub fn text_area() -> TextAreaBuilder {
             value: Value::Const(String::new()),
             on_change: Rc::new(|_| {}),
             on_key_down: None,
+            on_selection_change: None,
             placeholder: None,
             placeholder_color: Value::Const(None),
             wrap: true,
@@ -455,6 +456,14 @@ impl TextAreaBuilder {
 
     pub fn on_key_down(mut self, f: impl Fn(&KeyEvent) -> KeyOutcome + 'static) -> Self {
         self.prim.on_key_down = Some(Rc::new(f));
+        self
+    }
+
+    /// Called with the selection as a byte range into the value whenever
+    /// the caret moves or the selection changes, including moves that
+    /// change no text (arrow keys, a click).
+    pub fn on_selection_change(mut self, f: impl Fn(std::ops::Range<usize>) + 'static) -> Self {
+        self.prim.on_selection_change = Some(Rc::new(f));
         self
     }
 

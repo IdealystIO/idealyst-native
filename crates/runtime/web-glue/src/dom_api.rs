@@ -115,6 +115,42 @@ crate::import! {
         "(e, w) => { const v = w ? G.get(e).selectionEnd : G.get(e).selectionStart; return v == null ? -1 : v; }";
     #[catch]
     fn js_set_selection_range(e: u32, s: u32, en: u32) = "(e, s, n) => { G.get(e).setSelectionRange(s, n); }";
+    // A text control has no caret-geometry API, so this lays the text out
+    // again in a hidden mirror `div` with the control's computed box and
+    // type metrics, the text before the caret as a text node and the rest
+    // in a `span`: the span's first box starts where the caret is. Copying
+    // the rest of the text (not a marker) keeps the mirror's line breaks
+    // those of the control. `offsetLeft/Top` count from the mirror's
+    // padding edge, so the control's border is added back; its scroll
+    // offset is taken off.
+    fn js_caret_rect(e: u32, pos: u32) -> u32 = "(e, pos) => {
+        const t = G.get(e);
+        if (!t.isConnected) return 0;
+        const cs = getComputedStyle(t);
+        const m = document.createElement('div');
+        const s = m.style;
+        for (const p of ['boxSizing', 'width', 'borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth',
+            'borderStyle', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'fontStyle', 'fontVariant',
+            'fontWeight', 'fontStretch', 'fontSize', 'lineHeight', 'fontFamily', 'textAlign', 'textTransform',
+            'textIndent', 'letterSpacing', 'wordSpacing', 'tabSize', 'whiteSpace', 'overflowWrap', 'wordBreak']) {
+            s[p] = cs[p];
+        }
+        s.position = 'absolute';
+        s.visibility = 'hidden';
+        s.top = '0';
+        s.left = '0';
+        m.textContent = t.value.substring(0, pos);
+        const k = document.createElement('span');
+        k.textContent = t.value.substring(pos) || '.';
+        m.appendChild(k);
+        document.body.appendChild(m);
+        const r = t.getBoundingClientRect();
+        const x = r.left + parseFloat(cs.borderLeftWidth) + k.offsetLeft - t.scrollLeft;
+        const y = r.top + parseFloat(cs.borderTopWidth) + k.offsetTop - t.scrollTop;
+        const lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.2;
+        m.remove();
+        return G.add(new DOMRect(x, y, 0, lh));
+    }";
 
     // ---- classList / style --------------------------------------------------
     #[catch]
@@ -777,6 +813,11 @@ macro_rules! text_control {
             }
             pub fn set_selection_range(&self, start: u32, end: u32) -> Result<(), JsError> {
                 unsafe { js_set_selection_range(h(self), start, end) }
+            }
+            /// The caret's viewport rect at UTF-16 offset `pos` (zero
+            /// width, one line tall); `None` while detached.
+            pub fn caret_rect(&self, pos: u32) -> Option<DomRect> {
+                opt(unsafe { js_caret_rect(h(self), pos) })
             }
             pub fn set_range_text_with_start_and_end(&self, text: &str, start: u32, end: u32) -> Result<(), JsError> {
                 let (p, l) = string::abi(text);

@@ -593,6 +593,7 @@ fn encode_item(data: Box<dyn Any>, children: Vec<Element>) -> Node {
             value: val(p.value),
             on_change: handler(move |v: &String| f(v.clone())),
             on_key_down: p.on_key_down.map(|f| handler(move |e| f(e))),
+            on_selection_change: p.on_selection_change.map(|f| handler(move |r: &std::ops::Range<usize>| f(r.clone()))),
             placeholder: p.placeholder,
             placeholder_color: val(p.placeholder_color),
             wrap: p.wrap,

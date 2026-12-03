@@ -41,9 +41,10 @@ use runtime_shared::Easing;
 /// - `1` — `Scrollport`, `SubscribeScrollport`.
 /// - `2` — `KeepRowMounted`.
 /// - `3` — `KeepColMounted`.
+/// - `4` — `TextValue`, `SelectionUtf16`, `SetSelectionUtf16`, `CaretRect`.
 ///
 /// Bump it when appending a call, and gate the new call on the new level.
-pub const HANDLE_CALL_LEVEL: u32 = 3;
+pub const HANDLE_CALL_LEVEL: u32 = 4;
 
 /// One handle method, as it crosses. Each reply is postcard-encoded: the
 /// method's return value, `()` when it has none.
@@ -95,6 +96,14 @@ pub enum HandleCall {
     KeepRowMounted(Option<usize>),
     /// `VirtualGridHandle::keep_col_mounted`.
     KeepColMounted(Option<usize>),
+    /// `TextAreaOps::value` → `String`.
+    TextValue,
+    /// `TextAreaOps::selection_utf16` → `Option<(usize, usize)>`.
+    SelectionUtf16,
+    /// `TextAreaOps::set_selection_utf16`.
+    SetSelectionUtf16 { start: usize, end: usize },
+    /// `TextAreaOps::caret_rect` → `Option<ViewportRect>`.
+    CaretRect,
 }
 
 /// A `NavCommand` as it crosses. Typed params never do: the receiving
@@ -328,6 +337,31 @@ mod bundle_side {
         }
         fn insert_text(&self, node: &dyn Any, text: &str) {
             send(node, HandleCall::InsertText(text.to_owned()))
+        }
+        // An older app can't answer these: the trait defaults, what a
+        // backend without a native selection answers.
+        fn value(&self, node: &dyn Any) -> String {
+            if !app_answers(4) {
+                return String::new();
+            }
+            call(node, HandleCall::TextValue).unwrap_or_default()
+        }
+        fn selection_utf16(&self, node: &dyn Any) -> Option<(usize, usize)> {
+            if !app_answers(4) {
+                return None;
+            }
+            call(node, HandleCall::SelectionUtf16).flatten()
+        }
+        fn set_selection_utf16(&self, node: &dyn Any, start: usize, end: usize) {
+            if app_answers(4) {
+                send(node, HandleCall::SetSelectionUtf16 { start, end })
+            }
+        }
+        fn caret_rect(&self, node: &dyn Any) -> Option<ViewportRect> {
+            if !app_answers(4) {
+                return None;
+            }
+            call(node, HandleCall::CaretRect).flatten()
         }
     }
 
@@ -784,6 +818,21 @@ mod host_side {
             (H::TextArea(h), C::Blur) => unit(h.blur()),
             (H::TextArea(h), C::SelectAll) => unit(h.select_all()),
             (H::TextArea(h), C::InsertText(t)) => unit(h.insert_text(&t)),
+            (H::TextArea(h), C::TextValue) => to_bytes(&h.value()),
+            (H::TextArea(h), C::SelectionUtf16) => to_bytes(&h.selection().map(|r| {
+                let v = h.value();
+                (
+                    runtime_shared::primitives::text_area::byte_to_utf16(&v, r.start),
+                    runtime_shared::primitives::text_area::byte_to_utf16(&v, r.end),
+                )
+            })),
+            (H::TextArea(h), C::SetSelectionUtf16 { start, end }) => {
+                let v = h.value();
+                let range = runtime_shared::primitives::text_area::utf16_to_byte(&v, start)
+                    ..runtime_shared::primitives::text_area::utf16_to_byte(&v, end);
+                unit(h.set_selection(range))
+            }
+            (H::TextArea(h), C::CaretRect) => to_bytes(&h.caret_rect()),
             (H::ScrollView(h), C::ScrollTo { x, y }) => unit(h.scroll_to(x, y)),
             (H::Virtualizer(h), C::ScrollTo { x, y }) => unit(h.scroll_to(x, y)),
             (H::VirtualGrid(h), C::ScrollTo { x, y }) => unit(h.scroll_to(x, y)),

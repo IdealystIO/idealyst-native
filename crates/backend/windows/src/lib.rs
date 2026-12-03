@@ -126,6 +126,7 @@ mod dcomp;
 /// shell sizes its window and handles `WM_DPICHANGED` with the same rules.
 pub mod dpi;
 mod dwrite_text;
+mod edit_caret;
 mod file_drop;
 /// `on_key_down` for text fields, from the host's message pump.
 pub mod field_keys;
@@ -417,12 +418,12 @@ fn reflow_aligned_edit(hwnd: HWND) {
 }
 
 /// LF → CRLF for a multi-line edit, which breaks lines only on CRLF.
-fn to_crlf(text: &str) -> String {
+pub(crate) fn to_crlf(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\n', "\r\n")
 }
 
 /// CRLF → LF: the framework's line break.
-fn from_crlf(text: &str) -> String {
+pub(crate) fn from_crlf(text: &str) -> String {
     text.replace("\r\n", "\n")
 }
 
@@ -1861,6 +1862,7 @@ impl WindowsBackend {
             if let Some(hwnd) = meta.hwnd() {
                 self.slider_handlers.remove(&(hwnd.0 as isize));
                 self.field_keys.remove(&(hwnd.0 as isize));
+                field_keys::forget(hwnd);
                 self.hwnd_regions.remove(&(hwnd.0 as isize));
                 pending_focus::field_destroyed(hwnd);
                 if !hwnd.is_invalid() {
@@ -4053,6 +4055,7 @@ impl WindowsBackend {
         if let Some(keys) = self.field_keys.remove(&(old.0 as isize)) {
             self.field_keys.insert(new.0 as isize, keys);
         }
+        field_keys::moved(old, new);
         // The next layout pass cuts the new window's region.
         self.hwnd_regions.remove(&(old.0 as isize));
         self.layout_dirty = true;

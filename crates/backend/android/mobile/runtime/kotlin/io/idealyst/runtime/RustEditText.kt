@@ -20,8 +20,26 @@ import android.widget.EditText
  * The field's `on_key_down` still sees Escape first: a `View.OnKeyListener`
  * (`RustKeyListener`) runs before `onKeyDown`, so an author who claims
  * Escape (closing a suggestion list, say) still stops it there.
+ *
+ * It also reports selection moves: `EditText` has no selection listener,
+ * only the `onSelectionChanged` override, which runs for every change —
+ * typing, the arrow keys, a tap, a drag of the handles, `setSelection`.
+ * `selectionPtr` is a leaked Rust `SelectionCallback` (0 until a
+ * `text_area` asks for `on_selection_change`).
  */
 class RustEditText(context: Context) : EditText(context) {
+    @JvmField
+    var selectionPtr: Long = 0
+
+    override fun onSelectionChanged(selStart: Int, selEnd: Int) {
+        super.onSelectionChanged(selStart, selEnd)
+        // The superclass constructor runs this before the field is
+        // initialized, while `selectionPtr` still reads 0.
+        if (selectionPtr != 0L) nativeSelectionChanged(selectionPtr, selStart, selEnd)
+    }
+
+    private external fun nativeSelectionChanged(ptr: Long, start: Int, end: Int)
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
         if (passesOn(keyCode, event)) false else super.onKeyDown(keyCode, event)
 

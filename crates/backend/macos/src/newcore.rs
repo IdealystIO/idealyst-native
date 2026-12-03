@@ -1101,6 +1101,14 @@ impl caps::TextInputOps for MacosBackend {
         MacosBackend::update_text_area_value_impl(self, node, value)
     }
 
+    fn set_text_area_selection_listener(&mut self, node: &Self::Node, listener: Rc<dyn Fn(usize, usize)>) {
+        let listener: Rc<dyn Fn(usize, usize)> = Rc::new(move |a, b| {
+            listener(a, b);
+            schedule_flush();
+        });
+        MacosBackend::set_text_area_selection_listener_impl(self, node, listener)
+    }
+
     fn update_text_input_placeholder_color(&mut self, node: &Self::Node, color: Option<&runtime_shared::Color>) {
         MacosBackend::update_text_input_placeholder_color_impl(self, node, color)
     }

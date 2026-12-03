@@ -415,6 +415,95 @@ impl runtime_shared::primitives::text_area::TextAreaOps for LinuxTextAreaOps {
         b.delete_selection(true, true);
         b.insert_at_cursor(text);
     }
+
+    fn value(&self, node: &dyn Any) -> String {
+        let Some(v) = Self::view(node) else { return String::new() };
+        let b = v.buffer();
+        let (start, end) = b.bounds();
+        b.text(&start, &end, true).to_string()
+    }
+
+    /// A `TextBuffer` counts characters; the trait counts UTF-16 units.
+    fn selection_utf16(&self, node: &dyn Any) -> Option<(usize, usize)> {
+        let v = Self::view(node)?;
+        let b = v.buffer();
+        let (a, z) = b
+            .selection_bounds()
+            .map(|(a, z)| (a.offset(), z.offset()))
+            .unwrap_or_else(|| {
+                let c = b.iter_at_mark(&b.get_insert()).offset();
+                (c, c)
+            });
+        let text = self.value(node);
+        Some((chars_to_utf16(&text, a.max(0) as usize), chars_to_utf16(&text, z.max(0) as usize)))
+    }
+
+    fn set_selection_utf16(&self, node: &dyn Any, start: usize, end: usize) {
+        let Some(v) = Self::view(node) else { return };
+        let text = self.value(node);
+        let b = v.buffer();
+        let a = b.iter_at_offset(utf16_to_chars(&text, start) as i32);
+        let z = b.iter_at_offset(utf16_to_chars(&text, end) as i32);
+        // The insert mark (the caret) goes at the END, as a forward
+        // selection made by hand leaves it.
+        b.select_range(&z, &a);
+    }
+
+    /// The insert mark's location (`iter_location`, buffer space) moved
+    /// into the widget, then into the node's own box, then by the node's
+    /// laid-out frame into viewport space — the space `anchor_rect` uses.
+    fn caret_rect(&self, node: &dyn Any) -> Option<ViewportRect> {
+        let state = node.downcast_ref::<HandleState>()?;
+        let v = Self::view(node)?;
+        let b = v.buffer();
+        let loc = v.iter_location(&b.iter_at_mark(&b.get_insert()));
+        let (wx, wy) = v.buffer_to_window_coords(gtk4::TextWindowType::Widget, loc.x(), loc.y());
+        let p = v.compute_point(&state.node.widget, &gtk4::graphene::Point::new(wx as f32, wy as f32))?;
+        let backend = state.backend.upgrade()?;
+        let (fx, fy, _, _) = backend.try_borrow().ok()?.node_absolute_frame(state.node.id)?;
+        Some(ViewportRect { x: fx + p.x(), y: fy + p.y(), width: 0.0, height: loc.height() as f32 })
+    }
+}
+
+/// Character offset `chars` in `text` as a UTF-16 offset (clamped).
+fn chars_to_utf16(text: &str, chars: usize) -> usize {
+    text.chars().take(chars).map(char::len_utf16).sum()
+}
+
+/// UTF-16 offset `units` in `text` as a character offset; a unit inside a
+/// surrogate pair rounds down.
+fn utf16_to_chars(text: &str, units: usize) -> usize {
+    let mut seen = 0;
+    for (i, c) in text.chars().enumerate() {
+        seen += c.len_utf16();
+        if seen > units {
+            return i;
+        }
+    }
+    text.chars().count()
+}
+
+/// Report text area `node`'s selection moves to `listener` in UTF-16
+/// units. `mark-set` covers moves of the caret (`insert`: arrows, clicks)
+/// and of the `selection_bound` alone (a shift-extend that keeps the
+/// caret), and the handle's own `select_range`. An edit moves the marks by
+/// their gravity and sets neither, so the buffer's `changed` reports too.
+pub(crate) fn watch_text_area_selection(node: &LinuxNode, listener: std::rc::Rc<dyn Fn(usize, usize)>) {
+    use runtime_shared::primitives::text_area::TextAreaOps as _;
+    let Some(view) = crate::text_area_view(&node.widget) else { return };
+    let state = std::rc::Rc::new(HandleState { backend: std::rc::Weak::new(), node: node.clone() });
+    let report = std::rc::Rc::new(move || {
+        if let Some((a, z)) = LINUX_TEXT_AREA_OPS.selection_utf16(&*state as &dyn Any) {
+            listener(a, z);
+        }
+    });
+    let on_mark = report.clone();
+    view.buffer().connect_mark_set(move |_, _, mark| {
+        if matches!(mark.name().as_deref(), Some("insert") | Some("selection_bound")) {
+            on_mark();
+        }
+    });
+    view.buffer().connect_changed(move |_| report());
 }
 
 pub(crate) fn make_text_area_handle(

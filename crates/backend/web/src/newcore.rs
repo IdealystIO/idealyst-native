@@ -1393,6 +1393,14 @@ impl caps::TextInputOps for WebBackend {
         WebBackend::update_text_area_value_impl(self, node, value)
     }
 
+    fn set_text_area_selection_listener(&mut self, node: &Self::Node, listener: Rc<dyn Fn(usize, usize)>) {
+        let listener: Rc<dyn Fn(usize, usize)> = Rc::new(move |a, b| {
+            listener(a, b);
+            schedule_flush();
+        });
+        crate::primitives::text_area::set_selection_listener(self, node, listener);
+    }
+
     fn make_text_input_handle(&self, node: &Self::Node) -> primitives::text_input::TextInputHandle {
         WebBackend::make_text_input_handle_impl(self, node)
     }

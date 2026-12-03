@@ -288,6 +288,9 @@ where
             }
             let _ = TranslateMessage(msg);
             DispatchMessageW(msg);
+            // A field's selection moves with no notification of its own:
+            // ask after the message that may have moved it.
+            backend_windows::field_keys::post_dispatch(msg);
         },
         crate::scheduler::drain_due,
     );

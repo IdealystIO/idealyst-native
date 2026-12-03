@@ -472,6 +472,12 @@ inventory::submit! {
                 constraint: "",
             },
             PropFieldSpec {
+                name: "on_selection_change",
+                type_str: "Fn(Range<usize>)",
+                doc: "The caret or selection moved: a byte range into the value (start == end for a bare caret). Fires for moves that change no text too (arrow keys, a click), so a typeahead can follow the caret.",
+                constraint: "builder method `.on_selection_change(..)`",
+            },
+            PropFieldSpec {
                 name: "placeholder",
                 type_str: "String",
                 doc: "Static placeholder shown when the value is empty.",
@@ -498,7 +504,7 @@ inventory::submit! {
             PropFieldSpec {
                 name: "ref",
                 type_str: "Ref<TextAreaHandle>",
-                doc: "Imperative handle: focus(), blur(), select_all(), insert_text(text). focus() is attach-safe (applies once the field is attached).",
+                doc: "Imperative handle: focus(), blur(), select_all(), insert_text(text), and the caret: value(), selection() -> Option<Range<usize>>, set_selection(range), replace_range(range, text), caret_rect(), caret_anchor() (an AnchorTarget for an anchored_overlay at the caret). Ranges are byte ranges into the value. focus() is attach-safe (applies once the field is attached).",
                 constraint: "",
             },
             COMMON_STYLE_FIELD,

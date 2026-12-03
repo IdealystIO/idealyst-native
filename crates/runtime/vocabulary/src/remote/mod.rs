@@ -102,7 +102,8 @@ pub mod wasm;
 /// - 17: [`Node::TextInput`] carries `return_key`.
 /// - 18: [`Node::SwapNavigator`] carries `back_history`, and its
 ///   `WireSwapNav` carries `can_go_back` and `back`.
-pub const CODEC_VERSION: u32 = 18;
+/// - 19: [`Node::TextArea`] carries `on_selection_change`.
+pub const CODEC_VERSION: u32 = 19;
 
 /// A bundle-side callback id. Local to one bundle: a host serving several
 /// bundles holds one [`host::Link`] per bundle.
@@ -264,6 +265,8 @@ pub enum Node {
         value: Val<String>,
         on_change: Cb,
         on_key_down: Option<Cb>,
+        /// Takes a `Range<usize>` (CODEC_VERSION 19).
+        on_selection_change: Option<Cb>,
         placeholder: Option<String>,
         /// The placeholder's ink (CODEC_VERSION 15).
         placeholder_color: Val<Option<runtime_shared::Color>>,
