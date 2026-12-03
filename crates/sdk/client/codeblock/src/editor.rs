@@ -288,6 +288,7 @@ pub struct CodeEditorBuilder {
     value: Signal<String>,
     on_change: Rc<dyn Fn(String)>,
     on_key_down: Option<runtime_shared::primitives::key::KeyDownHandler>,
+    on_selection_change: Option<runtime_shared::SelectionChangeHandler>,
     decorations: DecorationSource,
     metrics: EditorMetrics,
     style: Option<StyleProp>,
@@ -323,6 +324,7 @@ pub fn code_editor(value: Signal<String>, on_change: impl Fn(String) + 'static) 
         value,
         on_change: Rc::new(on_change),
         on_key_down: None,
+        on_selection_change: None,
         decorations: DecorationSource::None,
         metrics: EditorMetrics::default(),
         style: None,
@@ -420,6 +422,20 @@ impl CodeEditorBuilder {
         self
     }
 
+    /// Called with the caret or selection as a byte range into the buffer
+    /// (the index space of [`Decoration`](crate::Decoration) ranges)
+    /// whenever it moves, including moves that change no text — the arrow
+    /// keys, a click. With the bound handle's
+    /// [`selection`](runtime_shared::TextAreaHandle::selection),
+    /// [`replace_range`](runtime_shared::TextAreaHandle::replace_range) and
+    /// [`caret_anchor`](runtime_shared::TextAreaHandle::caret_anchor) it is
+    /// what a typeahead needs: find the partial word before the caret,
+    /// open a menu at the caret, replace the word with the pick.
+    pub fn on_selection_change(mut self, f: impl Fn(std::ops::Range<usize>) + 'static) -> Self {
+        self.on_selection_change = Some(Rc::new(f));
+        self
+    }
+
     /// Placeholder shown while the buffer is empty.
     ///
     /// May be more than one line: while the buffer is empty the
@@ -478,7 +494,11 @@ impl CodeEditorBuilder {
     }
 
     /// Bind the editing layer's imperative handle into a `Ref` —
-    /// `focus()`, `select_all()`, `insert_text()`. The mirror of
+    /// `focus()`, `select_all()`, `insert_text()`, and the caret and
+    /// selection calls (`selection()`, `set_selection()`,
+    /// `replace_range()`, `caret_anchor()`). The editing layer draws the
+    /// same glyphs as the decorated one, so the caret rect is where the
+    /// visible caret is. The mirror of
     /// `text_area(..).bind(..)`, and the way a Tab handler reaches the
     /// editor to substitute spaces for the suppressed default.
     pub fn bind(
@@ -488,8 +508,8 @@ impl CodeEditorBuilder {
         self.on_handle(move |h| runtime_vocabulary::glue::fill_ref_while_mounted(r, h))
     }
 
-    /// Bind the editing layer's imperative handle — `focus()`,
-    /// `select_all()`, `insert_text()`.
+    /// Bind the editing layer's imperative handle — see
+    /// [`bind`](Self::bind) for what it offers.
     pub fn on_handle(
         mut self,
         fill: impl FnOnce(runtime_shared::primitives::text_area::TextAreaHandle) + 'static,
@@ -529,6 +549,9 @@ impl IntoElement for CodeEditorBuilder {
             .style(StyleProp::Static(Rc::new(editor_layer_style(&self.metrics))));
         if let Some(k) = self.on_key_down {
             editor = editor.on_key_down(move |ev| k(ev));
+        }
+        if let Some(f) = self.on_selection_change {
+            editor = editor.on_selection_change(move |r| f(r));
         }
         let placeholder = self.placeholder.clone();
         if let Some(p) = self.placeholder {

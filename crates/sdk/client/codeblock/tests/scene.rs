@@ -384,3 +384,52 @@ fn regression_the_decorated_text_carries_the_editor_font() {
         "the decorated text node itself must carry the editor's font: {log}"
     );
 }
+
+/// The editing layer's node, from the create line in the op log.
+fn text_area_node(h: &Harness) -> u32 {
+    let log = h.ops();
+    let line = log.iter().find(|l| l.contains("text_area wrap=")).expect("an editing layer");
+    line.split_whitespace()
+        .find_map(|w| w.strip_prefix('n').and_then(|n| n.parse().ok()))
+        .expect("a node id")
+}
+
+/// The typeahead the selection API exists for, through `code_editor`:
+/// the selection reports reach the author as byte ranges into the buffer,
+/// and `replace_range` on the bound handle swaps the partly typed
+/// reference for the picked one, through `on_change`, so the buffer
+/// signal (and the decorated layer that reads it) follows.
+#[test]
+fn a_typeahead_replaces_the_partial_reference_through_the_bound_handle() {
+    use runtime_shared::primitives::text_area::TextAreaHandle;
+    use std::cell::RefCell;
+    use std::ops::Range;
+    use std::rc::Rc;
+
+    let h = editor_harness();
+    let src = h.world.enter(|| signal(String::from("é * ")));
+    let handle: Rc<RefCell<Option<TextAreaHandle>>> = Rc::default();
+    let seen: Rc<RefCell<Vec<Range<usize>>>> = Rc::default();
+    let (fill, s) = (handle.clone(), seen.clone());
+    let element = code_editor(src, move |next| src.set(next))
+        .on_selection_change(move |r| s.borrow_mut().push(r))
+        .on_handle(move |hd| *fill.borrow_mut() = Some(hd))
+        .into_element();
+    let _mounted = h.mount(element);
+    let node = text_area_node(&h);
+
+    host_mock::type_into_text_area(node, "{dens");
+    h.flush();
+    assert_eq!(h.world.enter(|| src.get()), "é * {dens");
+    let caret = "é * {dens".len();
+    assert_eq!(seen.borrow().last(), Some(&(caret..caret)), "a byte range, past the 2-byte é");
+
+    let handle = handle.borrow().clone().expect("bound");
+    let open = handle.value()[..caret].rfind('{').unwrap();
+    handle.replace_range(open..caret, "{project.rock_density}");
+    h.flush();
+    let done = "é * {project.rock_density}";
+    assert_eq!(h.world.enter(|| src.get()), done);
+    assert_eq!(handle.selection(), Some(done.len()..done.len()));
+    assert!(handle.caret_anchor().rect().is_some(), "the caret is measurable");
+}
