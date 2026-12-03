@@ -466,6 +466,14 @@ impl TextAreaOps for WebTextAreaOps {
     }
     fn insert_text(&self, node: &dyn Any, text: &str) {
         if let Some(t) = node.downcast_ref::<web_glue::dom::HtmlTextAreaElement>() {
+            // Focused (a typeahead pick, a Tab handler): through the undo
+            // history, so Cmd+Z takes the insertion back. The browser fires
+            // `input` and leaves the caret after the text.
+            if t.insert_text_undoable(text) {
+                notify_selection(t);
+                return;
+            }
+            // Not focused: no history to join, so splice it in directly.
             let start = t.selection_start().ok().flatten().unwrap_or(0);
             let end = t.selection_end().ok().flatten().unwrap_or(start);
             // `setRangeText`'s default mode leaves a collapsed caret where
@@ -910,6 +918,37 @@ mod tests {
         assert!(c.y > a.y, "after the line break, a line lower: {a:?} then {c:?}");
         let tr = t.get_bounding_client_rect();
         assert!(a.x >= tr.x() as f32 && a.y >= tr.y() as f32, "inside the box: {a:?}");
+        t.remove();
+    }
+
+
+    web_glue::import! {
+        fn js_test_undo() -> u32 = "() => document.execCommand('undo') ? 1 : 0";
+    }
+
+    /// Regression: `insert_text` spliced with `setRangeText`, which never
+    /// enters the browser's undo history, so Cmd+Z after a typeahead pick
+    /// did nothing (or undid the typing before it). A focused insert now
+    /// goes through the history: one undo takes it back.
+    #[wasm_bindgen_test]
+    fn regression_a_focused_insert_text_is_undoable() {
+        crate::tests::install_mount();
+        let mut backend = WebBackend::new("#app");
+        let changes: Rc<std::cell::RefCell<Vec<String>>> = Rc::default();
+        let c = changes.clone();
+        let node = create(&mut backend, "ab {de", None, true, None, None, Rc::new(move |v| c.borrow_mut().push(v)), None);
+        let doc = web_glue::dom::window().unwrap().document().unwrap();
+        doc.body().unwrap().append_child(&node).unwrap();
+        let t: web_glue::dom::HtmlTextAreaElement = node.clone().unchecked_into();
+        let _ = t.focus();
+        let ops = &WebTextAreaOps;
+        ops.set_selection_utf16(&t, 3, 6);
+        ops.insert_text(&t, "{delta}");
+        assert_eq!(ops.value(&t), "ab {delta}");
+        assert_eq!(ops.selection_utf16(&t), Some((10, 10)), "the caret after the text");
+        assert_eq!(changes.borrow().last().map(String::as_str), Some("ab {delta}"), "on_change heard it");
+        assert_eq!(unsafe { js_test_undo() }, 1, "the browser has an edit to undo");
+        assert_eq!(ops.value(&t), "ab {de", "one undo takes the insertion back");
         t.remove();
     }
 

@@ -4365,6 +4365,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **`insert_text` and `replace_range` on a web text area can be undone** (`backend-web`,
+  `web-glue` patch). They spliced the text with `setRangeText`, which never enters the browser's
+  undo history, so Cmd+Z after a typeahead pick did nothing or undid the typing before it. On a
+  focused field they now edit through `execCommand('insertText')`, one undo step like the other
+  backends'.
+
 - **`insert_text` on a text area leaves the caret after the text everywhere** (`backend-web`,
   `backend-android-mobile`, `backend-windows` patch). Web's `setRangeText` left a collapsed caret
   before the inserted text; Android counted the inserted text in characters where Java counts

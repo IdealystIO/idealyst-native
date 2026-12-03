@@ -104,7 +104,9 @@ impl TextAreaHandle {
     /// Replace the byte range `range` of the value with `text` as one
     /// edit and leave the caret after it. Goes through the same path as
     /// [`insert_text`](Self::insert_text): the on-change handler fires
-    /// once, and where the platform keeps an undo stack it is one step.
+    /// once, and it is one step of the platform's undo history (on web,
+    /// while the field is focused: a browser records only edits to the
+    /// focused field).
     pub fn replace_range(&self, range: Range<usize>, text: &str) {
         self.set_selection(range);
         self.insert_text(text);

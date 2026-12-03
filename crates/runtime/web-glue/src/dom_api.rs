@@ -115,6 +115,19 @@ crate::import! {
         "(e, w) => { const v = w ? G.get(e).selectionEnd : G.get(e).selectionStart; return v == null ? -1 : v; }";
     #[catch]
     fn js_set_selection_range(e: u32, s: u32, en: u32) = "(e, s, n) => { G.get(e).setSelectionRange(s, n); }";
+    // The one way to edit a text control that enters the browser's undo
+    // history: `execCommand('insertText')` (or `'delete'` for an empty
+    // replacement) on the focused control. Deprecated, and still the only
+    // route every engine records; it fires `input` itself. 0 when the
+    // control is not focused or the engine refuses, so the caller can
+    // edit another way.
+    fn js_insert_text_undoable(e: u32, p: usize, l: usize) -> u32 = "(e, p, l) => {
+        const t = G.get(e);
+        if (document.activeElement !== t || !document.execCommand) return 0;
+        const s = G.str(p, l);
+        if (s.length === 0 && t.selectionStart === t.selectionEnd) return 1;
+        return document.execCommand(s.length ? 'insertText' : 'delete', false, s) ? 1 : 0;
+    }";
     // A text control has no caret-geometry API, so this lays the text out
     // again in a hidden mirror `div` with the control's computed box and
     // type metrics, the text before the caret as a text node and the rest
@@ -813,6 +826,13 @@ macro_rules! text_control {
             }
             pub fn set_selection_range(&self, start: u32, end: u32) -> Result<(), JsError> {
                 unsafe { js_set_selection_range(h(self), start, end) }
+            }
+            /// Replace the selection with `text` as an edit the browser's
+            /// undo history records; `false` when it could not (the control
+            /// is not focused), having changed nothing.
+            pub fn insert_text_undoable(&self, text: &str) -> bool {
+                let (p, l) = string::abi(text);
+                unsafe { js_insert_text_undoable(h(self), p, l) != 0 }
             }
             /// The caret's viewport rect at UTF-16 offset `pos` (zero
             /// width, one line tall); `None` while detached.

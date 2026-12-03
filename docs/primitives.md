@@ -540,8 +540,9 @@ move, including the ones that change no text (arrow keys, a click):
 - `selection()` is the caret or selection, `set_selection(range)`
   places or selects it, and `value()` is the text the widget holds;
 - `replace_range(range, text)` replaces a range as one edit, through
-  the same path as typing (`on_change` fires, one undo step where the
-  platform keeps one), and leaves the caret after the new text;
+  the same path as typing (`on_change` fires, and it is one step of the
+  platform's undo history; on web, while the field is focused), and
+  leaves the caret after the new text;
 - `caret_rect()` is the caret's viewport rect, one line tall, and
   `caret_anchor()` wraps it as an `AnchorTarget` that re-reads it each
   time the overlay places itself.
