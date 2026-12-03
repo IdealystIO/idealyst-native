@@ -4376,6 +4376,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A virtualized `Table`'s header labels stay on their columns on web** (`backend-web` patch).
+  After a sideways scroll and back, header cells showed other columns' labels. The web grid
+  handed a cell's reuse class to JavaScript as a number, and a JS number cannot tell apart the
+  classes `Table` gives its header cells (`u64::MAX - column`). Every header cell then went into
+  one recycle pool and was reused for whichever column came next, keeping its old label. The
+  class now crosses as its exact decimal string.
+
 - **`insert_text` and `replace_range` on a web text area can be undone** (`backend-web`,
   `web-glue` patch). They spliced the text with `setRangeText`, which never enters the browser's
   undo history, so Cmd+Z after a typeahead pick did nothing or undid the typing before it. On a

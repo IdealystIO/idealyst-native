@@ -4319,6 +4319,74 @@ async fn virtual_grid_reuses_cells_that_scroll_away() {
     grid_el.remove();
 }
 
+/// Regression (LumiTask #166): reuse classes near `u64::MAX` collided. The
+/// class crossed into JS as an `f64`, which cannot tell `u64::MAX - c` from
+/// `u64::MAX - c - 1`, so every column's class became one pool key and a cell
+/// built for one column was rebound to another. idea-ui's virtualized `Table`
+/// gives each header cell the class `u64::MAX - c`, and its labels landed on
+/// the wrong columns after a sideways scroll. A cell may only be reused for
+/// its own class: here every column has a class of its own, so a window of new
+/// columns reuses nothing.
+#[wasm_bindgen_test]
+async fn regression_virtual_grid_reuse_classes_near_u64_max_stay_apart() {
+    use runtime_shared::primitives::virtual_grid::GridRecycling;
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+
+    install_mount();
+    let mut backend = WebBackend::new("#app");
+    let doc = web_glue::dom::window().unwrap().document().unwrap();
+    let mount_doc = doc.clone();
+    let mounts = Rc::new(Cell::new(0usize));
+    let built_for: Rc<RefCell<Vec<usize>>> = Rc::default();
+    let (m, b) = (mounts.clone(), built_for.clone());
+    let callbacks = runtime_shared::primitives::virtual_grid::GridCallbacks::<web_glue::dom::Node> {
+        col_count: Rc::new(|| 40usize),
+        row_count: Rc::new(|| 1usize),
+        col_width: Rc::new(|_| 50.0_f32),
+        row_height: Rc::new(|_| 40.0_f32),
+        cell_key: Rc::new(|c, r| (r * 40 + c) as u64),
+        mount_cell: Rc::new(move |c, _| {
+            m.set(m.get() + 1);
+            b.borrow_mut().push(c);
+            let el = mount_doc.create_element("div").unwrap();
+            (el.unchecked_into(), m.get() as u64)
+        }),
+        release_cell: Rc::new(|_| {}),
+        on_scroll: None,
+    };
+    let grid = crate::primitives::virtual_grid::create(&mut backend, callbacks, 0.0);
+    let rebinds: Rc<RefCell<Vec<(u64, usize)>>> = Rc::default();
+    let log = rebinds.clone();
+    crate::primitives::virtual_grid::set_recycling(
+        &mut backend,
+        &grid,
+        GridRecycling {
+            reuse_class: Rc::new(|c, _| u64::MAX - c as u64),
+            rebind_cell: Rc::new(move |id, c, _| log.borrow_mut().push((id, c))),
+        },
+    );
+    let grid_el: web_glue::dom::HtmlElement = grid.clone().unchecked_into();
+    let _ = grid_el.set_attribute("style", "position: absolute; left: 0; top: 0; height: 40px; width: 150px; overflow: auto; scrollbar-width: none;");
+    doc.body().unwrap().append_child(&grid_el).unwrap();
+    sleep_ms(20).await;
+
+    grid_el.set_scroll_left(1_000);
+    grid_el.dispatch_event(&web_glue::dom::Event::new("scroll").unwrap()).unwrap();
+    sleep_ms(30).await;
+
+    let crossed: Vec<(usize, usize)> = rebinds
+        .borrow()
+        .iter()
+        .map(|(id, c)| (built_for.borrow()[*id as usize - 1], *c))
+        .filter(|(from, to)| from != to)
+        .collect();
+    assert!(crossed.is_empty(), "cells rebound across columns (built for, rebound to): {crossed:?}");
+
+    crate::primitives::virtual_grid::release(&mut backend, &grid);
+    grid_el.remove();
+}
+
 /// Build a `keydown` for `key` that bubbles and is cancelable, dispatch it on
 /// `target`, and return whether its default action ended up prevented.
 fn dispatch_bubbling_keydown(target: &web_glue::dom::Element, key: &str) -> bool {

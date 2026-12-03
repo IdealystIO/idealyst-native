@@ -365,10 +365,13 @@ pub(crate) fn set_recycling(
         crate::glue_dom::fn2r(move |c: JsValue, r: JsValue| {
             let c = c.as_f64().unwrap_or(0.0) as usize;
             let r = r.as_f64().unwrap_or(0.0) as usize;
-            // A u64 class as an f64 key: exact up to 2^53, and only ever
-            // compared for equality, so a collision above that is harmless
-            // beyond a missed reuse.
-            JsValue::from_f64(f(c, r) as f64)
+            // The class crosses as its decimal string, not a number: a JS
+            // number is an f64, which cannot tell classes apart above 2^53,
+            // and the pool is keyed by the class. Classes there are not
+            // rare: idea-ui's `Table` gives each header cell `u64::MAX - c`,
+            // and as one f64 they put every header cell in one pool and
+            // reused it for whichever column came next.
+            JsValue::from_str(&f(c, r).to_string())
         })
     };
     let rebind_cb = {

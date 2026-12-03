@@ -193,7 +193,8 @@
          *  reuse class and layer, rebound to its new position
          *  (`rebind(scopeId, col, row)` writes the cell's position signal;
          *  the framework's flush runs as a microtask, before the browser
-         *  paints) and re-placed. */
+         *  paints) and re-placed. `reuseClass(col, row)` answers the class
+         *  as its decimal string: a u64 does not fit a JS number. */
         setRecycling(reuseClass, rebind) {
             this.recycle = { reuseClass, rebind };
         }
