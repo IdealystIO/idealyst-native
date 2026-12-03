@@ -1,0 +1,25 @@
+[package]
+name = "rich-text-demo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "rich_text_editor: a formula editor whose variable references are chips, with a typeahead at the caret."
+# Not published to the idealyst registry: this crate is workspace-internal
+# (tooling, demo, smoke test, or benchmark). Consumers never name it.
+publish = false
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+idealyst = { workspace = true }
+runtime-core = { workspace = true }
+runtime-vocabulary = { workspace = true }
+runtime-scene = { workspace = true }
+rich-text = { workspace = true }
+
+[package.metadata.idealyst.app]
+name      = "Rich Text Demo"
+bundle_id = "io.idealyst.richtextdemo"
+version   = "0.0.1"
+targets   = ["web", "macos", "ios", "android"]

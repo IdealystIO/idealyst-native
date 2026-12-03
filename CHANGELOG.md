@@ -1557,6 +1557,20 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`rich-text`: editable text with inline objects** (`rich-text` 0.1.0, new; `backend-linux`,
+  `backend-android-mobile` minor). `rich_text_editor(value, on_change).objects(|text| ..)` draws
+  each `InlineObject` (a byte range of the text, a label and a `ChipStyle` with background, color,
+  padding and radius) as a chip and edits it as one unit. The caret never lands inside a chip; the
+  arrow keys step over it and Backspace or Delete remove all of it. A selection takes it whole,
+  and copy and cut put the text it stands for on the clipboard. `on_object_press` reports a
+  pressed chip. `.bind(..)` gives a `TextAreaHandle` in source byte ranges, so a typeahead works
+  as on `text_area`. Each object is one U+FFFC in the native text view, drawn as the chip:
+  `contenteditable` on web, `NSTextAttachment` on macOS and iOS, a `ReplacementSpan`
+  (`RustChipSpan`) on Android, and a GTK child anchor on Linux. A Windows `EDIT` control
+  cannot draw a chip, so Windows and the drawn backends show the plain text area with each
+  chip's U+FFFC. The Linux text area now reads its buffer with child anchors included. Android's
+  `RustEditText` reports chip taps and copies to the editor that installed it.
+
 - **A text area's caret and selection** (`runtime-shared` minor, `runtime-vocabulary` minor,
   `backend-web`, `backend-macos`, `backend-ios-mobile`, `backend-android-mobile`, `backend-linux`,
   `backend-windows`, `host-win32`, `web-glue`, `codeblock` minor). `TextAreaHandle` gains

@@ -10856,6 +10856,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "rich-text"
+version = "0.1.0"
+dependencies = [
+ "backend-android-mobile",
+ "backend-ios-mobile",
+ "backend-linux",
+ "backend-macos",
+ "backend-web",
+ "clipboard",
+ "css",
+ "gtk4",
+ "host-mock",
+ "jni 0.21.1",
+ "objc2 0.5.2",
+ "objc2-foundation 0.2.2",
+ "runtime-scene",
+ "runtime-shared",
+ "runtime-vocabulary",
+ "runtime-world",
+ "web-glue",
+]
+
+[[package]]
+name = "rich-text-demo"
+version = "1.5.2"
+dependencies = [
+ "idealyst",
+ "rich-text",
+ "runtime-core",
+ "runtime-scene",
+ "runtime-vocabulary",
+]
+
+[[package]]
 name = "ring"
 version = "0.17.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"

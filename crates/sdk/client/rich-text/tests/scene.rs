@@ -1,0 +1,74 @@
+//! `rich_text_editor` mounted through the scene registry on the mock host:
+//! the text-area mount every native backend shares, with the widget's text
+//! and selection modeled in UTF-16 like a real text view's.
+
+use std::cell::RefCell;
+use std::ops::Range;
+use std::rc::Rc;
+
+use host_mock::Harness;
+use rich_text::{rich_text_editor, InlineObject, TextAreaHandle};
+use runtime_vocabulary::glue::IntoElement;
+use runtime_world::signal;
+
+fn references(text: &str) -> Vec<InlineObject> {
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(open) = text[from..].find('{') {
+        let open = from + open;
+        let Some(close) = text[open..].find('}') else { break };
+        let close = open + close + 1;
+        out.push(InlineObject::new(open..close, &text[open + 1..close - 1]));
+        from = close;
+    }
+    out
+}
+
+fn text_area_node(h: &Harness) -> u32 {
+    let log = h.ops();
+    let line = log.iter().find(|l| l.contains("text_area wrap=")).expect("a text area");
+    line.split_whitespace().find_map(|w| w.strip_prefix('n').and_then(|n| n.parse().ok())).expect("a node id")
+}
+
+#[test]
+fn chips_take_one_character_and_edits_map_back_to_the_source() {
+    let h = Harness::with_registry(|r| rich_text::register(r));
+    h.record_all();
+    let src = h.world.enter(|| signal(String::from("{qty} * ")));
+    let handle: Rc<RefCell<Option<TextAreaHandle>>> = Rc::default();
+    let seen: Rc<RefCell<Vec<Range<usize>>>> = Rc::default();
+    let (fill, s) = (handle.clone(), seen.clone());
+    let element = rich_text_editor(src, move |v| src.set(v))
+        .objects(references)
+        .on_selection_change(move |r| s.borrow_mut().push(r))
+        .on_handle(move |hd| *fill.borrow_mut() = Some(hd))
+        .into_element();
+    let _mounted = h.mount(element);
+    let node = text_area_node(&h);
+    // The widget holds one character for the chip: one step past it is
+    // the end of `{qty}` in the source.
+    host_mock::move_text_area_selection(node, 1, 1);
+    assert_eq!(seen.borrow().last(), Some(&(5..5)));
+
+    // Type a second reference at the end; it becomes a chip once closed.
+    host_mock::move_text_area_selection(node, 4, 4);
+    host_mock::type_into_text_area(node, "{dens}");
+    h.flush();
+    assert_eq!(h.world.enter(|| src.get()), "{qty} * {dens}");
+    let handle = handle.borrow().clone().expect("bound");
+    let end = "{qty} * {dens}".len();
+    assert_eq!(handle.selection(), Some(end..end), "the caret after the new chip, in source bytes");
+    assert_eq!(seen.borrow().last(), Some(&(end..end)));
+
+    // Backspace: the widget deletes one character, the source the whole reference.
+    host_mock::move_text_area_selection(node, 4, 5);
+    host_mock::type_into_text_area(node, "");
+    h.flush();
+    assert_eq!(h.world.enter(|| src.get()), "{qty} * ");
+
+    // The handle replaces in source terms.
+    handle.replace_range(0..5, "{rate}");
+    h.flush();
+    assert_eq!(h.world.enter(|| src.get()), "{rate} * ");
+    assert_eq!(handle.value(), "{rate} * ");
+}

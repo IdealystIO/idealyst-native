@@ -1,7 +1,10 @@
 package io.idealyst.runtime
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.widget.EditText
 
 /**
@@ -26,6 +29,11 @@ import android.widget.EditText
  * typing, the arrow keys, a tap, a drag of the handles, `setSelection`.
  * `selectionPtr` is a leaked Rust `SelectionCallback` (0 until a
  * `text_area` asks for `on_selection_change`).
+ *
+ * The `rich-text` SDK's editor sets `richPtr` (its engine, 0 otherwise):
+ * a tap on a [RustChipSpan] reports the chip, and copy or cut of a
+ * selection puts the text the chips stand for on the clipboard instead of
+ * their U+FFFC characters.
  */
 class RustEditText(context: Context) : EditText(context) {
     @JvmField
@@ -39,6 +47,53 @@ class RustEditText(context: Context) : EditText(context) {
     }
 
     private external fun nativeSelectionChanged(ptr: Long, start: Int, end: Int)
+
+    @JvmField
+    var richPtr: Long = 0
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        val handled = super.onTouchEvent(event)
+        if (richPtr != 0L && event.actionMasked == MotionEvent.ACTION_UP) {
+            chipAt(event.x, event.y)?.let { nativeChipPressed(richPtr, it) }
+        }
+        return handled
+    }
+
+    /** The index of the chip under (x, y) in view coordinates. */
+    private fun chipAt(x: Float, y: Float): Int? {
+        val layout = layout ?: return null
+        val text = text ?: return null
+        val lx = x - totalPaddingLeft + scrollX
+        val ly = y - totalPaddingTop + scrollY
+        val line = layout.getLineForVertical(ly.toInt())
+        val offset = layout.getOffsetForHorizontal(line, lx)
+        for (i in intArrayOf(offset, offset - 1)) {
+            if (i < 0 || i >= text.length || text[i] != '\uFFFC') continue
+            if (text.getSpans(i, i + 1, RustChipSpan::class.java).isEmpty()) continue
+            val left = layout.getPrimaryHorizontal(i)
+            val right = if (i + 1 < text.length) layout.getPrimaryHorizontal(i + 1) else layout.getLineRight(line)
+            if (lx >= minOf(left, right) && lx <= maxOf(left, right)) return i
+        }
+        return null
+    }
+
+    override fun onTextContextMenuItem(id: Int): Boolean {
+        if (richPtr != 0L && (id == android.R.id.copy || id == android.R.id.cut)) {
+            val a = minOf(selectionStart, selectionEnd)
+            val b = maxOf(selectionStart, selectionEnd)
+            if (a >= 0 && b > a) {
+                val source = nativeCopyText(richPtr, a, b)
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText(null, source))
+                if (id == android.R.id.cut) text?.delete(a, b)
+                return true
+            }
+        }
+        return super.onTextContextMenuItem(id)
+    }
+
+    private external fun nativeChipPressed(ptr: Long, index: Int)
+    private external fun nativeCopyText(ptr: Long, start: Int, end: Int): String
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
         if (passesOn(keyCode, event)) false else super.onKeyDown(keyCode, event)

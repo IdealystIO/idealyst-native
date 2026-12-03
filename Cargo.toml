@@ -215,6 +215,7 @@ members = [
     "crates/sdk/client/maps/web",
     "crates/sdk/client/maps/ios",
     "crates/sdk/client/codeblock",
+    "crates/sdk/client/rich-text",
     "crates/sdk/client/markdown",
     "crates/sdk/client/webview",
     "crates/sdk/client/video",
@@ -457,6 +458,7 @@ members = [
     "examples/press-down-demo",
     "examples/spawn-anchor-repro",
     "examples/virtual-table-demo",
+    "examples/rich-text-demo",
     "examples/virtual-table-reorder-demo",
     "examples/nav-showcase",
     "examples/whiteboard-demo",
@@ -666,6 +668,7 @@ maps-core = { path = "crates/sdk/client/maps/core", version = "8.0.0", registry 
 maps-web = { path = "crates/sdk/client/maps/web", version = "8.0.0", registry = "idealyst" }
 maps-ios = { path = "crates/sdk/client/maps/ios", version = "9.0.0", registry = "idealyst" }
 codeblock = { path = "crates/sdk/client/codeblock", version = "10.0.1", registry = "idealyst" }
+rich-text = { path = "crates/sdk/client/rich-text", version = "0.1.0", registry = "idealyst" }
 markdown = { path = "crates/sdk/client/markdown", version = "9.0.0", registry = "idealyst" }
 webview = { path = "crates/sdk/client/webview", version = "9.0.0", registry = "idealyst" }
 video = { path = "crates/sdk/client/video", version = "9.0.0", registry = "idealyst" }

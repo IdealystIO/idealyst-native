@@ -1,0 +1,57 @@
+[package]
+name = "rich-text"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Editable text with inline objects: ranges drawn as chips and edited as one unit."
+
+[dependencies]
+runtime-scene = { workspace = true }
+runtime-vocabulary = { workspace = true }
+# `async-driver`: copy hands the clipboard write to the task driver.
+runtime-shared = { workspace = true, features = ["async-driver"] }
+runtime-world = { workspace = true }
+# Copy and cut of a selection with chips put the source on the clipboard.
+clipboard = { workspace = true }
+
+[dev-dependencies]
+host-mock = { path = "../../../dev/host-mock" }
+
+# Web: a contenteditable element (`src/web.rs`).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+backend-web = { workspace = true }
+web-glue = { workspace = true }
+css = { workspace = true }
+
+# Android: the `text_area`'s RustEditText with RustChipSpan chips
+# (`src/android.rs`; the Kotlin classes ship in the backend's runtime).
+[target.'cfg(all(target_os = "android", not(target_arch = "wasm32")))'.dependencies]
+backend-android-mobile = { workspace = true }
+jni = "0.21"
+
+# Linux: the `text_area`'s GtkTextView with child-anchor chips (`src/linux.rs`).
+[target.'cfg(all(target_os = "linux", not(target_arch = "wasm32")))'.dependencies]
+backend-linux = { workspace = true }
+gtk4 = { version = "0.9", features = ["v4_12"] }
+
+# iOS: the `text_area`'s UITextView with NSTextAttachment chips (`src/ios.rs`).
+[target.'cfg(all(target_os = "ios", not(target_arch = "wasm32")))'.dependencies]
+backend-ios-mobile = { workspace = true }
+objc2 = "0.5"
+objc2-foundation = { version = "0.2", features = ["NSString", "NSRange", "NSGeometry"] }
+
+# macOS: the `text_area`'s NSTextView with NSTextAttachment chips
+# (`src/macos.rs`). objc2 versions match `backend-macos`.
+[target.'cfg(all(target_os = "macos", not(target_arch = "wasm32")))'.dependencies]
+backend-macos = { workspace = true }
+objc2 = "0.5"
+objc2-foundation = { version = "0.2", features = ["NSString", "NSRange", "NSGeometry"] }
+
+[target.'cfg(all(target_os = "macos", not(target_arch = "wasm32")))'.dev-dependencies]
+objc2 = "0.5"
+objc2-foundation = { version = "0.2", features = ["NSString", "NSRange", "NSGeometry"] }
+
+# Real-AppKit test of the chips (`tests/macos_chips.rs`). Main-thread only.
+[[test]]
+name = "macos_chips"
+harness = false
