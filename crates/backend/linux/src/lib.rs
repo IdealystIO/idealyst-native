@@ -3674,7 +3674,9 @@ impl LinuxBackend {
                 return;
             }
             let (start, end) = b.bounds();
-            (on_change)(b.text(&start, &end, true).to_string());
+            // `slice` keeps each child anchor as its U+FFFC (see the
+            // text area handle's `value`).
+            (on_change)(b.slice(&start, &end, true).to_string());
         });
 
         let mut pending_controllers: Vec<gtk4::EventController> = Vec::new();
@@ -3765,7 +3767,7 @@ impl LinuxBackend {
         let Some(view) = text_area_view(&node.widget) else { return };
         let buffer = view.buffer();
         let (start, end) = buffer.bounds();
-        if buffer.text(&start, &end, true) == value {
+        if buffer.slice(&start, &end, true) == value {
             return; // no-op writes would still fire `changed`
         }
         let caret = buffer.cursor_position();

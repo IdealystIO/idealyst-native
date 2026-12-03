@@ -420,7 +420,10 @@ impl runtime_shared::primitives::text_area::TextAreaOps for LinuxTextAreaOps {
         let Some(v) = Self::view(node) else { return String::new() };
         let b = v.buffer();
         let (start, end) = b.bounds();
-        b.text(&start, &end, true).to_string()
+        // `slice`, not `text`: `text` leaves out child anchors, so a
+        // buffer holding embedded widgets (the rich-text SDK's chips) would
+        // read shorter than its character offsets count.
+        b.slice(&start, &end, true).to_string()
     }
 
     /// A `TextBuffer` counts characters; the trait counts UTF-16 units.
