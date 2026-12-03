@@ -8,12 +8,16 @@
 //! REUSED for a row that enters (`VirtualRows::reusing`) — only its text
 //! changes. The p99 header sorts; a row press shows which row was opened;
 //! the jump button brings a whole new screen of rows into view at once.
+//! Drag a header sideways to move its column (`on_column_reorder`): near
+//! either edge the table scrolls to carry it further.
 
 use std::collections::BTreeSet;
 
+use std::rc::Rc;
+
 use idea_ui::{
-    install_idea_theme, light_theme, tone, variant, Button, CellAlign, ColumnId, ColumnPin, RowId,
-    SortState, Table, TableColumn, TableScroller, Typography, VirtualRows,
+    install_idea_theme, light_theme, move_in_place, tone, variant, Button, CellAlign, ColumnId, ColumnPin,
+    RowId, SortState, Table, TableColumn, TableScroller, Typography, VirtualRows,
 };
 use runtime_core::{rx, signal, stylesheet, ui, Element, Memo, SafeAreaSides, Signal};
 
@@ -47,6 +51,14 @@ fn columns() -> Vec<TableColumn> {
         TableColumn::new("latency").label("p99").width(110.0).align(CellAlign::Right),
         TableColumn::actions("menu").pinned(ColumnPin::Right),
     ]
+}
+
+/// The columns in the order `ids` names them.
+fn columns_in(ids: &[String]) -> Vec<TableColumn> {
+    let mut all = columns();
+    ids.iter()
+        .filter_map(|id| all.iter().position(|c| c.id.as_str() == id).map(|i| all.remove(i)))
+        .collect()
 }
 
 /// Row `n`'s value for one column.
@@ -107,6 +119,18 @@ pub fn app() -> Element {
             scroller.scroll_to_row(&RowId::from(format!("row-{n}")));
         })
     };
+    // The column order: a drop moves the column in it, and the table is
+    // rebuilt in the new order.
+    let order: Signal<Vec<String>> = signal(columns().iter().map(|c| c.id.as_str().to_string()).collect());
+    let on_move: Rc<dyn Fn(ColumnId, usize)> = Rc::new(move |id: ColumnId, to: usize| {
+        order.update(|o| {
+            let mut o = o.clone();
+            if let Some(from) = o.iter().position(|c| c == id.as_str()) {
+                move_in_place(&mut o, from, to);
+            }
+            o
+        })
+    });
     let status = move || match opened.get() {
         Some(n) => format!("Opened row #{n} · {} selected", picked.with(|p| p.len())),
         None => format!("Click a row to open it · {} selected", picked.with(|p| p.len())),
@@ -114,10 +138,20 @@ pub fn app() -> Element {
 
     ui! {
         view(style = Screen(), safe_area = SafeAreaSides::TOP) {
-            text { "100,000 rows. Scroll down and sideways: the header, the ID column and the menu column stay put." }
+            text { "100,000 rows. Scroll down and sideways: the header, the ID column and the menu column stay put. Drag a header to move its column." }
             text { status }
             Button(label = "Jump to row 50,000 / 10,000".to_string(), on_click = jump, tone = tone::Neutral, variant = variant::Soft)
-            Table(columns = columns(), selection = Some(picked), scroller = Some(scroller), virtualized = Some(rows))
+            match order.get() {
+                ids => {
+                    Table(
+                        columns = columns_in(&ids),
+                        selection = Some(picked),
+                        scroller = Some(scroller.clone()),
+                        virtualized = Some(rows.clone()),
+                        on_column_reorder = Some(on_move.clone()),
+                    )
+                }
+            }
         }
     }
 }

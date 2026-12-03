@@ -705,7 +705,7 @@ TableFooter {
                     Prop {
                         name: "virtualized",
                         ty: "Option<VirtualRows>",
-                        desc: "Lay the rows out on a virtualized grid that builds only the cells in view, with the header row and edge-pinned columns frozen while the rest scrolls on both axes. Rows come from VirtualRows (count, id, per-column cell renderer) instead of children; the header from columns. on_reorder works (row indices, with autoscroll); refuses on_group_reorder and children. Default None.",
+                        desc: "Lay the rows out on a virtualized grid that builds only the cells in view, with the header row and edge-pinned columns frozen while the rest scrolls on both axes. Rows come from VirtualRows (count, id, per-column cell renderer) instead of children; the header from columns. on_reorder (row indices) and on_column_reorder work, each with autoscroll; refuses on_group_reorder and children. Default None.",
                     },
                     Prop {
                         name: "inset_x",
@@ -755,7 +755,7 @@ TableFooter {
                     Prop {
                         name: "on_column_reorder",
                         ty: "Option<Rc<dyn Fn(ColumnId, usize)>>",
-                        desc: "Lets a person drag a column's header to move it: called on the drop with the column and its new index among `columns`. Move it there in your list (move_in_place) and save the order. Frozen and icon columns stay put. Needs `columns`; not on a virtualized table.",
+                        desc: "Lets a person drag a column's header to move it: called on the drop with the column and its new index among `columns`. Move it there in your list (move_in_place) and save the order. Frozen and icon columns stay put. Needs `columns`. On a virtualized table the grid scrolls sideways while the held column nears an edge.",
                     },
                     Prop {
                         name: "selection",
