@@ -3,7 +3,9 @@
 //! selection listener hearing typed and programmatic moves
 //! (`NSTextViewDidChangeSelectionNotification`), and a caret rect in the
 //! window's flipped content space that moves right along a line and down
-//! past a line break.
+//! past a line break. The text-entry focus notifier reaches a text area:
+//! its text view taking and giving up first responder reports `true` and
+//! `false`.
 //!
 //! `harness = false`: AppKit builds windows only on the main thread (see
 //! `focus_attach`). The window is never ordered on screen.
@@ -103,6 +105,17 @@ mod imp {
         let c = handle.caret_rect().expect("measurable");
         assert!(c.y > a.y, "past the line break, a line lower: {a:?} then {c:?}");
         println!("test caret_rect_tracks_the_caret ... ok");
+
+        // Regression: `set_text_input_focus_handler` on a text area node did
+        // nothing (it reached only text fields' cells), so an editor built on
+        // a text area could not report its focus.
+        let focus: Rc<RefCell<Vec<bool>>> = Rc::default();
+        let f = focus.clone();
+        backend.set_text_input_focus_handler(&node, Rc::new(move |on| f.borrow_mut().push(on)));
+        handle.focus();
+        handle.blur();
+        assert_eq!(focus.borrow().as_slice(), [true, false], "focus and blur both reported");
+        println!("test focus_handler_reaches_a_text_area ... ok");
 
         unsafe { view.removeFromSuperview() };
         window.close();

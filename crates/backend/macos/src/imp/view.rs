@@ -1701,6 +1701,10 @@ pub(crate) struct TextViewIvars {
     /// field's cell focus hook. Drives the `state focused` border on the chrome
     /// container (the focus ring), matching web `:focus` + the Field component.
     focus_setter: StdRefCell<Option<Rc<dyn Fn(bool)>>>,
+    /// The author's focus handler (`TextInputOps::set_text_input_focus_handler`
+    /// on a `text_area` node), fired from the same transitions. Its own slot:
+    /// the `FOCUSED` driver is installed separately and must not be replaced.
+    author_focus: StdRefCell<Option<Rc<dyn Fn(bool)>>>,
 }
 
 declare_class!(
@@ -1772,6 +1776,10 @@ declare_class!(
                 if let Some(f) = self.ivars().focus_setter.borrow().as_ref() {
                     f(true);
                 }
+                let author = self.ivars().author_focus.borrow().clone();
+                if let Some(f) = author {
+                    f(true);
+                }
                 // A text area is `:focus-visible` on any focus.
                 report_focus_within(self, true);
             }
@@ -1782,6 +1790,10 @@ declare_class!(
             let ok: bool = unsafe { msg_send![super(self), resignFirstResponder] };
             if ok {
                 if let Some(f) = self.ivars().focus_setter.borrow().as_ref() {
+                    f(false);
+                }
+                let author = self.ivars().author_focus.borrow().clone();
+                if let Some(f) = author {
                     f(false);
                 }
                 report_focus_within(self, false);
@@ -1806,6 +1818,7 @@ impl IdealystTextView {
             placeholder: StdRefCell::new(None),
             placeholder_color: StdRefCell::new(None),
             focus_setter: StdRefCell::new(None),
+            author_focus: StdRefCell::new(None),
         });
         unsafe { msg_send_id![super(this), init] }
     }
@@ -1921,6 +1934,18 @@ pub(crate) fn set_text_area_placeholder_color(view: &NSView, color: Option<Retai
 pub(crate) fn set_text_area_focus_setter(view: &NSView, setter: Rc<dyn Fn(bool)>) {
     if let Some(tv) = as_idealyst_text_view(view) {
         tv.set_focus_setter(setter);
+    }
+}
+
+/// Install the author's focus handler on a `text_area`'s inner
+/// [`IdealystTextView`]. `false` when `view` is not one.
+pub(crate) fn set_text_area_author_focus(view: &NSView, handler: Rc<dyn Fn(bool)>) -> bool {
+    match as_idealyst_text_view(view) {
+        Some(tv) => {
+            *tv.ivars().author_focus.borrow_mut() = Some(handler);
+            true
+        }
+        None => false,
     }
 }
 

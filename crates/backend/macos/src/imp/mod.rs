@@ -3987,6 +3987,15 @@ impl MacosBackend {
         // alongside the framework `FOCUSED` driver. Lets the idea-ui `Field`
         // light its bordered shell's ring for an adorned (borderless-input)
         // layout. No-op for a non-framework cell.
+        //
+        // A `text_area` node is a container around its own text view, which
+        // is its own editor: its first-responder transitions are the focus
+        // events (see `IdealystTextView`).
+        if let Some(tv) = text_area_inner_text_view(node.as_view()) {
+            if crate::imp::view::set_text_area_author_focus(&tv, handler.clone()) {
+                return;
+            }
+        }
         crate::imp::view::set_text_field_author_focus(node.as_view(), handler);
     }
 

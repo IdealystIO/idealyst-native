@@ -4376,6 +4376,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A text area reports focus changes on macOS** (`backend-macos` patch).
+  `TextInputOps::set_text_input_focus_handler` on a `text_area` node did nothing: it reached only
+  a text field's cell. It now also reaches the text area's own text view, whose first-responder
+  changes are its focus events, alongside the `FOCUSED` state driver. The rich-text editor's
+  `on_focus_change` uses it.
+
 - **A virtualized `Table` scrolled down no longer builds cells for columns off screen**
   (`runtime-shared` minor, `runtime-vocabulary` minor, `idea-ui` patch, `backend-web`,
   `backend-macos`, `backend-ios-mobile`, `backend-android-mobile` and `host-mock` patch). A
