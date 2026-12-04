@@ -170,6 +170,7 @@ pub fn app() -> Element {
                     variant = FieldAppearance::Bare,
                     size = FieldSize::Sm,
                     autofocus = true,
+                    on_key_down = Some(edit.field_keys()),
                 )
             }
         })

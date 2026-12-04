@@ -365,7 +365,14 @@
 //!                 let text = signal(edit.seed().map(str::to_string).unwrap_or_else(|| hours_of(edit.row())));
 //!                 let row = edit.row().clone();
 //!                 edit.on_save(move || save_hours(&row, &text.peek()));   // false keeps it open
-//!                 ui! { Field(value = text, variant = FieldAppearance::Bare, autofocus = true) }
+//!                 ui! {
+//!                     Field(
+//!                         value = text,
+//!                         variant = FieldAppearance::Bare,
+//!                         autofocus = true,
+//!                         on_key_down = Some(edit.field_keys()),
+//!                     )
+//!                 }
 //!             })
 //!             .on_clear("hours", move |row| clear_hours(row))
 //!             .on_activate("done", move |row| toggle_done(row)),
@@ -403,8 +410,11 @@
 //!   never moves. The editor registers its save with
 //!   [`CellEdit::on_save`]: the table calls it on Enter, Tab or Shift-Tab
 //!   and leaves the editor only on `true`. Writing to the server is the
-//!   app's. An editor that registers no save (a menu of choices, a
-//!   calendar) keeps Enter and Tab for itself and calls
+//!   app's. An editor with a text field passes [`CellEdit::field_keys`]
+//!   as the field's `on_key_down`: a text field on iOS and Android keeps
+//!   its keys, Return included, from the app's key listener, so without it
+//!   the keyboard can't save there. An editor that registers no save (a
+//!   menu of choices, a calendar) keeps Enter and Tab for itself and calls
 //!   [`CellEdit::finish`] once a value is picked.
 //! - **The look.** The ring and the editor's layer are the `cell_cursor`
 //!   slot, `mode` `selected` or `editing`: restyle it with

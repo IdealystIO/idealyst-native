@@ -28,11 +28,25 @@ struct Heard {
     clears: RefCell<Vec<String>>,
     activates: RefCell<Vec<String>>,
     clicks: RefCell<Vec<usize>>,
+    /// The Notes editor's field key handler (`CellEdit::field_keys`).
+    field: RefCell<Option<Rc<dyn Fn(&runtime_core::KeyEvent) -> runtime_core::KeyOutcome>>>,
+    notes_saves: Cell<usize>,
 }
 
 fn cells(current: Signal<Option<CurrentCell>>, heard: &Rc<Heard>, enter: EnterMove) -> TableCells {
-    let (a, b, c) = (heard.clone(), heard.clone(), heard.clone());
+    let (a, b, c, d) = (heard.clone(), heard.clone(), heard.clone(), heard.clone());
     TableCells::new(current)
+        // An editor whose text field hands the table its keys, as a field on
+        // iOS and Android must: those keep Return from the app's listener.
+        .editor("notes", move |edit| {
+            *d.field.borrow_mut() = Some(edit.field_keys());
+            let d = d.clone();
+            edit.on_save(move || {
+                d.notes_saves.set(d.notes_saves.get() + 1);
+                true
+            });
+            ui! { text { "NOTES EDITOR" } }
+        })
         .enter_moves(enter)
         .editor("hours", move |edit| {
             a.opened.borrow_mut().push(edit.seed().map(str::to_string));
@@ -198,9 +212,9 @@ fn a_press_on_an_editable_cell_never_opens_the_row_but_others_still_do() {
     let t = virtual_table(5, EnterMove::Down);
     tap_at(&t.h, t.cell(HOURS, 1), 0);
     assert!(t.heard.clicks.borrow().is_empty(), "the editable column's press is the cell's");
-    tap_at(&t.h, t.cell(NOTES, 3), 1_000);
+    tap_at(&t.h, t.cell(DONE, 3), 1_000);
     assert_eq!(*t.heard.clicks.borrow(), vec![3]);
-    assert_eq!(t.current(), Some(CurrentCell::selected(at("r3", "notes"))), "and it selects the cell");
+    assert_eq!(t.current(), Some(CurrentCell::selected(at("r3", "done"))), "and it selects the cell");
 }
 
 #[test]
@@ -250,9 +264,9 @@ fn enter_and_f2_edit_and_typing_replaces_the_value() {
     assert!(t.h.live_tree(cell).contains("EDITOR 7"), "{}", t.h.live_tree(cell));
     // A cell with no editor: typing does nothing.
     key(&t.h, "Escape");
-    key(&t.h, "ArrowRight");
+    key(&t.h, "End");
     key(&t.h, "x");
-    assert_eq!(t.current(), Some(CurrentCell::selected(at("r1", "notes"))));
+    assert_eq!(t.current(), Some(CurrentCell::selected(at("r1", "done"))));
 }
 
 #[test]
@@ -470,4 +484,60 @@ fn only_the_current_cell_draws_the_ring() {
     tap_at(&t.h, c, 1_000);
     assert!(!holds_ring(a), "the ring leaves the cell it was on");
     assert!(holds_ring(c));
+}
+
+fn field_key(t: &Virtual, key: &str) {
+    let handler = t.heard.field.borrow().clone().expect("the editor took the field keys");
+    let ev = runtime_core::KeyEvent {
+        key: key.to_string(),
+        shift: false,
+        ctrl: false,
+        alt: false,
+        meta: false,
+        selection_start: 0,
+        selection_end: 0,
+    };
+    t.h.world.enter(|| {
+        handler(&ev);
+    });
+    t.h.flush();
+}
+
+/// iOS: Return pressed in the editor's text field never reached the
+/// table's app-level key listener, so the edit could not be saved from the
+/// keyboard. The field's own key handler now saves and moves.
+#[test]
+fn regression_return_in_the_editors_field_saves_without_the_app_listener() {
+    let t = virtual_table(5, EnterMove::Down);
+    let cell = t.cell(NOTES, 1);
+    t.cell(NOTES, 2);
+    tap_at(&t.h, cell, 0);
+    tap_at(&t.h, cell, 1_000);
+    assert_eq!(t.current(), Some(CurrentCell::editing(at("r1", "notes"))));
+    field_key(&t, "Enter");
+    assert_eq!(t.heard.notes_saves.get(), 1);
+    assert_eq!(t.current(), Some(CurrentCell::selected(at("r2", "notes"))));
+    // Escape from the field cancels.
+    key(&t.h, "Enter");
+    field_key(&t, "Escape");
+    assert_eq!(t.current(), Some(CurrentCell::selected(at("r2", "notes"))));
+    assert_eq!(t.heard.notes_saves.get(), 1);
+}
+
+/// On the web the field's handler AND the app-level listener both hear a
+/// key: with the field wired, the listener stands down, so one Enter is
+/// one save and one move.
+#[test]
+fn an_editor_wired_to_its_field_is_not_saved_twice_by_one_key() {
+    let t = virtual_table(5, EnterMove::Down);
+    let cell = t.cell(NOTES, 1);
+    t.cell(NOTES, 2);
+    tap_at(&t.h, cell, 0);
+    tap_at(&t.h, cell, 1_000);
+    key(&t.h, "Enter");
+    assert_eq!(t.heard.notes_saves.get(), 0, "the app listener leaves it to the field");
+    assert_eq!(t.current(), Some(CurrentCell::editing(at("r1", "notes"))));
+    field_key(&t, "Enter");
+    assert_eq!(t.heard.notes_saves.get(), 1);
+    assert_eq!(t.current(), Some(CurrentCell::selected(at("r2", "notes"))));
 }

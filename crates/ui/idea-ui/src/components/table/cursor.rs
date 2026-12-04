@@ -22,7 +22,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
 use runtime_core::{
-    memo, text_entry_focused, ui, AppKeyEvent, AppPointerEvent, Element, KeyOutcome, PointerOutcome, PointerPhase,
+    memo, text_entry_focused, ui, AppKeyEvent, AppPointerEvent, Element, KeyEvent, KeyOutcome, PointerOutcome,
+    PointerPhase,
     Ref, Signal, StyleApplication, ViewHandle, WheelDefault,
 };
 
@@ -125,6 +126,28 @@ impl CellEdit {
         if let Some(c) = self.cursor.upgrade() {
             *c.save.borrow_mut() = Some(Rc::new(save));
         }
+    }
+
+    /// The table's editing keys for the editor's own text field: pass it as
+    /// the field's `on_key_down`. Enter, Tab, Shift-Tab and Escape then
+    /// save, move and cancel from inside the field. A text field on iOS and
+    /// Android keeps its keys (Return included) from the app-level key
+    /// listener the table otherwise hears them through, so an editor with a
+    /// text field should always pass this; on the web and desktop it stops
+    /// the same key being handled twice.
+    ///
+    /// ```ignore
+    /// ui! { Field(value = text, autofocus = true, on_key_down = Some(edit.field_keys())) }
+    /// ```
+    pub fn field_keys(&self) -> Rc<dyn Fn(&KeyEvent) -> KeyOutcome> {
+        if let Some(c) = self.cursor.upgrade() {
+            c.field_keys.set(true);
+        }
+        let cursor = self.cursor.clone();
+        Rc::new(move |ev: &KeyEvent| match cursor.upgrade() {
+            Some(c) => c.edit_key(&ev.key, ev.shift, !ev.alt && !ev.ctrl && !ev.meta),
+            None => KeyOutcome::Default,
+        })
     }
 
     /// Close the editor, back to the cell selected — after the editor saved
@@ -326,6 +349,9 @@ pub(super) struct Cursor {
     seed: RefCell<Option<String>>,
     /// The open editor's save ([`CellEdit::on_save`]).
     save: RefCell<Option<Rc<dyn Fn() -> bool>>>,
+    /// The open editor's field hands the table its keys
+    /// ([`CellEdit::field_keys`]); the app-level listener stands down.
+    field_keys: Cell<bool>,
     /// Scrolls a cell into view; set by the table once it can measure.
     reveal: RefCell<Option<Rc<dyn Fn(&CellRef)>>>,
     /// The table's frame, for telling a press inside the table from one
@@ -341,6 +367,7 @@ impl Cursor {
             engaged: Cell::new(false),
             seed: RefCell::new(None),
             save: RefCell::new(None),
+            field_keys: Cell::new(false),
             reveal: RefCell::new(None),
             frame: Ref::new(),
         })
@@ -403,6 +430,7 @@ impl Cursor {
     fn clear_edit(&self) {
         self.seed.borrow_mut().take();
         self.save.borrow_mut().take();
+        self.field_keys.set(false);
     }
 
     /// Open the current cell's editor, `seed` replacing its value.
@@ -412,6 +440,7 @@ impl Cursor {
             return false;
         }
         self.save.borrow_mut().take();
+        self.field_keys.set(false);
         *self.seed.borrow_mut() = seed;
         self.cells.current.set(Some(CurrentCell::editing(c.cell)));
         true
@@ -474,27 +503,11 @@ impl Cursor {
         let Some(cur) = self.cells.current.peek() else { return KeyOutcome::Default };
         let key = ev.key.as_str();
         if cur.editing {
-            let owns_keys = self.save.borrow().is_some();
-            let plain = !ev.alt && !ev.ctrl && !ev.meta;
-            return match key {
-                "Escape" => {
-                    self.leave_edit(&cur.cell.row, &cur.cell.column);
-                    KeyOutcome::PreventDefault
-                }
-                "Enter" if owns_keys && plain && !ev.shift => {
-                    if self.commit() && self.cells.enter_moves == EnterMove::Down {
-                        self.go(&cur.cell, Step::Down);
-                    }
-                    KeyOutcome::PreventDefault
-                }
-                "Tab" if owns_keys && plain => {
-                    if self.commit() {
-                        self.go(&cur.cell, if ev.shift { Step::Prev } else { Step::Next });
-                    }
-                    KeyOutcome::PreventDefault
-                }
-                _ => KeyOutcome::Default,
-            };
+            // The editor's field hands the table these keys itself.
+            if self.field_keys.get() {
+                return KeyOutcome::Default;
+            }
+            return self.edit_key(key, ev.shift, !ev.alt && !ev.ctrl && !ev.meta);
         }
         if text_entry_focused() || ev.ctrl || ev.meta {
             return KeyOutcome::Default;
@@ -542,6 +555,32 @@ impl Cursor {
             },
             // A character starts editing, replacing the value with it.
             k if !ev.alt && k.chars().count() == 1 && self.begin_edit(Some(k.to_string())) => {
+                KeyOutcome::PreventDefault
+            }
+            _ => KeyOutcome::Default,
+        }
+    }
+
+    /// Enter, Tab and Escape while a cell is edited, from the app-level
+    /// listener or the editor's field ([`CellEdit::field_keys`]).
+    fn edit_key(&self, key: &str, shift: bool, plain: bool) -> KeyOutcome {
+        let Some(cur) = self.cells.current.peek().filter(|c| c.editing) else { return KeyOutcome::Default };
+        let owns_keys = self.save.borrow().is_some();
+        match key {
+            "Escape" => {
+                self.leave_edit(&cur.cell.row, &cur.cell.column);
+                KeyOutcome::PreventDefault
+            }
+            "Enter" if owns_keys && plain && !shift => {
+                if self.commit() && self.cells.enter_moves == EnterMove::Down {
+                    self.go(&cur.cell, Step::Down);
+                }
+                KeyOutcome::PreventDefault
+            }
+            "Tab" if owns_keys && plain => {
+                if self.commit() {
+                    self.go(&cur.cell, if shift { Step::Prev } else { Step::Next });
+                }
                 KeyOutcome::PreventDefault
             }
             _ => KeyOutcome::Default,
