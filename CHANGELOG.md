@@ -4404,6 +4404,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **Removing a focused text field takes the keyboard with it on Android** (`backend-android-mobile`
+  patch). A field unmounted while typed into (an inline cell editor that saved, a dialog that
+  closed) left the soft keyboard up, serving nothing, and after a hardware or emulator key the
+  whole app looked dimmed. The field now hides the keyboard as it leaves the window while the
+  keyboard still serves it, as on iOS. The dim was Android's default focus highlight on the app
+  root that took the field's focus; the root, the app-level key listener's root, the pointer-lock
+  root and a focus-trapping modal no longer draw one.
+
 - **A bottom sheet stays on screen when the keyboard opens in iOS Safari** (`backend-web`
   patch). Safari pans the visual viewport up to the focused field, which carries a fixed sheet
   up with the layout viewport, and the keyboard avoider then lifted the sheet by the whole
