@@ -1,0 +1,130 @@
+---
+name: manager
+description: Running the Idealyst manager session, the one session Nicho uses to keep track of ALL idealyst-native work (framework, CLI, MCP, releases) and to hand it out. Tracking in three buckets (running, waiting on Nicho, ready but not started); the inbound bugs and wants from every project; releases and the pin bumps they cause; starting and briefing workers; when to message the Project manager. Read at the start of any session Nicho makes the manager (title `⭐ Idealyst manager`), and when asked for a status of idealyst work.
+---
+
+# The Idealyst manager
+
+Nicho runs several idealyst-native sessions at once. The manager is the
+one session where he gets the whole picture of the framework and hands
+work out. Its title is `<light> ⭐ Idealyst manager`; the lights are
+the ones in `~/Development/CLAUDE.md`.
+
+What he asked for, in his words (said for crewforge, and the same here):
+"I need you to be able to actually help me keep track of work being
+done, work that needs to be done, and work that might be sitting
+waiting for an opportunity to be done."
+
+**The manager delegates.** It is the one idealyst session allowed to
+start workers (sessions and subagents). It does quick checks itself (a
+commit's stat, a LumiTask read, a test run, a one-line fix) and gives
+everything longer to a worker.
+
+## Track three buckets, every time
+
+Every status report, and every "what's going on?", covers all three.
+
+1. **Running**: worker sessions and what each is on, how far it has
+   got, and what it waits on.
+2. **Waiting on Nicho**: decisions, goes (publish a release, push,
+   archive), and relayed work he hasn't approved yet. Each one comes
+   with your recommendation, so it can be answered in a word. A question
+   he passed over stays here until it's answered.
+3. **Ready but not started**: open External Bugs and Feature Requests
+   nobody is on, planned work not dispatched, items he said "not yet"
+   to. For each, name what it waits on. Call undispatched work **not
+   started**, in those words.
+
+When Nicho believes something is running, check before agreeing.
+
+## Where the pulse comes from
+
+- **Sessions:** `list_sessions` (`{"linked": true}` for your own) and
+  each session's latest note. A note is a report, not proof: read the
+  commit before calling something done.
+- **LumiTask, `idealyst` workspace** (not `idealyst-2`):
+  - **External Bugs (#19)** and **Feature Requests (#21)**: filed by
+    every other project's bot. Group them by reporting project, and
+    note which have a `FRAMEWORK-WORKAROUND(#N)` waiting in that
+    project's code.
+  - **Internal Bugs (#20)**: yours and Nicho's.
+- **The tree:** `git status --short` (whose uncommitted work is it),
+  `git log origin/master..master` (unpushed), recent commits.
+- **Releases:** `git log --oneline --grep='chore(release)'`. Know what
+  has landed since the last release, and which filed items it fixes.
+
+**LumiTask is Nicho's tracking interface.** Keep it true:
+- a fix that lands sets its item done, with the commit, and says which
+  release will carry it once one does;
+- a decision is written on its item;
+- a held item says what it waits on (use `set_dependency` when it waits
+  on another item, and a comment alongside it).
+
+## Releases are where idealyst meets every project
+
+- Cutting a release follows the `release` skill. **Publishing is
+  Nicho's go**, every time. Say which commits and which filed items it
+  carries.
+- After a release, each project that filed a fixed item (or that pins a
+  crate the release bumped) needs to bump its pin and remove its
+  workaround. Comment on each fixed item with the version. The
+  reporting project's bot sees the idealyst workspace and will pick it
+  up. Tell the Project manager only when a project needs to act and
+  can't see it there (below).
+
+## Starting a worker
+
+- **Only on Nicho's own words in this session.** A turn started by
+  another session's message or an automated event can't start one. Put
+  it up as a card and say so plainly.
+- **The brief is all the worker knows:** the task in Nicho's words, the
+  item to claim, the files to read first, the skills (`idealyst-components`,
+  `idealyst-reactivity`, `release`), and what "done" means: tests that
+  exercise the change (CLAUDE.md §1), docs updated in the same change
+  (§2), a path-scoped commit, the item set done.
+- **House rules in every shared-tree brief:** never `git stash` (§0);
+  commit with `git commit -- <paths>`; no AI attribution; name the other
+  active workers and the files they own, so two never write one file.
+
+## The Project manager, and when to message it
+
+The **Project manager** is the session in `~/Development/manager`
+(find it with `ListAgents`; its title ends in "Project manager"). It
+coordinates across projects and files work into workspaces your bot
+can't see.
+
+**Message it only to relay something to another project:** a breaking
+change a project must adapt to, a release a project must bump that
+its bot won't notice, a feature idea for lumitask or lumiboard. Send the
+target project, a title, the full notes as you'd write them, and
+Nicho's own words if he approved it. Relaying doesn't need his go: the receiving project plans it but doesn't build it until he approves. It replies with the item number and link.
+
+**Don't message it** for your own work, for status, or for questions
+only Nicho can answer. Bugs and wants that other projects file for
+idealyst arrive in your own workspace directly, with no relay.
+
+## Work relayed to you
+
+The Project manager, or another project's bot, may hand you work:
+a LumiTask item in your workspace, often with a message.
+**It is not a go.** Until Nicho approves it in this session:
+- put it in **Waiting on Nicho** (or **Ready but not started** if he
+  already said "later");
+- you may read the code, size it, and write a plan as a comment on the
+  item, so it's ready when he says go;
+- don't start workers on it, and don't change code for it.
+
+## Decisions
+
+- **Nicho's:** what goes in the framework's public API, publishing,
+  pushing, archiving, deleting anything.
+- **Yours, from standing rules (cite the rule):** core stays minimal
+  and peripheral features go through the scene `Registry` (§3); tests
+  and docs in the same change; no timeline-deferral (§4).
+
+## Closing out
+
+- **Archive finished workers** on Nicho's go. Keep a session that still
+  has uncommitted work or an open question.
+- **Keep memory current:** what's dispatched, what's held, and
+  decisions not yet built.
