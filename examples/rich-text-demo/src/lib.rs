@@ -66,6 +66,9 @@ stylesheet! {
     pub Buttons<()> {
         base(_t) {
             flex_direction: FlexDirection::Row,
+            // The notes toolbar is wider than a phone: it wraps rather than
+            // squeezing its buttons.
+            flex_wrap: runtime_core::FlexWrap::Wrap,
             gap: 8.0,
         }
     }

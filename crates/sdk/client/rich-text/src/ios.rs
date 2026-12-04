@@ -181,6 +181,7 @@ impl Chips<IosBackend> for IosChips {
             ];
             // The tap still reaches the text view: it places the caret.
             let _: () = msg_send![&recognizer, setCancelsTouchesInView: false];
+            let _: () = msg_send![&recognizer, setDelegate: &*target];
             let _: () = msg_send![&tv, addGestureRecognizer: &*recognizer];
         }
         KEEP.with(|k| k.borrow_mut().push(target));
@@ -366,6 +367,15 @@ declare_class!(
             if let Some(unit) = unsafe { attachment_under(recognizer) } {
                 (self.ivars().on_press)(unit);
             }
+        }
+
+        // As the recognizer's delegate: recognize beside the text view's own
+        // taps. Without it UIKit lets one tap recognizer win, this one did,
+        // and the text view's tap (which places the caret and takes focus)
+        // never fired, so the editor could not be tapped into.
+        #[method(gestureRecognizer:shouldRecognizeSimultaneouslyWithGestureRecognizer:)]
+        fn simultaneous(&self, _a: &AnyObject, _b: &AnyObject) -> bool {
+            true
         }
     }
 );
