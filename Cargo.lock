@@ -1542,7 +1542,7 @@ dependencies = [
 
 [[package]]
 name = "backend-macos"
-version = "10.0.0"
+version = "10.0.1"
 dependencies = [
  "backend-apple-core",
  "backend-image-source",
@@ -1620,7 +1620,7 @@ dependencies = [
 
 [[package]]
 name = "backend-web"
-version = "11.0.0"
+version = "11.0.1"
 dependencies = [
  "css",
  "dev-client",
@@ -6482,7 +6482,7 @@ dependencies = [
 
 [[package]]
 name = "idea-ui"
-version = "25.0.0"
+version = "25.1.0"
 dependencies = [
  "backend-ssr",
  "dnd",
@@ -7839,7 +7839,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-catalog"
-version = "2.9.1"
+version = "2.9.2"
 dependencies = [
  "catalog-scan",
  "inventory",
@@ -10857,7 +10857,7 @@ dependencies = [
 
 [[package]]
 name = "rich-text"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "backend-android-mobile",
  "backend-ios-mobile",
@@ -13202,7 +13202,7 @@ dependencies = [
 
 [[package]]
 name = "table"
-version = "13.0.0"
+version = "13.1.0"
 dependencies = [
  "backend-ssr",
  "runtime-scene",
