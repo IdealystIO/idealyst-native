@@ -6,7 +6,7 @@ use std::rc::Rc;
 use icons_lucide::{COPY, PENCIL, TRASH};
 use idea_ui::{variant, AnchorTarget, Button, Field, Stack, StackAlign, StackAxis, StackGap, Typography};
 use idea_ui_layout::{
-    dialog_block, Action, ActionMenu, ActionMenuSurface, AdaptivePopover, Dialog, DialogFooter, DrillCx, DrillSheet,
+    dialog_block, Action, ActionMenu, ActionMenuSurface, AdaptivePopover, Dialog, DialogFooter, DialogPhone, DrillCx, DrillSheet,
     FieldGrid, Page, PageHeader, Section, Sheet, SheetActionRow, SheetCheckRow, SheetHeading, SheetPickRow,
     SheetPushRow,
 };
@@ -100,6 +100,17 @@ pub(crate) fn OverlaysScreen(#[prop(static)] shell: Shell) -> Element {
     let cancel = close_dialog.clone();
     let save = close_dialog.clone();
 
+    // A long form: the whole screen on a phone, the card from `Sm`.
+    let report_open = signal(false);
+    let crew = signal("Crew 4".to_string());
+    let shift = signal("Night".to_string());
+    let reason = signal(String::new());
+    let notes = signal(String::new());
+    let open_report: Rc<dyn Fn()> = Rc::new(move || report_open.set(true));
+    let close_report: Rc<dyn Fn()> = Rc::new(move || report_open.set(false));
+    let report_cancel = close_report.clone();
+    let report_save = close_report.clone();
+
     // A plain sheet, at every width.
     let sheet_open = signal(false);
     let open_sheet: Rc<dyn Fn()> = Rc::new(move || sheet_open.set(true));
@@ -139,6 +150,11 @@ pub(crate) fn OverlaysScreen(#[prop(static)] shell: Shell) -> Element {
                     Section(title = "Dialog".to_string(), subtitle = Some("A form: a top-anchored card, or a sheet on a phone".to_string())) {
                         Stack(axis = StackAxis::Row) {
                             Button(label = "Edit field", variant = variant::Outlined, on_click = open_dialog.clone())
+                        }
+                    }
+                    Section(title = "Full-screen Dialog".to_string(), subtitle = Some("A long form: the whole screen on a phone, the card from Sm".to_string())) {
+                        Stack(axis = StackAxis::Row) {
+                            Button(label = "Crew report", variant = variant::Outlined, on_click = open_report.clone())
                         }
                     }
                     Section(title = "Sheet".to_string(), subtitle = Some("The bottom sheet itself, at every width".to_string())) {
@@ -183,6 +199,26 @@ pub(crate) fn OverlaysScreen(#[prop(static)] shell: Shell) -> Element {
                     DialogFooter {
                         Button(label = "Cancel", variant = variant::Ghost, block = dialog_block(), on_click = cancel.clone())
                         Button(label = "Save", block = dialog_block(), on_click = save.clone())
+                    }
+                },
+            )
+            Dialog(
+                open = report_open,
+                title = "Crew report".to_string(),
+                phone = DialogPhone::FullScreen,
+                on_close = close_report.clone(),
+                body = move || ui! {
+                    FieldGrid(columns = 2_usize) {
+                        Field(label = Some("Crew".to_string()), value = crew)
+                        Field(label = Some("Shift".to_string()), value = shift)
+                        Field(label = Some("Reason".to_string()), value = reason)
+                        Field(label = Some("Notes".to_string()), value = notes)
+                    }
+                },
+                footer = move || ui! {
+                    DialogFooter {
+                        Button(label = "Cancel", variant = variant::Ghost, block = dialog_block(), on_click = report_cancel.clone())
+                        Button(label = "Submit", block = dialog_block(), on_click = report_save.clone())
                     }
                 },
             )

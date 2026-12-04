@@ -686,7 +686,7 @@ ui! {
                     Prop { name: "on_backdrop_press", ty: "Option<Rc<dyn Fn()>>", desc: "Intercepts the backdrop tap. Unset → falls back to on_dismiss when dismissable." },
                     Prop { name: "dismissable",      ty: "bool",                 desc: "true (default) lets the backdrop tap and Escape dismiss; false makes the backdrop inert unless on_backdrop_press is set." },
                     Prop { name: "width",            ty: "f32",                  desc: "Desired surface width on a roomy viewport (DIPs). Capped to the viewport reactively so it never overflows a phone. Default: 520." },
-                    Prop { name: "presentation",     ty: "ModalPresentation",    desc: "Centered (default) card, Top (card pinned below the top of the safe area, growing downward), or Sheet (full-width, pinned to the bottom)." },
+                    Prop { name: "presentation",     ty: "ModalPresentation",    desc: "Centered (default) card, Top (card pinned below the top of the safe area, growing downward), Sheet (full-width, pinned to the bottom), or FullScreen (the whole viewport, no scrim; the phone form of a long form)." },
                     Prop { name: "top_offset",       ty: "Option<f32>",          desc: "Top only: DIPs from the top of the safe area to the card's top edge. None = 15% of the safe height. Gives way on a viewport too short to fit it." },
                 ])
             }

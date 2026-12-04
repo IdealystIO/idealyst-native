@@ -24,10 +24,12 @@
 //! default) centers a card in the safe rect; `Top` pins the card's TOP edge
 //! a fixed distance below the top of the safe rect, so its top — and a
 //! search field in it — stays put while the content height changes (a
-//! command palette); `Sheet` pins a full-width surface to the bottom edge.
-//! Only the placement container, the surface geometry and the enter/exit
-//! motion differ — the portal, backdrop, focus trap, dismissal and
-//! scrolling body are shared.
+//! command palette); `Sheet` pins a full-width surface to the bottom edge;
+//! `FullScreen` fills the viewport with no scrim, the phone form of a long
+//! form, and shrinks for the keyboard where the others lift.
+//! Only the placement container, the surface geometry, the keyboard
+//! behaviour and the enter/exit motion differ — the portal, backdrop layer,
+//! focus trap, dismissal and scrolling body are shared.
 //!
 //! ## One portal, two layered children
 //! A single fullscreen portal whose content is `[backdrop, card]` as
@@ -278,7 +280,9 @@ fn sheet_exit_travel(avail_h: f32) -> f32 {
 fn modal_room(presentation: ModalPresentation, viewport_h: f32) -> f32 {
     let insets = safe_area_insets().get();
     let below = match presentation {
-        ModalPresentation::Sheet => insets.bottom.max(runtime_core::keyboard_inset().get().height),
+        ModalPresentation::Sheet | ModalPresentation::FullScreen => {
+            insets.bottom.max(runtime_core::keyboard_inset().get().height)
+        }
         ModalPresentation::Centered | ModalPresentation::Top => insets.bottom,
     };
     viewport_h - insets.top - below
@@ -338,6 +342,23 @@ pub enum ModalPresentation {
     /// action menus, record detail. An anchored popover next to a 44dp row
     /// is not reachable with a thumb; this is what it becomes.
     Sheet,
+    /// The whole viewport: no scrim, no corner radius, no border. The
+    /// safe-area insets become the surface's padding, so its background
+    /// runs under the notch and the home indicator while its content stays
+    /// clear of them. The `header` sits at the top, the `footer` at the
+    /// bottom edge, and `content` scrolls in all the height between, however
+    /// short it is.
+    ///
+    /// The soft keyboard SHRINKS it (a `Padding` keyboard avoider) instead
+    /// of lifting it, so the header stays on screen and the footer sits on
+    /// the keyboard. It rises a little and fades in, and fades out where it
+    /// stands. `width` and `top_offset` are ignored.
+    ///
+    /// The phone form of a long or multi-step form: a sheet capped at
+    /// [`SHEET_MAX_HEIGHT_FRACTION`] leaves a form like that too little
+    /// room. Pick it by width (a breakpoint read in an `rx!`), never by
+    /// platform; idea-ui-layout's `Dialog` does that with its `phone` prop.
+    FullScreen,
 }
 
 // Reactive-by-default: `#[props]` wraps the scalar data props (`dismissable`,
@@ -374,8 +395,8 @@ pub struct ModalProps {
     /// default) renders nothing there. Its look is the `footer` slot.
     #[prop(static)]
     pub footer: ModalSection,
-    /// Centered card (default), top-anchored card, or bottom sheet — see
-    /// [`ModalPresentation`]. Everything else about the modal is unchanged
+    /// Centered card (default), top-anchored card, bottom sheet or the
+    /// whole screen — see [`ModalPresentation`]. Everything else about the modal is unchanged
     /// by this choice. Read when the modal OPENS: a signal or `rx!` (a
     /// presentation picked by breakpoint) takes effect on the next open,
     /// and a change while open waits for it to close.
@@ -566,6 +587,9 @@ pub fn modal_max_height(
         ModalPresentation::Sheet => {
             (safe_height * SHEET_MAX_HEIGHT_FRACTION).max(MODAL_MIN_HEIGHT_FIT)
         }
+        // All of it: the surface fills the viewport rather than being
+        // capped, and its insets are padding inside that height.
+        ModalPresentation::FullScreen => safe_height,
     }
 }
 
@@ -578,8 +602,16 @@ fn enter_slide_px(presentation: ModalPresentation) -> f32 {
     match presentation {
         ModalPresentation::Centered => CARD_SLIDE_PX,
         ModalPresentation::Top => -CARD_SLIDE_PX,
-        ModalPresentation::Sheet => SHEET_SLIDE_PX,
+        // A new screen arriving from below, like a sheet's entry.
+        ModalPresentation::Sheet | ModalPresentation::FullScreen => SHEET_SLIDE_PX,
     }
+}
+
+/// Whether the presentation fills the viewport, so every wrapper between
+/// the placement container and the surface stretches instead of hugging
+/// the surface.
+fn fills_viewport(presentation: ModalPresentation) -> bool {
+    matches!(presentation, ModalPresentation::FullScreen)
 }
 
 /// How long `presence` keeps the portal mounted after `open` goes false:
@@ -588,7 +620,7 @@ fn enter_slide_px(presentation: ModalPresentation) -> f32 {
 fn exit_hold_ms(presentation: ModalPresentation) -> u64 {
     match presentation {
         ModalPresentation::Sheet => SHEET_EXIT_MS,
-        ModalPresentation::Centered | ModalPresentation::Top => EXIT_MS,
+        ModalPresentation::Centered | ModalPresentation::Top | ModalPresentation::FullScreen => EXIT_MS,
     }
 }
 
@@ -603,6 +635,8 @@ fn exit_hold_ms(presentation: ModalPresentation) -> u64 {
 ///   the screen's edges on a phone), so only the TOP inset constrains it (it must not grow under the notch); the surface
 ///   itself carries the bottom inset as frame padding so its background
 ///   reaches the screen edge.
+/// - `FullScreen`: no padding at all; the surface carries all four insets
+///   as its own padding.
 ///
 /// Insets/offset are viewport-derived continuous values — the INLINE layer,
 /// not a `with_computed` keyed on them: inline stays premintable (the
@@ -631,6 +665,9 @@ fn placement_container_style(
             insets.left,
         ),
         ModalPresentation::Sheet => (sheet_container_sheet(), insets.top, 0.0, 0.0, 0.0),
+        // The surface carries every inset itself, so its background meets
+        // all four edges.
+        ModalPresentation::FullScreen => (full_screen_container_sheet(), 0.0, 0.0, 0.0, 0.0),
     };
     let px = |v: f32| Some(Tokenized::Literal(Length::Px(v)));
     StyleApplication::new(sheet).with_inline(StyleRules {
@@ -681,6 +718,27 @@ stylesheet! {
             // would hug its content instead.
             align_items: AlignItems::Stretch,
             justify_content: JustifyContent::FlexEnd,
+            width: Length::pct(100.0),
+            height: Length::pct(100.0),
+            overflow: Overflow::Visible,
+        }
+    }
+}
+
+/// Fullscreen flex container whose wrappers stretch on both axes, so a
+/// [`ModalPresentation::FullScreen`] surface fills the viewport. Its
+/// children (the avoider, the card layer, the animation view) take the
+/// `*_fill` sheets below, which grow along the column.
+fn full_screen_container_sheet() -> Rc<StyleSheet> {
+    ModalFullScreenContainerSheet::sheet()
+}
+
+stylesheet! {
+    ModalFullScreenContainerSheet<()> {
+        base(_t) {
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Stretch,
+            justify_content: JustifyContent::FlexStart,
             width: Length::pct(100.0),
             height: Length::pct(100.0),
             overflow: Overflow::Visible,
@@ -823,6 +881,90 @@ stylesheet! {
     }
 }
 
+// The `FullScreen` counterparts of the avoider, card-layer, animation and
+// scroller sheets: identical in role, but each GROWS along the column (and
+// stretches across) so the surface fills the viewport instead of hugging
+// its content. A wrapper that hugged would leave the surface content-sized
+// and the footer floating mid-screen above a short form.
+
+/// The avoider around a full-screen surface. It fills the container, and
+/// its `Padding` keyboard avoidance pads its bottom by what the keyboard
+/// covers, so everything inside ends at the keyboard's top edge.
+fn card_avoider_fill_sheet() -> Rc<StyleSheet> {
+    ModalCardAvoiderFillSheet::sheet()
+}
+
+stylesheet! {
+    ModalCardAvoiderFillSheet<()> {
+        base(_t) {
+            flex_grow: 1.0,
+            flex_shrink: 1.0,
+            min_height: Length::Px(0.0),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Stretch,
+            overflow: Overflow::Visible,
+            pointer_events: PointerEvents::None,
+        }
+    }
+}
+
+/// [`card_layer_sheet`], growing.
+fn card_layer_fill_sheet() -> Rc<StyleSheet> {
+    ModalCardLayerFillSheet::sheet()
+}
+
+stylesheet! {
+    ModalCardLayerFillSheet<()> {
+        base(_t) {
+            position: Position::Relative,
+            flex_grow: 1.0,
+            flex_shrink: 1.0,
+            min_height: Length::Px(0.0),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Stretch,
+        }
+    }
+}
+
+/// [`card_anim_sheet`], growing. Starts transparent for the same
+/// first-frame reason.
+fn card_anim_fill_sheet() -> Rc<StyleSheet> {
+    ModalCardAnimFillSheet::sheet()
+}
+
+stylesheet! {
+    ModalCardAnimFillSheet<()> {
+        base(_t) {
+            flex_grow: 1.0,
+            flex_shrink: 1.0,
+            min_height: Length::Px(0.0),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Stretch,
+            opacity: 0.0,
+        }
+    }
+}
+
+/// [`modal_scroll_sheet`] for a full-screen surface: the scroller takes
+/// all the height the header and footer leave (`flex_grow: 1` from a zero
+/// basis), so the footer sits at the bottom edge however short the body
+/// is. No `max_height`: the surface's own height bounds it.
+fn modal_scroll_fill_sheet() -> Rc<StyleSheet> {
+    ModalScrollFillSheet::sheet()
+}
+
+stylesheet! {
+    ModalScrollFillSheet<()> {
+        base(_t) {
+            flex_grow: 1.0,
+            flex_shrink: 1.0,
+            flex_basis: Length::Px(0.0),
+            min_height: Length::Px(0.0),
+            flex_direction: FlexDirection::Column,
+        }
+    }
+}
+
 /// Fullscreen flex container that centers the card over the backdrop.
 fn center_container_sheet() -> Rc<StyleSheet> {
     ModalCenterSheet::sheet()
@@ -838,6 +980,40 @@ stylesheet! {
             height: Length::pct(100.0),
             overflow: Overflow::Visible,
         }
+    }
+}
+
+/// A full-screen surface's viewport-derived rules: fill the column, square
+/// and borderless, the safe-area insets as padding. The bottom inset
+/// collapses under the keyboard (there is no home indicator to clear
+/// there), and is stated even at zero: an unset padding leaves the native
+/// view's last one in place. Pure so it is testable without a backend.
+fn full_screen_surface_rules(insets: EdgeInsets, keyboard_h: f32) -> StyleRules {
+    let px = |v: f32| Some(Tokenized::Literal(Length::Px(v)));
+    StyleRules {
+        flex_grow: Some(Tokenized::Literal(1.0)),
+        flex_shrink: Some(Tokenized::Literal(1.0)),
+        width: Some(Tokenized::Literal(Length::pct(100.0))),
+        // The slot's 560 / 320 caps are a card's; a screen has neither.
+        max_width: Some(Tokenized::Literal(Length::pct(100.0))),
+        min_width: px(0.0),
+        min_height: px(0.0),
+        overflow: Some(Overflow::Hidden),
+        padding_top: px(insets.top),
+        padding_right: px(insets.right),
+        padding_bottom: px((insets.bottom - keyboard_h).max(0.0)),
+        padding_left: px(insets.left),
+        border_top_left_radius: px(0.0),
+        border_top_right_radius: px(0.0),
+        border_bottom_left_radius: px(0.0),
+        border_bottom_right_radius: px(0.0),
+        border_top_width: Some(Tokenized::Literal(0.0)),
+        border_right_width: Some(Tokenized::Literal(0.0)),
+        border_bottom_width: Some(Tokenized::Literal(0.0)),
+        border_left_width: Some(Tokenized::Literal(0.0)),
+        // Re-enables hits under the avoider's `none`.
+        pointer_events: Some(PointerEvents::Auto),
+        ..Default::default()
     }
 }
 
@@ -973,11 +1149,15 @@ fn build_overlay(
     // Scope-adopted by the presence-mounted subtree: freed when presence
     // unmounts after exit. No `mem::forget`.
     let is_sheet = matches!(presentation, ModalPresentation::Sheet);
+    // A full-screen surface has no scrim: the layer stays in the tree (one
+    // structure for every presentation) but is never faded up, and the
+    // opaque surface covers its tap target.
+    let scrim_to = if fills_viewport(presentation) { 0.0 } else { 1.0 };
     let viewport_for_exit = viewport_size();
     effect!({
         let is_open = open.get();
         if is_open {
-            bd_opacity.animate(TweenTo::new(1.0, Duration::from_millis(ENTER_MS)).ease_out());
+            bd_opacity.animate(TweenTo::new(scrim_to, Duration::from_millis(ENTER_MS)).ease_out());
             card_opacity.animate(TweenTo::new(1.0, Duration::from_millis(ENTER_MS)).ease_out());
             card_slide.animate(TweenTo::new(0.0, Duration::from_millis(ENTER_MS)).ease_out());
         } else if is_sheet {
@@ -1154,6 +1334,9 @@ fn assemble_overlay(
         // way everything else on the platform does.
         .always_bounce(false)
         .with_style(move || {
+            if fills_viewport(presentation) {
+                return StyleApplication::new(modal_scroll_fill_sheet());
+            }
             // Cap to the SAFE height: subtract the top + bottom safe-area
             // insets so a maximally-tall modal can't grow under the notch /
             // Dynamic Island / home indicator (the centering container also
@@ -1197,6 +1380,9 @@ fn assemble_overlay(
             // vertical safe-area insets) so the card fits inside the notch /
             // home-indicator-free region. Mirrors the scroller's height cap.
             let insets = safe_area_insets().get();
+            if fills_viewport(presentation) {
+                return full_screen_surface_rules(insets, runtime_core::keyboard_inset().get().height);
+            }
             let max_h = modal_max_height(presentation, modal_room(presentation, vp.height), top_offset_for_surface.get());
             // A card is width-capped and centered; a sheet takes the
             // viewport's width up to the surface slot's `max_width`, centered
@@ -1206,7 +1392,7 @@ fn assemble_overlay(
                     desired,
                     vp.width - insets.left - insets.right,
                 )),
-                ModalPresentation::Sheet => Length::pct(100.0),
+                ModalPresentation::Sheet | ModalPresentation::FullScreen => Length::pct(100.0),
             };
             // A sheet meets the bottom edge, so its lower corners are square
             // and its background runs UNDER the home indicator while its
@@ -1215,7 +1401,7 @@ fn assemble_overlay(
             let (bottom_radius, pad_bottom) = match presentation {
                 ModalPresentation::Centered | ModalPresentation::Top => (None, 0.0),
                 // Under the keyboard there is no home indicator to clear.
-                ModalPresentation::Sheet => (
+                ModalPresentation::Sheet | ModalPresentation::FullScreen => (
                     Some(Tokenized::Literal(Length::Px(0.0))),
                     (insets.bottom - runtime_core::keyboard_inset().get().height).max(0.0),
                 ),
@@ -1230,7 +1416,7 @@ fn assemble_overlay(
             // phone-width sheet centered at the bottom of a tablet.
             let max_width = match presentation {
                 ModalPresentation::Centered | ModalPresentation::Top => Some(Tokenized::Literal(width.clone())),
-                ModalPresentation::Sheet => None,
+                ModalPresentation::Sheet | ModalPresentation::FullScreen => None,
             };
             StyleRules {
                 width: Some(Tokenized::Literal(width)),
@@ -1275,8 +1461,9 @@ fn assemble_overlay(
     // `view` (`ViewHandle`), driven by `card_opacity`/`card_slide` (bound +
     // animated by the effect above). Its static `opacity: 0` base
     // (`card_anim_sheet`) keeps the first painted frame invisible, flicker-free.
+    let fills = fills_viewport(presentation);
     let anim_view = runtime_core::view(vec![surface])
-        .with_style(StyleApplication::new(card_anim_sheet()))
+        .with_style(StyleApplication::new(if fills { card_anim_fill_sheet() } else { card_anim_sheet() }))
         .bind(surface_ref)
         .into_element();
 
@@ -1284,7 +1471,7 @@ fn assemble_overlay(
     // web (see `card_layer_sheet`). It takes no taps (it inherits the
     // avoider's `none`); the surface does.
     let card = runtime_core::view(vec![anim_view])
-        .with_style(StyleApplication::new(card_layer_sheet()))
+        .with_style(StyleApplication::new(if fills { card_layer_fill_sheet() } else { card_layer_sheet() }))
         .into_element();
     // Keep the card clear of the soft keyboard (a form in a modal). A portal
     // mounts outside the app root, so an app-level `keyboard_avoiding_view`
@@ -1292,9 +1479,20 @@ fn assemble_overlay(
     // only: it lifts by just what the card itself overlaps (a centered card a
     // little, a bottom sheet by the keyboard's height), nothing re-lays out,
     // and the dimming backdrop stays put.
+    //
+    // A full-screen surface takes `Padding` instead: lifted by the
+    // keyboard's height, its header would leave the top of the screen.
+    // Padded, the avoider's content area ends at the keyboard, the
+    // scroller between header and footer gives up the height, and the
+    // footer sits on the keyboard.
+    let (avoid, avoider_sheet) = if fills {
+        (runtime_core::KeyboardAvoidBehavior::Padding, card_avoider_fill_sheet())
+    } else {
+        (runtime_core::KeyboardAvoidBehavior::Translate, card_avoider_sheet())
+    };
     let card = runtime_core::keyboard_avoiding_view(vec![card])
-        .behavior(runtime_core::KeyboardAvoidBehavior::Translate)
-        .with_style(StyleApplication::new(card_avoider_sheet()))
+        .behavior(avoid)
+        .with_style(StyleApplication::new(avoider_sheet))
         .into_element();
 
     // One fullscreen portal: backdrop (behind) + card as siblings in a
@@ -1525,19 +1723,19 @@ mod tests {
     });
     }
 
-    /// The card layer: a `Translate` keyboard avoider (a portal's content is
-    /// outside any app-level avoider) wrapping the card. Returns the
-    /// classified inner layer.
+    /// The card layer: a keyboard avoider (a portal's content is outside
+    /// any app-level avoider) wrapping the card. Returns the classified
+    /// inner layer; `avoider_behavior` pins which avoidance each
+    /// presentation takes.
     fn card_layer(layer: Element) -> P {
+        avoider(layer).1
+    }
+
+    fn avoider(layer: Element) -> (runtime_core::KeyboardAvoidBehavior, P) {
         match classify(layer) {
             P::View { keyboard_avoid: Some(avoid), mut children, .. } => {
-                assert_eq!(
-                    avoid.behavior,
-                    runtime_core::KeyboardAvoidBehavior::Translate,
-                    "the card lifts clear of the keyboard without re-laying out"
-                );
                 assert_eq!(children.len(), 1, "the avoider wraps exactly the card");
-                classify(children.remove(0))
+                (avoid.behavior, classify(children.remove(0)))
             }
             _ => panic!(
                 "card layer must be a keyboard_avoiding_view around the card, \
@@ -1615,6 +1813,12 @@ mod tests {
                 ("center", center_container_sheet()),
                 ("top", top_container_sheet()),
                 ("sheet_container", sheet_container_sheet()),
+                ("full_screen_container", full_screen_container_sheet()),
+                ("card_avoider", card_avoider_sheet()),
+                ("card_avoider_fill", card_avoider_fill_sheet()),
+                ("card_layer_fill", card_layer_fill_sheet()),
+                ("card_anim_fill", card_anim_fill_sheet()),
+                ("scroll_fill", modal_scroll_fill_sheet()),
             ] {
                 assert!(
                     StyleApplication::new(sheet).preminted_class_list().is_some(),
@@ -1811,7 +2015,9 @@ mod tests {
                 center_container_sheet(),
                 top_container_sheet(),
                 sheet_container_sheet(),
+                full_screen_container_sheet(),
                 card_avoider_sheet(),
+                card_avoider_fill_sheet(),
             ] {
                 let rules = resolve_style(&StyleApplication::new(sheet));
                 assert_eq!(rules.overflow, Some(Overflow::Visible));
@@ -1998,9 +2204,12 @@ mod tests {
     #[test]
     fn regression_modal_footer_outside_scroller() {
         with_test_world(|| {
-            for presentation in
-                [ModalPresentation::Centered, ModalPresentation::Top, ModalPresentation::Sheet]
-            {
+            for presentation in [
+                ModalPresentation::Centered,
+                ModalPresentation::Top,
+                ModalPresentation::Sheet,
+                ModalPresentation::FullScreen,
+            ] {
                 let mut kids = surface_children(sectioned_portal(
                     presentation,
                     &ModalSlotStyles::default(),
@@ -2591,6 +2800,172 @@ mod tests {
                 rules.max_height.as_ref().map(|t| t.resolve()),
                 Some(Length::Px(1000.0 - offset - MODAL_EDGE_MARGIN))
             );
+        });
+    }
+
+    fn portal_for(presentation: ModalPresentation) -> Element {
+        assemble_overlay(
+            ModalParts::body(runtime_core::text("hi").into_element()),
+            Ref::new(),
+            Ref::new(),
+            None,
+            DEFAULT_MODAL_WIDTH,
+            presentation,
+            Reactive::Static(None),
+            None,
+            &ModalSlotStyles::default(),
+        )
+    }
+
+    /// Walk `[container] → [backdrop, card]` and return the avoider's
+    /// behaviour.
+    fn avoider_behavior(portal: Element) -> runtime_core::KeyboardAvoidBehavior {
+        let mut portal_children = match classify(portal) {
+            P::Portal { children, .. } => children,
+            _ => panic!("assemble_overlay should build a Portal"),
+        };
+        let mut layers = match classify(portal_children.remove(0)) {
+            P::View { children, .. } => children,
+            _ => panic!("portal child should be the placement container"),
+        };
+        assert_eq!(layers.len(), 2, "container holds [backdrop, card] in every presentation");
+        avoider(layers.remove(1)).0
+    }
+
+    /// The cards and the sheet LIFT clear of the keyboard without
+    /// re-laying out; a full-screen surface must SHRINK instead. Lifted by
+    /// the keyboard's height, a surface as tall as the screen would carry
+    /// its header and title off the top (LumiTask #434's keyboard half).
+    #[test]
+    fn regression_full_screen_shrinks_for_the_keyboard_instead_of_lifting() {
+        with_test_world(|| {
+            install_idea_theme(light_theme());
+            for presentation in [ModalPresentation::Centered, ModalPresentation::Top, ModalPresentation::Sheet] {
+                assert_eq!(
+                    avoider_behavior(portal_for(presentation)),
+                    runtime_core::KeyboardAvoidBehavior::Translate,
+                    "{presentation:?} lifts clear of the keyboard without re-laying out"
+                );
+            }
+            assert_eq!(
+                avoider_behavior(portal_for(ModalPresentation::FullScreen)),
+                runtime_core::KeyboardAvoidBehavior::Padding,
+                "a full-screen surface ends at the keyboard; lifting it would push its header off screen"
+            );
+        });
+    }
+
+    /// LumiTask #434: a full-screen surface fills the viewport whatever its
+    /// content: full width with no card caps (the slot's 560 max and 320
+    /// min), grown along the column rather than capped at a height, square
+    /// and borderless.
+    #[test]
+    fn full_screen_surface_fills_the_viewport_with_no_card_frame() {
+        with_test_world(|| {
+            install_idea_theme(light_theme());
+            runtime_core::viewport_size().set(runtime_core::ViewportSize { width: 390.0, height: 844.0 });
+            idea_theme::testing::commit();
+            let rules = surface_rules(portal_for(ModalPresentation::FullScreen));
+            let len = |l: &Option<Tokenized<Length>>| l.as_ref().map(|t| t.resolve());
+            assert_eq!(len(&rules.width), Some(Length::pct(100.0)));
+            assert_eq!(len(&rules.max_width), Some(Length::pct(100.0)), "the card's 560 cap is lifted");
+            assert_eq!(len(&rules.min_width), Some(Length::Px(0.0)), "the card's 320 floor is lifted");
+            assert_eq!(len(&rules.max_height), None, "the surface fills, it is not capped");
+            assert_eq!(rules.flex_grow.as_ref().map(|t| t.resolve()), Some(1.0));
+            for corner in [
+                &rules.border_top_left_radius,
+                &rules.border_top_right_radius,
+                &rules.border_bottom_left_radius,
+                &rules.border_bottom_right_radius,
+            ] {
+                assert_eq!(len(corner), Some(Length::Px(0.0)), "a screen has square corners");
+            }
+            for side in [
+                &rules.border_top_width,
+                &rules.border_right_width,
+                &rules.border_bottom_width,
+                &rules.border_left_width,
+            ] {
+                assert_eq!(side.as_ref().map(|t| t.resolve()), Some(0.0), "and no border");
+            }
+        });
+    }
+
+    /// The safe-area insets are the surface's padding (its background runs
+    /// under the notch and home indicator, its content stops short of
+    /// them), and the placement container adds none of its own. Under the
+    /// keyboard the bottom inset collapses, stated as zero.
+    #[test]
+    fn full_screen_takes_the_safe_area_as_its_own_padding() {
+        with_test_world(|| {
+            let insets = EdgeInsets { top: 47.0, right: 0.0, bottom: 34.0, left: 0.0 };
+            let px = |l: &Option<Tokenized<Length>>| match l.as_ref().map(|t| t.resolve()) {
+                Some(Length::Px(v)) => v,
+                other => panic!("expected px, got {other:?}"),
+            };
+
+            let rules = full_screen_surface_rules(insets, 0.0);
+            assert_eq!(px(&rules.padding_top), 47.0);
+            assert_eq!(px(&rules.padding_bottom), 34.0);
+            assert_eq!(px(&rules.padding_left), 0.0);
+            assert_eq!(px(&rules.padding_right), 0.0);
+
+            let under_keyboard = full_screen_surface_rules(insets, 300.0);
+            assert_eq!(px(&under_keyboard.padding_bottom), 0.0, "no home indicator to clear under the keyboard");
+            assert_eq!(px(&under_keyboard.padding_top), 47.0);
+
+            let inline = resolve_style(&placement_container_style(ModalPresentation::FullScreen, insets, 0.0, None));
+            for side in [&inline.padding_top, &inline.padding_right, &inline.padding_bottom, &inline.padding_left] {
+                assert_eq!(px(side), 0.0, "the surface carries the insets, not the container");
+            }
+        });
+    }
+
+    /// The footer sits at the bottom edge however short the body is: the
+    /// scroller between header and footer GROWS into the height, where a
+    /// card's scroller hugs its content up to a cap.
+    #[test]
+    fn full_screen_scroller_grows_to_pin_the_footer_to_the_bottom() {
+        with_test_world(|| {
+            install_idea_theme(light_theme());
+            let mut kids = surface_children(sectioned_portal(ModalPresentation::FullScreen, &ModalSlotStyles::default()));
+            assert_eq!(kids.len(), 3);
+            kids.pop();
+            let scroller = kids.pop().unwrap();
+            let style = match classify(scroller) {
+                P::ScrollView { style: Some(style), .. } => style,
+                _ => panic!("the middle child is a styled scroller"),
+            };
+            #[cfg(not(idealyst_premint))]
+            {
+                let rules = style.resolve();
+                assert_eq!(rules.flex_grow.as_ref().map(|t| t.resolve()), Some(1.0));
+                assert_eq!(rules.flex_basis.as_ref().map(|t| t.resolve()), Some(Length::Px(0.0)));
+                assert_eq!(rules.max_height.as_ref().map(|t| t.resolve()), None);
+            }
+            #[cfg(idealyst_premint)]
+            drop(style);
+        });
+    }
+
+    #[test]
+    fn full_screen_cap_is_the_whole_safe_height() {
+        with_test_world(|| {
+            assert_eq!(modal_max_height(ModalPresentation::FullScreen, 763.0, None), 763.0);
+        });
+    }
+
+    /// No scrim over a screen, and it arrives from below like a sheet but
+    /// leaves at a card's pace (it fades where it stands).
+    #[test]
+    fn full_screen_motion_rises_in_and_fades_out() {
+        with_test_world(|| {
+            assert!(fills_viewport(ModalPresentation::FullScreen));
+            for p in [ModalPresentation::Centered, ModalPresentation::Top, ModalPresentation::Sheet] {
+                assert!(!fills_viewport(p), "{p:?} hugs its content");
+            }
+            assert_eq!(enter_slide_px(ModalPresentation::FullScreen), SHEET_SLIDE_PX);
+            assert_eq!(exit_hold_ms(ModalPresentation::FullScreen), EXIT_MS);
         });
     }
 }

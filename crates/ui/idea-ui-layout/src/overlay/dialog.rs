@@ -19,6 +19,39 @@ use crate::{OptionalSlot, Slot};
 /// A [`Dialog`]'s card width where the window has room.
 pub const DIALOG_WIDTH: f32 = 520.0;
 
+/// What a [`Dialog`] becomes on a phone. From `Sm` up it is the
+/// top-anchored card either way; this picks only the phone form, so the
+/// choice lives in the kit and a screen never branches on the width.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Default, IdealystSchema, runtime_core::Remote, runtime_core::PropControl)]
+pub enum DialogPhone {
+    /// A bottom sheet rising from the bottom edge, leaving a strip of the
+    /// page above it. The default: a short form, a confirmation.
+    #[default]
+    Sheet,
+    /// The whole screen: the title and its ✕ (and back arrow) at the top,
+    /// the body scrolling in all the height between, and the verbs at the
+    /// bottom edge, sitting on the keyboard while it is up. For a long or
+    /// multi-step form that a sheet's height would cramp.
+    FullScreen,
+}
+
+impl DialogPhone {
+    /// The `Modal` presentation for this phone form.
+    fn presentation(self) -> ModalPresentation {
+        match self {
+            DialogPhone::Sheet => ModalPresentation::Sheet,
+            DialogPhone::FullScreen => ModalPresentation::FullScreen,
+        }
+    }
+}
+
+/// The presentation a [`Dialog`] opens with: `phone`'s form on a phone, the
+/// top-anchored card from `Sm`. TRACKED on the width, and on `phone` when it
+/// is live.
+pub(crate) fn dialog_presentation_for(phone: Reactive<DialogPhone>) -> Reactive<ModalPresentation> {
+    rx!(if sheet_serves() { phone.get().presentation() } else { ModalPresentation::Top })
+}
+
 #[runtime_core::props]
 #[derive(IdealystSchema)]
 pub struct DialogProps {
@@ -48,6 +81,10 @@ pub struct DialogProps {
     /// The card's width where the window has room.
     #[prop(static)]
     pub width: f32,
+    /// What the dialog is on a phone: a bottom sheet (the default) or the
+    /// whole screen. From `Sm` up it is the card either way. Read when the
+    /// dialog opens.
+    pub phone: DialogPhone,
 }
 
 impl Default for DialogProps {
@@ -61,6 +98,7 @@ impl Default for DialogProps {
             body: Slot::default(),
             footer: OptionalSlot::default(),
             width: DIALOG_WIDTH,
+            phone: Reactive::Static(DialogPhone::Sheet),
         }
     }
 }
@@ -69,15 +107,18 @@ impl Default for DialogProps {
 /// the foot, and only the body between them scrolling (rule `dialogs`).
 /// Content-sized below the modal's cap, so a short form is a short card.
 ///
-/// A bottom sheet on a phone. From `Sm` a TOP-anchored card rather than
-/// a centred one: a form that grows as it is filled would re-centre on
-/// every change and move the field being typed in; anchored at the top
-/// it grows downward and nothing above moves.
+/// A bottom sheet on a phone, or with `phone = DialogPhone::FullScreen`
+/// the whole screen: the header at the top, the body scrolling, the verbs
+/// at the bottom edge. From `Sm` a TOP-anchored card rather than a centred
+/// one: a form that grows as it is filled would re-centre on every change
+/// and move the field being typed in; anchored at the top it grows
+/// downward and nothing above moves.
 ///
 /// ```ignore
 /// Dialog(
 ///     open = open,
 ///     title = "Edit check-in".to_string(),
+///     phone = DialogPhone::FullScreen,
 ///     on_close = dismiss.clone(),
 ///     body = move || ui! { FieldGrid(columns = 2_usize) { … } },
 ///     footer = move || ui! {
@@ -144,7 +185,7 @@ pub fn Dialog(props: &DialogProps) -> Element {
     ui! {
         Modal(
             open = open,
-            presentation = rx!(if sheet_serves() { ModalPresentation::Sheet } else { ModalPresentation::Top }),
+            presentation = dialog_presentation_for(props.phone.clone()),
             on_dismiss = Some(dismiss.clone()),
             width = props.width,
             styles = section_bleed(),

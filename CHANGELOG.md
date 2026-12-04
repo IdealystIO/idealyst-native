@@ -1567,6 +1567,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   document and every field it prints; it replaces mounting the pane a second time over the canvas.
   `layout-demo` shows it on its Document screen.
 
+- **A dialog can take the whole phone screen** (`idea-ui` minor, `idea-ui-layout` minor).
+  `ModalPresentation::FullScreen` fills the viewport with no scrim, no corner radius and no
+  border; the safe-area insets are the surface's padding, the `header` sits at the top, the
+  `footer` on the bottom edge, and `content` scrolls in all the height between. The keyboard
+  shrinks it (a `Padding` avoider) rather than lifting it, so the header stays on screen and the
+  footer sits on the keyboard. idea-ui-layout's `Dialog` takes `phone = DialogPhone::FullScreen`
+  for it: below `Sm` the whole screen with the title, ✕ and back arrow at the top and the verbs at
+  the foot, and from `Sm` the top-anchored card as before. The default, `DialogPhone::Sheet`,
+  keeps the bottom sheet. For a long or multi-step form; `layout-demo` shows it on its Overlays
+  screen ("Crew report").
+
 - **`Table` has a spreadsheet-style current cell** (`idea-ui` minor, `table` minor).
   `Table(cells = Some(TableCells::new(current)))` makes a press select a body cell (a ring, no
   editor) and a second press, Enter, F2 or typing open the column's editor, typing replacing the

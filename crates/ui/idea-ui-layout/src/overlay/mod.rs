@@ -13,7 +13,7 @@
 //! | anchored menu | action sheet | [`ActionMenu`], [`ActionMenuSurface`] |
 //! | anchored popover | bottom sheet | [`AdaptivePopover`] |
 //! | menu with submenus | sheet whose rows push panes | [`DrillSheet`] |
-//! | top-anchored dialog card | bottom sheet | [`Dialog`] |
+//! | top-anchored dialog card | bottom sheet, or the whole screen (`phone`) | [`Dialog`] |
 //!
 //! Same content and handlers either way; only the surface changes, and
 //! [`sheet_serves`] is the one switch that says which.
@@ -43,7 +43,7 @@ mod rows;
 pub use action_menu::{ActionMenu, ActionMenuProps, ActionMenuSurface, ActionMenuSurfaceProps};
 pub(crate) use action_menu::{VerbPress, VerbTrigger};
 pub use adaptive_popover::{AdaptivePopover, AdaptivePopoverProps};
-pub use dialog::{Dialog, DialogProps, DIALOG_WIDTH};
+pub use dialog::{Dialog, DialogPhone, DialogProps, DIALOG_WIDTH};
 pub use dialog_footer::{DialogFooter, DialogFooterProps};
 pub use drill_sheet::{DrillCx, DrillSheet, DrillSheetProps};
 pub use rows::{
@@ -201,6 +201,50 @@ mod tests {
                     "presentation and block disagree at {px}",
                 );
             }
+        });
+    }
+
+    /// LumiTask #434: `Dialog`'s `phone` picks only the phone form. Full
+    /// screen on a phone, the top-anchored card from `Sm` up, at every width
+    /// and back again, so a screen never has to branch on the breakpoint.
+    #[test]
+    fn a_full_screen_dialog_fills_a_phone_and_stays_a_card_from_sm() {
+        idea_theme::testing::with_test_world(|| {
+            let full = dialog::dialog_presentation_for(Reactive::Static(DialogPhone::FullScreen));
+            let sheet = dialog::dialog_presentation_for(Reactive::Static(DialogPhone::Sheet));
+            for px in [320.0, 390.0, 639.0] {
+                at_width(px);
+                assert_eq!(full.get(), ModalPresentation::FullScreen, "full screen at {px}");
+                assert_eq!(sheet.get(), ModalPresentation::Sheet, "the default stays a sheet at {px}");
+            }
+            for px in [640.0, 820.0, 1440.0] {
+                at_width(px);
+                assert_eq!(full.get(), ModalPresentation::Top, "a card at {px}");
+                assert_eq!(sheet.get(), ModalPresentation::Top, "a card at {px}");
+            }
+            at_width(390.0);
+            assert_eq!(full.get(), ModalPresentation::FullScreen, "live, not a mount-time snapshot");
+        });
+    }
+
+    /// A live `phone` is followed too.
+    #[test]
+    fn a_dialogs_phone_form_follows_a_live_choice() {
+        idea_theme::testing::with_test_world(|| {
+            let choice = runtime_core::signal(DialogPhone::Sheet);
+            let presentation = dialog::dialog_presentation_for(choice.into());
+            at_width(390.0);
+            assert_eq!(presentation.get(), ModalPresentation::Sheet);
+            choice.set(DialogPhone::FullScreen);
+            idea_theme::testing::commit();
+            assert_eq!(presentation.get(), ModalPresentation::FullScreen);
+        });
+    }
+
+    #[test]
+    fn a_dialog_is_a_sheet_on_a_phone_unless_asked() {
+        idea_theme::testing::with_test_world(|| {
+            assert_eq!(DialogProps::default().phone.get(), DialogPhone::Sheet);
         });
     }
 

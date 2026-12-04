@@ -77,6 +77,7 @@ breakpoint table, so two parts of the screen flip at different widths.
 | Sections of the app (tool/admin, any count) | drawer behind a menu button | pinned sidebar | `app_shell_sidebar` |
 | List → detail | push the detail; Back pops | list pane beside detail pane; selecting replaces | `list_detail_adaptive` |
 | Confirm / short task | bottom sheet (`ModalPresentation::Sheet`, < `Md`) | centered dialog | `settings_form` |
+| Long or multi-step form | the whole screen (`ModalPresentation::FullScreen`; idea-ui-layout `Dialog(phone = DialogPhone::FullScreen)`) | dialog card | — |
 | Filters, row actions | bottom sheet | anchored `Popover` / `Menu` | — |
 | Data grid | `TableCards` (a card per row, or `CardPresentation::Hairline` for one line per record) | `Table` | — |
 | Page actions | wrap under the title; overflow into a menu | inline, right-aligned | `page_layout` |
@@ -112,6 +113,12 @@ confirmations, filters, pickers, row actions → `Modal(presentation = Sheet)`.
 On wide screens the same content is a centered dialog (blocking decisions)
 or an anchored `Popover`/`Menu` (non-blocking choices next to their
 trigger). Drive `presentation` with `rx!` so it's one component.
+
+A long or multi-step form is the exception: a sheet stops short of the
+top and leaves it too little room. It takes the whole phone screen
+(`ModalPresentation::FullScreen`: title and ✕ at the top, the body
+scrolling, the verbs on the bottom edge and on the keyboard while it is
+up) and is the same dialog card from `Sm` up.
 
 ## Reflow rules
 

@@ -522,7 +522,7 @@ a phone. Same content and handlers; only the surface changes.
 |---|---|---|
 | anchored menu | action sheet | `ActionMenu`, `ActionMenuSurface` |
 | popover | titled bottom sheet | `AdaptivePopover` |
-| top-anchored dialog card | bottom sheet | `Dialog` |
+| top-anchored dialog card | bottom sheet, or the whole screen | `Dialog` |
 
 Mount each one once, ungated, and drive its `open` signal. Do not wrap
 them in `if open.get() { … }`: the sheet form has to stay mounted to play
@@ -567,6 +567,11 @@ Dialog(
   run on each open.
 - Each button in a `DialogFooter` passes `block = dialog_block()`, which
   makes it full-width in the sheet and label-wide in the card.
+- A long or multi-step form passes `phone = DialogPhone::FullScreen`: on a
+  phone it takes the whole screen, with the title and ✕ (and back arrow)
+  at the top, the body scrolling, and the footer on the bottom edge,
+  sitting on the keyboard while it is up. From `Sm` it is the card as
+  before. Never pick the form from the width yourself.
 - `ActionMenuSurface` is the menu without its trigger, for a right-click
   or a long press.
 - `ActionMenu`'s ⋮ opens as the pointer goes down with a mouse, trackpad

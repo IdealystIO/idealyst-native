@@ -56,5 +56,6 @@ On a phone that header draws the title, a pencil button and one ⋮ that
 opens an action sheet (a verb the phone needs at hand, such as Search,
 can stay beside the pencil as its glyph with `.keep_on_phone()`); the two `LabelValue` rows stack their labels over
 their values; the field grid is one column; and `EditWorkerDialog`,
-built on `Dialog`, rises as a bottom sheet. None of it is written in the
+built on `Dialog`, rises as a bottom sheet (or takes the whole screen,
+with `phone = DialogPhone::FullScreen`). None of it is written in the
 screen.
