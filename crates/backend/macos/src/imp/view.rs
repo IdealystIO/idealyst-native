@@ -3061,6 +3061,43 @@ pub(crate) fn holds_keyboard_focus(view: &NSView) -> bool {
     }
 }
 
+/// Hand first responder back to the window when it is `container` or a
+/// view inside it. An `NSTextField` being typed into counts through the
+/// window's field editor, which AppKit inserts inside the field and whose
+/// delegate is the field. Used when a portal hides because its screen went
+/// behind (`PortalOps::portal_focus_release`).
+pub(crate) fn resign_focus_within(container: &NSView) {
+    unsafe {
+        let window: *mut AnyObject = msg_send![container, window];
+        if window.is_null() {
+            return;
+        }
+        let first: *mut AnyObject = msg_send![window, firstResponder];
+        if first.is_null() {
+            return;
+        }
+        let first_is_view: bool = msg_send![first, isKindOfClass: objc2::class!(NSView)];
+        if !first_is_view {
+            return;
+        }
+        let mut inside: bool = msg_send![first, isDescendantOf: container];
+        if !inside {
+            let is_text_view: bool = msg_send![first, isKindOfClass: objc2::class!(NSTextView)];
+            if is_text_view {
+                let is_field_editor: bool = msg_send![first, isFieldEditor];
+                let delegate: *mut AnyObject = msg_send![first, delegate];
+                if is_field_editor && !delegate.is_null() {
+                    let delegate_is_view: bool = msg_send![delegate, isKindOfClass: objc2::class!(NSView)];
+                    inside = delegate_is_view && msg_send![delegate, isDescendantOf: container];
+                }
+            }
+        }
+        if inside {
+            let _: bool = msg_send![window, makeFirstResponder: std::ptr::null_mut::<AnyObject>()];
+        }
+    }
+}
+
 /// If `view` is focused ([`holds_keyboard_focus`]), hand first responder
 /// back to the window. Used by `set_disabled`: AppKit does not drop focus
 /// from a control that goes inert under the user, so a field disabled

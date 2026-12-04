@@ -20,7 +20,7 @@ use runtime_shared::primitives::navigator::{QueryParams, Route, RouteParams, Scr
 use runtime_shared::primitives::portal::{PortalTarget, ViewportPlacement};
 use runtime_shared::{AppKeyEvent, KeyOutcome, KeyPhase};
 use runtime_scene::realize;
-use runtime_vocabulary::builders::{portal, stack_navigator, swap_navigator, text, view};
+use runtime_vocabulary::builders::{portal, stack_navigator, swap_navigator, text, text_input, view};
 use runtime_vocabulary::glue::on_key;
 use runtime_vocabulary::prims::{NavHandle, ScreenNav};
 use runtime_world::inject;
@@ -367,5 +367,77 @@ fn regression_a_nested_screen_is_hidden_with_the_screen_around_it() {
         handle.select(&OUTER_A, ());
         world.flush();
         assert!(inner.is_shown());
+    });
+}
+
+/// A field in a kept screen's dialog gives up keyboard focus when its
+/// screen goes behind, before the dialog hides (LumiTask #84: a `p` typed
+/// right after navigating landed in a hidden dialog's title field).
+/// Focus is not given back when the screen returns.
+#[test]
+fn regression_a_focused_field_in_a_kept_screens_portal_blurs_when_its_screen_goes_behind() {
+    let h = harness();
+    let world = h.world.clone();
+    world.enter(|| {
+        // Each detail screen's field's focus notifications, by item id.
+        let focus_events: Rc<RefCell<Vec<(u32, bool)>>> = Rc::default();
+        let handle_slot: Rc<RefCell<Option<NavHandle>>> = Rc::default();
+        let element = {
+            let focus_events = focus_events.clone();
+            let handle_slot = handle_slot.clone();
+            swap_navigator(&INBOX)
+                .screen(INBOX, |_| text().content("inbox").build())
+                .screen(DETAIL, move |ItemId(id)| {
+                    let focus_events = focus_events.clone();
+                    view()
+                        .child(
+                            portal(PortalTarget::Viewport(ViewportPlacement::Center))
+                                .child(
+                                    text_input()
+                                        .on_focus(move |f| focus_events.borrow_mut().push((id, f)))
+                                        .build(),
+                                )
+                                .build(),
+                        )
+                        .build()
+                })
+                .on_handle(move |handle| *handle_slot.borrow_mut() = Some(handle))
+                .build()
+        };
+        let _realized = realize(&h.backend, &h.registry, element);
+        let handle = handle_slot.borrow_mut().take().expect("handle at mount");
+        handle.select(&DETAIL, ItemId(1));
+        world.flush();
+
+        // The user clicks into item 1's field.
+        let (field, focus) = {
+            let handlers = h.shared.focus_handlers.borrow();
+            assert_eq!(handlers.len(), 1, "item 1's field is the only one");
+            handlers[0].clone()
+        };
+        h.shared.toolkit_focus.borrow_mut().insert(field, true);
+        focus(true);
+        world.flush();
+        h.take_log();
+
+        handle.select(&DETAIL, ItemId(2));
+        world.flush();
+        assert_eq!(
+            h.shared.toolkit_focus.borrow().get(&field),
+            Some(&false),
+            "item 1's field no longer holds focus"
+        );
+        assert_eq!(*focus_events.borrow(), [(1, true), (1, false)], "its blur ran");
+        let log = h.take_log();
+        let released = log.iter().position(|op| op.starts_with("portal_focus_release"));
+        let hidden = log.iter().position(|op| op.starts_with("set_portal_hidden") && op.ends_with(" true"));
+        assert!(
+            matches!((released, hidden), (Some(r), Some(h)) if r < h),
+            "focus is released, then the portal hides: {log:?}"
+        );
+
+        handle.select(&DETAIL, ItemId(1));
+        world.flush();
+        assert_eq!(*focus_events.borrow(), [(1, true), (1, false)], "focus stays released on return");
     });
 }

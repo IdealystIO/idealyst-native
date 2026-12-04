@@ -1636,6 +1636,41 @@ impl caps::PortalOps for HostMock {
             format!("set_portal_hidden n{node} {hidden}"),
         );
     }
+
+    /// Focus is what a test put in `toolkit_focus`: the release clears
+    /// every focused node in the portal's subtree and fires its text-input
+    /// focus handlers with `false`, as a toolkit's blur would. Logs
+    /// `portal_focus_release n<portal> n<field>` per node released.
+    fn portal_focus_release(&self, node: &Node) -> Option<Box<dyn FnOnce()>> {
+        let (shared, portal) = (self.s.clone(), *node);
+        Some(Box::new(move || {
+            let mut subtree = vec![portal];
+            let mut released = Vec::new();
+            while let Some(n) = subtree.pop() {
+                if shared.toolkit_focus.borrow().get(&n) == Some(&true) {
+                    released.push(n);
+                }
+                subtree.extend(shared.children.borrow().get(&n).into_iter().flatten().copied());
+            }
+            for field in released {
+                shared.toolkit_focus.borrow_mut().insert(field, false);
+                shared.rec(
+                    "portal_focus_release",
+                    format!("portal_focus_release n{portal} n{field}"),
+                );
+                let handlers: Vec<_> = shared
+                    .focus_handlers
+                    .borrow()
+                    .iter()
+                    .filter(|(n, _)| *n == field)
+                    .map(|(_, h)| h.clone())
+                    .collect();
+                for handler in handlers {
+                    handler(false);
+                }
+            }
+        }))
+    }
 }
 
 impl caps::PresenceOps for HostMock {

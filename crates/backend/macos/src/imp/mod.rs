@@ -6296,6 +6296,14 @@ impl MacosBackend {
         let _: () = unsafe { msg_send![view, setHidden: hidden] };
     }
 
+    /// `PortalOps::portal_focus_release`: the window's first responder, if
+    /// it is inside the portal, resigns when the action runs.
+    pub(crate) fn portal_focus_release_impl(&self, node: &MacosNode) -> Box<dyn FnOnce()> {
+        let portal: Retained<NSView> =
+            unsafe { Retained::retain(node.as_view() as *const NSView as *mut NSView) }.expect("retain NSView");
+        Box::new(move || view::resign_focus_within(&portal))
+    }
+
     pub(crate) fn create_external_impl(
         &mut self,
         _type_id: std::any::TypeId,

@@ -1601,6 +1601,10 @@ mod ios_impl {
         fn release_portal(&mut self, node: &Self::Node) {
             IosBackend::release_portal_impl(self, node)
         }
+
+        fn portal_focus_release(&self, node: &Self::Node) -> Option<Box<dyn FnOnce()>> {
+            Some(IosBackend::portal_focus_release_impl(self, node))
+        }
     }
 
     impl caps::PresenceOps for IosBackend {

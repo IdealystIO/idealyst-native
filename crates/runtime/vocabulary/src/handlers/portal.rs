@@ -115,6 +115,22 @@ where
             // a nested navigator is hidden when the screen around it is.
             let hidden = !nav.is_shown();
             hidden_c.set(hidden);
+            if hidden {
+                // Hiding does not take keyboard focus from a field inside
+                // (a hidden HWND, a display:none input keep it), so keys
+                // typed on the screen now in front would go into it.
+                // Released before the hide: AppKit hands a hidden first
+                // responder's focus to its next key view, which can be a
+                // field on another screen. Not given back on return; the
+                // user clicks into the field again, as after any blur.
+                // Run outside the borrow (author blur handlers may borrow
+                // the backend) and untracked (they may read signals, which
+                // must not become this effect's dependencies).
+                let release = backend_c.borrow().portal_focus_release(&node_c);
+                if let Some(release) = release {
+                    runtime_world::untrack(release);
+                }
+            }
             backend_c.borrow_mut().set_portal_hidden(&node_c, hidden);
         });
     }

@@ -1673,6 +1673,10 @@ mod native {
         fn release_portal(&mut self, node: &Self::Node) {
             AndroidBackend::release_portal_impl(self, node)
         }
+
+        fn portal_focus_release(&self, node: &Self::Node) -> Option<Box<dyn FnOnce()>> {
+            Some(AndroidBackend::portal_focus_release_impl(self, node))
+        }
     }
 
     impl caps::PresenceOps for AndroidBackend {

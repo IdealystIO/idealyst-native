@@ -4168,6 +4168,21 @@ impl LinuxBackend {
         node.widget.set_visible(!hidden);
     }
 
+    /// `PortalOps::portal_focus_release`: when the window's focus widget is
+    /// inside the portal, focus moves to the window root (GTK's way of
+    /// dropping it, as the text-input blur does). A hidden GTK widget keeps
+    /// its window's focus, so keys typed after the hide would still go in.
+    fn portal_focus_release(&self, node: &LinuxNode) -> Box<dyn FnOnce()> {
+        let portal = node.widget.clone();
+        Box::new(move || {
+            let Some(root) = portal.root() else { return };
+            let Some(focus) = root.focus() else { return };
+            if focus == portal || focus.is_ancestor(&portal) {
+                root.set_focus(None::<&gtk4::Widget>);
+            }
+        })
+    }
+
 
 
 

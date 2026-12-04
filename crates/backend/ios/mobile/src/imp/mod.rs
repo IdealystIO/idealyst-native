@@ -4688,6 +4688,19 @@ impl IosBackend {
         self.retain_target(&delegate);
     }
 
+    /// `PortalOps::portal_focus_release`: `endEditing:` on the portal's
+    /// container resigns the first responder when it is inside it (and
+    /// dismisses the keyboard with it); with focus elsewhere it does
+    /// nothing. Forced, so a field's `textFieldShouldEndEditing:` can't
+    /// keep a field on a screen that went behind.
+    pub(crate) fn portal_focus_release_impl(&self, node: &IosNode) -> Box<dyn FnOnce()> {
+        let container: Retained<UIView> =
+            unsafe { Retained::retain(node.as_view() as *const UIView as *mut UIView) }.expect("a live view");
+        Box::new(move || {
+            let _: bool = unsafe { msg_send![&*container, endEditing: true] };
+        })
+    }
+
     pub(crate) fn release_portal_impl(&mut self, node: &IosNode) {
         let key = IosBackend::node_key(node);
         let Some(entry) = self.portal_instances.remove(&key) else {

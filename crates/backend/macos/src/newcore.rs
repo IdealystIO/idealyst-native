@@ -1491,6 +1491,10 @@ impl caps::PortalOps for MacosBackend {
     fn set_portal_hidden(&mut self, node: &Self::Node, hidden: bool) {
         MacosBackend::set_portal_hidden_impl(self, node, hidden)
     }
+
+    fn portal_focus_release(&self, node: &Self::Node) -> Option<Box<dyn FnOnce()>> {
+        Some(MacosBackend::portal_focus_release_impl(self, node))
+    }
 }
 
 impl caps::PresenceOps for MacosBackend {

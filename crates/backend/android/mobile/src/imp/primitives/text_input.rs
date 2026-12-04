@@ -481,6 +481,25 @@ pub(crate) fn blur_edit_text(node: &GlobalRef) {
     });
 }
 
+/// Blur the view inside `container` that holds focus (`findFocus`), the
+/// way [`blur_edit_text`] blurs a field: clear its focus and hide the soft
+/// keyboard. Does nothing when focus is outside `container`. Used when a
+/// portal hides because its screen went behind
+/// (`PortalOps::portal_focus_release`).
+pub(crate) fn blur_focus_within(container: &GlobalRef) {
+    let focused = with_env(|env| {
+        let focused = env
+            .call_method(container.as_obj(), "findFocus", "()Landroid/view/View;", &[])
+            .ok()
+            .and_then(|v| v.l().ok())
+            .filter(|v| !v.as_raw().is_null())?;
+        env.new_global_ref(&focused).ok()
+    });
+    if let Some(focused) = focused {
+        blur_edit_text(&focused);
+    }
+}
+
 fn select_all_edit_text(node: &GlobalRef) {
     with_env(|env| {
         let _ = env.call_method(node.as_obj(), "selectAll", "()V", &[]);

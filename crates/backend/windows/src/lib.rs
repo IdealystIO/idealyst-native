@@ -3741,6 +3741,41 @@ impl WindowsBackend {
         self.invalidate();
     }
 
+    /// `PortalOps::portal_focus_release`: when the focused HWND is one of
+    /// the portal subtree's native controls, focus goes to its parent, as
+    /// a field's blur does. `ShowWindow(SW_HIDE)` leaves a control holding
+    /// focus, so keys typed after the hide would still go into it. Painted
+    /// nodes are never focus targets on this backend, so the controls are
+    /// all there is to release.
+    fn portal_focus_release(&self, node: &WindowsNode) -> Box<dyn FnOnce()> {
+        let mut controls = Vec::new();
+        let mut stack = vec![node.id];
+        while let Some(id) = stack.pop() {
+            if let Some(hwnd) = self.nodes.get(&id).and_then(|meta| meta.hwnd()) {
+                controls.push(hwnd);
+            }
+            if let Some(kids) = self.children.get(&id) {
+                stack.extend(kids.iter().copied());
+            }
+        }
+        Box::new(move || {
+            use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
+            use windows::Win32::UI::WindowsAndMessaging::{GetParent, IsChild};
+            unsafe {
+                let focus = GetFocus();
+                if focus.is_invalid() {
+                    return;
+                }
+                let inside = controls.iter().any(|&c| c == focus || IsChild(c, focus).as_bool());
+                if inside {
+                    if let Ok(parent) = GetParent(focus) {
+                        let _ = SetFocus(Some(parent));
+                    }
+                }
+            }
+        })
+    }
+
 
     fn register_typeface(
         &mut self,

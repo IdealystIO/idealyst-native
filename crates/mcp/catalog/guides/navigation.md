@@ -144,7 +144,7 @@ nav.select_with_state(&BIDS, (), BidPage { page: "scope".into() });
 ```
 
 - **`active_query()` returns `None` while the screen is not on show**, so a kept-alive screen doesn't react to a sibling's query, even one of the same route (`/items/1` behind `/items/2`).
-- **`ScreenNav::is_shown()` says whether this screen is the one on show**: its navigator's active screen, inside a screen that is itself on show. It is tracked; `is_shown_untracked()` is the form for an event handler. Portals in a screen hide while it is not shown, and `on_key` listeners in it ignore key downs.
+- **`ScreenNav::is_shown()` says whether this screen is the one on show**: its navigator's active screen, inside a screen that is itself on show. It is tracked; `is_shown_untracked()` is the form for an event handler. Portals in a screen hide while it is not shown (a field focused in one is blurred first, and is not refocused when the screen returns), and `on_key` listeners in it ignore key downs.
 - **The history entry is a web behaviour.** Backends with no address bar have no entry to return to: the state changes the same way, but system Back on Android doesn't step through it. A screen that needs that too adds its own `on_back` handler, moves to the previous page and returns `BackOutcome::Consume`.
 
 ## Building a swap (tab) navigator

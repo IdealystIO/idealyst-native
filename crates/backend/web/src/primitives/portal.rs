@@ -364,6 +364,27 @@ pub(crate) fn release(b: &mut WebBackend, node: &Node) {
     }
 }
 
+/// `PortalOps::portal_focus_release`: blur the document's active element
+/// when it sits inside the portal. A `display: none` / hidden subtree
+/// does not lose focus on its own in every browser, so keys typed after
+/// the portal's screen went behind would still reach it.
+pub(crate) fn focus_release(node: &Node) -> Box<dyn FnOnce()> {
+    let portal = node.clone();
+    Box::new(move || {
+        let Some(doc) = web_glue::dom::window().and_then(|w| w.document()) else { return };
+        let Some(active) = doc.active_element() else { return };
+        let active_node: &Node = active.as_ref();
+        if portal.is_same_node(Some(active_node)) || !portal.contains(Some(active_node)) {
+            return;
+        }
+        if let Ok(active) = active.dyn_into::<web_glue::dom::HtmlElement>() {
+            crate::pending_focus::moving_focus(|| {
+                let _ = active.blur();
+            });
+        }
+    })
+}
+
 pub(crate) fn make_handle(node: &Node) -> PortalHandle {
     let el: web_glue::dom::HtmlElement = node
         .clone()
@@ -1140,5 +1161,38 @@ mod tests {
         assert_eq!(box_of(&layer), viewport, "an inset-0 layer fills it");
         assert_eq!(box_of(&line).3, 20.0, "flow content keeps its own height, at the top");
         root.remove();
+    }
+
+    /// Regression (LumiTask #84): a field focused in a portal whose screen
+    /// went behind kept focus, so keys typed on the screen in front went
+    /// into it. The release blurs a field inside the portal and leaves one
+    /// outside it focused.
+    #[wasm_bindgen_test]
+    fn regression_portal_focus_release_blurs_only_a_field_inside_the_portal() {
+        let doc = web_glue::dom::window().unwrap().document().unwrap();
+        let body = doc.body().unwrap();
+        let portal: web_glue::dom::Element = doc.create_element("div").unwrap();
+        let inside: web_glue::dom::HtmlElement = doc.create_element("input").unwrap().dyn_into().unwrap();
+        let outside: web_glue::dom::HtmlElement = doc.create_element("input").unwrap().dyn_into().unwrap();
+        portal.append_child(inside.as_ref()).unwrap();
+        body.append_child(portal.as_ref()).unwrap();
+        body.append_child(outside.as_ref()).unwrap();
+        let portal_node: Node = portal.clone().unchecked_into();
+        let active_is = |el: &web_glue::dom::HtmlElement| {
+            let el: &Node = el.as_ref();
+            doc.active_element().is_some_and(|a| el.is_same_node(Some(a.as_ref())))
+        };
+
+        inside.focus().unwrap();
+        assert!(active_is(&inside), "the field inside the portal took focus");
+        focus_release(&portal_node)();
+        assert!(!active_is(&inside), "the release blurs the field inside the portal");
+
+        outside.focus().unwrap();
+        focus_release(&portal_node)();
+        assert!(active_is(&outside), "focus outside the portal stays");
+
+        portal.remove();
+        outside.remove();
     }
 }

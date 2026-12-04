@@ -4376,6 +4376,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A field in a dialog on a screen that went behind gives up keyboard focus**
+  (`runtime-vocabulary` minor, `host-mock`, `backend-web`, `backend-macos`, `backend-ios-mobile`,
+  `backend-android-mobile`, `backend-linux`, `backend-windows`). A portal whose screen a navigator
+  keeps behind the one on show hides, but a text field inside it kept focus, so keys typed right
+  after navigating went into a field nobody could see. The portal handler now releases focus held
+  inside the portal before hiding it, through the new `PortalOps::portal_focus_release` (the
+  field's blur runs as a user's would). Focus is not given back when the screen returns.
+
 - **A ⌘ shortcut fires every time, not once per page load, on a Mac browser**
   (`runtime-shared` patch). macOS browsers send no `keyup` for a key released while ⌘ is held,
   so after ⌘Z the app-level key dispatcher kept `KeyZ` held and marked every later ⌘Z

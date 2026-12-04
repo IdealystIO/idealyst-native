@@ -1179,6 +1179,10 @@ impl caps::PortalOps for WindowsBackend {
         WindowsBackend::set_portal_hidden(self, node, hidden)
     }
 
+    fn portal_focus_release(&self, node: &Self::Node) -> Option<Box<dyn FnOnce()>> {
+        Some(WindowsBackend::portal_focus_release(self, node))
+    }
+
     fn release_portal(&mut self, node: &Self::Node) {
         WindowsBackend::release_portal(self, node)
     }

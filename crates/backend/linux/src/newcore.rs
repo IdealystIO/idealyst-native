@@ -1298,6 +1298,10 @@ impl caps::PortalOps for LinuxBackend {
         // Real GTK body; the caps default here is a silent no-op.
         LinuxBackend::set_portal_hidden(self, node, hidden)
     }
+
+    fn portal_focus_release(&self, node: &Self::Node) -> Option<Box<dyn FnOnce()>> {
+        Some(LinuxBackend::portal_focus_release(self, node))
+    }
     fn create_portal(
         &mut self,
         _target: primitives::portal::PortalTarget,

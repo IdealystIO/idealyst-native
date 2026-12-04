@@ -38,6 +38,24 @@ pub trait PortalOps: ExternalOps {
         // default no-op
     }
 
+    /// The action that takes keyboard focus away from whatever element
+    /// inside this portal holds it (a text field the user was typing
+    /// into), firing that element's blur as a user's blur would. When
+    /// it runs and focus is elsewhere, it does nothing. Focus is released,
+    /// not handed to another element. The portal handler runs it when the
+    /// portal hides because its screen went behind, so keys typed on the
+    /// screen now in front don't land in a field nobody can see.
+    ///
+    /// Returned rather than performed, like
+    /// [`IntrospectionOps::move_focus`](super::IntrospectionOps::move_focus):
+    /// the blur runs the element's focus handlers, author code that may
+    /// borrow the backend, so the caller runs it after releasing its
+    /// borrow. `None` = the backend has no keyboard focus to release.
+    #[allow(unused_variables)]
+    fn portal_focus_release(&self, node: &Self::Node) -> Option<Box<dyn FnOnce()>> {
+        None
+    }
+
     /// Imperative-ref handle for a portal. Default: no-op.
     #[allow(unused_variables)]
     fn make_portal_handle(&self, node: &Self::Node) -> primitives::portal::PortalHandle {

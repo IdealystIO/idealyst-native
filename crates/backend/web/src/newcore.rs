@@ -1785,6 +1785,10 @@ impl caps::PortalOps for WebBackend {
         WebBackend::release_portal_impl(self, node)
     }
 
+    fn portal_focus_release(&self, node: &Self::Node) -> Option<Box<dyn FnOnce()>> {
+        Some(crate::primitives::portal::focus_release(node))
+    }
+
     fn make_portal_handle(&self, node: &Self::Node) -> primitives::portal::PortalHandle {
         WebBackend::make_portal_handle_impl(self, node)
     }

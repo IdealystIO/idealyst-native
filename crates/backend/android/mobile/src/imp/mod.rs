@@ -3796,6 +3796,13 @@ impl AndroidBackend {
         node
     }
 
+    /// `PortalOps::portal_focus_release`: blur whatever holds focus inside
+    /// the portal's container when the action runs.
+    pub(crate) fn portal_focus_release_impl(&self, node: &GlobalRef) -> Box<dyn FnOnce()> {
+        let container = node.clone();
+        Box::new(move || primitives::text_input::blur_focus_within(&container))
+    }
+
     pub(crate) fn release_portal_impl(&mut self, node: &GlobalRef) {
         primitives::overlay::release(self, node)
     }
