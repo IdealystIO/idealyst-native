@@ -4376,6 +4376,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **An opened toolbar search draws one box, the field** (`idea-ui-layout` patch, `idea-ui`
+  minor, `runtime-shared` minor). `ToolbarSearch` opened its field in a `Popover` with the
+  surface's padding, border and fill stripped. The surface kept its corner radius, shadow and
+  180 px width floor, so a squarer shadowed panel stuck out round the pill-shaped field. The
+  field now opens in a `Popover(bare = true)`, a new mode with no surface of its own, and the
+  field's own box casts the popover's shadow (`popover_shadow()`) in the field's shape.
+  Building it turned up a `Field` bug: an adorned field draws its box on a row shell around a
+  flat input, but a per-instance `input` override reached both, so a shadow or fill drew twice.
+  The inner input now takes the override without what paints a box (fill, border, radius,
+  shadow), using the new `SlotOverride::map_rules`.
+
 - **A full-stack server's `cargo run` no longer builds the server a second time**
   (`idealyst-cli`). `idealyst dev` builds the server, then starts it with `cargo run`. When the
   tree moved in between (another agent's save in a shared checkout), `cargo run` compiled it

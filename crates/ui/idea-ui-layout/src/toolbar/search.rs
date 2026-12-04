@@ -5,11 +5,13 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use icons_lucide::{SEARCH, X};
-use idea_ui::{tone, variant, Adornment, ElementAlign, ElementSide, Field, IconButton, Popover, PopoverSlotStyles};
+use idea_ui::{
+    popover_shadow, tone, variant, Adornment, ElementAlign, ElementSide, Field, FieldSlotStyles, IconButton, Popover,
+};
 use runtime_core::primitives::text_input::TextInputHandle;
 use runtime_core::{
-    component, effect, on_key, rx, signal, stylesheet, ui, AnchorTarget, AppKeyEvent, Color, Element, FlexDirection,
-    IdealystSchema, KeyEvent, KeyOutcome, Length, Position, PressableHandle, Ref, Signal, StyleRules, Tokenized,
+    component, effect, on_key, rx, signal, stylesheet, ui, AnchorTarget, AppKeyEvent, Element, FlexDirection,
+    IdealystSchema, KeyEvent, KeyOutcome, Length, Position, PressableHandle, Ref, Signal, StyleRules,
 };
 
 use super::button::BadgeDot;
@@ -202,8 +204,8 @@ pub fn ToolbarSearch(props: &ToolbarSearchProps) -> Element {
                     on_dismiss = Some(close.clone()),
                     // The popover IS the field: no panel round it, only
                     // the field's own box, lifted by the popover's
-                    // shadow.
-                    styles = PopoverSlotStyles::default().surface(bare_surface()),
+                    // shadow in the field's own shape.
+                    bare = true,
                     // Under the glyph on a phone too: a sheet's scrim
                     // would cover the list the search is narrowing.
                     sheet_on_phone = false,
@@ -220,6 +222,7 @@ pub fn ToolbarSearch(props: &ToolbarSearchProps) -> Element {
                             autofocus = true,
                             on_focus_change = Some(on_focus.clone()),
                             on_key_down = Some(on_key.clone()),
+                            styles = lifted_field(),
                             test_id = Some(test_id),
                         )
                     }
@@ -243,22 +246,11 @@ fn focus_and_select(field: Ref<TextInputHandle>) {
     }
 }
 
-/// The popover's surface with its padding, border and fill taken away,
-/// so the field is the only box drawn.
-fn bare_surface() -> StyleRules {
-    let zero = || Some(Tokenized::Literal(Length::Px(0.0)));
-    StyleRules {
-        padding_top: zero(),
-        padding_right: zero(),
-        padding_bottom: zero(),
-        padding_left: zero(),
-        border_top_width: Some(Tokenized::Literal(0.0)),
-        border_right_width: Some(Tokenized::Literal(0.0)),
-        border_bottom_width: Some(Tokenized::Literal(0.0)),
-        border_left_width: Some(Tokenized::Literal(0.0)),
-        background: Some(Tokenized::Literal(Color("transparent".into()))),
-        ..Default::default()
-    }
+/// The opened field's input box, lifted off the page by a popover's
+/// shadow. On the input itself, so the shadow takes the field's shape (a
+/// pill where the app restyles fields so) rather than a panel's.
+fn lifted_field() -> FieldSlotStyles {
+    FieldSlotStyles::default().input(StyleRules { shadow: Some(popover_shadow()), ..Default::default() })
 }
 
 stylesheet! {

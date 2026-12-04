@@ -249,7 +249,7 @@ pub use components::modal::{
     modal_max_height, Modal, ModalContent, ModalPresentation, ModalProps, ModalSection, ModalSlotStyles,
     ModalStyles, MODAL_EDGE_MARGIN, MODAL_MIN_HEIGHT_FIT, SHEET_MAX_HEIGHT_FRACTION,
 };
-pub use components::popover::{Popover, PopoverProps, PopoverSlotStyles, PopoverStyles};
+pub use components::popover::{popover_shadow, Popover, PopoverProps, PopoverSlotStyles, PopoverStyles};
 // The anchoring vocabulary of Popover / Menu / SubMenu / Tooltip / HoverCard props
 // (`target = AnchorTarget::from(trigger)`, `side`, `align`), so an app
 // anchoring an overlay needs no `runtime_core::primitives::portal` path.

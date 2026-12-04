@@ -373,6 +373,21 @@ fn slot_override_arms_resolve_against_the_slot_selection() {
 }
 
 #[test]
+fn slot_override_map_rules_reaches_the_base_and_every_arm() {
+    let o = SlotOverride::from(StyleRules { color: bg("green"), background: bg("base"), ..Default::default() })
+        .arm(CardTone::Loud, StyleRules { background: bg("on"), color: bg("red"), ..Default::default() });
+    let mapped = o.map_rules(|r| StyleRules { background: None, ..r.clone() });
+    assert!(mapped.has_arms());
+    let quiet = mapped.resolve(&VariantSet::new());
+    assert!(quiet.background.is_none());
+    assert_eq!(quiet.color.as_ref().unwrap().value().0, "green");
+    let loud = mapped.resolve(&VariantSet::new().with("tone", "loud"));
+    assert!(loud.background.is_none(), "the arm was mapped too");
+    assert_eq!(loud.color.as_ref().unwrap().value().0, "red");
+    assert_eq!(bg_of(&o.resolve(&VariantSet::new())), "base", "the original is untouched");
+}
+
+#[test]
 fn composed_slots_names_every_composed_slot_with_its_sheet() {
     reset();
     __compose_for_dump::<CardStyles>();

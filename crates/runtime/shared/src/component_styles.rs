@@ -713,6 +713,16 @@ impl SlotOverride {
     pub fn has_arms(&self) -> bool {
         !self.arms.is_empty()
     }
+
+    /// The same override with `f` applied to its base and to every arm:
+    /// for a component that styles two nodes from one slot and must hand
+    /// each only the part of an instance's override that belongs to it.
+    pub fn map_rules(&self, f: impl Fn(&StyleRules) -> StyleRules) -> Self {
+        SlotOverride {
+            base: Rc::new(f(&self.base)),
+            arms: self.arms.iter().map(|(axis, value, rules)| (*axis, *value, Rc::new(f(rules)))).collect(),
+        }
+    }
 }
 
 impl std::fmt::Debug for SlotOverride {

@@ -56,6 +56,13 @@
 //! slides in as it mounts and out when the host's `if` drops it. Its
 //! scrim, Escape and back close it and run `on_dismiss`; with no
 //! `on_dismiss` they still close it, because a sheet covers the screen.
+//!
+//! `bare = true` drops the surface: no fill, border, padding, corner
+//! radius, shadow or width floor. Use it when the content is itself the
+//! box (a search field opened under its glyph), and give that box
+//! [`popover_shadow`] so it lifts in its own shape. Restyling the surface
+//! slot to look bare does not work: the radius, shadow and width floor
+//! come from separate places and keep drawing a panel round the content.
 
 use std::rc::Rc;
 
@@ -82,12 +89,7 @@ component_styles! {
                 border_color: t.color.border(),
                 gap: t.spacing.xs(),
                 flex_direction: FlexDirection::Column,
-                shadow: runtime_core::Shadow {
-                    x: 0.0,
-                    y: 6.0,
-                    blur: 18.0,
-                    color: Color("rgba(15, 17, 21, 0.18)".into()).into(),
-                },
+                shadow: popover_shadow(),
             }
             transitions {
                 background: 250ms EaseInOut,
@@ -95,6 +97,13 @@ component_styles! {
             }
         }
     }
+}
+
+/// The shadow that lifts a popover off the page. A [`Popover`] with
+/// `bare = true` draws none of its own; the content it holds wears this
+/// on its own box, in that box's shape.
+pub fn popover_shadow() -> runtime_core::Shadow {
+    runtime_core::Shadow { x: 0.0, y: 6.0, blur: 18.0, color: Color("rgba(15, 17, 21, 0.18)".into()).into() }
 }
 
 /// Default `PopoverProps::min_width`, in px.
@@ -133,6 +142,15 @@ stylesheet! {
 /// while the popover is open (see `pop_in::pop_in_start_rules`).
 fn pop_in_layer_sheet() -> Rc<StyleSheet> {
     PopoverPopInSheet::sheet()
+}
+
+stylesheet! {
+    // A `bare` popover's surface: a column and nothing else.
+    PopoverBareSurfaceSheet<()> {
+        base(_t) {
+            flex_direction: FlexDirection::Column,
+        }
+    }
 }
 
 stylesheet! {
@@ -256,6 +274,13 @@ pub struct PopoverProps {
     /// the anchored surface at every width.
     #[prop(static)]
     pub sheet_on_phone: bool,
+    /// No surface: no fill, border, padding, corner radius, shadow or
+    /// width floor (`min_width` is ignored). The content's own box is
+    /// the only one drawn, and carries its own elevation
+    /// ([`popover_shadow`]) — a search field opened under its glyph.
+    /// Placement, dismissal, the opening fade and `styles` still apply.
+    #[prop(static)]
+    pub bare: bool,
 }
 
 impl Default for PopoverProps {
@@ -269,6 +294,7 @@ impl Default for PopoverProps {
             on_dismiss: None,
             children: Vec::new(),
             sheet_on_phone: true,
+            bare: false,
             styles: Default::default(),
         }
     }
@@ -303,6 +329,7 @@ pub fn Popover(props: PopoverProps) -> Element {
     // landing on a control that is on its way out.
     let leaving = runtime_core::signal(false);
     runtime_core::hold_on_exit(0, move || leaving.set(true));
+    let bare = props.bare;
     let surface_style = PopoverStyles::surface()
         .inline_with(move || StyleRules {
             min_width: Some(Tokenized::Literal(Length::Px(min_width.get()))),
@@ -310,6 +337,23 @@ pub fn Popover(props: PopoverProps) -> Element {
             ..Default::default()
         })
         .overridden(props.styles.surface.as_ref());
+    // A bare popover keeps none of the slot's look: stripping it property
+    // by property left the radius, shadow and width floor drawing a box
+    // round the content.
+    let surface_override = props.styles.surface.clone();
+    let bare_style = move || {
+        let mut app = StyleApplication::new(PopoverBareSurfaceSheet::sheet());
+        if let Some(o) = &surface_override {
+            app = app.with_inline((*o.resolve(&Default::default())).clone());
+        }
+        if leaving.get() {
+            app = app.with_inline_merged(StyleRules {
+                pointer_events: Some(runtime_core::PointerEvents::None),
+                ..Default::default()
+            });
+        }
+        app
+    };
 
     let mut content: Vec<Element> = Vec::with_capacity(props.children.len());
     for c in props.children {
@@ -331,9 +375,17 @@ pub fn Popover(props: PopoverProps) -> Element {
     let pop_layer: Ref<ViewHandle> = Ref::new();
     crate::components::pop_in::pop_in(pop_layer);
     let layer_style = || StyleApplication::new(pop_in_layer_sheet());
-    let surface = ui! {
-        view(style = layer_style, bind = pop_layer) {
-            view(style = surface_style) { content }
+    let surface = if bare {
+        ui! {
+            view(style = layer_style, bind = pop_layer) {
+                view(style = bare_style) { content }
+            }
+        }
+    } else {
+        ui! {
+            view(style = layer_style, bind = pop_layer) {
+                view(style = surface_style) { content }
+            }
         }
     };
 

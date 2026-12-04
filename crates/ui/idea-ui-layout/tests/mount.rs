@@ -983,6 +983,54 @@ mod toolbar {
         assert!(!open.contains("mark_keyboard_avoiding"), "a phone's search stays under its glyph:\n{open}");
     }
 
+    /// Regression (LumiTask #290): the opened search sat in a popover
+    /// panel. The surface had its padding, border and fill stripped, but
+    /// kept its corner radius, shadow and 180px width floor, so a squarer
+    /// shadowed box stuck out round the pill-shaped field. Now the field's
+    /// own box (its adorned shell) is the only one with a shadow, and
+    /// nothing round it keeps the popover's width floor. Holds at a desktop width and on a phone,
+    /// where the search stays under its glyph.
+    #[test]
+    fn regression_the_opened_search_draws_one_box_the_field() {
+        for width in [DESKTOP, PHONE] {
+            host_mock::pump::install_scheduler();
+            let h = Harness::new();
+            h.set_style_line(|node, rules| {
+                let radius = rules.border_top_left_radius.is_some();
+                let floor = rules.min_width.is_some();
+                format!("style n{node} shadow={} radius={radius} floor={floor}", rules.shadow.is_some())
+            });
+            let tree = h.world.enter(|| {
+                install_idea_theme(light_theme());
+                viewport_size().set(ViewportSize::new(width, 800.0));
+                ui! { ToolbarSearch() }
+            });
+            h.flush();
+            let _realized = h.mount(tree);
+            h.flush();
+            h.take_log();
+            (h.press_handler(0))();
+            h.flush();
+            let log = h.take_log().join("\n");
+            let input = log
+                .lines()
+                .find(|l| l.starts_with("create n") && l.contains("text_input"))
+                .and_then(|l| l.strip_prefix("create n")?.split_whitespace().next())
+                .unwrap_or_else(|| panic!("the field opened at {width}:\n{log}"))
+                .to_string();
+            let shadowed: Vec<&str> = log.lines().filter(|l| l.contains("shadow=true")).collect();
+            assert!(!shadowed.is_empty(), "the field is lifted at {width}:\n{log}");
+            // The field's box is its adorned shell: one node casts the
+            // shadow, and it is not the flat input inside it.
+            assert_eq!(shadowed.len(), 1, "one box at {width}:\n{log}");
+            assert!(!shadowed[0].starts_with(&format!("style n{input} ")), "the inner input is flat at {width}:\n{log}");
+            // Nothing round the field keeps the popover's width floor.
+            for line in log.lines().filter(|l| l.contains("floor=true")) {
+                assert!(line.starts_with(&format!("style n{input} ")), "a panel's width floor at {width}: {line}\n{log}");
+            }
+        }
+    }
+
     /// Ctrl-F (⌘F on a Mac) opens the glyph's field and takes the key
     /// from the browser's find; an app holding `open` works it too; a
     /// search told to leave the chord alone does.

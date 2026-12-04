@@ -963,12 +963,16 @@ pub fn Field(props: &FieldProps) -> Element {
     let field_box: Element = if adorned {
         // ADORNED: the chrome lives on the row SHELL; the input goes flat
         // and fills the row (the `placement = shell` arm).
+        // The instance's `input` override reaches the inner input without
+        // what draws a box: the shell is the field's box, and a shadow or
+        // fill given to both drew a second one inside it.
+        let inner_override = styles.input.as_ref().map(|o| o.map_rules(without_box_paint));
         let bare_style = FieldStyles::input()
             .values(&values)
             .set(FieldAppearance::Bare)
             .set(FieldPlacement::Shell)
             .set(props.text_align.clone())
-            .overridden(styles.input.as_ref());
+            .overridden(inner_override.as_ref());
         let input_node = input.with_style(bare_style).into_element();
         // The shell: field chrome + tone border + row layout (`adorned`),
         // the `ring` while the inner input is focused, `dimmed` while
@@ -1042,6 +1046,32 @@ recipe!(
         }
     }
 );
+
+/// `rules` without what paints a box (fill, gradient, border, corner
+/// radius, shadow): what an adorned field's inner input takes from an
+/// `input` override, the shell drawing the box. Text, spacing and sizing
+/// pass through.
+fn without_box_paint(rules: &StyleRules) -> StyleRules {
+    StyleRules {
+        background: None,
+        background_gradient: None,
+        shadow: None,
+        border_top_width: None,
+        border_right_width: None,
+        border_bottom_width: None,
+        border_left_width: None,
+        border_top_color: None,
+        border_right_color: None,
+        border_bottom_color: None,
+        border_left_color: None,
+        border_style: None,
+        border_top_left_radius: None,
+        border_top_right_radius: None,
+        border_bottom_left_radius: None,
+        border_bottom_right_radius: None,
+        ..rules.clone()
+    }
+}
 
 #[cfg(test)]
 mod tests {
