@@ -581,6 +581,11 @@ fn notify_text_area_selection(node: Node) {
     }
 }
 
+/// The text text area `node` holds now (what a user would see).
+pub fn text_area_value(node: Node) -> Option<String> {
+    TEXT_AREAS.with(|m| m.borrow().get(&node).map(|t| t.value.clone()))
+}
+
 /// Play the user moving text area `node`'s caret or selection to the
 /// UTF-16 range `start..end` (a click, an arrow key), reporting it to the
 /// selection listener as a backend does.

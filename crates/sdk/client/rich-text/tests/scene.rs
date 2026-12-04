@@ -72,3 +72,26 @@ fn chips_take_one_character_and_edits_map_back_to_the_source() {
     assert_eq!(h.world.enter(|| src.get()), "{rate} * ");
     assert_eq!(handle.value(), "{rate} * ");
 }
+
+/// A host whose text view draws no styles (Windows, the mock) shows
+/// Markdown as its text: hiding the markup without drawing what it means
+/// would lose it, and an edit there edits the Markdown as typed.
+#[test]
+fn a_host_without_styles_shows_markdown_as_text() {
+    let h = Harness::with_registry(|r| rich_text::register(r));
+    h.record_all();
+    let src = h.world.enter(|| signal(String::from("**bold** and _it_")));
+    let handle: Rc<RefCell<Option<TextAreaHandle>>> = Rc::default();
+    let fill = handle.clone();
+    let element = rich_text_editor(src, move |v| src.set(v))
+        .markdown()
+        .on_handle(move |hd| *fill.borrow_mut() = Some(hd))
+        .into_element();
+    let _mounted = h.mount(element);
+    let node = text_area_node(&h);
+    assert_eq!(host_mock::text_area_value(node).as_deref(), Some("**bold** and _it_"), "the widget holds the Markdown as written");
+    host_mock::move_text_area_selection(node, 0, 0);
+    host_mock::type_into_text_area(node, "x");
+    h.flush();
+    assert_eq!(h.world.enter(|| src.get()), "x**bold** and _it_");
+}

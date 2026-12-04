@@ -1557,6 +1557,18 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`rich-text`: a Markdown mode, edited as it shows** (`rich-text` minor). `.markdown()` makes the
+  editor's value Markdown, drawn with its formatting and without its markup: bold is bold and its
+  `**` are not shown, `- ` is a bullet, `# ` a heading, `> ` a quote bar, a task's `[ ]` a
+  checkbox a press ticks. The value stays the text byte for byte; an edit changes only the bytes
+  it touches, so Markdown the editor does not style passes through untouched. Formatting keys
+  (Cmd/Ctrl+B, I, Shift+X, E, K), list and quote keys (Enter, Backspace, Tab), block shortcuts typed
+  at a line's start, and a `Formatting` handle for an app's toolbar with the selection's `Format`.
+  Pasted HTML becomes Markdown (`html::html_to_markdown`). New builder options `max_rows`,
+  `autofocus`, `on_focus_change`. Drawn natively on the web, macOS, iOS, Android and Linux; elsewhere (Windows) the editor
+  shows the Markdown as text. `RustStyleSpan` joins the Android runtime for it.
+
+
 - **`rich_text_editor` has its own undo history** (`rich-text` minor). Cmd/Ctrl+Z, Shift+Cmd/Ctrl+Z
   and Ctrl+Y, and Undo and Redo from the browser's menus, step through a history the editor keeps
   in source terms. A step restores the text, its chips and the selection, and reports through

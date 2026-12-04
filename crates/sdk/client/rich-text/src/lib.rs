@@ -381,7 +381,8 @@ impl IntoElement for RichTextEditorBuilder {
 /// Install the editor's mount handler. Pass it at boot, like every SDK's
 /// `register`. Each backend with a native rich text view gets its own
 /// handler; any other host gets the text-area handler, which shows each
-/// object as its U+FFFC character (the host-mock tests run on it).
+/// object as its U+FFFC character and Markdown as its text (the host-mock
+/// tests run on it).
 pub fn register<H>(registry: &mut Registry<H>)
 where
     H: StyleServices + TextInputOps + 'static,
@@ -433,6 +434,10 @@ where
 /// chips into the widget after each render, and route presses and copies
 /// to the engine.
 pub(crate) trait Chips<H: TextInputOps> {
+    /// The widget draws Markdown mode's styles. A backend that cannot shows
+    /// the Markdown as text instead: hiding the markup without drawing what
+    /// it means would lose it.
+    const STYLED: bool = true;
     /// Draw `doc`'s objects over their U+FFFC characters, which `node`
     /// already holds.
     fn draw(backend: &H, node: &H::Node, doc: &Doc);
@@ -453,9 +458,11 @@ pub(crate) trait Chips<H: TextInputOps> {
     }
 }
 
-/// No chips: the U+FFFC characters show as they are.
+/// No chips: the U+FFFC characters show as they are, and Markdown shows
+/// as its text.
 pub(crate) struct NoChips;
 impl<H: TextInputOps> Chips<H> for NoChips {
+    const STYLED: bool = false;
     fn draw(_: &H, _: &H::Node, _: &Doc) {}
     fn install(_: &H, _: &H::Node, _: std::rc::Weak<Engine>) {}
 }
@@ -530,7 +537,7 @@ where
             on_selection_change: prim.on_selection_change.clone(),
             on_object_press: prim.on_object_press.clone(),
         },
-        prim.markdown,
+        prim.markdown && C::STYLED,
     );
     let on_native_change: Rc<dyn Fn(String)> = {
         let e = Rc::downgrade(&engine);
