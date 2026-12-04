@@ -4,6 +4,11 @@
 //! caret steps over it and Delete removes it. Copy and cut of a selection
 //! with chips put the source on the clipboard; a click on a chip reports
 //! it.
+//!
+//! Markdown mode's runs are `GtkTextTag`s, one per style combination,
+//! named `rte-…` so a redraw removes exactly the tags it drew. GTK tags
+//! have no opacity, so quiet markup and quotes take the view's own color
+//! at the shared alphas.
 
 use std::rc::Weak;
 
@@ -11,6 +16,7 @@ use backend_linux::LinuxBackend;
 use gtk4::prelude::*;
 
 use crate::doc::{ChipStyle, Doc};
+use crate::markdown::{TextStyle, CODE_BLOCK_TINT_ALPHA, CODE_SCALE, CODE_TINT_ALPHA, HEADING_SCALE, LINK_COLOR, MUTED_ALPHA, QUOTE_ALPHA};
 use crate::engine::Engine;
 use crate::Chips;
 
@@ -32,6 +38,78 @@ fn chip_css(style: &ChipStyle) -> String {
         css.push_str(&format!(" label {{ color: {}; }}", fg.0));
     }
     css
+}
+
+/// The prefix of the editor's own tags.
+const TAG_PREFIX: &str = "rte-";
+
+/// Markdown mode's runs as tags over the buffer, replacing the editor's
+/// tags from the last draw.
+fn apply_styles(view: &gtk4::TextView, buffer: &gtk4::TextBuffer, doc: &Doc) {
+    let (start, end) = buffer.bounds();
+    let table = buffer.tag_table();
+    let mut ours = Vec::new();
+    table.foreach(|t| {
+        if t.name().is_some_and(|n| n.starts_with(TAG_PREFIX)) {
+            ours.push(t.clone());
+        }
+    });
+    for t in &ours {
+        buffer.remove_tag(t, &start, &end);
+    }
+    let text = buffer.slice(&start, &end, true).to_string();
+    let ink = view.color();
+    for (r, st) in doc.runs() {
+        let tag = tag_for(&table, st, &ink);
+        let a = crate::doc::utf16_to_chars(&text, r.start) as i32;
+        let b = crate::doc::utf16_to_chars(&text, r.end) as i32;
+        buffer.apply_tag(&tag, &buffer.iter_at_offset(a), &buffer.iter_at_offset(b));
+    }
+}
+
+/// The tag drawing `st`, made once per combination.
+fn tag_for(table: &gtk4::TextTagTable, st: &TextStyle, ink: &gtk4::gdk::RGBA) -> gtk4::TextTag {
+    let name = format!("{TAG_PREFIX}{:?}", st);
+    if let Some(t) = table.lookup(&name) {
+        return t;
+    }
+    let tag = gtk4::TextTag::new(Some(&name));
+    let code = st.code || st.code_block;
+    if st.bold || st.heading > 0 {
+        tag.set_weight(700);
+    }
+    if st.italic {
+        tag.set_style(gtk4::pango::Style::Italic);
+    }
+    let scale = if st.heading > 0 {
+        HEADING_SCALE.get(st.heading as usize - 1).copied().unwrap_or(1.0)
+    } else if code {
+        CODE_SCALE
+    } else {
+        1.0
+    };
+    if scale != 1.0 {
+        tag.set_scale(scale as f64);
+    }
+    if code {
+        tag.set_family(Some("monospace"));
+        let alpha = if st.code { CODE_TINT_ALPHA } else { CODE_BLOCK_TINT_ALPHA };
+        tag.set_background_rgba(Some(&gtk4::gdk::RGBA::new(0.5, 0.5, 0.5, alpha)));
+    }
+    if st.strike {
+        tag.set_strikethrough(true);
+    }
+    if st.link {
+        tag.set_underline(gtk4::pango::Underline::Single);
+        if let Ok(c) = gtk4::gdk::RGBA::parse(LINK_COLOR) {
+            tag.set_foreground_rgba(Some(&c));
+        }
+    } else if st.muted || st.quote {
+        let alpha = if st.muted { MUTED_ALPHA } else { QUOTE_ALPHA };
+        tag.set_foreground_rgba(Some(&gtk4::gdk::RGBA::new(ink.red(), ink.green(), ink.blue(), ink.alpha() * alpha)));
+    }
+    table.add(&tag);
+    tag
 }
 
 /// The UTF-16 offset of buffer character `chars` in `text`.
@@ -59,6 +137,9 @@ impl Chips<LinuxBackend> for LinuxChips {
     fn draw(_backend: &LinuxBackend, node: &backend_linux::LinuxNode, doc: &Doc) {
         let Some(view) = text_view(node) else { return };
         let buffer = view.buffer();
+        if doc.is_markdown() {
+            apply_styles(&view, &buffer, doc);
+        }
         let text = {
             let (a, b) = buffer.bounds();
             buffer.slice(&a, &b, true).to_string()
@@ -167,6 +248,43 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
+    /// Markdown mode on a real `GtkTextView`: the buffer holds the text
+    /// without its markup, the bold and heading runs carry the editor's
+    /// tags (weight, scale), the task box is a child anchor, and a redraw
+    /// replaces the tags rather than stacking them. Run from the one GTK
+    /// test: GTK is used from the thread that initialized it, and the test
+    /// harness gives each test a thread of its own.
+    fn check_markdown_runs_are_tags(backend: &Rc<RefCell<LinuxBackend>>) {
+        let doc = Doc::markdown("# Big **b**\n- [ ] t", Vec::new());
+        let node = backend.borrow_mut().create_text_area(
+            &doc.display(),
+            None,
+            true,
+            None,
+            None,
+            Rc::new(|_| {}),
+            None,
+            &AccessibilityProps::default(),
+        );
+        LinuxChips::draw(&backend.borrow(), &node, &doc);
+        let view = text_view(&node).expect("a text view");
+        let buffer = view.buffer();
+        let (s, z) = buffer.bounds();
+        assert_eq!(buffer.slice(&s, &z, true).as_str(), "Big b\n\u{FFFC}t");
+        let ours = |at: i32| -> Vec<gtk4::TextTag> {
+            buffer.iter_at_offset(at).tags().into_iter().filter(|t| t.name().is_some_and(|n| n.starts_with(TAG_PREFIX))).collect()
+        };
+        let heading = ours(0);
+        assert_eq!(heading.len(), 1, "one tag per run");
+        assert_eq!(heading[0].weight(), 700);
+        assert!(heading[0].scale() > 1.0, "a heading is larger");
+        assert!(ours(4).iter().any(|t| t.weight() == 700), "the bold run is bold");
+        assert!(buffer.iter_at_offset(6).child_anchor().is_some(), "the task box is a chip");
+        LinuxChips::draw(&backend.borrow(), &node, &doc);
+        assert_eq!(ours(0).len(), 1, "a redraw replaces the tags");
+        eprintln!("markdown runs are tags: ok");
+    }
+
     #[test]
     fn gtk_chips_are_child_anchors() {
         if gtk4::init().is_err() {
@@ -257,5 +375,6 @@ mod tests {
         assert!(buffer.iter_at_offset(2).child_anchor().is_some(), "the chip is an anchor again");
         assert_eq!(changes.borrow().last().map(String::as_str), Some("a {x}! b"));
         eprintln!("RAN: gtk_chips_are_child_anchors");
+        check_markdown_runs_are_tags(&backend);
     }
 }
