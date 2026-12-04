@@ -4376,6 +4376,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **The light theme's neutral and secondary Soft fills are visible** (`idea-theme` patch).
+  Light `neutral.soft_bg` was the opaque `#f5f5f4`: 1.06:1 on `surface`, and lighter than the
+  `background` ground, so a neutral Soft button (and the default `Avatar` disc) all but
+  disappeared. Light neutral and secondary Soft fills are now translucent grays
+  (`rgba(82, 82, 80, 0.12)` and `0.14`), about 1.2:1 on `surface` and on `background` like the
+  dark theme's, and they darken a surface an app recolours by the same step. Their hover and
+  pressed steps follow.
+
 - **A field in a dialog on a screen that went behind gives up keyboard focus**
   (`runtime-vocabulary` minor, `host-mock`, `backend-web`, `backend-macos`, `backend-ios-mobile`,
   `backend-android-mobile`, `backend-linux`, `backend-windows`). A portal whose screen a navigator

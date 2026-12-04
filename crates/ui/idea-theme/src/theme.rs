@@ -1532,19 +1532,25 @@ pub fn light_theme() -> IdeaThemeDefaults {
                 "#eef2ff", "#3730a3",
                 "#4f46e5", "#c7d2fe",
             ),
-            // secondary: gray
+            // secondary: gray. Its soft fill is a translucent gray, like
+            // neutral's below, one step stronger.
             secondary: intent_colors!(
                 "secondary",
                 "#525250", "#ffffff",
-                "#f5f5f4", "#404040",
+                "rgba(82, 82, 80, 0.14)", "#404040",
                 "#525250", "#d4d4d2",
             ),
-            // neutral: solid is a dark gray (think "Cancel" buttons);
-            // soft is the surface-alt wash.
+            // neutral: solid is a dark gray (think "Cancel" buttons). Soft
+            // is a translucent gray wash, so it darkens whatever it sits on
+            // by the same step: about 1.2:1 against `surface` and against
+            // `background` (dark's neutral wash is 1.22:1), and it follows
+            // a theme that recolours either. An opaque wash a shade off
+            // `surface` vanishes on `surface` and reads lighter than the
+            // `background` ground.
             neutral: intent_colors!(
                 "neutral",
                 "#404040", "#ffffff",
-                "#f5f5f4", "#404040",
+                "rgba(82, 82, 80, 0.12)", "#404040",
                 "#525250", "#e5e5e3",
             ),
             success: intent_colors!(
@@ -2423,6 +2429,40 @@ mod tests {
         }
         // Light primary: #eef2ff under rgba(127,127,140,0.14).
         assert_eq!(composite_over("rgba(127, 127, 140, 0.14)", "#eef2ff"), "rgba(222, 226, 239, 1)");
+    }
+
+    /// WCAG contrast ratio of `fill` laid over the opaque `ground`.
+    fn contrast_over(fill: &str, ground: &str) -> (f64, f64) {
+        use runtime_core::color::{parse_or, Rgba};
+        let lum = |c: &str| {
+            let c = parse_or(c, Rgba::TRANSPARENT);
+            let lin = |v: u8| {
+                let v = f64::from(v) / 255.0;
+                if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+            };
+            0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b)
+        };
+        let (f, g) = (lum(&composite_over(fill, ground)), lum(ground));
+        ((f.max(g) + 0.05) / (f.min(g) + 0.05), f - g)
+    }
+
+    /// Regression (#82): light neutral's Soft fill was the opaque
+    /// surface-alt wash `#f5f5f4`, 1.06:1 on `surface` and LIGHTER than
+    /// `background`, so a neutral Soft button all but vanished. Its wash
+    /// (and secondary's) must be a visible step darker on both grounds,
+    /// and on a surface an app recolours.
+    #[test]
+    fn regression_light_neutral_soft_fill_is_visible_on_every_ground() {
+        let t = light_theme();
+        let (surface, background) = (t.colors.surface.value().0.clone(), t.colors.background.value().0.clone());
+        for (intent, soft) in [("neutral", &t.intents.neutral.soft_bg), ("secondary", &t.intents.secondary.soft_bg)] {
+            let soft = soft.value().0.clone();
+            for ground in [surface.as_str(), background.as_str(), "#fdf6ec", "#eef4fb"] {
+                let (ratio, delta) = contrast_over(&soft, ground);
+                assert!(ratio >= 1.15, "{intent} soft {soft} on {ground}: {ratio:.3}:1");
+                assert!(delta < 0.0, "{intent} soft {soft} must darken {ground}");
+            }
+        }
     }
 
     /// A theme that recolours `surface` and never sets `table_surface`
