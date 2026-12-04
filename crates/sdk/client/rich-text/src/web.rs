@@ -286,7 +286,7 @@ fn chips_json(doc: &Doc) -> String {
         out
     }
     let items: Vec<String> = doc
-        .placed_objects()
+        .chips()
         .map(|(_, o)| {
             let opt = |c: &Option<runtime_shared::Color>| c.as_ref().map_or("null".to_owned(), |c| esc(&c.0));
             format!(
@@ -360,7 +360,7 @@ pub(crate) fn mount(
     let backend = cx.backend().clone();
     let node = backend.borrow_mut().create_element("div");
     let initial = prim.value.peek();
-    let engine = Engine::new(
+    let engine = Engine::with_mode(
         initial.clone(),
         prim.objects.compute(&initial),
         crate::engine::Callbacks {
@@ -368,6 +368,7 @@ pub(crate) fn mount(
             on_selection_change: prim.on_selection_change.clone().map(flushing1),
             on_object_press: prim.on_object_press.clone().map(flushing1),
         },
+        prim.markdown,
     );
     let owner: &JsValue = AsRef::<JsValue>::as_ref(&node);
     let weak = Rc::downgrade(&engine);
@@ -467,6 +468,7 @@ pub(crate) fn mount(
     engine.attach(native);
     crate::bind_source(&engine, prim);
     crate::fill_history(&engine, prim);
+    crate::fill_formatting(&engine, prim);
     if let Some(fill) = prim.ref_fill.borrow_mut().take() {
         fill(engine.handle());
     }

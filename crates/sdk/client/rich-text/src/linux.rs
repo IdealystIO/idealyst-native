@@ -50,7 +50,7 @@ impl Chips<LinuxBackend> for LinuxChips {
         };
         // Character offsets of the chips, from the end so earlier offsets
         // stay put as each U+FFFC is swapped for an anchor.
-        let units: Vec<(usize, &crate::InlineObject)> = doc.placed_objects().collect();
+        let units: Vec<(usize, crate::doc::ChipView)> = doc.chips().collect();
         for (unit, object) in units.into_iter().rev() {
             let chars = crate::doc::utf16_to_chars(&text, unit);
             let mut at = buffer.iter_at_offset(chars as i32);

@@ -57,9 +57,38 @@
 //! The platform's own undo is turned off where it can be (macOS, GTK) and
 //! cleared at each redraw where it cannot (iOS, whose shake and three-finger
 //! gestures bypass the keys).
+//!
+//! ## Markdown
+//!
+//! `.markdown()` makes the value Markdown, edited as it shows: bold looks
+//! bold and its `**` are not drawn, `- ` is a bullet, `# ` a heading, `> `
+//! a quote bar, a task's `[ ]` a checkbox a press ticks. The value is
+//! still the text, byte for byte: an edit changes the bytes it touches,
+//! nothing reformats the rest, and Markdown the editor does not style
+//! (tables, images, HTML, footnotes) shows and stays as written.
+//!
+//! ```ignore
+//! let notes = signal(String::from("**Due** Friday\n- [ ] draft"));
+//! let fmt: Ref<Formatting> = Ref::new();
+//! rich_text_editor(notes, move |v| notes.set(v))
+//!     .markdown()
+//!     .bind_formatting(fmt)
+//!     .on_link_request(move |current| open_link_dialog(current))
+//! // A toolbar: fmt.with(|f| f.toggle(Mark::Bold)), f.format().bold, …
+//! ```
+//!
+//! Keys: ⌘B / ⌘I / ⇧⌘X / ⌘E toggle bold, italic, strikethrough and code
+//! (Ctrl elsewhere); ⌘K asks the app for a link (`on_link_request`). Enter
+//! continues a list or quote and ends it on an empty item; Backspace at a
+//! block's start removes its bullet, heading or quote level; Tab and
+//! Shift+Tab indent list items. Typing `# `, `- `, `1. `, `> ` or `[ ] `
+//! at a line's start starts that block, and `**word**` turns bold as its
+//! closing `**` is typed. [`Formatting`] is the same set of commands for an
+//! app's own toolbar, with the selection's [`Format`].
 
 pub mod doc;
 mod engine;
+pub mod markdown;
 #[cfg(all(target_os = "macos", not(target_arch = "wasm32")))]
 mod macos;
 #[cfg(target_arch = "wasm32")]
@@ -85,6 +114,7 @@ use runtime_vocabulary::style_attach::{attach_style, IntoStyleProp, StyleProp, S
 use runtime_world::{effect, ReadSignal, Signal};
 
 pub use doc::{ChipStyle, InlineObject, OBJECT_CHAR};
+pub use markdown::{Block, Format, Mark, TextStyle};
 use doc::Doc;
 use engine::{Callbacks, Engine, NativeEditor};
 
@@ -122,6 +152,10 @@ pub struct RichTextEditorPrim {
     pub(crate) style: RefCell<Option<StyleProp>>,
     pub(crate) ref_fill: RefCell<Option<Box<dyn FnOnce(TextAreaHandle)>>>,
     pub(crate) history_fill: RefCell<Option<Box<dyn FnOnce(History)>>>,
+    pub(crate) markdown: bool,
+    pub(crate) formatting_fill: RefCell<Option<Box<dyn FnOnce(Formatting)>>>,
+    pub(crate) on_format: Option<Rc<dyn Fn(Format)>>,
+    pub(crate) on_link_request: Option<Rc<dyn Fn(Option<String>)>>,
 }
 
 /// Author-side builder returned by [`rich_text_editor`].
@@ -137,6 +171,10 @@ pub struct RichTextEditorBuilder {
     style: Option<StyleProp>,
     ref_fill: Option<Box<dyn FnOnce(TextAreaHandle)>>,
     history_fill: Option<Box<dyn FnOnce(History)>>,
+    markdown: bool,
+    formatting_fill: Option<Box<dyn FnOnce(Formatting)>>,
+    on_format: Option<Rc<dyn Fn(Format)>>,
+    on_link_request: Option<Rc<dyn Fn(Option<String>)>>,
 }
 
 /// An editor over `value`, the controlled source of truth; `on_change`
@@ -154,6 +192,10 @@ pub fn rich_text_editor(value: Signal<String>, on_change: impl Fn(String) + 'sta
         style: None,
         ref_fill: None,
         history_fill: None,
+        markdown: false,
+        formatting_fill: None,
+        on_format: None,
+        on_link_request: None,
     }
 }
 
@@ -229,6 +271,40 @@ impl RichTextEditorBuilder {
         self.history_fill = Some(Box::new(fill));
         self
     }
+
+    /// The value is Markdown, edited with its formatting shown and its
+    /// markup hidden (see the module docs).
+    pub fn markdown(mut self) -> Self {
+        self.markdown = true;
+        self
+    }
+
+    /// Bind the editor's [`Formatting`] commands into a `Ref`, for a
+    /// toolbar of the app's own (Markdown mode).
+    pub fn bind_formatting(self, r: runtime_shared::reactive::Ref<Formatting>) -> Self {
+        self.on_formatting(move |f| runtime_vocabulary::glue::fill_ref_while_mounted(r, f))
+    }
+
+    /// Receive the editor's [`Formatting`] at mount.
+    pub fn on_formatting(mut self, fill: impl FnOnce(Formatting) + 'static) -> Self {
+        self.formatting_fill = Some(Box::new(fill));
+        self
+    }
+
+    /// The selection's [`Format`] changed (Markdown mode): what a toolbar
+    /// shows as on.
+    pub fn on_format(mut self, f: impl Fn(Format) + 'static) -> Self {
+        self.on_format = Some(Rc::new(f));
+        self
+    }
+
+    /// ⌘K (Ctrl+K) was pressed: show the app's link UI, given the link
+    /// the caret is in, and set the result with [`Formatting::link`].
+    /// Without it the key is the platform's.
+    pub fn on_link_request(mut self, f: impl Fn(Option<String>) + 'static) -> Self {
+        self.on_link_request = Some(Rc::new(f));
+        self
+    }
 }
 
 impl From<RichTextEditorBuilder> for Element {
@@ -252,6 +328,10 @@ impl IntoElement for RichTextEditorBuilder {
                 style: RefCell::new(self.style),
                 ref_fill: RefCell::new(self.ref_fill),
                 history_fill: RefCell::new(self.history_fill),
+                markdown: self.markdown,
+                formatting_fill: RefCell::new(self.formatting_fill),
+                on_format: self.on_format,
+                on_link_request: self.on_link_request,
             },
             Vec::new(),
         )
@@ -389,7 +469,7 @@ where
 {
     let backend = cx.backend().clone();
     let initial = prim.value.peek();
-    let engine = Engine::new(
+    let engine = Engine::with_mode(
         initial.clone(),
         prim.objects.compute(&initial),
         Callbacks {
@@ -397,6 +477,7 @@ where
             on_selection_change: prim.on_selection_change.clone(),
             on_object_press: prim.on_object_press.clone(),
         },
+        prim.markdown,
     );
     let on_native_change: Rc<dyn Fn(String)> = {
         let e = Rc::downgrade(&engine);
@@ -438,6 +519,7 @@ where
     }));
     bind_source(&engine, prim);
     fill_history(&engine, prim);
+    fill_formatting(&engine, prim);
     if let Some(fill) = prim.ref_fill.borrow_mut().take() {
         fill(engine.handle());
     }
@@ -456,6 +538,11 @@ where
 ///   chips stand for on the clipboard (the widget would put each chip's
 ///   U+FFFC there), so a paste makes the same chips again. A selection of
 ///   plain text is left to the widget: the text is the same either way.
+/// - **Markdown** ([`RichTextEditorBuilder::markdown`]): Cmd/Ctrl+B, I,
+///   Shift+X and E toggle bold, italic, strikethrough and code; Cmd/Ctrl+K
+///   asks the app for a link. Enter, Backspace and Tab act on lists,
+///   quotes and headings (see `markdown::enter` and friends) and fall
+///   through to the widget anywhere else.
 ///
 /// The modifier is Command or Control: the key event carries both, and the
 /// other one is not an editing shortcut on any platform.
@@ -466,11 +553,36 @@ pub(crate) fn editor_keys(author: Option<KeyDownHandler>, engine: std::rc::Weak<
                 return KeyOutcome::PreventDefault;
             }
         }
+        let Some(e) = engine.upgrade() else { return KeyOutcome::Default };
+        let handled = |done: bool| if done { KeyOutcome::PreventDefault } else { KeyOutcome::Default };
+        if !(ev.meta || ev.ctrl || ev.alt) && e.is_markdown() {
+            return match ev.key.as_str() {
+                "Enter" if !ev.shift => handled(e.enter()),
+                "Backspace" if !ev.shift => handled(e.backspace()),
+                "Tab" => handled(e.indent(!ev.shift)),
+                _ => KeyOutcome::Default,
+            };
+        }
         if !(ev.meta || ev.ctrl) || ev.alt {
             return KeyOutcome::Default;
         }
         let key = ev.key.to_ascii_lowercase();
-        let Some(e) = engine.upgrade() else { return KeyOutcome::Default };
+        if e.is_markdown() {
+            let mark = match (key.as_str(), ev.shift) {
+                ("b", false) => Some(Mark::Bold),
+                ("i", false) => Some(Mark::Italic),
+                ("x", true) => Some(Mark::Strike),
+                ("e", false) => Some(Mark::Code),
+                _ => None,
+            };
+            if let Some(mark) = mark {
+                e.toggle_mark(mark);
+                return KeyOutcome::PreventDefault;
+            }
+            if key == "k" && !ev.shift {
+                return handled(e.request_link());
+            }
+        }
         match key.as_str() {
             "z" => {
                 if ev.shift {
@@ -486,10 +598,14 @@ pub(crate) fn editor_keys(author: Option<KeyDownHandler>, engine: std::rc::Weak<
             }
             "c" | "x" => {
                 let (a, b) = (ev.selection_start.min(ev.selection_end), ev.selection_start.max(ev.selection_end));
-                if a == b || !e.doc().placed_objects().any(|(unit, _)| unit >= a && unit < b) {
+                // Markdown copies its source whenever the selection holds
+                // any markup; plain text only when it holds a chip.
+                let source = e.copy_text(a..b);
+                let same = String::from_utf16_lossy(&e.doc().display_units()[a.min(b)..b.min(e.doc().display_units().len())]) == source;
+                if a == b || same {
                     return KeyOutcome::Default;
                 }
-                let text = e.copy_text(a..b);
+                let text = source;
                 runtime_shared::driver::spawn_detached(async move {
                     let _ = clipboard::set_text(&text).await;
                 });
@@ -501,6 +617,90 @@ pub(crate) fn editor_keys(author: Option<KeyDownHandler>, engine: std::rc::Weak<
             _ => KeyOutcome::Default,
         }
     })
+}
+
+/// The editor's formatting commands, for an app's own toolbar (Markdown
+/// mode). Each acts on the selection the way its key does, as one undo
+/// step; [`format`](Self::format) is the selection's formatting, tracked,
+/// so a button reading it follows the caret. Get one with
+/// [`RichTextEditorBuilder::on_formatting`] or
+/// [`RichTextEditorBuilder::bind_formatting`].
+#[derive(Clone)]
+pub struct Formatting {
+    engine: std::rc::Weak<Engine>,
+    format: Signal<Format>,
+}
+
+impl Formatting {
+    /// Turn `mark` on or off over the selection. At a caret with the mark
+    /// off, the next typing has it.
+    pub fn toggle(&self, mark: Mark) {
+        if let Some(e) = self.engine.upgrade() {
+            e.toggle_mark(mark);
+        }
+    }
+    /// Give the selected lines `block`; the block they already have turns
+    /// them back into paragraphs.
+    pub fn set_block(&self, block: Block) {
+        if let Some(e) = self.engine.upgrade() {
+            e.set_block(block);
+        }
+    }
+    /// Link the selection to `url` (with a caret: insert the URL as its own
+    /// link), or change the link the caret is in. `None` removes that link
+    /// and keeps its text.
+    pub fn link(&self, url: Option<&str>) {
+        if let Some(e) = self.engine.upgrade() {
+            e.set_link(url);
+        }
+    }
+    /// Move the selected list items one level in.
+    pub fn indent(&self) {
+        if let Some(e) = self.engine.upgrade() {
+            e.indent(true);
+        }
+    }
+    /// Move the selected list items one level out.
+    pub fn outdent(&self) {
+        if let Some(e) = self.engine.upgrade() {
+            e.indent(false);
+        }
+    }
+    /// Tick or untick the task the caret is on.
+    pub fn toggle_task(&self) {
+        if let Some(e) = self.engine.upgrade() {
+            e.toggle_task();
+        }
+    }
+    /// The selection's formatting (tracked).
+    pub fn format(&self) -> Format {
+        self.format.get()
+    }
+}
+
+/// Give the author the editor's [`Formatting`], and its `on_format`.
+pub(crate) fn fill_formatting(engine: &Rc<Engine>, prim: &RichTextEditorPrim) {
+    if let Some(cb) = prim.on_link_request.clone() {
+        engine.set_on_link_request(cb);
+    }
+    let fill = prim.formatting_fill.borrow_mut().take();
+    let format = fill.as_ref().map(|_| runtime_world::signal(engine.format()));
+    let author = prim.on_format.clone();
+    if format.is_some() || author.is_some() {
+        engine.set_on_format(Rc::new(move |f: Format| {
+            if let Some(s) = format {
+                if s.peek() != f {
+                    s.set(f.clone());
+                }
+            }
+            if let Some(a) = &author {
+                a(f);
+            }
+        }));
+    }
+    if let (Some(fill), Some(format)) = (fill, format) {
+        fill(Formatting { engine: Rc::downgrade(engine), format });
+    }
 }
 
 /// The editor's undo history, for an app's own Undo and Redo buttons.

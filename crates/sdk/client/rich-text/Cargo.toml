@@ -13,6 +13,9 @@ runtime-shared = { workspace = true, features = ["async-driver"] }
 runtime-world = { workspace = true }
 # Copy and cut of a selection with chips put the source on the clipboard.
 clipboard = { workspace = true }
+# Markdown mode: the CommonMark + GFM parser the `markdown` SDK renders
+# with, read for where each construct's markup sits (`src/markdown.rs`).
+pulldown-cmark = { version = "0.12", default-features = false }
 
 [dev-dependencies]
 host-mock = { path = "../../../dev/host-mock" }

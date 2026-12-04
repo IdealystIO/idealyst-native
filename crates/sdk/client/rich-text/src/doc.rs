@@ -14,10 +14,20 @@
 //! widget counts UTF-16 units of the display text, the app counts bytes of
 //! the source, and an object is one unit on one side and its whole range
 //! on the other.
+//!
+//! In Markdown mode ([`Doc::markdown`]) the display text also leaves out
+//! the markup ([`crate::markdown`]): a delimiter shows as nothing, a block
+//! prefix as its stand-in (a bullet, a quote bar, nothing for `# `), a
+//! task's box as one checkbox chip. Positions map across those with rules
+//! that keep the markup balanced: a caret at a mark's edge types outside
+//! it, a caret at a line's start types after its prefix, and removing a
+//! mark's whole text removes its delimiters too.
 
 use std::ops::Range;
 
 use runtime_shared::Color;
+
+use crate::markdown::{self, Markup, Show, TextStyle};
 
 /// The character a widget holds for each object: U+FFFC OBJECT
 /// REPLACEMENT CHARACTER. One UTF-16 unit.
@@ -92,7 +102,39 @@ enum Segment {
     Text { src: Range<usize>, disp: Range<usize> },
     /// Object `index`, shown as one unit at display unit `disp`.
     Object { index: usize, disp: usize },
+    /// A delimiter shown as nothing, at display position `disp`. `open`:
+    /// a caret here stays before it.
+    Hidden { src: Range<usize>, disp: usize, open: bool },
+    /// A block prefix shown as `disp` (maybe empty) display units.
+    Prefix { src: Range<usize>, disp: Range<usize> },
+    /// A task box, shown as one checkbox unit.
+    Check { src: Range<usize>, disp: usize, checked: bool },
 }
+
+/// How a display position resolves where markup meets it.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum At {
+    /// A caret: before an opening delimiter, after a closing one, after a
+    /// block prefix.
+    Caret,
+    /// The start of a removed range: past every delimiter, before a block
+    /// prefix (removing from a line's start takes its prefix).
+    RemoveStart,
+    /// The end of a removed range: before every delimiter, after a block
+    /// prefix (removing a line break takes the next line's prefix).
+    RemoveEnd,
+}
+
+/// A chip the widget draws: an app object, or a task's checkbox.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChipView {
+    pub label: String,
+    pub style: ChipStyle,
+}
+
+/// The checkbox chips' labels.
+const UNCHECKED: &str = "\u{2610}";
+const CHECKED: &str = "\u{2611}";
 
 /// Which side of an object a source position inside it moves to.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -108,6 +150,10 @@ pub struct Doc {
     objects: Vec<InlineObject>,
     display: Vec<u16>,
     segments: Vec<Segment>,
+    /// Markdown mode's markup; `None` for plain text.
+    markup: Option<Markup>,
+    /// Display ranges and their style, in order, not overlapping.
+    runs: Vec<(Range<usize>, TextStyle)>,
 }
 
 /// What [`Doc::apply_edit`] made of a widget's edit.
@@ -128,7 +174,28 @@ impl Doc {
     /// character, is empty or overlaps an earlier one is dropped (that text
     /// shows plain until the producer catches up).
     pub fn new(source: impl Into<String>, objects: Vec<InlineObject>) -> Self {
+        Self::build(source.into(), objects, None)
+    }
+
+    /// The document in Markdown mode: `source` is Markdown, shown without
+    /// its markup (see the module docs). Objects work as in [`Doc::new`];
+    /// a delimiter or prefix that overlaps one shows as written.
+    pub fn markdown(source: impl Into<String>, objects: Vec<InlineObject>) -> Self {
         let source = source.into();
+        let markup = markdown::parse(&source);
+        Self::build(source, objects, Some(markup))
+    }
+
+    /// Whether this is a Markdown-mode document.
+    pub fn is_markdown(&self) -> bool {
+        self.markup.is_some()
+    }
+
+    pub(crate) fn markup(&self) -> Option<&Markup> {
+        self.markup.as_ref()
+    }
+
+    fn build(source: String, objects: Vec<InlineObject>, markup: Option<Markup>) -> Self {
         let mut objects: Vec<InlineObject> = objects
             .into_iter()
             .filter(|o| {
@@ -145,25 +212,142 @@ impl Doc {
                 kept.push(o);
             }
         }
+        // Everything that is not shown as itself, in source order: the
+        // objects, then the markup that does not overlap one.
+        enum Piece<'a> {
+            Object(usize),
+            Markup(&'a markdown::Span),
+        }
+        let mut pieces: Vec<(Range<usize>, Piece)> =
+            kept.iter().enumerate().map(|(i, o)| (o.range.clone(), Piece::Object(i))).collect();
+        if let Some(m) = &markup {
+            for s in &m.spans {
+                let clear = kept.iter().all(|o| o.range.end <= s.src.start || o.range.start >= s.src.end.max(s.src.start + 1));
+                if clear {
+                    pieces.push((s.src.clone(), Piece::Markup(s)));
+                }
+            }
+        }
+        pieces.sort_by_key(|(r, _)| (r.start, r.end));
         let mut display = Vec::with_capacity(source.len());
         let mut segments = Vec::new();
+        let mut prefix_styles: Vec<(Range<usize>, TextStyle)> = Vec::new();
         let mut at = 0;
-        for (index, o) in kept.iter().enumerate() {
-            if at < o.range.start {
-                let start = display.len();
-                display.extend(source[at..o.range.start].encode_utf16());
-                segments.push(Segment::Text { src: at..o.range.start, disp: start..display.len() });
+        for (range, piece) in pieces {
+            if range.start < at {
+                continue;
             }
-            segments.push(Segment::Object { index, disp: display.len() });
-            display.push(OBJECT_UNIT);
-            at = o.range.end;
+            if at < range.start {
+                let start = display.len();
+                display.extend(source[at..range.start].encode_utf16());
+                segments.push(Segment::Text { src: at..range.start, disp: start..display.len() });
+            }
+            match piece {
+                Piece::Object(index) => {
+                    segments.push(Segment::Object { index, disp: display.len() });
+                    display.push(OBJECT_UNIT);
+                }
+                Piece::Markup(span) => match &span.show {
+                    Show::Open | Show::Close => {
+                        segments.push(Segment::Hidden { src: range.clone(), disp: display.len(), open: span.show == Show::Open })
+                    }
+                    Show::Prefix(text, style) => {
+                        let start = display.len();
+                        display.extend(text.encode_utf16());
+                        segments.push(Segment::Prefix { src: range.clone(), disp: start..display.len() });
+                        if !style.is_plain() && start < display.len() {
+                            prefix_styles.push((start..display.len(), *style));
+                        }
+                    }
+                    Show::Check(checked) => {
+                        segments.push(Segment::Check { src: range.clone(), disp: display.len(), checked: *checked });
+                        display.push(OBJECT_UNIT);
+                    }
+                },
+            }
+            at = range.end;
         }
         if at < source.len() {
             let start = display.len();
             display.extend(source[at..].encode_utf16());
             segments.push(Segment::Text { src: at..source.len(), disp: start..display.len() });
         }
-        Self { source, objects: kept, display, segments }
+        let mut doc = Self { source, objects: kept, display, segments, markup, runs: Vec::new() };
+        doc.runs = doc.flatten_runs(prefix_styles);
+        doc
+    }
+
+    /// The markup's style runs as display ranges, flattened: each stretch
+    /// of display text with every style that covers it, plain text left
+    /// out. A prefix's own style (a muted bullet) is added as it is.
+    fn flatten_runs(&self, prefix_styles: Vec<(Range<usize>, TextStyle)>) -> Vec<(Range<usize>, TextStyle)> {
+        let Some(m) = &self.markup else { return Vec::new() };
+        let mut ranged: Vec<(Range<usize>, TextStyle)> = m
+            .runs
+            .iter()
+            .map(|(r, st)| (self.text_units(r.clone()), *st))
+            .filter(|(r, _)| !r.is_empty())
+            .collect();
+        ranged.extend(prefix_styles);
+        let mut cuts: Vec<usize> = ranged.iter().flat_map(|(r, _)| [r.start, r.end]).collect();
+        cuts.sort_unstable();
+        cuts.dedup();
+        let mut out: Vec<(Range<usize>, TextStyle)> = Vec::new();
+        for w in cuts.windows(2) {
+            let piece = w[0]..w[1];
+            let style = ranged
+                .iter()
+                .filter(|(r, _)| r.start <= piece.start && piece.end <= r.end)
+                .fold(TextStyle::default(), |acc, (_, st)| acc.merge(*st));
+            if style.is_plain() {
+                continue;
+            }
+            match out.last_mut() {
+                Some((r, st)) if r.end == piece.start && *st == style => r.end = piece.end,
+                _ => out.push((piece, style)),
+            }
+        }
+        out
+    }
+
+    /// The display units a source range's TEXT covers: a range starting
+    /// or ending in markup is trimmed to the text beside it.
+    fn text_units(&self, r: Range<usize>) -> Range<usize> {
+        let a = self.source_to_display(r.start, Bias::After);
+        let b = self.source_to_display(r.end, Bias::Before);
+        a..b.max(a)
+    }
+
+    /// The styled stretches of the display text (Markdown mode), in order.
+    pub fn runs(&self) -> &[(Range<usize>, TextStyle)] {
+        &self.runs
+    }
+
+    /// Every chip the widget draws, with the display unit its U+FFFC sits
+    /// at: the app's objects and, in Markdown mode, the task checkboxes.
+    pub fn chips(&self) -> impl Iterator<Item = (usize, ChipView)> + '_ {
+        self.segments.iter().filter_map(move |s| match s {
+            Segment::Object { index, disp } => {
+                let o = &self.objects[*index];
+                Some((*disp, ChipView { label: o.label.clone(), style: o.style.clone() }))
+            }
+            Segment::Check { disp, checked, .. } => Some((
+                *disp,
+                ChipView {
+                    label: if *checked { CHECKED } else { UNCHECKED }.to_owned(),
+                    style: ChipStyle { padding_x: 0.0, radius: 0.0, ..ChipStyle::default() },
+                },
+            )),
+            _ => None,
+        })
+    }
+
+    /// The task box drawn at display unit `unit`: its source range.
+    pub fn check_at_unit(&self, unit: usize) -> Option<Range<usize>> {
+        self.segments.iter().find_map(|s| match s {
+            Segment::Check { src, disp, .. } if *disp == unit => Some(src.clone()),
+            _ => None,
+        })
     }
 
     pub fn source(&self) -> &str {
@@ -188,7 +372,7 @@ impl Doc {
     pub fn placed_objects(&self) -> impl Iterator<Item = (usize, &InlineObject)> {
         self.segments.iter().filter_map(move |s| match s {
             Segment::Object { index, disp } => Some((*disp, &self.objects[*index])),
-            Segment::Text { .. } => None,
+            _ => None,
         })
     }
 
@@ -198,17 +382,21 @@ impl Doc {
     }
 
     /// A display position (a boundary between units) as a source byte
-    /// offset. Clamped to the end.
+    /// offset: where a caret there types. Clamped to the end.
     pub fn display_to_source(&self, unit: usize) -> usize {
-        for seg in &self.segments {
+        self.resolve(unit, At::Caret)
+    }
+
+    fn resolve(&self, unit: usize, how: At) -> usize {
+        for (i, seg) in self.segments.iter().enumerate() {
             match seg {
                 Segment::Text { src, disp } => {
-                    if unit < disp.end || (unit == disp.end && unit == disp.start) {
+                    if unit < disp.end {
                         let within = unit.saturating_sub(disp.start);
                         return src.start + utf16_to_byte(&self.source[src.clone()], within);
                     }
                     if unit == disp.end {
-                        return src.end;
+                        return self.cluster(i + 1, src.end, how);
                     }
                 }
                 Segment::Object { index, disp } => {
@@ -216,12 +404,64 @@ impl Doc {
                         return self.objects[*index].range.start;
                     }
                     if unit == disp + 1 {
-                        return self.objects[*index].range.end;
+                        return self.cluster(i + 1, self.objects[*index].range.end, how);
+                    }
+                }
+                Segment::Hidden { src, disp, .. } => {
+                    if unit <= *disp {
+                        return self.cluster(i, src.start, how);
+                    }
+                }
+                Segment::Prefix { src, disp } => {
+                    if unit < disp.end || (disp.is_empty() && unit <= disp.start) {
+                        if unit > disp.start && how == At::RemoveStart {
+                            // Removing from inside a bullet takes all of it.
+                            return src.start;
+                        }
+                        return self.cluster(i, src.start, how);
+                    }
+                    if unit == disp.end {
+                        return self.cluster(i + 1, src.end, how);
+                    }
+                }
+                Segment::Check { src, disp, .. } => {
+                    if unit <= *disp {
+                        return self.cluster(i, src.start, how);
+                    }
+                    if unit == disp + 1 {
+                        return self.cluster(i + 1, src.end, how);
                     }
                 }
             }
         }
         self.source.len()
+    }
+
+    /// Where `pos` (a source offset at a display boundary) goes, given the
+    /// markup that starts at that boundary from segment `i` on.
+    fn cluster(&self, mut i: usize, mut pos: usize, how: At) -> usize {
+        while let Some(seg) = self.segments.get(i) {
+            match (seg, how) {
+                (Segment::Hidden { src, open: true, .. }, At::Caret) => {
+                    let _ = src;
+                    return pos;
+                }
+                (Segment::Hidden { src, .. }, At::Caret | At::RemoveStart) => pos = src.end,
+                (Segment::Hidden { .. }, At::RemoveEnd) => return pos,
+                (Segment::Prefix { src, disp }, At::Caret | At::RemoveEnd) => {
+                    pos = src.end;
+                    if !disp.is_empty() && how == At::Caret {
+                        return pos;
+                    }
+                }
+                (Segment::Prefix { .. }, At::RemoveStart) => return pos,
+                (Segment::Check { src, .. }, At::Caret | At::RemoveEnd) => return src.end,
+                (Segment::Check { .. }, At::RemoveStart) => return pos,
+                _ => return pos,
+            }
+            i += 1;
+        }
+        pos
     }
 
     /// A source byte offset as a display position. An offset strictly
@@ -252,6 +492,27 @@ impl Doc {
                         };
                     }
                     if byte == r.end {
+                        return disp + 1;
+                    }
+                }
+                Segment::Hidden { src, disp, .. } => {
+                    if byte <= src.end {
+                        return *disp;
+                    }
+                }
+                Segment::Prefix { src, disp } => {
+                    if byte <= src.start {
+                        return disp.start;
+                    }
+                    if byte <= src.end {
+                        return disp.end;
+                    }
+                }
+                Segment::Check { src, disp, .. } => {
+                    if byte <= src.start {
+                        return *disp;
+                    }
+                    if byte <= src.end {
                         return disp + 1;
                     }
                 }
@@ -311,13 +572,51 @@ impl Doc {
             .chars()
             .filter(|c| *c != OBJECT_CHAR)
             .collect();
-        let a = self.display_to_source(removed.start);
-        let b = self.display_to_source(removed.end);
+        let (a, b) = if removed.is_empty() {
+            let at = self.display_to_source(removed.start);
+            (at, at)
+        } else {
+            let a = self.resolve(removed.start, At::RemoveStart);
+            let b = self.resolve(removed.end, At::RemoveEnd).max(a);
+            if inserted.is_empty() {
+                self.widen_to_emptied_marks(a, b)
+            } else {
+                (a, b)
+            }
+        };
         let mut source = String::with_capacity(self.source.len() + inserted.len());
         source.push_str(&self.source[..a]);
         source.push_str(&inserted);
         source.push_str(&self.source[b..]);
         Edit { source, replaced: a..b, inserted }
+    }
+
+    /// [`Doc::apply_edit`] for a pure insertion at source offset `at`, where
+    /// the engine knows better than the display where the caret is (inside
+    /// an empty mark a command just made).
+    pub(crate) fn insert_at(&self, at: usize, text: &str) -> Edit {
+        let text: String = text.chars().filter(|c| *c != OBJECT_CHAR).collect();
+        let mut source = self.source.clone();
+        source.insert_str(at, &text);
+        Edit { source, replaced: at..at, inserted: text }
+    }
+
+    /// A removal of `a..b` that leaves a mark with no text takes its
+    /// delimiters too, so deleting a bold word leaves no `****` behind.
+    fn widen_to_emptied_marks(&self, mut a: usize, mut b: usize) -> (usize, usize) {
+        let Some(m) = &self.markup else { return (a, b) };
+        loop {
+            let hit = m.marks.iter().find(|ms| {
+                a <= ms.content.start && ms.content.end <= b && ms.full.start <= a && b <= ms.full.end && (a, b) != (ms.full.start, ms.full.end)
+            });
+            match hit {
+                Some(ms) => {
+                    a = ms.full.start;
+                    b = ms.full.end;
+                }
+                None => return (a, b),
+            }
+        }
     }
 
     /// The objects after `edit`, before the producer has seen it: those
@@ -370,6 +669,7 @@ fn utf16_to_byte(s: &str, units: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::markdown::TextStyle;
 
     fn u(s: &str) -> Vec<u16> {
         s.encode_utf16().collect()
@@ -488,6 +788,108 @@ mod tests {
         assert_eq!(moved.iter().map(|o| o.range.clone()).collect::<Vec<_>>(), [0..5, 12..33]);
         let next = Doc::new(e.source.clone(), moved);
         assert_eq!(next.display(), "\u{FFFC} + 1 * \u{FFFC}", "the widget's text, unchanged");
+    }
+
+    // ── Markdown mode ──────────────────────────────────────────────
+
+    fn md(src: &str) -> Doc {
+        Doc::markdown(src, vec![])
+    }
+
+    /// Edit `src` as a widget would: its display with `from..to` replaced
+    /// by `text`, the caret after it. The new source.
+    fn edit(src: &str, from: usize, to: usize, text: &str) -> String {
+        let d = md(src);
+        let mut units = d.display_units().to_vec();
+        let ins: Vec<u16> = text.encode_utf16().collect();
+        units.splice(from..to, ins.iter().copied());
+        d.apply_edit(&units, from + ins.len()).source
+    }
+
+    #[test]
+    fn markdown_shows_its_text_without_its_markup() {
+        assert_eq!(md("say **hi** _to_ `x`").display(), "say hi to x");
+        assert_eq!(md("# Title\n- a\n1. b\n> q").display(), "Title\n\u{2022} a\n1. b\n\u{258D} q");
+        assert_eq!(md("- [ ] buy").display(), "\u{FFFC}buy", "the box is one chip");
+        assert_eq!(md("[docs](https://e.com)").display(), "docs");
+    }
+
+    #[test]
+    fn typing_at_a_marks_edges_lands_outside_it() {
+        assert_eq!(edit("**hi**", 0, 0, "x"), "x**hi**");
+        assert_eq!(edit("**hi**", 2, 2, "x"), "**hi**x");
+        assert_eq!(edit("**hi**", 1, 1, "x"), "**hxi**", "inside, it is bold");
+    }
+
+    #[test]
+    fn typing_at_a_lines_start_lands_after_its_prefix() {
+        // `• a\n• b`: unit 4 is the second line's start, before its bullet.
+        assert_eq!(edit("- a\n- b", 4, 4, "x"), "- a\n- xb");
+        assert_eq!(edit("# T", 0, 0, "x"), "# xT");
+        assert_eq!(edit("- [ ] t", 0, 0, "x"), "- [ ] xt", "before the box is the task's text");
+    }
+
+    #[test]
+    fn removing_a_marks_whole_text_removes_its_delimiters() {
+        assert_eq!(edit("a **bc** d", 2, 4, ""), "a  d");
+        assert_eq!(edit("a **bc** d", 3, 4, ""), "a **b** d", "part of it: the mark stays");
+        assert_eq!(edit("**a** _b_", 0, 1, ""), " _b_");
+    }
+
+    #[test]
+    fn retyping_over_a_marked_word_keeps_the_mark() {
+        assert_eq!(edit("**bc**", 0, 2, "x"), "**x**");
+    }
+
+    #[test]
+    fn backspace_into_a_bullet_removes_the_bullet() {
+        // Display `• ab`; Backspace at unit 2 removes unit 1 (the space).
+        assert_eq!(edit("- ab", 1, 2, ""), "ab");
+    }
+
+    #[test]
+    fn removing_a_line_break_joins_the_next_lines_text() {
+        // `a\n• b`: removing the break (units 1..2) takes the `- ` too.
+        assert_eq!(edit("a\n- b", 1, 2, ""), "ab");
+        assert_eq!(edit("a\n# b", 1, 2, ""), "ab");
+    }
+
+    #[test]
+    fn markdown_runs_style_the_shown_text() {
+        let d = md("# Big **bold**\nplain `c`");
+        let runs: Vec<_> = d.runs().iter().map(|(r, st)| (d.display()[r.clone()].to_owned(), *st)).collect();
+        let heading = TextStyle { heading: 1, ..Default::default() };
+        assert_eq!(runs[0], ("Big ".to_owned(), heading));
+        assert_eq!(runs[1], ("bold".to_owned(), TextStyle { bold: true, ..heading }));
+        assert_eq!(runs[2], ("c".to_owned(), TextStyle { code: true, ..Default::default() }));
+    }
+
+    #[test]
+    fn a_task_box_is_a_chip_a_press_finds() {
+        let d = md("- [x] done");
+        let chips: Vec<_> = d.chips().map(|(at, c)| (at, c.label)).collect();
+        assert_eq!(chips, [(0, "\u{2611}".to_owned())]);
+        assert_eq!(d.check_at_unit(0), Some(2..6));
+        assert!(d.placed_objects().next().is_none(), "not an app object");
+    }
+
+    #[test]
+    fn markdown_round_trips_positions_through_its_text() {
+        // Every unit of a bullet means the same caret (the item's text
+        // start), so the check is that a caret survives the trip.
+        let d = md("- **a** b\n> c");
+        for unit in 0..=d.display_units().len() {
+            let byte = d.display_to_source(unit);
+            let back = d.display_to_source(d.source_to_display(byte, Bias::Before));
+            assert_eq!(back, byte, "unit {unit} -> byte {byte}");
+        }
+    }
+
+    #[test]
+    fn objects_still_work_inside_markdown() {
+        let d = Doc::markdown("**{x}** y", vec![InlineObject::new(2..5, "X")]);
+        assert_eq!(d.display(), "\u{FFFC} y");
+        assert_eq!(d.runs()[0].0, 0..1, "the chip is bold");
     }
 
     #[test]

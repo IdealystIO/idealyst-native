@@ -16,6 +16,7 @@ use runtime_shared::primitives::portal::ViewportRect;
 use runtime_shared::primitives::text_area::{byte_to_utf16, utf16_to_byte, TextAreaHandle, TextAreaOps};
 
 use crate::doc::{Doc, Edit, InlineObject};
+use crate::markdown::{self, Block, Change, Format, Mark};
 
 /// The widget a backend gives the engine. Every position is a UTF-16 unit
 /// of the DISPLAY text.
@@ -42,6 +43,12 @@ pub(crate) struct Callbacks {
     pub on_object_press: Option<Rc<dyn Fn(Range<usize>)>>,
 }
 
+impl Callbacks {
+    pub(crate) fn new(on_change: Rc<dyn Fn(String)>) -> Self {
+        Self { on_change, on_selection_change: None, on_object_press: None }
+    }
+}
+
 pub(crate) struct Engine {
     doc: RefCell<Doc>,
     native: RefCell<Option<Rc<dyn NativeEditor>>>,
@@ -58,6 +65,20 @@ pub(crate) struct Engine {
     /// Told `(can_undo, can_redo)` whenever either changes.
     on_history: RefCell<Option<Rc<dyn Fn(bool, bool)>>>,
     now_ms: Box<dyn Fn() -> u64>,
+    /// The source is Markdown, shown without its markup.
+    markdown: bool,
+    /// A command left the caret inside an empty mark (`**|**`): display
+    /// position and source offset. The display cannot tell inside from
+    /// outside there, so text typed at that display position goes to the
+    /// source offset. Any other caret move drops it.
+    pending: Cell<Option<(usize, usize)>>,
+    /// The mark the pending caret's empty pair is.
+    pending_mark: Cell<Option<Mark>>,
+    /// Told the selection's [`Format`] whenever it changes.
+    on_format: RefCell<Option<Rc<dyn Fn(Format)>>>,
+    last_format: RefCell<Option<Format>>,
+    /// ⌘K: the app asks for a link, given the one the caret is in.
+    on_link_request: RefCell<Option<Rc<dyn Fn(Option<String>)>>>,
 }
 
 /// One state the editor can go back to.
@@ -116,8 +137,13 @@ const MAX_STEPS: usize = 500;
 
 impl Engine {
     pub(crate) fn new(source: String, objects: Vec<InlineObject>, callbacks: Callbacks) -> Rc<Self> {
+        Self::with_mode(source, objects, callbacks, false)
+    }
+
+    /// An engine whose source is Markdown when `markdown` is set.
+    pub(crate) fn with_mode(source: String, objects: Vec<InlineObject>, callbacks: Callbacks, markdown: bool) -> Rc<Self> {
         Rc::new(Self {
-            doc: RefCell::new(Doc::new(source, objects)),
+            doc: RefCell::new(make_doc(markdown, source, objects)),
             native: RefCell::new(None),
             callbacks,
             rendering: Cell::new(false),
@@ -126,7 +152,29 @@ impl Engine {
             atomic_next: Cell::new(false),
             on_history: RefCell::new(None),
             now_ms: Box::new(|| runtime_shared::time::now_micros() / 1000),
+            markdown,
+            pending: Cell::new(None),
+            pending_mark: Cell::new(None),
+            on_format: RefCell::new(None),
+            last_format: RefCell::new(None),
+            on_link_request: RefCell::new(None),
         })
+    }
+
+    pub(crate) fn is_markdown(&self) -> bool {
+        self.markdown
+    }
+
+    fn make_doc(&self, source: String, objects: Vec<InlineObject>) -> Doc {
+        make_doc(self.markdown, source, objects)
+    }
+
+    pub(crate) fn set_on_format(&self, f: Rc<dyn Fn(Format)>) {
+        *self.on_format.borrow_mut() = Some(f);
+    }
+
+    pub(crate) fn set_on_link_request(&self, f: Rc<dyn Fn(Option<String>)>) {
+        *self.on_link_request.borrow_mut() = Some(f);
     }
 
     #[cfg(test)]
@@ -235,7 +283,8 @@ impl Engine {
             h.group = None;
             target
         };
-        *self.doc.borrow_mut() = Doc::new(target.source.clone(), target.objects.clone());
+        *self.doc.borrow_mut() = self.make_doc(target.source.clone(), target.objects.clone());
+        self.pending.set(None);
         self.render_with_source_selection(target.selection.clone());
         self.history_changed();
         (self.callbacks.on_change)(target.source);
@@ -288,13 +337,17 @@ impl Engine {
         let Some(native) = self.native() else { return };
         let units: Vec<u16> = display.encode_utf16().collect();
         let caret = native.selection().map_or(units.len(), |(_, end)| end);
+        let pending = self.pending.take();
         let (edit, next, before, took_object) = {
             let doc = self.doc.borrow();
             if doc.display_units() == units.as_slice() {
                 return;
             }
-            let edit = doc.apply_edit(&units, caret);
-            let next = Doc::new(edit.source.clone(), doc.objects_after(&edit));
+            let edit = match pending.and_then(|(d, src)| insertion_at(doc.display_units(), &units, d).map(|t| (src, t))) {
+                Some((src, text)) => doc.insert_at(src, &text),
+                None => doc.apply_edit(&units, caret),
+            };
+            let next = self.make_doc(edit.source.clone(), doc.objects_after(&edit));
             let took_object = doc.objects().iter().any(|o| o.range.start < edit.replaced.end && o.range.end > edit.replaced.start);
             // The selection before the edit is gone from the widget; the
             // caret at the edit's start is where undo puts it back.
@@ -310,10 +363,220 @@ impl Engine {
         let redraw = next.display_units() != units.as_slice();
         *self.doc.borrow_mut() = next;
         if redraw {
-            // A pasted OBJECT_CHAR was dropped: the widget must lose it too.
+            // A pasted OBJECT_CHAR was dropped, or (Markdown) the typing
+            // made markup that now hides: the widget shows the new text.
             self.render_with_source_selection(source_caret..source_caret);
         }
-        (self.callbacks.on_change)(edit.source);
+        (self.callbacks.on_change)(edit.source.clone());
+        if self.markdown && edit.inserted == " " {
+            if let Some(change) = markdown::typed_shortcut(&edit.source, source_caret) {
+                self.apply_change(change);
+                return;
+            }
+        }
+        self.report_format();
+    }
+
+    /// Apply a command's [`Change`] to the source: one undo step, the
+    /// widget redrawn with the change's selection, the app told.
+    pub(crate) fn apply_change(&self, change: Change) {
+        if change.edits.is_empty() {
+            if self.source_selection() != Some(change.selection.clone()) {
+                self.render_with_source_selection(change.selection);
+            }
+            return;
+        }
+        let before = self.snapshot();
+        let (source, objects) = {
+            let doc = self.doc.borrow();
+            let source = change.apply(doc.source());
+            let objects: Vec<InlineObject> = doc
+                .objects()
+                .iter()
+                .filter(|o| change.edits.iter().all(|(r, _)| r.end <= o.range.start || r.start >= o.range.end))
+                .map(|o| InlineObject {
+                    range: markdown::shift(o.range.start, &change.edits)..markdown::shift(o.range.end, &change.edits),
+                    ..o.clone()
+                })
+                .collect();
+            (source, objects)
+        };
+        self.push_step(before);
+        self.history.borrow_mut().group = None;
+        self.history_changed();
+        *self.doc.borrow_mut() = self.make_doc(source.clone(), objects);
+        self.pending.set(None);
+        self.render_with_source_selection(change.selection.clone());
+        (self.callbacks.on_change)(source);
+        self.report_format();
+    }
+
+    /// The selection as a source range, or the end of the text.
+    fn selection_or_end(&self) -> Range<usize> {
+        self.source_selection().unwrap_or_else(|| {
+            let end = self.doc.borrow().source().len();
+            end..end
+        })
+    }
+
+    /// Turn `mark` on or off over the selection (Markdown mode).
+    pub(crate) fn toggle_mark(&self, mark: Mark) {
+        if let (Some((_, src)), Some(pm)) = (self.pending.get(), self.pending_mark.get()) {
+            if pm == mark {
+                // Off again before anything was typed: the empty pair goes.
+                let d = mark.delimiter().len();
+                self.apply_change(Change { edits: vec![(src - d..src + d, String::new())], selection: src - d..src - d });
+                return;
+            }
+        }
+        let change = {
+            let doc = self.doc.borrow();
+            let Some(m) = doc.markup() else { return };
+            markdown::toggle_mark(doc.source(), m, self.selection_or_end(), mark)
+        };
+        let caret = (change.selection.is_empty() && !change.edits.is_empty()).then_some(change.selection.start);
+        self.apply_change(change);
+        if let Some(src) = caret {
+            // Inside the empty pair just made: the next typing goes there.
+            let d = self.doc.borrow().source_to_display(src, crate::doc::Bias::Before);
+            self.pending.set(Some((d, src)));
+            self.pending_mark.set(Some(mark));
+            self.report_format();
+        }
+    }
+
+    /// Give the selected lines block type `block` (Markdown mode).
+    pub(crate) fn set_block(&self, block: Block) {
+        let change = {
+            let doc = self.doc.borrow();
+            let Some(m) = doc.markup() else { return };
+            markdown::set_block(doc.source(), m, self.selection_or_end(), block)
+        };
+        self.apply_change(change);
+    }
+
+    /// Link the selection to `url`, change the link the caret is in, or
+    /// (`None`) take that link away (Markdown mode).
+    pub(crate) fn set_link(&self, url: Option<&str>) {
+        let change = {
+            let doc = self.doc.borrow();
+            let Some(m) = doc.markup() else { return };
+            markdown::set_link(doc.source(), m, self.selection_or_end(), url)
+        };
+        self.apply_change(change);
+    }
+
+    /// Move the selected list items one level in or out. `false` when the
+    /// caret is not in a list (Tab then does what it does elsewhere).
+    pub(crate) fn indent(&self, deeper: bool) -> bool {
+        if !self.markdown {
+            return false;
+        }
+        let change = markdown::indent(self.doc.borrow().source(), self.selection_or_end(), deeper);
+        match change {
+            Some(c) => {
+                self.apply_change(c);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Tick or untick the task the caret is on.
+    pub(crate) fn toggle_task(&self) {
+        let at = self.selection_or_end().start;
+        let change = markdown::toggle_task_at(self.doc.borrow().source(), at);
+        if let Some(c) = change {
+            let sel = self.selection_or_end();
+            self.apply_change(Change { selection: sel, ..c });
+        }
+    }
+
+    /// Enter with a caret: continue or end a list or quote. `false` for a
+    /// plain line break, left to the widget.
+    pub(crate) fn enter(&self) -> bool {
+        if !self.markdown {
+            return false;
+        }
+        let sel = self.selection_or_end();
+        if !sel.is_empty() {
+            return false;
+        }
+        let change = {
+            let doc = self.doc.borrow();
+            doc.markup().and_then(|m| markdown::enter(doc.source(), m, sel.start))
+        };
+        match change {
+            Some(c) => {
+                self.apply_change(c);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Backspace with a caret at a block's text start: remove the block's
+    /// markup. `false` anywhere else.
+    pub(crate) fn backspace(&self) -> bool {
+        if !self.markdown {
+            return false;
+        }
+        let sel = self.selection_or_end();
+        if !sel.is_empty() {
+            return false;
+        }
+        match markdown::backspace_at_block_start(self.doc.borrow().source(), sel.start) {
+            Some(c) => {
+                self.apply_change(c);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// ⌘K: hand the app the link the caret is in, for its link UI. `false`
+    /// when the app takes no link requests.
+    pub(crate) fn request_link(&self) -> bool {
+        let cb = self.on_link_request.borrow().clone();
+        let Some(cb) = cb else { return false };
+        cb(self.format().link);
+        true
+    }
+
+    /// The selection's formatting (Markdown mode; default otherwise).
+    pub(crate) fn format(&self) -> Format {
+        let doc = self.doc.borrow();
+        let Some(m) = doc.markup() else { return Format::default() };
+        let sel = match self.pending.get() {
+            Some((_, src)) => src..src,
+            None => self.source_selection().unwrap_or(0..0),
+        };
+        let mut f = markdown::format_at(doc.source(), m, sel);
+        if self.pending.get().is_some() {
+            // An empty pair is no mark to the parser yet.
+            match self.pending_mark.get() {
+                Some(Mark::Bold) => f.bold = true,
+                Some(Mark::Italic) => f.italic = true,
+                Some(Mark::Strike) => f.strike = true,
+                Some(Mark::Code) => f.code = true,
+                None => {}
+            }
+        }
+        f
+    }
+
+    fn report_format(&self) {
+        if !self.markdown {
+            return;
+        }
+        let cb = self.on_format.borrow().clone();
+        let Some(cb) = cb else { return };
+        let f = self.format();
+        if self.last_format.borrow().as_ref() == Some(&f) {
+            return;
+        }
+        *self.last_format.borrow_mut() = Some(f.clone());
+        cb(f);
     }
 
     /// The source or its objects changed (the app's signal, the producer
@@ -329,7 +592,7 @@ impl Engine {
             self.history.borrow_mut().group = None;
             self.history_changed();
         }
-        let next = Doc::new(source, objects);
+        let next = self.make_doc(source, objects);
         let selection = self.source_selection();
         let same = {
             let doc = self.doc.borrow();
@@ -370,7 +633,11 @@ impl Engine {
         if self.rendering.get() {
             return;
         }
+        if self.pending.get().is_some_and(|(d, _)| (d, d) != (start, end)) {
+            self.pending.set(None);
+        }
         self.report_selection(start, end);
+        self.report_format();
     }
 
     fn report_selection(&self, start: usize, end: usize) {
@@ -386,8 +653,18 @@ impl Engine {
         cb(range);
     }
 
-    /// The chip at display unit `unit` was pressed.
+    /// The chip at display unit `unit` was pressed: a task's box ticks,
+    /// an app object reports its range.
     pub(crate) fn object_pressed(&self, unit: usize) {
+        let check = self.doc.borrow().check_at_unit(unit);
+        if let Some(r) = check {
+            let change = markdown::toggle_task_at(self.doc.borrow().source(), r.start);
+            if let Some(c) = change {
+                let sel = self.source_selection().unwrap_or(c.selection.clone());
+                self.apply_change(Change { selection: sel, ..c });
+            }
+            return;
+        }
         let Some(cb) = self.callbacks.on_object_press.clone() else { return };
         let range = self.doc.borrow().object_at_unit(unit).map(|o| o.range.clone());
         if let Some(range) = range {
@@ -413,6 +690,25 @@ impl Engine {
     pub(crate) fn handle(self: &Rc<Self>) -> TextAreaHandle {
         TextAreaHandle::new(self.clone() as Rc<dyn Any>, &ENGINE_OPS)
     }
+}
+
+/// The document for an engine's mode.
+fn make_doc(markdown: bool, source: String, objects: Vec<InlineObject>) -> Doc {
+    if markdown {
+        Doc::markdown(source, objects)
+    } else {
+        Doc::new(source, objects)
+    }
+}
+
+/// `new` is `old` with text inserted at display unit `at` and nothing
+/// else changed: that text.
+fn insertion_at(old: &[u16], new: &[u16], at: usize) -> Option<String> {
+    let k = new.len().checked_sub(old.len())?;
+    if k == 0 || at > old.len() || new[..at] != old[..at] || new[at + k..] != old[at..] {
+        return None;
+    }
+    Some(String::from_utf16_lossy(&new[at..at + k]))
 }
 
 struct EngineOps;
@@ -790,6 +1086,141 @@ mod tests {
         r.engine.object_pressed(4);
         r.engine.object_pressed(0);
         assert_eq!(r.presses.borrow().as_slice(), [8..11], "unit 0 is plain text: no press");
+    }
+
+    // ── Markdown ───────────────────────────────────────────────────
+
+    /// A Markdown-mode engine with no objects; the app accepts each change.
+    fn md_rig(source: &str) -> (Rig, Rc<RefCell<Vec<Format>>>) {
+        let changes: Rc<RefCell<Vec<String>>> = Rc::default();
+        let c = changes.clone();
+        let engine = Engine::with_mode(
+            source.to_owned(),
+            Vec::new(),
+            Callbacks::new(Rc::new(move |v| c.borrow_mut().push(v))),
+            true,
+        );
+        let formats: Rc<RefCell<Vec<Format>>> = Rc::default();
+        let f = formats.clone();
+        engine.set_on_format(Rc::new(move |x| f.borrow_mut().push(x)));
+        let native = Rc::new(FakeNative {
+            engine: RefCell::new(Rc::downgrade(&engine)),
+            text: RefCell::new(engine.doc().display_units().to_vec()),
+            sel: Cell::new((0, 0)),
+            renders: Cell::new(0),
+        });
+        engine.attach(native.clone());
+        (Rig { engine, native, changes, selections: Rc::default(), presses: Rc::default() }, formats)
+    }
+
+    impl Rig {
+        fn md_accept(&self) {
+            let v = self.changes.borrow().last().cloned().unwrap();
+            self.engine.sync(v, Vec::new());
+        }
+        fn shown(&self) -> String {
+            String::from_utf16(&self.native.text.borrow()).unwrap()
+        }
+    }
+
+    #[test]
+    fn typed_markdown_turns_into_formatting_as_it_closes() {
+        let (r, _) = md_rig("");
+        for c in "say **hi**".chars() {
+            r.native.type_text(&c.to_string());
+            r.md_accept();
+        }
+        assert_eq!(r.source(), "say **hi**");
+        assert_eq!(r.shown(), "say hi", "the delimiters hide once the mark closes");
+        r.native.type_text("!");
+        r.md_accept();
+        assert_eq!(r.source(), "say **hi**!", "typing after it is outside the bold");
+    }
+
+    #[test]
+    fn bold_at_a_caret_makes_the_next_typing_bold() {
+        let (r, formats) = md_rig("ab");
+        r.native.sel.set((1, 1));
+        r.engine.toggle_mark(Mark::Bold);
+        assert_eq!(r.source(), "a****b");
+        assert!(formats.borrow().last().unwrap().bold, "the toolbar shows it on");
+        r.native.type_text("x");
+        r.md_accept();
+        assert_eq!(r.source(), "a**x**b");
+        assert_eq!(r.shown(), "axb");
+    }
+
+    #[test]
+    fn bold_twice_at_a_caret_takes_the_empty_pair_back_out() {
+        let (r, formats) = md_rig("ab");
+        r.native.sel.set((1, 1));
+        r.engine.toggle_mark(Mark::Bold);
+        r.engine.toggle_mark(Mark::Bold);
+        assert_eq!(r.source(), "ab");
+        assert!(!formats.borrow().last().unwrap().bold);
+    }
+
+    #[test]
+    fn bold_over_a_selection_wraps_it_and_undoes_in_one_step() {
+        let (r, _) = md_rig("one two");
+        r.native.sel.set((4, 7));
+        r.engine.toggle_mark(Mark::Bold);
+        assert_eq!(r.source(), "one **two**");
+        assert_eq!(r.engine.source_selection(), Some(4..11), "the word stays selected, delimiters and all");
+        r.engine.toggle_mark(Mark::Bold);
+        assert_eq!(r.source(), "one two");
+        r.engine.undo();
+        assert_eq!(r.source(), "one **two**");
+    }
+
+    #[test]
+    fn enter_continues_a_list_through_the_keys() {
+        let (r, _) = md_rig("- a");
+        let len = r.engine.doc().display_units().len();
+        r.native.sel.set((len, len));
+        let keys = crate::editor_keys(None, Rc::downgrade(&r.engine));
+        let mut enter = key("Enter", false);
+        enter.meta = false;
+        assert_eq!(keys(&enter), runtime_shared::primitives::key::KeyOutcome::PreventDefault);
+        assert_eq!(r.source(), "- a\n- ");
+        assert_eq!(r.shown(), "\u{2022} a\n\u{2022} ");
+        r.native.type_text("b");
+        r.md_accept();
+        assert_eq!(r.source(), "- a\n- b", "the caret was after the new bullet");
+    }
+
+    #[test]
+    fn pressing_a_tasks_box_ticks_it() {
+        let (r, _) = md_rig("- [ ] buy");
+        r.engine.object_pressed(0);
+        assert_eq!(r.source(), "- [x] buy");
+        assert_eq!(r.engine.doc().chips().next().map(|(_, c)| c.label), Some("\u{2611}".to_owned()));
+    }
+
+    #[test]
+    fn the_markdown_keys_format_and_ask_for_a_link() {
+        let (r, _) = md_rig("word");
+        r.native.sel.set((0, 4));
+        let asked: Rc<RefCell<Vec<Option<String>>>> = Rc::default();
+        let a = asked.clone();
+        r.engine.set_on_link_request(Rc::new(move |cur| a.borrow_mut().push(cur)));
+        let keys = crate::editor_keys(None, Rc::downgrade(&r.engine));
+        keys(&key("i", false));
+        assert_eq!(r.source(), "_word_");
+        keys(&key("k", false));
+        assert_eq!(asked.borrow().as_slice(), [None]);
+        r.engine.set_link(Some("https://e.com"));
+        assert_eq!(r.source(), "[_word_](https://e.com)", "the link takes the italic word whole");
+    }
+
+    #[test]
+    fn a_plain_editor_ignores_the_markdown_keys() {
+        let r = rig("x");
+        let keys = crate::editor_keys(None, Rc::downgrade(&r.engine));
+        assert_eq!(keys(&key("b", false)), runtime_shared::primitives::key::KeyOutcome::Default);
+        let mut enter = key("Enter", false);
+        enter.meta = false;
+        assert_eq!(keys(&enter), runtime_shared::primitives::key::KeyOutcome::Default);
     }
 
     #[test]

@@ -47,7 +47,7 @@ impl Chips<AndroidBackend> for AndroidChips {
             let Ok(editable) = env.call_method(node.as_obj(), "getText", "()Landroid/text/Editable;", &[]).and_then(|v| v.l()) else {
                 return;
             };
-            for (unit, object) in doc.placed_objects() {
+            for (unit, object) in doc.chips() {
                 let Ok(label) = env.new_string(&object.label) else { continue };
                 let Ok(span) = env.new_object(
                     "io/idealyst/runtime/RustChipSpan",

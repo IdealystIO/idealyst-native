@@ -105,7 +105,7 @@ impl Chips<IosBackend> for IosChips {
             };
             let key = NSString::from_str("NSAttachment");
             let _: () = msg_send![&storage, beginEditing];
-            for (unit, object) in doc.placed_objects() {
+            for (unit, object) in doc.chips() {
                 let attachment = chip_attachment(&object.label, &object.style, &font, &text_color);
                 let _: () = msg_send![&storage, addAttribute: &*key, value: &*attachment, range: NSRange { location: unit, length: 1 }];
             }
