@@ -959,8 +959,8 @@ pub use runtime_shared::set_app_key_handler;
 // app-wide mouse input with
 // pointer lock. See `crate::app_input`.
 pub use crate::app_input::{
-    add_pointer_listener, app_focused, app_visible, exit_pointer_lock, on_held_press, on_pointer,
-    pointer_locked,
+    add_pointer_listener, add_pointer_listener_with, app_focused, app_visible, exit_pointer_lock, on_held_press,
+    on_pointer, on_pointer_with, pointer_locked,
     pointer_root_origin, pointer_state, primary_pointer, reduce_motion, request_pointer_lock, set_cursor_hidden,
     splash_dismissed, system_color_scheme, user_activated, PointerState,
 };
@@ -985,7 +985,7 @@ pub use runtime_shared::held_press::{HeldPressEvent, HeldPressPhase};
 // when it is switched out. See `runtime_scene::hold_on_exit`.
 pub use runtime_scene::hold_on_exit;
 pub use runtime_shared::pointer_input::{
-    AppPointerEvent, MouseButton, PointerListener, PointerOutcome, PointerPhase,
+    AppPointerEvent, MouseButton, PointerListener, PointerOutcome, PointerPhase, WheelDefault,
 };
 // `driver` (spawn_detached + render_loop) is gated by `async-driver`; apps
 // that reach `runtime_shared::driver` through `runtime_core` enable

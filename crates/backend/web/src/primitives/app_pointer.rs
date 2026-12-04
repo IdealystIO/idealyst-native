@@ -21,9 +21,14 @@
 //!   record the latest `pointerType`, because the compatibility
 //!   `mousedown`/`mouseup` a browser synthesizes after a finger tap must
 //!   be skipped — finger touches belong to the view-level touch APIs.
-//! - `wheel` (`passive: false`, the only way `preventDefault` can stop the
-//!   page scrolling) → `Wheel`, line/page units converted by
-//!   `app_pointer_policy::wheel_px`.
+//! - `wheel` → `Wheel`, line/page units converted by
+//!   `app_pointer_policy::wheel_px`. `passive: false` (the only way
+//!   `preventDefault` can stop the page scrolling) only while the sink
+//!   says a listener may cancel wheels (`PointerSink::cancels_wheel`);
+//!   otherwise passive, because the browser holds every wheel and
+//!   trackpad scroll on the page until a non-passive listener returns.
+//!   A sink whose answer differs from the installed one re-registers the
+//!   listener (passiveness is fixed when a listener is added).
 //! - `contextmenu` → cancelled when the press that opens it was prevented
 //!   (secondary, or ctrl+primary on macOS), and always while the pointer
 //!   is locked to the app (a right-click in a locked game must not open a
@@ -124,6 +129,37 @@ fn locked_to(doc: &Document, mount: &Element) -> bool {
 pub(crate) struct AppPointerSource {
     shared: Rc<Shared>,
     _listeners: Vec<web_glue::dom::Listener>,
+    /// The `wheel` listener, apart from the rest: it is replaced when the
+    /// sink's `cancels_wheel` changes.
+    wheel: WheelListener,
+}
+
+struct WheelListener {
+    cancels: bool,
+    _listener: web_glue::dom::Listener,
+}
+
+/// The document `wheel` listener: non-passive only when `cancels`.
+fn listen_wheel(shared: &Rc<Shared>, cancels: bool) -> WheelListener {
+    let s = shared.clone();
+    let opts = ListenerOptions { capture: true, passive: Some(!cancels), once: false };
+    let listener = crate::glue_dom::listen_fn(&shared.doc, "wheel", opts, move |e| {
+        let we: WheelEvent = e.unchecked_into();
+        let page = web_glue::dom::window()
+            .and_then(|w| w.inner_height().ok())
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0);
+        let mut ev = s.event_from(&we, PointerPhase::Wheel);
+        ev.wheel_dx = policy::wheel_px(we.delta_x(), we.delta_mode(), page);
+        ev.wheel_dy = policy::wheel_px(we.delta_y(), we.delta_mode(), page);
+        // A passive listener's `preventDefault` is ignored by the browser;
+        // the dispatcher never asks for one from a sink that doesn't
+        // cancel wheels.
+        if s.sink().event(&ev) == PointerOutcome::PreventDefault {
+            we.prevent_default();
+        }
+    });
+    WheelListener { cancels, _listener: listener }
 }
 
 impl Drop for AppPointerSource {
@@ -137,14 +173,19 @@ impl Drop for AppPointerSource {
 }
 
 /// Install (`Some`) or remove (`None`) the app-level pointer source.
-/// Replacing an installed source only swaps the sink.
+/// Replacing an installed source swaps the sink, and re-registers the
+/// `wheel` listener when the new sink's `cancels_wheel` differs.
 pub(crate) fn install_pointer_sink(b: &mut WebBackend, sink: Option<PointerSink>) {
     let Some(sink) = sink else {
         b.app_pointer = None;
         return;
     };
-    if let Some(src) = &b.app_pointer {
+    let cancels = sink.cancels_wheel();
+    if let Some(src) = &mut b.app_pointer {
         *src.shared.sink.borrow_mut() = sink;
+        if src.wheel.cancels != cancels {
+            src.wheel = listen_wheel(&src.shared, cancels);
+        }
         return;
     }
     let shared = Rc::new(Shared {
@@ -215,21 +256,7 @@ pub(crate) fn install_pointer_sink(b: &mut WebBackend, sink: Option<PointerSink>
         }
     }));
 
-    let s = shared.clone();
-    let wheel_opts = ListenerOptions { capture: true, passive: Some(false), once: false };
-    listeners.push(crate::glue_dom::listen_fn(doc, "wheel", wheel_opts, move |e| {
-        let we: WheelEvent = e.unchecked_into();
-        let page = web_glue::dom::window()
-            .and_then(|w| w.inner_height().ok())
-            .and_then(|v| v.as_f64())
-            .unwrap_or(0.0);
-        let mut ev = s.event_from(&we, PointerPhase::Wheel);
-        ev.wheel_dx = policy::wheel_px(we.delta_x(), we.delta_mode(), page);
-        ev.wheel_dy = policy::wheel_px(we.delta_y(), we.delta_mode(), page);
-        if s.sink().event(&ev) == PointerOutcome::PreventDefault {
-            we.prevent_default();
-        }
-    }));
+    let wheel = listen_wheel(&shared, cancels);
 
     let s = shared.clone();
     listeners.push(crate::glue_dom::listen_fn(doc, "pointerlockchange", ListenerOptions::default(), move |_| {
@@ -257,7 +284,7 @@ pub(crate) fn install_pointer_sink(b: &mut WebBackend, sink: Option<PointerSink>
         }));
     }
 
-    b.app_pointer = Some(AppPointerSource { shared, _listeners: listeners });
+    b.app_pointer = Some(AppPointerSource { shared, _listeners: listeners, wheel });
 }
 
 /// Request (`true`) or release the pointer lock. See the module docs for

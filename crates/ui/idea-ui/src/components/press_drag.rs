@@ -5,9 +5,12 @@
 //! (every backend delivers the rest of a press to the control that took the
 //! down), so a row the pointer is dragged onto never sees a press of its
 //! own and would never fire. This module is the other half: a row follows
-//! the pointer through the app-level mouse listener (`on_pointer`), lights
-//! up while it is under it, and fires when the primary button is released
-//! over it.
+//! the pointer through the app-level mouse listener (`on_pointer_with`),
+//! lights up while it is under it, and fires when the primary button is
+//! released over it. Its listeners are `WheelDefault::Passive`: they never
+//! cancel a wheel, and a cancelable one would make every wheel and
+//! trackpad scroll on a web page wait for the main thread while a menu is
+//! open.
 //!
 //! A finger works the same way through a second channel: the app-level
 //! listener carries no touches, so the press-down control that holds the
@@ -37,8 +40,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use runtime_core::{
-    on_held_press, on_pointer, on_scope_drop, pointer_root_origin, AppPointerEvent, HeldPressEvent,
-    HeldPressPhase, MouseButton, PointerOutcome, PointerPhase, Signal, ViewportRect,
+    on_held_press, on_pointer_with, on_scope_drop, pointer_root_origin, AppPointerEvent, HeldPressEvent,
+    HeldPressPhase, MouseButton, PointerOutcome, PointerPhase, Signal, ViewportRect, WheelDefault,
 };
 
 /// What one pointer event means for a row.
@@ -193,7 +196,7 @@ pub(crate) fn follow_press(
     // Mouse, trackpad, pen: the app-level pointer source.
     {
         let (over, apply) = (over.clone(), apply.clone());
-        on_pointer(move |ev: &AppPointerEvent| {
+        on_pointer_with(WheelDefault::Passive, move |ev: &AppPointerEvent| {
             // Wheel and non-primary buttons never change a row; skip the
             // measure for them.
             let relevant = match ev.phase {
@@ -228,7 +231,7 @@ pub(crate) fn follow_pointer_over(rect: impl Fn() -> Option<ViewportRect> + 'sta
     let rect = Rc::new(rect);
     {
         let rect = rect.clone();
-        on_pointer(move |ev: &AppPointerEvent| {
+        on_pointer_with(WheelDefault::Passive, move |ev: &AppPointerEvent| {
             if ev.phase == PointerPhase::Move && !ev.locked {
                 let (ox, oy) = pointer_root_origin();
                 over.set(rect().is_some_and(|r| contains(r, ev.x + ox, ev.y + oy)));

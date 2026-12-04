@@ -14,7 +14,9 @@
 //! ## Shape
 //!
 //! - Listeners ([`add_listener`]) see every [`AppPointerEvent`]: button
-//!   down/up, movement, wheel.
+//!   down/up, movement, wheel. A listener registered with
+//!   [`WheelDefault::Passive`] ([`add_listener_with`]) promises never to
+//!   cancel a wheel's page scroll; see "Wheel cancelling" below.
 //! - [`request_lock`] / [`exit_lock`] / [`set_cursor_hidden`] go straight
 //!   to the backend. Lock state comes back asynchronously (the browser
 //!   asks the user's permission implicitly and can refuse; the user can
@@ -39,6 +41,20 @@
 //! - **Immediate requests** — [`request_lock`] reaches the backend
 //!   synchronously, inside the caller's event handler. On web that
 //!   matters: `requestPointerLock` is only honored during a user gesture.
+//!
+//! ## Wheel cancelling
+//!
+//! A source that may cancel a wheel's default has to be told so up front:
+//! a browser runs a scroll only after a non-passive `wheel` listener has
+//! returned, so such a listener makes every wheel and trackpad scroll on
+//! the page wait for the main thread. The installed sink says whether any
+//! live listener is [`WheelDefault::Cancelable`]
+//! ([`PointerSink::cancels_wheel`]), and the dispatcher re-sends the sink
+//! when that changes, so a backend can listen passively while every
+//! listener is [`WheelDefault::Passive`] — the case for components that
+//! only follow moves and presses. A `PreventDefault` a passive listener
+//! returns for a `Wheel` is ignored on every backend, not only where the
+//! platform ignores it.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -171,8 +187,27 @@ impl AppPointerEvent {
     }
 }
 
+/// Whether a listener may cancel a wheel's default action (scrolling the
+/// page or the view under the pointer). See the module's "Wheel
+/// cancelling".
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub enum WheelDefault {
+    /// The listener may return [`PointerOutcome::PreventDefault`] for a
+    /// [`PointerPhase::Wheel`]. While one is live the web source listens
+    /// non-passively, which makes the browser wait for the main thread
+    /// before it scrolls.
+    #[default]
+    Cancelable,
+    /// The listener never cancels a wheel; a `PreventDefault` it returns
+    /// for a `Wheel` is ignored. It still sees every wheel event, and can
+    /// still cancel button presses.
+    Passive,
+}
+
 /// What a backend's app-level pointer source delivers into. Installed by
-/// `AppEnvOps::set_pointer_sink` while the dispatcher needs a source.
+/// `AppEnvOps::set_pointer_sink` while the dispatcher needs a source, and
+/// installed again (same source, new sink) when
+/// [`cancels_wheel`](Self::cancels_wheel) changes.
 ///
 /// - [`event`](Self::event) for every button down/up, move and wheel; a
 ///   returned `PreventDefault` suppresses the platform default: focus
@@ -183,11 +218,16 @@ impl AppPointerEvent {
 ///   lost — including losses the app didn't ask for (Esc, alt-tab).
 /// - [`focus_lost`](Self::focus_lost) when the window stops receiving
 ///   input; releases won't arrive for held buttons.
+/// - [`cancels_wheel`](Self::cancels_wheel): `false` means no wheel event
+///   will be answered `PreventDefault`, so the source can observe wheels
+///   without holding up scrolling (web registers its `wheel` listener
+///   passive).
 #[derive(Clone)]
 pub struct PointerSink {
     event: Rc<dyn Fn(&AppPointerEvent) -> PointerOutcome>,
     lock_changed: Rc<dyn Fn(bool)>,
     focus_lost: Rc<dyn Fn()>,
+    cancels_wheel: bool,
 }
 
 impl PointerSink {
@@ -200,7 +240,22 @@ impl PointerSink {
             event: Rc::new(event),
             lock_changed: Rc::new(lock_changed),
             focus_lost: Rc::new(focus_lost),
+            cancels_wheel: true,
         }
+    }
+
+    /// Set whether [`event`](Self::event) may answer a wheel with
+    /// `PreventDefault` (`true` for a sink from [`new`](Self::new)).
+    pub fn with_cancels_wheel(mut self, cancels: bool) -> Self {
+        self.cancels_wheel = cancels;
+        self
+    }
+
+    /// Whether [`event`](Self::event) may answer a wheel with
+    /// `PreventDefault`. When `false` the source should observe wheels
+    /// without blocking the platform's scroll.
+    pub fn cancels_wheel(&self) -> bool {
+        self.cancels_wheel
     }
 
     pub fn event(&self, e: &AppPointerEvent) -> PointerOutcome {
@@ -246,6 +301,14 @@ struct Listener {
     id: u64,
     alive: Rc<Cell<bool>>,
     handler: AppPointerHandler,
+    cancels_wheel: bool,
+}
+
+/// A listener as one dispatch runs it.
+struct Snapshot {
+    alive: Rc<Cell<bool>>,
+    handler: AppPointerHandler,
+    cancels_wheel: bool,
 }
 
 #[derive(Default)]
@@ -260,6 +323,8 @@ struct State {
     cursor_hidden: bool,
     host: Option<PointerHost>,
     installed: bool,
+    /// [`PointerSink::cancels_wheel`] of the installed sink.
+    installed_cancels_wheel: bool,
     /// Commands the backend was busy for; re-sent on retry, in order.
     pending: Vec<PointerHostCommand>,
     dispatch_depth: u32,
@@ -299,14 +364,30 @@ impl std::fmt::Debug for PointerListener {
 
 /// Register an app-level pointer listener until the guard drops. Every
 /// listener sees every event; the default is prevented if any returns
-/// [`PointerOutcome::PreventDefault`].
+/// [`PointerOutcome::PreventDefault`]. The listener may cancel wheels
+/// ([`WheelDefault::Cancelable`]); one that never does should use
+/// [`add_listener_with`] and [`WheelDefault::Passive`], so it doesn't make
+/// page scrolling wait on it.
 pub fn add_listener(handler: impl Fn(&AppPointerEvent) -> PointerOutcome + 'static) -> PointerListener {
+    add_listener_with(WheelDefault::Cancelable, handler)
+}
+
+/// [`add_listener`] with an explicit [`WheelDefault`].
+pub fn add_listener_with(
+    wheel: WheelDefault,
+    handler: impl Fn(&AppPointerEvent) -> PointerOutcome + 'static,
+) -> PointerListener {
     let alive = Rc::new(Cell::new(true));
     let id = STATE.with(|s| {
         let mut s = s.borrow_mut();
         s.next_id += 1;
         let id = s.next_id;
-        s.listeners.push(Listener { id, alive: alive.clone(), handler: Rc::new(handler) });
+        s.listeners.push(Listener {
+            id,
+            alive: alive.clone(),
+            handler: Rc::new(handler),
+            cancels_wheel: wheel == WheelDefault::Cancelable,
+        });
         id
     });
     reconcile();
@@ -460,18 +541,24 @@ fn release_all() {
     end_dispatch();
 }
 
-fn snapshot(s: &State) -> Vec<(Rc<Cell<bool>>, AppPointerHandler)> {
-    s.listeners.iter().map(|l| (l.alive.clone(), l.handler.clone())).collect()
+fn snapshot(s: &State) -> Vec<Snapshot> {
+    s.listeners
+        .iter()
+        .map(|l| Snapshot { alive: l.alive.clone(), handler: l.handler.clone(), cancels_wheel: l.cancels_wheel })
+        .collect()
 }
 
-fn run_listeners(listeners: &[(Rc<Cell<bool>>, AppPointerHandler)], event: &AppPointerEvent) -> PointerOutcome {
+fn run_listeners(listeners: &[Snapshot], event: &AppPointerEvent) -> PointerOutcome {
+    let wheel = event.phase == PointerPhase::Wheel;
     crate::cycle(|| {
         let mut outcome = PointerOutcome::Default;
-        for (alive, handler) in listeners {
-            if !alive.get() {
+        for l in listeners {
+            if !l.alive.get() {
                 continue;
             }
-            if handler(event) == PointerOutcome::PreventDefault {
+            // A passive listener's wheel answer is dropped: the source may
+            // be listening passively on its behalf.
+            if (l.handler)(event) == PointerOutcome::PreventDefault && (!wheel || l.cancels_wheel) {
                 outcome = PointerOutcome::PreventDefault;
             }
         }
@@ -501,23 +588,32 @@ fn wants_source(s: &State) -> bool {
     !s.listeners.is_empty() || s.lock_wanted || s.locked || s.cursor_hidden
 }
 
+fn wants_wheel_cancel(s: &State) -> bool {
+    s.listeners.iter().any(|l| l.cancels_wheel)
+}
+
+/// Install, remove, or re-install (when [`wants_wheel_cancel`] changed)
+/// the backend source.
 fn reconcile() {
     let plan = STATE.try_with(|s| {
         let s = s.try_borrow().ok()?;
         let want = wants_source(&s);
-        if want == s.installed || s.dispatch_depth > 0 {
+        let cancel = wants_wheel_cancel(&s);
+        let settled = want == s.installed && (!want || cancel == s.installed_cancels_wheel);
+        if settled || s.dispatch_depth > 0 {
             return None;
         }
-        Some((want, s.host.clone()?))
+        Some((want, cancel, s.host.clone()?))
     });
-    let Ok(Some((want, host))) = plan else {
+    let Ok(Some((want, cancel, host))) = plan else {
         return;
     };
-    let applied = host(PointerHostCommand::Sink(if want { Some(sink()) } else { None }));
+    let applied = host(PointerHostCommand::Sink(if want { Some(sink().with_cancels_wheel(cancel)) } else { None }));
     STATE.with(|s| {
         let mut s = s.borrow_mut();
         if applied {
             s.installed = want;
+            s.installed_cancels_wheel = want && cancel;
             if !want {
                 s.buttons = 0;
             }
@@ -705,6 +801,59 @@ mod tests {
         });
         assert_eq!(sink_of(&host).event(&down(MouseButton::Secondary)), PointerOutcome::PreventDefault);
         assert_eq!(sink_of(&host).event(&down(MouseButton::Primary)), PointerOutcome::Default);
+    }
+
+    /// Regression (#332): a component that only follows moves and presses
+    /// (idea-ui's menu rows) installed the source with a non-passive web
+    /// `wheel` listener, so every wheel scroll on the page waited for the
+    /// main thread. The sink must say no listener cancels wheels until one
+    /// that may is registered, and say so again when it goes.
+    #[test]
+    fn regression_passive_listeners_install_a_sink_that_never_cancels_wheels() {
+        let host = wire();
+        let _watch = add_listener_with(WheelDefault::Passive, |_| PointerOutcome::Default);
+        assert!(!sink_of(&host).cancels_wheel(), "only passive listeners: the source must not block scrolling");
+
+        let game = add_listener(|e| {
+            if e.phase == PointerPhase::Wheel {
+                PointerOutcome::PreventDefault
+            } else {
+                PointerOutcome::Default
+            }
+        });
+        assert!(sink_of(&host).cancels_wheel(), "a cancelable listener re-installs a cancelling sink");
+        let wheel = AppPointerEvent::new(PointerPhase::Wheel, 0.0, 0.0);
+        assert_eq!(sink_of(&host).event(&wheel), PointerOutcome::PreventDefault);
+
+        drop(game);
+        assert!(is_source_installed());
+        assert!(!sink_of(&host).cancels_wheel(), "the cancelling listener left: back to passive");
+        assert_eq!(
+            *host.commands.borrow(),
+            vec!["sink true", "sink true", "sink true"],
+            "a wheel-mode change swaps the sink without removing the source"
+        );
+    }
+
+    /// A passive listener's `PreventDefault` for a wheel is dropped on
+    /// every backend (the web source can't honor it while passive), but it
+    /// still cancels a press.
+    #[test]
+    fn passive_listener_cannot_cancel_a_wheel_but_can_cancel_a_press() {
+        let host = wire();
+        let _l = add_listener_with(WheelDefault::Passive, |_| PointerOutcome::PreventDefault);
+        let wheel = AppPointerEvent::new(PointerPhase::Wheel, 0.0, 0.0);
+        assert_eq!(sink_of(&host).event(&wheel), PointerOutcome::Default);
+        assert_eq!(sink_of(&host).event(&down(MouseButton::Secondary)), PointerOutcome::PreventDefault);
+    }
+
+    /// A source kept only for a lock or a hidden cursor has no listener to
+    /// cancel anything.
+    #[test]
+    fn lock_only_source_does_not_cancel_wheels() {
+        let host = wire();
+        request_lock();
+        assert!(!sink_of(&host).cancels_wheel());
     }
 
     #[test]

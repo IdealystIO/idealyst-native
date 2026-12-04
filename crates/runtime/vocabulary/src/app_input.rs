@@ -8,7 +8,9 @@
 //!   reduce-motion, show "needs a mouse" on touch-only devices, start audio
 //!   after the first gesture, follow the OS into dark mode, start a
 //!   loading screen's animation once the launch screen is gone).
-//! - **Mouse** — [`on_pointer`] (events, scoped like `on_key`),
+//! - **Mouse** — [`on_pointer`] (events, scoped like `on_key`;
+//!   [`on_pointer_with`] and [`WheelDefault::Passive`] for a listener that
+//!   never cancels a wheel, so page scrolling doesn't wait on it),
 //!   [`pointer_state`] (poll held buttons and take accumulated movement /
 //!   wheel from a frame loop), [`request_pointer_lock`] /
 //!   [`exit_pointer_lock`], [`set_cursor_hidden`].
@@ -32,7 +34,7 @@ use runtime_shared::app_state::{self as host_state, AppState, PointerKind};
 use runtime_shared::ColorScheme;
 use runtime_shared::held_press::HeldPressEvent;
 use runtime_shared::pointer_input::{
-    self as substrate, AppPointerEvent, MouseButton, PointerListener, PointerOutcome, PointerPhase,
+    self as substrate, AppPointerEvent, MouseButton, PointerListener, PointerOutcome, PointerPhase, WheelDefault,
 };
 use runtime_world::{inject, provide, signal, unscoped, ReadSignal, Signal};
 
@@ -217,8 +219,20 @@ pub fn pointer_locked() -> ReadSignal<bool> {
 /// Listen to app-wide mouse events (buttons, movement, wheel — not finger
 /// touches) for as long as the calling scope lives. Outside a scope it
 /// registers nothing and logs a warning; use [`add_pointer_listener`].
+///
+/// The handler may cancel a wheel's scroll, so on web, while it lives,
+/// every wheel and trackpad scroll on the page waits for the main thread.
+/// A handler that never cancels wheels — one that follows moves and
+/// presses — should use [`on_pointer_with`] and [`WheelDefault::Passive`].
 pub fn on_pointer(handler: impl Fn(&AppPointerEvent) -> PointerOutcome + 'static) {
-    let listener = substrate::add_listener(handler);
+    on_pointer_with(WheelDefault::Cancelable, handler)
+}
+
+/// [`on_pointer`] with an explicit [`WheelDefault`]. With
+/// [`WheelDefault::Passive`] the handler still sees wheel events, but a
+/// `PreventDefault` it returns for one is ignored.
+pub fn on_pointer_with(wheel: WheelDefault, handler: impl Fn(&AppPointerEvent) -> PointerOutcome + 'static) {
+    let listener = substrate::add_listener_with(wheel, handler);
     if let Err(listener) = crate::scoped_scheduling::own_in_scope(listener) {
         drop(listener);
         runtime_shared::logging::log(
@@ -234,6 +248,15 @@ pub fn add_pointer_listener(
     handler: impl Fn(&AppPointerEvent) -> PointerOutcome + 'static,
 ) -> PointerListener {
     substrate::add_listener(handler)
+}
+
+/// [`on_pointer_with`] with an explicit lifetime: live until the guard
+/// drops.
+pub fn add_pointer_listener_with(
+    wheel: WheelDefault,
+    handler: impl Fn(&AppPointerEvent) -> PointerOutcome + 'static,
+) -> PointerListener {
+    substrate::add_listener_with(wheel, handler)
 }
 
 /// Where the app's root sits in the viewport, in logical pixels. An
@@ -337,7 +360,8 @@ impl PointerState {
 pub fn pointer_state() -> PointerState {
     let accum = Rc::new(Accum::default());
     let a = accum.clone();
-    let listener = substrate::add_listener(move |e| {
+    // Only accumulates: never cancels a wheel, so never blocks scrolling.
+    let listener = substrate::add_listener_with(WheelDefault::Passive, move |e| {
         match e.phase {
             PointerPhase::Move => {
                 a.dx.set(a.dx.get() + e.dx);

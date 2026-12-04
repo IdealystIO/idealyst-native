@@ -6167,6 +6167,51 @@ fn regression_web_app_pointer_delivers_buttons_moves_wheel_and_suppresses_menu()
     el.remove();
 }
 
+/// Regression (#332): idea-ui's menu rows follow the pointer through the
+/// app-level source and never cancel a wheel, yet the source's `wheel`
+/// listener was always non-passive, so Chrome held every wheel and
+/// trackpad scroll on the page until the main thread answered. A sink that
+/// says it never cancels wheels gets a passive listener: the recording
+/// sink below breaks that promise and answers `PreventDefault`, and the
+/// browser ignores a passive listener's `preventDefault`, so the event
+/// comes back not prevented. Swapping in a sink that may cancel
+/// re-registers it non-passive, and swapping back makes it passive again.
+#[wasm_bindgen_test]
+fn regression_web_app_pointer_wheel_listener_is_passive_unless_the_sink_cancels_wheels() {
+    use runtime_shared::pointer_input::PointerPhase;
+
+    install_mount();
+    let mut backend = WebBackend::new("#app");
+    let prevent_wheels = |e: &runtime_shared::pointer_input::AppPointerEvent| e.phase == PointerPhase::Wheel;
+    let (passive, seen, _locks, _blurs) = recording_pointer_sink(prevent_wheels);
+    backend.set_pointer_sink_impl(Some(passive.with_cancels_wheel(false)));
+
+    let doc = web_glue::dom::window().unwrap().document().unwrap();
+    let el = doc.create_element("div").unwrap();
+    doc.body().unwrap().append_child(&el).unwrap();
+    let wheel = || -> web_glue::dom::Event {
+        synth_event("WheelEvent", "wheel", &[("deltaY", num(30.0)), ("deltaMode", num(0.0))])
+    };
+
+    assert!(!fire(&el, &wheel()), "a sink that never cancels wheels must listen passively");
+    assert_eq!(seen.borrow().len(), 1, "a passive listener still delivers the wheel");
+
+    let (cancelling, seen2, _l, _b) = recording_pointer_sink(prevent_wheels);
+    backend.set_pointer_sink_impl(Some(cancelling));
+    assert!(fire(&el, &wheel()), "a sink that may cancel wheels re-registers the listener non-passive");
+    assert_eq!(seen2.borrow().len(), 1, "exactly one wheel listener after the swap");
+
+    let (passive_again, seen3, _l, _b) = recording_pointer_sink(prevent_wheels);
+    backend.set_pointer_sink_impl(Some(passive_again.with_cancels_wheel(false)));
+    assert!(!fire(&el, &wheel()), "back to passive when no listener cancels wheels");
+    assert_eq!(seen3.borrow().len(), 1);
+
+    backend.set_pointer_sink_impl(None);
+    fire(&el, &wheel());
+    assert_eq!(seen3.borrow().len(), 1, "None detaches the wheel listener");
+    el.remove();
+}
+
 /// REGRESSION TEST (pointer lock shim): the lock must be REQUESTED on the
 /// app root, a refusal must come back as `lock_changed(false)` (headless
 /// Chrome refuses: no user gesture), and a `pointerlockchange` that leaves

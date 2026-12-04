@@ -24,9 +24,10 @@
 //! item — and its gesture stream ends with it, release included. When the
 //! source's scope drops with its drag in flight, the context takes the
 //! drag over from the app-wide pointer
-//! ([`add_pointer_listener`](runtime_core::add_pointer_listener)), which
-//! it listens to for its whole life so it knows whether the primary
-//! button is down at that moment:
+//! ([`add_pointer_listener_with`](runtime_core::add_pointer_listener_with)),
+//! which it listens to for its whole life so it knows whether the primary
+//! button is down at that moment (as `WheelDefault::Passive`: it never
+//! cancels a wheel, so page scrolling doesn't wait on it):
 //!
 //! - button down (a mouse or pen drag): moves keep moving the ghost and
 //!   updating hover, and the release drops the payload on the target under
@@ -43,9 +44,9 @@ use std::rc::Rc;
 
 use runtime_core::animation::{AnimProp, AnimatedValue};
 use runtime_core::{
-    add_pointer_listener, pointer_root_origin, signal, AppPointerEvent, Element, MouseButton,
+    add_pointer_listener_with, pointer_root_origin, signal, AppPointerEvent, Element, MouseButton,
     PointerListener, PointerOutcome, PointerPhase, Ref, Signal, TouchPoint, ViewHandle,
-    ViewportRect,
+    ViewportRect, WheelDefault,
 };
 
 /// Builds the visual that follows the pointer during a drag (the "drag
@@ -188,7 +189,7 @@ impl<T: Clone + 'static> DragContext<T> {
             })),
         };
         let weak = Rc::downgrade(&ctx.inner);
-        let pointer = add_pointer_listener(move |e| {
+        let pointer = add_pointer_listener_with(WheelDefault::Passive, move |e| {
             if let Some(inner) = weak.upgrade() {
                 DragContext { inner }.follow_orphan(e);
             }

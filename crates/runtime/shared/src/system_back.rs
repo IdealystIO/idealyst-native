@@ -287,7 +287,9 @@ fn reconcile_desktop() {
                 KeyOutcome::Default
             }
         });
-        let buttons = crate::pointer_input::add_listener(|ev| {
+        // Cancels only the Back button's press; a cancelable listener would
+        // make every wheel scroll wait on it.
+        let buttons = crate::pointer_input::add_listener_with(crate::pointer_input::WheelDefault::Passive, |ev| {
             if ev.phase == PointerPhase::Down && ev.button == Some(MouseButton::Back) && dispatch_navigators() {
                 KeyOutcome::PreventDefault
             } else {

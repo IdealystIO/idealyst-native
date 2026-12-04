@@ -122,6 +122,21 @@ fn regression_press_dragged_onto_a_menu_row_and_released_selects_it() {
     drop(realized);
 }
 
+/// Regression (#332): the rows' pointer listeners never cancel a wheel, yet
+/// they registered as wheel-cancelling, so on web an open menu (any row
+/// following the pointer) made every wheel and trackpad scroll on the page
+/// wait for the main thread. The source they keep installed must say it
+/// never cancels wheels.
+#[test]
+fn regression_menu_rows_keep_a_source_that_never_cancels_wheels() {
+    let (_renames, rename) = counter();
+    let (_deletes, delete) = counter();
+    let (h, realized) = mount(|| menu(rename, delete));
+    let sink = h.shared.pointer_sink.borrow().clone().expect("the menu rows keep a pointer source installed");
+    assert!(!sink.cancels_wheel(), "following the pointer must not make wheel scrolling blocking");
+    drop(realized);
+}
+
 #[test]
 fn releasing_on_the_trigger_selects_nothing() {
     let (renames, rename) = counter();

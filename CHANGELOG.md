@@ -4376,6 +4376,20 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **An open menu no longer makes page scrolling wait on the main thread** (`runtime-shared`,
+  `runtime-vocabulary`, `backend-web`, `idea-ui`, `dnd`; minor, additive). Any app-level pointer
+  listener installed the web source's `wheel` listener non-passive, so Chrome held every wheel
+  and trackpad scroll until the main thread answered — and idea-ui's menu rows (press-drag and
+  flyout hover), a `DragContext` and `pointer_state()` keep such a listener for as long as they
+  live. A listener now says whether it may cancel a wheel: `WheelDefault::Cancelable` (what
+  `on_pointer` / `add_pointer_listener` register, unchanged) or `WheelDefault::Passive`, through
+  the new `on_pointer_with` / `add_pointer_listener_with` (`pointer_input::add_listener_with` in
+  `runtime-shared`). The sink carries the answer (`PointerSink::cancels_wheel`) and is re-sent
+  when it changes; web listens passively while no live listener may cancel. A passive
+  listener's `PreventDefault` for a `Wheel` is ignored on every backend. The framework's own
+  watchers (menu rows, `DragContext`, `pointer_state`, the desktop Back-button listener) are
+  passive.
+
 - **A virtualized `Table` of text reuses its cells' content** (`idea-ui` minor). The grid
   keeps a cell's box when it points the cell at another row, but `VirtualRows::new` content is
   built for one row, so every rebind rebuilt it: a scene realize, its styles and new native
