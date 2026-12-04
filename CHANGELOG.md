@@ -4404,6 +4404,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A bottom sheet stays on screen when the keyboard opens in iOS Safari** (`backend-web`
+  patch). Safari pans the visual viewport up to the focused field, which carries a fixed sheet
+  up with the layout viewport, and the keyboard avoider then lifted the sheet by the whole
+  keyboard on top of that: a phone `Dialog` with a field went off the top of the screen, field
+  and all. Avoiders now measure the keyboard's top past the pan (`visualViewport.offsetTop`) and
+  follow it as it changes. Once the keyboard settles, the focused field also scrolls into its
+  nearest scroller's view, since a sheet that shrinks for the keyboard does so after the field
+  took focus.
+
 - **A virtualized `Table` no longer aborts a macOS app when it goes away mid-scroll**
   (`backend-macos` patch). The AppKit observers behind `on_scroll`, scrollport and frame
   reports, key-value changes and end-of-travel defer their callback a turn; removing the
