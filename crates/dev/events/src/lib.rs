@@ -767,6 +767,9 @@ pub enum DevEvent {
     /// when a build of the loop's preceded it (`--no-build` leaves the
     /// build to `cargo run`). `cause` says why, when the loop knows (a
     /// target dir on a filesystem that rounds file times cargo sets).
+    /// Under the session's own runner the first such `cargo run` refuses
+    /// to compile and the loop builds the server again instead (its
+    /// `build_started` ends this); only the start after that compiles.
     ServerRecompiling {
         target: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]

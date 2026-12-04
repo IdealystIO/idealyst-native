@@ -26,6 +26,7 @@ pub mod remote;
 pub mod run;
 pub mod run_linked;
 pub mod rustc_capture;
+pub mod rustc_refuse;
 pub mod scaffold;
 pub mod scaffold_template;
 pub mod serve;

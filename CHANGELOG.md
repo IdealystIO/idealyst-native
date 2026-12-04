@@ -4376,6 +4376,23 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A full-stack server's `cargo run` no longer builds the server a second time**
+  (`idealyst-cli`). `idealyst dev` builds the server, then starts it with `cargo run`. When the
+  tree moved in between (another agent's save in a shared checkout), `cargo run` compiled it
+  again with the port closed, raced the watcher's build of the same save in the same target
+  dir, and exited 101 when that save was half done. It now runs with the CLI as a rustc
+  wrapper that refuses to compile. A stale run stops at once, and the session rebuilds the
+  server through its watcher and starts that build. The start after a refusal may compile, so a
+  target dir where cargo finds every build stale still gets a server.
+
+- **A full-stack server that exited is started again by the next build** (`idealyst-cli`,
+  `mcp-server`). With the server hot-patch tier on, a save made while the server was down went
+  to the patch step. When the save matched the last build, the patch step applied nothing, so
+  no build ran and nothing restarted the server. While the server is down, saves are now always
+  built, and that build starts it. A spawn failure also marks the server down. The MCP's dev
+  status drops the server's `server_down` once it answers again, instead of showing the last
+  exit forever.
+
 - **A virtualized `Table`'s header labels stay on their columns on web** (`backend-web` patch).
   After a sideways scroll and back, header cells showed other columns' labels. The web grid
   handed a cell's reuse class to JavaScript as a number, and a JS number cannot tell apart the

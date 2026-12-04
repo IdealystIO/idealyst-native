@@ -1785,15 +1785,35 @@ page, the session log and any tool are consumers of that one stream.
   process answered the readiness check in place of the new server: the
   row read "running" and then flipped to a bare "exited". Either way the
   session keeps running, and the next good build of the server's sources
-  starts it again.
-- **The server's `cargo run` should compile nothing.** The session builds
-  the server itself first (`cargo build`, same arguments and target dir),
-  so `cargo run` only starts it. If `cargo run` compiles anyway, its first
-  `Compiling` line becomes a `server_recompiling` event, and the row and
-  the page badge read `starting · cargo run is recompiling` until the
-  server answers, rather than a bare `starting` with a growing clock.
-  Under `--no-build` there is no build of the session's, `cargo run` is
-  the build, and nothing is reported.
+  starts it again, whether or not that build relinked the binary. While
+  the server is down, every save is built: the server hot-patch tier's
+  patch step is skipped, since a save it finds unchanged from the last
+  build would otherwise apply nothing and start nothing. A rebuild
+  request (`r`, `dev_session rebuild`) does the same. The MCP status
+  drops the server's `server_down` once it answers again.
+- **The server's `cargo run` compiles nothing.** The session builds the
+  server itself first (`cargo build`, same arguments and target dir), so
+  `cargo run` only starts it. In a shared checkout the tree can still
+  move between the two, and `cargo run` would then compile the tree as it
+  stands: a second build with the port closed, racing the watcher's build
+  of the same save, and an exit 101 when that save is half done. So the
+  session runs `cargo run` with the CLI as its rustc wrapper in a mode
+  that refuses to compile (`cmd::rustc_refuse`, set through
+  `IDEALYST_RUSTC_REFUSE_COMPILE`). A run that finds the server fresh
+  starts it. One that would compile stops at the first unit, and the
+  session builds the server again through its watcher and starts it from
+  that build (`the server's sources changed after its build: rebuilding
+  it before it starts`). The start right after a refusal may compile, so
+  a target dir where cargo finds every build stale (below) still gets a
+  server. The wrapper applies only under the session's own runner,
+  `idealyst run-linked`, which removes it and its variable from the
+  server's environment; a project with its own runner keeps the old
+  behaviour. If that compiling start happens, its first `Compiling` line
+  becomes a `server_recompiling` event, and the row and the page badge
+  read `starting · cargo run is recompiling` until the server answers,
+  rather than a bare `starting` with a growing clock. Under `--no-build`
+  there is no build of the session's, `cargo run` is the build, nothing
+  is refused and nothing is reported.
 - **A target dir that rounds file times** is named at the session's start
   (a `warning`), and as the `cause` of `server_recompiling`. Cargo sets
   each unit's dep-info time to the moment rustc started and treats any
@@ -1802,8 +1822,8 @@ page, the session log and any tool are consumers of that one stream.
   is SET, but keeps it on one a write produces. A build script's output,
   written earlier in that same second, then always looks newer than the
   build: `serde_core` and everything above it compile again on every
-  cargo invocation, so the server builds once in the watcher and again in
-  `cargo run`. The session checks each target dir it builds into
+  cargo invocation, so the server builds once in the watcher, its first
+  `cargo run` is refused, and the retry builds it again in `cargo run`. The session checks each target dir it builds into
   (`build_ios::target_gc::set_mtime_loses_subsecond`: write a file, set
   its time through a fresh handle, read it back). The fix is a target dir
   on a container-local volume. A named volume over `target/` that is

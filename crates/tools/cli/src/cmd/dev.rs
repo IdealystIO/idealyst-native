@@ -1548,6 +1548,9 @@ pub fn run(mut args: Args) -> Result<()> {
             None,
             &server_log,
             prebuilt,
+            // Nothing here restarts a server whose run was refused: its
+            // exit ends the session.
+            false,
             &[],
             // A native-only session serves no page: no web workers.
             None,
@@ -3591,6 +3594,7 @@ fn launch_web_with_backend(
         reload: signal.clone(),
         restart_hold: Arc::new(Mutex::new(None)),
         down: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        watcher: Arc::new(Mutex::new(None)),
     };
     let server_signal = dev_reload::ReloadSignal::new();
     let reporter = dev_events::global();
@@ -3639,7 +3643,15 @@ fn launch_web_with_backend(
     let mut pending_setup = setup;
     let start_server_build = |setup: Option<(Vec<PathBuf>, ServerBuild, Arc<ServerCheck>)>| {
         setup.map(|(roots, build, check)| {
-            spawn_server_build(roots, build, check, server_signal.clone(), reporter.clone(), server_hot.clone())
+            spawn_server_build(
+                roots,
+                build,
+                check,
+                server_signal.clone(),
+                reporter.clone(),
+                server_hot.clone(),
+                shared.clone(),
+            )
         })
     };
     if watched {
@@ -3670,6 +3682,7 @@ fn launch_web_with_backend(
         // wrapper, `idealyst run-linked` included.
         hot_env: server_hot.as_ref().filter(|_| watched).map(|h| h.run_env()).unwrap_or_default(),
         worker_page_env: launched_by_test().then(|| page_env_scripts(args)),
+        refusals: std::cell::Cell::new(0),
     };
     let mut child: Option<ServerProc> = None;
     let mut route_reported = false;
@@ -4211,6 +4224,10 @@ struct ServerLaunch<'a> {
     /// `index.html` holds, for the worker template the server's start
     /// writes. `None` otherwise.
     worker_page_env: Option<String>,
+    /// Starts in a row whose `cargo run` refused to compile. The next
+    /// start after a refusal may compile, so a tree cargo always finds
+    /// stale (a filesystem that rounds file times) still gets a server.
+    refusals: std::cell::Cell<u32>,
 }
 
 impl ServerLaunch<'_> {
@@ -4243,6 +4260,7 @@ impl ServerLaunch<'_> {
             self.dev_stream,
             self.log,
             self.prebuilt,
+            refuse_compile(self.prebuilt, self.refusals.get()),
             &self.hot_env,
             self.worker_page_env.as_deref(),
         ) {
@@ -4251,7 +4269,9 @@ impl ServerLaunch<'_> {
                 dev_events::global().error(dev_events::SERVER_TARGET, format!("server respawn failed: {e:#}"));
                 // Try again on the next good build rather than tearing
                 // down the whole dev session — and do not keep the page
-                // waiting on a server that is not coming.
+                // waiting on a server that is not coming. That build must
+                // start one whether or not it relinks.
+                shared.down.store(true, std::sync::atomic::Ordering::SeqCst);
                 shared.restart_hold.lock().unwrap().take();
                 return Ok(None);
             }
@@ -4268,11 +4288,23 @@ impl ServerLaunch<'_> {
         if !ready {
             crate::memory_limit::unwatch_pid(server.child.id());
             let status = server.child.try_wait().ok().flatten();
-            server.report_exit(status, self.log);
             shared.down.store(true, std::sync::atomic::Ordering::SeqCst);
+            if server.refused_compile && server.output.saw(cmd_refused_line) {
+                // Not a server that failed: the tree moved after the
+                // build. Build what is there now; that build starts it.
+                self.refusals.set(self.refusals.get() + 1);
+                dev_events::global().log(
+                    "dev web",
+                    "the server's sources changed after its build: rebuilding it before it starts",
+                );
+                shared.rebuild();
+            } else {
+                server.report_exit(status, self.log);
+            }
             drop(hold);
             return Ok(None);
         }
+        self.refusals.set(0);
         shared.down.store(false, std::sync::atomic::Ordering::SeqCst);
         crate::dlog!(
             "dev web",
@@ -4289,6 +4321,18 @@ impl ServerLaunch<'_> {
         drop(hold);
         Ok(Some(server))
     }
+}
+
+/// Whether the server's `cargo run` may not compile
+/// ([`refuse_run_compiles`]): the session built it (`prebuilt`), and the
+/// last start was not refused already.
+fn refuse_compile(prebuilt: bool, refusals: u32) -> bool {
+    prebuilt && refusals == 0
+}
+
+/// A line of the server's output that is the refusal to compile.
+fn cmd_refused_line(line: &str) -> bool {
+    dev_events::plain::strip_ansi(line).contains(super::rustc_refuse::REFUSED)
 }
 
 /// How long a port has to come free before the server is started on it.
@@ -4414,6 +4458,8 @@ fn process_started(pid: u32) -> Option<String> {
 struct ServerProc {
     child: Child,
     output: ServerOutput,
+    /// Its `cargo run` may not compile ([`refuse_run_compiles`]).
+    refused_compile: bool,
 }
 
 impl ServerProc {
@@ -4457,14 +4503,26 @@ impl ServerOutput {
     /// The wait also puts the last `output` events ahead of the
     /// `server_down` in the stream.
     fn cause(self) -> Option<String> {
+        self.drain();
+        let tail = self.tail.lock().unwrap();
+        exit_cause(tail.iter().map(String::as_str))
+    }
+
+    /// Once the process has exited: whether one of its last lines is
+    /// `line`. Waits for the pumps as [`Self::cause`] does.
+    fn saw(&self, line: impl Fn(&str) -> bool) -> bool {
+        self.drain();
+        let tail = self.tail.lock().unwrap();
+        tail.iter().any(|l| line(l))
+    }
+
+    fn drain(&self) {
         let deadline = std::time::Instant::now() + OUTPUT_DRAIN;
         for pump in &self.pumps {
             while !pump.is_finished() && std::time::Instant::now() < deadline {
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
         }
-        let tail = self.tail.lock().unwrap();
-        exit_cause(tail.iter().map(String::as_str))
     }
 }
 
@@ -4567,6 +4625,7 @@ fn spawn_server_build(
     server_signal: Arc<dev_reload::ReloadSignal>,
     reporter: dev_events::Reporter,
     hot: Option<crate::server_hot::ServerHot>,
+    shared: ServerBuildShared,
 ) -> std::thread::JoinHandle<bool> {
     std::thread::Builder::new()
         .name("idealyst-server-build".into())
@@ -4592,9 +4651,12 @@ fn spawn_server_build(
             let watched = roots.clone();
             // A save goes to the in-place patch first when the tier is
             // armed; anything it does not apply rebuilds as before.
-            let patch = move |paths: &[PathBuf], token: &dev_reload::Supersede| match &hot {
-                Some(h) => h.try_patch(paths, token),
-                None => dev_reload::Patched::Rebuild,
+            let down = shared.down.clone();
+            let patch = move |paths: &[PathBuf], token: &dev_reload::Supersede| {
+                patch_or_build(down.load(std::sync::atomic::Ordering::SeqCst), || match &hot {
+                    Some(h) => h.try_patch(paths, token),
+                    None => dev_reload::Patched::Rebuild,
+                })
             };
             match dev_reload::start_watch_patching(
                 roots,
@@ -4609,6 +4671,7 @@ fn spawn_server_build(
                 // reaches it through its control.
                 Ok((handle, control)) => {
                     drop(handle);
+                    *shared.watcher.lock().unwrap() = Some(control.clone());
                     // A save made while the first build ran, before the
                     // watches above existed, raised no event: build it now.
                     // Under `--no-watch` the next rebuild request builds
@@ -4640,6 +4703,18 @@ fn spawn_server_build(
             ok
         })
         .expect("spawn the server build thread")
+}
+
+/// A save while no server runs is built, never patched: a patch applies
+/// to a running process, and one that finds the save unchanged from the
+/// last build applies nothing — the build is what starts the server
+/// again.
+fn patch_or_build(server_down: bool, patch: impl FnOnce() -> dev_reload::Patched) -> dev_reload::Patched {
+    if server_down {
+        dev_reload::Patched::Rebuild
+    } else {
+        patch()
+    }
 }
 
 /// What the full-stack dev loop should do when the watcher generations
@@ -4787,8 +4862,22 @@ struct ServerBuildShared {
     /// once the restarted server accepts connections.
     restart_hold: Arc<Mutex<Option<dev_reload::ReloadHold>>>,
     /// No server process is running (its first build failed, or it
-    /// exited): the next good build must start one, relinked or not.
+    /// exited): the next good build must start one, relinked or not, and
+    /// a save may not be hot patched instead of built.
     down: Arc<std::sync::atomic::AtomicBool>,
+    /// The server watcher's control, once it runs.
+    watcher: Arc<Mutex<Option<dev_reload::WatchControl>>>,
+}
+
+impl ServerBuildShared {
+    /// Ask the server's watcher for a build. Before it runs (its first
+    /// build is still going) there is nothing to ask: that build starts
+    /// the server.
+    fn rebuild(&self) {
+        if let Some(watcher) = self.watcher.lock().unwrap().as_ref() {
+            watcher.request_rebuild();
+        }
+    }
 }
 
 /// The server's build: `cargo build` of exactly what [`spawn_backend`]
@@ -5188,6 +5277,7 @@ fn spawn_backend(
     dev_stream: Option<&str>,
     log: &Path,
     prebuilt: bool,
+    refuse_compile: bool,
     hot_env: &[(String, String)],
     worker_page_env: Option<&str>,
 ) -> Result<ServerProc> {
@@ -5274,11 +5364,26 @@ fn spawn_backend(
             crate::dlog!("dev", "cannot write the test worker template: {e:#}");
         }
     }
+    // After the worker template: a worker's `cargo run` is not retried.
+    let refused_compile = refuse_compile && refuse_run_compiles(&mut cmd);
     let mut child = cmd.spawn().context("spawn server (`cargo run`)")?;
     write_server_record(&server_record_path(log), child.id());
     let recompile = prebuilt.then(|| build_ios::target_gc::rounded_mtime_cause(target_dir));
     let output = forward_server_output(&mut child, log, recompile);
-    Ok(ServerProc { child, output })
+    Ok(ServerProc { child, output, refused_compile })
+}
+
+/// Make `cmd` (the server's `cargo run`) refuse to compile
+/// ([`super::rustc_refuse`]): it starts the binary the session built, or
+/// stops. Only under the session's own runner, `idealyst run-linked`,
+/// which keeps the wrapper out of the server's environment; a project
+/// runner would hand it on. Returns whether it applied.
+fn refuse_run_compiles(cmd: &mut Command) -> bool {
+    let Some(idealyst) = linked_runner_config().and_then(|_| std::env::current_exe().ok()) else {
+        return false;
+    };
+    cmd.env("RUSTC_WRAPPER", idealyst).env(super::rustc_refuse::ENV, "1");
+    true
 }
 
 /// Read the server's stdout and stderr on their own threads, each line an
@@ -7610,6 +7715,36 @@ mod tests {
     /// [`prepare_server_build`] appends become the script's positional
     /// parameters, and the child's niceness is the build's.
     #[cfg(unix)]
+    /// Regression (LumiTask #275): with the server patch tier on, a save
+    /// made while the server was down went to the patch step, which found
+    /// it the same as the last build ("unchanged") and applied nothing —
+    /// so no build ran, and nothing started the server again.
+    #[test]
+    fn regression_a_save_while_the_server_is_down_is_built_not_patched() {
+        let patched = std::cell::Cell::new(false);
+        let decision = patch_or_build(true, || {
+            patched.set(true);
+            dev_reload::Patched::Applied
+        });
+        assert!(matches!(decision, dev_reload::Patched::Rebuild));
+        assert!(!patched.get(), "a server that is down is never patched");
+        assert!(matches!(patch_or_build(false, || dev_reload::Patched::Applied), dev_reload::Patched::Applied));
+    }
+
+    /// Regression (LumiTask #87): the server's `cargo run` compiled the
+    /// tree again after the session's build. It refuses to, except on the
+    /// start right after a refusal (a filesystem that rounds file times
+    /// makes cargo find every build stale) and when the session did not
+    /// build the server (`--no-build`, where `cargo run` is the build).
+    #[test]
+    fn regression_the_servers_cargo_run_compiles_only_after_a_refusal() {
+        assert!(refuse_compile(true, 0));
+        assert!(!refuse_compile(true, 1), "the start after a refusal may compile");
+        assert!(!refuse_compile(false, 0), "--no-build: cargo run builds it");
+        assert!(cmd_refused_line(&format!("\u{1b}[0m{} `server_kit`", super::super::rustc_refuse::REFUSED)));
+        assert!(!cmd_refused_line("error: could not compile `server_kit` (lib)"));
+    }
+
     #[test]
     fn server_build_spawns_at_lowered_priority() {
         use crate::build_priority::test_support::{niceness_of, spawned_niceness};

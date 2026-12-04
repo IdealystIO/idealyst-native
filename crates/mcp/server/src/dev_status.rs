@@ -87,6 +87,9 @@ pub fn summarize(body: &Value) -> Value {
                 // server's start whatever its own target is called.
                 if e["kind"] == "full_stack" {
                     recompiling.clear();
+                    // The server is up again: the last `server_down` is
+                    // history, not its state.
+                    down.remove(dev_events::SERVER_TARGET);
                 }
                 let kind = e["kind"].as_str().unwrap_or("server").to_string();
                 urls.entry(target).or_default().insert(kind, e["url"].clone());
@@ -327,5 +330,22 @@ mod tests {
         events.push(json!({ "v": 1, "seq": 4, "at_ms": 0, "type": "server_ready", "target": "web", "kind": "full_stack", "url": "http://127.0.0.1:3100" }));
         let out = summarize(&json!({ "session": { "pid": 7 }, "events": events }));
         assert!(out["targets"]["server"].get("recompiling").is_none(), "{}", out["targets"]["server"]);
+    }
+
+    /// Regression (LumiTask #275): the status kept showing the server's
+    /// last `server_down` after a rebuild had started it again, so a
+    /// running server read as dead.
+    #[test]
+    fn regression_server_down_clears_when_the_server_answers_again() {
+        let mut events = vec![
+            json!({ "v": 1, "seq": 1, "at_ms": 0, "type": "server_ready", "target": "web", "kind": "full_stack", "url": "http://127.0.0.1:3100" }),
+            json!({ "v": 1, "seq": 2, "at_ms": 0, "type": "server_down", "target": "server",
+                    "reason": "exited", "status": "exit status: 101", "cause": "could not compile" }),
+        ];
+        let out = summarize(&json!({ "session": { "pid": 7 }, "events": events.clone() }));
+        assert_eq!(out["targets"]["server"]["server_down"]["reason"], "exited", "{}", out["targets"]["server"]);
+        events.push(json!({ "v": 1, "seq": 3, "at_ms": 0, "type": "server_ready", "target": "web", "kind": "full_stack", "url": "http://127.0.0.1:3100" }));
+        let out = summarize(&json!({ "session": { "pid": 7 }, "events": events }));
+        assert!(out["targets"]["server"].get("server_down").is_none(), "{}", out["targets"]["server"]);
     }
 }

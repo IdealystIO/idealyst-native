@@ -51,6 +51,12 @@ pub fn run(args: Args) -> Result<()> {
     let target = linker_output(&exe).unwrap_or_else(|| exe.clone());
     let mut cmd = Command::new(&target);
     cmd.args(rest);
+    // The dev session's refusal to compile is for `cargo run`, not for
+    // the server: a server that runs cargo or `idealyst` itself must not
+    // find a rustc wrapper that refuses (`super::rustc_refuse`).
+    if std::env::var_os(super::rustc_refuse::ENV).is_some() {
+        cmd.env_remove(super::rustc_refuse::ENV).env_remove("RUSTC_WRAPPER");
+    }
     // The session's server hot-patch tier: load its agent into the server
     // (`crate::server_hot`), and only into it — the variable naming the
     // agent does not reach the server's environment.

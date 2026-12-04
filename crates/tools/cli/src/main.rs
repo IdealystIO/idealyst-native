@@ -153,6 +153,15 @@ fn main() -> anyhow::Result<()> {
     // the capture handler before clap touches argv. Ordinary
     // `idealyst <cmd>` invocations don't set this var, so this
     // bypass doesn't fire for normal CLI use.
+    // The same for the dev session's server `cargo run`, which may not
+    // compile (`cmd::rustc_refuse`). That run's runner, `run-linked`, is
+    // started by the same cargo with the same environment, and is not
+    // rustc.
+    if std::env::var_os(cmd::rustc_refuse::ENV).is_some()
+        && std::env::args().nth(1).as_deref() != Some(cmd::run_linked::SUBCOMMAND)
+    {
+        return cmd::rustc_refuse::run(std::env::args().skip(1).collect());
+    }
     if std::env::var_os("IDEALYST_RUSTC_CAPTURE_DIR").is_some()
         && std::env::var_os("IDEALYST_RUSTC_WRAPPER_ACTIVE").is_some()
     {
