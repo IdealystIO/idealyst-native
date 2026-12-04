@@ -589,6 +589,10 @@ where
     fill_formatting(&engine, prim);
     if let Some(style) = prim.style.borrow_mut().take() {
         attach_style(&backend, &node, style);
+        // A style sets the text view's font and color over all of its text,
+        // which takes Markdown mode's runs (and a chip's look) off it: draw
+        // them again over the styled view.
+        C::draw(&backend.borrow(), &node, &engine.doc());
     }
     // After the focus notifier, so `on_focus_change(true)` reaches the
     // author; before the handle fill, so an author's own blur wins.

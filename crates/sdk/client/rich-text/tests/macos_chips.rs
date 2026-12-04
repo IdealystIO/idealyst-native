@@ -145,6 +145,12 @@ mod imp {
                         .into_element(),
                     rich_text_editor(md, move |v| md.set(v))
                         .markdown()
+                        // An app's style sets the view's font over all its
+                        // text; the runs must survive it.
+                        .with_style(runtime_shared::StyleRules {
+                            font_size: Some(runtime_shared::Tokenized::Literal(runtime_shared::Length::Px(15.0))),
+                            ..Default::default()
+                        })
                         .on_focus_change(move |f| fc.borrow_mut().push(f))
                         .into_element(),
                 ])
