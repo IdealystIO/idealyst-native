@@ -1529,7 +1529,7 @@ impl caps::GridOps for WebBackend {
     fn create_virtual_grid(
         &mut self,
         callbacks: primitives::virtual_grid::GridCallbacks<Self::Node>,
-        overscan: f32,
+        overscan: runtime_shared::primitives::virtual_grid::GridOverscan,
         a11y: &AccessibilityProps,
     ) -> Self::Node {
         // Dispatch-site glue, same shape as `create_virtualizer`:

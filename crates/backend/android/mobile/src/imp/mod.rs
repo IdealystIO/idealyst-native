@@ -3897,7 +3897,7 @@ impl AndroidBackend {
     pub(crate) fn create_virtual_grid_impl(
         &mut self,
         callbacks: runtime_shared::primitives::virtual_grid::GridCallbacks<GlobalRef>,
-        overscan: f32,
+        overscan: impl Into<runtime_shared::primitives::virtual_grid::GridOverscan>,
         a11y: &runtime_shared::accessibility::AccessibilityProps,
     ) -> GlobalRef {
         // Split-borrow: `create` needs `&self` for the context and

@@ -200,6 +200,44 @@ pub struct GridCallbacks<N: Clone + 'static> {
 // Metrics + windowing — the shared engine core
 // ===========================================================================
 
+/// How far past the viewport a grid mounts cells, per axis, in viewport
+/// extents on each side: `x` sideways (columns), `y` up and down (rows).
+///
+/// The axes are separate because the mounted set is their product: every
+/// row the window adds is built across every column the window spans. A
+/// grid read by scrolling down (a table) wants rows ahead of the reader and
+/// few columns past the edges, or each new row builds cells nobody sees.
+/// A bare `f32` is the same on both axes.
+#[derive(Copy, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "remote-serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct GridOverscan {
+    pub x: f32,
+    pub y: f32,
+}
+
+impl GridOverscan {
+    pub const fn new(x: f32, y: f32) -> Self {
+        Self { x, y }
+    }
+}
+
+impl From<f32> for GridOverscan {
+    fn from(both: f32) -> Self {
+        Self { x: both, y: both }
+    }
+}
+
+impl std::fmt::Display for GridOverscan {
+    /// One number when the axes agree, `x,y` otherwise.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.x == self.y {
+            write!(f, "{}", self.x)
+        } else {
+            write!(f, "{},{}", self.x, self.y)
+        }
+    }
+}
+
 /// Prefix-summed axis extents, and the visible-window search over them.
 ///
 /// **Every backend's engine uses this.** The 1-D virtualizer's
@@ -260,8 +298,9 @@ impl GridMetrics {
         (span(&self.col_offsets, col), span(&self.row_offsets, row))
     }
 
-    /// The cells overlapping `viewport` at `scroll`, widened by
-    /// `overscan` viewports on every side.
+    /// The cells overlapping `viewport` at `scroll`, widened on each axis
+    /// by that axis's `overscan` (a bare `f32` is the same on both), in
+    /// viewports, on both sides.
     ///
     /// `scroll` and `viewport` are `(x, y)` / `(width, height)` in
     /// content-space units. The result is a half-open-on-the-outside
@@ -270,14 +309,15 @@ impl GridMetrics {
         &self,
         scroll: (f32, f32),
         viewport: (f32, f32),
-        overscan: f32,
+        overscan: impl Into<GridOverscan>,
     ) -> GridWindow {
+        let overscan = overscan.into();
         let (cols, rows) = self.counts();
         if cols == 0 || rows == 0 {
             return GridWindow::EMPTY;
         }
-        let (c0, c1) = axis_range(&self.col_offsets, cols, scroll.0, viewport.0, overscan);
-        let (r0, r1) = axis_range(&self.row_offsets, rows, scroll.1, viewport.1, overscan);
+        let (c0, c1) = axis_range(&self.col_offsets, cols, scroll.0, viewport.0, overscan.x);
+        let (r0, r1) = axis_range(&self.row_offsets, rows, scroll.1, viewport.1, overscan.y);
         GridWindow {
             col_start: c0,
             col_end: c1,
@@ -295,7 +335,7 @@ impl GridMetrics {
         &self,
         scroll: (f32, f32),
         viewport: (f32, f32),
-        overscan: f32,
+        overscan: impl Into<GridOverscan>,
         frozen: FrozenPanes,
     ) -> PaneWindow {
         let (cols, rows) = self.counts();
@@ -1100,6 +1140,27 @@ mod tests {
         assert!(loose.len() > tight.len());
         assert!(loose.col_start <= tight.col_start && loose.col_end >= tight.col_end);
         assert!(loose.row_start <= tight.row_start && loose.row_end >= tight.row_end);
+    }
+
+    /// REGRESSION (#330): overscan was one factor for both axes, so a
+    /// table scrolling down (half a viewport each way) also mounted half a
+    /// viewport of columns beyond each side edge, in every new row. Each
+    /// axis takes its own: no sideways overscan keeps the visible columns
+    /// only, and the rows keep theirs.
+    #[test]
+    fn regression_overscan_is_per_axis() {
+        // 20 columns of 100, 100 rows of 40; a 400x400 viewport at x=800.
+        let m = GridMetrics::build(20, 100, &|_| 100.0, &|_| 40.0);
+        let at = ((800.0, 2000.0), (400.0, 400.0));
+        let both = m.visible_window(at.0, at.1, 0.5);
+        assert_eq!((both.col_start, both.col_end), (6, 14), "half a viewport of columns each side");
+        let rows_only = m.visible_window(at.0, at.1, GridOverscan::new(0.0, 0.5));
+        assert_eq!((rows_only.col_start, rows_only.col_end), (8, 12), "the visible columns only");
+        assert_eq!((rows_only.row_start, rows_only.row_end), (both.row_start, both.row_end), "rows keep theirs");
+        let pane = m.pane_window(at.0, at.1, GridOverscan::new(0.0, 0.5), FrozenPanes::NONE);
+        assert_eq!(pane.scrolling, rows_only);
+        assert_eq!(GridOverscan::from(1.0).to_string(), "1");
+        assert_eq!(GridOverscan::new(0.1, 0.5).to_string(), "0.1,0.5");
     }
 
     /// An empty grid must mount NOTHING. `0..=0` is one cell, not

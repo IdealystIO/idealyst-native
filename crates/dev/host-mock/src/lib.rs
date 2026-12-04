@@ -1525,7 +1525,7 @@ impl caps::GridOps for HostMock {
     fn create_virtual_grid(
         &mut self,
         callbacks: primitives::virtual_grid::GridCallbacks<Node>,
-        overscan: f32,
+        overscan: primitives::virtual_grid::GridOverscan,
         _a11y: &AccessibilityProps,
     ) -> Node {
         // Do NOT call callbacks here: the mock is mutably borrowed

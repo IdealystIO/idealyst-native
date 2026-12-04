@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use runtime_shared::accessibility::AccessibilityProps;
-use runtime_shared::primitives::virtual_grid::{CellKey, FrozenPanes, VirtualGridHandle};
+use runtime_shared::primitives::virtual_grid::{CellKey, FrozenPanes, GridOverscan, VirtualGridHandle};
 use runtime_scene::{item, Element};
 
 use crate::prims::{PrimCell, VirtualGridPrim, VirtualGridRecycle};
@@ -69,7 +69,7 @@ pub fn virtual_grid(
             row_height: Rc::new(row_height),
             cell_key: Rc::new(cell_key),
             render_cell: Rc::new(render_cell),
-            overscan: 1.0,
+            overscan: GridOverscan::from(1.0),
             style: None,
             a11y: AccessibilityProps::default(),
             ref_fill: None,
@@ -138,7 +138,17 @@ impl VirtualGridBuilder {
     /// each axis), where a list only triples it. Start lower here than
     /// you would for a list.
     pub fn overscan(mut self, factor: f32) -> Self {
-        self.prim.overscan = factor;
+        self.prim.overscan = GridOverscan::from(factor);
+        self
+    }
+
+    /// [`Self::overscan`] per axis: `x` columns past the side edges, `y`
+    /// rows past the top and bottom, in viewport extents. Every row the
+    /// window adds is built across every column it spans, so a grid read
+    /// by scrolling down — a table — keeps `x` small: what it mounts past
+    /// the sides is built again in each new row.
+    pub fn overscan_axes(mut self, x: f32, y: f32) -> Self {
+        self.prim.overscan = GridOverscan::new(x, y);
         self
     }
 

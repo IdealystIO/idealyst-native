@@ -205,7 +205,7 @@ pub trait GridOps: ExternalOps {
     fn create_virtual_grid(
         &mut self,
         callbacks: primitives::virtual_grid::GridCallbacks<Self::Node>,
-        overscan: f32,
+        overscan: primitives::virtual_grid::GridOverscan,
         a11y: &AccessibilityProps,
     ) -> Self::Node {
         self.missing_primitive_placeholder(

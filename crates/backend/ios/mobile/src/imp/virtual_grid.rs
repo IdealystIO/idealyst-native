@@ -107,7 +107,7 @@ pub(crate) struct VirtualGridInstance {
     pending_offset: Rc<std::cell::Cell<Option<(f32, f32)>>>,
     /// Buffer outside the visible window, in viewport extents — the
     /// author's `.overscan(..)`.
-    overscan: f32,
+    overscan: runtime_shared::primitives::virtual_grid::GridOverscan,
     recycling: Rc<RefCell<Option<GridRecycling>>>,
     /// Delegate target retained for the grid's lifetime; UIKit holds
     /// the delegate weakly.
@@ -125,8 +125,9 @@ pub(crate) fn create(
     mtm: MainThreadMarker,
     registry: &mut GridRegistry,
     callbacks: GridCallbacks<IosNode>,
-    overscan: f32,
+    overscan: impl Into<runtime_shared::primitives::virtual_grid::GridOverscan>,
 ) -> Retained<UIView> {
+    let overscan: runtime_shared::primitives::virtual_grid::GridOverscan = overscan.into();
     // `IdealystScrollView`: hit-testing follows sibling `z_index` paint order.
     let scroll = super::touch::IdealystScrollView::new(mtm);
     // Both axes bounce, so the grid feels alive even when the content
@@ -218,7 +219,7 @@ struct GridHandles {
     kept_row: Rc<std::cell::Cell<Option<usize>>>,
     kept_col: Rc<std::cell::Cell<Option<usize>>>,
     pending_offset: Rc<std::cell::Cell<Option<(f32, f32)>>>,
-    overscan: f32,
+    overscan: runtime_shared::primitives::virtual_grid::GridOverscan,
     recycling: Rc<RefCell<Option<GridRecycling>>>,
 }
 

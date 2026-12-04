@@ -1592,3 +1592,15 @@ fn regression_a_scroll_asks_the_grid_for_nothing() {
     assert!(!asked.iter().any(|l| l.contains("scrollport")), "a scroll read the scrollport: {asked:?}");
     assert_eq!(hits.get(), 1, "the end check still sees the viewport");
 }
+
+/// REGRESSION (#330): the table asked the grid for half a viewport of
+/// overscan on BOTH axes, so a vertical scroll built every new row's cells
+/// for the columns half a viewport past each side edge too. Rows keep half
+/// a viewport; columns take a tenth.
+#[test]
+fn regression_the_table_overscans_rows_not_columns() {
+    let f = table(100, |r, _| r);
+    let log = f.h.take_log().join("\n");
+    let create = log.lines().find(|l| l.contains("virtual_grid cols=")).expect("the grid was created");
+    assert!(create.ends_with("overscan=0.1,0.5"), "{create}");
+}

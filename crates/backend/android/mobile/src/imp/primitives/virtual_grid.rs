@@ -87,7 +87,7 @@ pub(crate) struct GridState {
     /// first layout pass — windowing against zero would mount nothing
     /// and cache that as current, so `sync` bails instead.
     viewport: RefCell<(f32, f32)>,
-    overscan: f32,
+    overscan: runtime_shared::primitives::virtual_grid::GridOverscan,
     density: RefCell<f32>,
 }
 
@@ -99,8 +99,9 @@ pub(crate) fn create(
     b: &AndroidBackend,
     registry: &mut GridRegistry,
     callbacks: GridCallbacks<GlobalRef>,
-    overscan: f32,
+    overscan: impl Into<runtime_shared::primitives::virtual_grid::GridOverscan>,
 ) -> GlobalRef {
+    let overscan: runtime_shared::primitives::virtual_grid::GridOverscan = overscan.into();
     let metrics = GridMetrics::build(
         (callbacks.col_count)(),
         (callbacks.row_count)(),

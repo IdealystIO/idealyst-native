@@ -7,7 +7,7 @@
 use std::rc::Rc;
 
 use runtime_shared::accessibility::AccessibilityProps;
-use runtime_shared::primitives::virtual_grid::{CellKey, FrozenPanes, VirtualGridHandle};
+use runtime_shared::primitives::virtual_grid::{CellKey, FrozenPanes, GridOverscan, VirtualGridHandle};
 use runtime_scene::Element;
 
 use crate::style_attach::StyleProp;
@@ -33,9 +33,8 @@ pub struct VirtualGridPrim {
     /// Materialize the cell at `(col, row)`. Must be single-root, same
     /// contract as `VirtualizerPrim::render_item`.
     pub render_cell: Rc<dyn Fn(usize, usize) -> Element>,
-    /// Buffer factor outside the visible window, in viewport extents,
-    /// applied to BOTH axes.
-    pub overscan: f32,
+    /// Buffer outside the visible window, in viewport extents, per axis.
+    pub overscan: GridOverscan,
     pub style: Option<StyleProp>,
     pub a11y: AccessibilityProps,
     pub ref_fill: Option<Box<dyn FnOnce(VirtualGridHandle)>>,

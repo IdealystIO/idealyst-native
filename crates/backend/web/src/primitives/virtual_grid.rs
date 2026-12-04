@@ -99,8 +99,9 @@ const JS_INSTANCE_PROP: &str = "_idealystVirtualGridInstance";
 pub(crate) fn create(
     b: &mut WebBackend,
     callbacks: GridCallbacks<Node>,
-    overscan: f32,
+    overscan: impl Into<runtime_shared::primitives::virtual_grid::GridOverscan>,
 ) -> Node {
+    let overscan: runtime_shared::primitives::virtual_grid::GridOverscan = overscan.into();
     b.ensure_virtual_grid_shim();
 
     let container = b

@@ -4376,6 +4376,20 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A virtualized `Table` scrolled down no longer builds cells for columns off screen**
+  (`runtime-shared` minor, `runtime-vocabulary` minor, `idea-ui` patch, `backend-web`,
+  `backend-macos`, `backend-ios-mobile`, `backend-android-mobile` and `host-mock` patch). A
+  grid's overscan was one factor for both axes, and the table asked for half a viewport, so
+  every row a vertical scroll brought in was also built for the columns half a viewport past
+  each side edge. Overscan is now per axis: `GridOverscan { x, y }` in `runtime-shared`, which
+  `GridMetrics::visible_window` / `pane_window` and `GridOps::create_virtual_grid` take (a bare
+  `f32` still converts to both axes for the metrics). The grid builder keeps `.overscan(f)`
+  for both axes and adds `.overscan_axes(x, y)`; the table now asks for half a viewport of rows
+  and a tenth of one in columns, so the next column is already built when a sideways scroll
+  starts and the rest mount as it reaches them. A backend that implements
+  `create_virtual_grid` takes `GridOverscan` in place of `f32`. The remote codec moves to
+  version 20: `Node::VirtualGrid` carries the per-axis overscan.
+
 - **A built `Table` keeps its scroll position when it is rebuilt from new rows** (`idea-ui`
   minor, additive; `host-mock`). A built table takes its rows at mount, so an app showing changed
   data rebuilds it, and the new scroller started at 0: the horizontal and vertical position were

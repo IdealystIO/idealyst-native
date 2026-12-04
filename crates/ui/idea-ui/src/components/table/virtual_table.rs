@@ -497,9 +497,16 @@ fn one_line_height(cell: &StyleApplication, text: &StyleApplication) -> f32 {
     px(&c.padding_top) + px(&c.padding_bottom) + line + divider
 }
 
-/// The grid's buffer outside the visible window, in viewport extents per
-/// side — see where it's set.
-const TABLE_OVERSCAN: f32 = 0.5;
+/// The grid's buffer above and below the visible rows, in viewport
+/// extents per side — see where it's set.
+const TABLE_OVERSCAN_Y: f32 = 0.5;
+
+/// The grid's buffer past the visible columns, in viewport extents per
+/// side: about one column of a desktop-width table, so the next column is
+/// built when a sideways scroll starts. Kept small because every row the
+/// reader scrolls to is built across every column in the window; the
+/// grid mounts the rest as a sideways scroll reaches them.
+const TABLE_OVERSCAN_X: f32 = 0.1;
 
 /// Each row's id paired with the version of its data, after an update to
 /// the rows read as `ids` (and the app's `versions`, from
@@ -1042,10 +1049,12 @@ pub(super) fn virtual_table(mut props: TableProps, rows: VirtualRows) -> Element
         render,
     )
     .frozen(FrozenPanes { top: 1, left: frozen.0, right: frozen.1, ..FrozenPanes::NONE })
-    // Half a viewport ahead on each axis. Two-axis overscan multiplies: the
-    // grid's default (a whole viewport each side) mounts about nine
-    // screenfuls of cells, and every table cell is a small styled subtree.
-    .overscan(TABLE_OVERSCAN)
+    // Half a viewport of rows ahead, and barely any columns past the
+    // sides. Two-axis overscan multiplies: each new row is built across
+    // every column in the window, so columns mounted off screen to either
+    // side cost a cell in every row a vertical scroll brings in, and every
+    // table cell is a small styled subtree.
+    .overscan_axes(TABLE_OVERSCAN_X, TABLE_OVERSCAN_Y)
     // A table to assistive tech and locators, as the non-virtual Table's
     // `<table>` is: the grid gives its rows `row`, its header cells
     // `columnheader` and the rest `cell`, with their indices.

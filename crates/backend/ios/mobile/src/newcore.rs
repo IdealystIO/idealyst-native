@@ -1357,7 +1357,7 @@ mod ios_impl {
         fn create_virtual_grid(
             &mut self,
             callbacks: primitives::virtual_grid::GridCallbacks<Self::Node>,
-            overscan: f32,
+            overscan: runtime_shared::primitives::virtual_grid::GridOverscan,
             a11y: &AccessibilityProps,
         ) -> Self::Node {
             // Dispatch-site glue, the same shape as

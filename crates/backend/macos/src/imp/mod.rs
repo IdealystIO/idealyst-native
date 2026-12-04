@@ -5878,7 +5878,7 @@ impl MacosBackend {
     pub(crate) fn create_virtual_grid_impl(
         &mut self,
         callbacks: runtime_shared::primitives::virtual_grid::GridCallbacks<MacosNode>,
-        overscan: f32,
+        overscan: impl Into<runtime_shared::primitives::virtual_grid::GridOverscan>,
         a11y: &runtime_shared::accessibility::AccessibilityProps,
     ) -> MacosNode {
         let view = virtual_grid::create(

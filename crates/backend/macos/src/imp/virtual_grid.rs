@@ -106,7 +106,7 @@ pub(crate) struct VirtualGridInstance {
     pending_offset: Rc<std::cell::Cell<Option<(f32, f32)>>>,
     /// Buffer outside the visible window, in viewport extents — the
     /// author's `.overscan(..)`.
-    overscan: f32,
+    overscan: runtime_shared::primitives::virtual_grid::GridOverscan,
     incomplete: Rc<std::cell::Cell<bool>>,
     follow_up: Rc<std::cell::Cell<bool>>,
     retiring: Rc<RefCell<Vec<MountedCell>>>,
@@ -131,8 +131,9 @@ pub(crate) fn create(
     mtm: MainThreadMarker,
     registry: &mut GridRegistry,
     callbacks: GridCallbacks<MacosNode>,
-    overscan: f32,
+    overscan: impl Into<runtime_shared::primitives::virtual_grid::GridOverscan>,
 ) -> Retained<NSView> {
+    let overscan: runtime_shared::primitives::virtual_grid::GridOverscan = overscan.into();
     let document_view: Retained<NSView> =
         Retained::into_super(crate::imp::view::ScrollDocumentView::new(mtm));
 
@@ -385,7 +386,7 @@ struct GridHandles {
     kept_row: Rc<std::cell::Cell<Option<usize>>>,
     kept_col: Rc<std::cell::Cell<Option<usize>>>,
     pending_offset: Rc<std::cell::Cell<Option<(f32, f32)>>>,
-    overscan: f32,
+    overscan: runtime_shared::primitives::virtual_grid::GridOverscan,
     /// The registry key, for the follow-up sync that finishes the overscan.
     key: usize,
     /// The last sync left overscan cells unmounted (see [`OVERSCAN_BUDGET`]).

@@ -103,7 +103,9 @@ pub mod wasm;
 /// - 18: [`Node::SwapNavigator`] carries `back_history`, and its
 ///   `WireSwapNav` carries `can_go_back` and `back`.
 /// - 19: [`Node::TextArea`] carries `on_selection_change`.
-pub const CODEC_VERSION: u32 = 19;
+/// - 20: [`Node::VirtualGrid`]'s `overscan` is a
+///   [`runtime_shared::primitives::virtual_grid::GridOverscan`] (per axis).
+pub const CODEC_VERSION: u32 = 20;
 
 /// A bundle-side callback id. Local to one bundle: a host serving several
 /// bundles holds one [`host::Link`] per bundle.
@@ -347,7 +349,7 @@ pub enum Node {
         cell_key: Cb,
         /// Takes `(usize, usize)`, replies a [`Node`].
         render_cell: Cb,
-        overscan: f32,
+        overscan: runtime_shared::primitives::virtual_grid::GridOverscan,
         on_scroll: Option<Cb>,
         frozen: runtime_shared::primitives::virtual_grid::FrozenPanes,
     },
