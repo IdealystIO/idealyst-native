@@ -9,6 +9,7 @@
 //! | Split · Nav | `SplitView(Nav)` in a scrolling page, its list pinned |
 //! | Split · Detail | `SplitView(Detail)`: a record and its companion panel |
 //! | Workbench | `Page(Blank)` holding `SplitView(Inspector)` |
+//! | Document | `SplitView(Inspector, phone = InspectorPhone::Swap)`: a phone shows the page or its fields |
 //! | Flow | `Flow`, `ActionBar(pinned)` |
 //! | Tabbed record | a project whose tabs are each a screen with its own `Page`, sharing one header and one `ToolbarTabs` strip that overflows into "N more" |
 //! | Overlays | `ActionMenu`, `ActionMenuSurface`, `AdaptivePopover`, `DrillSheet`, `Dialog`, `Sheet` |
@@ -21,7 +22,7 @@
 
 use std::rc::Rc;
 
-use icons_lucide::{COLUMNS_2, FILE_TEXT, FOLDER, LAYERS, LIST, LIST_ORDERED, SQUARE, TABLE, WRENCH};
+use icons_lucide::{COLUMNS_2, FILE_TEXT, FOLDER, LAYERS, LIST, LIST_ORDERED, PANEL_RIGHT, SQUARE, TABLE, WRENCH};
 use idea_ui::{install_idea_theme, light_theme, tone, typography_kind, Crumb, Select, SelectOption, Stack, StackGap, StackPadding, Typography};
 use idea_ui_layout::{
     AppFrame, FrameSurface, HeaderWayBack, SidebarCollapse, SidebarCount, SidebarItem, SidebarState, SidebarToggle,
@@ -31,8 +32,8 @@ use runtime_core::{component, rx, signal, stylesheet, ui, Element, FlexDirection
 mod screens;
 
 use screens::{
-    BlankScreen, ContentScreen, FlowScreen, OverlaysScreen, ShellTabsScreen, SplitDetailScreen, SplitNavScreen,
-    TableScreen, WorkbenchScreen,
+    BlankScreen, ContentScreen, DocumentScreen, FlowScreen, OverlaysScreen, ShellTabsScreen, SplitDetailScreen,
+    SplitNavScreen, TableScreen, WorkbenchScreen,
 };
 
 #[cfg(feature = "sidecar")]
@@ -60,6 +61,7 @@ pub(crate) enum Demo {
     SplitNav,
     SplitDetail,
     Workbench,
+    Document,
     Flow,
     ShellTabs,
     Overlays,
@@ -76,13 +78,14 @@ impl Demo {
         }
     }
 
-    const ALL: [Demo; 9] = [
+    const ALL: [Demo; 10] = [
         Demo::Content,
         Demo::Table,
         Demo::Blank,
         Demo::SplitNav,
         Demo::SplitDetail,
         Demo::Workbench,
+        Demo::Document,
         Demo::Flow,
         Demo::ShellTabs,
         Demo::Overlays,
@@ -96,6 +99,7 @@ impl Demo {
             Demo::SplitNav => "Split · Nav",
             Demo::SplitDetail => "Split · Detail",
             Demo::Workbench => "Workbench",
+            Demo::Document => "Document",
             Demo::Flow => "Flow",
             Demo::ShellTabs => "Tabbed record",
             Demo::Overlays => "Overlays",
@@ -110,6 +114,7 @@ impl Demo {
             Demo::SplitNav => LIST,
             Demo::SplitDetail => COLUMNS_2,
             Demo::Workbench => WRENCH,
+            Demo::Document => PANEL_RIGHT,
             Demo::Flow => LIST_ORDERED,
             Demo::ShellTabs => FOLDER,
             Demo::Overlays => LAYERS,
@@ -196,6 +201,7 @@ pub fn app() -> Element {
                     Demo::SplitNav => { SplitNavScreen(shell = shell) }
                     Demo::SplitDetail => { SplitDetailScreen(shell = shell) }
                     Demo::Workbench => { WorkbenchScreen(shell = shell) }
+                    Demo::Document => { DocumentScreen(shell = shell) }
                     Demo::Flow => { FlowScreen(shell = shell) }
                     Demo::ShellTabs => { ShellTabsScreen(shell = shell) }
                     Demo::Overlays => { OverlaysScreen(shell = shell) }

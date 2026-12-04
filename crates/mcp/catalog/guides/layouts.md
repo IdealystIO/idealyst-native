@@ -284,12 +284,18 @@ half-typed field survives a rotation.
 |---|---|---|---|
 | `Nav` | a list of destinations and the open one | 768 | the list is the screen; opening a destination replaces it |
 | `Detail` | a record and a companion panel | 768 | the panel stacks under the record |
-| `Inspector` | a canvas and settings for the selection | 1024 | tablet: the pane overlays with ✕. Phone: it docks under the canvas |
+| `Inspector` | a canvas and settings for the selection | 1024 | tablet: the pane overlays with ✕. Phone: it docks under the canvas, or swaps with it (`phone = InspectorPhone::Swap`) |
 
 An Inspector whose canvas lies on the ground (an editor's well) passes
 `card = true`: beside the canvas the pane is a card, filled, rounded and
 lifted, with a gap in place of its rule. The well's fill and padding are
 yours. `HelpHint(text = …)` is the `?` on its own, for a place of your own.
+
+An Inspector whose canvas and pane each need the whole phone passes
+`phone = InspectorPhone::Swap`: on a phone the canvas fills the split
+while `open` is false and the pane fills it while `open` is true, with ✕
+for `on_close`. Drive `open` from the screen's own control (a Page |
+Fields toggle); never from the width.
 
 Settings, in a scrolling page:
 

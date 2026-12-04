@@ -50,8 +50,24 @@ pub enum SplitMode {
     /// A canvas (`first`) and the settings of what is selected
     /// (`second`). Beside from `Lg`. On a tablet the pane overlays from
     /// the right while something is selected, with ✕ to close it; on a
-    /// phone it docks under the canvas.
+    /// phone it takes the split's [`InspectorPhone`] form.
     Inspector,
+}
+
+/// What an [`SplitMode::Inspector`]'s pane is on a phone (below `Sm`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, IdealystSchema)]
+pub enum InspectorPhone {
+    /// The pane docks under the canvas, always shown, at most
+    /// [`SPLIT_DOCK_MAX_PCT`] of the height; past that it scrolls.
+    /// `open` changes nothing.
+    #[default]
+    Dock,
+    /// The canvas and the pane each take the whole split, one at a time:
+    /// the canvas while `open` is false, the pane while it is true, with
+    /// ✕ when the split has an `on_close`. For a screen whose canvas and
+    /// pane each need the whole phone (a document and every field it
+    /// prints). Neither remounts when `open` flips.
+    Swap,
 }
 
 impl SplitMode {
@@ -87,16 +103,23 @@ pub struct SplitViewProps {
     /// Nav: a destination is open, so below `Md` it is the screen
     /// rather than the list. A navigator that pushes its destinations
     /// itself passes `true`. Inspector: something is selected, so a
-    /// tablet shows the pane. Detail ignores it.
+    /// tablet shows the pane, and a phone too under
+    /// [`InspectorPhone::Swap`]. Detail ignores it.
     pub open: Reactive<bool>,
     /// Nav only: the open destination takes the whole width at every
     /// size (an editor pushed below a destination, which the list does
     /// not lead to).
     pub full: Reactive<bool>,
-    /// Inspector: what ✕ on a tablet's overlay does (clear the
-    /// selection).
+    /// Inspector: what ✕ on a tablet's overlay, or on a phone's swapped
+    /// pane, does (clear the selection).
     #[prop(static)]
     pub on_close: Option<Rc<dyn Fn()>>,
+    /// Inspector: the pane's form on a phone. [`InspectorPhone::Dock`]
+    /// (the default) docks it under the canvas; [`InspectorPhone::Swap`]
+    /// shows the canvas or, while `open`, the pane, each at full height.
+    /// Static: a screen does not change layout.
+    #[prop(static)]
+    pub phone: InspectorPhone,
     /// The second region's width beside the first, for Detail and
     /// Inspector. `None` is [`SPLIT_PANE_WIDTH`].
     #[prop(static)]
@@ -145,6 +168,7 @@ impl Default for SplitViewProps {
             open: Reactive::Static(false),
             full: Reactive::Static(false),
             on_close: None,
+            phone: InspectorPhone::Dock,
             width: None,
             frame: None,
             card: false,
@@ -178,16 +202,39 @@ impl Default for SplitViewProps {
 ///     open = rx!(selected.get().is_some()),
 ///     on_close = Some(clear_selection),
 /// )
+/// // A phone shows the canvas or the pane, never both.
+/// SplitView(
+///     mode = SplitMode::Inspector,
+///     phone = InspectorPhone::Swap,
+///     first = page,
+///     second = fields,
+///     open = rx!(fields_open.get()),
+///     on_close = Some(show_page),
+/// )
 /// ```
 #[component]
 pub fn SplitView(props: SplitViewProps) -> Element {
-    let SplitViewProps { mode, first, second, open, full, on_close, width, frame, card, bare, grow, scroller, on_scroll } =
-        props;
+    let SplitViewProps {
+        mode,
+        first,
+        second,
+        open,
+        full,
+        on_close,
+        phone,
+        width,
+        frame,
+        card,
+        bare,
+        grow,
+        scroller,
+        on_scroll,
+    } = props;
     let pane_width = width.unwrap_or(SPLIT_PANE_WIDTH);
     let state = {
         let open = open.clone();
         let full = full.clone();
-        move || Layout { width: width_now(mode), open: open.get(), full: full.get() }
+        move || Layout { width: width_now(mode), open: open.get(), full: full.get(), phone }
     };
     let frame_style = {
         let state = state.clone();
@@ -218,11 +265,12 @@ pub fn SplitView(props: SplitViewProps) -> Element {
             pinned(rules, form == RegionForm::Side, frame)
         }
     };
-    // ✕ is the tablet overlay's alone: beside, the pane is always
+    // ✕ is for a pane that stands in front of the canvas: a tablet's
+    // overlay and a phone's swapped pane. Beside, the pane is always
     // there, and a phone's dock is part of the screen.
     let close_style = {
         let state = state.clone();
-        move || close_rules(second_form(mode, state()) == RegionForm::Overlay)
+        move || close_rules(matches!(second_form(mode, state()), RegionForm::Overlay | RegionForm::Fill))
     };
     let inset = match (mode, bare) {
         (_, true) => SplitSideBodyInset::Fill,
@@ -310,6 +358,7 @@ struct Layout {
     width: Width,
     open: bool,
     full: bool,
+    phone: InspectorPhone,
 }
 
 /// What a region is at one width.
@@ -329,7 +378,8 @@ enum RegionForm {
     Stacked,
     /// Inspector's pane over the canvas from the right, on a tablet.
     Overlay,
-    /// Inspector's pane under the canvas, on a phone.
+    /// Inspector's pane under the canvas, on a phone
+    /// ([`InspectorPhone::Dock`]).
     Dock,
     /// Not on show: no room, no ink, no pointer. Still mounted.
     Hidden,
@@ -343,6 +393,7 @@ fn first_form(mode: SplitMode, at: Layout) -> RegionForm {
         // A stack is two sections at their own heights: a record that
         // grew into the room left would be clamped under its panel.
         (SplitMode::Detail, Width::Tablet | Width::Phone) => RegionForm::Stacked,
+        (SplitMode::Inspector, Width::Phone) if at.phone == InspectorPhone::Swap && at.open => RegionForm::Hidden,
         _ => RegionForm::Fill,
     }
 }
@@ -358,12 +409,17 @@ fn second_form(mode: SplitMode, at: Layout) -> RegionForm {
         (SplitMode::Inspector, Width::Beside) => RegionForm::Side,
         (SplitMode::Inspector, Width::Tablet) if at.open => RegionForm::Overlay,
         (SplitMode::Inspector, Width::Tablet) => RegionForm::Hidden,
-        (SplitMode::Inspector, Width::Phone) => RegionForm::Dock,
+        (SplitMode::Inspector, Width::Phone) => match (at.phone, at.open) {
+            (InspectorPhone::Dock, _) => RegionForm::Dock,
+            (InspectorPhone::Swap, true) => RegionForm::Fill,
+            (InspectorPhone::Swap, false) => RegionForm::Hidden,
+        },
     }
 }
 
 /// The pair's container: a row, except Detail's stack and Inspector's
-/// dock on a phone, which are columns. `in_page`: the split grows in a
+/// phone forms, which are columns (a swap's hidden region takes no
+/// height in one). `in_page`: the split grows in a
 /// page that scrolls rather than filling a bounded parent; `grow` lets
 /// it also take the height that page leaves.
 fn frame_rules(mode: SplitMode, width: Width, in_page: bool, grow: bool) -> StyleRules {
@@ -643,7 +699,11 @@ mod tests {
     use super::*;
 
     fn at(width: Width, open: bool) -> Layout {
-        Layout { width, open, full: false }
+        Layout { width, open, full: false, phone: InspectorPhone::Dock }
+    }
+
+    fn swap(width: Width, open: bool) -> Layout {
+        Layout { phone: InspectorPhone::Swap, ..at(width, open) }
     }
 
     #[test]
@@ -663,7 +723,7 @@ mod tests {
     #[test]
     fn a_full_destination_hides_the_list_at_every_width() {
         for width in [Width::Beside, Width::Tablet, Width::Phone] {
-            let full = Layout { width, open: false, full: true };
+            let full = Layout { width, open: false, full: true, phone: InspectorPhone::Dock };
             assert_eq!(first_form(SplitMode::Nav, full), RegionForm::Hidden);
             assert_eq!(second_form(SplitMode::Nav, full), RegionForm::Fill);
         }
@@ -685,6 +745,40 @@ mod tests {
         assert_eq!(second_form(SplitMode::Inspector, at(Width::Tablet, false)), RegionForm::Hidden);
         assert_eq!(second_form(SplitMode::Inspector, at(Width::Phone, false)), RegionForm::Dock);
         assert_eq!(first_form(SplitMode::Inspector, at(Width::Phone, true)), RegionForm::Fill);
+    }
+
+    /// The default phone form is the dock whatever `open` says: a screen
+    /// that never asked for the swap is laid out as before.
+    #[test]
+    fn an_inspector_docks_on_a_phone_by_default_whatever_open_says() {
+        assert_eq!(SplitViewProps::default().phone, InspectorPhone::Dock);
+        for open in [false, true] {
+            assert_eq!(first_form(SplitMode::Inspector, at(Width::Phone, open)), RegionForm::Fill);
+            assert_eq!(second_form(SplitMode::Inspector, at(Width::Phone, open)), RegionForm::Dock);
+        }
+    }
+
+    /// CrewForge #441: a live document is the page OR its fields on a
+    /// phone. Under `Swap`, `open` trades the canvas for the pane, each
+    /// taking the whole split.
+    #[test]
+    fn a_swapping_inspector_shows_the_canvas_or_the_pane_on_a_phone() {
+        assert_eq!(first_form(SplitMode::Inspector, swap(Width::Phone, false)), RegionForm::Fill);
+        assert_eq!(second_form(SplitMode::Inspector, swap(Width::Phone, false)), RegionForm::Hidden);
+        assert_eq!(first_form(SplitMode::Inspector, swap(Width::Phone, true)), RegionForm::Hidden);
+        assert_eq!(second_form(SplitMode::Inspector, swap(Width::Phone, true)), RegionForm::Fill);
+    }
+
+    /// The swap is the phone's alone: a tablet still overlays and a wide
+    /// window still sits the pane beside the canvas.
+    #[test]
+    fn a_swapping_inspector_keeps_its_tablet_and_beside_forms() {
+        for open in [false, true] {
+            assert_eq!(first_form(SplitMode::Inspector, swap(Width::Tablet, open)), RegionForm::Fill);
+            assert_eq!(second_form(SplitMode::Inspector, swap(Width::Tablet, open)), second_form(SplitMode::Inspector, at(Width::Tablet, open)));
+            assert_eq!(first_form(SplitMode::Inspector, swap(Width::Beside, open)), RegionForm::Fill);
+            assert_eq!(second_form(SplitMode::Inspector, swap(Width::Beside, open)), RegionForm::Side);
+        }
     }
 
     #[test]

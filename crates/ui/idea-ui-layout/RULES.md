@@ -414,7 +414,7 @@ has one narrow form.**
 |---|---|---|---|
 | `Nav` | a list of destinations and the one that is open | `Md` | the list is the screen; opening a destination replaces it |
 | `Detail` | a record and its companion panel | `Md` | the panel stacks under the record |
-| `Inspector` | a canvas and the settings of what is selected | `Lg` | tablet: the pane overlays from the right while something is selected, with ✕. Phone: the pane docks under the canvas |
+| `Inspector` | a canvas and the settings of what is selected | `Lg` | tablet: the pane overlays from the right while something is selected, with ✕. Phone: the pane docks under the canvas, or with `phone = InspectorPhone::Swap` takes the whole split while something is selected, with ✕ |
 
 - Crossing a threshold restyles the two regions. It never remounts
   either, so a half-typed field survives a rotation.
@@ -424,6 +424,12 @@ has one narrow form.**
   its pane as a `card`: filled, rounded and lifted, with a gap where the
   plain pane has its rule. The well is the screen's; the tablet overlay
   and the phone dock are unchanged.
+- An Inspector whose canvas and pane each need the whole phone (a
+  document, and every field it prints) passes
+  `phone = InspectorPhone::Swap`: on a phone the canvas is the split
+  until `open`, then the pane is, with ✕ when there is an `on_close`.
+  The tablet and beside forms are unchanged. The screen's own control
+  sets `open`; it never asks the width.
 - No screen states a threshold of its own. `SplitMode::beside()` answers
   it for a decision a screen makes alongside its split, never for what
   to draw.

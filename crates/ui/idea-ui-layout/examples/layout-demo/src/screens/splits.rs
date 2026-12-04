@@ -5,7 +5,8 @@ use std::rc::Rc;
 
 use idea_ui::{variant, Button, Field, ListItem, Stack, StackGap, Typography};
 use idea_ui_layout::{
-    Action, FieldGrid, LabelValue, Page, PageFrame, PageHeader, PageVariant, Section, SplitMode, SplitView,
+    Action, FieldGrid, InspectorPhone, LabelValue, Page, PageFrame, PageHeader, PageVariant, Section, SplitMode,
+    SplitView,
 };
 use runtime_core::{component, rx, signal, stylesheet, ui, AlignItems, Element, FlexDirection, JustifyContent, Signal};
 
@@ -162,6 +163,52 @@ pub(crate) fn WorkbenchScreen(#[prop(static)] shell: Shell) -> Element {
                     on_close = Some(clear.clone()),
                 )
               }
+            },
+        )
+    }
+}
+
+/// A document and every field it prints: each needs the whole phone, so
+/// the pane swaps with the page there (`InspectorPhone::Swap`). The
+/// header's verb opens the fields at every width; ✕ goes back to the
+/// page. Beside from `Lg`, a tablet's overlay, as any Inspector.
+#[component]
+pub(crate) fn DocumentScreen(#[prop(static)] shell: Shell) -> Element {
+    let fields = signal(false);
+    let show_fields: Rc<dyn Fn()> = Rc::new(move || fields.set(true));
+    let show_page: Rc<dyn Fn()> = Rc::new(move || fields.set(false));
+    ui! {
+        Page(
+            variant = PageVariant::Blank,
+            header = ui! {
+                PageHeader(
+                    title = "Daily report".to_string(),
+                    leading = Some(shell.leading()),
+                    actions = vec![Action::new("Fields", show_fields.clone()).primary()],
+                    status = move || shell.style_picker(),
+                )
+            },
+            body = ui! {
+                SplitView(
+                    mode = SplitMode::Inspector,
+                    phone = InspectorPhone::Swap,
+                    first = ui! {
+                        view(style = Canvas(), test_id = "document-page") {
+                            Typography(content = "The printed page".to_string())
+                        }
+                    },
+                    second = ui! {
+                        view(test_id = "document-fields") {
+                            Section(title = "Fields".to_string()) {
+                                Field(label = Some("Crew".to_string()), value = signal("Ramp 4".to_string()))
+                                Field(label = Some("Hours".to_string()), value = signal("8".to_string()))
+                                Field(label = Some("Notes".to_string()), value = signal(String::new()))
+                            }
+                        }
+                    },
+                    open = rx!(fields.get()),
+                    on_close = Some(show_page.clone()),
+                )
             },
         )
     }

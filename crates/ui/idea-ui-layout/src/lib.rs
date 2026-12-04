@@ -96,7 +96,7 @@ pub use page::{
 pub use page::{Page, PageFrame, PageHeader, PageHeaderProps, PageProps, PageVariant, PinnedPane, PinnedPaneProps};
 pub use slot::{OptionalSlot, Slot};
 pub use split_view::{
-    SplitMode, SplitView, SplitViewProps, SPLIT_DOCK_MAX_PCT, SPLIT_NAV_WIDTH, SPLIT_PANE_WIDTH,
+    InspectorPhone, SplitMode, SplitView, SplitViewProps, SPLIT_DOCK_MAX_PCT, SPLIT_NAV_WIDTH, SPLIT_PANE_WIDTH,
 };
 pub use theme::{Gutter, LayoutTheme};
 pub use toolbar::{

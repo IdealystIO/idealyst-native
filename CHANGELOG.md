@@ -1557,6 +1557,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **An Inspector split can swap its canvas and pane on a phone** (`idea-ui-layout` minor).
+  `SplitView(mode = SplitMode::Inspector, phone = InspectorPhone::Swap, …)`: below `Sm` the
+  canvas fills the split while `open` is false and the pane fills it while `open` is true, with
+  ✕ when the split has an `on_close`. Neither region remounts when `open` flips. The tablet
+  overlay and the pane beside the canvas from `Lg` are unchanged, and the default,
+  `InspectorPhone::Dock`, keeps the pane docked under the canvas (at most 45% of the height,
+  whatever `open` says). For a screen whose canvas and pane each need the whole phone, such as a
+  document and every field it prints; it replaces mounting the pane a second time over the canvas.
+  `layout-demo` shows it on its Document screen.
+
 - **`Table` has a spreadsheet-style current cell** (`idea-ui` minor, `table` minor).
   `Table(cells = Some(TableCells::new(current)))` makes a press select a body cell (a ring, no
   editor) and a second press, Enter, F2 or typing open the column's editor, typing replacing the

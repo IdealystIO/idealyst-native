@@ -7,8 +7,8 @@ use std::rc::Rc;
 use host_mock::Harness;
 use idea_ui::{install_idea_theme, light_theme, Typography};
 use idea_ui_layout::{
-    Action, ActionMenu, Blank, ListPhase, ListStates, Page, PageFrame, PageHeader, PageVariant, PinnedPane, SplitMode,
-    SplitView,
+    Action, ActionMenu, Blank, InspectorPhone, ListPhase, ListStates, Page, PageFrame, PageHeader, PageVariant,
+    PinnedPane, SplitMode, SplitView,
 };
 use runtime_core::{signal, ui, viewport_size, Element, IconData, Ref, ScrollViewHandle, Signal, ViewportSize};
 
@@ -1360,6 +1360,106 @@ mod blocks {
                 assert_eq!(log.matches(part).count(), 1, "{width}: {part}\n{log}");
             }
         }
+    }
+}
+
+/// Mount an Inspector split at `width` with its regions' style lines
+/// recorded: which node collapses to nothing (a hidden region) and
+/// which takes the dock's capped height. Returns the `open` signal,
+/// starting at `open`.
+fn inspector_at(width: f32, phone: InspectorPhone, open: bool) -> (Mounted, Signal<bool>) {
+    host_mock::pump::install_scheduler();
+    let h = Harness::new();
+    h.set_style_line(|node, rules| format!("apply_style n{node} max_height={:?} opacity={:?}", rules.max_height, rules.opacity));
+    let (tree, open) = h.world.enter(|| {
+        install_idea_theme(light_theme());
+        viewport_size().set(ViewportSize::new(width, 800.0));
+        let open = signal(open);
+        let tree = ui! {
+            SplitView(
+                mode = SplitMode::Inspector,
+                phone = phone,
+                first = ui! { Typography(content = "CANVAS".to_string()) },
+                second = ui! { Typography(content = "PANE".to_string()) },
+                open = open,
+                on_close = Some(noop()),
+            )
+        };
+        (tree, open)
+    });
+    h.flush();
+    let realized = h.mount(tree);
+    h.flush();
+    (Mounted { h, _realized: realized }, open)
+}
+
+/// The nodes a style line made invisible: a hidden region, or the ✕ row
+/// of a pane that is not in front.
+fn collapsed(log: &str) -> Vec<String> {
+    log.lines()
+        .filter(|l| l.starts_with("apply_style") && l.contains("opacity=Some(Literal(0.0))"))
+        .filter_map(|l| l.split_whitespace().nth(1).map(str::to_string))
+        .collect()
+}
+
+const DOCK_CAP: &str = "max_height=Some(Literal(Percent(45.0)))";
+
+/// CrewForge #441: a live document is the page OR its fields on a phone.
+/// Under `InspectorPhone::Swap` the canvas shows while closed and the
+/// pane, with its ✕, while open: the hidden region flips from the pane
+/// to the canvas and back, and neither remounts.
+#[test]
+fn a_swapping_inspector_trades_the_canvas_for_the_pane_on_a_phone() {
+    let (m, open) = inspector_at(PHONE, InspectorPhone::Swap, false);
+    let h = &m.h;
+    let closed = h.take_log().join("\n");
+    assert!(!closed.contains(DOCK_CAP), "no dock under a swap:\n{closed}");
+    assert_eq!(closed.matches("\"CANVAS\"").count(), 1, "{closed}");
+    assert_eq!(closed.matches("\"PANE\"").count(), 1, "{closed}");
+    let hidden_closed = collapsed(&closed);
+    // The pane and its ✕ row are both collapsed; the canvas is not.
+    assert_eq!(hidden_closed.len(), 2, "{closed}");
+
+    h.world.enter(|| open.set(true));
+    h.flush();
+    let opened = h.take_log().join("\n");
+    assert!(!opened.contains("\"CANVAS\"") && !opened.contains("\"PANE\""), "a restyle, not a remount:\n{opened}");
+    let hidden_open = collapsed(&opened);
+    // Only the canvas collapses now: the pane and its ✕ are in front.
+    assert_eq!(hidden_open.len(), 1, "{opened}");
+    assert!(!hidden_closed.contains(&hidden_open[0]), "the canvas, not the pane, is hidden:\n{opened}");
+
+    h.world.enter(|| open.set(false));
+    h.flush();
+    let back = h.take_log().join("\n");
+    assert_eq!(collapsed(&back).len(), 2, "closing hides the pane and its ✕ again:\n{back}");
+}
+
+/// Without `phone`, an Inspector still docks its pane under the canvas
+/// on a phone, capped, whatever `open` says.
+#[test]
+fn an_inspector_docks_on_a_phone_by_default() {
+    let (m, open) = inspector_at(PHONE, InspectorPhone::default(), false);
+    let h = &m.h;
+    let closed = h.take_log().join("\n");
+    assert!(closed.contains(DOCK_CAP), "{closed}");
+    // Only the ✕ row collapses: both regions are on show.
+    assert_eq!(collapsed(&closed).len(), 1, "{closed}");
+    h.world.enter(|| open.set(true));
+    h.flush();
+    let opened = h.take_log().join("\n");
+    let hidden = collapsed(&closed);
+    assert!(collapsed(&opened).iter().all(|n| hidden.contains(n)), "open hides nothing in a dock:\n{opened}");
+}
+
+/// The swap is the phone's alone: from `Sm` a swapping Inspector is the
+/// same tablet overlay and wide pane as a docking one.
+#[test]
+fn a_swapping_inspector_is_unchanged_from_a_tablet_up() {
+    for width in [TABLET, DESKTOP] {
+        let swap = inspector_at(width, InspectorPhone::Swap, true).0.log();
+        let dock = inspector_at(width, InspectorPhone::Dock, true).0.log();
+        assert_eq!(swap, dock, "{width}");
     }
 }
 

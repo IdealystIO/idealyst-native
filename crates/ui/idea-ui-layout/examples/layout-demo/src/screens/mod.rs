@@ -12,7 +12,7 @@ pub(crate) use flow::FlowScreen;
 pub(crate) use overlays::OverlaysScreen;
 pub(crate) use pages::{BlankScreen, TableScreen};
 pub(crate) use shell_tabs::ShellTabsScreen;
-pub(crate) use splits::{SplitDetailScreen, SplitNavScreen, WorkbenchScreen};
+pub(crate) use splits::{DocumentScreen, SplitDetailScreen, SplitNavScreen, WorkbenchScreen};
 
 use std::rc::Rc;
 
