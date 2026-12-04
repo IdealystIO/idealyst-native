@@ -4376,6 +4376,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **Scrolling a virtualized grid lays the page out once per scroll event** (`backend-web` patch,
+  `idea-ui` patch). The web grid's scroll handler re-windowed (mounting, placing and parking
+  cells) and then read `scrollLeft` / `scrollTop` again for `on_scroll`, so the browser laid the
+  page out a second time inside the event; the sideways-scrollbar check read the box again
+  after the spacer's writes too. The handler now reads the offsets and the viewport once,
+  before any write, hands the same numbers to the window and to `on_scroll`, and skips the
+  scrollbar check while the content size and viewport are unchanged. The virtualized `Table`'s
+  own scroll handler asked the grid for its scrollport on every scroll, which on web reads the
+  box and its computed borders after those writes; it now keeps the scrollport the grid
+  reports through `on_scrollport`.
+
 - **The light theme's neutral and secondary Soft fills are visible** (`idea-theme` patch).
   Light `neutral.soft_bg` was the opaque `#f5f5f4`: 1.06:1 on `surface`, and lighter than the
   `background` ground, so a neutral Soft button (and the default `Avatar` disc) all but

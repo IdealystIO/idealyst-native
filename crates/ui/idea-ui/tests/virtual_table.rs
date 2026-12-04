@@ -1572,3 +1572,23 @@ fn a_text_cell_follows_its_rows_data() {
     h.flush();
     assert!(h.live_tree(node).contains("renamed"), "{}", h.live_tree(node));
 }
+
+/// REGRESSION (#331): the table's scroll handler asked the grid for its
+/// scrollport on every scroll. On web that reads the box's layout and
+/// computed borders inside the scroll event, after the grid has mounted
+/// and placed cells, forcing a second layout per scroll. The table keeps
+/// the scrollport the grid reports and asks for nothing on a scroll.
+#[test]
+fn regression_a_scroll_asks_the_grid_for_nothing() {
+    let hits = Rc::new(std::cell::Cell::new(0));
+    let h2 = hits.clone();
+    let f = table(100, move |r, _| r.row_height(40.0).on_end_reached(200.0, move || h2.set(h2.get() + 1)));
+    host_mock::set_virtual_grid_scrollport(f.grid_node(), Scrollport::overlay(800.0, 400.0));
+    f.h.flush();
+    let scroll = f.grid().on_scroll.expect("the table observes the grid's scroll");
+    host_mock::take_handle_log();
+    f.h.world.enter(|| scroll(0.0, 3500.0));
+    let asked = host_mock::take_handle_log();
+    assert!(!asked.iter().any(|l| l.contains("scrollport")), "a scroll read the scrollport: {asked:?}");
+    assert_eq!(hits.get(), 1, "the end check still sees the viewport");
+}

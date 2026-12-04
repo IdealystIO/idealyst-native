@@ -86,7 +86,7 @@ use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 use dnd::Activation;
-use runtime_core::primitives::virtual_grid::{virtual_grid_recycled, FrozenPanes, VirtualGridHandle};
+use runtime_core::primitives::virtual_grid::{virtual_grid_recycled, FrozenPanes, Scrollport, VirtualGridHandle};
 use runtime_core::{
     effect, memo, signal, tap, ui, Element, Length, Memo, Reactive, Ref, Signal, StyleApplication, StyleRules,
     TapRecognizer, Tokenized, TouchHandler, TouchPoint, VariantEnum, ViewHandle,
@@ -937,8 +937,13 @@ pub(super) fn virtual_table(mut props: TableProps, rows: VirtualRows) -> Element
             runtime_core::untrack(|| recheck());
         });
     }
+    // The scrollport as the grid last reported it (`on_scrollport`). A
+    // scroll reads this rather than asking the grid: on web that asks the
+    // box's layout (and its computed borders), inside the scroll event and
+    // after the grid's writes, which forces a second layout per scroll.
+    let port_now: Rc<std::cell::Cell<Option<Scrollport>>> = Rc::new(std::cell::Cell::new(None));
     let on_scroll = {
-        let (shared, handle, check_end) = (shared.clone(), handle.clone(), check_end.clone());
+        let (shared, port_now, check_end) = (shared.clone(), port_now.clone(), check_end.clone());
         move |x: f32, y: f32| {
             if let Some(r) = shared.reorder.as_ref() {
                 r.scrolled(x, y);
@@ -947,7 +952,7 @@ pub(super) fn virtual_table(mut props: TableProps, rows: VirtualRows) -> Element
                 r.scrolled(x, y);
             }
             shared.head_scrolled.set(super::rows_scrolled_under_head(y));
-            let port = handle.borrow().as_ref().and_then(|h| h.scrollport());
+            let port = port_now.get();
             let (vw, vh) = port.map_or((0.0, 0.0), |p| (p.width, p.height));
             let content_w: f32 = runtime_core::untrack(|| col_widths.with(|w| w.iter().sum()));
             let max_x = (content_w - vw).max(0.0);
@@ -1050,8 +1055,9 @@ pub(super) fn virtual_table(mut props: TableProps, rows: VirtualRows) -> Element
         let (handle, port_sub) = (handle.clone(), port_sub.clone());
         move |h| {
             // The scrollport's width is what flexible columns share.
-            let (check_end, at) = (check_end.clone(), handle.clone());
+            let (check_end, at, port_now) = (check_end.clone(), handle.clone(), port_now.clone());
             *port_sub.borrow_mut() = Some(h.on_scrollport(move |p| {
+                port_now.set(Some(p));
                 viewport_w.set(p.width);
                 let y = at.borrow().as_ref().map_or(0.0, |h| h.scroll_offset().1);
                 check_end(y, p.height);

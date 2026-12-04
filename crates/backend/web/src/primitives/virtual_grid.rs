@@ -612,3 +612,85 @@ pub(crate) fn make_handle(
         &WEB_VIRTUAL_GRID_OPS,
     )
 }
+
+#[cfg(all(test, target_arch = "wasm32"))]
+mod tests {
+    use std::rc::Rc;
+
+    use runtime_shared::primitives::virtual_grid::GridCallbacks;
+    use wasm_bindgen_test::*;
+    use web_glue::JsCast;
+    use web_glue::JsValue;
+
+    use crate::tests::{install_mount, sleep_ms};
+    use crate::WebBackend;
+
+    /// REGRESSION (#331): the shim's scroll handler re-windowed (mounting,
+    /// placing and parking cells) and THEN read `scrollLeft` / `scrollTop`
+    /// for `onScroll`, so the browser laid the page out a second time
+    /// inside every scroll event. The handler reads the offsets and the
+    /// viewport once, before any write, and hands the same numbers to both.
+    ///
+    /// The container's layout getters and the shim's `mountCell` are
+    /// wrapped to log each read and each cell write, in order.
+    #[wasm_bindgen_test]
+    async fn regression_web_virtual_grid_scroll_reads_layout_before_writing() {
+        install_mount();
+        let mut backend = WebBackend::new("#app");
+        let doc = web_glue::dom::window().unwrap().document().unwrap();
+        let mount_doc = doc.clone();
+        let callbacks = GridCallbacks::<web_glue::dom::Node> {
+            col_count: Rc::new(|| 3usize),
+            row_count: Rc::new(|| 200usize),
+            col_width: Rc::new(|_| 50.0_f32),
+            row_height: Rc::new(|_| 40.0_f32),
+            cell_key: Rc::new(|c, r| (r * 3 + c) as u64),
+            mount_cell: Rc::new(move |c, r| {
+                let el = mount_doc.create_element("div").unwrap();
+                (el.unchecked_into(), (r * 3 + c) as u64)
+            }),
+            release_cell: Rc::new(|_| {}),
+            on_scroll: Some(Rc::new(|_, _| {})),
+        };
+        let grid = super::create(&mut backend, callbacks, 0.01);
+        let grid_el: web_glue::dom::HtmlElement = grid.clone().unchecked_into();
+        let _ = grid_el.set_attribute("style", "height: 200px; width: 150px; overflow: auto;");
+        doc.body().unwrap().append_child(&grid_el).unwrap();
+        sleep_ms(20).await;
+
+        let instrument = web_glue::js::Function::new_with_args(
+            "el, prop",
+            r#"
+            const inst = el[prop];
+            const log = [];
+            for (const p of ['scrollLeft', 'scrollTop', 'clientWidth', 'clientHeight', 'offsetWidth', 'offsetHeight']) {
+                let proto = Object.getPrototypeOf(el), d;
+                while (proto && !(d = Object.getOwnPropertyDescriptor(proto, p))) proto = Object.getPrototypeOf(proto);
+                Object.defineProperty(el, p, {
+                    configurable: true,
+                    get() { log.push('read ' + p); return d.get.call(el); },
+                    set(v) { if (d.set) d.set.call(el, v); },
+                });
+            }
+            const mount = inst.cb.mountCell;
+            inst.cb.mountCell = (c, r) => { log.push('write'); return mount(c, r); };
+            const onScroll = inst.cb.onScroll;
+            inst.cb.onScroll = (x, y) => { log.push('onScroll ' + x + ' ' + y); onScroll(x, y); };
+            return log;
+            "#,
+        );
+        let log = instrument
+            .call2(&JsValue::NULL, &grid_el.clone().into(), &JsValue::from_str(super::JS_INSTANCE_PROP))
+            .unwrap();
+        grid_el.set_scroll_top(2000);
+        let _ = web_glue::js::Reflect::set(&log, &JsValue::from_str("length"), &JsValue::from_f64(0.0));
+        grid_el.dispatch_event(&web_glue::dom::Event::new("scroll").unwrap()).unwrap();
+        let log: Vec<String> = web_glue::js::Array::from(&log).iter().filter_map(|v| v.as_string()).collect();
+
+        let first_write = log.iter().position(|l| l == "write").expect("scrolling 2000px mounts cells");
+        let late: Vec<&String> = log[first_write..].iter().filter(|l| l.starts_with("read")).collect();
+        assert!(late.is_empty(), "layout read after the grid wrote cells: {log:?}");
+        assert!(log.iter().any(|l| l == "onScroll 0 2000"), "onScroll takes the offsets read first: {log:?}");
+        grid_el.remove();
+    }
+}

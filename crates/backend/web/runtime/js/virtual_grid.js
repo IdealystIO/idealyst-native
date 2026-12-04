@@ -145,12 +145,20 @@
 
             this.lastWindow = null;
 
+            /** The content size and viewport `_fitSideways` last decided
+             *  on, or null. */
+            this._fitKey = null;
+
+            // One read of the offsets and the viewport, before anything
+            // writes: `update` mounts, places and parks cells, and a read
+            // after those writes forces the browser to lay the page out
+            // again inside the scroll event. `onScroll` takes the same
+            // offsets.
             this._scrollHandler = () => {
                 if (this._released) return;
-                this.update();
-                if (this.cb.onScroll) {
-                    this.cb.onScroll(this.container.scrollLeft, this.container.scrollTop);
-                }
+                const at = this._measure();
+                this.update(at);
+                if (this.cb.onScroll) this.cb.onScroll(at.x, at.y);
             };
             container.addEventListener('scroll', this._scrollHandler, { passive: true });
 
@@ -265,14 +273,19 @@
             this.update();
         }
 
-        update() {
+        /** The scroll offsets and the viewport, read together so one
+         *  layout answers all four. */
+        _measure() {
+            const c = this.container;
+            return { x: c.scrollLeft, y: c.scrollTop, w: c.clientWidth, h: c.clientHeight };
+        }
+
+        /** Re-window at `at` (`_measure()`'s offsets and viewport, read
+         *  before any write this turn), or at the live ones. */
+        update(at) {
             if (this._released) return;
-            const w = this.cb.window(
-                this.container.scrollLeft,
-                this.container.scrollTop,
-                this.container.clientWidth,
-                this.container.clientHeight,
-            );
+            const m = at || this._measure();
+            const w = this.cb.window(m.x, m.y, m.w, m.h);
             if (!w) return;
 
             // Content extent first: the scrollbars must reflect the new
@@ -284,7 +297,7 @@
                 this.contentW = w.contentW;
                 for (const r of this.rows.values()) r.el.style.width = w.contentW + 'px';
             }
-            this._fitSideways(w);
+            this._fitSideways(w, m);
             if (this.table) {
                 this.container.setAttribute('aria-rowcount', String(w.rowCount));
                 this.container.setAttribute('aria-colcount', String(w.colCount));
@@ -637,7 +650,13 @@
          *  "does not fit" is true of every narrowing for a moment; by
          *  the task both have run, and only content that still does not
          *  fit gets its bar. */
-        _fitSideways(w) {
+        _fitSideways(w, m) {
+            // A scroll moves neither the content size nor the viewport, so
+            // the answer stands; asking again would read the box's layout
+            // after this update's writes.
+            const key = w.contentW + '|' + w.contentH + '|' + m.w + '|' + m.h;
+            if (key === this._fitKey) return;
+            this._fitKey = key;
             const c = this.container;
             const fits = this._fitsSideways(w);
             const hidden = c.style.overflowX === 'hidden';
