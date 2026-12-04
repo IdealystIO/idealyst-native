@@ -6,10 +6,13 @@
 //! filtered by what follows; Enter or a click puts the whole reference in.
 //! Pressing a chip names the reference it stands for. Cmd/Ctrl+Z and the
 //! Undo and Redo buttons step through the editor's own history.
+//!
+//! Below it, a notes editor in Markdown mode with a toolbar of its own:
+//! the stored text is Markdown, shown as its formatting.
 
 use std::ops::Range;
 
-use rich_text::{rich_text_editor, ChipStyle, History, InlineObject, TextAreaHandle};
+use rich_text::{rich_text_editor, Block, ChipStyle, Formatting, History, InlineObject, Mark, TextAreaHandle};
 use runtime_core::{
     signal, stylesheet, ui, AnchorTarget, Color, FlexDirection, BackdropMode, ElementAlign, ElementSide, Element, KeyEvent, KeyOutcome,
     Ref, Signal,
@@ -68,6 +71,63 @@ stylesheet! {
     }
 }
 
+/// A toolbar button that runs `f` on the notes editor's formatting and
+/// reads as pressed while `on` holds for the selection.
+fn tool(label: &'static str, fmt: Ref<Formatting>, on: fn(&rich_text::Format) -> bool, f: fn(&Formatting)) -> Element {
+    ui! {
+        button(
+            label = move || if fmt.get().is_some_and(|x| on(&x.format())) { format!("[{label}]") } else { label.to_owned() },
+            on_click = move || { if let Some(x) = fmt.get() { f(&x) } },
+        )
+    }
+}
+
+/// The Markdown notes editor and its toolbar.
+fn notes() -> Element {
+    let notes = signal(String::from(
+        "# Site visit\n\nThe **north heading** needs _another_ look before Friday.\n\n- [x] Check the rock bolts\n- [ ] Measure the ~~old~~ new drift\n  - width\n  - height\n\n> Bring the [survey notes](https://example.com/survey).\n\n1. Load\n2. Haul",
+    ));
+    let fmt: Ref<Formatting> = Ref::new();
+    let editor = rich_text_editor(notes, move |v| notes.set(v))
+        .markdown()
+        .bind_formatting(fmt)
+        .on_link_request(move |current| {
+            // A real app opens its link dialog here.
+            let url = if current.is_some() { None } else { Some("https://example.com") };
+            if let Some(f) = fmt.get() {
+                f.link(url);
+            }
+        })
+        .placeholder("Notes")
+        .min_rows(6)
+        .max_rows(20)
+        .with_style(Editor());
+    let editor: Element = editor.into();
+    ui! {
+        view(style = Screen()) {
+            text { "Notes, stored as Markdown. Cmd/Ctrl+B, I, Shift+X, E format; Cmd/Ctrl+K links; Enter continues a list; Tab indents; a box ticks when pressed." }
+            view(style = Buttons()) {
+                tool("B", fmt, |f| f.bold, |x| x.toggle(Mark::Bold))
+                tool("I", fmt, |f| f.italic, |x| x.toggle(Mark::Italic))
+                tool("S", fmt, |f| f.strike, |x| x.toggle(Mark::Strike))
+                tool("Code", fmt, |f| f.code, |x| x.toggle(Mark::Code))
+                tool("H1", fmt, |f| f.block == Block::Heading(1), |x| x.set_block(Block::Heading(1)))
+                tool("H2", fmt, |f| f.block == Block::Heading(2), |x| x.set_block(Block::Heading(2)))
+                tool("List", fmt, |f| f.block == Block::Bullet, |x| x.set_block(Block::Bullet))
+                tool("1.", fmt, |f| f.block == Block::Numbered, |x| x.set_block(Block::Numbered))
+                tool("Task", fmt, |f| matches!(f.block, Block::Task { .. }), |x| x.set_block(Block::Task { checked: false }))
+                tool("Quote", fmt, |f| f.quoted, |x| x.toggle_quote())
+                tool("Block", fmt, |f| f.block == Block::Code, |x| x.set_block(Block::Code))
+                tool("Link", fmt, |f| f.link.is_some(), |x| x.link(if x.format().link.is_some() { None } else { Some("https://example.com") }))
+                tool("Indent", fmt, |_| false, |x| x.indent())
+                tool("Outdent", fmt, |_| false, |x| x.outdent())
+            }
+            editor
+            text { move || format!("Stored:\n{}", notes.get()) }
+        }
+    }
+}
+
 /// Every `{…}` is a reference: a known slug is a blue chip with its label,
 /// anything else a red one.
 fn references(text: &str) -> Vec<InlineObject> {
@@ -117,7 +177,7 @@ fn pick(editor: Ref<TextAreaHandle>, query: Signal<Option<(usize, String)>>, slu
     query.set(None);
 }
 
-pub fn app() -> Element {
+fn formula_editor() -> Element {
     let formula = signal(String::from("ROUND({adv} * {heading.drift_width}, 2)"));
     let query: Signal<Option<(usize, String)>> = signal(None);
     let pressed: Signal<Option<Range<usize>>> = signal(None);
@@ -207,6 +267,18 @@ pub fn app() -> Element {
 /// The Android wrapper's entry (see `examples/README.md`).
 pub fn scene_app() -> Element {
     app()
+}
+
+/// Both editors, one above the other.
+pub fn app() -> Element {
+    let formula = formula_editor();
+    let notes = notes();
+    ui! {
+        scroll_view {
+            formula
+            notes
+        }
+    }
 }
 
 /// Registers the rich text editor's handler.

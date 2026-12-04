@@ -135,6 +135,9 @@ pub struct ChipView {
 /// The checkbox chips' labels.
 const UNCHECKED: &str = "\u{2610}";
 const CHECKED: &str = "\u{2611}";
+/// Space either side of a checkbox, in points: the box takes the space
+/// after `[ ]` with it, so this is the gap before the task's text.
+const CHECK_GAP: f32 = 3.0;
 
 /// Which side of an object a source position inside it moves to.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -335,11 +338,23 @@ impl Doc {
                 *disp,
                 ChipView {
                     label: if *checked { CHECKED } else { UNCHECKED }.to_owned(),
-                    style: ChipStyle { padding_x: 0.0, radius: 0.0, ..ChipStyle::default() },
+                    style: ChipStyle { padding_x: CHECK_GAP, radius: 0.0, ..ChipStyle::default() },
                 },
             )),
             _ => None,
         })
+    }
+
+    /// The display ranges of the shown block prefixes (a bullet, a quote
+    /// bar): text the widget draws but the caret does not enter.
+    pub fn prefix_units(&self) -> Vec<Range<usize>> {
+        self.segments
+            .iter()
+            .filter_map(|s| match s {
+                Segment::Prefix { disp, .. } if !disp.is_empty() => Some(disp.clone()),
+                _ => None,
+            })
+            .collect()
     }
 
     /// The task box drawn at display unit `unit`: its source range.

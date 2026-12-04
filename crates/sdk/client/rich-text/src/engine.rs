@@ -482,6 +482,15 @@ impl Engine {
         }
     }
 
+    /// Quote the selected lines, or take a quote level away.
+    pub(crate) fn toggle_quote(&self) {
+        if !self.markdown {
+            return;
+        }
+        let change = markdown::toggle_quote(self.doc.borrow().source(), self.selection_or_end());
+        self.apply_change(change);
+    }
+
     /// Tick or untick the task the caret is on.
     pub(crate) fn toggle_task(&self) {
         let at = self.selection_or_end().start;
@@ -525,7 +534,9 @@ impl Engine {
         if !sel.is_empty() {
             return false;
         }
-        match markdown::backspace_at_block_start(self.doc.borrow().source(), sel.start) {
+        // Computed before applying: `apply_change` takes the document mutably.
+        let change = markdown::backspace_at_block_start(self.doc.borrow().source(), sel.start);
+        match change {
             Some(c) => {
                 self.apply_change(c);
                 true
@@ -1187,6 +1198,15 @@ mod tests {
         r.native.type_text("b");
         r.md_accept();
         assert_eq!(r.source(), "- a\n- b", "the caret was after the new bullet");
+    }
+
+    #[test]
+    fn backspace_at_an_indented_items_start_drops_its_bullet() {
+        let (r, _) = md_rig("1. a\n\n   - item");
+        let len = r.engine.doc().display_units().len();
+        r.native.sel.set((len - 4, len - 4));
+        assert!(r.engine.backspace(), "taken: the caret is at the item's text");
+        assert_eq!(r.source(), "1. a\n\n   item");
     }
 
     #[test]

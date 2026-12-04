@@ -777,6 +777,26 @@ fn toggle_code_block(src: &str, m: &Markup, sel: Range<usize>) -> Change {
     Change { selection: shift(sel.start, &edits)..shift(sel.end, &edits).max(shift(sel.start, &edits)), edits }
 }
 
+/// Quote the lines `sel` touches, or (when every one is quoted) take one
+/// level of quote away.
+pub(crate) fn toggle_quote(src: &str, sel: Range<usize>) -> Change {
+    let lines = lines_of(src, &sel);
+    let all_quoted = lines.iter().all(|ls| line_prefix(src, *ls).quote_depth > 0);
+    let mut edits = Vec::new();
+    for ls in lines {
+        let lp = line_prefix(src, ls);
+        if all_quoted {
+            let q = &src[lp.quote.clone()];
+            let end = if q.as_bytes().get(1) == Some(&b' ') { 2 } else { 1 };
+            edits.push((lp.quote.start..lp.quote.start + end, String::new()));
+        } else if lp.quote_depth == 0 {
+            let at = ls + lp.indent;
+            edits.push((at..at, "> ".to_owned()));
+        }
+    }
+    Change { selection: shift(sel.start, &edits)..shift(sel.end, &edits), edits }
+}
+
 /// Tick or untick the task box on `line`.
 pub(crate) fn toggle_task_at(src: &str, at: usize) -> Option<Change> {
     let lp = line_prefix(src, at);
@@ -851,10 +871,13 @@ pub(crate) fn enter(src: &str, m: &Markup, at: usize) -> Option<Change> {
         return None;
     }
     if empty {
-        // An empty item or quote line: Enter ends the list or quote.
-        let from = lp.list.as_ref().map(|l| l.0.start).unwrap_or(lp.quote.start);
-        let edits = vec![(from..le, String::new())];
-        return Some(Change { selection: from..from, edits });
+        // An empty item or quote line: Enter ends the list or quote. The
+        // line becomes blank and the caret goes to a new line under it: a
+        // line written straight after an item would be read as more of
+        // that item (a lazy continuation), not a paragraph of its own.
+        let edits = vec![(lp.start..le, "\n".to_owned())];
+        let caret = lp.start + 1;
+        return Some(Change { selection: caret..caret, edits });
     }
     let mut prefix = " ".repeat(lp.indent);
     prefix.push_str(&src[lp.quote.clone()]);
@@ -881,6 +904,12 @@ pub(crate) fn enter(src: &str, m: &Markup, at: usize) -> Option<Change> {
 /// What Backspace does at a caret at the very start of a line's text: take
 /// the line's block markup away (a list item, a task, a heading, one level
 /// of quote), as an editor that shows no markup must. `None` anywhere else.
+///
+/// A list item turned back into text right under another item is, to
+/// CommonMark, a lazy continuation of that item: this editor shows it as
+/// its own line, and another renderer joins it to the item above. Adding
+/// the blank line Markdown needs there would move the text as it is
+/// edited, so the line is left as typed.
 pub(crate) fn backspace_at_block_start(src: &str, at: usize) -> Option<Change> {
     let lp = line_prefix(src, at);
     if at != lp.content || at == lp.start {
@@ -1061,7 +1090,10 @@ mod tests {
         let out = c.apply(src);
         assert_eq!(out, "- a\n- ");
         let end = enter(&out, &parse(&out), out.len()).unwrap();
-        assert_eq!(end.apply(&out), "- a\n", "an empty item ends the list");
+        let ended = end.apply(&out);
+        assert_eq!(ended, "- a\n\n", "an empty item ends the list, a blank line after it");
+        assert_eq!(end.selection, 5..5);
+        assert_eq!(parse(&format!("{ended}after")).spans.len(), 1, "what follows is its own paragraph, not the item's");
         let n = "9. x";
         assert_eq!(enter(n, &parse(n), 4).unwrap().apply(n), "9. x\n10. ");
         let t = "  - [x] done";
@@ -1102,6 +1134,19 @@ mod tests {
         let c = typed_shortcut(src, 3).unwrap();
         assert_eq!(c.apply(src), "- [ ] ");
         assert!(typed_shortcut("x[] ", 4).is_none());
+    }
+
+    #[test]
+    fn quote_wraps_lines_and_unwraps_one_level() {
+        let src = "a\nb";
+        let c = toggle_quote(src, 0..3);
+        let out = c.apply(src);
+        assert_eq!(out, "> a\n> b");
+        assert_eq!(toggle_quote(&out, 0..out.len()).apply(&out), src);
+        let mixed = "> a\nb";
+        assert_eq!(toggle_quote(mixed, 0..mixed.len()).apply(mixed), "> a\n> b", "some quoted: all of them become quoted");
+        let deep = "> > x";
+        assert_eq!(toggle_quote(deep, 4..4).apply(deep), "> x");
     }
 
     #[test]

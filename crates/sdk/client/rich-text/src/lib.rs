@@ -88,6 +88,7 @@
 
 pub mod doc;
 mod engine;
+pub mod html;
 pub mod markdown;
 #[cfg(all(target_os = "macos", not(target_arch = "wasm32")))]
 mod macos;
@@ -156,6 +157,9 @@ pub struct RichTextEditorPrim {
     pub(crate) formatting_fill: RefCell<Option<Box<dyn FnOnce(Formatting)>>>,
     pub(crate) on_format: Option<Rc<dyn Fn(Format)>>,
     pub(crate) on_link_request: Option<Rc<dyn Fn(Option<String>)>>,
+    pub(crate) max_rows: Option<u32>,
+    pub(crate) autofocus: bool,
+    pub(crate) on_focus_change: Option<Rc<dyn Fn(bool)>>,
 }
 
 /// Author-side builder returned by [`rich_text_editor`].
@@ -175,6 +179,9 @@ pub struct RichTextEditorBuilder {
     formatting_fill: Option<Box<dyn FnOnce(Formatting)>>,
     on_format: Option<Rc<dyn Fn(Format)>>,
     on_link_request: Option<Rc<dyn Fn(Option<String>)>>,
+    max_rows: Option<u32>,
+    autofocus: bool,
+    on_focus_change: Option<Rc<dyn Fn(bool)>>,
 }
 
 /// An editor over `value`, the controlled source of truth; `on_change`
@@ -196,6 +203,9 @@ pub fn rich_text_editor(value: Signal<String>, on_change: impl Fn(String) + 'sta
         formatting_fill: None,
         on_format: None,
         on_link_request: None,
+        max_rows: None,
+        autofocus: false,
+        on_focus_change: None,
     }
 }
 
@@ -242,6 +252,24 @@ impl RichTextEditorBuilder {
     /// Keep the editor at least `rows` lines tall.
     pub fn min_rows(mut self, rows: u32) -> Self {
         self.min_rows = Some(rows);
+        self
+    }
+
+    /// Grow with the text up to `rows` lines, then scroll.
+    pub fn max_rows(mut self, rows: u32) -> Self {
+        self.max_rows = Some(rows);
+        self
+    }
+
+    /// Take keyboard focus when it mounts.
+    pub fn autofocus(mut self) -> Self {
+        self.autofocus = true;
+        self
+    }
+
+    /// The editor gained (`true`) or lost (`false`) keyboard focus.
+    pub fn on_focus_change(mut self, f: impl Fn(bool) + 'static) -> Self {
+        self.on_focus_change = Some(Rc::new(f));
         self
     }
 
@@ -332,6 +360,9 @@ impl IntoElement for RichTextEditorBuilder {
                 formatting_fill: RefCell::new(self.formatting_fill),
                 on_format: self.on_format,
                 on_link_request: self.on_link_request,
+                max_rows: self.max_rows,
+                autofocus: self.autofocus,
+                on_focus_change: self.on_focus_change,
             },
             Vec::new(),
         )
@@ -492,7 +523,7 @@ where
         prim.placeholder.as_deref(),
         true,
         prim.min_rows,
-        None,
+        prim.max_rows,
         on_native_change,
         Some(editor_keys(prim.on_key_down.clone(), Rc::downgrade(&engine))),
         &AccessibilityProps::default(),
@@ -517,14 +548,22 @@ where
         handle,
         chips: std::marker::PhantomData,
     }));
+    if let Some(f) = prim.on_focus_change.clone() {
+        backend.borrow_mut().set_text_input_focus_handler(&node, f);
+    }
     bind_source(&engine, prim);
     fill_history(&engine, prim);
     fill_formatting(&engine, prim);
-    if let Some(fill) = prim.ref_fill.borrow_mut().take() {
-        fill(engine.handle());
-    }
     if let Some(style) = prim.style.borrow_mut().take() {
         attach_style(&backend, &node, style);
+    }
+    // After the focus notifier, so `on_focus_change(true)` reaches the
+    // author; before the handle fill, so an author's own blur wins.
+    if prim.autofocus {
+        engine.handle().focus();
+    }
+    if let Some(fill) = prim.ref_fill.borrow_mut().take() {
+        fill(engine.handle());
     }
     node
 }
@@ -664,6 +703,13 @@ impl Formatting {
     pub fn outdent(&self) {
         if let Some(e) = self.engine.upgrade() {
             e.indent(false);
+        }
+    }
+    /// Quote the selected lines; when they are all quoted, take one level
+    /// of quote away.
+    pub fn toggle_quote(&self) {
+        if let Some(e) = self.engine.upgrade() {
+            e.toggle_quote();
         }
     }
     /// Tick or untick the task the caret is on.

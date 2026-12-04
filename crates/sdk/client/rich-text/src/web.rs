@@ -13,6 +13,12 @@
 //! a paste inserts plain text, a drop is refused, and copy or cut of a
 //! selection with chips puts the source the chips stand for on the
 //! clipboard.
+//!
+//! In Markdown mode the text arrives in styled pieces: a styled stretch is
+//! a `<span data-rte-run>` with its style inline, a block prefix (a bullet,
+//! a quote bar) is a non-editable `<span data-rte-atom>` the caret steps
+//! over like a chip, and a task box is a chip. A paste with `text/html`
+//! goes through [`crate::html::html_to_markdown`].
 
 use std::rc::{Rc, Weak};
 
@@ -24,11 +30,12 @@ use web_glue::{Closure, JsCast, JsValue};
 
 use crate::doc::Doc;
 use crate::engine::{Engine, NativeEditor};
+use crate::markdown::TextStyle;
 
 web_glue::import! {
-    fn js_rte_mount(el: u32, on_change: u32, on_select: u32, on_press: u32, on_key: u32, on_copy: u32, on_history: u32, pp: usize, pl: usize, min_rows: u32) = "(el, onChange, onSelect, onPress, onKey, onCopy, onHistory, pp, pl, minRows) => {
+    fn js_rte_mount(el: u32, on_change: u32, on_select: u32, on_press: u32, on_key: u32, on_copy: u32, on_history: u32, on_html: u32, on_focus: u32, pp: usize, pl: usize, min_rows: u32, max_rows: u32) = "(el, onChange, onSelect, onPress, onKey, onCopy, onHistory, onHtml, onFocus, pp, pl, minRows, maxRows) => {
         const e = G.get(el);
-        const cb = { change: G.get(onChange), select: G.get(onSelect), press: G.get(onPress), key: G.get(onKey), copy: G.get(onCopy), history: G.get(onHistory) };
+        const cb = { change: G.get(onChange), select: G.get(onSelect), press: G.get(onPress), key: G.get(onKey), copy: G.get(onCopy), history: G.get(onHistory), html: onHtml ? G.get(onHtml) : null, focus: G.get(onFocus) };
         e.contentEditable = 'true';
         e.setAttribute('role', 'textbox');
         e.setAttribute('aria-multiline', 'true');
@@ -40,6 +47,7 @@ web_glue::import! {
         e.style.outline = 'none';
         e.style.cursor = 'text';
         if (minRows) e.style.minHeight = 'calc(' + minRows + ' * 1lh)';
+        if (maxRows) { e.style.maxHeight = 'calc(' + maxRows + ' * 1lh)'; e.style.overflowY = 'auto'; }
         if (!document.getElementById('idealyst-rte-style')) {
             const s = document.createElement('style');
             s.id = 'idealyst-rte-style';
@@ -48,6 +56,8 @@ web_glue::import! {
         }
         const isChip = (n) => n.nodeType === 1 && n.dataset && n.dataset.rteChip !== undefined;
         const isTail = (n) => n.nodeType === 1 && n.dataset && n.dataset.rteTail !== undefined;
+        // A block prefix: shown text the caret steps over, as a chip.
+        const isAtom = (n) => n.nodeType === 1 && n.dataset && n.dataset.rteAtom !== undefined;
         // The display text the DOM holds. A <br> or block the browser added
         // reads as a line break, so the text stays right even before the
         // engine redraws it.
@@ -57,6 +67,7 @@ web_glue::import! {
                 for (const c of n.childNodes) {
                     if (c.nodeType === 3) out += c.data;
                     else if (isChip(c)) out += '\\uFFFC';
+                    else if (isAtom(c)) out += c.textContent;
                     else if (isTail(c)) {}
                     else if (c.nodeName === 'BR') out += '\\n';
                     else {
@@ -81,6 +92,7 @@ web_glue::import! {
                 }
                 if (n.nodeType === 3) { count += n.data.length; return; }
                 if (isChip(n)) { count += 1; return; }
+                if (isAtom(n)) { count += n.textContent.length; return; }
                 if (isTail(n)) return;
                 if (n.nodeName === 'BR') { count += 1; return; }
                 for (const c of n.childNodes) { walk(c); if (found >= 0) return; }
@@ -92,23 +104,36 @@ web_glue::import! {
         const lengthOf = (n) => {
             if (n.nodeType === 3) return n.data.length;
             if (isChip(n) || n.nodeName === 'BR') return 1;
+            if (isAtom(n)) return n.textContent.length;
             if (isTail(n)) return 0;
             let s = 0; for (const c of n.childNodes) s += lengthOf(c); return s;
         };
-        // Display offset -> DOM point.
+        // Display offset -> DOM point. Descends into styled runs; a point
+        // inside a chip or an atom (which hold no caret) goes after it.
         const pointOf = (target) => {
             let left = target;
-            for (let i = 0; i < e.childNodes.length; i++) {
-                const c = e.childNodes[i];
-                const len = lengthOf(c);
-                if (c.nodeType === 3 && left <= len) return [c, left];
-                if (left === 0) return [e, i];
-                if (left < len) {
-                    return [e, i + 1];
+            const walk = (n) => {
+                for (let i = 0; i < n.childNodes.length; i++) {
+                    const c = n.childNodes[i];
+                    if (c.nodeType === 3) {
+                        if (left <= c.data.length) return [c, left];
+                        left -= c.data.length;
+                        continue;
+                    }
+                    if (isTail(c)) { if (left === 0) return [n, i]; continue; }
+                    if (isChip(c) || isAtom(c) || c.nodeName === 'BR') {
+                        if (left === 0) return [n, i];
+                        const len = lengthOf(c);
+                        if (left < len) return [n, i + 1];
+                        left -= len;
+                        continue;
+                    }
+                    const r = walk(c);
+                    if (r) return r;
                 }
-                left -= len;
-            }
-            return [e, e.childNodes.length];
+                return null;
+            };
+            return walk(e) || [e, e.childNodes.length];
         };
         const selection = () => {
             const s = window.getSelection();
@@ -154,12 +179,20 @@ web_glue::import! {
             last = k;
             cb.select(sel[0], sel[1]);
         };
+        // What a paste inserts: Markdown made from its HTML when the editor
+        // is in Markdown mode and the clipboard has some, else its text.
+        const pasted = (dt) => {
+            if (!dt) return '';
+            const html = cb.html ? dt.getData('text/html') : '';
+            if (html) return cb.html(html);
+            return (dt.getData('text/plain') || '').replace(/\\r\\n?/g, '\\n');
+        };
         e.addEventListener('beforeinput', (ev) => {
             const t = ev.inputType;
             if (t === 'insertParagraph' || t === 'insertLineBreak') { ev.preventDefault(); insert('\\n'); }
             else if (t === 'insertFromPaste' || t === 'insertFromDrop' || t === 'insertFromPasteAsQuotation') {
                 ev.preventDefault();
-                if (t !== 'insertFromDrop') insert(((ev.dataTransfer && ev.dataTransfer.getData('text/plain')) || '').replace(/\\r\\n?/g, '\\n'));
+                if (t !== 'insertFromDrop') insert(pasted(ev.dataTransfer));
             }
             else if (t.startsWith('format')) ev.preventDefault();
             // The browser's history records edits the editor's redraws
@@ -173,8 +206,10 @@ web_glue::import! {
             // Safari does not route every paste through beforeinput.
             if (ev.defaultPrevented) return;
             ev.preventDefault();
-            insert(((ev.clipboardData && ev.clipboardData.getData('text/plain')) || '').replace(/\\r\\n?/g, '\\n'));
+            insert(pasted(ev.clipboardData));
         });
+        e.addEventListener('focus', () => cb.focus(true));
+        e.addEventListener('blur', () => cb.focus(false));
         const copy = (ev, cut) => {
             const sel = selection();
             if (!sel || sel[0] === sel[1] || !ev.clipboardData) return;
@@ -196,16 +231,17 @@ web_glue::import! {
         e.__rte = { serialize, selection, select, insert, empty, isChip, detach: () => document.removeEventListener('selectionchange', reportSelection) };
     }";
 
-    fn js_rte_render(el: u32, dp: usize, dl: usize, cp: usize, cl: usize, a: u32, b: u32, focused_only: u32) = "(el, dp, dl, cp, cl, a, b, focusedOnly) => {
+    // `pieces`: `[{t, css}]` text (styled when `css`), `{atom, css}` a
+    // block prefix, `{chip: {label, bg, fg, px, r}}` a chip, in display
+    // order; together they spell the display text.
+    fn js_rte_render(el: u32, pp: usize, pl: usize, a: u32, b: u32, focused_only: u32) = "(el, pp, pl, a, b, focusedOnly) => {
         const e = G.get(el);
-        const display = G.str(dp, dl);
-        const chips = JSON.parse(G.str(cp, cl));
+        const pieces = JSON.parse(G.str(pp, pl));
         const frag = document.createDocumentFragment();
-        let run = '', k = 0;
-        for (const ch of display) {
-            if (ch === '\\uFFFC') {
-                if (run) { frag.appendChild(document.createTextNode(run)); run = ''; }
-                const c = chips[k++] || { label: '' };
+        let last = '';
+        for (const p of pieces) {
+            if (p.chip) {
+                const c = p.chip;
                 const s = document.createElement('span');
                 s.contentEditable = 'false';
                 s.dataset.rteChip = '';
@@ -220,11 +256,30 @@ web_glue::import! {
                 if (c.bg) s.style.background = c.bg;
                 if (c.fg) s.style.color = c.fg;
                 frag.appendChild(s);
-            } else run += ch;
+                last = '\\uFFFC';
+            } else if (p.atom !== undefined) {
+                const s = document.createElement('span');
+                s.contentEditable = 'false';
+                s.dataset.rteAtom = '';
+                s.textContent = p.atom;
+                s.style.userSelect = 'none';
+                if (p.css) s.style.cssText += p.css;
+                frag.appendChild(s);
+                last = p.atom;
+            } else if (p.css) {
+                const s = document.createElement('span');
+                s.dataset.rteRun = '';
+                s.style.cssText = p.css;
+                s.textContent = p.t;
+                frag.appendChild(s);
+                last = p.t;
+            } else {
+                frag.appendChild(document.createTextNode(p.t));
+                last = p.t;
+            }
         }
-        if (run) frag.appendChild(document.createTextNode(run));
         // An editable box shows an empty last line only after a <br>.
-        if (display.endsWith('\\n') || display.length === 0) {
+        if (last.endsWith('\\n') || pieces.length === 0) {
             const br = document.createElement('br');
             br.dataset.rteTail = '';
             frag.appendChild(br);
@@ -269,36 +324,114 @@ fn str_abi(s: &str) -> (usize, usize) {
     (s.as_ptr() as usize, s.len())
 }
 
-/// The chips as JSON: `[{label, bg, fg, px, r}]`, in display order.
-fn chips_json(doc: &Doc) -> String {
-    fn esc(s: &str) -> String {
-        let mut out = String::with_capacity(s.len() + 2);
-        out.push('"');
-        for c in s.chars() {
-            match c {
-                '"' => out.push_str("\\\""),
-                '\\' => out.push_str("\\\\"),
-                c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-                c => out.push(c),
-            }
+fn esc(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
         }
-        out.push('"');
-        out
     }
-    let items: Vec<String> = doc
-        .chips()
-        .map(|(_, o)| {
+    out.push('"');
+    out
+}
+
+/// The CSS a stretch of Markdown takes. Colors are custom properties with
+/// defaults, so an app's stylesheet can set `--rte-link` and friends.
+fn style_css(st: &TextStyle) -> String {
+    let mut css = String::new();
+    const MONO: &str = "font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:0.9em;";
+    if st.heading > 0 {
+        let size = HEADING_EM.get(st.heading as usize - 1).copied().unwrap_or(1.0);
+        css.push_str(&format!("font-size:{}em;font-weight:700;line-height:1.3;", css::css_num(size)));
+    }
+    if st.bold {
+        css.push_str("font-weight:700;");
+    }
+    if st.italic {
+        css.push_str("font-style:italic;");
+    }
+    let mut deco = Vec::new();
+    if st.link {
+        css.push_str("color:var(--rte-link,#2563eb);");
+        deco.push("underline");
+    }
+    if st.strike {
+        deco.push("line-through");
+    }
+    if !deco.is_empty() {
+        css.push_str(&format!("text-decoration:{};", deco.join(" ")));
+    }
+    if st.code {
+        css.push_str(MONO);
+        css.push_str("background:var(--rte-code-bg,rgba(127,127,127,0.15));border-radius:3px;");
+    }
+    if st.code_block {
+        css.push_str(MONO);
+        css.push_str("background:var(--rte-code-block-bg,rgba(127,127,127,0.1));");
+    }
+    if st.muted {
+        css.push_str("opacity:0.5;");
+    } else if st.quote {
+        css.push_str("opacity:0.75;");
+    }
+    css
+}
+
+/// Heading sizes, H1 to H6, in ems of the editor's text.
+const HEADING_EM: [f32; 6] = [1.6, 1.35, 1.15, 1.0, 1.0, 1.0];
+
+/// The display text in pieces, as `js_rte_render` builds it (see there).
+fn pieces_json(doc: &Doc) -> String {
+    let units = doc.display_units();
+    let len = units.len();
+    let chips: std::collections::BTreeMap<usize, crate::doc::ChipView> = doc.chips().collect();
+    let atoms = doc.prefix_units();
+    let runs = doc.runs();
+    let mut cuts = std::collections::BTreeSet::from([0, len]);
+    for (r, _) in runs {
+        cuts.insert(r.start);
+        cuts.insert(r.end);
+    }
+    for r in &atoms {
+        cuts.insert(r.start);
+        cuts.insert(r.end);
+    }
+    for at in chips.keys() {
+        cuts.insert(*at);
+        cuts.insert(at + 1);
+    }
+    let cuts: Vec<usize> = cuts.into_iter().filter(|c| *c <= len).collect();
+    let mut items = Vec::new();
+    for w in cuts.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        if a == b {
+            continue;
+        }
+        if let Some(c) = chips.get(&a) {
             let opt = |c: &Option<runtime_shared::Color>| c.as_ref().map_or("null".to_owned(), |c| esc(&c.0));
-            format!(
-                "{{\"label\":{},\"bg\":{},\"fg\":{},\"px\":{},\"r\":{}}}",
-                esc(&o.label),
-                opt(&o.style.background),
-                opt(&o.style.color),
-                css::css_num(o.style.padding_x),
-                css::css_num(o.style.radius)
-            )
-        })
-        .collect();
+            items.push(format!(
+                "{{\"chip\":{{\"label\":{},\"bg\":{},\"fg\":{},\"px\":{},\"r\":{}}}}}",
+                esc(&c.label),
+                opt(&c.style.background),
+                opt(&c.style.color),
+                css::css_num(c.style.padding_x),
+                css::css_num(c.style.radius)
+            ));
+            continue;
+        }
+        let text = esc(&String::from_utf16_lossy(&units[a..b]));
+        let style = runs.iter().find(|(r, _)| r.start <= a && b <= r.end).map(|(_, st)| style_css(st)).unwrap_or_default();
+        let css = if style.is_empty() { "null".to_owned() } else { esc(&style) };
+        if atoms.iter().any(|r| r.start <= a && b <= r.end) {
+            items.push(format!("{{\"atom\":{text},\"css\":{css}}}"));
+        } else {
+            items.push(format!("{{\"t\":{text},\"css\":{css}}}"));
+        }
+    }
     format!("[{}]", items.join(","))
 }
 
@@ -308,13 +441,11 @@ pub(crate) struct WebNative {
 
 impl NativeEditor for WebNative {
     fn render(&self, doc: &Doc, selection: (usize, usize)) {
-        let display = doc.display();
-        let chips = chips_json(doc);
-        let (dp, dl) = str_abi(&display);
-        let (cp, cl) = str_abi(&chips);
+        let pieces = pieces_json(doc);
+        let (pp, pl) = str_abi(&pieces);
         // Placing a selection in an unfocused element would steal focus in
         // some engines; only a focused editor gets its caret back.
-        unsafe { js_rte_render(el(&self.node), dp, dl, cp, cl, selection.0 as u32, selection.1 as u32, 1) };
+        unsafe { js_rte_render(el(&self.node), pp, pl, selection.0 as u32, selection.1 as u32, 1) };
     }
     fn selection(&self) -> Option<(usize, usize)> {
         let v = unsafe { js_rte_selection(el(&self.node)) };
@@ -447,6 +578,23 @@ pub(crate) fn mount(
         })
         .into_owned_by(owner)
     };
+    // Markdown mode turns a pasted page's HTML into Markdown.
+    let on_html = prim.markdown.then(|| {
+        Closure::new_with_args(move |args: &[JsValue]| {
+            let html = args.first().and_then(JsValue::as_string).unwrap_or_default();
+            JsValue::from_str(&crate::html::html_to_markdown(&html))
+        })
+        .into_owned_by(owner)
+    });
+    let on_focus = {
+        let f = prim.on_focus_change.clone().map(flushing1);
+        Closure::new(move |v: JsValue| {
+            if let Some(f) = &f {
+                f(v.as_bool().unwrap_or(false));
+            }
+        })
+        .into_owned_by(owner)
+    };
     let placeholder = prim.placeholder.clone().unwrap_or_default();
     let (pp, pl) = str_abi(&placeholder);
     unsafe {
@@ -458,9 +606,12 @@ pub(crate) fn mount(
             on_key.raw(),
             on_copy.raw(),
             on_history.raw(),
+            on_html.as_ref().map_or(0, |c| c.raw()),
+            on_focus.raw(),
             pp,
             pl,
             prim.min_rows.unwrap_or(0),
+            prim.max_rows.unwrap_or(0),
         )
     };
     let native = Rc::new(WebNative { node: node.clone() });
@@ -469,11 +620,14 @@ pub(crate) fn mount(
     crate::bind_source(&engine, prim);
     crate::fill_history(&engine, prim);
     crate::fill_formatting(&engine, prim);
-    if let Some(fill) = prim.ref_fill.borrow_mut().take() {
-        fill(engine.handle());
-    }
     if let Some(style) = prim.style.borrow_mut().take() {
         runtime_vocabulary::style_attach::attach_style(&backend, &node, style);
+    }
+    if prim.autofocus {
+        engine.handle().focus();
+    }
+    if let Some(fill) = prim.ref_fill.borrow_mut().take() {
+        fill(engine.handle());
     }
     // The engine lives as long as the element: the closures above hold it
     // weakly, and `bind_source`'s effect owns it for the mount's scope.
