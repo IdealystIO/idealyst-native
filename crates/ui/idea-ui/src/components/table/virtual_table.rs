@@ -18,6 +18,11 @@
 //! content from [`VirtualRows::reusing`] reads the row itself and is never
 //! rebuilt. Header cells have a reuse class of their own.
 //!
+//! A data update rebuilds `VirtualRows::new` content only for the rows it
+//! changed: the rows' versions come from [`VirtualRows::row_version`], and
+//! without it an update that only appends rows (the next page) keeps every
+//! row before them — see [`VirtualRows::row_version`].
+//!
 //! # Where the rows come from
 //!
 //! A virtualized table's rows come from [`VirtualRows`], not from the
@@ -138,6 +143,7 @@ pub struct VirtualRows {
     pub(super) column_styles: Option<Rc<dyn Fn(&ColumnId) -> Option<TableSlotStyles>>>,
     pub(super) header_cell: Option<Rc<dyn Fn(&ColumnId) -> Option<Element>>>,
     pub(super) hidden: Option<Rc<dyn Fn(usize) -> bool>>,
+    pub(super) version: Option<Rc<dyn Fn(usize) -> u64>>,
 }
 
 impl VirtualRows {
@@ -201,6 +207,7 @@ impl VirtualRows {
             column_styles: None,
             header_cell: None,
             hidden: None,
+            version: None,
         }
     }
 
@@ -282,6 +289,22 @@ impl VirtualRows {
     /// Not with `on_reorder`: a drag measures rows by one row height.
     pub fn hidden(mut self, f: impl Fn(usize) -> bool + 'static) -> Self {
         self.hidden = Some(Rc::new(f));
+        self
+    }
+
+    /// Row `i`'s data version: a number that changes whenever row `i`'s
+    /// data does — a revision counter, an `updated_at`. Read reactively.
+    ///
+    /// A cell built by [`Self::new`] is rebuilt when its row's version
+    /// moves, and only then. Without it the table can't tell which row an
+    /// update touched: an update that only adds rows at the end (the next
+    /// page) leaves the rows before it alone, and any other update to the
+    /// rows rebuilds every mounted cell. Give it when rows change in place
+    /// often, or when one update can both edit rows and add them at the
+    /// end — without it, such an update would leave the edited rows'
+    /// cells showing their old data.
+    pub fn row_version(mut self, f: impl Fn(usize) -> u64 + 'static) -> Self {
+        self.version = Some(Rc::new(f));
         self
     }
 
@@ -445,10 +468,33 @@ fn one_line_height(cell: &StyleApplication, text: &StyleApplication) -> f32 {
 /// side — see where it's set.
 const TABLE_OVERSCAN: f32 = 0.5;
 
-fn row_key(id: &RowId, generation: u64, col: usize) -> u64 {
+/// Each row's id paired with the version of its data, after an update to
+/// the rows read as `ids` (and the app's `versions`, from
+/// [`VirtualRows::row_version`]) on the table's `generation`-th update.
+///
+/// With versions, a row's version is the app's. Without, a row keeps its
+/// previous version when the update only appended rows — every earlier id
+/// in place, the list longer — and every row takes `generation` otherwise,
+/// since the table can't tell which row an edit touched. So the next page
+/// landing rebuilds none of the rows on screen.
+fn row_versions(prev: &[(RowId, u64)], ids: Vec<RowId>, versions: Option<Vec<u64>>, generation: u64) -> Vec<(RowId, u64)> {
+    if let Some(versions) = versions {
+        return ids.into_iter().zip(versions).collect();
+    }
+    let appended = ids.len() > prev.len() && prev.iter().zip(&ids).all(|((was, _), id)| was == id);
+    ids.into_iter()
+        .enumerate()
+        .map(|(i, id)| {
+            let v = if appended { prev.get(i).map_or(generation, |(_, v)| *v) } else { generation };
+            (id, v)
+        })
+        .collect()
+}
+
+fn row_key(id: &RowId, version: u64, col: usize) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     id.hash(&mut h);
-    generation.hash(&mut h);
+    version.hash(&mut h);
     col.hash(&mut h);
     h.finish()
 }
@@ -458,8 +504,8 @@ struct Shared {
     cols: Vec<GridCol>,
     frozen: (usize, usize),
     rows: VirtualRows,
-    /// Each row's id, plus the generation of the data it was read from —
-    /// see [`virtual_table`].
+    /// Each row's id, plus the version of the data its cells were built
+    /// from — see [`row_versions`].
     items: Signal<Vec<(RowId, u64)>>,
     styles: TableSlotStyles,
     density: &'static str,
@@ -593,26 +639,34 @@ pub(super) fn virtual_table(mut props: TableProps, rows: VirtualRows) -> Element
     cols.extend(props.columns.iter().cloned().map(GridCol::Author));
     let frozen = frozen_columns(&cols);
 
-    // Each row's id and the generation of the data it was read from. The
-    // generation moves on every change to the app's rows (the `id` reads
-    // subscribe), so a cell whose row changed under the same id is rebuilt
-    // — its key carries the generation — as `TableCards` does.
+    // Each row's id and the version of the data its cells were built from
+    // (`row_versions`): a cell is keyed, and its `VirtualRows::new` content
+    // rebuilt, when its row's version moves — not when any row changes.
     //
     // Seeded with the first read rather than set by the effect's first run:
     // a write staged at build would leave the grid's first fill (same turn)
     // reading an empty list.
     let read_rows = {
-        let (count, id) = (rows.count.clone(), rows.id.clone());
-        move |g: u64| (0..count()).map(|i| (id(i), g)).collect::<Vec<(RowId, u64)>>()
+        let (count, id, version) = (rows.count.clone(), rows.id.clone(), rows.version.clone());
+        move || {
+            let n = count();
+            let ids: Vec<RowId> = (0..n).map(|i| id(i)).collect();
+            let versions = version.as_ref().map(|v| (0..n).map(|i| v(i)).collect::<Vec<u64>>());
+            (ids, versions)
+        }
     };
-    let items: Signal<Vec<(RowId, u64)>> = signal(runtime_core::untrack(|| read_rows(0)));
+    let items: Signal<Vec<(RowId, u64)>> = signal(runtime_core::untrack(|| {
+        let (ids, versions) = read_rows();
+        row_versions(&[], ids, versions, 0)
+    }));
     {
         let generation = std::cell::Cell::new(0u64);
         let _ = effect(move || {
             let g = generation.get();
-            let next = read_rows(g + 1);
+            let (ids, versions) = read_rows();
             // The first run only subscribes: `items` already holds it.
             if g > 0 {
+                let next = items.with_untracked(|prev| row_versions(prev, ids, versions, g));
                 items.set(next);
             }
             generation.set(g + 1);
@@ -1235,8 +1289,8 @@ fn body_cell(shared: &Rc<Shared>, col: usize, row: Memo<usize>) -> Element {
             CellSource::Reusable(f) => f(row, &c.id),
             CellSource::Fixed(f) => {
                 // Content built for one row: rebuilt when the cell is pointed
-                // at another, or that row's data changes — the cell's box
-                // around it is kept.
+                // at another, or that row's version moves (`row_versions`) —
+                // the cell's box around it is kept.
                 let (f, id) = (f.clone(), c.id.clone());
                 // idealyst-lint-disable-next-line prefer-ui-control-flow -- keyed rebuild of one shape
                 runtime_core::switch(
@@ -1244,7 +1298,7 @@ fn body_cell(shared: &Rc<Shared>, col: usize, row: Memo<usize>) -> Element {
                         let r = row.get();
                         (r, items.with(|v| v.get(r).map(|(_, g)| *g)))
                     },
-                    move |&(r, generation)| match generation {
+                    move |&(r, version)| match version {
                         Some(_) => f(r, &id),
                         None => ui! { view() },
                     },
@@ -1582,6 +1636,23 @@ mod tests {
         // A floor above the cap lifts the cap rather than inverting the range.
         let capped = TableColumn::new("d").fill().max_width(250.0);
         assert_eq!(author_track(&capped, Some(300.0)), (None, 300.0, 300.0));
+    }
+
+    /// Appending keeps the earlier rows' versions; anything else (an edit,
+    /// a removal, an insert above) moves every row; app versions win.
+    #[test]
+    fn row_versions_keep_the_rows_an_append_left_in_place() {
+        let ids = |n: usize| (0..n).map(|i| RowId::from(format!("r{i}"))).collect::<Vec<_>>();
+        let first = row_versions(&[], ids(2), None, 0);
+        let appended = row_versions(&first, ids(4), None, 1);
+        assert_eq!(appended.iter().map(|(_, v)| *v).collect::<Vec<_>>(), vec![0, 0, 1, 1]);
+        let same = row_versions(&appended, ids(4), None, 2);
+        assert!(same.iter().all(|(_, v)| *v == 2), "same ids, same count: an edit");
+        let mut above = ids(5);
+        above.rotate_right(1);
+        assert!(row_versions(&same, above, None, 3).iter().all(|(_, v)| *v == 3), "an insert above");
+        let app = row_versions(&same, ids(2), Some(vec![7, 9]), 4);
+        assert_eq!(app.iter().map(|(_, v)| *v).collect::<Vec<_>>(), vec![7, 9]);
     }
 
     fn col(id: &str, pin: Option<ColumnPin>) -> GridCol {

@@ -4376,6 +4376,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **The next page of a virtualized `Table` no longer rebuilds the rows on screen** (`idea-ui`
+  minor). Every change to the rows moved one version for every row, and a `VirtualRows::new`
+  cell rebuilds its content when its row's version moves, so each page landing from
+  `on_end_reached` rebuilt every mounted cell (80 of 80 in the test table; about 560 cells and
+  175–196 ms in a 28-column list). An update that only appends rows now keeps the versions of
+  the rows before them, and none of their cells is rebuilt. Other updates still rebuild every
+  mounted cell, since the table can't tell which row they touched, unless the app gives
+  `VirtualRows::row_version(|i| …)`, which is new: a cell is then rebuilt exactly when its
+  row's version moves, including an edit that arrives with an append.
+
 - **An opened toolbar search draws one box, the field** (`idea-ui-layout` patch, `idea-ui`
   minor, `runtime-shared` minor). `ToolbarSearch` opened its field in a `Popover` with the
   surface's padding, border and fill stripped. The surface kept its corner radius, shadow and

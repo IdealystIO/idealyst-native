@@ -1378,3 +1378,111 @@ fn a_cell_mounted_mid_drag_joins_its_column_and_frozen_headers_take_no_drag() {
     assert_eq!(f.translate_x(&anim, late), Some(40.0), "placed with its column, no spring from 0");
     f.touch(email_head, press_x(TouchPhase::Cancelled, 40.0, 100));
 }
+
+// ---------------------------------------------------------------------------
+// Data updates: which mounted cells a change to the rows rebuilds.
+// ---------------------------------------------------------------------------
+
+/// A table whose `VirtualRows::new` cells count how often they are built,
+/// with `version` (when given) as `VirtualRows::row_version`.
+struct Counted {
+    h: host_mock::Harness,
+    _realized: Realized,
+    rows: Signal<Vec<(String, u64)>>,
+    builds: Rc<std::cell::Cell<usize>>,
+}
+
+fn counted(count: usize, versioned: bool) -> Counted {
+    let h = host_mock::Harness::new();
+    let builds = Rc::new(std::cell::Cell::new(0usize));
+    let cell = std::cell::Cell::new(None);
+    let b = builds.clone();
+    let el = h.world.enter(|| {
+        install_idea_theme(light_theme());
+        let rows = signal((0..count).map(|i| (format!("row {i}"), 0u64)).collect::<Vec<(String, u64)>>());
+        cell.set(Some(rows));
+        let mut source = VirtualRows::new(
+            move || rows.with(|r| r.len()),
+            move |i| RowId::from(rows.with(|r| r[i].0.clone())),
+            move |i, col: &ColumnId| {
+                b.set(b.get() + 1);
+                let s = format!("{} / {}", rows.with(|r| r[i].0.clone()), col.as_str());
+                ui! { text { s } }
+            },
+        );
+        if versioned {
+            source = source.row_version(move |i| rows.with(|r| r[i].1));
+        }
+        Table(TableProps { columns: columns(), virtualized: Some(source), ..Default::default() })
+    });
+    let realized = h.mount(el);
+    h.flush();
+    Counted { h, _realized: realized, rows: cell.take().unwrap(), builds }
+}
+
+impl Counted {
+    /// Mount body rows `rows` of author columns 0..4, as a backend filling
+    /// its window does; returns the builds that took.
+    fn mount_rows(&self, rows: std::ops::RangeInclusive<usize>) -> usize {
+        let before = self.builds.get();
+        let mount = self.h.virtual_grid(0).mount_cell;
+        for row in rows {
+            for col in 0..4 {
+                self.h.world.enter(|| mount(col, row));
+            }
+        }
+        self.h.flush();
+        self.builds.get() - before
+    }
+
+    /// Change the rows and count the cell builds that follow.
+    fn update(&self, f: impl FnOnce(&mut Vec<(String, u64)>)) -> usize {
+        let before = self.builds.get();
+        self.h.world.enter(|| {
+            self.rows.update(|r| {
+                let mut r = r.clone();
+                f(&mut r);
+                r
+            })
+        });
+        self.h.flush();
+        self.builds.get() - before
+    }
+}
+
+/// REGRESSION (#328): the next page landing rebuilt every mounted cell. One
+/// generation counter moved for every row on any change to the rows, and a
+/// `VirtualRows::new` cell's content is keyed on its row's generation, so
+/// appending a page at the end (endless paging) rebuilt all ~560 mounted
+/// cells of CrewForge's Equipment list — a 175–196 ms long task. Rows that
+/// were already there keep their cells; an edit in place still rebuilds.
+#[test]
+fn regression_appending_a_page_rebuilds_no_mounted_cell() {
+    let t = counted(50, false);
+    assert_eq!(t.mount_rows(1..=20), 80, "20 rows x 4 columns built once");
+    let key = t.h.virtual_grid(0).cell_key;
+    let before = key(2, 5);
+    let rebuilt = t.update(|r| r.extend((50..100).map(|i| (format!("row {i}"), 0))));
+    assert_eq!(rebuilt, 0, "appending 50 rows rebuilt {rebuilt} mounted cells");
+    assert_eq!(key(2, 5), before, "a kept row keeps its cell key");
+    // An edit in place, with no versions to say which row: every mounted
+    // cell rebuilds, so none shows stale data.
+    let rebuilt = t.update(|r| r[3].0 = "row 3 renamed".into());
+    assert_eq!(rebuilt, 80, "an edit with no row versions rebuilds every mounted cell");
+}
+
+/// With `VirtualRows::row_version`, an edit rebuilds only the edited row's
+/// cells — and an update that edits a row AND appends rows still rebuilds
+/// the edited one.
+#[test]
+fn row_versions_rebuild_only_the_rows_that_changed() {
+    let t = counted(50, true);
+    assert_eq!(t.mount_rows(1..=20), 80);
+    let rebuilt = t.update(|r| r[3].1 += 1);
+    assert_eq!(rebuilt, 4, "row 3's four cells, and no other");
+    let rebuilt = t.update(|r| {
+        r[7].1 += 1;
+        r.extend((50..60).map(|i| (format!("row {i}"), 0)));
+    });
+    assert_eq!(rebuilt, 4, "the edited row rebuilds though the update also appended");
+}
