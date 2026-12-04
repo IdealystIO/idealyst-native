@@ -749,6 +749,7 @@ pub(super) fn web(
         scroller_axis(scroll_x, true),
         watch,
         ScrollerBinding::listener(scroller.as_ref(), Some(Rc::new(move |x, y| on_scroll.on_body_scroll(x, y)))),
+        ScrollerBinding::viewport(scroller.as_ref()),
     );
     let frame = item(
         PrimCell::new(TableFramePrim {

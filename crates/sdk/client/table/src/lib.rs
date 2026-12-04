@@ -784,7 +784,23 @@ impl TableBound {
     /// getter for. With a pinned head this is the rows' scroller. Ignored
     /// without `scroll_x` or `scroll_y`, where nothing scrolls.
     pub fn bind_scroller(mut self, handle: Ref<ScrollViewHandle>, on_scroll: impl Fn(f32, f32) + 'static) -> Self {
-        self.scroller = Some(ScrollerBinding { handle, on_scroll: Rc::new(on_scroll) });
+        let viewport = self.scroller.take().and_then(|b| b.viewport);
+        self.scroller = Some(ScrollerBinding { handle, on_scroll: Rc::new(on_scroll), viewport });
+        self
+    }
+
+    /// Fill `viewport` with the scroller's visible box at mount — its
+    /// `absolute_frame` is the part of the rows on screen (a pinned head
+    /// excluded), what a caller scrolling a cell into view measures
+    /// against. Pair it with [`bind_scroller`](Self::bind_scroller), whose
+    /// offsets it complements. Ignored without `scroll_x` or `scroll_y`.
+    pub fn bind_viewport(mut self, viewport: Ref<runtime_shared::ViewHandle>) -> Self {
+        let binding = self.scroller.take().unwrap_or_else(|| ScrollerBinding {
+            handle: Ref::new(),
+            on_scroll: Rc::new(|_, _| {}),
+            viewport: None,
+        });
+        self.scroller = Some(ScrollerBinding { viewport: Some(viewport), ..binding });
         self
     }
 }
@@ -812,9 +828,16 @@ impl IntoElement for TableBound {
 struct ScrollerBinding {
     handle: Ref<ScrollViewHandle>,
     on_scroll: Rc<dyn Fn(f32, f32)>,
+    /// [`TableBound::bind_viewport`].
+    viewport: Option<Ref<runtime_shared::ViewHandle>>,
 }
 
 impl ScrollerBinding {
+    /// The scroller's visible box, when [`TableBound::bind_viewport`] asked.
+    fn viewport(binding: Option<&Self>) -> Option<Ref<runtime_shared::ViewHandle>> {
+        binding.and_then(|b| b.viewport)
+    }
+
     /// `extra` and the binding's own listener, as one `on_scroll`.
     fn listener(binding: Option<&Self>, extra: Option<Rc<dyn Fn(f32, f32)>>) -> Option<Rc<dyn Fn(f32, f32)>> {
         match (binding.map(|b| b.on_scroll.clone()), extra) {
@@ -1292,6 +1315,7 @@ fn edge_watched_scroller(
     axis: runtime_shared::ScrollAxis,
     watch: Option<Rc<EdgeWatch>>,
     on_scroll: Option<Rc<dyn Fn(f32, f32)>>,
+    viewport: Option<Ref<runtime_shared::ViewHandle>>,
 ) -> Element {
     // `bounces(false)`: a table's scroller is a bounded pane INSIDE a
     // page, and an overscroll spring there has no end to signal — the
@@ -1300,25 +1324,36 @@ fn edge_watched_scroller(
     // also stops the swipe chaining into the page behind the table once
     // the columns (or a scroll-y table's rows) run out.
     let scroller = scroller.axis(axis).bounces(false);
-    let Some(watch) = watch else {
+    if watch.is_none() && viewport.is_none() {
         return match on_scroll {
             Some(f) => scroller.on_scroll(move |x, y| f(x, y)).into_element(),
             None => scroller.into_element(),
         };
-    };
+    }
     let edges = watch.clone();
     let scroller = scroller
         .on_scroll(move |x, y| {
-            edges.set_offset(x);
+            if let Some(edges) = &edges {
+                edges.set_offset(x);
+            }
             if let Some(f) = &on_scroll {
                 f(x, y);
             }
         })
         .into_element();
+    // The holder is the scroller's box, so it is also what
+    // `TableBound::bind_viewport` hands out.
     runtime_vocabulary::builders::view()
         .children(vec![scroller])
         .style(StyleProp::Static(Rc::new(edge_watch_holder_rules())))
-        .on_handle(move |h| watch.measure(h, |w| &w.viewport))
+        .on_handle(move |h| {
+            if let Some(viewport) = viewport {
+                glue::fill_ref_while_mounted(viewport, h.clone());
+            }
+            if let Some(watch) = watch {
+                watch.measure(h, |w| &w.viewport);
+            }
+        })
         .build()
 }
 
@@ -1836,6 +1871,7 @@ pub mod item_lowering {
                 scroller_axis(scroll_x, scroll_y),
                 watch,
                 ScrollerBinding::listener(binding.as_ref(), None),
+                ScrollerBinding::viewport(binding.as_ref()),
             )
         } else {
             table
@@ -2011,6 +2047,7 @@ fn build_table(parts: TableParts) -> Element {
                 scroller.as_ref(),
                 Some(Rc::new(move |x, y| on_scroll.on_body_scroll(x, y))),
             ),
+            ScrollerBinding::viewport(scroller.as_ref()),
         );
         let frame = glue::view(vec![split_head::head_strip(&sync, head_grid), body_scroller])
             .with_style(StyleProp::Sheet(Box::new(StyleApplication::new(split_head::frame_sheet()))))
@@ -2061,6 +2098,7 @@ fn build_table(parts: TableParts) -> Element {
             scroller_axis(scroll_x, scroll_y),
             watch,
             ScrollerBinding::listener(binding.as_ref(), None),
+            ScrollerBinding::viewport(binding.as_ref()),
         );
         surface_with_slots(scroller, style, header_slot, footer_slot)
     } else if wrapped {
