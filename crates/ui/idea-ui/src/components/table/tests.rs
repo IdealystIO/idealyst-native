@@ -4,6 +4,7 @@
 //! Introspection goes through `test_support::classify`.
 
 use super::*;
+use std::cell::Cell;
 use std::collections::BTreeSet;
 use runtime_core::Cursor;
 use crate::test_support::{classify, P};

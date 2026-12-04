@@ -4376,6 +4376,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A built `Table` keeps its scroll position when it is rebuilt from new rows** (`idea-ui`
+  minor, additive; `host-mock`). A built table takes its rows at mount, so an app showing changed
+  data rebuilds it, and the new scroller started at 0: the horizontal and vertical position were
+  lost after every save. A `Table(scroll_x)` or `Table(scroll_y)` handed a `TableScroller` now
+  records its scroll offset into it, and a table that mounts later with the same scroller starts at
+  that offset once its rows first lay out. `TableScroller::offset()` reads it and
+  `set_offset(x, y)` moves the table there (`set_offset(0.0, 0.0)` starts the next table at the
+  top). Before, the scroller did nothing without `scroll_y`. host-mock's `fire_layouts` delivers a
+  layout to every live `on_layout` subscription.
+
 - **Scrolling a virtualized grid lays the page out once per scroll event** (`backend-web` patch,
   `idea-ui` patch). The web grid's scroll handler re-windowed (mounting, placing and parking
   cells) and then read `scrollLeft` / `scrollTop` again for `on_scroll`, so the browser laid the

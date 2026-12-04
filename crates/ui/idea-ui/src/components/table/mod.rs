@@ -319,6 +319,33 @@
 //! The header rows are the LEADING rows whose cells are all head cells
 //! (`TableCell(header = true)`).
 //!
+//! # Keeping the scroll position when the rows change
+//!
+//! A built table takes its rows at mount, so showing changed data (after
+//! a save, a filter) builds a new table, and a new scroller starts at the
+//! top-left. Hand the table a [`TableScroller`] made OUTSIDE the part of
+//! the tree that rebuilds and it keeps its place: a `scroll_x` or
+//! `scroll_y` table records its scroll offset into the scroller, and the
+//! table that replaces it starts at that offset, both axes, once its rows
+//! first lay out.
+//!
+//! ```ignore
+//! let scroller = TableScroller::new();
+//! ui! {
+//!     match rows.get() {
+//!         rows => {
+//!             Table(scroll_x = true, scroller = Some(scroller.clone())) {
+//!                 for r in rows { TableRow { … } }
+//!             }
+//!         }
+//!     }
+//! }
+//! ```
+//!
+//! `scroller.offset()` reads the offset and `scroller.set_offset(x, y)`
+//! moves the table there; `set_offset(0.0, 0.0)` before showing unrelated
+//! rows starts the next table at the top.
+//!
 //! # Edge inset
 //!
 //! `Table(inset_x = TableInset::Xl)` sets the outer padding of every row's
@@ -525,7 +552,7 @@
 //! HTML `<table>` on web) is generic and cross-platform; idea-ui
 //! supplies the opinionated visual that reads the active theme.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -862,8 +889,10 @@ pub struct TableProps {
     // STRUCTURAL — selects the SDK's scroller wrapper at build time.
     #[prop(static)]
     pub scroll_x: bool,
-    /// Scrolls this table to a row: see [`TableScroller`]. Needs `scroll_y`,
-    /// since the table can only move its own scroller, and rows with an `id`.
+    /// Scrolls this table to a row, and keeps its scroll offset across a
+    /// rebuild: see [`TableScroller`]. Reaching a row needs `scroll_y`, since
+    /// the table can only move its own scroller, and rows with an `id`;
+    /// keeping the offset needs `scroll_x` or `scroll_y`.
     #[prop(static)]
     pub scroller: Option<TableScroller>,
     /// Vertical-scroll mode: the rows scroll inside the table's own
@@ -1121,9 +1150,29 @@ pub fn Table(mut props: TableProps) -> Element {
         }
     }
 
+    // `TableScroller` keeps a scrolling table's place across a rebuild: the
+    // table's scroller is its port, recording the offset; the first row's
+    // first layout (the content has a size, so the scroller won't clamp to
+    // 0) applies the offset an earlier table left (`scroller.rs`).
+    let port = props.scroller.clone().filter(|_| props.scroll_x || props.scroll_y).map(|scroller| {
+        let body: Ref<runtime_core::ScrollViewHandle> = Ref::new();
+        let token = scroller.attach_port(body);
+        scroller::detach_port_on_cleanup(scroller.clone(), token);
+        let mut first = true;
+        for child in &children {
+            table::visit_rows(child, |row| {
+                if !std::mem::take(&mut first) {
+                    return;
+                }
+                table::bind_row(row, scroller::restore_on_first_layout(scroller.clone(), token));
+            });
+        }
+        (scroller, token, body)
+    });
+
     // `TableScroller`: every body row's surface, in row order. The first one
     // anchors the arithmetic, id or not (a group's band has none).
-    let row_scroll = props.scroller.clone().filter(|_| props.scroll_y).map(|scroller| {
+    if let Some((scroller, _, body)) = port.as_ref().filter(|_| props.scroll_y) {
         let surfaces: Rc<RefCell<BTreeMap<usize, (Option<RowId>, ViewHandle)>>> = Rc::default();
         let mut row_i = 0usize;
         for child in &children {
@@ -1140,20 +1189,17 @@ pub fn Table(mut props: TableProps) -> Element {
                 });
             });
         }
-        let body: Ref<runtime_core::ScrollViewHandle> = Ref::new();
-        let offset_x = Rc::new(Cell::new(0.0_f32));
-        let x = offset_x.clone();
+        let (body, held) = (*body, scroller.clone());
         let token = scroller.attach(Rc::new(move |id: &RowId| {
             let surfaces = surfaces.borrow();
             let rows: Vec<(Option<&RowId>, Option<runtime_core::primitives::portal::ViewportRect>)> =
                 surfaces.values().map(|(id, h)| (id.as_ref(), h.absolute_frame())).collect();
             if let Some(y) = scroller::row_offset(&rows, id) {
-                body.with(|h| h.scroll_to(offset_x.get(), y));
+                body.with(|h| h.scroll_to(held.offset().0, y));
             }
         }));
-        scroller::detach_on_cleanup(scroller, token);
-        (body, x)
-    });
+        scroller::detach_on_cleanup(scroller.clone(), token);
+    }
 
     assert!(
         !props.drag_from_row || props.on_group_reorder.is_none(),
@@ -1750,16 +1796,15 @@ pub fn Table(mut props: TableProps) -> Element {
         Some(viewport) => table.on_viewport_width(move |w| viewport.set(Some(w))),
         None => table,
     };
-    // The rows' scroller feeds `TableScroller` its horizontal offset and
-    // `head_edge` its vertical one — one binding, since the SDK hands out
-    // one scroller.
-    let table = match (row_scroll, head_scrolled) {
+    // The rows' scroller feeds `TableScroller` its offset and `head_edge`
+    // its vertical one — one binding, since the SDK hands out one scroller.
+    let table = match (port, head_scrolled) {
         (None, None) => table,
-        (row_scroll, head_scrolled) => {
-            let body = row_scroll.as_ref().map_or_else(Ref::new, |(body, _)| *body);
+        (port, head_scrolled) => {
+            let body = port.as_ref().map_or_else(Ref::new, |(_, _, body)| *body);
             table.bind_scroller(body, move |offset_x, offset_y| {
-                if let Some((_, x)) = &row_scroll {
-                    x.set(offset_x);
+                if let Some((scroller, token, _)) = &port {
+                    scroller.record(*token, offset_x, offset_y);
                 }
                 if let Some(scrolled) = head_scrolled {
                     scrolled.set(rows_scrolled_under_head(offset_y));

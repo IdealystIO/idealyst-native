@@ -450,10 +450,18 @@ impl runtime_shared::ViewOps for RecordingViewOps {
     fn absolute_frame(&self, node: &dyn Any) -> Option<ViewportRect> {
         placed_rect(node)
     }
-    fn subscribe_layout(&self, node: &dyn Any, _callback: Box<dyn Fn(f32, f32)>) -> runtime_shared::handles::LayoutSubscription {
+    fn subscribe_layout(&self, node: &dyn Any, callback: Box<dyn Fn(f32, f32)>) -> runtime_shared::handles::LayoutSubscription {
         handle_rec(node, "subscribe_layout".into());
         let n = node.downcast_ref::<Node>().copied().unwrap_or(Node::MAX);
+        let id = LAYOUT_SUBS.with(|subs| {
+            let mut subs = subs.borrow_mut();
+            let id = subs.0;
+            subs.0 += 1;
+            subs.1.insert(id, (n, Rc::from(callback)));
+            id
+        });
         runtime_shared::handles::LayoutSubscription::new(move || {
+            let _ = LAYOUT_SUBS.try_with(|subs| subs.borrow_mut().1.remove(&id));
             let _ = HANDLE_LOG.try_with(|l| l.borrow_mut().push(format!("unsubscribe_layout n{n}")));
         })
     }
@@ -643,6 +651,26 @@ impl primitives::text_area::TextAreaOps for RecordingHandleOps {
             m.borrow().get(&n).map(|t| ViewportRect { x: t.sel.1 as f32, y: 0.0, width: 1.0, height: 16.0 })
         })
     }
+}
+
+thread_local! {
+    /// Live `ViewHandle::on_layout` callbacks: the next id, then each
+    /// subscription's node and callback by id. Dropping the subscription
+    /// removes its entry.
+    static LAYOUT_SUBS: RefCell<(u64, BTreeMap<u64, (Node, Rc<dyn Fn(f32, f32)>)>)> =
+        RefCell::new((0, BTreeMap::new()));
+}
+
+/// Play the backend laying out: deliver `(width, height)` to every live
+/// `on_layout` subscription, in subscription order — what a real backend
+/// does after a layout pass. Returns the nodes it reached.
+pub fn fire_layouts(width: f32, height: f32) -> Vec<Node> {
+    let subs: Vec<(Node, Rc<dyn Fn(f32, f32)>)> =
+        LAYOUT_SUBS.with(|subs| subs.borrow().1.values().cloned().collect());
+    for (_, callback) in &subs {
+        callback(width, height);
+    }
+    subs.into_iter().map(|(n, _)| n).collect()
 }
 
 impl primitives::scroll_view::ScrollViewOps for RecordingHandleOps {
