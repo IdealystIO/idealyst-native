@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 
 /**
@@ -34,6 +35,9 @@ import android.widget.EditText
  * a tap on a [RustChipSpan] reports the chip, and copy or cut of a
  * selection puts the text the chips stand for on the clipboard instead of
  * their U+FFFC characters.
+ *
+ * And it takes the soft keyboard with it when it leaves the window while the
+ * keyboard serves it (see [onDetachedFromWindow]).
  */
 class RustEditText(context: Context) : EditText(context) {
     @JvmField
@@ -103,4 +107,26 @@ class RustEditText(context: Context) : EditText(context) {
 
     private fun passesOn(keyCode: Int, event: KeyEvent): Boolean =
         keyCode == KeyEvent.KEYCODE_ESCAPE && event.hasNoModifiers()
+
+    /**
+     * A field removed while it is typed into (an inline cell editor that
+     * saved, a dialog that closed, a screen swapped out) hides the keyboard,
+     * as iOS does. Android moves focus to the window's root but leaves the
+     * keyboard up, serving nothing.
+     *
+     * The check is the input method's, not `isFocused`: `ViewGroup.removeView`
+     * clears a focused child's focus BEFORE detaching it, so by now the field
+     * is never focused, while the input method still serves it until another
+     * text view takes focus. A field detached after focus moved to another
+     * field is no longer served and leaves that field's keyboard alone. Runs
+     * before `super`, while the window token is still the field's.
+     */
+    override fun onDetachedFromWindow() {
+        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        val token = windowToken
+        if (imm != null && token != null && (isFocused || imm.isActive(this))) {
+            imm.hideSoftInputFromWindow(token, 0)
+        }
+        super.onDetachedFromWindow()
+    }
 }

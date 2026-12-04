@@ -321,6 +321,11 @@ fn make_overlay_view(
                 "(Z)V",
                 &[JValue::Bool(1)],
             );
+            // It holds focus to trap it, not as a control: no translucent
+            // default focus highlight over the whole modal (API 26+; the
+            // throw below 26 is cleared).
+            let _ = env.call_method(&overlay, "setDefaultFocusHighlightEnabled", "(Z)V", &[JValue::Bool(0)]);
+            let _ = env.exception_clear();
         }
 
         // A scrim child overhangs the overlay's padding box, so neither the

@@ -1228,13 +1228,20 @@ fn start_view_intent(
 /// nowhere. With the host root focusable, the walk stops at the root (no
 /// keyboard, no field event); a field focused on purpose (a tap, `focus()`,
 /// D-pad/Tab) is still reached directly. The app-level key listener makes
-/// the same root focusable for its own reason (`keyboard.rs`).
+/// the same root focusable for its own reason (`keyboard.rs`). The root
+/// draws no focus highlight while it holds focus.
 fn install_focus_sink(root: &GlobalRef) {
     /// `ViewGroup.FOCUS_BEFORE_DESCENDANTS`.
     const FOCUS_BEFORE_DESCENDANTS: i32 = 0x20000;
     with_env(|env| {
         let _ = env.call_method(root, "setFocusableInTouchMode", "(Z)V", &[JValue::Bool(1)]);
         let _ = env.call_method(root, "setDescendantFocusability", "(I)V", &[JValue::Int(FOCUS_BEFORE_DESCENDANTS)]);
+        // A sink, not a control: holding focus it must draw nothing. Android
+        // (API 26+) paints a translucent default focus highlight over a
+        // focused view outside touch mode, and the root covers the whole app
+        // — a focused field removed after a key event left everything dimmed.
+        // Missing below API 26; the throw is cleared below.
+        let _ = env.call_method(root, "setDefaultFocusHighlightEnabled", "(Z)V", &[JValue::Bool(0)]);
         // A root that isn't a ViewGroup (or a failed call) throws; a
         // pending exception would poison the next JNI call.
         let _ = env.exception_clear();

@@ -1,5 +1,6 @@
 package io.idealyst.runtime
 
+import android.os.Build
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewTreeObserver
@@ -56,6 +57,9 @@ class RustGlobalKeyListener(private var nativePtr: Long) :
         // land here when nothing else is focused. Don't steal focus from a
         // view that already holds it (a focused text input keeps its keys).
         root.isFocusableInTouchMode = true
+        // Holding focus only to hear keys: no translucent default focus
+        // highlight over the whole app outside touch mode.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) root.defaultFocusHighlightEnabled = false
         if (root.findFocus() == null) root.requestFocus()
     }
 

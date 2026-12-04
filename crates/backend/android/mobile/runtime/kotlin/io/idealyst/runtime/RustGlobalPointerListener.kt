@@ -106,6 +106,7 @@ class RustGlobalPointerListener(private var nativePtr: Long) :
             // Captured events are routed to the FOCUSED view only.
             r.isFocusable = true
             r.isFocusableInTouchMode = true
+            r.defaultFocusHighlightEnabled = false
             if (!r.isFocused) r.requestFocus()
             r.setOnCapturedPointerListener { _, event -> onCaptured(event) }
             if (r.hasPointerCapture()) {
