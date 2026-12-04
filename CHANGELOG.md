@@ -1557,6 +1557,20 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`Table` has a spreadsheet-style current cell** (`idea-ui` minor, `table` minor).
+  `Table(cells = Some(TableCells::new(current)))` makes a press select a body cell (a ring, no
+  editor) and a second press, Enter, F2 or typing open the column's editor, typing replacing the
+  value. The arrows, Tab / Shift-Tab and Home / End move the cell; while editing, Enter saves and
+  moves down (or stays, `EnterMove::Stay`), Tab saves and moves right, and Escape cancels.
+  Delete / Backspace and Space call the column's `on_clear` and `on_activate`. Editors are
+  registered per column on `TableCells` and hand the table their save through `CellEdit::on_save`;
+  a save that returns `false` keeps the editor open. The current cell is a
+  `Signal<Option<CurrentCell>>` keyed by row and column id, so it survives a reload, and a cell
+  moved to by the keyboard scrolls into view past the frozen header and columns. Works on the
+  built and the virtualized table; the ring and editor layer are the new `cell_cursor` style slot.
+  The `table` SDK's `TableBound::bind_viewport` hands out the scroller's visible box, which the
+  built table measures the reveal against.
+
 - **`rich-text`: a Markdown mode, edited as it shows** (`rich-text` minor). `.markdown()` makes the
   editor's value Markdown, drawn with its formatting and without its markup: bold is bold and its
   `**` are not shown, `- ` is a bullet, `# ` a heading, `> ` a quote bar, a task's `[ ]` a

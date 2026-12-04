@@ -176,6 +176,9 @@ pub fn TableGroup(props: TableGroupProps) -> Element {
                 m.group = props.id.clone();
             }
             m.indent = indent;
+            if let Some(c) = collapsed {
+                m.hidden = Some(Rc::new(move || c.get()));
+            }
         });
         if let Some(c) = collapsed {
             table::set_row_collapsed(row, Rc::new(move || c.get()));

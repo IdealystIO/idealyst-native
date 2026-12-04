@@ -100,6 +100,7 @@ use super::select::{select_all_line, select_row_box_live};
 use super::styles::{TableSlotStyles, TableStyles};
 use super::virtual_column_reorder::VirtualColumnReorder;
 use super::virtual_reorder::VirtualReorder;
+use super::cursor::{cursor_layer, reveal_span, CellGrid, CellRef, Cursor};
 use super::{
     added_column_growth, cell_text_children, select_cell_axes, side_inset, sort_indicator, CellTone, ColumnId,
     ColumnPin, ColumnWidths, InsetSide, RowId, RowTone, SortState, TableColumn, TableEmpty,
@@ -592,6 +593,8 @@ struct Shared {
     /// Column reorder (`Table(on_column_reorder = …)`). Set once the
     /// column widths are known, before the grid mounts a cell.
     col_reorder: RefCell<Option<Rc<VirtualColumnReorder>>>,
+    /// The current cell (`Table(cells = …)`).
+    cursor: Option<Rc<Cursor>>,
 }
 
 impl Shared {
@@ -733,6 +736,18 @@ pub(super) fn virtual_table(mut props: TableProps, rows: VirtualRows) -> Element
             generation.set(g + 1);
         });
     }
+    // The current cell (`Table(cells = …)`): the cursor reads the rows the
+    // grid shows, so a row's place follows a reload.
+    let cursor = props.cells.take().map(|cells| {
+        let grid = VirtualCellGrid {
+            columns: props.columns.iter().map(|c| c.id.clone()).collect(),
+            items,
+            hidden: rows.hidden.clone(),
+        };
+        let cursor = Cursor::new(cells, Rc::new(grid));
+        cursor.listen();
+        cursor
+    });
     let select_all = props.selection.map(|_| {
         let selectable = rows.selectable.clone();
         memo(move || {
@@ -800,6 +815,7 @@ pub(super) fn virtual_table(mut props: TableProps, rows: VirtualRows) -> Element
         drag_from_row: props.drag_from_row,
         cell_left: RefCell::new(None),
         col_reorder: RefCell::new(None),
+        cursor,
     });
 
     // Column widths: live entries (a resize drag) and fixed specs keep
@@ -972,6 +988,48 @@ pub(super) fn virtual_table(mut props: TableProps, rows: VirtualRows) -> Element
     // box's layout (and its computed borders), inside the scroll event and
     // after the grid's writes, which forces a second layout per scroll.
     let port_now: Rc<std::cell::Cell<Option<Scrollport>>> = Rc::new(std::cell::Cell::new(None));
+    // The current cell moved by the keyboard scrolls into view: past the
+    // frozen header and the frozen columns, by as little as it takes.
+    if let Some(cursor) = shared.cursor.as_ref() {
+        let (handle, port_now, frozen, items) = (handle.clone(), port_now.clone(), shared.frozen, shared.items);
+        let hidden = shared.rows.hidden.clone();
+        let col_ids: Vec<Option<ColumnId>> = shared
+            .cols
+            .iter()
+            .map(|c| match c {
+                GridCol::Author(c) => Some(c.id.clone()),
+                GridCol::Grip | GridCol::Select => None,
+            })
+            .collect();
+        cursor.set_reveal(Rc::new(move |cell: &CellRef| {
+            let Some(c) = col_ids.iter().position(|id| id.as_ref() == Some(&cell.column)) else { return };
+            let Some(r) = items.with_untracked(|v| v.iter().position(|(id, _)| *id == cell.row)) else { return };
+            let Some(port) = port_now.get() else { return };
+            let Some(h) = handle.borrow().clone() else { return };
+            let widths = runtime_core::untrack(|| col_widths.get());
+            let (x, y) = h.scroll_offset();
+            let (left, right) = frozen;
+            let nx = if c < left || c + right >= widths.len() {
+                x
+            } else {
+                let start: f32 = widths[..c].iter().sum();
+                let lead: f32 = widths[..left].iter().sum();
+                let trail: f32 = widths[widths.len() - right..].iter().sum();
+                reveal_span(x, start, widths[c], port.width, lead, trail)
+            };
+            // Grid row 0 is the frozen header: body row `r` starts one row
+            // down, past the rows shown before it.
+            let shown = match hidden.as_ref() {
+                Some(hidden) => runtime_core::untrack(|| (0..r).filter(|&i| !hidden(i)).count()),
+                None => r,
+            };
+            let ny = reveal_span(y, (shown + 1) as f32 * row_height, row_height, port.height, row_height, 0.0);
+            if (nx, ny) != (x, y) {
+                h.scroll_to(nx, ny);
+            }
+        }));
+    }
+
     let on_scroll = {
         let (shared, port_now, check_end) = (shared.clone(), port_now.clone(), check_end.clone());
         move |x: f32, y: f32| {
@@ -1143,8 +1201,9 @@ pub(super) fn virtual_table(mut props: TableProps, rows: VirtualRows) -> Element
         .with("scroll", "fill");
     let header_slot = props.header_slot;
     let footer_slot = props.footer_slot;
+    let frame_ref = shared.cursor.as_ref().map_or_else(Ref::new, |c| c.frame);
     ui! {
-        view(style = frame) {
+        view(style = frame, bind = frame_ref) {
             header_slot
             grid
             if let Some((content, style)) = empty {
@@ -1477,10 +1536,23 @@ fn body_cell(shared: &Rc<Shared>, col: usize, row: Memo<usize>) -> Element {
         (_, Some(reorder)) if shared.drag_from_row => Some(row_drag_cell(&shared, reorder, row, col)),
         _ => {
             let pressed = shared.pressed;
-            let on_tap = shared.rows.on_row_click.clone().map(|cb| Rc::new(move || cb(here())) as Rc<dyn Fn()>);
+            let on_tap = cell_tap(shared, row, col);
             let on_menu = shared.rows.on_row_menu.clone().map(|f| Rc::new(move |at| f(here(), at)) as RowMenu);
             row_press(on_tap, on_menu, move |down| pressed.set(down.then(here)))
         }
+    };
+    // The current cell's ring, or its editor over the content.
+    let layer = match (shared.cursor.as_ref(), &shared.cols[col]) {
+        (Some(cursor), GridCol::Author(c)) => Some(cursor_layer(
+            cursor,
+            c.id.clone(),
+            move || {
+                let r = row.get();
+                items.with(|v| v.get(r).map(|(id, _)| (id.clone(), Some(r))))
+            },
+            &shared.styles,
+        )),
+        _ => None,
     };
     // The row under the pointer: for a clickable row's tint, and for a grip
     // revealed on hover.
@@ -1501,21 +1573,25 @@ fn body_cell(shared: &Rc<Shared>, col: usize, row: Memo<usize>) -> Element {
         (Some(touch), Some(hover)) => ui! {
             view(style = style, bind = cell_ref, on_hover = move |e| hover(e), on_touch = move |ev| touch(ev)) {
                 view(style = inner) { content }
+                layer
             }
         },
         (Some(touch), None) => ui! {
             view(style = style, bind = cell_ref, on_touch = move |ev| touch(ev)) {
                 view(style = inner) { content }
+                layer
             }
         },
         (None, Some(hover)) => ui! {
             view(style = style, bind = cell_ref, on_hover = move |e| hover(e)) {
                 view(style = inner) { content }
+                layer
             }
         },
         (None, None) => ui! {
             view(style = style, bind = cell_ref) {
                 view(style = inner) { content }
+                layer
             }
         },
     }
@@ -1543,6 +1619,53 @@ fn grip_glyph(shared: &Shared, row: Memo<usize>) -> Element {
     super::grip_mark_revealed(revealed, quiet)
 }
 
+/// A body cell's tap: the row's click (`VirtualRows::on_row_click`) and,
+/// with a current cell (`Table(cells = …)`), the cell's select-or-edit
+/// first. A press on a column with an editor is the cell's alone: it never
+/// also opens the row.
+fn cell_tap(shared: &Rc<Shared>, row: Memo<usize>, col: usize) -> Option<Rc<dyn Fn()>> {
+    let here = move || runtime_core::untrack(|| row.get());
+    let click = shared.rows.on_row_click.clone().map(|cb| Rc::new(move || cb(here())) as Rc<dyn Fn()>);
+    let (Some(cursor), GridCol::Author(c)) = (shared.cursor.clone(), &shared.cols[col]) else { return click };
+    let column = c.id.clone();
+    let editable = cursor.editable(&column);
+    let items = shared.items;
+    Some(Rc::new(move || {
+        if let Some(id) = items.with_untracked(|v| v.get(here()).map(|(id, _)| id.clone())) {
+            cursor.press(CellRef { row: id, column: column.clone() });
+        }
+        if let (false, Some(click)) = (editable, click.as_ref()) {
+            click();
+        }
+    }))
+}
+
+/// The cursor's view of a virtualized table: the author columns, and the
+/// rows the grid shows.
+struct VirtualCellGrid {
+    columns: Vec<ColumnId>,
+    items: Signal<Vec<(RowId, u64)>>,
+    hidden: Option<Rc<dyn Fn(usize) -> bool>>,
+}
+
+impl CellGrid for VirtualCellGrid {
+    fn columns(&self) -> Vec<ColumnId> {
+        self.columns.clone()
+    }
+    fn len(&self) -> usize {
+        self.items.with_untracked(|v| v.len())
+    }
+    fn row_id(&self, i: usize) -> Option<RowId> {
+        self.items.with_untracked(|v| v.get(i).map(|(id, _)| id.clone()))
+    }
+    fn hidden(&self, i: usize) -> bool {
+        self.hidden.as_ref().is_some_and(|h| runtime_core::untrack(|| h(i)))
+    }
+    fn index_of(&self, id: &RowId) -> Option<usize> {
+        self.items.with_untracked(|v| v.iter().position(|(i, _)| i == id))
+    }
+}
+
 /// A body cell's touch with `Table(drag_from_row = true)`: the row's press
 /// (tap, menu) and the reorder drag in one handler ([`row_drag_touch`]).
 /// With a mouse the drag picks the row up once it has moved the slop. On a
@@ -1556,7 +1679,7 @@ fn row_drag_cell(shared: &Rc<Shared>, reorder: &Rc<VirtualReorder>, row: Memo<us
     let activation = if touch_first && !gated { Activation::long_press() } else { Activation::immediate() };
     let arm: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
     let pressed = shared.pressed;
-    let on_tap = shared.rows.on_row_click.clone().map(|cb| Rc::new(move || cb(here())) as Rc<dyn Fn()>);
+    let on_tap = cell_tap(shared, row, col);
     let on_menu = shared.rows.on_row_menu.clone().map(|f| {
         let arm = arm.clone();
         Rc::new(move |at| {

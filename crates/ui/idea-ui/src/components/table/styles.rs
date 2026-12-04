@@ -18,7 +18,7 @@
 
 use runtime_core::{
     component_styles, AlignItems, Color, Cursor, FlexDirection, FontWeight, JustifyContent, Length,
-    Overflow, Position, TextAlign, TextTransform,
+    Overflow, PointerEvents, Position, TextAlign, TextTransform,
 };
 
 use super::cards::CARD_ROW_MIN_HEIGHT_PX;
@@ -504,6 +504,17 @@ component_styles! {
                     border_left_color: t.color.border(),
                 }
             }
+            // A built table's body cell that can be the current cell
+            // (`Table(cells = …)`) holds the cursor's layer
+            // (`cell_cursor`) absolutely positioned over its content, so
+            // the cell must be its containing block. Sorts BEFORE `pinned`,
+            // so a frozen cell keeps its `Sticky` (itself a containing
+            // block).
+            variant anchor {
+                #[default]
+                off(_t) {}
+                on(_t) { position: Position::Relative }
+            }
             // A cell a virtualized table mounts in its grid
             // (`Table(virtualized = …)`). The grid engine places every cell
             // itself and holds frozen ones at the edges, so the cell's own
@@ -874,6 +885,47 @@ component_styles! {
                 left(_t) { justify_content: JustifyContent::FlexStart }
                 center(_t) { justify_content: JustifyContent::Center }
                 right(_t) { justify_content: JustifyContent::FlexEnd }
+            }
+        }
+
+        /// The current cell's layer (`Table(cells = …)`), drawn over the
+        /// cell's content: `selected` is the focus ring alone and lets every
+        /// press through to the cell; `editing` adds the table's surface
+        /// under the column's editor, so the value it replaces does not
+        /// show through, and takes the editor's presses. A border inside
+        /// the cell's box, so the ring moves nothing.
+        slot cell_cursor {
+            base(t) {
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                right: 0,
+                bottom: 0,
+                border_top_width: 2.0,
+                border_right_width: 2.0,
+                border_bottom_width: 2.0,
+                border_left_width: 2.0,
+                border_top_color: t.color.focus_ring(),
+                border_right_color: t.color.focus_ring(),
+                border_bottom_color: t.color.focus_ring(),
+                border_left_color: t.color.focus_ring(),
+                pointer_events: PointerEvents::None,
+            }
+            variant mode {
+                #[default]
+                selected(_t) {}
+                // A column that stretches the editor to the cell's width,
+                // centred on its height: an editor with a width of its own
+                // (a field) would otherwise run past the cell's edge.
+                editing(t) {
+                    pointer_events: PointerEvents::Auto,
+                    background: t.color.table_surface(),
+                    flex_direction: FlexDirection::Column,
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Stretch,
+                    overflow: Overflow::Hidden,
+                    padding_horizontal: t.spacing.sm(),
+                }
             }
         }
 

@@ -10,14 +10,19 @@
 //! the jump button brings a whole new screen of rows into view at once.
 //! Drag a header sideways to move its column (`on_column_reorder`): near
 //! either edge the table scrolls to carry it further.
+//!
+//! The table has a current cell (`Table(cells = …)`): a click selects a
+//! cell, the arrows move it, and on the Owner column Enter, a second click
+//! or typing opens an editor (Enter saves, Escape cancels, Delete clears).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use std::rc::Rc;
 
 use idea_ui::{
-    install_idea_theme, light_theme, move_in_place, tone, variant, Button, CellAlign, ColumnId, ColumnPin,
-    RowId, SortState, Table, TableColumn, TableScroller, Typography, VirtualRows,
+    install_idea_theme, light_theme, move_in_place, tone, variant, Button, CellAlign, CellEdit, ColumnId,
+    ColumnPin, CurrentCell, Field, FieldAppearance, FieldSize, RowId, SortState, Table, TableCells, TableColumn,
+    TableScroller, Typography, VirtualRows,
 };
 use runtime_core::{rx, signal, stylesheet, ui, Element, Memo, SafeAreaSides, Signal};
 
@@ -84,6 +89,10 @@ pub fn app() -> Element {
     let picked: Signal<BTreeSet<RowId>> = signal(BTreeSet::new());
     let descending = signal(false);
     let opened = signal(None::<usize>);
+    // Owners typed into the table, by row; the rest come from `value`.
+    let owners: Signal<HashMap<usize, String>> = signal(HashMap::new());
+    let owner_of = move |n: usize| owners.with(|o| o.get(&n).cloned()).unwrap_or_else(|| value(n, "owner"));
+    let current = signal(None::<CurrentCell>);
     // Row `i` in the current sort order.
     let at = move |i: usize| if descending.get() { ROWS - 1 - i } else { i };
     // Reusable content: built once per cell, reading its row through `row`.
@@ -92,6 +101,7 @@ pub fn app() -> Element {
     let cell = move |row: Memo<usize>, col: &ColumnId| -> Element {
         match col.as_str() {
             "menu" => ui! { Typography(content = "⋮".to_string()) },
+            "owner" => ui! { Typography(content = rx!(owner_of(at(row.get())))) },
             id => {
                 let id = id.to_string();
                 ui! { Typography(content = rx!(value(at(row.get()), &id))) }
@@ -131,9 +141,54 @@ pub fn app() -> Element {
             o
         })
     });
+    // The Owner column's editor: a bare field over the cell, seeded with the
+    // typed character or the value, saved on Enter or Tab.
+    let row_n = |row: &RowId| row.as_str().trim_start_matches("row-").parse::<usize>().ok();
+    let cells = TableCells::new(current)
+        .editor("owner", move |edit: &CellEdit| {
+            let n = row_n(edit.row());
+            let text = signal(edit.seed().map(str::to_string).unwrap_or_else(|| n.map(owner_of).unwrap_or_default()));
+            edit.on_save(move || {
+                let typed = text.peek().trim().to_string();
+                if typed.is_empty() {
+                    return false;
+                }
+                if let Some(n) = n {
+                    owners.update(|o| {
+                        let mut o = o.clone();
+                        o.insert(n, typed.clone());
+                        o
+                    });
+                }
+                true
+            });
+            let on_change: Rc<dyn Fn(String)> = Rc::new(move |v| text.set(v));
+            ui! {
+                Field(
+                    value = text,
+                    on_change = on_change,
+                    variant = FieldAppearance::Bare,
+                    size = FieldSize::Sm,
+                    autofocus = true,
+                )
+            }
+        })
+        .on_clear("owner", move |row: &RowId| {
+            if let Some(n) = row_n(row) {
+                owners.update(|o| {
+                    let mut o = o.clone();
+                    o.insert(n, String::new());
+                    o
+                });
+            }
+        });
+    let at_cell = move || match current.get() {
+        Some(c) => format!(" · cell {} / {}{}", c.cell.row, c.cell.column.as_str(), if c.editing { " (editing)" } else { "" }),
+        None => String::new(),
+    };
     let status = move || match opened.get() {
-        Some(n) => format!("Opened row #{n} · {} selected", picked.with(|p| p.len())),
-        None => format!("Click a row to open it · {} selected", picked.with(|p| p.len())),
+        Some(n) => format!("Opened row #{n} · {} selected{}", picked.with(|p| p.len()), at_cell()),
+        None => format!("Click a row to open it · {} selected{}", picked.with(|p| p.len()), at_cell()),
     };
 
     ui! {
@@ -149,6 +204,7 @@ pub fn app() -> Element {
                         scroller = Some(scroller.clone()),
                         virtualized = Some(rows.clone()),
                         on_column_reorder = Some(on_move.clone()),
+                        cells = Some(cells.clone()),
                     )
                 }
             }

@@ -98,6 +98,9 @@ pub(super) struct RowMeta {
     pub band: Option<BandMeta>,
     /// Set on the rows of a `TableGroup` that indents them under its band.
     pub indent: Option<RowIndent>,
+    /// Whether the row is folded away now (a collapsed `TableGroup`'s
+    /// rows): the current cell passes over it.
+    pub hidden: Option<Rc<dyn Fn() -> bool>>,
 }
 
 /// How far a group's row indents its first cell — see

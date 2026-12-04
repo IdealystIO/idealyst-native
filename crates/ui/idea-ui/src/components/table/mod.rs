@@ -346,6 +346,80 @@
 //! moves the table there; `set_offset(0.0, 0.0)` before showing unrelated
 //! rows starts the next table at the top.
 //!
+//! # The current cell
+//!
+//! `Table(cells = Some(TableCells::new(current)))` gives the table a current
+//! cell, spreadsheet-style. `current` is a `Signal<Option<CurrentCell>>` the
+//! screen owns. A `CurrentCell` is a [`CellRef`] (row id, column id) plus
+//! whether its editor is open, so it survives the rows being reloaded or
+//! rebuilt. Read it to know where the reader is; set it to move them.
+//!
+//! ```ignore
+//! let current = signal(None::<CurrentCell>);   // in the SCREEN, not the table's rebuild
+//! Table(
+//!     columns = columns,
+//!     cells = Some(
+//!         TableCells::new(current)
+//!             .enter_moves(EnterMove::Down)
+//!             .editor("hours", move |edit: &CellEdit| {
+//!                 let text = signal(edit.seed().map(str::to_string).unwrap_or_else(|| hours_of(edit.row())));
+//!                 let row = edit.row().clone();
+//!                 edit.on_save(move || save_hours(&row, &text.peek()));   // false keeps it open
+//!                 ui! { Field(value = text, variant = FieldAppearance::Bare, autofocus = true) }
+//!             })
+//!             .on_clear("hours", move |row| clear_hours(row))
+//!             .on_activate("done", move |row| toggle_done(row)),
+//!     ),
+//!     …
+//! )
+//! ```
+//!
+//! - **Presses.** The first press on a body cell selects it and draws a
+//!   ring; a press on the selected cell opens its column's editor, so a
+//!   double-click edits too. On a touch screen that is a tap to select and a
+//!   second tap to edit. A press on a column with an editor is the cell's
+//!   alone and never opens the row (`on_row_click`); other columns still do,
+//!   and select the cell as well. Controls inside a cell (a checkbox, a
+//!   link) take their own presses first.
+//! - **Keys.** The arrows move the cell, Tab and Shift-Tab go right and left
+//!   and wrap to the next and previous row, Home and End go to the row's
+//!   edges. Enter or F2 opens the editor and keeps the value; a printable
+//!   key opens it with that character as [`CellEdit::seed`], which replaces
+//!   the value. Delete or Backspace calls the column's `on_clear`; Space,
+//!   and Enter on a column with no editor, call its `on_activate`. While
+//!   editing, Enter saves and moves down (or stays, with
+//!   `EnterMove::Stay`), Tab saves and moves right, and Escape closes the
+//!   editor without saving. Moves pass over rows without an id, a
+//!   collapsed group's rows and `VirtualRows::hidden` rows.
+//! - **When keys count.** A table cell is not a focus stop, so the table
+//!   listens to the app's keys (`on_key`). They count only after a press
+//!   lands in the table, until a press lands outside it, and, while a cell
+//!   is merely selected, only while no text field holds the keyboard
+//!   (`text_entry_focused()`). Otherwise the arrows in a search box would
+//!   move the table.
+//! - **Editors.** `editor(column, f)` builds what the cell shows while it
+//!   is edited, drawn over the cell's content in the `cell_cursor` layer
+//!   (the table's surface under it, the ring around it), so the cell's box
+//!   never moves. The editor registers its save with
+//!   [`CellEdit::on_save`]: the table calls it on Enter, Tab or Shift-Tab
+//!   and leaves the editor only on `true`. Writing to the server is the
+//!   app's. An editor that registers no save (a menu of choices, a
+//!   calendar) keeps Enter and Tab for itself and calls
+//!   [`CellEdit::finish`] once a value is picked.
+//! - **The look.** The ring and the editor's layer are the `cell_cursor`
+//!   slot, `mode` `selected` or `editing`: restyle it with
+//!   `TableStyles::restyle`, or per table with
+//!   `TableSlotStyles::cell_cursor`.
+//! - **Scrolling.** A cell moved to by the keyboard scrolls into view on
+//!   both axes, past the frozen header and frozen columns, as far as it
+//!   needs. A built table scrolls only on the axes it owns (`scroll_x`,
+//!   `scroll_y`); the page scrolls the rest. Saving usually reloads the
+//!   rows: a virtualized table keeps its scroll by itself, and a built one
+//!   keeps it when handed a [`TableScroller`] (see "Keeping the scroll
+//!   position" above).
+//! - A built table needs `columns` with `cells`: the current cell is keyed
+//!   by the column model's ids. A cell spanning columns is never current.
+//!
 //! # Edge inset
 //!
 //! `Table(inset_x = TableInset::Xl)` sets the outer padding of every row's
@@ -566,6 +640,7 @@ use runtime_vocabulary::StyleProp;
 
 mod cards;
 mod columns;
+mod cursor;
 mod group;
 mod pager;
 mod column_reorder;
@@ -588,6 +663,7 @@ pub use columns::{
     dragged_width, CardSlot, CellPadding, ColumnId, ColumnResizeCallback, ColumnWidths,
     TableColumn, ACTIONS_COLUMN_WIDTH_PX, COLUMN_RESET_DOUBLE_CLICK_NS, COLUMN_RESIZE_MIN_PX,
 };
+pub use cursor::{CellEdit, CellEditor, CellRef, CurrentCell, EnterMove, TableCells};
 pub use group::{TableGroup, TableGroupProps};
 pub use pager::{page_window_text, pager_count_text, rows_picker_matters, TablePager, TablePagerProps};
 pub use reorder::{move_in_place, slide_offset, GRIP_COLUMN_WIDTH_PX};
@@ -1053,6 +1129,13 @@ pub struct TableProps {
     // STRUCTURAL — picks the grid instead of the `table` SDK at build.
     #[prop(static)]
     pub virtualized: Option<VirtualRows>,
+    /// A current cell, spreadsheet-style: a click selects a cell, the
+    /// arrows, Tab and Home / End move it, and Enter, F2, a second click or
+    /// typing opens the column's editor — see the module docs, "The current
+    /// cell". `None` (the default) leaves the cells to their own presses.
+    // STRUCTURAL — wires each body cell's press and cursor layer at build.
+    #[prop(static)]
+    pub cells: Option<TableCells>,
 }
 
 /// What a row is to its table, by position.
@@ -1288,6 +1371,8 @@ pub fn Table(mut props: TableProps) -> Element {
         .on_column_reorder
         .clone()
         .map(|cb| column_reorder::ColumnReorder::new(&props.columns, cb));
+    // The current cell keys cells by column, so it reads the column model.
+    let col_keys: Vec<(ColumnId, Option<ColumnPin>)> = props.columns.iter().map(|c| (c.id.clone(), c.pinned)).collect();
     let model = ColumnModel::new(props.columns, widths, lead_pin_width.clone());
     // The leading children that become a `scroll_y` table's split head
     // (laid out in a grid of their own above the rows' scroller).
@@ -1327,6 +1412,58 @@ pub fn Table(mut props: TableProps) -> Element {
             });
         }
     }
+
+    // The current cell (`Table(cells = …)`): every body cell of an author
+    // column selects on a press and draws the cursor's layer, before the
+    // table adds its own leading cells.
+    let cell_frames: Rc<RefCell<CellFrames>> = Rc::default();
+    let cursor = props.cells.take().map(|cells| {
+        assert!(
+            !col_keys.is_empty(),
+            "Table: `cells` keys the current cell by column, so it needs `columns`"
+        );
+        let rows: Vec<(Option<RowId>, Option<Rc<dyn Fn() -> bool>>)> = kinds
+            .iter()
+            .zip(&metas)
+            .filter(|(k, _)| **k == RowKind::Body)
+            .map(|(_, m)| match m {
+                Some(m) if m.band.is_none() => (m.id.clone(), m.hidden.clone()),
+                _ => (None, None),
+            })
+            .collect();
+        let grid = BuiltCellGrid { columns: col_keys.iter().map(|(c, _)| c.clone()).collect(), rows };
+        let cursor = cursor::Cursor::new(cells, Rc::new(grid));
+        cursor.listen();
+        let mut row_i = 0usize;
+        for child in children.iter_mut() {
+            table::visit_rows_mut(child, |row| {
+                let i = row_i;
+                row_i += 1;
+                let id = match (kinds[i], metas[i].as_ref()) {
+                    (RowKind::Body, Some(m)) if m.band.is_none() => m.id.clone(),
+                    _ => None,
+                };
+                let (Some(id), Some(cells)) = (id, table::row_cells_mut(row)) else { return };
+                let mut col = 0usize;
+                for cell in cells.iter_mut() {
+                    let here = col;
+                    match table::cell_span(cell) {
+                        ColSpan::Columns(n) if n <= 1 => col += 1,
+                        // A cell spanning columns is no one column's cell.
+                        ColSpan::Columns(n) => {
+                            col += n as usize;
+                            continue;
+                        }
+                        ColSpan::Rest => break,
+                    }
+                    if let Some((column, pin)) = col_keys.get(here).cloned() {
+                        wire_cursor_cell(&cursor, cell, id.clone(), column, pin, &props.styles, &cell_frames);
+                    }
+                }
+            });
+        }
+        cursor
+    });
 
     // The added columns: a grip and a selection box per row, as the row
     // calls for.
@@ -1796,13 +1933,19 @@ pub fn Table(mut props: TableProps) -> Element {
         Some(viewport) => table.on_viewport_width(move |w| viewport.set(Some(w))),
         None => table,
     };
-    // The rows' scroller feeds `TableScroller` its offset and `head_edge`
-    // its vertical one — one binding, since the SDK hands out one scroller.
-    let table = match (port, head_scrolled) {
-        (None, None) => table,
-        (port, head_scrolled) => {
-            let body = port.as_ref().map_or_else(Ref::new, |(_, _, body)| *body);
+    // The rows' scroller feeds `TableScroller` its offset, `head_edge`
+    // its vertical one and the current cell's reveal both — one binding,
+    // since the SDK hands out one scroller.
+    let scrolls = props.scroll_x || props.scroll_y;
+    let reveal = cursor.as_ref().filter(|_| scrolls).cloned();
+    let offset: Rc<std::cell::Cell<(f32, f32)>> = Rc::default();
+    let body = port.as_ref().map_or_else(Ref::new, |(_, _, body)| *body);
+    let table = match (port, head_scrolled, reveal.is_some()) {
+        (None, None, false) => table,
+        (port, head_scrolled, _) => {
+            let offset = offset.clone();
             table.bind_scroller(body, move |offset_x, offset_y| {
+                offset.set((offset_x, offset_y));
                 if let Some((scroller, token, _)) = &port {
                     scroller.record(*token, offset_x, offset_y);
                 }
@@ -1812,10 +1955,126 @@ pub fn Table(mut props: TableProps) -> Element {
             })
         }
     };
+    // The current cell moved by the keyboard scrolls into view inside the
+    // table's scroller, past its frozen columns. A table that doesn't
+    // scroll on an axis leaves that axis to the page.
+    let table = match reveal {
+        Some(cursor) => {
+            let viewport: Ref<ViewHandle> = Ref::new();
+            let (scroll_x, scroll_y) = (props.scroll_x, props.scroll_y);
+            cursor.set_reveal(Rc::new(move |cell: &CellRef| {
+                let frames = cell_frames.borrow();
+                let Some((handle, pin)) = frames.cells.get(cell).cloned() else { return };
+                let (Some(c), Some(v)) = (handle.absolute_frame(), viewport.with(|h| h.absolute_frame()).flatten())
+                else {
+                    return;
+                };
+                let (x, y) = offset.get();
+                let nx = if !scroll_x || pin.is_some() {
+                    x
+                } else {
+                    // The frozen blocks in this row cover the scroller's edges.
+                    let pins = frames.pins.get(&cell.row).map(Vec::as_slice).unwrap_or_default();
+                    let edge = |side: ColumnPin| {
+                        pins.iter()
+                            .filter(|(p, _)| *p == side)
+                            .filter_map(|(_, h)| h.absolute_frame())
+                            .map(|r| match side {
+                                ColumnPin::Left => r.x + r.width - v.x,
+                                ColumnPin::Right => v.x + v.width - r.x,
+                            })
+                            .fold(0.0_f32, f32::max)
+                    };
+                    cursor::reveal_span(x, c.x - v.x + x, c.width, v.width, edge(ColumnPin::Left), edge(ColumnPin::Right))
+                };
+                let ny = if scroll_y { cursor::reveal_span(y, c.y - v.y + y, c.height, v.height, 0.0, 0.0) } else { y };
+                drop(frames);
+                if (nx, ny) != (x, y) {
+                    body.with(|h| h.scroll_to(nx, ny));
+                }
+            }));
+            table.bind_viewport(viewport)
+        }
+        None => table,
+    };
     match edges {
         Some(edges) => table.on_scroll_edges(move |e| edges.set(e)).into_element(),
         None => table.into_element(),
     }
+}
+
+/// Where a built table's current-cell candidates are, for scrolling one into
+/// view: each cell's node and frozen side, and each row's frozen cells.
+#[derive(Default)]
+struct CellFrames {
+    cells: std::collections::HashMap<CellRef, (ViewHandle, Option<ColumnPin>)>,
+    pins: std::collections::HashMap<RowId, Vec<(ColumnPin, ViewHandle)>>,
+}
+
+/// The cursor's view of a built table: the column model's columns, and the
+/// body rows with their ids and fold state.
+struct BuiltCellGrid {
+    columns: Vec<ColumnId>,
+    rows: Vec<(Option<RowId>, Option<Rc<dyn Fn() -> bool>>)>,
+}
+
+impl cursor::CellGrid for BuiltCellGrid {
+    fn columns(&self) -> Vec<ColumnId> {
+        self.columns.clone()
+    }
+    fn len(&self) -> usize {
+        self.rows.len()
+    }
+    fn row_id(&self, i: usize) -> Option<RowId> {
+        self.rows.get(i).and_then(|(id, _)| id.clone())
+    }
+    fn hidden(&self, i: usize) -> bool {
+        self.rows.get(i).and_then(|(_, h)| h.as_ref()).is_some_and(|h| runtime_core::untrack(|| h()))
+    }
+}
+
+/// Make a built body cell a current-cell candidate: its press selects (or
+/// edits) it — over the row's own click, except in a column with an
+/// editor, whose press is the cell's alone — it anchors the cursor's
+/// layer, and it reports its node for the reveal.
+fn wire_cursor_cell(
+    cursor: &Rc<cursor::Cursor>,
+    cell: &mut Element,
+    row: RowId,
+    column: ColumnId,
+    pin: Option<ColumnPin>,
+    styles: &TableSlotStyles,
+    frames: &Rc<RefCell<CellFrames>>,
+) {
+    table::map_cell_application(cell, Rc::new(|app| app.with("anchor", "on")));
+    let at = CellRef { row: row.clone(), column: column.clone() };
+    let editable = cursor.editable(&column);
+    let press: Rc<dyn Fn()> = {
+        let (cursor, at) = (cursor.clone(), at.clone());
+        Rc::new(move || cursor.press(at.clone()))
+    };
+    if let Some(tap) = row_press::row_press(Some(press), None, |_| {}) {
+        table::map_cell_touch(cell, move |own| {
+            Some(match own.filter(|_| !editable) {
+                Some(own) => Rc::new(move |ev: &runtime_core::TouchEvent| {
+                    let (a, b) = (tap(ev), own(ev));
+                    runtime_core::TouchResponse { consumed: a.consumed || b.consumed, claim: a.claim || b.claim }
+                }),
+                None => tap,
+            })
+        });
+    }
+    let frames = frames.clone();
+    let (key, row_key) = (at, row.clone());
+    table::bind_cell(cell, move |h| {
+        let mut frames = frames.borrow_mut();
+        if let Some(pin) = pin {
+            frames.pins.entry(row_key).or_default().push((pin, h.clone()));
+        }
+        frames.cells.insert(key, (h, pin));
+    });
+    let layer = cursor::cursor_layer(cursor, column, move || Some((row.clone(), None)), styles);
+    table::push_cell_content(cell, layer);
 }
 
 /// How many leading children of a `scroll_y` table form its split head:
@@ -2313,6 +2572,7 @@ pub fn TableRow(props: TableRowProps) -> Element {
             density: props.density,
             band: None,
             indent: None,
+            hidden: None,
         }),
     );
     row
