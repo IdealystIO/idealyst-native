@@ -1406,13 +1406,16 @@ fn counted(count: usize, versioned: bool) -> Counted {
             move |i| RowId::from(rows.with(|r| r[i].0.clone())),
             move |i, col: &ColumnId| {
                 b.set(b.get() + 1);
-                let s = format!("{} / {}", rows.with(|r| r[i].0.clone()), col.as_str());
+                let s = rows.with(|r| format!("{} v{} / {}", r[i].0, r[i].1, col.as_str()));
                 ui! { text { s } }
             },
         );
         if versioned {
             source = source.row_version(move |i| rows.with(|r| r[i].1));
         }
+        // Endless paging, as CrewForge's lists are: the page that follows a
+        // request is the one whose rows may be kept.
+        source = source.row_height(40.0).on_end_reached(200.0, || {});
         Table(TableProps { columns: columns(), virtualized: Some(source), ..Default::default() })
     });
     let realized = h.mount(el);
@@ -1433,6 +1436,25 @@ impl Counted {
         }
         self.h.flush();
         self.builds.get() - before
+    }
+
+    /// Scroll to the end, so the table asks for the next page.
+    fn reach_end(&self) {
+        let node = *self
+            .h
+            .shared
+            .kinds
+            .borrow()
+            .iter()
+            .find(|(_, k)| k.starts_with("virtual_grid"))
+            .expect("the table mounted a virtual_grid")
+            .0;
+        host_mock::set_virtual_grid_scrollport(node, Scrollport::overlay(800.0, 400.0));
+        self.h.flush();
+        let scroll = self.h.virtual_grid(0).on_scroll.expect("the table observes the grid's scroll");
+        let len = self.h.world.enter(|| self.rows.with(|r| r.len()));
+        self.h.world.enter(|| scroll(0.0, (len as f32 + 1.0) * 40.0 - 400.0));
+        self.h.flush();
     }
 
     /// Change the rows and count the cell builds that follow.
@@ -1462,13 +1484,30 @@ fn regression_appending_a_page_rebuilds_no_mounted_cell() {
     assert_eq!(t.mount_rows(1..=20), 80, "20 rows x 4 columns built once");
     let key = t.h.virtual_grid(0).cell_key;
     let before = key(2, 5);
+    t.reach_end();
     let rebuilt = t.update(|r| r.extend((50..100).map(|i| (format!("row {i}"), 0))));
-    assert_eq!(rebuilt, 0, "appending 50 rows rebuilt {rebuilt} mounted cells");
+    assert_eq!(rebuilt, 0, "the requested page of 50 rows rebuilt {rebuilt} mounted cells");
     assert_eq!(key(2, 5), before, "a kept row keeps its cell key");
     // An edit in place, with no versions to say which row: every mounted
     // cell rebuilds, so none shows stale data.
     let rebuilt = t.update(|r| r[3].0 = "row 3 renamed".into());
     assert_eq!(rebuilt, 80, "an edit with no row versions rebuilds every mounted cell");
+}
+
+/// An app that adds a row on its own (not the page `on_end_reached` asked
+/// for) may edit rows above it in the same update: with no row versions
+/// to say which, every mounted cell rebuilds, so none shows stale data.
+/// Keeping the rows' cells there left an edited row showing its old text.
+#[test]
+fn regression_an_append_the_table_did_not_ask_for_rebuilds_edited_rows() {
+    let t = counted(50, false);
+    assert_eq!(t.mount_rows(1..=20), 80);
+    // Row 3's data changes, its id does not.
+    let rebuilt = t.update(|r| {
+        r[3].1 += 1;
+        r.push(("row new".into(), 0));
+    });
+    assert_eq!(rebuilt, 80, "the edit shows: every mounted cell rebuilt");
 }
 
 /// With `VirtualRows::row_version`, an edit rebuilds only the edited row's

@@ -328,12 +328,12 @@ impl VirtualRows {
     ///
     /// A cell built by [`Self::new`] is rebuilt when its row's version
     /// moves, and only then. Without it the table can't tell which row an
-    /// update touched: an update that only adds rows at the end (the next
-    /// page) leaves the rows before it alone, and any other update to the
-    /// rows rebuilds every mounted cell. Give it when rows change in place
-    /// often, or when one update can both edit rows and add them at the
-    /// end — without it, such an update would leave the edited rows'
-    /// cells showing their old data.
+    /// update touched, so it rebuilds every mounted cell on any update to
+    /// the rows, with one exception: the page `on_end_reached` asked for.
+    /// An update that only adds rows at the end while that request is
+    /// outstanding leaves the rows before it alone. Give a version when rows
+    /// change in place often, or when the page a request brings can also
+    /// carry edits to rows already shown.
     pub fn row_version(mut self, f: impl Fn(usize) -> u64 + 'static) -> Self {
         self.version = Some(Rc::new(f));
         self
@@ -512,16 +512,26 @@ const TABLE_OVERSCAN_X: f32 = 0.1;
 /// the rows read as `ids` (and the app's `versions`, from
 /// [`VirtualRows::row_version`]) on the table's `generation`-th update.
 ///
-/// With versions, a row's version is the app's. Without, a row keeps its
-/// previous version when the update only appended rows — every earlier id
-/// in place, the list longer — and every row takes `generation` otherwise,
-/// since the table can't tell which row an edit touched. So the next page
-/// landing rebuilds none of the rows on screen.
-fn row_versions(prev: &[(RowId, u64)], ids: Vec<RowId>, versions: Option<Vec<u64>>, generation: u64) -> Vec<(RowId, u64)> {
+/// With versions, a row's version is the app's. Without, every row takes
+/// `generation`, since the table can't tell which row an update touched —
+/// except for the page the table asked for (`page_requested`: an
+/// `on_end_reached` call is outstanding): an update that only appends rows
+/// then keeps the earlier rows' versions, every earlier id in place and the
+/// list longer, so the next page landing rebuilds none of the rows on
+/// screen. Any other append (the app adding a row on its own) may come
+/// with edits to the rows above, which only a full rebuild shows.
+fn row_versions(
+    prev: &[(RowId, u64)],
+    ids: Vec<RowId>,
+    versions: Option<Vec<u64>>,
+    generation: u64,
+    page_requested: bool,
+) -> Vec<(RowId, u64)> {
     if let Some(versions) = versions {
         return ids.into_iter().zip(versions).collect();
     }
-    let appended = ids.len() > prev.len() && prev.iter().zip(&ids).all(|((was, _), id)| was == id);
+    let appended =
+        page_requested && ids.len() > prev.len() && prev.iter().zip(&ids).all(|((was, _), id)| was == id);
     ids.into_iter()
         .enumerate()
         .map(|(i, id)| {
@@ -547,6 +557,8 @@ struct Shared {
     /// Each row's id, plus the version of the data its cells were built
     /// from — see [`row_versions`].
     items: Signal<Vec<(RowId, u64)>>,
+    /// `on_end_reached` asked for a page that has not landed yet.
+    page_requested: Rc<std::cell::Cell<bool>>,
     styles: TableSlotStyles,
     density: &'static str,
     plain: bool,
@@ -697,16 +709,25 @@ pub(super) fn virtual_table(mut props: TableProps, rows: VirtualRows) -> Element
     };
     let items: Signal<Vec<(RowId, u64)>> = signal(runtime_core::untrack(|| {
         let (ids, versions) = read_rows();
-        row_versions(&[], ids, versions, 0)
+        row_versions(&[], ids, versions, 0, false)
     }));
+    // Set when `on_end_reached` asks for the next page; the update that
+    // brings it (the first one that adds rows) uses it up.
+    let page_requested = Rc::new(std::cell::Cell::new(false));
     {
         let generation = std::cell::Cell::new(0u64);
+        let page_requested = page_requested.clone();
         let _ = effect(move || {
             let g = generation.get();
             let (ids, versions) = read_rows();
             // The first run only subscribes: `items` already holds it.
             if g > 0 {
-                let next = items.with_untracked(|prev| row_versions(prev, ids, versions, g));
+                let grew = items.with_untracked(|prev| ids.len() > prev.len());
+                let requested = page_requested.get();
+                if grew {
+                    page_requested.set(false);
+                }
+                let next = items.with_untracked(|prev| row_versions(prev, ids, versions, g, requested));
                 items.set(next);
             }
             generation.set(g + 1);
@@ -759,6 +780,7 @@ pub(super) fn virtual_table(mut props: TableProps, rows: VirtualRows) -> Element
         frozen,
         rows,
         items,
+        page_requested,
         styles: props.styles.clone(),
         density,
         plain,
@@ -917,6 +939,7 @@ pub(super) fn virtual_table(mut props: TableProps, rows: VirtualRows) -> Element
             let near = y + vh >= content_h - shared.rows.end_threshold;
             if near && end_armed.get() {
                 end_armed.set(false);
+                shared.page_requested.set(true);
                 f();
             } else if !near {
                 end_armed.set(true);
@@ -1712,20 +1735,23 @@ mod tests {
         assert_eq!(author_track(&capped, Some(300.0)), (None, 300.0, 300.0));
     }
 
-    /// Appending keeps the earlier rows' versions; anything else (an edit,
-    /// a removal, an insert above) moves every row; app versions win.
+    /// The requested page's append keeps the earlier rows' versions;
+    /// anything else (an edit, a removal, an insert above, an append the
+    /// table did not ask for) moves every row; app versions win.
     #[test]
-    fn row_versions_keep_the_rows_an_append_left_in_place() {
+    fn row_versions_keep_the_rows_a_requested_page_left_in_place() {
         let ids = |n: usize| (0..n).map(|i| RowId::from(format!("r{i}"))).collect::<Vec<_>>();
-        let first = row_versions(&[], ids(2), None, 0);
-        let appended = row_versions(&first, ids(4), None, 1);
+        let first = row_versions(&[], ids(2), None, 0, false);
+        let appended = row_versions(&first, ids(4), None, 1, true);
         assert_eq!(appended.iter().map(|(_, v)| *v).collect::<Vec<_>>(), vec![0, 0, 1, 1]);
-        let same = row_versions(&appended, ids(4), None, 2);
-        assert!(same.iter().all(|(_, v)| *v == 2), "same ids, same count: an edit");
-        let mut above = ids(5);
+        let unasked = row_versions(&appended, ids(5), None, 2, false);
+        assert!(unasked.iter().all(|(_, v)| *v == 2), "an append nobody asked for may carry edits: every row moves");
+        let same = row_versions(&unasked, ids(5), None, 3, true);
+        assert!(same.iter().all(|(_, v)| *v == 3), "same ids, same count: an edit, request or not");
+        let mut above = ids(6);
         above.rotate_right(1);
-        assert!(row_versions(&same, above, None, 3).iter().all(|(_, v)| *v == 3), "an insert above");
-        let app = row_versions(&same, ids(2), Some(vec![7, 9]), 4);
+        assert!(row_versions(&same, above, None, 4, true).iter().all(|(_, v)| *v == 4), "an insert above");
+        let app = row_versions(&same, ids(2), Some(vec![7, 9]), 5, false);
         assert_eq!(app.iter().map(|(_, v)| *v).collect::<Vec<_>>(), vec![7, 9]);
     }
 
