@@ -262,7 +262,9 @@ Two mechanisms render a list of items; pick by size and volatility:
   background). Don't put `position: Sticky` on a grid cell — the engine
   places cells itself. For a data TABLE, use idea-ui's
   `Table(virtualized = Some(VirtualRows::new(…)))`, which does all of this
-  with the table's look, selection and sorting.
+  with the table's look, selection and sorting. `VirtualRows::text(…)` (text
+  cells) and `VirtualRows::reusing(…)` (content that reads its row) keep a
+  reused cell's content instead of rebuilding it as the table scrolls.
 
 Never assemble rows by pushing into a `Vec<Element>` outside the macro — that
 defeats keyed reconciliation and hides the children from reactive-scope

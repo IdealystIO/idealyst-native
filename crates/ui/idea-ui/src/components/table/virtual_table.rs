@@ -16,7 +16,8 @@
 //! selection box and press all follow it. Content from [`VirtualRows::new`]
 //! (built for one row) is rebuilt when the row changes, inside the kept box;
 //! content from [`VirtualRows::reusing`] reads the row itself and is never
-//! rebuilt. Header cells have a reuse class of their own.
+//! rebuilt, and nor is the text of [`VirtualRows::text`]. Header cells have
+//! a reuse class of their own.
 //!
 //! A data update rebuilds `VirtualRows::new` content only for the rows it
 //! changed: the rows' versions come from [`VirtualRows::row_version`], and
@@ -151,6 +152,11 @@ impl VirtualRows {
     /// app's rows signal), row `i`'s identity (what a selection holds and
     /// what keeps a row's cells across an insert), and row `i`'s content
     /// for one column.
+    ///
+    /// The content is built for one row, so when the grid points a cell at
+    /// another row as it scrolls, the cell keeps its box and rebuilds the
+    /// content. For text, [`Self::text`] skips that rebuild; for anything
+    /// else, [`Self::reusing`] does.
     pub fn new(
         count: impl Fn() -> usize + 'static,
         id: impl Fn(usize) -> RowId + 'static,
@@ -186,6 +192,31 @@ impl VirtualRows {
         cell: impl Fn(Memo<usize>, &ColumnId) -> Element + 'static,
     ) -> Self {
         Self::with_source(Rc::new(count), Rc::new(id), CellSource::Reusable(Rc::new(cell)))
+    }
+
+    /// [`Self::new`] for a table of text: `text(i, column)` is row `i`'s
+    /// text in one column, drawn as a plain `Table`'s text cell (the body
+    /// text style, the column's `align` and `truncate`). Each cell is
+    /// built once: as the grid scrolls, a reused cell only changes its
+    /// text. Read the rows reactively in `text`, and an edit to them
+    /// updates the text in place too.
+    ///
+    /// ```ignore
+    /// VirtualRows::text(
+    ///     move || rows.with(|r| r.len()),
+    ///     move |i| rows.with(|r| r[i].id.clone()),
+    ///     move |i, col| rows.with(|r| match col.as_str() {
+    ///         "name" => r[i].name.clone(),
+    ///         _ => r[i].email.clone(),
+    ///     }),
+    /// )
+    /// ```
+    pub fn text(
+        count: impl Fn() -> usize + 'static,
+        id: impl Fn(usize) -> RowId + 'static,
+        text: impl Fn(usize, &ColumnId) -> String + 'static,
+    ) -> Self {
+        Self::with_source(Rc::new(count), Rc::new(id), CellSource::Text(Rc::new(text)))
     }
 
     fn with_source(count: Rc<dyn Fn() -> usize>, id: Rc<dyn Fn(usize) -> RowId>, cell: CellSource) -> Self {
@@ -343,14 +374,16 @@ impl VirtualRows {
     }
 }
 
-/// How a body cell's content is built — see [`VirtualRows::new`] and
-/// [`VirtualRows::reusing`].
+/// How a body cell's content is built — see [`VirtualRows::new`],
+/// [`VirtualRows::reusing`] and [`VirtualRows::text`].
 #[derive(Clone)]
 pub(super) enum CellSource {
     /// Built for one row; rebuilt when the cell is pointed at another.
     Fixed(Rc<dyn Fn(usize, &ColumnId) -> Element>),
     /// Built once, reading its row reactively.
     Reusable(Rc<dyn Fn(Memo<usize>, &ColumnId) -> Element>),
+    /// The table's own text cell, built once, its text read per row.
+    Text(Rc<dyn Fn(usize, &ColumnId) -> String>),
 }
 
 /// One column of the grid: a column the table adds (the reorder grip, the
@@ -1287,6 +1320,26 @@ fn body_cell(shared: &Rc<Shared>, col: usize, row: Memo<usize>) -> Element {
         },
         GridCol::Author(c) => match &shared.rows.cell {
             CellSource::Reusable(f) => f(row, &c.id),
+            CellSource::Text(f) => {
+                let (f, id) = (f.clone(), c.id.clone());
+                let (align, truncate, _) = shared.column_axes(col);
+                // Empty for a row past the end: the grid can ask in the turn
+                // the rows shrink, before it drops the cell.
+                let label = move || {
+                    let r = row.get();
+                    let live = items.with(|v| r < v.len());
+                    live.then(|| f(r, &id))
+                };
+                let mut text = cell_text_children(
+                    false,
+                    Reactive::Dynamic(Rc::new(label)),
+                    align,
+                    truncate,
+                    Reactive::Static(CellTone::None),
+                    &shared.styles,
+                );
+                text.pop().unwrap_or_else(|| ui! { view() })
+            }
             CellSource::Fixed(f) => {
                 // Content built for one row: rebuilt when the cell is pointed
                 // at another, or that row's version moves (`row_versions`) —
@@ -1516,6 +1569,12 @@ fn preview_cell(shared: &Rc<Shared>, row: usize, col: usize, width: f32, height:
         GridCol::Author(c) => match &shared.rows.cell {
             CellSource::Reusable(f) => f(memo(move || row), &c.id),
             CellSource::Fixed(f) => f(row, &c.id),
+            CellSource::Text(f) => {
+                let (align, truncate, _) = shared.column_axes(col);
+                let text = Reactive::Static(Some(f(row, &c.id)));
+                let mut text = cell_text_children(false, text, align, truncate, Reactive::Static(CellTone::None), &shared.styles);
+                text.pop().unwrap_or_else(|| ui! { view() })
+            }
         },
     };
     let cell = shared.inset(col, cell_app(shared, false, col)).with("row_hovered", "on").with("divider", "off");

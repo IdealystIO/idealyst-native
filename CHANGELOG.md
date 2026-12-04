@@ -4376,6 +4376,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A virtualized `Table` of text reuses its cells' content** (`idea-ui` minor). The grid
+  keeps a cell's box when it points the cell at another row, but `VirtualRows::new` content is
+  built for one row, so every rebind rebuilt it: a scene realize, its styles and new native
+  nodes for each cell a scroll brings in. The new `VirtualRows::text(count, id, text)` draws
+  each cell as a plain `Table`'s text cell (body text style, the column's `align` and
+  `truncate`) and builds it once; a rebind changes only its text, building no node (a one-text
+  `new` cell builds one per rebind in the test table, more for richer content). Richer content
+  keeps `VirtualRows::reusing`, which hands the cell its row as a `Memo<usize>`.
+
 - **The next page of a virtualized `Table` no longer rebuilds the rows on screen** (`idea-ui`
   minor). Every change to the rows moved one version for every row, and a `VirtualRows::new`
   cell rebuilds its content when its row's version moves, so each page landing from

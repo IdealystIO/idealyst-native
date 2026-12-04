@@ -1486,3 +1486,89 @@ fn row_versions_rebuild_only_the_rows_that_changed() {
     });
     assert_eq!(rebuilt, 4, "the edited row rebuilds though the update also appended");
 }
+
+/// The nodes built when mounted cell `scope` (author column 1) is pointed
+/// from grid row 4 to grid row 61, and its text after.
+fn rebind_builds(rows: impl FnOnce(Signal<Vec<String>>) -> VirtualRows) -> (usize, String) {
+    let h = host_mock::Harness::new();
+    let el = h.world.enter(|| {
+        install_idea_theme(light_theme());
+        let data = signal((0..100).map(|i| format!("row {i}")).collect::<Vec<String>>());
+        Table(TableProps { columns: columns(), virtualized: Some(rows(data)), ..Default::default() })
+    });
+    let _r = h.mount(el);
+    h.flush();
+    let mount = h.virtual_grid(0).mount_cell;
+    let (node, scope) = h.world.enter(|| mount(1, 4));
+    h.flush();
+    assert!(h.live_tree(node).contains("row 3 / email"), "{}", h.live_tree(node));
+    h.take_log();
+    let r = h.shared.virtual_grid_recycling.borrow()[0].clone();
+    h.world.enter(|| (r.rebind_cell)(scope, 1, 61));
+    h.flush();
+    let created = h.take_log().iter().filter(|l| l.starts_with("create ")).count();
+    (created, h.live_tree(node))
+}
+
+/// REGRESSION (#329): a reused `VirtualRows::new` cell rebuilds its whole
+/// content on every rebind (realize, styles, new nodes), so recycling saved
+/// little for a table of text. `VirtualRows::text` cells build once: a
+/// rebind changes the text and builds no node.
+#[test]
+fn regression_a_reused_text_cell_builds_no_nodes() {
+    let label = |rows: Signal<Vec<String>>, i: usize, col: &ColumnId| {
+        format!("{} / {}", rows.with(|r| r[i].clone()), col.as_str())
+    };
+    let (fixed, text) = rebind_builds(|rows| {
+        VirtualRows::new(
+            move || rows.with(|r| r.len()),
+            move |i| RowId::from(rows.with(|r| r[i].clone())),
+            move |i, col: &ColumnId| {
+                let s = label(rows, i, col);
+                ui! { text { s } }
+            },
+        )
+    });
+    assert!(text.contains("row 60 / email"), "{text}");
+    assert!(fixed > 0, "a `new` cell rebuilds its content");
+    let (reused, text) = rebind_builds(|rows| {
+        VirtualRows::text(
+            move || rows.with(|r| r.len()),
+            move |i| RowId::from(rows.with(|r| r[i].clone())),
+            move |i, col| label(rows, i, col),
+        )
+    });
+    assert!(text.contains("row 60 / email"), "{text}");
+    assert_eq!(reused, 0, "a text cell rebinds in place ({fixed} nodes for a `new` cell)");
+}
+
+/// A `VirtualRows::text` cell follows an edit to its row's data in place.
+#[test]
+fn a_text_cell_follows_its_rows_data() {
+    let h = host_mock::Harness::new();
+    let data = std::cell::Cell::new(None);
+    let el = h.world.enter(|| {
+        install_idea_theme(light_theme());
+        let rows = signal((0..10).map(|i| format!("row {i}")).collect::<Vec<String>>());
+        data.set(Some(rows));
+        Table(TableProps {
+            columns: columns(),
+            virtualized: Some(VirtualRows::text(
+                move || rows.with(|r| r.len()),
+                move |i| RowId::from(format!("r{i}")),
+                move |i, _| rows.with(|r| r[i].clone()),
+            )),
+            ..Default::default()
+        })
+    });
+    let _r = h.mount(el);
+    h.flush();
+    let mount = h.virtual_grid(0).mount_cell;
+    let (node, _) = h.world.enter(|| mount(1, 3));
+    h.flush();
+    let rows = data.take().unwrap();
+    h.take_log();
+    h.world.enter(|| rows.update(|r| { let mut r = r.clone(); r[2] = "renamed".into(); r }));
+    h.flush();
+    assert!(h.live_tree(node).contains("renamed"), "{}", h.live_tree(node));
+}
