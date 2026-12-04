@@ -1564,7 +1564,9 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   moves down (or stays, `EnterMove::Stay`), Tab saves and moves right, and Escape cancels.
   Delete / Backspace and Space call the column's `on_clear` and `on_activate`. Editors are
   registered per column on `TableCells` and hand the table their save through `CellEdit::on_save`;
-  a save that returns `false` keeps the editor open. The current cell is a
+  a save that returns `false` keeps the editor open. An editor with a text field passes
+  `CellEdit::field_keys()` as the field's `on_key_down`: on iOS and Android the focused field keeps
+  Return from the app's key listener. The current cell is a
   `Signal<Option<CurrentCell>>` keyed by row and column id, so it survives a reload, and a cell
   moved to by the keyboard scrolls into view past the frozen header and columns. Works on the
   built and the virtualized table; the ring and editor layer are the new `cell_cursor` style slot.

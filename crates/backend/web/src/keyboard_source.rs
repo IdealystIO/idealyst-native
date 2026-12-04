@@ -21,7 +21,11 @@
 //!   the overlap is `documentElement.clientHeight - visualViewport.height ×
 //!   scale` (the scale factor keeps a pinch-zoomed page from reading as a
 //!   keyboard). It only counts while a text-entry element is focused, so
-//!   browser chrome resizing never reads as a keyboard.
+//!   browser chrome resizing never reads as a keyboard. Safari also PANS
+//!   the visual viewport to show the focused field (`offsetTop`), which
+//!   carries fixed elements up with the layout viewport: the avoiders
+//!   measure the keyboard's top past that pan, and move again on every
+//!   `scroll` of the visual viewport.
 //!
 //! ## Animation: a best estimate
 //!
@@ -62,6 +66,12 @@ web_glue::import! {
     // feeds back into its measurement) against the keyboard's top, then
     // applies padding-bottom (author padding read back as the base) or a
     // `translate` lift, with the transition — or none when not animated.
+    // With the `visualViewport` source the keyboard's top is moved down by
+    // the visual viewport's pan (`offsetTop`): iOS Safari scrolls the
+    // visible part of the layout viewport up to show the focused field, and
+    // a fixed element (a modal sheet) moves up with the layout viewport, so
+    // lifting it by the whole keyboard put it that much too high — off the
+    // top of the screen, field and all.
     // Built JS-side so no float formatting links into the wasm. Returns 0
     // when the element has left the document (the caller drops it).
     fn js_kb_avoid(el: u32, kb: f64, translate: u32, animated: u32, ms: u32, x1: f64, y1: f64, x2: f64, y2: f64) -> u32 =
@@ -69,7 +79,8 @@ web_glue::import! {
            if (!el.isConnected) return 0; const s = el.style; \
            const lift = el.__iyKbLift || 0; \
            const bottom = el.getBoundingClientRect().bottom + lift; \
-           const top = document.documentElement.clientHeight - kb; \
+           const vv = !navigator.virtualKeyboard && window.visualViewport; \
+           const top = document.documentElement.clientHeight - kb + (vv ? vv.offsetTop : 0); \
            const ov = kb > 0 ? Math.max(0, bottom - top) : 0; \
            const prop = tr ? 'translate' : 'padding-bottom'; \
            s.transition = an ? `${prop} ${ms}ms cubic-bezier(${x1},${y1},${x2},${y2})` : 'none'; \
@@ -80,9 +91,30 @@ web_glue::import! {
            s.paddingBottom = ov > 0 ? `${el.__iyKbBase + ov}px` : ''; return 1; }";
 }
 
+web_glue::import! {
+    // Scroll the focused text entry into its nearest scrolling ancestor's
+    // visible box, by as little as it takes. Only that one scroller moves:
+    // `scrollIntoView` would also scroll the page, which on iOS Safari pans
+    // the visual viewport again.
+    fn js_kb_reveal_focused() =
+        "() => { const a = document.activeElement; \
+           if (!a || !(a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.isContentEditable)) return; \
+           let p = a.parentElement; \
+           while (p && p !== document.body && p !== document.documentElement) { \
+             const o = getComputedStyle(p).overflowY; \
+             if ((o === 'auto' || o === 'scroll') && p.scrollHeight > p.clientHeight) break; \
+             p = p.parentElement; } \
+           if (!p || p === document.body || p === document.documentElement) return; \
+           const r = a.getBoundingClientRect(), q = p.getBoundingClientRect(); \
+           if (r.bottom > q.bottom) p.scrollTop += Math.min(r.bottom - q.bottom, r.top - q.top); \
+           else if (r.top < q.top) p.scrollTop -= q.top - r.top; }";
+}
+
 thread_local! {
     /// The installed geometry listener (detaches on drop).
     static SOURCE: RefCell<Option<web_glue::dom::Listener>> = const { RefCell::new(None) };
+    /// The visual viewport's pan listener (`visualViewport` source only).
+    static PAN: RefCell<Option<web_glue::dom::Listener>> = const { RefCell::new(None) };
     /// Last reported overlap (px), so repeated events with no change do nothing.
     static LAST_HEIGHT: Cell<f32> = const { Cell::new(0.0) };
     /// The timing estimate for this browser (set at install).
@@ -110,6 +142,26 @@ pub(crate) fn install_keyboard_source() {
         move |_| keyboard_height_changed(unsafe { js_kb_height() } as f32),
     );
     SOURCE.with(|s| *s.borrow_mut() = Some(listener));
+    // The visual viewport also pans while the keyboard is up (iOS Safari
+    // scrolls it to the focused field), which moves where the keyboard's
+    // top is in layout coordinates without changing its height.
+    if !vk {
+        let pan = crate::glue_dom::listen(&source, "scroll", web_glue::dom::ListenerOptions::default(), move |_| {
+            viewport_panned()
+        });
+        PAN.with(|p| *p.borrow_mut() = Some(pan));
+    }
+}
+
+/// The visual viewport panned: move every avoider to the keyboard's new
+/// top, at once (the pan is the browser's own motion).
+fn viewport_panned() {
+    let height = LAST_HEIGHT.with(Cell::get);
+    if height <= 0.0 {
+        return;
+    }
+    let transition = TRANSITION.with(Cell::get);
+    AVOIDERS.with(|a| a.borrow_mut().retain(|(el, avoid)| avoid_one(el, avoid.behavior, false, height, transition)));
 }
 
 /// Public seam for boot paths that build their own [`crate::WebBackend`]
@@ -124,6 +176,8 @@ pub fn install_keyboard_avoidance(_backend: &crate::WebBackend) {
 pub(crate) fn remove_keyboard_source() {
     let old = SOURCE.with(|s| s.borrow_mut().take());
     drop(old);
+    let pan = PAN.with(|p| p.borrow_mut().take());
+    drop(pan);
     LAST_HEIGHT.with(|h| h.set(0.0));
     TRANSITION.with(|t| t.set(WEB_KEYBOARD_ESTIMATE));
     AVOIDERS.with(|a| a.borrow_mut().clear());
@@ -156,6 +210,19 @@ pub(crate) fn keyboard_height_changed(height: f32) {
     });
     runtime_vocabulary::keyboard::push(KeyboardInset::new(height, transition));
     crate::newcore::schedule_flush();
+    if height > 0.0 {
+        reveal_focused_after_layout();
+    }
+}
+
+/// Once the layout has taken the new inset (the flush above, then a
+/// frame), scroll the focused field into view inside its nearest scroller.
+/// A surface that shrinks for the keyboard (a modal sheet capped above it)
+/// does so AFTER the field took focus, so the browser's own focus scroll
+/// already ran against the taller box, and the field can sit cut off at the
+/// bottom of the shorter one.
+fn reveal_focused_after_layout() {
+    crate::glue_dom::next_frame(|| crate::glue_dom::next_frame(|| unsafe { js_kb_reveal_focused() }));
 }
 
 /// Returns whether `el` is still in the document.
@@ -274,6 +341,67 @@ mod tests {
         assert_eq!(el.style().get_property_value("translate").unwrap(), "");
         el.remove();
         remove_keyboard_source();
+    }
+
+    web_glue::import! {
+        // iOS Safari's keyboard state in this browser: no VirtualKeyboard
+        // API, and a visual viewport panned `pan` px down the layout one.
+        fn js_test_fake_safari(pan: f64) = "(pan) => { \
+            Object.defineProperty(navigator, 'virtualKeyboard', { value: undefined, configurable: true }); \
+            Object.defineProperty(window, 'visualViewport', { value: { offsetTop: pan, height: 0, scale: 1 }, configurable: true }); }";
+        fn js_test_unfake_safari() = "() => { delete navigator.virtualKeyboard; delete window.visualViewport; }";
+    }
+
+    /// LumiTask #433: on iOS Safari a bottom sheet (a fixed, Translate
+    /// avoider) went off the top of the screen when the keyboard opened.
+    /// Safari pans the visual viewport up to the focused field, which takes
+    /// the fixed sheet up with the layout viewport — and the sheet was lifted
+    /// by the whole keyboard on top of that. It is lifted only by what the
+    /// keyboard still covers once the pan is counted.
+    #[wasm_bindgen_test]
+    fn regression_a_translate_avoider_counts_the_visual_viewport_pan() {
+        remove_keyboard_source();
+        unsafe { js_test_fake_safari(100.0) };
+        let el = full_height_el();
+        let el_js: &web_glue::JsValue = el.as_ref();
+        AVOIDERS.with(|a| {
+            a.borrow_mut().push((
+                el_js.clone(),
+                KeyboardAvoid { behavior: KeyboardAvoidBehavior::Translate, animated: false },
+            ))
+        });
+        keyboard_height_changed(300.0);
+        let lift = el.style().get_property_value("translate").unwrap();
+        unsafe { js_test_unfake_safari() };
+        el.remove();
+        remove_keyboard_source();
+        assert_eq!(lift, "0px -200px", "300px of keyboard, 100px of it already panned away");
+    }
+
+    web_glue::import! {
+        // A 100px scroller with a text field 300px down its content,
+        // focused without the browser's own focus scroll — the state a
+        // sheet leaves when it shrinks for the keyboard after its field
+        // took focus. Returns the scroller.
+        fn js_test_clipped_field() -> u32 = "() => { const p = document.createElement('div'); \
+            p.style.cssText = 'position:fixed;top:0;left:0;width:200px;height:100px;overflow-y:auto'; \
+            const pad = document.createElement('div'); pad.style.height = '300px'; \
+            const f = document.createElement('input'); f.style.cssText = 'display:block;height:30px'; \
+            p.append(pad, f); document.body.appendChild(p); f.focus({ preventScroll: true }); return G.add(p); }";
+        fn js_test_field_fits(p: u32) -> u32 = "(p) => { const s = G.get(p), f = s.lastChild; \
+            const r = f.getBoundingClientRect(), q = s.getBoundingClientRect(); \
+            const ok = s.scrollTop > 0 && r.top >= q.top && r.bottom <= q.bottom + 0.5; s.remove(); return ok ? 1 : 0; }";
+    }
+
+    /// LumiTask #433: with the keyboard up, the sheet's body shrank under a
+    /// field that already had focus, leaving it cut off at the body's foot.
+    /// After the keyboard moves, the focused field scrolls into its nearest
+    /// scroller's view.
+    #[wasm_bindgen_test]
+    fn regression_the_focused_field_scrolls_into_its_scroller_after_the_keyboard() {
+        let p = unsafe { js_test_clipped_field() };
+        unsafe { js_kb_reveal_focused() };
+        assert_eq!(unsafe { js_test_field_fits(p) }, 1, "the field shows inside its scroller");
     }
 
     /// Elements that left the document are dropped instead of leaking.
