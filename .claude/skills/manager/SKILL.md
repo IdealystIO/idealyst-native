@@ -72,6 +72,28 @@ When Nicho believes something is running, check before agreeing.
   up. Tell the Project manager only when a project needs to act and
   can't see it there (below).
 
+## LumiTask sessions: yours and your workers'
+
+The watcher rules are in `~/Development/CLAUDE.md` ("A session that
+claims a task listens for activity on it"). What they mean for a
+manager:
+
+- **You get a LumiTask session of your own** (`W start`) at the start,
+  like any claimer, and keep `W watch` running in the background.
+- **Follow every item you hand to a worker** (`W follow`). The bot isn't
+  told about a task one of its sessions follows, so once a worker
+  claims an item, you hear about it only through your own follow.
+- **Workers start their own sessions** from the bot token. A session
+  can't start a session, so you can't make one for a worker from yours.
+  Make a token for a worker only when it can't reach the bot token (a
+  cloud box).
+- **Every brief says how to wait.** A worker blocked on another item
+  follows it and watches. `watch` wakes on any activity, so when it
+  wakes, the worker checks with `get_item` whether the blocker is done,
+  and if it isn't, marks the notice read and watches again. It says on
+  its own item what it waits on. When its work is done or dropped, it
+  runs `W end`.
+
 ## Starting a worker
 
 - **Only on Nicho's own words in this session.** A turn started by
