@@ -85,6 +85,15 @@
 //! at a line's start starts that block, and `**word**` turns bold as its
 //! closing `**` is typed. [`Formatting`] is the same set of commands for an
 //! app's own toolbar, with the selection's [`Format`].
+//!
+//! A paste of formatted text (HTML on the clipboard) becomes the Markdown
+//! that writes it ([`html::html_to_markdown`]): on the web for every paste,
+//! natively for Cmd/Ctrl+V. A paste from an Edit menu or context menu on a
+//! native platform skips the keys and inserts the clipboard's plain text.
+//!
+//! Every backend draws the styles alike, from [`markdown`]'s constants: a
+//! heading's size, monospace code on a tint, links in the platform's link
+//! color, quiet markup at half opacity.
 
 pub mod doc;
 mod engine;
@@ -429,6 +438,19 @@ pub(crate) trait Chips<H: TextInputOps> {
     fn draw(backend: &H, node: &H::Node, doc: &Doc);
     /// Hook presses on chips and copies once, after create.
     fn install(backend: &H, node: &H::Node, engine: std::rc::Weak<Engine>);
+    /// The HTML on the platform clipboard, if any: a Markdown-mode paste
+    /// turns it into Markdown. `None` where the platform cannot read it
+    /// synchronously (the paste then inserts the plain text).
+    fn clipboard_html(_backend: &H) -> Option<String> {
+        None
+    }
+    /// Report the widget gaining (`true`) and losing keyboard focus. The
+    /// default is the backend's text-entry focus notifier, where it covers
+    /// a text area; a backend whose notifier is a text field's only
+    /// overrides it with its text view's own.
+    fn watch_focus(backend: &Rc<RefCell<H>>, node: &H::Node, on_focus: Rc<dyn Fn(bool)>) {
+        backend.borrow_mut().set_text_input_focus_handler(node, on_focus);
+    }
 }
 
 /// No chips: the U+FFFC characters show as they are.
@@ -542,6 +564,10 @@ where
     }
     C::draw(&backend.borrow(), &node, &engine.doc());
     C::install(&backend.borrow(), &node, Rc::downgrade(&engine));
+    {
+        let b = backend.clone();
+        engine.set_html_reader(Rc::new(move || C::clipboard_html(&b.borrow())));
+    }
     engine.attach(Rc::new(TextAreaNative::<H, C> {
         backend: backend.clone(),
         node: node.clone(),
@@ -549,7 +575,7 @@ where
         chips: std::marker::PhantomData,
     }));
     if let Some(f) = prim.on_focus_change.clone() {
-        backend.borrow_mut().set_text_input_focus_handler(&node, f);
+        C::watch_focus(&backend, &node, f);
     }
     bind_source(&engine, prim);
     fill_history(&engine, prim);
@@ -620,6 +646,9 @@ pub(crate) fn editor_keys(author: Option<KeyDownHandler>, engine: std::rc::Weak<
             }
             if key == "k" && !ev.shift {
                 return handled(e.request_link());
+            }
+            if key == "v" && !ev.shift {
+                return handled(e.paste_html());
             }
         }
         match key.as_str() {

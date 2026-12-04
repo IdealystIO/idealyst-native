@@ -30,7 +30,7 @@ use web_glue::{Closure, JsCast, JsValue};
 
 use crate::doc::Doc;
 use crate::engine::{Engine, NativeEditor};
-use crate::markdown::TextStyle;
+use crate::markdown::{TextStyle, CODE_BLOCK_TINT_ALPHA, CODE_SCALE, CODE_TINT_ALPHA, HEADING_SCALE, LINK_COLOR, MUTED_ALPHA, QUOTE_ALPHA};
 
 web_glue::import! {
     fn js_rte_mount(el: u32, on_change: u32, on_select: u32, on_press: u32, on_key: u32, on_copy: u32, on_history: u32, on_html: u32, on_focus: u32, pp: usize, pl: usize, min_rows: u32, max_rows: u32) = "(el, onChange, onSelect, onPress, onKey, onCopy, onHistory, onHtml, onFocus, pp, pl, minRows, maxRows) => {
@@ -343,10 +343,11 @@ fn esc(s: &str) -> String {
 /// defaults, so an app's stylesheet can set `--rte-link` and friends.
 fn style_css(st: &TextStyle) -> String {
     let mut css = String::new();
-    const MONO: &str = "font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:0.9em;";
+    let num = css::css_num;
+    let mono = format!("font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:{}em;", num(CODE_SCALE));
     if st.heading > 0 {
-        let size = HEADING_EM.get(st.heading as usize - 1).copied().unwrap_or(1.0);
-        css.push_str(&format!("font-size:{}em;font-weight:700;line-height:1.3;", css::css_num(size)));
+        let size = HEADING_SCALE.get(st.heading as usize - 1).copied().unwrap_or(1.0);
+        css.push_str(&format!("font-size:{}em;font-weight:700;line-height:1.3;", num(size)));
     }
     if st.bold {
         css.push_str("font-weight:700;");
@@ -356,7 +357,7 @@ fn style_css(st: &TextStyle) -> String {
     }
     let mut deco = Vec::new();
     if st.link {
-        css.push_str("color:var(--rte-link,#2563eb);");
+        css.push_str(&format!("color:var(--rte-link,{LINK_COLOR});"));
         deco.push("underline");
     }
     if st.strike {
@@ -366,23 +367,20 @@ fn style_css(st: &TextStyle) -> String {
         css.push_str(&format!("text-decoration:{};", deco.join(" ")));
     }
     if st.code {
-        css.push_str(MONO);
-        css.push_str("background:var(--rte-code-bg,rgba(127,127,127,0.15));border-radius:3px;");
+        css.push_str(&mono);
+        css.push_str(&format!("background:var(--rte-code-bg,rgba(127,127,127,{}));border-radius:3px;", num(CODE_TINT_ALPHA)));
     }
     if st.code_block {
-        css.push_str(MONO);
-        css.push_str("background:var(--rte-code-block-bg,rgba(127,127,127,0.1));");
+        css.push_str(&mono);
+        css.push_str(&format!("background:var(--rte-code-block-bg,rgba(127,127,127,{}));", num(CODE_BLOCK_TINT_ALPHA)));
     }
     if st.muted {
-        css.push_str("opacity:0.5;");
+        css.push_str(&format!("opacity:{};", num(MUTED_ALPHA)));
     } else if st.quote {
-        css.push_str("opacity:0.75;");
+        css.push_str(&format!("opacity:{};", num(QUOTE_ALPHA)));
     }
     css
 }
-
-/// Heading sizes, H1 to H6, in ems of the editor's text.
-const HEADING_EM: [f32; 6] = [1.6, 1.35, 1.15, 1.0, 1.0, 1.0];
 
 /// The display text in pieces, as `js_rte_render` builds it (see there).
 fn pieces_json(doc: &Doc) -> String {

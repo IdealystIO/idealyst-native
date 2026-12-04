@@ -1,7 +1,10 @@
 //! `rich_text_editor` on real AppKit: each chip is an `NSTextAttachment` on
 //! the text view's U+FFFC, the source text never reaches the view, an edit
 //! the view makes (typing, deleting a chip) comes back as a source edit,
-//! and a reference typed to completion turns into a chip.
+//! and a reference typed to completion turns into a chip. In Markdown mode
+//! the view holds the text without its markup and draws its styles as
+//! attributes: a bold run in a bold font, a heading larger, a task box as
+//! an attachment, and text typed after a bold word in the plain font.
 //!
 //! `harness = false`: AppKit builds windows only on the main thread. The
 //! window is never ordered on screen.
@@ -58,23 +61,35 @@ mod imp {
         out
     }
 
-    /// The first `NSTextView` under `view`.
-    fn find_text_view(view: &AnyObject) -> Option<Retained<AnyObject>> {
+    /// Every `NSTextView` under `view`, in order.
+    fn find_text_views(view: &AnyObject, out: &mut Vec<Retained<AnyObject>>) {
         unsafe {
             let is_tv: bool = msg_send![view, isKindOfClass: objc2::class!(NSTextView)];
             if is_tv {
-                return Retained::retain(view as *const AnyObject as *mut AnyObject);
+                out.extend(Retained::retain(view as *const AnyObject as *mut AnyObject));
+                return;
             }
             let subviews: Retained<AnyObject> = msg_send_id![view, subviews];
             let count: usize = msg_send![&subviews, count];
             for i in 0..count {
                 let v: Retained<AnyObject> = msg_send_id![&subviews, objectAtIndex: i];
-                if let Some(tv) = find_text_view(&v) {
-                    return Some(tv);
-                }
+                find_text_views(&v, out);
             }
         }
-        None
+    }
+
+    /// The font at `index` of the view's text: (point size, bold).
+    fn font_at(tv: &AnyObject, index: usize) -> (f64, bool) {
+        unsafe {
+            let storage: Retained<AnyObject> = msg_send_id![tv, textStorage];
+            let key = NSString::from_str("NSFont");
+            let font: Retained<AnyObject> =
+                msg_send_id![&storage, attribute: &*key, atIndex: index, effectiveRange: std::ptr::null_mut::<NSRange>()];
+            let size: f64 = msg_send![&font, pointSize];
+            let manager: Retained<AnyObject> = msg_send_id![objc2::class!(NSFontManager), sharedFontManager];
+            let traits: usize = msg_send![&manager, traitsOfFont: &*font];
+            (size, traits & 2 != 0)
+        }
     }
 
     fn text_of(tv: &AnyObject) -> String {
@@ -113,19 +128,34 @@ mod imp {
         let source: Rc<RefCell<Option<Signal<String>>>> = Rc::default();
         let handle: Rc<RefCell<Option<TextAreaHandle>>> = Rc::default();
         let history: Rc<RefCell<Option<rich_text::History>>> = Rc::default();
-        let (s, hd, hs) = (source.clone(), handle.clone(), history.clone());
+        let notes: Rc<RefCell<Option<Signal<String>>>> = Rc::default();
+        let focus: Rc<RefCell<Vec<bool>>> = Rc::default();
+        let (s, hd, hs, ns, fc) = (source.clone(), handle.clone(), history.clone(), notes.clone(), focus.clone());
         let app = backend_macos::newcore::start(backend, rich_text::register, move || {
             let text = signal(String::from("{qty} * {heading.drift_width}"));
             *s.borrow_mut() = Some(text);
-            rich_text_editor(text, move |v| text.set(v))
-                .objects(references)
-                .on_handle(move |h| *hd.borrow_mut() = Some(h))
-                .on_history(move |h| *hs.borrow_mut() = Some(h))
-                .into_element()
+            let md = signal(String::from("# Big **bold**\na **b**\n- [ ] t"));
+            *ns.borrow_mut() = Some(md);
+            runtime_vocabulary::builders::view()
+                .children(vec![
+                    rich_text_editor(text, move |v| text.set(v))
+                        .objects(references)
+                        .on_handle(move |h| *hd.borrow_mut() = Some(h))
+                        .on_history(move |h| *hs.borrow_mut() = Some(h))
+                        .into_element(),
+                    rich_text_editor(md, move |v| md.set(v))
+                        .markdown()
+                        .on_focus_change(move |f| fc.borrow_mut().push(f))
+                        .into_element(),
+                ])
+                .build()
         });
         pump();
         let text = source.borrow().expect("signal");
-        let tv = find_text_view(&host).expect("a text view");
+        let mut views = Vec::new();
+        find_text_views(&host, &mut views);
+        let tv = views.first().cloned().expect("a text view");
+        let md_tv = views.get(1).cloned().expect("the markdown editor's text view");
 
         assert_eq!(text_of(&tv), "\u{FFFC} * \u{FFFC}", "the view holds one character per chip");
         let chip = attachment_at(&tv, 0).expect("an attachment on the first chip");
@@ -178,6 +208,42 @@ mod imp {
         pump();
         assert_eq!(app.world().enter(|| text.get()), "{qty} * ");
         println!("test undo_restores_chips ... ok");
+
+        // Markdown mode: the markup never reaches the view, and its styles
+        // are the text's attributes.
+        let md = notes.borrow().expect("notes signal");
+        assert_eq!(text_of(&md_tv), "Big bold\na b\n\u{FFFC}t");
+        let (body, body_bold) = font_at(&md_tv, 9);
+        let (heading, heading_bold) = font_at(&md_tv, 0);
+        assert!(!body_bold, "plain text is not bold");
+        assert!(heading > body && heading_bold, "the heading is larger and bold: {heading} vs {body}");
+        let (b_size, b_bold) = font_at(&md_tv, 11);
+        assert!(b_bold && (b_size - body).abs() < 0.01, "the bold run is bold at the text size");
+        assert!(attachment_at(&md_tv, 13).is_some(), "the task box is a chip");
+        println!("test markdown_styles_are_attributes ... ok");
+
+        // Typing straight after the bold word: AppKit gives the new text
+        // the bold run's attributes, and the Markdown puts it outside the
+        // bold, so the editor redraws it plain.
+        unsafe {
+            let _: () = msg_send![&md_tv, setSelectedRange: NSRange { location: 12, length: 0 }];
+            let s = NSString::from_str("c");
+            let _: () = msg_send![&md_tv, insertText: &*s];
+        }
+        pump();
+        assert_eq!(app.world().enter(|| md.get()), "# Big **bold**\na **b**c\n- [ ] t");
+        assert!(!font_at(&md_tv, 12).1, "text typed after a bold word is not bold");
+        let (after_size, after_bold) = font_at(&md_tv, 10);
+        assert!(!after_bold && (after_size - body).abs() < 0.01, "a redraw keeps the body at the view's own font, not the heading's");
+        println!("test typing_after_a_bold_word_is_plain ... ok");
+
+        unsafe {
+            let _: bool = msg_send![&window, makeFirstResponder: &*md_tv];
+            let _: bool = msg_send![&window, makeFirstResponder: std::ptr::null_mut::<AnyObject>()];
+        }
+        pump();
+        assert_eq!(focus.borrow().as_slice(), [true, false], "on_focus_change hears focus and blur");
+        println!("test focus_changes_are_reported ... ok");
 
         unsafe {
             let _: () = msg_send![&window, close];

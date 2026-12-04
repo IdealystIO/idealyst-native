@@ -40,6 +40,21 @@ fn chars_to_utf16(text: &str, chars: usize) -> usize {
 }
 
 impl Chips<LinuxBackend> for LinuxChips {
+    fn watch_focus(_backend: &std::rc::Rc<std::cell::RefCell<LinuxBackend>>, node: &backend_linux::LinuxNode, on_focus: std::rc::Rc<dyn Fn(bool)>) {
+        let Some(view) = text_view(node) else { return };
+        let focus = gtk4::EventControllerFocus::new();
+        let enter = on_focus.clone();
+        focus.connect_enter(move |_| {
+            enter(true);
+            backend_linux::newcore::schedule_flush();
+        });
+        focus.connect_leave(move |_| {
+            on_focus(false);
+            backend_linux::newcore::schedule_flush();
+        });
+        view.add_controller(focus);
+    }
+
     #[allow(deprecated)] // `StyleContext::add_provider`: the per-widget CSS hook GTK 4 still has.
     fn draw(_backend: &LinuxBackend, node: &backend_linux::LinuxNode, doc: &Doc) {
         let Some(view) = text_view(node) else { return };
@@ -124,6 +139,7 @@ impl Chips<LinuxBackend> for LinuxChips {
                 if let Some(anchor) = it.child_anchor() {
                     if anchor.widgets().iter().any(|w| w == label.upcast_ref::<gtk4::Widget>()) {
                         e.object_pressed(chars_to_utf16(&text, it.offset() as usize));
+                        backend_linux::newcore::schedule_flush();
                         gesture.set_state(gtk4::EventSequenceState::None);
                         return;
                     }

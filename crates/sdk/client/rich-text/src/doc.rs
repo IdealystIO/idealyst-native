@@ -321,6 +321,11 @@ impl Doc {
         a..b.max(a)
     }
 
+    /// The style of display unit `unit` (plain outside any run).
+    pub fn style_at(&self, unit: usize) -> TextStyle {
+        self.runs.iter().find(|(r, _)| r.start <= unit && unit < r.end).map_or_else(TextStyle::default, |(_, st)| *st)
+    }
+
     /// The styled stretches of the display text (Markdown mode), in order.
     pub fn runs(&self) -> &[(Range<usize>, TextStyle)] {
         &self.runs

@@ -79,6 +79,8 @@ pub(crate) struct Engine {
     last_format: RefCell<Option<Format>>,
     /// ⌘K: the app asks for a link, given the one the caret is in.
     on_link_request: RefCell<Option<Rc<dyn Fn(Option<String>)>>>,
+    /// Reads the platform clipboard's HTML, for a Markdown-mode paste.
+    html_reader: RefCell<Option<Rc<dyn Fn() -> Option<String>>>>,
 }
 
 /// One state the editor can go back to.
@@ -158,7 +160,32 @@ impl Engine {
             on_format: RefCell::new(None),
             last_format: RefCell::new(None),
             on_link_request: RefCell::new(None),
+            html_reader: RefCell::new(None),
         })
+    }
+
+    /// How this platform reads HTML off its clipboard (Markdown mode).
+    pub(crate) fn set_html_reader(&self, f: Rc<dyn Fn() -> Option<String>>) {
+        *self.html_reader.borrow_mut() = Some(f);
+    }
+
+    /// Cmd/Ctrl+V in Markdown mode: when the clipboard holds HTML, insert
+    /// it as Markdown (one undo step) and take the key. `false` leaves the
+    /// paste to the widget (plain text).
+    pub(crate) fn paste_html(&self) -> bool {
+        if !self.markdown {
+            return false;
+        }
+        let reader = self.html_reader.borrow().clone();
+        let Some(html) = reader.and_then(|r| r()) else { return false };
+        let md = crate::html::html_to_markdown(&html);
+        if md.is_empty() {
+            return false;
+        }
+        let Some(n) = self.native() else { return false };
+        self.mark_atomic();
+        n.insert_text(&md);
+        true
     }
 
     pub(crate) fn is_markdown(&self) -> bool {
@@ -360,7 +387,17 @@ impl Engine {
         };
         self.record(before, &edit, took_object);
         let source_caret = edit.replaced.start + edit.inserted.len();
-        let redraw = next.display_units() != units.as_slice();
+        let mut redraw = next.display_units() != units.as_slice();
+        if self.markdown && !redraw && !edit.inserted.is_empty() {
+            // The widget gave the typed text the style of the text before
+            // it (typing after a bold word looks bold). When the Markdown
+            // says otherwise, the widget is redrawn with the real styles.
+            let at = next.source_to_display(edit.replaced.start, crate::doc::Bias::After);
+            let inherited = if at == 0 { Default::default() } else { self.doc.borrow().style_at(at - 1) };
+            if next.style_at(at) != inherited {
+                redraw = true;
+            }
+        }
         *self.doc.borrow_mut() = next;
         if redraw {
             // A pasted OBJECT_CHAR was dropped, or (Markdown) the typing
@@ -1207,6 +1244,25 @@ mod tests {
         r.native.sel.set((len - 4, len - 4));
         assert!(r.engine.backspace(), "taken: the caret is at the item's text");
         assert_eq!(r.source(), "1. a\n\n   item");
+    }
+
+    /// A widget gives typed text the style of the text before it; when the
+    /// Markdown says the new text is styled otherwise (typed after a bold
+    /// word, so outside the bold), the widget is redrawn with the real
+    /// styles. Typing inside a run that keeps its style is not redrawn.
+    #[test]
+    fn typing_where_the_style_changes_redraws_the_widget() {
+        let (r, _) = md_rig("a **bc**");
+        r.native.sel.set((4, 4));
+        let before = r.native.renders.get();
+        r.native.type_text("d");
+        assert_eq!(r.source(), "a **bc**d");
+        assert_eq!(r.native.renders.get(), before + 1, "after the bold word: redrawn plain");
+        r.native.sel.set((3, 3));
+        let before = r.native.renders.get();
+        r.native.type_text("x");
+        assert_eq!(r.source(), "a **bxc**d");
+        assert_eq!(r.native.renders.get(), before, "inside the bold word: nothing to redraw");
     }
 
     #[test]

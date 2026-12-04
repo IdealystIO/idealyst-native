@@ -61,6 +61,23 @@ impl TextStyle {
     }
 }
 
+/// How every backend draws Markdown mode, so the look is one look: a
+/// heading's size over the editor's text, by level (H1 first).
+pub const HEADING_SCALE: [f32; 6] = [1.6, 1.35, 1.15, 1.0, 1.0, 1.0];
+/// Code (inline and blocks) in the system monospace, this much of the text
+/// size: monospace reads larger than proportional type at one size.
+pub const CODE_SCALE: f32 = 0.9;
+/// The opacity of quiet markup (a bullet, a fence, a quote bar).
+pub const MUTED_ALPHA: f32 = 0.5;
+/// The opacity of quoted text.
+pub const QUOTE_ALPHA: f32 = 0.75;
+/// The tint behind inline code and code blocks: mid gray at this opacity,
+/// which reads on light and dark grounds alike.
+pub const CODE_TINT_ALPHA: f32 = 0.15;
+pub const CODE_BLOCK_TINT_ALPHA: f32 = 0.1;
+/// The link color where the platform has none of its own (the web).
+pub const LINK_COLOR: &str = "#2563eb";
+
 /// An inline mark a selection can carry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Mark {
