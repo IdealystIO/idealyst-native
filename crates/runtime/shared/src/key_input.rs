@@ -38,6 +38,15 @@
 //! - **No stuck keys** — on [`KeyboardSink::focus_lost`] (window blur) the
 //!   dispatcher synthesizes a [`KeyPhase::Up`] for every held key, because
 //!   no platform delivers the real releases to an unfocused window.
+//! - **No keys stuck under ⌘** — a key pressed while Meta (⌘ / Win /
+//!   Super) is held is released by the first event that reports Meta up
+//!   (`meta: false`, which the Meta key's own release is), with a
+//!   synthesized [`KeyPhase::Up`] ahead of that event. macOS browsers
+//!   never send the `keyup` of a key released while ⌘ is down, so without
+//!   this a ⌘Z leaves `KeyZ` held and every later ⌘Z arrives as a repeat
+//!   (`is_press()` false). Modifier keys are left alone: their releases
+//!   always arrive. A key still physically held after Meta comes up is
+//!   released early; its next auto-repeat comes back as a fresh press.
 //! - **Batched writes** — each event runs listeners inside one reactive
 //!   cycle, so a listener that sets several signals notifies once.
 //!
@@ -242,9 +251,10 @@ fn dispatch(raw: &AppKeyEvent) -> KeyOutcome {
         crate::user_activity::report();
     }
     let mut event = raw.clone();
-    let listeners = STATE.with(|s| {
+    let (stranded, listeners) = STATE.with(|s| {
         let mut s = s.borrow_mut();
         let id = track_id(&event);
+        let stranded = if event.meta { Vec::new() } else { take_meta_chorded(&mut s.pressed, &id) };
         match event.phase {
             KeyPhase::Down => {
                 if s.pressed.contains_key(&id) {
@@ -259,11 +269,35 @@ fn dispatch(raw: &AppKeyEvent) -> KeyOutcome {
             }
         }
         s.dispatch_depth += 1;
-        snapshot(&s)
+        (stranded, snapshot(&s))
     });
+    for down in stranded {
+        run_listeners(&listeners, &AppKeyEvent::up(down.key, down.code));
+    }
     let outcome = run_listeners(&listeners, &event);
     end_dispatch();
     outcome
+}
+
+/// Remove and return the held keys (other than `except`) that went down
+/// while Meta was held: an event reporting Meta up means their releases
+/// may never come. See "No keys stuck under ⌘" in the module docs.
+fn take_meta_chorded(pressed: &mut BTreeMap<String, AppKeyEvent>, except: &str) -> Vec<AppKeyEvent> {
+    let ids: Vec<String> = pressed
+        .iter()
+        .filter(|(id, down)| down.meta && id.as_str() != except && !is_modifier_key(&down.key))
+        .map(|(id, _)| id.clone())
+        .collect();
+    ids.into_iter().filter_map(|id| pressed.remove(&id)).collect()
+}
+
+/// A modifier's own key (by Web `KeyboardEvent.key`). Platforms report
+/// modifier releases even while ⌘ is held.
+fn is_modifier_key(key: &str) -> bool {
+    matches!(
+        key,
+        "Shift" | "Control" | "Alt" | "AltGraph" | "Meta" | "OS" | "Super" | "Hyper" | "CapsLock" | "Fn" | "FnLock"
+    )
 }
 
 /// [`KeyboardSink::focus_lost`]: synthesize an `Up` for every held key.
@@ -522,6 +556,62 @@ mod tests {
         assert_eq!(ups.len(), 2);
         assert!(ups.iter().all(|e| !e.shift && !e.repeat));
         assert!(ups.iter().any(|e| e.code == "KeyD" && e.key == "D"));
+    }
+
+    fn with_meta(mut e: AppKeyEvent) -> AppKeyEvent {
+        e.meta = true;
+        e
+    }
+
+    /// Regression (#104): macOS browsers send no `keyup` for a key released
+    /// while ⌘ is held. ⌘Z left `KeyZ` held, so every later ⌘Z was a
+    /// repeat and an `on_key` shortcut gated on `is_press()` fired once per
+    /// page load. ⌘ coming up must release the keys pressed under it.
+    #[test]
+    fn regression_keys_released_under_meta_do_not_stay_held() {
+        let host = wire();
+        let (log, f) = recorder();
+        let _l = add_listener(f);
+        for _ in 0..2 {
+            send(&host, with_meta(AppKeyEvent::down("Meta", "MetaLeft")));
+            send(&host, with_meta(AppKeyEvent::down("z", "KeyZ")));
+            // The browser drops KeyZ's keyup; only Meta's arrives.
+            send(&host, AppKeyEvent::up("Meta", "MetaLeft"));
+            assert!(keys_down().is_empty(), "⌘ up must release the key pressed under it");
+        }
+        let log = log.borrow();
+        let presses = log.iter().filter(|e| e.code == "KeyZ" && e.is_press()).count();
+        assert_eq!(presses, 2, "the second ⌘Z must be a fresh press, not a repeat");
+        let order: Vec<(&str, KeyPhase)> = log.iter().take(4).map(|e| (e.code.as_str(), e.phase)).collect();
+        assert_eq!(
+            order,
+            vec![
+                ("MetaLeft", KeyPhase::Down),
+                ("KeyZ", KeyPhase::Down),
+                ("KeyZ", KeyPhase::Up),
+                ("MetaLeft", KeyPhase::Up),
+            ],
+            "the synthesized release comes before the event that reported ⌘ up"
+        );
+    }
+
+    /// Keys pressed without ⌘, and modifiers pressed under it, keep their
+    /// own releases; a key whose real release arrives under ⌘ is released
+    /// once.
+    #[test]
+    fn meta_release_leaves_unchorded_keys_and_modifiers_held() {
+        let host = wire();
+        let (log, f) = recorder();
+        let _l = add_listener(f);
+        send(&host, AppKeyEvent::down("w", "KeyW"));
+        send(&host, with_meta(AppKeyEvent::down("Meta", "MetaLeft")));
+        send(&host, with_meta(AppKeyEvent::down("Shift", "ShiftLeft")));
+        send(&host, with_meta(AppKeyEvent::down("k", "KeyK")));
+        send(&host, with_meta(AppKeyEvent::up("k", "KeyK")));
+        send(&host, AppKeyEvent::up("Meta", "MetaLeft"));
+        assert_eq!(keys_down(), vec!["KeyW".to_string(), "ShiftLeft".to_string()]);
+        let k_ups = log.borrow().iter().filter(|e| e.code == "KeyK" && e.phase == KeyPhase::Up).count();
+        assert_eq!(k_ups, 1);
     }
 
     #[test]

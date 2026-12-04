@@ -4376,6 +4376,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A ⌘ shortcut fires every time, not once per page load, on a Mac browser**
+  (`runtime-shared` patch). macOS browsers send no `keyup` for a key released while ⌘ is held,
+  so after ⌘Z the app-level key dispatcher kept `KeyZ` held and marked every later ⌘Z
+  `repeat: true`; an `on_key` shortcut checking `is_press()` fired once until the window lost
+  focus. The first event that reports Meta up (the Meta key's own release) now releases every
+  key pressed while Meta was held, with a synthesized `Up` before that event. Modifier keys keep
+  their own releases. On every backend, a key still physically held after ⌘ comes up is
+  released early and its next auto-repeat arrives as a fresh press.
+
 - **An open menu no longer makes page scrolling wait on the main thread** (`runtime-shared`,
   `runtime-vocabulary`, `backend-web`, `idea-ui`, `dnd`; minor, additive). Any app-level pointer
   listener installed the web source's `wheel` listener non-passive, so Chrome held every wheel

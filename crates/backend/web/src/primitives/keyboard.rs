@@ -44,6 +44,9 @@ pub(crate) fn app_key_event_from(ke: &web_glue::dom::KeyboardEvent, phase: KeyPh
 /// listener that reports focus loss. The blur matters for games: switch
 /// tabs or alt-tab while holding a key and the browser never sends that
 /// key's `keyup` to this page, so without it the key would stay "held".
+/// macOS browsers likewise send no `keyup` for a key released while ⌘ is
+/// down; the dispatcher (`runtime_shared::key_input`) releases those when
+/// an event reports `metaKey` false, so this source only copies `metaKey`.
 /// Replacing removes the prior listeners first; `None` removes + drops them.
 pub(crate) fn install_keyboard_sink(b: &mut WebBackend, sink: Option<KeyboardSink>) {
     // Tear down any existing listeners (each `Listener` detaches as it drops).
