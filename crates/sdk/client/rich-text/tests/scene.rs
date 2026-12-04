@@ -95,3 +95,41 @@ fn a_host_without_styles_shows_markdown_as_text() {
     h.flush();
     assert_eq!(h.world.enter(|| src.get()), "x**bold** and _it_");
 }
+
+/// LumiTask #428: the editor never claimed `text_entry_focused()`, so an
+/// app's bare-key shortcuts (Enter opening a row, Space ticking it) took
+/// the keys typed into it. It claims it while focused, whether or not the
+/// author listens to its focus, and lets go when it leaves.
+#[test]
+fn regression_the_editor_counts_as_a_text_entry_while_focused() {
+    let h = Harness::with_registry(|r| rich_text::register(r));
+    h.record_all();
+    let src = h.world.enter(|| signal(String::from("notes")));
+    let heard: Rc<RefCell<Vec<bool>>> = Rc::default();
+    let seen = heard.clone();
+    let element = rich_text_editor(src, move |v| src.set(v))
+        .markdown()
+        .on_focus_change(move |f| seen.borrow_mut().push(f))
+        .into_element();
+    let mounted = h.mount(element);
+    let node = text_area_node(&h);
+    let focus = h
+        .shared
+        .focus_handlers
+        .borrow()
+        .iter()
+        .find(|(n, _)| *n == node)
+        .map(|(_, f)| f.clone())
+        .expect("the editor watches its focus");
+    assert!(!runtime_shared::focus::text_entry_focused());
+    h.world.enter(|| focus(true));
+    assert!(runtime_shared::focus::text_entry_focused(), "focused: shortcuts stand down");
+    h.world.enter(|| focus(false));
+    assert!(!runtime_shared::focus::text_entry_focused());
+    assert_eq!(*heard.borrow(), vec![true, false], "the author still hears it");
+    // Removed while focused, with no blur: the claim goes with it.
+    h.world.enter(|| focus(true));
+    drop(mounted);
+    h.flush();
+    assert!(!runtime_shared::focus::text_entry_focused());
+}

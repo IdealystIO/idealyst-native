@@ -61,17 +61,24 @@ web_glue::import! {
         // The display text the DOM holds. A <br> or block the browser added
         // reads as a line break, so the text stays right even before the
         // engine redraws it.
+        //
+        // A <br> with nothing after it is the placeholder the browser keeps
+        // in a line it emptied (Backspace over a last line's text), not a
+        // line break: the editor's own breaks are `\\n` text. Counted only
+        // once text follows it.
         const serialize = () => {
-            let out = '';
+            let out = '', brs = 0;
+            const flush = () => { out += '\\n'.repeat(brs); brs = 0; };
             const walk = (n) => {
                 for (const c of n.childNodes) {
-                    if (c.nodeType === 3) out += c.data;
-                    else if (isChip(c)) out += '\\uFFFC';
-                    else if (isAtom(c)) out += c.textContent;
+                    if (c.nodeType === 3) { if (c.data.length) { flush(); out += c.data; } }
+                    else if (isChip(c)) { flush(); out += '\\uFFFC'; }
+                    else if (isAtom(c)) { flush(); out += c.textContent; }
                     else if (isTail(c)) {}
-                    else if (c.nodeName === 'BR') out += '\\n';
+                    else if (c.nodeName === 'BR') brs += 1;
                     else {
                         const block = c.nodeName === 'DIV' || c.nodeName === 'P';
+                        if (block) flush();
                         if (block && out.length && !out.endsWith('\\n')) out += '\\n';
                         walk(c);
                     }
@@ -152,7 +159,27 @@ web_glue::import! {
             s.removeAllRanges(); s.addRange(r);
         };
         const empty = () => { if (serialize().length) delete e.dataset.empty; else e.dataset.empty = ''; };
-        const changed = () => { empty(); cb.change(serialize()); };
+        // An editable box shows an empty last line, and takes the caret
+        // there, only after a <br>. The redraw puts one at the end of text
+        // that ends in a line break; an edit must too, since the editor
+        // redraws only when the look changes: Enter at the end of the text
+        // left the caret on the line above, and the next words with it.
+        // The browser's placeholder <br> at the end (see `serialize`) does
+        // the same job, so it becomes the tail rather than gaining a second
+        // one, and goes once the line it held has text again.
+        const tail = () => {
+            const lc = e.lastChild, text = serialize();
+            const br = !!lc && lc.nodeName === 'BR';
+            if (text.endsWith('\\n') || !text.length) {
+                if (br) lc.dataset.rteTail = '';
+                else {
+                    const t = document.createElement('br');
+                    t.dataset.rteTail = '';
+                    e.appendChild(t);
+                }
+            } else if (br) lc.remove();
+        };
+        const changed = () => { tail(); empty(); cb.change(serialize()); };
         // Replace the selection with `text` in the DOM and report it.
         const insert = (text) => {
             const s = window.getSelection();
@@ -585,12 +612,8 @@ pub(crate) fn mount(
         .into_owned_by(owner)
     });
     let on_focus = {
-        let f = prim.on_focus_change.clone().map(flushing1);
-        Closure::new(move |v: JsValue| {
-            if let Some(f) = &f {
-                f(v.as_bool().unwrap_or(false));
-            }
-        })
+        let f = crate::text_entry_focus(prim.on_focus_change.clone().map(flushing1));
+        Closure::new(move |v: JsValue| f(v.as_bool().unwrap_or(false)))
         .into_owned_by(owner)
     };
     let placeholder = prim.placeholder.clone().unwrap_or_default();
@@ -639,4 +662,80 @@ fn flushing1<A: 'static>(f: Rc<dyn Fn(A)>) -> Rc<dyn Fn(A)> {
         f(a);
         backend_web::newcore::schedule_flush();
     })
+}
+
+// Browser tests (wasm32 only). Run with plain cargo through the repo's
+// runner (`.cargo/config.toml`), not wasm-pack:
+//   cargo test -p rich-text --target wasm32-unknown-unknown --lib
+// with CHROMEDRIVER / SAFARIDRIVER set, or NO_HEADLESS=1 and a browser
+// opened on WASM_BINDGEN_TEST_ADDRESS.
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use runtime_vocabulary::glue::IntoElement;
+    use wasm_bindgen_test::*;
+
+    use super::str_abi;
+
+    wasm_bindgen_test_configure!(run_in_browser);
+
+    web_glue::import! {
+        fn js_test_mount_point() = "() => { document.getElementById('app')?.remove(); \
+            const d = document.createElement('div'); d.id = 'app'; document.body.appendChild(d); }";
+        // Focus the editor with the caret at the end of its text.
+        fn js_test_caret_at_end() = "() => { const e = document.querySelector('[data-rte]'); e.focus(); \
+            const r = document.createRange(); r.selectNodeContents(e); r.collapse(false); \
+            const s = getSelection(); s.removeAllRanges(); s.addRange(r); }";
+        // What Enter does: the browser's `beforeinput`, which the editor
+        // handles itself.
+        fn js_test_enter() = "() => { document.querySelector('[data-rte]').dispatchEvent(new InputEvent('beforeinput', \
+            { inputType: 'insertParagraph', cancelable: true, bubbles: true })); }";
+        // Typing, as the browser does it: at the caret, where the browser
+        // places it.
+        fn js_test_type(p: usize, l: usize) = "(p, l) => { document.execCommand('insertText', false, G.str(p, l)); }";
+        fn js_test_backspace() = "() => { document.execCommand('delete', false); }";
+    }
+
+    fn type_text(s: &str) {
+        let (p, l) = str_abi(s);
+        unsafe { js_test_type(p, l) };
+    }
+
+    /// LumiTask #429: Enter at the end of the text inserted the line break,
+    /// but with no line after it to hold the caret, the browser put the
+    /// caret back before it and the next words joined the line above —
+    /// "after", Enter, "paused" gave `afterpaused\n`. The editor now keeps
+    /// a trailing `<br>` after every edit that ends the text in a break.
+    #[wasm_bindgen_test]
+    fn regression_enter_at_the_end_puts_the_caret_on_the_new_line() {
+        unsafe { js_test_mount_point() };
+        let value: Rc<RefCell<String>> = Rc::default();
+        let seen = value.clone();
+        backend_web::newcore::start_in("#app", crate::register, move || {
+            let seen = seen.clone();
+            let src = runtime_world::signal(String::new());
+            crate::rich_text_editor(src, move |v| {
+                *seen.borrow_mut() = v.clone();
+                src.set(v);
+            })
+            .markdown()
+            .into_element()
+        });
+        unsafe { js_test_caret_at_end() };
+        for word in ["after", "paused", "third", "fourth"] {
+            type_text(word);
+            unsafe { js_test_enter() };
+        }
+        type_text("end");
+        assert_eq!(*value.borrow(), "after\npaused\nthird\nfourth\nend");
+        // Emptying the last line leaves the browser's placeholder <br> in
+        // it, which is not a line break: typing again ends the text there.
+        for _ in 0.."end".len() {
+            unsafe { js_test_backspace() };
+        }
+        type_text("fin");
+        assert_eq!(*value.borrow(), "after\npaused\nthird\nfourth\nfin");
+    }
 }

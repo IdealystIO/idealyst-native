@@ -515,6 +515,27 @@ impl<H: TextInputOps + 'static, C: Chips<H>> NativeEditor for TextAreaNative<H, 
     }
 }
 
+/// The editor's share of `text_entry_focused()`, fed by its focus reports
+/// before the author's `on_focus_change` hears them — so an app's bare-key
+/// shortcuts stand down while the editor is typed in, as they do for a
+/// `text_input` or `text_area`. The claim is released when the editor's
+/// node leaves (`on_owned_drop`, its own lifetime): a toolkit need not
+/// blur an editor it removes, and the app must not go on believing
+/// something is being typed into.
+pub(crate) fn text_entry_focus(then: Option<Rc<dyn Fn(bool)>>) -> Rc<dyn Fn(bool)> {
+    let entry = Rc::new(runtime_shared::focus::TextEntryFocus::new());
+    {
+        let entry = entry.clone();
+        runtime_world::on_owned_drop(move || entry.set(false));
+    }
+    Rc::new(move |focused: bool| {
+        entry.set(focused);
+        if let Some(then) = then.as_ref() {
+            then(focused);
+        }
+    })
+}
+
 /// Mount the editor on the backend's own `text_area` widget: its focus,
 /// keys, IME, autosize and selection calls come with it, and `C` turns it
 /// into the rich editor.
@@ -581,9 +602,9 @@ where
         handle,
         chips: std::marker::PhantomData,
     }));
-    if let Some(f) = prim.on_focus_change.clone() {
-        C::watch_focus(&backend, &node, f);
-    }
+    // Always watched: the editor is a text entry (`text_entry_focused`)
+    // whether or not the author listens.
+    C::watch_focus(&backend, &node, text_entry_focus(prim.on_focus_change.clone()));
     bind_source(&engine, prim);
     fill_history(&engine, prim);
     fill_formatting(&engine, prim);

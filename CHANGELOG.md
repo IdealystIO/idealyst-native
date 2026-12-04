@@ -4402,6 +4402,18 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **The rich-text editor counts as a text entry** (`rich-text` patch). `text_entry_focused()`
+  stayed `false` while the editor had focus, so an app's bare-key shortcuts (Enter opening a
+  row, Space ticking it) took the keys typed into it. The editor now claims it while focused on
+  every backend, whether or not the app listens to `on_focus_change`, and lets go when it is
+  removed.
+
+- **Enter at the end of the rich-text editor's text puts the caret on the new line** (`rich-text`
+  patch, web). The line break went in, but with no line after it to hold the caret, the browser
+  put the caret back before it, so the next words joined the line above, about every other
+  Enter. A line the reader empties with Backspace also no longer leaves a line break at the end
+  of the value: the `<br>` the browser keeps in that line is not read as one.
+
 - **A text area reports focus changes on macOS** (`backend-macos` patch).
   `TextInputOps::set_text_input_focus_handler` on a `text_area` node did nothing: it reached only
   a text field's cell. It now also reaches the text area's own text view, whose first-responder

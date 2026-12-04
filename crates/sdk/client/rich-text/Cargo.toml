@@ -54,6 +54,9 @@ objc2-foundation = { version = "0.2", features = ["NSString", "NSRange", "NSGeom
 objc2 = "0.5"
 objc2-foundation = { version = "0.2", features = ["NSString", "NSRange", "NSGeometry"] }
 
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "0.3"
+
 # Real-AppKit test of the chips (`tests/macos_chips.rs`). Main-thread only.
 [[test]]
 name = "macos_chips"

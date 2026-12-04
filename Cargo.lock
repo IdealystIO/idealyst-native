@@ -10876,6 +10876,7 @@ dependencies = [
  "runtime-shared",
  "runtime-vocabulary",
  "runtime-world",
+ "wasm-bindgen-test",
  "web-glue",
 ]
 
