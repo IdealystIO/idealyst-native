@@ -158,6 +158,7 @@ pub(crate) fn register(
                 std::rc::Rc::new(move |_x: f32, _y: f32| {
                     crate::imp::with_backend(|b| tick_scroll_view(b, scroll_key));
                 }),
+                crate::deferred_policy::Liveness::new(),
             );
             let center: *mut objc2::runtime::AnyObject =
                 unsafe { msg_send![objc2::class!(NSNotificationCenter), defaultCenter] };

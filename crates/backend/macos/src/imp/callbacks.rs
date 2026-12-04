@@ -17,6 +17,14 @@ use objc2_foundation::{MainThreadMarker, NSObject};
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use crate::deferred_policy::{defer_while, Liveness};
+
+/// Queue `f` for the next turn, to run only while `live` holds — see
+/// `deferred_policy`.
+fn next_turn_while(live: &Rc<std::cell::Cell<bool>>, f: impl FnOnce() + 'static) {
+    defer_while(live, |turn| runtime_shared::schedule_microtask(turn), f);
+}
+
 // =========================================================================
 // CallbackTarget — fires a `Fn()` from `-(IBAction)invoke:(id)sender`.
 // Used for NSButton clicks.
@@ -320,6 +328,8 @@ impl SelectionObserverTarget {
 
 pub(crate) struct ScrollObserverTargetIvars {
     pub(crate) callback: RefCell<Option<Rc<dyn Fn(f32, f32)>>>,
+    /// Cleared on removal: gates the turns the callback deferred.
+    pub(crate) live: Liveness,
 }
 
 declare_class!(
@@ -362,10 +372,12 @@ impl ScrollObserverTarget {
     pub(crate) fn new(
         mtm: MainThreadMarker,
         callback: Rc<dyn Fn(f32, f32)>,
+        live: Liveness,
     ) -> Retained<Self> {
         let this = mtm.alloc::<Self>();
         let this = this.set_ivars(ScrollObserverTargetIvars {
             callback: RefCell::new(Some(callback)),
+            live,
         });
         unsafe { msg_send_id![super(this), init] }
     }
@@ -394,11 +406,13 @@ pub(crate) fn install_scroll_observer(
     scroll_view: &objc2_app_kit::NSView,
     callback: Rc<dyn Fn(f32, f32)>,
 ) -> Option<Retained<NSObject>> {
+    let live = Liveness::new();
+    let token = live.token();
     let deferred: Rc<dyn Fn(f32, f32)> = Rc::new(move |x, y| {
         let cb = callback.clone();
-        runtime_shared::schedule_microtask(move || cb(x, y));
+        next_turn_while(&token, move || cb(x, y));
     });
-    let target = ScrollObserverTarget::new(mtm, deferred);
+    let target = ScrollObserverTarget::new(mtm, deferred, live);
 
     let clip_view: *mut objc2::runtime::AnyObject =
         unsafe { msg_send![scroll_view, contentView] };
@@ -451,6 +465,7 @@ pub(crate) fn install_clip_frame_observer(
 
 pub(crate) struct NotificationTargetIvars {
     callback: Rc<dyn Fn()>,
+    live: Liveness,
 }
 
 declare_class!(
@@ -483,6 +498,7 @@ declare_class!(
 
 pub(crate) struct KeyValueTargetIvars {
     callback: Rc<dyn Fn()>,
+    live: Liveness,
 }
 
 declare_class!(
@@ -528,6 +544,7 @@ pub(crate) struct KeyValueObservation {
 
 impl Drop for KeyValueObservation {
     fn drop(&mut self) {
+        self.target.ivars().live.retire();
         let _: () = unsafe {
             msg_send![&*self.object, removeObserver: &*self.target, forKeyPath: &*self.key_path]
         };
@@ -544,12 +561,14 @@ pub(crate) fn observe_key_path(
     callback: Rc<dyn Fn()>,
 ) -> Option<KeyValueObservation> {
     let object = unsafe { Retained::retain(object) }?;
+    let live = Liveness::new();
+    let token = live.token();
     let deferred: Rc<dyn Fn()> = Rc::new(move || {
         let cb = callback.clone();
-        runtime_shared::schedule_microtask(move || cb());
+        next_turn_while(&token, move || cb());
     });
     let this = mtm.alloc::<KeyValueTarget>();
-    let this = this.set_ivars(KeyValueTargetIvars { callback: deferred });
+    let this = this.set_ivars(KeyValueTargetIvars { callback: deferred, live });
     let target: Retained<KeyValueTarget> = unsafe { msg_send_id![super(this), init] };
     let key_path = objc2_foundation::NSString::from_str(key_path);
     let nil: *mut std::ffi::c_void = std::ptr::null_mut();
@@ -593,12 +612,14 @@ pub(crate) fn observe_notification_on(
     object: *mut objc2::runtime::AnyObject,
     callback: Rc<dyn Fn()>,
 ) -> Retained<NSObject> {
+    let live = Liveness::new();
+    let token = live.token();
     let deferred: Rc<dyn Fn()> = Rc::new(move || {
         let cb = callback.clone();
-        runtime_shared::schedule_microtask(move || cb());
+        next_turn_while(&token, move || cb());
     });
     let this = mtm.alloc::<NotificationTarget>();
-    let this = this.set_ivars(NotificationTargetIvars { callback: deferred });
+    let this = this.set_ivars(NotificationTargetIvars { callback: deferred, live });
     let target: Retained<NotificationTarget> = unsafe { msg_send_id![super(this), init] };
     let name: Retained<objc2_foundation::NSString> = objc2_foundation::NSString::from_str(name);
     let _: () = unsafe {
@@ -615,10 +636,26 @@ pub(crate) fn observe_notification_on(
 
 /// Undo [`install_clip_frame_observer`] (or any observer registered with
 /// the default center): no notification reaches `observer` afterwards.
+///
+/// A callback the observer already deferred to the next turn does not run
+/// either (`deferred_policy`): the component it reports to may be gone.
 pub(crate) fn remove_observer(observer: &NSObject) {
     let center: *mut objc2::runtime::AnyObject =
         unsafe { msg_send![objc2::class!(NSNotificationCenter), defaultCenter] };
     let _: () = unsafe { msg_send![center, removeObserver: observer] };
+    retire(observer);
+}
+
+/// Clear an observer target's [`Liveness`], whichever of ours it is.
+fn retire(observer: &NSObject) {
+    let ptr = observer as *const NSObject;
+    if observer.is_kind_of::<NotificationTarget>() {
+        unsafe { &*(ptr as *const NotificationTarget) }.ivars().live.retire();
+    } else if observer.is_kind_of::<ScrollObserverTarget>() {
+        unsafe { &*(ptr as *const ScrollObserverTarget) }.ivars().live.retire();
+    } else if observer.is_kind_of::<EndReachObserverTarget>() {
+        unsafe { &*(ptr as *const EndReachObserverTarget) }.ivars().live.retire();
+    }
 }
 
 // =========================================================================
@@ -646,6 +683,8 @@ pub(crate) struct EndReachObserverTargetIvars {
     pub(crate) horizontal: bool,
     pub(crate) reach: RefCell<runtime_shared::primitives::scroll_view::EndReach>,
     pub(crate) on_end: Rc<dyn Fn()>,
+    /// Cleared on removal: gates the turn an arrival deferred.
+    pub(crate) live: Liveness,
 }
 
 declare_class!(
@@ -703,7 +742,7 @@ declare_class!(
                 // system while the scrolling caller may still hold an
                 // arena borrow.
                 let cb = iv.on_end.clone();
-                runtime_shared::schedule_microtask(move || cb());
+                next_turn_while(&iv.live.token(), move || cb());
             }
         }
     }
@@ -723,6 +762,7 @@ impl EndReachObserverTarget {
                 threshold,
             )),
             on_end,
+            live: Liveness::new(),
         });
         unsafe { msg_send_id![super(this), init] }
     }

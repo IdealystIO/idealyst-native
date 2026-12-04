@@ -37,6 +37,12 @@ mod portal_policy;
 // `transform_transition_policy` module.
 mod transform_transition_policy;
 
+// The gate on callbacks an AppKit observer defers a turn: they run only
+// while the observer is still registered (LumiTask #438). Un-gated so its
+// tests run from any host; the observers are macos-only.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod deferred_policy;
+
 // Pure translation behind the app-level pointer source (`imp/pointer.rs`):
 // NSEvent scalars → AppPointerEvent, wheel sign/units, the PreventDefault
 // swallow rule, the eaten-release reconcile, app visibility. Un-gated so

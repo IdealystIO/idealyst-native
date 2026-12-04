@@ -4402,6 +4402,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A virtualized `Table` no longer aborts a macOS app when it goes away mid-scroll**
+  (`backend-macos` patch). The AppKit observers behind `on_scroll`, scrollport and frame
+  reports, key-value changes and end-of-travel defer their callback a turn; removing the
+  observer stopped new notifications but not a turn already queued. A table rebuilt or left
+  while its scroll view settled then took a scrollport report after its scope was gone, and the
+  write to a disposed signal aborted the app (`stale-signal-handle`). A queued turn now runs
+  only while its observer is still registered.
+
 - **The rich-text editor counts as a text entry** (`rich-text` patch). `text_entry_focused()`
   stayed `false` while the editor had focus, so an app's bare-key shortcuts (Enter opening a
   row, Space ticking it) took the keys typed into it. The editor now claims it while focused on
