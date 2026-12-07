@@ -464,6 +464,15 @@ pub struct ModalProps {
     /// ```
     #[prop(static)]
     pub sheet_slide: Option<AnimatedValue<f32>>,
+    /// `true` (the default): the modal scrolls `content` when it is taller
+    /// than the surface. `false`: `content` fills the surface's column
+    /// unscrolled, for content that scrolls itself between its own pinned
+    /// rows (a walk with its own title and verbs). It then takes the
+    /// surface's capped height and must clamp itself: a column whose one
+    /// `scroll_view` has `min_height: 0`. A short one still hugs its
+    /// content on a card.
+    #[prop(static)]
+    pub scrolls: bool,
 }
 
 /// The modal body builder. A newtype over `Rc<dyn Fn() -> Element>` whose
@@ -520,6 +529,7 @@ impl Default for ModalProps {
             dismissable: Reactive::Static(true),
             width: Reactive::Static(DEFAULT_MODAL_WIDTH),
             sheet_slide: None,
+            scrolls: true,
             styles: Default::default(),
         }
     }
@@ -967,6 +977,20 @@ stylesheet! {
     }
 }
 
+/// The body of an unscrolled modal ([`ModalProps::scrolls`] `false`): it
+/// grows into the column and may shrink below its content
+/// (`min_height: 0`), so the content's own scroller is what gives way when
+/// the surface reaches its cap. The slot's `flex_shrink: 0` is right only
+/// inside a scroller.
+fn unscrolled_body_rules() -> StyleRules {
+    StyleRules {
+        flex_grow: Some(Tokenized::Literal(1.0)),
+        flex_shrink: Some(Tokenized::Literal(1.0)),
+        min_height: Some(Tokenized::Literal(Length::Px(0.0))),
+        ..Default::default()
+    }
+}
+
 /// Fullscreen flex container that centers the card over the backdrop.
 fn center_container_sheet() -> Rc<StyleSheet> {
     ModalCenterSheet::sheet()
@@ -1070,6 +1094,7 @@ pub fn Modal(props: ModalProps) -> Element {
     // per-open reads above: it moves the card but changes no structure.
     let top_offset = props.top_offset;
     let sheet_slide = props.sheet_slide;
+    let scrolls = props.scrolls;
     let styles = props.styles;
 
     // `presence` keeps the portal mounted through the EXIT window, then truly
@@ -1087,7 +1112,7 @@ pub fn Modal(props: ModalProps) -> Element {
         // `presence` builds its child untracked, so these reads take the
         // values current at this open without subscribing anything.
         move || build_overlay(
-            ModalParts { header: header.build(), content: (content.0)(), footer: footer.build() },
+            ModalParts { header: header.build(), content: (content.0)(), footer: footer.build(), scrolls },
             open.clone(),
             on_dismiss.clone(),
             on_backdrop_press.clone(),
@@ -1252,13 +1277,16 @@ struct ModalParts {
     header: Option<Element>,
     content: Element,
     footer: Option<Element>,
+    /// The content sits in the modal's scroller; `false` lays it in the
+    /// surface's column unscrolled ([`ModalProps::scrolls`]).
+    scrolls: bool,
 }
 
 impl ModalParts {
     /// Just a scrolling body, no fixed sections.
     #[cfg(test)]
     fn body(content: Element) -> Self {
-        Self { header: None, content, footer: None }
+        Self { header: None, content, footer: None, scrolls: true }
     }
 }
 
@@ -1316,53 +1344,66 @@ fn assemble_overlay(
     // blocks are view-wrapped by the macro). Wrap it in the padded, column body
     // view. Inter-item spacing is the content's own concern (wrap it in a
     // `Stack` for a gap); the body supplies padding + scroll behavior.
-    let ModalParts { header, content, footer } = parts;
-    let body = runtime_core::view(vec![content])
-        .with_style(ModalStyles::body().overridden(styles.body.as_ref()))
-        .into_element();
+    let ModalParts { header, content, footer, scrolls } = parts;
+    let body_look = ModalStyles::body().overridden(styles.body.as_ref());
+    let body = if scrolls {
+        runtime_core::view(vec![content]).with_style(body_look).into_element()
+    } else {
+        // Unscrolled, the body is the column's flexible middle: it takes
+        // the room the fixed sections leave and gives it to the content,
+        // which clamps its own scroller in it. Merged, not set: the inline
+        // layer already holds the app's `body` restyle.
+        let body_look = body_look.into_style_application();
+        runtime_core::view(vec![content])
+            .with_style(move || body_look.clone().with_inline_merged(unscrolled_body_rules()))
+            .into_element()
+    };
     // The scroller carries the viewport-derived height cap. It sizes to its
     // body's content (so a short modal hugs its content) until it hits
     // `max_height`, then `overflow:scroll` takes over. Reactive so the cap
     // tracks orientation / split-view resizes, mirroring the surface width.
     let viewport_for_scroll = viewport_size();
     let top_offset_for_scroll = top_offset.clone();
-    let scroller = runtime_core::primitives::scroll_view::scroll_view(vec![body])
-        // No spring when there is nothing to scroll.
-        //
-        // The framework turns `alwaysBounce*` on for every scroller it
-        // makes, so that a short PAGE still feels live. A modal is the
-        // other case: it is sized to its content and capped, so the
-        // usual state is content that fits — and a surface that
-        // rubber-bands under the finger says "this scrolls" when it
-        // does not. On a SHEET it says something worse, because a
-        // downward drag on a sheet is the gesture a reader expects to
-        // dismiss it: the bounce reads as that gesture failing.
-        //
-        // `bounces` itself is untouched, so a modal whose content is
-        // genuinely taller than the cap still springs at its ends the
-        // way everything else on the platform does.
-        .always_bounce(false)
-        .with_style(move || {
-            if fills_viewport(presentation) {
-                return StyleApplication::new(modal_scroll_fill_sheet());
-            }
-            // Cap to the SAFE height: subtract the top + bottom safe-area
-            // insets so a maximally-tall modal can't grow under the notch /
-            // Dynamic Island / home indicator (the centering container also
-            // pads by the insets — both are needed; see the overlay below).
-            let avail_h = modal_room(presentation, viewport_for_scroll.get().height);
-            // Same cap the surface uses, or the scroller would want to be
-            // taller than the frame that clips it and the overflow would be
-            // clipped instead of scrolled.
-            let max_h =
-                modal_max_height(presentation, avail_h, top_offset_for_scroll.get());
-            // Measured from the live viewport — continuous, so inline.
-            StyleApplication::new(modal_scroll_sheet()).with_inline(StyleRules {
-                max_height: Some(Tokenized::Literal(Length::Px(max_h))),
-                ..Default::default()
-            })
-        })
-        .into_element();
+    let scroll_style = move || {
+        if fills_viewport(presentation) {
+            return StyleApplication::new(modal_scroll_fill_sheet());
+        }
+        // Cap to the SAFE height: subtract the top + bottom safe-area
+        // insets so a maximally-tall modal can't grow under the notch /
+        // Dynamic Island / home indicator (the centering container also
+        // pads by the insets — both are needed; see the overlay below).
+        let avail_h = modal_room(presentation, viewport_for_scroll.get().height);
+        // Same cap the surface uses, or the scroller would want to be
+        // taller than the frame that clips it and the overflow would be
+        // clipped instead of scrolled.
+        let max_h = modal_max_height(presentation, avail_h, top_offset_for_scroll.get());
+        // Measured from the live viewport — continuous, so inline.
+        StyleApplication::new(modal_scroll_sheet())
+            .with_inline(StyleRules { max_height: Some(Tokenized::Literal(Length::Px(max_h))), ..Default::default() })
+    };
+    // Unscrolled, the same geometry without the scrolling.
+    let scroller = if !scrolls {
+        runtime_core::view(vec![body]).with_style(scroll_style).into_element()
+    } else {
+        runtime_core::primitives::scroll_view::scroll_view(vec![body])
+            // No spring when there is nothing to scroll.
+            //
+            // The framework turns `alwaysBounce*` on for every scroller it
+            // makes, so that a short PAGE still feels live. A modal is the
+            // other case: it is sized to its content and capped, so the
+            // usual state is content that fits — and a surface that
+            // rubber-bands under the finger says "this scrolls" when it
+            // does not. On a SHEET it says something worse, because a
+            // downward drag on a sheet is the gesture a reader expects to
+            // dismiss it: the bounce reads as that gesture failing.
+            //
+            // `bounces` itself is untouched, so a modal whose content is
+            // genuinely taller than the cap still springs at its ends the
+            // way everything else on the platform does.
+            .always_bounce(false)
+            .with_style(scroll_style)
+            .into_element()
+    };
 
     // The surface is a column of `[header?, scroller, footer?]`. The fixed
     // sections never shrink (their slots carry `flex_shrink: 0`); the
@@ -2205,6 +2246,7 @@ mod tests {
                 header: Some(runtime_core::text("title").into_element()),
                 content: runtime_core::text("form").into_element(),
                 footer: Some(runtime_core::text("save").into_element()),
+                scrolls: true,
             },
             Ref::new(),
             Ref::new(),
@@ -2267,6 +2309,80 @@ mod tests {
         });
     }
 
+    /// A modal told not to scroll lays its content in the surface's
+    /// column with no `scroll_view` anywhere, and its body may shrink below
+    /// its content: content with its own scroller (a walk with pinned
+    /// verbs) clamps that scroller to the surface's cap. A body that kept
+    /// the slot's `flex_shrink: 0` would push the content's verbs past the
+    /// card's foot. An app's restyle of the `body` slot survives (a bare
+    /// dialog zeroes its padding).
+    #[test]
+    fn an_unscrolled_modal_lays_its_content_in_the_surface_unscrolled() {
+        fn scrollers(node: Element) -> usize {
+            match classify(node) {
+                P::ScrollView { children, .. } => 1 + children.into_iter().map(scrollers).sum::<usize>(),
+                P::View { children, .. } | P::Pressable { children, .. } => {
+                    children.into_iter().map(scrollers).sum()
+                }
+                _ => 0,
+            }
+        }
+        with_test_world(|| {
+            install_idea_theme(light_theme());
+            for presentation in [ModalPresentation::Top, ModalPresentation::Sheet, ModalPresentation::FullScreen] {
+                let portal = assemble_overlay(
+                    ModalParts {
+                        header: None,
+                        content: runtime_core::text("walk").into_element(),
+                        footer: None,
+                        scrolls: false,
+                    },
+                    Ref::new(),
+                    Ref::new(),
+                    None,
+                    DEFAULT_MODAL_WIDTH,
+                    presentation,
+                    Reactive::Static(None),
+                    None,
+                    &ModalSlotStyles::default().body(StyleRules {
+                        padding_top: Some(Tokenized::Literal(Length::Px(0.0))),
+                        ..Default::default()
+                    }),
+                );
+                let mut kids = surface_children(portal);
+                assert_eq!(kids.len(), 1, "{presentation:?}: the surface holds the content's holder alone");
+                let holder = kids.pop().unwrap();
+                let body = match classify(holder) {
+                    P::View { mut children, .. } => children.remove(0),
+                    _ => panic!("{presentation:?}: the holder is a plain view, not a scroller"),
+                };
+                let rules = match classify(body) {
+                    P::View { style: Some(TStyle::AppFn(f)), children, .. } => {
+                        assert_eq!(
+                            children.into_iter().map(scrollers).sum::<usize>(),
+                            0,
+                            "{presentation:?}: nothing the modal adds scrolls"
+                        );
+                        resolve_style(&f())
+                    }
+                    _ => panic!("{presentation:?}: the body is a view styled per open"),
+                };
+                assert_eq!(rules.flex_shrink.as_ref().map(|t| *t.value()), Some(1.0), "{presentation:?}");
+                assert_eq!(rules.flex_grow.as_ref().map(|t| *t.value()), Some(1.0), "{presentation:?}");
+                assert_eq!(
+                    rules.min_height.as_ref().map(|t| format!("{:?}", t.value())),
+                    Some(format!("{:?}", Length::Px(0.0))),
+                    "{presentation:?}"
+                );
+                assert_eq!(
+                    rules.padding_top.as_ref().map(|t| format!("{:?}", t.value())),
+                    Some(format!("{:?}", Length::Px(0.0))),
+                    "{presentation:?}: the app's body restyle survives"
+                );
+            }
+        });
+    }
+
     /// Only the set section renders: a footer alone puts the scroller
     /// first, a header alone puts it last.
     #[test]
@@ -2278,6 +2394,7 @@ mod tests {
                         header: header.then(|| runtime_core::text("title").into_element()),
                         content: runtime_core::text("form").into_element(),
                         footer: footer.then(|| runtime_core::text("save").into_element()),
+                        scrolls: true,
                     },
                     Ref::new(),
                     Ref::new(),
