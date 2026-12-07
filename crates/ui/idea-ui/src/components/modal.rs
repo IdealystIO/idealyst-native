@@ -351,7 +351,9 @@ pub enum ModalPresentation {
     ///
     /// The soft keyboard SHRINKS it (a `Padding` keyboard avoider) instead
     /// of lifting it, so the header stays on screen and the footer sits on
-    /// the keyboard. It rises a little and fades in, and fades out where it
+    /// the keyboard. The strip the keyboard takes is painted in the
+    /// surface's background, so nothing of the page shows behind a
+    /// browser's translucent keyboard bar. It rises a little and fades in, and fades out where it
     /// stands. `width` and `top_offset` are ignored.
     ///
     /// The phone form of a long or multi-step form: a sheet capped at
@@ -983,6 +985,13 @@ stylesheet! {
     }
 }
 
+/// A full-screen avoider's paint: the surface's background (with any
+/// app restyle of the slot), so the padding it grows for the keyboard is
+/// the surface, not a hole onto the page.
+fn full_screen_avoider_rules(surface_look: &StyleApplication) -> StyleRules {
+    StyleRules { background: runtime_core::resolve_style(surface_look).background.clone(), ..Default::default() }
+}
+
 /// A full-screen surface's viewport-derived rules: fill the column, square
 /// and borderless, the safe-area insets as padding. The bottom inset
 /// collapses under the keyboard (there is no home indicator to clear
@@ -1485,14 +1494,26 @@ fn assemble_overlay(
     // Padded, the avoider's content area ends at the keyboard, the
     // scroller between header and footer gives up the height, and the
     // footer sits on the keyboard.
-    let (avoid, avoider_sheet) = if fills {
-        (runtime_core::KeyboardAvoidBehavior::Padding, card_avoider_fill_sheet())
+    //
+    // The padding the keyboard adds sits OUTSIDE the surface, so a
+    // full-screen avoider paints it in the surface's own background: on
+    // iOS Safari the measured keyboard includes the translucent accessory
+    // bar and URL pill above it, and an unpainted strip there shows the
+    // page under the modal (LumiTask #504). Painted, the surface reads as
+    // filling the whole screen while its content ends at the keyboard.
+    let (avoid, avoider_style) = if fills {
+        let surface_look = ModalStyles::surface().overridden(styles.surface.as_ref()).into_style_application();
+        (runtime_core::KeyboardAvoidBehavior::Padding, Some(surface_look))
     } else {
-        (runtime_core::KeyboardAvoidBehavior::Translate, card_avoider_sheet())
+        (runtime_core::KeyboardAvoidBehavior::Translate, None)
     };
     let card = runtime_core::keyboard_avoiding_view(vec![card])
         .behavior(avoid)
-        .with_style(StyleApplication::new(avoider_sheet))
+        .with_style(move || match &avoider_style {
+            Some(surface_look) => StyleApplication::new(card_avoider_fill_sheet())
+                .with_inline(full_screen_avoider_rules(surface_look)),
+            None => StyleApplication::new(card_avoider_sheet()),
+        })
         .into_element();
 
     // One fullscreen portal: backdrop (behind) + card as siblings in a
@@ -2852,6 +2873,52 @@ mod tests {
                 runtime_core::KeyboardAvoidBehavior::Padding,
                 "a full-screen surface ends at the keyboard; lifting it would push its header off screen"
             );
+        });
+    }
+
+    /// The avoider's resolved background, or `None` when it paints nothing.
+    fn avoider_background(portal: Element) -> Option<String> {
+        let mut portal_children = match classify(portal) {
+            P::Portal { children, .. } => children,
+            _ => panic!("Modal renders a portal"),
+        };
+        let mut layers = match classify(portal_children.remove(0)) {
+            P::View { children, .. } => children,
+            _ => panic!("portal child is the placement container"),
+        };
+        match classify(layers.remove(1)) {
+            P::View { keyboard_avoid: Some(_), style: Some(TStyle::App(app)), .. } => {
+                resolve_style(&app).background.as_ref().map(|t| format!("{:?}", t.resolve()))
+            }
+            P::View { keyboard_avoid: Some(_), style: Some(TStyle::AppFn(f)), .. } => {
+                resolve_style(&f()).background.as_ref().map(|t| format!("{:?}", t.resolve()))
+            }
+            P::View { keyboard_avoid: Some(_), .. } => None,
+            _ => panic!("card layer must be a keyboard_avoiding_view"),
+        }
+    }
+
+    /// LumiTask #504: on iOS Safari the measured keyboard includes the
+    /// translucent accessory bar and URL pill, and the `Padding` avoider
+    /// grows that strip OUTSIDE the surface. Unpainted, the page under the
+    /// modal showed through it. A full-screen avoider paints the surface's
+    /// own background; the others paint nothing, or a sheet's or card's
+    /// scrim beside it would go solid.
+    #[test]
+    fn regression_504_full_screen_paints_the_strip_above_the_keyboard() {
+        with_test_world(|| {
+            install_idea_theme(light_theme());
+            idea_theme::testing::commit();
+            let surface = resolve_style(&ModalStyles::surface().into_style_application()).background.as_ref().map(|t| format!("{:?}", t.resolve()));
+            assert!(surface.is_some(), "the surface slot has a background");
+            assert_eq!(
+                avoider_background(portal_for(ModalPresentation::FullScreen)),
+                surface,
+                "the keyboard's padding is painted as the surface, not left open onto the page"
+            );
+            for presentation in [ModalPresentation::Centered, ModalPresentation::Top, ModalPresentation::Sheet] {
+                assert_eq!(avoider_background(portal_for(presentation)), None, "{presentation:?} keeps its scrim visible");
+            }
         });
     }
 

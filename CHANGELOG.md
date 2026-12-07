@@ -4425,6 +4425,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A full-screen modal covers the strip above the keyboard in iOS Safari** (`idea-ui` patch).
+  `ModalPresentation::FullScreen` (and so `Dialog(phone = DialogPhone::FullScreen)`) shrinks its
+  content for the keyboard by padding the layer around the surface, and that padding was
+  unpainted: Safari's translucent keyboard bar and URL pill sit inside the keyboard's measured
+  height, so about 100 pt of the page under the modal showed through them. The padding now takes
+  the surface's background, with any app restyle of the `surface` slot, so the modal reads as
+  filling the screen while its content still ends at the keyboard.
+
 - **Removing a focused text field takes the keyboard with it on Android** (`backend-android-mobile`
   patch). A field unmounted while typed into (an inline cell editor that saved, a dialog that
   closed) left the soft keyboard up, serving nothing, and after a hardware or emulator key the
