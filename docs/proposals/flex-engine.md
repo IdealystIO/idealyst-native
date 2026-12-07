@@ -6,9 +6,11 @@ which wraps Taffy 0.16.0. This proposal reviews Taffy and how idealyst
 drives it, finds where the two fight, and proposes how idealyst can own
 its layout engine.
 
-> **Status: research and design only. No engine code is written.**
-> Nothing here is approved for building. The recommendation is in
-> [§7](#7-recommendation).
+> **Status: not adopted. Decided 2026-12-07: idealyst stays on Taffy for
+> now.** The engine design below is parked. The wrapper and backend costs
+> it found ([§4](#4-where-taffys-design-fights-idealyst), and option A in
+> [§6](#a-keep-taffy-upstream-and-fix-around-it)) are fixable on Taffy and
+> are the work to do instead.
 
 The web DOM backend lays out with the browser's CSS and does not link
 Taffy (`cargo tree` on `backend-web` and `runtime-core` shows neither
