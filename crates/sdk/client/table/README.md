@@ -134,11 +134,50 @@ styles an outer view around its grid, so the frame lands on the same node
 on every backend. To keep cell backgrounds inside rounded corners, give
 the frame `overflow: hidden`.
 
+## Rows from a reactive `for` or `if`
+
+A table's rows can come from a keyed `for` over a signal or an `if` /
+`match` that reads one, mixed with written rows:
+
+```rust
+ui! {
+    Table {
+        TableRow { TableCell(header = true) { text { "Name" } } }
+        for id in ids, key = id.clone() {
+            TableRow { TableCell { text { id.clone() } } }
+        }
+    }
+}
+```
+
+Such a region builds its rows after the table, so the table lowers each
+row as the region builds it, the way it lowered the written rows: on web
+a grid-column table (a `flex` or `max_width` column) makes the row
+`display: contents` and gives it and its cells their roles; on native the
+row becomes its cells, and every cell of a table with a region is placed
+by column only, its row left to grid auto-placement. A `ColSpan::Rest`
+cell in a region row spans the columns the table has.
+
+A row with a bound handle or a row style (`bind_row`, a style on the
+row) is placed on an explicit grid row, which a region's rows have none
+of, so a table that mixes the two panics at build with a message saying
+so. Rebuild the table when the list changes instead: read the signal in a
+`match` outside the table and write the rows with a plain `for`.
+
+A `for` over a range or a `Vec` (no signal) is written out at build like
+any other rows, cells too: `for c in 0..n { TableCell { … } }` inside a
+`TableRow` gives `n` cells.
+
 ## Registration
 
 `table::register(&mut registry)` is the one-line bootstrap call. On web it
-installs the four mount handlers (table, row, cell, footer section); on every native target it's a no-op
-(the grid lowering needs no handler).
+installs the nine mount handlers (table, row, cell, the head, body, foot
+and group sections, the frame and the cell clip); on every native target
+the table lowers to plain grid views and needs none.
+
+Forgetting it on web panics when the first table realizes, and the panic
+quotes the call to add: ``call `table::register(registry)` in the
+registration function the app passes at boot``.
 
 To ship those handlers in a lazy chunk instead, call `table::defer(&mut
 registry)` at boot and `table::register_from_chunk::<MyBackend>()` from

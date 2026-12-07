@@ -198,7 +198,9 @@ Every extension SDK (`webview`, `maps`, `svg`, `markdown`, `codeblock`,
 its payload handler. Registration is **mandatory on every target**: the scene
 registry has no fallback handler, so a payload with no handler is a panic at
 realize, not a placeholder. (This is deliberate — a missed `register` fails
-loud instead of rendering a silent grey box.)
+loud instead of rendering a silent grey box.) The table SDK's panic quotes the
+call to add: ``call `table::register(registry)` in the registration function
+the app passes at boot``.
 
 Call it from your crate's `register_scene_extensions` — the seam the
 CLI-generated wrapper invokes after `runtime_vocabulary::register_builtins`:

@@ -346,6 +346,49 @@
 //! moves the table there; `set_offset(0.0, 0.0)` before showing unrelated
 //! rows starts the next table at the top.
 //!
+//! # Rows from a signal
+//!
+//! Rows can come from a keyed `for` over a signal, or an `if` / `match`
+//! that reads one, among the written rows. Each row the region builds
+//! takes what a written row takes: the column model, `density`, the edge
+//! inset, `Plain`, per-table cell styles, frozen and pinned columns, a
+//! `ColSpan::Rest` span, `on_row_click` and `tone`.
+//!
+//! ```ignore
+//! ui! {
+//!     Table(density = TableDensity::Compact) {
+//!         TableRow { TableCell(header = true, flex = Some(1.0), text = Some("Session".into())) }
+//!         for id in ids, key = id.clone() {
+//!             TableRow(on_row_click = Some(open(id.clone()))) { TableCell(text = Some(id.clone())) }
+//!         }
+//!     }
+//! }
+//! ```
+//!
+//! What the table works out from its rows at build can't see rows built
+//! later, so these panic at build in a table with such a region:
+//! `selection`, `on_reorder`, `on_group_reorder`, `cells`, `empty`,
+//! `scroller`, and a row with `bind_to` (see the table SDK for why). For
+//! those, rebuild the table when the rows change: read the signal in a
+//! `match` outside the table and write the rows with a plain `for`, as in
+//! "Keeping the scroll position" above. Write an empty state as one more
+//! region: `if ids.get().is_empty() { TableRow { TableCell(span =
+//! ColSpan::Rest, text = Some(…)) } }`.
+//!
+//! A region's rows keep their own bottom divider: when a region holds the
+//! table's last row, that row keeps the hairline a written last row drops.
+//!
+//! A `for` over a `Vec` or a range (no signal) is written out at build,
+//! like rows typed one by one; that includes cells,
+//! `for c in cols { TableCell { … } }` inside a `TableRow`.
+//!
+//! # Registration
+//!
+//! On web the table lowers through the `table` SDK's scene handlers, so the
+//! app's boot registration calls `table::register(registry)`; forgetting it
+//! panics at the first table with a message quoting that call. Native
+//! targets lower to plain views and need nothing registered.
+//!
 //! # The current cell
 //!
 //! `Table(cells = Some(TableCells::new(current)))` gives the table a current
@@ -1207,6 +1250,22 @@ pub fn Table(mut props: TableProps) -> Element {
     for c in props.children {
         ChildList::append_to(c, &mut children);
     }
+    let mut children = runtime_core::expand_repeats(children);
+    // A reactive `for` / `if` among the rows builds its rows when it
+    // renders, after this body: every pass below that reads or stamps a
+    // row reaches those through `stamp_region_rows` (at the end). The
+    // features that number the rows the table is built with can't.
+    let regions = table::has_region(&children);
+    if regions {
+        assert_region_rows_supported(&[
+            ("on_reorder", props.on_reorder.is_some()),
+            ("on_group_reorder", props.on_group_reorder.is_some()),
+            ("selection", props.selection.is_some()),
+            ("cells", props.cells.is_some()),
+            ("empty", props.empty.is_some()),
+            ("scroller", props.scroller.is_some()),
+        ]);
+    }
 
     // What each row is, in visit order (`table::visit_rows` over the
     // children): the LEADING rows of head cells are the header; a
@@ -1380,10 +1439,10 @@ pub fn Table(mut props: TableProps) -> Element {
     let column_reorder = props
         .on_column_reorder
         .clone()
-        .map(|cb| column_reorder::ColumnReorder::new(&props.columns, cb));
+        .map(|cb| Rc::new(column_reorder::ColumnReorder::new(&props.columns, cb)));
     // The current cell keys cells by column, so it reads the column model.
     let col_keys: Vec<(ColumnId, Option<ColumnPin>)> = props.columns.iter().map(|c| (c.id.clone(), c.pinned)).collect();
-    let model = ColumnModel::new(props.columns, widths, lead_pin_width.clone());
+    let model = Rc::new(ColumnModel::new(props.columns, widths, lead_pin_width.clone()));
     // The leading children that become a `scroll_y` table's split head
     // (laid out in a grid of their own above the rows' scroller).
     let split_head = if props.scroll_y { split_head_children(&children, &kinds) } else { 0 };
@@ -1496,7 +1555,7 @@ pub fn Table(mut props: TableProps) -> Element {
     // `scroll_x` table is held to the scroller's visible width — the
     // band's cell spans the whole table, wider than the screen, so its
     // title would otherwise never truncate and run under its actions.
-    let band_viewport = (props.scroll_x && metas.iter().flatten().any(|m| m.band.is_some()))
+    let band_viewport = (props.scroll_x && (regions || metas.iter().flatten().any(|m| m.band.is_some())))
         .then(|| signal(None::<f32>));
     // The band's cell spans to the row's trailing edge, so its actions take
     // the trailing inset the rows' last cell takes — none when that cell is
@@ -1506,15 +1565,10 @@ pub fn Table(mut props: TableProps) -> Element {
     } else {
         side_inset(&props.inset_right, &props.inset_x)
     };
+    let band_lead_inset = lead.is_empty().then(|| side_inset(&props.inset_left, &props.inset_x));
     for meta in metas.iter().flatten() {
         if let Some(band) = &meta.band {
-            let mut lead_of = band.lead.borrow_mut();
-            lead_of.pin = lead_pin_width.clone();
-            lead_of.viewport = band_viewport;
-            if lead.is_empty() {
-                lead_of.inset = side_inset(&props.inset_left, &props.inset_x);
-            }
-            lead_of.trail_inset = band_trail_inset.clone();
+            configure_band_lead(band, &lead_pin_width, band_viewport, band_lead_inset.as_ref(), &band_trail_inset);
         }
     }
     let grip_on_hover = props.grip_on_hover;
@@ -1661,12 +1715,7 @@ pub fn Table(mut props: TableProps) -> Element {
             table::visit_rows(child, |row| {
                 let density =
                     metas.get(row_i).cloned().flatten().and_then(|m| m.density).unwrap_or(props.density);
-                if density != TableDensity::Standard {
-                    let arm = density.as_variant_str();
-                    table::visit_row_cells(row, |cell| {
-                        table::map_cell_application(cell, Rc::new(move |app| app.with("density", arm)));
-                    });
-                }
+                stamp_density(row, density);
                 row_i += 1;
             });
         }
@@ -1718,38 +1767,13 @@ pub fn Table(mut props: TableProps) -> Element {
     // viewport, not at the cell's content box).
     let inset_left = side_inset(&props.inset_left, &props.inset_x);
     let inset_right = side_inset(&props.inset_right, &props.inset_x);
-    let pads = |i: &Reactive<TableInset>| !matches!(i, Reactive::Static(TableInset::None));
-    if pads(&inset_left) || pads(&inset_right) {
-        for child in &children {
-            table::visit_rows(child, |row| {
-                let mut count = 0usize;
-                table::visit_row_cells(row, |_| count += 1);
-                let mut i = 0usize;
-                table::visit_row_cells(row, |cell| {
-                    let (first, last) = (i == 0, i + 1 == count);
-                    i += 1;
-                    let added = first && !lead.is_empty();
-                    if (!first && !last) || (is_icon_cell(cell) && !added) {
-                        return;
-                    }
-                    if first && pads(&inset_left) && !is_band_cell(cell) {
-                        apply_edge_inset(cell, &inset_left, InsetSide::Left);
-                    }
-                    if last && pads(&inset_right) && !is_band_cell(cell) {
-                        apply_edge_inset(cell, &inset_right, InsetSide::Right);
-                    }
-                });
-            });
-        }
+    for child in &children {
+        table::visit_rows(child, |row| stamp_edge_insets(row, &inset_left, &inset_right, lead.len()));
     }
     let plain = props.variant == TableVariant::Plain;
     if plain {
         for child in &children {
-            table::visit_rows(child, |row| {
-                table::visit_row_cells(row, |cell| {
-                    table::map_cell_application(cell, Rc::new(|app| app.with("variant", "plain")));
-                });
-            });
+            table::visit_rows(child, stamp_plain);
         }
     }
     // The table's `head_cell` / `body_cell` overrides are the default for
@@ -1759,15 +1783,14 @@ pub fn Table(mut props: TableProps) -> Element {
     // against the axes the table selected (density, plain, sticky header).
     let head_override = props.styles.head_cell.clone();
     let body_override = props.styles.body_cell.clone();
-    if head_override.is_some() || body_override.is_some() {
-        let layer: Rc<dyn Fn(StyleApplication) -> StyleApplication> =
-            Rc::new(move |app| layer_table_cell_override(app, head_override.as_ref(), body_override.as_ref()));
+    let cell_override: Option<Rc<dyn Fn(StyleApplication) -> StyleApplication>> =
+        (head_override.is_some() || body_override.is_some()).then(|| {
+            Rc::new(move |app| layer_table_cell_override(app, head_override.as_ref(), body_override.as_ref()))
+                as Rc<dyn Fn(StyleApplication) -> StyleApplication>
+        });
+    if let Some(layer) = &cell_override {
         for child in &children {
-            table::visit_rows(child, |row| {
-                table::visit_row_cells(row, |cell| {
-                    table::map_cell_application(cell, layer.clone());
-                });
-            });
+            table::visit_rows(child, |row| stamp_cell_override(row, layer));
         }
     }
     // A group's indented rows: the author's first cell (past the columns
@@ -1780,14 +1803,9 @@ pub fn Table(mut props: TableProps) -> Element {
             table::visit_rows(child, |row| {
                 let indent = metas.get(row_i).and_then(|m| m.as_ref()).and_then(|m| m.indent);
                 row_i += 1;
-                let Some(indent) = indent else { return };
-                let mut i = 0usize;
-                table::visit_row_cells(row, |cell| {
-                    if i == lead.len() {
-                        table::map_cell_style(cell, Rc::new(move |app| indent_first_cell(app, indent)));
-                    }
-                    i += 1;
-                });
+                if let Some(indent) = indent {
+                    stamp_indent(row, indent, lead.len());
+                }
             });
         }
     }
@@ -1827,35 +1845,14 @@ pub fn Table(mut props: TableProps) -> Element {
                 table::visit_rows(child, |row| {
                     let band = metas.get(row_i).and_then(|m| m.as_ref()).and_then(|m| m.band.clone());
                     row_i += 1;
-                    let Some(band) = band else { return };
-                    table::visit_row_cells(row, |cell| {
-                        if !is_band_cell(cell) {
-                            return;
-                        }
-                        if let Some(app) = table::cell_application(cell) {
-                            band.lead.borrow_mut().edges = Some(BandEdges {
-                                scroll: edges,
-                                left: frozen_left.clone(),
-                                right: frozen_right.clone(),
-                                cell: app,
-                            });
-                        }
-                    });
+                    if let Some(band) = band {
+                        stamp_band_edges(row, &band, edges, &frozen_left, &frozen_right);
+                    }
                 });
             }
         }
         for child in &children {
-            table::visit_rows(child, |row| {
-                table::visit_row_cells(row, |cell| {
-                    let watch = table::cell_application(cell).is_some_and(|app| {
-                        app.variants.0.contains_key("pinned")
-                            && app.variants.0.get("pin_edge").map(String::as_str) != Some("interior")
-                    });
-                    if watch {
-                        table::map_cell_style(cell, Rc::new(move |app| pin_edge(app, edges)));
-                    }
-                });
-            });
+            table::visit_rows(child, |row| stamp_pin_edges(row, edges));
         }
         edges
     });
@@ -1883,6 +1880,29 @@ pub fn Table(mut props: TableProps) -> Element {
         let style = slot_style("bottom");
         slot_view(slot, live_slots, style)
     });
+    // The rows a reactive region builds: the same per-row passes, as body
+    // rows, each time the region builds one.
+    if regions {
+        let frozen = edges.map(|e| (e, model.frozen_width(ColumnPin::Left), model.frozen_width(ColumnPin::Right)));
+        let stamp = RegionRowStamp {
+            model: model.clone(),
+            column_reorder: column_reorder.clone(),
+            density: props.density,
+            inset_left: inset_left.clone(),
+            inset_right: inset_right.clone(),
+            plain,
+            cell_override: cell_override.clone(),
+            frozen,
+            band_pin: lead_pin_width.clone(),
+            band_viewport,
+            band_inset: band_lead_inset.clone(),
+            band_trail_inset: band_trail_inset.clone(),
+        };
+        let stamp: Rc<dyn Fn(&mut Element)> = Rc::new(move |row| stamp.row(row));
+        for child in children.iter_mut() {
+            table::map_region_rows(child, stamp.clone());
+        }
+    }
     // A scroll-y table's leading header rows form its head section: the
     // SDK lays them out above the rows' scroller, so the vertical
     // scrollbar runs beside the body only, under the header.
@@ -2408,6 +2428,210 @@ fn pin_edge(app: StyleApplication, edges: Signal<table::ScrollEdges>) -> StyleAp
     app.with("pin_edge", if behind { "shown" } else { "hidden" })
 }
 
+/// What `Table` stamps on each row a reactive region among its rows
+/// builds: the per-row passes its written body rows take, in the same
+/// order. The table adds no leading columns here (the features that do
+/// are refused with regions, see [`assert_region_rows_supported`]).
+struct RegionRowStamp {
+    model: Rc<ColumnModel>,
+    column_reorder: Option<Rc<column_reorder::ColumnReorder>>,
+    density: TableDensity,
+    inset_left: Reactive<TableInset>,
+    inset_right: Reactive<TableInset>,
+    plain: bool,
+    cell_override: Option<Rc<dyn Fn(StyleApplication) -> StyleApplication>>,
+    /// A plain `scroll_x` table's scroll edges and frozen widths.
+    frozen: Option<(Signal<table::ScrollEdges>, Option<Rc<dyn Fn() -> Option<f32>>>, Option<Rc<dyn Fn() -> Option<f32>>>)>,
+    band_pin: Reactive<f32>,
+    band_viewport: Option<Signal<Option<f32>>>,
+    band_inset: Option<Reactive<TableInset>>,
+    band_trail_inset: Reactive<TableInset>,
+}
+
+impl RegionRowStamp {
+    fn row(&self, row: &mut Element) {
+        let meta = row_meta(row);
+        if !self.model.is_empty() {
+            self.model.apply_to_row(row, None, false);
+            if let Some(reorder) = &self.column_reorder {
+                reorder.wire_row(row, false);
+            }
+        }
+        stamp_density(row, meta.as_ref().and_then(|m| m.density).unwrap_or(self.density));
+        stamp_edge_insets(row, &self.inset_left, &self.inset_right, 0);
+        if self.plain {
+            stamp_plain(row);
+        }
+        if let Some(layer) = &self.cell_override {
+            stamp_cell_override(row, layer);
+        }
+        if let Some(indent) = meta.as_ref().and_then(|m| m.indent) {
+            stamp_indent(row, indent, 0);
+        }
+        if let Some(band) = meta.as_ref().and_then(|m| m.band.as_ref()) {
+            configure_band_lead(band, &self.band_pin, self.band_viewport, self.band_inset.as_ref(), &self.band_trail_inset);
+            if let Some((edges, left, right)) = &self.frozen {
+                if left.is_some() || right.is_some() {
+                    stamp_band_edges(row, band, *edges, left, right);
+                }
+            }
+        }
+        if let Some((edges, ..)) = &self.frozen {
+            stamp_pin_edges(row, *edges);
+        }
+    }
+}
+
+/// Refuse the `Table` features that number the rows the table is built
+/// with when a reactive `for` / `if` among its rows builds more later.
+/// `features` pairs each prop's name with whether it is set.
+fn assert_region_rows_supported(features: &[(&str, bool)]) {
+    let used: Vec<&str> = features.iter().filter(|(_, on)| *on).map(|(name, _)| *name).collect();
+    if used.is_empty() {
+        return;
+    }
+    let empty_hint = if used.contains(&"empty") {
+        " For an empty state, write the row yourself among the rows: \
+         `if ids.get().is_empty() { TableRow { TableCell(span = ColSpan::Rest, text = Some(…)) } }`."
+    } else {
+        ""
+    };
+    panic!(
+        "Table: `{}` works from the rows the table is built with, so it can't be combined with rows \
+         built by a reactive `for` or `if` (one that reads a signal) among the table's rows. Rebuild \
+         the table when the row list changes instead: read the signal in a `match` outside the table \
+         and write the rows with a plain `for` over a Vec.{empty_hint}",
+        used.join("`, `"),
+    );
+}
+
+// The per-row passes `Table` runs over each row it is built with, and over
+// each row a reactive `for` / `if` among its rows builds later
+// (`stamp_region_rows`). Each composes over the cells' sheets, so the
+// order they are called in is the order the axes layer.
+
+/// A row's padding: `density` selected on every cell. `Standard` is every
+/// sheet's default arm, so it selects nothing and the cells stay static.
+fn stamp_density(row: &Element, density: TableDensity) {
+    if density == TableDensity::Standard {
+        return;
+    }
+    let arm = density.as_variant_str();
+    table::visit_row_cells(row, |cell| {
+        table::map_cell_application(cell, Rc::new(move |app| app.with("density", arm)));
+    });
+}
+
+/// Edge inset: the first and last cell of a row — a single-cell row takes
+/// both sides. An author's icon column at the edge keeps its compact
+/// padding; the column the table added at the leading edge (`lead_len >
+/// 0`) takes the inset. A band's cell takes neither (its lead and actions
+/// do).
+fn stamp_edge_insets(row: &Element, left: &Reactive<TableInset>, right: &Reactive<TableInset>, lead_len: usize) {
+    let pads = |i: &Reactive<TableInset>| !matches!(i, Reactive::Static(TableInset::None));
+    if !pads(left) && !pads(right) {
+        return;
+    }
+    let mut count = 0usize;
+    table::visit_row_cells(row, |_| count += 1);
+    let mut i = 0usize;
+    table::visit_row_cells(row, |cell| {
+        let (first, last) = (i == 0, i + 1 == count);
+        i += 1;
+        let added = first && lead_len > 0;
+        if (!first && !last) || (is_icon_cell(cell) && !added) {
+            return;
+        }
+        if first && pads(left) && !is_band_cell(cell) {
+            apply_edge_inset(cell, left, InsetSide::Left);
+        }
+        if last && pads(right) && !is_band_cell(cell) {
+            apply_edge_inset(cell, right, InsetSide::Right);
+        }
+    });
+}
+
+/// A plain table's cells: `variant: plain`.
+fn stamp_plain(row: &Element) {
+    table::visit_row_cells(row, |cell| {
+        table::map_cell_application(cell, Rc::new(|app| app.with("variant", "plain")));
+    });
+}
+
+/// The table's `head_cell` / `body_cell` overrides, layered on every cell.
+fn stamp_cell_override(row: &Element, layer: &Rc<dyn Fn(StyleApplication) -> StyleApplication>) {
+    table::visit_row_cells(row, |cell| {
+        table::map_cell_application(cell, layer.clone());
+    });
+}
+
+/// A group's indented row: its first author cell (past the `lead_len`
+/// cells the table added) pads in past the band's title.
+fn stamp_indent(row: &Element, indent: RowIndent, lead_len: usize) {
+    let mut i = 0usize;
+    table::visit_row_cells(row, |cell| {
+        if i == lead_len {
+            table::map_cell_style(cell, Rc::new(move |app| indent_first_cell(app, indent)));
+        }
+        i += 1;
+    });
+}
+
+/// A band's spanning cell: what its pinned bar needs to draw the frozen
+/// columns' edges ([`BandEdges`]).
+fn stamp_band_edges(
+    row: &Element,
+    band: &rows::BandMeta,
+    edges: Signal<table::ScrollEdges>,
+    left: &Option<Rc<dyn Fn() -> Option<f32>>>,
+    right: &Option<Rc<dyn Fn() -> Option<f32>>>,
+) {
+    table::visit_row_cells(row, |cell| {
+        if !is_band_cell(cell) {
+            return;
+        }
+        if let Some(app) = table::cell_application(cell) {
+            band.lead.borrow_mut().edges =
+                Some(BandEdges { scroll: edges, left: left.clone(), right: right.clone(), cell: app });
+        }
+    });
+}
+
+/// A plain `scroll_x` table's frozen cells draw their inner edge only
+/// while columns are scrolled beneath it. Only pinned cells watch, so the
+/// rest stay static. A reactive cell is judged by the `pinned` arm it
+/// selects now — a column's pin is fixed for the cell's lifetime.
+fn stamp_pin_edges(row: &Element, edges: Signal<table::ScrollEdges>) {
+    table::visit_row_cells(row, |cell| {
+        let watch = table::cell_application(cell).is_some_and(|app| {
+            app.variants.0.contains_key("pinned") && app.variants.0.get("pin_edge").map(String::as_str) != Some("interior")
+        });
+        if watch {
+            table::map_cell_style(cell, Rc::new(move |app| pin_edge(app, edges)));
+        }
+    });
+}
+
+/// Tell a group's band where its lead sits: past the frozen columns the
+/// table added (`pin`), held to the scroller's width (`viewport`), with
+/// the leading inset when the table added no column before it (`inset`)
+/// and the trailing one its actions take.
+fn configure_band_lead(
+    band: &rows::BandMeta,
+    pin: &Reactive<f32>,
+    viewport: Option<Signal<Option<f32>>>,
+    inset: Option<&Reactive<TableInset>>,
+    trail_inset: &Reactive<TableInset>,
+) {
+    let mut lead_of = band.lead.borrow_mut();
+    lead_of.pin = pin.clone();
+    lead_of.viewport = viewport;
+    if let Some(inset) = inset {
+        lead_of.inset = inset.clone();
+    }
+    lead_of.trail_inset = trail_inset.clone();
+}
+
 /// Whether a vertical scroll offset has carried body rows beneath the
 /// pinned header. Half a pixel of slack, as `ScrollEdges` takes: a
 /// scroller resting at the top can report a fractional offset.
@@ -2525,6 +2749,9 @@ pub fn TableRow(props: TableRowProps) -> Element {
     for c in props.children {
         ChildList::append_to(c, &mut children);
     }
+    // A `for i in 0..n` of cells arrives as one repeat item; every pass
+    // below (and the table's) reads the cells themselves.
+    let children = runtime_core::expand_repeats(children);
     if let (Some(id), Some(first)) = (props.test_id, children.first()) {
         table::set_cell_test_id(first, id);
     }

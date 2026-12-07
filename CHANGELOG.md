@@ -4445,6 +4445,27 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **Table rows from a reactive `for` or `if` line up with the written rows** (`idea-ui` patch,
+  `table` minor, `runtime-scene` minor, `runtime-vocabulary` minor; #591). The table styled and
+  placed its rows once, at build, and a region that reads a signal builds its rows later, so
+  those rows missed it: on web, in a table with a `flex` or `max_width` column, they piled into
+  one grid item under the first column; on native they panicked (`no handler registered for …
+  TableRowPrim`). The table now lowers each row as a region builds it, the way it lowered the
+  written rows: column model, density, inset, `Plain`, cell styles, frozen and pinned columns,
+  `ColSpan::Rest`. On native, every cell of a table with a region is placed by column only.
+  Features worked out from the rows at build (`selection`, `on_reorder`, `on_group_reorder`,
+  `cells`, `empty`, `scroller`, a row's `bind_to`) panic at build in such a table, with a message
+  saying to rebuild the table in a `match` instead. `runtime_scene::map_region_builds` and
+  `is_region` let a container transform what a region builds.
+- **`for c in 0..n` writes out table cells and rows** (`idea-ui` patch, `table` minor,
+  `runtime-vocabulary` minor; #364). A `for` over a range whose body is one node becomes one
+  repeat item, which the table read as a single opaque child: cells written that way panicked
+  (`no handler registered for … CellMarker`). The table and its rows and sections now expand it
+  with `runtime_core::expand_repeats`.
+- **A missing `table::register` says what to call** (`runtime-scene` minor, `table` minor). The
+  realize panic for a web table without its handlers named only an internal payload type; it now
+  reads ``call `table::register(registry)` in the registration function the app passes at
+  boot``. Any SDK can do the same with `runtime_scene::name_registration::<Payload>(call)`.
 - **A hot patch of code that clones or drops a `JsValue` no longer blanks the page on
   wasm-bindgen 0.2.130** (`build-web` patch, `backend-web` patch, `dev-reload` patch, `dev-events` patch; #564).
   wasm-bindgen 0.2.130 added `__wbindgen_externref_statics_end`, a run-time intrinsic its CLI

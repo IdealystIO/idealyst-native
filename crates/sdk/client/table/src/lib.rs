@@ -18,6 +18,28 @@
 //! pluggable: web wires up a real `<table>` through the scene registry,
 //! native composes a grid out of the framework's own layout primitives.
 //!
+//! # Rows a reactive region builds
+//!
+//! A table walks its rows once, at build, to resolve spans, column
+//! tracks and row collapse, and native flattens them into one grid. A
+//! keyed `for` over a signal or an `if` / `match` that reads one
+//! ([`runtime_scene::is_region`]) builds its rows later, so the table
+//! wraps the region's builds ([`map_region_rows`], over
+//! [`runtime_scene::map_region_builds`]) and lowers each row as it is
+//! built: spans resolved against the table's columns, collapse applied,
+//! grid and role flags set on web, and on native the row turned into its
+//! cells. A native grid with a region places every cell by column only
+//! (`grid_column`, the row auto-placed), since a region's rows have no
+//! row line to give. A row with a handle or a row style needs an
+//! explicit row line, so it can't share a table with a region; the build
+//! panics saying so. The row walks here ([`visit_rows`] and its kin) skip
+//! regions: a caller stamping rows at build reaches region rows through
+//! [`map_region_rows`] instead.
+//!
+//! A static `for` over a range with a one-node body is one repeat item
+//! ([`Element::Many`]); the table, its rows and its sections expand it
+//! (`glue::expand_repeats`) before reading their children.
+//!
 //! # Scroll-x mode & pinned columns
 //!
 //! `TableProps::scroll_x` restructures the table as
@@ -808,7 +830,9 @@ impl TableBound {
 impl IntoElement for TableBound {
     fn into_element(self) -> Element {
         build_table(TableParts {
-            rows: self.children,
+            // A `for i in 0..n` of rows is one repeat item until built
+            // out; the table reads every row at build.
+            rows: glue::expand_repeats(self.children),
             style: self.style,
             scroll_x: self.scroll_x,
             scroll_y: self.scroll_y,
@@ -867,7 +891,9 @@ table_wrapper_common!(TableRowBound);
 
 impl IntoElement for TableRowBound {
     fn into_element(self) -> Element {
-        build_row(self.children, self.style)
+        // A `for i in 0..n` of cells is one repeat item until built out;
+        // the table reads every cell at build.
+        build_row(glue::expand_repeats(self.children), self.style)
     }
 }
 
@@ -938,7 +964,7 @@ pub fn table_cell(mut props: TableCellProps) -> TableCellBound {
 /// flattened into the grid after every body row. Pass it as a child of
 /// [`table`], holding [`table_row`]s.
 pub fn table_foot(mut props: TableFootProps) -> Element {
-    item(PrimCell::new(TableFootPrim::default()), std::mem::take(&mut props.children))
+    item(PrimCell::new(TableFootPrim::default()), glue::expand_repeats(std::mem::take(&mut props.children)))
 }
 
 /// Props for [`table_head`].
@@ -953,7 +979,7 @@ pub struct TableHeadProps {
 /// above the rows' scroller (see the module docs); anywhere else they
 /// lay out first, in place. Pass it as the table's FIRST child.
 pub fn table_head(mut props: TableHeadProps) -> Element {
-    item(PrimCell::new(TableHeadPrim::default()), std::mem::take(&mut props.children))
+    item(PrimCell::new(TableHeadPrim::default()), glue::expand_repeats(std::mem::take(&mut props.children)))
 }
 
 /// Props for [`table_group`].
@@ -971,7 +997,7 @@ pub struct TableGroupProps {
 pub fn table_group(mut props: TableGroupProps) -> Element {
     item(
         PrimCell::new(TableGroupPrim { label: props.label.take(), grid: false }),
-        std::mem::take(&mut props.children),
+        glue::expand_repeats(std::mem::take(&mut props.children)),
     )
 }
 
@@ -1389,6 +1415,9 @@ fn for_each_row<'a>(el: &'a Element, f: &mut dyn FnMut(&'a Element)) {
                 for_each_row(r, f);
             }
         }
+        // A reactive `for` / `if`: its rows are built later, at realize,
+        // and reach the table's passes through [`map_region_rows`].
+        other if runtime_scene::is_region(other) => {}
         other => f(other),
     }
 }
@@ -1597,6 +1626,7 @@ fn into_grid_rows(rows: Vec<Element>) -> Vec<Element> {
         }
         any
     };
+    assert!(!any_proxy || !has_region(&ordered), "{REGION_PROXY}");
 
     let mut row_line = 0i16;
     for r in ordered.iter_mut() {
@@ -1691,6 +1721,7 @@ fn for_each_row_mut(el: &mut Element, f: &mut dyn FnMut(&mut Element)) {
                 for_each_row_mut(r, f);
             }
         }
+        other if runtime_scene::is_region(other) => {}
         other => f(other),
     }
 }
@@ -1723,6 +1754,7 @@ pub mod item_lowering {
         scroll_x: bool,
         scroll_y: bool,
     ) -> Element {
+        name_registration();
         item(
             PrimCell::new(TablePrim { style, scroll_x, scroll_y, grid: false, fills: false, framed: false, ref_fill: None }),
             children,
@@ -1782,6 +1814,7 @@ pub mod item_lowering {
     /// [`web_table`] from gathered parts — what [`table`] builds on
     /// wasm32, edge watching included.
     pub(crate) fn web_table_from(parts: TableParts) -> Element {
+        name_registration();
         let columns = resolve_spans(&parts.rows);
         let specs = column_specs(&parts.rows, columns, &parts.columns);
         let grid = needs_grid(&specs);
@@ -1790,6 +1823,8 @@ pub mod item_lowering {
             mut rows, style, scroll_x, scroll_y, header_slot, footer_slot, on_edges, on_viewport, head_corner, scroller, ..
         } = parts;
         apply_row_collapse(&mut rows, !grid);
+        let roles = scroll_y && rows.iter().any(is_head);
+        lower_region_rows(&mut rows, RegionLowering { native: false, columns, grid, roles, clip: !grid });
         let watch = on_edges.filter(|_| scroll_x).map(EdgeWatch::new);
         let probe = viewport_probe(scroll_x, on_viewport);
         if scroll_y && rows.iter().any(is_head) {
@@ -1977,6 +2012,10 @@ fn build_table(parts: TableParts) -> Element {
     // a `--premint-only` web bundle panics on a sheet it never saw.
     let _ = clip_sheet();
     let columns_from_spans = resolve_spans(&rows);
+    lower_region_rows(
+        &mut rows,
+        RegionLowering { native: true, columns: columns_from_spans, grid: false, roles: false, clip: false },
+    );
     // Read before the rows are flattened: the specs ride the cells.
     let specs = column_specs(&rows, columns_from_spans, &columns);
     let split = scroll_y && rows.iter().any(is_head);
@@ -2146,9 +2185,30 @@ fn native_grid(rows: Vec<NativeRow>, columns: usize, specs: Vec<Option<ColumnSpe
     // while counting as one child. Explicit placement throughout, as
     // for row proxies.
     let any_span = rows.iter().any(|r| r.spans.iter().any(|s| *s != 1));
+    // Rows a reactive region builds come and go after the table is built,
+    // so no cell can be given a row line. Every cell is placed by COLUMN
+    // only (`grid_column`, the row auto): the grid's auto-placement then
+    // walks the rows in order, starting a new row whenever a cell's
+    // column is left of the previous one — spans included — and the
+    // layout attributes each cell to the column its line names.
+    let any_region = rows.iter().any(|r| r.region.is_some());
 
     let mut grid_children: Vec<Element> = Vec::new();
-    if !any_proxy && !any_span {
+    if any_region {
+        assert!(!any_proxy, "{REGION_PROXY}");
+        for row in rows {
+            if let Some(region) = row.region {
+                grid_children.push(region);
+                continue;
+            }
+            let mut col_line = 1i16;
+            for (cell, span) in row.cells.into_iter().zip(row.spans) {
+                place_cell_column(&cell, col_line, span as i16);
+                col_line += span as i16;
+                grid_children.push(cell);
+            }
+        }
+    } else if !any_proxy && !any_span {
         // Fast path — auto-flow, exactly the pre-proxy lowering.
         for row in rows {
             grid_children.extend(row.cells);
@@ -2185,6 +2245,9 @@ struct NativeRow {
     /// Columns each cell covers (parallel to `cells`, spans resolved).
     spans: Vec<usize>,
     slots: Option<TableRowPrim>,
+    /// A reactive region standing where its rows will render, already
+    /// mapped by [`lower_region_rows`]; `cells` is empty.
+    region: Option<Element>,
 }
 
 /// Build the row-proxy backdrop: an empty view spanning every column of
@@ -2246,7 +2309,6 @@ fn build_cell(
 
 /// Unwrap a native cell's [`CellMarker`] (Owned-peeled, scope
 /// re-attached), returning the bare cell view and its column count.
-#[cfg(not(target_arch = "wasm32"))]
 fn unwrap_cell(cell: Element) -> (Element, usize) {
     match cell {
         Element::Owned { element, owned } => {
@@ -2295,7 +2357,7 @@ fn extract_rows(
     };
     let row_of = |cells: Vec<Element>, slots: Option<TableRowPrim>| {
         let (cells, spans): (Vec<Element>, Vec<usize>) = cells.into_iter().map(unwrap_cell).unzip();
-        NativeRow { cells, spans, slots }
+        NativeRow { cells, spans, slots, region: None }
     };
     match el {
         // Guarded rather than destructure-and-rebuild: rebuilding an
@@ -2332,6 +2394,12 @@ fn extract_rows(
             owneds.push(owned);
             extract_rows(*element, owneds, body, foot, in_foot);
         }
+        // Its rows render where it stands, lowered as they are built.
+        region if runtime_scene::is_region(&region) => push(
+            NativeRow { cells: Vec::new(), spans: Vec::new(), slots: None, region: Some(region) },
+            body,
+            foot,
+        ),
         other => push(row_of(vec![other], None), body, foot),
     }
 }
@@ -2449,49 +2517,52 @@ fn apply_row_collapse(rows: &mut [Element], clip_content: bool) {
         // `visit_rows_mut`, not `for_each_row_mut`: that one flags the
         // sections for grid mode, and an auto `<table>`'s sections must
         // keep their table display.
-        visit_rows_mut(r, |row| {
-            let mut collapsed: Option<Rc<dyn Fn() -> bool>> = None;
-            if let Element::Item { data, .. } = &*row {
-                if let Some(c) = data.downcast_ref::<PrimCell<TableRowPrim>>() {
-                    c.with_mut(|p| collapsed = p.collapsed.clone());
-                }
-            }
-            let Some(collapsed) = collapsed else { return };
-            let Some(cells) = row_cells_mut(row) else { return };
-            for cell in cells.iter_mut() {
-                let flag = collapsed.clone();
-                let overlay: Rc<dyn Fn() -> Option<StyleRules>> =
-                    Rc::new(move || flag().then(collapsed_cell_rules));
-                let mut overlay = Some(overlay);
-                visit_cell(cell, &mut |view, table_cell| {
-                    let slot = match (view, table_cell) {
-                        (Some(p), _) => &mut p.style,
-                        (_, Some(p)) => &mut p.style,
-                        _ => return,
-                    };
-                    if let Some(o) = overlay.take() {
-                        *slot = Some(compose_live(slot.take(), o));
-                    }
-                });
-                if clip_content {
-                    let flag = collapsed.clone();
-                    wrap_cell_content(cell, move |content| {
-                        let style = StyleProp::SheetDynamic(Box::new(move || {
-                            let app = runtime_shared::StyleApplication::new(clip_sheet());
-                            if flag() {
-                                app.with_inline(StyleRules {
-                                    max_height: Some(glue::Tokenized::Literal(glue::Length::Px(0.0))),
-                                    ..Default::default()
-                                })
-                            } else {
-                                app
-                            }
-                        }));
-                        item(PrimCell::new(TableCellClipPrim { style }), content)
-                    });
-                }
+        visit_rows_mut(r, |row| collapse_row(row, clip_content));
+    }
+}
+
+/// [`apply_row_collapse`] for one row.
+fn collapse_row(row: &mut Element, clip_content: bool) {
+    let mut collapsed: Option<Rc<dyn Fn() -> bool>> = None;
+    if let Element::Item { data, .. } = &*row {
+        if let Some(c) = data.downcast_ref::<PrimCell<TableRowPrim>>() {
+            c.with_mut(|p| collapsed = p.collapsed.clone());
+        }
+    }
+    let Some(collapsed) = collapsed else { return };
+    let Some(cells) = row_cells_mut(row) else { return };
+    for cell in cells.iter_mut() {
+        let flag = collapsed.clone();
+        let overlay: Rc<dyn Fn() -> Option<StyleRules>> =
+            Rc::new(move || flag().then(collapsed_cell_rules));
+        let mut overlay = Some(overlay);
+        visit_cell(cell, &mut |view, table_cell| {
+            let slot = match (view, table_cell) {
+                (Some(p), _) => &mut p.style,
+                (_, Some(p)) => &mut p.style,
+                _ => return,
+            };
+            if let Some(o) = overlay.take() {
+                *slot = Some(compose_live(slot.take(), o));
             }
         });
+        if clip_content {
+            let flag = collapsed.clone();
+            wrap_cell_content(cell, move |content| {
+                let style = StyleProp::SheetDynamic(Box::new(move || {
+                    let app = runtime_shared::StyleApplication::new(clip_sheet());
+                    if flag() {
+                        app.with_inline(StyleRules {
+                            max_height: Some(glue::Tokenized::Literal(glue::Length::Px(0.0))),
+                            ..Default::default()
+                        })
+                    } else {
+                        app
+                    }
+                }));
+                item(PrimCell::new(TableCellClipPrim { style }), content)
+            });
+        }
     }
 }
 
@@ -2544,6 +2615,143 @@ fn place_cell(cell: &Element, row_line: i16, col_line: i16, span: i16) {
             *slot = Some(compose_rules(slot.take(), rules));
         }
     });
+}
+
+/// Place a built cell by column only — `grid_column` at `col_line`
+/// (spanning `span` tracks), the row left to auto-placement. How a native
+/// table with reactive regions places every cell (see [`native_grid`]).
+fn place_cell_column(cell: &Element, col_line: i16, span: i16) {
+    use runtime_shared::GridPlacement;
+    let placement = StyleRules {
+        grid_column: Some(if span > 1 {
+            GridPlacement::Lines(col_line, col_line + span)
+        } else {
+            GridPlacement::Line(col_line)
+        }),
+        ..Default::default()
+    };
+    let mut placement = Some(placement);
+    visit_cell(cell, &mut |view, table_cell| {
+        let slot = match (view, table_cell) {
+            (Some(p), _) => &mut p.style,
+            (_, Some(p)) => &mut p.style,
+            _ => return,
+        };
+        if let Some(rules) = placement.take() {
+            *slot = Some(compose_rules(slot.take(), rules));
+        }
+    });
+}
+
+/// Why a table can't mix reactive rows with a row proxy.
+const REGION_PROXY: &str = "table: rows built by a reactive `for` or `if` (one that reads a signal) \
+     can't share a table with a row that has a bound handle or a row style \
+     (idea-ui: `TableRow(bind_to = …)`). Such a row is placed on an explicit grid \
+     row, and a reactive row has none. Rebuild the table when the row list \
+     changes instead: read the signal in a `match` outside the table and write \
+     the rows with a plain `for` over a Vec.";
+
+/// How [`build_table`] lowers the rows a reactive region builds — what it
+/// does once, at build, to the rows written out.
+struct RegionLowering {
+    /// The native grid lowering: a row becomes its column-placed cells.
+    /// Otherwise the web `<table>` lowering, which keeps the row. Chosen
+    /// by the caller, not the target: host tests render the web lowering
+    /// through the SSR backend.
+    native: bool,
+    /// The table's column count, for a [`ColSpan::Rest`] cell.
+    columns: usize,
+    /// A grid-column web table: rows, sections and cells flagged `grid`.
+    grid: bool,
+    /// A web split-head table: rows and cells say their roles.
+    roles: bool,
+    /// Wrap a collapsible row's cell content in a clip block (an auto web
+    /// `<table>`, see [`apply_row_collapse`]).
+    clip: bool,
+}
+
+/// Whether any of a table's children is (or holds, in a section) a
+/// reactive region — a `for` over a signal, an `if` / `match` that reads
+/// one — whose rows are built after the table.
+pub fn has_region(rows: &[Element]) -> bool {
+    fn walk(el: &Element) -> bool {
+        match el {
+            region if runtime_scene::is_region(region) => true,
+            Element::Owned { element, .. } => walk(element),
+            Element::Item { children, .. } if section_of(el).is_some() => children.iter().any(walk),
+            _ => false,
+        }
+    }
+    rows.iter().any(walk)
+}
+
+/// Lower, as they are built, the rows of every reactive region among
+/// `rows` the way the table lowered its written rows. Native turns each
+/// row into its cells, placed by column (see [`native_grid`]).
+fn lower_region_rows(rows: &mut [Element], how: RegionLowering) {
+    let RegionLowering { native, columns, grid, roles, clip } = how;
+    let row: Rc<dyn Fn(&mut Element)> = Rc::new(move |row| {
+        let mut is_row = false;
+        if let Element::Item { data, .. } = &*row {
+            if let Some(c) = data.downcast_ref::<PrimCell<TableRowPrim>>() {
+                is_row = true;
+                c.with_mut(|p| {
+                    assert!(p.style.is_none() && p.ref_fill.is_none(), "{REGION_PROXY}");
+                    p.grid = grid;
+                    p.roles |= roles;
+                });
+            }
+        }
+        if !is_row {
+            return;
+        }
+        let mut at = 0usize;
+        visit_row_cells(row, |c| {
+            let span = cell_span(c);
+            let n = span.resolve(columns.saturating_sub(at));
+            if span == ColSpan::Rest {
+                set_cell_span(c, ColSpan::Columns(n as u16));
+            }
+            at += n;
+            visit_cell(c, &mut |_, table_cell| {
+                if let Some(p) = table_cell {
+                    p.grid |= grid;
+                    p.roles |= roles;
+                }
+            });
+        });
+        collapse_row(row, clip);
+        if native {
+            let Element::Item { children, .. } = row else { return };
+            let mut col_line = 1i16;
+            let cells: Vec<Element> = std::mem::take(children)
+                .into_iter()
+                .map(|cell| {
+                    let (cell, span) = unwrap_cell(cell);
+                    place_cell_column(&cell, col_line, span as i16);
+                    col_line += span as i16;
+                    cell
+                })
+                .collect();
+            *row = Element::Fragment(cells);
+        }
+    });
+    // A section a region builds: flagged for a grid table on web; on
+    // native it dissolves into its (already lowered) rows, as the written
+    // sections do.
+    let section: Rc<dyn Fn(&mut Element)> = Rc::new(move |section| {
+        if !native {
+            if grid {
+                set_section_grid(section);
+            }
+        } else if let Element::Item { children, .. } = section {
+            *section = Element::Fragment(std::mem::take(children));
+        }
+    });
+    let pass = RegionPass { row, section: Some(section) };
+    for r in rows.iter_mut() {
+        map_regions(r, &pass);
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -2824,8 +3032,86 @@ pub fn cell_application(cell: &Element) -> Option<StyleApplication> {
 /// order, Owned-peeled.
 /// Combine with [`visit_row_cells`] to reach every cell of a table
 /// before it is built (idea-ui's table density does).
+///
+/// A reactive region (a `for` over a signal, an `if` that reads one) is
+/// not visited: it holds no rows yet. Reach the rows it builds with
+/// [`map_region_rows`].
 pub fn visit_rows(el: &Element, mut f: impl FnMut(&Element)) {
     for_each_row(el, &mut |r| f(r));
+}
+
+/// Pass every row a reactive region among a table child's rows builds —
+/// a `for` over a signal or an `if` / `match` that reads one, written
+/// among the table's rows or a section's — through `f` before the table
+/// lowers it. `f` sees each row the region builds, as [`visit_rows`]
+/// shows a written row (Owned-peeled, sections opened), every time the
+/// region builds: each new key of a list, each branch of an `if`.
+///
+/// This is how a theme layer that stamps rows at build (row kinds, cell
+/// axes, column widths) reaches rows that do not exist yet when the table
+/// is built. A layer calls it before handing the children to [`table`];
+/// the table lowers each built row after `f` has run.
+pub fn map_region_rows(el: &mut Element, f: Rc<dyn Fn(&mut Element)>) {
+    map_regions(el, &RegionPass { row: f, section: None });
+}
+
+/// What [`map_regions`] does to each row (and, for the table's own
+/// lowering, each section) a region builds.
+#[derive(Clone)]
+struct RegionPass {
+    row: Rc<dyn Fn(&mut Element)>,
+    /// Called on a section a region builds, after its rows.
+    section: Option<Rc<dyn Fn(&mut Element)>>,
+}
+
+/// Wrap every region in a table child (the child itself, or among a
+/// section's rows) so what it builds goes through `pass`.
+fn map_regions(el: &mut Element, pass: &RegionPass) {
+    let section = section_of(el).is_some();
+    match el {
+        Element::Owned { element, .. } if !runtime_scene::is_region(element) => map_regions(element, pass),
+        Element::Item { children, .. } if section => {
+            for r in children.iter_mut() {
+                map_regions(r, pass);
+            }
+        }
+        region if runtime_scene::is_region(region) => {
+            let taken = std::mem::replace(region, Element::Fragment(Vec::new()));
+            let pass = pass.clone();
+            *region = runtime_scene::map_region_builds(taken, move |mut built| {
+                pass_built_rows(&mut built, &pass);
+                built
+            });
+        }
+        _ => {}
+    }
+}
+
+/// Run `pass` over what a region built: a row, several (a fragment), a
+/// section, or another region nested in it.
+fn pass_built_rows(el: &mut Element, pass: &RegionPass) {
+    if section_of(el).is_some() {
+        if let Element::Item { children, .. } = &mut *el {
+            for r in children.iter_mut() {
+                pass_built_rows(r, pass);
+            }
+        }
+        if let Some(section) = &pass.section {
+            section(el);
+        }
+        return;
+    }
+    match el {
+        Element::Owned { element, .. } if !runtime_scene::is_region(element) => pass_built_rows(element, pass),
+        Element::Fragment(children) => {
+            *children = glue::expand_repeats(std::mem::take(children));
+            for c in children.iter_mut() {
+                pass_built_rows(c, pass);
+            }
+        }
+        region if runtime_scene::is_region(region) => map_regions(region, pass),
+        row => (pass.row)(row),
+    }
 }
 
 /// Visit the row a table's children will RENDER last: the last row of the
@@ -2836,11 +3122,28 @@ pub fn visit_rows(el: &Element, mut f: impl FnMut(&Element)) {
 ///
 /// The theme layer uses it to drop the last row's divider, which would
 /// otherwise stack on the table frame's own bottom border.
+///
+/// No call either when a reactive region may render after that row: the
+/// row a region builds last is not known until it renders, and the row
+/// before the region is not the last one.
 pub fn visit_last_rendered_row(children: &[Element], f: impl FnOnce(&Element)) {
+    fn walk<'a>(el: &'a Element, last: &mut Option<&'a Element>) {
+        match el {
+            Element::Owned { element, .. } => walk(element, last),
+            Element::Item { children, .. } if section_of(el).is_some() => {
+                for r in children {
+                    walk(r, last);
+                }
+            }
+            // A region renders after every row written before it.
+            other if runtime_scene::is_region(other) => *last = None,
+            other => *last = Some(other),
+        }
+    }
     let any_foot = children.iter().any(is_footer);
     let mut last: Option<&Element> = None;
     for child in children.iter().filter(|c| is_footer(c) == any_foot) {
-        for_each_row(child, &mut |r| last = Some(r));
+        walk(child, &mut last);
     }
     if let Some(row) = last {
         f(row);
@@ -3006,6 +3309,7 @@ pub fn visit_rows_mut(el: &mut Element, mut f: impl FnMut(&mut Element)) {
                     walk(r, f);
                 }
             }
+            other if runtime_scene::is_region(other) => {}
             other => f(other),
         }
     }
@@ -3557,6 +3861,14 @@ where
     }
     cx.realize_children_into(&mut node, children);
     node
+}
+
+/// Name [`register`] as the call that installs the web table's handlers,
+/// so an app that forgot it gets a realize panic quoting the call. The
+/// table root is the first table payload realize reaches, so it is the
+/// one that needs the hint.
+fn name_registration() {
+    runtime_scene::name_registration::<PrimCell<TablePrim>>("table::register(registry)");
 }
 
 /// Register the Table SDK's payload handlers on a scene registry — the

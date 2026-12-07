@@ -67,7 +67,11 @@ impl BuildElement for MapViewProps {
 ```
 
 An unregistered payload panics at realize, by design. That's the loud failure —
-not a reason to move the feature into the framework core.
+not a reason to move the feature into the framework core. Make it say what to
+do: where your SDK builds the payload realize meets first, call
+`runtime_scene::name_registration::<MapPrim>("maps::register(registry)")`, and
+the panic for a missing registration quotes that call (the table SDK does this
+for its `<table>` root).
 
 ## Make your nodes visible to the robot
 

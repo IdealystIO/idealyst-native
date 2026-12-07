@@ -777,7 +777,7 @@ pub(super) fn native_sizer_row(
             runtime_vocabulary::builders::view().style(style(i)).on_handle(move |h| f(h)).build()
         })
         .collect();
-    NativeRow { cells, spans: vec![1; columns], slots: None }
+    NativeRow { cells, spans: vec![1; columns], slots: None, region: None }
 }
 
 #[cfg(test)]

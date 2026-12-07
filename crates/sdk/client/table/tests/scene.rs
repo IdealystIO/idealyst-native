@@ -449,6 +449,24 @@ fn web_handlers_emit_real_table_markup() {
     assert!(th_at < prop_at, "header content renders inside the <th>");
 }
 
+/// An app that forgot `table::register` at boot used to get a panic
+/// naming only an internal payload type. The panic must quote the call
+/// to add.
+#[test]
+#[should_panic(expected = "call `table::register(registry)`")]
+fn regression_missing_table_register_names_the_call() {
+    backend_ssr::newcore::render_path_with("/", |_| {}, || {
+        item_lowering::table_item(
+            vec![item_lowering::row_item(
+                vec![item_lowering::cell_item(false, ColSpan::default(), vec![glue::text("a").into_element()], None)],
+                None,
+            )],
+            None,
+            false,
+        )
+    });
+}
+
 /// A cell with interaction attached must still mount (the handlers'
 /// install calls hit the host's `InputOps` — a no-op on SSR, real
 /// listeners on web) and the row/cell structure must be unaffected.
@@ -2042,4 +2060,44 @@ fn set_cell_hover_composes_and_leaves_touch_alone() {
     table::set_cell_hover(&bare, Rc::new(|_| {}));
     let prim = take_view_prim(&bare);
     assert!(prim.on_hover.is_some() && prim.on_touch.is_none());
+}
+
+/// #591 on web: rows a keyed `for` builds into a grid-mode table are
+/// `display: contents` like the written rows, so their cells line up
+/// under the header's columns instead of piling into one grid item.
+#[test]
+fn regression_591_web_region_rows_join_the_grid() {
+    let page = backend_ssr::newcore::render_path_with("/", table::register, || {
+        item_lowering::web_table(
+            vec![
+                item_lowering::row_item(
+                    vec![web_cell(true, "Name", Some(FLEX)), web_cell(true, "Type", None)],
+                    None,
+                ),
+                runtime_scene::keyed(
+                    || vec!["alpha", "beta"],
+                    |s: &&str| s.to_string(),
+                    |s: &str| {
+                        item_lowering::row_item(
+                            vec![web_cell(false, s, None), web_cell(false, "Text", None)],
+                            None,
+                        )
+                    },
+                ),
+            ],
+            None,
+            false,
+            None,
+            None,
+        )
+    });
+    let html = &page.html;
+    let rows: Vec<&str> = html.split("<tr").skip(1).map(|r| r.split('>').next().unwrap()).collect();
+    assert_eq!(rows.len(), 3, "header + two region rows: {html}");
+    for row in &rows {
+        assert!(row.contains("display:contents") || row.contains("display: contents"), "{row} in {html}");
+        assert!(row.contains("role=\"row\""), "{row} in {html}");
+    }
+    assert!(html.contains("alpha") && html.contains("beta"), "{html}");
+    assert_eq!(html.matches("role=\"cell\"").count(), 4, "region cells take the grid's roles: {html}");
 }
