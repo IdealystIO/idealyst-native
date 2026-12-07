@@ -88,10 +88,10 @@ manager:
   Make a token for a worker only when it can't reach the bot token (a
   cloud box).
 - **Every brief says how to wait.** A worker blocked on another item
-  follows it and watches. `watch` wakes on any activity, so when it
-  wakes, the worker checks with `get_item` whether the blocker is done,
-  and if it isn't, marks the notice read and watches again. It says on
-  its own item what it waits on. When its work is done or dropped, it
+  follows it for its finishing only (`W follow … --on done <number>`)
+  and watches: it wakes when the blocker is done or canceled, not on
+  every comment. If `follow` prints `already done`, there is nothing to
+  wait for. It says on its own item what it waits on. When its work is done or dropped, it
   runs `W end`.
 
 ## Starting a worker
