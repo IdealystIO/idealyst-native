@@ -117,6 +117,17 @@ fn the_overlay_patch_lines() {
         None,
         "the page's ack is new, and must not add a line to a plain terminal"
     );
+    // Regression (#564): a hot patch that threw on the page was reported
+    // only in the session log, so the terminal showed a patch applied
+    // over a blank page.
+    assert_eq!(
+        line(DevEvent::PageAck {
+            target: web(),
+            ack: PageAck::Failed { what: "hot_patch".into(), error: "called a trap".into() },
+        })
+        .as_deref(),
+        Some("[web page] hot_patch failed: called a trap")
+    );
     assert_eq!(
         line(DevEvent::Decided { target: web(), decision: Decision::Unchanged }).as_deref(),
         Some("[dev] no UI or code change in this save, no rebuild")

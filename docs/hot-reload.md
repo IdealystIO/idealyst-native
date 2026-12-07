@@ -943,6 +943,13 @@ section, one entry per import in import order. The page's own loader
   function instead;
 - a wasm-bindgen descriptor, which only runs at bindgen time, is a
   throwing function naming what it is;
+- a wasm-bindgen intrinsic that run-time code calls and the CLI lowers
+  to a constant at every call site (`__wbindgen_externref_statics_end`,
+  wasm-bindgen ≥ 0.2.130, inlined from `JsValue`'s `Clone`/`Drop`) is
+  NOT a descriptor: base prep gives it a trampoline
+  (`hotpatch_base::is_bindgen_constant`), which the CLI lowers like any
+  other call to `i32.const <value>`, and the patch imports that slot.
+  Planned as a trap, the first `JsValue` drop in patched code threw;
 - a **web-glue import** (`./__idealyst_glue.js`; backend-web's own
   bindings, see `docs/proposals/own-web-bindings.md`) carries its JS in
   its import name, so the page compiles it
@@ -1053,6 +1060,17 @@ so the ordinary session has it.
    overlay patch waits for its applier; one queued ahead of a hot patch
    is dropped, since the hot patch is compiled from that edit's source.
    A stream that never sends the marker releases the mount after 2 s.
+
+   Patched code that throws — during that first mount or a later
+   rebuild — is caught (`hot_patch::guarded`) and reported where an
+   agent looks: the console, the Robot's `get_logs` (source
+   `hot-patch`) and a failed `hot_patch` ack. Uncaught, it unwound out
+   of the replay's ready callback (which only printed it) or the async
+   executor: a blank page the Robot listed as connected with empty logs.
+   A failed `hot_patch` ack takes the hot patch out of the replay (`ReloadSignal::page_ack`), so no
+   reload — and no later session resuming the base — is handed it
+   again, and the session rebuilds once so the source still reaches the
+   page.
 6. Once the rebuilt tree is mounted, the page reports back — a `POST` to
    `/__idealyst/ack` with how many functions were redirected and how many
    signal values were carried — and the session records it as a
@@ -1763,8 +1781,9 @@ page, the session log and any tool are consumers of that one stream.
   inherited, then printed verbatim (in colour when stderr is a terminal).
 - **The session log**, `<project>/target/idealyst/<package>/dev.log`, gets
   every event in every mode, prefixed with its session time — including
-  the ones a terminal never showed: page acks, stage boundaries, change
-  detection. Nothing is lost when a UI hides it.
+  the ones a terminal never showed: page acks (a terminal shows only a
+  failed one), stage boundaries, change detection. Nothing is lost when a
+  UI hides it.
 - **A full-stack server's own output** — its request logs, tracing,
   panics, and the `cargo run` lines that start it — is captured, never
   inherited: each line is an `output` event with `source: "server"`,

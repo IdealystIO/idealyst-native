@@ -129,10 +129,53 @@ fn mount_if_ready() {
         return;
     }
     let Some(mount) = FIRST_MOUNT.with(|m| m.borrow_mut().take()) else { return };
-    mount();
+    if let Err(why) = guarded(mount) {
+        reached_the_page("the first mount after the replay threw", &why);
+    }
     if let Some(window) = web_glue::dom::window() {
         let _ = web_glue::js::Reflect::set(&window, &JsValue::from_str(BOOTING), &JsValue::from_bool(false));
     }
+}
+
+/// Run `f`, catching a JavaScript exception thrown out of it.
+///
+/// Patched code can throw: a planned trap, an import the page supplied
+/// wrongly, a `throw` in JS glue it calls. Uncaught, the exception
+/// unwinds out of whatever called into the bundle — the replay's ready
+/// callback, which the reload script catches and only prints to the
+/// console, or a task on the async executor. Either way the page is
+/// blank, nothing reaches the dev session, and the Robot shows a
+/// connected app with empty logs.
+/// Caught here, [`reached_the_page`] can say so. The Rust frames the
+/// throw skipped did not unwind, so whatever they held stays held: the
+/// app is not usable after this, only reportable.
+fn guarded(f: impl FnOnce() + 'static) -> Result<(), String> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let call = web_glue::Closure::once(move |_| f());
+        unsafe { js_call_guarded(call.as_js().raw()) }.map_err(|e| e.message())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        f();
+        Ok(())
+    }
+}
+
+/// A hot patch's code threw on this page: say so wherever someone driving
+/// the page looks — the console, the Robot's `get_logs` (source
+/// `hot-patch`), and the dev session, whose failed-patch ack takes the
+/// patch out of what it replays to reloaded pages and rebuilds.
+fn reached_the_page(what: &str, why: &str) {
+    let line = format!("[idealyst] hot patch: {what}: {why}");
+    web_glue::dom::console::error_1(&line.as_str().into());
+    #[cfg(feature = "robot")]
+    runtime_shared::robot::logs::push_nonblocking("hot-patch", &line);
+    ack(&[
+        ("kind", JsValue::from_str("failed")),
+        ("what", JsValue::from_str("hot_patch")),
+        ("error", JsValue::from_str(&line)),
+    ]);
 }
 
 /// Publish `window.__idealyst_hot_patch`, the page's entry point. Before
@@ -182,7 +225,7 @@ pub(crate) fn install(root: Rc<dyn Fn() -> Element>) {
 
     // Re-render after every successful patch, including ones applied by
     // something other than our own entry point.
-    dev_hot::register_handler(|| match remount() {
+    dev_hot::register_handler(|| match guarded_remount() {
         Ok(carried) => {
             let mut fields = vec![
                 ("kind", JsValue::from_str("hot_patch")),
@@ -193,6 +236,8 @@ pub(crate) fn install(root: Rc<dyn Fn() -> Element>) {
             }
             ack(&fields);
         }
+        // Thrown, and already reported by `guarded_remount`.
+        Err(e) if e.is_null() => {}
         Err(e) => {
             web_glue::dom::console::error_2(&"[idealyst] hot patch: rebuild failed".into(), &e);
             ack(&[
@@ -350,6 +395,9 @@ web_glue::import! {
         "(m, i) => G.add(WebAssembly.instantiate(G.get(m), G.get(i)))";
     fn js_thrower(p: usize, l: usize) -> u32 =
         "(p, l) => { const why = G.str(p, l); return G.add(function () { throw new Error(why); }); }";
+    // `guarded`: call a Rust closure, the exception it throws caught.
+    #[catch]
+    fn js_call_guarded(f: u32) = "(f) => { G.get(f)(); }";
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -641,6 +689,21 @@ async fn load(
         .collect()
 }
 
+/// [`remount`], with a throw out of the patched code reported
+/// ([`reached_the_page`]) rather than left to unwind out of the executor.
+/// A reported throw is `Err(JsValue::NULL)`: already acked.
+fn guarded_remount() -> Result<usize, JsValue> {
+    let out: Rc<RefCell<Option<Result<usize, JsValue>>>> = Rc::new(RefCell::new(None));
+    let slot = out.clone();
+    match guarded(move || *slot.borrow_mut() = Some(remount())) {
+        Ok(()) => out.borrow_mut().take().unwrap_or(Ok(0)),
+        Err(why) => {
+            reached_the_page("rebuilding the tree threw", &why);
+            Err(JsValue::NULL)
+        }
+    }
+}
+
 /// Rebuild the tree against the patched code, carrying signal values.
 /// Returns how many values were carried.
 fn remount() -> Result<usize, JsValue> {
@@ -752,6 +815,56 @@ mod tests {
         fire_replayed();
         assert!(mounted.get(), "mounted once the replay is over");
         assert_eq!(get(BOOTING).as_bool(), Some(false));
+        reset();
+    }
+
+    web_glue::import! {
+        // NOT `#[catch]`: the throw unwinds out of the wasm frames that
+        // called it, as a trap planned into a patch does.
+        fn js_throw(p: usize, l: usize) = "(p, l) => { throw new Error(G.str(p, l)); }";
+    }
+
+    /// Regression (#564): patched code that threw during the first mount
+    /// after a replay left a blank page, reported to nobody: the reload
+    /// script's ready callback swallowed the throw into the console, and
+    /// the Robot showed a connected app with empty logs. The mount's throw
+    /// is caught, the page clears its booting flag, and the dev session is
+    /// acked a failed hot patch naming the error — the ack that takes the
+    /// patch out of the replay and rebuilds.
+    #[wasm_bindgen_test]
+    fn regression_564_a_throw_in_the_first_mount_after_a_replay_is_reported() {
+        reset();
+        fake_reload_script();
+        let acks = web_glue::js::Array::new();
+        let sink = acks.clone();
+        let ack = web_glue::Closure::new_with_args(move |args| {
+            sink.push(&args.first().cloned().unwrap_or(JsValue::UNDEFINED));
+            JsValue::UNDEFINED
+        });
+        let _ = Reflect::set(&window(), &JsValue::from_str("__idealyst_dev_ack"), &ack.into_js_value());
+
+        before_first_mount(|| {
+            let (p, l) = web_glue::string::abi("called a trap");
+            unsafe { js_throw(p, l) }
+        });
+        fire_replayed();
+
+        assert_eq!(get(BOOTING).as_bool(), Some(false), "the booting flag clears");
+        assert_eq!(acks.length(), 1, "one ack");
+        let sent = acks.get(0);
+        let field = |k: &str| Reflect::get(&sent, &JsValue::from_str(k)).ok().and_then(|v| v.as_string());
+        assert_eq!(field("kind").as_deref(), Some("failed"));
+        assert_eq!(field("what").as_deref(), Some("hot_patch"));
+        let error = field("error").unwrap_or_default();
+        assert!(error.contains("called a trap"), "{error}");
+        #[cfg(feature = "robot")]
+        assert!(
+            runtime_shared::robot::logs::recent(50)
+                .iter()
+                .any(|e| e.source == "hot-patch" && e.text.contains("called a trap")),
+            "the Robot's get_logs has it"
+        );
+        let _ = Reflect::delete_property(&window(), &JsValue::from_str("__idealyst_dev_ack"));
         reset();
     }
 

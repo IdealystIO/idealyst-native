@@ -158,6 +158,12 @@ pub fn render(event: &DevEvent) -> Option<String> {
                 format!("[dev-reload {label}] regen failed: {error}")
             }
         },
+        // A failure is the one ack a terminal must show: the page cannot
+        // run what the session reported as applied (#564 — a hot patch
+        // that threw left a blank page and no line saying why).
+        DevEvent::PageAck { target, ack: ack @ PageAck::Failed { .. } } => {
+            format!("[{target} page] {}", describe_ack(ack))
+        }
         DevEvent::PageAck { .. } => return None,
         DevEvent::SidecarApplied { how, ms, reason, .. } => match how {
             SidecarUpdate::HotPatch => format!("[runtime-server-host] hot-patch applied in {ms}ms"),

@@ -158,7 +158,12 @@ pub fn prepare_base_module(wasm: &[u8], flavor: Flavor) -> Result<(Vec<u8>, Base
     // from `./__wasm_split.js` that the stub module answers at once.
     // Every function import gets a trampoline, except wasm-bindgen's
     // own descriptor and externref-transform machinery, which it rewrites
-    // or deletes and which no user code calls.
+    // or deletes and which no user code calls. The exception to the
+    // exception is a [`is_bindgen_constant`] intrinsic: user code DOES
+    // call it (inlined from `JsValue`'s `Clone`/`Drop`), and wasm-bindgen
+    // lowers every call to it — the trampoline's included — to an
+    // `i32.const`, so its trampoline becomes a function returning the
+    // value a patch needs.
     // Give each a local forwarding body under a name wasm-bindgen does
     // not recognise, and root that. The shim's own import stays exactly
     // where wasm-bindgen expects it; the trampoline just calls it.
@@ -181,7 +186,8 @@ pub fn prepare_base_module(wasm: &[u8], flavor: Flavor) -> Result<(Vec<u8>, Base
             Flavor::Own => import.module == "env" || import.module == wasm_carve::glue::IMPORT_MODULE,
             Flavor::Hybrid => {
                 import.module == "env"
-                    || import.module == "__wbindgen_externref_xform__"
+                    || (import.module == "__wbindgen_externref_xform__"
+                        && !is_bindgen_constant(import.name))
                     || is_bindgen_internal(import.name)
             }
         };
@@ -377,6 +383,23 @@ pub(crate) fn is_bindgen_cast(name: &str) -> bool {
     name.contains("wbg_cast") && name.contains("breaks_if_inlined")
 }
 
+/// A wasm-bindgen intrinsic that run-time code calls and the CLI lowers,
+/// call site by call site, to a constant.
+///
+/// `__wbindgen_externref_statics_end` (wasm-bindgen ≥ 0.2.130) is one past
+/// the last fixed `externref` table slot. It is called from `JsValue`'s
+/// `#[inline]` `Clone` and `Drop`, so every crate that clones or drops a
+/// `JsValue` carries calls to it — and a hot patch of that crate imports
+/// it. The base has no function of that name (the CLI replaced each call
+/// with `i32.const`), so [`prepare_base_module`] gives it a trampoline the
+/// CLI lowers the same way, and a patch calls that.
+///
+/// Not [`is_bindgen_internal`]: a descriptor never runs, and trapping on
+/// this one throws from the first `JsValue` drop in patched code.
+pub(crate) fn is_bindgen_constant(name: &str) -> bool {
+    name == "__wbindgen_externref_statics_end"
+}
+
 /// A symbol that exists only for wasm-bindgen's own descriptor pass.
 ///
 /// These are interpreted at bindgen time and are expected to be gone
@@ -385,6 +408,9 @@ pub(crate) fn is_bindgen_cast(name: &str) -> bool {
 /// heuristics in wasm-bindgen's own `cli-support/src/wit/mod.rs`, which
 /// is where the authority for it lives.
 pub(crate) fn is_bindgen_internal(name: &str) -> bool {
+    if is_bindgen_constant(name) {
+        return false;
+    }
     name.contains("__wbindgen_describe")
         || name.contains("__wbindgen_externref")
         || name.contains("wasm_bindgen8describe6inform")
@@ -597,6 +623,39 @@ mod tests {
             !module.exports.iter().any(|e| e.name.contains("shim")),
             "the trampoline must not be exported"
         );
+    }
+
+    /// Regression (#564): wasm-bindgen 0.2.130's
+    /// `__wbindgen_externref_statics_end` is called by user code (inlined
+    /// from `JsValue`'s `Clone`/`Drop`) and lowered by the CLI to a
+    /// constant at every call site. It gets a rooted trampoline, which the
+    /// CLI lowers the same way, so a patch has a function returning the
+    /// constant to call. The table intrinsics, which only wasm-bindgen's
+    /// own `externref.rs` calls, still get none.
+    #[test]
+    fn regression_564_externref_statics_end_gets_a_trampoline() {
+        let mut module = Module::default();
+        let table = module.tables.add_local(false, 0, Some(64), walrus::RefType::FUNCREF);
+        let end_ty = module.types.add(&[], &[ValType::I32]);
+        let (end, _) =
+            module.add_import_func("__wbindgen_externref_xform__", "__wbindgen_externref_statics_end", end_ty);
+        let grow_ty = module.types.add(&[ValType::I32], &[ValType::I32]);
+        let (grow, _) =
+            module.add_import_func("__wbindgen_externref_xform__", "__wbindgen_externref_table_grow", grow_ty);
+        let mut b = FunctionBuilder::new(&mut module.types, &[], &[ValType::I32]);
+        b.name("caller".to_string()).func_body().call(end).call(grow);
+        let caller = module.funcs.add_local(b.local_func(vec![]));
+        module.exports.add("caller", caller);
+        module.elements.add(
+            ElementKind::Active { table, offset: ConstExpr::Value(ir::Value::I32(1)) },
+            ElementItems::Functions(vec![]),
+        );
+
+        let (out, census) = prepare_base_module(&module.emit_wasm(), Flavor::Hybrid).unwrap();
+        assert_eq!(census.shim_trampolines, 1, "{census:?}");
+        let entries = table_entries(&out);
+        assert!(entries.contains(&shim_trampoline_name("__wbindgen_externref_statics_end")), "{entries:?}");
+        assert!(!entries.iter().any(|e| e.contains("table_grow")), "{entries:?}");
     }
 
     /// Regression: the first patch of CrewForge's ui-shared was refused

@@ -366,10 +366,38 @@ impl ReloadSignal {
         if let dev_events::PageAck::Overlay { refused: Some(refused), .. } = &ack {
             self.escalate_refused(*refused);
         }
+        let dropped = matches!(&ack, dev_events::PageAck::Failed { what, .. } if what == "hot_patch")
+            && self.drop_replayed_hot_patch();
         if let Some(r) = self.acks.lock().unwrap().as_ref() {
             r.emit(dev_events::DevEvent::PageAck { target: "web".into(), ack });
+            if dropped {
+                r.log(
+                    "dev-reload",
+                    "the page could not run the hot patch: no page is replayed it again, and the \
+                     session rebuilds so the source reaches the page",
+                );
+            }
+        }
+        if dropped {
+            self.request_rebuild();
         }
         true
+    }
+
+    /// A page failed to load or run the hot patch the session replays to
+    /// every page that loads the base. Every reload would be replayed the
+    /// same patch and fail the same way — before its first mount, that is
+    /// a blank page for as long as the session runs, and for the next
+    /// session too, which resumes the replay. So the patch leaves the
+    /// replay, and the caller rebuilds: a new base carries the source the
+    /// patch did. Returns whether there was a hot patch to drop, so one
+    /// failure asks for one rebuild however many pages report it.
+    fn drop_replayed_hot_patch(&self) -> bool {
+        let _patches = self.patches.lock().unwrap();
+        let mut since = self.since_base.lock().unwrap();
+        let before = since.len();
+        since.retain(|p| p.kind != PatchKind::Hot);
+        since.len() != before
     }
 
     /// Ask the watch loop running on this signal to rebuild now, as if a
@@ -4669,6 +4697,41 @@ mod tests {
                 ack: dev_events::PageAck::HotPatch { redirected: Some(3), carried: Some(2) },
             }]
         );
+    }
+
+    /// Regression (#564): a hot patch that threw on a page reloaded into
+    /// the base stayed in the replay, so every reload — and every later
+    /// session resuming the base — was replayed it and went blank again.
+    /// A failed hot-patch ack takes it out of the replay and asks for one
+    /// rebuild, however many pages report the failure.
+    #[test]
+    fn regression_564_a_hot_patch_a_page_could_not_run_leaves_the_replay_and_rebuilds() {
+        let signal = ReloadSignal::new();
+        let (tx, rx) = std::sync::mpsc::channel();
+        *signal.rebuild.lock().unwrap() = Some(tx);
+        signal.push_hot_patch(r#"{"url":"/p1","table":{}}"#.into());
+        assert_eq!(signal.connect_snapshot().replay.len(), 1);
+
+        let failed = r#"{"kind":"failed","what":"hot_patch","error":"boom"}"#;
+        assert!(signal.page_ack(failed));
+        assert!(signal.connect_snapshot().replay.is_empty(), "a reloaded page is not replayed it again");
+        assert!(matches!(rx.try_recv(), Ok(WatchMsg::Rebuild(None))), "the session rebuilds");
+
+        assert!(signal.page_ack(failed), "a second page reporting the same failure");
+        assert!(rx.try_recv().is_err(), "asks for no second rebuild");
+    }
+
+    /// An overlay the page could not apply is not this: the rebuild that
+    /// carries it is the escalation's job, and the replay keeps its patches.
+    #[test]
+    fn a_failed_overlay_ack_keeps_the_replay() {
+        let signal = ReloadSignal::new();
+        let (tx, rx) = std::sync::mpsc::channel();
+        *signal.rebuild.lock().unwrap() = Some(tx);
+        signal.push_hot_patch(r#"{"url":"/p1","table":{}}"#.into());
+        assert!(signal.page_ack(r#"{"kind":"failed","what":"overlay","error":"x"}"#));
+        assert_eq!(signal.connect_snapshot().replay.len(), 1);
+        assert!(rx.try_recv().is_err());
     }
 
     /// Regression: the overlay push reached the page before the session

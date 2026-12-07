@@ -398,7 +398,8 @@ pub enum PageAck {
         carried: Option<u64>,
     },
     /// Something the page was sent did not apply. `what` is `overlay` or
-    /// `hot_patch`; the page reloads after a failed hot patch.
+    /// `hot_patch`. After a failed hot patch the session drops it from the
+    /// replay to reloaded pages and rebuilds (`ReloadSignal::page_ack`).
     Failed { what: String, error: String },
 }
 

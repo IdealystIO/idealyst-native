@@ -479,8 +479,18 @@ fn resolve_import(
             ) {
                 // Either the function itself, or — for a JS shim, which
                 // is an import in the base and has no body of its own —
-                // the forwarding body `hotpatch_base` rooted for it.
+                // the forwarding body `hotpatch_base` rooted for it. A
+                // constant intrinsic (`is_bindgen_constant`) is the
+                // second kind: wasm-bindgen lowered its trampoline to a
+                // function returning the constant.
                 slot(index)
+            } else if crate::hotpatch_base::is_bindgen_constant(name) {
+                unresolved.push(format!(
+                    "{}.{name} (a wasm-bindgen constant the base has no trampoline for: the base \
+                     was prepared by an older idealyst)",
+                    import.module
+                ));
+                ImportSource::Runtime
             } else {
                 unresolved.push(format!(
                     "{}.{name} (the base has no function of that name in its table — if it is a \
@@ -1108,6 +1118,49 @@ mod tests {
             ImportSource::Trap(why) => assert!(why.contains("descriptor"), "{why}"),
             other => panic!("expected a trap, got {other:?}"),
         }
+    }
+
+    /// Regression (#564): wasm-bindgen 0.2.130 added
+    /// `__wbindgen_externref_statics_end`, called from `JsValue`'s inlined
+    /// `Clone`/`Drop`, so a patch of any crate that drops a `JsValue`
+    /// imports it. It was taken for a descriptor and planned as a trap:
+    /// the first drop in patched code threw, and a page replayed the patch
+    /// before its first mount stayed blank. It is the base's trampoline,
+    /// which wasm-bindgen lowered to `i32.const <statics end>`.
+    #[test]
+    fn regression_564_externref_statics_end_is_the_bases_trampoline_not_a_trap() {
+        let name = "__wbindgen_externref_statics_end";
+        let tramp = crate::hotpatch_base::shim_trampoline_name(name);
+        let raw = patch(&[("__wbindgen_externref_xform__", name)]);
+        let prepared = prepare_ok(&raw, &base_with(&[(tramp.as_str(), 9)], &[], &[]));
+        assert_eq!(
+            source_of(&prepared, &format!("__wbindgen_externref_xform__.{name}")),
+            ImportSource::Slot(9)
+        );
+    }
+
+    /// A base prepared before the trampoline existed cannot supply it:
+    /// an error naming it (the dev loop rebuilds), never a trap.
+    #[test]
+    fn externref_statics_end_without_a_trampoline_is_an_error_naming_it() {
+        let name = "__wbindgen_externref_statics_end";
+        let raw = patch(&[("__wbindgen_externref_xform__", name)]);
+        let message = format!("{:#}", prepare(&raw, &base_with(&[], &[], &[])).unwrap_err());
+        assert!(message.contains(name), "{message}");
+        assert!(message.contains("older idealyst"), "{message}");
+    }
+
+    /// The externref transform's table intrinsics stay what they were:
+    /// only wasm-bindgen's own `externref.rs` calls them, which a patch
+    /// reaches through the base.
+    #[test]
+    fn externref_table_intrinsics_still_trap() {
+        let raw = patch(&[("__wbindgen_externref_xform__", "__wbindgen_externref_table_grow")]);
+        let prepared = prepare_ok(&raw, &base_with(&[], &[], &[]));
+        assert!(matches!(
+            source_of(&prepared, "__wbindgen_externref_xform__.__wbindgen_externref_table_grow"),
+            ImportSource::Trap(_)
+        ));
     }
 
     /// A raw JS shim exists only as an IMPORT in the base: there is no

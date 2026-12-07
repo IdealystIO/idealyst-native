@@ -4445,6 +4445,18 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A hot patch of code that clones or drops a `JsValue` no longer blanks the page on
+  wasm-bindgen 0.2.130** (`build-web` patch, `backend-web` patch, `dev-reload` patch, `dev-events` patch; #564).
+  wasm-bindgen 0.2.130 added `__wbindgen_externref_statics_end`, a run-time intrinsic its CLI
+  lowers to a constant, called from `JsValue`'s inlined `Clone`/`Drop`. The hot-patch planner
+  took it for a bindgen-time descriptor and made it a trap, so the first `JsValue` drop in
+  patched code threw; a page reloaded after the patch threw during its first mount and stayed
+  blank, every reload and every resumed session after it too. The base now carries a trampoline
+  for it that the CLI lowers to the same constant. A throw out of patched code during the first
+  mount or a rebuild is now reported to the console, the Robot's `get_logs` (source `hot-patch`)
+  and the dev session, which drops the patch from what it replays to reloaded pages and rebuilds;
+  a plain terminal now prints a failed page ack (`[web page] hot_patch failed: …`). Before, the
+  Robot showed a connected app with empty logs and the terminal said nothing.
 - **A Flow's step list no longer scrolls with the step** (`idea-ui-layout` patch). From `Md` the
   list was a sticky child of the step's scroller, so it rode up with the step for the first
   stretch of a scroll before it caught. It is now a column of its own beside the step's column:
