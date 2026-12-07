@@ -271,6 +271,37 @@ pub fn describe_payload(id: TypeId) -> String {
     }
 }
 
+// ===========================================================================
+// Registration hints
+// ===========================================================================
+//
+// An SDK whose payloads need a handler installed at boot names the call
+// that installs it, so the unregistered-payload panic can tell the author
+// what to add instead of only which type is missing. Kept in every build:
+// a missing registration surfaces in release builds too, and an SDK records
+// the hint once per construction of its outermost payload, not per node.
+
+runtime_tls::thread_local! {
+    static REGISTRATION_HINTS: std::cell::RefCell<std::collections::HashMap<TypeId, &'static str>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// Record `call` as the boot call that installs the handler for payload
+/// type `T`, e.g. `"table::register(registry)"`. The realize panic for an
+/// unregistered `T` quotes it. Call it where the SDK constructs the
+/// payload, since an app that forgot the registration runs nothing else
+/// of the SDK's.
+pub fn name_registration<T: Any>(call: &'static str) {
+    REGISTRATION_HINTS.with(|m| {
+        m.borrow_mut().insert(TypeId::of::<T>(), call);
+    });
+}
+
+/// The boot call recorded for payload `id` by [`name_registration`].
+pub fn registration_hint(id: TypeId) -> Option<&'static str> {
+    REGISTRATION_HINTS.with(|m| m.borrow().get(&id).copied())
+}
+
 /// Siblings with no node of their own.
 pub fn fragment(children: Vec<Element>) -> Element {
     Element::Fragment(children)
@@ -381,6 +412,53 @@ pub fn with_realize_hook(element: Element, hook: RealizeHook) -> Element {
             Element::Owned { element: Box::new(other), owned }
         }
     }
+}
+
+/// Whether `element`, seen through `Owned` wrappers, is a reactive region
+/// — a [`Dyn`](Element::Dyn) hole or a [`Keyed`](Element::Keyed) list —
+/// whose contents are built later, at realize and on every swap.
+pub fn is_region(element: &Element) -> bool {
+    match element {
+        Element::Owned { element, .. } => is_region(element),
+        Element::Dyn(_) | Element::Keyed { .. } => true,
+        _ => false,
+    }
+}
+
+/// Pass everything a reactive region builds through `f` before it is
+/// realized: each branch a [`Dyn`](Element::Dyn) hole builds (on every
+/// swap), each row a [`Keyed`](Element::Keyed) list renders (each new
+/// key). `Owned` wrappers are seen through and kept; any element that is
+/// not a region is returned unchanged.
+///
+/// This is how a container that post-processes its children at build time
+/// (a table stamping its rows) reaches the children a region inside it
+/// builds later — the container's own walk only ever sees the region.
+///
+/// `f` runs untracked: it reshapes what the region builds and must not
+/// become one of its dependencies (a `Plain` hole's build runs tracked,
+/// so a signal `f` read would otherwise rebuild the region). A `Guarded`
+/// hole's guard is untouched, so it fires exactly when it did.
+pub fn map_region_builds(element: Element, f: impl Fn(Element) -> Element + 'static) -> Element {
+    fn go(element: Element, f: Rc<dyn Fn(Element) -> Element>) -> Element {
+        match element {
+            Element::Owned { element, owned } => Element::Owned { element: Box::new(go(*element, f)), owned },
+            Element::Dyn(spec) => Element::Dyn(spec.map_build(move |built| {
+                let f = f.clone();
+                runtime_world::untrack(move || f(built))
+            })),
+            Element::Keyed { items, render } => Element::Keyed {
+                items,
+                render: Box::new(move |data| {
+                    let built = render(data);
+                    let f = f.clone();
+                    runtime_world::untrack(move || f(built))
+                }),
+            },
+            other => other,
+        }
+    }
+    go(element, Rc::new(f))
 }
 
 /// `true` when `element`, seen through `Owned` wrappers, is a `Dyn` hole.

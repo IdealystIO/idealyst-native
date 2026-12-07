@@ -180,7 +180,11 @@ Three consequences:
   `"runtime-scene: no handler registered for item payload (…) — register
   one on this backend's Registry before realizing"`
   (`crates/runtime/scene/src/realize.rs::mount_item`). A missed
-  registration fails loud rather than rendering a placeholder box.
+  registration fails loud rather than rendering a placeholder box. An SDK
+  that recorded its boot call with `runtime_scene::name_registration::<T>`
+  gets a panic that quotes it instead (`"… — call
+  `table::register(registry)` in the registration function the app passes
+  at boot …"`).
 
 **`H::Node` on the web is `web_glue::dom::Node`**, the framework-owned
 JS boundary's handle — not `web_sys::Node` (see

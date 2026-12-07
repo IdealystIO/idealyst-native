@@ -836,11 +836,18 @@ impl<'a, H: Host> MountCx<'a, H> {
                      root node handles the drain would invalidate. Wrap it in a view."
                 )
             }
-            panic!(
-                "runtime-scene: no handler registered for item payload {} — \
-                 register one on this backend's Registry before realizing",
-                crate::element::describe_payload(type_id)
-            )
+            let payload = crate::element::describe_payload(type_id);
+            match crate::element::registration_hint(type_id) {
+                Some(call) => panic!(
+                    "runtime-scene: no handler registered for item payload {payload} — \
+                     call `{call}` in the registration function the app passes at boot \
+                     (`start_in(\"#app\", register, app)` on web, `render_path_with` for SSR)"
+                ),
+                None => panic!(
+                    "runtime-scene: no handler registered for item payload {payload} — \
+                     register one on this backend's Registry before realizing"
+                ),
+            }
         });
         let payload: Rc<dyn Any> = Rc::from(data);
         self.frames.push(Vec::new());

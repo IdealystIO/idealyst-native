@@ -2718,3 +2718,81 @@ fn a_swap_drops_its_old_branch_as_one_retainable_teardown() {
         assert!(!state.is_alive(), "until released (splice {splice})");
     }
 }
+
+/// `map_region_builds` reaches every branch a `Dyn` hole builds, on every
+/// swap — not only the first one — and leaves the guard alone.
+#[test]
+fn map_region_builds_wraps_every_dyn_branch() {
+    let rig = Rig::new(true);
+    let s = rig.world.enter(|| signal(true));
+    let region = dyn_keyed(move || s.get(), |&on| t(if on { "on" } else { "off" }));
+    assert!(is_region(&region));
+    let mapped = map_region_builds(region, |built| v(vec![built]));
+    let shell = rig.realize(v(vec![mapped]));
+    assert_eq!(render_labels(&rig, &shell), ["view", "view", "on"]);
+    s.set(false);
+    rig.flush();
+    assert_eq!(render_labels(&rig, &shell), ["view", "view", "off"], "the swapped-in branch is mapped too");
+}
+
+/// `map_region_builds` passes each row a keyed list renders through `f`,
+/// including rows added later, and keeps reconciling by key.
+#[test]
+fn map_region_builds_wraps_every_keyed_row() {
+    let rig = Rig::new(true);
+    let list = rig.world.enter(|| signal(vec![1i32]));
+    let mapped = map_region_builds(
+        keyed(move || list.get(), |n| *n, |n: i32| t(&format!("r{n}"))),
+        |built| v(vec![built]),
+    );
+    let shell = rig.realize(v(vec![mapped]));
+    assert_eq!(render_labels(&rig, &shell), ["view", "view", "r1"]);
+    list.set(vec![1, 2]);
+    rig.flush();
+    assert_eq!(render_labels(&rig, &shell), ["view", "view", "r1", "view", "r2"]);
+}
+
+/// `f` runs untracked: a signal it reads does not become a dependency of
+/// a plain (rebuild-on-every-fire) hole.
+#[test]
+fn map_region_builds_runs_f_untracked() {
+    let rig = Rig::new(true);
+    let builds = counter();
+    let (deps, read_by_f) = rig.world.enter(|| (signal(0), signal(0)));
+    let builds_b = builds.clone();
+    let region = dyn_element(move || {
+        let _ = deps.get();
+        builds_b.set(builds_b.get() + 1);
+        t("x")
+    });
+    let mapped = map_region_builds(region, move |built| {
+        let _ = read_by_f.get();
+        built
+    });
+    let _shell = rig.realize(v(vec![mapped]));
+    assert_eq!(builds.get(), 1);
+    read_by_f.set(1);
+    rig.flush();
+    assert_eq!(builds.get(), 1, "a read inside `f` must not rebuild the region");
+    deps.set(1);
+    rig.flush();
+    assert_eq!(builds.get(), 2);
+}
+
+/// A non-region element passes through unchanged, and `Owned` wrappers
+/// are seen through.
+#[test]
+fn map_region_builds_leaves_non_regions_alone() {
+    assert!(!is_region(&t("x")));
+    let mapped = map_region_builds(t("x"), |_| panic!("not a region"));
+    assert!(matches!(mapped, Element::Item { .. }));
+    let world = World::new();
+    world.enter(|| {
+        let owned = component_scope(|| {
+            let _ = signal(0);
+            dyn_element(|| t("x"))
+        });
+        assert!(matches!(owned, Element::Owned { .. }));
+        assert!(is_region(&owned));
+    });
+}
