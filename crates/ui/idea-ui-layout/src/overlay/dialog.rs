@@ -45,6 +45,22 @@ impl DialogPhone {
     }
 }
 
+/// What a [`Dialog`] draws around its body.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Default, IdealystSchema, runtime_core::Remote, runtime_core::PropControl)]
+pub enum DialogFrame {
+    /// The title and ✕ pinned at the top, the verbs pinned at the foot,
+    /// the body scrolling between them. The default.
+    #[default]
+    Framed,
+    /// The surface alone. The body draws its own head, its own scroller
+    /// and its own pinned verbs, and the dialog does not scroll it: a
+    /// [`Flow`](crate::Flow) with `host = FlowHost::Dialog { … }`, whose
+    /// title and verbs change with the step it is on. `title`, `on_back`
+    /// and `footer` are not drawn; the ✕ is the body's, and the backdrop
+    /// and Escape still close through `on_close`.
+    Bare,
+}
+
 /// The presentation a [`Dialog`] opens with: `phone`'s form on a phone, the
 /// top-anchored card from `Sm`. TRACKED on the width, and on `phone` when it
 /// is live.
@@ -85,6 +101,10 @@ pub struct DialogProps {
     /// whole screen. From `Sm` up it is the card either way. Read when the
     /// dialog opens.
     pub phone: DialogPhone,
+    /// `Bare`: the dialog draws only its surface, for a body that draws
+    /// its own head, scroller and verbs (a `Flow` hosted in a dialog).
+    #[prop(static)]
+    pub frame: DialogFrame,
 }
 
 impl Default for DialogProps {
@@ -99,6 +119,7 @@ impl Default for DialogProps {
             footer: OptionalSlot::default(),
             width: DIALOG_WIDTH,
             phone: Reactive::Static(DialogPhone::Sheet),
+            frame: DialogFrame::Framed,
         }
     }
 }
@@ -138,39 +159,27 @@ pub fn Dialog(props: &DialogProps) -> Element {
     let show_back = props.show_back.clone();
     let body = props.body.clone();
     let dismiss = on_close.clone();
+    if props.frame == DialogFrame::Bare {
+        return ui! {
+            Modal(
+                open = open,
+                presentation = dialog_presentation_for(props.phone.clone()),
+                on_dismiss = Some(dismiss.clone()),
+                width = props.width,
+                styles = bare_body(),
+                scrolls = false,
+                content = move || body.build(),
+            )
+        };
+    }
     let header = move || {
-        let heading = title.clone();
-        let show_back = show_back.clone();
         ui! {
-            view(style = DialogHead()) {
-                if let Some(back) = on_back.clone() {
-                    match show_back.get() {
-                        true => {
-                            IconButton(
-                                icon = Some(ARROW_LEFT),
-                                variant = variant::Ghost,
-                                // The ✕'s size: the row is as tall as
-                                // its tallest child, so a larger arrow
-                                // would move the title when it appears.
-                                size = IconButtonSize::Sm,
-                                label = Some(crate::layout_labels().back.clone()),
-                                on_click = back.clone(),
-                            )
-                        }
-                        false => { empty_absolute_view() }
-                    }
-                }
-                view(style = DialogTitle()) {
-                    Typography(content = heading, kind = typography_kind::H3)
-                }
-                IconButton(
-                    icon = Some(X),
-                    variant = variant::Ghost,
-                    size = IconButtonSize::Sm,
-                    label = Some(crate::layout_labels().close.clone()),
-                    on_click = on_close.clone(),
-                )
-            }
+            DialogHeadRow(
+                title = title.clone(),
+                on_back = on_back.clone(),
+                show_back = show_back.clone(),
+                on_close = on_close.clone(),
+            )
         }
     };
     // A read-only dialog has no foot at all, not an empty ruled strip.
@@ -194,6 +203,92 @@ pub fn Dialog(props: &DialogProps) -> Element {
             footer = footer,
         )
     }
+}
+
+#[runtime_core::props]
+#[derive(IdealystSchema)]
+pub(crate) struct DialogHeadRowProps {
+    /// The title.
+    pub title: String,
+    /// The back arrow's press, for a dialog of stages.
+    #[prop(static)]
+    pub on_back: Option<Rc<dyn Fn()>>,
+    /// Whether the back arrow is drawn now.
+    pub show_back: Reactive<bool>,
+    /// The ✕.
+    #[prop(static)]
+    pub on_close: Rc<dyn Fn()>,
+}
+
+impl Default for DialogHeadRowProps {
+    fn default() -> Self {
+        Self {
+            title: Reactive::Static(String::new()),
+            on_back: None,
+            show_back: Reactive::Static(false),
+            on_close: Rc::new(|| {}),
+        }
+    }
+}
+
+/// A dialog's head row: the back arrow when asked for, the title, and the
+/// ✕ hard right. `Dialog` draws it in its pinned header; a `Flow` hosted in
+/// a bare dialog draws the same row at the top of its own column.
+///
+/// ```ignore
+/// DialogHeadRow(title = "Check in".to_string(), on_close = close.clone())
+/// ```
+#[component]
+pub(crate) fn DialogHeadRow(props: &DialogHeadRowProps) -> Element {
+    let heading = props.title.clone();
+    let show_back = props.show_back.clone();
+    let on_back = props.on_back.clone();
+    let on_close = props.on_close.clone();
+    ui! {
+        view(style = DialogHead()) {
+            if let Some(back) = on_back.clone() {
+                match show_back.get() {
+                    true => {
+                        IconButton(
+                            icon = Some(ARROW_LEFT),
+                            variant = variant::Ghost,
+                            // The ✕'s size: the row is as tall as its
+                            // tallest child, so a larger arrow would move
+                            // the title when it appears.
+                            size = IconButtonSize::Sm,
+                            label = Some(crate::layout_labels().back.clone()),
+                            on_click = back.clone(),
+                        )
+                    }
+                    false => { empty_absolute_view() }
+                }
+            }
+            view(style = DialogTitle()) {
+                Typography(content = heading, kind = typography_kind::H3)
+            }
+            IconButton(
+                icon = Some(X),
+                variant = variant::Ghost,
+                size = IconButtonSize::Sm,
+                label = Some(crate::layout_labels().close.clone()),
+                on_click = on_close.clone(),
+            )
+        }
+    }
+}
+
+/// A bare dialog's body slot with its padding and gap zeroed: the body
+/// draws its own edges.
+fn bare_body() -> ModalSlotStyles {
+    let zero = || Some(Tokenized::Literal(Length::Px(0.0)));
+    ModalSlotStyles::default().body(StyleRules {
+        padding_top: zero(),
+        padding_right: zero(),
+        padding_bottom: zero(),
+        padding_left: zero(),
+        gap: zero(),
+        ..Default::default()
+    })
 }
 
 /// The modal's header and footer slots with their own padding and gap

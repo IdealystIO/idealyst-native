@@ -2,13 +2,15 @@
 
 use std::rc::Rc;
 
-use idea_ui::Field;
+use idea_ui::{Field, Stack, StackGap};
 use idea_ui_layout::{Action, ActionBar, FieldGrid, FieldGridRow, Flow, FlowStep, PageHeader};
 use runtime_core::{component, rx, signal, ui, Element};
 
 use crate::{Demo, Shell};
 
 const LAST_STEP: usize = 2;
+/// The Shifts step's rows: more than a desktop window holds.
+const SHIFT_DAYS: usize = 14;
 
 #[component]
 pub(crate) fn FlowScreen(#[prop(static)] shell: Shell) -> Element {
@@ -26,7 +28,7 @@ pub(crate) fn FlowScreen(#[prop(static)] shell: Shell) -> Element {
         vec![
             FlowStep::new("Basics").subtitle("What the project is called").status((at > 0).then(|| name.get())),
             FlowStep::new("Shifts").subtitle("When the crews work").status((at > 1).then(|| "Day, Night".to_string())),
-            FlowStep::new("Crew").subtitle("Who is on it"),
+            FlowStep::new("Crew").subtitle("Who is on it").optional(),
         ]
     };
     ui! {
@@ -42,10 +44,23 @@ pub(crate) fn FlowScreen(#[prop(static)] shell: Shell) -> Element {
             current = rx!(step.get()),
             on_step = Some(jump.clone()),
             body = ui! {
-                FieldGrid(columns = 2_usize) {
-                    Field(label = Some("Name".to_string()), value = name)
-                    Field(label = Some("Client".to_string()), value = client)
-                    FieldGridRow { Field(label = Some("Notes".to_string()), value = notes) }
+                match step.get() {
+                    // Taller than the window, so the step scrolls while the
+                    // list beside it holds still.
+                    1 => {
+                        Stack(gap = StackGap::Sm) {
+                            for day in 1..=SHIFT_DAYS, key = day {
+                                Field(label = Some(format!("Day {day}")), value = signal("Day, Night".to_string()))
+                            }
+                        }
+                    }
+                    _ => {
+                        FieldGrid(columns = 2_usize) {
+                            Field(label = Some("Name".to_string()), value = name)
+                            Field(label = Some("Client".to_string()), value = client)
+                            FieldGridRow { Field(label = Some("Notes".to_string()), value = notes) }
+                        }
+                    }
                 }
             },
             actions = ui! {

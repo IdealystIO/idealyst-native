@@ -375,9 +375,58 @@ ui! {
 }
 ```
 
-From 768 the step list sits beside the step. Below it the list collapses
-to "Step 2 of 3 · Shifts" over a progress bar, and pressing that opens the
-list as a sheet. Steps ahead never respond to a press.
+From 768 the step list is a column of its own beside the step: it never
+moves with the step, and scrolls itself only when it is taller than the
+window. Below it the list collapses to "Step 2 of 3 · Shifts" over a
+progress bar, and pressing that opens the list as a sheet. Steps ahead
+are muted and never respond to a press. `FlowStep::new("Crew").optional()`
+tags a step "Optional" (`FlowLabels::optional` translates it).
+
+The pinned `ActionBar` folds under the keyboard while it is up; the step
+scrolls above it.
+
+### A flow in a dialog
+
+A walk that opens over the screen (a check-in, a quick setup) is the same
+`Flow` with `host = FlowHost::Dialog { … }`, inside a bare `Dialog`:
+
+```rust
+use idea_ui_layout::{Dialog, DialogFrame, DialogPhone, Flow, FlowHost, PhoneActions};
+
+ui! {
+    Dialog(
+        open = open,
+        frame = DialogFrame::Bare,          // the surface only: the flow draws the rest
+        phone = DialogPhone::FullScreen,
+        on_close = close.clone(),           // the backdrop and Escape
+        body = move || ui! {
+            Flow(
+                host = FlowHost::Dialog { title: "Check in".to_string(), on_close: close.clone() },
+                steps = rx!(pages(walk)),
+                current = rx!(walk.page.get()),
+                on_step = Some(jump_back.clone()),
+                notice = refusal(),         // a refused answer, on the step it opened
+                body = ui! { match walk.page.get() { i => { WalkPage(page = *i) } } },
+                actions = ui! {
+                    ActionBar(
+                        primary = Some(Action::new("Next", next.clone())),
+                        secondary = vec![Action::new("Back", back.clone())],
+                        pinned = true,
+                        phone = PhoneActions::Row,
+                    )
+                },
+            )
+        },
+    )
+}
+```
+
+The dialog's head row (the walk's title and its ✕) is at the top, the step
+line under it at every width, then the step scrolling and the verbs
+pinned. Each screen of the walk returns its own `Flow`, so the title and
+verbs change with it: nothing is lifted into the dialog. A flow with no
+`steps` draws no line, for the receipt at the end or a hold.
+`header` and `companion` belong to a screen and are not drawn here.
 
 ## The header
 
@@ -572,6 +621,9 @@ Dialog(
   at the top, the body scrolling, and the footer on the bottom edge,
   sitting on the keyboard while it is up. From `Sm` it is the card as
   before. Never pick the form from the width yourself.
+- A form of several steps is a `Flow` in a bare dialog
+  (`frame = DialogFrame::Bare`; see "A flow in a dialog"). A bare dialog
+  draws only its surface and does not scroll its body.
 - `ActionMenuSurface` is the menu without its trigger, for a right-click
   or a long press.
 - `ActionMenu`'s ⋮ opens as the pointer goes down with a mouse, trackpad

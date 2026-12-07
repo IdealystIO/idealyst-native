@@ -1557,6 +1557,26 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **A Flow can stand inside a dialog** (`idea-ui-layout` minor, `idea-ui` minor).
+  `Flow(host = FlowHost::Dialog { title, on_close }, …)` inside
+  `Dialog(frame = DialogFrame::Bare, …)` is the same walk as a screen's `Flow`, over the screen:
+  the dialog's head row (the walk's title and its ✕) at the top, the step line ("Step 2 of 3 ·
+  Shifts ▾", which opens the steps as a sheet) at every width, the step scrolling, and the
+  flow's pinned `ActionBar`, which folds under the keyboard as at the foot of any `Flow`. Each
+  screen of a walk returns its own `Flow`, so the title and verbs change with it and nothing is
+  lifted into the dialog. `DialogFrame::Bare` draws only the surface and leaves the body
+  unscrolled; `Framed` is the default and unchanged. A `Flow` with no `steps` draws no step line or
+  list, for a walk's receipt or a hold in the same frame. Behind it, `Modal(scrolls = false)` lays
+  `content` in the surface's column without the modal's scroller, for content that scrolls
+  itself between its own pinned rows; the default, `true`, is unchanged. `layout-demo` shows it
+  on its Check in screen.
+
+- **A Flow's step list mutes the steps ahead and tags optional ones** (`idea-ui-layout` minor).
+  The rows after the step on show draw their numbers and titles muted, and
+  `FlowStep::new("Crew").optional()` draws an "Optional" tag on the step's row
+  (`FlowLabels::optional` translates it). `FlowStep` and `FlowLabels` each gain a field, so a
+  struct literal of either needs it; `FlowStep::new` and `FlowLabels::english()` are unchanged.
+
 - **An Inspector split can swap its canvas and pane on a phone** (`idea-ui-layout` minor).
   `SplitView(mode = SplitMode::Inspector, phone = InspectorPhone::Swap, …)`: below `Sm` the
   canvas fills the split while `open` is false and the pane fills it while `open` is true, with
@@ -4424,6 +4444,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   nested expressions stay rust-analyzer's.
 
 ### Fixed
+
+- **A Flow's step list no longer scrolls with the step** (`idea-ui-layout` patch). From `Md` the
+  list was a sticky child of the step's scroller, so it rode up with the step for the first
+  stretch of a scroll before it caught. It is now a column of its own beside the step's column:
+  it never moves, and scrolls itself only when it is taller than the window. The step's heading
+  now sits over the step alone, not over the list. Below `Md`, and with a companion, nothing
+  changes.
+
+- **A Flow's done step shows its check** (`idea-ui-layout` patch). The check was drawn in the text
+  colour on the text-coloured badge, so a done step's badge was a blank dark circle. It is drawn
+  in the badge's foreground, the surface colour.
 
 - **A full-screen modal covers the strip above the keyboard in iOS Safari** (`idea-ui` patch).
   `ModalPresentation::FullScreen` (and so `Dialog(phone = DialogPhone::FullScreen)`) shrinks its

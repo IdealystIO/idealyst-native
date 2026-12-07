@@ -1,5 +1,6 @@
 //! One screen per layout.
 
+mod checkin;
 mod content;
 mod flow;
 mod overlays;
@@ -7,6 +8,7 @@ mod pages;
 mod shell_tabs;
 mod splits;
 
+pub(crate) use checkin::CheckinScreen;
 pub(crate) use content::ContentScreen;
 pub(crate) use flow::FlowScreen;
 pub(crate) use overlays::OverlaysScreen;

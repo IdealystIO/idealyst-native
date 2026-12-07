@@ -43,7 +43,8 @@ mod rows;
 pub use action_menu::{ActionMenu, ActionMenuProps, ActionMenuSurface, ActionMenuSurfaceProps};
 pub(crate) use action_menu::{VerbPress, VerbTrigger};
 pub use adaptive_popover::{AdaptivePopover, AdaptivePopoverProps};
-pub use dialog::{Dialog, DialogPhone, DialogProps, DIALOG_WIDTH};
+pub(crate) use dialog::DialogHeadRow;
+pub use dialog::{Dialog, DialogFrame, DialogPhone, DialogProps, DIALOG_WIDTH};
 pub use dialog_footer::{DialogFooter, DialogFooterProps};
 pub use drill_sheet::{DrillCx, DrillSheet, DrillSheetProps};
 pub use rows::{

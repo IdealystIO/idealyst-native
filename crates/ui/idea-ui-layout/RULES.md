@@ -435,17 +435,35 @@ has one narrow form.**
   to draw.
 
 ### layout-flow
-**A Flow is one step at a time with its actions pinned at the bottom.**
+**A Flow is one step at a time with its actions pinned at the bottom,
+whether it is a screen or a dialog.**
 
 - The step's content scrolls; the `ActionBar` (Back, Next or the final
-  verb) does not.
-- From `Md` the step list sits beside the step, done steps leading
-  back. Below it the list collapses to "Step 2 of 5 · Shifts" over a
-  progress bar, which opens the list as a sheet.
+  verb, `pinned = true`) does not, and folds under the keyboard rather
+  than riding on it, in either host.
+- From `Md` the step list is a column of its own beside the step, done
+  steps leading back. It never moves with the step: it scrolls itself
+  only when it is taller than the window. Below `Md` the list collapses
+  to "Step 2 of 5 · Shifts" over a progress bar, which opens the list as
+  a sheet.
+- A row says its step's state: done (a check, its answer under the
+  title), the one on show, or ahead (muted). An optional step carries
+  the "Optional" tag.
 - Steps ahead never respond to a press: a flow that saves on each Next
   would skip the write the step owes.
 - A companion panel is a `Detail` split inside the step, and the step
   list then keeps its narrow form at every width.
+- **In a dialog** (`host = FlowHost::Dialog { title, on_close }`, inside
+  `Dialog(frame = DialogFrame::Bare)`): the dialog's head row names the
+  walk, the step line names the step at every width (a card has no room
+  for the list), and the step's verbs are the flow's own `ActionBar`. The
+  title and verbs change with the step, so the dialog draws neither. No
+  `header` and no companion.
+- A flow with no steps draws no step line or list: a one-screen receipt
+  or hold sits in the same frame as the walk it ends.
+
+Not a Flow's: a step that is flagged as refused. A refusal shows as the
+step's `notice`, on the step it opened.
 
 ## Blocks
 
@@ -481,7 +499,8 @@ they are full width and stacked, the primary first — or, for a walk,
 one row.**
 
 At most one primary and two others; a fourth goes in the header's ⋮.
-`pinned = true` at the foot of a `Flow` or a decision screen; it stays
+`pinned = true` at the foot of a `Flow`, in a screen or a dialog, or a
+decision screen; it stays
 at the screen's foot while the keyboard is up, under it, and never rides
 on the keyboard where it would read as the next field.
 `phone = PhoneActions::Row` keeps a phone's verbs on one line, the
@@ -570,6 +589,10 @@ them scroll.**
 - On a phone it is a bottom sheet, its verbs full width and stacked
   with the verb the dialog is for nearest the thumb.
 - The ✕, the backdrop and Escape are the same close.
+- A dialog of steps is `Dialog(frame = DialogFrame::Bare)` around a
+  `Flow` hosted in it (rule `layout-flow`): the dialog draws only its
+  surface and does not scroll its body, so the flow's title, step line
+  and verbs stay put and its step scrolls.
 
 Built by `Dialog` and `DialogFooter`; each footer button passes
 `block = dialog_block()`.

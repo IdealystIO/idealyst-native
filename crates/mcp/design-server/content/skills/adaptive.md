@@ -78,6 +78,8 @@ breakpoint table, so two parts of the screen flip at different widths.
 | List → detail | push the detail; Back pops | list pane beside detail pane; selecting replaces | `list_detail_adaptive` |
 | Confirm / short task | bottom sheet (`ModalPresentation::Sheet`, < `Md`) | centered dialog | `settings_form` |
 | Long or multi-step form | the whole screen (`ModalPresentation::FullScreen`; idea-ui-layout `Dialog(phone = DialogPhone::FullScreen)`) | dialog card | — |
+| Steps in a dialog (a walk over the screen) | the whole screen, step line at the top (idea-ui-layout `Flow(host = FlowHost::Dialog { … })` in `Dialog(frame = DialogFrame::Bare)`) | dialog card, step line | — |
+| Steps as a screen (a wizard) | step line over the step; the list opens as a sheet | step list beside the step (idea-ui-layout `Flow`) | — |
 | Filters, row actions | bottom sheet | anchored `Popover` / `Menu` | — |
 | Data grid | `TableCards` (a card per row, or `CardPresentation::Hairline` for one line per record) | `Table` | — |
 | Page actions | wrap under the title; overflow into a menu | inline, right-aligned | `page_layout` |
@@ -119,6 +121,11 @@ top and leaves it too little room. It takes the whole phone screen
 (`ModalPresentation::FullScreen`: title and ✕ at the top, the body
 scrolling, the verbs on the bottom edge and on the keyboard while it is
 up) and is the same dialog card from `Sm` up.
+
+A walk of steps in that dialog is idea-ui-layout's `Flow` hosted in it:
+its title, step line and verbs are the flow's, and change with the step.
+Its verbs fold under the keyboard rather than ride it, as at the foot of
+any `Flow`.
 
 ## Reflow rules
 

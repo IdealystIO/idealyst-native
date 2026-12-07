@@ -385,7 +385,7 @@ fn a_split_view_restyles_across_its_width_and_remounts_nothing() {
 
 mod flow {
     use super::*;
-    use idea_ui_layout::{ActionBar, Flow, FlowStep};
+    use idea_ui_layout::{ActionBar, Dialog, Flow, FlowStep};
 
     fn wizard() -> Element {
         ui! {
@@ -424,6 +424,215 @@ mod flow {
                 assert!(log.contains(part), "{width}: {part}\n{log}");
             }
         }
+    }
+
+    /// Mount verbosely, with each `apply_style` line naming the colour
+    /// the node is given.
+    fn mount_logged(width: f32, build: impl FnOnce() -> Element) -> (Mounted, String) {
+        host_mock::pump::install_scheduler();
+        let h = Harness::new();
+        h.record_all();
+        h.set_style_line(|node, rules| format!("apply_style n{node} color={:?}", rules.color));
+        let tree = h.world.enter(|| {
+            install_idea_theme(light_theme());
+            viewport_size().set(ViewportSize::new(width, 800.0));
+            build()
+        });
+        h.flush();
+        let realized = h.mount(tree);
+        h.flush();
+        let log = h.take_log().join("\n");
+        (Mounted { h, _realized: realized }, log)
+    }
+
+    /// Each node's parent, from the log's inserts.
+    fn parents(log: &str) -> std::collections::HashMap<String, String> {
+        let mut up = std::collections::HashMap::new();
+        for line in log.lines() {
+            let (parent, rest) = if let Some(rest) = line.strip_prefix("insert ") {
+                rest.split_once(" <- ").unwrap()
+            } else if let Some(rest) = line.strip_prefix("insert_at ") {
+                rest.split_once(" <- ").unwrap()
+            } else if let Some(rest) = line.strip_prefix("insert_many ") {
+                rest.split_once(" <- ").unwrap()
+            } else {
+                continue;
+            };
+            for child in rest.trim_matches(|c| c == '[' || c == ']').split(", ") {
+                let child = child.split_whitespace().next().unwrap_or_default();
+                up.insert(child.to_string(), parent.to_string());
+            }
+        }
+        up
+    }
+
+    /// The node a text was created as.
+    fn text_node(log: &str, text: &str) -> String {
+        log.lines()
+            .find(|l| l.starts_with("create ") && l.ends_with(&format!(" text {text:?}")))
+            .and_then(|l| l.split_whitespace().nth(1))
+            .unwrap_or_else(|| panic!("no text {text:?}:\n{log}"))
+            .to_string()
+    }
+
+    /// The scroll views above `node`, nearest first.
+    fn scrollers_above(log: &str, node: &str) -> Vec<String> {
+        let up = parents(log);
+        let scrollers: std::collections::HashSet<String> = log
+            .lines()
+            .filter(|l| l.starts_with("create ") && l.ends_with(" scroll_view"))
+            .filter_map(|l| l.split_whitespace().nth(1).map(str::to_string))
+            .collect();
+        let mut at = node.to_string();
+        let mut found = Vec::new();
+        while let Some(parent) = up.get(&at) {
+            if scrollers.contains(parent) {
+                found.push(parent.clone());
+            }
+            at = parent.clone();
+        }
+        found
+    }
+
+    fn three_steps() -> Vec<FlowStep> {
+        vec![
+            FlowStep::new("Basics").status(Some("Ramp 4".to_string())),
+            FlowStep::new("Shifts"),
+            FlowStep::new("Crew").optional(),
+        ]
+    }
+
+    /// LumiTask #580: from `Md` the step list rode up with the step for
+    /// the first stretch of a scroll, then stuck. It was a sticky child of
+    /// the step's scroller. It is now a column of its own: the step's
+    /// scroller is never above it.
+    #[test]
+    fn regression_580_the_step_list_is_not_inside_the_steps_scroller() {
+        for width in [TABLET, DESKTOP] {
+            let (_m, log) = mount_logged(width, wizard);
+            let step = scrollers_above(&log, &text_node(&log, "STEP BODY"));
+            let list = scrollers_above(&log, &text_node(&log, "Basics"));
+            let step_scroller = step.first().expect("the step scrolls");
+            assert!(!list.contains(step_scroller), "{width}: the list is inside the step's scroller:\n{log}");
+        }
+    }
+
+    /// LumiTask #579: a done step's check drew in the text colour on the
+    /// text-coloured badge, so the badge was a blank dark circle. The
+    /// check is drawn in the badge's foreground, the surface colour.
+    #[test]
+    fn regression_579_done_check_is_drawn_in_the_badge_foreground() {
+        let (m, log) = mount_logged(DESKTOP, wizard);
+        let surface = m.h.world.enter(|| idea_ui::tokens().color.surface().resolve().0);
+        let checks: Vec<&str> = log.lines().filter(|l| l.starts_with("create_icon_color ")).collect();
+        assert!(
+            checks.iter().any(|l| l.ends_with(&format!(" {surface}"))),
+            "the done check is drawn in {surface}:\n{}",
+            checks.join("\n"),
+        );
+    }
+
+    /// Each row says its state: a done row carries a check and its
+    /// answer, the row on show and the rows ahead their numbers, the rows
+    /// ahead muted, and an optional step its tag.
+    #[test]
+    fn each_step_row_draws_its_state() {
+        let (_m, log) = mount_logged(DESKTOP, || {
+            ui! {
+                Flow(
+                    header = ui! { PageHeader(title = "New project".to_string()) },
+                    steps = three_steps(),
+                    current = 1_usize,
+                    body = ui! { Typography(content = "STEP BODY".to_string()) },
+                    actions = ui! { ActionBar(primary = Some(Action::new("Next", noop())), pinned = true) },
+                )
+            }
+        });
+        let color_of = |text: &str| {
+            let node = text_node(&log, text);
+            log.lines()
+                .filter(|l| l.starts_with(&format!("apply_style {node} ")))
+                .last()
+                .unwrap_or_else(|| panic!("{text} is styled:\n{log}"))
+                .to_string()
+        };
+        // The done row: a check, no number, and its answer.
+        assert!(!log.contains("text \"1\""), "a done step draws a check, not its number:\n{log}");
+        assert!(log.contains("text \"Ramp 4\""), "a done step shows its answer:\n{log}");
+        // The row on show and the row ahead: their numbers.
+        assert!(log.contains("text \"2\"") && log.contains("text \"3\""), "{log}");
+        // Ahead is muted; behind and on show are not.
+        assert!(color_of("Crew").contains("muted"), "the step ahead is muted: {}", color_of("Crew"));
+        assert!(!color_of("Basics").contains("muted"), "a done step is not: {}", color_of("Basics"));
+        assert!(!color_of("3").is_empty() && color_of("3").contains("muted"), "{}", color_of("3"));
+        // The optional step's tag.
+        assert!(log.contains("text \"Optional\""), "the optional step is tagged:\n{log}");
+        assert_eq!(log.matches("text \"Optional\"").count(), 1, "only the optional step is tagged");
+    }
+
+    fn walk_in_dialog(steps: Vec<FlowStep>) -> Element {
+        use idea_ui_layout::{DialogFrame, DialogPhone, FlowHost, PhoneActions};
+        let open = signal(true);
+        let close: Rc<dyn Fn()> = Rc::new(move || open.set(false));
+        let body_close = close.clone();
+        ui! {
+            Dialog(
+                open = open,
+                frame = DialogFrame::Bare,
+                phone = DialogPhone::FullScreen,
+                on_close = close.clone(),
+                body = move || {
+                    let steps = steps.clone();
+                    ui! {
+                        Flow(
+                            host = FlowHost::Dialog { title: "Check in".to_string(), on_close: body_close.clone() },
+                            steps = steps,
+                            current = 1_usize,
+                            body = ui! { Typography(content = "STEP BODY".to_string()) },
+                            actions = ui! {
+                                ActionBar(
+                                    primary = Some(Action::new("Next", noop())),
+                                    secondary = vec![Action::new("Back", noop())],
+                                    pinned = true,
+                                    phone = PhoneActions::Row,
+                                )
+                            },
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    /// In a bare dialog a flow draws the dialog's head row, the step line
+    /// at every width (a card has no room for the list), the step in one
+    /// scroller, which is its own and not the dialog's, and its verbs
+    /// outside it.
+    #[test]
+    fn a_dialog_hosted_flow_draws_the_head_row_the_line_and_one_scroller_at_every_width() {
+        for width in [PHONE, TABLET, DESKTOP] {
+            let (_m, log) = mount_logged(width, || walk_in_dialog(three_steps()));
+            for part in ["\"Check in\"", "\"Step 2 of 3 · Shifts\"", "\"STEP BODY\"", "\"Next\"", "\"Back\""] {
+                assert!(log.contains(part), "{width}: {part}\n{log}");
+            }
+            assert!(!log.contains("text \"Basics\""), "{width}: no step list beside the step:\n{log}");
+            assert!(!log.contains("text \"Step 2 of 3\""), "{width}: no count over a heading:\n{log}");
+            let above = scrollers_above(&log, &text_node(&log, "STEP BODY"));
+            assert_eq!(above.len(), 1, "{width}: the step scrolls once, in the flow's scroller:\n{log}");
+            let verbs = scrollers_above(&log, &text_node(&log, "Next"));
+            assert!(verbs.is_empty(), "{width}: the verbs never scroll:\n{log}");
+            let head = scrollers_above(&log, &text_node(&log, "Check in"));
+            assert!(head.is_empty(), "{width}: the head row never scrolls:\n{log}");
+        }
+    }
+
+    /// A flow with no steps draws no step line: a one-screen receipt or
+    /// hold in the same frame as the walk.
+    #[test]
+    fn a_flow_with_no_steps_draws_no_line() {
+        let (_m, log) = mount_logged(PHONE, || walk_in_dialog(Vec::new()));
+        assert!(log.contains("\"Check in\"") && log.contains("\"STEP BODY\""), "{log}");
+        assert!(!log.contains("Step "), "no step line:\n{log}");
     }
 
     /// A step with no description draws no text for one.
@@ -1593,3 +1802,4 @@ fn an_action_menu_entry_draws_in_its_tone_at_either_form() {
         assert!(inked.get() > 0, "{width}: the toned entry's label takes the danger ink");
     }
 }
+

@@ -11,6 +11,7 @@
 //! | Workbench | `Page(Blank)` holding `SplitView(Inspector)` |
 //! | Document | `SplitView(Inspector, phone = InspectorPhone::Swap)`: a phone shows the page or its fields |
 //! | Flow | `Flow`, `ActionBar(pinned)` |
+//! | Check in | `Flow(host = FlowHost::Dialog)` in `Dialog(frame = DialogFrame::Bare)`, and a step-less `Flow` for the receipt |
 //! | Tabbed record | a project whose tabs are each a screen with its own `Page`, sharing one header and one `ToolbarTabs` strip that overflows into "N more" |
 //! | Overlays | `ActionMenu`, `ActionMenuSurface`, `AdaptivePopover`, `DrillSheet`, `Dialog`, `Sheet` |
 //!
@@ -22,7 +23,7 @@
 
 use std::rc::Rc;
 
-use icons_lucide::{COLUMNS_2, FILE_TEXT, FOLDER, LAYERS, LIST, LIST_ORDERED, PANEL_RIGHT, SQUARE, TABLE, WRENCH};
+use icons_lucide::{CLIPBOARD_CHECK, COLUMNS_2, FILE_TEXT, FOLDER, LAYERS, LIST, LIST_ORDERED, PANEL_RIGHT, SQUARE, TABLE, WRENCH};
 use idea_ui::{install_idea_theme, light_theme, tone, typography_kind, Crumb, Select, SelectOption, Stack, StackGap, StackPadding, Typography};
 use idea_ui_layout::{
     AppFrame, FrameSurface, HeaderWayBack, SidebarCollapse, SidebarCount, SidebarItem, SidebarState, SidebarToggle,
@@ -32,7 +33,7 @@ use runtime_core::{component, rx, signal, stylesheet, ui, Element, FlexDirection
 mod screens;
 
 use screens::{
-    BlankScreen, ContentScreen, DocumentScreen, FlowScreen, OverlaysScreen, ShellTabsScreen, SplitDetailScreen,
+    BlankScreen, CheckinScreen, ContentScreen, DocumentScreen, FlowScreen, OverlaysScreen, ShellTabsScreen, SplitDetailScreen,
     SplitNavScreen, TableScreen, WorkbenchScreen,
 };
 
@@ -63,6 +64,7 @@ pub(crate) enum Demo {
     Workbench,
     Document,
     Flow,
+    Checkin,
     ShellTabs,
     Overlays,
 }
@@ -78,7 +80,7 @@ impl Demo {
         }
     }
 
-    const ALL: [Demo; 10] = [
+    const ALL: [Demo; 11] = [
         Demo::Content,
         Demo::Table,
         Demo::Blank,
@@ -87,6 +89,7 @@ impl Demo {
         Demo::Workbench,
         Demo::Document,
         Demo::Flow,
+        Demo::Checkin,
         Demo::ShellTabs,
         Demo::Overlays,
     ];
@@ -101,6 +104,7 @@ impl Demo {
             Demo::Workbench => "Workbench",
             Demo::Document => "Document",
             Demo::Flow => "Flow",
+            Demo::Checkin => "Check in",
             Demo::ShellTabs => "Tabbed record",
             Demo::Overlays => "Overlays",
         }
@@ -116,6 +120,7 @@ impl Demo {
             Demo::Workbench => WRENCH,
             Demo::Document => PANEL_RIGHT,
             Demo::Flow => LIST_ORDERED,
+            Demo::Checkin => CLIPBOARD_CHECK,
             Demo::ShellTabs => FOLDER,
             Demo::Overlays => LAYERS,
         }
@@ -203,6 +208,7 @@ pub fn app() -> Element {
                     Demo::Workbench => { WorkbenchScreen(shell = shell) }
                     Demo::Document => { DocumentScreen(shell = shell) }
                     Demo::Flow => { FlowScreen(shell = shell) }
+                    Demo::Checkin => { CheckinScreen(shell = shell) }
                     Demo::ShellTabs => { ShellTabsScreen(shell = shell) }
                     Demo::Overlays => { OverlaysScreen(shell = shell) }
                 }

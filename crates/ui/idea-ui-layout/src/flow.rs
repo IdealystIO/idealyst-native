@@ -11,11 +11,11 @@ use idea_ui::{
 use runtime_core::Tokens as _;
 use runtime_core::{
     component, pressable, rx, signal, stylesheet, ui, AlignItems, AlignSelf, ChildList, Cursor, Element,
-    FlexDirection, IdealystSchema, IntoElement, JustifyContent, Length, Overflow, Position, Reactive, Ref,
+    FlexDirection, IdealystSchema, IntoElement, JustifyContent, Length, Overflow, Reactive, Ref,
     StyleRules, Tokenized, ViewHandle,
 };
 
-use crate::overlay::dialog_presentation;
+use crate::overlay::{dialog_presentation, DialogHeadRow};
 use crate::page::{watch_height, Page, PageFrame, PageVariant};
 use crate::split_view::{SplitMode, SplitView, SPLIT_NAV_WIDTH};
 use crate::LayoutTheme;
@@ -25,8 +25,6 @@ use crate::LayoutTheme;
 const FLOW_COLUMN_MAX_WIDTH: f32 = 760.0;
 /// The widest the step itself runs beside its list.
 const FLOW_PANE_MAX_WIDTH: f32 = 720.0;
-/// The room between the step list and the step.
-const FLOW_RAIL_GAP: f32 = 40.0;
 /// The progress bar's thickness under the step line.
 const FLOW_PROGRESS_HEIGHT: f32 = 3.0;
 /// A step's number badge, and the check drawn in it once done.
@@ -46,12 +44,15 @@ pub struct FlowStep {
     /// The one-line answer under the step's row once it has one ("Day,
     /// Night").
     pub status: Option<String>,
+    /// The step may be passed without an answer: its row carries the
+    /// "Optional" tag.
+    pub optional: bool,
 }
 
 impl FlowStep {
     /// A step named `title`.
     pub fn new(title: impl Into<String>) -> Self {
-        Self { title: title.into(), subtitle: None, status: None }
+        Self { title: title.into(), subtitle: None, status: None, optional: false }
     }
 
     /// The muted line under the step's heading.
@@ -65,6 +66,32 @@ impl FlowStep {
         self.status = status;
         self
     }
+
+    /// The step may be passed without an answer: its row says so.
+    pub fn optional(mut self) -> Self {
+        self.optional = true;
+        self
+    }
+}
+
+/// Where a [`Flow`] stands: a screen of its own, or inside a dialog.
+#[derive(Clone, Default)]
+pub enum FlowHost {
+    /// A screen: the app's header over the flow, the step list beside the
+    /// step from `Md`. The default.
+    #[default]
+    Screen,
+    /// Inside a `Dialog(frame = DialogFrame::Bare)`: the dialog's own head
+    /// row (`title` and its ✕) at the top, the step line under it at every
+    /// width, the step scrolling, and the verbs pinned at the foot. The
+    /// flow's `header` and `companion` are for a screen and not drawn.
+    Dialog {
+        /// The walk's name ("Check in"); the step line names the step.
+        title: String,
+        /// The ✕. The dialog's backdrop and Escape close through its own
+        /// `on_close`, which is usually the same.
+        on_close: Rc<dyn Fn()>,
+    },
 }
 
 /// The words a [`Flow`] draws itself, for an app in another language.
@@ -74,11 +101,17 @@ pub struct FlowLabels {
     pub step_of: Rc<dyn Fn(usize, usize) -> String>,
     /// The step sheet's heading.
     pub steps: String,
+    /// The tag on an optional step's row.
+    pub optional: String,
 }
 
 impl FlowLabels {
     pub fn english() -> Self {
-        Self { step_of: Rc::new(|step, count| format!("Step {step} of {count}")), steps: "Steps".to_string() }
+        Self {
+            step_of: Rc::new(|step, count| format!("Step {step} of {count}")),
+            steps: "Steps".to_string(),
+            optional: "Optional".to_string(),
+        }
     }
 }
 
@@ -92,7 +125,12 @@ impl Default for FlowLabels {
 #[runtime_core::props]
 #[derive(IdealystSchema)]
 pub struct FlowProps {
+    /// A screen of its own (the default) or inside a bare `Dialog`, which
+    /// draws the dialog's head row in place of `header`.
+    #[prop(static)]
+    pub host: FlowHost,
     /// The screen's header, its one exit (Cancel) among the actions.
+    /// Screen host only.
     pub header: Element,
     /// Every step, in order. Live: a status that arrives with a save
     /// redraws the list.
@@ -120,7 +158,7 @@ pub struct FlowProps {
     /// filled before it): a [`SplitMode::Detail`] panel beside the step
     /// from `Md`, stacked under it below. With one, the step list keeps
     /// its narrow form at every width, because the panel takes the room
-    /// the list would.
+    /// the list would. Screen host only.
     pub companion: Option<Element>,
     /// The words the flow draws itself.
     #[prop(static)]
@@ -132,6 +170,7 @@ pub struct FlowProps {
 impl Default for FlowProps {
     fn default() -> Self {
         Self {
+            host: FlowHost::Screen,
             header: ui! { view {} },
             steps: Reactive::Static(Vec::new()),
             current: Reactive::Static(0),
@@ -148,11 +187,18 @@ impl Default for FlowProps {
 }
 
 /// A flow: the header, the step's heading, the step scrolling under it,
-/// and its actions pinned at the foot. From `Md` the step list sits
-/// beside the step, done steps leading back to themselves; below `Md`
-/// it collapses to "Step 2 of 5 · Shifts" over a progress bar, which
-/// opens the list as a sheet. Crossing `Md` restyles; the step is never
-/// rebuilt.
+/// and its actions pinned at the foot. From `Md` the step list is a column
+/// of its own beside the step, done steps leading back to themselves; it
+/// never moves with the step, and scrolls on its own only when it is
+/// taller than the window. Below `Md` it collapses to "Step 2 of 5 ·
+/// Shifts" over a progress bar, which opens the list as a sheet. Crossing
+/// `Md` restyles; the step is never rebuilt.
+///
+/// With `host = FlowHost::Dialog { title, on_close }` the same flow stands
+/// inside a `Dialog(frame = DialogFrame::Bare)`: the dialog's head row,
+/// the step line at every width (a card has no room for the list), the
+/// step scrolling, and the verbs pinned. A flow with no steps draws no
+/// step line or list: a one-screen receipt or hold in the same frame.
 ///
 /// ```ignore
 /// Flow(
@@ -165,11 +211,35 @@ impl Default for FlowProps {
 /// ) {
 ///     ShiftEditor(…)
 /// }
+///
+/// Dialog(open = open, frame = DialogFrame::Bare, phone = DialogPhone::FullScreen, on_close = close.clone(),
+///     body = move || ui! {
+///         Flow(
+///             host = FlowHost::Dialog { title: "Check in".into(), on_close: close.clone() },
+///             steps = rx!(pages(w)),
+///             current = rx!(w.page.get()),
+///             body = ui! { … },
+///             actions = ui! { ActionBar(primary = Some(next), secondary = vec![back], pinned = true, phone = PhoneActions::Row) },
+///         )
+///     },
+/// )
 /// ```
 #[component(children)]
 pub fn Flow(props: FlowProps) -> Element {
-    let FlowProps { header, steps, current, on_step, notice, toolbar, body, actions, companion, labels, children } =
-        props;
+    let FlowProps {
+        host,
+        header,
+        steps,
+        current,
+        on_step,
+        notice,
+        toolbar,
+        body,
+        actions,
+        companion,
+        labels,
+        children,
+    } = props;
     // The `#[component(children)]` slot's flatten, not a staged list.
     let mut overlays = Vec::with_capacity(children.len());
     for c in children {
@@ -187,6 +257,10 @@ pub fn Flow(props: FlowProps) -> Element {
             let i = current.get().min(all.len().saturating_sub(1));
             (all.get(i).cloned().unwrap_or_default(), i, all.len())
         }
+    };
+    let has_steps = {
+        let steps = steps.clone();
+        move || !steps.get().is_empty()
     };
     let count_line = {
         let at = at.clone();
@@ -216,12 +290,12 @@ pub fn Flow(props: FlowProps) -> Element {
         let at = at.clone();
         move || at().0.subtitle.is_some_and(|s| !s.is_empty())
     };
-    let progress = {
+    let progress: Rc<dyn Fn() -> StyleRules> = {
         let at = at.clone();
-        move || {
+        Rc::new(move || {
             let (_, i, n) = at();
             fill_rules((i + 1) as f32 / n.max(1) as f32 * 100.0)
-        }
+        })
     };
     // The list redraws when a step's status changes or the walk moves;
     // the rows hold nothing of their own.
@@ -230,32 +304,67 @@ pub fn Flow(props: FlowProps) -> Element {
         let current = current.clone();
         move || (steps.get(), current.get())
     };
-    let sheet_key = list_key.clone();
-    let rail_jump = on_step.clone();
-    let sheet_jump = on_step;
-    let sheet_title = labels.steps.clone();
-    // With a companion the step line serves at every width.
-    let line = companion.is_some();
-    let (count_list, line_list) = match line {
-        true => (FlowCountList::Line, FlowStepLineList::Line),
-        false => (FlowCountList::Beside, FlowStepLineList::Beside),
-    };
-    let (layout_list, rail_list) = match line {
-        true => (FlowLayoutList::Line, FlowRailList::Line),
-        false => (FlowLayoutList::Beside, FlowRailList::Beside),
-    };
-    let column = ui! {
-        view(style = FlowColumn()) {
-            view(style = FlowLayout().list(layout_list)) {
-                view(style = FlowRail().list(rail_list), test_id = "flow-steps") {
-                    match list_key() {
-                        (all, i) => {
-                            FlowStepList(steps = all.clone(), current = *i, on_step = rail_jump.clone(), touch = false)
-                        }
+    let sheet = step_sheet(sheet_open, close_sheet, list_key.clone(), on_step.clone(), labels.clone());
+
+    if let FlowHost::Dialog { title: walk, on_close } = host {
+        debug_assert!(companion.is_none(), "a Flow in a dialog has no room for a companion; it is not drawn");
+        let frame = ui! {
+            view(style = FlowDialogFrame()) {
+                DialogHeadRow(title = walk, on_close = on_close)
+                Divider()
+                view(style = FlowDialogHead()) {
+                    if has_steps() {
+                        FlowLine(
+                            label = { let line = step_line.clone(); rx!(line()) },
+                            progress = progress.clone(),
+                            on_open = open_sheet.clone(),
+                        )
+                    }
+                    if has_subtitle() {
+                        Typography(content = { let subtitle = subtitle.clone(); rx!(subtitle()) }, muted = true)
+                    }
+                    if let Some(notice) = notice {
+                        { notice }
                     }
                 }
-                view(style = FlowPane(), test_id = "flow-step") { body }
+                view(style = FlowToolbarSeat()) {
+                    if let Some(toolbar) = toolbar {
+                        { toolbar }
+                    }
+                }
+                scroll_view(style = FlowScroll()) {
+                    view(style = FlowDialogBody(), test_id = "flow-step") { body }
+                }
+                actions
             }
+        };
+        return ui! {
+            frame
+            overlays
+            sheet
+        };
+    }
+
+    // With a companion the step line serves at every width.
+    let line = companion.is_some();
+    let (count_list, line_list, main_list) = match line {
+        true => (FlowCountList::Line, FlowStepLineList::Line, FlowMainList::Line),
+        false => (FlowCountList::Beside, FlowStepLineList::Beside, FlowMainList::Beside),
+    };
+    let rail_jump = on_step;
+    let has_line = has_steps.clone();
+    let optional_tag = labels.optional.clone();
+    // A flow with no steps has no list to show beside the step.
+    let rail_style = {
+        let steps = steps.clone();
+        move || {
+            let list = if line || steps.get().is_empty() { FlowRailList::Line } else { FlowRailList::Beside };
+            FlowRail().list(list).into_style_application()
+        }
+    };
+    let pane = ui! {
+        view(style = FlowColumn()) {
+            view(style = FlowPane(), test_id = "flow-step") { body }
         }
     };
     // With a companion the split sits in the scroller, so below `Md`
@@ -264,8 +373,8 @@ pub fn Flow(props: FlowProps) -> Element {
     // scrollport.
     let scroller = match companion {
         None => ui! {
-            scroll_view(style = FlowScroll()) {
-                view(style = FlowScrollBody()) { column }
+            scroll_view(style = FlowScroll(), test_id = "flow-scroll") {
+                view(style = FlowScrollBody()) { pane }
             }
         },
         Some(companion) => {
@@ -283,13 +392,13 @@ pub fn Flow(props: FlowProps) -> Element {
             };
             ui! {
                 view(style = FlowScroll(), bind = port) {
-                    scroll_view(style = FlowScroll(), bind = frame.scroller) {
+                    scroll_view(style = FlowScroll(), bind = frame.scroller, test_id = "flow-scroll") {
                         SplitView(
                             mode = SplitMode::Detail,
                             frame = Some(frame),
                             first = ui! {
                                 view(style = reach) {
-                                    view(style = FlowScrollBody()) { column }
+                                    view(style = FlowScrollBody()) { pane }
                                 }
                             },
                             second = companion,
@@ -300,48 +409,71 @@ pub fn Flow(props: FlowProps) -> Element {
         }
     };
 
+    // The step list is a column of its own beside the step, never inside
+    // the step's scroller: there it could only stick after riding up with
+    // the step for the scroller's top padding (LumiTask #580).
     let frame = ui! {
         view(style = FlowFrame()) {
-            view(style = FlowHead()) {
-                view(style = FlowColumn()) {
-                    Stack(gap = StackGap::Xs) {
-                        view(style = FlowCount().list(count_list)) {
-                            Typography(content = rx!(count_line()), kind = typography_kind::BodySm, muted = true)
-                        }
-                        Typography(content = rx!(title()), kind = typography_kind::H2)
-                        // A step without one draws no line for it.
-                        if has_subtitle() {
-                            Typography(content = { let subtitle = subtitle.clone(); rx!(subtitle()) }, muted = true)
-                        }
-                        if let Some(notice) = notice {
-                            { notice }
-                        }
-                        view(style = FlowStepLine().list(line_list), test_id = "flow-step-line") {
-                            Stack(axis = StackAxis::Row, gap = StackGap::Xs, align = StackAlign::Center) {
-                                Button(
-                                    label = rx!(step_line()),
-                                    variant = variant::Ghost,
-                                    tone = tone::Neutral,
-                                    trailing_icon = Some(CHEVRON_DOWN),
-                                    on_click = open_sheet.clone(),
-                                    test_id = Some("flow-step-line-open"),
-                                )
-                                Spacer()
-                            }
-                            view(style = FlowProgressTrack()) {
-                                view(style = progress) {}
+            view(style = FlowMain().list(main_list)) {
+                view(style = rail_style, test_id = "flow-steps") {
+                    scroll_view(style = FlowScroll()) {
+                        view(style = FlowRailBody()) {
+                            match list_key() {
+                                (all, i) => {
+                                    FlowStepList(
+                                        steps = all.clone(),
+                                        current = *i,
+                                        on_step = rail_jump.clone(),
+                                        touch = false,
+                                        optional = optional_tag.clone(),
+                                    )
+                                }
                             }
                         }
                     }
                 }
-            }
-            Divider()
-            view(style = FlowToolbarSeat()) {
-                if let Some(toolbar) = toolbar {
-                    { toolbar }
+                view(style = FlowStepColumn()) {
+                    view(style = FlowHead()) {
+                        view(style = FlowColumn()) {
+                            Stack(gap = StackGap::Xs) {
+                                if has_steps() {
+                                    view(style = FlowCount().list(count_list)) {
+                                        Typography(
+                                            content = { let count = count_line.clone(); rx!(count()) },
+                                            kind = typography_kind::BodySm,
+                                            muted = true,
+                                        )
+                                    }
+                                }
+                                Typography(content = rx!(title()), kind = typography_kind::H2)
+                                // A step without one draws no line for it.
+                                if has_subtitle() {
+                                    Typography(content = { let subtitle = subtitle.clone(); rx!(subtitle()) }, muted = true)
+                                }
+                                if let Some(notice) = notice {
+                                    { notice }
+                                }
+                                if has_line() {
+                                    view(style = FlowStepLine().list(line_list)) {
+                                        FlowLine(
+                                            label = { let line = step_line.clone(); rx!(line()) },
+                                            progress = progress.clone(),
+                                            on_open = open_sheet.clone(),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Divider()
+                    view(style = FlowToolbarSeat()) {
+                        if let Some(toolbar) = toolbar {
+                            { toolbar }
+                        }
+                    }
+                    scroller
                 }
             }
-            scroller
             actions
         }
     };
@@ -349,15 +481,84 @@ pub fn Flow(props: FlowProps) -> Element {
     ui! {
         Page(variant = PageVariant::Blank, header = header, body = frame)
         overlays
+        sheet
+    }
+}
+
+#[runtime_core::props]
+#[derive(IdealystSchema)]
+struct FlowLineProps {
+    /// "Step 2 of 5 · Shifts".
+    pub label: String,
+    /// The progress fill's look, from the walk's position.
+    #[prop(static)]
+    pub progress: Rc<dyn Fn() -> StyleRules>,
+    /// Opens the step sheet.
+    #[prop(static)]
+    pub on_open: Rc<dyn Fn()>,
+}
+
+impl Default for FlowLineProps {
+    fn default() -> Self {
+        Self {
+            label: Reactive::Static(String::new()),
+            progress: Rc::new(StyleRules::default),
+            on_open: Rc::new(|| {}),
+        }
+    }
+}
+
+/// The narrow form of the step list: "Step 2 of 5 · Shifts ▾" over a
+/// progress bar, a press that opens the list as a sheet.
+///
+/// ```ignore
+/// FlowLine(label = rx!(step_line()), progress = progress.clone(), on_open = open_sheet.clone())
+/// ```
+#[component]
+fn FlowLine(props: &FlowLineProps) -> Element {
+    let label = props.label.clone();
+    let progress = props.progress.clone();
+    let on_open = props.on_open.clone();
+    ui! {
+        view(style = FlowLineInner(), test_id = "flow-step-line") {
+            Stack(axis = StackAxis::Row, gap = StackGap::Xs, align = StackAlign::Center) {
+                Button(
+                    label = label,
+                    variant = variant::Ghost,
+                    tone = tone::Neutral,
+                    trailing_icon = Some(CHEVRON_DOWN),
+                    on_click = on_open.clone(),
+                    test_id = Some("flow-step-line-open"),
+                )
+                Spacer()
+            }
+            view(style = FlowProgressTrack()) {
+                view(style = move || progress()) {}
+            }
+        }
+    }
+}
+
+/// The step list as a sheet, for the step line's press. A done row jumps
+/// back and closes the sheet.
+fn step_sheet(
+    open: runtime_core::Signal<bool>,
+    close: Rc<dyn Fn()>,
+    key: impl Fn() -> (Vec<FlowStep>, usize) + Clone + 'static,
+    on_step: Option<Rc<dyn Fn(usize)>>,
+    labels: FlowLabels,
+) -> Element {
+    ui! {
         Modal(
-            open = sheet_open,
+            open = open,
             presentation = dialog_presentation(),
-            on_dismiss = Some(close_sheet.clone()),
+            on_dismiss = Some(close.clone()),
             content = move || {
-                let key = sheet_key.clone();
-                let jump = sheet_jump.clone();
-                let close = close_sheet.clone();
-                let heading = sheet_title.clone();
+                let key = key.clone();
+                let jump = on_step.clone();
+                let close = close.clone();
+                let heading = labels.steps.clone();
+                let optional = labels.optional.clone();
                 ui! {
                     Stack(gap = StackGap::Md) {
                         Typography(content = heading, kind = typography_kind::H3)
@@ -375,6 +576,7 @@ pub fn Flow(props: FlowProps) -> Element {
                                         f
                                     }),
                                     touch = true,
+                                    optional = optional.clone(),
                                 )
                             }
                         }
@@ -400,16 +602,20 @@ struct FlowStepListProps {
     /// Touch-height rows, for the step sheet.
     #[prop(static)]
     pub touch: bool,
+    /// The tag on an optional step's row.
+    #[prop(static)]
+    pub optional: String,
 }
 
 impl Default for FlowStepListProps {
     fn default() -> Self {
-        Self { steps: Vec::new(), current: 0, on_step: None, touch: false }
+        Self { steps: Vec::new(), current: 0, on_step: None, touch: false, optional: String::new() }
     }
 }
 
 /// The steps, one row each: a number that becomes a check once done,
-/// the title, and the step's status under it.
+/// the title (muted for a step ahead), an optional step's tag, and the
+/// step's status under it.
 ///
 /// ```ignore
 /// FlowStepList(steps = steps, current = 2_usize, on_step = Some(jump), touch = false)
@@ -420,6 +626,7 @@ fn FlowStepList(props: &FlowStepListProps) -> Element {
     let on_step = props.on_step.clone();
     let touch = props.touch;
     let steps = props.steps.clone();
+    let optional = props.optional.clone();
     ui! {
         Stack(gap = StackGap::Xs) {
             // Keyed on the index: the walk is fixed for the life of the
@@ -429,6 +636,7 @@ fn FlowStepList(props: &FlowStepListProps) -> Element {
                     number = row.0 + 1,
                     title = row.1.title.clone(),
                     status = row.1.status.clone(),
+                    tag = row.1.optional.then(|| optional.clone()),
                     done = row.0 < current,
                     active = row.0 == current,
                     on_jump = on_step.clone().filter(|_| row.0 < current).map(|f| {
@@ -455,6 +663,9 @@ struct FlowStepRowProps {
     /// The answer the step holds so far.
     #[prop(static)]
     pub status: Option<String>,
+    /// The optional step's tag; `None` for a step that wants an answer.
+    #[prop(static)]
+    pub tag: Option<String>,
     /// The step is behind the one on show.
     #[prop(static)]
     pub done: bool,
@@ -471,7 +682,16 @@ struct FlowStepRowProps {
 
 impl Default for FlowStepRowProps {
     fn default() -> Self {
-        Self { number: 1, title: String::new(), status: None, done: false, active: false, on_jump: None, touch: false }
+        Self {
+            number: 1,
+            title: String::new(),
+            status: None,
+            tag: None,
+            done: false,
+            active: false,
+            on_jump: None,
+            touch: false,
+        }
     }
 }
 
@@ -494,18 +714,19 @@ fn FlowStepRow(props: &FlowStepRowProps) -> Element {
     let number = props.number;
     let title = props.title.clone();
     let status = props.status.clone();
+    let tag = props.tag.clone();
     match props.on_jump.clone() {
         // `pressable` takes its children by value: `ui!` owns no
         // pressable tag, so the vec is the primitive's signature.
         Some(jump) => pressable(
-            vec![ui! { FlowStepRowBody(number = number, title = title, status = status, done = done, active = active) }],
+            vec![ui! { FlowStepRowBody(number = number, title = title, status = status, tag = tag, done = done, active = active) }],
             move || jump(),
         )
         .with_style(FlowStepRowDone().size(done_size).into_style_application())
         .into_element(),
         None => ui! {
             view(style = FlowStepRowFrame().size(size).state(state)) {
-                FlowStepRowBody(number = number, title = title, status = status, done = done, active = active)
+                FlowStepRowBody(number = number, title = title, status = status, tag = tag, done = done, active = active)
             }
         },
     }
@@ -523,6 +744,9 @@ struct FlowStepRowBodyProps {
     /// The answer the step holds so far.
     #[prop(static)]
     pub status: Option<String>,
+    /// The optional step's tag.
+    #[prop(static)]
+    pub tag: Option<String>,
     /// The step is behind the one on show.
     #[prop(static)]
     pub done: bool,
@@ -533,12 +757,13 @@ struct FlowStepRowBodyProps {
 
 impl Default for FlowStepRowBodyProps {
     fn default() -> Self {
-        Self { number: 1, title: String::new(), status: None, done: false, active: false }
+        Self { number: 1, title: String::new(), status: None, tag: None, done: false, active: false }
     }
 }
 
 /// A row's badge (the number, or a check once the step is done) and its
-/// title over its status.
+/// title over its status. A step ahead of the one on show is muted: it
+/// does not respond, and reads as not yet reached.
 ///
 /// ```ignore
 /// FlowStepRowBody(number = 2_usize, title = "Shifts".to_string(), done = true)
@@ -556,17 +781,29 @@ fn FlowStepRowBody(props: &FlowStepRowBodyProps) -> Element {
     let number = props.number.to_string();
     let title = props.title.clone();
     let status = props.status.clone();
+    let tag = props.tag.clone();
+    let ahead = !done && !props.active;
+    // Styles don't inherit: the done badge's `surface` foreground is set on
+    // the glyph itself, or it draws in the text colour on a text-coloured
+    // badge (LumiTask #579). The number shows only on the surface-filled
+    // badges, where the text colour is right.
+    let on_badge = idea_ui::tokens().color.surface().resolve();
     ui! {
         view(style = FlowStepRowInner()) {
             view(style = FlowStepNumber().state(badge)) {
                 if done {
-                    Icon(data = CHECK, size = FLOW_BADGE_CHECK_PX)
+                    Icon(data = CHECK, size = FLOW_BADGE_CHECK_PX, color = Some(on_badge.clone()))
                 } else {
-                    Typography(content = number, kind = typography_kind::BodySm)
+                    Typography(content = number, kind = typography_kind::BodySm, muted = ahead)
                 }
             }
             Stack(gap = StackGap::Xs) {
-                Typography(content = title)
+                Stack(axis = StackAxis::Row, gap = StackGap::Xs, align = StackAlign::Center) {
+                    Typography(content = title, muted = ahead)
+                    if let Some(tag) = tag {
+                        Typography(content = tag, kind = typography_kind::Caption, muted = true)
+                    }
+                }
                 if let Some(status) = status {
                     Typography(content = status, kind = typography_kind::BodySm, muted = true)
                 }
@@ -672,12 +909,11 @@ stylesheet! {
 }
 
 stylesheet! {
-    // The narrow form of the list: "Step 1 of 6 · Basics ▾" over its
-    // progress bar. Collapsed from `md`, where the list is beside.
+    // Where a screen draws the step line: collapsed from `md`, where the
+    // list is beside.
     FlowStepLine<idea_ui::IdeaThemeRef> {
-        base(t) {
+        base(_t) {
             flex_direction: FlexDirection::Column,
-            gap: t.spacing.xs(),
             width: Length::pct(100.0),
         }
         breakpoint md(_t) {
@@ -693,6 +929,18 @@ stylesheet! {
                 min_height: Length::Auto,
                 overflow: Overflow::Visible,
             }
+        }
+    }
+}
+
+stylesheet! {
+    // The narrow form of the list: "Step 1 of 6 · Basics ▾" over its
+    // progress bar.
+    FlowLineInner<idea_ui::IdeaThemeRef> {
+        base(t) {
+            flex_direction: FlexDirection::Column,
+            gap: t.spacing.xs(),
+            width: Length::pct(100.0),
         }
     }
 }
@@ -758,35 +1006,35 @@ stylesheet! {
 }
 
 stylesheet! {
-    // The list beside the step from `md`; one column below it.
-    FlowLayout<idea_ui::IdeaThemeRef> {
-        base(t) {
+    // Under the frame, over the actions: the step list beside the step's
+    // column from `md`, the step's column alone below it. It takes the
+    // height the actions leave and is clamped to it (`min_height: 0`), so
+    // each column scrolls inside it.
+    FlowMain<idea_ui::IdeaThemeRef> {
+        base(_t) {
             flex_direction: FlexDirection::Column,
-            gap: t.spacing.md(),
-            width: Length::pct(100.0),
+            flex_grow: 1.0,
+            flex_shrink: 1.0,
+            min_height: Length::Px(0.0),
         }
         breakpoint md(_t) {
             flex_direction: FlexDirection::Row,
-            align_items: AlignItems::FlexStart,
-            gap: Length::Px(FLOW_RAIL_GAP),
         }
+        // A companion takes the list's room: the step's column alone.
         variant list {
             #[default]
             beside(_t) {}
-            line(t) {
-                flex_direction: FlexDirection::Column,
-                align_items: AlignItems::Stretch,
-                gap: t.spacing.md(),
-            }
+            line(_t) { flex_direction: FlexDirection::Column }
         }
     }
 }
 
 stylesheet! {
-    // The step list. Collapsed by HEIGHT below `md` (a row in a column
-    // there), with `min_height: 0` or the content floors it; from `md`
-    // as wide as a split's nav and sticky, so it stays with the reader
-    // down a long step.
+    // The step list's column. Collapsed by HEIGHT below `md` (a row in a
+    // column there), with `min_height: 0` or the content floors it; from
+    // `md` as wide as a split's nav, the full height beside the step, and
+    // scrolled on its own (its inner scroller) only when the list is
+    // taller than that.
     FlowRail<idea_ui::IdeaThemeRef> {
         base(_t) {
             flex_direction: FlexDirection::Column,
@@ -794,25 +1042,94 @@ stylesheet! {
             min_height: Length::Px(0.0),
             overflow: Overflow::Hidden,
         }
-        breakpoint md(_t) {
+        breakpoint md(t) {
             height: Length::Auto,
-            min_height: Length::Auto,
             width: Length::Px(SPLIT_NAV_WIDTH),
             flex_shrink: 0.0,
-            overflow: Overflow::Visible,
-            position: Position::Sticky,
-            top: Length::Px(0.0),
+            border_right_width: 1.0,
+            border_color: t.color.border(),
         }
         variant list {
             #[default]
             beside(_t) {}
             line(_t) {
                 height: Length::Px(0.0),
-                min_height: Length::Px(0.0),
                 width: Length::Auto,
-                overflow: Overflow::Hidden,
-                position: Position::Relative,
+                border_right_width: 0.0,
             }
+        }
+    }
+}
+
+stylesheet! {
+    // The list in its column: in the page gutter on the left, level with
+    // the step's count line at the top.
+    FlowRailBody<idea_ui::IdeaThemeRef> {
+        base(t) {
+            flex_direction: FlexDirection::Column,
+            flex_shrink: 0.0,
+            padding_left: LayoutTheme::tokens().gutter.tablet(),
+            padding_right: t.spacing.md(),
+            padding_top: t.spacing.sm(),
+            padding_bottom: t.spacing.lg(),
+        }
+        breakpoint lg(t) {
+            padding_left: LayoutTheme::tokens().gutter.desktop(),
+        }
+    }
+}
+
+stylesheet! {
+    // The step's own column: its heading, its toolbar and its scroller.
+    FlowStepColumn<idea_ui::IdeaThemeRef> {
+        base(_t) {
+            flex_direction: FlexDirection::Column,
+            flex_grow: 1.0,
+            flex_shrink: 1.0,
+            min_width: Length::Px(0.0),
+            min_height: Length::Px(0.0),
+        }
+    }
+}
+
+stylesheet! {
+    // A flow inside a bare dialog: the surface's whole column, clamped to
+    // the dialog's height so the step scrolls and the verbs stay put.
+    FlowDialogFrame<idea_ui::IdeaThemeRef> {
+        base(_t) {
+            flex_direction: FlexDirection::Column,
+            flex_grow: 1.0,
+            flex_shrink: 1.0,
+            min_height: Length::Px(0.0),
+        }
+    }
+}
+
+stylesheet! {
+    // Under a dialog's head row: the step line, the step's description,
+    // its notice. A dialog's density, `lg` across. No foot padding: a walk
+    // with none of the three draws only the top's.
+    FlowDialogHead<idea_ui::IdeaThemeRef> {
+        base(t) {
+            flex_direction: FlexDirection::Column,
+            flex_shrink: 0.0,
+            gap: t.spacing.xs(),
+            padding_horizontal: t.spacing.lg(),
+            padding_top: t.spacing.md(),
+        }
+    }
+}
+
+stylesheet! {
+    // What a dialog-hosted step scrolls, in the dialog's padding.
+    FlowDialogBody<idea_ui::IdeaThemeRef> {
+        base(t) {
+            flex_direction: FlexDirection::Column,
+            flex_shrink: 0.0,
+            gap: t.spacing.md(),
+            padding_horizontal: t.spacing.lg(),
+            padding_top: t.spacing.md(),
+            padding_bottom: t.spacing.lg(),
         }
     }
 }
