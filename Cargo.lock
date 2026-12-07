@@ -6482,7 +6482,7 @@ dependencies = [
 
 [[package]]
 name = "idea-ui"
-version = "25.2.0"
+version = "25.3.0"
 dependencies = [
  "backend-ssr",
  "dnd",
@@ -6565,7 +6565,7 @@ dependencies = [
 
 [[package]]
 name = "idea-ui-layout"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "host-mock",
  "icons-lucide",
@@ -7839,7 +7839,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-catalog"
-version = "2.9.3"
+version = "2.9.4"
 dependencies = [
  "catalog-scan",
  "inventory",
@@ -7882,7 +7882,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-design-server"
-version = "3.1.1"
+version = "3.1.2"
 dependencies = [
  "anyhow",
  "mcp-server",
