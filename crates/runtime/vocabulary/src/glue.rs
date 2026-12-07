@@ -1533,6 +1533,40 @@ pub fn __static_repeat(
     ))]
 }
 
+/// `children` with every static range repeat (`for i in 0..n { … }` with
+/// one node, which `ui!` lowers to one `Element::Many` carrying a
+/// `RepeatPrim`) built out into its `n` rows, in place.
+///
+/// A repeat is mounted by its own multi-node handler, which builds the
+/// rows at realize, so a container that reads or rewrites its children
+/// at build time (a table classifying its rows and stamping their cells)
+/// sees one opaque item instead of the rows. Such a container expands its
+/// children through this first. Everything else, any other multi-node
+/// payload included, is kept as it is.
+pub fn expand_repeats(children: Vec<Element>) -> Vec<Element> {
+    if !children.iter().any(is_repeat) {
+        return children;
+    }
+    let mut out = Vec::with_capacity(children.len());
+    for child in children {
+        match child {
+            Element::Many { data } if data.downcast_ref::<crate::prims::PrimCell<crate::prims::RepeatPrim>>().is_some() => {
+                let repeat = data
+                    .downcast_ref::<crate::prims::PrimCell<crate::prims::RepeatPrim>>()
+                    .expect("guard just checked this downcast")
+                    .take();
+                out.extend((0..repeat.count).map(|i| (repeat.row_builder)(i)));
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+fn is_repeat(el: &Element) -> bool {
+    matches!(el, Element::Many { data } if data.downcast_ref::<crate::prims::PrimCell<crate::prims::RepeatPrim>>().is_some())
+}
+
 /// The layout-neutral empty branch: `position: absolute`, so a false
 /// `if` contributes no flex slot (toggling an overlay through `if` would
 /// otherwise shift its siblings' layout).
