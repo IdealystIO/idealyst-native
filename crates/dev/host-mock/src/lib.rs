@@ -1159,10 +1159,14 @@ impl caps::IconOps for HostMock {
     fn create_icon(
         &mut self,
         _data: &IconData,
-        _color: Option<&Color>,
+        color: Option<&Color>,
         _a11y: &AccessibilityProps,
     ) -> Node {
-        self.mint("icon".into())
+        let node = self.mint("icon".into());
+        if let Some(color) = color {
+            self.s.rec_v("create_icon_color", format!("create_icon_color n{node} {}", color.0));
+        }
+        node
     }
 
     fn update_icon_color(&mut self, node: &Node, color: &Color) {
