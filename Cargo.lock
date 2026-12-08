@@ -6616,7 +6616,7 @@ dependencies = [
 
 [[package]]
 name = "idealyst-cli"
-version = "3.3.0"
+version = "3.4.0"
 dependencies = [
  "anyhow",
  "backend-roku-transpile",
@@ -7786,7 +7786,7 @@ dependencies = [
 
 [[package]]
 name = "markdown"
-version = "11.0.0"
+version = "12.0.0"
 dependencies = [
  "backend-android-mobile",
  "backend-ios-core",
@@ -7846,7 +7846,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-catalog"
-version = "2.10.0"
+version = "2.11.0"
 dependencies = [
  "catalog-scan",
  "inventory",
@@ -7903,7 +7903,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-server"
-version = "7.4.0"
+version = "7.5.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -10955,7 +10955,7 @@ dependencies = [
 
 [[package]]
 name = "robot-test"
-version = "3.7.0"
+version = "3.8.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -11152,7 +11152,7 @@ dependencies = [
 
 [[package]]
 name = "runtime-shared"
-version = "7.0.0"
+version = "7.1.0"
 dependencies = [
  "base64",
  "bitflags 2.11.1",
@@ -11188,7 +11188,7 @@ version = "0.1.1"
 
 [[package]]
 name = "runtime-vocabulary"
-version = "11.0.0"
+version = "11.1.0"
 dependencies = [
  "dev-hot",
  "host-mock",
