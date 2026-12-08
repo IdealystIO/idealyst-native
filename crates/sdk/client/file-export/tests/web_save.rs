@@ -66,12 +66,66 @@ async fn the_picker_path_writes_the_blob() {
     assert_eq!(out, SaveOutcome::Saved { location: None });
     assert_eq!(
         JsValue::global().get("__opts").unwrap().as_string().as_deref(),
-        Some(r#"{"suggestedName":"clip.txt"}"#)
+        Some(
+            r#"{"suggestedName":"clip.txt","types":[{"description":"TXT","accept":{"text/plain":[".txt"]}}]}"#
+        )
     );
     let written = JsValue::global().get("__written").unwrap();
     assert_eq!(written.get("type").unwrap().as_string().as_deref(), Some("text/plain"));
     let text = JsFuture::new(&written.call_method("text", &[]).unwrap()).await.unwrap();
     assert_eq!(text.as_string().as_deref(), Some("hello, saved"));
+}
+
+/// #778: Edge on Windows saved a CSV with no extension, because the picker
+/// had no `types` and its dialog offered only "All files (*.*)".
+#[wasm_bindgen_test]
+async fn regression_windows_edge_csv_save_drops_extension() {
+    let _p = PickerOverride::install(Some(&picker("() => Promise.resolve()")));
+    let r = SaveRequest::bytes("EPIW4103-17.csv", "text/csv", b"a,b\n1,2\n".to_vec());
+    assert_eq!(FileExport::new().save(r).await.unwrap(), SaveOutcome::Saved { location: None });
+    assert_eq!(
+        JsValue::global().get("__opts").unwrap().as_string().as_deref(),
+        Some(
+            r#"{"suggestedName":"EPIW4103-17.csv","types":[{"description":"CSV","accept":{"text/csv":[".csv"]}}]}"#
+        )
+    );
+}
+
+#[wasm_bindgen_test]
+async fn a_name_without_an_extension_gets_no_types() {
+    let _p = PickerOverride::install(Some(&picker("() => Promise.resolve()")));
+    let r = SaveRequest::bytes("README", "text/plain", b"x".to_vec());
+    assert_eq!(FileExport::new().save(r).await.unwrap(), SaveOutcome::Saved { location: None });
+    assert_eq!(
+        JsValue::global().get("__opts").unwrap().as_string().as_deref(),
+        Some(r#"{"suggestedName":"README"}"#)
+    );
+}
+
+/// A picker that refuses the filter (as Chromium does with a TypeError for an
+/// `accept` entry it can't parse) still saves: the call is retried bare.
+#[wasm_bindgen_test]
+async fn a_refused_filter_retries_without_types() {
+    for refuse in [
+        "throw new TypeError('bad accept')",
+        "return Promise.reject(new TypeError('bad accept'))",
+    ] {
+        let ok = picker("() => Promise.resolve()");
+        let _p = PickerOverride::install(Some(&format!(
+            "(opts) => {{ if (opts.types) {{ {refuse}; }} return ({ok})(opts); }}"
+        )));
+        let r = SaveRequest::bytes("a.csv", "text/csv", b"x".to_vec());
+        assert_eq!(
+            FileExport::new().save(r).await.unwrap(),
+            SaveOutcome::Saved { location: None },
+            "{refuse}"
+        );
+        assert_eq!(
+            JsValue::global().get("__opts").unwrap().as_string().as_deref(),
+            Some(r#"{"suggestedName":"a.csv"}"#),
+            "{refuse}"
+        );
+    }
 }
 
 #[wasm_bindgen_test]

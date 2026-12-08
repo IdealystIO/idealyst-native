@@ -150,7 +150,9 @@ let outcome = FileExport::new()
 
 It maps to each platform's native save UI — iOS `UIDocumentPickerViewController`,
 macOS `NSSavePanel`, Android Storage Access Framework, Windows `IFileSaveDialog`,
-Linux `xdg-desktop-portal`, web `showSaveFilePicker()`. Because the picker is
+Linux `xdg-desktop-portal`, web `showSaveFilePicker()` (given a file-type filter
+from the name's extension and the MIME type, so Windows keeps the extension).
+Because the picker is
 user-initiated, it needs **no storage permission**. On web (no filesystem path)
 read the bytes from the store and use `SaveRequest::bytes(...)`. The user
 dismissing the picker is `SaveOutcome::Cancelled`, not an error.

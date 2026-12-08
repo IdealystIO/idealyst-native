@@ -10,6 +10,7 @@
 
 use web_glue::{string, JsError, JsFuture, JsType, JsValue};
 
+use crate::picker_type::picker_type;
 use crate::{ExportError, SaveOutcome, SaveRequest, Source};
 
 web_glue::import! {
@@ -24,10 +25,25 @@ web_glue::import! {
     fn js_blob(p: usize, l: usize, tp: usize, tl: usize) -> u32 =
         "(p, l, tp, tl) => G.add(new Blob([G.u8().slice(p >>> 0, (p >>> 0) + (l >>> 0))], \
            { type: G.str(tp, tl) }))";
-    // `showSaveFilePicker({ suggestedName })` → its Promise.
+    // `showSaveFilePicker({ suggestedName, types })` → its Promise. `types`
+    // is one filter `{ description, accept: { [mime]: [ext] } }`, left out
+    // when `el` is 0. Should Chromium still refuse the filter (a TypeError,
+    // thrown or as a rejection), the call is retried without it, so a filter
+    // can never stop a save the unfiltered call would make.
     #[catch]
-    fn js_show_save_picker(p: usize, l: usize) -> u32 =
-        "(p, l) => G.add(window.showSaveFilePicker({ suggestedName: G.str(p, l) }))";
+    // Four strings, each a (ptr, len) pair across the glue ABI.
+    #[allow(clippy::too_many_arguments)]
+    fn js_show_save_picker(
+        p: usize, l: usize, dp: usize, dl: usize, mp: usize, ml: usize, ep: usize, el: usize,
+    ) -> u32 =
+        "(p, l, dp, dl, mp, ml, ep, el) => { const name = G.str(p, l); \
+           const plain = () => window.showSaveFilePicker({ suggestedName: name }); \
+           if ((el >>> 0) === 0) return G.add(plain()); \
+           const opts = { suggestedName: name, types: [{ description: G.str(dp, dl), \
+             accept: { [G.str(mp, ml)]: [G.str(ep, el)] } }] }; \
+           const retry = (e) => e instanceof TypeError ? plain() : Promise.reject(e); \
+           let pr; try { pr = window.showSaveFilePicker(opts); } catch (e) { pr = retry(e); } \
+           return G.add(Promise.resolve(pr).catch(retry)); }";
     // `<a href=blob: download=name>` + click, then revoke the URL.
     #[catch]
     fn js_download(b: u32, p: usize, l: usize) =
@@ -54,7 +70,7 @@ pub(crate) async fn save(request: SaveRequest) -> Result<SaveOutcome, ExportErro
 
     // Preferred path: showSaveFilePicker (a real "save as" dialog).
     if unsafe { js_has_save_picker() } != 0 {
-        return save_via_picker(&request.suggested_name, &blob).await;
+        return save_via_picker(&request.suggested_name, &request.mime, &blob).await;
     }
 
     // Fallback: trigger a browser download to the default location.
@@ -73,10 +89,25 @@ fn make_blob(bytes: &[u8], mime: &str) -> Result<JsValue, ExportError> {
         .map_err(|e| js_err("create Blob", &e))
 }
 
-/// `window.showSaveFilePicker({ suggestedName })` → write the blob → close.
-async fn save_via_picker(suggested_name: &str, blob: &JsValue) -> Result<SaveOutcome, ExportError> {
+/// `window.showSaveFilePicker({ suggestedName, types })` → write the blob →
+/// close. The `types` filter ([`picker_type`]) is what makes the Windows
+/// dialog keep the extension; without it the dialog offers only "All files"
+/// and saves the name box as typed.
+async fn save_via_picker(
+    suggested_name: &str,
+    mime: &str,
+    blob: &JsValue,
+) -> Result<SaveOutcome, ExportError> {
+    let filter = picker_type(suggested_name, mime);
+    let (description, accept_mime, extension) = match &filter {
+        Some(t) => (t.description.as_str(), t.mime.as_str(), t.extension.as_str()),
+        None => ("", "", ""),
+    };
     let (p, l) = string::abi(suggested_name);
-    let handle_promise = unsafe { js_show_save_picker(p, l) }
+    let (dp, dl) = string::abi(description);
+    let (mp, ml) = string::abi(accept_mime);
+    let (ep, el) = string::abi(extension);
+    let handle_promise = unsafe { js_show_save_picker(p, l, dp, dl, mp, ml, ep, el) }
         // SAFETY: a fresh `G.add` slot the snippet minted for us.
         .map(|h| unsafe { JsValue::from_raw(h) })
         .map_err(|e| js_err("showSaveFilePicker", &e))?;

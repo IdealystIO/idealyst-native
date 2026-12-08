@@ -73,7 +73,14 @@ interactive backends.
   so no `MainActivity` edits are needed.
 - **Linux** — talks to a running `xdg-desktop-portal`; falls through to an
   error if no portal is present (headless).
-- **web** — `showSaveFilePicker` is Chromium-only and secure-context-only; the
+- **web** — `showSaveFilePicker` is Chromium-only and secure-context-only. It
+  is given one file-type filter built from the suggested name's extension and
+  the MIME type (`report.csv` + `text/csv` → `"CSV"`, `{ "text/csv": [".csv"] }`),
+  so the Windows save dialog selects that type and keeps the extension even when
+  the user retypes the name; without a filter it offers only "All files" and
+  saves the name as typed. A name with no extension gets no filter, a missing or
+  malformed MIME type is filed under `application/octet-stream`, and a filter
+  the browser refuses is dropped and the picker reopened without it. The
   `<a download>` fallback saves to the browser's default download location and
   reports `Saved { location: None }` (no completion signal is exposed).
 
@@ -85,9 +92,9 @@ above); a save dialog needs a human to pick a location, so none is host-tested.
 Tick each item as you exercise it.
 
 **Automated**
-- [ ] `cargo test -p file-export` — portable request/outcome types
+- [x] `cargo test -p file-export` — the web picker's file-type filter (`src/picker_type.rs`): every common export type, MIME normalization, the fallbacks, and the #778 regression (a CSV saved on Windows Edge lost its `.csv`)
 - [ ] `cargo build -p file-export --target wasm32-unknown-unknown` — web target compiles
-- [x] `cargo test -p file-export --target wasm32-unknown-unknown` (headless Chrome through the workspace runner) — `tests/web_save.rs`: the picker path writes the Blob (stand-in picker); dismissal → `Cancelled`; a failed write → `Backend`; no picker → an `<a download>` of a `blob:` URL is clicked; a `Path` source → `Unsupported`
+- [x] `cargo test -p file-export --target wasm32-unknown-unknown` (headless Chrome through the workspace runner) — `tests/web_save.rs`: the picker path writes the Blob (stand-in picker) and passes `types` built from the name and MIME type; a name without an extension passes none; a filter the picker refuses with a TypeError is retried without it; dismissal → `Cancelled`; a failed write → `Backend`; no picker → an `<a download>` of a `blob:` URL is clicked; a `Path` source → `Unsupported`
 
 **Behavior**
 

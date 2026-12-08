@@ -53,6 +53,10 @@ use std::path::PathBuf;
 mod error;
 pub use error::ExportError;
 
+// The web picker's file-type filter. Pure, so its unit tests run on the host.
+#[cfg(any(target_arch = "wasm32", test))]
+mod picker_type;
+
 // ---------------------------------------------------------------------------
 // Backend selector. Exactly one compiles per target; each supplies an `imp`
 // module with `async fn save(SaveRequest) -> Result<SaveOutcome, ExportError>`.
