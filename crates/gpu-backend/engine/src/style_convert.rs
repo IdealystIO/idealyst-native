@@ -7,7 +7,7 @@
 
 use runtime_shared::{
     BorderStyle, Color, FontFamily, FontStyle, FontWeight, Gradient, GradientKind, Length, ObjectFit,
-    RadialExtent, StyleRules, TextAlign, Tokenized, Transform,
+    RadialExtent, StyleRules, TextAlign, TextTransform, Tokenized, Transform,
 };
 
 /// Render-time projection of a node's style. Default = "no painted
@@ -81,6 +81,11 @@ pub struct RenderStyle {
     pub font_weight: FontWeight,
     pub font_style: FontStyle,
     pub text_align: TextAlign,
+    /// `line_height` in px; `None` is `normal` (the face's own).
+    pub line_height: Option<f32>,
+    /// `letter_spacing` in px.
+    pub letter_spacing: f32,
+    pub text_transform: TextTransform,
 }
 
 /// Backend-resolved counterpart of [`runtime_shared::Gradient`].
@@ -162,6 +167,9 @@ impl Default for RenderStyle {
             font_weight: FontWeight::Normal,
             font_style: FontStyle::Normal,
             text_align: TextAlign::Left,
+            line_height: None,
+            letter_spacing: 0.0,
+            text_transform: TextTransform::None,
         }
     }
 }
@@ -212,6 +220,9 @@ impl RenderStyle {
         // `Left` is the renderer's natural, not a stated left
         // (`text::text_align_to_glyphon`), so right-to-left text keeps its start.
         self.text_align = rules.text_align.unwrap_or(TextAlign::Left);
+        self.line_height = rules.line_height.as_ref().map(|lh| lh.resolve());
+        self.letter_spacing = rules.letter_spacing.as_ref().map_or(0.0, |ls| ls.resolve());
+        self.text_transform = rules.text_transform.unwrap_or_default();
         if let Some(o) = rules.opacity.as_ref() {
             self.opacity = o.resolve();
         }

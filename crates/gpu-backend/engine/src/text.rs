@@ -24,7 +24,7 @@ use glyphon::{
     TextAtlas, TextBounds, TextRenderer as GRenderer, Viewport, Weight as GWeight, Wrap,
 };
 use runtime_layout::LayoutNode;
-use runtime_shared::{FontStyle, FontWeight, TextAlign};
+use runtime_shared::{FontStyle, FontWeight, TextAlign, TextTransform};
 
 /// Per-text-node state held in [`TextStore`].
 ///
@@ -236,9 +236,66 @@ pub struct TextAttrs {
     /// can't be reproduced by a single staging-side offset on
     /// the buffer as a whole.
     pub align: TextAlign,
+    /// CSS `line-height` in px. `None` is `normal`: the primary face's
+    /// own line spacing (see [`normal_line_height`]).
+    pub line_height: Option<f32>,
+    /// CSS `letter-spacing` in px, added after every glyph.
+    pub letter_spacing: f32,
+    /// CSS `text-transform`. Applied to the shaped string only; the
+    /// entry's `content` keeps what the author wrote.
+    pub transform: TextTransform,
+}
+
+/// `line-height: normal` when the face can't be read: what browsers
+/// use for most system fonts.
+const FALLBACK_NORMAL_LINE_HEIGHT: f32 = 1.2;
+
+/// CSS `line-height: normal` for `attrs` at `font_size`: the primary
+/// face's ascent + descent + line gap, which is what browsers use.
+/// skrifa reads them from OS/2 when the face sets `USE_TYPO_METRICS`
+/// and from `hhea` otherwise, the same choice browsers make.
+pub fn normal_line_height(font_system: &mut FontSystem, attrs: &Attrs<'_>, font_size: f32) -> f32 {
+    let id = font_system.db().query(&glyphon::fontdb::Query {
+        families: &[attrs.family],
+        weight: attrs.weight,
+        stretch: attrs.stretch,
+        style: attrs.style,
+    });
+    let Some(font) = id.and_then(|id| font_system.get_font(id, attrs.weight)) else {
+        return font_size * FALLBACK_NORMAL_LINE_HEIGHT;
+    };
+    let m = font.metrics();
+    if m.units_per_em == 0 {
+        return font_size * FALLBACK_NORMAL_LINE_HEIGHT;
+    }
+    (m.ascent - m.descent + m.leading) / m.units_per_em as f32 * font_size
+}
+
+/// The buffer metrics for `attrs` at `font_size`: the author's line
+/// height, or the face's `normal` one.
+fn line_metrics(font_system: &mut FontSystem, attrs: &TextAttrs, font_size: f32) -> Metrics {
+    let line_height = match attrs.line_height {
+        Some(px) => px,
+        None => {
+            let shaped = attrs.to_glyphon(font_system.db());
+            normal_line_height(font_system, &shaped, font_size)
+        }
+    };
+    Metrics::new(font_size, line_height)
 }
 
 impl TextAttrs {
+    /// [`Self::to_glyphon`] plus the letter spacing, which cosmic-text
+    /// takes in ems of `font_size`.
+    pub fn shaping<'a>(&'a self, db: &glyphon::fontdb::Database, font_size: f32) -> Attrs<'a> {
+        let attrs = self.to_glyphon(db);
+        if self.letter_spacing != 0.0 && font_size > 0.0 {
+            attrs.letter_spacing(self.letter_spacing / font_size)
+        } else {
+            attrs
+        }
+    }
+
     /// Construct a glyphon `Attrs` for shaping, the family resolved
     /// against the faces loaded in `db`.
     pub fn to_glyphon<'a>(&'a self, db: &glyphon::fontdb::Database) -> Attrs<'a> {
@@ -394,12 +451,13 @@ impl TextStore {
     ) {
         let attrs = TextAttrs::default();
         self.fill_weights(font_system, &attrs, &[]);
-        let mut buffer = Buffer::new(font_system, Metrics::new(font_size, font_size * 1.3));
+        let metrics = line_metrics(font_system, &attrs, font_size);
+        let mut buffer = Buffer::new(font_system, metrics);
         buffer.set_size(font_system, None, None);
-        let shaped = attrs.to_glyphon(font_system.db());
+        let shaped = attrs.shaping(font_system.db(), font_size);
         buffer.set_text(
             font_system,
-            content,
+            &attrs.transform.apply(content),
             &shaped,
             Shaping::Advanced,
             None,
@@ -432,7 +490,8 @@ impl TextStore {
     ) {
         let attrs = TextAttrs::default();
         self.fill_weights(font_system, &attrs, &spans);
-        let mut buffer = Buffer::new(font_system, Metrics::new(font_size, font_size * 1.3));
+        let metrics = line_metrics(font_system, &attrs, font_size);
+        let mut buffer = Buffer::new(font_system, metrics);
         buffer.set_size(font_system, None, None);
         shape_rich(&mut buffer, font_system, &spans, &attrs, font_size);
         apply_buffer_align(&mut buffer, attrs.align);
@@ -478,10 +537,10 @@ impl TextStore {
             // backend, where `set_text_content` drops the run spans.
             entry.rich = None;
             entry.content = content.to_string();
-            let shaped = entry.attrs.to_glyphon(font_system.db());
+            let shaped = entry.attrs.shaping(font_system.db(), entry.font_size);
             entry.buffer.set_text(
                 font_system,
-                content,
+                &entry.attrs.transform.apply(content),
                 &shaped,
                 Shaping::Advanced,
                 None,
@@ -498,9 +557,8 @@ impl TextStore {
     /// re-applies a style that changed `font_size`.
     pub fn set_font_size(&mut self, font_system: &mut FontSystem, id: LayoutNode, font_size: f32) {
         if let Some(entry) = self.buffers.get_mut(&id) {
-            entry
-                .buffer
-                .set_metrics(font_system, Metrics::new(font_size, font_size * 1.3));
+            let metrics = line_metrics(font_system, &entry.attrs, font_size);
+            entry.buffer.set_metrics(font_system, metrics);
             entry.font_size = font_size;
         }
     }
@@ -519,11 +577,21 @@ impl TextStore {
             if entry.attrs == attrs {
                 return;
             }
-            let family_or_style_changed = entry.attrs.family != attrs.family
+            let reshape = entry.attrs.family != attrs.family
+                || entry.attrs.weight != attrs.weight
+                || entry.attrs.style != attrs.style
+                || entry.attrs.letter_spacing != attrs.letter_spacing
+                || entry.attrs.transform != attrs.transform;
+            let remetric = entry.attrs.line_height != attrs.line_height
+                || entry.attrs.family != attrs.family
                 || entry.attrs.weight != attrs.weight
                 || entry.attrs.style != attrs.style;
             entry.attrs = attrs;
-            if family_or_style_changed {
+            if remetric {
+                let metrics = line_metrics(font_system, &entry.attrs, entry.font_size);
+                entry.buffer.set_metrics(font_system, metrics);
+            }
+            if reshape {
                 // Font family / weight / style affect glyph
                 // selection — re-shape the text against the new
                 // attrs. Re-stamp alignment afterwards (set_text
@@ -539,10 +607,10 @@ impl TextStore {
                     );
                     entry.rich = Some(spans);
                 } else {
-                    let shaped = entry.attrs.to_glyphon(font_system.db());
+                    let shaped = entry.attrs.shaping(font_system.db(), entry.font_size);
                     entry.buffer.set_text(
                         font_system,
-                        &entry.content,
+                        &entry.attrs.transform.apply(&entry.content),
                         &shaped,
                         Shaping::Advanced,
                         None,
@@ -651,7 +719,7 @@ impl TextStore {
         entry.buffer.set_size(font_system, Some(0.0), None);
         entry.buffer.shape_until_scroll(font_system, false);
         let mut w: f32 = 0.0;
-        let mut line_h: f32 = entry.font_size * 1.3;
+        let mut line_h: f32 = entry.buffer.metrics().line_height;
         for run in entry.buffer.layout_runs() {
             w = w.max(run.line_w);
             line_h = run.line_height;
@@ -759,12 +827,41 @@ fn shape_rich(
     base: &TextAttrs,
     base_size: f32,
 ) {
-    let base_attrs = base.to_glyphon(font_system.db());
+    // A span at its own size gets its own `normal` line height unless
+    // the node set one; worked out first, since it needs the font
+    // system mutably and the shaping attrs below borrow it.
+    let span_lines: Vec<Option<f32>> = spans
+        .iter()
+        .map(|sp| {
+            let px = sp.size?;
+            Some(match base.line_height {
+                Some(lh) => lh,
+                None => {
+                    let mut a = base.to_glyphon(font_system.db());
+                    if let Some(f) = &sp.family {
+                        a = a.family(f.to_glyphon(font_system.db()));
+                    }
+                    if let Some(w) = sp.weight {
+                        a = a.weight(font_weight_to_glyphon(w));
+                    }
+                    if let Some(s) = sp.style {
+                        a = a.style(font_style_to_glyphon(s));
+                    }
+                    normal_line_height(font_system, &a, px)
+                }
+            })
+        })
+        .collect();
+    let base_line = line_metrics(font_system, base, base_size).line_height;
+    let texts: Vec<std::borrow::Cow<'_, str>> =
+        spans.iter().map(|sp| base.transform.apply(&sp.text)).collect();
+    let base_attrs = base.shaping(font_system.db(), base_size);
     let glyphon_spans: Vec<(&str, Attrs<'_>)> = spans
         .iter()
         .enumerate()
         .map(|(i, sp)| {
-            let mut a = base.to_glyphon(font_system.db()).metadata(i);
+            let size = sp.size.unwrap_or(base_size);
+            let mut a = base.shaping(font_system.db(), size).metadata(i);
             if let Some(f) = &sp.family {
                 a = a.family(f.to_glyphon(font_system.db()));
             }
@@ -774,18 +871,18 @@ fn shape_rich(
             if let Some(s) = sp.style {
                 a = a.style(font_style_to_glyphon(s));
             }
-            if let Some(px) = sp.size {
-                a = a.metrics(Metrics::new(px, px * 1.3));
+            if let (Some(px), Some(line)) = (sp.size, span_lines[i]) {
+                a = a.metrics(Metrics::new(px, line));
             } else if sp.family.is_some() || sp.weight.is_some() {
                 // A font-delta span keeps the node's size explicitly —
                 // per-span metrics also pin the line height so a mono
                 // chip doesn't stretch its line.
-                a = a.metrics(Metrics::new(base_size, base_size * 1.3));
+                a = a.metrics(Metrics::new(base_size, base_line));
             }
             if let Some([r, g, b, alpha]) = sp.color {
                 a = a.color(GColor::rgba(r, g, b, alpha));
             }
-            (sp.text.as_str(), a)
+            (texts[i].as_ref(), a)
         })
         .collect();
     buffer.set_rich_text(
@@ -1120,5 +1217,71 @@ mod tests {
             "red bg, got {bg:?}"
         );
     }
-}
 
+    /// A plain text buffer for `content` at `size`, styled with `attrs`.
+    fn styled(fs: &mut FontSystem, content: &str, size: f32, attrs: TextAttrs) -> (TextStore, LayoutNode) {
+        let mut store = TextStore::new();
+        let id = layout_node();
+        store.create(fs, id, content, size);
+        store.set_attrs(fs, id, attrs);
+        (store, id)
+    }
+
+    /// Bug: every text buffer used a line height of 1.3× its font size,
+    /// whatever `line_height` the style set, so every text box had a
+    /// different height from web and everything below it drifted.
+    #[test]
+    fn regression_gpu_ignored_line_height() {
+        let mut fs = host_font_system();
+        let attrs = TextAttrs { line_height: Some(44.0), ..Default::default() };
+        let (mut store, id) = styled(&mut fs, "Title", 40.0, attrs);
+        assert_eq!(store.measure(&mut fs, id, None).1, 44.0);
+    }
+
+    /// Bug: with no `line_height`, the GPU used 1.3× the font size
+    /// where web uses `normal`, the face's own ascent + descent + gap.
+    #[test]
+    fn regression_gpu_unset_line_height_is_not_normal() {
+        let mut fs = host_font_system();
+        let (mut store, id) = styled(&mut fs, "Body", 20.0, TextAttrs::default());
+        let normal = {
+            let attrs = TextAttrs::default();
+            let shaped = attrs.to_glyphon(fs.db());
+            normal_line_height(&mut fs, &shaped, 20.0)
+        };
+        assert!(
+            (normal - 20.0 * 1.3).abs() > 1.0,
+            "the test face's normal line ({normal}) must differ from 1.3x to tell them apart"
+        );
+        assert_eq!(store.measure(&mut fs, id, None).1, normal.ceil());
+    }
+
+    /// Bug: `letter_spacing` was dropped, so tracked titles and labels
+    /// were off their web width by the spacing times the glyph count.
+    #[test]
+    fn regression_gpu_ignored_letter_spacing() {
+        let mut fs = host_font_system();
+        let line_w = |store: &TextStore, id| store.buffers[&id].buffer.layout_runs().next().unwrap().line_w;
+        let (plain, a) = styled(&mut fs, "LABELS", 12.0, TextAttrs::default());
+        let spaced = TextAttrs { letter_spacing: 1.5, ..Default::default() };
+        let (tracked, b) = styled(&mut fs, "LABELS", 12.0, spaced);
+        let (w0, w1) = (line_w(&plain, a), line_w(&tracked, b));
+        assert!(
+            (w1 - w0 - 6.0 * 1.5).abs() < 0.01,
+            "six glyphs at 1.5px spacing must add 9px: {w0} -> {w1}"
+        );
+    }
+
+    /// Bug: `text_transform` was dropped, so uppercase section labels
+    /// drew as the author typed them. The transform reaches the shaped
+    /// glyphs and the entry keeps the original string.
+    #[test]
+    fn regression_gpu_ignored_text_transform() {
+        let mut fs = host_font_system();
+        let upper = TextAttrs { transform: TextTransform::Uppercase, ..Default::default() };
+        let (store, id) = styled(&mut fs, "Get started", 12.0, upper);
+        let entry = &store.buffers[&id];
+        assert_eq!(entry.buffer.layout_runs().next().unwrap().text, "GET STARTED");
+        assert_eq!(entry.content, "Get started");
+    }
+}

@@ -2094,6 +2094,9 @@ impl WgpuBackend {
                 weight: new_render.font_weight,
                 style: new_render.font_style,
                 align: new_render.text_align,
+                line_height: new_render.line_height,
+                letter_spacing: new_render.letter_spacing,
+                transform: new_render.text_transform,
             };
             text.set_attrs(&mut fs, layout, attrs);
             drop(text);
