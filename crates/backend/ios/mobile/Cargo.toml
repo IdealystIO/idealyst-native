@@ -214,6 +214,14 @@ harness = false
 name = "press_down"
 harness = false
 
+# Real-UIKit test of touch observers (`TouchResponse::observe`, #683): a
+# child that watches a touch inside a row that owns it hears every phase
+# first, and takes the touch over (the row hears `Cancelled`) by consuming.
+# iOS targets only — run the binary on a booted simulator (see the header).
+[[test]]
+name = "observed_press"
+harness = false
+
 [[test]]
 name = "native_readback"
 harness = false

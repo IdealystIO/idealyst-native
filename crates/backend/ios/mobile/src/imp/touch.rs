@@ -15,10 +15,10 @@
 //! See `docs/native-touch-backends-plan.md` for the design.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use runtime_shared::{TouchEvent, TouchHandler, TouchId, TouchPhase, TouchPoint};
+use runtime_shared::{TouchEvent, TouchHandler, TouchId, TouchPhase, TouchPoint, TouchResponse};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{declare_class, msg_send, msg_send_id, mutability, ClassType, DeclaredClass};
@@ -36,6 +36,11 @@ pub(crate) struct TouchViewIvars {
     /// delivers them to us (we won at `Began` by not calling super);
     /// the set lets us be explicit about per-touch consumption.
     active_touches: RefCell<HashSet<u64>>,
+    /// Touch ids whose `Began` this view's handler answered with
+    /// `TouchResponse::observe` without consuming: it hears their later
+    /// phases before the owner above it, and takes one over by consuming
+    /// a `Moved` or `Ended`. See [`TOUCH_PRESSES`].
+    observing: RefCell<HashSet<u64>>,
     /// Explicit `StyleRules::pointer_events`, mapped by `apply_style`.
     /// `None` = unset (default hit-testing). `Some(None)` makes this
     /// view's subtree hit-transparent — the always-mounted AppShell
@@ -464,6 +469,7 @@ impl IdealystTouchView {
         let this = this.set_ivars(TouchViewIvars {
             handler: RefCell::new(None),
             active_touches: RefCell::new(HashSet::new()),
+            observing: RefCell::new(HashSet::new()),
             pointer_events: Cell::new(None),
             activate: RefCell::new(None),
         });
@@ -572,10 +578,13 @@ impl IdealystTouchView {
             // ancestor consumed Began but we happened to receive
             // forwarded events.
             if matches!(phase, TouchPhase::Moved | TouchPhase::Ended | TouchPhase::Cancelled) {
-                if !self.ivars().active_touches.borrow().contains(&touch_id_u64) {
+                if !self.ivars().active_touches.borrow().contains(&touch_id_u64)
+                    && !self.ivars().observing.borrow().contains(&touch_id_u64)
+                {
                     continue;
                 }
             }
+            let was_observing = self.ivars().observing.borrow().contains(&touch_id_u64);
 
             let event = self.make_touch_event(&touch, phase);
             // On Began, publish a node-bound claim closure so a recognizer that
@@ -598,17 +607,34 @@ impl IdealystTouchView {
                 runtime_shared::set_active_touch_claim(None);
             }
 
+            // An observer that consumes a `Moved` or `Ended` takes the
+            // touch over (a `Cancelled` can never take over).
+            let took_over =
+                was_observing && response.consumed && matches!(phase, TouchPhase::Moved | TouchPhase::Ended);
+            if took_over {
+                self.take_over_touch(&touch, phase);
+            }
             if response.consumed {
                 any_consumed = true;
                 if matches!(phase, TouchPhase::Began) {
                     self.ivars().active_touches.borrow_mut().insert(touch_id_u64);
+                    self.join_touch(&touch, true);
                 }
+            } else if matches!(phase, TouchPhase::Began) && response.observes() {
+                // Watch without owning: `touchesBegan:` still climbs to an
+                // ancestor that may own the touch.
+                self.ivars().observing.borrow_mut().insert(touch_id_u64);
+                self.join_touch(&touch, false);
             }
 
             // Terminal phases drop the active flag regardless of
             // consume — we won't see this touch again.
             if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
                 self.ivars().active_touches.borrow_mut().remove(&touch_id_u64);
+                self.ivars().observing.borrow_mut().remove(&touch_id_u64);
+                if !took_over {
+                    self.leave_touch(touch_id_u64);
+                }
             }
 
             if response.claim {
@@ -616,6 +642,79 @@ impl IdealystTouchView {
             }
         }
         any_consumed
+    }
+
+    /// Record this view in `touch`'s press as its owner or an observer.
+    fn join_touch(&self, touch: &Retained<UITouch>, owner: bool) {
+        let me = self.retain();
+        TOUCH_PRESSES.with(|p| {
+            let mut p = p.borrow_mut();
+            let rec = p.entry(touch_id_for(touch)).or_insert_with(|| TouchPress {
+                _touch: touch.clone(),
+                owner: None,
+                observers: Vec::new(),
+            });
+            if owner {
+                rec.owner = Some(me);
+            } else {
+                rec.observers.push(me);
+            }
+        });
+    }
+
+    /// Drop this view from touch `id`'s press once its part has ended; the
+    /// owner ending, or the last observer with no owner, ends the record.
+    fn leave_touch(&self, id: u64) {
+        TOUCH_PRESSES.with(|p| {
+            let mut p = p.borrow_mut();
+            let Some(rec) = p.get_mut(&id) else { return };
+            if rec.owner.as_deref().is_some_and(|o| std::ptr::eq(o, self)) {
+                p.remove(&id);
+            } else {
+                rec.observers.retain(|v| !std::ptr::eq(&**v, self));
+                if rec.owner.is_none() && rec.observers.is_empty() {
+                    p.remove(&id);
+                }
+            }
+        });
+    }
+
+    /// An observer consumed `phase` for `touch`: it becomes the touch's
+    /// owner, and the old owner and the other observers hear `Cancelled`
+    /// in place of this event. The deeper observers already passed the
+    /// event up through `super`, so only this record can reach them.
+    fn take_over_touch(&self, touch: &Retained<UITouch>, phase: TouchPhase) {
+        let id = touch_id_for(touch);
+        let rec = TOUCH_PRESSES.with(|p| p.borrow_mut().remove(&id));
+        self.ivars().observing.borrow_mut().remove(&id);
+        if let Some(rec) = &rec {
+            for v in rec.owner.iter().chain(rec.observers.iter()) {
+                if !std::ptr::eq(&**v, self) {
+                    v.cancel_touch(touch);
+                }
+            }
+        }
+        if phase == TouchPhase::Moved {
+            self.ivars().active_touches.borrow_mut().insert(id);
+            TOUCH_PRESSES.with(|p| {
+                p.borrow_mut().insert(
+                    id,
+                    TouchPress { _touch: touch.clone(), owner: Some(self.retain()), observers: Vec::new() },
+                )
+            });
+        }
+    }
+
+    /// Deliver `Cancelled` for `touch` to this view's handler and forget the
+    /// touch: another view took it over.
+    fn cancel_touch(&self, touch: &UITouch) {
+        let id = touch_id_for(touch);
+        self.ivars().active_touches.borrow_mut().remove(&id);
+        self.ivars().observing.borrow_mut().remove(&id);
+        let handler = self.ivars().handler.borrow().clone();
+        if let Some(handler) = handler {
+            let _: TouchResponse = (handler)(&self.make_touch_event(touch, TouchPhase::Cancelled));
+        }
     }
 
     fn make_touch_event(&self, touch: &UITouch, phase: TouchPhase) -> TouchEvent {
@@ -647,6 +746,29 @@ impl IdealystTouchView {
             force,
         }
     }
+}
+
+/// Who takes part in one touch: the view that owns it (consumed its
+/// `Began`) and the observers below it (`TouchResponse::observe`, see
+/// `runtime_shared::touch`), keyed by [`touch_id_for`].
+///
+/// UIKit already routes a touch deepest-first: its later phases go to the
+/// hit view and climb the responder chain through `super`, so an observer
+/// (always below the owner) hears each phase before the owner and passes it
+/// on by not consuming it. This record is what the climb cannot give: when
+/// an observer consumes a `Moved` or `Ended` it takes the touch over, and
+/// the owner and the other observers must hear `Cancelled` instead.
+///
+/// The record holds its `UITouch` so the touch's address (its id) cannot be
+/// reused by a new touch while the record lives.
+struct TouchPress {
+    _touch: Retained<UITouch>,
+    owner: Option<Retained<IdealystTouchView>>,
+    observers: Vec<Retained<IdealystTouchView>>,
+}
+
+thread_local! {
+    static TOUCH_PRESSES: RefCell<HashMap<u64, TouchPress>> = RefCell::new(HashMap::new());
 }
 
 /// Stable id for a `UITouch` through one gesture lifecycle. Apple
