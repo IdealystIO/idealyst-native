@@ -20,6 +20,18 @@
 //! tabs of the same URL stay apart, and a tab that is not the driven app is
 //! never captured.
 //!
+//! ## Held sessions
+//!
+//! Most commands open a connection, act, and close it. An emulation
+//! cannot: Chrome ties a metrics override (`set_viewport`,
+//! `set_orientation`) to the DevTools session that set it, and when that
+//! session detaches the page snaps back to the window's own size. So the
+//! relay keeps one session open per tab it resized ([`HeldSessions`]),
+//! keyed by the tab's target id, which survives navigations (the nonce
+//! changes with every page load; the target does not). The override then
+//! outlasts `load_url` and reloads, as it does under the test runner,
+//! which holds its own session the same way.
+//!
 //! ## Finding the browser
 //!
 //! Chromium given `--remote-debugging-port=0` picks a port and writes it to
@@ -30,9 +42,11 @@
 //! nobody answers, and is skipped.
 
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tungstenite::Message;
 
@@ -93,7 +107,7 @@ pub fn with_page<T>(
     let mut misses = Vec::new();
     for &port in ports {
         let Ok(pages) = page_targets(port) else { continue };
-        for ws_url in pages {
+        for (_, ws_url) in pages {
             let mut page = match Page::connect(&ws_url) {
                 Ok(p) => p,
                 Err(e) => {
@@ -146,9 +160,114 @@ pub fn open_target(ports: &[u16], url: &str, isolated: bool) -> Result<String, S
     Err(last)
 }
 
-/// The `webSocketDebuggerUrl` of every `page` target on the browser at
-/// `port` (`GET /json/list`).
-fn page_targets(port: u16) -> Result<Vec<String>, String> {
+/// DevTools sessions kept open on the tabs the relay emulated a size on,
+/// by target id (see the module docs).
+#[derive(Default)]
+pub struct HeldSessions {
+    pages: Mutex<HashMap<String, Page>>,
+}
+
+impl HeldSessions {
+    /// How many sessions are held.
+    pub fn len(&self) -> usize {
+        self.pages.lock().unwrap().len()
+    }
+
+    /// Whether none is.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+/// [`with_page`] through a session that stays open after `f` returns: the
+/// one already held on the tab whose nonce is `nonce`, else a new one,
+/// which is then held. A held session whose socket died (its tab closed,
+/// the browser gone) is dropped on the way.
+pub fn with_held_page<T>(
+    held: &HeldSessions,
+    ports: &[u16],
+    nonce: &str,
+    wait: Duration,
+    f: impl FnOnce(&mut Page) -> Result<T, String>,
+) -> Result<T, String> {
+    let mut pages = held.pages.lock().unwrap();
+    let mut found = None;
+    let mut dead = Vec::new();
+    for (target, page) in pages.iter_mut() {
+        page.wait = wait;
+        match page.nonce() {
+            Ok(Some(n)) if n == nonce => {
+                found = Some(target.clone());
+                break;
+            }
+            Ok(_) => {}
+            Err(_) => dead.push(target.clone()),
+        }
+    }
+    for target in dead {
+        pages.remove(&target);
+    }
+    if let Some(target) = found {
+        let page = pages.get_mut(&target).expect("found above");
+        return f(page);
+    }
+    if ports.is_empty() {
+        return Err("no browser launched by this dev session answers CDP".into());
+    }
+    let mut misses = Vec::new();
+    for &port in ports {
+        let Ok(targets) = page_targets(port) else { continue };
+        for (target, ws_url) in targets {
+            if pages.contains_key(&target) {
+                continue; // held, and not this nonce's tab
+            }
+            let mut page = match Page::connect(&ws_url) {
+                Ok(p) => p,
+                Err(e) => {
+                    misses.push(format!("could not attach ({e})"));
+                    continue;
+                }
+            };
+            page.wait = wait;
+            match page.nonce() {
+                Ok(Some(n)) if n == nonce => {
+                    let out = f(&mut page);
+                    pages.insert(target, page);
+                    return out;
+                }
+                Ok(Some(_)) => misses.push("another page of the app".to_string()),
+                Ok(None) => misses.push("a page with no robot client (yet)".to_string()),
+                Err(e) => misses.push(e),
+            }
+        }
+    }
+    Err(format!(
+        "the driven tab is not in a browser this dev session launched ({} tab(s) searched{}{})",
+        misses.len(),
+        if misses.is_empty() { "" } else { ": " },
+        misses.join("; ")
+    ))
+}
+
+/// The DevTools parameters that size a page's viewport to `width` x
+/// `height` CSS px, as a window of that size shows it. The pixel ratio is
+/// left to the browser (`deviceScaleFactor` 0 is no override) and the
+/// layout stays a desktop one: a dev session's headless client is a plain
+/// desktop browser, with no device emulation to keep.
+pub fn viewport_override(width: u32, height: u32) -> Value {
+    json!({
+        "width": width,
+        "height": height,
+        "deviceScaleFactor": 0,
+        "mobile": false,
+        "screenWidth": width,
+        "screenHeight": height,
+    })
+}
+
+/// The id and `webSocketDebuggerUrl` of every `page` target on the browser
+/// at `port` (`GET /json/list`).
+fn page_targets(port: u16) -> Result<Vec<(String, String)>, String> {
     let body = http_get(port, "/json/list")?;
     let targets: Value = serde_json::from_slice(&body).map_err(|e| format!("/json/list: {e}"))?;
     Ok(targets
@@ -156,7 +275,7 @@ fn page_targets(port: u16) -> Result<Vec<String>, String> {
         .into_iter()
         .flatten()
         .filter(|t| t["type"] == "page")
-        .filter_map(|t| t["webSocketDebuggerUrl"].as_str().map(str::to_string))
+        .filter_map(|t| Some((t["id"].as_str()?.to_string(), t["webSocketDebuggerUrl"].as_str()?.to_string())))
         .collect())
 }
 
@@ -313,6 +432,15 @@ pub fn png_size(png: &[u8]) -> Option<(u32, u32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_viewport_override_sizes_the_page_and_its_screen_and_keeps_the_pixel_ratio() {
+        assert_eq!(
+            viewport_override(390, 844),
+            json!({ "width": 390, "height": 844, "deviceScaleFactor": 0, "mobile": false,
+                    "screenWidth": 390, "screenHeight": 844 })
+        );
+    }
 
     #[test]
     fn png_size_reads_the_ihdr_chunk() {

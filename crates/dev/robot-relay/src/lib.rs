@@ -275,6 +275,8 @@ struct Inner {
     /// The `idealyst test` runner's control socket, once it said
     /// `runner_control` ([`runner`]).
     runner: Mutex<Option<runner::RunnerControl>>,
+    /// DevTools sessions held on the tabs the relay resized itself.
+    held: cdp::HeldSessions,
 }
 
 impl Inner {
@@ -441,6 +443,7 @@ pub fn start(config: RelayConfig) -> anyhow::Result<RelayHandle> {
         cdp_profiles_dir: config.cdp_profiles_dir.clone(),
         relaunch: config.relaunch.clone(),
         runner: Mutex::new(None),
+        held: cdp::HeldSessions::default(),
     });
 
     // App side: accept WS dial-ins.
@@ -741,22 +744,34 @@ fn screenshot(inner: &Arc<Inner>, pinned: Option<u64>, args: &Value, wait: Durat
     }
 }
 
-/// Serve `set_viewport` / `set_orientation`: the app answers where it can
-/// resize or turn its own window (a desktop window, an iPhone app); where
-/// it refuses, the `idealyst test` runner does, when one said
-/// `runner_control` ([`runner`]) — a web row's browser, a phone or tablet
-/// row's screen. Without a runner the app's refusal stands. A request the
-/// app did not answer (busy, gone) is not retried elsewhere: the caller
-/// asks again.
+/// Serve `set_viewport` / `set_orientation`. The app answers where it can
+/// resize or turn its own window (a desktop window, an iPhone app). Where
+/// it refuses, the next that can does:
+///
+/// 1. the `idealyst test` runner, when one said `runner_control`
+///    ([`runner`]): a web row's browser, a phone or tablet row's screen;
+/// 2. for a web page in a Chromium the dev session launched (its headless
+///    client), the relay itself, through a DevTools session it keeps open
+///    on the tab ([`cdp::HeldSessions`]): an override set from a
+///    connection that then closes would be dropped with it.
+///
+/// With neither, the app's refusal stands. A request the app did not
+/// answer (busy, gone) is not retried elsewhere: the caller asks again.
 fn window_verb(inner: &Arc<Inner>, pinned: Option<u64>, cmd: &str, args: &Value, wait: Duration) -> Result<Value, String> {
     let resp = forward(inner, pinned, cmd, args, wait)?;
     let Some(refusal) = resp.get("err").map(|e| e.as_str().map(str::to_string).unwrap_or_else(|| e.to_string()))
     else {
         return Ok(resp);
     };
-    let Some(rc) = inner.runner.lock().unwrap().clone() else { return Ok(resp) };
-    // The size, in whole CSS px: the runner reads integers, and a client
-    // may send `390.0` (robot-test and the MCP take `f64`s).
+    let rc = inner.runner.lock().unwrap().clone();
+    let session = pinned.unwrap_or_else(|| inner.app_session.load(Ordering::SeqCst));
+    let nonce = inner.nonces.lock().unwrap().get(&session).cloned();
+    let page = nonce.zip(inner.cdp_profiles_dir.clone());
+    if rc.is_none() && page.is_none() {
+        return Ok(resp);
+    }
+    // The size to emulate, in whole CSS px: the runner reads integers, and
+    // a client may send `390.0` (robot-test and the MCP take `f64`s).
     let size = if cmd == "set_orientation" {
         let orientation = args.get("orientation").and_then(|o| o.as_str()).unwrap_or_default();
         let viewport =
@@ -769,14 +784,28 @@ fn window_verb(inner: &Arc<Inner>, pinned: Option<u64>, cmd: &str, args: &Value,
             .zip(side("height"))
             .ok_or_else(|| format!("{cmd} needs a positive width and height"))?
     };
-    let mut runner_args = json!({ "width": size.0, "height": size.1 });
-    if let Some(o) = args.get("orientation") {
-        runner_args["orientation"] = o.clone();
+    if let Some(rc) = rc {
+        let mut runner_args = json!({ "width": size.0, "height": size.1 });
+        if let Some(o) = args.get("orientation") {
+            runner_args["orientation"] = o.clone();
+        }
+        return match runner::request(rc.addr, cmd, &runner_args, wait) {
+            Ok(_) => Ok(json!({ "ok": "ok" })),
+            Err(e) => Err(format!("{refusal}; and the test runner could not either: {e}")),
+        };
     }
-    match runner::request(rc.addr, cmd, &runner_args, wait) {
-        Ok(_) => Ok(json!({ "ok": "ok" })),
-        Err(e) => Err(format!("{refusal}; and the test runner could not either: {e}")),
-    }
+    let (nonce, dir) = page.expect("checked above");
+    let ports = cdp::browser_ports(&dir);
+    cdp::with_held_page(&inner.held, &ports, &nonce, wait, |page| {
+        page.call("Emulation.setDeviceMetricsOverride", cdp::viewport_override(size.0, size.1))
+    })
+    .map(|_| json!({ "ok": "ok" }))
+    .map_err(|e| {
+        format!(
+            "{refusal}; and the relay could not resize the tab over DevTools: {e}. The relay reaches only a \
+             tab in a browser the dev session launched (`idealyst dev --headless-client`)"
+        )
+    })
 }
 
 /// The global default: `~/.idealyst/screenshots` (peer of `~/.idealyst/apps`),
@@ -1105,6 +1134,7 @@ mod tests {
                 cdp_profiles_dir: None,
                 relaunch: None,
                 runner: Mutex::new(None),
+                held: cdp::HeldSessions::default(),
             }),
         };
         // Paths that don't exist: Drop's remove_file is a no-op.

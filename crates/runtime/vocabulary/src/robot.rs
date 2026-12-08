@@ -1469,17 +1469,17 @@ pub struct Viewport {
     pub breakpoint: runtime_shared::Breakpoint,
 }
 
-/// Why [`Robot::set_viewport`] can't resize on this platform.
 /// Why `set_orientation` can't run: the app has no screen to turn.
 pub const SET_ORIENTATION_UNSUPPORTED: &str = "set_orientation is unsupported on this platform: the app has \
-     no screen it can turn (a desktop window resizes instead: use set_viewport). On web and Android, run \
-     under `idealyst test`, whose runner turns the page or the device's display for robot-test's \
-     `set_orientation`";
+     no screen it can turn (a desktop window resizes instead: use set_viewport). A web page is turned by \
+     the robot relay when it runs in a browser the dev session launched (`idealyst dev \
+     --headless-client`, `idealyst test --web`), and an Android display by the `idealyst test` runner";
 
+/// Why [`Robot::set_viewport`] can't resize on this platform.
 pub const SET_VIEWPORT_UNSUPPORTED: &str = "set_viewport is unsupported on this platform: the app cannot \
-     resize its own window here. On web, run under `idealyst test --web`, whose runner resizes the \
-     page for robot-test's `set_viewport`; on iOS and Android, run on a device or simulator of the \
-     size you need";
+     resize its own window here. A web page is resized by the robot relay when it runs in a browser \
+     the dev session launched (`idealyst dev --headless-client`, `idealyst test --web`); on iOS and \
+     Android, run on a device or simulator of the size you need";
 
 /// Errors returned by robot control operations.
 #[derive(Clone, Debug, PartialEq)]

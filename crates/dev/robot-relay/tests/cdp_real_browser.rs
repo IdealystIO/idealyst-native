@@ -419,3 +419,182 @@ fn regression_open_page_opens_an_isolated_second_tab_beside_the_first() {
     assert_eq!(label.as_deref(), Some("/third|who=alice"));
     std::fs::remove_dir_all(&root).ok();
 }
+
+/// A page that answers the relay like a web app's robot transport does for
+/// the window verbs: `get_viewport` is its inner size, and `set_viewport` /
+/// `set_orientation` are refused, as `robot.rs` refuses them where the app
+/// cannot size its own window. Every load is a new instance (a new nonce).
+fn window_page(relay_ws_port: u16) -> String {
+    format!(
+        r#"<!doctype html><body><script>
+        var nonce = "n" + Math.random();
+        window.{global} = nonce;
+        var ws = new WebSocket("ws://127.0.0.1:{relay_ws_port}/");
+        ws.onopen = function () {{
+          ws.send(JSON.stringify({{ hello: {{ platform: "web", nonce: nonce, label: location.pathname + "|" + nonce }} }}));
+        }};
+        ws.onmessage = function (m) {{
+          var req = JSON.parse(m.data), reply;
+          if (req.cmd === "get_viewport") {{
+            reply = {{ id: req.id, ok: {{ width: innerWidth, height: innerHeight, breakpoint: "xs" }} }};
+          }} else {{
+            reply = {{ id: req.id, err: req.cmd + " is unsupported on this platform" }};
+          }}
+          ws.send(JSON.stringify(reply));
+        }};
+        </script></body>"#,
+        global = robot_relay::cdp::NONCE_GLOBAL,
+    )
+}
+
+/// Serve `page` at every path; returns the origin.
+fn serve_page(page: String) -> String {
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://127.0.0.1:{}", server.local_addr().unwrap().port());
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    std::thread::spawn(move || {
+        for stream in server.incoming().flatten() {
+            serve_one(stream, &page, &seen);
+        }
+    });
+    origin
+}
+
+/// Start a headless browser profiled under `profiles` at `url`, and wait
+/// until a page whose label starts with `label` has dialed `relay`.
+fn launch_at(browser: &str, profiles: &std::path::Path, url: &str, relay: &robot_relay::RelayHandle, label: &str) -> Kill {
+    let profile = profiles.join("headless-client-profile-window");
+    std::fs::create_dir_all(&profile).unwrap();
+    let child = Kill(
+        Command::new(browser)
+            .args(["--headless=new", "--remote-debugging-port=0", "--no-first-run", "--window-size=1000,700"])
+            .args(["--no-default-browser-check", "--disable-gpu", "--force-device-scale-factor=1"])
+            .arg(format!("--user-data-dir={}", profile.display()))
+            .arg(url)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn the browser"),
+    );
+    wait_for_active(relay, label);
+    child
+}
+
+fn wait_for_active(relay: &robot_relay::RelayHandle, label: &str) {
+    for _ in 0..150 {
+        let active = relay.apps().into_iter().find(|a| a.active && a.platform.is_some());
+        if active.and_then(|a| a.label).is_some_and(|l| l.starts_with(label)) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    panic!("no page at {label} dialed the relay");
+}
+
+/// The page's viewport once it reads `want`, or the last it read.
+fn viewport_reaches(relay: &robot_relay::RelayHandle, want: (u64, u64)) -> (u64, u64) {
+    let mut last = (0, 0);
+    for _ in 0..50 {
+        let v = call(relay, "get_viewport", json!({}));
+        last = (v["ok"]["width"].as_u64().unwrap_or(0), v["ok"]["height"].as_u64().unwrap_or(0));
+        if last == want {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    last
+}
+
+/// The MCP `viewport` tool sends `set_viewport` / `set_orientation` to the
+/// relay. On a plain `idealyst dev --web --headless-client` session the
+/// page refused them and nothing else answered, so an agent could not
+/// resize or turn a web app it was driving. The relay now resizes the tab
+/// itself over a DevTools session it keeps open, and the size holds
+/// through `load_url`, which boots a new page in the same tab.
+#[test]
+fn regression_mcp_viewport_resizes_a_web_dev_session() {
+    let Some(browser) = browser() else {
+        eprintln!("cdp_real_browser: no Chromium-family browser found; skipped");
+        return;
+    };
+    let root = std::env::temp_dir().join(format!("relay_cdp_viewport_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let profiles = root.join(".idealyst");
+    let relay = robot_relay::start(robot_relay::RelayConfig {
+        register: false,
+        cdp_profiles_dir: Some(profiles.clone()),
+        ..Default::default()
+    })
+    .unwrap();
+    let origin = serve_page(window_page(relay.ws_addr.port()));
+    let _browser = launch_at(&browser, &profiles, &format!("{origin}/start"), &relay, "/start");
+
+    let r = call(&relay, "set_viewport", json!({ "width": 390, "height": 844 }));
+    assert_eq!(r["ok"], "ok", "{r}");
+    assert_eq!(viewport_reaches(&relay, (390, 844)), (390, 844));
+
+    let r = call(&relay, "set_orientation", json!({ "orientation": "landscape" }));
+    assert_eq!(r["ok"], "ok", "{r}");
+    assert_eq!(viewport_reaches(&relay, (844, 390)), (844, 390));
+    // Asked again, it is already landscape: no turn back.
+    call(&relay, "set_orientation", json!({ "orientation": "landscape" }));
+    assert_eq!(viewport_reaches(&relay, (844, 390)), (844, 390));
+
+    // A new page in the same tab keeps the size: the session holding the
+    // override stayed open.
+    let r = call(&relay, "load_url", json!({ "url": "/next" }));
+    assert!(r.get("ok").is_some(), "{r}");
+    wait_for_active(&relay, "/next");
+    assert_eq!(viewport_reaches(&relay, (844, 390)), (844, 390));
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// Why the relay holds its session: Chrome drops a metrics override when
+/// the DevTools session that set it detaches, so one set from a
+/// per-request connection (`cdp::with_page`) is gone by the next request.
+#[test]
+fn a_viewport_set_from_a_connection_that_closes_does_not_hold() {
+    let Some(browser) = browser() else {
+        eprintln!("cdp_real_browser: no Chromium-family browser found; skipped");
+        return;
+    };
+    let root = std::env::temp_dir().join(format!("relay_cdp_unheld_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let profiles = root.join(".idealyst");
+    let relay = robot_relay::start(robot_relay::RelayConfig {
+        register: false,
+        cdp_profiles_dir: Some(profiles.clone()),
+        ..Default::default()
+    })
+    .unwrap();
+    let origin = serve_page(window_page(relay.ws_addr.port()));
+    let _browser = launch_at(&browser, &profiles, &format!("{origin}/start"), &relay, "/start");
+    let ports = robot_relay::cdp::browser_ports(&profiles);
+    // The page says its nonce in its label (`window_page`).
+    let label = relay.apps().into_iter().find(|a| a.active).and_then(|a| a.label).unwrap();
+    let nonce = label.split('|').nth(1).unwrap().to_string();
+    let inner = |ports: &[u16]| {
+        robot_relay::cdp::with_page(ports, &nonce, Duration::from_secs(5), |p| p.evaluate("innerWidth"))
+            .unwrap()
+            .as_u64()
+            .unwrap()
+    };
+    let before = inner(&ports);
+    assert_ne!(before, 390);
+    let during = robot_relay::cdp::with_page(&ports, &nonce, Duration::from_secs(5), |p| {
+        p.call("Emulation.setDeviceMetricsOverride", robot_relay::cdp::viewport_override(390, 844))?;
+        p.evaluate("innerWidth")
+    })
+    .unwrap();
+    assert_eq!(during.as_u64(), Some(390), "the override applies while its session is open");
+    let mut after = 0;
+    for _ in 0..30 {
+        after = inner(&ports);
+        if after == before {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(after, before, "the override went with the connection that set it");
+    std::fs::remove_dir_all(&root).ok();
+}

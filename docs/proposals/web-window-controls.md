@@ -1,8 +1,13 @@
 # Proposal: window controls for web Robot runs
 
 > **Status:** slices 1–3 approved on 2026-12-08 (LumiTask #731); slices
-> 4–6 wait on the open questions at the end. Slice 1 is built: the relay
-> forwards window verbs to the runner (`robot_relay::runner`).
+> 4–6 wait on the open questions at the end. Slices 1 and 2 are built:
+> the relay forwards window verbs to the runner (`robot_relay::runner`),
+> and without a runner it resizes and turns a dev session's tab over a
+> DevTools session it holds open (`robot_relay::cdp::HeldSessions`).
+> Slice 3 is dropped: nothing on web reads `screen.orientation` or
+> listens for `orientationchange` (backend-web, the runtime and the SDKs
+> all size from the window), so the swapped size is the whole turn.
 
 The Robot E2E goal is one test surface on every platform: the same Robot
 call, and the same `#[idea_test]` step, wherever the app runs. Most Robot

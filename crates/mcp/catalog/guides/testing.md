@@ -258,7 +258,8 @@ app busy for long on purpose.
     differently. A test that only applies on some platforms declares them
     instead (below);
   - viewport: `viewport()` (width, height, breakpoint), `set_viewport(w, h)`
-    on desktop apps and web pages under `idealyst test` (it panics
+    on desktop apps and web pages under `idealyst test` or
+    `idealyst dev --headless-client` (it panics
     elsewhere; `try_set_viewport` returns why, so a test can skip — a
     phone's size is the device's);
   - diagnostics: `logs()`, `screenshot()`;
@@ -372,7 +373,8 @@ app.set_viewport(1100.0, 900.0);               // desktop window, web page
 - `set_orientation` turns the screen as a person turns the device. An
   iPhone app turns itself; under `idealyst test` the runner turns the
   rest: an Android display (adb), an iPad simulator (Simulator.app), a web
-  page (width and height swapped). A desktop window has no orientation.
+  page (width and height swapped). The relay also turns a web page in an
+  `idealyst dev --headless-client` session. A desktop window has no orientation.
 - `set_viewport` resizes a desktop window or a web page. A phone or
   tablet's size is the device's.
 - `try_set_orientation` / `try_set_viewport` return why instead of
