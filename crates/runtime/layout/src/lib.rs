@@ -444,6 +444,10 @@ pub struct LayoutTree {
     tables_settled: HashMap<NodeId, (f32, f32)>,
     /// The width each table's columns were last resolved for.
     table_widths: HashMap<NodeId, f32>,
+    /// For a table in a horizontal scroller: the scroller and its width at
+    /// the end of the last compute that laid the table out
+    /// ([`Self::scroller_keeps`]).
+    table_scrollers: HashMap<NodeId, (NodeId, f32)>,
     /// The exact cells holding their track's width instead of the one they
     /// declare (`declared_width`), with the `max_width` they had, which the
     /// track may have outgrown. [`Self::unstretch`] puts both back.
@@ -627,6 +631,7 @@ impl LayoutTree {
             table_grids: HashMap::new(),
             tables_settled: HashMap::new(),
             table_widths: HashMap::new(),
+            table_scrollers: HashMap::new(),
             stretched_cells: HashMap::new(),
             declared_width: HashMap::new(),
             contents: HashSet::new(),
@@ -1170,6 +1175,7 @@ impl LayoutTree {
         self.table_grids.remove(&node.0);
         self.tables_settled.remove(&node.0);
         self.table_widths.remove(&node.0);
+        self.table_scrollers.remove(&node.0);
         self.stretched_cells.remove(&node.0);
         self.declared_width.remove(&node.0);
         self.declared.remove(&node.0);
@@ -2617,7 +2623,7 @@ impl LayoutTree {
                 !(self.table_widths.contains_key(&grid)
                     && !self.tree.dirty(grid).unwrap_or(true)
                     && if level == 0 {
-                        self.width_is_given(grid, root)
+                        self.width_is_given(grid, root) || self.scroller_keeps(grid, root)
                     } else {
                         self.follows_its_outer_table(grid)
                     })
@@ -2629,10 +2635,11 @@ impl LayoutTree {
             stale = levels
                 .iter()
                 .flatten()
-                .filter(|&&(grid, _)| self.table_widths.get(&grid) != Some(&self.width_of(grid)))
+                .filter(|&&(grid, _)| !self.kept_columns_hold(grid))
                 .map(|&(grid, _)| grid)
                 .collect();
             if stale.is_empty() {
+                self.record_table_scrollers(root, &levels);
                 return;
             }
         }
@@ -2649,6 +2656,65 @@ impl LayoutTree {
             // with a changed table): measure every table again.
             let all: HashSet<NodeId> = levels.iter().flatten().map(|&(grid, _)| grid).collect();
             self.repin_tables(root, space, measures, &levels, &all);
+        }
+        self.record_table_scrollers(root, &levels);
+    }
+
+    /// Whether a table in a horizontal scroller can keep its columns. Its
+    /// columns are a function of what the scroller holds and the scroller's
+    /// width alone. So they stand while nothing in the scroller changed
+    /// (clean), and the scroller's width comes from outside it (so the
+    /// table's own columns can't move it) and is what it was when they were
+    /// last laid out, which [`Self::kept_columns_hold`] checks after the
+    /// pass.
+    fn scroller_keeps(&self, grid: NodeId, root: NodeId) -> bool {
+        let Some(scroller) = self.scroller_of(grid, root) else { return false };
+        self.table_scrollers.get(&grid).is_some_and(|&(s, _)| s == scroller)
+            && !self.tree.dirty(scroller).unwrap_or(true)
+            && self.width_is_given(scroller, root)
+    }
+
+    /// The horizontal scroller `grid` is laid out in, below `root`.
+    fn scroller_of(&self, grid: NodeId, root: NodeId) -> Option<NodeId> {
+        let mut cur = grid;
+        // Bounded by the view tree; the guard is against a malformed cycle.
+        for _ in 0..512 {
+            if cur == root {
+                return None;
+            }
+            let parent = self.tree.parent(cur)?;
+            if self.hscroll_content.contains(&cur) && self.hscroll_parents.contains(&parent) {
+                return Some(parent);
+            }
+            cur = parent;
+        }
+        None
+    }
+
+    /// After a pass that kept `grid`'s pinned columns: whether a fresh
+    /// resolve would give the same ones. Its width is the one they were
+    /// resolved for, and for a table in a scroller the scroller is still
+    /// the width it was.
+    fn kept_columns_hold(&self, grid: NodeId) -> bool {
+        self.table_widths.get(&grid) == Some(&self.width_of(grid))
+            && self
+                .table_scrollers
+                .get(&grid)
+                .is_none_or(|&(s, w)| self.width_of(s) == w)
+    }
+
+    /// Note each table's scroller and its width as this compute leaves them.
+    fn record_table_scrollers(&mut self, root: NodeId, levels: &[Vec<(NodeId, usize)>]) {
+        for &(grid, _) in levels.iter().flatten() {
+            match self.scroller_of(grid, root) {
+                Some(s) => {
+                    let w = self.width_of(s);
+                    self.table_scrollers.insert(grid, (s, w));
+                }
+                None => {
+                    self.table_scrollers.remove(&grid);
+                }
+            }
         }
     }
 
@@ -2690,7 +2756,7 @@ impl LayoutTree {
             .iter()
             .flatten()
             .filter(|(grid, _)| !stale.contains(grid))
-            .all(|&(grid, _)| self.table_widths.get(&grid) == Some(&self.width_of(grid)))
+            .all(|&(grid, _)| self.kept_columns_hold(grid))
     }
 
     fn width_of(&self, node: NodeId) -> f32 {
@@ -2720,16 +2786,24 @@ impl LayoutTree {
     /// it can change the width it is laid out at. A table's own columns then
     /// can't feed back into the width they are resolved for.
     ///
-    /// Answers `true` only for the shapes it can be sure of (a chain of
-    /// stretched items of unwrapped columns, up to a definite width), which
-    /// is how a page holds a table; anything else is treated as measured.
+    /// Answers `true` only for the shapes it can be sure of: a chain of
+    /// stretched items of unwrapped columns, and the one flexible item of a
+    /// row of otherwise fixed items ([`Self::takes_the_rest_of_its_row`]),
+    /// up to a root of a set width (a length, or a percent of the space it
+    /// is laid out in). That is how a page holds a table; anything else is
+    /// treated as measured.
     fn width_is_given(&self, node: NodeId, root: NodeId) -> bool {
         let mut cur = node;
         // Bounded by the view tree; the guard is against a malformed cycle.
         for _ in 0..512 {
             let Ok(style) = self.tree.style(cur) else { return false };
             if cur == root {
-                return matches!(style.size.width.expand(), ExpandedDimension::Length(_));
+                // A root is laid out in a definite space, so a percent of it
+                // is as fixed as a length.
+                return matches!(
+                    style.size.width.expand(),
+                    ExpandedDimension::Length(_) | ExpandedDimension::Percent(_)
+                );
             }
             let Some(parent) = self.tree.parent(cur) else { return false };
             let Ok(ps) = self.tree.style(parent) else { return false };
@@ -2747,6 +2821,10 @@ impl LayoutTree {
                 && matches!(ps.flex_direction, FlexDirection::Column | FlexDirection::ColumnReverse)
                 && ps.flex_wrap == FlexWrap::NoWrap;
             if !one_cell && !column {
+                if self.takes_the_rest_of_its_row(cur, parent) {
+                    cur = parent;
+                    continue;
+                }
                 return false;
             }
             match style.size.width.expand() {
@@ -2764,6 +2842,60 @@ impl LayoutTree {
             cur = parent;
         }
         false
+    }
+
+    /// Whether `item` is the one flexible item of a single-line flex row
+    /// whose other items are all a fixed width: it then takes what the row
+    /// has left, whatever it holds (the content column beside a sidebar).
+    ///
+    /// With one item flexing both ways by at least 1, all the free space,
+    /// positive or negative, goes to it, so its width is the row's inner
+    /// width minus the others', clamped by its own min and max. That holds
+    /// only if none of those depends on content: the item's min width is
+    /// set (an `auto` min is its min-content), and each other item neither
+    /// grows nor shrinks and has a set basis (or width) and min width. A
+    /// factor under 1 hands out only part of the free space (CSS), and an
+    /// `auto` margin takes space first, so neither qualifies.
+    fn takes_the_rest_of_its_row(&self, item: NodeId, row: NodeId) -> bool {
+        let Ok(rs) = self.tree.style(row) else { return false };
+        if rs.display != Display::Flex
+            || !matches!(rs.flex_direction, FlexDirection::Row | FlexDirection::RowReverse)
+            || rs.flex_wrap != FlexWrap::NoWrap
+        {
+            return false;
+        }
+        let set = |d: ExpandedDimension| {
+            matches!(d, ExpandedDimension::Length(_) | ExpandedDimension::Percent(_))
+        };
+        let set_min = |d: ExpandedLengthPercentageAuto| {
+            matches!(
+                d,
+                ExpandedLengthPercentageAuto::Length(_) | ExpandedLengthPercentageAuto::Percent(_)
+            )
+        };
+        let no_auto_margin = |s: &Style| !s.margin.left.is_auto() && !s.margin.right.is_auto();
+        for child in self.tree.children(row).unwrap_or_default() {
+            let Ok(cs) = self.tree.style(child) else { return false };
+            if cs.display == Display::None || cs.position == Position::Absolute {
+                continue;
+            }
+            if !no_auto_margin(cs) {
+                return false;
+            }
+            let fixed = if child == item {
+                cs.flex_grow >= 1.0 && cs.flex_shrink >= 1.0 && set_min(cs.min_size.width.expand())
+            } else {
+                cs.flex_grow == 0.0
+                    && cs.flex_shrink == 0.0
+                    && set_min(cs.min_size.width.expand())
+                    && (set(cs.flex_basis.expand())
+                        || (cs.flex_basis.is_auto() && set(cs.size.width.expand())))
+            };
+            if !fixed {
+                return false;
+            }
+        }
+        true
     }
 
     fn layout_pass(
@@ -2844,6 +2976,7 @@ impl LayoutTree {
             return;
         }
         self.table_widths.remove(&node);
+        self.table_scrollers.remove(&node);
         for cell in self.tree.children(node).unwrap_or_default() {
             self.unstretch(cell);
         }
@@ -8076,6 +8209,220 @@ mod tests {
 
         let mut fresh = tables(&[[100.0, 90.0], [40.0, 120.0]], None);
         fresh.t.compute(fresh.root, 250.0, 600.0);
+        assert_eq!(cell_frames(&t), cell_frames(&fresh));
+    }
+
+    /// A column of scroll-x tables in the table SDK's shape (card >
+    /// row scroller > content floored at the scroller's width > grid),
+    /// each a row of cells `widths[i]` wide on one line.
+    fn scroll_tables(widths: &[Vec<f32>]) -> Tables {
+        use runtime_shared::{DisplayKind, FlexDirection, TrackSize};
+        let mut t = LayoutTree::new();
+        let root = t.new_node();
+        t.set_author_style(
+            root,
+            &StyleRules { flex_direction: Some(FlexDirection::Column), ..Default::default() },
+        );
+        let mut cells = Vec::new();
+        let mut texts = Vec::new();
+        for row in widths {
+            let card = t.new_node();
+            t.add_child(root, card);
+            let scroller = t.new_node();
+            t.set_overflow_scroll(scroller, true);
+            t.set_style(
+                scroller,
+                &StyleRules {
+                    flex_direction: Some(FlexDirection::Row),
+                    flex_grow: Some(Tokenized::Literal(0.0)),
+                    flex_basis: Some(Tokenized::Literal(FwLength::Auto)),
+                    ..Default::default()
+                },
+            );
+            t.add_child(card, scroller);
+            let content = t.new_node();
+            t.set_style(
+                content,
+                &StyleRules {
+                    min_width: Some(Tokenized::Literal(FwLength::Percent(100.0))),
+                    flex_shrink: Some(Tokenized::Literal(0.0)),
+                    ..Default::default()
+                },
+            );
+            t.add_child(scroller, content);
+            let grid = t.new_node();
+            t.set_author_style(
+                grid,
+                &StyleRules {
+                    display: Some(DisplayKind::Grid),
+                    grid_template_columns: Some(vec![TrackSize::Auto; row.len()]),
+                    ..Default::default()
+                },
+            );
+            t.add_child(content, grid);
+            for &w in row {
+                let n = t.new_node();
+                let text = Rc::new(std::cell::Cell::new(w));
+                let tw = text.clone();
+                t.set_text_measure_fn(
+                    n,
+                    Rc::new(move |wrap| {
+                        let w = tw.get();
+                        let width = match wrap {
+                            WrapWidth::Definite(x) => x.min(w),
+                            WrapWidth::MinContent => w.min(20.0),
+                            WrapWidth::MaxContent => w,
+                        };
+                        Size { width, height: (w / width.max(1.0)).ceil().max(1.0) * 10.0 }
+                    }),
+                );
+                t.add_child(grid, n);
+                cells.push(n);
+                texts.push(text);
+            }
+        }
+        Tables { t, root, cells, texts }
+    }
+
+    /// REGRESSION: a scroll-x table never kept its columns (its width
+    /// follows them, so it is never "given"), so one changed table
+    /// re-measured every scroll-x table on the page: all 14 on the docs
+    /// app's Table page, each pass. A clean one in a scroller whose width
+    /// is set from outside keeps them.
+    #[test]
+    fn regression_one_changed_scroll_x_table_repins_only_itself() {
+        let rows = vec![vec![60.0, 90.0, 40.0], vec![200.0, 180.0, 90.0], vec![30.0, 30.0, 30.0]];
+        let mut t = scroll_tables(&rows);
+        t.t.compute(t.root, 400.0, 600.0);
+        let pins = t.t.table_pins;
+
+        // The middle table (overflowing its scroller) gets wider content.
+        t.texts[4].set(260.0);
+        t.t.mark_dirty(t.cells[4]);
+        t.t.compute(t.root, 400.0, 600.0);
+        assert_eq!(t.t.table_pins, pins + 1, "only the changed table is measured again");
+
+        let mut changed = rows.clone();
+        changed[1][1] = 260.0;
+        let mut fresh = scroll_tables(&changed);
+        fresh.t.compute(fresh.root, 400.0, 600.0);
+        assert_eq!(cell_frames(&t), cell_frames(&fresh));
+    }
+
+    /// A new viewport moves every scroller's width: kept columns would be
+    /// resolved for the old one, so every scroll-x table is measured again,
+    /// whether it fits its scroller or overflows it.
+    #[test]
+    fn scroll_x_tables_follow_a_new_viewport() {
+        let rows = vec![vec![60.0, 90.0, 40.0], vec![200.0, 180.0, 90.0]];
+        let mut t = scroll_tables(&rows);
+        t.t.compute(t.root, 400.0, 600.0);
+        for (w, changed) in [(520.0, false), (300.0, true), (700.0, false)] {
+            let mut rows = rows.clone();
+            if changed {
+                t.texts[0].set(120.0);
+                t.t.mark_dirty(t.cells[0]);
+            }
+            if t.texts[0].get() == 120.0 {
+                rows[0][0] = 120.0;
+            }
+            t.t.compute(t.root, w, 600.0);
+            let mut fresh = scroll_tables(&rows);
+            fresh.t.compute(fresh.root, w, 600.0);
+            assert_eq!(cell_frames(&t), cell_frames(&fresh), "at {w}");
+        }
+    }
+
+    /// The docs page's shape: a `100%` root, then a row of the content
+    /// column (grows and shrinks, min 0) and a fixed 200 sidebar; the
+    /// tables stack in the content column. `sidebar` styles the sidebar.
+    fn page_of_tables(widths: &[[f32; 2]], sidebar: StyleRules) -> Tables {
+        use runtime_shared::FlexDirection;
+        let mut t = tables(widths, None);
+        let page = t.root;
+        let root = t.t.new_node();
+        t.t.set_author_style(
+            root,
+            &StyleRules {
+                width: Some(Tokenized::Literal(FwLength::Percent(100.0))),
+                flex_direction: Some(FlexDirection::Column),
+                ..Default::default()
+            },
+        );
+        let row = t.t.new_node();
+        t.t.set_author_style(
+            row,
+            &StyleRules { flex_direction: Some(FlexDirection::Row), ..Default::default() },
+        );
+        t.t.add_child(root, row);
+        t.t.set_author_style(
+            page,
+            &StyleRules {
+                flex_direction: Some(FlexDirection::Column),
+                flex_grow: Some(Tokenized::Literal(1.0)),
+                flex_shrink: Some(Tokenized::Literal(1.0)),
+                min_width: Some(Tokenized::Literal(FwLength::Px(0.0))),
+                ..Default::default()
+            },
+        );
+        t.t.add_child(row, page);
+        let side = t.t.new_node();
+        t.t.set_author_style(side, &sidebar);
+        t.t.add_child(row, side);
+        t.root = root;
+        t
+    }
+
+    fn fixed_sidebar() -> StyleRules {
+        StyleRules {
+            width: Some(Tokenized::Literal(FwLength::Px(200.0))),
+            min_width: Some(Tokenized::Literal(FwLength::Px(200.0))),
+            flex_shrink: Some(Tokenized::Literal(0.0)),
+            ..Default::default()
+        }
+    }
+
+    /// REGRESSION: the docs app's tables sit in a content column beside a
+    /// fixed sidebar under a `100%` root, which `width_is_given` didn't
+    /// recognise, so no table there ever kept its columns. The column takes
+    /// what the row leaves whatever it holds, so one changed table re-pins
+    /// only itself, here and across a new viewport.
+    #[test]
+    fn regression_table_beside_a_fixed_sidebar_keeps_its_columns() {
+        let widths = [[60.0, 90.0], [40.0, 120.0], [80.0, 30.0]];
+        let mut t = page_of_tables(&widths, fixed_sidebar());
+        t.t.compute(t.root, 700.0, 600.0);
+        let pins = t.t.table_pins;
+
+        t.texts[3].set(260.0);
+        t.t.mark_dirty(t.cells[3]);
+        t.t.compute(t.root, 700.0, 600.0);
+        assert_eq!(t.t.table_pins, pins + 1, "only the changed table is measured again");
+        let mut fresh = page_of_tables(&[[60.0, 90.0], [40.0, 260.0], [80.0, 30.0]], fixed_sidebar());
+        fresh.t.compute(fresh.root, 700.0, 600.0);
+        assert_eq!(cell_frames(&t), cell_frames(&fresh));
+
+        t.t.compute(t.root, 500.0, 600.0);
+        fresh.t.compute(fresh.root, 500.0, 600.0);
+        assert_eq!(cell_frames(&t), cell_frames(&fresh), "after a new viewport");
+    }
+
+    /// A sidebar sized by its content makes the content column's width
+    /// depend on what the row holds: a changed table still measures every
+    /// table, and the frames match a fresh tree.
+    #[test]
+    fn table_beside_a_content_sized_sidebar_is_measured_again() {
+        let widths = [[60.0, 90.0], [40.0, 120.0]];
+        let mut t = page_of_tables(&widths, StyleRules::default());
+        t.t.compute(t.root, 700.0, 600.0);
+        let pins = t.t.table_pins;
+
+        t.texts[0].set(150.0);
+        t.t.mark_dirty(t.cells[0]);
+        t.t.compute(t.root, 700.0, 600.0);
+        assert_eq!(t.t.table_pins, pins + 2);
+        let mut fresh = page_of_tables(&[[150.0, 90.0], [40.0, 120.0]], StyleRules::default());
+        fresh.t.compute(fresh.root, 700.0, 600.0);
         assert_eq!(cell_frames(&t), cell_frames(&fresh));
     }
 }
