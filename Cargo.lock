@@ -2703,7 +2703,7 @@ dependencies = [
 
 [[package]]
 name = "codeblock"
-version = "13.0.0"
+version = "14.0.0"
 dependencies = [
  "backend-android-mobile",
  "backend-ios-core",
@@ -3637,7 +3637,7 @@ dependencies = [
 
 [[package]]
 name = "dev-server"
-version = "14.0.0"
+version = "15.0.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -4337,7 +4337,7 @@ dependencies = [
 
 [[package]]
 name = "file-export"
-version = "9.0.0"
+version = "9.0.1"
 dependencies = [
  "ashpd",
  "backend-android-mobile",
@@ -5749,7 +5749,7 @@ dependencies = [
 
 [[package]]
 name = "headless-screenshot"
-version = "12.0.0"
+version = "13.0.0"
 dependencies = [
  "base64",
  "dev-client",
@@ -5838,7 +5838,7 @@ dependencies = [
 
 [[package]]
 name = "host-android-mobile"
-version = "12.0.0"
+version = "13.0.0"
 dependencies = [
  "backend-android-mobile",
  "log",
@@ -5877,7 +5877,7 @@ dependencies = [
 
 [[package]]
 name = "host-ios-mobile"
-version = "12.0.0"
+version = "13.0.0"
 dependencies = [
  "backend-ios-core",
  "backend-ios-mobile",
@@ -5894,7 +5894,7 @@ dependencies = [
 
 [[package]]
 name = "host-linux-desktop"
-version = "11.0.0"
+version = "12.0.0"
 dependencies = [
  "backend-linux",
  "log",
@@ -5909,7 +5909,7 @@ dependencies = [
 
 [[package]]
 name = "host-macos-desktop"
-version = "12.0.0"
+version = "13.0.0"
 dependencies = [
  "backend-macos",
  "log",
@@ -5948,7 +5948,7 @@ dependencies = [
 
 [[package]]
 name = "host-web"
-version = "12.0.0"
+version = "13.0.0"
 dependencies = [
  "backend-web",
  "js-sys",
@@ -5966,7 +5966,7 @@ dependencies = [
 
 [[package]]
 name = "host-wgpu"
-version = "12.0.0"
+version = "13.0.0"
 dependencies = [
  "host-android-mobile",
  "host-ios-mobile",
@@ -5982,7 +5982,7 @@ dependencies = [
 
 [[package]]
 name = "host-wgpu-accesskit"
-version = "11.0.0"
+version = "12.0.0"
 dependencies = [
  "accesskit",
  "accesskit_winit",
@@ -6006,7 +6006,7 @@ dependencies = [
 
 [[package]]
 name = "host-windows-desktop"
-version = "11.0.0"
+version = "12.0.0"
 dependencies = [
  "log",
  "raw-window-handle",
@@ -6019,7 +6019,7 @@ dependencies = [
 
 [[package]]
 name = "host-winit"
-version = "12.0.0"
+version = "13.0.0"
 dependencies = [
  "host-wgpu-accesskit",
  "log",
@@ -6500,7 +6500,7 @@ dependencies = [
 
 [[package]]
 name = "idea-ui-docs"
-version = "28.0.0"
+version = "29.0.0"
 dependencies = [
  "anyhow",
  "backend-android-mobile",
@@ -6529,7 +6529,7 @@ dependencies = [
 
 [[package]]
 name = "idea-ui-docs-branded"
-version = "19.0.0"
+version = "20.0.0"
 dependencies = [
  "idea-theme",
  "idea-ui",
@@ -6542,7 +6542,7 @@ dependencies = [
 
 [[package]]
 name = "idea-ui-docs-gpu"
-version = "1.5.37"
+version = "1.5.38"
 dependencies = [
  "codeblock",
  "host-winit",
@@ -6553,7 +6553,7 @@ dependencies = [
 
 [[package]]
 name = "idea-ui-docs-gtk"
-version = "1.5.37"
+version = "1.5.38"
 dependencies = [
  "backend-linux",
  "host-gtk",
@@ -7848,7 +7848,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-catalog"
-version = "2.12.0"
+version = "2.12.1"
 dependencies = [
  "catalog-scan",
  "inventory",
@@ -10722,14 +10722,14 @@ dependencies = [
 
 [[package]]
 name = "render-api"
-version = "9.0.0"
+version = "9.0.1"
 dependencies = [
  "runtime-shared",
 ]
 
 [[package]]
 name = "render-wgpu"
-version = "12.0.0"
+version = "13.0.0"
 dependencies = [
  "backend-image-source",
  "bytemuck",
@@ -11094,7 +11094,7 @@ dependencies = [
 
 [[package]]
 name = "runtime-layout"
-version = "8.0.0"
+version = "8.0.1"
 dependencies = [
  "runtime-shared",
  "taffy",
@@ -11190,7 +11190,7 @@ version = "0.1.1"
 
 [[package]]
 name = "runtime-vocabulary"
-version = "12.0.0"
+version = "12.0.1"
 dependencies = [
  "dev-hot",
  "host-mock",
