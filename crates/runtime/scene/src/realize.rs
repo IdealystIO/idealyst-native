@@ -572,13 +572,21 @@ impl<'a, H: Host> MountCx<'a, H> {
     /// exits must run, via [`run_exits`], once the peeled element has
     /// realized — every caller realizes it immediately.
     fn unwrap_owned(&mut self, mut element: Element) -> (Element, Vec<Box<dyn FnOnce()>>) {
-        let mut exits = Vec::new();
+        let mut exits: Vec<Box<dyn FnOnce()>> = Vec::new();
         loop {
             match element {
                 Element::Owned { element: inner, mut owned } => {
-                    // Take the hooks BEFORE banking the scope: the merge
-                    // into the enclosing scope must not carry them on.
+                    // Take the hooks and the context frame BEFORE banking
+                    // the scope: the merge into the enclosing scope must
+                    // not carry them on.
                     let hooks = owned.take_attachment::<crate::element::RealizeHooks>();
+                    // The frame the component body ended in: what it
+                    // provided is visible to the nodes its elements mount
+                    // (see `runtime_world::component_scope`).
+                    if let Some(frame) = owned.take_attachment::<runtime_world::ContextFrame>() {
+                        let restore = frame.install();
+                        exits.push(Box::new(move || drop(restore)));
+                    }
                     self.absorbed.push(owned);
                     for hook in hooks.map(|h| h.0).unwrap_or_default() {
                         exits.push(hook());
@@ -851,7 +859,10 @@ impl<'a, H: Host> MountCx<'a, H> {
         });
         let payload: Rc<dyn Any> = Rc::from(data);
         self.frames.push(Vec::new());
-        let node = handler(self, payload, children);
+        // What a handler provides (a navigator publishing its screen's
+        // `ScreenNav`) reaches the children it realizes, not the
+        // siblings realized after it.
+        let node = runtime_world::context_scope(|| handler(self, payload, children));
         let kids = self.frames.pop().expect("handler frame imbalance");
 
         // Register this node with the overlay, if the macro tagged it.
@@ -1090,6 +1101,10 @@ fn build_realized<'a, H: Host>(
     if crate::late::has_pending_registrations() {
         untrack(|| crate::late::drain_registrations(registry));
     }
+    // A realization happens somewhere in a tree: inside the context frame
+    // it was called from (a region's, an effect's), or at the root of a
+    // new one. See `runtime_world::provide`.
+    let _tree = runtime_world::ContextFrame::tree().install();
     let ((root, absorbed), mut owned) = collect_owned(|| {
         let element = if produce_tracked {
             produce()

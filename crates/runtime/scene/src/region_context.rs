@@ -19,6 +19,10 @@
 //! a provider installed with [`install_region_context`] is asked for a
 //! [`RegionScope`] when a region is CREATED (mount time, ambient state
 //! intact), and the region runs every realize of its content inside it.
+//!
+//! The kernel's context frame is captured the same way, built in: a
+//! region rebuilt later `inject`s what was provided around it, not what
+//! was provided most recently anywhere (see `runtime_world::provide`).
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -41,21 +45,29 @@ pub fn install_region_context(provider: impl Fn() -> RegionScope + 'static) {
     PROVIDERS.with(|p| p.borrow_mut().push(Rc::new(provider)));
 }
 
-/// The scopes captured for one region, outermost first.
+/// What one region captured: the context frame around it, and each
+/// provider's scope, outermost first.
 #[derive(Clone, Default)]
-pub(crate) struct CapturedRegion(Vec<RegionScope>);
+pub(crate) struct CapturedRegion {
+    context: runtime_world::ContextFrame,
+    scopes: Vec<RegionScope>,
+}
 
-/// Capture every installed provider's context. Cheap when none are
-/// installed (one thread-local read, no allocation).
+/// Capture the context frame and every installed provider's context.
+/// Cheap when no provider is installed (two thread-local reads, no
+/// allocation).
 pub(crate) fn capture() -> CapturedRegion {
     let providers = PROVIDERS.with(|p| p.borrow().clone());
-    CapturedRegion(providers.iter().map(|p| p()).collect())
+    CapturedRegion {
+        context: runtime_world::context_frame(),
+        scopes: providers.iter().map(|p| p()).collect(),
+    }
 }
 
 impl CapturedRegion {
-    /// Run `f` inside every captured scope.
+    /// Run `f` inside the captured context frame and every captured scope.
     pub(crate) fn enter<R>(&self, f: impl FnOnce() -> R) -> R {
-        enter_from(&self.0, f)
+        self.context.enter(|| enter_from(&self.scopes, f))
     }
 }
 

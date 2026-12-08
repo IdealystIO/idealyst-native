@@ -11,6 +11,23 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **Context follows the tree** (`runtime-world` and `runtime-scene` minor, `runtime-vocabulary`
+  and `remote-host` patch). A `provide` made while a tree builds is visible to what is built
+  inside its provider: the rest of the providing body, the components it builds, the nodes
+  they mount, regions among them when they rebuild later, and effects created there. A sibling
+  built after the provider returns no longer sees it, and nor does a part of the tree built
+  elsewhere. Before, context was a per-type stack and `inject` returned the newest live
+  provision anywhere. So after a deep link into a nested screen, a dialog at the app root
+  injected the hidden screen's `ScreenNav` and hid itself (its field was 0×0 on macOS), and a
+  screen region rebuilt later could read another kept screen's nav. A provision with no owner
+  (`unscoped(|| provide(v))`, `World::provide`) or made outside any tree (app setup, a test)
+  stays world-wide, below any tree provision of the type. Outside a tree (an event handler, a
+  timer) `inject` still returns the newest live provision. `provide_overlay_insets` now reaches
+  only the overlays its provider builds: a screen pushed above no longer inherits it. New:
+  `runtime_world::ContextFrame`, `context_frame()` and `context_scope()`, for code that builds
+  part of a tree outside a component body. A remote bundle built against this kernel needs a
+  host with the three new `ctx_frame_*` kernel imports.
+
 - **A short tap on a Tooltip or HoverCard trigger reaches the row around it** (`runtime-shared`
   major, `backend-web`, `backend-macos`, `backend-ios-mobile`, `backend-android-mobile`,
   `backend-windows`, `render-wgpu`, `runtime-vocabulary` and `host-mock` minor, `idea-ui` and

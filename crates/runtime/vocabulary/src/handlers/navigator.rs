@@ -479,11 +479,12 @@ struct LiveScreen<N> {
 /// *reinstate* a dead `ScreenNav` by re-providing a snapshot taken before
 /// the teardown.
 ///
-/// World context is a per-type stack, not a tree, so with two screens
-/// retained at once a `Dyn` region rebuilt LATER injects whichever
-/// screen provided most recently rather than its own. That is a known
-/// wrong-value limitation, not a crash: every entry on the stack is
-/// backed by live signals.
+/// Context follows the tree, so the provisions reach this screen's
+/// subtree only: a `Dyn` region in it rebuilt later injects this screen's
+/// `ScreenNav` however many screens provided since, and nothing realized
+/// outside the screen (a sibling screen, a dialog at the app root) sees
+/// it. The whole realize runs in a [`runtime_world::context_scope`], so
+/// one driver run that realizes several screens keeps them apart.
 ///
 /// Must run with the owning world ambient (mount handlers and driver
 /// effects both qualify) — the handler-safety invariant in the module
@@ -506,6 +507,9 @@ fn realize_screen<H: NavCaps + 'static>(
     let entry = screens
         .get(name)
         .unwrap_or_else(|| panic!("navigator: route '{name}' is not registered"));
+    // Declared first, so it restores the context frame after everything
+    // below: this screen's provisions stay in this screen.
+    let _context = runtime_world::context_frame().install();
     // Publish the base prefix for any navigator nested in THIS screen
     // (`current_nav_base()` reads it).
     //
@@ -1544,10 +1548,8 @@ fn resolve_initial(config: &NavConfig, base: &str) -> InitialResolution {
 /// cache key normalizer (matches the substrate URL layer's tolerance).
 /// The screen a navigator being mounted sits in, captured at mount for
 /// every screen it will show (`ScreenNav::is_shown` asks it too). Read
-/// here, not when a later screen realizes: world context is a per-type
-/// stack, so from a driver effect `inject` returns whichever screen
-/// provided last, while during this navigator's mount it is the screen
-/// being built around it.
+/// once here rather than at each later screen realize, before this
+/// navigator's own screens provide a `ScreenNav` of their own.
 fn enclosing_screen() -> Option<crate::prims::ScreenNav> {
     runtime_world::inject::<crate::prims::ScreenNav>().filter(|n| n.active_route.is_alive())
 }

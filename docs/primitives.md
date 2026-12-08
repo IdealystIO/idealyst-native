@@ -1015,9 +1015,9 @@ fn FillScreen() -> Element {
 
 An overlay's own `collision_insets` wins, and `EdgeInsets::ZERO` opts out. The
 closure runs when an overlay mounts, so one already open keeps its insets.
-Because this is a `provide`, the most recent live call applies, wherever it sits
-in the tree: a modal or a pushed screen above the screen that provided it
-inherits it until it provides its own.
+Because this is a `provide`, it follows the tree: every overlay the providing
+screen (or component) builds uses it, a nested provision overrides it, and a
+sibling screen or a dialog at the app root does not see it.
 
 ### Navigation — `swap` / `stack` + the outlet
 

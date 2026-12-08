@@ -568,6 +568,9 @@ pub fn define_imports(linker: &mut Linker<KState>) {
             kernel(&mut c, || opt(H::ctx_inject(key)))
         })
         .expect("define ctx_inject");
+    import!(linker, "ctx_frame_save", |c, tree: u32| -> u32 { H::ctx_frame_save(tree != 0) });
+    import!(linker, "ctx_frame_restore", |c, id: u32| { H::ctx_frame_restore(id) });
+    import!(linker, "ctx_frame_release", |c, id: u32| { H::ctx_frame_release(id) });
 
     // Host-owned values: a fetch writes into the bundle's buffer when it
     // fits and always returns the full length (the bundle grows and asks

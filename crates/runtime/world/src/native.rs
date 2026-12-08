@@ -32,6 +32,58 @@ pub(crate) enum CtxKey {
     Foreign(u64),
 }
 
+/// Where the code running now sits in a tree, as `inject` sees it.
+///
+/// Context follows the tree: a provision made while a tree builds is
+/// visible to the part of the tree built inside its provider, and to
+/// nothing else. The kernel cannot see the tree, so the layers that walk
+/// it carry this frame along: a component body builds inside one, a
+/// realize walk and every reactive region re-enter the frame they were
+/// created in, and an effect runs inside the frame it was created in.
+#[derive(Clone, Default)]
+pub(crate) enum CtxFrame {
+    /// Not building or realizing a tree (app setup, a test, an event
+    /// handler): `inject` sees the newest live provision in the world.
+    #[default]
+    Outside,
+    /// Inside a tree: the owned provisions this spot is inside of,
+    /// innermost first. `inject` walks it, then falls back to the
+    /// world-wide provisions (see [`CtxEntry::global`]).
+    Tree(Option<Rc<CtxLink>>),
+}
+
+impl CtxFrame {
+    /// The same frame: both outside, or the same chain.
+    pub(crate) fn same(&self, other: &CtxFrame) -> bool {
+        match (self, other) {
+            (CtxFrame::Outside, CtxFrame::Outside) => true,
+            (CtxFrame::Tree(a), CtxFrame::Tree(b)) => match (a, b) {
+                (None, None) => true,
+                (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// This frame if it is inside a tree, else the root of a new one.
+    pub(crate) fn into_tree(self) -> CtxFrame {
+        match self {
+            CtxFrame::Outside => CtxFrame::Tree(None),
+            tree => tree,
+        }
+    }
+}
+
+/// One owned provision on a [`CtxFrame`] chain. Names the entry by id, so
+/// a retracted entry is skipped and what it shadowed shows through.
+pub(crate) struct CtxLink {
+    world: WorldId,
+    key: CtxKey,
+    id: u64,
+    parent: Option<Rc<CtxLink>>,
+}
+
 // ============================================================================
 // The one thread-local — registry of live worlds + every transient stack.
 // Consulted at handle use time (routing) and at creation time (ambient).
@@ -104,6 +156,9 @@ struct Tls {
     /// The thread's end is the process's: see
     /// [`leave_worlds_at_thread_end`].
     leave_at_end: bool,
+    /// Where the running code sits in a tree, for `inject` (see
+    /// [`CtxFrame`]).
+    ctx_frame: CtxFrame,
 }
 
 impl Tls {
@@ -166,6 +221,7 @@ runtime_tls::thread_local! {
         cached_id: Cell::new(0),
         cached_arena: RefCell::new(None),
         leave_at_end: false,
+        ctx_frame: CtxFrame::Outside,
     });
 }
 
@@ -247,11 +303,13 @@ pub(crate) struct WorldArena {
     /// Signal slots with a staged `next` (or a forced notify), awaiting
     /// commit. Deduped via `SignalSlot::queued`. Empty at rest.
     staged: RefCell<Vec<u32>>,
-    /// World context: for each type, the STACK of live provisions, newest
-    /// last. `inject` reads the top. A stack rather than a single slot
-    /// because provisions are owned (see [`CtxEntry`]): retracting a
-    /// shadowed entry must leave its shadower in place, and retracting a
-    /// shadower must re-expose what it shadowed.
+    /// World context: for each type, every live provision, newest last.
+    /// Which one `inject` sees depends on where it runs (see
+    /// [`CtxFrame`]): inside a tree, the innermost one on its chain, else
+    /// the newest world-wide one; outside any tree, the newest. A list
+    /// rather than a single slot because provisions are owned (see
+    /// [`CtxEntry`]): retracting a shadowed entry must leave its shadower
+    /// in place, and retracting a shadower must re-expose what it shadowed.
     context: RefCell<FxHashMap<CtxKey, Vec<CtxEntry>>>,
     /// Hands out [`CtxEntry::id`]. Monotonic per world; never reused, so an
     /// id identifies one provision for the world's whole life.
@@ -268,6 +326,11 @@ pub(crate) struct WorldArena {
 /// it created — never a stranger's.
 struct CtxEntry {
     id: u64,
+    /// Visible everywhere in the world, not only through a tree's chain:
+    /// a `World::provide`, a `provide` with no owning scope (`unscoped`,
+    /// a lazily created per-world service), or one made outside any tree
+    /// (app setup, a test).
+    global: bool,
     value: Box<dyn Any>,
 }
 
@@ -309,6 +372,11 @@ struct EffectData {
     slot: u32,
     gen: u32,
     class: EffectClass,
+    /// The context frame the effect was created in; every run re-enters
+    /// it, so an `inject` in the body (or in a subtree a driver effect
+    /// realizes) sees the provisions around the effect's creation, not
+    /// whatever happens to be ambient when the flush runs it.
+    frame: CtxFrame,
     /// The body. `None` once the effect is freed: `free_effect` takes it so
     /// the closure — and everything it captures — dies WITH THE SLOT, not
     /// whenever the last `Rc<EffectData>` lets go. A flush holds its own
@@ -443,10 +511,12 @@ pub(crate) fn create_effect(arena: &Rc<WorldArena>, class: EffectClass, f: Box<d
             effects.push(EffectSlot { gen: 0, data: None });
             (slot, 0)
         };
+        let frame = with_tls(|t| t.ctx_frame.clone());
         let data = Rc::new(EffectData {
             slot,
             gen,
             class,
+            frame,
             f: RefCell::new(Some(f)),
             queued: Cell::new(false),
             deps: RefCell::new(Vec::new()),
@@ -766,14 +836,18 @@ fn run_effect(arena: &Rc<WorldArena>, data: &Rc<EffectData>) {
     // Reads collect into a fresh pending frame; `reconcile_deps` after the
     // body diffs it against the old set — identical deps (the stable-deps
     // steady state) touch no subscriber list at all. See `Tls::pending_deps`.
-    let saved_untrack = with_tls(|t| {
+    let (saved_untrack, saved_frame) = with_tls(|t| {
         t.enter_stack.push(arena.id);
         t.effect_stack.push((arena.id, data.slot, data.gen));
         t.pending_deps.push(Vec::new());
-        std::mem::replace(&mut t.untrack_depth, 0)
+        (
+            std::mem::replace(&mut t.untrack_depth, 0),
+            std::mem::replace(&mut t.ctx_frame, data.frame.clone()),
+        )
     });
     struct Guard {
         saved_untrack: u32,
+        saved_frame: Option<CtxFrame>,
         /// Set once the body returned normally; a panic unwind pops the
         /// frames and DISCARDS the pending deps — the old subscriptions
         /// stay installed and stay consistent with `EffectData::deps`.
@@ -785,16 +859,18 @@ fn run_effect(arena: &Rc<WorldArena>, data: &Rc<EffectData>) {
                 return; // popped explicitly on the normal path
             }
             let saved = self.saved_untrack;
+            let frame = self.saved_frame.take().unwrap_or_default();
             let _ = TLS.try_with(|t| {
                 let mut t = t.borrow_mut();
                 t.enter_stack.pop();
                 t.effect_stack.pop();
                 t.pending_deps.pop();
                 t.untrack_depth = saved;
+                t.ctx_frame = frame;
             });
         }
     }
-    let mut guard = Guard { saved_untrack, completed: false };
+    let mut guard = Guard { saved_untrack, saved_frame: Some(saved_frame), completed: false };
     // The body borrow is held across the run; a re-entrant run of the SAME
     // effect is impossible by construction (only flush runs effects, and a
     // world's flush cannot re-enter itself — see the reentrant-flush guard).
@@ -809,10 +885,12 @@ fn run_effect(arena: &Rc<WorldArena>, data: &Rc<EffectData>) {
         }
     }
     guard.completed = true;
+    let frame = guard.saved_frame.take().unwrap_or_default();
     let new_deps = with_tls(|t| {
         t.enter_stack.pop();
         t.effect_stack.pop();
         t.untrack_depth = guard.saved_untrack;
+        t.ctx_frame = frame;
         t.pending_deps.pop().expect("pending frame pushed above")
     });
     if !effect_is_live(arena, data) {
@@ -867,7 +945,7 @@ fn reconcile_deps(arena: &WorldArena, data: &EffectData, new_deps: Vec<(u32, u32
 
 /// Push `value` into the ambient world's context and return its entry id,
 /// which is what an owning scope later retracts.
-pub(crate) fn push_context(key: CtxKey, value: Box<dyn Any>) -> (WorldId, CtxKey, u64) {
+pub(crate) fn push_context(key: CtxKey, value: Box<dyn Any>, global: bool) -> (WorldId, CtxKey, u64) {
     with_ambient("provide()", |arena| {
         let id = arena.next_ctx_id.get();
         arena.next_ctx_id.set(id.wrapping_add(1));
@@ -876,7 +954,7 @@ pub(crate) fn push_context(key: CtxKey, value: Box<dyn Any>) -> (WorldId, CtxKey
             .borrow_mut()
             .entry(key)
             .or_default()
-            .push(CtxEntry { id, value });
+            .push(CtxEntry { id, global, value });
         (arena.id, key, id)
     })
 }
@@ -1379,20 +1457,64 @@ pub(crate) fn world_provide(world: WorldId, key: CtxKey, value: Box<dyn Any>) {
     let Some(arena) = arena_of(world) else { return };
     let id = arena.next_ctx_id.get();
     arena.next_ctx_id.set(id.wrapping_add(1));
-    arena.context.borrow_mut().entry(key).or_default().push(CtxEntry { id, value });
+    arena.context.borrow_mut().entry(key).or_default().push(CtxEntry { id, global: true, value });
 }
 
-/// `provide`'s body, for any key: push onto the ambient world's stack,
-/// owned by the innermost collector.
+/// `provide`'s body, for any key: add the entry to the ambient world,
+/// owned by the innermost collector. Inside a tree and owned, it goes on
+/// the ambient frame's chain, so only code built inside the provider sees
+/// it; otherwise it is world-wide (see [`CtxEntry::global`]).
 pub(crate) fn ctx_provide(key: CtxKey, value: Box<dyn Any>) {
-    let (world, key, id) = push_context(key, value);
+    let lexical =
+        with_tls(|t| matches!(t.ctx_frame, CtxFrame::Tree(_)) && !t.collectors.is_empty());
+    let (world, key, id) = push_context(key, value, !lexical);
     register_owned(OwnedItem::Context { world, key, id });
+    if lexical {
+        with_tls(|t| {
+            if let CtxFrame::Tree(chain) = &mut t.ctx_frame {
+                let parent = chain.take();
+                *chain = Some(Rc::new(CtxLink { world, key, id, parent }));
+            }
+        });
+    }
 }
 
-pub(crate) fn context_top<R>(arena: &WorldArena, key: CtxKey, f: impl FnOnce(&dyn Any) -> R) -> Option<R> {
+/// `inject`'s body, for any key: the provision of `key` visible from the
+/// ambient frame (see [`CtxFrame`]).
+pub(crate) fn context_lookup<R>(arena: &WorldArena, key: CtxKey, f: impl FnOnce(&dyn Any) -> R) -> Option<R> {
+    let frame = TLS.try_with(|t| t.borrow().ctx_frame.clone()).unwrap_or_default();
     let ctx = arena.context.borrow();
-    let entry = ctx.get(&key).and_then(|stack| stack.last())?;
+    let entries = ctx.get(&key)?;
+    let entry = match &frame {
+        CtxFrame::Outside => entries.last(),
+        CtxFrame::Tree(chain) => {
+            let mut link = chain.as_deref();
+            let mut found = None;
+            while let Some(l) = link {
+                if l.key == key && l.world == arena.id {
+                    // Absent once its scope retracted it: what it shadowed
+                    // further up the chain shows through.
+                    if let Some(entry) = entries.iter().rev().find(|e| e.id == l.id) {
+                        found = Some(entry);
+                        break;
+                    }
+                }
+                link = l.parent.as_deref();
+            }
+            found.or_else(|| entries.iter().rev().find(|e| e.global))
+        }
+    }?;
     Some(f(&*entry.value))
+}
+
+/// The ambient context frame.
+pub(crate) fn ctx_frame() -> CtxFrame {
+    TLS.try_with(|t| t.borrow().ctx_frame.clone()).unwrap_or_default()
+}
+
+/// Make `frame` the ambient context frame, returning the one it replaces.
+pub(crate) fn ctx_frame_swap(frame: CtxFrame) -> CtxFrame {
+    TLS.try_with(|t| std::mem::replace(&mut t.borrow_mut().ctx_frame, frame)).unwrap_or_default()
 }
 
 impl Engine for Native {
@@ -1431,7 +1553,7 @@ impl Engine for Native {
     #[inline]
     fn world_inject<R>(world: WorldId, key: TypeId, f: impl FnOnce(&dyn Any) -> R) -> Option<R> {
         let arena = arena_of(world)?;
-        context_top(&arena, CtxKey::Type(key), f)
+        context_lookup(&arena, CtxKey::Type(key), f)
     }
 
     #[inline]
@@ -1609,8 +1731,22 @@ impl Engine for Native {
     fn ctx_provide(key: TypeId, value: Box<dyn Any>) {
         ctx_provide(CtxKey::Type(key), value)
     }
+
+    type CtxFrame = CtxFrame;
+    fn ctx_frame() -> CtxFrame {
+        ctx_frame()
+    }
+    fn ctx_tree_frame() -> CtxFrame {
+        ctx_frame().into_tree()
+    }
+    fn ctx_frame_swap(frame: CtxFrame) -> CtxFrame {
+        ctx_frame_swap(frame)
+    }
+    fn ctx_frame_same(a: &CtxFrame, b: &CtxFrame) -> bool {
+        a.same(b)
+    }
     #[inline]
     fn ctx_inject<R>(key: TypeId, f: impl FnOnce(&dyn Any) -> R) -> Option<R> {
-        with_ambient("inject()", |arena| context_top(arena, CtxKey::Type(key), f))
+        with_ambient("inject()", |arena| context_lookup(arena, CtxKey::Type(key), f))
     }
 }

@@ -7,7 +7,7 @@
 //! engine is [`guest::Bridged`]: it keeps everything that cannot cross a wasm
 //! boundary — signal VALUES, effect BODIES, cleanup and context closures — in
 //! local tables keyed by id, and forwards every graph operation (slots,
-//! subscriptions, staging, flush, scopes, context stacks) to the host's
+//! subscriptions, staging, flush, scopes, context) to the host's
 //! native engine through [`HostOps`]. On the host, [`host::Host`] implements
 //! those operations over the native arena, holding a PROXY in every slot the
 //! bundle owns: a value proxy whose `commit` asks the bundle "did yours
@@ -74,7 +74,8 @@ pub trait HostOps: 'static {
     /// World-lifetime context entry `ctx` (a bundle-side value id) under the
     /// bundle's context key `key`.
     fn world_provide(world: WorldId, key: Id, ctx: Id);
-    /// The bundle-side value id of the newest provision of `key`.
+    /// The bundle-side value id of the provision of `key` visible from the
+    /// ambient context frame.
     fn world_inject(world: WorldId, key: Id) -> Option<Id>;
     fn enter_push(world: WorldId);
     fn enter_pop();
@@ -128,6 +129,13 @@ pub trait HostOps: 'static {
 
     fn ctx_provide(key: Id, ctx: Id);
     fn ctx_inject(key: Id) -> Option<Id>;
+    /// Keep the ambient context frame (with `tree`, the root of a new tree
+    /// when it is outside one) under a new non-zero id.
+    fn ctx_frame_save(tree: bool) -> u32;
+    /// Make the frame kept as `id` ambient; `0` is "outside any tree".
+    fn ctx_frame_restore(id: u32);
+    /// Forget the frame kept as `id`.
+    fn ctx_frame_release(id: u32);
 
     // ---- host-owned values (props and context crossing into a bundle) ----
 

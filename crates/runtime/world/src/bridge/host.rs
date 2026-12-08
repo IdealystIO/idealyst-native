@@ -57,6 +57,9 @@ struct HostState {
     /// Host context declared to bundles, by name (the same rule).
     contexts: FxHashMap<String, Vec<Registration<ContextFetch>>>,
     next_token: u64,
+    /// Context frames a bundle kept (`ctx_frame_save`), by id.
+    ctx_frames: FxHashMap<u32, native::CtxFrame>,
+    next_ctx_frame: u32,
 }
 
 /// A frame a bundle opened on the native kernel's stacks.
@@ -449,7 +452,7 @@ impl<G: GuestHooks> HostOps for Host<G> {
     }
     fn world_inject(world: WorldId, key: Id) -> Option<Id> {
         let arena = native::arena_of(world)?;
-        native::context_top(&arena, CtxKey::Foreign(key), ctx_id::<G>).flatten()
+        native::context_lookup(&arena, CtxKey::Foreign(key), ctx_id::<G>).flatten()
     }
     fn enter_push(world: WorldId) {
         if native::arena_of(world).is_none() {
@@ -642,7 +645,31 @@ impl<G: GuestHooks> HostOps for Host<G> {
     }
     fn ctx_inject(key: Id) -> Option<Id> {
         let arena = resolve(None, "inject")?;
-        native::context_top(&arena, CtxKey::Foreign(key), ctx_id::<G>).flatten()
+        native::context_lookup(&arena, CtxKey::Foreign(key), ctx_id::<G>).flatten()
+    }
+    fn ctx_frame_save(tree: bool) -> u32 {
+        let frame = native::ctx_frame();
+        let frame = if tree { frame.into_tree() } else { frame };
+        with_host(|h| {
+            h.next_ctx_frame = h.next_ctx_frame.wrapping_add(1).max(1);
+            let id = h.next_ctx_frame;
+            h.ctx_frames.insert(id, frame);
+            id
+        })
+    }
+    fn ctx_frame_restore(id: u32) {
+        let frame = if id == 0 {
+            native::CtxFrame::Outside
+        } else {
+            match with_host(|h| h.ctx_frames.get(&id).cloned()) {
+                Some(frame) => frame,
+                None => return fault(format!("kernel bridge: a bundle restored context frame {id}, which it does not hold")),
+            }
+        };
+        drop(native::ctx_frame_swap(frame));
+    }
+    fn ctx_frame_release(id: u32) {
+        let _ = try_host(|h| h.ctx_frames.remove(&id));
     }
 
     fn value_fetch(h: Handle, staged: bool, out: &mut Vec<u8>) -> bool {

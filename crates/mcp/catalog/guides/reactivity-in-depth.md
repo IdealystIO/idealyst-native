@@ -163,6 +163,13 @@ with_inject::<Theme, _>(|t| t.background);    // borrow, no clone
   type with distinct newtypes (`struct PrimaryColor(Color)` vs
   `struct AccentColor(Color)`).
 - Inner provisions shadow outer ones for their subtree.
+- Context follows the tree: a provision reaches what its provider builds
+  (including regions that rebuild later and effects created there), not a
+  sibling built after it or a part of the tree built elsewhere.
+  `unscoped(|| provide(v))` makes a world-wide service instead.
+- In an event handler (outside any build) `inject` returns the newest live
+  provision of the type, which need not be this component's: inject in the
+  body and move the value into the handler.
 - `provide` **panics** outside any active scope or inside a memo compute.
 
 ## Reactive control flow

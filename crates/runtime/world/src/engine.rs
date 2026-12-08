@@ -9,7 +9,7 @@
 //! - the **engine** (this trait): everything untyped — slots and
 //!   generations, value-box storage, subscriptions, the running-effect
 //!   stack, staging and the glitch-free flush, ownership collectors and
-//!   scopes, context stacks, and the probes over all of it.
+//!   scopes, context and its tree frames, and the probes over all of it.
 //!
 //! The typed layer reaches the engine ONLY through [`Engine`], via the
 //! `Active` alias in `lib.rs`. That is the point of the seam: there is more
@@ -105,7 +105,8 @@ pub(crate) trait Engine {
     fn world_is_flushing(world: WorldId) -> bool;
     /// `World::provide`: a world-lifetime context entry.
     fn world_provide(world: WorldId, key: TypeId, value: Box<dyn Any>);
-    /// `World::inject`: `f` sees the newest provision of `key`, if any.
+    /// `World::inject`: `f` sees the provision of `key` visible from the
+    /// ambient context frame, if any.
     fn world_inject<R>(world: WorldId, key: TypeId, f: impl FnOnce(&dyn Any) -> R) -> Option<R>;
 
     // ---- probes -------------------------------------------------------
@@ -243,7 +244,21 @@ pub(crate) trait Engine {
     /// `provide`: push onto the ambient world's context stack for `key`,
     /// owned by the innermost collector.
     fn ctx_provide(key: TypeId, value: Box<dyn Any>);
-    /// `inject`: `f` sees the newest live provision of `key` in the ambient
-    /// world.
+    /// `inject`: `f` sees the provision of `key` visible from the ambient
+    /// context frame, in the ambient world.
     fn ctx_inject<R>(key: TypeId, f: impl FnOnce(&dyn Any) -> R) -> Option<R>;
+
+    /// Where the running code sits in a tree, as `inject` sees it. Backs
+    /// [`crate::ContextFrame`]; `Default` is "outside any tree".
+    type CtxFrame: Clone + Default;
+    /// `context_frame()`: the ambient frame.
+    fn ctx_frame() -> Self::CtxFrame;
+    /// `ContextFrame::tree()`: the ambient frame if it is inside a tree,
+    /// else the root of a new one.
+    fn ctx_tree_frame() -> Self::CtxFrame;
+    /// Make `frame` ambient, returning the frame it replaces.
+    fn ctx_frame_swap(frame: Self::CtxFrame) -> Self::CtxFrame;
+    /// Whether two frames are the same (`false` when an engine can't
+    /// tell: callers then act as if they differ).
+    fn ctx_frame_same(a: &Self::CtxFrame, b: &Self::CtxFrame) -> bool;
 }

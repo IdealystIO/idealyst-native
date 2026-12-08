@@ -39,6 +39,16 @@ use crate::SiteLoc;
 /// The bridged engine, generic over its transport to the host.
 pub(crate) struct Bridged<H>(PhantomData<fn() -> H>);
 
+/// A context frame the host keeps for this bundle, by id; forgotten on
+/// the host when the last clone drops.
+pub(crate) struct GuestFrame<H: HostOps>(u32, PhantomData<fn() -> H>);
+
+impl<H: HostOps> Drop for GuestFrame<H> {
+    fn drop(&mut self) {
+        H::ctx_frame_release(self.0);
+    }
+}
+
 /// This side's hooks — what the host's proxies call. Stateless: the state is
 /// the thread-local below, shared with [`Bridged`].
 pub(crate) struct Local;
@@ -680,6 +690,28 @@ impl<H: HostOps> Engine for Bridged<H> {
         // `ReadSignal`), which touches the local tables — so no borrow here.
         let value = decode(&bytes)?;
         Some(f(&*value))
+    }
+
+    // The frame lives on the host, where `provide` and `inject` run; the
+    // bundle holds it by id. `None` is "outside any tree".
+    type CtxFrame = Option<Rc<GuestFrame<H>>>;
+    fn ctx_frame() -> Self::CtxFrame {
+        Some(Rc::new(GuestFrame(H::ctx_frame_save(false), PhantomData)))
+    }
+    fn ctx_tree_frame() -> Self::CtxFrame {
+        Some(Rc::new(GuestFrame(H::ctx_frame_save(true), PhantomData)))
+    }
+    fn ctx_frame_swap(frame: Self::CtxFrame) -> Self::CtxFrame {
+        let previous = Self::ctx_frame();
+        H::ctx_frame_restore(frame.as_ref().map_or(0, |f| f.0));
+        previous
+    }
+    fn ctx_frame_same(a: &Self::CtxFrame, b: &Self::CtxFrame) -> bool {
+        match (a, b) {
+            (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        }
     }
 }
 

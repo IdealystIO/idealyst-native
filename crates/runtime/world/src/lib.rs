@@ -31,7 +31,7 @@
 //!
 //! Engine seam: this file is the TYPED layer (handles, `SignalData<T>`, memo,
 //! `Value`, ownership's public surface). Everything untyped — slots, staging,
-//! the flush, collectors, context stacks — sits behind the `Engine` trait in
+//! the flush, collectors, context — sits behind the `Engine` trait in
 //! `engine.rs`, implemented by the in-process arena in `native.rs`. The seam
 //! exists so a second engine can run the same typed layer: remote components
 //! (crates/streaming) bridge a wasm bundle's kernel onto the host app's arena.
@@ -827,17 +827,20 @@ impl World {
     /// Store a value in this world's context, keyed by its type. Use newtype
     /// wrappers to distinguish values of the same underlying type.
     ///
-    /// Always **world-lifetime**: this is the outside-in API, called on a
-    /// `World` value rather than from inside a mount, so there is no
-    /// ambient scope to own the provision. Use the free
+    /// Always **world-lifetime** and world-wide: this is the outside-in
+    /// API, called on a `World` value rather than from inside a mount, so
+    /// there is no ambient scope to own the provision and no tree to put it
+    /// in. Every `inject` in the world can see it, below any provision of
+    /// the same type a tree makes around it. Use the free
     /// [`provide`] from inside components when the entry should die with
     /// the providing scope.
     pub fn provide<T: Clone + 'static>(&self, value: T) {
         Active::world_provide(self.core.id, TypeId::of::<T>(), Box::new(value));
     }
 
-    /// Fetch a value from this world's context by type. Untracked — this is
-    /// delivery, not reactivity; put a `Signal` inside the value for that.
+    /// Fetch a value from this world's context by type, as the free
+    /// [`inject`] would from here. Untracked — this is delivery, not
+    /// reactivity; put a `Signal` inside the value for that.
     pub fn inject<T: Clone + 'static>(&self) -> Option<T> {
         Active::world_inject(self.core.id, TypeId::of::<T>(), |v| v.downcast_ref::<T>().cloned()).flatten()
     }
@@ -1895,6 +1898,22 @@ impl<F: FnOnce() + 'static> IntoCleanup for Option<F> {
 }
 /// Store a value in the ambient world's context. What components call.
 ///
+/// **Context follows the tree.** Called while a tree builds (a component
+/// body, a navigator screen, anything a realize or a reactive region runs),
+/// the value is visible to what is built inside the provider: the rest of
+/// the providing body, the components it builds, the nodes they mount, the
+/// regions among them when they rebuild later, and the effects created
+/// there. A sibling built after the provider returns does not see it, and
+/// neither does a part of the tree built elsewhere — a portal mounted at
+/// the app root sees the root's context, not that of whichever screen
+/// provided most recently. Inside, the innermost provider of a type wins.
+///
+/// A provision with no owning scope (`unscoped(|| provide(x))`, a
+/// [`World::provide`]) or made outside any tree (app setup, a test) is
+/// **world-wide**: every `inject` sees it when no tree provision of the
+/// type is around it. Outside any tree, `inject` sees the newest live
+/// provision of all.
+///
 /// **The provision is owned by the ambient ownership scope**, exactly like
 /// a `signal()` or `effect()` created at the same point: when the
 /// [`collect_owned`] scope that ran this `provide` drops, the entry is
@@ -1932,8 +1951,11 @@ pub fn provide<T: Clone + 'static>(value: T) {
 /// Fetch a value from the ambient world's context. What components call.
 /// (Framework naming: `provide`/`inject`.)
 ///
-/// Returns the most recent live provision of `T` — see [`provide`] for
-/// what keeps one alive.
+/// Returns the provision of `T` visible from here: the innermost live one
+/// around this spot in the tree, else the newest world-wide one — see
+/// [`provide`] for what each is and what keeps one alive. Outside any tree
+/// (an event handler, a timer), the newest live provision of `T`: inject
+/// in the component body and move the value into the callback.
 pub fn inject<T: Clone + 'static>() -> Option<T> {
     Active::ctx_inject(TypeId::of::<T>(), |v| v.downcast_ref::<T>().cloned()).flatten()
 }
@@ -2282,8 +2304,86 @@ pub fn unanchored<R>(f: impl FnOnce() -> R) -> R {
 /// re-run), with every signal/effect it creates collected into the returned
 /// [`Owned`]. This is what `#[component]` wraps function bodies in (via
 /// `runtime_scene::component_scope`); the Owned rides in the `Realized`.
+///
+/// The body is a context boundary: it builds inside the frame around it (a
+/// new tree when there is none), what it `provide`s is visible to what it
+/// builds and not after it returns, and the frame it ends in rides on the
+/// returned `Owned` as a [`ContextFrame`] attachment — the realize walk
+/// re-enters it, so the nodes the body's elements mount see the same
+/// context the body did.
 pub fn component_scope<R>(f: impl FnOnce() -> R) -> (R, Owned) {
-    collect_owned(|| untrack(|| unanchored(f)))
+    let around = ContextFrame::tree();
+    let ((result, inside), mut owned) =
+        around.enter(|| collect_owned(|| untrack(|| unanchored(|| (f(), context_frame())))));
+    if !inside.same(&around) {
+        *owned.attachment_mut::<ContextFrame>() = inside;
+    }
+    (result, owned)
+}
+
+/// Where the running code sits in a tree, as [`inject`] sees it: the
+/// provisions around it (see [`provide`]).
+///
+/// The kernel cannot see the tree, so the code that walks one carries
+/// this along. Capture it where a piece of the tree is created and
+/// [`enter`](Self::enter) it wherever that piece is built or mounted
+/// later, and an `inject` there sees what it would have seen in place.
+/// The scene's realize walk and its reactive regions do this; effects
+/// capture theirs at creation on their own.
+///
+/// `Default` is "outside any tree".
+#[derive(Clone, Default)]
+pub struct ContextFrame(<Active as Engine>::CtxFrame);
+
+/// The ambient [`ContextFrame`].
+pub fn context_frame() -> ContextFrame {
+    ContextFrame(Active::ctx_frame())
+}
+
+/// Run `f` and put the context frame back as it was: what `f` provides is
+/// visible inside `f` only. For code that builds a part of the tree
+/// outside a component body (a navigator realizing a screen).
+pub fn context_scope<R>(f: impl FnOnce() -> R) -> R {
+    context_frame().enter(f)
+}
+
+impl ContextFrame {
+    /// The ambient frame if it is inside a tree, else the root of a new
+    /// tree. Where a tree starts: a realize, a component body.
+    pub fn tree() -> ContextFrame {
+        ContextFrame(Active::ctx_tree_frame())
+    }
+
+    /// Run `f` inside this frame, then restore the ambient one (panic
+    /// included).
+    pub fn enter<R>(&self, f: impl FnOnce() -> R) -> R {
+        let _restore = self.install();
+        f()
+    }
+
+    /// Make this frame ambient until the returned guard drops, which
+    /// restores the frame it replaced. For code that brackets a walk with
+    /// separate enter and exit steps; prefer [`enter`](Self::enter).
+    pub fn install(&self) -> ContextFrameGuard {
+        ContextFrameGuard(Some(ContextFrame(Active::ctx_frame_swap(self.0.clone()))))
+    }
+
+    /// Whether `other` is this same frame.
+    pub fn same(&self, other: &ContextFrame) -> bool {
+        Active::ctx_frame_same(&self.0, &other.0)
+    }
+}
+
+/// Restores the context frame [`ContextFrame::install`] replaced.
+#[must_use = "the frame is restored when the guard drops"]
+pub struct ContextFrameGuard(Option<ContextFrame>);
+
+impl Drop for ContextFrameGuard {
+    fn drop(&mut self) {
+        if let Some(previous) = self.0.take() {
+            drop(Active::ctx_frame_swap(previous.0));
+        }
+    }
 }
 // ============================================================================
 // Memo — a derived signal, composed from existing parts: a cache signal fed

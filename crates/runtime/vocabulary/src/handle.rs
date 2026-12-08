@@ -43,10 +43,10 @@
 //!
 //! A handler made this way runs with its component's world entered, so:
 //!
-//! - **`inject` does not panic, but cannot be trusted.** World context is a
-//!   per-type stack, not a tree: after the build, `inject` returns whichever
-//!   live component provided that type most recently. Inject in the body and
-//!   move the value into the handler.
+//! - **`inject` does not panic, but cannot be trusted.** A handler runs
+//!   outside the tree, where `inject` returns whichever live component
+//!   provided that type most recently. Inject in the body and move the value
+//!   into the handler.
 //! - **An `effect()` or `watch` it creates keeps running** until the
 //!   component unmounts, one more per event. Create those in the body.
 //! - **A handler kept past its component** (stored in an app-wide store)

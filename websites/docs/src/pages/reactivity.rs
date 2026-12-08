@@ -562,10 +562,10 @@ docs! {
             let theme: Theme = inject().unwrap_or_default();
         "##),
         p(code("inject::<T>()"), " returns ", code("Option<T>"),
-          " — a clone of the most recent live ", code("provide"),
-          " of that type, so ", code("T: Clone"),
-          ". Multiple ", code("provide"),
-          " calls shadow each other the way scoped variables do. Like ",
+          " — a clone of the nearest ", code("provide"),
+          " of that type around it in the tree, so ", code("T: Clone"),
+          ". A provision reaches what its provider builds, and an inner ",
+          code("provide"), " shadows an outer one the way scoped variables do. Like ",
           code("signal"), ", both must be called inside the world (at \
            build time), not from an event handler."),
         p("Reads through ", code("inject"), " are NOT reactive on \

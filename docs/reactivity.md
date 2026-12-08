@@ -297,8 +297,9 @@ being *findable* on that subtree's unmount
 ### Context — `provide` / `inject`
 
 `provide(v)` stores `v` in the ambient world's context keyed by
-`TypeId`; `inject::<T>()` returns the most recent live provision.
-Newtype-wrap to disambiguate values of the same underlying type.
+`TypeId`; `inject::<T>()` returns the innermost live provision around the
+reader in the tree. Newtype-wrap to disambiguate values of the same
+underlying type.
 
 **A provision is owned by the scope that made it**, exactly like a signal
 created at the same point: when that `collect_owned` scope drops, the
@@ -326,13 +327,33 @@ unowned* copy of `prev`, so a value whose own scope died in the meantime
 gets reinstated as a live-looking entry full of freed handles — which is
 how the navigator/portal crash reproduced.
 
-Context is a per-type stack, not a tree: `inject` sees the newest live
-provision regardless of where the reader sits. Navigator contexts
-(`SwapNav`, `StackNav`, `LinkActivator`) are owned by the navigator's
-mount scope and `ScreenNav` by its screen's, so each stays injectable for
-exactly as long as the signals it carries — including from regions that
-rebuild reactively after mount — and is retracted the moment that
-navigator or screen unmounts.
+**Context follows the tree.** A provision made while a tree builds is
+visible to what is built inside its provider — the rest of the providing
+body, the components it builds, the nodes they mount, the regions among
+them when they rebuild later, and the effects created there — and to
+nothing else: not a sibling built after the provider returns, not a part
+of the tree built elsewhere. A dialog at the app root sees the root's
+context, not that of whichever screen provided most recently
+(`navigator_kept_screens.rs::regression_a_root_dialog_opened_after_navigating_back_is_not_hidden`).
+
+The kernel cannot see the tree, so the code that walks it carries a
+`ContextFrame`: `component_scope` builds a body inside the frame around it
+and attaches the frame it ends in to its `Owned`; the scene's realize walk
+re-enters that frame for the body's nodes, and walls each mount handler
+off with `context_scope`; every `Dyn`/`Keyed` region captures the frame it
+was created in and re-enters it on each rebuild; an effect runs inside the
+frame it was created in.
+
+A provision with no owner (`unscope(|| provide(v))`, `World::provide`) or
+made outside any tree (app setup, a test) is world-wide: every `inject`
+sees it below any tree provision of the type. Outside any tree — an event
+handler, a timer — `inject` returns the newest live provision of the type.
+
+Navigator contexts (`SwapNav`, `StackNav`, `LinkActivator`) are owned by
+the navigator's mount scope and `ScreenNav` by its screen's, so each stays
+injectable for exactly as long as the signals it carries — including from
+regions that rebuild reactively after mount — and is retracted the moment
+that navigator or screen unmounts.
 
 ### `Ref<H>` — the imperative handle slot
 
@@ -515,9 +536,9 @@ Effects are the exception to "create anything": an `effect()` or
 fires, running until the component unmounts, so create those in the
 component body. And call `inject` in the body and move the value in, never
 in a handler. Inside `handle` it does not panic as it does in a plain
-handler, but its answer is unreliable: world context is a per-type stack,
-not a tree, so after the build `inject` returns whichever live component
-provided that type most recently, which need not be this one.
+handler, but its answer is unreliable: a handler runs outside the tree, so
+`inject` returns whichever live component provided that type most
+recently, which need not be this one.
 
 The `create-in-handler` lint (an error by default) flags creation in a
 handler that isn't made with `handle`, including through same-file fns

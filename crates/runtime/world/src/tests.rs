@@ -756,6 +756,152 @@ fn a_provision_can_be_bounded_to_a_region_with_its_own_collector() {
 }
 
 // ============================================================================
+// Context follows the tree. A provision made while a tree builds is visible
+// to what is built inside its provider, wherever and whenever that part is
+// realized — not to whichever code happens to inject after it. While
+// context was a per-type stack, a portal mounted at the app root after a
+// deep link injected the hidden nested screen's `ScreenNav` and hid itself.
+// ============================================================================
+
+/// A component body, as `#[component]` runs one, returning the frame its
+/// elements would be realized in.
+fn body(f: impl FnOnce()) -> (ContextFrame, Owned) {
+    let ((), mut owned) = component_scope(f);
+    let frame = owned.take_attachment::<ContextFrame>().unwrap_or_default();
+    (frame, owned)
+}
+
+#[test]
+fn regression_a_sibling_built_after_a_provider_does_not_see_its_provision() {
+    let w = World::new();
+    w.enter(|| {
+        let ((), _app) = component_scope(|| {
+            let (_, _screen) = body(|| provide(Theme("schedule")));
+            assert_eq!(
+                inject::<Theme>(),
+                None,
+                "the provider returned: a sibling built after it is outside it"
+            );
+        });
+    });
+}
+
+#[test]
+fn a_provision_reaches_what_its_provider_builds() {
+    let w = World::new();
+    w.enter(|| {
+        let ((), _app) = component_scope(|| {
+            provide(Theme("app"));
+            let ((), _child) = component_scope(|| {
+                assert_eq!(inject::<Theme>(), Some(Theme("app")));
+                provide(Theme("child"));
+                let ((), _grandchild) =
+                    component_scope(|| assert_eq!(inject::<Theme>(), Some(Theme("child")), "innermost wins"));
+            });
+            assert_eq!(inject::<Theme>(), Some(Theme("app")), "the child's provision ended with it");
+        });
+    });
+}
+
+#[test]
+fn regression_a_part_realized_later_sees_its_own_providers_not_the_newest() {
+    // Two screens kept alive at once; the one built FIRST is realized (or
+    // rebuilds a region) after the second provided. It must still see its
+    // own value — the stack handed it the newest.
+    let w = World::new();
+    w.enter(|| {
+        let (first, _a) = body(|| provide(Theme("first")));
+        let (second, _b) = body(|| provide(Theme("second")));
+        assert_eq!(first.enter(inject::<Theme>), Some(Theme("first")));
+        assert_eq!(second.enter(inject::<Theme>), Some(Theme("second")));
+        assert_eq!(ContextFrame::tree().enter(inject::<Theme>), None, "the root sees neither");
+    });
+}
+
+#[test]
+fn an_effect_injects_from_where_it_was_created() {
+    let w = World::new();
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let bump = w.enter(|| {
+        let bump = signal(0u32);
+        let seen = seen.clone();
+        let (_, a) = body(|| {
+            provide(Theme("first"));
+            effect(move || {
+                bump.get();
+                seen.borrow_mut().push(inject::<Theme>());
+            });
+        });
+        let (_, b) = body(|| provide(Theme("second")));
+        (bump, a, b)
+    });
+    let (bump, a, b) = bump;
+    w.enter(|| bump.set(1));
+    w.flush();
+    assert_eq!(*seen.borrow(), vec![Some(Theme("first")), Some(Theme("first"))]);
+    drop((a, b));
+}
+
+#[test]
+fn a_retracted_provision_on_the_chain_shows_what_it_shadowed() {
+    let w = World::new();
+    w.enter(|| {
+        let ((), _app) = component_scope(|| {
+            provide(Theme("app"));
+            let ((), inner) = collect_owned(|| provide(Theme("inner")));
+            assert_eq!(inject::<Theme>(), Some(Theme("inner")));
+            drop(inner);
+            assert_eq!(inject::<Theme>(), Some(Theme("app")));
+        });
+    });
+}
+
+#[test]
+fn world_wide_provisions_are_seen_below_any_tree_provision() {
+    let w = World::new();
+    w.provide(Theme("world"));
+    w.enter(|| {
+        let (_, _service) = body(|| unscoped(|| provide(NavCtx(unscoped(|| signal(3u32)).read_only()))));
+        let (_, _other) = body(|| {
+            assert_eq!(inject::<Theme>(), Some(Theme("world")), "World::provide is world-wide");
+            assert!(inject::<NavCtx>().is_some(), "an unscoped provision is world-wide");
+            provide(Theme("tree"));
+            assert_eq!(inject::<Theme>(), Some(Theme("tree")), "a tree provision wins inside it");
+        });
+    });
+}
+
+#[test]
+fn outside_any_tree_the_newest_live_provision_wins() {
+    // App setup, tests, event handlers: no tree to follow.
+    let w = World::new();
+    w.enter(|| {
+        let ((), _a) = collect_owned(|| provide(Theme("a")));
+        let ((), _b) = collect_owned(|| provide(Theme("b")));
+        assert_eq!(inject::<Theme>(), Some(Theme("b")));
+        let ((), _app) = component_scope(|| {
+            assert_eq!(inject::<Theme>(), Some(Theme("b")), "made outside a tree: world-wide");
+        });
+    });
+}
+
+#[test]
+fn context_scope_bounds_what_it_provides() {
+    let w = World::new();
+    w.enter(|| {
+        ContextFrame::tree().enter(|| {
+            let screen = context_scope(|| {
+                let ((), screen) = collect_owned(|| provide(Theme("screen")));
+                assert_eq!(inject::<Theme>(), Some(Theme("screen")));
+                screen
+            });
+            assert_eq!(inject::<Theme>(), None, "the provision stayed inside the scope");
+            drop(screen);
+        });
+    });
+}
+
+// ============================================================================
 // Liveness probes
 // ============================================================================
 

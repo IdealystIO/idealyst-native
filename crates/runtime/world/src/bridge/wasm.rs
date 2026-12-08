@@ -62,6 +62,9 @@ extern "C" {
 
     fn ctx_provide(key: i64, ctx: i64);
     fn ctx_inject(key: i64) -> i64;
+    fn ctx_frame_save(tree: u32) -> u32;
+    fn ctx_frame_restore(id: u32);
+    fn ctx_frame_release(id: u32);
 
     fn value_fetch(world: u32, slot: u32, gen: u32, staged: u32, out: *mut u8, cap: u32) -> i64;
     fn value_stage(world: u32, slot: u32, gen: u32, bytes: *const u8, len: u32, mode: u32);
@@ -244,6 +247,15 @@ impl HostOps for Imports {
     }
     fn ctx_inject(key: Id) -> Option<Id> {
         opt_id(unsafe { ctx_inject(key as i64) })
+    }
+    fn ctx_frame_save(tree: bool) -> u32 {
+        unsafe { ctx_frame_save(tree as u32) }
+    }
+    fn ctx_frame_restore(id: u32) {
+        unsafe { ctx_frame_restore(id) }
+    }
+    fn ctx_frame_release(id: u32) {
+        unsafe { ctx_frame_release(id) }
     }
 
     fn value_fetch((w, s, g): Handle, staged: bool, out: &mut Vec<u8>) -> bool {

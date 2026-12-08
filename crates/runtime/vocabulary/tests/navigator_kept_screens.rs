@@ -441,3 +441,56 @@ fn regression_a_focused_field_in_a_kept_screens_portal_blurs_when_its_screen_goe
         assert_eq!(*focus_events.borrow(), [(1, true), (1, false)], "focus stays released on return");
     });
 }
+
+/// A dialog at the app root, outside every navigator, opened after the
+/// user went to a screen and came back. The screen left behind was the
+/// last to provide a `ScreenNav`; while context was a per-type stack the
+/// dialog injected that one, found its screen hidden, and hid itself (the
+/// robot-e2e demo's dialog field on macOS: 0×0 and invisible). Context
+/// follows the tree: the root has no `ScreenNav`.
+#[test]
+fn regression_a_root_dialog_opened_after_navigating_back_is_not_hidden() {
+    let h = harness();
+    let world = h.world.clone();
+    world.enter(|| {
+        let open = runtime_world::signal(false);
+        let handle_slot: Rc<RefCell<Option<NavHandle>>> = Rc::default();
+        let element = {
+            let handle_slot = handle_slot.clone();
+            view()
+                .child(
+                    swap_navigator(&OUTER_A)
+                        .screen(OUTER_A, |_| text().content("a").build())
+                        .screen(OUTER_B, |_| text().content("b").build())
+                        .on_handle(move |handle| *handle_slot.borrow_mut() = Some(handle))
+                        .build(),
+                )
+                .child(runtime_scene::dyn_element(move || {
+                    if open.get() {
+                        portal(PortalTarget::Viewport(ViewportPlacement::Center))
+                            .child(text().content("dialog").build())
+                            .build()
+                    } else {
+                        view().build()
+                    }
+                }))
+                .build()
+        };
+        let _realized = realize(&h.backend, &h.registry, element);
+        let handle = handle_slot.borrow_mut().take().expect("handle at mount");
+        handle.select(&OUTER_B, ());
+        world.flush();
+        handle.select(&OUTER_A, ());
+        world.flush();
+        h.take_log();
+
+        open.set(true);
+        world.flush();
+        let log = h.take_log();
+        assert!(log.iter().any(|op| op.contains("dialog")), "the dialog mounted: {log:?}");
+        assert!(
+            !log.iter().any(|op| op.starts_with("set_portal_hidden") && op.ends_with(" true")),
+            "a dialog outside every screen follows no screen: {log:?}"
+        );
+    });
+}

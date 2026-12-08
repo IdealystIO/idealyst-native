@@ -313,10 +313,9 @@ struct OverlayInsets(Rc<dyn Fn() -> EdgeInsets>);
 /// The closure runs when an overlay mounts, untracked: an overlay open while
 /// the value changes keeps what it mounted with.
 ///
-/// This is a `provide`, so the most recent live one in the world applies and
-/// tree position does not: the entry is retracted when its scope drops, and a
-/// screen pushed above one that provides it inherits it until it provides its
-/// own (`EdgeInsets::ZERO` to opt out).
+/// This is a `provide`, so it follows the tree: every overlay built inside the
+/// provider uses it until a nested provision overrides it (`EdgeInsets::ZERO`
+/// to opt out), and the entry is retracted when its scope drops.
 pub fn provide_overlay_insets(insets: impl Fn() -> EdgeInsets + 'static) {
     runtime_world::provide(OverlayInsets(Rc::new(insets)));
 }
