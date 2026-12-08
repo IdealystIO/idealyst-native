@@ -60,6 +60,33 @@ const NS_PASTEBOARD_TYPE_FILE_URL: &str = "public.file-url";
 /// Stable id for the single mouse pointer (macOS has no multitouch here).
 const MOUSE_TOUCH_ID: u64 = 1;
 
+/// Who takes part in the current primary mouse press: the view that owns it
+/// (consumed or claimed its `Began`) and the observers below it
+/// (`TouchResponse::observe`, see `runtime_shared::touch`).
+///
+/// AppKit already routes the press deepest-first: the drag and the release
+/// go to the hit view and climb the responder chain through `super`, so an
+/// observer (always below the owner) hears each event before the owner and
+/// passes it on by returning unhandled. This record is what the walk cannot
+/// give: when an observer consumes a drag or the release it takes the press
+/// over, and the owner above it and the other observers must hear
+/// `Cancelled` instead — the deeper observers already passed the event up,
+/// so they are out of the chain's reach.
+///
+/// `down` holds the press's `mouseDown:` event: AppKit hands the same
+/// `NSEvent` up the chain, so a `Began` carrying another event is a new
+/// press and the old record (a release that never arrived) is dropped.
+/// Holding the event keeps its address from being reused by the next one.
+struct MousePress {
+    down: Retained<NSEvent>,
+    owner: Option<Retained<FlippedView>>,
+    observers: Vec<Retained<FlippedView>>,
+}
+
+thread_local! {
+    static MOUSE_PRESS: StdRefCell<Option<MousePress>> = const { StdRefCell::new(None) };
+}
+
 /// `NSEvent.buttonNumber` → [`PointerButton`]. AppKit numbers the left
 /// button 0, right 1, middle 2, then extra buttons upward — so this is
 /// only reached for `otherMouseDown:` in practice, but maps every value
@@ -98,6 +125,11 @@ pub struct FlippedViewIvars {
     /// the matching `mouseUp`, so drag/up events only dispatch for a gesture we
     /// actually started — mirrors iOS's `active_touches` gate.
     active: Cell<bool>,
+    /// True between a primary `mouseDown` this view's handler answered with
+    /// `TouchResponse::observe` (and did not consume) and the press's end: the
+    /// view hears the drag and the release before the owner above it, and
+    /// takes the press over by consuming one of them. See [`MOUSE_PRESS`].
+    observing: Cell<bool>,
     /// The hover cursor for this view, mapped from `StyleRules::cursor`.
     /// `None` = no custom cursor (the OS default arrow). Installed as a
     /// cursor rect over the view's bounds in `resetCursorRects`; AppKit
@@ -993,6 +1025,7 @@ impl FlippedView {
             handler: RefCell::new(None),
             wheel_handler: RefCell::new(None),
             active: Cell::new(false),
+            observing: Cell::new(false),
             cursor: RefCell::new(None),
             state_setter: RefCell::new(None),
             hover_handler: RefCell::new(None),
@@ -1237,8 +1270,11 @@ impl FlippedView {
             Some(h) => h.clone(),
             None => return false,
         };
-        // Drag/up only matter if we accepted the down.
-        if matches!(phase, TouchPhase::Moved | TouchPhase::Ended) && !self.ivars().active.get() {
+        // Drag/up only matter if we accepted or observe the down.
+        if matches!(phase, TouchPhase::Moved | TouchPhase::Ended)
+            && !self.ivars().active.get()
+            && !self.ivars().observing.get()
+        {
             return false;
         }
 
@@ -1318,6 +1354,7 @@ impl FlippedView {
         // Which button produced this event, read out-of-band by the handler
         // (`runtime_shared::pointer_button`) — same seam as the modifiers.
         set_pointer_button(button);
+        let was_observing = self.ivars().observing.get();
         let response = (handler)(&ev);
 
         match phase {
@@ -1329,16 +1366,129 @@ impl FlippedView {
             TouchPhase::Began => {
                 if response.consumed || response.claim {
                     self.ivars().active.set(true);
+                    self.join_press(event, true);
+                } else if response.observes() {
+                    // Watch without owning: the `mouseDown:` still climbs
+                    // to an ancestor that may own it.
+                    self.ivars().observing.set(true);
+                    self.join_press(event, false);
+                    return false;
                 }
             }
-            TouchPhase::Ended | TouchPhase::Cancelled => self.ivars().active.set(false),
+            // An observer that consumes a drag or the release takes the
+            // press over. A `Cancelled` can never take over.
+            TouchPhase::Moved | TouchPhase::Ended if was_observing && response.consumed => {
+                self.take_over_press(event, phase);
+                return true;
+            }
+            TouchPhase::Ended | TouchPhase::Cancelled => {
+                self.ivars().active.set(false);
+                self.ivars().observing.set(false);
+                self.leave_press();
+            }
             _ => {}
+        }
+        if was_observing {
+            // Heard, not taken: the event climbs on to the owner.
+            return false;
         }
 
         // Handled (don't bubble) if the handler consumed, or we're mid-gesture
         // it already accepted. An explicit IGNORED on `Began` returns false so
         // the event still bubbles to a parent handler.
         response.consumed || self.ivars().active.get()
+    }
+
+    /// This view, retained (for the [`MOUSE_PRESS`] record).
+    fn retained(&self) -> Retained<FlippedView> {
+        // SAFETY: `self` is a live FlippedView; retaining it is always sound.
+        unsafe { Retained::retain(self as *const Self as *mut Self) }.expect("self is non-null")
+    }
+
+    /// Record this view in the current primary press as its owner or as an
+    /// observer, starting a fresh record when `event` is a new `mouseDown:`.
+    fn join_press(&self, event: &NSEvent, owner: bool) {
+        let me = self.retained();
+        let stale = MOUSE_PRESS.with(|p| {
+            let mut p = p.borrow_mut();
+            let fresh = !matches!(&*p, Some(r) if std::ptr::eq(&*r.down, event));
+            let stale = if fresh {
+                // SAFETY: `event` is the live event AppKit is dispatching.
+                let down = unsafe { Retained::retain(event as *const NSEvent as *mut NSEvent) }
+                    .expect("event is non-null");
+                p.replace(MousePress { down, owner: None, observers: Vec::new() })
+            } else {
+                None
+            };
+            let rec = p.as_mut().expect("just set");
+            if owner {
+                rec.owner = Some(me);
+            } else {
+                rec.observers.push(me);
+            }
+            stale
+        });
+        // A press whose release never arrived: its views stop waiting for it.
+        if let Some(old) = stale {
+            for v in old.owner.iter().chain(old.observers.iter()) {
+                v.ivars().active.set(false);
+                v.ivars().observing.set(false);
+            }
+        }
+    }
+
+    /// Drop this view from the current press once its part has ended; the
+    /// owner ending ends the record.
+    fn leave_press(&self) {
+        MOUSE_PRESS.with(|p| {
+            let mut p = p.borrow_mut();
+            let Some(rec) = p.as_mut() else { return };
+            if rec.owner.as_deref().is_some_and(|o| std::ptr::eq(o, self)) {
+                *p = None;
+            } else {
+                rec.observers.retain(|v| !std::ptr::eq(&**v, self));
+            }
+        });
+    }
+
+    /// An observer consumed `phase` (a drag or the release): it becomes the
+    /// press's owner. The old owner and the other observers hear `Cancelled`
+    /// in place of this event, and every view above this one leaves its
+    /// pressed state (each got the `mouseDown:` on its way up, and will not
+    /// get the release, which now stops here).
+    fn take_over_press(&self, event: &NSEvent, phase: TouchPhase) {
+        let rec = MOUSE_PRESS.with(|p| p.borrow_mut().take());
+        self.ivars().observing.set(false);
+        if let Some(rec) = &rec {
+            for v in rec.owner.iter().chain(rec.observers.iter()) {
+                if !std::ptr::eq(&**v, self) {
+                    v.dispatch_mouse(event, TouchPhase::Cancelled, PointerButton::Primary);
+                    v.ivars().active.set(false);
+                    v.ivars().observing.set(false);
+                }
+            }
+        }
+        let mut cur: Option<Retained<NSView>> = unsafe { msg_send_id![self, superview] };
+        while let Some(v) = cur {
+            let is_host: bool = unsafe { msg_send![&*v, isKindOfClass: objc2::class!(IdealystFlippedView)] };
+            if is_host {
+                // SAFETY: checked the class just above.
+                let fv = unsafe { &*(&*v as *const NSView as *const FlippedView) };
+                fv.flip_state(StateBits::PRESSED, false);
+            }
+            cur = unsafe { msg_send_id![&*v, superview] };
+        }
+        if phase == TouchPhase::Moved {
+            self.ivars().active.set(true);
+            if let Some(rec) = rec {
+                MOUSE_PRESS.with(|p| {
+                    *p.borrow_mut() =
+                        Some(MousePress { down: rec.down, owner: Some(self.retained()), observers: Vec::new() })
+                });
+            }
+        } else {
+            self.ivars().active.set(false);
+        }
     }
 
     /// Translate one AppKit `magnify:` / `scrollWheel:` event into a

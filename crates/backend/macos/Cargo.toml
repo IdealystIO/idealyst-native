@@ -196,6 +196,14 @@ harness = false
 name = "press_down"
 harness = false
 
+# Real-AppKit test of touch observers (`TouchResponse::observe`, #683): a
+# child that watches a press inside a row that owns it hears every phase
+# first, and takes the press over (the row hears `Cancelled`) by consuming.
+# Main-thread only, for the same reason as `focus_attach`.
+[[test]]
+name = "observed_press"
+harness = false
+
 # Real-AppKit test of the app-level pointer source (`src/imp/pointer.rs`):
 # the NSEvent mouse monitor, PreventDefault swallowing, the eaten-release
 # reconcile, pointer lock + focus-loss drop, cursor hiding and teardown.
