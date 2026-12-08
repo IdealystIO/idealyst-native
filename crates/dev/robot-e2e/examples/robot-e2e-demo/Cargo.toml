@@ -66,4 +66,4 @@ targets   = ["web", "ios", "android", "macos", "linux", "windows"]
 [package.metadata.idealyst.test.devices]
 phone   = { web = "chromium:iphone-15", ios = "iPhone 17 @ iOS 26", android = "pixel_7 @ 34" }
 tablet  = { web = "chromium:ipad-air", ios = "iPad Air 11-inch (M3) @ iOS 26", android = "pixel_tablet @ 34" }
-desktop = { web = "1280x800", macos = "1280x800", linux = "1280x800", windows = "1280x800" }
+desktop = { web = "webkit:1280x800", macos = "1280x800", linux = "1280x800", windows = "1280x800" }
