@@ -26,9 +26,16 @@ struct Instance {
     @location(1) bg: vec4<f32>,             // background RGBA (premultiplied at fragment stage)
     @location(2) corner_radius: vec4<f32>,  // tl, tr, br, bl in px
     @location(3) border_color: vec4<f32>,   // uniform border color for the MVP
-    @location(4) border_width: f32,         // uniform border width for the MVP
-    @location(5) rotation: f32,             // rotation around rect center, in radians
-    @location(6) shadow_blur: f32,          // 0 = normal rect; > 0 = shadow falloff
+    // (border_width, rotation, shadow_blur, unused): adjacent scalars
+    // read as one vec4 to stay inside 16 vertex attributes.
+    //   border_width — uniform border width
+    //   rotation     — around the rect center, in radians
+    //   shadow_blur  — 0 = normal rect; > 0 = shadow falloff
+    @location(4) scalars: vec4<f32>,
+    // Rounded clip in screen px (x, y, w, h); zero size = unclipped.
+    @location(5) clip_rect: vec4<f32>,
+    // Clip corner radii (tl, tr, br, bl).
+    @location(6) clip_radii: vec4<f32>,
     // 0 = no gradient (use `bg`), 1 = linear, 2 = radial. f32 to
     // keep the vertex layout uniform; the fragment branches on it.
     @location(7) gradient_kind: f32,
@@ -74,6 +81,9 @@ struct VertexOut {
     @location(9) gradient_stop2: vec4<f32>,
     @location(10) gradient_stop3: vec4<f32>,
     @location(11) gradient_stop4: vec4<f32>,
+    // (fragment − clip origin, clip size) in screen px.
+    @location(12) clip_local: vec4<f32>,
+    @location(13) clip_radii: vec4<f32>,
 };
 
 @vertex
@@ -99,8 +109,8 @@ fn vs_main(
     // rectangle.
     let center = inst.rect.zw * 0.5;
     let centered = local_px - center;
-    let c = cos(inst.rotation);
-    let s = sin(inst.rotation);
+    let c = cos(inst.scalars.y);
+    let s = sin(inst.scalars.y);
     let rotated = vec2(c * centered.x - s * centered.y,
                        s * centered.x + c * centered.y);
     let screen_px = inst.rect.xy + center + rotated;
@@ -118,8 +128,8 @@ fn vs_main(
     out.corner_radius = inst.corner_radius;
     out.border_color = inst.border_color;
     out.scalars = vec4(
-        inst.border_width,
-        inst.shadow_blur,
+        inst.scalars.x,
+        inst.scalars.z,
         inst.gradient_kind,
         inst.gradient_offset_4,
     );
@@ -130,6 +140,8 @@ fn vs_main(
     out.gradient_stop2 = inst.gradient_stop2;
     out.gradient_stop3 = inst.gradient_stop3;
     out.gradient_stop4 = inst.gradient_stop4;
+    out.clip_local = vec4(screen_px - inst.clip_rect.xy, inst.clip_rect.zw);
+    out.clip_radii = inst.clip_radii;
     return out;
 }
 
@@ -188,8 +200,29 @@ fn sd_rounded_box(p: vec2<f32>, b: vec2<f32>, r: vec4<f32>) -> f32 {
     return min(max(q.x, q.y), 0.0) + length(max(q, vec2(0.0))) - rr.x;
 }
 
+// Coverage of the instance's rounded clip at this fragment: 1 inside,
+// 0 outside, with the same 1px antialiased edge as the fill. An
+// unclipped instance (zero-size clip) is fully covered.
+fn clip_coverage(clip_local: vec4<f32>, radii: vec4<f32>) -> f32 {
+    let size = clip_local.zw;
+    if (size.x <= 0.0 && size.y <= 0.0) {
+        return 1.0;
+    }
+    let half = size * 0.5;
+    // (tl, tr, br, bl) → the helper's (tr, br, tl, bl).
+    let r = vec4(radii.y, radii.z, radii.x, radii.w);
+    let d = sd_rounded_box(clip_local.xy - half, half, r);
+    return clamp(0.5 - d, 0.0, 1.0);
+}
+
 @fragment
 fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
+    var out = shade(in);
+    out.a = out.a * clip_coverage(in.clip_local, in.clip_radii);
+    return out;
+}
+
+fn shade(in: VertexOut) -> vec4<f32> {
     // Unpack the inter-stage-packed fields. See VertexOut's docs
     // on the packing scheme — this is the dual side of the vertex
     // shader's pack.

@@ -767,3 +767,88 @@ fn regression_gpu_image_darkened_by_srgb_decode() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// overflow: hidden
+// ---------------------------------------------------------------------------
+
+/// A 100×100 card on black: white 4px border, 20px radius,
+/// `overflow: hidden`, holding `child`.
+fn clipping_card(child: Element) -> Element {
+    let white = || Some(Tokenized::Literal(Color("#ffffff".to_string())));
+    let px = |v: f32| Some(Tokenized::Literal(Length::Px(v)));
+    let full = || Some(Tokenized::Literal(Length::Percent(100.0)));
+    runtime_vocabulary::view()
+        .style(StyleRules {
+            width: full(),
+            height: full(),
+            background: Some(Tokenized::Literal(Color("#000000".to_string()))),
+            ..Default::default()
+        })
+        .child(
+            runtime_vocabulary::view()
+                .style(StyleRules {
+                    width: px(100.0),
+                    height: px(100.0),
+                    border_top_width: Some(Tokenized::Literal(4.0)),
+                    border_right_width: Some(Tokenized::Literal(4.0)),
+                    border_bottom_width: Some(Tokenized::Literal(4.0)),
+                    border_left_width: Some(Tokenized::Literal(4.0)),
+                    border_top_color: white(),
+                    border_right_color: white(),
+                    border_bottom_color: white(),
+                    border_left_color: white(),
+                    border_top_left_radius: px(20.0),
+                    border_top_right_radius: px(20.0),
+                    border_bottom_right_radius: px(20.0),
+                    border_bottom_left_radius: px(20.0),
+                    overflow: Some(runtime_shared::Overflow::Hidden),
+                    ..Default::default()
+                })
+                .child(child)
+                .build(),
+        )
+        .build()
+}
+
+/// The border shows over the child, the rounded corner stays black,
+/// and the child fills the padding box.
+fn assert_clipped_to_card(rgba: &[u8], w: u32) {
+    let [r, g, b, _] = pixel(rgba, w, 50, 1);
+    assert!(r > 230 && g > 230 && b > 230, "the top border must show over the child, got ({r},{g},{b})");
+    let [r, g, b, _] = pixel(rgba, w, 2, 2);
+    assert!(r < 30 && g < 30 && b < 30, "outside the rounded corner must stay black, got ({r},{g},{b})");
+    let [r, g, b, _] = pixel(rgba, w, 50, 50);
+    assert!(r > 230 && g < 30 && b < 30, "the child fills the padding box, got ({r},{g},{b})");
+}
+
+/// Bug: `overflow: hidden` clipped nothing, so a full-bleed child
+/// painted over its parent's border and past its rounded corners (the
+/// docs' raised content card lost both). Children clip to the padding
+/// box, rounded by the inner radius, as on web.
+#[test]
+fn regression_gpu_overflow_hidden_did_not_clip_children() {
+    let (w, h) = (100u32, 100u32);
+    let Some(mut shot) = try_screenshotter(w, h) else {
+        return;
+    };
+    let _app =
+        render_wgpu::newcore::start(shot.backend(), |_| {}, || clipping_card(colored_fill("#ff0000")));
+    maybe_dump(&mut shot, "overflow_hidden.png");
+    assert_clipped_to_card(&shot.capture_rgba(), w);
+}
+
+/// Same bug for an image: an avatar inside a rounded `overflow:
+/// hidden` frame drew square, over the frame's border.
+#[test]
+fn regression_gpu_overflow_hidden_did_not_clip_images() {
+    let (w, h) = (100u32, 100u32);
+    let Some(mut shot) = try_screenshotter(w, h) else {
+        return;
+    };
+    let src = runtime_shared::image_src::vectors::PNG_1X1_BASE64;
+    let _app = render_wgpu::newcore::start(shot.backend(), |_| {}, move || {
+        clipping_card(full_bleed_image(src))
+    });
+    assert_clipped_to_card(&shot.capture_rgba(), w);
+}

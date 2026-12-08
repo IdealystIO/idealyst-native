@@ -28,6 +28,10 @@ struct Instance {
     @location(3) rotation: f32,
     @location(4) opacity: f32,
     @location(5) _pad: vec2<f32>,
+    // Rounded clip in screen px (x, y, w, h); zero size = unclipped.
+    @location(6) clip_rect: vec4<f32>,
+    // Clip corner radii (tl, tr, br, bl).
+    @location(7) clip_radii: vec4<f32>,
 };
 
 struct VertexOut {
@@ -35,6 +39,9 @@ struct VertexOut {
     @location(0) uv: vec2<f32>,
     @location(1) tint: vec4<f32>,
     @location(2) opacity: f32,
+    // (fragment − clip origin, clip size) in screen px.
+    @location(3) clip_local: vec4<f32>,
+    @location(4) clip_radii: vec4<f32>,
 };
 
 @vertex
@@ -69,7 +76,30 @@ fn vs_main(
     out.uv = inst.uv_rect.xy + unit * inst.uv_rect.zw;
     out.tint = inst.tint;
     out.opacity = inst.opacity;
+    out.clip_local = vec4(screen_px - inst.clip_rect.xy, inst.clip_rect.zw);
+    out.clip_radii = inst.clip_radii;
     return out;
+}
+
+// Same rounded-box SDF and clip coverage as rect.wgsl.
+fn sd_rounded_box(p: vec2<f32>, b: vec2<f32>, r: vec4<f32>) -> f32 {
+    let max_r = min(b.x, b.y);
+    var rr = clamp(r, vec4<f32>(0.0), vec4<f32>(max_r));
+    rr = select(rr.zwxy, rr, p.x > 0.0);
+    rr.x = select(rr.y, rr.x, p.y > 0.0);
+    let q = abs(p) - b + rr.x;
+    return min(max(q.x, q.y), 0.0) + length(max(q, vec2(0.0))) - rr.x;
+}
+
+fn clip_coverage(clip_local: vec4<f32>, radii: vec4<f32>) -> f32 {
+    let size = clip_local.zw;
+    if (size.x <= 0.0 && size.y <= 0.0) {
+        return 1.0;
+    }
+    let half = size * 0.5;
+    let r = vec4(radii.y, radii.z, radii.x, radii.w);
+    let d = sd_rounded_box(clip_local.xy - half, half, r);
+    return clamp(0.5 - d, 0.0, 1.0);
 }
 
 @fragment
@@ -78,6 +108,6 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     // Tint multiplies (1,1,1,1) by default — opacity ramp lets
     // a fade-in animation reuse the same pipeline.
     var out = texel * in.tint;
-    out.a = out.a * in.opacity;
+    out.a = out.a * in.opacity * clip_coverage(in.clip_local, in.clip_radii);
     return out;
 }

@@ -86,6 +86,8 @@ pub struct RenderStyle {
     /// `letter_spacing` in px.
     pub letter_spacing: f32,
     pub text_transform: TextTransform,
+    /// `overflow: hidden`: children are clipped to the padding box.
+    pub overflow_hidden: bool,
 }
 
 /// Backend-resolved counterpart of [`runtime_shared::Gradient`].
@@ -170,6 +172,7 @@ impl Default for RenderStyle {
             line_height: None,
             letter_spacing: 0.0,
             text_transform: TextTransform::None,
+            overflow_hidden: false,
         }
     }
 }
@@ -223,6 +226,7 @@ impl RenderStyle {
         self.line_height = rules.line_height.as_ref().map(|lh| lh.resolve());
         self.letter_spacing = rules.letter_spacing.as_ref().map_or(0.0, |ls| ls.resolve());
         self.text_transform = rules.text_transform.unwrap_or_default();
+        self.overflow_hidden = rules.overflow == Some(runtime_shared::Overflow::Hidden);
         if let Some(o) = rules.opacity.as_ref() {
             self.opacity = o.resolve();
         }

@@ -77,6 +77,20 @@ pub struct Instance {
     pub gradient_stop2: [f32; 4],
     pub gradient_stop3: [f32; 4],
     pub gradient_stop4: [f32; 4],
+    /// The rounded clip this instance is drawn inside, in screen px:
+    /// `[x, y, w, h]`, from the nearest `overflow: hidden` or scroll
+    /// view ancestor's padding box. A zero-sized clip (the zeroed
+    /// default) means unclipped.
+    pub clip_rect: [f32; 4],
+    /// The clip's corner radii `[tl, tr, br, bl]` in px.
+    pub clip_radii: [f32; 4],
+}
+
+impl Instance {
+    /// Whether [`Self::clip_rect`] is set.
+    pub fn is_clipped(&self) -> bool {
+        self.clip_rect[2] > 0.0 || self.clip_rect[3] > 0.0
+    }
 }
 
 #[repr(C)]
@@ -216,24 +230,25 @@ impl RectPipeline {
                     shader_location: 3,
                     format: wgpu::VertexFormat::Float32x4,
                 },
+                // border_width, rotation, shadow_blur and `_pad` sit
+                // side by side (offsets 64..80), so they ride in one
+                // vec4: WebGPU allows 16 vertex attributes, and the
+                // two this saves carry the clip below.
                 wgpu::VertexAttribute {
                     offset: 64,
                     shader_location: 4,
-                    format: wgpu::VertexFormat::Float32,
+                    format: wgpu::VertexFormat::Float32x4,
                 },
                 wgpu::VertexAttribute {
-                    offset: 68,
+                    offset: 212,
                     shader_location: 5,
-                    format: wgpu::VertexFormat::Float32,
+                    format: wgpu::VertexFormat::Float32x4,
                 },
                 wgpu::VertexAttribute {
-                    offset: 72,
+                    offset: 228,
                     shader_location: 6,
-                    format: wgpu::VertexFormat::Float32,
+                    format: wgpu::VertexFormat::Float32x4,
                 },
-                // _pad (offset 76) — declared in the struct so
-                // existing call sites keep compiling, but the
-                // shader doesn't bind it. No vertex attribute here.
                 wgpu::VertexAttribute {
                     offset: 80,
                     shader_location: 7,
@@ -341,3 +356,23 @@ impl RectPipeline {
 const _: () = {
     let _ = std::mem::size_of::<Instance>();
 };
+
+#[cfg(test)]
+mod layout_tests {
+    use super::Instance;
+    use std::mem::offset_of;
+
+    /// The vertex layout reads fields by hard-coded byte offsets; a
+    /// field moved in `Instance` would feed the shader garbage.
+    #[test]
+    fn vertex_attribute_offsets_match_the_struct() {
+        assert_eq!(offset_of!(Instance, border_width), 64);
+        assert_eq!(offset_of!(Instance, rotation), 68);
+        assert_eq!(offset_of!(Instance, shadow_blur), 72);
+        assert_eq!(offset_of!(Instance, gradient_kind), 80);
+        assert_eq!(offset_of!(Instance, gradient_offset_4), 116);
+        assert_eq!(offset_of!(Instance, gradient_stop4), 196);
+        assert_eq!(offset_of!(Instance, clip_rect), 212);
+        assert_eq!(offset_of!(Instance, clip_radii), 228);
+    }
+}

@@ -26,6 +26,12 @@ pub struct ImageInstance {
     pub rotation: f32,
     pub opacity: f32,
     pub _pad: [f32; 2],
+    /// The rounded clip the image is drawn inside, in screen px
+    /// `[x, y, w, h]`; a zero-sized clip means unclipped. Same
+    /// contract as the rect pipeline's `clip_rect`.
+    pub clip_rect: [f32; 4],
+    /// The clip's corner radii `[tl, tr, br, bl]`.
+    pub clip_radii: [f32; 4],
 }
 
 impl ImageInstance {
@@ -37,6 +43,8 @@ impl ImageInstance {
             rotation: 0.0,
             opacity: 1.0,
             _pad: [0.0; 2],
+            clip_rect: [0.0; 4],
+            clip_radii: [0.0; 4],
         }
     }
 }
@@ -229,6 +237,16 @@ impl ImagePipeline {
                     offset: 56,
                     shader_location: 5,
                     format: wgpu::VertexFormat::Float32x2,
+                },
+                wgpu::VertexAttribute {
+                    offset: 64,
+                    shader_location: 6,
+                    format: wgpu::VertexFormat::Float32x4,
+                },
+                wgpu::VertexAttribute {
+                    offset: 80,
+                    shader_location: 7,
+                    format: wgpu::VertexFormat::Float32x4,
                 },
             ],
         }

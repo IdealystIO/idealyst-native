@@ -225,6 +225,9 @@ pub struct ImageRequest {
     /// loaded texture's natural size (adjusts the quad rect for Contain, the
     /// UVs for Cover; Fill stretches).
     pub fit: runtime_shared::ObjectFit,
+    /// The rounded clip in force where the image sits:
+    /// `([x, y, w, h], [tl, tr, br, bl])`.
+    pub clip: ([f32; 4], [f32; 4]),
 }
 
 /// One Graphics node recorded during the tree walk. Resolved
@@ -246,6 +249,9 @@ pub struct GraphicsRequest {
     pub rect: (f32, f32, f32, f32),
     /// Composited alpha multiplier (from the node's style).
     pub opacity: f32,
+    /// The rounded clip in force where the node sits, as on
+    /// [`ImageRequest::clip`].
+    pub clip: ([f32; 4], [f32; 4]),
 }
 
 /// The surface format a host should configure for the renderer: the
@@ -572,6 +578,7 @@ impl Renderer {
                 spinner_phase,
                 now,
                 viewport_clip,
+                [0.0; 4],
                 root,
                 0.0,
                 0.0,
@@ -639,6 +646,7 @@ impl Renderer {
                 spinner_phase,
                 now,
                 top.clip,
+                [0.0; 4],
                 &top.node,
                 top.origin_x,
                 top.origin_y,
@@ -815,6 +823,8 @@ impl Renderer {
                                 rotation: 0.0,
                                 opacity: req.opacity,
                                 _pad: [0.0; 2],
+                                clip_rect: req.clip.0,
+                                clip_radii: req.clip.1,
                             },
                             key,
                         ));
@@ -976,6 +986,8 @@ impl Renderer {
                             rotation: 0.0,
                             opacity: req.opacity,
                             _pad: [0.0; 2],
+                            clip_rect: req.clip.0,
+                            clip_radii: req.clip.1,
                         },
                         layout_id,
                     ));
@@ -1337,6 +1349,9 @@ fn walk<'a>(
     spinner_phase: f32,
     now: Instant,
     clip: (f32, f32, f32, f32),
+    // `clip`'s corner radii `[tl, tr, br, bl]`: the rounded clip an
+    // `overflow: hidden` ancestor imposes (see `narrow_clip`).
+    clip_radii: [f32; 4],
     node: &WgpuNode,
     parent_x: f32,
     parent_y: f32,
@@ -1664,6 +1679,8 @@ fn walk<'a>(
                 gradient_stop2: sg.stops[2],
                 gradient_stop3: sg.stops[3],
                 gradient_stop4: sg.stops[4],
+                clip_rect: [0.0; 4],
+                clip_radii: [0.0; 4],
             });
             if patterned && any_border {
                 // Same per-side colour tweens the style diff drives
@@ -1993,6 +2010,7 @@ fn walk<'a>(
                     rect: (x, y, w, h),
                     opacity: r.opacity,
                     fit: r.object_fit,
+                    clip: ([clip.0, clip.1, clip.2, clip.3], clip_radii),
                 });
             }
             NodeKind::Graphics { .. } => {
@@ -2006,6 +2024,7 @@ fn walk<'a>(
                     node: node.clone(),
                     rect: (x, y, w, h),
                     opacity: r.opacity,
+                    clip: ([clip.0, clip.1, clip.2, clip.3], clip_radii),
                 });
             }
             NodeKind::Icon {
@@ -2080,17 +2099,23 @@ fn walk<'a>(
     let paint_header_after_children = false;
 
     // Determine child origin + clip. A ScrollView shifts children
-    // by `-offset` and narrows the clip to its frame (intersected
-    // with the inherited clip).
-    let (child_origin_x, child_origin_y, child_clip) = match &data.kind {
+    // by `-offset`. A ScrollView or an `overflow: hidden` node clips
+    // its children to its padding box, rounded by its inner corner
+    // radii, as CSS does; the clip narrows the inherited one.
+    let (child_origin_x, child_origin_y) = match &data.kind {
         NodeKind::ScrollView {
             offset_x, offset_y, ..
-        } => (
-            x - *offset_x,
-            y - *offset_y,
-            intersect_rect((x, y, w, h), clip),
-        ),
-        _ => (x, y, clip),
+        } => (x - *offset_x, y - *offset_y),
+        _ => (x, y),
+    };
+    let clips_children =
+        matches!(data.kind, NodeKind::ScrollView { .. }) || data.render.overflow_hidden;
+    let (child_clip, child_clip_radii) = if clips_children {
+        let (pad_box, pad_radii) =
+            padding_box_clip((x, y, w, h), data.render.border_width, data.render.corner_radius);
+        narrow_clip((clip, clip_radii), pad_box, pad_radii)
+    } else {
+        (clip, clip_radii)
     };
 
     // Determine the enclosing scroll context to pass down to
@@ -2250,10 +2275,10 @@ fn walk<'a>(
     // children's clip to the navigator's own rect so neither
     // the under-screen's parallax slide nor the top screen's
     // entry/exit slide paints outside the navigator's bounds.
-    let child_clip = if nav_in_transition {
-        intersect_rect((x, y, w, h), child_clip)
+    let (child_clip, child_clip_radii) = if nav_in_transition {
+        narrow_clip((child_clip, child_clip_radii), (x, y, w, h), [0.0; 4])
     } else {
-        child_clip
+        (child_clip, child_clip_radii)
     };
     // Drawer: queue the sidebar + scrim for the post-walk
     // overlay pass whenever the drawer is at least partly open
@@ -2288,6 +2313,7 @@ fn walk<'a>(
         }
     }
     drop(data);
+    let children_rects_from = rects.len();
     for (child, xform) in &visible_children {
         walk(
             backend,
@@ -2298,6 +2324,7 @@ fn walk<'a>(
             spinner_phase,
             now,
             child_clip,
+            child_clip_radii,
             child,
             child_origin_x + xform.translate_x,
             child_origin_y + xform.translate_y,
@@ -2318,6 +2345,17 @@ fn walk<'a>(
     }
     if let Some(top) = pending_nav_top {
         deferred_nav_tops.push(top);
+    }
+    // Hand the clip to the rects the children staged. A deeper clip
+    // was stamped first and is already the narrower one, so only the
+    // unclipped rects take this node's.
+    if (child_clip, child_clip_radii) != (clip, clip_radii) {
+        for inst in &mut rects[children_rects_from..] {
+            if !inst.is_clipped() {
+                inst.clip_rect = [child_clip.0, child_clip.1, child_clip.2, child_clip.3];
+                inst.clip_radii = child_clip_radii;
+            }
+        }
     }
 
     // Scrollbar overlay. Drawn after children so it sits on top
@@ -2598,6 +2636,7 @@ fn paint_drawer_overlay<'a>(
         spinner_phase,
         now,
         (nx, ny, nw, nh),
+        [0.0; 4],
         &drawer.sidebar,
         nx + slide_x,
         ny,
@@ -2692,6 +2731,61 @@ fn intersect_rect(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> (f32, f32
     let r = (a.0 + a.2).min(b.0 + b.2);
     let bot = (a.1 + a.3).min(b.1 + b.3);
     (x, y, (r - x).max(0.0), (bot - y).max(0.0))
+}
+
+/// The clip a node with `overflow: hidden` (or a scroll view) gives
+/// its children: its padding box, with each corner radius reduced by
+/// the thicker of the two borders meeting there (CSS's inner radius,
+/// taken per corner rather than per axis).
+fn padding_box_clip(
+    rect: (f32, f32, f32, f32),
+    border: [f32; 4],
+    radii: [f32; 4],
+) -> ((f32, f32, f32, f32), [f32; 4]) {
+    let [bt, br, bb, bl] = border;
+    let pad = (
+        rect.0 + bl,
+        rect.1 + bt,
+        (rect.2 - bl - br).max(0.0),
+        (rect.3 - bt - bb).max(0.0),
+    );
+    let [tl, tr, brr, blr] = radii;
+    let inner = [
+        (tl - bt.max(bl)).max(0.0),
+        (tr - bt.max(br)).max(0.0),
+        (brr - bb.max(br)).max(0.0),
+        (blr - bb.max(bl)).max(0.0),
+    ];
+    (pad, inner)
+}
+
+/// Narrow `outer` (a rounded clip) by `rect` with its own corner
+/// `radii`. One rounded rect stands for the intersection: each corner
+/// keeps the radius of whichever clip's corner it is, the larger if
+/// both. A corner that belongs to neither is square, which is exact
+/// unless a rounded corner cuts across the other clip's edge.
+fn narrow_clip(
+    outer: ((f32, f32, f32, f32), [f32; 4]),
+    rect: (f32, f32, f32, f32),
+    radii: [f32; 4],
+) -> ((f32, f32, f32, f32), [f32; 4]) {
+    let (outer_rect, outer_radii) = outer;
+    let out = intersect_rect(rect, outer_rect);
+    let corners = |r: (f32, f32, f32, f32)| {
+        [(r.0, r.1), (r.0 + r.2, r.1), (r.0 + r.2, r.1 + r.3), (r.0, r.1 + r.3)]
+    };
+    let same = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 0.5 && (a.1 - b.1).abs() < 0.5;
+    let (c_out, c_rect, c_outer) = (corners(out), corners(rect), corners(outer_rect));
+    let mut out_radii = [0.0f32; 4];
+    for i in 0..4 {
+        if same(c_out[i], c_rect[i]) {
+            out_radii[i] = radii[i];
+        }
+        if same(c_out[i], c_outer[i]) {
+            out_radii[i] = out_radii[i].max(outer_radii[i]);
+        }
+    }
+    (out, out_radii)
 }
 
 /// Source-over alpha composite of `over` onto `under`, both in
@@ -2845,6 +2939,7 @@ fn walk_overlay<'a>(
             spinner_phase,
             now,
             viewport_clip,
+            [0.0; 4],
             child,
             content_x,
             content_y,
@@ -4105,5 +4200,30 @@ mod target_format_tests {
         assert_eq!(target_format(&[F::Rgba8Unorm, F::Rgba8UnormSrgb]), Some(F::Rgba8Unorm));
         assert_eq!(target_format(&[F::Bgra8UnormSrgb]), Some(F::Bgra8UnormSrgb));
         assert_eq!(target_format(&[]), None);
+    }
+}
+
+#[cfg(test)]
+mod clip_tests {
+    use super::{narrow_clip, padding_box_clip};
+
+    /// A full-bleed child (the docs page's scroll view inside the
+    /// raised content card) keeps the card's rounded corners: its
+    /// clip's corners are the card's, so it takes their radii.
+    #[test]
+    fn full_bleed_child_inherits_the_rounded_corners() {
+        let card = padding_box_clip((10.0, 10.0, 200.0, 100.0), [1.0; 4], [12.0; 4]);
+        assert_eq!(card, ((11.0, 11.0, 198.0, 98.0), [11.0; 4]));
+        let scroller = narrow_clip(card, (11.0, 11.0, 198.0, 98.0), [0.0; 4]);
+        assert_eq!(scroller, card);
+    }
+
+    /// A child inset from the card on every side keeps its own
+    /// (square) corners: none of the card's rounding reaches it.
+    #[test]
+    fn inset_child_keeps_its_own_corners() {
+        let card = ((0.0, 0.0, 200.0, 100.0), [12.0; 4]);
+        let inner = narrow_clip(card, (20.0, 20.0, 50.0, 50.0), [0.0; 4]);
+        assert_eq!(inner, ((20.0, 20.0, 50.0, 50.0), [0.0; 4]));
     }
 }
