@@ -54,6 +54,11 @@ impl Painter for NativeSkin {
         self.platform
     }
 
+    /// The desktop window is the app's: a resize reflows it.
+    fn fixed_logical_size(&self) -> bool {
+        false
+    }
+
     // ---- Platform-widget overlays: absent on a real native host. The
     // layout box still exists (the framework laid it out and the renderer
     // drew its styled background/border); only the skin-drawn knob / track

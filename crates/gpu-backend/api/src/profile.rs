@@ -14,9 +14,11 @@ use runtime_shared::ColorScheme;
 pub struct DeviceProfile {
     /// Logical width × height in CSS px. The window opens at
     /// this size; layout + hit-test happen in this logical
-    /// space. If the window is later resized, content scales
-    /// uniformly to fit (the host shell letterboxes); the
-    /// logical size never changes.
+    /// space. On a resize a simulator skin (a fixed device,
+    /// `Painter::fixed_logical_size`) keeps it and scales the
+    /// content to fit; a desktop skin's window is the app's own,
+    /// so the logical size follows the window and the app
+    /// reflows.
     pub logical_size: (u32, u32),
     /// Optional initial top-left position of the window, in
     /// screen-logical coordinates. `None` lets the OS place

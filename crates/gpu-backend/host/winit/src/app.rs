@@ -363,10 +363,10 @@ where
     R: FnOnce(&mut render_wgpu::newcore::SceneRegistry<render_wgpu::WgpuBackend>) + 'static,
     F: FnOnce() -> SceneElement + 'static,
 {
-    // The profile's logical size IS this backend's author-visible
-    // viewport (window resizes letterbox-scale; the logical size never
-    // changes — `DeviceProfile::logical_size`). Captured here for the
-    // pre-mount seed below.
+    // The profile's logical size is the author-visible viewport the
+    // window opens at (a fixed device keeps it; a reflowing window
+    // follows its resizes — `DeviceProfile::logical_size`). Captured
+    // here for the pre-mount seed below.
     let logical = (
         profile.logical_size.0 as f32,
         profile.logical_size.1 as f32,
@@ -431,16 +431,30 @@ where
         .map_err(|e| RunError::EventLoop(e.to_string()))
 }
 
+/// The logical viewport for a window: a reflowing one's live surface
+/// (`(physical size, scale factor)`, once it exists) in logical px, else
+/// the profile's fixed size.
+fn logical_viewport(reflow: bool, profile: (u32, u32), surface: Option<((u32, u32), f64)>) -> (f32, f32) {
+    match (reflow, surface) {
+        (true, Some(((w, h), scale))) => {
+            let scale = scale.max(0.001) as f32;
+            (w as f32 / scale, h as f32 / scale)
+        }
+        _ => (profile.0 as f32, profile.1 as f32),
+    }
+}
+
 /// Per-axis scale from physical surface px to content-logical
-/// px. The macOS host pins the window's aspect ratio via the
-/// NSWindowDelegate, so this is effectively a uniform scale
-/// (with a sub-percent skew from the title-bar approximation);
-/// on other platforms where the window isn't aspect-locked,
-/// the axes can diverge and content stretches non-uniformly.
+/// px. For a reflowing window both axes are the scale factor.
+/// For a fixed device the macOS host pins the window's aspect
+/// ratio via the NSWindowDelegate, so this is effectively a
+/// uniform scale (with a sub-percent skew from the title-bar
+/// approximation); on other platforms the axes can diverge and
+/// the device canvas stretches non-uniformly.
 #[derive(Clone, Copy)]
 struct ViewportScale {
-    /// Content's logical (CSS-px) size — constant per session,
-    /// taken from the device profile.
+    /// Content's logical (CSS-px) size: the device profile's, or
+    /// the live window's for a reflowing skin.
     logical: (f32, f32),
     /// Most recent physical surface size, in pixels.
     phys: (f32, f32),
@@ -520,6 +534,10 @@ struct App {
     /// the aspect-lock snaps along the *other* axis instead of
     /// fighting the drag.
     last_size: Option<PhysicalSize<u32>>,
+    /// The skin's window is the app's own (`!Painter::fixed_logical_size`):
+    /// the logical viewport follows the window and a resize reflows the
+    /// app. Otherwise the profile's size is a device screen, scaled to fit.
+    reflow: bool,
     /// Event-loop proxy the engine's pointer-control hook posts
     /// [`AppEvent::Pointer`] through. Set by `run_with` /
     /// `run_runtime_server` before the loop starts.
@@ -552,6 +570,7 @@ impl App {
         // `Host::new` constructs the `WgpuBackend` eagerly (no GPU
         // device needed); the mount closure runs against it inside
         // `resumed`, once the window + renderer exist.
+        let reflow = !skin.fixed_logical_size();
         let host = Host::new(skin, profile.color_scheme);
         let logical = (profile.logical_size.0 as f32, profile.logical_size.1 as f32);
         // Seeded with the profile's logical size at 1×; the
@@ -567,6 +586,7 @@ impl App {
             modifiers: KeyModifiers::default(),
             last_pointer: (0.0, 0.0),
             last_size: None,
+            reflow,
             proxy: None,
             lock: None,
             cursor_hidden: false,
@@ -593,6 +613,7 @@ impl App {
         skin: Rc<dyn Painter>,
         url: String,
     ) -> Self {
+        let reflow = !skin.fixed_logical_size();
         let host = Host::new(skin, profile.color_scheme);
         let logical = (profile.logical_size.0 as f32, profile.logical_size.1 as f32);
         let viewport = ViewportScale::new(profile.logical_size, logical);
@@ -606,6 +627,7 @@ impl App {
             modifiers: KeyModifiers::default(),
             last_pointer: (0.0, 0.0),
             last_size: None,
+            reflow,
             proxy: None,
             lock: None,
             cursor_hidden: false,
@@ -632,6 +654,9 @@ impl App {
     /// cause exactly the jank this method tries to fix).
     #[cfg_attr(target_os = "macos", allow(unused_variables))]
     fn enforce_aspect(&mut self, size: PhysicalSize<u32>) -> bool {
+        if self.reflow {
+            return false;
+        }
         #[cfg(target_os = "macos")]
         {
             return false;
@@ -674,12 +699,19 @@ impl App {
         }
     }
 
+    /// The logical viewport: the profile's size, or for a reflowing
+    /// window its live size (surface px over the scale factor).
+    fn logical_size(&self) -> (f32, f32) {
+        let surface = self
+            .gpu
+            .as_ref()
+            .map(|gpu| ((gpu.config.width, gpu.config.height), gpu.window.scale_factor()));
+        logical_viewport(self.reflow, self.profile.logical_size, surface)
+    }
+
     fn refresh_viewport(&mut self) {
+        let logical = self.logical_size();
         if let Some(gpu) = self.gpu.as_ref() {
-            let logical = (
-                self.profile.logical_size.0 as f32,
-                self.profile.logical_size.1 as f32,
-            );
             self.viewport =
                 ViewportScale::new((gpu.config.width, gpu.config.height), logical);
         }
@@ -1063,7 +1095,7 @@ impl ApplicationHandler<AppEvent> for App {
         // screen so a phone profile can't be stretched taller
         // than the user's display.
         #[cfg(target_os = "macos")]
-        {
+        if !self.reflow {
             let logical_w = self.profile.logical_size.0 as f64;
             let logical_h = self.profile.logical_size.1 as f64;
             // Install the resize-time aspect lock. The delegate
@@ -1097,12 +1129,11 @@ impl ApplicationHandler<AppEvent> for App {
         }
         // Hand the host the logical viewport size so the
         // on-screen keyboard can lay out against the bottom edge.
-        // The logical viewport is fixed by the profile and never
-        // changes on resize; only the letterbox transform does.
-        self.host.set_viewport(
-            self.profile.logical_size.0 as f32,
-            self.profile.logical_size.1 as f32,
-        );
+        // For a fixed device it never changes on resize (only the
+        // scale does); a reflowing window pushes each new size from
+        // `Resized`.
+        let (w, h) = self.logical_size();
+        self.host.set_viewport(w, h);
         // Now that the renderer is up, build the framework tree
         // (`render_wgpu::newcore::start`, supplied as the mount
         // closure).
@@ -1136,10 +1167,8 @@ impl ApplicationHandler<AppEvent> for App {
         #[cfg(feature = "runtime-server")]
         if let Some(url) = self.runtime_server_url.take() {
             let backend = self.host.backend().clone();
-            let initial_viewport = Some(runtime_server_shell_native::WireViewport {
-                width: self.profile.logical_size.0 as f32,
-                height: self.profile.logical_size.1 as f32,
-            });
+            let (width, height) = self.logical_size();
+            let initial_viewport = Some(runtime_server_shell_native::WireViewport { width, height });
             let shell = std::rc::Rc::new(
                 runtime_server_shell_native::RuntimeServerShell::<render_wgpu::WgpuBackend>::spawn_with_shared_backend(
                     backend,
@@ -1257,12 +1286,16 @@ impl ApplicationHandler<AppEvent> for App {
                     gpu.resize(size.width, size.height);
                 }
                 self.last_size = Some(size);
-                // Refresh pointer + render-viewport scales so
-                // they track the new surface size. With the
-                // window aspect-locked by the OS, both axes
-                // scale uniformly; on platforms without the
-                // lock, the axes diverge and content stretches.
+                // Refresh pointer + render-viewport scales so they
+                // track the new surface size. A fixed device scales
+                // its canvas (uniformly where the window is aspect-
+                // locked); a reflowing window gets a new logical
+                // viewport, and the app lays out again at it.
                 self.refresh_viewport();
+                if self.reflow {
+                    let (w, h) = self.logical_size();
+                    self.host.set_viewport(w, h);
+                }
                 if let Some(gpu) = self.gpu.as_ref() {
                     gpu.window.request_redraw();
                 }
@@ -1375,10 +1408,8 @@ impl ApplicationHandler<AppEvent> for App {
                 // apply scene. No-op in local-mount mode.
                 #[cfg(feature = "runtime-server")]
                 if let Some(shell) = &self.runtime_server_shell {
-                    let viewport = Some(runtime_server_shell_native::WireViewport {
-                        width: self.profile.logical_size.0 as f32,
-                        height: self.profile.logical_size.1 as f32,
-                    });
+                    let (width, height) = self.logical_size();
+                    let viewport = Some(runtime_server_shell_native::WireViewport { width, height });
                     shell.tick(viewport);
                     // The shell may have applied new SetAnimated
                     // values; keep the redraw loop alive so the
@@ -1401,6 +1432,32 @@ impl ApplicationHandler<AppEvent> for App {
             }
             _ => {}
         }
+    }
+}
+
+/// Regression: a desktop window resized by the user stretched a fixed
+/// 1280×832 canvas into the new shape (text stretched, breakpoints never
+/// changed, the sidebar never unpinned). The decision is tested here; the
+/// `Resized` handler that feeds it needs a real window, which `cargo
+/// test` can't open.
+#[cfg(test)]
+mod viewport_tests {
+    use super::*;
+    use render_wgpu::NativeSkin;
+    use runtime_shared::Platform;
+
+    #[test]
+    fn regression_desktop_window_resize_stretched_a_fixed_canvas() {
+        let desktop = !NativeSkin::new(Platform::MacOs).fixed_logical_size();
+        assert!(desktop, "a desktop skin's window is the app's own");
+        let resized = Some(((1800, 1000), 2.0));
+        assert_eq!(logical_viewport(desktop, (1280, 832), resized), (900.0, 500.0));
+        assert_eq!(
+            logical_viewport(false, (390, 844), resized),
+            (390.0, 844.0),
+            "a fixed device keeps its screen size and scales to fit"
+        );
+        assert_eq!(logical_viewport(desktop, (1280, 832), None), (1280.0, 832.0), "before the window exists");
     }
 }
 

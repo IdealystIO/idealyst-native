@@ -285,6 +285,16 @@ pub trait Painter {
     ) {
     }
 
+    /// Whether the window stands for a device of fixed size. A simulator
+    /// skin (bezel, status bar) answers `true`: the profile's logical size
+    /// is the device's screen, and a window resize scales that canvas to
+    /// fit. A skin whose window is the app's own (desktop) answers
+    /// `false`: a resize changes the logical viewport, and the app lays
+    /// out again at the new size, as it does on the native backends.
+    fn fixed_logical_size(&self) -> bool {
+        true
+    }
+
     /// Outer corner radius of the simulated device's display,
     /// in logical px. The renderer's `device_frame` pipeline
     /// uses this to paint opaque black in the region OUTSIDE
