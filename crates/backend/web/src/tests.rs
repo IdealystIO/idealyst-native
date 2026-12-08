@@ -6566,3 +6566,102 @@ async fn regression_two_axis_scroll_view_locks_a_wheel_gesture_to_its_axis() {
     assert!(!fire(&scroller, &wheel(40.0, 40.0)), "a diagonal gesture is left to the browser");
     node.unchecked_ref::<web_glue::dom::Element>().remove();
 }
+
+/// A row whose `on_touch` taps, holding a child that OBSERVES its presses
+/// the way the stock long-press does (#683). `hold` makes the child consume
+/// what it hears next, as a long-press does once its timer fired.
+struct ObservedRow {
+    row_taps: std::rc::Rc<std::cell::Cell<u32>>,
+    child_heard: std::rc::Rc<std::cell::RefCell<Vec<runtime_shared::TouchPhase>>>,
+    hold: std::rc::Rc<std::cell::Cell<bool>>,
+    child: web_glue::dom::Element,
+}
+
+fn observed_row() -> ObservedRow {
+    use runtime_shared::{tap, TapRecognizer, TouchPhase, TouchResponse};
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+
+    install_mount();
+    let mut backend = WebBackend::new("#app");
+    let doc = web_glue::dom::window().unwrap().document().unwrap();
+    let row = doc.create_element("div").unwrap();
+    doc.body().unwrap().append_child(&row).unwrap();
+    let child = doc.create_element("div").unwrap();
+    row.append_child(&child).unwrap();
+
+    let row_taps = Rc::new(Cell::new(0u32));
+    let on_tap = {
+        let row_taps = row_taps.clone();
+        tap(TapRecognizer::new(), move || row_taps.set(row_taps.get() + 1))
+    };
+    backend.install_touch_handler_impl(&row.clone().unchecked_into(), on_tap);
+
+    let child_heard = Rc::new(RefCell::new(Vec::new()));
+    let hold = Rc::new(Cell::new(false));
+    {
+        let (heard, hold) = (child_heard.clone(), hold.clone());
+        backend.install_touch_handler_impl(
+            &child.clone().unchecked_into(),
+            Rc::new(move |ev: &runtime_shared::TouchEvent| {
+                heard.borrow_mut().push(ev.phase);
+                match ev.phase {
+                    TouchPhase::Began => TouchResponse::OBSERVED,
+                    _ if hold.get() => TouchResponse::CONSUMED,
+                    _ => TouchResponse::OBSERVED,
+                }
+            }),
+        );
+    }
+    ObservedRow { row_taps, child_heard, hold, child }
+}
+
+/// REGRESSION TEST (#683).
+///
+/// A Tooltip trigger's long-press observes its press; a short press on it
+/// must still reach the row's tap, and the observer must hear the release.
+/// Before observers existed the long-press consumed the `Began`, which
+/// stopped propagation, so the row never heard the press.
+#[wasm_bindgen_test]
+fn regression_683_web_short_press_on_an_observer_taps_the_row() {
+    use runtime_shared::TouchPhase;
+    let r = observed_row();
+    dispatch_bubbling_pointer(&r.child, "pointerdown", 683);
+    dispatch_bubbling_pointer(&r.child, "pointerup", 683);
+    assert_eq!(r.row_taps.get(), 1, "the row's tap hears a press its child only observes");
+    assert_eq!(*r.child_heard.borrow(), [TouchPhase::Began, TouchPhase::Ended]);
+    assert_eq!(crate::primitives::touch::observer_count(683), 0, "the route ends with the press");
+}
+
+/// REGRESSION TEST (#683).
+///
+/// A held press: the observer consumes once it recognizes and takes the
+/// press over, so the row's tap is cancelled rather than ended.
+#[wasm_bindgen_test]
+fn regression_683_web_observer_that_recognizes_takes_the_press_from_the_row() {
+    use runtime_shared::TouchPhase;
+    let r = observed_row();
+    dispatch_bubbling_pointer(&r.child, "pointerdown", 683);
+    r.hold.set(true);
+    dispatch_bubbling_pointer(&r.child, "pointermove", 683);
+    // The child owns the press now: its own listeners deliver the release.
+    dispatch_bubbling_pointer(&r.child, "pointerup", 683);
+    assert_eq!(r.row_taps.get(), 0, "a recognized hold must not tap the row");
+    assert_eq!(
+        *r.child_heard.borrow(),
+        [TouchPhase::Began, TouchPhase::Moved, TouchPhase::Ended],
+        "the taker hears each event once",
+    );
+}
+
+/// REGRESSION TEST (#683): takeover on the release itself.
+#[wasm_bindgen_test]
+fn regression_683_web_observer_taking_the_release_cancels_the_rows_tap() {
+    use runtime_shared::TouchPhase;
+    let r = observed_row();
+    dispatch_bubbling_pointer(&r.child, "pointerdown", 683);
+    r.hold.set(true);
+    dispatch_bubbling_pointer(&r.child, "pointerup", 683);
+    assert_eq!(r.row_taps.get(), 0, "a recognized hold must not tap the row");
+    assert_eq!(*r.child_heard.borrow(), [TouchPhase::Began, TouchPhase::Ended]);
+}

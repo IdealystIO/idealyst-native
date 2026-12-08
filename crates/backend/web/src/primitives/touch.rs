@@ -51,11 +51,17 @@
 //! gesture, so there is also a safety net on `window` — but exactly
 //! ONE for the whole page, shared by every subscribed element via
 //! [`WINDOW_NET`]. See that item for why it must not be per-element.
+//!
+//! A handler that answers the `Began` with `TouchResponse::observe`
+//! (the stock long-press does, until it fires) lets the press bubble on
+//! to an owner and hears the rest of it through the page's observer
+//! route, [`OBSERVERS`], which also hands the press over when the
+//! observer consumes.
 
 use crate::WebBackend;
 use runtime_shared::{
     set_pointer_button, set_pointer_modifiers, PointerButton, PointerModifiers, TouchEvent,
-    TouchHandler, TouchId, TouchPhase, TouchPoint,
+    TouchHandler, TouchId, TouchPhase, TouchPoint, TouchResponse,
 };
 use std::cell::{Cell, RefCell};
 use runtime_shared::collections::{SmallIdMap, SmallIdSet};
@@ -97,6 +103,12 @@ pub(crate) fn install(node: &Node, handler: TouchHandler) {
     // consumed — so a later `claim: true` doesn't re-capture needlessly.
     let active: Rc<RefCell<SmallIdSet<i32>>> = Rc::new(RefCell::new(SmallIdSet::new()));
     let captured: Rc<RefCell<SmallIdSet<i32>>> = Rc::new(RefCell::new(SmallIdSet::new()));
+    // Pointers this element OBSERVES (its handler answered the `Began` with
+    // `TouchResponse::observe` and let it bubble). Their later events reach
+    // the handler through the page's observer route ([`OBSERVERS`]), not
+    // through this element's own listeners; the set only keeps those
+    // listeners from treating the press as hover or selection.
+    let observing: Rc<RefCell<SmallIdSet<i32>>> = Rc::new(RefCell::new(SmallIdSet::new()));
 
     // Element-local coordinates are `client - element_origin`. Reading that
     // origin (`getBoundingClientRect`) forces a synchronous layout flush, and
@@ -115,6 +127,7 @@ pub(crate) fn install(node: &Node, handler: TouchHandler) {
     // per-element note re-delivered the press. The window listeners that
     // keep it must exist before the first press this element can hear.
     ensure_press_note();
+    ensure_observer_net();
 
     // Ending a gesture — `Ended` / `Cancelled` — is reachable by two routes:
     // this element's own `pointerup` / `pointercancel` listener, and the shared
@@ -162,6 +175,7 @@ pub(crate) fn install(node: &Node, handler: TouchHandler) {
         let captured = captured.clone();
         let origins = origins.clone();
         let finish = finish.clone();
+        let observing = observing.clone();
         let element_for_capture = element.clone();
         crate::glue_dom::listen_for_element_lifetime(&element, "pointerdown", Default::default(), move |ev| {
             let ev: web_glue::dom::PointerEvent = web_glue::JsCast::unchecked_into(ev);
@@ -253,6 +267,53 @@ pub(crate) fn install(node: &Node, handler: TouchHandler) {
                     // element's rect until something captures.
                     capture_pointer(&element_for_capture, ev.pointer_id(), &captured);
                 }
+            } else if response.observes() && button == PointerButton::Primary {
+                // Watch without owning: the `Began` keeps bubbling to an
+                // owner, and this handler hears the rest of the press first
+                // through the page's observer route. See [`OBSERVERS`].
+                let pid = ev.pointer_id();
+                observing.borrow_mut().insert(pid);
+                let deliver: Rc<ObserverDeliver> = {
+                    let handler = handler.clone();
+                    let observing = observing.clone();
+                    Rc::new(move |ev: &PointerEvent, phase: TouchPhase| {
+                        if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                            observing.borrow_mut().remove(&ev.pointer_id());
+                        }
+                        let local = local_from(ev, origin);
+                        let te = TouchEvent {
+                            id: TouchId(ev.pointer_id() as u64),
+                            phase,
+                            position: TouchPoint::new(local.0, local.1),
+                            window_position: TouchPoint::new(ev.client_x() as f32, ev.client_y() as f32),
+                            timestamp_ns: timestamp_ns(ev),
+                            force: pressure_to_force(ev.pressure()),
+                        };
+                        (handler)(&te)
+                    })
+                };
+                // Taking the press over makes this element its owner, as if
+                // it had consumed the `Began`: delivery, window net, capture.
+                let promote: Rc<dyn Fn(&PointerEvent)> = {
+                    let (active, origins, captured) = (active.clone(), origins.clone(), captured.clone());
+                    let (observing, finish) = (observing.clone(), finish.clone());
+                    let element = element_for_capture.clone();
+                    Rc::new(move |ev: &PointerEvent| {
+                        let pid = ev.pointer_id();
+                        observing.borrow_mut().remove(&pid);
+                        active.borrow_mut().insert(pid);
+                        origins.borrow_mut().insert(pid, origin);
+                        register_gesture(pid, &finish);
+                        capture_pointer(&element, pid, &captured);
+                    })
+                };
+                OBSERVERS.with(|o| {
+                    o.borrow_mut().entry(pid).or_default().push(Observer {
+                        deliver,
+                        promote,
+                        element: element_for_capture.clone(),
+                    })
+                });
             }
         });
     }
@@ -361,10 +422,16 @@ pub(crate) fn install(node: &Node, handler: TouchHandler) {
         let captured = captured.clone();
         let origins = origins.clone();
         let element_for_capture = element.clone();
+        let observing = observing.clone();
         crate::glue_dom::listen_for_element_lifetime(&element, "pointermove", Default::default(), move |ev| {
             let ev: web_glue::dom::PointerEvent = web_glue::JsCast::unchecked_into(ev);
             let pid = ev.pointer_id();
             if !active.borrow().contains(&pid) {
+                // A press this element observes is not hover; its moves
+                // arrive through the observer route.
+                if observing.borrow().contains(&pid) {
+                    return;
+                }
                 let ptype = ev.pointer_type();
                 if ptype != "mouse" && ptype != "pen" {
                     return;
@@ -465,8 +532,10 @@ pub(crate) fn install(node: &Node, handler: TouchHandler) {
     // opt-in.
     {
         let active = active.clone();
+        let observing = observing.clone();
         crate::glue_dom::listen_for_element_lifetime(&element, "selectstart", Default::default(), move |ev| {
-            if active.borrow().is_empty() || target_owns_its_selection(&ev) {
+            let pressed = !active.borrow().is_empty() || !observing.borrow().is_empty();
+            if !pressed || target_owns_its_selection(&ev) {
                 return;
             }
             ev.prevent_default();
@@ -705,6 +774,131 @@ fn ensure_press_note() {
             note.current = note.pending.take();
         });
     });
+}
+
+/// Delivers one later event of an observed press to one observer, in its
+/// element's coordinates (origin sampled at its `pointerdown`).
+type ObserverDeliver = dyn Fn(&PointerEvent, TouchPhase) -> TouchResponse;
+
+/// One element watching a press it did not consume.
+struct Observer {
+    deliver: Rc<ObserverDeliver>,
+    /// Make the element the pointer's owner (taking the press over).
+    promote: Rc<dyn Fn(&PointerEvent)>,
+    element: Element,
+}
+
+thread_local! {
+    /// Pointers with observers → those observers, deepest first (the order
+    /// the `pointerdown` bubbled through them).
+    ///
+    /// An observer cannot hear the rest of its press through its own
+    /// listeners: the owner's `setPointerCapture` retargets every later
+    /// event to the owner, which is an ANCESTOR, so the event never passes
+    /// through the observer's element. The page therefore routes them:
+    /// capture-phase `pointermove` / `pointerup` / `pointercancel` listeners
+    /// on `window` run before any element hears the event, offer it to the
+    /// observers, and let it continue to the owner unless one consumed it.
+    /// That one takes the press over: the owner's `finish` delivers
+    /// `Cancelled`, the other observers get `Cancelled`, the taker is
+    /// promoted to owner (capture included), and propagation stops so the
+    /// event reaches no one twice. This is `runtime_shared::touch::router`'s
+    /// rule, realized in DOM events.
+    static OBSERVERS: RefCell<std::collections::HashMap<i32, Vec<Observer>>> =
+        RefCell::new(std::collections::HashMap::new());
+    static OBSERVER_NET_INSTALLED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Attach the page's observer route to `window`, once per page: five
+/// permanent listeners sized by nothing (see [`OBSERVERS`]).
+fn ensure_observer_net() {
+    if OBSERVER_NET_INSTALLED.with(|i| i.replace(true)) {
+        return;
+    }
+    let Some(win) = web_glue::dom::window() else {
+        return;
+    };
+    let capture = crate::glue_dom::capture(true);
+    // A new press of a pointer id drops observers a lost release left
+    // behind, cancelling them so their recognizers reset.
+    crate::glue_dom::listen_for_element_lifetime(&win, "pointerdown", capture, move |ev| {
+        let ev: PointerEvent = ev.unchecked_into();
+        let stale = OBSERVERS.with(|o| o.borrow_mut().remove(&ev.pointer_id()));
+        for o in stale.into_iter().flatten() {
+            (o.deliver)(&ev, TouchPhase::Cancelled);
+        }
+    });
+    // Bubble phase: reached only when no element consumed the press (a
+    // consumer stops propagation). Observers with no owner still need the
+    // rest of the press when the pointer leaves their element, so the
+    // deepest one captures it. Capture is delivery only; the route above
+    // still hands the events out.
+    crate::glue_dom::listen_for_element_lifetime(&win, "pointerdown", Default::default(), move |ev| {
+        let ev: PointerEvent = ev.unchecked_into();
+        let pid = ev.pointer_id();
+        let deepest = OBSERVERS.with(|o| o.borrow().get(&pid).and_then(|l| l.first().map(|o| o.element.clone())));
+        if let Some(element) = deepest {
+            #[cfg(test)]
+            record_capture_attempt(pid);
+            let _ = element.set_pointer_capture(pid);
+        }
+    });
+    for (event, phase) in [
+        ("pointermove", TouchPhase::Moved),
+        ("pointerup", TouchPhase::Ended),
+        ("pointercancel", TouchPhase::Cancelled),
+    ] {
+        crate::glue_dom::listen_for_element_lifetime(&win, event, capture, move |ev| {
+            let ev: PointerEvent = ev.unchecked_into();
+            route_to_observers(&ev, phase);
+        });
+    }
+}
+
+/// Offer one later event of a press to its observers, deepest first. See
+/// [`OBSERVERS`] for the takeover rule.
+fn route_to_observers(ev: &PointerEvent, phase: TouchPhase) {
+    let pid = ev.pointer_id();
+    let ends = matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled);
+    // Out of the map while handlers run: one may start another press.
+    let Some(list) = OBSERVERS.with(|o| o.borrow_mut().remove(&pid)) else {
+        return;
+    };
+    let mut taker = None;
+    for (k, o) in list.iter().enumerate() {
+        let r = (o.deliver)(ev, phase);
+        if r.consumed && phase != TouchPhase::Cancelled {
+            taker = Some(k);
+            break;
+        }
+    }
+    let Some(k) = taker else {
+        if !ends {
+            OBSERVERS.with(|o| o.borrow_mut().insert(pid, list));
+        }
+        return;
+    };
+    // The press is the taker's now: the owner and the other observers are
+    // cancelled instead of hearing this event.
+    let owner = WINDOW_NET.with(|net| net.borrow().gestures.get(&pid).cloned());
+    if let Some(finish) = owner {
+        finish(ev, TouchPhase::Cancelled);
+    }
+    for (j, o) in list.iter().enumerate() {
+        if j != k {
+            (o.deliver)(ev, TouchPhase::Cancelled);
+        }
+    }
+    if !ends {
+        (list[k].promote)(ev);
+    }
+    ev.stop_propagation();
+}
+
+/// Test hook: how many observers the page holds for `pid`.
+#[cfg(test)]
+pub(crate) fn observer_count(pid: i32) -> usize {
+    OBSERVERS.with(|o| o.borrow().get(&pid).map_or(0, Vec::len))
 }
 
 /// Test hook: `(window listeners installed, gestures currently armed)`.
