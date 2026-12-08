@@ -852,3 +852,62 @@ fn regression_gpu_overflow_hidden_did_not_clip_images() {
     });
     assert_clipped_to_card(&shot.capture_rgba(), w);
 }
+
+// ---------------------------------------------------------------------------
+// Border over a transparent fill
+// ---------------------------------------------------------------------------
+
+/// Bug: the ring was mixed into the fill's color, so where the fill is
+/// transparent black (an outline button) a partly covered edge pixel
+/// took a share of black: dark specks at the rounded corners. No pixel
+/// of a light border on a light page may come out darker than both.
+#[test]
+fn regression_gpu_border_on_transparent_fill_drew_dark_corners() {
+    let (w, h) = (64u32, 64u32);
+    let Some(mut shot) = try_screenshotter(w, h) else {
+        return;
+    };
+    let px = |v: f32| Some(Tokenized::Literal(Length::Px(v)));
+    let gray = || Some(Tokenized::Literal(Color("#c8c8c8".to_string())));
+    let _app = render_wgpu::newcore::start(shot.backend(), |_| {}, move || {
+        runtime_vocabulary::view()
+            .style(StyleRules {
+                width: Some(Tokenized::Literal(Length::Percent(100.0))),
+                height: Some(Tokenized::Literal(Length::Percent(100.0))),
+                background: Some(Tokenized::Literal(Color("#ffffff".to_string()))),
+                padding_top: px(8.0),
+                padding_left: px(8.0),
+                ..Default::default()
+            })
+            .child(
+                runtime_vocabulary::view()
+                    .style(StyleRules {
+                        width: px(40.0),
+                        height: px(30.0),
+                        border_top_width: Some(Tokenized::Literal(1.0)),
+                        border_right_width: Some(Tokenized::Literal(1.0)),
+                        border_bottom_width: Some(Tokenized::Literal(1.0)),
+                        border_left_width: Some(Tokenized::Literal(1.0)),
+                        border_top_color: gray(),
+                        border_right_color: gray(),
+                        border_bottom_color: gray(),
+                        border_left_color: gray(),
+                        border_top_left_radius: px(9.0),
+                        border_top_right_radius: px(9.0),
+                        border_bottom_right_radius: px(9.0),
+                        border_bottom_left_radius: px(9.0),
+                        ..Default::default()
+                    })
+                    .build(),
+            )
+            .build()
+    });
+    maybe_dump(&mut shot, "outline_corners.png");
+    let rgba = shot.capture_rgba();
+    let darkest = (0..h)
+        .flat_map(|y| (0..w).map(move |x| (x, y)))
+        .map(|(x, y)| pixel(&rgba, w, x, y)[1])
+        .min()
+        .unwrap();
+    assert!(darkest >= 0xc8 - 2, "a #c8c8c8 border on white must never go below 0xc8, got {darkest}");
+}

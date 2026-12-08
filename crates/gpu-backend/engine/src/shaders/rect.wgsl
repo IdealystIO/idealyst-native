@@ -328,7 +328,13 @@ fn shade(in: VertexOut) -> vec4<f32> {
         let on_ring = clamp(0.5 - d / aa, 0.0, 1.0)
                     - clamp(0.5 - (d + border_width) / aa, 0.0, 1.0);
         let bw = in.border_color.a * on_ring;
-        color = mix(color, vec4(in.border_color.rgb, 1.0), bw);
+        // Source-over in straight alpha. Not `mix(color, border, bw)`:
+        // that weights the fill's rgb by `1 - bw` whatever its alpha,
+        // so over a transparent-black fill (an outline button) an edge
+        // pixel picks up black and the corners draw dark specks.
+        let a = bw + color.a * (1.0 - bw);
+        let rgb = (in.border_color.rgb * bw + color.rgb * color.a * (1.0 - bw)) / max(a, 1e-6);
+        color = vec4(rgb, a);
     }
 
     return color;
