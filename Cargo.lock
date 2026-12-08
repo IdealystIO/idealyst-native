@@ -2720,6 +2720,7 @@ dependencies = [
  "objc2-app-kit 0.2.2",
  "objc2-foundation 0.2.2",
  "objc2-ui-kit",
+ "render-wgpu",
  "runtime-core",
  "runtime-scene",
  "runtime-shared",
@@ -6543,6 +6544,7 @@ dependencies = [
 name = "idea-ui-docs-gpu"
 version = "1.5.37"
 dependencies = [
+ "codeblock",
  "host-winit",
  "idea-ui-docs",
  "render-wgpu",

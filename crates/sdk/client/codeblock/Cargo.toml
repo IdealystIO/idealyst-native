@@ -39,6 +39,16 @@ runtime-shared = { workspace = true }
 # `ReadSignal<Vec<Decoration>>` for async decoration producers.
 runtime-world = { workspace = true }
 
+# `gpu`: the single-node handler for the GPU backend (render-wgpu). Opt in
+# from an app that runs on it; a feature rather than a target gate, because
+# the GPU backend runs on the same OSes as the native ones.
+[features]
+gpu = ["dep:render-wgpu"]
+
+[dependencies.render-wgpu]
+workspace = true
+optional = true
+
 # tests/scene.rs mounts `code_block(...)` / `code_editor(...)` through
 # the scene registry end-to-end on the shared host-mock recording
 # substrate.

@@ -42,7 +42,12 @@
 //! - **Windows** — one painted colored-runs leaf via the Windows backend's
 //!   `create_colored_code_leaf`, wrapped in a `create_view` so author box
 //!   styling lands like everywhere else.
-//! - **Every other host (web, SSR, terminal, gpu, host-mock)** — one
+//! - **GPU (`render-wgpu`, with the `gpu` feature)** — one styled-text
+//!   node (a cosmic-text buffer with a color per run) in a horizontal
+//!   scroll view; the author style lands on the text (see `gpu.rs`).
+//!   Without the feature the GPU backend gets the portable handler and
+//!   stacks one token per line.
+//! - **Every other host (web, SSR, terminal, host-mock)** — one
 //!   `create_element("pre")` outer node with one `create_text` child
 //!   per run, each carrying its literal color. Backends with no tag
 //!   concept get a plain view (the `create_element` cap default), so
@@ -101,6 +106,8 @@ pub use editor::{code_editor, CodeEditorBuilder, EditorMetrics};
 
 #[cfg(all(target_os = "android", not(target_arch = "wasm32")))]
 mod android;
+#[cfg(feature = "gpu")]
+mod gpu;
 #[cfg(all(target_os = "ios", not(target_arch = "wasm32")))]
 mod ios;
 #[cfg(all(target_os = "macos", not(target_arch = "wasm32")))]
@@ -265,6 +272,20 @@ fn mount_code_block_ios(
     node
 }
 
+/// GPU single-node handler — `Registry<WgpuBackend>`-concrete, behind the
+/// `gpu` feature (see `gpu.rs`).
+#[cfg(feature = "gpu")]
+fn mount_code_block_gpu(
+    cx: &mut MountCx<'_, render_wgpu::WgpuBackend>,
+    prim: &Rc<CodeBlockPrim>,
+    _children: Vec<Element>,
+) -> render_wgpu::WgpuNode {
+    let backend = cx.backend().clone();
+    let (scroll, text) = gpu::build(&prim.spans, &mut backend.borrow_mut());
+    attach_author_style(&backend, &text, prim);
+    scroll
+}
+
 /// Android single-node handler — `Registry<AndroidBackend>`-concrete.
 #[cfg(all(target_os = "android", not(target_arch = "wasm32")))]
 fn mount_code_block_android(
@@ -340,6 +361,17 @@ where
         let any: &mut dyn std::any::Any = registry;
         if let Some(reg) = any.downcast_mut::<Registry<backend_android::AndroidBackend>>() {
             reg.register::<CodeBlockPrim, _>(mount_code_block_android);
+            return;
+        }
+    }
+    // Without this arm the GPU backend fell through to the portable
+    // `<pre>`/span handler and stacked every token on its own line, as
+    // Windows did before its arm.
+    #[cfg(feature = "gpu")]
+    {
+        let any: &mut dyn std::any::Any = registry;
+        if let Some(reg) = any.downcast_mut::<Registry<render_wgpu::WgpuBackend>>() {
+            reg.register::<CodeBlockPrim, _>(mount_code_block_gpu);
             return;
         }
     }

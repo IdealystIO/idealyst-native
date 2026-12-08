@@ -35,6 +35,9 @@ idea-ui-docs = { path = "../idea-ui-docs", default-features = false, version = "
 # (`headless` also pulls render-wgpu's boot module in — see its feature
 # block.)
 render-wgpu = { workspace = true, features = ["headless"] }
+# The code panels' single-node GPU handler (`codeblock`'s `gpu` feature):
+# without it every token of a code sample stacks on its own line.
+codeblock = { workspace = true, features = ["gpu"] }
 host-winit = { workspace = true }
 # `ColorScheme` / `Platform` for the DeviceProfile + NativeSkin identity.
 runtime-shared = { workspace = true }
