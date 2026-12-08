@@ -733,6 +733,14 @@ impl Host for WgpuBackend {
         WgpuBackend::clear_children_impl(self, node)
     }
 
+    /// Frees here, never in `clear_children`: a detached `LazyPersistent`
+    /// screen comes back, and freeing it at the detach left its live
+    /// style effects writing to freed layout nodes (a panic on the next
+    /// viewport change after any navigation).
+    fn release_subtree(&mut self, node: &Self::Node) {
+        WgpuBackend::release_subtree_impl(self, node)
+    }
+
     /// A contents node: layout-neutral, as `Host::create_anchor` requires
     /// (see `create_reactive_anchor_impl`).
     fn create_anchor(&mut self) -> Self::Node {

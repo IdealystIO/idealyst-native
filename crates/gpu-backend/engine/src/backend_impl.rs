@@ -1361,13 +1361,10 @@ impl WgpuBackend {
         request_redraw();
     }
 
-    /// Detach `child` from `parent` and free its subtree, the one-child
-    /// form of [`Self::clear_children_impl`]. Every caller is discarding
-    /// the child (an exit-held region subtree whose hold ran out,
-    /// presence's retire, the overlay host's rebuild), and
-    /// `release_subtree` stays the default no-op here, so freeing at the
-    /// detach is the only place it happens, exactly as for
-    /// `clear_children`. A child that is not `parent`'s is left alone.
+    /// Detach `child` from `parent`, the one-child form of
+    /// [`Self::clear_children_impl`]: detach only, the caller frees a
+    /// discarded child through `release_subtree`. A child that is not
+    /// `parent`'s is left alone.
     pub(crate) fn remove_child_impl(&mut self, parent: &WgpuNode, child: &WgpuNode) {
         let removed = {
             let mut p = parent.borrow_mut();
@@ -1381,6 +1378,29 @@ impl WgpuBackend {
         let parent_layout = parent.borrow().layout;
         let child_layout = child.borrow().layout;
         self.layout.remove_child(parent_layout, child_layout);
+        request_redraw();
+    }
+
+    /// Detach every child of `node`. Detach only: the navigator detaches
+    /// a `LazyPersistent` screen here and re-inserts the same nodes when
+    /// it comes back, its reactive styles still live meanwhile. What is
+    /// thrown away is freed by [`Self::release_subtree_impl`].
+    pub(crate) fn clear_children_impl(&mut self, node: &WgpuNode) {
+        let parent_layout = node.borrow().layout;
+        let children: Vec<WgpuNode> = node.borrow_mut().children.drain(..).collect();
+        for child in &children {
+            let child_layout = child.borrow().layout;
+            self.layout.remove_child(parent_layout, child_layout);
+        }
+        request_redraw();
+    }
+
+    /// Free what this backend keeps for a discarded subtree: its layout
+    /// nodes, text buffers, tweens and registrations (Taffy doesn't
+    /// reference-count its slots, so a subtree dropped without this
+    /// leaks them). The scene calls it for every subtree it throws away,
+    /// detached or about to be.
+    pub(crate) fn release_subtree_impl(&mut self, node: &WgpuNode) {
         drop_subtree(
             &mut self.layout,
             &self.text,
@@ -1388,31 +1408,8 @@ impl WgpuBackend {
             &mut self.active_spinner_count,
             &mut self.sticky_registry,
             &mut self.scroll_view_layouts,
-            child,
+            node,
         );
-        request_redraw();
-    }
-
-    pub(crate) fn clear_children_impl(&mut self, node: &WgpuNode) {
-        let parent_layout = node.borrow().layout;
-        let children: Vec<WgpuNode> = node.borrow_mut().children.drain(..).collect();
-        for child in &children {
-            let child_layout = child.borrow().layout;
-            self.layout.remove_child(parent_layout, child_layout);
-            // Recursively drop layout entries — the framework drops
-            // the WgpuNode Rcs, but Taffy doesn't reference-count
-            // its slots; we clean them up here so the tree doesn't
-            // leak after a `when` flip.
-            drop_subtree(
-                &mut self.layout,
-                &self.text,
-                &mut self.animator,
-                &mut self.active_spinner_count,
-                &mut self.sticky_registry,
-                &mut self.scroll_view_layouts,
-                child,
-            );
-        }
         request_redraw();
     }
 
@@ -2536,6 +2533,11 @@ fn drop_subtree(
         );
     }
     let id = node.borrow().layout;
+    // Once per node: a subtree released twice (its own release, then an
+    // ancestor's) must not free a slot Taffy may have handed out again.
+    if layout.is_dropped(id) {
+        return;
+    }
     // Taffy recycles freed ids — a stale entry would make a later node
     // at the same slot read as a scroll ancestor.
     scroll_view_layouts.remove(&id);
@@ -2953,6 +2955,39 @@ mod a11y_tests {
              (faces before={before}, after={after}); otherwise headless \
              screenshots render registered weights with a fallback font"
         );
+    }
+
+    /// Regression: `clear_children` freed the detached subtree. The
+    /// navigator detaches a `LazyPersistent` screen with it and re-inserts
+    /// the same nodes on return, and the screen's responsive styles stay
+    /// live meanwhile, so the next viewport change after any navigation
+    /// restyled a freed layout node and panicked. Detaching keeps the
+    /// nodes; `release_subtree` frees them, once.
+    #[test]
+    fn regression_gpu_detached_screen_restyled_a_freed_node() {
+        let mut b = make_backend();
+        let mut root = b.create_view_impl(&Default::default());
+        let mut screen = b.create_view_impl(&Default::default());
+        let label = b.create_text_impl("40", &AccessibilityProps::default());
+        b.insert_impl(&mut screen, label.clone());
+        b.insert_impl(&mut root, screen.clone());
+        let (root_layout, screen_layout, label_layout) =
+            (root.borrow().layout, screen.borrow().layout, label.borrow().layout);
+
+        b.clear_children_impl(&root);
+        let wide = Rc::new(StyleRules {
+            padding_left: Some(Tokenized::Literal(Length::Px(8.0))),
+            ..Default::default()
+        });
+        b.apply_style_impl(&screen, &wide);
+        b.insert_impl(&mut root, screen.clone());
+        b.layout.compute(root_layout, 400.0, 100.0);
+        assert!(b.layout.frame_of(label_layout).width > 0.0, "the screen came back laid out");
+
+        b.release_subtree_impl(&screen);
+        assert!(b.layout.is_dropped(screen_layout) && b.layout.is_dropped(label_layout));
+        assert!(!b.text.borrow().buffers.contains_key(&label_layout), "its text buffer is freed");
+        b.release_subtree_impl(&screen);
     }
 
     /// Regression: on this backend every `if`/`for` region sits under an
