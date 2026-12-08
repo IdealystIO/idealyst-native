@@ -171,7 +171,7 @@ pub(crate) fn row_drag_touch(
         if held.as_ref().is_some_and(|held| held()) {
             committed_here();
         }
-        TouchResponse { consumed: p.consumed || d.consumed, claim: p.claim || d.claim }
+        p.or(d)
     });
     RowDragTouch { handler, arm, committed }
 }

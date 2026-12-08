@@ -2088,7 +2088,7 @@ fn wire_cursor_cell(
             Some(match own.filter(|_| !editable) {
                 Some(own) => Rc::new(move |ev: &runtime_core::TouchEvent| {
                     let (a, b) = (tap(ev), own(ev));
-                    runtime_core::TouchResponse { consumed: a.consumed || b.consumed, claim: a.claim || b.claim }
+                    a.or(b)
                 }),
                 None => tap,
             })

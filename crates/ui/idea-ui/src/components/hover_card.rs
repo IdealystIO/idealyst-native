@@ -31,7 +31,10 @@
 //!   then closes it: while a touch-opened card is up, a fullscreen,
 //!   transparent click-away catcher (the one `Popover` uses) sits behind
 //!   it, so the page under the card does not scroll or take presses until
-//!   the card is closed.
+//!   the card is closed. The long-press only *observes* the press until it
+//!   fires (`TouchResponse::observe`), so a short tap on the trigger still
+//!   reaches an ancestor's `on_touch` (a tappable table row); once the hold
+//!   fires it takes the press over and the row hears `Cancelled`.
 //! - **Keyboard** — keyboard focus on the trigger (Tab onto the button it
 //!   wraps; `on_focus` on the wrapper, which hears its children) opens the
 //!   card at once: no open delay, since a focus is deliberate where a
@@ -451,8 +454,9 @@ pub fn HoverCard(props: HoverCardProps) -> Element {
             // Focus-within: the wrapper is not a tab stop; it hears the
             // focusable trigger it wraps.
             .on_focus(move |focused| focus_intent.focus_trigger(focused))
-            // Returns the recognizer's response so the press still reaches
-            // the trigger's own handler.
+            // The recognizer observes the press until it fires, so a short
+            // tap still reaches a tappable ancestor; once it fires it takes
+            // the press over.
             .on_touch(move |ev| lp_handler(ev));
         with_test_id!(wrapper, props.test_id).into_element()
     };

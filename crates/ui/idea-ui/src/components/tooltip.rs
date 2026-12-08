@@ -30,7 +30,11 @@
 //!   delay); it auto-dismisses after [`TooltipProps::dismiss_ms`] (the
 //!   recognizer reports the press start, not the release, so a timed
 //!   dismissal is the touch idiom). A long-press neither uses nor opens
-//!   the warm window.
+//!   the warm window. The recognizer only *observes* the press until it
+//!   fires (`TouchResponse::observe`), so a short tap on the trigger still
+//!   reaches an ancestor's `on_touch` — a Tooltip in a tappable table row
+//!   lets the row open on a tap. Once the hold fires the long-press takes
+//!   the press over, and the row hears `Cancelled` instead of its tap.
 //!
 //! The bubble itself is a styled `view` box holding the label text, rendered
 //! through the framework's `anchored_overlay` and anchored to the wrapper —
@@ -439,8 +443,9 @@ pub fn Tooltip(props: TooltipProps) -> Element {
         // Desktop/web: pointer enter → show (after the delay unless warm),
         // leave → hide. No-op on touch.
         .on_hover(move |entering| intent.hover(entering))
-        // Touch: long-press → show (auto-dismiss). Returns the recognizer's
-        // response so the press still bubbles for the trigger's own handler.
+        // Touch: long-press → show (auto-dismiss). The recognizer observes
+        // the press until it fires, so a short tap still reaches a tappable
+        // ancestor (a table row); once it fires it takes the press over.
         .on_touch(move |ev| lp_handler(ev))
         .into_element();
 

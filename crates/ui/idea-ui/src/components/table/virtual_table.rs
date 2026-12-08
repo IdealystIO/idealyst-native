@@ -1336,7 +1336,7 @@ fn head_cell(shared: &Rc<Shared>, col: usize) -> Element {
             Some(match press {
                 Some(press) => Rc::new(move |ev: &runtime_core::TouchEvent| {
                     let (d, p) = (drag(ev), press(ev));
-                    runtime_core::TouchResponse { consumed: d.consumed || p.consumed, claim: d.claim || p.claim }
+                    d.or(p)
                 }) as runtime_core::TouchHandler,
                 None => drag,
             })

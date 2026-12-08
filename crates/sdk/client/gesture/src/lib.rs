@@ -195,8 +195,7 @@ impl Inner {
         }
 
         let mut winners: Vec<usize> = Vec::new();
-        let mut consumed = false;
-        let mut claim = false;
+        let mut response = TouchResponse::IGNORED;
 
         for k in 0..self.order.len() {
             let idx = self.order[k];
@@ -208,8 +207,7 @@ impl Inner {
                 may_recognize: may,
             };
             let upd = self.slots[idx].rec.drive(ev, &ctx);
-            consumed |= upd.response.consumed;
-            claim |= upd.response.claim;
+            response = response.or(upd.response);
             self.record_outcome(idx, upd.state, &mut winners);
         }
 
@@ -222,7 +220,7 @@ impl Inner {
             }
         }
 
-        TouchResponse { consumed, claim }
+        response
     }
 
     /// Re-poll recognizers that signalled an off-stream state change

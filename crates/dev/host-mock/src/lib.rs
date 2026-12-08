@@ -89,7 +89,8 @@ use runtime_shared::styled_text::TextRun;
 use runtime_shared::{
     Action, BackendBatch, BatchOp, Color, Easing, FileDropHandler, HoverHandler,
     ImageErrorHandler, ImageLoadHandler, PageMetadata, Platform, SafeAreaSides, StateBits,
-    StyleRules, TokenEntry, Tokenized, TouchHandler, TouchId, VirtualizerCallbacks, WheelHandler,
+    StyleRules, TokenEntry, Tokenized, TouchEvent, TouchHandler, TouchId, TouchPhase, TouchPoint,
+    TouchResponse, VirtualizerCallbacks, WheelHandler,
 };
 use runtime_scene::{realize, Element, Host, Realized, Registry};
 use runtime_vocabulary::{caps, register_builtins};
@@ -207,6 +208,8 @@ pub struct Shared {
     /// Touch handlers installed via `InputOps::install_touch_handler`,
     /// with their target node.
     pub touch_handlers: RefCell<Vec<(Node, TouchHandler)>>,
+    /// Owner and observers of each touch [`Harness::touch`] dispatched.
+    pub touch_router: RefCell<runtime_shared::touch::router::TouchRouter<Node>>,
     /// Hover handlers installed via `InputOps::install_hover_handler`.
     pub hover_handlers: RefCell<Vec<(Node, HoverHandler)>>,
     /// Focus-within handlers installed via `InputOps::install_focus_handler`
@@ -343,6 +346,7 @@ impl Default for Shared {
             portal_dismissals: RefCell::new(Vec::new()),
             file_drop_handlers: RefCell::new(Vec::new()),
             touch_handlers: RefCell::new(Vec::new()),
+            touch_router: RefCell::new(Default::default()),
             hover_handlers: RefCell::new(Vec::new()),
             focus_within_handlers: RefCell::new(Vec::new()),
             wheel_handlers: RefCell::new(Vec::new()),
@@ -2297,12 +2301,79 @@ impl Harness {
         drop(std::mem::take(&mut *self.shared.portal_dismissals.borrow_mut()));
         drop(std::mem::take(&mut *self.shared.file_drop_handlers.borrow_mut()));
         drop(std::mem::take(&mut *self.shared.touch_handlers.borrow_mut()));
+        drop(std::mem::take(&mut *self.shared.touch_router.borrow_mut()));
         drop(std::mem::take(&mut *self.shared.hover_handlers.borrow_mut()));
         drop(std::mem::take(&mut *self.shared.focus_within_handlers.borrow_mut()));
         drop(std::mem::take(&mut *self.shared.wheel_handlers.borrow_mut()));
         drop(std::mem::take(&mut *self.shared.image_load_handlers.borrow_mut()));
         drop(std::mem::take(&mut *self.shared.image_error_handlers.borrow_mut()));
         drop(std::mem::take(&mut *self.shared.focus_handlers.borrow_mut()));
+    }
+
+    /// Deliver one phase of a single-finger touch that landed on `hit`, the
+    /// way every backend dispatches `on_touch`: a `Began` walks from `hit`
+    /// up through its ancestors, deepest first, until a handler consumes it;
+    /// observers below the owner hear every later event first and may take
+    /// the touch over (see `runtime_shared::touch::router`). A button,
+    /// pressable, link or toggle on the way swallows the press, as on every
+    /// real backend, so handlers above it never hear it. Every handler gets
+    /// the same point; the mock has no per-node origin.
+    pub fn touch(&self, hit: Node, phase: TouchPhase, at: TouchPoint, t_ms: u64) {
+        let id = TouchId(1);
+        let event = TouchEvent {
+            id,
+            phase,
+            position: at,
+            window_position: at,
+            timestamp_ns: t_ms * 1_000_000,
+            force: None,
+        };
+        let shared = self.shared.clone();
+        let deliver = move |node: Node, phase: TouchPhase| -> TouchResponse {
+            if shared.press_by_node.borrow().contains_key(&node) {
+                return TouchResponse::CONSUMED;
+            }
+            let handler = shared
+                .touch_handlers
+                .borrow()
+                .iter()
+                .find(|(n, _)| *n == node)
+                .map(|(_, h)| h.clone());
+            match handler {
+                Some(h) => h(&TouchEvent { phase, ..event }),
+                None => TouchResponse::IGNORED,
+            }
+        };
+        if phase == TouchPhase::Began {
+            let mut chain = Vec::new();
+            let mut cur = Some(hit);
+            while let Some(node) = cur {
+                let swallows = self.shared.press_by_node.borrow().contains_key(&node);
+                let listens = self.shared.touch_handlers.borrow().iter().any(|(n, _)| *n == node);
+                if swallows || listens {
+                    chain.push(node);
+                }
+                if swallows {
+                    break;
+                }
+                cur = self.shared.parent.borrow().get(&node).copied();
+            }
+            let mut router = std::mem::take(&mut *self.shared.touch_router.borrow_mut());
+            router.begin(id, chain, |n| deliver(*n, TouchPhase::Began));
+            *self.shared.touch_router.borrow_mut() = router;
+        } else {
+            let mut router = std::mem::take(&mut *self.shared.touch_router.borrow_mut());
+            router.route(id, phase, |n, p| deliver(*n, p));
+            *self.shared.touch_router.borrow_mut() = router;
+        }
+        self.flush();
+    }
+
+    /// A short press at `hit`: `Began`, then `Ended` 100 ms later.
+    pub fn tap_at(&self, hit: Node) {
+        let at = TouchPoint::new(4.0, 4.0);
+        self.touch(hit, TouchPhase::Began, at, 0);
+        self.touch(hit, TouchPhase::Ended, at, 100);
     }
 
     pub fn press_handler(&self, i: usize) -> Rc<dyn Fn()> {
