@@ -11,6 +11,23 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **A short tap on a Tooltip or HoverCard trigger reaches the row around it** (`runtime-shared`
+  major, `backend-web`, `backend-macos`, `backend-ios-mobile`, `backend-android-mobile`,
+  `backend-windows`, `render-wgpu`, `runtime-vocabulary` and `host-mock` minor, `idea-ui` and
+  `gesture` patch). A handler can now watch a press without owning it: `TouchResponse` has an
+  `observe` flag (`TouchResponse::OBSERVED`). An unconsumed `Began` with it makes the view an
+  observer. An observer hears each later phase before the owner above it, and takes the press
+  over by consuming a `Moved` or `Ended`, after which the owner and the other observers hear
+  `Cancelled` instead. `LongPressRecognizer` observes until it fires and then consumes. Before,
+  it consumed `Began`, so the long-press on a Tooltip or HoverCard trigger owned every press, and
+  a short tap never reached a tappable table row around it. Buttons, links, pressables and
+  toggles still swallow an ancestor's tap; tap and pan are unchanged. Every backend routes the
+  rule, and the robot's `click` and held presses do too. `runtime_shared::touch::router::TouchRouter`
+  is the rule as data, for backends that walk the chain themselves. **Breaking:** a
+  `TouchResponse { consumed, claim }` struct literal no longer compiles. Use the constants, or
+  `a.or(b)` to merge two replies. Linux has no touch ownership at all (every `on_touch` widget
+  hears every press), so a long-press there doesn't cancel the row.
+
 - **Maps and canvas apps on web build without the wasm-bindgen CLI** (`maps-web` major,
   `canvas-native` major, `maps` minor, `canvas-vello` patch, `web-glue` patch). `maps-web` no
   longer has the deprecated `build_map_iframe -> web_sys::Element` or a web-sys dependency; use

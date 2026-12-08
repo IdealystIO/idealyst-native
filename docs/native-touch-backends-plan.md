@@ -40,6 +40,16 @@ whose payload has `on_touch: Some(_)`, after node creation. The backend's job:
    - `claim: true` → invoke `claim_touch(node, id)` to suppress
      competing native consumers (parent scroll views, system
      gestures).
+   - `observe: true` on an unconsumed `Began` → the view *observes*
+     the touch: it hears every later phase before the owner above
+     it, and takes the touch over by consuming a `Moved` or `Ended`
+     (the owner and the other observers then hear `Cancelled`). The
+     rule is `runtime_shared::touch::router::TouchRouter`; iOS keeps a
+     per-touch record of owner and observers (`TOUCH_PRESSES` in
+     `touch.rs`) because UIKit's `super` climb already delivers
+     deepest-first, and Android routes observers from the window
+     callback (`RustTouchObservers.kt`), because a view that doesn't
+     take the down is no touch target.
 
 `claim_touch` is dispatched by the framework (or by the backend's own
 inline path on web) when a handler returns `claim: true`. The
@@ -238,7 +248,7 @@ external fun nativeInvokeTouch(
     winX: Float, winY: Float,
     timestampNs: Long,
     force: Float, hasForce: Boolean,
-): Int  // packed: bit 0 = consumed, bit 1 = claim
+): Int  // packed: bit 0 = consumed, bit 1 = claim, bit 2 = observe
 ```
 
 Rust side derefs `handlerPtr` (which was `Box::into_raw(boxed
