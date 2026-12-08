@@ -173,6 +173,10 @@ async fn build_render_fn(ev: OnReadyEvent, props: Rc<CanvasProps>) -> RenderFn<C
         // Degrade to a no-op rather than panic in an async task.
         None => return Box::new(|_| {}),
     };
+    // HYBRID-BRIDGE: wgpu — canvas-native's Canvas2D rasterizer and capture
+    // take web-glue canvases (that crate links no wasm-bindgen), so the
+    // web-sys canvas crosses into the glue slab once, here.
+    let canvas: web_glue::dom::HtmlCanvasElement = web_glue::bridge::from_bindgen(canvas.as_ref());
 
     if force_canvas2d() {
         marker("canvas-vello: Canvas2D forced (__IDEALYST_FORCE_CANVAS2D set)");

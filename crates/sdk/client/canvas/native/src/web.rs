@@ -10,13 +10,11 @@
 //! Every DOM and Canvas2D call goes through web-glue ([`crate::web_ctx`]).
 //! A texture layer's and the self-capture's `native_source` is a
 //! `web_glue::dom::MediaStream`, the type every media producer publishes and
-//! every consumer downcasts. One thing still crosses to web-sys, at the
-//! crate's seam only (`HYBRID-BRIDGE: wgpu`), and only with the
-//! `web-sys-canvas` feature: the public entry points `make_2d_rasterizer` /
-//! `publish_capture_stream` take a `web_sys::HtmlCanvasElement`, because
-//! `canvas-vello` (on wgpu, hence wasm-bindgen — hybrid mode) calls them with
-//! one, so the element crosses in with `web_glue::bridge`. Without the
-//! feature the crate links no wasm-bindgen and its apps build in own mode.
+//! every consumer downcasts. The public entry points `make_2d_rasterizer` /
+//! `publish_capture_stream` take a `web_glue::dom::HtmlCanvasElement` too, so
+//! this crate links no wasm-bindgen and its apps build in own mode.
+//! `canvas-vello` (on wgpu, hence wasm-bindgen) holds a web-sys canvas and
+//! crosses it into web-glue at its own call sites (`HYBRID-BRIDGE: wgpu`).
 //!
 //! [`Scene`]: canvas_core::Scene
 
@@ -61,10 +59,6 @@ impl Drop for ObserverGuard {
 /// its first context type on the web). Output is identical to the native-on-web
 /// path (CLAUDE.md §7).
 ///
-/// Takes a `web_sys::HtmlCanvasElement` because that is what `canvas-vello`
-/// holds; the element crosses into web-glue once, here (HYBRID-BRIDGE:
-/// wgpu).
-///
 /// **The scene must already be placed.** Texture layers (`props.layers`) are
 /// drawn ONLY where the scene carries a `DrawOp::Texture { index }` op; the
 /// rasterizer never appends them after the scene. A scene from
@@ -72,18 +66,7 @@ impl Drop for ObserverGuard {
 /// run [`canvas_core::place_textures`]). A raw [`Scene`] built any other way
 /// must go through `place_textures(scene, props.layers.len())` first, or every
 /// layer it never placed is silently not drawn.
-#[cfg(feature = "web-sys-canvas")]
 pub fn make_2d_rasterizer(
-    canvas: web_sys::HtmlCanvasElement,
-    props: &Rc<CanvasProps>,
-) -> Box<dyn FnMut(&Scene)> {
-    // HYBRID-BRIDGE: wgpu — canvas-vello's web-sys canvas into the glue slab.
-    rasterizer_2d(web_glue::bridge::from_bindgen(canvas.as_ref()), props)
-}
-
-/// [`make_2d_rasterizer`] on a web-glue canvas — what this crate's own
-/// handler calls (its `<canvas>` never exists as a web-sys value).
-pub(crate) fn rasterizer_2d(
     canvas: HtmlCanvasElement,
     props: &Rc<CanvasProps>,
 ) -> Box<dyn FnMut(&Scene)> {
@@ -100,7 +83,7 @@ pub(crate) fn rasterizer_2d(
     let layers = props.layers.clone();
     let layer_videos: Rc<RefCell<Vec<LayerVideo>>> = Rc::new(RefCell::new(Vec::new()));
 
-    let capture = capture_stream_of(&canvas, props);
+    let capture = publish_capture_stream(&canvas, props);
 
     Box::new(move |scene: &Scene| {
         // Textures composite where the scene places them (`DrawOp::Texture`);
@@ -136,22 +119,8 @@ pub(crate) fn rasterizer_2d(
 /// at full speed. Driving `requestFrame()` per present pins one captured frame to
 /// each render (paced by [`CaptureFrameDriver`]). The returned driver is `None`
 /// when there's no capture sink; otherwise the caller MUST `tick()` it each frame.
-///
-/// Takes a `web_sys::HtmlCanvasElement` because that is what `canvas-vello`
-/// holds; the element crosses into web-glue once, here (HYBRID-BRIDGE:
-/// wgpu).
-#[cfg(feature = "web-sys-canvas")]
 #[must_use]
-pub fn publish_capture_stream(
-    canvas: &web_sys::HtmlCanvasElement,
-    props: &CanvasProps,
-) -> Option<CaptureFrameDriver> {
-    // HYBRID-BRIDGE: wgpu — canvas-vello's web-sys canvas into the glue slab.
-    capture_stream_of(&web_glue::bridge::from_bindgen(canvas.as_ref()), props)
-}
-
-/// [`publish_capture_stream`] on a web-glue canvas.
-fn capture_stream_of(canvas: &HtmlCanvasElement, props: &CanvasProps) -> Option<CaptureFrameDriver> {
+pub fn publish_capture_stream(canvas: &HtmlCanvasElement, props: &CanvasProps) -> Option<CaptureFrameDriver> {
     let capture = props.capture.as_ref()?;
     let (stream, track) = capture_stream(canvas)?;
     // Consumers (media-writer, media-stream's screenshot, video) downcast

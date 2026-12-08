@@ -104,11 +104,13 @@ libc = "0.2"
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 vello = "0.9"
 wgpu = { version = "29", default-features = false, features = ["webgpu", "wgsl"] }
-canvas-native = { path = "../native", default-features = false, features = ["web-sys-canvas"], version = "11.0.0", registry = "idealyst" }
+canvas-native = { path = "../native", default-features = false, version = "11.0.0", registry = "idealyst" }
 # A texture layer's native source is a `web_glue::dom::MediaStream` (what the
 # media SDKs publish). HYBRID-BRIDGE: wgpu — the layer `<video>` is a web-sys
 # element for wgpu's `ExternalImageSource`, so the stream crosses to
-# wasm-bindgen once per attach (`web_layer::LayerSlot::ensure_stream`).
+# wasm-bindgen once per attach (`web_layer::LayerSlot::ensure_stream`); and
+# the graphics canvas crosses into web-glue for canvas-native's Canvas2D
+# fallback and capture (`render_web::build_render_fn`).
 web-glue = { workspace = true, features = ["wasm-bindgen-bridge"] }
 wasm-bindgen = "0.2"
 web-sys = { version = "0.3", features = [

@@ -23,7 +23,7 @@ use runtime_scene::{Element, MountCx};
 use web_glue::dom::{HtmlCanvasElement, ResizeObserver};
 use web_glue::{Closure, JsCast};
 
-use crate::web::{rasterizer_2d, ObserverGuard};
+use crate::web::{make_2d_rasterizer, ObserverGuard};
 
 pub(crate) fn mount_canvas(
     cx: &mut MountCx<'_, WebBackend>,
@@ -49,7 +49,7 @@ pub(crate) fn mount_canvas(
     // Per-frame rasterizer (2d ctx + texture layers + captureStream) —
     // the shared function `canvas-vello` also uses as its Canvas2D
     // fallback, so both paths produce identical output.
-    let rasterize = Rc::new(RefCell::new(rasterizer_2d(canvas.clone(), &prim.props)));
+    let rasterize = Rc::new(RefCell::new(make_2d_rasterizer(canvas.clone(), &prim.props)));
 
     // The observer learns the laid-out CSS box: report it (the painter reads
     // it as `Scene::size`, and a change re-runs the paint effect) and replay

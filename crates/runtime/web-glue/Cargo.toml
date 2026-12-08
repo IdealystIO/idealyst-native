@@ -23,9 +23,9 @@ description = "Framework-owned wasm <-> JS bindings: handles, strings, callbacks
 [features]
 # HYBRID-BRIDGE: `web_glue::bridge`, the crossing between web-glue handles
 # and wasm-bindgen values for a page that links both. It carries only
-# wgpu's crossings: canvas-native's
-# web-sys-typed entry points for canvas-vello, and canvas-vello's
-# texture-layer stream into its web-sys `<video>`. See `src/bridge.rs`.
+# wgpu's crossings, all in canvas-vello: its graphics canvas into
+# canvas-native's Canvas2D fallback, and its texture-layer stream into its
+# web-sys `<video>`. See `src/bridge.rs`.
 # Own-mode builds never enable it, so their graph stays free of wasm-bindgen.
 wasm-bindgen-bridge = ["dep:wasm-bindgen"]
 

@@ -41,10 +41,10 @@ mod web_scene;
 // calls these as its WebGPU-unavailable fallback (renders into the graphics
 // primitive's own `<canvas>`, same output as this crate's standalone handler)
 // and for self-capture on its GPU path (captureStream works on any canvas).
-// Behind `web-sys-canvas`: they take web-sys canvases, and linking web-sys
-// would make every canvas app a hybrid (wasm-bindgen) build.
-#[cfg(all(target_arch = "wasm32", feature = "web-sys-canvas"))]
-pub use web::{make_2d_rasterizer, publish_capture_stream};
+// They take web-glue canvases, so the crate links no wasm-bindgen;
+// canvas-vello crosses its web-sys canvas in at the call site.
+#[cfg(target_arch = "wasm32")]
+pub use web::{make_2d_rasterizer, publish_capture_stream, CaptureFrameDriver};
 
 // Shared CoreGraphics painter for the Apple platforms (iOS + macOS).
 // The Scene→CGContext op-replay is platform-identical; only context

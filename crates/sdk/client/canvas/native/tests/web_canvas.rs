@@ -308,20 +308,17 @@ async fn the_painter_sees_the_laid_out_canvas_size() {
     backend_web::newcore::stop();
 }
 
-/// canvas-vello's entry point: `make_2d_rasterizer` takes a
-/// `web_sys::HtmlCanvasElement` and must draw into that very element.
-/// (`--features web-sys-canvas`, which canvas-vello enables.)
-#[cfg(feature = "web-sys-canvas")]
+/// canvas-vello's fallback entry point: the public `make_2d_rasterizer`
+/// draws into the very `<canvas>` it is handed (a web-glue element; vello
+/// crosses its web-sys canvas in at its own call site).
 #[wasm_bindgen_test]
-fn public_rasterizer_draws_into_a_web_sys_canvas() {
+fn public_rasterizer_draws_into_the_given_canvas() {
     let doc = window().unwrap().document().unwrap();
     let el: HtmlCanvasElement = doc.create_element("canvas").unwrap().dyn_into().unwrap();
     el.set_attribute("style", "width: 20px; height: 20px").unwrap();
     doc.body().unwrap().append_child(&el).unwrap();
-    let web_sys_canvas: web_sys::HtmlCanvasElement =
-        wasm_bindgen::JsCast::unchecked_into(web_glue::bridge::to_bindgen(&el));
     let props = Rc::new(CanvasProps::default());
-    let mut raster = canvas_native::make_2d_rasterizer(web_sys_canvas, &props);
+    let mut raster = canvas_native::make_2d_rasterizer(el.clone(), &props);
     let mut scene = canvas_core::Scene::new();
     scene.fill_path(Path::rect(0.0, 0.0, 20.0, 20.0), RED);
     raster(&scene);
