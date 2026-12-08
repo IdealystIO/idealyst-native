@@ -1,40 +1,12 @@
 //! Breakpoint overlays must RE-APPLY when the viewport crosses a
 //! breakpoint, on backends that don't handle style variants natively.
 //!
-//! # THESE TESTS ARE `#[ignore]`d — THEY PIN A KNOWN, UNFIXED GAP
-//!
-//! Responsive resize does not work on ANY runtime-v2 native backend, and
-//! cannot until the viewport signal is migrated to `runtime-world`.
-//!
-//! `__bp_*` overlays are static styling. Web receives every overlay and
-//! lets `@media` switch between them, so resizing re-pins for free. Every
-//! other backend — GTK, Win32, terminal, CPU, the GPU hosts — resolves via
-//! `with_active_responsive`, which reads `current_breakpoint()` and BAKES
-//! the winner into the node's rules at apply time. Re-applying therefore
-//! requires the node to be subscribed to the viewport.
-//!
-//! It cannot be. `viewport.rs` holds
-//! `static VIEWPORT: OnceCell<Signal<ViewportSize>>` where `Signal` is
-//! `crate::reactive::Signal` — the LEGACY thread-local arena. v2 effects
-//! live in `runtime-world`. A `runtime_world::effect` reading
-//! `viewport_size().get()` registers no dependency at all, so no amount of
-//! wrapping the style resolution in an effect will help.
-//!
-//! Measured, not assumed: an effect reading the raw viewport signal fired
-//! once and never again across `set_viewport_size` + `world.flush()`, while
-//! the identical effect over an ordinary `runtime_world::signal` re-ran
-//! correctly. Same result reading `current_breakpoint()`, and same result
-//! with the signal created inside `world.enter(...)` — so it is the arena,
-//! not scope or world affinity.
-//!
-//! What DOES work today (and is fixed): boot-time correctness. host-gtk
-//! seeds the viewport before the first style pass, so a window that opens
-//! wide pins its sidebar and one that opens narrow collapses it. Only
-//! CROSSING a breakpoint after boot is dead.
-//!
-//! Un-ignore these once `VIEWPORT` is a `runtime_world` signal; the second
-//! half of the fix is to resolve the non-native branch of
-//! `apply_sheet` inside an effect so the subscription exists.
+//! Web receives every `__bp_*` overlay and lets `@media` switch between
+//! them. Every other backend resolves via `with_active_responsive`, which
+//! BAKES the winning overlay into the node's rules at apply time, so a
+//! responsive node re-applies from an effect subscribed to the per-world
+//! viewport ctx (`apply_sheet`). That effect belongs to the node: it must
+//! die with the node's scope.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -175,4 +147,44 @@ fn plain_node_does_not_restyle_on_viewport_change() {
     );
 
     drop(realized);
+}
+
+/// Regression: the theme cohort re-applies a static sheet from its own
+/// driver, which lives for the whole mount, and each re-apply of a
+/// responsive sheet created another viewport effect owned by that
+/// driver. Those effects outlived the node: after any navigation the
+/// next resize restyled the discarded screen's nodes (on the GPU backend,
+/// a panic writing to a freed layout node). A theme swap re-applies the
+/// node once; only the node's own effect follows the viewport, and it
+/// goes with the node.
+#[test]
+fn regression_theme_swap_left_a_responsive_style_running_after_unmount() {
+    use runtime_shared::{Color, TokenEntry, TokenValue};
+    let tokens = |v: &str| vec![TokenEntry { name: "color-text", value: TokenValue::Color(Color(v.into())) }];
+    let h = Harness::new();
+    h.shared.handles_states_natively.set(false);
+    h.world.enter(|| {
+        runtime_vocabulary::glue::install_tokens(&tokens("#111111"));
+        runtime_vocabulary::viewport::viewport_ctx().set(ViewportSize::new(400.0, 800.0))
+    });
+    h.world.flush();
+    let applied = capture(&h);
+    let realized = h.mount(responsive_view());
+
+    h.world.enter(|| runtime_vocabulary::glue::update_tokens(&tokens("#eeeeee")));
+    h.world.flush();
+    let before = applied.borrow().len();
+    h.world.enter(|| runtime_vocabulary::viewport::viewport_ctx().set(ViewportSize::new(1200.0, 800.0)));
+    h.world.flush();
+    assert_eq!(
+        applied.borrow().len(),
+        before + 1,
+        "crossing a breakpoint re-applies the node once, not once per theme swap it has seen"
+    );
+
+    drop(realized);
+    let before = applied.borrow().len();
+    h.world.enter(|| runtime_vocabulary::viewport::viewport_ctx().set(ViewportSize::new(400.0, 800.0)));
+    h.world.flush();
+    assert_eq!(applied.borrow().len(), before, "an unmounted node is never restyled");
 }

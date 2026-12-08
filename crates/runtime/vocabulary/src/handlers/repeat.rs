@@ -473,6 +473,9 @@ fn register_static_cohort_batch<H: StyleServices>(
                 &ctx_for_cohort,
                 // Batched rows register no robot element: nothing reads it.
                 &crate::style_attach::style_mirror::Record::default(),
+                // A re-apply from the cohort's driver: no effect of its
+                // own (see `apply_sheet`).
+                false,
             );
         }
     }));

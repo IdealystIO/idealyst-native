@@ -1165,7 +1165,7 @@ fn attach_sheet_static<H: StyleServices>(
     // run, minus the effect). No container ancestor tracking on the new
     // core yet, so container overlays resolve at width 0 (module docs).
     let style_rec = style_mirror::current();
-    apply_sheet(backend, node, &app, handles_states_natively, &ctx, &style_rec);
+    apply_sheet(backend, node, &app, handles_states_natively, &ctx, &style_rec, true);
 
     // Enroll in the per-world cohort: ONE shared driver re-applies on
     // theme change instead of N per-node effects (`theme_cohort`
@@ -1184,6 +1184,7 @@ fn attach_sheet_static<H: StyleServices>(
             handles_states_natively,
             &ctx_for_cohort,
             &style_rec,
+            false,
         );
     }));
 
@@ -1591,8 +1592,15 @@ fn attach_sheet_dynamic<H: StyleServices>(
 }
 
 /// Resolve + apply one sheet application, shared by the mount-time apply
-/// and the cohort
-/// reapply closure.
+/// and the cohort reapply closure.
+///
+/// `follow_viewport` is true only for the mount-time apply, which runs
+/// under the node's own scope: a responsive sheet then subscribes to the
+/// viewport from an effect that scope owns. The cohort re-applies from
+/// its driver, which lives for the whole mount; an effect created there
+/// would be the driver's, outlive the node, and be one more on every
+/// theme swap. The cohort's apply resolves against the current viewport
+/// once.
 pub(crate) fn apply_sheet<H: StyleServices>(
     backend: &Rc<RefCell<H>>,
     node: &H::Node,
@@ -1600,6 +1608,7 @@ pub(crate) fn apply_sheet<H: StyleServices>(
     handles_states_natively: bool,
     ctx: &theme::ThemeCtx,
     style_rec: &style_mirror::Record,
+    follow_viewport: bool,
 ) {
     // Registration fast path (bulk-create hot spot): only pay the
     // sweep/flush prologue when the sheet is genuinely unregistered —
@@ -1626,10 +1635,14 @@ pub(crate) fn apply_sheet<H: StyleServices>(
             fill_default_text_font(resolve_style(&with_active_responsive(app.clone(), 0.0)), font)
         };
 
-        if app.sheet.breakpoint_axes().is_empty() {
-            // No breakpoint blocks — resolve once and subscribe to nothing,
-            // keeping the common node off the reactive graph entirely.
-            let resolved = resolve_now(app, default_font);
+        if app.sheet.breakpoint_axes().is_empty() || !follow_viewport {
+            // No breakpoint blocks (or a cohort re-apply) — resolve once
+            // and subscribe to nothing, keeping the common node off the
+            // reactive graph entirely. Untracked: the cohort runs this
+            // inside its driver, and a tracked viewport read there would
+            // subscribe the driver, re-applying the whole cohort on every
+            // breakpoint change on top of each node's own effect.
+            let resolved = runtime_world::untrack(|| resolve_now(app, default_font));
             backend.borrow_mut().apply_style(node, &resolved);
             style_rec.record(&resolved);
         } else {
