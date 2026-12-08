@@ -309,6 +309,9 @@ pub struct TextStore {
     /// which is what cosmic-text aligns each line within. See
     /// [`TextStore::sync_text_area_widths`].
     text_areas: HashSet<LayoutNode>,
+    /// Nodes whose size comes from a text measure (text, button labels).
+    /// See [`TextStore::shape_to_laid_out_widths`].
+    flowed: HashSet<LayoutNode>,
     /// Families [`fill_family_weights`] has already run for.
     weight_filled: HashSet<String>,
 }
@@ -318,6 +321,7 @@ impl TextStore {
         Self {
             buffers: HashMap::new(),
             text_areas: HashSet::new(),
+            flowed: HashSet::new(),
             weight_filled: HashSet::new(),
         }
     }
@@ -558,6 +562,41 @@ impl TextStore {
     pub fn remove(&mut self, id: LayoutNode) {
         self.buffers.remove(&id);
         self.text_areas.remove(&id);
+        self.flowed.remove(&id);
+    }
+
+    /// Mark `id`'s buffer as one a text measure sizes, so
+    /// [`Self::shape_to_laid_out_widths`] wraps it at its laid-out width.
+    pub fn mark_flowed(&mut self, id: LayoutNode) {
+        self.flowed.insert(id);
+    }
+
+    /// Shape each measured buffer at the width its node was laid out to.
+    ///
+    /// The measure closure shapes the buffer at whatever width it is
+    /// asked about, but the layout tree caches each answer per width, so
+    /// a width it has seen before is answered without reshaping. The
+    /// buffer is then left at the last width the tree *missed* on (a
+    /// narrower probe, or the width before a resize), not the one the
+    /// node settled on: "Browse components" laid out 146px wide but
+    /// drawn wrapped at a narrower probe, its second word cut off below
+    /// the box. Laid-out widths exist only once layout has run, so the
+    /// renderer calls this after its layout pass and before it draws.
+    /// `width_of` gives a node's content width; `None` or a width of 0
+    /// (a node not laid out, or collapsed) leaves the buffer as it is.
+    pub fn shape_to_laid_out_widths(
+        &mut self,
+        font_system: &mut FontSystem,
+        width_of: impl Fn(LayoutNode) -> Option<f32>,
+    ) {
+        for id in &self.flowed {
+            let Some(entry) = self.buffers.get_mut(id) else { continue };
+            let Some(width) = width_of(*id).filter(|w| *w > 0.0) else { continue };
+            if entry.buffer.size().0 != Some(width) {
+                entry.buffer.set_size(font_system, Some(width), None);
+                entry.buffer.shape_until_scroll(font_system, false);
+            }
+        }
     }
 
     /// Re-shape `id`'s buffer against a width constraint and return

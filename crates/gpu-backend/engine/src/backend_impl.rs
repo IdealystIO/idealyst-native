@@ -291,6 +291,16 @@ impl WgpuBackend {
         self.roots.last().cloned()
     }
 
+    /// Shape every text and button label at the content width layout
+    /// gave its node (see [`TextStore::shape_to_laid_out_widths`]). Call
+    /// after the frame's layout pass, before drawing.
+    pub fn shape_text_to_layout(&self) {
+        let layout = &self.layout;
+        self.text.borrow_mut().shape_to_laid_out_widths(&mut self.font_system.borrow_mut(), |id| {
+            Some(layout.content_box_of(id).width)
+        });
+    }
+
     /// Drop transient per-tree state — presence tweens, animator,
     /// sticky registry — so a subsequent mount into the same backend
     /// doesn't carry stale references into the new tree. For a host
@@ -326,6 +336,7 @@ impl WgpuBackend {
     /// `Weak`s to the shared text + font_system stores so the
     /// closure can outlive the backend without dangling.
     fn install_text_measure(&mut self, id: LayoutNode) {
+        self.text.borrow_mut().mark_flowed(id);
         let text_weak: Weak<RefCell<TextStore>> = Rc::downgrade(&self.text);
         let fs_weak: Weak<RefCell<FontSystem>> = Rc::downgrade(&self.font_system);
         // A text measure: the tree keeps its answer per wrap width, so the
@@ -2910,6 +2921,34 @@ mod a11y_tests {
              (faces before={before}, after={after}); otherwise headless \
              screenshots render registered weights with a fallback font"
         );
+    }
+
+    /// Regression: a label drew wrapped at a width it wasn't laid out
+    /// to, so "Browse components" showed only "Browse". The layout tree
+    /// answers a width it has measured before from its cache, without
+    /// calling the measure that reshapes the buffer, so after laying out
+    /// at 400, then 40, then 400 again the buffer was still wrapped at 40
+    /// while the frame was one 400-wide line. Drawing reshapes each
+    /// label at the width it was laid out to.
+    #[test]
+    fn regression_gpu_label_drew_wrapped_at_a_cached_width() {
+        let mut b = make_backend();
+        let root = b.create_view_impl(&Default::default());
+        let label = b.create_text_impl("Browse components", &AccessibilityProps::default());
+        let (root_layout, layout) = (root.borrow().layout, label.borrow().layout);
+        let mut parent = root.clone();
+        b.insert_impl(&mut parent, label.clone());
+        let lines = |b: &WgpuBackend| b.text.borrow().buffers[&layout].buffer.layout_runs().count();
+
+        b.layout.compute(root_layout, 400.0, 100.0);
+        b.layout.compute(root_layout, 40.0, 100.0);
+        b.layout.compute(root_layout, 400.0, 100.0);
+        let frame = b.layout.frame_of(layout);
+        assert!(frame.height < 30.0, "laid out as one line, got {frame:?}");
+        assert!(lines(&b) > 1, "the cached width left the buffer wrapped at 40");
+
+        b.shape_text_to_layout();
+        assert_eq!(lines(&b), 1, "shaped at the laid-out width, the label is one line");
     }
 
     /// `size_dyn` was ignored after creation: the spinner kept its first

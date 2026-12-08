@@ -449,6 +449,7 @@ impl Renderer {
                 &mut backend_ref.sticky_registry,
                 &backend_ref.layout,
             );
+            backend_ref.shape_text_to_layout();
         }
 
         // Hold the immutable borrows for the rest of the frame.
@@ -1704,40 +1705,20 @@ fn walk<'a>(
                             color[3] *= v.text_alpha_factor;
                         }
                     }
-                    // Center the label within the button's frame.
-                    // Taffy gives us the outer frame (content +
-                    // padding); the buffer was shaped to the
-                    // text's intrinsic width, so we offset by the
-                    // remaining slack on each axis. For `Text` we
-                    // leave the buffer at the frame origin — the
-                    // glyphon buffer is already sized to the
-                    // measured wrap width, and centering plain
-                    // text would diverge from `Text`'s default
-                    // top-left flow.
+                    // A button centers its label in its frame: the label
+                    // is shaped left-aligned at the content width, so it
+                    // is offset by the slack on each axis. Text draws at
+                    // its content box (inside padding); its buffer is
+                    // shaped at that width with `text_align` on each
+                    // line (`shape_text_to_layout`), so cosmic-text has
+                    // already placed a centered or right-aligned line
+                    // and no offset is added here.
                     let (text_x, text_y) = if matches!(data.kind, NodeKind::Button { .. }) {
                         let (tw, th) = measured_buffer_size(&entry.buffer);
                         (x + ((w - tw) * 0.5).max(0.0), y + ((h - th) * 0.5).max(0.0))
                     } else {
-                        // Apply `text_align` from the resolved
-                        // stylesheet. The buffer was shaped to its
-                        // intrinsic width (no wrap), so centering
-                        // means offsetting the buffer by half the
-                        // slack between the frame width and the
-                        // measured text width. `Justify` falls back
-                        // to `Left` — glyphon doesn't expose a
-                        // straightforward justify axis.
-                        use runtime_shared::TextAlign;
-                        match r.text_align {
-                            TextAlign::Left | TextAlign::Justify => (x, y),
-                            TextAlign::Center => {
-                                let (tw, _) = measured_buffer_size(&entry.buffer);
-                                (x + ((w - tw) * 0.5).max(0.0), y)
-                            }
-                            TextAlign::Right => {
-                                let (tw, _) = measured_buffer_size(&entry.buffer);
-                                (x + (w - tw).max(0.0), y)
-                            }
-                        }
+                        let content = backend.layout.content_box_of(data.layout);
+                        (x + content.x, y + content.y)
                     };
                     let tb = intersect_rect((x, y, w, h), clip);
                     // Run background chips for rich (styled-runs) text:

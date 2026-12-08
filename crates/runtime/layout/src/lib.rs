@@ -3255,6 +3255,28 @@ impl LayoutTree {
         }
     }
 
+    /// `node`'s content box, in its own coordinates: `x`/`y` are its
+    /// left and top padding (plus Taffy border, which stays zero: a
+    /// border paints over the box rather than taking layout space),
+    /// `width`/`height` what is left of the frame inside them. A backend that draws content itself (text
+    /// on the GPU backend) wraps and places it in this box. A contents
+    /// node has no box of its own: its content box is its frame.
+    pub fn content_box_of(&self, node: LayoutNode) -> Frame {
+        if self.contents.contains(&node.0) {
+            let f = self.frame_of(node);
+            return Frame { x: 0.0, y: 0.0, width: f.width, height: f.height };
+        }
+        let l = self.tree.layout(node.0).copied().unwrap_or_default();
+        let (left, top) = (l.border.left + l.padding.left, l.border.top + l.padding.top);
+        let (right, bottom) = (l.border.right + l.padding.right, l.border.bottom + l.padding.bottom);
+        Frame {
+            x: left,
+            y: top,
+            width: (l.size.width - left - right).max(0.0),
+            height: (l.size.height - top - bottom).max(0.0),
+        }
+    }
+
     /// Where `node`'s layout parent's border box sits inside the box
     /// Taffy positioned `node` against, when those differ; `(0, 0)`
     /// otherwise.
@@ -3766,6 +3788,30 @@ mod tests {
         assert_eq!((f.x, f.y), (88.0, 32.0), "a relative box is offset by its insets");
     }
 
+
+    /// The content box is the frame less padding on each side, placed at
+    /// the top-left inset.
+    #[test]
+    fn content_box_of_insets_the_frame_by_border_and_padding() {
+        let mut t = LayoutTree::new();
+        let root = t.new_node();
+        let px = |v| Some(Tokenized::Literal(FwLength::Px(v)));
+        t.set_style(
+            root,
+            &StyleRules {
+                width: px(200.0),
+                height: px(100.0),
+                padding_left: px(10.0),
+                padding_right: px(6.0),
+                padding_top: px(4.0),
+                padding_bottom: px(2.0),
+                ..Default::default()
+            },
+        );
+        t.compute(root, 400.0, 400.0);
+        let c = t.content_box_of(root);
+        assert_eq!((c.x, c.y, c.width, c.height), (10.0, 4.0, 200.0 - 16.0, 100.0 - 6.0));
+    }
 
     /// REGRESSION: a paint-only restyle (a row's hover tint, a tone)
     /// dirtied the node's layout. `set_style` reported "no layout change"
