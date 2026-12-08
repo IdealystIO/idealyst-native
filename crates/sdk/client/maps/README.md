@@ -13,8 +13,9 @@ primitive pattern (contrast `webview`, which is one `cfg`-gated crate):
   no backend code, no FFI. Both the umbrella and the leaves depend on
   it without forming a cycle.
 - **`maps`** (this crate) — the author-facing facade: the `MapView`
-  constructor plus a `cfg`-routed `register` that installs exactly one
-  scene handler per target.
+  constructor plus one generic `register` that type-dispatches on the
+  registry and installs the leaf's handler for that backend (the
+  placeholder elsewhere).
 - **`maps-web` / `maps-ios`** (future `maps-android`) — per-backend leaf
   crates holding the actual FFI / native-SDK node builder against a
   concrete backend type.
@@ -26,9 +27,10 @@ heavy disjoint transitive deps. Otherwise prefer the single-crate
 ```rust,ignore
 use maps::{MapView, MapViewProps};
 
-// App bootstrap — one line per third-party SDK. Cargo routes
-// `register` to the right leaf for the build target:
-backend_web::newcore::start_in("#app", maps::register, app);
+// App bootstrap — one line per third-party SDK. `register` is generic,
+// so it is also the app's `register_scene_extensions` under `entry!`
+// (see `examples/maps-demo`):
+pub use maps::register as register_scene_extensions;
 
 // Inside a `ui!` block. `MapView` is a third-party primitive (a payload
 // with a registered handler), so it's interpolated as an expression:
@@ -60,8 +62,8 @@ leaves). The *mechanism* differs per platform:
 concrete backend crate, then exposes a node builder
 `pub fn build_map_view(&Rc<MapViewProps>, &mut <Backend>) -> <Node>`.
 Add a `[target.'cfg(...)'.dependencies]` line in this crate's
-`Cargo.toml` and a matching `#[cfg(...)] pub fn register(registry: &mut
-Registry<<Backend>>)` arm in `src/lib.rs` that calls the builder then
+`Cargo.toml` and a matching `#[cfg(...)]` downcast arm in `register`
+(`src/lib.rs`) that installs a mount handler calling the builder then
 `finish_mount`. App code keeps passing `maps::register` unchanged.
 
 ## Platform notes

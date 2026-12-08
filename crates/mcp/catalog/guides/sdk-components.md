@@ -114,9 +114,12 @@ names, so don't invent variants.
 | `defer(registry)` | the app's `register_scene_extensions`, at boot | Declares the kind late-bound; installs nothing |
 | `register_from_chunk()` | inside a `#[component(lazy)]` body | Installs the handler when the chunk lands |
 
-Backend-concrete variants keep the **same name** under `cfg` — most SDKs have a
-generic `register<H>` for native and a `register(&mut Registry<WebBackend>)` for
-wasm. That's the convention, not an exception.
+Make `register` **one generic fn**, `register<H>(registry: &mut Registry<H>)`,
+on every target, and pick the backend inside it (below). An app's
+`register_scene_extensions` under `idealyst::entry!` is generic over the host,
+so a backend-concrete `register(&mut Registry<WebBackend>)` can't be called from
+it, or re-exported as it (`pub use my_sdk::register as
+register_scene_extensions;`).
 
 Two things not to do:
 
@@ -136,6 +139,14 @@ do it — `target_os = "ios"` is also true for a host-side SSR render inside an
 iOS build graph. Dispatch on the registry's concrete type instead:
 
 ```rust
+#[cfg(target_arch = "wasm32")]
+{
+    let any: &mut dyn Any = registry;
+    if let Some(reg) = any.downcast_mut::<Registry<backend_web::WebBackend>>() {
+        reg.register::<MapPrim, _>(mount_map_web);
+        return;
+    }
+}
 #[cfg(target_os = "ios")]
 {
     let any: &mut dyn Any = registry;
@@ -147,7 +158,17 @@ iOS build graph. Dispatch on the registry's concrete type instead:
 registry.register::<MapPrim, _>(mount_placeholder::<H>);
 ```
 
-`svg` is the reference implementation.
+`svg`, `maps` and `canvas-native` are reference implementations.
+
+### Build web nodes through web-glue
+
+On web, build your nodes with `web_glue` (the web backend's own node type is
+`web_glue::dom::Node`), never `web-sys` / `js-sys` / `wasm-bindgen`. A module
+that links wasm-bindgen builds in hybrid mode: the build has to run the
+wasm-bindgen CLI, and every app that depends on your SDK pays for it. Pin it
+with a test that runs `cargo tree -p <crate> --target wasm32-unknown-unknown -e
+normal` and fails on `wasm-bindgen` (see `maps-web`'s
+`tests/no_wasm_bindgen.rs`). Only the GPU stack (wgpu) is hybrid on purpose.
 
 ## Supporting lazy loading
 
@@ -314,7 +335,8 @@ change.
 - [ ] Mount handlers call `register_extension_node` (and `attach_touch` for any
       touch handler), so tests can find and drive what you mount.
 - [ ] No no-op `register<B>(_backend: &mut B)` anywhere.
-- [ ] Backend-concrete arms share the seam name under `cfg`.
+- [ ] `register` is one generic fn; backends are picked inside it by downcast.
+- [ ] The web arm links no wasm-bindgen (web-glue only).
 - [ ] Payload types are private; anything an app must name has a function.
 - [ ] If you support lazy: `defer` exists, `register_from_chunk` exists, and the
       payload is unreachable outside the lazy component.

@@ -301,6 +301,8 @@ members = [
     "crates/sdk/client/haptics",
     "crates/sdk/client/keep-awake",
     "crates/sdk/client/keep-awake/examples/keep-awake-demo",
+    # The maps SDK on web (own mode) and iOS.
+    "crates/sdk/client/maps/examples/maps-demo",
     "crates/sdk/client/pull-refresh",
     "crates/sdk/client/datetime",
     "crates/sdk/client/audio",

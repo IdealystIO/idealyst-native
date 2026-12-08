@@ -7756,6 +7756,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "maps-demo"
+version = "0.1.0"
+dependencies = [
+ "idea-ui",
+ "idealyst",
+ "maps",
+ "runtime-core",
+]
+
+[[package]]
 name = "maps-ios"
 version = "10.0.0"
 dependencies = [
@@ -7771,8 +7781,8 @@ name = "maps-web"
 version = "9.0.0"
 dependencies = [
  "maps-core",
+ "wasm-bindgen-test",
  "web-glue",
- "web-sys",
 ]
 
 [[package]]

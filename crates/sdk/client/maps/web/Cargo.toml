@@ -13,8 +13,13 @@ license.workspace = true
 
 [dependencies]
 maps-core = { workspace = true }
+# The iframe is built through web-glue, so a Maps app on web links no
+# wasm-bindgen and builds in own mode.
 web-glue = { workspace = true }
-# Only for the deprecated `build_map_iframe -> web_sys::Element`, kept so
-# this published crate's API does not change. Nothing in the framework
-# calls it.
-web-sys = { version = "0.3", features = ["Document", "Element", "Window"] }
+
+# Browser test (`tests/web_element.rs`) — run with
+# `cargo test -p maps-web --target wasm32-unknown-unknown` (the workspace
+# runner supplies web-glue's JS). A dev-dependency only: the crate itself
+# links no wasm-bindgen (`tests/no_wasm_bindgen.rs` pins that).
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "0.3"

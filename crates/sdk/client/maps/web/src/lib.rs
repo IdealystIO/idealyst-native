@@ -16,8 +16,7 @@
 
 use maps_core::MapViewProps;
 
-/// The attributes every map iframe carries, `src` first. One list shared by
-/// both builders so the glue and the web-sys element cannot drift.
+/// The attributes every map iframe carries, `src` first.
 fn iframe_attributes(props: &MapViewProps) -> [(&'static str, String); 5] {
     [
         ("src", embed_src(props)),
@@ -80,26 +79,6 @@ pub fn build_map_element(props: &std::rc::Rc<MapViewProps>) -> web_glue::dom::El
     iframe
 }
 
-/// [`build_map_element`] as a `web_sys::Element`.
-///
-/// Kept so this published crate's API does not change; the umbrella no
-/// longer calls it. It is the only reason this crate still depends on
-/// web-sys (the framework's web layer runs on web-glue).
-#[deprecated(note = "use `build_map_element`, which returns the web backend's own node type")]
-pub fn build_map_iframe(props: &std::rc::Rc<MapViewProps>) -> web_sys::Element {
-    let document = web_sys::window()
-        .expect("no window")
-        .document()
-        .expect("no document");
-    let iframe = document
-        .create_element("iframe")
-        .expect("create_element(iframe) failed");
-    for (name, value) in iframe_attributes(props) {
-        let _ = iframe.set_attribute(name, &value);
-    }
-    iframe
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,7 +93,7 @@ mod tests {
     }
 
     #[test]
-    fn both_builders_share_one_attribute_list() {
+    fn the_iframe_attribute_list() {
         let attrs = iframe_attributes(&MapViewProps { lat: 0.0, lon: 0.0, zoom: 3.0 });
         let names: Vec<_> = attrs.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ["src", "loading", "referrerpolicy", "style", "data-external-kind"]);
