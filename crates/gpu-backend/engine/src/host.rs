@@ -144,6 +144,12 @@ pub struct Host {
     /// id straight to the handler and short-circuits the existing
     /// widget / scroll-pan paths.
     active_touches: HashMap<TouchId, ActiveTouch>,
+    /// Handlers that OBSERVE a live touch (answered its `Began` with
+    /// `TouchResponse::observe` and let it bubble), deepest first. They
+    /// hear every later event before the owner and may take the touch over
+    /// ([`Self::route_to_observers`]); the rule is
+    /// `runtime_shared::touch::router`'s.
+    observed_touches: HashMap<TouchId, Vec<ActiveTouch>>,
     /// Navigator-header hit regions collected during the last
     /// render. Each entry binds a screen-rect inside a header
     /// strip to a [`HeaderHitAction`] keyed on the owning
@@ -397,6 +403,7 @@ impl Host {
             keyboard_pressed_label: std::cell::Cell::new(None),
             keyboard_pressed_at: std::cell::Cell::new(None),
             active_touches: HashMap::new(),
+            observed_touches: HashMap::new(),
             header_hits: std::cell::RefCell::new(Vec::new()),
             app_pointer_last: None,
             modifiers: render_api::KeyModifiers::default(),
@@ -908,6 +915,9 @@ impl Host {
             return false;
         }
         let ts = monotonic_ns();
+        // A new press of this id drops observers a lost release left behind.
+        self.observed_touches.remove(&touch_id);
+        let mut observers: Vec<ActiveTouch> = Vec::new();
         // Deepest-first bubble.
         for entry in path.into_iter().rev() {
             let local = (
@@ -932,10 +942,91 @@ impl Host {
                         claimed: response.claim,
                     },
                 );
+                if !observers.is_empty() {
+                    self.observed_touches.insert(touch_id, observers);
+                }
                 return true;
             }
+            if response.observes() {
+                observers.push(ActiveTouch { node: entry.node, handler: entry.handler, claimed: false });
+            }
+        }
+        // Nobody owns the press: observers still hear it, alongside the
+        // widget-action path that runs next.
+        if !observers.is_empty() {
+            self.observed_touches.insert(touch_id, observers);
         }
         false
+    }
+
+    /// Offer a post-`Began` event to its touch's observers, deepest first.
+    /// The first that consumes takes the touch over: the owner (an
+    /// `on_touch` handler, or the engine's own widget press) and the other
+    /// observers are cancelled instead of hearing this event, and the taker
+    /// owns every later one. Returns `true` when that happened, so the
+    /// caller delivers the event nowhere else.
+    fn route_to_observers(&mut self, ev: &PointerEvent, phase: TouchPhase) -> bool {
+        let touch_id = TouchId(ev.id.0);
+        let ends = matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled);
+        let Some(mut observers) = self.observed_touches.remove(&touch_id) else {
+            return false;
+        };
+        let ts = monotonic_ns();
+        let mut taker = None;
+        for (k, o) in observers.iter().enumerate() {
+            let r = (o.handler)(&self.touch_event_for(&o.node, touch_id, phase, ev.position, ts));
+            if r.consumed && phase != TouchPhase::Cancelled {
+                taker = Some((k, r.claim));
+                break;
+            }
+        }
+        let Some((k, claim)) = taker else {
+            if !ends {
+                self.observed_touches.insert(touch_id, observers);
+            }
+            return false;
+        };
+        if let Some(owner) = self.active_touches.remove(&touch_id) {
+            let te = self.touch_event_for(&owner.node, touch_id, TouchPhase::Cancelled, ev.position, ts);
+            let _ = (owner.handler)(&te);
+        }
+        match self.active_press.take() {
+            Some(ActivePress::Click { node, .. }) | Some(ActivePress::HeldDown { node }) => {
+                set_state(&self.backend, &node, StateBits::PRESSED, false);
+            }
+            _ => {}
+        }
+        let mut taker = observers.remove(k);
+        for o in &observers {
+            let te = self.touch_event_for(&o.node, touch_id, TouchPhase::Cancelled, ev.position, ts);
+            let _ = (o.handler)(&te);
+        }
+        if !ends {
+            taker.claimed = claim;
+            self.active_touches.insert(touch_id, taker);
+        }
+        true
+    }
+
+    /// `phase` at window `position`, in `node`'s coordinates (origin
+    /// recomputed: layout can shift between events).
+    fn touch_event_for(
+        &self,
+        node: &WgpuNode,
+        id: TouchId,
+        phase: TouchPhase,
+        position: (f32, f32),
+        timestamp_ns: u64,
+    ) -> TouchEvent {
+        let origin = absolute_origin(&self.backend.borrow(), node);
+        TouchEvent {
+            id,
+            phase,
+            position: TouchPoint::new(position.0 - origin.0, position.1 - origin.1),
+            window_position: TouchPoint::new(position.0, position.1),
+            timestamp_ns,
+            force: None,
+        }
     }
 
     /// The enabled `PressActivation::Down` pressable a primary press at
@@ -980,11 +1071,16 @@ impl Host {
         // it on consume) and put it back afterwards.
         let id = TouchId(ev.id.0);
         let live = self.active_touches.remove(&id);
+        let watched = self.observed_touches.remove(&id);
         if self.dispatch_touch_began(ev) {
             self.active_touches.remove(&id);
         }
+        self.observed_touches.remove(&id);
         if let Some(live) = live {
             self.active_touches.insert(id, live);
+        }
+        if let Some(watched) = watched {
+            self.observed_touches.insert(id, watched);
         }
         // The primary path never writes the slot, so restore the
         // default rather than leave `Secondary` for the next press.
@@ -995,6 +1091,9 @@ impl Host {
     /// that consumed `Began` for this [`TouchId`], if any. Returns
     /// `true` when dispatched (caller skips the widget move path).
     fn dispatch_touch_moved(&mut self, ev: &PointerEvent) -> bool {
+        if self.route_to_observers(ev, TouchPhase::Moved) {
+            return true;
+        }
         let touch_id = TouchId(ev.id.0);
         let Some(active) = self.active_touches.get(&touch_id) else {
             return false;
@@ -1029,6 +1128,10 @@ impl Host {
     /// gestures (a Cancelled tap is not a click). Returns `true`
     /// when dispatched.
     fn dispatch_touch_ended(&mut self, ev: &PointerEvent, cancelled: bool) -> bool {
+        let phase = if cancelled { TouchPhase::Cancelled } else { TouchPhase::Ended };
+        if self.route_to_observers(ev, phase) {
+            return true;
+        }
         let touch_id = TouchId(ev.id.0);
         let Some(active) = self.active_touches.remove(&touch_id) else {
             return false;
@@ -1671,11 +1774,13 @@ impl Host {
         // `Cancelled` phase event. Position uses the last-known
         // pointer — handlers shouldn't be coordinate-sensitive on
         // cancellation (recognizer-reset only).
-        if !self.active_touches.is_empty() {
+        if !self.active_touches.is_empty() || !self.observed_touches.is_empty() {
             let ts = monotonic_ns();
             let pointer = self.pointer;
             let backend_ref = self.backend.clone();
-            let active: Vec<(TouchId, ActiveTouch)> = self.active_touches.drain().collect();
+            let observed = self.observed_touches.drain().flat_map(|(id, l)| l.into_iter().map(move |o| (id, o)));
+            let active: Vec<(TouchId, ActiveTouch)> =
+                observed.collect::<Vec<_>>().into_iter().chain(self.active_touches.drain()).collect();
             for (id, at) in active {
                 let origin = absolute_origin(&backend_ref.borrow(), &at.node);
                 let te = TouchEvent {
@@ -3269,6 +3374,80 @@ mod tests {
         host.pointer_up(press_at(PointerButton::Primary));
         assert_eq!(log.borrow().as_slice(), &["inner"], "only the pressable fires");
         assert!(host.active_touches.is_empty(), "the ancestor never captured the press");
+    }
+
+    /// A child that observes its presses (as the stock long-press does)
+    /// under a row whose `on_touch` owns them (#683). `hold` makes the
+    /// child consume what it hears next, as a long-press does once fired.
+    fn observed_row(log: &PressLog, hold: &Rc<std::cell::Cell<bool>>) -> (Host, WgpuNode) {
+        let (l, h) = (log.clone(), hold.clone());
+        let child_handler: runtime_shared::TouchHandler = Rc::new(move |ev: &TouchEvent| {
+            l.borrow_mut().push(match ev.phase {
+                TouchPhase::Began => "child Began",
+                TouchPhase::Moved => "child Moved",
+                TouchPhase::Ended => "child Ended",
+                TouchPhase::Cancelled => "child Cancelled",
+                TouchPhase::Hovered => "child Hovered",
+            });
+            match ev.phase {
+                TouchPhase::Began => TouchResponse::OBSERVED,
+                _ if h.get() => TouchResponse::CONSUMED,
+                _ => TouchResponse::OBSERVED,
+            }
+        });
+        let l = log.clone();
+        let row_handler: runtime_shared::TouchHandler = Rc::new(move |ev: &TouchEvent| {
+            l.borrow_mut().push(match ev.phase {
+                TouchPhase::Began => "row Began",
+                TouchPhase::Moved => "row Moved",
+                TouchPhase::Ended => "row Ended",
+                TouchPhase::Cancelled => "row Cancelled",
+                TouchPhase::Hovered => "row Hovered",
+            });
+            TouchResponse::CONSUMED
+        });
+        press_host(move |b| {
+            let mut row = b.create_view_impl(&Default::default());
+            b.install_touch_handler_impl(&row, row_handler);
+            let child = b.create_view_impl(&Default::default());
+            b.install_touch_handler_impl(&child, child_handler);
+            b.insert_impl(&mut row, child);
+            row
+        })
+    }
+
+    /// REGRESSION TEST (#683): a short press on an observer reaches the
+    /// row that owns it; the observer hears it first.
+    #[test]
+    fn regression_683_wgpu_short_press_on_an_observer_reaches_the_row() {
+        let log: PressLog = Rc::default();
+        let hold = Rc::new(std::cell::Cell::new(false));
+        let (mut host, _root) = observed_row(&log, &hold);
+        host.pointer_down(press_at(PointerButton::Primary));
+        host.pointer_up(press_at(PointerButton::Primary));
+        assert_eq!(
+            log.borrow().as_slice(),
+            &["child Began", "row Began", "child Ended", "row Ended"],
+        );
+        assert!(host.observed_touches.is_empty() && host.active_touches.is_empty());
+    }
+
+    /// REGRESSION TEST (#683): an observer that consumes takes the press;
+    /// the row is cancelled and hears nothing more.
+    #[test]
+    fn regression_683_wgpu_observer_that_recognizes_takes_the_press_from_the_row() {
+        let log: PressLog = Rc::default();
+        let hold = Rc::new(std::cell::Cell::new(false));
+        let (mut host, _root) = observed_row(&log, &hold);
+        host.pointer_down(press_at(PointerButton::Primary));
+        hold.set(true);
+        host.pointer_move(PointerEvent { position: (51.0, 50.0), ..press_at(PointerButton::Primary) });
+        host.pointer_up(press_at(PointerButton::Primary));
+        assert_eq!(
+            log.borrow().as_slice(),
+            &["child Began", "row Began", "child Moved", "row Cancelled", "child Ended"],
+        );
+        assert!(host.observed_touches.is_empty() && host.active_touches.is_empty());
     }
 
     /// The scope cuts only the handlers ABOVE the pressable: an
