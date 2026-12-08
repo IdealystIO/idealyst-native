@@ -518,8 +518,8 @@ runtime-core = { path = "crates/runtime/core", version = "9.0.0", registry = "id
 runtime-shared = { path = "crates/runtime/shared", version = "6.14.0", registry = "idealyst" }
 runtime-world = { path = "crates/runtime/world", version = "1.13.0", registry = "idealyst" }
 runtime-tls = { path = "crates/runtime/tls", version = "0.1.1", registry = "idealyst" }
-runtime-scene = { path = "crates/runtime/scene", version = "2.2.0", registry = "idealyst" }
-runtime-vocabulary = { path = "crates/runtime/vocabulary", version = "10.0.0", registry = "idealyst" }
+runtime-scene = { path = "crates/runtime/scene", version = "2.3.0", registry = "idealyst" }
+runtime-vocabulary = { path = "crates/runtime/vocabulary", version = "10.1.0", registry = "idealyst" }
 runtime-template = { path = "crates/runtime/template", version = "1.5.1", registry = "idealyst" }
 # Fast non-cryptographic integer hasher (rustc's own FxHash). Used in the
 # reactive core's hot-path collections keyed by internal Signal/Effect ids,
@@ -552,7 +552,7 @@ dev-hot = { path = "crates/dev/hot", version = "1.7.1", registry = "idealyst" }
 runtime-macros = { path = "crates/runtime/macros", version = "5.0.0", registry = "idealyst" }
 runtime-macros-parse = { path = "crates/runtime/macros-parse", version = "2.0.0", registry = "idealyst" }
 runtime-macros-expand = { path = "crates/runtime/macros-expand", version = "5.0.1", registry = "idealyst" }
-mcp-catalog = { path = "crates/mcp/catalog", version = "2.9.4", registry = "idealyst" }
+mcp-catalog = { path = "crates/mcp/catalog", version = "2.9.5", registry = "idealyst" }
 catalog-scan = { path = "crates/mcp/catalog-scan", version = "6.0.0", registry = "idealyst" }
 mcp-server = { path = "crates/mcp/server", version = "7.3.1", registry = "idealyst" }
 mcp-design-server = { path = "crates/mcp/design-server", version = "3.1.2", registry = "idealyst" }
@@ -579,8 +579,8 @@ robot-test-macros = { path = "crates/dev/robot-test-macros", version = "1.9.0", 
 native-parity = { path = "crates/dev/native-parity", version = "2.0.0", registry = "idealyst" }
 dev-http = { path = "crates/dev/http", version = "10.0.0", registry = "idealyst" }
 dev-overlay = { path = "crates/dev/overlay", version = "4.0.0", registry = "idealyst" }
-dev-events = { path = "crates/dev/events", version = "2.5.0", registry = "idealyst" }
-dev-reload = { path = "crates/dev/reload", version = "10.0.0", registry = "idealyst" }
+dev-events = { path = "crates/dev/events", version = "2.5.1", registry = "idealyst" }
+dev-reload = { path = "crates/dev/reload", version = "10.0.1", registry = "idealyst" }
 web-dev-host = { path = "crates/dev/web-host" }
 build-ios = { path = "crates/tools/build/ios", version = "4.5.1", registry = "idealyst" }
 run-ios = { path = "crates/tools/run/ios", version = "5.2.0", registry = "idealyst" }
@@ -590,7 +590,7 @@ run-android = { path = "crates/tools/run/android", version = "7.0.0", registry =
 build-roku = { path = "crates/tools/build/roku", version = "4.0.0", registry = "idealyst" }
 run-roku = { path = "crates/tools/run/roku", version = "4.0.0", registry = "idealyst" }
 build-sim = { path = "crates/tools/build/sim", version = "4.0.1", registry = "idealyst" }
-build-web = { path = "crates/tools/build/web", version = "9.2.0", registry = "idealyst" }
+build-web = { path = "crates/tools/build/web", version = "9.2.1", registry = "idealyst" }
 build-macos = { path = "crates/tools/build/macos", version = "4.0.1", registry = "idealyst" }
 build-ssr = { path = "crates/tools/build/ssr", version = "4.0.1", registry = "idealyst" }
 build-remote = { path = "crates/tools/build/remote", version = "1.5.2", registry = "idealyst" }
@@ -621,7 +621,7 @@ backend-roku-macros = { path = "crates/backend/roku/macros", version = "1.5.2", 
 backend-roku-transpile = { path = "crates/backend/roku/transpile", version = "1.5.2", registry = "idealyst" }
 backend-terminal = { path = "crates/backend/terminal", version = "10.0.0", registry = "idealyst" }
 backend-cpu = { path = "crates/backend/cpu", version = "9.0.0", registry = "idealyst" }
-backend-web = { path = "crates/backend/web", version = "11.0.1", registry = "idealyst" }
+backend-web = { path = "crates/backend/web", version = "11.0.2", registry = "idealyst" }
 backend-ssr = { path = "crates/backend/ssr", version = "9.0.0", registry = "idealyst" }
 backend-email = { path = "crates/backend/email", version = "9.0.0", registry = "idealyst" }
 backend-windows = { path = "crates/backend/windows", version = "10.0.0", registry = "idealyst" }
@@ -654,7 +654,7 @@ runtime-server-shell-native = { path = "crates/dev/runtime-server-shell", versio
 # crate's own defaults.
 idea-theme = { path = "crates/ui/idea-theme", version = "15.0.0", registry = "idealyst" }
 idea-theme-editor = { path = "crates/ui/idea-theme-editor", version = "22.0.0", registry = "idealyst" }
-idea-ui = { path = "crates/ui/idea-ui", version = "25.3.0", registry = "idealyst" }
+idea-ui = { path = "crates/ui/idea-ui", version = "25.3.1", registry = "idealyst" }
 idea-ui-mail = { path = "crates/ui/idea-ui-mail", version = "9.0.0", registry = "idealyst" }
 idea-ui-nav = { path = "crates/ui/idea-ui-nav", version = "22.0.0", registry = "idealyst" }
 idea-ui-layout = { path = "crates/ui/idea-ui-layout", version = "2.2.0", registry = "idealyst" }
@@ -686,7 +686,7 @@ canvas3d-wgpu = { path = "crates/sdk/client/canvas3d/wgpu", version = "10.0.0", 
 toolbar = { path = "crates/sdk/client/toolbar", version = "11.0.0", registry = "idealyst" }
 pdf = { path = "crates/sdk/client/pdf", version = "9.0.0", registry = "idealyst" }
 form = { path = "crates/sdk/client/form", version = "10.0.0", registry = "idealyst" }
-table = { path = "crates/sdk/client/table", version = "13.1.0", registry = "idealyst" }
+table = { path = "crates/sdk/client/table", version = "13.2.0", registry = "idealyst" }
 virtualized = { path = "crates/sdk/client/virtualized", version = "9.0.0", registry = "idealyst" }
 offload = { path = "crates/sdk/client/offload", version = "2.0.2", registry = "idealyst" }
 menu = { path = "crates/sdk/client/menu", version = "11.0.0", registry = "idealyst" }
