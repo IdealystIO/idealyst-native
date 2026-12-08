@@ -12,7 +12,10 @@
 #      pressable around it never fires;
 #   4. a swipe that starts on "Menu" counts one press and does not scroll the
 #      page (the down claims the gesture from the scroll view);
-#   5. PressableHandle::click on "Menu" counts one press.
+#   5. PressableHandle::click on "Menu" counts one press;
+#   6. a short tap on "Hold" (a long-press `on_touch` inside "Row", a
+#      tapping `on_touch`) taps the row and fires no long-press (#683);
+#   7. a held press on "Hold" fires the long-press and does not tap the row.
 #
 # ANDROID_SERIAL is required, not defaulted: `adb` without it picks whatever
 # device is attached, which may be someone's kiosk tablet.
@@ -89,5 +92,19 @@ sleep 1
 s=$(status)
 check "PressableHandle::click counts one press" \
     "$([[ "$s" == *'presses: 3, outer: 0'* ]] && echo true || echo false)" "$s"
+
+set -- $(center Hold); hx=$1; hy=$2
+adb shell input tap "$hx" "$hy"
+sleep 1
+s=$(status)
+check "a short tap on the long-press child taps the row" \
+    "$([[ "$s" == *'rows: 1, holds: 0'* ]] && echo true || echo false)" "$s"
+adb shell input motionevent DOWN "$hx" "$hy"
+sleep 2
+adb shell input motionevent UP "$hx" "$hy"
+sleep 1
+s=$(status)
+check "a held press fires the long-press and does not tap the row" \
+    "$([[ "$s" == *'rows: 1, holds: 1'* ]] && echo true || echo false)" "$s"
 
 [[ $failures == 0 ]] && echo "all checks passed" || { echo "$failures check(s) failed"; exit 1; }
