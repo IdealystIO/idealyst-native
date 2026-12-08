@@ -94,15 +94,6 @@ default = ["debug-stats"]
 debug-stats = [
     "runtime-vocabulary/debug-stats",
 ]
-# Standalone web boot (`web_entry` in lib.rs + standalone.html): the
-# plain-wasm-pack vehicle that carries its OWN
-# `#[wasm_bindgen(start)]`. NON-default and NOT enabled by the CLI web
-# wrapper (`idealyst build --web`), whose generated wrapper has its own
-# start fn — two starts in one module is a wasm-bindgen error. Enable
-# only for the manual wasm-pack flow:
-#   wasm-pack build --target web --dev websites/website \
-#       --out-dir pkg-standalone -- --features standalone-web
-standalone-web = []
 # Turn on the SSR build path. Activates the optional `backend-ssr` dep
 # + the matching `register_ssr_scene_handlers` alias in `lib.rs`. The
 # CLI's `idealyst dev --ssr` / `--static` SSR wrapper sets this
@@ -123,11 +114,13 @@ terminal = ["dep:backend-terminal"]
 
 # Web target — wasm + DOM. The marketing site's primary surface.
 #
-# `web-sys` is pulled in directly (alongside the framework's own
-# web bindings) so `app()` can reach the document's `<body>` element
-# and keep its background in sync with the active theme. The
-# framework owns `#app` and below; everything outside that subtree
-# is the host page's responsibility.
+# `web-glue` (the framework's own web bindings) is named directly so
+# `app()` can reach the document's `<body>` element and keep its
+# background in sync with the active theme, and `responsive.rs` can
+# inject its `<style>` block. The framework owns `#app` and below;
+# everything outside that subtree is the host page's responsibility.
+# The site names no wasm-bindgen itself; the home-page Simulator's wgpu
+# stack (`host-web`) still links it, so the site builds in hybrid mode.
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # `async-driver` brings in `install_async_executor` + `install_render_loop`
@@ -140,17 +133,7 @@ backend-web = { workspace = true, features = ["async-driver"] }
 # NOTE: `lazy! { ... }` / `#[component(lazy)]` needs no direct
 # `wasm-split` dependency — the macro aliases the framework's
 # re-export into scope itself.
-wasm-bindgen = "0.2"
-js-sys = "0.3"
-web-sys = { version = "0.3", features = [
-    "Window", "Document", "Element", "HtmlElement", "CssStyleDeclaration",
-    # Needed by `responsive.rs`: imperative backdrop / hamburger
-    # buttons + the reactive class-mirror effect.
-    "DomTokenList", "EventTarget", "Event", "HtmlButtonElement", "Node",
-    # `Document::head()` — backend-web uses web-glue, so nothing else in
-    # the graph enables this web-sys feature.
-    "HtmlHeadElement",
-] }
+web-glue = { workspace = true }
 
 # iOS / Android targets — proving the cross-platform claim by having
 # the site itself ship to mobile. The chrome (sidebar) is web-only,
@@ -210,9 +193,6 @@ required-features = ["ssr"]
 [[example]]
 name = "ssr"
 required-features = ["ssr"]
-
-[package.metadata.wasm-pack.profile.release]
-wasm-opt = false
 
 [package.metadata.idealyst.app]
 name      = "Idealyst"

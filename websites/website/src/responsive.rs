@@ -144,7 +144,7 @@ pub fn install_responsive_css() {
         }
         INSTALLED.with(|c| c.set(true));
 
-        let Some(win) = web_sys::window() else { return };
+        let Some(win) = web_glue::dom::window() else { return };
         let Some(doc) = win.document() else { return };
         let Some(head) = doc.head() else { return };
         let Ok(style) = doc.create_element("style") else { return };

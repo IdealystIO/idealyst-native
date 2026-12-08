@@ -47,9 +47,8 @@ fn prerequisites() -> Element {
         Stack(gap = StackGap::Md) {
             Typography(content = "Prerequisites".to_string(), kind = idea_ui::typography_kind::H2)
             Typography(content = "You need a Rust toolchain (stable 1.78+). The CLI itself \
-                has no platform dependencies \u{2014} per-platform tooling (Xcode, Android \
-                NDK, wasm-pack) is only required when you actually build for that \
-                target.".to_string())
+                has no platform dependencies \u{2014} per-platform tooling (Xcode, the Android \
+                NDK) is only required when you actually build for that target.".to_string())
             Typography(content = "If you don't have Rust yet, install it via rustup:".to_string())
             CodePanel(src = snippet)
         }
@@ -118,9 +117,11 @@ fn per_platform() -> Element {
                 pinned SHA-1) into `~/.idealyst/maven`, so the first Android build needs a network \
                 connection unless Android Studio has already filled the cache.".to_string())
             Typography(content = "Web".to_string(), kind = idea_ui::typography_kind::H3)
-            Typography(content = "Nothing extra. The CLI pulls in wasm-pack as part of \
-                its own build, and the wasm32 target compiles via your existing Rust \
-                toolchain.".to_string())
+            Typography(content = "Nothing extra beyond the wasm32 target (`rustup target add \
+                wasm32-unknown-unknown`). The CLI packages the app itself. Only an app that \
+                links wasm-bindgen (the GPU renderer, or its own web-sys calls) also needs \
+                the matching `wasm-bindgen-cli`; the build tells you the exact install \
+                command.".to_string())
         }
     }
 }

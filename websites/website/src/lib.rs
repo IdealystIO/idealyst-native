@@ -224,12 +224,10 @@ fn sync_body_background_to_theme() {
                 Tokenized::<Color>::token("color-background", Color("#ffffff".into()))
                     .resolve()
             };
-            if let Some(window) = web_sys::window() {
-                if let Some(doc) = window.document() {
-                    if let Some(body) = doc.body() {
-                        let _ = body.style().set_property("background", &bg.0);
-                    }
-                }
+            // `<body>` sits outside the `#app` subtree the framework owns,
+            // so the page sets it itself, through web-glue.
+            if let Some(body) = web_glue::dom::window().and_then(|w| w.document()).and_then(|d| d.body()) {
+                let _ = body.style().set_property("background", &bg.0);
             }
         });
     }
@@ -349,29 +347,3 @@ pub use codeblock::register as register_ssr_scene_handlers;
 /// `codeblock::register` is registry-type-agnostic, same seam the SSR
 /// alias above uses).
 pub use codeblock::register as register_scene_extensions;
-
-// =============================================================================
-// Standalone web boot entry.
-// =============================================================================
-
-// Gated on `standalone-web` (NON-default) because the CLI web wrapper
-// (`idealyst build --web`) generates its own `#[wasm_bindgen(start)]`
-// and calls `register_scene_extensions` + `app()` itself — two start
-// fns in one module is a wasm-bindgen error. This module is only for
-// the manual wasm-pack vehicle (`standalone.html`).
-#[cfg(all(target_arch = "wasm32", feature = "standalone-web"))]
-mod web_entry {
-    use wasm_bindgen::prelude::*;
-
-    /// Web boot: mounts into `#app` (`standalone.html`). The wasm-pack
-    /// module's start fn — the CLI wrapper is not involved in this
-    /// build. `codeblock::register` is the boot registration seam, so
-    /// code panels render the SDK's `<pre>`/span handler.
-    #[wasm_bindgen(start)]
-    pub fn boot() {
-        // Console logger so framework warnings reach devtools (the CLI
-        // wrapper normally installs this).
-        backend_web::install_logger();
-        backend_web::newcore::start_in("#app", crate::register_scene_extensions, || crate::app());
-    }
-}
