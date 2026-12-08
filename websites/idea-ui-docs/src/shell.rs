@@ -452,6 +452,17 @@ fn toc_register(label: String, handle: Ref<ViewHandle>) {
     });
 }
 
+/// Build `f` with no [`Section`] it mounts registered in the page's
+/// "On this page" panel. For sections a page swaps in and out, such as a
+/// tab's: the panel is collected once when the page builds, so an entry
+/// for a section that is later unmounted would point at nothing.
+pub fn outside_toc(f: impl FnOnce() -> Element) -> Element {
+    let paused = TOC_COLLECT.with(|c| c.borrow_mut().take());
+    let el = f();
+    TOC_COLLECT.with(|c| *c.borrow_mut() = paused);
+    el
+}
+
 /// Fraction of the body viewport where the "active band" sits — a
 /// section becomes active once its top scrolls above this line (the
 /// MUI / VitePress convention; see the website's `layout_with_toc`).

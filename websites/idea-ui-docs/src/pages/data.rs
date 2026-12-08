@@ -7,7 +7,7 @@ use runtime_core::{current_breakpoint, rx, signal, ui, Memo, BorderStyle, Breakp
 use icons_lucide::{ELLIPSIS_VERTICAL, PENCIL, PLUS, TRASH_2};
 use idea_ui::{
     tone, typography_kind, variant, Button, Card, CardPadding, CardSlotStyles, IconButton, Stack, StackAxis,
-    StackGap, Tag, Typography,
+    StackGap, Tab, Tabs, Tag, Typography,
 };
 use idea_ui::{
     move_in_place, CardSlot, CellAlign, CellTone, ColSpan, ColumnId, ColumnPin, ColumnWidths,
@@ -196,6 +196,38 @@ fn stat_card() -> Element {
 // =============================================================================
 
 pub fn table() -> Element {
+    // Only the open tab's demos are mounted, so a window resize lays out
+    // one tab's tables rather than every Table demo at once.
+    let active = signal("basics".to_string());
+    let on_change: Rc<dyn Fn(String)> = Rc::new(move |id| active.set(id));
+    crate::pages::body(vec![
+        ui! {
+            Tabs(
+                active = active,
+                on_change = on_change,
+                tabs = signal(vec![
+                    Tab::new("basics", "Basics"),
+                    Tab::new("scrolling", "Scrolling"),
+                    Tab::new("rows", "Rows"),
+                    Tab::new("columns", "Columns & layout"),
+                    Tab::new("api", "API"),
+                ]),
+            )
+        },
+        ui! {
+            match active.get() {
+                id if id == "scrolling" => { { crate::shell::outside_toc(table_scrolling) } }
+                id if id == "rows" => { { crate::shell::outside_toc(table_rows) } }
+                id if id == "columns" => { { crate::shell::outside_toc(table_columns) } }
+                id if id == "api" => { { crate::shell::outside_toc(table_api) } }
+                _ => { { crate::shell::outside_toc(table_basics) } }
+            }
+        },
+    ])
+}
+
+/// The Table page's Basics tab: the paged table, clickable rows, the empty state and rich cells.
+fn table_basics() -> Element {
     crate::pages::body(vec![
         ui! {
             Section(title = "A page table: column model, resize, selection, sort, pager".to_string()) {
@@ -262,39 +294,6 @@ ui! {
             }
         },
         ui! {
-            Section(title = "Drag to reorder".to_string()) {
-                P(content = "`on_reorder` adds a leading grip column. Grab a row by its grip and drag: \
-                    the row lifts above its neighbours while they slide aside to open the gap, and \
-                    dropping calls `on_reorder(from, to)` — ordinals over the draggable rows; \
-                    `move_in_place` is the matching list move. Rows only land within their \
-                    `reorder_group`, and a row with `draggable = false` (the group titles here) has \
-                    no grip. The lifted row keeps its frozen column frozen: scroll sideways mid-drag \
-                    and the name stays put.".to_string())
-                reorder_table()
-                CodePanel(src = r##"Table(scroll_x = true, on_reorder = Some(Rc::new(move |from, to| {
-    let mut v = items.get();
-    if move_in_place(&mut v, from, to) { items.set(v) }   // then persist
-}))) {
-    TableRow { TableCell(header = true, text = Some("Task".into()), pinned = Some(ColumnPin::Left)) … }
-    for task in tasks {
-        TableRow(id = Some(task.id.into()), reorder_group = Some(task.group.into())) { … }
-    }
-}"##.to_string())
-            }
-        },
-        ui! {
-            Section(title = "Empty state".to_string()) {
-                P(content = "`empty` keeps the header of a table with no rows and spans one row saying \
-                    why across every column — past the selection and grip columns, so the sentence \
-                    starts where the first column does. No column counting.".to_string())
-                empty_table()
-                CodePanel(src = r##"Table(selection = Some(selected), empty = Some("No one is signed in yet.".into())) {
-    TableRow { TableCell(header = true, text = Some("Name".into())) … }
-    for person in signed_in { TableRow(id = Some(person.id.into())) { … } }
-}"##.to_string())
-            }
-        },
-        ui! {
             Section(title = "Clickable rows with buttons".to_string()) {
                 P(content = "Set `on_row_click` on a `TableRow` to make the whole row a tap \
                     target, and still put `Button`s / `IconButton`s in its cells. Clicking a \
@@ -310,6 +309,18 @@ ui! {
         IconButton(icon = Some(PENCIL), on_click = edit_row, ..)
         Button(label = "Delete".into(), on_click = delete_row, ..)
     }
+}"##.to_string())
+            }
+        },
+        ui! {
+            Section(title = "Empty state".to_string()) {
+                P(content = "`empty` keeps the header of a table with no rows and spans one row saying \
+                    why across every column — past the selection and grip columns, so the sentence \
+                    starts where the first column does. No column counting.".to_string())
+                empty_table()
+                CodePanel(src = r##"Table(selection = Some(selected), empty = Some("No one is signed in yet.".into())) {
+    TableRow { TableCell(header = true, text = Some("Name".into())) … }
+    for person in signed_in { TableRow(id = Some(person.id.into())) { … } }
 }"##.to_string())
             }
         },
@@ -335,6 +346,12 @@ TableCell {
 }"##.to_string())
             }
         },
+    ])
+}
+
+/// The Table page's Scrolling tab: sideways scroll with frozen columns, a pinned header, and the virtualized grid.
+fn table_scrolling() -> Element {
+    crate::pages::body(vec![
         ui! {
             Section(title = "Horizontal scroll + frozen columns".to_string()) {
                 P(content = "Set `scroll_x = true` and columns lay out at their natural width \
@@ -374,7 +391,6 @@ TableCell {
                     both, the corner cell above the header cells sliding under it. A plain \
                     table's header is opaque, so nothing shows through it.".to_string())
                 pinned_header_table(TableVariant::Framed)
-                Card(padding = CardPadding::Md) { pinned_header_table(TableVariant::Plain) }
                 CodePanel(src = r##"Table(
     scroll_x = true, scroll_y = true, max_height = Some(240.0),
     variant = TableVariant::Plain,            // or the framed default
@@ -431,6 +447,33 @@ TableCell {
             .on_end_reached(320.0, move || load_more()),
     ),
 )"##.to_string())
+            }
+        },
+    ])
+}
+
+/// The Table page's Rows tab: reordering, dragging rows out, and row groups.
+fn table_rows() -> Element {
+    crate::pages::body(vec![
+        ui! {
+            Section(title = "Drag to reorder".to_string()) {
+                P(content = "`on_reorder` adds a leading grip column. Grab a row by its grip and drag: \
+                    the row lifts above its neighbours while they slide aside to open the gap, and \
+                    dropping calls `on_reorder(from, to)` — ordinals over the draggable rows; \
+                    `move_in_place` is the matching list move. Rows only land within their \
+                    `reorder_group`, and a row with `draggable = false` (the group titles here) has \
+                    no grip. The lifted row keeps its frozen column frozen: scroll sideways mid-drag \
+                    and the name stays put.".to_string())
+                reorder_table()
+                CodePanel(src = r##"Table(scroll_x = true, on_reorder = Some(Rc::new(move |from, to| {
+    let mut v = items.get();
+    if move_in_place(&mut v, from, to) { items.set(v) }   // then persist
+}))) {
+    TableRow { TableCell(header = true, text = Some("Task".into()), pinned = Some(ColumnPin::Left)) … }
+    for task in tasks {
+        TableRow(id = Some(task.id.into()), reorder_group = Some(task.group.into())) { … }
+    }
+}"##.to_string())
             }
         },
         ui! {
@@ -510,6 +553,129 @@ Table(
             }
         },
         ui! {
+            Section(title = "Building your own row interaction".to_string()) {
+                P(content = "For an interaction the table does not ship, the `table` SDK exposes the \
+                    handles its own are built from: `bind_row` for a row's proxy surface (drop \
+                    geometry, anchoring), `visit_row_cells` + `set_cell_touch` to fan a recognizer \
+                    across a row's cells, `bind_cell` for animated per-cell offsets, and \
+                    `map_cell_style` to select themed axes (the cell sheets ship `dragging` / \
+                    `drop_target` arms) over whatever a cell already carries.".to_string())
+            }
+        },
+    ])
+}
+
+/// The Table page's Columns & layout tab: column sizing, spans and tones, frame slots, insets and the plain variant.
+fn table_columns() -> Element {
+    crate::pages::body(vec![
+        ui! {
+            Section(title = "Column widths, alignment, truncation".to_string()) {
+                P(content = "Column settings go on EVERY cell of the column, header included. \
+                    `width` holds a column at exactly that width; the spare width goes to the \
+                    columns without one — so size every column but one and that one fills the \
+                    rest (the browser works the same way, which is why there is no separate \
+                    \"fill\" setting). `min_width` floors a column without fixing it. `align` \
+                    sets header and body alignment together. `truncate` keeps a sized column \
+                    to one line ending in \"…\". `width` and `min_width` are reactive, so a \
+                    column can follow a resize drag.".to_string())
+                columns_table()
+                CodePanel(src = r##"TableRow {
+    TableCell(header = true, width = Some(140.0), truncate = true, text = Some("Crew".into()))
+    TableCell(header = true, text = Some("Notes".into()))            // no width → fills
+    TableCell(header = true, width = Some(96.0), align = CellAlign::Center, text = Some("Status".into()))
+    TableCell(header = true, width = Some(80.0), align = CellAlign::Right, text = Some("Hours".into()))
+}
+TableRow {
+    TableCell(width = Some(140.0), truncate = true, text = Some(name))
+    TableCell(text = Some(notes))
+    TableCell(width = Some(96.0), align = CellAlign::Center) { Tag(..) }
+    TableCell(width = Some(80.0), align = CellAlign::Right, text = Some(hours))
+}"##.to_string())
+            }
+        },
+        ui! {
+            Section(title = "Spanning cells, row tones, footer".to_string()) {
+                P(content = "`span = ColSpan::Columns(n)` covers n columns; `ColSpan::Rest` covers \
+                    every column to the end of the row — the blank row, an add row, a group \
+                    title. `TableRow(tone = …)` tints a whole row (`Highlight`, `Warning`, \
+                    `Danger`); the tint keeps the clickable-row hover (it deepens) and stays \
+                    opaque on frozen columns. `TableFooter` holds a totals row: a real \
+                    `<tfoot>` on web, the header band's tint, and always after the body rows. \
+                    The demo above uses all three.".to_string())
+                CodePanel(src = r##"TableRow(tone = RowTone::Warning, on_row_click = Some(open)) { … }
+if crew.is_empty() {
+    TableRow { TableCell(span = ColSpan::Rest, text = Some("Nobody yet".into())) }
+}
+TableFooter {
+    TableRow {
+        TableCell(span = ColSpan::Columns(3), text = Some("Crew totals · 4".into()))
+        TableCell(width = Some(80.0), align = CellAlign::Right, text = Some("38.5".into()))
+    }
+}"##.to_string())
+            }
+        },
+        ui! {
+            Section(title = "Fill the rest: flex columns".to_string()) {
+                P(content = "`flex = Some(1.0)` gives a column the width the other columns leave, \
+                    and lets it shrink to nothing — pair it with `truncate` and a long name ends \
+                    in \"…\" instead of pushing the short columns off the edge. `flex` or \
+                    `max_width` on any column lays the table out as grid columns: `width` columns \
+                    are fixed, `flex` columns share the leftover, a `max_width` column is its \
+                    content's width up to the cap, and every other column keeps its content \
+                    width. Narrow the window to watch Name give way while Type and Page hold.".to_string())
+                flex_columns_table()
+                P(content = "In a `scroll_x` table a fill column does the same: it takes what the \
+                    scroller leaves and truncates, and the table scrolls only once the other \
+                    columns plus its `min_width` no longer fit.".to_string())
+                flex_scroll_table()
+                CodePanel(src = r##"Table(scroll_x = true, columns = vec![
+    TableColumn::new("name").fill().truncate().min_width(120.0).pinned(ColumnPin::Left),
+    TableColumn::new("role").width(180.0),
+    TableColumn::new("start").width(168.0),
+    TableColumn::new("end").width(168.0),
+    TableColumn::actions("menu"),
+]) { … }"##.to_string())
+                CodePanel(src = r##"Table {
+    TableRow {
+        TableCell(header = true, flex = Some(1.0), truncate = true, text = Some("Name".into()))
+        TableCell(header = true, text = Some("Type".into()))
+        TableCell(header = true, align = CellAlign::Right, text = Some("Page".into()))
+    }
+    for (name, kind, page) in fields {
+        TableRow {
+            TableCell(flex = Some(1.0), truncate = true, text = Some(name))
+            TableCell(text = Some(kind))
+            TableCell(align = CellAlign::Right, text = Some(page))
+        }
+    }
+}"##.to_string())
+            }
+        },
+        ui! {
+            Section(title = "Frame slots, stacked frozen columns, density".to_string()) {
+                P(content = "`header_slot` and `footer_slot` draw inside the table's frame but \
+                    outside its horizontal scroller, so a notice strip or an \"Add entry\" \
+                    action keeps still while the columns scroll and shares the table's border. \
+                    To freeze two leading columns, size them and give the second \
+                    `pin_offset = Some(<first width>)`. `density` sets row padding for the whole \
+                    table — `Comfortable` puts a one-line row in the 44–52pt touch band.".to_string())
+                slots_table()
+                CodePanel(src = r##"Table(
+    scroll_x = true,
+    density = TableDensity::Comfortable,
+    header_slot = Some(ui! { Typography(content = "Mon 13 is a public holiday".into()) }),
+    footer_slot = Some(ui! { Button(label = "Add entry".into(), on_click = add, ..) }),
+) {
+    TableRow {
+        TableCell(header = true, width = Some(48.0), pinned = Some(ColumnPin::Left))
+        TableCell(header = true, width = Some(160.0), pinned = Some(ColumnPin::Left),
+                  pin_offset = Some(48.0), text = Some("Name".into()))
+        // …hour columns scroll beneath both…
+    }
+}"##.to_string())
+            }
+        },
+        ui! {
             Section(title = "Edge inset".to_string()) {
                 P(content = "`inset_x` sets the outer padding of every row's first and last \
                     cell (and of the frame slots) and leaves the cells between alone, so the \
@@ -562,123 +728,12 @@ Table(
 }"##.to_string())
             }
         },
-        ui! {
-            Section(title = "Column widths, alignment, truncation".to_string()) {
-                P(content = "Column settings go on EVERY cell of the column, header included. \
-                    `width` holds a column at exactly that width; the spare width goes to the \
-                    columns without one — so size every column but one and that one fills the \
-                    rest (the browser works the same way, which is why there is no separate \
-                    \"fill\" setting). `min_width` floors a column without fixing it. `align` \
-                    sets header and body alignment together. `truncate` keeps a sized column \
-                    to one line ending in \"…\". `width` and `min_width` are reactive, so a \
-                    column can follow a resize drag.".to_string())
-                columns_table()
-                CodePanel(src = r##"TableRow {
-    TableCell(header = true, width = Some(140.0), truncate = true, text = Some("Crew".into()))
-    TableCell(header = true, text = Some("Notes".into()))            // no width → fills
-    TableCell(header = true, width = Some(96.0), align = CellAlign::Center, text = Some("Status".into()))
-    TableCell(header = true, width = Some(80.0), align = CellAlign::Right, text = Some("Hours".into()))
+    ])
 }
-TableRow {
-    TableCell(width = Some(140.0), truncate = true, text = Some(name))
-    TableCell(text = Some(notes))
-    TableCell(width = Some(96.0), align = CellAlign::Center) { Tag(..) }
-    TableCell(width = Some(80.0), align = CellAlign::Right, text = Some(hours))
-}"##.to_string())
-            }
-        },
-        ui! {
-            Section(title = "Fill the rest: flex columns".to_string()) {
-                P(content = "`flex = Some(1.0)` gives a column the width the other columns leave, \
-                    and lets it shrink to nothing — pair it with `truncate` and a long name ends \
-                    in \"…\" instead of pushing the short columns off the edge. `flex` or \
-                    `max_width` on any column lays the table out as grid columns: `width` columns \
-                    are fixed, `flex` columns share the leftover, a `max_width` column is its \
-                    content's width up to the cap, and every other column keeps its content \
-                    width. Narrow the window to watch Name give way while Type and Page hold.".to_string())
-                flex_columns_table()
-                P(content = "In a `scroll_x` table a fill column does the same: it takes what the \
-                    scroller leaves and truncates, and the table scrolls only once the other \
-                    columns plus its `min_width` no longer fit.".to_string())
-                flex_scroll_table()
-                CodePanel(src = r##"Table(scroll_x = true, columns = vec![
-    TableColumn::new("name").fill().truncate().min_width(120.0).pinned(ColumnPin::Left),
-    TableColumn::new("role").width(180.0),
-    TableColumn::new("start").width(168.0),
-    TableColumn::new("end").width(168.0),
-    TableColumn::actions("menu"),
-]) { … }"##.to_string())
-                CodePanel(src = r##"Table {
-    TableRow {
-        TableCell(header = true, flex = Some(1.0), truncate = true, text = Some("Name".into()))
-        TableCell(header = true, text = Some("Type".into()))
-        TableCell(header = true, align = CellAlign::Right, text = Some("Page".into()))
-    }
-    for (name, kind, page) in fields {
-        TableRow {
-            TableCell(flex = Some(1.0), truncate = true, text = Some(name))
-            TableCell(text = Some(kind))
-            TableCell(align = CellAlign::Right, text = Some(page))
-        }
-    }
-}"##.to_string())
-            }
-        },
-        ui! {
-            Section(title = "Spanning cells, row tones, footer".to_string()) {
-                P(content = "`span = ColSpan::Columns(n)` covers n columns; `ColSpan::Rest` covers \
-                    every column to the end of the row — the blank row, an add row, a group \
-                    title. `TableRow(tone = …)` tints a whole row (`Highlight`, `Warning`, \
-                    `Danger`); the tint keeps the clickable-row hover (it deepens) and stays \
-                    opaque on frozen columns. `TableFooter` holds a totals row: a real \
-                    `<tfoot>` on web, the header band's tint, and always after the body rows. \
-                    The demo above uses all three.".to_string())
-                CodePanel(src = r##"TableRow(tone = RowTone::Warning, on_row_click = Some(open)) { … }
-if crew.is_empty() {
-    TableRow { TableCell(span = ColSpan::Rest, text = Some("Nobody yet".into())) }
-}
-TableFooter {
-    TableRow {
-        TableCell(span = ColSpan::Columns(3), text = Some("Crew totals · 4".into()))
-        TableCell(width = Some(80.0), align = CellAlign::Right, text = Some("38.5".into()))
-    }
-}"##.to_string())
-            }
-        },
-        ui! {
-            Section(title = "Frame slots, stacked frozen columns, density".to_string()) {
-                P(content = "`header_slot` and `footer_slot` draw inside the table's frame but \
-                    outside its horizontal scroller, so a notice strip or an \"Add entry\" \
-                    action keeps still while the columns scroll and shares the table's border. \
-                    To freeze two leading columns, size them and give the second \
-                    `pin_offset = Some(<first width>)`. `density` sets row padding for the whole \
-                    table — `Comfortable` puts a one-line row in the 44–52pt touch band.".to_string())
-                slots_table()
-                CodePanel(src = r##"Table(
-    scroll_x = true,
-    density = TableDensity::Comfortable,
-    header_slot = Some(ui! { Typography(content = "Mon 13 is a public holiday".into()) }),
-    footer_slot = Some(ui! { Button(label = "Add entry".into(), on_click = add, ..) }),
-) {
-    TableRow {
-        TableCell(header = true, width = Some(48.0), pinned = Some(ColumnPin::Left))
-        TableCell(header = true, width = Some(160.0), pinned = Some(ColumnPin::Left),
-                  pin_offset = Some(48.0), text = Some("Name".into()))
-        // …hour columns scroll beneath both…
-    }
-}"##.to_string())
-            }
-        },
-        ui! {
-            Section(title = "Building your own row interaction".to_string()) {
-                P(content = "For an interaction the table does not ship, the `table` SDK exposes the \
-                    handles its own are built from: `bind_row` for a row's proxy surface (drop \
-                    geometry, anchoring), `visit_row_cells` + `set_cell_touch` to fan a recognizer \
-                    across a row's cells, `bind_cell` for animated per-cell offsets, and \
-                    `map_cell_style` to select themed axes (the cell sheets ship `dragging` / \
-                    `drop_target` arms) over whatever a cell already carries.".to_string())
-            }
-        },
+
+/// The Table page's API tab: the props of Table, TableRow, TableGroup and TableCell, and the column, pager and cards types.
+fn table_api() -> Element {
+    crate::pages::body(vec![
         ui! {
             Section(title = "Table props".to_string()) {
                 PropsTable(rows = vec![
