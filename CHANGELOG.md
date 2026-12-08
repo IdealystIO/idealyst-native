@@ -11,6 +11,22 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **Maps and canvas apps on web build without the wasm-bindgen CLI** (`maps-web` major,
+  `canvas-native` major, `maps` minor, `canvas-vello` patch, `web-glue` patch). `maps-web` no
+  longer has the deprecated `build_map_iframe -> web_sys::Element` or a web-sys dependency; use
+  `build_map_element`, which returns a `web_glue::dom::Element`. `maps::register` is one generic
+  `register<H>` on every target that picks the web, iOS or placeholder handler by the registry's
+  type, so it works as an app's `register_scene_extensions` under `idealyst::entry!` (new
+  example: `crates/sdk/client/maps/examples/maps-demo`); `start_in("#app", maps::register, app)`
+  still compiles. `canvas-native` drops the `web-sys-canvas` feature: `make_2d_rasterizer` and
+  `publish_capture_stream` are always public on web and take a `web_glue::dom::HtmlCanvasElement`.
+  A caller holding a web-sys canvas crosses it with `web_glue::bridge::from_bindgen`, as
+  canvas-vello now does. Neither crate links wasm-bindgen, so their apps build in own mode.
+  Internal: the website's standalone wasm-pack entry (`standalone-web`, `standalone.html`) is
+  gone and its own DOM calls use web-glue; the conformance example drops an unused wasm-bindgen
+  dependency; the `newcore-web-smoke` and `newcore-canvas-smoke` crates are retired (backend-web's
+  and canvas-native's browser suites cover them).
+
 - **A screen kept behind the one on show knows it is not shown** (`runtime-vocabulary`).
   Navigators keep visited screens alive, and several can share a route (`/items/1` behind
   `/items/2`). `ScreenNav::is_shown()` (tracked) and `is_shown_untracked()` say whether a screen

@@ -983,6 +983,17 @@ crates; and, likely, any app on the `maps` SDK, whose `maps-web` still exports
 the deprecated `build_map_iframe -> web_sys::Element` (no example app uses
 maps on web, so this was not measured).
 
+Since then (LumiTask #679) the plain SDKs left that list: maps-web dropped
+`build_map_iframe` and web-sys, and `maps::register` is generic, so
+`crates/sdk/client/maps/examples/maps-demo` builds in own mode;
+canvas-native's `web-sys-canvas` feature is gone (its public
+`make_2d_rasterizer` / `publish_capture_stream` take web-glue canvases, and
+canvas-vello crosses its canvas in at its own call site); the conformance
+example and the website name no wasm-bindgen themselves (the website stays
+hybrid through its GPU simulator); the newcore web and canvas smoke crates are
+retired. Still hybrid by design: the GPU stack and apps that call web-sys
+themselves.
+
 `idealyst build --web` checks that version before compiling: when the app's
 wasm32 graph (`cargo tree -p <app>` with the build's features) contains
 wasm-bindgen and the installed CLI differs or is missing, the build stops at
