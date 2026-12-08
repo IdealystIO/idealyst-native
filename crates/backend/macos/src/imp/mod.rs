@@ -599,6 +599,38 @@ impl Drop for LayoutCoalesceGuard {
     }
 }
 
+/// Times the rest of its scope as a `layout_*` phase under `debug-stats`,
+/// so `IDEALYST_LAYOUT_TRACE` splits a whole pass, not only the compute.
+/// An empty struct otherwise.
+struct PassPhase {
+    #[cfg(feature = "debug-stats")]
+    phase: &'static str,
+    #[cfg(feature = "debug-stats")]
+    start: u64,
+}
+
+impl PassPhase {
+    #[allow(unused_variables)]
+    fn start(phase: &'static str) -> Self {
+        PassPhase {
+            #[cfg(feature = "debug-stats")]
+            phase,
+            #[cfg(feature = "debug-stats")]
+            start: runtime_shared::debug::now_micros(),
+        }
+    }
+}
+
+#[cfg(feature = "debug-stats")]
+impl Drop for PassPhase {
+    fn drop(&mut self) {
+        runtime_shared::debug::record_apply_phase(
+            self.phase,
+            runtime_shared::debug::now_micros().saturating_sub(self.start),
+        );
+    }
+}
+
 /// Cached read of `IDEALYST_LAYOUT_TRACE` (§6 profiling toggle). Returns
 /// `false` unless the env var is set to a non-empty, non-`0` value.
 fn layout_trace_enabled() -> bool {
@@ -639,11 +671,15 @@ fn run_pending_layout_pass(origin: &str) {
     let started = if trace { Some(std::time::Instant::now()) } else { None };
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         with_global_backend(|b| b.run_layout_pass_global());
+        let drain_started = if trace { Some(std::time::Instant::now()) } else { None };
         // The pass queued the grids' cell mounts and releases but could
         // not run them: both re-enter the backend, and
         // `with_global_backend` held the borrow for the whole pass. It
         // has returned here — see `virtual_grid::PENDING`.
         virtual_grid::drain_pending();
+        if let Some(t) = drain_started {
+            eprintln!("[layout-trace] grid cell mounts {:.2}ms", t.elapsed().as_secs_f64() * 1000.0);
+        }
     }));
     if let Some(started) = started {
         let n = PASS_COUNT.with(|c| {
@@ -1514,10 +1550,13 @@ fn make_press_down_handler(on_press: Rc<dyn Fn()>) -> runtime_shared::TouchHandl
 /// `isKindOfClass:` so subclasses (rare but possible) are also
 /// recognized.
 fn is_scroll_view(view: &NSView) -> bool {
-    let cls = match objc2::runtime::AnyClass::get("NSScrollView") {
-        Some(c) => c,
-        None => return false,
-    };
+    // Looked up once: the layout pass asks this of every registered view,
+    // and a by-name class lookup each time was most of that scan's cost.
+    thread_local! {
+        static SCROLL_VIEW: Option<&'static objc2::runtime::AnyClass> =
+            objc2::runtime::AnyClass::get("NSScrollView");
+    }
+    let Some(cls) = SCROLL_VIEW.with(|c| *c) else { return false };
     unsafe { msg_send![view, isKindOfClass: cls] }
 }
 
@@ -2410,7 +2449,7 @@ fn reachable_layout_nodes(
             // clips every descendant's `visibleRect` to its ancestors, so
             // an unframed 0×0 anchor would kill hover tracking and cursor
             // rects for everything under it.
-            stack.extend(layout.logical_children_of(n));
+            layout.for_each_logical_child(n, |c| stack.push(c));
         }
     }
     reachable
@@ -2649,7 +2688,7 @@ impl MacosBackend {
                     let f = layout.frame_of(n);
                     (f.x, f.y, f.width, f.height)
                 },
-                |n| layout.children_of(n),
+                |n, f| layout.for_each_child(n, f),
             );
             // The documentView fills at least the clip view so short content
             // still paints edge-to-edge; it grows past that to enable scroll.
@@ -2689,6 +2728,14 @@ impl MacosBackend {
                 origin: objc2_foundation::CGPoint { x: 0.0, y: 0.0 },
                 size: CGSize { width: content_w as f64, height: content_h as f64 },
             };
+            // Unchanged: nothing to commit. A resize of the scroll view
+            // itself re-tiles its clip on its own; the reflect below is for
+            // a documentView resized after that tile. Every pass rewrote and
+            // reflected every scroll view on the page otherwise.
+            let current: CGRect = unsafe { msg_send![doc_ptr, frame] };
+            if current == rect {
+                continue;
+            }
             let _: () = unsafe { msg_send![doc_ptr, setFrame: rect] };
             // Commit the programmatic documentView resize to the scroll
             // machinery. AppKit only recomputes the clip view's relationship to
@@ -2838,6 +2885,7 @@ impl MacosBackend {
         // those, so framing them wrote stale frames and ran the per-view sync
         // for nothing — O(all views across every screen visited) per pass.
         // See `reachable_layout_nodes` for the full rationale + regression.
+        let reachable_phase = PassPhase::start("layout_apply_reachable");
         let reachable = reachable_layout_nodes(&self.layout, root_layout);
         let snapshot: Vec<(usize, runtime_layout::LayoutNode)> = self
             .view_to_layout
@@ -2845,6 +2893,8 @@ impl MacosBackend {
             .filter(|(_, (_, n))| reachable.contains(n))
             .map(|(k, (_, n))| (*k, *n))
             .collect();
+        drop(reachable_phase);
+        let frames_phase = PassPhase::start("layout_apply_frames");
         // Disable Core Animation's implicit actions for the whole apply-frames
         // pass: a layout-driven `setFrame:` on a layer-backed view otherwise
         // eases to its new origin over ~0.25s, gliding a beat behind sibling
@@ -2906,6 +2956,7 @@ impl MacosBackend {
         unsafe {
             let _: () = msg_send![objc2::class!(CATransaction), commit];
         }
+        drop(frames_phase);
         if let (Some(cu), Some(ta)) = (compute_us, t_apply) {
             eprintln!(
                 "[layout-split] compute {:.2}ms · apply-frames {:.2}ms — applied {}/{} views",
@@ -2914,21 +2965,6 @@ impl MacosBackend {
                 applied_views,
                 total_views,
             );
-            // With `debug-stats`, break the compute down by runtime-layout's
-            // phases (drains the phase counters).
-            #[cfg(feature = "debug-stats")]
-            {
-                let mut phases: Vec<_> = runtime_shared::debug::take_phase_counters()
-                    .into_iter()
-                    .filter(|(k, _)| k.starts_with("layout_"))
-                    .collect();
-                phases.sort_by_key(|(k, _)| *k);
-                let line: Vec<String> = phases
-                    .iter()
-                    .map(|(k, c)| format!("{k} {}×{:.2}ms", c.call_count, c.total_us as f64 / 1000.0))
-                    .collect();
-                eprintln!("[layout-phases] {}", line.join(" · "));
-            }
         }
 
         // (Scroll documentView sizing is deferred to the END of this method — it
@@ -2978,6 +3014,7 @@ impl MacosBackend {
                 (*key, content.size)
             })
             .collect();
+        let post = PassPhase::start("layout_post_detached_portals");
         for (key, size) in detached {
             self.layout_detached_root(key, size);
         }
@@ -3014,7 +3051,10 @@ impl MacosBackend {
         // parented on the AppKit side only); a reactive change inside a
         // mounted row reaches them only here. Before the documentView
         // sizing below, which reads their frames.
+        drop(post);
+        let post = PassPhase::start("layout_post_virtualizer_rows");
         self.relayout_dirty_virtualizer_rows();
+        drop(post);
 
         // Size every NSScrollView's documentView to its content's bounding box —
         // LAST, so it sees the final frames of EVERY subtree (main, detached, and
@@ -3028,28 +3068,49 @@ impl MacosBackend {
         // against stale frames and its content — including the action buttons —
         // would be clipped and un-hit-testable (the "modal renders but nothing is
         // pressable" bug). Mirrors iOS's `contentSize` sync.
+        let post = PassPhase::start("layout_post_scroll_documents");
         self.sync_scroll_document_views();
+        drop(post);
 
         // Refresh each sticky child's cached natural-y against the fresh
         // Taffy frames, then re-tick so pins re-apply immediately (a
         // route swap or content growth moves the natural position; the
         // scroll observer alone only fires on actual scrolls). Mirrors
         // the iOS layout-pass hook.
+        let post = PassPhase::start("layout_post_sticky");
         sticky::refresh_layout_positions(
             &mut self.sticky_registry,
             &self.layout,
             &self.view_to_layout,
         );
         sticky::tick_all(self);
+        drop(post);
         // Re-window every `virtual_grid` now that Taffy has sized its
         // scroller. This is where a grid learns its viewport for the
         // FIRST time — `create_virtual_grid` runs before layout, so
         // without this pass a freshly-mounted grid sits empty until
         // the user happens to scroll it.
+        let post = PassPhase::start("layout_post_virtual_grid");
         virtual_grid::sync_all(self);
         // Each mounted cell's contents, against the cell's box: cell roots
         // are Taffy roots the pass above never reaches.
         virtual_grid::layout_cells(self);
+        drop(post);
+        // With `debug-stats`, break the pass down by phase: runtime-layout's
+        // compute phases and the steps above (drains the phase counters).
+        #[cfg(feature = "debug-stats")]
+        if trace_split {
+            let mut phases: Vec<_> = runtime_shared::debug::take_phase_counters()
+                .into_iter()
+                .filter(|(k, _)| k.starts_with("layout_"))
+                .collect();
+            phases.sort_by_key(|(k, _)| *k);
+            let line: Vec<String> = phases
+                .iter()
+                .map(|(k, c)| format!("{k} {}×{:.2}ms", c.call_count, c.total_us as f64 / 1000.0))
+                .collect();
+            eprintln!("[layout-phases] {}", line.join(" · "));
+        }
     }
 
     /// The host window's current content rect in SCREEN coordinates, or `None`

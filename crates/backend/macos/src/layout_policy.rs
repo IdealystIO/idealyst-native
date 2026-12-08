@@ -189,7 +189,7 @@ pub(crate) fn detached_overlay_needs_resize(current: (f32, f32), host_content: (
 pub(crate) fn scroll_content_bbox<N: Copy>(
     roots: &[N],
     frame_of: impl Fn(N) -> (f32, f32, f32, f32),
-    children_of: impl Fn(N) -> Vec<N>,
+    for_each_child: impl Fn(N, &mut dyn FnMut(N)),
 ) -> (f32, f32) {
     let mut max_x = 0.0_f32;
     let mut max_y = 0.0_f32;
@@ -202,9 +202,7 @@ pub(crate) fn scroll_content_bbox<N: Copy>(
         let ny = origin_y + fy;
         max_x = max_x.max(nx + fw);
         max_y = max_y.max(ny + fh);
-        for child in children_of(node) {
-            stack.push((child, nx, ny));
-        }
+        for_each_child(node, &mut |child| stack.push((child, nx, ny)));
     }
     (max_x, max_y)
 }
@@ -273,7 +271,7 @@ mod tests {
             scroll_content_bbox(
                 roots,
                 |n| self.frames[n],
-                |n| self.kids[n].clone(),
+                |n, f| self.kids[n].iter().for_each(|&k| f(k)),
             )
         }
     }

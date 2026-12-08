@@ -95,6 +95,9 @@ pub(crate) struct VirtualGridInstance {
     metrics: Rc<RefCell<GridMetrics>>,
     mounted: Rc<RefCell<HashMap<(usize, usize), MountedCell>>>,
     last_window: Rc<RefCell<Option<MountedWindow>>>,
+    /// The viewport the mounted cells were last framed for. A frozen
+    /// cell's position follows it, so a new one re-frames every cell.
+    last_viewport: Rc<std::cell::Cell<(f32, f32)>>,
     frozen: Rc<std::cell::Cell<FrozenPanes>>,
     /// `VirtualGridHandle::keep_row_mounted`'s row.
     kept_row: Rc<std::cell::Cell<Option<usize>>>,
@@ -204,6 +207,7 @@ pub(crate) fn create(
             metrics,
             mounted: Rc::new(RefCell::new(HashMap::new())),
             last_window: Rc::new(RefCell::new(None)),
+            last_viewport: Rc::new(std::cell::Cell::new((0.0, 0.0))),
             frozen: Rc::new(std::cell::Cell::new(FrozenPanes::NONE)),
             kept_row: Rc::new(std::cell::Cell::new(None)),
             kept_col: Rc::new(std::cell::Cell::new(None)),
@@ -382,6 +386,7 @@ struct GridHandles {
     metrics: Rc<RefCell<GridMetrics>>,
     mounted: Rc<RefCell<HashMap<(usize, usize), MountedCell>>>,
     last_window: Rc<RefCell<Option<MountedWindow>>>,
+    last_viewport: Rc<std::cell::Cell<(f32, f32)>>,
     frozen: Rc<std::cell::Cell<FrozenPanes>>,
     kept_row: Rc<std::cell::Cell<Option<usize>>>,
     kept_col: Rc<std::cell::Cell<Option<usize>>>,
@@ -532,6 +537,7 @@ fn sync_in(registry: &GridRegistry, key: usize) {
             metrics: inst.metrics.clone(),
             mounted: inst.mounted.clone(),
             last_window: inst.last_window.clone(),
+            last_viewport: inst.last_viewport.clone(),
             frozen: inst.frozen.clone(),
             kept_row: inst.kept_row.clone(),
             kept_col: inst.kept_col.clone(),
@@ -607,13 +613,15 @@ fn sync_now(h: &GridHandles) {
     // The cells actually in view: these mount in this sync whatever it
     // costs; the rest of `window` (the overscan) within `OVERSCAN_BUDGET`.
     let in_view = metrics.borrow().pane_window(scroll_at, viewport, 0.0, frozen);
-    if *last_window.borrow() == Some(window) && !h.incomplete.get() {
+    let viewport_moved = h.last_viewport.replace(viewport) != viewport;
+    if *last_window.borrow() == Some(window) && !h.incomplete.get() && !viewport_moved {
         finish_turn(h, t0, false);
         return;
     }
-    // A window that was invalidated (a data change, a layout pass) may
-    // have moved every surviving cell: a width or height changed.
-    let reframe_all = last_window.borrow().is_none();
+    // A window that was invalidated (a data change) or a new viewport may
+    // have moved every surviving cell: a width or height changed, or the
+    // frozen panes' sticky positions did.
+    let reframe_all = last_window.borrow().is_none() || viewport_moved;
     *last_window.borrow_mut() = Some(window);
 
     let leaving: Vec<(usize, usize)> = mounted
@@ -846,16 +854,20 @@ fn insert_cell(scroll: &NSView, document: &NSView, view: &NSView, bands: (Band, 
 
 /// Re-window every registered grid — called from the layout pass,
 /// which is when a grid first learns its viewport size.
+///
+/// The cached window stands: the sync re-frames every cell itself when the
+/// viewport changed (`last_viewport`), and a data change drops the window.
+/// Dropping it on every pass re-laid out and re-placed every mounted cell
+/// of every grid on every pass, ~4 ms on the docs app's Table page.
 pub(crate) fn sync_all(backend: &mut crate::imp::MacosBackend) {
-    let keys: Vec<usize> = backend.virtual_grid_registry.keys().copied().collect();
+    sync_all_in(&backend.virtual_grid_registry);
+}
+
+/// [`sync_all`] against the registry alone, for the tests below.
+fn sync_all_in(registry: &GridRegistry) {
+    let keys: Vec<usize> = registry.keys().copied().collect();
     for key in keys {
-        if let Some(inst) = backend.virtual_grid_registry.get(&key) {
-            // The cached window is keyed to a viewport size, so a
-            // layout pass must invalidate it: a resize that leaves the
-            // window's INDICES unchanged still needs cells re-framed.
-            *inst.last_window.borrow_mut() = None;
-        }
-        sync(backend, key);
+        sync_in(registry, key);
     }
 }
 
@@ -1456,6 +1468,35 @@ mod pending_tests {
         assert!(views_before.is_subset(&views_after), "every old view is reused, now showing another row");
         assert!(inst.pool.borrow().values().all(Vec::is_empty), "nothing left parked");
         assert_eq!(f.releases.get(), 0, "nothing released");
+    }
+
+    /// REGRESSION: every layout pass dropped each grid's window, so every
+    /// mounted cell was laid out and placed again on every pass, though
+    /// nothing about the grid had changed. An unchanged viewport leaves the
+    /// cells alone; a resized one re-frames them all.
+    #[test]
+    fn regression_a_layout_pass_leaves_an_unchanged_grid_alone() {
+        drain_pending();
+        let f = grid(3, 3);
+        sync_in(&f.registry, f.key);
+        drain_pending();
+        let inst = f.registry.get(&f.key).unwrap();
+        let cell = inst.mounted.borrow().get(&(1, 1)).map(|c| c.view.clone()).unwrap();
+        let moved = CGRect::new(CGPoint::new(999.0, 999.0), CGSize::new(1.0, 1.0));
+        let _: () = unsafe { msg_send![&*cell, setFrame: moved] };
+
+        sync_all_in(&f.registry);
+        drain_pending();
+        let frame: CGRect = unsafe { msg_send![&*cell, frame] };
+        assert_eq!(frame.origin.x, 999.0, "an unchanged grid is not re-framed");
+
+        let _: () = unsafe {
+            msg_send![&*inst.scroll_view, setFrame: CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(180.0, 200.0))]
+        };
+        sync_all_in(&f.registry);
+        drain_pending();
+        let frame: CGRect = unsafe { msg_send![&*cell, frame] };
+        assert_eq!((frame.origin.x, frame.origin.y), (40.0, 40.0), "a new viewport re-frames every cell");
     }
 
     fn pending_len() -> usize {
