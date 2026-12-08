@@ -263,6 +263,10 @@ pub struct Screenshotter {
     renderer: Renderer,
     width: u32,
     height: u32,
+    /// Physical pixels per logical pixel. The tree lays out at
+    /// `width / scale` × `height / scale` and draws into the full
+    /// physical target, as a window on a Retina display does.
+    scale: f32,
     /// `true` if we're running on a software (fallback) adapter rather
     /// than real hardware. Output is identical; this is informational
     /// (e.g. to log slower capture on CI).
@@ -374,8 +378,22 @@ impl Screenshotter {
             renderer,
             width,
             height,
+            scale: 1.0,
             software,
         })
+    }
+
+    /// Render at `scale` physical pixels per logical pixel (2.0 for a
+    /// Retina display): the capture stays `width` × `height` physical
+    /// pixels and the tree lays out at that size divided by `scale`.
+    pub fn set_scale(&mut self, scale: f32) {
+        self.scale = scale.max(f32::MIN_POSITIVE);
+        let (lw, lh) = self.logical_size();
+        self.host.set_viewport(lw, lh);
+    }
+
+    fn logical_size(&self) -> (f32, f32) {
+        (self.width as f32 / self.scale, self.height as f32 / self.scale)
     }
 
     /// The backend the host renders. Share this `Rc` into a
@@ -420,15 +438,16 @@ impl Screenshotter {
         let view = target.create_view(&wgpu::TextureViewDescriptor::default());
 
         // Same Renderer + shaders the windowed host runs; only the
-        // target view differs. Logical == physical (scale 1.0), full
-        // surface rect.
-        self.host.set_viewport(w as f32, h as f32);
+        // target view differs. The tree lays out at the logical size
+        // and draws into the full physical surface rect.
+        let logical = self.logical_size();
+        self.host.set_viewport(logical.0, logical.1);
         self.renderer.render(
             &self.host,
             &self.device,
             &self.queue,
             &view,
-            (w as f32, h as f32),
+            logical,
             (0.0, 0.0, w as f32, h as f32),
         );
 

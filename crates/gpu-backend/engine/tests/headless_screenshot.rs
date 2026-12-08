@@ -617,3 +617,79 @@ fn virtualizer_row_z_index_paints_row_over_neighbouring_rows() {
     assert_eq!(top_row(&mut shot), "red", "animated ZIndex raises the first row");
     drop(app);
 }
+
+// ---------------------------------------------------------------------------
+// Text density
+// ---------------------------------------------------------------------------
+
+/// Black text on a white root, at 20 logical px.
+fn black_label(s: &'static str) -> Element {
+    runtime_vocabulary::view()
+        .style(StyleRules {
+            width: Some(Tokenized::Literal(Length::Percent(100.0))),
+            height: Some(Tokenized::Literal(Length::Percent(100.0))),
+            background: Some(Tokenized::Literal(Color("#ffffff".to_string()))),
+            ..Default::default()
+        })
+        .child(
+            runtime_vocabulary::builders::text()
+                .content(s)
+                .style(StyleRules {
+                    color: Some(Tokenized::Literal(Color("#000000".to_string()))),
+                    font_size: Some(Tokenized::Literal(Length::Px(20.0))),
+                    ..Default::default()
+                })
+                .build(),
+        )
+        .build()
+}
+
+/// Of the 2×2 physical-pixel blocks that touch ink, the share whose four
+/// pixels differ by more than `spread`. A glyph drawn at 1x and stretched
+/// to 2x has each logical pixel cover a whole 2×2 block, so its blocks are
+/// near-flat; a glyph rasterized at 2x has edges inside blocks.
+fn split_block_share(rgba: &[u8], w: u32, h: u32, spread: u8) -> f32 {
+    let lum = |x: u32, y: u32| pixel(rgba, w, x, y)[1];
+    let (mut inked, mut split) = (0u32, 0u32);
+    for by in (0..h - 1).step_by(2) {
+        for bx in (0..w - 1).step_by(2) {
+            let px = [
+                lum(bx, by),
+                lum(bx + 1, by),
+                lum(bx, by + 1),
+                lum(bx + 1, by + 1),
+            ];
+            let (lo, hi) = (*px.iter().min().unwrap(), *px.iter().max().unwrap());
+            if lo < 250 {
+                inked += 1;
+                if hi - lo > spread {
+                    split += 1;
+                }
+            }
+        }
+    }
+    assert!(inked > 20, "the label drew no ink ({inked} blocks)");
+    split as f32 / inked as f32
+}
+
+/// Bug: on a 2x surface text was rasterized at the logical size and the
+/// render pass stretched it, so every glyph came out pixelated while
+/// rects and borders stayed sharp. Glyphs must be rasterized at the
+/// surface's density.
+#[test]
+fn regression_gpu_text_rasterized_at_logical_size_on_a_2x_surface() {
+    let (w, h) = (320u32, 64u32);
+    let Some(mut shot) = try_screenshotter(w, h) else {
+        return;
+    };
+    shot.set_scale(2.0);
+    let _app =
+        render_wgpu::newcore::start(shot.backend(), |_| {}, || black_label("Hamburgefonstiv"));
+    maybe_dump(&mut shot, "text_2x.png");
+    let share = split_block_share(&shot.capture_rgba(), w, h, 60);
+    eprintln!("split 2x2 block share at 2x: {share}");
+    assert!(
+        share > 0.25,
+        "glyph edges must fall inside 2x2 blocks on a 2x surface; only {share} of inked blocks do (stretched 1x bitmap)"
+    );
+}

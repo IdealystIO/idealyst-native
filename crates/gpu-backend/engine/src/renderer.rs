@@ -728,7 +728,15 @@ impl Renderer {
         );
 
         let (vx, vy, vw, vh) = surface_viewport;
-        let viewport_px = [viewport[0] as u32, viewport[1] as u32];
+        // Text rasterizes at the surface's density: glyphon gets the pass's
+        // physical size and each area its physical position and scale. At
+        // the logical size glyphs were drawn at 1x and the pass viewport
+        // stretched them (blurry on a 2x display); rects are vector and
+        // never showed it.
+        let viewport_px = crate::text::TextTarget {
+            size: [vw.max(1.0).round() as u32, vh.max(1.0).round() as u32],
+            scale: (vw / viewport[0].max(1.0), vh / viewport[1].max(1.0)),
+        };
 
         // Phase 1: upload a texture for every loaded image drawn
         // this frame. Each call mutably borrows `self.image_cache`,

@@ -859,38 +859,66 @@ impl From<glyphon::RenderError> for TextRenderError {
     }
 }
 
+/// The surface a text pass draws into: its size in physical px and the
+/// physical px per logical px on each axis.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextTarget {
+    pub size: [u32; 2],
+    pub scale: (f32, f32),
+}
+
+/// Where a staged text lands on `target`, in physical px: `(left, top,
+/// glyph scale, clip)`. Glyphs rasterize at the glyph scale, so on a 2x
+/// surface they are drawn at twice the size rather than stretched. A
+/// non-uniform scale (a simulator canvas stretched to a window) places
+/// on both axes and sizes glyphs by the smaller.
+pub fn physical_area(item: &StagedText<'_>, target: &TextTarget) -> (f32, f32, f32, TextBounds) {
+    let (sx, sy) = target.scale;
+    let c = item.clip;
+    let bounds = TextBounds {
+        left: (c.left as f32 * sx).floor() as i32,
+        top: (c.top as f32 * sy).floor() as i32,
+        right: (c.right as f32 * sx).ceil() as i32,
+        bottom: (c.bottom as f32 * sy).ceil() as i32,
+    };
+    (item.x * sx, item.y * sy, sx.min(sy), bounds)
+}
+
 pub fn render_text<'a>(
     ctx: &'a mut TextCtx,
     font_system: &mut FontSystem,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     pass: &mut wgpu::RenderPass<'a>,
-    viewport_px: [u32; 2],
+    target: TextTarget,
     items: &[StagedText<'a>],
 ) -> Result<(), TextRenderError> {
     ctx.viewport.update(
         queue,
         Resolution {
-            width: viewport_px[0],
-            height: viewport_px[1],
+            width: target.size[0],
+            height: target.size[1],
         },
     );
 
     let areas: Vec<TextArea<'_>> = items
         .iter()
-        .map(|item| TextArea {
-            buffer: item.buffer,
-            left: item.x,
-            top: item.y,
-            scale: 1.0,
-            bounds: item.clip,
-            default_color: GColor::rgba(
-                (item.color[0] * 255.0) as u8,
-                (item.color[1] * 255.0) as u8,
-                (item.color[2] * 255.0) as u8,
-                (item.color[3] * 255.0) as u8,
-            ),
-            custom_glyphs: &[],
+        .map(|item| {
+            let (left, top, scale, bounds) = physical_area(item, &target);
+            TextArea {
+                buffer: item.buffer,
+                left,
+                top,
+                scale,
+                bounds,
+                default_color: GColor::rgba(
+                    (item.color[0] * 255.0) as u8,
+                    (item.color[1] * 255.0) as u8,
+                    (item.color[2] * 255.0) as u8,
+                    (item.color[3] * 255.0) as u8,
+                ),
+                custom_glyphs: &[],
+            }
         })
         .collect();
 
