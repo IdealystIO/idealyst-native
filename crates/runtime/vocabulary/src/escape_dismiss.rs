@@ -8,7 +8,7 @@
 //! own portal stack, `primitives::portal::EscapeStack`), macOS
 //! (`field_keys`), Windows, Android (`RustModalOverlay`) and Linux (a key
 //! controller on the portal container) get there through their toolkit's
-//! own key routing. Two paths have no such routing and ask this registry
+//! own key routing. Three paths have no such routing and ask this registry
 //! instead:
 //!
 //! - the robot's `key` verb in its `dispatch` mechanism (iOS, Linux), after
@@ -16,7 +16,10 @@
 //!   left the Escape unconsumed;
 //! - iOS's hardware-keyboard path: UIKit has no Escape-to-dismiss for the
 //!   window-level views a portal mounts as, so the backend's key responders
-//!   call [`dismiss_topmost`] for an unconsumed Escape.
+//!   call [`dismiss_topmost`] for an unconsumed Escape;
+//! - the wgpu host (`render-wgpu`'s `Host::key`), which draws its own
+//!   overlays and so has no toolkit routing at all: an Escape the app's
+//!   keyboard sink did not claim calls [`dismiss_topmost`].
 //!
 //! The portal handler ([`crate::handlers::portal`]) registers each portal
 //! with an `on_dismiss` at mount and unregisters it at teardown; a portal

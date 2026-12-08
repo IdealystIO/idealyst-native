@@ -443,6 +443,10 @@ pub enum NodeKind {
         /// `Some` for an anchored portal: the shared flip / clamp placement,
         /// held for the node's life so the side stays settled across frames.
         placer: Option<std::cell::Cell<runtime_shared::primitives::portal::AnchoredPlacer>>,
+        /// Where the overlay pass placed this portal's content last frame
+        /// (screen-logical). Input reads it so a click lands on the content
+        /// where it was painted, not at the portal's in-flow position.
+        origin: std::cell::Cell<(f32, f32)>,
     },
     /// Virtualizer container. The simulator mounts every item
     /// (no actual windowing) — fine for the moderate list sizes a

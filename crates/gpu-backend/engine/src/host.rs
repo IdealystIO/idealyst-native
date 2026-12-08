@@ -906,7 +906,7 @@ impl Host {
             let Some(root) = backend.root() else {
                 return false;
             };
-            collect_touch_path(&backend, &root, 0.0, 0.0, ev.position, &mut path);
+            touch_path_at(&backend, &root, ev.position, &mut path);
         }
         if let Some(scope) = scope {
             path.retain(|entry| subtree_contains(scope, &entry.node));
@@ -1036,7 +1036,7 @@ impl Host {
     fn down_pressable_at(&self, position: (f32, f32)) -> Option<WgpuNode> {
         let backend = self.backend.borrow();
         let root = backend.root()?;
-        let (node, ..) = hit_test_node(&backend, &root, 0.0, 0.0, position)?;
+        let (node, ..) = hit_test_at(&backend, &root, position)?;
         let is_down = {
             let n = node.borrow();
             !n.disabled
@@ -1432,8 +1432,8 @@ impl Host {
         let (hit, scrollview_at) = {
             let backend = self.backend.borrow();
             let Some(root) = backend.root() else { return };
-            let h = hit_test_node(&backend, &root, 0.0, 0.0, ev.position);
-            let sv = find_scroll_view_at(&backend, &root, 0.0, 0.0, ev.position);
+            let h = hit_test_at(&backend, &root, ev.position);
+            let sv = scroll_view_at(&backend, &root, ev.position);
             (h, sv)
         };
 
@@ -1656,7 +1656,7 @@ impl Host {
         let hit = {
             let backend = self.backend.borrow();
             let Some(root) = backend.root() else { return };
-            find_scroll_view_at(&backend, &root, 0.0, 0.0, ev.position)
+            scroll_view_at(&backend, &root, ev.position)
         };
         let Some(node) = hit else { return };
         // Both wheel axes go to `apply_scroll`, which routes them by
@@ -1806,7 +1806,7 @@ impl Host {
         let Some(root) = backend.root() else {
             return false;
         };
-        let Some((hit, _, _, _, _)) = hit_test_node(&backend, &root, 0.0, 0.0, point) else {
+        let Some((hit, _, _, _, _)) = hit_test_at(&backend, &root, point) else {
             return false;
         };
         Rc::ptr_eq(&hit, node)
@@ -1858,6 +1858,19 @@ impl Host {
         // Releases stop here: a text input only acts on presses.
         if !event.pressed {
             return false;
+        }
+        // An Escape the app did not claim closes the topmost open
+        // overlay with an `on_dismiss`, the platform default every native
+        // key path has. This host has no toolkit Escape routing of its
+        // own, so it asks the framework's shared stack, which knows the
+        // mount order and skips hidden and leaving portals.
+        if event.key == Key::Escape && runtime_vocabulary::escape_dismiss::dismiss_topmost() {
+            // The stack's callbacks are the author's, not the
+            // flush-wrapped ones the backend holds: commit what they
+            // staged.
+            crate::dispatch_hook::fire_dispatch_hook();
+            crate::scheduler::request_redraw();
+            return true;
         }
         // Flash the corresponding on-screen key (if any) so
         // physical-keyboard typing animates the virtual keys
@@ -2096,7 +2109,7 @@ impl Host {
         let backend = self.backend.borrow();
         let layout = node.borrow().layout;
         let frame = backend.layout.frame_of(layout);
-        let frame_x = absolute_x(&backend, node);
+        let frame_x = absolute_origin(&backend, node).0;
         let frame_w = frame.width;
         let (min, max, step, on_change) = match &node.borrow().kind {
             NodeKind::Slider {
@@ -2324,6 +2337,125 @@ fn visible_children_for_input(node: &WgpuNode) -> Vec<WgpuNode> {
     }
 }
 
+/// [`visible_children_for_input`] without portals. A portal's content
+/// paints in the overlay pass at the origin that pass placed it, above the
+/// whole tree, so the in-flow walks below skip it and the entry points
+/// ([`hit_test_at`], [`touch_path_at`], [`scroll_view_at`]) try it first
+/// as its own layer.
+fn in_flow_children(node: &WgpuNode) -> Vec<WgpuNode> {
+    let mut children = visible_children_for_input(node);
+    children.retain(|c| portal_origin(c).is_none());
+    children
+}
+
+/// Where the overlay pass placed `node`'s content last frame, when `node`
+/// is a portal.
+fn portal_origin(node: &WgpuNode) -> Option<(f32, f32)> {
+    match &node.borrow().kind {
+        NodeKind::Portal { origin, .. } => Some(origin.get()),
+        _ => None,
+    }
+}
+
+/// The portals reachable from `root` (on the visible screens only, the
+/// subtrees the renderer walks), topmost first: paint order reversed, a
+/// portal opened inside another after it.
+fn overlay_layers(root: &WgpuNode) -> Vec<WgpuNode> {
+    fn collect(node: &WgpuNode, out: &mut Vec<WgpuNode>) {
+        for child in visible_children_for_input(node) {
+            if portal_origin(&child).is_some() {
+                out.push(child.clone());
+            }
+            collect(&child, out);
+        }
+    }
+    let mut layers = Vec::new();
+    collect(root, &mut layers);
+    crate::node::sort_into_paint_order(&mut layers, |n| n);
+    layers.reverse();
+    layers
+}
+
+/// Does the overlay `layer` own `point`? True when the point is over one
+/// of its content children that takes pointer events. An overlay owns the
+/// points over its content even where that content is not interactive (a
+/// menu's padding, a dialog card's body): those must not reach the
+/// screen painted beneath it.
+fn layer_claims(backend: &WgpuBackend, layer: &WgpuNode, point: (f32, f32)) -> bool {
+    let (ox, oy) = portal_origin(layer).unwrap_or_default();
+    in_flow_children(layer).iter().any(|child| {
+        let f = backend.layout.frame_of(child.borrow().layout);
+        let (x, y) = (ox + f.x, oy + f.y);
+        effective_pointer_events(child, PointerEvents::Auto) != PointerEvents::None
+            && point.0 >= x
+            && point.0 <= x + f.width
+            && point.1 >= y
+            && point.1 <= y + f.height
+    })
+}
+
+/// The interactive node a pointer at `point` reaches: the open overlays
+/// first, topmost down, then the tree under `root`. Every pointer path
+/// resolves its target here, so a Modal's buttons, a command palette's
+/// rows and an overlay's Dismiss backdrop answer clicks like any other.
+pub(crate) fn hit_test_at(
+    backend: &WgpuBackend,
+    root: &WgpuNode,
+    point: (f32, f32),
+) -> Option<(WgpuNode, f32, f32, f32, f32)> {
+    for layer in overlay_layers(root) {
+        let (ox, oy) = portal_origin(&layer).unwrap_or_default();
+        for child in in_flow_children(&layer).iter().rev() {
+            if let Some(hit) = hit_test_inherited(backend, child, ox, oy, point, PointerEvents::Auto) {
+                return Some(hit);
+            }
+        }
+        if layer_claims(backend, &layer, point) {
+            return None;
+        }
+    }
+    hit_test_node(backend, root, 0.0, 0.0, point)
+}
+
+/// The touch-responder path at `point`, overlays first (see
+/// [`hit_test_at`]). An overlay's path starts at its content: handlers on
+/// the portal's in-tree ancestors do not see a touch on the overlay, as
+/// on the native backends, which mount it in its own window-level view.
+pub(crate) fn touch_path_at(
+    backend: &WgpuBackend,
+    root: &WgpuNode,
+    point: (f32, f32),
+    out: &mut Vec<TouchPathEntry>,
+) {
+    for layer in overlay_layers(root) {
+        let (ox, oy) = portal_origin(&layer).unwrap_or_default();
+        for child in in_flow_children(&layer).iter().rev() {
+            if collect_touch_path_inherited(backend, child, ox, oy, point, out, PointerEvents::Auto) {
+                return;
+            }
+        }
+    }
+    collect_touch_path(backend, root, 0.0, 0.0, point, out);
+}
+
+/// The innermost scroll view at `point`, overlays first (see
+/// [`hit_test_at`]), so a wheel over an overlay's list scrolls that list
+/// and never the screen beneath it.
+fn scroll_view_at(backend: &WgpuBackend, root: &WgpuNode, point: (f32, f32)) -> Option<WgpuNode> {
+    for layer in overlay_layers(root) {
+        let (ox, oy) = portal_origin(&layer).unwrap_or_default();
+        for child in in_flow_children(&layer).iter().rev() {
+            if let Some(sv) = find_scroll_view_at(backend, child, ox, oy, point) {
+                return Some(sv);
+            }
+        }
+        if layer_claims(backend, &layer, point) {
+            return None;
+        }
+    }
+    find_scroll_view_at(backend, root, 0.0, 0.0, point)
+}
+
 fn find_scroll_view_at(
     backend: &WgpuBackend,
     node: &WgpuNode,
@@ -2347,7 +2479,7 @@ fn find_scroll_view_at(
         } => ((x - *offset_x, y - *offset_y), true),
         _ => ((x, y), false),
     };
-    let children = visible_children_for_input(node);
+    let children = in_flow_children(node);
     for child in children.iter().rev() {
         if let Some(hit) =
             find_scroll_view_at(backend, child, child_origin.0, child_origin.1, point)
@@ -2476,7 +2608,7 @@ fn hit_test_inherited(
     // the home screen still mounts duplicates of the pushed
     // screen because home is hit-testable through whatever was
     // pushed on top of it.
-    let visible_children = visible_children_for_input(node);
+    let visible_children = in_flow_children(node);
     for child in visible_children.iter().rev() {
         if let Some(hit) = hit_test_inherited(
             backend,
@@ -2584,7 +2716,7 @@ fn collect_touch_path_inherited(
         } => (x - *offset_x, y - *offset_y),
         _ => (x, y),
     };
-    let children = visible_children_for_input(node);
+    let children = in_flow_children(node);
     for child in children.iter().rev() {
         if collect_touch_path_inherited(
             backend,
@@ -2651,6 +2783,8 @@ fn walk_for_origin(
         NodeKind::ScrollView {
             offset_x, offset_y, ..
         } => (here.0 - *offset_x, here.1 - *offset_y),
+        // A portal's content sits where the overlay pass placed it.
+        NodeKind::Portal { origin, .. } => origin.get(),
         _ => here,
     };
     let children: Vec<WgpuNode> = node.borrow().children.clone();
@@ -2662,43 +2796,6 @@ fn walk_for_origin(
             (child_parent_x, child_parent_y),
             out,
         ) {
-            return true;
-        }
-    }
-    false
-}
-
-/// Sum the layout x-offsets from the root to `node`. Used by
-/// slider drag — Taffy frames are parent-relative.
-fn absolute_x(backend: &WgpuBackend, node: &WgpuNode) -> f32 {
-    let target = node.borrow().layout;
-    let Some(root) = backend.roots.first() else {
-        return 0.0;
-    };
-    let mut accum = 0.0;
-    if walk_for_x(backend, root, target, 0.0, &mut accum) {
-        accum
-    } else {
-        0.0
-    }
-}
-
-fn walk_for_x(
-    backend: &WgpuBackend,
-    node: &WgpuNode,
-    target: LayoutNode,
-    parent_x: f32,
-    out: &mut f32,
-) -> bool {
-    let frame = backend.layout.frame_of(node.borrow().layout);
-    let x = parent_x + frame.x;
-    if node.borrow().layout == target {
-        *out = x;
-        return true;
-    }
-    let children: Vec<WgpuNode> = node.borrow().children.clone();
-    for child in &children {
-        if walk_for_x(backend, child, target, x, out) {
             return true;
         }
     }
@@ -3434,6 +3531,146 @@ mod tests {
         });
         host.pointer_down(press_at(PointerButton::Primary));
         assert_eq!(log.borrow().as_slice(), &["content"]);
+    }
+
+    // -------------------------------------------------------------
+    // Overlays (portals)
+    // -------------------------------------------------------------
+
+    /// A centered viewport portal whose content the overlay pass placed
+    /// at `at`, the way `renderer::walk_overlay` records it each frame.
+    fn portal_at(b: &mut WgpuBackend, at: (f32, f32)) -> WgpuNode {
+        use runtime_shared::primitives::portal::{PortalTarget, ViewportPlacement};
+        let portal =
+            b.create_portal_impl(PortalTarget::Viewport(ViewportPlacement::Center), None, false, &Default::default());
+        if let NodeKind::Portal { origin, .. } = &portal.borrow().kind {
+            origin.set(at);
+        }
+        portal
+    }
+
+    fn press(position: (f32, f32)) -> PointerEvent {
+        PointerEvent { position, ..press_at(PointerButton::Primary) }
+    }
+
+    /// Regression: the hit-test walked a portal as an ordinary child at
+    /// its in-flow position, never where the overlay pass painted its
+    /// content, so a Modal's buttons and the command palette's rows took
+    /// no clicks, and a click where the portal sat in flow landed on the
+    /// overlay instead of the page.
+    #[test]
+    fn regression_wgpu_overlay_content_was_not_clickable() {
+        let log: PressLog = Rc::default();
+        let (mut host, _root) = press_host(|b| {
+            let mut root = b.create_view_impl(&Default::default());
+            let page = b.create_pressable_impl(logging(&log, "page"), &Default::default());
+            let mut portal = portal_at(b, (200.0, 300.0));
+            let button = b.create_pressable_impl(logging(&log, "modal"), &Default::default());
+            b.insert_impl(&mut portal, button);
+            b.insert_impl(&mut root, page);
+            b.insert_impl(&mut root, portal);
+            root
+        });
+        host.pointer_down(press((250.0, 350.0)));
+        host.pointer_up(press((250.0, 350.0)));
+        assert_eq!(log.borrow().as_slice(), &["modal"], "the overlay's button is where it was painted");
+
+        log.borrow_mut().clear();
+        host.pointer_down(press((50.0, 50.0)));
+        host.pointer_up(press((50.0, 50.0)));
+        assert_eq!(log.borrow().as_slice(), &["page"], "the portal's in-flow slot is not the overlay");
+    }
+
+    /// An overlay owns the points over its content even where nothing
+    /// there is interactive (a menu's padding, a dialog card's body): a
+    /// click on it must not reach the page painted beneath.
+    #[test]
+    fn overlay_content_blocks_the_page_beneath() {
+        let log: PressLog = Rc::default();
+        let (mut host, _root) = press_host(|b| {
+            let mut root = b.create_view_impl(&Default::default());
+            let page = b.create_pressable_impl(logging(&log, "page"), &Default::default());
+            let mut portal = portal_at(b, (0.0, 0.0));
+            let card = b.create_view_impl(&Default::default());
+            b.insert_impl(&mut portal, card);
+            b.insert_impl(&mut root, page);
+            b.insert_impl(&mut root, portal);
+            root
+        });
+        host.pointer_down(press_at(PointerButton::Primary));
+        host.pointer_up(press_at(PointerButton::Primary));
+        assert!(log.borrow().is_empty(), "the page fired through the overlay: {:?}", log.borrow());
+    }
+
+    /// An overlay's `on_touch` layer (the Dismiss backdrop's shape) gets
+    /// the touch at the painted position, and the page's handler does not.
+    #[test]
+    fn overlay_touch_handler_gets_the_touch() {
+        let log: PressLog = Rc::default();
+        let (mut host, _root) = press_host(|b| {
+            let mut root = b.create_view_impl(&Default::default());
+            let page = b.create_view_impl(&Default::default());
+            b.install_touch_handler_impl(&page, logging_touch(&log, "page"));
+            let mut portal = portal_at(b, (0.0, 0.0));
+            let backdrop = b.create_view_impl(&Default::default());
+            b.install_touch_handler_impl(&backdrop, logging_touch(&log, "backdrop"));
+            b.insert_impl(&mut portal, backdrop);
+            b.insert_impl(&mut root, page);
+            b.insert_impl(&mut root, portal);
+            root
+        });
+        host.pointer_down(press_at(PointerButton::Primary));
+        host.pointer_up(press_at(PointerButton::Primary));
+        assert_eq!(log.borrow().as_slice(), &["backdrop"]);
+    }
+
+    /// The topmost of two open overlays takes the click.
+    #[test]
+    fn topmost_overlay_takes_the_click() {
+        let log: PressLog = Rc::default();
+        let (mut host, _root) = press_host(|b| {
+            let mut root = b.create_view_impl(&Default::default());
+            let mut lower = portal_at(b, (0.0, 0.0));
+            let a = b.create_pressable_impl(logging(&log, "lower"), &Default::default());
+            b.insert_impl(&mut lower, a);
+            let mut upper = portal_at(b, (0.0, 0.0));
+            let c = b.create_pressable_impl(logging(&log, "upper"), &Default::default());
+            b.insert_impl(&mut upper, c);
+            b.insert_impl(&mut root, lower);
+            b.insert_impl(&mut root, upper);
+            root
+        });
+        host.pointer_down(press_at(PointerButton::Primary));
+        host.pointer_up(press_at(PointerButton::Primary));
+        assert_eq!(log.borrow().as_slice(), &["upper"]);
+    }
+
+    /// Regression: Escape only blurred a focused input; it never closed
+    /// an open overlay, where every native backend calls the topmost
+    /// overlay's `on_dismiss`.
+    #[test]
+    fn regression_wgpu_escape_did_not_dismiss_overlay() {
+        let log: PressLog = Rc::default();
+        let mut host = Host::new(Rc::new(TestPainter), ColorScheme::Light);
+        let hidden = Rc::new(std::cell::Cell::new(false));
+        let _lower = runtime_vocabulary::escape_dismiss::register(logging(&log, "lower"), hidden.clone());
+        let _upper = runtime_vocabulary::escape_dismiss::register(logging(&log, "upper"), hidden);
+        assert!(host.key(&physical(Key::Escape, None, "Escape", true)), "the Escape was used");
+        host.key(&physical(Key::Escape, None, "Escape", false));
+        assert_eq!(log.borrow().as_slice(), &["upper"], "only the topmost overlay closes");
+    }
+
+    /// An Escape the app claims does not also close the overlay.
+    #[test]
+    fn escape_claimed_by_the_app_keeps_the_overlay() {
+        use runtime_shared::primitives::key::{KeyOutcome, KeyboardSink};
+        let log: PressLog = Rc::default();
+        let mut host = Host::new(Rc::new(TestPainter), ColorScheme::Light);
+        let sink = KeyboardSink::new(|_| KeyOutcome::PreventDefault, || {});
+        caps::AppEnvOps::set_keyboard_sink(&mut *host.backend().borrow_mut(), Some(sink));
+        let _reg = runtime_vocabulary::escape_dismiss::register(logging(&log, "overlay"), Rc::default());
+        host.key(&physical(Key::Escape, None, "Escape", true));
+        assert!(log.borrow().is_empty());
     }
 
     // -------------------------------------------------------------

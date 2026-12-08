@@ -2796,6 +2796,9 @@ fn walk_overlay<'a>(
         },
         _ => (0.0, 0.0),
     };
+    if let NodeKind::Portal { origin, .. } = &data.kind {
+        origin.set((content_x, content_y));
+    }
 
     let children: Vec<WgpuNode> = data.children.clone();
     drop(data);
