@@ -680,6 +680,52 @@ fn dyn_hole_swaps_child_on_flush() {
     app.stop();
 }
 
+/// Regression: a region subtree that asked for an exit hold
+/// (`runtime_scene::hold_on_exit`, what Modal's `presence` does to fade
+/// out) was never detached when the hold ran out. The scene detaches it
+/// with `Host::remove_child`, which this backend made a no-op, so every
+/// closed Modal stayed in the tree: its content kept painting in part
+/// and, as an overlay, kept taking every click.
+#[test]
+fn regression_wgpu_exit_held_subtree_never_left() {
+    let slot: Rc<Cell<Option<runtime_world::Signal<bool>>>> = Rc::new(Cell::new(None));
+    let s = slot.clone();
+    let app = boot(move || {
+        let open = signal(true);
+        s.set(Some(open));
+        view()
+            .child(runtime_scene::dyn_keyed(
+                move || open.get(),
+                move |&open| {
+                    if open {
+                        runtime_scene::hold_on_exit(200, || {});
+                        text().content("leaving").into_scene_element()
+                    } else {
+                        text().content("closed").into_scene_element()
+                    }
+                },
+            ))
+            .build()
+    });
+    let open = slot.get().expect("signal");
+    let root = root_of(&app);
+    assert_eq!(texts_of(&root), vec!["leaving".to_string()]);
+
+    open.set(false);
+    newcore::schedule_flush();
+    drain();
+    assert_eq!(
+        texts_of(&root),
+        vec!["leaving".to_string(), "closed".to_string()],
+        "the held subtree stays attached for its exit"
+    );
+
+    pump_timers();
+    drain();
+    assert_eq!(texts_of(&root), vec!["closed".to_string()], "the hold ran out: it leaves");
+    app.stop();
+}
+
 /// Keyed lists on this backend take the ANCHORED driver: wgpu's
 /// `supports_splice()` is `false`, so every items change is a full
 /// rebuild into the anchor (the `crates/dev/scene-parity`
@@ -1201,8 +1247,9 @@ fn embedded_start_in_world_does_not_clobber_the_page_viewport() {
 
 /// `insert_at`, `remove_child`, `supports_splice` and `create_anchor` are
 /// REQUIRED on `runtime_scene::Host`; this backend implements the
-/// append-only shape (no splice, index ignored, `remove_child` a no-op —
-/// see `docs/runtime-v2-deletion-baseline.md` §2.2). This pins each
+/// append-only shape (no splice, index ignored) with a real
+/// `remove_child`, which exit holds and presence call on anchored
+/// backends too. This pins each
 /// one's behavior so a future "improvement" to any of them is a
 /// deliberate, visible change rather than a silent one.
 #[test]
@@ -1239,14 +1286,15 @@ fn newcore_host_seam_reproduces_the_deleted_backend_defaults() {
         "index 0 was ignored — insert_at appended, exactly as the default did"
     );
 
-    // remove_child is a no-op (the framework never calls it while
-    // supports_splice is false).
+    // remove_child detaches exactly that child (an exit hold's teardown
+    // calls it even though regions stay anchored).
     Host::remove_child(&mut *b, &parent, &first);
-    assert_eq!(
-        parent.borrow().children.len(),
-        2,
-        "remove_child is the default no-op"
-    );
+    let children = parent.borrow().children.clone();
+    assert_eq!(children.len(), 1, "remove_child detached the child");
+    assert!(Rc::ptr_eq(&children[0], &second), "and only that one");
+    // A node that is not a child is left alone.
+    Host::remove_child(&mut *b, &parent, &first);
+    assert_eq!(parent.borrow().children.len(), 1);
 
     // insert_many's Host default is an N-x-insert loop; order is preserved.
     let mut bulk = Host::create_anchor(&mut *b);

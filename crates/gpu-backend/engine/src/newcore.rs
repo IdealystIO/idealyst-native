@@ -720,10 +720,13 @@ impl Host for WgpuBackend {
         WgpuBackend::insert_impl(self, parent, child)
     }
 
+    /// Called on this anchored backend too: an exit hold detaches the
+    /// held subtree with it when the hold runs out, and presence's retire
+    /// and the overlay host do the same. As a no-op it left every Modal
+    /// that animated out mounted, invisible but still painted in part and
+    /// still taking clicks.
     fn remove_child(&mut self, parent: &Self::Node, child: &Self::Node) {
-        // No-op: the framework never calls it while `supports_splice`
-        // is `false` (§2.2).
-        let _ = (parent, child);
+        WgpuBackend::remove_child_impl(self, parent, child)
     }
 
     fn clear_children(&mut self, node: &Self::Node) {

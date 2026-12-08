@@ -1318,6 +1318,38 @@ impl WgpuBackend {
         request_redraw();
     }
 
+    /// Detach `child` from `parent` and free its subtree, the one-child
+    /// form of [`Self::clear_children_impl`]. Every caller is discarding
+    /// the child (an exit-held region subtree whose hold ran out,
+    /// presence's retire, the overlay host's rebuild), and
+    /// `release_subtree` stays the default no-op here, so freeing at the
+    /// detach is the only place it happens, exactly as for
+    /// `clear_children`. A child that is not `parent`'s is left alone.
+    pub(crate) fn remove_child_impl(&mut self, parent: &WgpuNode, child: &WgpuNode) {
+        let removed = {
+            let mut p = parent.borrow_mut();
+            let before = p.children.len();
+            p.children.retain(|c| !Rc::ptr_eq(c, child));
+            p.children.len() != before
+        };
+        if !removed {
+            return;
+        }
+        let parent_layout = parent.borrow().layout;
+        let child_layout = child.borrow().layout;
+        self.layout.remove_child(parent_layout, child_layout);
+        drop_subtree(
+            &mut self.layout,
+            &self.text,
+            &mut self.animator,
+            &mut self.active_spinner_count,
+            &mut self.sticky_registry,
+            &mut self.scroll_view_layouts,
+            child,
+        );
+        request_redraw();
+    }
+
     pub(crate) fn clear_children_impl(&mut self, node: &WgpuNode) {
         let parent_layout = node.borrow().layout;
         let children: Vec<WgpuNode> = node.borrow_mut().children.drain(..).collect();
