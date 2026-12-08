@@ -111,6 +111,11 @@ pub(crate) struct ViewInput {
     drag_target: Option<u64>,
     /// The handler that consumed the current press.
     active: Option<ActiveTouch>,
+    /// Handlers that OBSERVE the current primary press (answered its
+    /// `Began` with `TouchResponse::observe`), deepest first. They hear
+    /// each later event before `active` and may take the press over
+    /// ([`route_observers`]); the rule is `runtime_shared::touch::router`'s.
+    observers: Vec<ActiveTouch>,
     /// The current primary press fired a down-mode pressable, so its
     /// release fires nothing. Set by every primary down (`false` when it
     /// fired none), cleared by the primary release; deliberately kept
@@ -230,14 +235,29 @@ pub fn mouse_down(
         set_down_press(cell, false);
     }
     let pressed = primary && press_states(cell, &chain);
+    if primary {
+        // Observers a lost release left behind hear their press cancelled.
+        cancel_observers(cell, point, mods);
+    }
+    let mut observers = Vec::new();
     for t in targets {
         let r = deliver(&t.handler, &touch_event(TouchPhase::Began, point, t.origin), button, mods);
         if r.consumed {
             if let Ok(mut b) = cell.try_borrow_mut() {
                 b.view_input.active = Some(ActiveTouch { node: t.node, handler: t.handler, button });
+                b.view_input.observers = observers;
             }
             return true;
         }
+        if primary && r.observes() {
+            observers.push(ActiveTouch { node: t.node, handler: t.handler, button });
+        }
+    }
+    // Nobody owns the press: observers still hear it, so the release must
+    // reach the window (capture).
+    let observed = !observers.is_empty();
+    if let Ok(mut b) = cell.try_borrow_mut() {
+        b.view_input.observers = observers;
     }
     if let Some(on_press) = on_down {
         // Mark the press before firing: the handler may re-enter the
@@ -246,7 +266,63 @@ pub fn mouse_down(
         on_press();
         return true;
     }
-    pressed
+    pressed || observed
+}
+
+/// Offer a later event of the primary press to its observers, deepest
+/// first. The first that consumes takes the press over: the owner and the
+/// other observers get `Cancelled`, a held `PRESSED` is released, and the
+/// taker becomes the active gesture (unless the event ends the press).
+/// Returns whether that happened, so the caller delivers the event nowhere
+/// else.
+fn route_observers(cell: &RefCell<WindowsBackend>, phase: TouchPhase, point: (f32, f32), mods: PointerModifiers) -> bool {
+    let Ok(mut b) = cell.try_borrow_mut() else { return false };
+    if b.view_input.observers.is_empty() {
+        return false;
+    }
+    let ends = matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled);
+    // Out of the backend while handlers run: they may re-enter it.
+    let observers = std::mem::take(&mut b.view_input.observers);
+    let origins: Vec<Option<(f32, f32)>> = observers.iter().map(|o| scene::window_origin(&b, o.node)).collect();
+    drop(b);
+    let mut taker = None;
+    for (k, o) in observers.iter().enumerate() {
+        let origin = origins[k].unwrap_or((0.0, 0.0));
+        let r = deliver(&o.handler, &touch_event(phase, point, origin), o.button, mods);
+        if r.consumed && phase != TouchPhase::Cancelled {
+            taker = Some(k);
+            break;
+        }
+    }
+    let Some(k) = taker else {
+        if !ends {
+            if let Ok(mut b) = cell.try_borrow_mut() {
+                b.view_input.observers = observers;
+            }
+        }
+        return false;
+    };
+    end_gesture(cell, TouchPhase::Cancelled, Some(point), mods);
+    release_pressed(cell);
+    let mut observers = observers;
+    let taker = observers.remove(k);
+    let mut rest_origins = origins;
+    rest_origins.remove(k);
+    for (o, origin) in observers.iter().zip(rest_origins) {
+        let ev = touch_event(TouchPhase::Cancelled, point, origin.unwrap_or((0.0, 0.0)));
+        deliver(&o.handler, &ev, o.button, mods);
+    }
+    if !ends {
+        if let Ok(mut b) = cell.try_borrow_mut() {
+            b.view_input.active = Some(taker);
+        }
+    }
+    true
+}
+
+/// Sends `Cancelled` to every observer of the press and forgets them.
+fn cancel_observers(cell: &RefCell<WindowsBackend>, point: (f32, f32), mods: PointerModifiers) {
+    route_observers(cell, TouchPhase::Cancelled, point, mods);
 }
 
 fn set_down_press(cell: &RefCell<WindowsBackend>, on: bool) {
@@ -294,7 +370,12 @@ fn release_pressed(cell: &RefCell<WindowsBackend>) {
 /// capture after a button up only when this is `false`.
 pub fn holds_capture(cell: &RefCell<WindowsBackend>) -> bool {
     cell.try_borrow()
-        .map(|b| b.view_input.active.is_some() || b.view_input.down_press || !b.view_input.state_pressed.is_empty())
+        .map(|b| {
+            b.view_input.active.is_some()
+                || !b.view_input.observers.is_empty()
+                || b.view_input.down_press
+                || !b.view_input.state_pressed.is_empty()
+        })
         .unwrap_or(false)
 }
 
@@ -303,6 +384,12 @@ pub fn holds_capture(cell: &RefCell<WindowsBackend>) -> bool {
 pub fn mouse_moved(cell: &RefCell<WindowsBackend>, x: f32, y: f32, mods: PointerModifiers) {
     let Ok(b) = cell.try_borrow() else { return };
     let point = b.dpi.point_to_logical(x, y);
+    let observed = !b.view_input.observers.is_empty();
+    drop(b);
+    if observed && route_observers(cell, TouchPhase::Moved, point, mods) {
+        return;
+    }
+    let Ok(b) = cell.try_borrow() else { return };
     if let Some(a) = &b.view_input.active {
         let (handler, button) = (a.handler.clone(), a.button);
         let origin = scene::window_origin(&b, a.node);
@@ -313,6 +400,10 @@ pub fn mouse_moved(cell: &RefCell<WindowsBackend>, x: f32, y: f32, mods: Pointer
             }
             None => end_gesture(cell, TouchPhase::Cancelled, Some(point), mods),
         }
+        return;
+    }
+    if observed {
+        // A press is in flight (only observed): its motion is not hover.
         return;
     }
     let targets = touch_targets(&b, point, false);
@@ -341,6 +432,16 @@ pub fn mouse_up(
 ) -> bool {
     let Ok(b) = cell.try_borrow() else { return false };
     let point = b.dpi.point_to_logical(x, y);
+    drop(b);
+    // Observers of the primary press hear its release first; one that
+    // consumes it takes the press, so no pressable fires either.
+    if button == PointerButton::Primary && route_observers(cell, TouchPhase::Ended, point, mods) {
+        if let Ok(mut b) = cell.try_borrow_mut() {
+            b.view_input.down_press = false;
+        }
+        return true;
+    }
+    let Ok(b) = cell.try_borrow() else { return false };
     let ends = b.view_input.active.as_ref().is_some_and(|a| a.button == button);
     drop(b);
     let mut fired_on_down = false;
@@ -361,6 +462,8 @@ pub fn mouse_up(
 /// itself will go to whoever took capture). A no-op after [`mouse_up`]
 /// already ended both (releasing capture there sends the same message).
 pub fn capture_lost(cell: &RefCell<WindowsBackend>) {
+    // The message carries no position; a cancel is not coordinate-sensitive.
+    cancel_observers(cell, (0.0, 0.0), PointerModifiers::default());
     end_gesture(cell, TouchPhase::Cancelled, None, PointerModifiers::default());
     release_pressed(cell);
 }
@@ -677,6 +780,59 @@ mod tests {
         take(&log);
         mouse_moved(&cell, 160.0, 120.0, NONE);
         assert_eq!(take(&log), ["child:Hovered@60,20", "root:Hovered@160,120"], "a hover, not a drag");
+    }
+
+    /// A handler that answers `Began` with `OBSERVED` and, once `hold` is
+    /// set, consumes what it hears next, as the stock long-press does.
+    fn observer(log: &Log, hold: &Rc<std::cell::Cell<bool>>) -> TouchHandler {
+        let (log, hold) = (log.clone(), hold.clone());
+        Rc::new(move |ev: &TouchEvent| {
+            log.borrow_mut().push(format!("child:{:?}", ev.phase));
+            match ev.phase {
+                TouchPhase::Began => TouchResponse::OBSERVED,
+                _ if hold.get() => TouchResponse::CONSUMED,
+                _ => TouchResponse::OBSERVED,
+            }
+        })
+    }
+
+    /// REGRESSION TEST (#683): a long-press-style observer under a row that
+    /// owns the press lets a short press reach the row, hearing it first.
+    #[test]
+    fn regression_683_short_press_on_an_observer_reaches_the_row() {
+        let cell = fixture();
+        let log: Log = Default::default();
+        let hold = Rc::new(std::cell::Cell::new(false));
+        {
+            let mut b = cell.borrow_mut();
+            b.view_input.touch.insert(2, observer(&log, &hold));
+            b.view_input.touch.insert(1, logger(&log, "row", TouchResponse::CONSUMED));
+        }
+        assert!(mouse_down(&cell, 150.0, 120.0, LEFT, NONE));
+        assert!(mouse_up(&cell, 150.0, 120.0, LEFT, NONE));
+        let heard: Vec<String> = take(&log).into_iter().map(|l| l.split('@').next().unwrap().to_string()).collect();
+        assert_eq!(heard, ["child:Began", "row:Began", "child:Ended", "row:Ended"]);
+    }
+
+    /// REGRESSION TEST (#683): the observer consuming takes the press; the
+    /// row is cancelled and hears nothing more.
+    #[test]
+    fn regression_683_observer_that_recognizes_takes_the_press_from_the_row() {
+        let cell = fixture();
+        let log: Log = Default::default();
+        let hold = Rc::new(std::cell::Cell::new(false));
+        {
+            let mut b = cell.borrow_mut();
+            b.view_input.touch.insert(2, observer(&log, &hold));
+            b.view_input.touch.insert(1, logger(&log, "row", TouchResponse::CONSUMED));
+        }
+        assert!(mouse_down(&cell, 150.0, 120.0, LEFT, NONE));
+        hold.set(true);
+        mouse_moved(&cell, 151.0, 120.0, NONE);
+        assert!(mouse_up(&cell, 151.0, 120.0, LEFT, NONE));
+        let heard: Vec<String> = take(&log).into_iter().map(|l| l.split('@').next().unwrap().to_string()).collect();
+        assert_eq!(heard, ["child:Began", "row:Began", "child:Moved", "row:Cancelled", "child:Ended"]);
+        assert!(!holds_capture(&cell), "the press is over");
     }
 
     /// A pressable between the pointer and a handler owns the press (a
