@@ -710,6 +710,53 @@ impl MacosBackend {
         backend
     }
 
+    /// `set_measure_fn`, with the measure's calls timed under `phase` when
+    /// `debug-stats` is on, so `IDEALYST_LAYOUT_TRACE` splits measure time
+    /// by kind of view.
+    fn set_timed_measure_fn(
+        &mut self,
+        phase: &'static str,
+        layout: runtime_layout::LayoutNode,
+        f: runtime_layout::MeasureFn,
+    ) {
+        #[cfg(feature = "debug-stats")]
+        let f: runtime_layout::MeasureFn = Rc::new(move |known, available| {
+            let start = runtime_shared::debug::now_micros();
+            let size = f(known, available);
+            runtime_shared::debug::record_apply_phase(
+                phase,
+                runtime_shared::debug::now_micros().saturating_sub(start),
+            );
+            size
+        });
+        #[cfg(not(feature = "debug-stats"))]
+        let _ = phase;
+        self.layout.set_measure_fn(layout, f);
+    }
+
+    /// `set_text_measure_fn`, timed the same way as
+    /// [`Self::set_timed_measure_fn`].
+    fn set_timed_text_measure_fn(
+        &mut self,
+        phase: &'static str,
+        layout: runtime_layout::LayoutNode,
+        f: runtime_layout::TextMeasureFn,
+    ) {
+        #[cfg(feature = "debug-stats")]
+        let f: runtime_layout::TextMeasureFn = Rc::new(move |wrap| {
+            let start = runtime_shared::debug::now_micros();
+            let size = f(wrap);
+            runtime_shared::debug::record_apply_phase(
+                phase,
+                runtime_shared::debug::now_micros().saturating_sub(start),
+            );
+            size
+        });
+        #[cfg(not(feature = "debug-stats"))]
+        let _ = phase;
+        self.layout.set_text_measure_fn(layout, f);
+    }
+
     /// SDK extension helper: register an NSView (or subclass) with
     /// the backend's Taffy layout tree so flex parents can size +
     /// position it. Third-party `register_external` handlers call
@@ -726,7 +773,7 @@ impl MacosBackend {
 
     /// SDK extension helper for an external primitive whose own view has no
     /// intrinsic size (e.g. an `NSScrollView`) but whose `content` view does
-    /// (e.g. the codeblock's text label). Installs a Taffy `measure_fn` on
+    /// (e.g. the codeblock's text label). Installs a text measure on
     /// `node` driven by the content's natural size, so the wrapper fills its
     /// parent's offered width and scrolls content wider than that, and reports
     /// the content height. Without a measure a bare scroll view collapses to
@@ -751,13 +798,21 @@ impl MacosBackend {
             node as *const NSView as usize,
             ExternalScrollerEntry { content: content.clone(), insets: insets.clone() },
         );
-        self.layout.set_measure_fn(
+        // The answer depends only on the wrap width (and the insets, whose
+        // changes `mark_dirty` the node), so it goes through the text-measure
+        // cache: one content probe per width per dirty period. A probe asks
+        // the whole text for its size, ~200 µs for a code block, and Taffy
+        // asks a leaf for the same width many times in one pass.
+        self.set_timed_text_measure_fn(
+            "layout_measure_external",
             layout,
-            std::rc::Rc::new(move |known_dimensions, available_space| {
+            std::rc::Rc::new(move |wrap| {
                 // Probe the content's natural size. For a text control, ask its
                 // cell at an effectively-unbounded width so multi-line code
                 // reports the longest line + full height (single-axis scrollers
                 // don't wrap); otherwise fall back to the view's fittingSize.
+                #[cfg(test)]
+                external_content_tests::PROBES.with(|p| p.set(p.get() + 1));
                 let cell: *mut NSObject = unsafe { msg_send![&*content, cell] };
                 let fit: CGSize = if cell.is_null() {
                     unsafe { msg_send![&*content, fittingSize] }
@@ -773,9 +828,10 @@ impl MacosBackend {
                 let (it, ir, ib, il) = insets.get();
                 let content_w = (fit.width as f32).max(0.0).ceil() + il + ir;
                 let content_h = (fit.height as f32).max(0.0).ceil() + it + ib;
-                let avail_w = match available_space.width {
-                    // Definite: fill the offered width (content wider scrolls).
-                    runtime_layout::AvailableSpace::Definite(w) => Some(w),
+                let width = match wrap {
+                    // Definite (a known width, or a definite offer): fill it;
+                    // content wider than that scrolls.
+                    runtime_layout::WrapWidth::Definite(w) => w,
                     // MIN-content: a single-axis scroller can shrink to nothing —
                     // its content scrolls, so its minimum width is ~0, NOT its
                     // content width. Reporting `content_w` here floored EVERY flex
@@ -785,16 +841,11 @@ impl MacosBackend {
                     // overflowed the window — until a resize re-queried with a
                     // `Definite` width and it fit. Matches web, where an
                     // `overflow-x:auto` box has min-content 0.
-                    runtime_layout::AvailableSpace::MinContent => Some(0.0),
+                    runtime_layout::WrapWidth::MinContent => 0.0,
                     // MAX-content: the content's natural width.
-                    runtime_layout::AvailableSpace::MaxContent => None,
+                    runtime_layout::WrapWidth::MaxContent => content_w,
                 };
-                runtime_layout::Size {
-                    width: known_dimensions
-                        .width
-                        .unwrap_or_else(|| avail_w.unwrap_or(content_w)),
-                    height: known_dimensions.height.unwrap_or(content_h),
-                }
+                runtime_layout::Size { width, height: content_h }
             }),
         );
     }
@@ -1019,7 +1070,8 @@ impl MacosBackend {
     pub(crate) fn install_image_measure(&mut self, view: &Retained<NSView>) {
         let layout = self.layout_for_view(view);
         let view_for_measure = view.clone();
-        self.layout.set_measure_fn(
+        self.set_timed_measure_fn(
+            "layout_measure_image",
             layout,
             Rc::new(move |known_dimensions, _available_space| {
                 let intrinsic: CGSize =
@@ -3735,7 +3787,8 @@ impl MacosBackend {
         // sizes can still override.
         let layout = self.layout_for_view(&view);
         let button_for_measure = button.clone();
-        self.layout.set_measure_fn(
+        self.set_timed_measure_fn(
+            "layout_measure_button",
             layout,
             Rc::new(move |known_dimensions, _available_space| {
                 let intrinsic: CGSize =
@@ -3941,7 +3994,8 @@ impl MacosBackend {
         // intrinsic (Taffy adds the author `padding_*` around it).
         let layout = self.layout_for_view(&view);
         let field_for_measure = field.clone();
-        self.layout.set_measure_fn(
+        self.set_timed_measure_fn(
+            "layout_measure_text_input",
             layout,
             Rc::new(move |known_dimensions, _available_space| {
                 let intrinsic: CGSize =
@@ -4179,7 +4233,8 @@ impl MacosBackend {
         if wrap {
             let layout = self.layout_for_view(&container);
             let view_for_measure = view.clone();
-            self.layout.set_measure_fn(
+            self.set_timed_measure_fn(
+            "layout_measure_text_area",
                 layout,
                 Rc::new(move |known_dimensions, available_space| {
                     let avail_w = known_dimensions.width.unwrap_or(match available_space.width {
@@ -4304,7 +4359,8 @@ impl MacosBackend {
         };
         let layout = self.layout_for_view(&view);
         let switch_for_measure = switch.clone();
-        self.layout.set_measure_fn(
+        self.set_timed_measure_fn(
+            "layout_measure_switch",
             layout,
             Rc::new(move |known_dimensions, _available_space| {
                 let intrinsic: CGSize =
@@ -4382,7 +4438,8 @@ impl MacosBackend {
         };
         let layout = self.layout_for_view(&view);
         let slider_for_measure = slider.clone();
-        self.layout.set_measure_fn(
+        self.set_timed_measure_fn(
+            "layout_measure_slider",
             layout,
             Rc::new(move |known_dimensions, _available_space| {
                 let intrinsic: CGSize =
@@ -4633,7 +4690,8 @@ impl MacosBackend {
         };
         let layout = self.layout_for_view(&view);
         let spinner_for_measure = spinner.clone();
-        self.layout.set_measure_fn(
+        self.set_timed_measure_fn(
+            "layout_measure_spinner",
             layout,
             Rc::new(move |known_dimensions, _available_space| {
                 let intrinsic: CGSize =
@@ -6181,7 +6239,8 @@ impl MacosBackend {
         // known_dimensions short-circuits the closure body.
         const ICON_SIZE: f32 = 24.0;
         let layout = self.layout_for_view(&view);
-        self.layout.set_measure_fn(
+        self.set_timed_measure_fn(
+            "layout_measure_icon",
             layout,
             Rc::new(move |known_dimensions, _available_space| {
                 runtime_layout::Size {
@@ -6672,5 +6731,118 @@ mod anchor_root_tests {
     #[test]
     fn regression_an_app_rooted_in_a_reactive_branch_fills_the_window() {
         assert_eq!(frames(&[None]), [(0.0, 0.0, W, H)]);
+    }
+}
+
+/// The code block's content measure (`install_external_content_measure`).
+#[cfg(test)]
+mod external_content_tests {
+    use super::{MacosBackend, MacosNode};
+    use objc2::{msg_send, msg_send_id, rc::Retained};
+    use objc2_app_kit::NSTextField;
+    use objc2_foundation::{CGPoint, CGRect, CGSize, MainThreadMarker, NSString};
+    use runtime_scene::Host;
+    use runtime_shared::{AlignItems, FlexDirection, Length, StyleRules};
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    thread_local! {
+        /// Content probes the measure has run on this thread.
+        pub(super) static PROBES: Cell<u32> = const { Cell::new(0) };
+    }
+
+    const CODE: &str = "fn main() {\n    println!(\"a line long enough to matter\");\n}";
+
+    fn styled(b: &mut MacosBackend, rules: StyleRules) -> MacosNode {
+        let v = b.create_view_impl(&Default::default());
+        b.apply_style_impl(&v, &Rc::new(rules));
+        v
+    }
+
+    /// A window-sized row holding three code blocks that share its width,
+    /// laid out once. Returns the backend, the blocks and their frames.
+    fn row_of_code_blocks() -> (MacosBackend, Vec<MacosNode>) {
+        let mtm = unsafe { MainThreadMarker::new_unchecked() };
+        let mut b = MacosBackend::new(mtm);
+        let host = b.create_host_root().expect("host root");
+        let bounds = CGRect {
+            origin: CGPoint { x: 0.0, y: 0.0 },
+            size: CGSize { width: 600.0, height: 400.0 },
+        };
+        let _: () = unsafe { msg_send![&host, setFrame: bounds] };
+        b.set_host_root(host);
+        let mut row = styled(
+            &mut b,
+            StyleRules {
+                flex_direction: Some(FlexDirection::Row),
+                align_items: Some(AlignItems::FlexStart),
+                ..Default::default()
+            },
+        );
+        let blocks: Vec<MacosNode> = (0..3)
+            .map(|_| {
+                let block = styled(
+                    &mut b,
+                    StyleRules { flex_grow: Some(1.0.into()), ..Default::default() },
+                );
+                let label: Retained<NSTextField> = unsafe {
+                    msg_send_id![
+                        objc2::class!(NSTextField),
+                        labelWithString: &*NSString::from_str(CODE)
+                    ]
+                };
+                b.install_external_content_measure(block.as_view(), &label);
+                block
+            })
+            .collect();
+        for block in &blocks {
+            b.insert(&mut row, block.clone());
+        }
+        PROBES.with(|p| p.set(0));
+        b.finish_impl(row);
+        (b, blocks)
+    }
+
+    fn frame(node: &MacosNode) -> (f64, f64) {
+        let f: CGRect = unsafe { msg_send![node.as_view(), frame] };
+        (f.size.width, f.size.height)
+    }
+
+    /// REGRESSION: each content probe sizes the whole text (~200 µs for a
+    /// code block), and Taffy asked every block for the same widths over
+    /// and over in one pass: 144 probes on the docs app's Table page. The
+    /// measure goes through the per-width text-measure cache, so a block
+    /// probes once per distinct width.
+    #[test]
+    fn regression_code_block_probes_its_content_once_per_width() {
+        let (_b, blocks) = row_of_code_blocks();
+        let probes = PROBES.with(|p| p.get());
+        // Each block is asked at most min-content, max-content and its one
+        // final definite width.
+        assert!(probes <= 3 * blocks.len() as u32, "{probes} probes for {} blocks", blocks.len());
+        for block in &blocks {
+            let (w, h) = frame(block);
+            assert_eq!(w, 200.0, "the blocks share the row's width");
+            assert!(h > 0.0, "the block reports its content height");
+        }
+    }
+
+    /// The cached answer includes the padding, so a padding change must
+    /// re-probe: `sync_external_scroller_padding` marks the node dirty,
+    /// which drops its cached widths.
+    #[test]
+    fn code_block_padding_change_reaches_the_cached_measure() {
+        let (mut b, blocks) = row_of_code_blocks();
+        let (_, before) = frame(&blocks[0]);
+        let rules = StyleRules {
+            flex_grow: Some(1.0.into()),
+            padding_top: Some(Length::Px(10.0).into()),
+            padding_bottom: Some(Length::Px(6.0).into()),
+            ..Default::default()
+        };
+        b.apply_style_impl(&blocks[0], &Rc::new(rules));
+        b.run_layout_pass_now();
+        let (_, after) = frame(&blocks[0]);
+        assert_eq!(after, before + 16.0);
     }
 }
