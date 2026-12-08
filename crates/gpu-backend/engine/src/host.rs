@@ -2222,6 +2222,10 @@ fn pick_action(node: &WgpuNode) -> HitAction {
             HitAction::Click(on_click.clone())
         }
         NodeKind::Button { on_click, .. } => HitAction::Click(on_click.clone()),
+        // A link activates like a release-mode pressable: on a release
+        // over the node, cancelled by a drag-off (what a click on an
+        // `<a>` and AppKit's link row do).
+        NodeKind::Link { on_activate } => HitAction::Click(on_activate.clone()),
         NodeKind::Toggle { on_change, .. } => HitAction::ToggleFlip {
             on_change: on_change.clone(),
         },
@@ -2420,6 +2424,7 @@ fn hit_test_inherited(
     let kind_matches = matches!(
         &node.borrow().kind,
         NodeKind::Pressable { .. }
+            | NodeKind::Link { .. }
             | NodeKind::Button { .. }
             | NodeKind::Toggle { .. }
             | NodeKind::Slider { .. }
@@ -3429,6 +3434,60 @@ mod tests {
         });
         host.pointer_down(press_at(PointerButton::Primary));
         assert_eq!(log.borrow().as_slice(), &["content"]);
+    }
+
+    // -------------------------------------------------------------
+    // Link
+    // -------------------------------------------------------------
+
+    fn link(b: &mut WgpuBackend, on_activate: Rc<dyn Fn()>) -> WgpuNode {
+        let config = runtime_shared::primitives::link::LinkConfig {
+            route: "home",
+            url: "/".to_string(),
+            external: false,
+            on_activate,
+        };
+        b.create_link_impl(config, &Default::default())
+    }
+
+    /// Regression: `NodeKind::Link` was in neither the hit-test's
+    /// interactive kinds nor `pick_action`, so a click on any link (the
+    /// idea-ui-docs sidebar, every idea-ui `Link`) fell through to
+    /// whatever sat beneath it and navigation was impossible.
+    #[test]
+    fn regression_wgpu_link_was_not_clickable() {
+        let log: PressLog = Rc::default();
+        let (mut host, _root) = press_host(|b| {
+            let mut link = link(b, logging(&log, "link"));
+            let label = b.create_view_impl(&Default::default());
+            b.insert_impl(&mut link, label);
+            link
+        });
+        host.pointer_down(press_at(PointerButton::Primary));
+        assert!(log.borrow().is_empty(), "a link activates on release, not at the down");
+        host.pointer_up(press_at(PointerButton::Primary));
+        assert_eq!(log.borrow().as_slice(), &["link"]);
+
+        host.pointer_down(press_at(PointerButton::Primary));
+        host.pointer_move(PointerEvent { position: (300.0, 300.0), ..press_at(PointerButton::Primary) });
+        host.pointer_up(PointerEvent { position: (300.0, 300.0), ..press_at(PointerButton::Primary) });
+        assert_eq!(log.borrow().as_slice(), &["link"], "a drag-off release is cancelled");
+    }
+
+    /// A link inside a pressable row takes the click (deepest hit wins),
+    /// the same as a nested button.
+    #[test]
+    fn link_inside_a_pressable_takes_the_click() {
+        let log: PressLog = Rc::default();
+        let (mut host, _root) = press_host(|b| {
+            let mut row = b.create_pressable_impl(logging(&log, "row"), &Default::default());
+            let link = link(b, logging(&log, "link"));
+            b.insert_impl(&mut row, link);
+            row
+        });
+        host.pointer_down(press_at(PointerButton::Primary));
+        host.pointer_up(press_at(PointerButton::Primary));
+        assert_eq!(log.borrow().as_slice(), &["link"]);
     }
 
     fn down_pressable(b: &mut WgpuBackend, on_press: Rc<dyn Fn()>) -> WgpuNode {
