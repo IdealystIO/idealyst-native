@@ -918,13 +918,21 @@ impl WgpuBackend {
         node
     }
 
+    /// A reactive anchor: the stable node an `if`/`for` region hands its
+    /// parent. Its layout node is a contents node, so its children lay out
+    /// as the real ancestor's own (a row parent's `for` children sit in
+    /// the row, a `flex_grow` child still grows, `gap` applies between
+    /// them); a plain flex item here stacked a row's children vertically.
+    /// Its frame is that ancestor's box at the origin and the children's
+    /// frames are relative to the ancestor, so the renderer's walk through
+    /// the anchor places them with no translation. With no style and no
+    /// handlers it never takes a hit.
     pub(crate) fn create_reactive_anchor_impl(&mut self) -> WgpuNode {
-        let layout = self.layout.new_node();
+        let layout = self.layout.new_contents_node();
         let node = new_node(NodeKind::ReactiveAnchor, layout);
-        // ReactiveAnchor is a transparent control-flow container —
-        // it never carries author-supplied a11y props (the scene
-        // doesn't pass a primitive kind for it). Defaults on
-        // `NodeData` are correct (empty props, no inferred role).
+        // It never carries author-supplied a11y props (the scene doesn't
+        // pass a primitive kind for it). Defaults on `NodeData` are
+        // correct (empty props, no inferred role).
         self.roots.push(node.clone());
         node
     }
@@ -1259,7 +1267,17 @@ impl WgpuBackend {
     pub(crate) fn insert_impl(&mut self, parent: &mut WgpuNode, child: WgpuNode) {
         let parent_layout = parent.borrow().layout;
         let child_layout = child.borrow().layout;
-        let parent_is_scroll = matches!(parent.borrow().kind, NodeKind::ScrollView { .. });
+        // An anchor's children lay out as its real ancestor's, so a child
+        // inserted into an anchor under a scroll view is that scroll
+        // view's content too.
+        let parent_is_scroll = match parent.borrow().kind {
+            NodeKind::ScrollView { .. } => true,
+            NodeKind::ReactiveAnchor => self
+                .layout
+                .parent_of(parent_layout)
+                .is_some_and(|p| self.scroll_view_layouts.contains(&p)),
+            _ => false,
+        };
         // Portal nodes are taken out of normal flow at the
         // Taffy level so the parent's flex layout doesn't
         // reserve inline space for them. The actual screen
@@ -1304,10 +1322,24 @@ impl WgpuBackend {
         // `flex_shrink` in their stylesheet — this only sets the
         // Taffy default for children of scrollviews.
         if parent_is_scroll {
-            self.layout.set_flex_shrink(child_layout, 0.0);
+            self.pin_scroll_content(&child);
         }
 
         request_redraw();
+    }
+
+    /// `flex_shrink: 0` on `node`, or, for an anchor, on each node under
+    /// it that lays out (an anchor built bottom-up gets its children
+    /// before it reaches the scroll view).
+    fn pin_scroll_content(&mut self, node: &WgpuNode) {
+        if matches!(node.borrow().kind, NodeKind::ReactiveAnchor) {
+            let children = node.borrow().children.clone();
+            for child in &children {
+                self.pin_scroll_content(child);
+            }
+        } else {
+            self.layout.set_flex_shrink(node.borrow().layout, 0.0);
+        }
     }
 
     pub(crate) fn update_text_impl(&mut self, node: &WgpuNode, content: &str) {
@@ -2787,7 +2819,7 @@ mod a11y_tests {
     use runtime_shared::accessibility::{
         AccessibilityProps, AccessibilityTraits, LiveRegionPriority, Role,
     };
-    use runtime_shared::{ColorScheme, Tokenized};
+    use runtime_shared::{ColorScheme, Length, Tokenized};
 
     /// Standalone `Painter` for headless accessibility tests. Implements
     /// the full trait surface with no-op paints — the a11y tests
@@ -2921,6 +2953,62 @@ mod a11y_tests {
              (faces before={before}, after={after}); otherwise headless \
              screenshots render registered weights with a fallback font"
         );
+    }
+
+    /// Regression: on this backend every `if`/`for` region sits under an
+    /// anchor, and the anchor was a plain flex item, so a row's `for`
+    /// children (the Tabs strip's triggers, a code block's tokens) stacked
+    /// in a column inside it. An anchor's children lay out as the row's
+    /// own.
+    #[test]
+    fn regression_gpu_anchor_stacked_a_rows_children() {
+        let mut b = make_backend();
+        let row = b.create_view_impl(&Default::default());
+        b.apply_style_impl(
+            &row,
+            &Rc::new(StyleRules {
+                flex_direction: Some(runtime_shared::FlexDirection::Row),
+                ..Default::default()
+            }),
+        );
+        let mut anchor = b.create_reactive_anchor_impl();
+        let first = b.create_text_impl("Overview", &AccessibilityProps::default());
+        let second = b.create_text_impl("Activity", &AccessibilityProps::default());
+        b.insert_impl(&mut anchor, first.clone());
+        b.insert_impl(&mut anchor, second.clone());
+        let mut parent = row.clone();
+        b.insert_impl(&mut parent, anchor.clone());
+
+        b.layout.compute(row.borrow().layout, 400.0, 100.0);
+        let (f1, f2) = (b.layout.frame_of(first.borrow().layout), b.layout.frame_of(second.borrow().layout));
+        assert_eq!(f1.y, f2.y, "side by side, got {f1:?} and {f2:?}");
+        assert!(f2.x >= f1.x + f1.width, "the second follows the first, got {f1:?} and {f2:?}");
+    }
+
+    /// A scroll view's content keeps its natural size (`flex_shrink: 0`)
+    /// when it reaches the scroll view through an anchor, including an
+    /// anchor that got its children before it was attached.
+    #[test]
+    fn gpu_scroll_content_under_an_anchor_keeps_its_size() {
+        let tall = Rc::new(StyleRules {
+            height: Some(Tokenized::Literal(Length::Px(300.0))),
+            ..Default::default()
+        });
+        let mut b = make_backend();
+        let mut scroll = b.create_scroll_view_impl(runtime_shared::ScrollAxis::Vertical, None, &Default::default());
+        let mut anchor = b.create_reactive_anchor_impl();
+        let before = b.create_view_impl(&Default::default());
+        b.apply_style_impl(&before, &tall);
+        b.insert_impl(&mut anchor, before.clone());
+        b.insert_impl(&mut scroll, anchor.clone());
+        let after = b.create_view_impl(&Default::default());
+        b.apply_style_impl(&after, &tall);
+        b.insert_impl(&mut anchor, after.clone());
+
+        b.layout.compute(scroll.borrow().layout, 200.0, 100.0);
+        for (name, n) in [("before", &before), ("after", &after)] {
+            assert_eq!(b.layout.frame_of(n.borrow().layout).height, 300.0, "{name} kept its height");
+        }
     }
 
     /// Regression: a label drew wrapped at a width it wasn't laid out
