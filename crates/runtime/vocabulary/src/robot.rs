@@ -2073,23 +2073,15 @@ impl Robot {
     /// so without it `click` would report "not available" for everything
     /// in it.
     pub fn click(&self, element: &Element) -> Result<(), RobotError> {
-        for (id, actions) in self.press_chain(element.id)? {
-            if let Some(f) = actions.click.clone() {
-                refuse_if_disabled(&actions, "click")?;
-                f();
-                settle();
-                return Ok(());
+        let point = self.center_in_window(element.id);
+        let chain = self.press_chain(element.id)?;
+        match SyntheticPress::begin(self, chain, point, "click")? {
+            Some(mut press) => {
+                press.route(TouchPhase::Ended, point);
+                Ok(())
             }
-            if let Some(handler) = actions.touch {
-                let point = self.center_in_window(element.id);
-                let mut stream = SyntheticTouch::new(handler, self.window_origin(id));
-                if stream.deliver(TouchPhase::Began, point) {
-                    stream.deliver(TouchPhase::Ended, point);
-                    return Ok(());
-                }
-            }
+            None => Err(RobotError::ActionNotAvailable("click")),
         }
-        Err(RobotError::ActionNotAvailable("click"))
     }
 
     /// Tap `element` with real platform input: the backend's
@@ -2188,26 +2180,16 @@ impl Robot {
         }
         let target = deepest_hit_in(element.id, x, y);
         let point = TouchPoint::new(x, y);
-        let mut held = HeldPress::Nothing;
-        for (id, actions) in self.press_chain(target)? {
-            if actions.click.is_some() {
-                refuse_if_disabled(&actions, ACTION)?;
-                held = HeldPress::Click(id);
-                break;
-            }
-            let Some(handler) = actions.touch else { continue };
-            let mut stream = SyntheticTouch::new(handler, self.window_origin(id));
-            if stream.deliver(TouchPhase::Began, point) {
-                held = HeldPress::Stream(stream);
-                break;
-            }
-        }
+        let held = match SyntheticPress::begin(self, self.press_chain(target)?, point, ACTION)? {
+            Some(press) => HeldPress::Press(press),
+            None => HeldPress::Nothing,
+        };
         // A press still held from before is abandoned: its stream ends here
         // rather than leaving a handler waiting for an `Ended` forever.
         let previous = HELD_PRESS.with(|h| h.replace(held));
-        if let HeldPress::Stream(mut stream) = previous {
-            stream.catch_up();
-            stream.deliver(TouchPhase::Cancelled, point);
+        if let HeldPress::Press(mut press) = previous {
+            press.catch_up();
+            press.route(TouchPhase::Cancelled, point);
         }
         unlight_held_press();
         let lit: Vec<_> = self
@@ -2236,16 +2218,14 @@ impl Robot {
         }
         unlight_held_press();
         match HELD_PRESS.with(|h| h.replace(HeldPress::Nothing)) {
-            HeldPress::Stream(mut stream) => {
-                stream.catch_up();
-                stream.deliver(TouchPhase::Ended, TouchPoint::new(x, y));
-                Ok(TapMechanism::HitTest)
-            }
-            HeldPress::Click(id) => {
-                let target = REGISTRY
-                    .with(|r| r.borrow().get(id).map(|e| Element::from_registry(id, e)))
-                    .ok_or(RobotError::ElementGone)?;
-                self.click(&target)?;
+            HeldPress::Press(mut press) => {
+                let point = TouchPoint::new(x, y);
+                if press.clicks_gone_element() {
+                    press.route(TouchPhase::Cancelled, point);
+                    return Err(RobotError::ElementGone);
+                }
+                press.catch_up();
+                press.route(TouchPhase::Ended, point);
                 Ok(TapMechanism::HitTest)
             }
             HeldPress::Nothing => {
@@ -2425,26 +2405,31 @@ impl Robot {
         }
         let origin = self.window_origin(element.id);
         let to_window = |(x, y): (f32, f32)| TouchPoint::new(origin.x + x, origin.y + y);
-        for (id, actions) in chain {
-            let Some(handler) = actions.touch else { continue };
-            let mut stream = SyntheticTouch::new(handler, self.window_origin(id));
-            if !stream.deliver(TouchPhase::Began, to_window(first)) {
-                continue;
-            }
-            if hold_ms > 0 {
-                stream.hold(hold_ms, to_window(first));
-            }
-            let last = rest.last().copied().unwrap_or(first);
-            if let Some((_, moves)) = rest.split_last() {
-                for &p in moves {
-                    stream.deliver(TouchPhase::Moved, to_window(p));
-                }
-                stream.deliver(TouchPhase::Moved, to_window(last));
-            }
-            stream.deliver(TouchPhase::Ended, to_window(last));
-            return Ok(());
+        // A drag only reaches touch handlers; a press callback above them
+        // is not a drag target.
+        let touch_only: Vec<_> = chain
+            .into_iter()
+            .filter(|(_, a)| a.touch.is_some())
+            .map(|(id, mut a)| {
+                a.click = None;
+                (id, a)
+            })
+            .collect();
+        let Some(mut press) = SyntheticPress::begin(self, touch_only, to_window(first), "drag")? else {
+            return Err(RobotError::ActionNotAvailable("drag"));
+        };
+        if hold_ms > 0 {
+            press.hold(hold_ms, to_window(first));
         }
-        Err(RobotError::ActionNotAvailable("drag"))
+        let last = rest.last().copied().unwrap_or(first);
+        if let Some((_, moves)) = rest.split_last() {
+            for &p in moves {
+                press.route(TouchPhase::Moved, to_window(p));
+            }
+            press.route(TouchPhase::Moved, to_window(last));
+        }
+        press.route(TouchPhase::Ended, to_window(last));
+        Ok(())
     }
 
     /// [`drag`](Self::drag) on a slider: each point's `x` over the track
@@ -3025,7 +3010,7 @@ impl Robot {
 // Synthetic touch streams (`click` on touch handlers, `drag`)
 // =============================================================================
 
-use runtime_shared::{TouchEvent, TouchId, TouchPhase, TouchPoint};
+use runtime_shared::{TouchEvent, TouchId, TouchPhase, TouchPoint, TouchResponse};
 
 /// Spacing between synthesized touch events: one 60 Hz frame, so velocity-
 /// and duration-based recognizers see a plausible human gesture (a tap
@@ -3041,10 +3026,9 @@ const ROBOT_TOUCH_ID: TouchId = TouchId(u64::MAX);
 /// [`Robot::release_native`].
 enum HeldPress {
     Nothing,
-    /// A touch stream whose `Began` a handler consumed; `Ended` on release.
-    Stream(SyntheticTouch),
-    /// A pressable under the point: its press runs on release.
-    Click(ElementId),
+    /// A press someone owns or observes; `Ended` on release. A pressable
+    /// that owns it runs its press then.
+    Press(SyntheticPress),
 }
 
 runtime_tls::thread_local! {
@@ -3065,6 +3049,150 @@ fn unlight_held_press() {
         set(runtime_shared::StateBits::PRESSED, false);
     }
     settle();
+}
+
+/// One synthesized press into the chain under it, routed as every backend
+/// routes a real one (`runtime_shared::touch::router`): the `Began` walks
+/// innermost first until something consumes it, observers below that owner
+/// hear every later event first and may take the press over. A pressable,
+/// button or link on the way swallows the press and runs its callback on
+/// the release, as its native control would.
+struct SyntheticPress {
+    targets: Vec<PressTarget>,
+    router: runtime_shared::touch::router::TouchRouter<usize>,
+    timestamp_ns: u64,
+    /// `Began`'s timestamp — what a hold is measured from.
+    began_ns: u64,
+}
+
+enum PressTarget {
+    Touch(SyntheticTouch),
+    Click { id: ElementId, press: Rc<dyn Fn()> },
+}
+
+impl SyntheticPress {
+    /// Deliver the `Began` at `window` up `chain` (innermost first). `None`
+    /// when no handler owns or observes the press. A disabled pressable
+    /// that would own it refuses with [`RobotError::Disabled`], after the
+    /// observers below it hear the press cancelled.
+    fn begin(
+        robot: &Robot,
+        chain: Vec<(ElementId, ElementActions)>,
+        window: TouchPoint,
+        action: &'static str,
+    ) -> Result<Option<Self>, RobotError> {
+        let mut refusal = None;
+        let mut targets = Vec::new();
+        for (id, actions) in chain {
+            if let Some(press) = actions.click.clone() {
+                if refusal.is_none() {
+                    refusal = Some((targets.len(), refuse_if_disabled(&actions, action)));
+                }
+                targets.push(PressTarget::Click { id, press });
+            } else if let Some(handler) = actions.touch {
+                targets.push(PressTarget::Touch(SyntheticTouch::new(handler, robot.window_origin(id))));
+            }
+        }
+        let now = runtime_shared::time::now_micros().saturating_mul(1_000);
+        let mut press = Self {
+            targets,
+            router: Default::default(),
+            timestamp_ns: now,
+            began_ns: now,
+        };
+        let began = press.dispatch_began(window);
+        if !began.is_live() {
+            return Ok(None);
+        }
+        if let (Some(owner), Some((click, Err(e)))) = (began.owner, refusal) {
+            if owner == click {
+                press.route(TouchPhase::Cancelled, window);
+                return Err(e);
+            }
+        }
+        Ok(Some(press))
+    }
+
+    fn dispatch_began(&mut self, window: TouchPoint) -> runtime_shared::touch::router::BeganOutcome<usize> {
+        let ts = self.next_timestamp();
+        let mut ran = false;
+        let (targets, router) = (&self.targets, &mut self.router);
+        let out = router.begin(ROBOT_TOUCH_ID, 0..targets.len(), |k| {
+            Self::deliver(&targets[*k], TouchPhase::Began, window, ts, &mut ran)
+        });
+        if ran {
+            settle();
+        }
+        out
+    }
+
+    /// Deliver a later event to the observers and the owner.
+    fn route(&mut self, phase: TouchPhase, window: TouchPoint) {
+        let ts = self.next_timestamp();
+        let mut ran = false;
+        let (targets, router) = (&self.targets, &mut self.router);
+        router.route(ROBOT_TOUCH_ID, phase, |k, p| Self::deliver(&targets[*k], p, window, ts, &mut ran));
+        if ran {
+            settle();
+        }
+    }
+
+    /// Hand one event to one target. `ran` notes that author code ran, so
+    /// the event settles once: a pressable's press runs only on `Ended`.
+    fn deliver(
+        target: &PressTarget,
+        phase: TouchPhase,
+        window: TouchPoint,
+        ts: u64,
+        ran: &mut bool,
+    ) -> TouchResponse {
+        match target {
+            PressTarget::Touch(t) => {
+                *ran = true;
+                t.dispatch(phase, window, ts)
+            }
+            PressTarget::Click { press, .. } => {
+                if phase == TouchPhase::Ended {
+                    *ran = true;
+                    press();
+                }
+                TouchResponse::CONSUMED
+            }
+        }
+    }
+
+    fn next_timestamp(&mut self) -> u64 {
+        let ts = self.timestamp_ns;
+        self.timestamp_ns += SYNTHETIC_FRAME_NS;
+        ts
+    }
+
+    /// Does a pressable own this press whose element has left the tree?
+    fn clicks_gone_element(&self) -> bool {
+        let owner = self.router.route_of(ROBOT_TOUCH_ID).and_then(|r| r.owner);
+        match owner.map(|k| &self.targets[k]) {
+            Some(PressTarget::Click { id, .. }) => REGISTRY.with(|r| r.borrow().get(*id).is_none()),
+            _ => false,
+        }
+    }
+
+    /// Bring the event clock up to now, for a press held across real time
+    /// ([`Robot::press_native`]'s hit-test tier): its next event is stamped
+    /// when it is delivered, so the hold reads as long as it was.
+    fn catch_up(&mut self) {
+        let now = runtime_shared::time::now_micros().saturating_mul(1_000);
+        self.timestamp_ns = self.timestamp_ns.max(now);
+    }
+
+    /// Hold still at `window` until `hold_ms` after `Began`: one stationary
+    /// `Moved` stamped there (a real held finger sends none; recognizers
+    /// that also read the event clock — see [`Robot::drag_with_hold`] —
+    /// take it as the hold). Later events continue a frame apart.
+    fn hold(&mut self, hold_ms: u64, window: TouchPoint) {
+        let held_until = self.began_ns + hold_ms.saturating_mul(1_000_000);
+        self.timestamp_ns = self.timestamp_ns.max(held_until);
+        self.route(TouchPhase::Moved, window);
+    }
 }
 
 /// One synthesized pointer stream into one handler.
@@ -3092,24 +3220,6 @@ impl SyntheticTouch {
         }
     }
 
-    /// Bring the event clock up to now, for a stream held across real
-    /// time ([`Robot::press_native`]'s hit-test tier): its next event is
-    /// stamped when it is delivered, so the hold reads as long as it was.
-    fn catch_up(&mut self) {
-        let now = runtime_shared::time::now_micros().saturating_mul(1_000);
-        self.timestamp_ns = self.timestamp_ns.max(now);
-    }
-
-    /// Hold still at `window` until `hold_ms` after `Began`: one stationary
-    /// `Moved` stamped there (a real held finger sends none; recognizers
-    /// that also read the event clock — see [`Robot::drag_with_hold`] —
-    /// take it as the hold). Later events continue a frame apart.
-    fn hold(&mut self, hold_ms: u64, window: TouchPoint) {
-        let held_until = self.began_ns + hold_ms.saturating_mul(1_000_000);
-        self.timestamp_ns = self.timestamp_ns.max(held_until);
-        self.deliver(TouchPhase::Moved, window);
-    }
-
     /// Deliver one event at `window` and settle. Returns whether the
     /// handler consumed it.
     fn deliver(&mut self, phase: TouchPhase, window: TouchPoint) -> bool {
@@ -3132,6 +3242,22 @@ impl SyntheticTouch {
         let consumed = (self.handler)(&event).consumed;
         settle();
         consumed
+    }
+
+    /// Deliver one event of a [`SyntheticPress`], stamped `timestamp_ns`.
+    /// The press settles once all its targets have heard the event.
+    fn dispatch(&self, phase: TouchPhase, window: TouchPoint, timestamp_ns: u64) -> TouchResponse {
+        let event = TouchEvent {
+            id: ROBOT_TOUCH_ID,
+            phase,
+            position: TouchPoint::new(window.x - self.origin.x, window.y - self.origin.y),
+            window_position: window,
+            timestamp_ns,
+            force: None,
+        };
+        runtime_shared::set_pointer_modifiers(runtime_shared::PointerModifiers::default());
+        runtime_shared::set_pointer_button(self.button);
+        (self.handler)(&event)
     }
 }
 
