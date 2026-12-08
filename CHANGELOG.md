@@ -1590,6 +1590,22 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **The Robot holds the app's dark mode, reduce-motion, focus and visibility** (`runtime-shared`,
+  `runtime-vocabulary`, `robot-test`, `mcp-server` minor). New bridge verbs `get_app_state`,
+  `set_appearance {color_scheme?, reduce_motion?}` and `set_app_state {focused?, visible?}` hold
+  what the app sees over the platform's reports, and `null` releases a value. robot-test gains
+  `set_color_scheme`, `set_reduce_motion`, `set_app_focused`, `set_app_visible` and `app_state()`,
+  released after each test, and the MCP gains an `app_state` tool. The value is answered inside
+  the app, the same on every backend, device and simulator: `color_scheme()`,
+  `system_color_scheme()`, a theme that follows the system, `reduce_motion()`, `app_focused()` and
+  `app_visible()` follow it, and the OS does not change (`runtime_shared::host::force_color_scheme`,
+  `runtime_shared::app_state::set_overrides`).
+- **Web pages resize and turn for the Robot** (`robot-relay`, `robot-test`, `idealyst-cli` minor).
+  When a page refuses `set_viewport` or `set_orientation`, the relay asks the `idealyst test`
+  runner to resize the browser, or, in an `idealyst dev --headless-client` session, resizes the
+  tab itself over a DevTools session it keeps open, so the size holds through `load_url`. The MCP
+  `viewport` tool and robot-test reach the same answerer.
+
 - **A Flow can stand inside a dialog** (`idea-ui-layout` minor, `idea-ui` minor).
   `Flow(host = FlowHost::Dialog { title, on_close }, …)` inside
   `Dialog(frame = DialogFrame::Bare, …)` is the same walk as a screen's `Flow`, over the screen:

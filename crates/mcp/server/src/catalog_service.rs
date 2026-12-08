@@ -331,6 +331,26 @@ pub struct RobotViewport {
     pub app: Option<String>,
 }
 
+/// `app_state`'s arguments: each value given is held, each named in
+/// `release` follows the platform again, the rest stay as they are.
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+pub struct RobotAppState {
+    /// `light`, `dark` or `auto`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_scheme: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reduce_motion: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focused: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visible: Option<bool>,
+    /// Names of values to give back to the platform.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub release: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
+}
+
 /// Which way up `viewport` turns the screen.
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -2046,6 +2066,54 @@ impl CatalogService {
             (_, _, Some(_)) => Err(McpError::invalid_params("give orientation or width and height, not both", None)),
             _ => Err(McpError::invalid_params("give both width and height, or neither", None)),
         }
+    }
+
+    #[tool(description = "Focus, visibility, light/dark and reduce-motion the app sees; hold or release them first.")]
+    async fn app_state(
+        &self,
+        Parameters(args): Parameters<RobotAppState>,
+    ) -> Result<CallToolResult, McpError> {
+        let app = args.app.clone();
+        let mut appearance = serde_json::Map::new();
+        let mut situation = serde_json::Map::new();
+        if let Some(scheme) = args.color_scheme {
+            if !["light", "dark", "auto"].contains(&scheme.as_str()) {
+                return Err(McpError::invalid_params("color_scheme is light, dark or auto", None));
+            }
+            appearance.insert("color_scheme".into(), json!(scheme));
+        }
+        if let Some(v) = args.reduce_motion {
+            appearance.insert("reduce_motion".into(), json!(v));
+        }
+        if let Some(v) = args.focused {
+            situation.insert("focused".into(), json!(v));
+        }
+        if let Some(v) = args.visible {
+            situation.insert("visible".into(), json!(v));
+        }
+        for name in &args.release {
+            let into = match name.as_str() {
+                "color_scheme" | "reduce_motion" => &mut appearance,
+                "focused" | "visible" => &mut situation,
+                _ => {
+                    return Err(McpError::invalid_params(
+                        "release names color_scheme, reduce_motion, focused or visible",
+                        None,
+                    ))
+                }
+            };
+            into.insert(name.clone(), serde_json::Value::Null);
+        }
+        if appearance.is_empty() && situation.is_empty() {
+            return self.robot_call("get_app_state", app.as_deref(), json!({})).await;
+        }
+        if situation.is_empty() {
+            return self.robot_call("set_appearance", app.as_deref(), appearance.into()).await;
+        }
+        if !appearance.is_empty() {
+            self.robot_call("set_appearance", app.as_deref(), appearance.into()).await?;
+        }
+        self.robot_call("set_app_state", app.as_deref(), situation.into()).await
     }
 
     #[tool(description = "Scroll a ScrollView to an offset.")]
@@ -7339,6 +7407,18 @@ mod tests {
         }))
         .await
         .unwrap();
+        svc.app_state(Parameters(RobotAppState::default())).await.unwrap();
+        svc.app_state(Parameters(RobotAppState {
+            color_scheme: Some("dark".into()),
+            focused: Some(false),
+            release: vec!["reduce_motion".into()],
+            ..RobotAppState::default()
+        }))
+        .await
+        .unwrap();
+        svc.app_state(Parameters(RobotAppState { release: vec!["color_scheme".into()], ..RobotAppState::default() }))
+            .await
+            .unwrap();
         svc.pointer_native(Parameters(RobotPointerNative {
             element_id: 5,
             action: PointerNativeAction::Tap,
@@ -7392,6 +7472,10 @@ mod tests {
             ("get_viewport", json!({})),
             ("set_viewport", json!({ "width": 800.0, "height": 600.0 })),
             ("set_orientation", json!({ "orientation": "landscape" })),
+            ("get_app_state", json!({})),
+            ("set_appearance", json!({ "color_scheme": "dark", "reduce_motion": null })),
+            ("set_app_state", json!({ "focused": false })),
+            ("set_appearance", json!({ "color_scheme": null })),
             ("tap_native", json!({ "element_id": 5 })),
             ("drag_native", json!({ "element_id": 5, "points": [[1.0, 2.0], [3.0, 4.0]] })),
             ("hover_native", json!({ "element_id": 6 })),

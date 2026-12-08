@@ -2888,6 +2888,51 @@ impl Robot {
         Ok(())
     }
 
+    /// Hold the app's light / dark preference and its reduce-motion
+    /// preference whatever the platform reports, or release them back to
+    /// the platform. Each argument is `None` to leave it as it is,
+    /// `Some(None)` to release it, `Some(Some(v))` to hold `v`. The same on
+    /// every backend: what the app sees (`color_scheme()`,
+    /// `system_color_scheme()`, `reduce_motion()`, a theme that follows the
+    /// system) changes, and the platform's own chrome does not
+    /// (`runtime_shared::host::force_color_scheme`).
+    pub fn set_appearance(
+        &self,
+        color_scheme: Option<Option<runtime_shared::ColorScheme>>,
+        reduce_motion: Option<Option<bool>>,
+    ) {
+        entered(|| {
+            if let Some(scheme) = color_scheme {
+                runtime_shared::host::force_color_scheme(scheme);
+            }
+            if let Some(held) = reduce_motion {
+                let mut o = runtime_shared::app_state::overrides();
+                o.reduce_motion = held;
+                runtime_shared::app_state::set_overrides(o);
+            }
+        });
+        settle();
+    }
+
+    /// Hold whether the app has focus and whether it is on screen, or
+    /// release them back to the platform, as [`set_appearance`](Self::set_appearance)'s
+    /// arguments. What the app sees (`app_focused()`, `app_visible()`)
+    /// changes; the platform does not suspend or throttle the app
+    /// (`runtime_shared::app_state`'s held values).
+    pub fn set_app_state(&self, focused: Option<Option<bool>>, visible: Option<Option<bool>>) {
+        entered(|| {
+            let mut o = runtime_shared::app_state::overrides();
+            if let Some(held) = focused {
+                o.focused = held;
+            }
+            if let Some(held) = visible {
+                o.visible = held;
+            }
+            runtime_shared::app_state::set_overrides(o);
+        });
+        settle();
+    }
+
     pub fn reset(&self) {
         REGISTRY.with(|r| *r.borrow_mut() = Registry::new());
         PARENT_STACK.with(|s| s.borrow_mut().clear());
@@ -3364,7 +3409,9 @@ pub fn settle() {
 /// nav registry), `list_functions` / `call_function` / `poll_function`
 /// (`robot_fn`), `open_link` (the inbound-link ingress) and
 /// `get_viewport` / `set_viewport` ([`Robot::viewport`] /
-/// [`Robot::set_viewport`]), `scroll_into_view`
+/// [`Robot::set_viewport`]), `get_app_state` / `set_appearance` /
+/// `set_app_state` ([`Robot::set_appearance`], [`Robot::set_app_state`]),
+/// `scroll_into_view`
 /// ([`Robot::scroll_into_view`]) and `get_platform` ([`platform_id`]).
 /// Verbs the
 /// registry doesn't own at all (`get_logs`,
@@ -3375,6 +3422,63 @@ pub fn settle() {
 pub mod bridge {
     use super::*;
     use runtime_shared::__serde_json as serde_json;
+
+    /// One argument of `set_appearance` / `set_app_state`: absent leaves
+    /// the value as it is, `null` releases it to the platform, anything
+    /// else is held.
+    fn hold_arg<T>(
+        args: &serde_json::Value,
+        key: &str,
+        parse: impl Fn(&serde_json::Value) -> Result<T, String>,
+    ) -> Result<Option<Option<T>>, String> {
+        match args.get(key) {
+            None => Ok(None),
+            Some(serde_json::Value::Null) => Ok(Some(None)),
+            Some(v) => parse(v).map(|t| Some(Some(t))),
+        }
+    }
+
+    fn bool_arg(key: &'static str) -> impl Fn(&serde_json::Value) -> Result<bool, String> {
+        move |v| v.as_bool().ok_or_else(|| format!("{key} must be true, false or null, got {v}"))
+    }
+
+    fn color_scheme_named(name: &str) -> Option<runtime_shared::ColorScheme> {
+        match name {
+            "light" => Some(runtime_shared::ColorScheme::Light),
+            "dark" => Some(runtime_shared::ColorScheme::Dark),
+            "auto" => Some(runtime_shared::ColorScheme::Auto),
+            _ => None,
+        }
+    }
+
+    fn color_scheme_name(scheme: runtime_shared::ColorScheme) -> &'static str {
+        match scheme {
+            runtime_shared::ColorScheme::Light => "light",
+            runtime_shared::ColorScheme::Dark => "dark",
+            runtime_shared::ColorScheme::Auto => "auto",
+        }
+    }
+
+    /// `get_app_state`'s answer (and `set_appearance`'s / `set_app_state`'s):
+    /// what the app sees, and under `held` the values the Robot holds
+    /// over the platform's (`null` follows the platform).
+    fn app_state_json() -> String {
+        let s = runtime_shared::app_state::current();
+        let o = runtime_shared::app_state::overrides();
+        serde_json::json!({
+            "focused": s.focused,
+            "visible": s.visible,
+            "reduce_motion": s.reduce_motion,
+            "color_scheme": color_scheme_name(runtime_shared::host::color_scheme()),
+            "held": {
+                "focused": o.focused,
+                "visible": o.visible,
+                "reduce_motion": o.reduce_motion,
+                "color_scheme": runtime_shared::host::forced_color_scheme().map(color_scheme_name),
+            },
+        })
+        .to_string()
+    }
 
     /// `open_link`'s bound on in-call re-routing: one round per nested
     /// navigator level that mounts synchronously after its parent's
@@ -3575,6 +3679,29 @@ pub mod bridge {
                     .ok_or_else(|| format!("orientation must be \"portrait\" or \"landscape\", got {name:?}"))?;
                 robot.set_orientation(orientation)?;
                 Ok("\"ok\"".into())
+            }
+            "get_app_state" => Ok(app_state_json()),
+            "set_appearance" => {
+                let color_scheme = hold_arg(args, "color_scheme", |v| {
+                    v.as_str().and_then(color_scheme_named).ok_or_else(|| {
+                        format!("color_scheme must be \"light\", \"dark\", \"auto\" or null, got {v}")
+                    })
+                })?;
+                let reduce_motion = hold_arg(args, "reduce_motion", bool_arg("reduce_motion"))?;
+                if color_scheme.is_none() && reduce_motion.is_none() {
+                    return Err("set_appearance needs 'color_scheme' or 'reduce_motion' (null releases one)".into());
+                }
+                robot.set_appearance(color_scheme, reduce_motion);
+                Ok(app_state_json())
+            }
+            "set_app_state" => {
+                let focused = hold_arg(args, "focused", bool_arg("focused"))?;
+                let visible = hold_arg(args, "visible", bool_arg("visible"))?;
+                if focused.is_none() && visible.is_none() {
+                    return Err("set_app_state needs 'focused' or 'visible' (null releases one)".into());
+                }
+                robot.set_app_state(focused, visible);
+                Ok(app_state_json())
             }
             "count_elements" => {
                 // Same criteria as `find_all_elements`, so a count always
@@ -4625,6 +4752,48 @@ mod tests {
         let err = bridge::invoke_command("set_viewport", &json!({ "width": 800, "height": 600 })).unwrap_err();
         assert!(err.contains("unsupported on this platform"), "{err}");
         robot.reset();
+    }
+
+    /// `set_appearance` / `set_app_state` hold what the app sees over the
+    /// platform's reports, `null` releases one, an absent key leaves it,
+    /// and `get_app_state` reports both what the app sees and what is held.
+    #[test]
+    fn set_appearance_and_app_state_hold_over_the_platform_until_released() {
+        runtime_shared::app_state::reset_for_tests();
+        runtime_shared::host::reset_color_scheme_for_tests();
+        runtime_shared::host::install_current_color_scheme(runtime_shared::ColorScheme::Light);
+        let call = |verb: &str, args: serde_json::Value| -> serde_json::Value {
+            serde_json::from_str(&bridge::invoke_command(verb, &args).unwrap()).unwrap()
+        };
+
+        let s = call("set_appearance", json!({ "color_scheme": "dark", "reduce_motion": true }));
+        assert_eq!(s["color_scheme"], "dark");
+        assert_eq!(s["reduce_motion"], true);
+        assert_eq!(s["held"]["color_scheme"], "dark");
+        // The OS answers back while the values are held.
+        runtime_shared::host::report_color_scheme(runtime_shared::ColorScheme::Light);
+        runtime_shared::app_state::report(runtime_shared::app_state::AppStateChange::ReduceMotion(false));
+        let s = call("get_app_state", json!({}));
+        assert_eq!((s["color_scheme"].as_str(), s["reduce_motion"].as_bool()), (Some("dark"), Some(true)), "{s}");
+
+        let s = call("set_app_state", json!({ "focused": false, "visible": false }));
+        assert_eq!((s["focused"].as_bool(), s["visible"].as_bool()), (Some(false), Some(false)), "{s}");
+        // An absent key leaves its value held.
+        let s = call("set_app_state", json!({ "visible": null }));
+        assert_eq!((s["focused"].as_bool(), s["visible"].as_bool()), (Some(false), Some(true)), "{s}");
+        assert_eq!(s["held"]["visible"], serde_json::Value::Null);
+
+        let s = call("set_appearance", json!({ "color_scheme": null }));
+        assert_eq!(s["color_scheme"], "light", "release returns to the platform's report");
+        assert_eq!(s["reduce_motion"], true, "reduce_motion was not named, so it stays held");
+
+        assert!(bridge::invoke_command("set_appearance", &json!({})).unwrap_err().contains("'color_scheme'"));
+        assert!(bridge::invoke_command("set_appearance", &json!({ "color_scheme": "sepia" }))
+            .unwrap_err()
+            .contains("\"light\""));
+        assert!(bridge::invoke_command("set_app_state", &json!({ "focused": "no" })).unwrap_err().contains("focused"));
+        runtime_shared::app_state::reset_for_tests();
+        runtime_shared::host::reset_color_scheme_for_tests();
     }
 }
 

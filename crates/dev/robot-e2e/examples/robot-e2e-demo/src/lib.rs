@@ -41,8 +41,9 @@
 use idea_ui::theme::IdeaThemeRef;
 use idea_ui::{install_idea_theme, light_theme, typography_kind, Stack, StackGap, StackPadding, Typography};
 use runtime_core::{
-    signal, stylesheet, text, ui, BlurOutcome, Element, FlexDirection, IntoElement, JustifyContent,
-    KeyEvent, KeyOutcome, KeyboardKind, Length, Overflow, Signal, StyleRules,
+    app_focused, app_visible, reduce_motion, signal, stylesheet, system_color_scheme, text, ui, BlurOutcome, Color,
+    ColorScheme, Element, FlexDirection, IntoElement, JustifyContent, KeyEvent, KeyOutcome, KeyboardKind, Length,
+    Overflow, Signal, StyleRules,
 };
 
 #[cfg(feature = "robot")]
@@ -414,6 +415,50 @@ fn todo_section() -> Element {
 }
 
 /// A to-do's text: struck through once done.
+/// What the app sees of its situation, for the Robot's `set_appearance`
+/// and `set_app_state`: a line naming each value, and a swatch whose
+/// background follows the light / dark preference, as a theme that
+/// follows the system does.
+fn situation_section() -> Element {
+    let scheme = system_color_scheme();
+    let focused = app_focused();
+    let visible = app_visible();
+    let calm = reduce_motion();
+    ui! {
+        view {
+            text(test_id = "situation") {
+                move || {
+                    let scheme = match scheme.get() {
+                        ColorScheme::Light => "light",
+                        ColorScheme::Dark => "dark",
+                        ColorScheme::Auto => "auto",
+                    };
+                    let focus = if focused.get() { "focused" } else { "unfocused" };
+                    let shown = if visible.get() { "visible" } else { "hidden" };
+                    let motion = if calm.get() { "reduced motion" } else { "full motion" };
+                    format!("{scheme} · {focus} · {shown} · {motion}")
+                }
+            }
+            view(test_id = "swatch", style = move || swatch_style(scheme.get()))
+        }
+    }
+}
+
+/// The swatch's height, px.
+const SWATCH_HEIGHT: f32 = 24.0;
+/// The swatch's fill in dark mode, and otherwise.
+const SWATCH_DARK: &str = "#000000";
+const SWATCH_LIGHT: &str = "#ffffff";
+
+fn swatch_style(scheme: ColorScheme) -> StyleRules {
+    let fill = if scheme == ColorScheme::Dark { SWATCH_DARK } else { SWATCH_LIGHT };
+    StyleRules {
+        background: Some(Color(fill.into()).into()),
+        height: Some(Length::Px(SWATCH_HEIGHT).into()),
+        ..Default::default()
+    }
+}
+
 fn todo_style(done: bool) -> StyleRules {
     StyleRules { strikethrough: Some(done), ..Default::default() }
 }
@@ -568,6 +613,8 @@ fn screen(count: Signal<i32>, show_secret: Signal<bool>, name: Signal<String>, n
             if show_secret.get() {
                 text(test_id = "secret") { "🔓 Secret unlocked" }
             }
+            // — What the app sees of its situation —
+            situation_section()
             // — A to-do with an email field —
             todo_section()
             // — Tabs —

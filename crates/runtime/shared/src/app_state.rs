@@ -30,6 +30,17 @@
 //! once that frame is on screen. After the first `true` a `false` is
 //! ignored, so a re-created Activity or a second boot never re-arms it.
 //!
+//! ## Held values
+//!
+//! The Robot can hold `focused`, `visible` and `reduce_motion` at a value
+//! whatever the platform reports ([`set_overrides`], the `set_app_state`
+//! and `set_appearance` verbs): a test of what the app does when it
+//! loses focus, goes to the background or the user asks for less motion,
+//! the same on every backend. [`current`] is the platform's state with the
+//! held values laid over it; the platform's own reports are kept and come
+//! back when a value is released. The platform itself is not changed: a
+//! held `visible: false` does not suspend the app or throttle its timers.
+//!
 //! ## Defaults
 //!
 //! [`AppState::default`] describes a desktop app in the foreground that
@@ -106,10 +117,38 @@ pub enum AppStateChange {
     PointerLocked(bool),
 }
 
+/// Values the Robot holds over the platform's reports (see the module
+/// docs). `None` follows the platform.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Overrides {
+    pub focused: Option<bool>,
+    pub visible: Option<bool>,
+    pub reduce_motion: Option<bool>,
+}
+
+impl Overrides {
+    fn apply(self, mut state: AppState) -> AppState {
+        if let Some(v) = self.focused {
+            state.focused = v;
+        }
+        if let Some(v) = self.visible {
+            state.visible = v;
+        }
+        if let Some(v) = self.reduce_motion {
+            state.reduce_motion = v;
+        }
+        state
+    }
+}
+
 type Observer = Rc<dyn Fn(&AppState)>;
 
 runtime_tls::thread_local! {
+    /// What app code sees: [`PLATFORM`] with [`OVERRIDES`] laid over it.
     static STATE: RefCell<AppState> = RefCell::new(AppState::default());
+    /// What the platform last reported.
+    static PLATFORM: RefCell<AppState> = RefCell::new(AppState::default());
+    static OVERRIDES: std::cell::Cell<Overrides> = std::cell::Cell::new(Overrides::default());
     static OBSERVERS: RefCell<Vec<Observer>> = const { RefCell::new(Vec::new()) };
     /// Whether activation has been observed as `true` after a boot-time
     /// `false` — makes [`AppStateChange::UserActivated`] sticky.
@@ -176,11 +215,11 @@ pub fn current() -> AppState {
 
 /// Apply one change from a backend and notify observers if anything
 /// actually changed. Call from the platform callback; then schedule the
-/// backend's flush so world signals commit.
+/// backend's flush so world signals commit. A value [`set_overrides`]
+/// holds does not move; the report is kept for its release.
 pub fn report(change: AppStateChange) {
-    let changed = STATE.with(|s| {
+    PLATFORM.with(|s| {
         let mut s = s.borrow_mut();
-        let before = *s;
         match change {
             AppStateChange::Focused(v) => s.focused = v,
             AppStateChange::Visible(v) => s.visible = v,
@@ -196,9 +235,32 @@ pub fn report(change: AppStateChange) {
                 }
             }
         }
-        (*s != before).then_some(*s)
     });
-    let Some(state) = changed else { return };
+    publish();
+}
+
+/// Hold `focused`, `visible` and `reduce_motion` at the given values, or
+/// release them (`None`), replacing whatever was held before. Observers
+/// hear the change when what app code sees moves; then settle the world
+/// so its signals commit.
+pub fn set_overrides(overrides: Overrides) {
+    OVERRIDES.with(|o| o.set(overrides));
+    publish();
+}
+
+/// The values [`set_overrides`] holds.
+pub fn overrides() -> Overrides {
+    OVERRIDES.with(|o| o.get())
+}
+
+/// Lay the held values over the platform's state and notify observers if
+/// what app code sees changed.
+fn publish() {
+    let next = OVERRIDES.with(|o| o.get()).apply(PLATFORM.with(|p| *p.borrow()));
+    if STATE.with(|s| s.replace(next)) == next {
+        return;
+    }
+    let state = next;
     // Snapshot outside the borrow: an observer may register another.
     let observers: Vec<Observer> = OBSERVERS.with(|o| o.borrow().clone());
     for obs in observers {
@@ -217,6 +279,8 @@ pub fn observe(f: impl Fn(&AppState) + 'static) {
 #[doc(hidden)]
 pub fn reset_for_tests() {
     STATE.with(|s| *s.borrow_mut() = AppState::default());
+    PLATFORM.with(|s| *s.borrow_mut() = AppState::default());
+    OVERRIDES.with(|o| o.set(Overrides::default()));
     OBSERVERS.with(|o| o.borrow_mut().clear());
     ACTIVATED_ONCE.with(|a| a.set(false));
     SPLASH_DISMISSED.with(|s| s.set(true));
@@ -243,6 +307,37 @@ mod tests {
         report(AppStateChange::PrimaryPointer(PointerKind::Coarse));
         assert_eq!(current().primary_pointer, PointerKind::Coarse);
         assert_eq!(calls.get(), 2);
+    }
+
+    /// The Robot holds a value; the platform's reports underneath are
+    /// kept and come back on release, and a held field ignores them.
+    #[test]
+    fn a_held_value_survives_platform_reports_and_releases_to_the_latest() {
+        reset_for_tests();
+        let heard: Rc<RefCell<Vec<AppState>>> = Rc::default();
+        let sink = heard.clone();
+        observe(move |s| sink.borrow_mut().push(*s));
+
+        set_overrides(Overrides { focused: Some(false), reduce_motion: Some(true), ..Default::default() });
+        assert!(!current().focused);
+        assert!(current().reduce_motion);
+        assert!(current().visible, "an unheld field follows the platform");
+
+        report(AppStateChange::Focused(true));
+        report(AppStateChange::ReduceMotion(false));
+        assert!(!current().focused, "a platform report must not undo a held value");
+        assert!(current().reduce_motion);
+        report(AppStateChange::Visible(false));
+        assert!(!current().visible, "an unheld field still takes reports");
+
+        report(AppStateChange::Focused(false)); // the user switched away meanwhile
+        set_overrides(Overrides::default());
+        assert!(!current().focused, "release returns to the platform's latest report");
+        assert!(!current().reduce_motion);
+        assert_eq!(overrides(), Overrides::default());
+        // Held, then the visible report, then the release (reduce_motion back to false).
+        assert_eq!(heard.borrow().len(), 3, "only changes app code sees are heard: {:?}", heard.borrow());
+        reset_for_tests();
     }
 
     #[test]

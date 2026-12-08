@@ -6,7 +6,7 @@
 //! harness need a live app + relay, so they're verified end-to-end via
 //! `idealyst test`; this covers the client logic in plain `cargo test`.)
 
-use robot_test::{App, Cookie, Orientation, Selector};
+use robot_test::{App, ColorScheme, Cookie, Orientation, Selector};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -243,6 +243,14 @@ fn respond(cmd: &str, args: &Value, m: &mut Mock) -> Result<Value, String> {
             m.unmeasured_looks -= 1;
             json!({ "width": 0.0, "height": 0.0, "breakpoint": "xs", "pointer": "coarse" })
         }
+        // The mock holds nothing: it answers with what was asked, so the
+        // test reads the wire from `requests`.
+        "get_app_state" | "set_appearance" | "set_app_state" => json!({
+            "focused": args.get("focused").and_then(Value::as_bool).unwrap_or(true),
+            "visible": args.get("visible").and_then(Value::as_bool).unwrap_or(true),
+            "reduce_motion": args.get("reduce_motion").and_then(Value::as_bool).unwrap_or(false),
+            "color_scheme": args.get("color_scheme").and_then(Value::as_str).unwrap_or("light"),
+        }),
         "get_viewport" => {
             let (width, height) = m.viewport;
             if let Some(next) = m.pending_viewport.take() {
@@ -868,6 +876,39 @@ fn a_window_says_it_cannot_turn_and_its_size_is_put_back() {
     app.__restore_screen();
     let v = app.viewport();
     assert_eq!((v.width, v.height), (1280.0, 800.0), "the size the test started with");
+}
+
+/// What a test holds of the app's appearance and situation goes out as
+/// `set_appearance` / `set_app_state`, and is released (every value
+/// `null`) after the test, once; a test that held nothing sends nothing.
+#[test]
+fn held_appearance_and_situation_are_released_after_the_test() {
+    let (addr, mock) = spawn_mock_app_with(Mock::default());
+    let mut app = App::connect(addr).unwrap();
+    app.__release_held();
+    assert!(mock.lock().unwrap().requests.is_empty(), "nothing held, nothing released");
+
+    app.set_color_scheme(ColorScheme::Dark);
+    app.set_reduce_motion(true);
+    app.set_app_focused(false);
+    app.set_app_visible(false);
+    let state = app.app_state();
+    assert_eq!(state.color_scheme, ColorScheme::Light, "the mock's get_app_state answers its default");
+    app.__release_held();
+    app.__release_held();
+    let sent: Vec<(String, Value)> = mock.lock().unwrap().requests.clone();
+    assert_eq!(
+        sent,
+        [
+            ("set_appearance".to_string(), json!({ "color_scheme": "dark" })),
+            ("set_appearance".to_string(), json!({ "reduce_motion": true })),
+            ("set_app_state".to_string(), json!({ "focused": false })),
+            ("set_app_state".to_string(), json!({ "visible": false })),
+            ("get_app_state".to_string(), json!({})),
+            ("set_appearance".to_string(), json!({ "color_scheme": null, "reduce_motion": null })),
+            ("set_app_state".to_string(), json!({ "focused": null, "visible": null })),
+        ]
+    );
 }
 
 fn verbs(state: &Arc<Mutex<Mock>>) -> Vec<String> {

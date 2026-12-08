@@ -275,6 +275,12 @@ runtime_tls::thread_local! {
         const { std::cell::Cell::new(ColorScheme::Auto) };
     static COLOR_SCHEME_OBSERVERS: std::cell::RefCell<Vec<Rc<dyn Fn(ColorScheme)>>> =
         const { std::cell::RefCell::new(Vec::new()) };
+    /// What the platform last reported, kept while [`force_color_scheme`]
+    /// holds the value, so releasing it returns to the platform's.
+    static PLATFORM_COLOR_SCHEME: std::cell::Cell<ColorScheme> =
+        const { std::cell::Cell::new(ColorScheme::Auto) };
+    static FORCED_COLOR_SCHEME: std::cell::Cell<Option<ColorScheme>> =
+        const { std::cell::Cell::new(None) };
 }
 
 /// The host platform's appearance preference (light / dark / auto): what
@@ -308,10 +314,36 @@ pub fn install_current_color_scheme(scheme: ColorScheme) {
 /// The platform's appearance preference changed: store it and tell every
 /// [`observe_color_scheme`] observer, when it differs from the last one.
 /// A backend calls it from its platform callback, then schedules its
-/// usual post-event flush so world signals commit.
+/// usual post-event flush so world signals commit. While
+/// [`force_color_scheme`] holds a value, the report is kept for its
+/// release and [`color_scheme`] does not move.
 ///
 /// Part of the **backend-author surface** — see [`crate::backend`].
 pub fn report_color_scheme(scheme: ColorScheme) {
+    PLATFORM_COLOR_SCHEME.with(|c| c.set(scheme));
+    if FORCED_COLOR_SCHEME.with(|f| f.get()).is_none() {
+        publish_color_scheme(scheme);
+    }
+}
+
+/// Hold [`color_scheme`] at `scheme` whatever the platform reports, or
+/// with `None` return to the platform's value. The Robot's
+/// `set_appearance` verb: a test of what the app does in dark mode, the
+/// same on every backend. It changes what the app sees (this accessor,
+/// `system_color_scheme()`, a theme that follows the system), not the
+/// platform's own chrome (a keyboard, a system dialog, a browser's form
+/// controls), which keeps the OS appearance.
+pub fn force_color_scheme(scheme: Option<ColorScheme>) {
+    FORCED_COLOR_SCHEME.with(|f| f.set(scheme));
+    publish_color_scheme(scheme.unwrap_or_else(|| PLATFORM_COLOR_SCHEME.with(|c| c.get())));
+}
+
+/// The value [`force_color_scheme`] holds, if any.
+pub fn forced_color_scheme() -> Option<ColorScheme> {
+    FORCED_COLOR_SCHEME.with(|f| f.get())
+}
+
+fn publish_color_scheme(scheme: ColorScheme) {
     if CURRENT_COLOR_SCHEME.with(|c| c.replace(scheme)) == scheme {
         return;
     }
@@ -332,6 +364,8 @@ pub fn observe_color_scheme(f: impl Fn(ColorScheme) + 'static) {
 #[doc(hidden)]
 pub fn reset_color_scheme_for_tests() {
     CURRENT_COLOR_SCHEME.with(|c| c.set(ColorScheme::Auto));
+    PLATFORM_COLOR_SCHEME.with(|c| c.set(ColorScheme::Auto));
+    FORCED_COLOR_SCHEME.with(|f| f.set(None));
     COLOR_SCHEME_OBSERVERS.with(|o| o.borrow_mut().clear());
 }
 
@@ -760,6 +794,28 @@ mod tests {
     /// CrewForge: an app in `ColorScheme::Auto` kept its launch theme when
     /// the OS switched, because the preference was read once at mount and
     /// nothing could hear a change.
+    #[test]
+    fn a_forced_color_scheme_holds_over_platform_reports_until_released() {
+        reset_color_scheme_for_tests();
+        let heard: Rc<std::cell::RefCell<Vec<ColorScheme>>> = Rc::default();
+        let sink = heard.clone();
+        observe_color_scheme(move |s| sink.borrow_mut().push(s));
+        install_current_color_scheme(ColorScheme::Light);
+
+        force_color_scheme(Some(ColorScheme::Dark));
+        assert_eq!(color_scheme(), ColorScheme::Dark);
+        assert_eq!(forced_color_scheme(), Some(ColorScheme::Dark));
+        // The OS flips while the value is held: kept for the release.
+        report_color_scheme(ColorScheme::Auto);
+        assert_eq!(color_scheme(), ColorScheme::Dark, "a platform report must not undo a held scheme");
+
+        force_color_scheme(None);
+        assert_eq!(color_scheme(), ColorScheme::Auto, "a release returns to the platform's latest report");
+        assert_eq!(forced_color_scheme(), None);
+        assert_eq!(*heard.borrow(), vec![ColorScheme::Light, ColorScheme::Dark, ColorScheme::Auto]);
+        reset_color_scheme_for_tests();
+    }
+
     #[test]
     fn regression_a_reported_color_scheme_change_reaches_observers() {
         reset_color_scheme_for_tests();

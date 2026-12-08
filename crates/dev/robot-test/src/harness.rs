@@ -53,12 +53,14 @@ impl std::ops::Deref for AppGuard {
     }
 }
 /// After a test that passed, the screen it resized or turned is put back
+/// and what it held of the app's appearance or situation is released
 /// here, and a failure to is that test's failure. After one that panicked
-/// it is left for the next [`__acquire`].
+/// both are left for the next [`__acquire`].
 impl Drop for AppGuard {
     fn drop(&mut self) {
         if !std::thread::panicking() {
             self.0.restore_screen();
+            self.0.release_held();
         }
     }
 }
@@ -101,6 +103,12 @@ fn acquire(_test: &str) -> Acquire {
                 let restored = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| app.restore_screen()));
                 if restored.is_err() {
                     eprintln!("[idea_test] {_test}: the previous test's screen could not be put back (see above)");
+                }
+            }
+            if app.held {
+                let released = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| app.release_held()));
+                if released.is_err() {
+                    eprintln!("[idea_test] {_test}: what the previous test held could not be released (see above)");
                 }
             }
             Acquire::Ready(AppGuard(app))

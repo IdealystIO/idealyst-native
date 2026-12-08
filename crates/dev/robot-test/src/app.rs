@@ -67,6 +67,10 @@ pub struct App {
     /// The viewport before the running test first resized or turned the
     /// screen, to put back after it ([`App::restore_screen`]).
     pub(crate) screen_start: Option<(f64, f64)>,
+    /// Whether the running test held the app's appearance or situation
+    /// ([`App::set_color_scheme`], [`App::set_app_focused`], …), to
+    /// release after it ([`App::release_held`]).
+    pub(crate) held: bool,
 }
 
 impl App {
@@ -79,7 +83,7 @@ impl App {
     /// Wrap an already-connected client (used by the harness, which connects +
     /// waits for readiness before handing the app to tests).
     pub(crate) fn from_client(client: RobotClient) -> Self {
-        Self { client, timeout: DEFAULT_TIMEOUT, auto_scroll: true, platform: None, screen_start: None }
+        Self { client, timeout: DEFAULT_TIMEOUT, auto_scroll: true, platform: None, screen_start: None, held: false }
     }
 
     /// How long actions and assertions wait before failing.
@@ -209,6 +213,72 @@ impl App {
     pub fn try_set_orientation(&mut self, orientation: Orientation) -> Result<(), String> {
         self.note_screen_start();
         self.turn_to(orientation)
+    }
+
+    // --- appearance and situation ---
+
+    /// What the app sees of its situation: focus, visibility, the light /
+    /// dark preference and the reduce-motion preference.
+    pub fn app_state(&mut self) -> AppState {
+        let v = self.call("get_app_state", json!({}));
+        serde_json::from_value(v).unwrap_or_else(|e| panic!("get_app_state: unexpected shape ({e})"))
+    }
+
+    /// Hold the app's light / dark preference at `scheme`, as if the user
+    /// had switched the OS (or the browser) to it: `color_scheme()`,
+    /// `system_color_scheme()` and a theme that follows the system follow
+    /// it. The same on every platform, device or simulator: the app is
+    /// told, the OS is not, so the platform's own chrome (a keyboard, a
+    /// system dialog, a browser's form controls) keeps its look. Released
+    /// after the test.
+    pub fn set_color_scheme(&mut self, scheme: ColorScheme) {
+        self.hold("set_appearance", json!({ "color_scheme": scheme.name() }));
+    }
+
+    /// Hold the user's reduce-motion preference, as [`set_color_scheme`](Self::set_color_scheme)
+    /// holds the light / dark one: `reduce_motion()` follows it. Released
+    /// after the test.
+    pub fn set_reduce_motion(&mut self, reduce: bool) {
+        self.hold("set_appearance", json!({ "reduce_motion": reduce }));
+    }
+
+    /// Hold whether the app has focus, as if the user had switched to
+    /// another window or tab: `app_focused()` follows it. The app keeps
+    /// running as it was; only what it is told changes. Released after
+    /// the test.
+    pub fn set_app_focused(&mut self, focused: bool) {
+        self.hold("set_app_state", json!({ "focused": focused }));
+    }
+
+    /// Hold whether the app is on screen, as if it had gone to the
+    /// background (a hidden tab, a minimized window, the home screen):
+    /// `app_visible()` follows it. The platform does not suspend or
+    /// throttle the app, so the test can still drive it. Released after
+    /// the test.
+    pub fn set_app_visible(&mut self, visible: bool) {
+        self.hold("set_app_state", json!({ "visible": visible }));
+    }
+
+    fn hold(&mut self, verb: &str, args: Value) {
+        self.held = true;
+        self.call(verb, args);
+    }
+
+    /// Give the platform back what the test held. Run by the harness
+    /// after each test.
+    pub(crate) fn release_held(&mut self) {
+        self.__release_held()
+    }
+
+    /// [`release_held`](Self::release_held), for this crate's mock tests;
+    /// not part of the authoring surface.
+    #[doc(hidden)]
+    pub fn __release_held(&mut self) {
+        if !std::mem::take(&mut self.held) {
+            return;
+        }
+        self.call("set_appearance", json!({ "color_scheme": null, "reduce_motion": null }));
+        self.call("set_app_state", json!({ "focused": null, "visible": null }));
     }
 
     /// Remember the viewport the test started with, once per test.
@@ -855,6 +925,41 @@ impl Orientation {
     pub fn of(width: f64, height: f64) -> Self {
         if width > height { Orientation::Landscape } else { Orientation::Portrait }
     }
+}
+
+/// A light / dark preference, as [`App::set_color_scheme`] holds it and
+/// [`App::app_state`] reports it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ColorScheme {
+    Light,
+    Dark,
+    /// No preference either way.
+    Auto,
+}
+
+impl ColorScheme {
+    /// `"light"` / `"dark"` / `"auto"`.
+    pub fn name(self) -> &'static str {
+        match self {
+            ColorScheme::Light => "light",
+            ColorScheme::Dark => "dark",
+            ColorScheme::Auto => "auto",
+        }
+    }
+}
+
+/// What the app sees of its situation, as [`App::app_state`] reports it.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+pub struct AppState {
+    /// The app's window has input focus.
+    pub focused: bool,
+    /// The app is on screen.
+    pub visible: bool,
+    /// The user asked for less motion.
+    pub reduce_motion: bool,
+    /// The light / dark preference.
+    pub color_scheme: ColorScheme,
 }
 
 /// The app's viewport, as [`App::viewport`] reports it.

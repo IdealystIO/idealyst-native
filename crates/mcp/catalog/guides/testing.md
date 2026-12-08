@@ -262,6 +262,9 @@ app busy for long on purpose.
     `idealyst dev --headless-client` (it panics
     elsewhere; `try_set_viewport` returns why, so a test can skip — a
     phone's size is the device's);
+  - appearance and situation: `set_color_scheme`, `set_reduce_motion`,
+    `set_app_focused`, `set_app_visible` hold what the app sees on every
+    platform (released after the test), `app_state()` reads it;
   - diagnostics: `logs()`, `screenshot()`;
   - anything else: `call(verb, args)`.
 

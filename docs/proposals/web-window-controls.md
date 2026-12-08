@@ -8,6 +8,10 @@
 > Slice 3 is dropped: nothing on web reads `screen.orientation` or
 > listens for `orientationchange` (backend-web, the runtime and the SDKs
 > all size from the window), so the swapped size is the whole turn.
+> Slices 4 and 5 were approved on 2026-12-08 with their native sides
+> (LumiTask #765) and are built, answered inside the app on every
+> platform rather than by the relay or the runner (see "Built: the app
+> answers" under slice 4). Slice 6 was not taken up.
 
 The Robot E2E goal is one test surface on every platform: the same Robot
 call, and the same `#[idea_test]` step, wherever the app runs. Most Robot
@@ -274,6 +278,24 @@ side designed with the platform owners before it is built.
   `color_scheme()` reads `Dark`, run on `--web` Chromium and Firefox; on
   Safari the test is not applicable with the refusal as its reason.
 
+**Built: the app answers.** Every backend draws from the author's theme,
+not from the OS appearance (macOS even forces a scroll view's
+`NSAppearance` from its background), so what a test of dark mode needs is
+for the app to be told. `set_appearance` holds the value over the
+platform's reports inside the runtime (`runtime_shared::host::force_color_scheme`,
+`runtime_shared::app_state::set_overrides`): one mechanism for web on
+every engine (Safari included), iOS, Android, macOS, Windows and Linux,
+on devices as on simulators, from robot-test and from the MCP's
+`app_state` tool alike, with no runner. An OS-level switch would have
+needed a different mechanism per platform (`setEmulatedMedia`, `simctl
+ui`, `cmd uimode`, which recreates an Android activity), none at all on
+Safari, Windows or Linux, and would have changed the machine for every
+other app on it. What it leaves out: the platform's own chrome (a
+keyboard, a system dialog, a browser's form controls) keeps the OS look.
+Proof: `the_robot_holds_the_apps_appearance_and_situation` in the
+robot-e2e demo's suite, plus unit tests in `runtime-shared`,
+`runtime-vocabulary`, `robot-test` and `mcp-server`.
+
 ### 5. Window focus and visibility
 
 - Starts with a measured spike in headless Chromium and Firefox: which
@@ -284,6 +306,14 @@ side designed with the platform owners before it is built.
 - **Proof:** an e2e test that observes the app's `app_state` `focused`
   and `visible` flip and flip back, on every engine the spike finds a
   mechanism for, and a recorded N/A reason where it doesn't.
+
+**Built the same way, without the spike.** `set_app_state {focused,
+visible}` holds what `app_focused()` and `app_visible()` report, inside the
+app. Whether a protocol call can make each engine fire `blur` and hide the
+page no longer matters: the app's reaction is what a test checks, and a
+platform that really backgrounded the app would suspend it (iOS) or
+throttle its timers (a hidden tab), so the test could not go on driving
+it.
 
 ### 6. Dev headless client on Firefox (only if wanted)
 

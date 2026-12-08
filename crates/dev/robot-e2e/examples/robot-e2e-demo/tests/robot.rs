@@ -24,7 +24,7 @@
 //! Each test is the sole mutator of the state it asserts, so they're independent
 //! of run order (the harness also holds the one shared app for a whole test).
 
-use robot_test::{idea_test, json, App, Orientation, Platform};
+use robot_test::{idea_test, json, App, ColorScheme, Orientation, Platform};
 
 /// find → act → assert a signal: clicking the buttons drives the `count` signal
 /// (exposed via `watch_signal` in the app).
@@ -490,6 +490,34 @@ fn turning_the_device_reflows_the_split_layout(app: &mut App) {
     app.set_orientation(Orientation::Portrait);
     let back = check(app, "upright again");
     assert_eq!((back.width, back.height), (upright.width, upright.height));
+}
+
+/// The Robot holds what the app sees of its situation, the same on every
+/// platform: dark mode reaches `system_color_scheme()` and a style that
+/// follows it, and focus, visibility and reduce-motion reach their
+/// signals. The harness releases them after the test; the next test's
+/// start checks that release on its own.
+#[idea_test]
+fn the_robot_holds_the_apps_appearance_and_situation(app: &mut App) {
+    app.set_color_scheme(ColorScheme::Dark);
+    app.set_reduce_motion(true);
+    app.set_app_focused(false);
+    app.set_app_visible(false);
+    app.test_id("situation").assert_text("dark · unfocused · hidden · reduced motion");
+    let swatch = app.test_id("swatch").style();
+    assert_eq!(swatch.background, Some([0.0, 0.0, 0.0, 1.0]), "the swatch follows dark mode: {swatch:?}");
+    let state = app.app_state();
+    assert_eq!(
+        (state.color_scheme, state.focused, state.visible, state.reduce_motion),
+        (ColorScheme::Dark, false, false, true)
+    );
+
+    app.set_color_scheme(ColorScheme::Light);
+    app.set_app_focused(true);
+    app.set_app_visible(true);
+    app.test_id("situation").assert_text("light · focused · visible · reduced motion");
+    let swatch = app.test_id("swatch").style();
+    assert_eq!(swatch.background, Some([1.0, 1.0, 1.0, 1.0]), "the swatch follows light mode: {swatch:?}");
 }
 
 /// A device-class test: it runs where the app is phone-sized (its
