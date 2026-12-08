@@ -36,7 +36,10 @@ use runtime_core::{
 /// this is still ONE seam for web / iOS / Android.
 pub fn register_scene_extensions<H>(registry: &mut runtime_scene::Registry<H>)
 where
-    H: runtime_vocabulary::style_attach::StyleServices + runtime_vocabulary::caps::TextOps + 'static,
+    H: runtime_vocabulary::style_attach::StyleServices
+        + runtime_vocabulary::caps::TextOps
+        + runtime_vocabulary::caps::ScrollOps
+        + 'static,
 {
     markdown::register(registry);
 }

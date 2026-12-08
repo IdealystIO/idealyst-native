@@ -239,3 +239,78 @@ fn register_from_chunk_is_inert_off_web() {
         h.ops().join("\n")
     );
 }
+
+// ===========================================================================
+// Code blocks keep to their parent's width
+// ===========================================================================
+
+/// Regression for LumiTask #764: a code block was a bare `<pre>` with
+/// nothing bounding its width, so a long line widened the block (and a
+/// fit-content parent such as a right-aligned chat bubble) past its
+/// parent instead of scrolling.
+///
+/// The block must be a HORIZONTAL `scroll_view` holding the `<pre>`: the
+/// scroller has no min-content width, and every backend sizes its
+/// X-scrolling content to `max-content` (web `HSCROLL_CONTENT_RESET`,
+/// native `runtime_layout`), so the line scrolls inside a block that
+/// keeps to its parent. host-mock has no layout engine; what it can pin
+/// is that shape, which those per-backend layout tests then cover. The
+/// panel styling (background, radius) belongs on the scroller, which
+/// clips; the padding on the `<pre>`, so it scrolls with the text.
+#[test]
+fn regression_code_block_long_line_scrolls_not_overflows() {
+    let h = harness();
+    h.set_style_line(|n, s| {
+        let mut line = format!("style n{n}");
+        if s.background.is_some() {
+            line.push_str(" bg");
+        }
+        if s.border_top_left_radius.is_some() {
+            line.push_str(" radius");
+        }
+        if s.padding_left.is_some() {
+            line.push_str(" pad");
+        }
+        line
+    });
+    let long_line = "x".repeat(400);
+    let source = format!("```\n{long_line}\n```");
+    let _realized: Realized<u32> = h.mount(markdown(&source, MdTheme::light()).into_element());
+
+    let root = 0;
+    let blocks = h.children_of(root);
+    assert_eq!(blocks.len(), 1, "one block: {}", h.tree(root));
+    let block = blocks[0];
+    assert_eq!(
+        h.kind_of(block).as_deref(),
+        Some("scroll_view"),
+        "a code block must be a scroller, or a long line widens it past its parent: {}",
+        h.tree(root)
+    );
+    assert_eq!(
+        h.shared.scroll_axes.borrow().get(&block).copied(),
+        Some(runtime_shared::ScrollAxis::Horizontal),
+        "the code block scrolls sideways"
+    );
+
+    let inner = h.children_of(block);
+    assert_eq!(inner.len(), 1, "the scroller holds the <pre>: {}", h.tree(root));
+    let pre = inner[0];
+    assert_eq!(h.kind_of(pre).as_deref(), Some("element \"pre\""));
+    let text = h.children_of(pre);
+    assert_eq!(
+        h.kind_of(text[0]),
+        Some(format!("text {long_line:?}")),
+        "the line is kept whole, not cut"
+    );
+
+    let log = h.ops();
+    assert!(
+        log.contains(&format!("style n{block} bg radius")),
+        "the scroller carries the panel: {log:?}"
+    );
+    assert!(
+        log.contains(&format!("style n{pre} pad")),
+        "the <pre> carries the padding and no panel of its own: {log:?}"
+    );
+}

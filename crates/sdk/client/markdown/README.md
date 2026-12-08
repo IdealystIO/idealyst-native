@@ -24,7 +24,8 @@ missed `register` fails loud rather than rendering a silent placeholder.
 
 ## One handler, every host
 
-`markdown::register` is **caps-generic** (`StyleServices + TextOps`):
+`markdown::register` is **caps-generic** (`StyleServices + TextOps +
+ScrollOps`):
 one registration covers every caps-complete host, and web, SSR and
 native all mount the identical semantic element tree. The IR (`ir.rs`)
 and parser (`parse.rs`) are pure data — no core types.
@@ -55,11 +56,17 @@ reactive `Element`s, so there is no per-node reactive overhead.
 | --- | --- |
 | Heading | `<h1>`…`<h6>`, UA margins zeroed (the column `gap` owns spacing) |
 | Paragraph | `<p>` |
-| Code block | `<pre>` with the theme's code background/foreground, mono family, padding, 6px radii |
+| Code block | a horizontal `scroll_view` (the theme's code background, 6px radii) holding a `<pre>` (code foreground, mono family, padding). A long line scrolls sideways inside the block instead of widening it past its parent |
 | Quote | `<blockquote>` with a 3px left rule + italic |
 | List | a column `<div>` of row `<div>`s: marker text + content, indented per nesting depth |
 | Rule | `<hr>` with a 1px top border |
 | Inline run | a styled text node (color, bold, italic, strikethrough, underline for links, mono + tinted background for code) |
+
+A code block keeps to its parent's width when that parent has one: a
+fixed or stretched width, or a `max_width`. It is a scroller, so a
+parent that shrinks to fit its content with no cap grows to the longest
+line, as any scrolling box does; give such a parent (a chat bubble, say)
+a `max_width`.
 
 ## Styling + theming
 

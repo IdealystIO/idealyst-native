@@ -112,6 +112,7 @@ pub fn register_scene_extensions<H>(registry: &mut runtime_scene::Registry<H>)
 where
     H: runtime_vocabulary::style_attach::StyleServices
         + runtime_vocabulary::caps::TextOps
+        + runtime_vocabulary::caps::ScrollOps
         + runtime_vocabulary::caps::InputOps
         + runtime_vocabulary::caps::IntrospectionOps
         + 'static,

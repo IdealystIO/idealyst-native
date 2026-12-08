@@ -15,9 +15,12 @@
 //! ## What each host renders
 //!
 //! [`register`] installs ONE caps-generic handler (`StyleServices +
-//! TextOps`), so **every caps-complete host mounts the identical
-//! semantic DOM** (`<h1>`, `<p>`, `<pre>`, `<blockquote>`, `<hr>`, list
-//! rows) with per-run inline styling — web and SSR alike.
+//! TextOps + ScrollOps`), so **every caps-complete host mounts the
+//! identical semantic DOM** (`<h1>`, `<p>`, `<pre>`, `<blockquote>`,
+//! `<hr>`, list rows) with per-run inline styling — web and SSR alike.
+//! A code block's `<pre>` sits in a horizontal `scroll_view`, so a long
+//! line scrolls inside the block rather than widening it past its
+//! parent.
 //!
 //! There is no dedicated native single-node renderer (an iOS `UILabel` +
 //! `NSAttributedString`, an Android `TextView` +
@@ -68,10 +71,11 @@ use std::rc::Rc;
 
 use runtime_shared::accessibility::AccessibilityProps;
 use runtime_shared::{
-    Color, FlexDirection, FontFamily, FontStyle, FontWeight, Length, Ref, StyleRules, Tokenized,
+    Color, FlexDirection, FontFamily, FontStyle, FontWeight, Length, Ref, ScrollAxis, StyleRules,
+    Tokenized,
 };
 use runtime_scene::{item, Element, Host, MountCx, Registry};
-use runtime_vocabulary::caps::TextOps;
+use runtime_vocabulary::caps::{ScrollOps, TextOps};
 use runtime_vocabulary::glue::{switch, BuildElement, IntoElement, Reactive};
 use runtime_vocabulary::style_attach::{attach_style, IntoStyleProp, StyleProp, StyleServices};
 
@@ -253,7 +257,7 @@ const LIST_INDENT: f32 = 20.0;
 /// the caps traits (semantic DOM, no `web_sys`).
 pub fn register<H>(registry: &mut Registry<H>)
 where
-    H: StyleServices + TextOps + 'static,
+    H: StyleServices + TextOps + ScrollOps + 'static,
 {
     registry.register::<MarkdownPrim, _>(mount_markdown::<H>);
 }
@@ -270,7 +274,7 @@ where
 /// it splits where splitting exists and is a plain `register` elsewhere.
 pub fn defer<H>(registry: &mut Registry<H>)
 where
-    H: Host + StyleServices + TextOps + 'static,
+    H: Host + StyleServices + TextOps + ScrollOps + 'static,
 {
     #[cfg(target_arch = "wasm32")]
     {
@@ -291,7 +295,7 @@ where
 /// non-web targets, where [`defer`] already registered eagerly.
 pub fn register_from_chunk<H>()
 where
-    H: Host + StyleServices + TextOps + 'static,
+    H: Host + StyleServices + TextOps + ScrollOps + 'static,
 {
     #[cfg(target_arch = "wasm32")]
     {
@@ -314,7 +318,7 @@ fn mount_markdown<H>(
     _children: Vec<Element>,
 ) -> H::Node
 where
-    H: StyleServices + TextOps,
+    H: StyleServices + TextOps + ScrollOps,
 {
     let backend = cx.backend().clone();
     let a11y = AccessibilityProps::default();
@@ -356,7 +360,7 @@ fn build_block<H>(
     a11y: &AccessibilityProps,
 ) -> H::Node
 where
-    H: StyleServices + TextOps,
+    H: StyleServices + TextOps + ScrollOps,
 {
     match block {
         MdBlock::Heading { level, runs } => {
@@ -381,23 +385,47 @@ where
             node
         }
         MdBlock::CodeBlock { text } => {
-            let node = backend.borrow_mut().create_element("pre");
+            // A horizontal `scroll_view` holding the `<pre>`, so a long
+            // line scrolls inside the block instead of widening it past
+            // its parent. `Overflow` has no scroll value: scrolling is
+            // the `scroll_view` primitive's job, and every backend gives
+            // its X-scrolling content `width: max-content` (web
+            // `HSCROLL_CONTENT_RESET`, native `runtime_layout`) while the
+            // scroller itself has no min-content width, so it keeps to
+            // its parent on every host.
+            //
+            // The scroller carries the panel (background, radius, which
+            // its own clipping rounds); the `<pre>` carries the padding,
+            // so the padding scrolls WITH the text and a scrolled line
+            // reaches the panel's edge, like the `codeblock` SDK.
+            let scroller =
+                backend
+                    .borrow_mut()
+                    .create_scroll_view(ScrollAxis::Horizontal, None, a11y);
+            let mut panel = StyleRules::default();
+            panel.background = Some(Tokenized::Literal(Color(theme.code_bg.clone())));
+            panel.border_top_left_radius = Some(Tokenized::Literal(Length::Px(6.0)));
+            panel.border_top_right_radius = Some(Tokenized::Literal(Length::Px(6.0)));
+            panel.border_bottom_left_radius = Some(Tokenized::Literal(Length::Px(6.0)));
+            panel.border_bottom_right_radius = Some(Tokenized::Literal(Length::Px(6.0)));
+            backend.borrow_mut().apply_style(&scroller, &Rc::new(panel));
+
+            let pre = backend.borrow_mut().create_element("pre");
             let mut rs = StyleRules::default();
-            rs.background = Some(Tokenized::Literal(Color(theme.code_bg.clone())));
             rs.color = Some(Tokenized::Literal(Color(theme.code_fg.clone())));
             rs.font_family = Some(mono_family(theme));
             rs.font_size = Some(Tokenized::Literal(Length::Px(theme.base_size * 0.9)));
             pad_all(&mut rs, 12.0);
-            rs.border_top_left_radius = Some(Tokenized::Literal(Length::Px(6.0)));
-            rs.border_top_right_radius = Some(Tokenized::Literal(Length::Px(6.0)));
-            rs.border_bottom_left_radius = Some(Tokenized::Literal(Length::Px(6.0)));
-            rs.border_bottom_right_radius = Some(Tokenized::Literal(Length::Px(6.0)));
+            // Short code still fills the panel's width.
+            rs.min_width = Some(Tokenized::Literal(Length::Percent(100.0)));
             zero_margins(&mut rs);
-            backend.borrow_mut().apply_style(&node, &Rc::new(rs));
-            let mut node = node;
+            backend.borrow_mut().apply_style(&pre, &Rc::new(rs));
+            let mut pre = pre;
             let txt = backend.borrow_mut().create_text(text, a11y);
-            backend.borrow_mut().insert(&mut node, txt);
-            node
+            backend.borrow_mut().insert(&mut pre, txt);
+            let mut scroller = scroller;
+            backend.borrow_mut().insert(&mut scroller, pre);
+            scroller
         }
         MdBlock::Quote { runs } => {
             let node = backend.borrow_mut().create_element("blockquote");
