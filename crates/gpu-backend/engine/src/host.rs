@@ -36,8 +36,8 @@ use glyphon::FontSystem;
 use runtime_layout::LayoutNode;
 #[allow(unused_imports)]
 use runtime_shared::{
-    ColorScheme, Easing, PressActivation, StateBits, TouchEvent, TouchHandler, TouchId, TouchPhase,
-    TouchPoint,
+    ColorScheme, Easing, PointerEvents, PressActivation, StateBits, TouchEvent, TouchHandler,
+    TouchId, TouchPhase, TouchPoint,
 };
 
 use crate::backend_impl::WgpuBackend;
@@ -2377,6 +2377,37 @@ pub(crate) fn hit_test_node(
     parent_y: f32,
     point: (f32, f32),
 ) -> Option<(WgpuNode, f32, f32, f32, f32)> {
+    hit_test_inherited(backend, node, parent_x, parent_y, point, PointerEvents::Auto)
+}
+
+/// The node's effective `pointer-events`: its own explicit value, else
+/// the nearest ancestor's (CSS inheritance — the rule
+/// `backend_apple_core::pointer_events_policy` applies on UIKit/AppKit).
+/// The walks below thread `inherited` down instead of re-walking
+/// ancestors per node.
+fn effective_pointer_events(node: &WgpuNode, inherited: PointerEvents) -> PointerEvents {
+    node.borrow()
+        .style
+        .as_ref()
+        .and_then(|s| s.pointer_events)
+        .unwrap_or(inherited)
+}
+
+/// [`hit_test_node`] with the inherited `pointer-events`. A node whose
+/// effective value is `None` never answers the hit itself, but its
+/// subtree is still walked so a descendant that opts back in with an
+/// explicit `Auto` stays clickable. This is what keeps an always-mounted,
+/// inert full-window scrim (idea-ui-nav's Drawer) from swallowing every
+/// click on the content beneath it.
+fn hit_test_inherited(
+    backend: &WgpuBackend,
+    node: &WgpuNode,
+    parent_x: f32,
+    parent_y: f32,
+    point: (f32, f32),
+    inherited: PointerEvents,
+) -> Option<(WgpuNode, f32, f32, f32, f32)> {
+    let pointer_events = effective_pointer_events(node, inherited);
     let frame = backend.layout.frame_of(node.borrow().layout);
     let x = parent_x + frame.x;
     let y = parent_y + frame.y;
@@ -2442,7 +2473,14 @@ pub(crate) fn hit_test_node(
     // pushed on top of it.
     let visible_children = visible_children_for_input(node);
     for child in visible_children.iter().rev() {
-        if let Some(hit) = hit_test_node(backend, child, child_origin_x, child_origin_y, point) {
+        if let Some(hit) = hit_test_inherited(
+            backend,
+            child,
+            child_origin_x,
+            child_origin_y,
+            point,
+            pointer_events,
+        ) {
             // A child reported its hit in *scrolled* coordinates;
             // they're still valid absolute logical-px positions for
             // the slider drag math etc., so just propagate.
@@ -2450,7 +2488,7 @@ pub(crate) fn hit_test_node(
         }
     }
 
-    if kind_matches {
+    if kind_matches && pointer_events != PointerEvents::None {
         // Return the visual frame, not the inflated one. The
         // slider value mapping uses these coordinates to map
         // pointer x → value, and we want it relative to the
@@ -2489,6 +2527,23 @@ pub(crate) fn collect_touch_path(
     point: (f32, f32),
     out: &mut Vec<TouchPathEntry>,
 ) -> bool {
+    collect_touch_path_inherited(backend, node, parent_x, parent_y, point, out, PointerEvents::Auto)
+}
+
+/// [`collect_touch_path`] with the inherited `pointer-events`: a node
+/// whose effective value is `None` contributes no responder (its
+/// `touch_handler` is skipped) but its subtree is still walked, the same
+/// rule [`hit_test_inherited`] applies.
+fn collect_touch_path_inherited(
+    backend: &WgpuBackend,
+    node: &WgpuNode,
+    parent_x: f32,
+    parent_y: f32,
+    point: (f32, f32),
+    out: &mut Vec<TouchPathEntry>,
+    inherited: PointerEvents,
+) -> bool {
+    let pointer_events = effective_pointer_events(node, inherited);
     let frame = backend.layout.frame_of(node.borrow().layout);
     let x = parent_x + frame.x;
     let y = parent_y + frame.y;
@@ -2506,6 +2561,7 @@ pub(crate) fn collect_touch_path(
         .borrow()
         .touch_handler
         .as_ref()
+        .filter(|_| pointer_events != PointerEvents::None)
         .map(|h| TouchPathEntry {
             node: node.clone(),
             handler: h.clone(),
@@ -2525,11 +2581,22 @@ pub(crate) fn collect_touch_path(
     };
     let children = visible_children_for_input(node);
     for child in children.iter().rev() {
-        if collect_touch_path(backend, child, child_origin_x, child_origin_y, point, out) {
+        if collect_touch_path_inherited(
+            backend,
+            child,
+            child_origin_x,
+            child_origin_y,
+            point,
+            out,
+            pointer_events,
+        ) {
             return true;
         }
     }
-    true
+    // A `None` node is transparent: unless a descendant claimed the
+    // point, report a miss so the caller's sibling walk reaches the
+    // content painted beneath it.
+    pointer_events != PointerEvents::None
 }
 
 /// Process-monotonic timestamp in nanoseconds. Suitable for
@@ -3265,6 +3332,103 @@ mod tests {
         force_layout(host.backend(), &root, 100.0, 100.0);
         host.set_viewport(400.0, 800.0);
         (host, root)
+    }
+
+    // -------------------------------------------------------------
+    // pointer-events
+    // -------------------------------------------------------------
+
+    fn set_pointer_events(b: &mut WgpuBackend, node: &WgpuNode, pe: PointerEvents) {
+        let style = runtime_shared::StyleRules { pointer_events: Some(pe), ..Default::default() };
+        b.apply_style_impl(node, &Rc::new(style));
+    }
+
+    /// Style `node` as a full-bleed layer over its earlier siblings
+    /// (absolute at 0,0 — `press_host` sizes every node 100×100), held
+    /// inert with `pointer_events: None`: the Drawer scrim's shape.
+    fn make_inert_overlay(b: &mut WgpuBackend, node: &WgpuNode) {
+        let style = runtime_shared::StyleRules {
+            position: Some(runtime_shared::Position::Absolute),
+            top: Some(0.0.into()),
+            left: Some(0.0.into()),
+            pointer_events: Some(PointerEvents::None),
+            ..Default::default()
+        };
+        b.apply_style_impl(node, &Rc::new(style));
+    }
+
+    /// Regression: the engine ignored `pointer_events`, so idea-ui-nav's
+    /// always-mounted Drawer scrim (a full-window pressable held inert by
+    /// `PointerEvents::None`, painted after the content) won every
+    /// hit-test and swallowed every click on the page beneath it.
+    #[test]
+    fn regression_wgpu_pointer_events_none_scrim_swallowed_clicks() {
+        let log: PressLog = Rc::default();
+        let (mut host, _root) = press_host(|b| {
+            let mut root = b.create_view_impl(&Default::default());
+            let content = b.create_pressable_impl(logging(&log, "content"), &Default::default());
+            let scrim = b.create_pressable_impl(logging(&log, "scrim"), &Default::default());
+            make_inert_overlay(b, &scrim);
+            b.insert_impl(&mut root, content);
+            b.insert_impl(&mut root, scrim);
+            root
+        });
+        host.pointer_down(press_at(PointerButton::Primary));
+        host.pointer_up(press_at(PointerButton::Primary));
+        assert_eq!(log.borrow().as_slice(), &["content"], "the click passes through the inert scrim");
+    }
+
+    /// `pointer-events` inherits (the UIKit/AppKit contract in
+    /// `backend_apple_core::pointer_events_policy`): a pressable inside a
+    /// `None` container is inert, unless it opts back in with an explicit
+    /// `Auto`.
+    #[test]
+    fn pointer_events_none_inherits_and_auto_reenables() {
+        let inert: PressLog = Rc::default();
+        let (mut host, _root) = press_host(|b| {
+            let mut root = b.create_view_impl(&Default::default());
+            set_pointer_events(b, &root, PointerEvents::None);
+            let child = b.create_pressable_impl(logging(&inert, "child"), &Default::default());
+            b.insert_impl(&mut root, child);
+            root
+        });
+        host.pointer_down(press_at(PointerButton::Primary));
+        host.pointer_up(press_at(PointerButton::Primary));
+        assert!(inert.borrow().is_empty(), "a child of a None container inherits None");
+
+        let live: PressLog = Rc::default();
+        let (mut host, _root) = press_host(|b| {
+            let mut root = b.create_view_impl(&Default::default());
+            set_pointer_events(b, &root, PointerEvents::None);
+            let child = b.create_pressable_impl(logging(&live, "child"), &Default::default());
+            set_pointer_events(b, &child, PointerEvents::Auto);
+            b.insert_impl(&mut root, child);
+            root
+        });
+        host.pointer_down(press_at(PointerButton::Primary));
+        host.pointer_up(press_at(PointerButton::Primary));
+        assert_eq!(live.borrow().as_slice(), &["child"], "an explicit Auto re-enables the child");
+    }
+
+    /// The raw-touch responder chain follows the same rule: a `None`
+    /// node's `on_touch` is skipped, so the press reaches the handler
+    /// on the content beneath it.
+    #[test]
+    fn pointer_events_none_skips_the_nodes_touch_handler() {
+        let log: PressLog = Rc::default();
+        let (mut host, _root) = press_host(|b| {
+            let mut root = b.create_view_impl(&Default::default());
+            let content = b.create_view_impl(&Default::default());
+            b.install_touch_handler_impl(&content, logging_touch(&log, "content"));
+            let scrim = b.create_view_impl(&Default::default());
+            b.install_touch_handler_impl(&scrim, logging_touch(&log, "scrim"));
+            make_inert_overlay(b, &scrim);
+            b.insert_impl(&mut root, content);
+            b.insert_impl(&mut root, scrim);
+            root
+        });
+        host.pointer_down(press_at(PointerButton::Primary));
+        assert_eq!(log.borrow().as_slice(), &["content"]);
     }
 
     fn down_pressable(b: &mut WgpuBackend, on_press: Rc<dyn Fn()>) -> WgpuNode {
