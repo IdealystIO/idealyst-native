@@ -75,6 +75,15 @@ same way:
   otherwise Taffy lays them out as `0×0` and they fail hit-testing. See
   `project_ios_intrinsic_size_measurer` and `project_android_taffy_layout`
   in memory.
+- **Wrapping text takes `set_text_measure_fn`.** A label whose size
+  depends only on the width it wraps at gets a `TextMeasureFn`, which is
+  handed a `WrapWidth` (min-content, max-content or a definite width) and
+  never the offered height. The tree keeps its answers per width until the
+  node is next dirty, so the platform is asked once per width instead of at
+  each of Taffy's inputs (about 3× fewer calls on list screens). Call
+  `mark_dirty` when the text, font or attributes change. Anything that reads
+  the offered height keeps a `MeasureFn`. macOS labels and wgpu text use it;
+  iOS labels still pass the offered height to `sizeThatFits:`.
 - **`bounds.origin` must be preserved on iOS scroll views.** A naive
   `apply_frames` writes to `frame`, which on UIKit resets `bounds.origin`
   (which is `contentOffset`); scroll position jumps to 0 on every layout
@@ -89,6 +98,25 @@ same way:
 
 If you're writing a new native backend, read `docs/backend.md` first and
 then come back here. The gotchas above are what you'll hit if you don't.
+
+## Profiling a pass
+
+With the `debug-stats` feature (forwarded by each backend's own
+`debug-stats`), `compute` records `layout_*` phase counters in
+runtime-shared's debug module:
+
+- `layout_compute`, and `layout_compute_clean` for one that found nothing
+  to do
+- `layout_taffy_pass`
+- `layout_table_levels` and `layout_table_pin`
+- `layout_capped_width_pass`
+- `layout_text_measure`, `layout_text_measure_hit` and `layout_measure_fn`
+
+On macOS, `IDEALYST_LAYOUT_TRACE=1` prints them after each pass as a
+`[layout-phases]` line.
+
+A `compute` of a root that is clean and laid out in the same space as last
+time runs no Taffy pass at all.
 
 ## Style translation
 

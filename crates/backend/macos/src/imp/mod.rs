@@ -2862,6 +2862,21 @@ impl MacosBackend {
                 applied_views,
                 total_views,
             );
+            // With `debug-stats`, break the compute down by runtime-layout's
+            // phases (drains the phase counters).
+            #[cfg(feature = "debug-stats")]
+            {
+                let mut phases: Vec<_> = runtime_shared::debug::take_phase_counters()
+                    .into_iter()
+                    .filter(|(k, _)| k.starts_with("layout_"))
+                    .collect();
+                phases.sort_by_key(|(k, _)| *k);
+                let line: Vec<String> = phases
+                    .iter()
+                    .map(|(k, c)| format!("{k} {}×{:.2}ms", c.call_count, c.total_us as f64 / 1000.0))
+                    .collect();
+                eprintln!("[layout-phases] {}", line.join(" · "));
+            }
         }
 
         // (Scroll documentView sizing is deferred to the END of this method — it
@@ -3581,30 +3596,22 @@ impl MacosBackend {
         };
         let layout = self.layout_for_view(&view);
         let label_for_measure = label.clone();
-        self.layout.set_measure_fn(
+        // A text measure: the tree keeps its answer per wrap width, so the
+        // cell is asked once per width rather than at each of Taffy's inputs.
+        self.layout.set_text_measure_fn(
             layout,
-            Rc::new(move |known_dimensions, available_space| {
-                let avail_w = known_dimensions
-                    .width
-                    .unwrap_or(match available_space.width {
-                        runtime_layout::AvailableSpace::Definite(w) => w,
-                        runtime_layout::AvailableSpace::MaxContent => f32::INFINITY,
-                        runtime_layout::AvailableSpace::MinContent => 0.0,
-                    });
+            Rc::new(move |wrap| {
+                let avail_w = match wrap {
+                    runtime_layout::WrapWidth::Definite(w) => w,
+                    runtime_layout::WrapWidth::MaxContent => f32::INFINITY,
+                    runtime_layout::WrapWidth::MinContent => 0.0,
+                };
                 // A wrapping label's height is a function of its WIDTH (how many
                 // lines the text breaks into), never of the available height.
                 // Measure against an effectively-unbounded height so
-                // `cellSizeForBounds:` returns the natural wrapped height.
-                //
-                // CRITICAL: do NOT feed `available_space.height` into the bounds.
-                // Taffy probes a flex item's MIN-content height (available height
-                // = MinContent) to apply the flexbox `min-height: auto` floor
-                // that stops items shrinking below their content. Mapping
-                // MinContent → height 0 and passing it here makes
-                // `cellSizeForBounds:` clip to ~0, so Taffy thinks the label's
-                // minimum height is ~0 and flex-shrinks every paragraph/heading
-                // to a sliver (H1 worst — shrink is weighted by base size). The
-                // height the cell reports must be width-driven only.
+                // `cellSizeForBounds:` returns the natural wrapped height. A
+                // bounded height here clipped Taffy's min-content height probe
+                // to ~0, which let flex shrink every paragraph to a sliver.
                 let bounds = CGRect {
                     origin: objc2_foundation::CGPoint { x: 0.0, y: 0.0 },
                     size: CGSize {
@@ -3615,8 +3622,8 @@ impl MacosBackend {
                 let cell: *mut NSObject = unsafe { msg_send![&label_for_measure, cell] };
                 let fitted: CGSize = unsafe { msg_send![cell, cellSizeForBounds: bounds] };
                 runtime_layout::Size {
-                    width: known_dimensions.width.unwrap_or((fitted.width as f32).ceil()),
-                    height: known_dimensions.height.unwrap_or((fitted.height as f32).ceil()),
+                    width: (fitted.width as f32).ceil(),
+                    height: (fitted.height as f32).ceil(),
                 }
             }),
         );

@@ -34,7 +34,7 @@ sidecar = ["dep:dev-server"]
 # tutorial's Cargo.toml for the full rationale.)
 terminal = ["dep:backend-terminal"]
 # Forwards the framework's `debug-stats` instrumentation through to the
-# runtime AND the Android backend's phase_timer module. Per CLAUDE.md
+# runtime AND the Android and macOS backends' phase timers. Per CLAUDE.md
 # section 6, the VARIANT crate must declare its own `debug-stats` (not
 # just put `features = ["debug-stats"]` on a dep line) so that
 # backend-android-mobile's PhaseTimer compiles to the real timing
@@ -44,6 +44,7 @@ terminal = ["dep:backend-terminal"]
 debug-stats = [
     "runtime-vocabulary/debug-stats",
     "backend-android-mobile/debug-stats",
+    "backend-macos/debug-stats",
 ]
 default = ["debug-stats"]
 

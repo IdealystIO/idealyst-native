@@ -21,7 +21,7 @@ crate-type = ["rlib"]
 default = []
 # Forward `runtime-shared/debug-stats` so PhaseTimer counters exist
 # in this crate's hot paths (apply-style, layout, batched insert).
-debug-stats = ["runtime-shared/debug-stats"]
+debug-stats = ["runtime-shared/debug-stats", "runtime-layout/debug-stats"]
 # Install the cooperative, libdispatch-backed async executor (in
 # `backend-apple-core`) so `runtime_shared::driver::spawn_async` polls futures on
 # the main queue instead of falling back to `pollster::block_on`, which BLOCKS

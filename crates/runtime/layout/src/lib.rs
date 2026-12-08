@@ -58,6 +58,9 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+mod phase_timer;
+use phase_timer::PhaseTimer;
+
 use taffy::prelude::*;
 use taffy::TaffyTree;
 use taffy::{
@@ -79,9 +82,10 @@ use runtime_shared::{
 /// Measure function signature. Taffy calls this for nodes that have
 /// no explicit size, passing the cross-axis constraint (e.g. "you can
 /// be at most this wide") and asking for the intrinsic size in the
-/// remaining axis. Used by Text nodes that wrap — given an available
-/// width, the backend asks the underlying widget (UILabel, TextView)
-/// how tall it needs to be.
+/// remaining axis: a native control's intrinsic size, a scroller's
+/// content, a text view that reads the offered height. Text whose size
+/// depends only on its wrap width takes a [`TextMeasureFn`] instead,
+/// which the tree caches per width.
 ///
 /// Arguments:
 /// - `known_dimensions`: dimensions already pinned by ancestor layout.
@@ -101,9 +105,142 @@ pub type MeasureFn =
 /// content), so every call site routes through here.
 fn measure_leaf(inputs: LayoutInput, style: &Style, f: Option<&MeasureFn>) -> LayoutOutput {
     compute_leaf_layout(inputs, style, |_, _| 0.0, |known, available| match f {
-        Some(f) => f(known, available),
+        Some(f) => {
+            let _t = PhaseTimer::start("layout_measure_fn");
+            f(known, available)
+        }
         None => Size::ZERO,
     })
+}
+
+/// The width a text measure lays its content out at.
+///
+/// A wrapping text's size is a function of this one width: how many lines
+/// it breaks into. The height it is offered never changes the answer, so a
+/// [`TextMeasureFn`] is never shown it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum WrapWidth {
+    /// The narrowest the text can be: its longest unbreakable run.
+    MinContent,
+    /// Unwrapped: every paragraph on one line.
+    MaxContent,
+    /// Wrap at this width, in points.
+    Definite(f32),
+}
+
+/// A measure for wrapping text: the content's natural size when laid out
+/// at a [`WrapWidth`]. Install it with [`LayoutTree::set_text_measure_fn`].
+///
+/// Taffy asks a leaf for its size under many inputs per pass (base size,
+/// min-content, height at the flexed width, final layout, and again for
+/// each measuring pass of every ancestor), and keys its own cache on all
+/// of them, the offered height included. Only a few distinct widths are
+/// behind those inputs, so the tree keeps this measure's answers per width
+/// and calls it once for each: in a list screen, 2 calls per label on a
+/// first layout where a [`MeasureFn`] gets 8.
+///
+/// The answers are dropped whenever the node is dirty at the start of a
+/// compute, which is when Taffy drops its own: call
+/// [`LayoutTree::mark_dirty`] when the text, font or attributes change.
+pub type TextMeasureFn = Rc<dyn Fn(WrapWidth) -> Size<f32>>;
+
+/// How many definite widths a text leaf remembers. Within one pass a leaf
+/// is asked at one or two (the width its row offers, the width it flexes
+/// to); a resize adds the new ones. Four covers a pass plus the last.
+const TEXT_WIDTHS: usize = 4;
+
+/// A [`TextMeasureFn`] and its answers since the node was last dirty.
+struct TextMeasure {
+    f: TextMeasureFn,
+    min: Option<Size<f32>>,
+    max: Option<Size<f32>>,
+    /// `(width bits, size)`, filled in turn and overwritten oldest first.
+    widths: [(u32, Size<f32>); TEXT_WIDTHS],
+    len: usize,
+    next: usize,
+}
+
+impl TextMeasure {
+    fn new(f: TextMeasureFn) -> Self {
+        Self { f, min: None, max: None, widths: [(0, Size::ZERO); TEXT_WIDTHS], len: 0, next: 0 }
+    }
+
+    fn clear(&mut self) {
+        self.min = None;
+        self.max = None;
+        self.len = 0;
+        self.next = 0;
+    }
+
+    fn size(&mut self, wrap: WrapWidth) -> Size<f32> {
+        let cached = match wrap {
+            WrapWidth::MinContent => self.min,
+            WrapWidth::MaxContent => self.max,
+            // Exact bits: a width differing in the last place is another
+            // answer, as it is to Taffy.
+            WrapWidth::Definite(w) => {
+                self.widths[..self.len].iter().find(|(b, _)| *b == w.to_bits()).map(|(_, s)| *s)
+            }
+        };
+        if let Some(size) = cached {
+            phase_timer::count("layout_text_measure_hit");
+            return size;
+        }
+        let size = {
+            let _t = PhaseTimer::start("layout_text_measure");
+            (self.f)(wrap)
+        };
+        match wrap {
+            WrapWidth::MinContent => self.min = Some(size),
+            WrapWidth::MaxContent => self.max = Some(size),
+            WrapWidth::Definite(w) => {
+                self.widths[self.next] = (w.to_bits(), size);
+                self.next = (self.next + 1) % TEXT_WIDTHS;
+                self.len = (self.len + 1).min(TEXT_WIDTHS);
+            }
+        }
+        size
+    }
+}
+
+/// Every leaf's content measure, taken out of the tree for a compute so
+/// the closure Taffy calls doesn't borrow it. A leaf has at most one.
+#[derive(Default)]
+struct Measures {
+    fns: HashMap<NodeId, MeasureFn>,
+    text: HashMap<NodeId, TextMeasure>,
+}
+
+impl Measures {
+    fn contains(&self, id: NodeId) -> bool {
+        self.fns.contains_key(&id) || self.text.contains_key(&id)
+    }
+
+    fn remove(&mut self, id: NodeId) {
+        self.fns.remove(&id);
+        self.text.remove(&id);
+    }
+
+    /// Lay out leaf `id`: Taffy's leaf algorithm around its measure.
+    fn leaf(&mut self, inputs: LayoutInput, id: NodeId, style: &Style) -> LayoutOutput {
+        let Some(t) = self.text.get_mut(&id) else {
+            return measure_leaf(inputs, style, self.fns.get(&id));
+        };
+        compute_leaf_layout(inputs, style, |_, _| 0.0, |known, available| {
+            // The width a `MeasureFn` for text reads: the one the leaf is
+            // pinned to, else the one it is offered.
+            let wrap = match (known.width, available.width) {
+                (Some(w), _) | (None, AvailableSpace::Definite(w)) => WrapWidth::Definite(w),
+                (None, AvailableSpace::MinContent) => WrapWidth::MinContent,
+                (None, AvailableSpace::MaxContent) => WrapWidth::MaxContent,
+            };
+            let size = t.size(wrap);
+            Size {
+                width: known.width.unwrap_or(size.width),
+                height: known.height.unwrap_or(size.height),
+            }
+        })
+    }
 }
 
 /// The measure_fn every native `virtual_grid` installs on its scroller
@@ -182,6 +319,9 @@ pub struct Frame {
 /// multi-window backends).
 pub struct LayoutTree {
     tree: TaffyTree<()>,
+    /// Taffy passes run, for tests that pin how much work a compute does.
+    #[cfg(test)]
+    taffy_passes: u32,
     /// Set of `NodeId`s that have been freed via [`Self::remove_node`].
     /// Used purely as an assertion source: if anything calls
     /// [`Self::set_style`] / [`Self::set_safe_area_extra`] on a freed
@@ -212,7 +352,7 @@ pub struct LayoutTree {
     /// Per-node measure functions for intrinsically-sized leaves
     /// (Text, etc.). Looked up during `compute` and forwarded to
     /// Taffy's `compute_layout_with_measure`.
-    measure_fns: HashMap<NodeId, MeasureFn>,
+    measures: Measures,
     /// Nodes whose width is author-intended `Auto`. `compute()` fills
     /// these with the viewport width on every call (so a viewport
     /// resize — orientation flip, iPad split-view — re-applies). Set
@@ -466,7 +606,9 @@ impl LayoutTree {
             dropped: HashSet::new(),
             held: HashSet::new(),
             stale_hoists: HashSet::new(),
-            measure_fns: HashMap::new(),
+            measures: Measures::default(),
+            #[cfg(test)]
+            taffy_passes: 0,
             auto_width: HashSet::new(),
             auto_height: HashSet::new(),
             auto_max_width: HashSet::new(),
@@ -1008,7 +1150,7 @@ impl LayoutTree {
         }
         self.contents.remove(&node.0);
         self.blockified.remove(&node.0);
-        self.measure_fns.remove(&node.0);
+        self.measures.remove(node.0);
         self.measure_inputs.remove(&node.0);
         self.auto_width.remove(&node.0);
         self.auto_height.remove(&node.0);
@@ -1716,7 +1858,7 @@ impl LayoutTree {
         // first style.
         let inputs = text_measure_inputs(rules);
         let prev = self.measure_inputs.insert(node.0, inputs.clone());
-        let remeasure = self.measure_fns.contains_key(&node.0) && prev.is_some_and(|p| p != inputs);
+        let remeasure = self.measures.contains(node.0) && prev.is_some_and(|p| p != inputs);
         if remeasure {
             self.tree.mark_dirty(node.0).expect("taffy mark_dirty");
         }
@@ -2017,17 +2159,39 @@ impl LayoutTree {
         }
     }
 
-    /// Install a measure function for a node. Taffy calls it during
-    /// layout when the node has no explicit size, passing the
-    /// available cross-axis size and expecting the intrinsic main-axis
-    /// size in return. Use this for content that wraps (Text) so the
-    /// engine asks the platform widget for its wrapped height given
-    /// an available width.
+    /// Install a measure function for a node, in place of any measure
+    /// it had. Taffy calls it during layout when the node has no
+    /// explicit size, passing the available cross-axis size and
+    /// expecting the intrinsic main-axis size in return. Wrapping text
+    /// that reads only its width takes [`Self::set_text_measure_fn`].
     pub fn set_measure_fn(&mut self, node: LayoutNode, f: MeasureFn) {
-        self.measure_fns.insert(node.0, f);
+        self.measures.text.remove(&node.0);
+        self.measures.fns.insert(node.0, f);
         // Tell Taffy this leaf has a measure func so it doesn't
         // collapse to its `size`.
         let _ = self.tree.mark_dirty(node.0);
+    }
+
+    /// Install a [`TextMeasureFn`] for a wrapping-text leaf, in place of
+    /// any measure it had. Use it for content whose size depends only on
+    /// the width it wraps at; anything that reads the offered height (a
+    /// scroller, a control that fills) keeps a [`MeasureFn`].
+    pub fn set_text_measure_fn(&mut self, node: LayoutNode, f: TextMeasureFn) {
+        self.measures.fns.remove(&node.0);
+        self.measures.text.insert(node.0, TextMeasure::new(f));
+        let _ = self.tree.mark_dirty(node.0);
+    }
+
+    /// Drop the text answers of every leaf Taffy will measure again: its
+    /// content may have changed since (see [`TextMeasureFn`]). Run at the
+    /// start of each public compute, before any Taffy pass cleans a node.
+    fn refresh_text_measures(&mut self) {
+        let tree = &self.tree;
+        for (&id, t) in self.measures.text.iter_mut() {
+            if tree.dirty(id).unwrap_or(true) {
+                t.clear();
+            }
+        }
     }
 
     /// Mark a node as needing re-measure on the next layout pass.
@@ -2258,6 +2422,7 @@ impl LayoutTree {
     /// Authors are presumed to want the root to fill its host area
     /// unless they explicitly override.
     pub fn compute(&mut self, root: LayoutNode, width: f32, height: f32) {
+        let _t = PhaseTimer::start("layout_compute");
         self.compute_inner(root, width, height);
         // The pass rebuilt the hoisted list of every block it laid out as
         // a container: free what those lists no longer name.
@@ -2291,32 +2456,40 @@ impl LayoutTree {
         // Read before the root's own style is written below, which marks it.
         let settled = self.tables_settled.get(&root.0) == Some(&(width, height))
             && !self.tree.dirty(root.0).unwrap_or(true);
-        let mut style = self
-            .tree
-            .style(root.0)
-            .cloned()
-            .unwrap_or(Style::default());
+        let current = self.tree.style(root.0).cloned().unwrap_or(Style::default());
+        let mut style = current.clone();
         if self.auto_width.contains(&root.0) {
             style.size.width = Dimension::length(width);
         }
         if self.auto_height.contains(&root.0) {
             style.size.height = Dimension::length(height);
         }
-        self.tree.set_style(root.0, style).expect("taffy set_style");
+        // Only when it changed: `set_style` marks the root dirty, and an
+        // unconditional write made every compute relay the root out.
+        if style != current {
+            self.tree.set_style(root.0, style).expect("taffy set_style");
+        } else if settled {
+            // Nothing under the root changed since it was laid out in this
+            // space: every frame stands. Taffy would hit the root's cache,
+            // then still round every node.
+            phase_timer::count("layout_compute_clean");
+            return;
+        }
 
         let space = Size {
             width: AvailableSpace::Definite(width),
             height: AvailableSpace::Definite(height),
         };
-        // Take the measure_fns out so the closure passed to
+        self.refresh_text_measures();
+        // Take the measures out so the closure passed to
         // `compute_layout_with_measure` doesn't have to borrow `self`
         // (the closure runs *inside* `self.tree.compute_layout_with_measure`
         // which holds a mutable borrow on the tree).
-        let measure_fns = std::mem::take(&mut self.measure_fns);
+        let mut measures = std::mem::take(&mut self.measures);
 
-        self.layout_with_tables(root.0, space, &measure_fns, settled);
+        self.layout_with_tables(root.0, space, &mut measures, settled);
         self.tables_settled.insert(root.0, (width, height));
-        self.measure_fns = measure_fns;
+        self.measures = measures;
 
         // --- CSS-parity second pass for `width: %` + `max_width: <px>` ---
         //
@@ -2352,15 +2525,14 @@ impl LayoutTree {
                 }
             }
             if !pins.is_empty() {
-                let measure_fns = std::mem::take(&mut self.measure_fns);
+                let _t = PhaseTimer::start("layout_capped_width_pass");
+                let mut measures = std::mem::take(&mut self.measures);
                 self.tree
-                    .compute_layout_with_measure(
-                        root.0,
-                        space,
-                        |inputs, node_id, _ctx, style| measure_leaf(inputs, style, measure_fns.get(&node_id)),
-                    )
+                    .compute_layout_with_measure(root.0, space, |inputs, node_id, _ctx, style| {
+                        measures.leaf(inputs, node_id, style)
+                    })
                     .expect("taffy compute_layout (capped-width pass)");
-                self.measure_fns = measure_fns;
+                self.measures = measures;
                 // Restore the percent widths so the next `compute()` (a resize
                 // to a new viewport) re-resolves the cap fresh. This marks the
                 // nodes dirty but leaves the just-computed frames intact for
@@ -2417,10 +2589,15 @@ impl LayoutTree {
         &mut self,
         root: NodeId,
         space: Size<AvailableSpace>,
-        measure_fns: &HashMap<NodeId, MeasureFn>,
+        measures: &mut Measures,
         settled: bool,
     ) {
-        let levels = if settled { Vec::new() } else { self.table_levels(root) };
+        let levels = if settled {
+            Vec::new()
+        } else {
+            let _t = PhaseTimer::start("layout_table_levels");
+            self.table_levels(root)
+        };
         let kept = levels.iter().enumerate().all(|(level, grids)| {
             grids.iter().all(|&(grid, _)| {
                 self.table_widths.contains_key(&grid)
@@ -2433,7 +2610,7 @@ impl LayoutTree {
             })
         });
         if kept {
-            self.layout_pass(root, space, measure_fns);
+            self.layout_pass(root, space, measures);
             let same = levels
                 .iter()
                 .flatten()
@@ -2445,19 +2622,19 @@ impl LayoutTree {
         for &(grid, n) in levels.iter().flatten() {
             self.unpin_table(grid, n);
         }
-        self.layout_pass(root, space, measure_fns);
+        self.layout_pass(root, space, measures);
         for level in levels {
             let mut pinned = false;
             for (grid, n) in level {
                 let w = self.width_of(grid);
                 self.table_widths.insert(grid, w);
-                pinned |= self.pin_table(grid, n, w, measure_fns);
+                pinned |= self.pin_table(grid, n, w, measures);
             }
             if pinned {
                 // The per-cell isolation computes scrambled the tree's
                 // layout; lay it out once more from the root with the pinned
                 // px columns.
-                self.layout_pass(root, space, measure_fns);
+                self.layout_pass(root, space, measures);
             }
         }
     }
@@ -2539,11 +2716,16 @@ impl LayoutTree {
         &mut self,
         root: NodeId,
         space: Size<AvailableSpace>,
-        measure_fns: &HashMap<NodeId, MeasureFn>,
+        measures: &mut Measures,
     ) {
+        let _t = PhaseTimer::start("layout_taffy_pass");
+        #[cfg(test)]
+        {
+            self.taffy_passes += 1;
+        }
         self.tree
             .compute_layout_with_measure(root, space, |inputs, id, _ctx, style| {
-                measure_leaf(inputs, style, measure_fns.get(&id))
+                measures.leaf(inputs, id, style)
             })
             .expect("taffy compute_layout");
     }
@@ -2633,8 +2815,9 @@ impl LayoutTree {
         grid: NodeId,
         n: usize,
         w: f32,
-        measure_fns: &HashMap<NodeId, MeasureFn>,
+        measures: &mut Measures,
     ) -> bool {
+        let _t = PhaseTimer::start("layout_table_pin");
         let children = self.tree.children(grid).unwrap_or_default();
         if children.is_empty() || w <= 0.0 {
             return false;
@@ -2722,7 +2905,7 @@ impl LayoutTree {
                     width: AvailableSpace::MaxContent,
                     height: AvailableSpace::MaxContent,
                 },
-                |inputs, id, _c, style| measure_leaf(inputs, style, measure_fns.get(&id)),
+                |inputs, id, _c, style| measures.leaf(inputs, id, style),
             );
             cols[col].max_content = cols[col]
                 .max_content
@@ -2809,10 +2992,11 @@ impl LayoutTree {
         } else {
             Size { width: AvailableSpace::Definite(cross), height: AvailableSpace::MaxContent }
         };
-        let measure_fns = std::mem::take(&mut self.measure_fns);
-        self.layout_with_tables(root.0, space, &measure_fns, false);
+        self.refresh_text_measures();
+        let mut measures = std::mem::take(&mut self.measures);
+        self.layout_with_tables(root.0, space, &mut measures, false);
         self.tables_settled.remove(&root.0);
-        self.measure_fns = measure_fns;
+        self.measures = measures;
         let size = self.tree.layout(root.0).map(|l| l.size).unwrap_or_default();
         if horizontal { size.width } else { size.height }
     }
@@ -4115,11 +4299,6 @@ mod tests {
         Tokenized::Literal(v)
     }
 
-    /// `set_style` returns whether the change moved LAYOUT geometry. Paint-only
-    /// restyles (color/background/border) must return `false` so a backend can
-    /// skip a needless layout pass (the macOS scroll-jitter fix); a real
-    /// geometry change (width) must return `true`.
-    #[test]
     /// An explicitly-sized box must not shrink below its declared size.
     ///
     /// Taffy leaves `min_size: Auto`, which for a flex item resolves to the
@@ -4213,6 +4392,11 @@ mod tests {
         assert!(shrunk < 80.0, "an explicit min_width must win over the default floor (got {shrunk})");
     }
 
+    /// `set_style` returns whether the change moved LAYOUT geometry. Paint-only
+    /// restyles (color/background/border) must return `false` so a backend can
+    /// skip a needless layout pass (the macOS scroll-jitter fix); a real
+    /// geometry change (width) must return `true`.
+    #[test]
     fn set_style_reports_only_geometry_changes() {
         use runtime_shared::Color;
         let mut t = LayoutTree::new();
@@ -7505,5 +7689,197 @@ mod tests {
         let (pane, text, pad) = (t.frame_of(pane), t.frame_of(text), t.frame_of(pad));
         assert_eq!(pane.height, text.height + pad.height, "taffy 0.7.7: 436");
         assert_eq!(pane.height, 334.0);
+    }
+
+    /// A list screen: rows of `title | subtitle | button label` text leaves
+    /// in a 390pt column, every text leaf measured by `install`. Returns
+    /// the tree, the root and the leaves.
+    fn text_list(
+        rows: usize,
+        install: &dyn Fn(&mut LayoutTree, LayoutNode, usize),
+    ) -> (LayoutTree, LayoutNode, Vec<LayoutNode>) {
+        let mut t = LayoutTree::new();
+        let root = t.new_node();
+        let mut rr = StyleRules::default();
+        rr.width = Some(px(390.0));
+        t.set_style(root, &rr);
+        let mut leaves = Vec::new();
+        for i in 0..rows {
+            let row = t.new_node();
+            let mut rs = StyleRules::default();
+            rs.flex_direction = Some(runtime_shared::FlexDirection::Row);
+            rs.padding_left = Some(px(16.0));
+            rs.padding_right = Some(px(16.0));
+            t.set_style(row, &rs);
+            t.add_child(root, row);
+            let col = t.new_node();
+            let mut cs = StyleRules::default();
+            cs.flex_grow = Some(f32t(1.0));
+            cs.flex_shrink = Some(f32t(1.0));
+            t.set_style(col, &cs);
+            t.add_child(row, col);
+            for (parent, chars) in [(col, 20 + i % 40), (col, 40 + (i * 7) % 90), (row, 6)] {
+                let leaf = t.new_node();
+                t.add_child(parent, leaf);
+                install(&mut t, leaf, chars);
+                leaves.push(leaf);
+            }
+        }
+        (t, root, leaves)
+    }
+
+    /// Fake wrapping text: 7pt per character, 18pt lines, 8-character words.
+    fn wrapped(chars: usize, wrap: WrapWidth) -> Size<f32> {
+        let full = chars as f32 * 7.0;
+        let w = match wrap {
+            WrapWidth::Definite(w) => full.min(w),
+            WrapWidth::MinContent => 56.0_f32.min(full),
+            WrapWidth::MaxContent => full,
+        };
+        let lines = (full / w.max(1.0)).ceil().max(1.0);
+        Size { width: w, height: lines * 18.0 }
+    }
+
+    /// The same text as a `MeasureFn` reads it: the pinned width, else the
+    /// offered one.
+    fn wrap_of(known: Size<Option<f32>>, available: Size<AvailableSpace>) -> WrapWidth {
+        match (known.width, available.width) {
+            (Some(w), _) | (None, AvailableSpace::Definite(w)) => WrapWidth::Definite(w),
+            (None, AvailableSpace::MinContent) => WrapWidth::MinContent,
+            (None, AvailableSpace::MaxContent) => WrapWidth::MaxContent,
+        }
+    }
+
+    /// A text leaf measured with `set_text_measure_fn` lays out exactly as
+    /// the same text measured with a `MeasureFn`, and is asked once per
+    /// distinct width where the `MeasureFn` is asked at every Taffy input.
+    #[test]
+    fn text_measure_fn_matches_measure_fn_with_fewer_calls() {
+        let calls = Rc::new(std::cell::Cell::new(0usize));
+        let c = calls.clone();
+        let (mut plain, proot, pleaves) = text_list(30, &|t, leaf, chars| {
+            let c = c.clone();
+            t.set_measure_fn(
+                leaf,
+                Rc::new(move |known, avail| {
+                    c.set(c.get() + 1);
+                    let s = wrapped(chars, wrap_of(known, avail));
+                    Size { width: known.width.unwrap_or(s.width), height: known.height.unwrap_or(s.height) }
+                }),
+            );
+        });
+        plain.compute(proot, 390.0, 800.0);
+        let plain_calls = calls.replace(0);
+
+        let c = calls.clone();
+        let (mut text, troot, tleaves) = text_list(30, &|t, leaf, chars| {
+            let c = c.clone();
+            t.set_text_measure_fn(
+                leaf,
+                Rc::new(move |wrap| {
+                    c.set(c.get() + 1);
+                    wrapped(chars, wrap)
+                }),
+            );
+        });
+        text.compute(troot, 390.0, 800.0);
+        let text_calls = calls.get();
+
+        for (p, q) in pleaves.iter().zip(&tleaves) {
+            assert_eq!(plain.frame_of(*p), text.frame_of(*q));
+        }
+        assert_eq!(plain.frame_of(proot), text.frame_of(troot));
+        assert!(
+            text_calls * 2 <= plain_calls,
+            "text measures: {text_calls} calls against {plain_calls} for MeasureFn"
+        );
+        assert!(text_calls <= 4 * tleaves.len(), "{text_calls} calls for {} leaves", tleaves.len());
+    }
+
+    /// A text leaf whose content changed and was marked dirty is measured
+    /// again, and lays out as a fresh tree with that content does; a clean
+    /// leaf keeps its answers across a compute of an ancestor.
+    #[test]
+    fn regression_text_measure_answers_drop_when_the_leaf_is_dirty() {
+        let content: Rc<std::cell::RefCell<Vec<usize>>> = Rc::new(Default::default());
+        let calls = Rc::new(std::cell::Cell::new(0usize));
+        let install = |content: Rc<std::cell::RefCell<Vec<usize>>>, calls: Rc<std::cell::Cell<usize>>| {
+            move |t: &mut LayoutTree, leaf: LayoutNode, chars: usize| {
+                let i = {
+                    let mut v = content.borrow_mut();
+                    v.push(chars);
+                    v.len() - 1
+                };
+                let (content, calls) = (content.clone(), calls.clone());
+                t.set_text_measure_fn(
+                    leaf,
+                    Rc::new(move |wrap| {
+                        calls.set(calls.get() + 1);
+                        wrapped(content.borrow()[i], wrap)
+                    }),
+                );
+            }
+        };
+        let (mut t, root, leaves) = text_list(10, &install(content.clone(), calls.clone()));
+        t.compute(root, 390.0, 800.0);
+
+        // A sibling row changes: the edited leaf is asked again, the others
+        // answer from what they kept.
+        let edited = leaves[4];
+        content.borrow_mut()[4] = 300;
+        t.mark_dirty(edited);
+        calls.set(0);
+        t.compute(root, 390.0, 800.0);
+        assert!(calls.get() > 0, "the dirty leaf must be measured again");
+        assert!(calls.get() <= 4, "only the dirty leaf is measured: {} calls", calls.get());
+
+        let fresh_content: Rc<std::cell::RefCell<Vec<usize>>> = Rc::new(Default::default());
+        let (mut fresh, froot, fleaves) =
+            text_list(10, &install(fresh_content.clone(), Rc::new(Default::default())));
+        fresh_content.borrow_mut()[4] = 300;
+        fresh.mark_dirty(fleaves[4]);
+        fresh.compute(froot, 390.0, 800.0);
+        for (a, b) in leaves.iter().zip(&fleaves) {
+            assert_eq!(t.frame_of(*a), fresh.frame_of(*b));
+        }
+        assert_eq!(t.frame_of(root), fresh.frame_of(froot));
+    }
+
+    /// A compute with nothing changed since the last one in the same space
+    /// runs no Taffy pass. It used to rewrite the root's style on every
+    /// call, which marked the root dirty and relaid it out, then rounded
+    /// every node.
+    #[test]
+    fn regression_unchanged_compute_runs_no_taffy_pass() {
+        let (mut t, root, leaves) = text_list(5, &|t, leaf, chars| {
+            t.set_text_measure_fn(leaf, Rc::new(move |wrap| wrapped(chars, wrap)));
+        });
+        t.compute(root, 390.0, 800.0);
+        let before = t.frame_of(leaves[3]);
+        let passes = t.taffy_passes;
+
+        t.compute(root, 390.0, 800.0);
+        assert_eq!(t.taffy_passes, passes, "an unchanged tree in the same space is not laid out again");
+        assert_eq!(t.frame_of(leaves[3]), before);
+
+        // A new space, or a dirty node, still lays it out.
+        t.compute(root, 390.0, 700.0);
+        assert_eq!(t.taffy_passes, passes + 1);
+        t.mark_dirty(leaves[3]);
+        t.compute(root, 390.0, 700.0);
+        assert_eq!(t.taffy_passes, passes + 2);
+    }
+
+    /// The root fill (`Auto` axes take the viewport) still follows the
+    /// viewport now that an unchanged root style isn't rewritten.
+    #[test]
+    fn auto_root_follows_the_viewport_across_unchanged_computes() {
+        let mut t = LayoutTree::new();
+        let root = t.new_node();
+        t.compute(root, 300.0, 500.0);
+        t.compute(root, 300.0, 500.0);
+        assert_eq!((t.frame_of(root).width, t.frame_of(root).height), (300.0, 500.0));
+        t.compute(root, 320.0, 480.0);
+        assert_eq!((t.frame_of(root).width, t.frame_of(root).height), (320.0, 480.0));
     }
 }

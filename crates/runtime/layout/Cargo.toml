@@ -12,3 +12,8 @@ runtime-shared = { workspace = true }
 # native backends produce the same output as the web backend's
 # native CSS-flex layout, given the same framework styles.
 taffy = { version = "0.16.0", default-features = false, features = ["std", "flexbox", "block_layout", "grid", "taffy_tree"] }
+
+[features]
+# Phase timers on compute (`layout_*` counters in runtime-shared's debug
+# module). Backends forward their own `debug-stats` here.
+debug-stats = ["runtime-shared/debug-stats"]

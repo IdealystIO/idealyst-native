@@ -17,7 +17,7 @@ use std::rc::{Rc, Weak};
 use crate::time::Instant;
 
 use glyphon::FontSystem;
-use runtime_layout::{AvailableSpace, LayoutNode, LayoutTree, Size as TaffySize};
+use runtime_layout::{LayoutNode, LayoutTree, Size as TaffySize, WrapWidth};
 use runtime_shared::accessibility::{
     default_role, AccessibilityNode, AccessibilityProps, AccessibilityRect, AccessibilityTree,
     LiveRegionPriority, PrimitiveKind, Role,
@@ -328,9 +328,11 @@ impl WgpuBackend {
     fn install_text_measure(&mut self, id: LayoutNode) {
         let text_weak: Weak<RefCell<TextStore>> = Rc::downgrade(&self.text);
         let fs_weak: Weak<RefCell<FontSystem>> = Rc::downgrade(&self.font_system);
-        self.layout.set_measure_fn(
+        // A text measure: the tree keeps its answer per wrap width, so the
+        // text is shaped once per width rather than at each of Taffy's inputs.
+        self.layout.set_text_measure_fn(
             id,
-            Rc::new(move |known, available| {
+            Rc::new(move |wrap| {
                 let (Some(text), Some(fs)) = (text_weak.upgrade(), fs_weak.upgrade()) else {
                     return TaffySize {
                         width: 0.0,
@@ -339,19 +341,15 @@ impl WgpuBackend {
                 };
                 let mut text = text.borrow_mut();
                 let mut fs = fs.borrow_mut();
-                // Distinguish Taffy's three width queries — collapsing
-                // MinContent into the unbounded (max-content) path is what
-                // let `min-width:0` flex/grid items shrink text to width 0
-                // (per-glyph wrapping). A known/definite width wraps there;
+                // Three distinct widths. Collapsing MinContent into the
+                // unbounded (max-content) path let `min-width:0` flex/grid
+                // items shrink text to width 0 (per-glyph wrapping).
                 // MaxContent is the unwrapped single-line width; MinContent
                 // is the longest-word floor.
-                let (w, h) = match known.width {
-                    Some(v) => text.measure(&mut fs, id, Some(v)),
-                    None => match available.width {
-                        AvailableSpace::Definite(v) => text.measure(&mut fs, id, Some(v)),
-                        AvailableSpace::MaxContent => text.measure(&mut fs, id, None),
-                        AvailableSpace::MinContent => text.measure_min_content(&mut fs, id),
-                    },
+                let (w, h) = match wrap {
+                    WrapWidth::Definite(v) => text.measure(&mut fs, id, Some(v)),
+                    WrapWidth::MaxContent => text.measure(&mut fs, id, None),
+                    WrapWidth::MinContent => text.measure_min_content(&mut fs, id),
                 };
                 TaffySize {
                     width: w,

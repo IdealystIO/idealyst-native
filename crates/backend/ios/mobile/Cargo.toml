@@ -19,7 +19,7 @@ name = "backend_ios"
 crate-type = ["rlib"]
 
 [features]
-debug-stats = ["runtime-shared/debug-stats", "backend-ios-core/debug-stats"]
+debug-stats = ["runtime-shared/debug-stats", "backend-ios-core/debug-stats", "runtime-layout/debug-stats"]
 # Point the Robot bridge at the element registry this backend's boot
 # actually fills (`newcore::install_robot_env`). Forwards the vocabulary
 # gate that makes mount handlers register identities in the first place.
