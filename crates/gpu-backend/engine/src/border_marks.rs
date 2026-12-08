@@ -1,4 +1,5 @@
-//! Dashed / dotted borders for the rect pipeline.
+//! Dashed / dotted borders, and solid per-side borders, for the rect
+//! pipeline.
 //!
 //! The rect shader paints a border as a uniform SDF ring and its vertex
 //! attribute budget is already at WebGPU's portable max, so a dash
@@ -20,10 +21,12 @@
 //!   each with its own width and colour; radii are not followed, which
 //!   is the shape every other backend's per-side case draws.
 //!
-//!   Note the SOLID asymmetric border on this engine is still the
-//!   shader's uniform ring in side 0's width/colour (the pre-existing
-//!   limitation of `rect.wgsl`); a patterned asymmetric border is drawn
-//!   per side, i.e. correctly, because the marks are plain rects.
+//! * **Solid asymmetric** (sides differ in width or colour; a lone
+//!   bottom rule is the common case) → one mark per side spanning it
+//!   ([`solid_side_marks`]). The shader's ring is uniform, so it only
+//!   draws a solid border whose four sides match. The renderer clips
+//!   these marks to the node's rounded box, so they follow its radii
+//!   on the outer edge.
 //!
 //! ## Corners
 //!
@@ -236,6 +239,26 @@ fn push_segment_dir(
         round: false,
         side: 0,
     });
+}
+
+/// One mark per side of a solid border whose sides differ: top and
+/// bottom span the full width (so they take the corners, as CSS's
+/// mitred corners mostly do), left and right the height between them.
+pub fn solid_side_marks(box_w: f32, box_h: f32, widths: [f32; 4]) -> Vec<Mark> {
+    let [bt, br, bb, bl] = widths;
+    let span_h = (box_h - bt - bb).max(0.0);
+    let vertical = std::f32::consts::FRAC_PI_2;
+    let sides = [
+        (0, box_w / 2.0, bt / 2.0, box_w, bt, 0.0),
+        (1, box_w - br / 2.0, bt + span_h / 2.0, span_h, br, vertical),
+        (2, box_w / 2.0, box_h - bb / 2.0, box_w, bb, 0.0),
+        (3, bl / 2.0, bt + span_h / 2.0, span_h, bl, vertical),
+    ];
+    sides
+        .into_iter()
+        .filter(|&(_, _, _, len, thick, _)| len > 0.0 && thick > 0.0)
+        .map(|(side, cx, cy, len, thick, angle)| Mark { cx, cy, len, thick, angle, round: false, side })
+        .collect()
 }
 
 fn side_marks(box_w: f32, box_h: f32, side: usize, w: f32, style: BorderStyle) -> Vec<Mark> {

@@ -911,3 +911,47 @@ fn regression_gpu_border_on_transparent_fill_drew_dark_corners() {
         .unwrap();
     assert!(darkest >= 0xc8 - 2, "a #c8c8c8 border on white must never go below 0xc8, got {darkest}");
 }
+
+/// Bug: a solid border was drawn as the shader's uniform ring in the
+/// TOP side's width and colour, so a border on one side only (the docs
+/// header's bottom rule, the sidebar's right edge) drew nothing.
+#[test]
+fn regression_gpu_one_sided_solid_border_drew_nothing() {
+    let (w, h) = (64u32, 40u32);
+    let Some(mut shot) = try_screenshotter(w, h) else {
+        return;
+    };
+    let px = |v: f32| Some(Tokenized::Literal(Length::Px(v)));
+    let red = || Some(Tokenized::Literal(Color("#ff0000".to_string())));
+    let _app = render_wgpu::newcore::start(shot.backend(), |_| {}, move || {
+        runtime_vocabulary::view()
+            .style(StyleRules {
+                width: Some(Tokenized::Literal(Length::Percent(100.0))),
+                height: Some(Tokenized::Literal(Length::Percent(100.0))),
+                background: Some(Tokenized::Literal(Color("#ffffff".to_string()))),
+                ..Default::default()
+            })
+            .child(
+                runtime_vocabulary::view()
+                    .style(StyleRules {
+                        width: px(64.0),
+                        height: px(20.0),
+                        border_bottom_width: Some(Tokenized::Literal(2.0)),
+                        border_bottom_color: red(),
+                        border_right_width: Some(Tokenized::Literal(2.0)),
+                        border_right_color: red(),
+                        ..Default::default()
+                    })
+                    .build(),
+            )
+            .build()
+    });
+    maybe_dump(&mut shot, "one_sided_border.png");
+    let rgba = shot.capture_rgba();
+    for (x, y, what) in [(30, 19, "bottom"), (63, 8, "right")] {
+        let [r, g, b, _] = pixel(&rgba, w, x, y);
+        assert!(r > 230 && g < 30 && b < 30, "the {what} border must paint red, got ({r},{g},{b})");
+    }
+    let [r, g, b, _] = pixel(&rgba, w, 30, 1);
+    assert!(r > 230 && g > 230 && b > 230, "no top border was set, got ({r},{g},{b})");
+}

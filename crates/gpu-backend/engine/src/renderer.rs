@@ -1633,7 +1633,12 @@ fn walk<'a>(
             // node's rect is staged fill-only and the marks follow it
             // as their own instances — see `border_marks`.
             let patterned = r.border_style != runtime_shared::BorderStyle::Solid;
-            let bw = if patterned { 0.0 } else { r.border_width[0] };
+            // The shader's ring is uniform: it draws only a solid border
+            // whose four sides match. Anything else is staged as marks.
+            let ring = !patterned
+                && r.border_width.iter().all(|bw| *bw == r.border_width[0])
+                && r.border_color.iter().all(|c| *c == r.border_color[0]);
+            let bw = if ring { r.border_width[0] } else { 0.0 };
             let bc = backend.animator.sample_color(
                 TweenKey::new(data.layout, AnimProperty::BorderTopColor),
                 r.border_color[0],
@@ -1682,7 +1687,7 @@ fn walk<'a>(
                 clip_rect: [0.0; 4],
                 clip_radii: [0.0; 4],
             });
-            if patterned && any_border {
+            if !ring && any_border {
                 // Same per-side colour tweens the style diff drives
                 // (`backend_impl::maybe_animate_color`), then the
                 // node's opacity and the sRGB→linear step the fill and
@@ -1705,16 +1710,37 @@ fn walk<'a>(
                         )
                     };
                 }
-                let marks = crate::border_marks::border_marks(
-                    w,
-                    h,
-                    r.border_width,
-                    srgb,
-                    r.corner_radius,
-                    r.border_style,
-                );
                 let lin = srgb.map(|[cr, cg, cb, ca]| srgb_rgba_to_linear([cr, cg, cb, ca * node_opacity]));
-                rects.extend(crate::border_marks::mark_instances(&marks, [x, y, w, h], local_rot, lin));
+                if patterned {
+                    let marks = crate::border_marks::border_marks(
+                        w,
+                        h,
+                        r.border_width,
+                        srgb,
+                        r.corner_radius,
+                        r.border_style,
+                    );
+                    rects.extend(crate::border_marks::mark_instances(&marks, [x, y, w, h], local_rot, lin));
+                } else {
+                    // Solid sides that differ. Each side is a straight
+                    // rect; clipping them to the node's rounded box
+                    // (within any clip already in force) rounds their
+                    // outer corners as the shader's ring would.
+                    let marks = crate::border_marks::solid_side_marks(w, h, r.border_width);
+                    let (side_clip, side_radii) = if r.corner_radius.iter().any(|c| *c > 0.0) {
+                        narrow_clip((clip, clip_radii), (x, y, w, h), r.corner_radius)
+                    } else {
+                        (clip, clip_radii)
+                    };
+                    let mut sides = crate::border_marks::mark_instances(&marks, [x, y, w, h], local_rot, lin);
+                    if (side_clip, side_radii) != (clip, clip_radii) {
+                        for inst in &mut sides {
+                            inst.clip_rect = [side_clip.0, side_clip.1, side_clip.2, side_clip.3];
+                            inst.clip_radii = side_radii;
+                        }
+                    }
+                    rects.extend(sides);
+                }
             }
         }
     }
