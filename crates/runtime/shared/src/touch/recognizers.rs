@@ -641,11 +641,12 @@ enum LongPressState {
     /// this state is transient; under the arbiter it can persist while a
     /// prerequisite is still resolving.
     PendingFire { id: TouchId },
-    /// Recognized — `on_long_press` delivered. Keep ownership through
-    /// `Ended` so the touch doesn't reflow into the bubble dispatcher.
+    /// Recognized — `on_long_press` delivered. Every later event for the
+    /// finger is consumed, which takes the press over from an ancestor that
+    /// owned it (see [`TouchResponse::observe`]).
     Fired { id: TouchId },
     /// Slop exceeded before the timer fired — recognizer dropped the
-    /// gesture but keeps the finger to stay coherent.
+    /// gesture but keeps tracking the finger until it lifts.
     Rejected { id: TouchId },
 }
 
@@ -655,6 +656,12 @@ enum LongPressState {
 /// `slop_px` of its `Began` position for at least `threshold_ms`.
 /// Movement past slop before the timer fires marks the gesture rejected;
 /// release before the timer fires cancels silently.
+///
+/// It **observes** the press rather than owning it
+/// ([`TouchResponse::OBSERVED`]) until it recognizes, so it can sit inside a
+/// view whose own `on_touch` taps: a short press is that ancestor's tap, a
+/// held one is this long-press, and the ancestor is then cancelled. That is
+/// why a Tooltip trigger inside a tappable row still taps the row (#683).
 ///
 /// Unlike the other stock recognizers this one recognizes **off the touch
 /// stream** (on a scheduler tick via [`crate::scheduling::after_ms`]).
@@ -729,7 +736,7 @@ impl Recognizer for LongPress {
             // re-arbitration (when the prerequisite fails) re-polls us.
             Some(RecognizerUpdate::new(
                 GestureState::Possible,
-                TouchResponse::CONSUMED,
+                TouchResponse::OBSERVED,
             ))
         }
     }
@@ -778,7 +785,10 @@ impl Recognizer for LongPress {
                         start: ev.position,
                         timer,
                     };
-                    TouchResponse::CONSUMED
+                    // Watch the press without owning it, so an ancestor's
+                    // tap still gets a short press (#683). It is taken over
+                    // once the hold is recognized (`Fired` below consumes).
+                    TouchResponse::OBSERVED
                 }
             }
             TouchPhase::Moved => {
@@ -792,15 +802,16 @@ impl Recognizer for LongPress {
                             let id = *id;
                             *s = LongPressState::Rejected { id };
                         }
-                        TouchResponse::CONSUMED
+                        TouchResponse::OBSERVED
                     }
-                    LongPressState::PendingFire { id }
-                    | LongPressState::Fired { id }
-                    | LongPressState::Rejected { id }
+                    LongPressState::PendingFire { id } | LongPressState::Rejected { id }
                         if *id == ev_id =>
                     {
-                        TouchResponse::CONSUMED
+                        TouchResponse::OBSERVED
                     }
+                    // Recognized: the press is ours now. Consuming takes it
+                    // over from whatever ancestor owned it (it is cancelled).
+                    LongPressState::Fired { id } if *id == ev_id => TouchResponse::CONSUMED,
                     _ => TouchResponse::IGNORED,
                 }
             }
@@ -810,10 +821,11 @@ impl Recognizer for LongPress {
                     LongPressState::Tracking { id, timer, .. } if *id == ev_id => {
                         timer.cancel();
                         *s = LongPressState::Idle;
-                        // Released before the timer — never recognized.
+                        // Released before the timer — never recognized, so
+                        // the release belongs to whoever owns the press.
                         return RecognizerUpdate::new(
                             GestureState::Failed,
-                            TouchResponse::CONSUMED,
+                            TouchResponse::OBSERVED,
                         );
                     }
                     LongPressState::PendingFire { id } if *id == ev_id => {
@@ -822,11 +834,14 @@ impl Recognizer for LongPress {
                         *s = LongPressState::Idle;
                         return RecognizerUpdate::new(
                             GestureState::Failed,
-                            TouchResponse::CONSUMED,
+                            TouchResponse::OBSERVED,
                         );
                     }
                     LongPressState::Fired { id } if *id == ev_id => {
                         *s = LongPressState::Idle;
+                        // Consuming the release takes the press over if the
+                        // finger never moved after the hold: the ancestor
+                        // gets `Cancelled`, never a tap.
                         return RecognizerUpdate::new(
                             GestureState::Recognized,
                             TouchResponse::CONSUMED,
@@ -836,7 +851,7 @@ impl Recognizer for LongPress {
                         *s = LongPressState::Idle;
                         return RecognizerUpdate::new(
                             GestureState::Failed,
-                            TouchResponse::CONSUMED,
+                            TouchResponse::OBSERVED,
                         );
                     }
                     _ => TouchResponse::IGNORED,
@@ -2334,6 +2349,67 @@ mod tests {
     // -----------------------------------------------------------------
     // Long-press tests
     // -----------------------------------------------------------------
+
+    /// The long-press watches a press without owning it, and owns it only
+    /// once it fires (#683).
+    #[test]
+    fn regression_683_long_press_observes_until_it_recognizes() {
+        install_test_scheduler_once();
+        reset_test_clock();
+        let h = long_press(LongPressRecognizer::new(), || {});
+        let began = h(&ev(TouchPhase::Began, 1, 0.0, 0.0, 0));
+        assert!(began.observes(), "Began is watched, not owned: {began:?}");
+        let moved = h(&ev(TouchPhase::Moved, 1, 2.0, 0.0, 10_000_000));
+        assert!(!moved.consumed, "an unrecognized press stays the owner's");
+        advance_ms(501);
+        let held = h(&ev(TouchPhase::Moved, 1, 2.0, 0.0, 600_000_000));
+        assert!(held.consumed, "a recognized hold takes the press");
+        let end = h(&ev(TouchPhase::Ended, 1, 2.0, 0.0, 700_000_000));
+        assert!(end.consumed);
+    }
+
+    /// A Tooltip-style long-press under a tappable row, dispatched by the
+    /// shared router as every backend does: a short press taps the row, a
+    /// held press fires the long-press and cancels the row's tap (#683).
+    #[test]
+    fn regression_683_long_press_under_a_tap_shares_the_press() {
+        use crate::touch::router::TouchRouter;
+        install_test_scheduler_once();
+        reset_test_clock();
+        let (taps, holds) = (Rc::new(Cell::new(0u32)), Rc::new(Cell::new(0u32)));
+        let lp = {
+            let holds = holds.clone();
+            long_press(LongPressRecognizer::new(), move || holds.set(holds.get() + 1))
+        };
+        let row = {
+            let taps = taps.clone();
+            tap(TapRecognizer::new(), move || taps.set(taps.get() + 1))
+        };
+        let handlers = [lp, row];
+        let mut router = TouchRouter::new();
+        let press = |router: &mut TouchRouter<usize>, phase, t_ms: u64| {
+            let e = ev(phase, 1, 4.0, 4.0, t_ms * 1_000_000);
+            if phase == TouchPhase::Began {
+                router.begin(e.id, [0usize, 1], |n| handlers[*n](&e));
+            } else {
+                router.route(e.id, phase, |n, p| handlers[*n](&TouchEvent { phase: p, ..e }));
+            }
+        };
+
+        // Short press: the row taps, the long-press never fires.
+        press(&mut router, TouchPhase::Began, 0);
+        press(&mut router, TouchPhase::Ended, 100);
+        advance_ms(1_000);
+        assert_eq!((taps.get(), holds.get()), (1, 0), "a short press is the row's tap");
+
+        // Held press: the long-press fires, the row's tap is cancelled.
+        reset_test_clock();
+        press(&mut router, TouchPhase::Began, 0);
+        advance_ms(501);
+        assert_eq!(holds.get(), 1, "the hold is recognized");
+        press(&mut router, TouchPhase::Ended, 600);
+        assert_eq!(taps.get(), 1, "the row must not tap after a recognized hold");
+    }
 
     #[test]
     fn long_press_fires_after_threshold() {
