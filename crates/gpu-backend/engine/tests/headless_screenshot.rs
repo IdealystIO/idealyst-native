@@ -693,3 +693,77 @@ fn regression_gpu_text_rasterized_at_logical_size_on_a_2x_surface() {
         "glyph edges must fall inside 2x2 blocks on a 2x surface; only {share} of inked blocks do (stretched 1x bitmap)"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Color contract: sRGB numbers stored as-is, like CSS
+// ---------------------------------------------------------------------------
+
+/// `#737373` as a byte. Every paint path must store it unchanged: the
+/// target holds sRGB numbers and the renderer blends in that space.
+const GRAY: u8 = 0x73;
+
+/// Large gray text on white, so stem interiors are fully covered.
+fn gray_label() -> Element {
+    runtime_vocabulary::view()
+        .style(StyleRules {
+            width: Some(Tokenized::Literal(Length::Percent(100.0))),
+            height: Some(Tokenized::Literal(Length::Percent(100.0))),
+            background: Some(Tokenized::Literal(Color("#ffffff".to_string()))),
+            ..Default::default()
+        })
+        .child(
+            runtime_vocabulary::builders::text()
+                .content("IIII")
+                .style(StyleRules {
+                    color: Some(Tokenized::Literal(Color("#737373".to_string()))),
+                    font_size: Some(Tokenized::Literal(Length::Px(80.0))),
+                    ..Default::default()
+                })
+                .build(),
+        )
+        .build()
+}
+
+/// Bug: glyphon's default `ColorMode::Accurate` converts glyph colors to
+/// linear before writing them to a target that stores sRGB numbers, so
+/// every non-black text came out far darker than on web (#737373 drew
+/// as ~44 instead of 115) while rects of the same color were exact.
+#[test]
+fn regression_gpu_text_color_darkened_by_linear_conversion() {
+    let (w, h) = (240u32, 120u32);
+    let Some(mut shot) = try_screenshotter(w, h) else {
+        return;
+    };
+    let _app = render_wgpu::newcore::start(shot.backend(), |_| {}, gray_label);
+    maybe_dump(&mut shot, "text_gray.png");
+    let rgba = shot.capture_rgba();
+    let darkest = (0..h)
+        .flat_map(|y| (0..w).map(move |x| (x, y)))
+        .map(|(x, y)| pixel(&rgba, w, x, y)[1])
+        .min()
+        .unwrap();
+    assert!(
+        darkest.abs_diff(GRAY) <= 4,
+        "a #737373 stem must store {GRAY}, got {darkest}"
+    );
+}
+
+/// Bug: images were uploaded as `Rgba8UnormSrgb`, so sampling decoded
+/// their bytes to linear and the non-sRGB target stored those linear
+/// numbers: every image drew darker than on web.
+#[test]
+fn regression_gpu_image_darkened_by_srgb_decode() {
+    let (w, h) = (32u32, 32u32);
+    let Some(mut shot) = try_screenshotter(w, h) else {
+        return;
+    };
+    let src = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4'%3E%3Crect width='4' height='4' fill='%23737373'/%3E%3C/svg%3E";
+    let _app = render_wgpu::newcore::start(shot.backend(), |_| {}, move || full_bleed_image(src));
+    let [r, g, b, _] = center_pixel(&shot.capture_rgba(), w, h);
+    for c in [r, g, b] {
+        assert!(
+            c.abs_diff(GRAY) <= 2,
+            "a #737373 image must store {GRAY}, got ({r},{g},{b})"
+        );
+    }
+}

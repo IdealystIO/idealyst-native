@@ -815,7 +815,12 @@ impl TextCtx {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
         let swash_cache = SwashCache::new();
         let cache = Cache::new(device);
-        let mut atlas = TextAtlas::new(device, queue, &cache, format);
+        // `Web`, not glyphon's default `Accurate`: the target stores sRGB
+        // numbers as-is (see `style_convert::srgb_rgba_to_linear`), and
+        // `Accurate` converts glyph colors to linear first, which draws
+        // every non-black text far darker than the same color on a rect.
+        let mut atlas =
+            TextAtlas::with_color_mode(device, queue, &cache, format, glyphon::ColorMode::Web);
         let viewport = Viewport::new(device, &cache);
         let renderer = GRenderer::new(&mut atlas, device, wgpu::MultisampleState::default(), None);
 

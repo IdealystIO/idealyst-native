@@ -104,5 +104,5 @@ pub use node::{NodeData, NodeKind};
 pub use painter::{
     ButtonPressVisual, NavigatorHeaderAction, NavigatorHeaderChrome, NavigatorHeaderHit, Painter,
 };
-pub use renderer::{paint_icon, Renderer};
+pub use renderer::{paint_icon, target_format, Renderer};
 pub use scheduler::{install_redraw_hook, request_redraw};

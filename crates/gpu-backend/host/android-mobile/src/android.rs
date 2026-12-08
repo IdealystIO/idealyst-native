@@ -268,11 +268,16 @@ async fn init_wgpu(
     // adapter — emulator GL is fussy about format + alpha-mode
     // combinations (a srgb preference + ALPHA_MODE_AUTO mismatch
     // crashes `eglCreateWindowSurface` with `BadAlloc`). The default
-    // config is "the adapter says this works"; we override only the
-    // size + leave srgb / alpha to the surface.
+    // config is "the adapter says this works"; we override the size,
+    // and the format with its non-sRGB twin from the same caps list
+    // (the renderer writes sRGB numbers as-is, see
+    // `render_wgpu::target_format`), and leave alpha to the surface.
     let mut config = surface
         .get_default_config(&adapter, size.0.max(1), size.1.max(1))
         .ok_or(MountError::CreateSurface)?;
+    if let Some(format) = render_wgpu::target_format(&surface.get_capabilities(&adapter).formats) {
+        config.format = format;
+    }
     config.usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
     config.present_mode = wgpu::PresentMode::Fifo;
     surface.configure(&device, &config);

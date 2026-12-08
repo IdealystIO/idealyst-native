@@ -259,14 +259,9 @@ async fn init_wgpu(
         .await
         .map_err(|_| MountError::RequestDevice)?;
     let caps = surface.get_capabilities(&adapter);
-    // sRGB-encoded so CSS-style hex values render without manual
-    // gamma encoding (same pick as host-web / host-ios-mobile).
-    let format = caps
-        .formats
-        .iter()
-        .copied()
-        .find(|f| f.is_srgb())
-        .unwrap_or(caps.formats[0]);
+    // Non-sRGB: the renderer writes sRGB numbers as-is (see
+    // `render_wgpu::target_format`).
+    let format = render_wgpu::target_format(&caps.formats).unwrap_or(caps.formats[0]);
     let config = wgpu::SurfaceConfiguration {
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         format,

@@ -248,11 +248,34 @@ pub struct GraphicsRequest {
     pub opacity: f32,
 }
 
+/// The surface format a host should configure for the renderer: the
+/// first non-sRGB format the surface offers.
+///
+/// The renderer's color contract is that the target stores sRGB numbers
+/// unchanged and blends them in that space, like CSS (see
+/// `style_convert::srgb_rgba_to_linear`). An sRGB target would encode
+/// those numbers a second time on write and wash every color out.
+/// Metal, Vulkan, DX12 and WebGPU all offer a non-sRGB swapchain
+/// format; only if one doesn't does this fall back to the first.
+pub fn target_format(formats: &[wgpu::TextureFormat]) -> Option<wgpu::TextureFormat> {
+    formats
+        .iter()
+        .copied()
+        .find(|f| !f.is_srgb())
+        .or_else(|| formats.first().copied())
+}
+
 impl Renderer {
     /// Create the renderer's GPU resources. `format` must match
     /// the surface's color format; the rect + image pipelines
-    /// are created against it.
+    /// are created against it. Pick it with [`target_format`]: an
+    /// sRGB format washes colors out.
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
+        if format.is_srgb() {
+            log::warn!(
+                "render-wgpu: target {format:?} is sRGB; colors will draw lighter than on web (use render_wgpu::target_format)"
+            );
+        }
         Self {
             rect: RectPipeline::new(device, format),
             text: TextCtx::new(device, queue, format),
@@ -310,24 +333,29 @@ impl Renderer {
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                // sRGB so the image pipeline's sampler decodes
-                // back to linear (matches the image-loading path
-                // at `upload_image`). Authors write straight
-                // linear color from their fragment shader; the
-                // GPU encodes to sRGB at attachment-write time.
+                // Stored sRGB-encoded: authors write linear color from
+                // their fragment shader into `view` (an sRGB view) and
+                // the GPU encodes on write. The UI pass samples it
+                // through a plain `Rgba8Unorm` view, so the encoded
+                // bytes land unchanged on the target, which holds
+                // sRGB numbers (the same contract as image textures).
                 format: wgpu::TextureFormat::Rgba8UnormSrgb,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                     | wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
+                view_formats: &[wgpu::TextureFormat::Rgba8Unorm],
             });
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            let sample_view = texture.create_view(&wgpu::TextureViewDescriptor {
+                format: Some(wgpu::TextureFormat::Rgba8Unorm),
+                ..Default::default()
+            });
             let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("graphics-target-bg"),
                 layout: &self.image.texture_bgl,
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&view),
+                        resource: wgpu::BindingResource::TextureView(&sample_view),
                     },
                     wgpu::BindGroupEntry {
                         binding: 1,
@@ -3868,11 +3896,10 @@ fn upload_image(
     };
     let (w, h) = decoded.dimensions();
 
-    // sRGB texture format — the surface is sRGB-encoded, so a
-    // linear-space sampler write here would gamma-shift colors.
-    // The image crate produces 8-bit sRGB RGBA; tagging the
-    // texture as `Rgba8UnormSrgb` lets the GPU handle the
-    // sRGB→linear conversion at sample time for free.
+    // Plain `Rgba8Unorm`, not `Rgba8UnormSrgb`: the decoded bytes are
+    // sRGB and the target stores sRGB numbers as-is, so sampling must
+    // hand them over unchanged. An sRGB texture would decode them to
+    // linear on sample and the image would draw darker than on web.
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("image-texture"),
         size: wgpu::Extent3d {
@@ -3883,7 +3910,7 @@ fn upload_image(
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
@@ -4061,5 +4088,22 @@ mod scrollbar_tests {
         assert_eq!(horizontal[0][3], SCROLLBAR_WIDTH, "only the horizontal thumb");
 
         assert!(scrollbar_thumbs(ScrollAxis::Both, FRAME, (100.0, 100.0), (0.0, 0.0)).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod target_format_tests {
+    use super::target_format;
+    use wgpu::TextureFormat as F;
+
+    /// Bug: the macOS, iOS, web, Windows and Linux hosts picked the sRGB
+    /// swapchain format, so the GPU re-encoded the renderer's sRGB
+    /// numbers and every rect drew lighter than on web.
+    #[test]
+    fn regression_hosts_picked_srgb_surface_format() {
+        assert_eq!(target_format(&[F::Bgra8UnormSrgb, F::Bgra8Unorm]), Some(F::Bgra8Unorm));
+        assert_eq!(target_format(&[F::Rgba8Unorm, F::Rgba8UnormSrgb]), Some(F::Rgba8Unorm));
+        assert_eq!(target_format(&[F::Bgra8UnormSrgb]), Some(F::Bgra8UnormSrgb));
+        assert_eq!(target_format(&[]), None);
     }
 }

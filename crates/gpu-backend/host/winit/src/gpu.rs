@@ -80,12 +80,7 @@ impl Gpu {
         // Color values throughout the renderer stay in sRGB —
         // see [`crate::style_convert::srgb_rgba_to_linear`],
         // which is now an identity for the same reason.
-        let format = caps
-            .formats
-            .iter()
-            .copied()
-            .find(|f| !f.is_srgb())
-            .unwrap_or(caps.formats[0]);
+        let format = render_wgpu::target_format(&caps.formats).unwrap_or(caps.formats[0]);
         log::debug!(
             "wgpu: adapter={:?} format={:?} (sRGB={}) size={}x{}",
             adapter.get_info().name,

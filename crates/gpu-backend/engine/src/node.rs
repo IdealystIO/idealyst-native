@@ -637,7 +637,7 @@ pub struct GraphicsFrame<'a> {
     pub queue: &'a wgpu::Queue,
     /// The Graphics node's offscreen render target view. Always
     /// a `Rgba8UnormSrgb` 2D texture sized to the node's current
-    /// pixel-space frame.
+    /// pixel-space frame: write linear color and the GPU encodes it.
     pub view: &'a wgpu::TextureView,
     /// Same encoder the host uses for the rest of the frame.
     /// Authors call `encoder.begin_render_pass(...)` to draw.

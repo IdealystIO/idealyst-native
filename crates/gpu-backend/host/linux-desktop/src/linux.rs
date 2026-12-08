@@ -19,37 +19,21 @@
 //!    work is confined to a single synchronous span before returning to
 //!    the GLib main loop.
 //!
-//! 3. **The frame is rendered offscreen and flip-blitted.** Two reasons
-//!    it can't go straight into GTK's framebuffer:
+//! 3. **The frame is rendered offscreen and flip-blitted.**
+//!    `GlTarget::origin()` is `BottomLeft`. wgpu writes top-left-origin
+//!    content and GDK composites the GL texture bottom-up, so a direct
+//!    render lands upside down. (Measured, not assumed — `backend-linux`'s
+//!    `gl_target_adoption` test pins both halves of that.)
 //!
-//!    - *Orientation.* `GlTarget::origin()` is `BottomLeft`. wgpu
-//!      writes top-left-origin content and GDK composites the GL
-//!      texture bottom-up, so a direct render lands upside down.
-//!      (Measured, not assumed — `backend-linux`'s
-//!      `gl_target_adoption` test pins both halves of that.)
-//!    - *Colour.* `render-wgpu` expects an sRGB render target so hex
-//!      colours land without manual gamma encoding, but GTK's
-//!      framebuffer is plain `RGBA8`.
+//!    So the scene renders into an intermediate texture and one
+//!    full-frame blit copies it into GTK's framebuffer, inverting V in
+//!    the vertex shader, which is where the flip happens.
 //!
-//!    Both are solved by the same intermediate texture, at the cost of
-//!    one full-frame blit. The target is `Rgba8UnormSrgb`, so the
-//!    renderer's output is gamma-encoded on store exactly as it would be
-//!    against a real sRGB swapchain. The blit then samples it (the
-//!    hardware decodes sRGB → linear), **re-encodes to sRGB in the
-//!    fragment shader**, and writes those bytes into GTK's plain
-//!    `RGBA8` buffer, which stores them verbatim — so what GDK
-//!    composites is gamma-encoded, matching every other backend.
-//!
-//!    The re-encode is done in WGSL rather than by sampling a linear
-//!    *view* of the same texture (the obvious trick, and what
-//!    `canvas-vello` does against a swapchain) because that needs
-//!    `DownlevelFlags::VIEW_FORMATS`, which **wgpu's GL backend does not
-//!    support** — `create_texture` rejects any `view_formats` outright.
-//!    Doing the transfer function explicitly costs a few ALU ops per
-//!    pixel and works on every driver.
-//!
-//!    The blit's vertex shader inverts V, which is where the flip
-//!    happens — free, since the blit has to exist anyway.
+//!    *Colour.* The intermediate is plain `RGBA8`, like every host's
+//!    target (`render_wgpu::target_format`): the renderer stores sRGB
+//!    numbers as-is, the blit copies them unchanged, and GTK's plain
+//!    `RGBA8` framebuffer stores them verbatim, which is what GDK reads
+//!    as gamma-encoded.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -71,9 +55,9 @@ const GL_RENDERBUFFER: i32 = 0x8D41;
 /// Format of GTK's own framebuffer attachment, and so of the blit's
 /// output: plain `RGBA8`, storing whatever bytes the shader writes.
 const FRAMEBUFFER_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
-/// Format of the offscreen target the scene is rendered into. sRGB so
-/// `render-wgpu` sees the same target it would against a real swapchain.
-const TARGET_SRGB: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+/// Format of the offscreen target the scene is rendered into: plain, the
+/// same kind of target every host gives the renderer.
+const TARGET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 #[derive(Debug)]
 pub enum MountError {
@@ -187,11 +171,10 @@ pub async fn mount(
     gl.make_current();
     let (device, queue) = adopt(&gl).await?;
 
-    // 2. Render-side stack. The renderer is built for the sRGB view of
-    //    the offscreen target, NOT for GTK's framebuffer format — see
-    //    the colour note in the module header.
+    // 2. Render-side stack. The renderer is built for the offscreen
+    //    target — see the colour note in the module header.
     let session_scope = runtime_shared::session::push_scope();
-    let renderer = Renderer::new(&device, &queue, TARGET_SRGB);
+    let renderer = Renderer::new(&device, &queue, TARGET_FORMAT);
     let target = Target::new(&device, size);
     let blit = FlipBlit::new(&device);
 
@@ -327,7 +310,7 @@ impl Target {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: TARGET_SRGB,
+            format: TARGET_FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
@@ -369,20 +352,10 @@ fn vs(@builtin(vertex_index) idx: u32) -> VsOut {
     return out;
 }
 
-// Sampling an `Rgba8UnormSrgb` texture DECODES to linear, but the
-// destination is a plain `RGBA8` buffer that stores bytes verbatim and
-// GDK reads as gamma-encoded. So put the encoding back, matching the
-// IEC 61966-2-1 transfer function the hardware would have applied.
-fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
-    let lo = c * 12.92;
-    let hi = 1.055 * pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.4)) - 0.055;
-    return select(hi, lo, c <= vec3<f32>(0.0031308));
-}
-
+// Both textures are plain `RGBA8`, so the bytes copy through unchanged.
 @fragment
 fn fs(in: VsOut) -> @location(0) vec4<f32> {
-    let c = textureSample(src, samp, in.uv);
-    return vec4<f32>(linear_to_srgb(c.rgb), c.a);
+    return textureSample(src, samp, in.uv);
 }
 "#;
 
@@ -430,9 +403,8 @@ impl FlipBlit {
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
                 entry_point: Some("fs"),
-                // GTK's framebuffer is plain RGBA8; writing the
-                // already-sRGB-encoded bytes through a linear target is
-                // what keeps colours matching the other backends.
+                // GTK's framebuffer is plain RGBA8, like the source:
+                // the sRGB numbers copy through unchanged.
                 targets: &[Some(FRAMEBUFFER_FORMAT.into())],
                 compilation_options: Default::default(),
             }),
@@ -611,7 +583,7 @@ fn draw_frame(inner: &mut HostInner) {
     inner.gl.make_current();
     runtime_shared::scheduling::set_frame_active(true);
 
-    // Scene → offscreen (sRGB view). The flip-blit into GTK's framebuffer does
+    // Scene → offscreen. The flip-blit into GTK's framebuffer does
     // NOT happen here — it's deferred to `present_blit`, run INSIDE GTK's
     // `render` signal (registered via `GlTarget::on_render` at mount), because
     // GtkGLArea only composites what is drawn during that signal. Blitting here
@@ -648,9 +620,6 @@ fn draw_frame(inner: &mut HostInner) {
 /// result is guaranteed on-screen. Blitting in `draw_frame` left the widget
 /// stuck on the pre-adoption clear colour (the bug this fixes).
 ///
-/// The sRGB re-encode stays in the blit shader (`self.target` is
-/// `Rgba8UnormSrgb`, GTK's FBO plain `Rgba8Unorm`) — only WHERE the blit runs
-/// changed, not what it does.
 fn present_blit(inner: &mut HostInner) {
     // Defensive: GTK has already made the context current + bound the FBO
     // before emitting `render`, but re-establishing both is cheap and re-binds
