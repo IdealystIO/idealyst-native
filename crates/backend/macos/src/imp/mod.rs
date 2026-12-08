@@ -91,6 +91,17 @@ pub struct MacosBackend {
     /// host (e.g. mid-build) survive the layout walk.
     pub(crate) view_to_layout:
         HashMap<usize, (Retained<NSView>, runtime_layout::LayoutNode)>,
+    /// `view_to_layout` reversed: layout node → view pointer. The
+    /// apply-frames pass walks the layout tree from the root and finds
+    /// each node's view here, so a pass costs O(views on screen) and not
+    /// O(every registered view, cached off-screen screens included).
+    /// Changed only through `register_view_layout` /
+    /// `unregister_view_layout`, which keep the three maps in step.
+    layout_to_view: HashMap<runtime_layout::LayoutNode, usize>,
+    /// The registered views that are `NSScrollView`s, by pointer:
+    /// `sync_scroll_document_views` visits these and nothing else. A
+    /// view's class never changes, so it is checked once, at registration.
+    scroll_view_keys: std::collections::HashSet<usize>,
     /// Last frame (origin + size, the percent-translate offset included)
     /// applied to each view by the apply-frames pass, keyed by view pointer.
     /// The pass skips `setFrame:` + `sync_view_after_frame` for any view whose
@@ -718,6 +729,8 @@ impl MacosBackend {
             key_view_loop_enabled: false,
             layout: runtime_layout::LayoutTree::new(),
             view_to_layout: HashMap::new(),
+            layout_to_view: HashMap::new(),
+            scroll_view_keys: std::collections::HashSet::new(),
             last_applied_frame: HashMap::new(),
             text_measure_sig: HashMap::new(),
             font_registry: backend_apple_core::font::FontRegistry::new(),
@@ -1047,8 +1060,36 @@ impl MacosBackend {
         // ...and for styled-text runs: a recycled pointer must not make the
         // new label re-realize a dead label's attributed runs on theme swap.
         self.styled_texts.remove(&key);
-        self.view_to_layout.insert(key, (retained, node));
+        self.register_view_layout(key, retained, node);
         node
+    }
+
+    /// Register `view` (at pointer `key`) with its layout node, in
+    /// `view_to_layout` and in the two maps derived from it.
+    fn register_view_layout(
+        &mut self,
+        key: usize,
+        view: Retained<NSView>,
+        node: runtime_layout::LayoutNode,
+    ) {
+        if is_scroll_view(&view) {
+            self.scroll_view_keys.insert(key);
+        } else {
+            self.scroll_view_keys.remove(&key);
+        }
+        self.layout_to_view.insert(node, key);
+        self.view_to_layout.insert(key, (view, node));
+    }
+
+    /// Drop the registration of the view at `key`, returning its layout
+    /// node (which the caller frees).
+    fn unregister_view_layout(&mut self, key: usize) -> Option<runtime_layout::LayoutNode> {
+        let (_, node) = self.view_to_layout.remove(&key)?;
+        self.scroll_view_keys.remove(&key);
+        if self.layout_to_view.get(&node) == Some(&key) {
+            self.layout_to_view.remove(&node);
+        }
+        Some(node)
     }
 
     /// Look up an existing layout node by view pointer. Returns
@@ -1313,7 +1354,7 @@ impl MacosBackend {
             unsafe { parent.removeChildWindow(&window) };
         }
         window.orderOut(None);
-        if let Some((_, layout_node)) = self.view_to_layout.remove(&key) {
+        if let Some(layout_node) = self.unregister_view_layout(key) {
             self.layout.remove_node(layout_node);
         }
     }
@@ -1550,8 +1591,8 @@ fn make_press_down_handler(on_press: Rc<dyn Fn()>) -> runtime_shared::TouchHandl
 /// `isKindOfClass:` so subclasses (rare but possible) are also
 /// recognized.
 fn is_scroll_view(view: &NSView) -> bool {
-    // Looked up once: the layout pass asks this of every registered view,
-    // and a by-name class lookup each time was most of that scan's cost.
+    // Looked up once: a by-name class lookup on every call cost more than
+    // the `isKindOfClass:` itself.
     thread_local! {
         static SCROLL_VIEW: Option<&'static objc2::runtime::AnyClass> =
             objc2::runtime::AnyClass::get("NSScrollView");
@@ -2455,10 +2496,56 @@ fn reachable_layout_nodes(
     reachable
 }
 
+/// The `(view pointer, layout node)` of every registered view reachable
+/// from `root` — [`reachable_layout_nodes`]'s walk, with each node's view
+/// found through `layout_to_view`. Nodes with no view (the host root's
+/// own node when it is not registered) are walked through, not returned.
+fn reachable_views(
+    layout: &runtime_layout::LayoutTree,
+    root: runtime_layout::LayoutNode,
+    layout_to_view: &HashMap<runtime_layout::LayoutNode, usize>,
+) -> Vec<(usize, runtime_layout::LayoutNode)> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        if seen.insert(n) {
+            if let Some(key) = layout_to_view.get(&n) {
+                out.push((*key, n));
+            }
+            layout.for_each_logical_child(n, |c| stack.push(c));
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod reachable_tests {
-    use super::reachable_layout_nodes;
+    use super::{reachable_layout_nodes, reachable_views, HashMap};
     use runtime_layout::LayoutTree;
+
+    // The apply pass finds its views through the reverse map: exactly the
+    // registered views on screen, never a cached screen's — however many
+    // of those stay registered — and an unregistered node (the host
+    // root) is walked through, not framed.
+    #[test]
+    fn reachable_views_are_the_registered_views_on_screen() {
+        let mut layout = LayoutTree::new();
+        let root = layout.new_node();
+        let screen = layout.new_node();
+        let child = layout.new_node();
+        let cached = layout.new_node();
+        let cached_child = layout.new_node();
+        layout.add_child(root, screen);
+        layout.add_child(screen, child);
+        layout.add_child(cached, cached_child);
+        let map: HashMap<_, usize> =
+            [(screen, 1), (child, 2), (cached, 3), (cached_child, 4)].into_iter().collect();
+
+        let mut views = reachable_views(&layout, root, &map);
+        views.sort_by_key(|(k, _)| *k);
+        assert_eq!(views, vec![(1, screen), (2, child)]);
+    }
 
     // Regression: navigating a persistent drawer left every visited screen's
     // views in `view_to_layout`, and the apply-frames pass framed ALL of them
@@ -2635,13 +2722,14 @@ impl MacosBackend {
         // Snapshot scroll views first so we don't hold a `view_to_layout`
         // borrow across the per-view frame writes.
         let scrolls: Vec<(Retained<NSView>, runtime_layout::LayoutNode)> = self
-            .view_to_layout
-            .values()
+            .scroll_view_keys
+            .iter()
+            // Only `NSScrollView`s: anything else has no documentView to size.
+            .filter_map(|k| self.view_to_layout.get(k))
             // Skip a `text_area`'s scroll wrapper: its documentView is the
             // auto-growing NSTextView (sized by AppKit to content), NOT a
             // Taffy-child bounding box. Sizing it here to the (empty) child
             // bbox would clamp it to the clip and kill scroll-past-cap.
-            .filter(|(v, _)| is_scroll_view(v))
             // Skip external content-measured scrollers (SDK leaves like the
             // `codeblock`): their content (the code label) lives inside a
             // handler-built documentView container and is NOT a Taffy child of
@@ -2884,15 +2972,10 @@ impl MacosBackend {
         // instant re-attach. `compute(root_layout, …)` above doesn't recompute
         // those, so framing them wrote stale frames and ran the per-view sync
         // for nothing — O(all views across every screen visited) per pass.
-        // See `reachable_layout_nodes` for the full rationale + regression.
+        // See `reachable_layout_nodes` for the full rationale + regression;
+        // `reachable_views` is the same walk, keyed to the views.
         let reachable_phase = PassPhase::start("layout_apply_reachable");
-        let reachable = reachable_layout_nodes(&self.layout, root_layout);
-        let snapshot: Vec<(usize, runtime_layout::LayoutNode)> = self
-            .view_to_layout
-            .iter()
-            .filter(|(_, (_, n))| reachable.contains(n))
-            .map(|(k, (_, n))| (*k, *n))
-            .collect();
+        let snapshot = reachable_views(&self.layout, root_layout, &self.layout_to_view);
         drop(reachable_phase);
         let frames_phase = PassPhase::start("layout_apply_frames");
         // Disable Core Animation's implicit actions for the whole apply-frames
@@ -5209,7 +5292,7 @@ impl MacosBackend {
             // cell scrolled away, a disposed navigator screen) stayed
             // registered for the life of the app — never deallocated, its
             // node a stray Taffy root, and every walk over the map slower.
-            if let Some((_, layout_node)) = self.view_to_layout.remove(&k) {
+            if let Some(layout_node) = self.unregister_view_layout(k) {
                 self.layout.remove_node(layout_node);
             }
             // Pointer-keyed side state goes with it: once the view frees,

@@ -290,13 +290,18 @@ pub(crate) fn scroller_style_changed(backend: &mut crate::imp::MacosBackend, key
 }
 
 pub(crate) fn data_changed(backend: &mut crate::imp::MacosBackend, node: &MacosNode) {
-    data_changed_in(&mut backend.virtual_grid_registry, node);
-    // New counts/sizes are a new intrinsic size: flag the node so the
+    let resized = data_changed_in(&mut backend.virtual_grid_registry, node);
+    // A new content size is a new intrinsic size: flag the node so the
     // pass armed below re-runs its measure_fn, or a fit-to-content grid
-    // keeps its old (often empty → 0) height after an async load.
-    if let MacosNode::View(view) = node {
-        let layout = backend.layout_for_view(view);
-        backend.layout.mark_dirty(layout);
+    // keeps its old (often empty → 0) height after an async load. The
+    // measure reads nothing of the metrics but that total, so a change
+    // inside it (new cell content, a sort, widths that re-split the same
+    // total) leaves the layout clean and the pass below cheap.
+    if resized {
+        if let MacosNode::View(view) = node {
+            let layout = backend.layout_for_view(view);
+            backend.layout.mark_dirty(layout);
+        }
     }
     // The one queueing path with no layout pass already behind it, so
     // it arms the drain itself. Safe where `queue_sync` is not: this
@@ -305,21 +310,27 @@ pub(crate) fn data_changed(backend: &mut crate::imp::MacosBackend, node: &MacosN
 }
 
 /// [`data_changed`] against the registry alone, minus the layout pass
-/// it arms — the half the tests below drive.
-fn data_changed_in(registry: &mut GridRegistry, node: &MacosNode) {
-    let MacosNode::View(view) = node else { return };
+/// it arms — the half the tests below drive. Always re-windows: equal
+/// metrics do not mean equal cells (a sort keeps every count and size).
+/// Returns whether the grid's total content size changed.
+fn data_changed_in(registry: &mut GridRegistry, node: &MacosNode) -> bool {
+    let MacosNode::View(view) = node else { return false };
     let key = &**view as *const NSView as usize;
-    {
+    let resized = {
         let Some(inst) = registry.get(&key) else {
-            return;
+            return false;
         };
         let Some(m) = inst.callbacks.borrow().as_ref().map(build_metrics) else {
-            return;
+            return false;
         };
-        *inst.metrics.borrow_mut() = m;
+        let mut metrics = inst.metrics.borrow_mut();
+        let resized = metrics.content_size() != m.content_size();
+        *metrics = m;
         *inst.last_window.borrow_mut() = None;
-    }
+        resized
+    };
     sync_in(registry, key);
+    resized
 }
 
 /// Set the frozen panes and re-window: the bands join the mounted set,
@@ -1796,6 +1807,36 @@ mod pending_tests {
         data_changed_in(&mut f.registry, &f.node);
         drain_pending();
         assert_eq!((f.mounts.get(), f.releases.get()), (4, 0));
+    }
+
+    /// Regression: every data change dirtied the grid's layout node, so
+    /// a change that left the content size alone (new cell content, a
+    /// sort) still recomputed the layout up to the root — on the docs
+    /// Table page, one extra ~10 ms pass per window-resize step. Only a
+    /// new content size is a new intrinsic size; anything else re-windows
+    /// and leaves the layout clean.
+    #[test]
+    fn regression_only_a_new_content_size_dirties_the_grid_layout() {
+        drain_pending();
+        let mut f = grid(2, 2);
+        sync_in(&f.registry, f.key);
+        drain_pending();
+
+        f.origin_version.set(1);
+        assert!(!data_changed_in(&mut f.registry, &f.node), "new cell content, same size");
+        drain_pending();
+        assert_eq!(f.releases.get(), 1, "the changed cell is still re-diffed");
+
+        let inst = f.registry.get(&f.key).expect("registered");
+        inst.callbacks.borrow_mut().as_mut().expect("callbacks").col_width =
+            Rc::new(|c| if c == 0 { 30.0 } else { 50.0 });
+        assert!(!data_changed_in(&mut f.registry, &f.node), "widths re-split the same total");
+        drain_pending();
+
+        let inst = f.registry.get(&f.key).expect("registered");
+        inst.callbacks.borrow_mut().as_mut().expect("callbacks").col_width = Rc::new(|_| 60.0);
+        assert!(data_changed_in(&mut f.registry, &f.node), "a wider grid is a new intrinsic size");
+        drain_pending();
     }
 }
 
