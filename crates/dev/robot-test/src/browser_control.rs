@@ -1,32 +1,32 @@
-//! The test runner's control of the browser a web suite runs in.
+//! The `idealyst test` runner's control socket: the browser a web row
+//! runs in, or a phone or tablet row's screen.
 //!
-//! A page cannot resize its own window, so on web the robot's
-//! `set_viewport` is answered by `idealyst test --web`, which holds the
-//! browser's DevTools session: it serves this socket for the length of a
-//! run and names it to the suite in [`ENV`]. One request per connection,
-//! one JSON line each way:
-//!
-//! ```text
-//! → {"set_viewport":{"width":1100,"height":900}}
-//! ← {"ok":true}          or   {"err":"…"}
-//! ```
-//!
-//! The resize goes through the runner's own DevTools session because
-//! Chrome ties a metrics override to the session that set it: one set from
-//! a short-lived connection is dropped when that connection closes.
-//!
-//! For Firefox and WebKit ([`ENGINE_ENV`]) the runner also answers the
-//! browser verbs the robot relay answers over DevTools for Chromium,
-//! since a WebDriver session has one client and the runner is it:
+//! A page cannot resize or turn its own window, and an Android app cannot
+//! turn its display, so the runner, which holds the browser's one control
+//! session (DevTools, WebDriver BiDi or WebDriver) or reaches the device
+//! (adb, Simulator.app), serves this socket for the length of a run. It
+//! tells the run's robot relay with `runner_control {addr, engine?}`, and
+//! the relay forwards to it (`robot_relay::runner`): `set_viewport` and
+//! `set_orientation` when the app refuses them, and on a Firefox or WebKit
+//! page the browser verbs the relay answers over DevTools for Chromium. So
+//! a suite and an MCP client reach the same answerer through the relay;
+//! the suite is also told the socket in [`ENV`] and the engine in
+//! [`ENGINE_ENV`]. One request per connection, one JSON line each way:
 //!
 //! ```text
+//! → {"set_viewport":{"width":1100,"height":900}}   ← {"ok":true}  or  {"err":"…"}
+//! → {"set_orientation":{"orientation":"landscape","width":844,"height":390}}
 //! → {"load_url":{"url":"/x"}}           ← {"ok":{"url":"http://…/x"}}
 //! → {"set_cookie":{"name":…,…}}         ← {"ok":true}
 //! → {"get_cookies":{}}                  ← {"ok":[{"name":…,…}]}
 //! → {"clear_cookies":{"name"?:…}}       ← {"ok":true}
 //! → {"open_page":{"url":…,"isolated":…}}← {"ok":true}
-//! → {"screenshot":{}}                   ← {"ok":{"png_base64":…,"width":…,"height":…}}
+//! → {"screenshot":{}}                   ← {"ok":{"path":…,"width":…,"height":…}}
 //! ```
+//!
+//! The resize goes through the runner's own DevTools session because
+//! Chrome ties a metrics override to the session that set it: one set from
+//! a short-lived connection is dropped when that connection closes.
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpStream};

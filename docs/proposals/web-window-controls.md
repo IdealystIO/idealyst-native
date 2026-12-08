@@ -1,6 +1,8 @@
 # Proposal: window controls for web Robot runs
 
-> **Status: plan, not built.** Building waits for Nicho's go.
+> **Status:** slices 1–3 approved on 2026-12-08 (LumiTask #731); slices
+> 4–6 wait on the open questions at the end. Slice 1 is built: the relay
+> forwards window verbs to the runner (`robot_relay::runner`).
 
 The Robot E2E goal is one test surface on every platform: the same Robot
 call, and the same `#[idea_test]` step, wherever the app runs. Most Robot

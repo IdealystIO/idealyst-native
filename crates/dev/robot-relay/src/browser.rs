@@ -22,6 +22,12 @@
 //! - `clear_cookies {name?}` — every cookie in the browser
 //!   (`Network.clearBrowserCookies`), or only `name` on the page's origin.
 //!
+//! On a Firefox or WebKit page the `idealyst test` runner holds the
+//! browser's one WebDriver session, so once it has said `runner_control`
+//! ([`crate::runner`]) these verbs, `open_page` and `screenshot` go to it
+//! instead, and `load_url` / `open_page` still wait here for the new page
+//! to dial in.
+//!
 //! A native app has no tab. `load_url` relaunches it through the dev
 //! session's [`Relaunch`] hook when the session installed one (it is the
 //! process that launched the app); the relay then waits for the new
@@ -34,7 +40,13 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::{cdp, Inner};
+use crate::{cdp, runner, Inner};
+
+/// The runner that answers the browser verbs for the driven page, when it
+/// runs in Firefox or WebKit (see the module docs).
+pub(crate) fn runner_for_browser_verbs(inner: &Inner) -> Option<runner::RunnerControl> {
+    inner.runner.lock().unwrap().clone().filter(runner::RunnerControl::answers_browser_verbs)
+}
 
 /// The verbs this module serves (see the module docs).
 pub const VERBS: &[&str] = &["load_url", "set_cookie", "get_cookies", "clear_cookies"];
@@ -87,6 +99,13 @@ pub(crate) fn serve(
     let Some(nonce) = nonce else {
         return native(inner, session, cmd, args, wait);
     };
+    if let Some(rc) = runner_for_browser_verbs(inner) {
+        let ok = runner::request(rc.addr, cmd, args, wait).map_err(|e| format!("{cmd}: {e}"))?;
+        if cmd == "load_url" {
+            wait_for_new_app(inner, session, wait)?;
+        }
+        return Ok(json!({ "ok": ok }));
+    }
     let dir = inner
         .cdp_profiles_dir
         .as_ref()
@@ -158,6 +177,17 @@ fn native(inner: &Arc<Inner>, session: u64, cmd: &str, args: &Value, wait: Durat
 pub(crate) fn open_page(inner: &Arc<Inner>, pinned: Option<u64>, args: &Value, wait: Duration) -> Result<Value, String> {
     let url = str_arg(args, "url", "open_page")?;
     let isolated = args.get("isolated").and_then(|v| v.as_bool()).unwrap_or(true);
+    if let Some(rc) = runner_for_browser_verbs(inner) {
+        let before = inner.apps.lock().unwrap().iter().map(|(a, _)| a.id).max().unwrap_or(0);
+        inner.secondary_expected.fetch_add(1, Ordering::SeqCst);
+        if let Err(e) = runner::request(rc.addr, "open_page", &json!({ "url": url, "isolated": isolated }), wait) {
+            let _ = inner
+                .secondary_expected
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
+            return Err(format!("open_page: {e}"));
+        }
+        return wait_for_secondary(inner, before, url, wait);
+    }
     let dir = inner
         .cdp_profiles_dir
         .as_ref()
@@ -188,6 +218,12 @@ pub(crate) fn open_page(inner: &Arc<Inner>, pinned: Option<u64>, args: &Value, w
              (`idealyst test --web`, or `idealyst dev --headless-client`)"
         ));
     }
+    wait_for_secondary(inner, before, &target, wait)
+}
+
+/// Wait for the page `open_page` opened to dial in as a secondary app newer
+/// than `before`, and answer `{app, url}`.
+fn wait_for_secondary(inner: &Arc<Inner>, before: u64, target: &str, wait: Duration) -> Result<Value, String> {
     let deadline = Instant::now() + wait;
     loop {
         let opened = inner

@@ -557,10 +557,34 @@ Deep links need no SDK: `open_link {url}` delivers a URL as the OS would
 | Components | `list_components` (mounted instances), `get_component {instance_id}` (live props), `invoke_method {instance_id, method, args}` |
 | Signals | `list_watched_signals`, `read_signal`, `write_signal` (`watch_signal_writable` only), `get_signal_history` |
 | Functions | `list_functions`, `call_function`, `poll_function` (above) |
-| Orientation | `set_orientation {orientation: "portrait"\|"landscape"}` turns the app's screen where the app can turn it itself (an iPhone app: `UIWindowScene.requestGeometryUpdate`), through `IntrospectionOps::set_orientation`; elsewhere an error naming the alternative — a desktop window resizes instead, and under `idealyst test` robot-test asks the runner, which turns an Android display (adb), an iPad simulator (Simulator.app) or a web page. The turned size reaches `get_viewport` after the platform's rotation |
-| Viewport | `get_viewport` → `{width, height, breakpoint}` (logical px; `breakpoint` is `xs`…`xl`, what the app's responsive layout sees); `set_viewport {width, height}` resizes the window so its content area is that size — desktop backends only (macOS `setContentSize:`, Windows `SetWindowPos` on the top-level window, Linux the GTK window's default size), through `IntrospectionOps::resize_window`; on web under `idealyst test --web`, robot-test's `set_viewport` asks the runner, which resizes the page in place through its own DevTools session (pixel ratio, touch and user agent kept; no reload, so the app sees a window resize); elsewhere (an MCP session on web, mobile) an error naming the alternative. A maximized or full-screen window refuses; the new size reaches `get_viewport` through the window's ordinary resize path |
-| Page (relay) | Answered by the relay, never forwarded to the app (as `screenshot`'s `cdp` is), so `call_verb` reaches them too. `load_url {url}` boots the app again at `url` and answers `{url}` once the new instance has said `hello`: on web the relay navigates the driven tab over DevTools (`url` resolves against the page's address; a change of `#fragment` only reloads); on Android it relaunches the app with the link through the dev session's hook (`am start -S -W -a VIEW -d <link>`; an app path `/x` becomes `https://localhost/x`, whose route is `/x`); iOS and desktop apps answer that the session can't relaunch them (a link launch on the simulator drops the environment the app reconnects with; a desktop dev session ends with its app). `set_cookie {name, value, url?, domain?, path?, http_only?, secure?, same_site?, expires?}` (default: the page's origin; HttpOnly allowed), `get_cookies` (the cookies sent to the page's address, HttpOnly included), `clear_cookies {name?}`: web only, a native app's HTTP stack keeps its own cookie store. All four need a tab in a browser the dev session launched (`idealyst test --web`, the headless web client): the relay finds it by the page's pairing nonce among the browser profiles in the session's state directory. Every DevTools command on the tab, the nonce check included, waits as long as the request does (`load_url`: 60 s unless `timeout_ms` says otherwise) — a debug build's navigation, or a page whose main thread is busy, can take far longer than a few seconds — and when no tab matches, the error says what each tab searched answered (another page, no robot client yet, no answer in time) |
+| Orientation | `set_orientation {orientation: "portrait"\|"landscape"}` turns the app's screen where the app can turn it itself (an iPhone app: `UIWindowScene.requestGeometryUpdate`), through `IntrospectionOps::set_orientation`; elsewhere an error naming the alternative — a desktop window resizes instead. Under `idealyst test` the relay asks the runner when the app refuses (see "The runner, behind the relay" below), which turns an Android display (adb), an iPad simulator (Simulator.app) or a web page. The turned size reaches `get_viewport` after the platform's rotation |
+| Viewport | `get_viewport` → `{width, height, breakpoint}` (logical px; `breakpoint` is `xs`…`xl`, what the app's responsive layout sees); `set_viewport {width, height}` resizes the window so its content area is that size — desktop backends only (macOS `setContentSize:`, Windows `SetWindowPos` on the top-level window, Linux the GTK window's default size), through `IntrospectionOps::resize_window`; on web under `idealyst test --web`, the relay asks the runner when the page refuses, and the runner resizes the page in place through its own control session (pixel ratio, touch and user agent kept; no reload, so the app sees a window resize) — from robot-test and from the MCP alike; elsewhere (an MCP session on a plain `idealyst dev --web`, mobile) an error naming the alternative. A maximized or full-screen window refuses; the new size reaches `get_viewport` through the window's ordinary resize path |
+| Page (relay) | Answered by the relay, never forwarded to the app (as `screenshot`'s `cdp` is), so `call_verb` reaches them too. `load_url {url}` boots the app again at `url` and answers `{url}` once the new instance has said `hello`: on web the relay navigates the driven tab over DevTools (`url` resolves against the page's address; a change of `#fragment` only reloads); on Android it relaunches the app with the link through the dev session's hook (`am start -S -W -a VIEW -d <link>`; an app path `/x` becomes `https://localhost/x`, whose route is `/x`); iOS and desktop apps answer that the session can't relaunch them (a link launch on the simulator drops the environment the app reconnects with; a desktop dev session ends with its app). `set_cookie {name, value, url?, domain?, path?, http_only?, secure?, same_site?, expires?}` (default: the page's origin; HttpOnly allowed), `get_cookies` (the cookies sent to the page's address, HttpOnly included), `clear_cookies {name?}`: web only, a native app's HTTP stack keeps its own cookie store. All four need a tab in a browser the dev session launched (`idealyst test --web`, the headless web client); on a Firefox or WebKit row of `idealyst test` the relay hands them, with `open_page` and `screenshot`, to the runner, which holds that browser's one WebDriver session. For Chromium: the relay finds it by the page's pairing nonce among the browser profiles in the session's state directory. Every DevTools command on the tab, the nonce check included, waits as long as the request does (`load_url`: 60 s unless `timeout_ms` says otherwise) — a debug build's navigation, or a page whose main thread is busy, can take far longer than a few seconds — and when no tab matches, the error says what each tab searched answered (another page, no robot client yet, no answer in time) |
+| Runner (relay) | `runner_control {addr, engine?}`: the `idealyst test` runner names its control socket and the row's engine (`chromium`, `firefox`, `webkit`; none on a device row), before each size's suite; `{addr: null}` forgets it. See below |
 | App | `get_logs`, `clear_logs`, `get_identity`, `ping`, `get_platform` → `{platform}` (`web`, `ios`, `android`, `macos`, `linux`, `windows` — the `idealyst test --<platform>` names — or `tvos`, `androidtv`, `roku`, a custom backend's own name, `unknown`) |
+
+### The runner, behind the relay
+
+An `idealyst test` run's runner owns what the app cannot drive itself:
+the browser a web row runs in (its one DevTools, WebDriver BiDi or
+WebDriver session) and a phone or tablet row's screen (adb,
+Simulator.app). It serves those on a control socket
+(`robot_test::browser_control`) and tells the run's relay with
+`runner_control`. From then on the relay (`robot_relay::runner`)
+forwards to it:
+
+- `set_viewport` and `set_orientation`, when the app answers them with an
+  error. For a page's `set_orientation` the relay adds the turned size
+  (the current viewport's sides swapped). An error from the runner too
+  names both refusals.
+- On a Firefox or WebKit row, `load_url`, the cookie verbs, `open_page`
+  and `screenshot`. `load_url` and `open_page` still answer only once the
+  new page has dialed the relay.
+
+So a suite (through robot-test) and an agent (through the MCP) reach the
+same answerer with the same call. An app that hosts its own bridge, with
+no relay in front, never hears of the runner: there only what the app can
+do itself is reachable.
 
 ### Screenshots on web
 
@@ -886,9 +910,9 @@ desktop = { web = "1440x900", macos = "1440x900", linux = "1440x900", windows = 
   Web rows of different engines still share one app launch; the browser
   is swapped between them. For Firefox and WebKit the runner, which holds
   the browser's one WebDriver session, answers `load_url`, the cookie
-  verbs, `open_page` and `screenshot` (`robot-test` routes them there;
-  suites see the engine as `IDEALYST_TEST_ENGINE`, which only web rows
-  get). Every row's suite sees its platform as `IDEALYST_TEST_PLATFORM`
+  verbs, `open_page` and `screenshot` (the relay forwards them there; see
+  "The runner, behind the relay"; suites see the engine as
+  `IDEALYST_TEST_ENGINE`, which only web rows get). Every row's suite sees its platform as `IDEALYST_TEST_PLATFORM`
   (`web`, `ios`, `android`, `macos`, …).
 - `ios`: a simulator name, `@ iOS <version>` to pin its runtime.
 - `android`: an AVD name, `<hardware profile> @ <API level>`, or

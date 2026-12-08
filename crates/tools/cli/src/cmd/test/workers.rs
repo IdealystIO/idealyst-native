@@ -28,7 +28,7 @@
 //! one report.
 
 use super::{
-    engines, kill_tree, own_group, read_not_applicable, read_test_log, serve_browser_control, suite_env,
+    engines, kill_tree, own_group, read_not_applicable, read_test_log, serve_browser_control, suite_env, tell_relay_runner_control,
     wait_for_web_server, wait_until_ready, BrowserSlot, Outcome, RunResult, Size, TestStatus,
 };
 use anyhow::{Context, Result};
@@ -384,6 +384,10 @@ pub(super) fn run_size(
             }
             if w.control.is_none() {
                 w.control = Some(serve_browser_control(Arc::downgrade(&w.browser))?);
+            }
+            if let Some(control) = w.control {
+                tell_relay_runner_control(w.bridge, control, Some(size.engine))
+                    .with_context(|| format!("worker {}: telling its relay about the runner", w.index))?;
             }
         }
         for w in workers.iter() {

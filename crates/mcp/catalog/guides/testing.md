@@ -258,9 +258,9 @@ app busy for long on purpose.
     differently. A test that only applies on some platforms declares them
     instead (below);
   - viewport: `viewport()` (width, height, breakpoint), `set_viewport(w, h)`
-    on desktop apps (it panics elsewhere; `try_set_viewport` returns why, so
-    a test can skip — web sizes come from the runner's `--viewport`, phones'
-    from the device);
+    on desktop apps and web pages under `idealyst test` (it panics
+    elsewhere; `try_set_viewport` returns why, so a test can skip — a
+    phone's size is the device's);
   - diagnostics: `logs()`, `screenshot()`;
   - anything else: `call(verb, args)`.
 

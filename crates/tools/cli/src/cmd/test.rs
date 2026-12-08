@@ -526,6 +526,26 @@ fn runner_env(control: Option<SocketAddr>, web: bool, engine: engines::Engine, p
     env
 }
 
+/// Tell the run's robot relay at `bridge` where the runner's control
+/// socket is, and on a web row which engine the page runs in, so the relay
+/// forwards to it what the app cannot do itself (`robot_relay::runner`):
+/// a suite through robot-test and an agent through the MCP then reach the
+/// same answerer. Sent before each size's suite, since a size in another
+/// engine swaps the browser behind the same socket.
+pub(super) fn tell_relay_runner_control(
+    bridge: SocketAddr,
+    control: SocketAddr,
+    engine: Option<engines::Engine>,
+) -> Result<()> {
+    let mut client = RobotClient::connect(bridge).with_context(|| format!("connecting to the relay at {bridge}"))?;
+    let mut args = serde_json::json!({ "addr": control.to_string() });
+    if let Some(engine) = engine {
+        args["engine"] = serde_json::json!(engine.name());
+    }
+    client.call("runner_control", args)?;
+    Ok(())
+}
+
 /// The platform a suite run is on: `web`, `ios`, `android`, `macos`, …
 const PLATFORM_ENV: &str = "IDEALYST_TEST_PLATFORM";
 
@@ -1401,6 +1421,14 @@ fn run_launch(ctx: &LaunchCtx, launch: &Launch, results: &mut Vec<RunResult>) ->
             // the default `--web`); an app too old to say is taken at the flag.
             let here = app_platform(addr).unwrap_or_else(|| platform.to_string());
             suite_cmd.envs(runner_env(control, web, size.engine, &here));
+            // An app that self-hosts its bridge (no relay in front) answers
+            // `runner_control` as an unknown verb; the run goes on, and only
+            // what the app can do itself is reachable.
+            if let Some(control) = control {
+                if let Err(e) = tell_relay_runner_control(addr, control, web.then_some(size.engine)) {
+                    note!("the app's bridge did not take the runner's control socket ({e:#}); set_viewport and set_orientation reach only what the app can do itself");
+                }
+            }
             let selection = select_tests(tests, &here, args.filter.as_deref(), &args.suites);
             for (name, on) in &selection.elsewhere {
                 note!("not on {here}: {name} (runs on {})", on.join(", "));

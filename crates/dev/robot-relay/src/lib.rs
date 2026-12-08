@@ -101,6 +101,7 @@ use tungstenite::Message;
 
 pub mod browser;
 pub mod cdp;
+pub mod runner;
 
 pub use browser::Relaunch;
 
@@ -271,6 +272,9 @@ struct Inner {
     cdp_profiles_dir: Option<PathBuf>,
     /// See [`RelayConfig::relaunch`].
     relaunch: Option<Relaunch>,
+    /// The `idealyst test` runner's control socket, once it said
+    /// `runner_control` ([`runner`]).
+    runner: Mutex<Option<runner::RunnerControl>>,
 }
 
 impl Inner {
@@ -436,6 +440,7 @@ pub fn start(config: RelayConfig) -> anyhow::Result<RelayHandle> {
         backgrounded: Mutex::new(std::collections::HashSet::new()),
         cdp_profiles_dir: config.cdp_profiles_dir.clone(),
         relaunch: config.relaunch.clone(),
+        runner: Mutex::new(None),
     });
 
     // App side: accept WS dial-ins.
@@ -649,6 +654,13 @@ fn tcp_session(stream: TcpStream, inner: &Arc<Inner>) {
                 inner.secondary_expected.fetch_add(1, Ordering::SeqCst);
             }
             Ok(json!({ "ok": true }))
+        } else if cmd == "runner_control" {
+            runner::parse(&args).map(|rc| {
+                *inner.runner.lock().unwrap() = rc;
+                json!({ "ok": true })
+            })
+        } else if cmd == "set_viewport" || cmd == "set_orientation" {
+            window_verb(inner, pinned, &cmd, &args, wait)
         } else if cmd == "open_page" {
             let wait = if req.get("timeout_ms").is_none() { browser::LOAD_URL_WAIT } else { wait };
             browser::open_page(inner, pinned, &args, wait)
@@ -692,6 +704,12 @@ fn screenshot(inner: &Arc<Inner>, pinned: Option<u64>, args: &Value, wait: Durat
     if source != "cdp" && source != "auto" {
         return forward(inner, pinned, "screenshot", args, wait);
     }
+    // A Firefox or WebKit page: its driver's capture, from the runner.
+    if let Some(rc) = browser::runner_for_browser_verbs(inner) {
+        return runner::request(rc.addr, "screenshot", &json!({}), wait)
+            .map(|shot| json!({ "ok": shot }))
+            .map_err(|e| format!("screenshot: {e}"));
+    }
     let session = pinned.unwrap_or_else(|| inner.app_session.load(Ordering::SeqCst));
     let nonce = inner.nonces.lock().unwrap().get(&session).cloned();
     let shot = match (&nonce, &inner.cdp_profiles_dir) {
@@ -720,6 +738,44 @@ fn screenshot(inner: &Arc<Inner>, pinned: Option<u64>, args: &Value, wait: Durat
              overlay) or \"dom\""
         )),
         Err(_) => forward(inner, pinned, "screenshot", args, wait),
+    }
+}
+
+/// Serve `set_viewport` / `set_orientation`: the app answers where it can
+/// resize or turn its own window (a desktop window, an iPhone app); where
+/// it refuses, the `idealyst test` runner does, when one said
+/// `runner_control` ([`runner`]) — a web row's browser, a phone or tablet
+/// row's screen. Without a runner the app's refusal stands. A request the
+/// app did not answer (busy, gone) is not retried elsewhere: the caller
+/// asks again.
+fn window_verb(inner: &Arc<Inner>, pinned: Option<u64>, cmd: &str, args: &Value, wait: Duration) -> Result<Value, String> {
+    let resp = forward(inner, pinned, cmd, args, wait)?;
+    let Some(refusal) = resp.get("err").map(|e| e.as_str().map(str::to_string).unwrap_or_else(|| e.to_string()))
+    else {
+        return Ok(resp);
+    };
+    let Some(rc) = inner.runner.lock().unwrap().clone() else { return Ok(resp) };
+    // The size, in whole CSS px: the runner reads integers, and a client
+    // may send `390.0` (robot-test and the MCP take `f64`s).
+    let size = if cmd == "set_orientation" {
+        let orientation = args.get("orientation").and_then(|o| o.as_str()).unwrap_or_default();
+        let viewport =
+            forward(inner, pinned, "get_viewport", &json!({}), wait)?.get("ok").cloned().unwrap_or(Value::Null);
+        runner::turned_size(orientation, &viewport)
+            .ok_or_else(|| format!("{refusal}; and the page's viewport {viewport} has no size to turn to {orientation:?}"))?
+    } else {
+        let side = |k: &str| args.get(k).and_then(|v| v.as_f64()).filter(|v| *v > 0.0).map(|v| v.round() as u32);
+        side("width")
+            .zip(side("height"))
+            .ok_or_else(|| format!("{cmd} needs a positive width and height"))?
+    };
+    let mut runner_args = json!({ "width": size.0, "height": size.1 });
+    if let Some(o) = args.get("orientation") {
+        runner_args["orientation"] = o.clone();
+    }
+    match runner::request(rc.addr, cmd, &runner_args, wait) {
+        Ok(_) => Ok(json!({ "ok": "ok" })),
+        Err(e) => Err(format!("{refusal}; and the test runner could not either: {e}")),
     }
 }
 
@@ -1048,6 +1104,7 @@ mod tests {
                 backgrounded: Mutex::new(std::collections::HashSet::new()),
                 cdp_profiles_dir: None,
                 relaunch: None,
+                runner: Mutex::new(None),
             }),
         };
         // Paths that don't exist: Drop's remove_file is a no-op.
