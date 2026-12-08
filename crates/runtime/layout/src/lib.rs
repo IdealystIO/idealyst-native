@@ -2609,6 +2609,26 @@ impl LayoutTree {
             let _t = PhaseTimer::start("layout_table_levels");
             self.table_levels(root)
         };
+        // Grids whose width comes from outside them (or from the outer table
+        // they follow): the same pinned or not, so re-pinning one needs no
+        // unpinned pass to learn its width.
+        let free: HashSet<NodeId> = levels
+            .iter()
+            .enumerate()
+            .flat_map(|(level, grids)| grids.iter().map(move |&(grid, _)| (level, grid)))
+            .filter(|&(level, grid)| {
+                if level == 0 {
+                    self.width_is_given(grid, root)
+                } else {
+                    self.follows_its_outer_table(grid)
+                }
+            })
+            .map(|(_, grid)| grid)
+            .collect();
+        // A new width for the root moves (nearly) every table's width: lay
+        // out once for them all instead of first with the old columns.
+        let resized = matches!(space.width, AvailableSpace::Definite(w)
+            if self.tables_settled.get(&root).is_some_and(|&(was, _)| was != w));
         // A grid keeps its pinned columns when nothing in it changed and its
         // width can't have: clean, and given from outside (or by the outer
         // table it follows). Only the others are unpinned and measured again.
@@ -2617,21 +2637,19 @@ impl LayoutTree {
         // page must not send every table on it through that.
         let mut stale: HashSet<NodeId> = levels
             .iter()
-            .enumerate()
-            .flat_map(|(level, grids)| grids.iter().map(move |&(grid, _)| (level, grid)))
-            .filter(|&(level, grid)| {
-                !(self.table_widths.contains_key(&grid)
-                    && !self.tree.dirty(grid).unwrap_or(true)
-                    && if level == 0 {
-                        self.width_is_given(grid, root) || self.scroller_keeps(grid, root)
-                    } else {
-                        self.follows_its_outer_table(grid)
-                    })
+            .flatten()
+            .map(|&(grid, _)| grid)
+            .filter(|&grid| {
+                resized
+                    || !(self.table_widths.contains_key(&grid)
+                        && !self.tree.dirty(grid).unwrap_or(true)
+                        && (free.contains(&grid) || self.scroller_keeps(grid, root)))
             })
-            .map(|(_, grid)| grid)
             .collect();
+        let mut laid_out = false;
         if stale.is_empty() {
             self.layout_pass(root, space, measures);
+            laid_out = true;
             stale = levels
                 .iter()
                 .flatten()
@@ -2651,11 +2669,11 @@ impl LayoutTree {
             .filter(|&grid| !stale.contains(&grid) && stale.iter().any(|&s| self.is_under(grid, s)))
             .collect();
         stale.extend(nested);
-        if !self.repin_tables(root, space, measures, &levels, &stale) {
+        if !self.repin_tables(root, space, measures, &levels, &stale, &free, laid_out) {
             // A kept grid's width moved after all (a new viewport together
             // with a changed table): measure every table again.
             let all: HashSet<NodeId> = levels.iter().flatten().map(|&(grid, _)| grid).collect();
-            self.repin_tables(root, space, measures, &levels, &all);
+            self.repin_tables(root, space, measures, &levels, &all, &free, true);
         }
         self.record_table_scrollers(root, &levels);
     }
@@ -2721,6 +2739,13 @@ impl LayoutTree {
     /// Unpin the grids in `stale`, lay `root` out, and pin them again level
     /// by level. Whether every other grid in `levels` kept the width its
     /// columns were pinned for.
+    ///
+    /// A `free` grid's width doesn't depend on its columns, so it stays
+    /// pinned until it is pinned again (unless it sits inside another stale
+    /// grid, which measures it); when no grid needed unpinning and
+    /// the tree was `laid_out` as it stands, that layout already holds every
+    /// width to pin to.
+    #[allow(clippy::too_many_arguments)]
     fn repin_tables(
         &mut self,
         root: NodeId,
@@ -2728,13 +2753,23 @@ impl LayoutTree {
         measures: &mut Measures,
         levels: &[Vec<(NodeId, usize)>],
         stale: &HashSet<NodeId>,
+        free: &HashSet<NodeId>,
+        laid_out: bool,
     ) -> bool {
+        let mut unpinned = false;
         for &(grid, n) in levels.iter().flatten() {
-            if stale.contains(&grid) {
+            // One inside another re-measured table is unpinned all the same:
+            // the outer table measures its cells' max-content, and a pinned
+            // inner table would report its old columns.
+            let inside_stale = || stale.iter().any(|&s| s != grid && self.is_under(grid, s));
+            if stale.contains(&grid) && (!free.contains(&grid) || inside_stale()) {
                 self.unpin_table(grid, n);
+                unpinned = true;
             }
         }
-        self.layout_pass(root, space, measures);
+        if unpinned || !laid_out {
+            self.layout_pass(root, space, measures);
+        }
         for level in levels {
             let mut pinned = false;
             for &(grid, n) in level {
@@ -3309,6 +3344,30 @@ impl LayoutTree {
     /// its own. Walking this from a root visits every registered node
     /// under it, contents nodes included; [`children_of`](Self::children_of)
     /// walks the flat layout tree and never reaches one.
+    /// [`Self::logical_children_of`] without allocating, for walks a backend
+    /// runs over the whole tree on every pass.
+    pub fn for_each_logical_child(&self, node: LayoutNode, mut f: impl FnMut(LayoutNode)) {
+        if let Some(kids) = self.logical_children.get(&node.0) {
+            for &n in kids {
+                f(LayoutNode(n));
+            }
+        }
+    }
+
+    /// [`Self::children_of`] without allocating, for walks a backend runs
+    /// over the whole tree on every pass.
+    pub fn for_each_child(&self, node: LayoutNode, mut f: impl FnMut(LayoutNode)) {
+        if self.contents.contains(&node.0) {
+            self.for_each_logical_child(node, f);
+            return;
+        }
+        for i in 0..self.tree.child_count(node.0) {
+            if let Ok(child) = self.tree.child_at_index(node.0, i) {
+                f(LayoutNode(child));
+            }
+        }
+    }
+
     pub fn logical_children_of(&self, node: LayoutNode) -> Vec<LayoutNode> {
         self.logical_children
             .get(&node.0)
@@ -8424,5 +8483,62 @@ mod tests {
         let mut fresh = page_of_tables(&[[150.0, 90.0], [40.0, 120.0]], StyleRules::default());
         fresh.t.compute(fresh.root, 700.0, 600.0);
         assert_eq!(cell_frames(&t), cell_frames(&fresh));
+    }
+
+    /// The allocation-free walks backends run every pass see exactly the
+    /// children the allocating accessors return, through a contents node.
+    #[test]
+    fn for_each_child_matches_children_of() {
+        let mut t = LayoutTree::new();
+        let root = t.new_node();
+        let a = t.new_node();
+        let anchor = t.new_contents_node();
+        let b = t.new_node();
+        let c = t.new_node();
+        t.add_child(root, a);
+        t.add_child(anchor, b);
+        t.add_child(anchor, c);
+        t.add_child(root, anchor);
+        t.compute(root, 300.0, 300.0);
+        for n in [root, a, anchor, b] {
+            let mut seen = Vec::new();
+            t.for_each_child(n, |c| seen.push(c));
+            assert_eq!(seen, t.children_of(n));
+            let mut logical = Vec::new();
+            t.for_each_logical_child(n, |c| logical.push(c));
+            assert_eq!(logical, t.logical_children_of(n));
+        }
+    }
+
+    /// REGRESSION: at a new width every table laid the whole tree out three
+    /// times: with its old columns, unpinned, and pinned again. A table
+    /// whose width comes from outside needs neither the first nor the
+    /// unpinned one, so a resize costs two passes.
+    #[test]
+    fn regression_a_resize_lays_a_page_of_tables_out_twice() {
+        let widths = [[60.0, 90.0], [40.0, 120.0], [80.0, 30.0]];
+        let mut t = tables(&widths, None);
+        t.t.compute(t.root, 400.0, 600.0);
+        let passes = t.t.taffy_passes;
+        t.t.compute(t.root, 300.0, 600.0);
+        assert_eq!(t.t.taffy_passes, passes + 2);
+        let mut fresh = tables(&widths, None);
+        fresh.t.compute(fresh.root, 300.0, 600.0);
+        assert_eq!(cell_frames(&t), cell_frames(&fresh));
+    }
+
+    /// Nested tables across resizes, narrower and wider, match a fresh tree:
+    /// the inner table is unpinned even though its width comes from the
+    /// outer one, which measures it.
+    #[test]
+    fn nested_tables_follow_resizes() {
+        let mut t = tables(&[[50.0, 0.0], [40.0, 60.0]], Some([30.0, 140.0]));
+        t.t.compute(t.root, 400.0, 600.0);
+        for w in [180.0, 520.0, 260.0] {
+            t.t.compute(t.root, w, 600.0);
+            let mut fresh = tables(&[[50.0, 0.0], [40.0, 60.0]], Some([30.0, 140.0]));
+            fresh.t.compute(fresh.root, w, 600.0);
+            assert_eq!(cell_frames(&t), cell_frames(&fresh), "at {w}");
+        }
     }
 }
