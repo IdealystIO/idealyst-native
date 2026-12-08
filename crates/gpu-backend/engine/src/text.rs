@@ -74,26 +74,145 @@ pub struct RichSpan {
     pub underline: Option<(runtime_shared::UnderlineStyle, Option<[f32; 4]>)>,
 }
 
-/// Family choice for one rich span. First classifiable entry of the
-/// author's font stack wins: generics map to cosmic-text's built-in
-/// roles, a leading named face passes through (cosmic-text falls back
-/// per-glyph if the name isn't loaded).
+/// Family choice for one rich span: a generic role, or a font stack
+/// resolved against the loaded faces at shape time ([`resolve_stack`]).
 #[derive(Clone, Debug)]
 pub enum RichFamily {
     Monospace,
     SansSerif,
     Serif,
-    Named(String),
+    /// A CSS font stack (or one typeface's family name).
+    Stack(String),
 }
 
 impl RichFamily {
-    fn to_glyphon<'a>(&'a self) -> Family<'a> {
+    fn to_glyphon<'a>(&'a self, db: &glyphon::fontdb::Database) -> Family<'a> {
         match self {
             RichFamily::Monospace => Family::Monospace,
             RichFamily::SansSerif => Family::SansSerif,
             RichFamily::Serif => Family::Serif,
-            RichFamily::Named(n) => Family::Name(n.as_str()),
+            RichFamily::Stack(stack) => resolve_stack(stack, db),
         }
+    }
+}
+
+/// The family a CSS font stack resolves to: the first entry that is a
+/// generic (`monospace`, `system-ui`, …) or names a loaded face. With
+/// none, the generic sans-serif.
+///
+/// Not the raw stack as one name: cosmic-text has no face called
+/// "ui-monospace, Menlo, monospace", so its fallback picks whatever face
+/// sorts first at the requested weight, which on a Mac with TeamViewer
+/// installed is the TeamViewer icon font for Medium (letters drawn as
+/// icons).
+pub fn resolve_stack<'a>(stack: &'a str, db: &glyphon::fontdb::Database) -> Family<'a> {
+    for entry in stack.split(',') {
+        let entry = entry.trim().trim_matches('"').trim_matches('\'');
+        if entry.is_empty() {
+            continue;
+        }
+        match entry.to_ascii_lowercase().as_str() {
+            "monospace" | "ui-monospace" => return Family::Monospace,
+            "sans-serif" | "system-ui" | "ui-sans-serif" | "-apple-system" | "blinkmacsystemfont" => {
+                return Family::SansSerif
+            }
+            "serif" | "ui-serif" => return Family::Serif,
+            _ if face_loaded(db, entry) => return Family::Name(entry),
+            _ => {}
+        }
+    }
+    Family::SansSerif
+}
+
+fn face_loaded(db: &glyphon::fontdb::Database, name: &str) -> bool {
+    db.faces().any(|f| f.families.iter().any(|(n, _)| n.eq_ignore_ascii_case(name)))
+}
+
+/// Faces tried, in order, for each generic family. fontdb's own defaults
+/// (Arial, Times New Roman, Courier New) are often not loaded, and a
+/// generic that names no loaded face makes cosmic-text fall back to an
+/// arbitrary face at the requested weight. Inter is bundled, so sans-serif
+/// always resolves.
+const SANS_SERIF_FACES: &[&str] = &[
+    "System Font", ".SF NS", "Segoe UI", "Roboto", "Noto Sans", "Cantarell", "DejaVu Sans",
+    "Helvetica Neue", "Helvetica", "Arial", "Inter",
+];
+const MONOSPACE_FACES: &[&str] = &[
+    "SF Mono", "Menlo", "Monaco", "Cascadia Mono", "Consolas", "DejaVu Sans Mono",
+    "Liberation Mono", "Noto Sans Mono", "Courier New",
+];
+const SERIF_FACES: &[&str] = &[
+    "New York", "Times New Roman", "Times", "Georgia", "DejaVu Serif", "Noto Serif",
+    "Liberation Serif",
+];
+
+/// The weights CSS names, 100 to 900.
+const STANDARD_WEIGHTS: [u16; 9] = [100, 200, 300, 400, 500, 600, 700, 800, 900];
+
+/// Give `family` a face at every standard weight it lacks, per style: an
+/// entry that points at the family's nearest face (same file, same
+/// index), stamped with the missing weight.
+///
+/// cosmic-text uses a family only when it has a face at exactly the
+/// requested weight; otherwise it shapes with whatever face of ANY family
+/// has that weight (an icon font, a Korean face). CSS picks the nearest
+/// weight in the family instead, and this gives cosmic-text that. The
+/// requested weight still reaches the font: cosmic-text sets a variable
+/// face's `wght` axis from it, so the system font (one variable face) and
+/// any other variable family render the true weight, and a static family
+/// renders its nearest design.
+pub fn fill_family_weights(font_system: &mut FontSystem, family: &str) {
+    let faces: Vec<glyphon::fontdb::FaceInfo> = font_system
+        .db()
+        .faces()
+        .filter(|f| f.families.iter().any(|(n, _)| n == family))
+        .cloned()
+        .collect();
+    let mut added = Vec::new();
+    for style in [GStyle::Normal, GStyle::Italic, GStyle::Oblique] {
+        let same_style: Vec<&glyphon::fontdb::FaceInfo> = faces.iter().filter(|f| f.style == style).collect();
+        if same_style.is_empty() {
+            continue;
+        }
+        for w in STANDARD_WEIGHTS {
+            if same_style.iter().any(|f| f.weight.0 == w) {
+                continue;
+            }
+            // Nearest weight; a tie goes heavier from 500 up, lighter below.
+            let nearest = same_style
+                .iter()
+                .min_by_key(|f| (f.weight.0.abs_diff(w), if w >= 500 { u16::MAX - f.weight.0 } else { f.weight.0 }))
+                .expect("non-empty");
+            let mut instance = (*nearest).clone();
+            instance.id = glyphon::fontdb::ID::dummy();
+            instance.weight = glyphon::fontdb::Weight(w);
+            added.push(instance);
+        }
+    }
+    if !added.is_empty() {
+        let db = font_system.db_mut();
+        for instance in added {
+            db.push_face_info(instance);
+        }
+    }
+}
+
+/// Point fontdb's generic families at faces that are loaded: the first of
+/// each candidate list present in `db`. Call once the database holds its
+/// fonts (system scan plus the bundled Inter). A generic with no loaded
+/// candidate keeps fontdb's default.
+pub fn install_generic_families(db: &mut glyphon::fontdb::Database) {
+    let first = |db: &glyphon::fontdb::Database, list: &[&str]| {
+        list.iter().find(|n| face_loaded(db, n)).map(|n| n.to_string())
+    };
+    if let Some(name) = first(db, SANS_SERIF_FACES) {
+        db.set_sans_serif_family(name);
+    }
+    if let Some(name) = first(db, MONOSPACE_FACES) {
+        db.set_monospace_family(name);
+    }
+    if let Some(name) = first(db, SERIF_FACES) {
+        db.set_serif_family(name);
     }
 }
 
@@ -104,11 +223,9 @@ impl RichFamily {
 /// `apply_style`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TextAttrs {
-    /// Family name. `None` falls back to cosmic-text's
-    /// `Family::SansSerif` — used when the author hasn't set
-    /// `font_family` on the stylesheet. `Some(name)` matches by
-    /// the family baked into the loaded font file (via
-    /// `register_asset`).
+    /// The author's `font_family`: a CSS stack, or a typeface's family
+    /// name (loaded via `register_asset`), resolved at shape time by
+    /// [`resolve_stack`]. `None` is the generic sans-serif.
     pub family: Option<String>,
     pub weight: FontWeight,
     pub style: FontStyle,
@@ -122,12 +239,11 @@ pub struct TextAttrs {
 }
 
 impl TextAttrs {
-    /// Construct a glyphon `Attrs` for shaping. The family slot is
-    /// either `Family::Name(...)` (when an explicit family was
-    /// resolved) or the generic `Family::SansSerif` fallback.
-    pub fn to_glyphon<'a>(&'a self) -> Attrs<'a> {
+    /// Construct a glyphon `Attrs` for shaping, the family resolved
+    /// against the faces loaded in `db`.
+    pub fn to_glyphon<'a>(&'a self, db: &glyphon::fontdb::Database) -> Attrs<'a> {
         let family = match &self.family {
-            Some(name) => Family::Name(name.as_str()),
+            Some(stack) => resolve_stack(stack, db),
             None => Family::SansSerif,
         };
         Attrs::new()
@@ -193,6 +309,8 @@ pub struct TextStore {
     /// which is what cosmic-text aligns each line within. See
     /// [`TextStore::sync_text_area_widths`].
     text_areas: HashSet<LayoutNode>,
+    /// Families [`fill_family_weights`] has already run for.
+    weight_filled: HashSet<String>,
 }
 
 impl TextStore {
@@ -200,6 +318,21 @@ impl TextStore {
         Self {
             buffers: HashMap::new(),
             text_areas: HashSet::new(),
+            weight_filled: HashSet::new(),
+        }
+    }
+
+    /// Fill in the standard weights of every family `attrs` and `spans`
+    /// resolve to (once per family), before they shape.
+    fn fill_weights(&mut self, font_system: &mut FontSystem, attrs: &TextAttrs, spans: &[RichSpan]) {
+        let mut names = vec![font_system.db().family_name(&attrs.to_glyphon(font_system.db()).family).to_string()];
+        for f in spans.iter().filter_map(|sp| sp.family.as_ref()) {
+            names.push(font_system.db().family_name(&f.to_glyphon(font_system.db())).to_string());
+        }
+        for name in names {
+            if self.weight_filled.insert(name.clone()) {
+                fill_family_weights(font_system, &name);
+            }
         }
     }
 
@@ -256,12 +389,14 @@ impl TextStore {
         font_size: f32,
     ) {
         let attrs = TextAttrs::default();
+        self.fill_weights(font_system, &attrs, &[]);
         let mut buffer = Buffer::new(font_system, Metrics::new(font_size, font_size * 1.3));
         buffer.set_size(font_system, None, None);
+        let shaped = attrs.to_glyphon(font_system.db());
         buffer.set_text(
             font_system,
             content,
-            &attrs.to_glyphon(),
+            &shaped,
             Shaping::Advanced,
             None,
         );
@@ -292,6 +427,7 @@ impl TextStore {
         font_size: f32,
     ) {
         let attrs = TextAttrs::default();
+        self.fill_weights(font_system, &attrs, &spans);
         let mut buffer = Buffer::new(font_system, Metrics::new(font_size, font_size * 1.3));
         buffer.set_size(font_system, None, None);
         shape_rich(&mut buffer, font_system, &spans, &attrs, font_size);
@@ -338,10 +474,11 @@ impl TextStore {
             // backend, where `set_text_content` drops the run spans.
             entry.rich = None;
             entry.content = content.to_string();
+            let shaped = entry.attrs.to_glyphon(font_system.db());
             entry.buffer.set_text(
                 font_system,
                 content,
-                &entry.attrs.to_glyphon(),
+                &shaped,
                 Shaping::Advanced,
                 None,
             );
@@ -371,6 +508,9 @@ impl TextStore {
     /// re-shape through this without needing to re-issue the
     /// `create_text` content payload.
     pub fn set_attrs(&mut self, font_system: &mut FontSystem, id: LayoutNode, attrs: TextAttrs) {
+        if self.buffers.contains_key(&id) {
+            self.fill_weights(font_system, &attrs, &[]);
+        }
         if let Some(entry) = self.buffers.get_mut(&id) {
             if entry.attrs == attrs {
                 return;
@@ -395,10 +535,11 @@ impl TextStore {
                     );
                     entry.rich = Some(spans);
                 } else {
+                    let shaped = entry.attrs.to_glyphon(font_system.db());
                     entry.buffer.set_text(
                         font_system,
                         &entry.content,
-                        &entry.attrs.to_glyphon(),
+                        &shaped,
                         Shaping::Advanced,
                         None,
                     );
@@ -543,29 +684,26 @@ pub fn resolve_rich_spans(runs: &[runtime_shared::TextRun]) -> Vec<RichSpan> {
 }
 
 impl RichFamily {
-    /// First classifiable entry of the stack wins. `Typeface` custom
-    /// fonts pass their family name through — cosmic-text matches it
-    /// against faces loaded via `register_asset` and falls back
-    /// per-glyph otherwise.
+    /// A stack that opens with a generic is that generic; any other
+    /// stack (and a `Typeface`'s family name) is kept whole and resolved
+    /// against the loaded faces at shape time ([`resolve_stack`]), so a
+    /// named face that isn't installed gives way to the next entry.
     pub fn classify(f: &runtime_shared::FontFamily) -> Option<RichFamily> {
         match f {
             runtime_shared::FontFamily::Typeface(tf) => {
-                Some(RichFamily::Named(tf.family_name.to_string()))
+                Some(RichFamily::Stack(tf.family_name.to_string()))
             }
             runtime_shared::FontFamily::System(stack) => {
-                for entry in stack.split(',') {
-                    let entry = entry.trim().trim_matches('"').trim_matches('\'');
-                    if entry.is_empty() {
-                        continue;
-                    }
-                    return Some(match entry.to_ascii_lowercase().as_str() {
-                        "monospace" | "ui-monospace" => RichFamily::Monospace,
-                        "sans-serif" | "system-ui" | "ui-sans-serif" => RichFamily::SansSerif,
-                        "serif" | "ui-serif" => RichFamily::Serif,
-                        _ => RichFamily::Named(entry.to_string()),
-                    });
-                }
-                None
+                let first = stack
+                    .split(',')
+                    .map(|e| e.trim().trim_matches('"').trim_matches('\''))
+                    .find(|e| !e.is_empty())?;
+                Some(match first.to_ascii_lowercase().as_str() {
+                    "monospace" | "ui-monospace" => RichFamily::Monospace,
+                    "sans-serif" | "system-ui" | "ui-sans-serif" => RichFamily::SansSerif,
+                    "serif" | "ui-serif" => RichFamily::Serif,
+                    _ => RichFamily::Stack(stack.clone()),
+                })
             }
         }
     }
@@ -582,14 +720,14 @@ fn shape_rich(
     base: &TextAttrs,
     base_size: f32,
 ) {
-    let base_attrs = base.to_glyphon();
+    let base_attrs = base.to_glyphon(font_system.db());
     let glyphon_spans: Vec<(&str, Attrs<'_>)> = spans
         .iter()
         .enumerate()
         .map(|(i, sp)| {
-            let mut a = base.to_glyphon().metadata(i);
+            let mut a = base.to_glyphon(font_system.db()).metadata(i);
             if let Some(f) = &sp.family {
-                a = a.family(f.to_glyphon());
+                a = a.family(f.to_glyphon(font_system.db()));
             }
             if let Some(w) = sp.weight {
                 a = a.weight(font_weight_to_glyphon(w));
@@ -818,6 +956,70 @@ mod tests {
         assert_eq!(entry.content, "plain");
     }
 
+    /// The family names of the face the store shapes `text` with under
+    /// `attrs` (create, then the style's `set_attrs`, as `apply_style`
+    /// does).
+    fn shaped_face(fs: &mut FontSystem, attrs: &TextAttrs, text: &str) -> Vec<String> {
+        let mut store = TextStore::new();
+        let id = layout_node();
+        store.create(fs, id, text, 12.0);
+        store.set_attrs(fs, id, attrs.clone());
+        let entry = store.buffers.get(&id).expect("entry");
+        let font = entry.buffer.layout_runs().next().expect("a run").glyphs[0].font_id;
+        fs.db().face(font).expect("face").families.iter().map(|(n, _)| n.clone()).collect()
+    }
+
+    /// The system database plus the bundled Inter, set up as `Host::new`
+    /// does.
+    fn host_font_system() -> FontSystem {
+        let mut fs = FontSystem::new();
+        fs.db_mut().load_font_data(crate::host::DEFAULT_FONT_BYTES.to_vec());
+        install_generic_families(fs.db_mut());
+        fs
+    }
+
+    /// Regression: unstyled and stack-styled text at Medium / SemiBold
+    /// shaped with whatever face sorted first at that weight, because the
+    /// generic sans-serif named a face that isn't loaded (fontdb's Arial)
+    /// and the plain-text path passed the whole CSS stack as one family
+    /// name. On a Mac with TeamViewer installed, Medium text drew every
+    /// letter from the TeamViewer icon font (the docs header's "component
+    /// reference", the stat captions) and SemiBold drew from a Korean
+    /// face. Every weight must land on the face the generic names.
+    #[test]
+    fn regression_wgpu_medium_weight_text_used_an_arbitrary_face() {
+        let mut fs = host_font_system();
+        let sans = fs.db().family_name(&Family::SansSerif).to_string();
+        let mono = fs.db().family_name(&Family::Monospace).to_string();
+        assert!(face_loaded(fs.db(), &sans), "sans-serif names a loaded face: {sans}");
+        for weight in [FontWeight::Normal, FontWeight::Medium, FontWeight::SemiBold, FontWeight::Bold] {
+            let plain = TextAttrs { weight, ..Default::default() };
+            let families = shaped_face(&mut fs, &plain, "Components");
+            assert!(families.contains(&sans), "{weight:?} sans text shaped with {families:?}, not {sans}");
+            if face_loaded(fs.db(), &mono) {
+                let stacked = TextAttrs {
+                    family: Some("ui-monospace, SFMono-Regular, Menlo, monospace".into()),
+                    weight,
+                    ..Default::default()
+                };
+                let families = shaped_face(&mut fs, &stacked, "component reference");
+                assert!(families.contains(&mono), "{weight:?} mono stack shaped with {families:?}, not {mono}");
+            }
+        }
+    }
+
+    /// A stack skips named faces that aren't loaded and stops at the
+    /// first that is, or at a generic.
+    #[test]
+    fn resolve_stack_takes_the_first_loaded_entry() {
+        let fs = host_font_system();
+        let db = fs.db();
+        assert_eq!(resolve_stack("NoSuchFace, Inter, serif", db), Family::Name("Inter"));
+        assert_eq!(resolve_stack("NoSuchFace, monospace, Inter", db), Family::Monospace);
+        assert_eq!(resolve_stack("'NoSuchFace', system-ui", db), Family::SansSerif);
+        assert_eq!(resolve_stack("NoSuchFace", db), Family::SansSerif);
+    }
+
     /// `resolve_rich_spans` maps framework runs into engine spans:
     /// tokenized colors resolve to sRGB, the family stack classifies
     /// via its first entry, sizes flatten to px.
@@ -847,3 +1049,4 @@ mod tests {
         );
     }
 }
+

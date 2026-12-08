@@ -342,6 +342,9 @@ impl Host {
             .borrow_mut()
             .db_mut()
             .load_font_data(DEFAULT_FONT_BYTES.to_vec());
+        // Generic families name loaded faces, or cosmic-text falls back
+        // to an arbitrary face per weight (`text::install_generic_families`).
+        crate::text::install_generic_families(font_system.borrow_mut().db_mut());
         // Pre-build keyboard glyph buffers for the active skin
         // while we have exclusive access to the font system. Cheap
         // (~30 small Buffers); the alternative is mutating the
