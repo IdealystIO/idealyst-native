@@ -5,8 +5,9 @@ The idea-ui docs app (`websites/idea-ui-docs`) was run on the wgpu backend
 wrapper crate `websites/idea-ui-docs-gpu`, at master `c4c5a557f`. This is a
 list of what works, what is wrong, and what is missing, ranked by how much
 each gap blocks everyday use. Nothing was fixed during the review. Gaps 1–3,
-14 and 16 were fixed afterwards (LumiTask #774); each is marked **Fixed**
-with its commit, and the rest still stand.
+14 and 16 were fixed afterwards (LumiTask #774), and 6, 7, 9, 10 and 11
+after them (#775), with parts of 17 and 18; each is marked **Fixed** with
+its commit, and the rest still stand.
 
 ## Bottom line
 
@@ -17,7 +18,9 @@ and an opened dialog can't be closed. On top of that, text fields draw
 nothing and many labels render garbled. The first three items below were in
 the pointer hit-test (`crates/gpu-backend/engine/src/host.rs`). With them
 fixed (#774), the app is clickable: the sidebar navigates, and the command
-palette and Modal open, take clicks, and close on Escape or a backdrop click.
+palette and Modal open, take clicks, and close on Escape or a backdrop click. With the
+text and layout fixes (#775), labels, code samples and tab strips render
+right, and the window reflows on resize. Text fields still draw nothing (4).
 
 ## How it was tested
 
@@ -91,23 +94,18 @@ palette and Modal open, take clicks, and close on Escape or a backdrop click.
    - There is no caret position and no selection.
    - Cmd-A inserts a literal "a"; there is no copy or paste.
    - Tab doesn't move focus.
-6. **Many text runs render with wrong glyphs.** Affected:
-   - small monospace text (token names like `color-background`, the header
-     eyebrow),
-   - control labels: Checkbox, Radio, Switch, Tabs, Link, the Field label,
-     the Table page's section tabs,
-   - the stat captions on Overview.
-
-   Plain body text and headings are fine, and the garbling is the same at
-   2×. A likely common thread (not confirmed) is the letter-spaced
-   Typography kinds, since the GPU text code has no `letter_spacing`
-   support (see 17).
-7. **Button labels are missing or clipped.**
-   - On the Button page, every idea-ui Button is an empty colored pill.
-   - Card actions are also empty; the Toast demo's red button shows only
-     "P".
-   - The Overview hero buttons show only the first word ("Browse", "View").
-     The text node is "Browse components" with a measured width of 152px.
+6. **Fixed** in `4a22098b2`. **Many text runs rendered with wrong glyphs**
+   (small monospace text, control labels, the Overview stat captions). Not
+   letter spacing: the faces were wrong. A CSS font stack went to
+   cosmic-text as one family name, fontdb's generic families pointed at
+   fonts that aren't installed, and the variable system face is registered
+   at weight 400 only, so Medium and SemiBold text fell back to whatever
+   face had that exact weight (an icon font, Apple SD Gothic Neo).
+7. **Fixed** in `bce3d1601`. **Button labels were missing or clipped**
+   ("Browse" of "Browse components"). The renderer drew each text buffer
+   as its last measure left it, and the layout tree answers a width it has
+   seen from its cache without measuring, so a label stayed wrapped at a
+   narrower probe width. Each label is now shaped at its laid-out width.
 
 ### Wrong but usable
 
@@ -115,28 +113,21 @@ palette and Modal open, take clicks, and close on Escape or a backdrop click.
    - Affected: the Select menu, Popover and Menu.
    - The toast with `ToastPlacement::BottomLeft` also appears top-left.
    - The menus do open, and their content looks right.
-9. **Window resize stretches the content instead of reflowing it.**
-   - The macOS window renders a fixed 1280×832 logical canvas, scaled per
-     axis into the window (`host-winit/src/app.rs`, `refresh_viewport`;
-     aspect lock is off on macOS).
-   - So a wider window stretches text horizontally, breakpoints never
-     change, and the sidebar never unpins.
-10. **Crash: any viewport change after a navigation panics.**
-    - Panic text: `LayoutTree::set_style called on already-removed node`.
-    - It comes from the `apply_sheet` style effect: a style effect from the
-      page that was navigated away from outlives the backend's
-      `drop_subtree`.
-    - The home page survives 60 resizes; Typography, Card and Table each
-      panic on the first one, even 10px.
-    - It can't be reached in the window today because of 9, but it is the
-      first thing a reflowing resize would hit.
-11. **Code blocks and horizontal tab strips are laid out wrong.**
-    - Code blocks put each syntax token on its own line, so every code
-      sample in the docs reads as a vertical list of words.
-    - The Tabs strip, and the Table page's section tabs, stack vertically
-      instead of in a row.
-    - Both point at inline/row layout of spans inside those components on
-      this backend.
+9. **Fixed** in `653a716b0`. **Window resize stretched the content.** The
+   host scaled a fixed 1280×832 canvas into the window. A desktop skin
+   (`Painter::fixed_logical_size` false) now follows the window's logical
+   size and the app reflows; simulator skins still scale their device.
+10. **Fixed** in `50f1d0551` and `28be50a4c`. **Any viewport change after a
+    navigation panicked** (`set_style called on already-removed node`).
+    The theme cohort's re-apply created a viewport effect owned by its
+    long-lived driver, which outlived the node it restyled; and the
+    backend freed nodes on detach instead of in `release_subtree`.
+11. **Fixed** in `3d7519213` and `770ae2fb9`. **Tab strips stacked
+    vertically and code blocks put each token on its own line.** Every
+    `if`/`for` region sat under a reactive anchor that was a plain flex
+    item, a column between a row and its children; it is now a layout
+    contents node. Code blocks fell through to codeblock's portable
+    `<pre>`/span handler; its `gpu` feature draws one styled text.
 12. **The Slider doesn't move.** Dragging the thumb or clicking the track
     leaves the value at 50%.
 13. **Hover doesn't open anything.** A Tooltip trigger held under the
@@ -151,13 +142,13 @@ palette and Modal open, take clicks, and close on Escape or a backdrop click.
 17. **Missing text styling.**
     - No `letter_spacing` or `text_transform`: the uppercase eyebrows
       ("Get started", "Foundations") render mixed case.
-    - Gaps between words in medium-weight text are too wide.
-    - Digits get spaced out in some runs ("1 2px", "8 0%").
+    - **Fixed** with 6: gaps between words in medium-weight text were too
+      wide, and digits got spaced out in some runs ("1 2px", "8 0%").
 18. **Spacing and placement.**
     - Sidebar group headers sit tight on the item above them.
-    - The header's page subtitle collides with the "component reference"
-      eyebrow.
-    - The theme switcher sits beside the logo instead of at the right.
+    - **Fixed** with 11: the header's page subtitle collided with the
+      "component reference" eyebrow, and the theme switcher sat beside the
+      logo instead of at the right.
     - The Spacer demo doesn't push its two children apart.
     - Not compared side by side with the AppKit build, so some of this may
       be the app's own desktop layout.
@@ -221,10 +212,9 @@ same time, so treat the numbers as rough.
 - **Then 4 and 15.** Decide whether `NativeSkin` should paint text-field
   contents and spinners, or whether the engine should paint them for every
   skin.
-- **Then 6, 7 and 11** (text shaping and inline layout), which together
-  account for most of the visual wrongness.
-- **Then 9 and 10 together.** Resize needs to reflow, and the stale style
-  effect crash sits right on that path.
+- **Then 6, 7 and 11** (text shaping and inline layout). Done (#775).
+- **Then 9 and 10 together.** Done (#775): resize reflows, and the stale
+  style effect is gone.
 
 ## Running it
 
