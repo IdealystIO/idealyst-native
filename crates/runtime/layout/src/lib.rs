@@ -322,6 +322,9 @@ pub struct LayoutTree {
     /// Taffy passes run, for tests that pin how much work a compute does.
     #[cfg(test)]
     taffy_passes: u32,
+    /// Grids pinned since the tree was made.
+    #[cfg(test)]
+    table_pins: u32,
     /// Set of `NodeId`s that have been freed via [`Self::remove_node`].
     /// Used purely as an assertion source: if anything calls
     /// [`Self::set_style`] / [`Self::set_safe_area_extra`] on a freed
@@ -609,6 +612,8 @@ impl LayoutTree {
             measures: Measures::default(),
             #[cfg(test)]
             taffy_passes: 0,
+            #[cfg(test)]
+            table_pins: 0,
             auto_width: HashSet::new(),
             auto_height: HashSet::new(),
             auto_max_width: HashSet::new(),
@@ -2598,34 +2603,78 @@ impl LayoutTree {
             let _t = PhaseTimer::start("layout_table_levels");
             self.table_levels(root)
         };
-        let kept = levels.iter().enumerate().all(|(level, grids)| {
-            grids.iter().all(|&(grid, _)| {
-                self.table_widths.contains_key(&grid)
+        // A grid keeps its pinned columns when nothing in it changed and its
+        // width can't have: clean, and given from outside (or by the outer
+        // table it follows). Only the others are unpinned and measured again.
+        // Re-pinning a grid rewrites its style and lays each cell out in
+        // isolation, which dirties the whole table, so one changed table on a
+        // page must not send every table on it through that.
+        let mut stale: HashSet<NodeId> = levels
+            .iter()
+            .enumerate()
+            .flat_map(|(level, grids)| grids.iter().map(move |&(grid, _)| (level, grid)))
+            .filter(|&(level, grid)| {
+                !(self.table_widths.contains_key(&grid)
                     && !self.tree.dirty(grid).unwrap_or(true)
                     && if level == 0 {
                         self.width_is_given(grid, root)
                     } else {
                         self.follows_its_outer_table(grid)
-                    }
+                    })
             })
-        });
-        if kept {
+            .map(|(_, grid)| grid)
+            .collect();
+        if stale.is_empty() {
             self.layout_pass(root, space, measures);
-            let same = levels
+            stale = levels
                 .iter()
                 .flatten()
-                .all(|&(grid, _)| self.table_widths.get(&grid) == Some(&self.width_of(grid)));
-            if same {
+                .filter(|&&(grid, _)| self.table_widths.get(&grid) != Some(&self.width_of(grid)))
+                .map(|&(grid, _)| grid)
+                .collect();
+            if stale.is_empty() {
                 return;
             }
         }
+        // A table inside a re-measured one follows its new columns.
+        let nested: Vec<NodeId> = levels
+            .iter()
+            .flatten()
+            .map(|&(grid, _)| grid)
+            .filter(|&grid| !stale.contains(&grid) && stale.iter().any(|&s| self.is_under(grid, s)))
+            .collect();
+        stale.extend(nested);
+        if !self.repin_tables(root, space, measures, &levels, &stale) {
+            // A kept grid's width moved after all (a new viewport together
+            // with a changed table): measure every table again.
+            let all: HashSet<NodeId> = levels.iter().flatten().map(|&(grid, _)| grid).collect();
+            self.repin_tables(root, space, measures, &levels, &all);
+        }
+    }
+
+    /// Unpin the grids in `stale`, lay `root` out, and pin them again level
+    /// by level. Whether every other grid in `levels` kept the width its
+    /// columns were pinned for.
+    fn repin_tables(
+        &mut self,
+        root: NodeId,
+        space: Size<AvailableSpace>,
+        measures: &mut Measures,
+        levels: &[Vec<(NodeId, usize)>],
+        stale: &HashSet<NodeId>,
+    ) -> bool {
         for &(grid, n) in levels.iter().flatten() {
-            self.unpin_table(grid, n);
+            if stale.contains(&grid) {
+                self.unpin_table(grid, n);
+            }
         }
         self.layout_pass(root, space, measures);
         for level in levels {
             let mut pinned = false;
-            for (grid, n) in level {
+            for &(grid, n) in level {
+                if !stale.contains(&grid) {
+                    continue;
+                }
                 let w = self.width_of(grid);
                 self.table_widths.insert(grid, w);
                 pinned |= self.pin_table(grid, n, w, measures);
@@ -2637,6 +2686,11 @@ impl LayoutTree {
                 self.layout_pass(root, space, measures);
             }
         }
+        levels
+            .iter()
+            .flatten()
+            .filter(|(grid, _)| !stale.contains(grid))
+            .all(|&(grid, _)| self.table_widths.get(&grid) == Some(&self.width_of(grid)))
     }
 
     fn width_of(&self, node: NodeId) -> f32 {
@@ -2818,6 +2872,10 @@ impl LayoutTree {
         measures: &mut Measures,
     ) -> bool {
         let _t = PhaseTimer::start("layout_table_pin");
+        #[cfg(test)]
+        {
+            self.table_pins += 1;
+        }
         let children = self.tree.children(grid).unwrap_or_default();
         if children.is_empty() || w <= 0.0 {
             return false;
@@ -7881,5 +7939,143 @@ mod tests {
         assert_eq!((t.frame_of(root).width, t.frame_of(root).height), (300.0, 500.0));
         t.compute(root, 320.0, 480.0);
         assert_eq!((t.frame_of(root).width, t.frame_of(root).height), (320.0, 480.0));
+    }
+
+    /// A column of two-column tables, each cell a text `widths[i]` wide on
+    /// one line; `inner` puts a third table inside the first table's
+    /// second cell.
+    struct Tables {
+        t: LayoutTree,
+        root: LayoutNode,
+        cells: Vec<LayoutNode>,
+        texts: Vec<Rc<std::cell::Cell<f32>>>,
+    }
+
+    fn tables(widths: &[[f32; 2]], inner: Option<[f32; 2]>) -> Tables {
+        use runtime_shared::{DisplayKind, FlexDirection, TrackSize};
+        let mut t = LayoutTree::new();
+        let root = t.new_node();
+        t.set_author_style(
+            root,
+            &StyleRules { flex_direction: Some(FlexDirection::Column), ..Default::default() },
+        );
+        let grid = StyleRules {
+            display: Some(DisplayKind::Grid),
+            grid_template_columns: Some(vec![TrackSize::Auto; 2]),
+            ..Default::default()
+        };
+        let mut cells = Vec::new();
+        let mut texts = Vec::new();
+        let mut leaf = |t: &mut LayoutTree, w: f32| {
+            let n = t.new_node();
+            let text = Rc::new(std::cell::Cell::new(w));
+            let tw = text.clone();
+            t.set_text_measure_fn(
+                n,
+                Rc::new(move |wrap| {
+                    let w = tw.get();
+                    let width = match wrap {
+                        WrapWidth::Definite(x) => x.min(w),
+                        WrapWidth::MinContent => w.min(20.0),
+                        WrapWidth::MaxContent => w,
+                    };
+                    Size { width, height: (w / width.max(1.0)).ceil().max(1.0) * 10.0 }
+                }),
+            );
+            cells.push(n);
+            texts.push(text);
+            n
+        };
+        for (i, pair) in widths.iter().enumerate() {
+            let g = t.new_node();
+            t.set_author_style(g, &grid);
+            t.add_child(root, g);
+            let a = leaf(&mut t, pair[0]);
+            t.add_child(g, a);
+            match (i, inner) {
+                (0, Some(inner)) => {
+                    let ig = t.new_node();
+                    t.set_author_style(ig, &grid);
+                    t.add_child(g, ig);
+                    let b = leaf(&mut t, inner[0]);
+                    let c = leaf(&mut t, inner[1]);
+                    t.add_child(ig, b);
+                    t.add_child(ig, c);
+                }
+                _ => {
+                    let b = leaf(&mut t, pair[1]);
+                    t.add_child(g, b);
+                }
+            }
+        }
+        Tables { t, root, cells, texts }
+    }
+
+    fn cell_frames(t: &Tables) -> Vec<(f32, f32, f32, f32)> {
+        t.cells
+            .iter()
+            .map(|c| {
+                let f = t.t.frame_of(*c);
+                (f.x, f.y, f.width, f.height)
+            })
+            .collect()
+    }
+
+    /// REGRESSION: one table whose content changed re-pinned every table
+    /// laid out from the same root: the docs app's Table page re-measured
+    /// all 14 tables (a full ~45 ms relayout) when a few column cells of
+    /// one changed. Only the changed table is pinned again, and the frames
+    /// match a tree built fresh with the new content.
+    #[test]
+    fn regression_one_changed_table_repins_only_itself() {
+        let widths = [[60.0, 90.0], [40.0, 120.0], [80.0, 30.0]];
+        let mut t = tables(&widths, None);
+        t.t.compute(t.root, 400.0, 600.0);
+        let pins = t.t.table_pins;
+
+        t.texts[3].set(200.0);
+        t.t.mark_dirty(t.cells[3]);
+        t.t.compute(t.root, 400.0, 600.0);
+        assert_eq!(t.t.table_pins, pins + 1, "only the changed table is measured again");
+
+        let mut fresh = tables(&[[60.0, 90.0], [40.0, 200.0], [80.0, 30.0]], None);
+        fresh.t.compute(fresh.root, 400.0, 600.0);
+        assert_eq!(cell_frames(&t), cell_frames(&fresh));
+    }
+
+    /// A changed inner table changes the outer table's column (the outer
+    /// grid is dirty through it), so both are pinned again; a table beside
+    /// them keeps its columns.
+    #[test]
+    fn changed_nested_table_repins_its_outer_table() {
+        let mut t = tables(&[[50.0, 0.0], [40.0, 60.0]], Some([30.0, 40.0]));
+        t.t.compute(t.root, 400.0, 600.0);
+        let pins = t.t.table_pins;
+
+        // cells: outer a, inner b, inner c, beside a, beside b.
+        t.texts[2].set(150.0);
+        t.t.mark_dirty(t.cells[2]);
+        t.t.compute(t.root, 400.0, 600.0);
+        assert_eq!(t.t.table_pins, pins + 2, "the inner and outer tables, not the one beside");
+
+        let mut fresh = tables(&[[50.0, 0.0], [40.0, 60.0]], Some([30.0, 150.0]));
+        fresh.t.compute(fresh.root, 400.0, 600.0);
+        assert_eq!(cell_frames(&t), cell_frames(&fresh));
+    }
+
+    /// A new viewport together with one changed table: the kept tables'
+    /// widths moved too, so every table is measured at the new width.
+    #[test]
+    fn changed_table_with_new_viewport_measures_every_table() {
+        let mut t = tables(&[[60.0, 90.0], [40.0, 120.0]], None);
+        t.t.compute(t.root, 400.0, 600.0);
+
+        t.texts[0].set(100.0);
+        t.t.mark_dirty(t.cells[0]);
+        t.t.compute(t.root, 250.0, 600.0);
+
+        let mut fresh = tables(&[[100.0, 90.0], [40.0, 120.0]], None);
+        fresh.t.compute(fresh.root, 250.0, 600.0);
+        assert_eq!(cell_frames(&t), cell_frames(&fresh));
     }
 }
