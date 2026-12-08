@@ -5,8 +5,9 @@
 //! `jsx!` — deliberately, so this crate proves the `runtime_scene`
 //! registry-dispatch render path against real AppKit independent of the
 //! macro-lowering layer (the sanctioned deviation from CLAUDE.md §9.2:
-//! this crate exists to gate the layer *under* the macro). The tree mirrors
-//! `newcore-web-smoke` — same coverage, second backend.
+//! this crate exists to gate the layer *under* the macro). On web the same
+//! coverage is backend-web's browser suite (`cargo test -p backend-web
+//! --target wasm32-unknown-unknown`).
 //!
 //! Coverage: static + reactive `text`, `button` (event → staged write →
 //! dispatch-site wrapper flush), a two-way `toggle`, a structural Dyn

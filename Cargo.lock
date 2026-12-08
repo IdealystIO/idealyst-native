@@ -2816,7 +2816,6 @@ dependencies = [
  "runtime-shared",
  "runtime-vocabulary",
  "runtime-world",
- "wasm-bindgen",
 ]
 
 [[package]]
@@ -8431,22 +8430,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "newcore-canvas-smoke"
-version = "1.5.2"
-dependencies = [
- "backend-web",
- "canvas",
- "canvas-native",
- "console_error_panic_hook",
- "runtime-scene",
- "runtime-shared",
- "runtime-vocabulary",
- "runtime-world",
- "wasm-bindgen",
- "web-sys",
-]
-
-[[package]]
 name = "newcore-catalog"
 version = "1.5.2"
 dependencies = [
@@ -8494,20 +8477,6 @@ dependencies = [
  "runtime-shared",
  "runtime-vocabulary",
  "runtime-world",
-]
-
-[[package]]
-name = "newcore-web-smoke"
-version = "1.5.2"
-dependencies = [
- "backend-web",
- "console_error_panic_hook",
- "runtime-scene",
- "runtime-shared",
- "runtime-vocabulary",
- "runtime-world",
- "wasm-bindgen",
- "web-sys",
 ]
 
 [[package]]

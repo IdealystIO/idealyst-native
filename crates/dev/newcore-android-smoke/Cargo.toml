@@ -1,6 +1,6 @@
 # newcore-android-smoke — smoke app for the Android backend's boot path
 # (`backend_android::newcore::start`). Builds the same small
-# vocabulary-builder tree as `newcore-macos-smoke` / `newcore-web-smoke`
+# vocabulary-builder tree as `newcore-macos-smoke`
 # (text + button + toggle + a dyn hole + a keyed list + one literal
 # StyleRules) with DIRECT builder calls — no `ui!`/`jsx!` — so it
 # exercises the registry-dispatch render path against real Android Views

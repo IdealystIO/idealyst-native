@@ -154,12 +154,6 @@ members = [
     "crates/dev/scene-parity",
     # Proves `ui!`'s DIRECT and TEMPLATE lowerings build identical scenes.
     "crates/dev/ui-lowering-parity",
-    # Smoke app for backend-web's boot path (`backend_web::newcore`).
-    "crates/dev/newcore-web-smoke",
-    # Smoke app for a scene-registry SDK on the web boot: the canvas SDK
-    # (an author draw closure + reactive repaint through a world effect,
-    # rendered by canvas-native's Canvas2D handler).
-    "crates/dev/newcore-canvas-smoke",
     # Smoke app for backend-macos's boot path.
     "crates/dev/newcore-macos-smoke",
     # Smoke app for backend-ios-mobile's boot path. Staticlib +

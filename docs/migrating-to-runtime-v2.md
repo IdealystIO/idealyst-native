@@ -895,15 +895,16 @@ dual-core era, so author code and docs did not churn. App-side changes:
 | `webview` | web `<iframe>` handler (author callbacks flush); placeholder elsewhere | 🔴 **no native renderer.** A `WKWebView` / `android.webkit.WebView` leg would be a `Registry<IosBackend>` / `Registry<AndroidBackend>` handler returning the platform view, plus a `schedule_flush` wrap on its navigation/message callbacks. `WebView` ui! tag + `WebViewOps` degrade to `UnsupportedOps`. Flattened single-core |
 | `form` | web real `<form>` + children + submit-flush; placeholder+children elsewhere | the placeholder arm realizes the form's CHILDREN into the external node, which IS the passthrough-container behavior native wants — nothing is lost off-web. `Form` tag = manual `BuildElement` (children move out of the props). Flattened single-core |
 | `markdown` | ONE caps-generic semantic-DOM handler for ALL hosts | every caps-complete host (web, SSR, native) mounts the identical semantic tree. There is no single-node `UILabel`+`NSAttributedString` / `TextView`+`Spannable` renderer; one would be a separate concrete registration off the same `MarkdownDoc`. Flattened single-core |
-| `maps` | web OpenStreetMap iframe + REAL iOS `MKMapView`; placeholder elsewhere | both leaves are backend-concrete handlers over the leaf crates' node builders (`maps_web::build_map_iframe`, `maps_ios::build_map_view`); the leaves no longer carry a `register`. Flattened single-core |
+| `maps` | web OpenStreetMap iframe + REAL iOS `MKMapView`; placeholder elsewhere | both leaves are backend-concrete handlers over the leaf crates' node builders (`maps_web::build_map_element`, `maps_ios::build_map_view`); the leaves no longer carry a `register`. Flattened single-core |
 | `toolbar` | REAL macOS `NSToolbar` + Windows Common-Controls + GTK4 HeaderBar; placeholder elsewhere | registration-time type dispatch; every desktop leg wraps clicks with its backend's `newcore::schedule_flush`. `toolbar::flush_pending` is back on Windows. Flattened single-core |
 | `screen-recorder` (`PrivateLayer`) | REAL capture-EXCLUDED windows on iOS / macOS / Android; passthrough container on web + hosts with no exclusion mechanism | `register_scene` type-dispatches to each backend's `create_private_layer_window`; the vacuous `screen_recorder::register` no-op is gone. Flattened single-core |
 | `canvas` | web Canvas2D + REAL iOS/macOS CoreGraphics + Android `android.graphics` (`canvas-native`), GPU vello on every host with the graphics cap (`canvas-vello`), SSR `<canvas>` host (`canvas_core::register_ssr_scene`) | renderers register a `CanvasPrim` handler; `canvas-native` type-dispatches per platform, `canvas-vello` is one generic `register<H: GraphicsOps>`. `canvas_core::ensure_wire_serde` + `register_ssr` are gone with the old External wire-serde registry. Flattened single-core |
 | `graphql`, `sync` | plain `runtime-core` dep, no handlers of their own | `sync` entity types now additionally require `PartialEq` — the world kernel's `Signal<T>` is an equality-guarded slot |
 
-Live evidence: `crates/dev/newcore-canvas-smoke` (repo-root
-`newcore-canvas-smoke.png`) — an author draw closure repainting through
-the SDK's world effect on a real new-core web boot.
+Evidence: canvas-native's browser suite (`native/tests/web_canvas.rs`,
+`cargo test -p canvas-native --target wasm32-unknown-unknown`) — an author
+draw closure repainting through the SDK's world effect on a real web boot,
+read back pixel by pixel.
 
 Two adjacent nuances:
 
