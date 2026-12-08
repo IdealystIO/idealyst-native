@@ -18,6 +18,12 @@ import android.view.View
  * The native trampoline returns a packed response:
  *   bit 0 = consumed
  *   bit 1 = claim
+ *   bit 2 = observe (only when not consumed)
+ *
+ * A `Began` that comes back observed registers this view with
+ * [RustTouchObservers], which hands it the rest of the pointer's events from
+ * the window callback (a view that doesn't take the down never hears them
+ * through the view tree).
  *
  * If any touch in this MotionEvent was consumed, `onTouch` returns
  * `true` and Android won't bubble the event to ancestors. If any
@@ -30,13 +36,15 @@ class RustTouchListener(private val nativePtr: Long) : View.OnTouchListener {
 
     companion object {
         // Mirror `TouchPhase` in runtime-shared (touch/mod.rs).
-        private const val PHASE_BEGAN = 0
-        private const val PHASE_MOVED = 1
-        private const val PHASE_ENDED = 2
-        private const val PHASE_CANCELLED = 3
+        const val PHASE_BEGAN = 0
+        const val PHASE_MOVED = 1
+        const val PHASE_ENDED = 2
+        const val PHASE_CANCELLED = 3
 
-        private const val RESP_CONSUMED = 0x1
-        private const val RESP_CLAIM = 0x2
+        // Mirror `pack_touch_response` in `imp/jni_exports.rs`.
+        const val RESP_CONSUMED = 0x1
+        const val RESP_CLAIM = 0x2
+        const val RESP_OBSERVE = 0x4
     }
 
     private val screenLoc = IntArray(2)
@@ -67,6 +75,7 @@ class RustTouchListener(private val nativePtr: Long) : View.OnTouchListener {
                 val resp = dispatch(event, idx, PHASE_BEGAN, screenX, screenY, density, timestampNs)
                 if (resp and RESP_CONSUMED != 0) anyConsumed = true
                 if (resp and RESP_CLAIM != 0) anyClaim = true
+                if (resp and RESP_OBSERVE != 0) RustTouchObservers.add(event.getPointerId(idx), v, this)
             }
             MotionEvent.ACTION_MOVE -> {
                 for (i in 0 until event.pointerCount) {
@@ -112,16 +121,19 @@ class RustTouchListener(private val nativePtr: Long) : View.OnTouchListener {
         // px → dp (screenX/screenY are already dp).
         val x = event.getX(pointerIndex) / density
         val y = event.getY(pointerIndex) / density
-        return nativeInvokeTouch(
-            nativePtr,
-            id,
-            phase,
-            x, y,
-            x + screenX, y + screenY,
-            timestampNs,
-            event.getPressure(pointerIndex),
-        )
+        return invoke(id, phase, x, y, x + screenX, y + screenY, timestampNs, event.getPressure(pointerIndex))
     }
+
+    /** One touch to the Rust handler, coordinates already in dp. Also how
+     *  [RustTouchObservers] reaches an observer outside `onTouch`. */
+    fun invoke(
+        id: Long,
+        phase: Int,
+        x: Float, y: Float,
+        winX: Float, winY: Float,
+        timestampNs: Long,
+        force: Float,
+    ): Int = nativeInvokeTouch(nativePtr, id, phase, x, y, winX, winY, timestampNs, force)
 
     private external fun nativeInvokeTouch(
         ptr: Long,

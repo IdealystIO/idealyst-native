@@ -99,6 +99,12 @@ mod layout_policy;
 /// half lives in `imp/style.rs`.
 mod transform_transition_policy;
 
+/// The packed `TouchResponse` bits `RustTouchListener.kt` reads (consumed,
+/// claim, observe). Un-gated like `sticky_compute` so its test runs on the
+/// host; the JNI export lives in `imp/jni_exports.rs`.
+#[allow(dead_code)]
+mod touch_response_policy;
+
 /// Dashed / dotted border geometry handed to `RustBorderDrawable.kt`
 /// over JNI (fitted from `runtime_shared::border_dash`), plus the
 /// style wire codes. Un-gated like `sticky_compute` so its tests run

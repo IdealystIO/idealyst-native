@@ -233,7 +233,10 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustPressDownLayout_nativ
 /// ```text
 ///   bit 0 = consumed
 ///   bit 1 = claim
+///   bit 2 = observe (only when not consumed)
 /// ```
+///
+/// See [`pack_response`](crate::touch_response_policy::pack_response).
 ///
 /// # Safety
 ///
@@ -314,14 +317,7 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustTouchListener_nativeI
     if matches!(phase, TouchPhase::Began) {
         runtime_shared::set_active_touch_claim(None);
     }
-    let mut packed: jint = 0;
-    if response.consumed {
-        packed |= 0x1;
-    }
-    if response.claim {
-        packed |= 0x2;
-    }
-    packed
+    crate::touch_response_policy::pack_response(response)
 }
 
 /// Free a leaked `TouchCallback`. Currently unused (the Kotlin

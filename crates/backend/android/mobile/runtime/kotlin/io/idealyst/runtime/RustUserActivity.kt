@@ -93,7 +93,8 @@ object RustUserActivity {
 /**
  * Pass-through `Window.Callback` installed by [RustUserActivity.install]:
  * reports, then delegates to [base] and returns its answer untouched. Touches
- * also feed [RustKeyboardDismiss], which sits here for the same reason.
+ * also feed [RustKeyboardDismiss] and [RustTouchObservers], which sit here for
+ * the same reason.
  */
 internal class RustActivityWindowCallback(
     val base: Window.Callback,
@@ -104,6 +105,12 @@ internal class RustActivityWindowCallback(
         if (event == null) return base.dispatchTouchEvent(event)
         RustUserActivity.onMotion(event)
         RustKeyboardDismiss.beforeDispatch(window, event)
+        // Touch observers hear each event before the views; once one has
+        // taken its pointer over, the views hear nothing more of the gesture.
+        if (RustTouchObservers.beforeDispatch(event) { base.dispatchTouchEvent(it) }) {
+            RustKeyboardDismiss.afterDispatch(event)
+            return true
+        }
         val handled = base.dispatchTouchEvent(event)
         RustKeyboardDismiss.afterDispatch(event)
         return handled
