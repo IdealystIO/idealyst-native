@@ -1,6 +1,6 @@
 [package]
 name = "idea-ui-docs"
-version = "27.0.0"
+version = "28.0.0"
 edition.workspace = true
 license.workspace = true
 description = "Self-referencing documentation app for idea-ui"
