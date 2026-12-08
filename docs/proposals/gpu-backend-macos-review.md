@@ -4,7 +4,9 @@ The idea-ui docs app (`websites/idea-ui-docs`) was run on the wgpu backend
 (`render-wgpu` + `host-winit`, `NativeSkin(MacOs)`) through its existing
 wrapper crate `websites/idea-ui-docs-gpu`, at master `c4c5a557f`. This is a
 list of what works, what is wrong, and what is missing, ranked by how much
-each gap blocks everyday use. Nothing was fixed.
+each gap blocks everyday use. Nothing was fixed during the review. Gaps 1–3,
+14 and 16 were fixed afterwards (LumiTask #774); each is marked **Fixed**
+with its commit, and the rest still stand.
 
 ## Bottom line
 
@@ -12,9 +14,10 @@ The backend draws the whole app, but a user can't use it. All 48 docs pages
 mount without a panic, scroll smoothly, and look close to right. But a mouse
 click on page content hits an invisible layer, links can't be clicked at all,
 and an opened dialog can't be closed. On top of that, text fields draw
-nothing and many labels render garbled. The first three items below are all
-in the pointer hit-test (`crates/gpu-backend/engine/src/host.rs`). Fixing
-them would make the app clickable.
+nothing and many labels render garbled. The first three items below were in
+the pointer hit-test (`crates/gpu-backend/engine/src/host.rs`). With them
+fixed (#774), the app is clickable: the sidebar navigates, and the command
+palette and Modal open, take clicks, and close on Escape or a backdrop click.
 
 ## How it was tested
 
@@ -43,7 +46,9 @@ them would make the app clickable.
 
 ### Blocks use entirely
 
-1. **An invisible scrim catches every click on page content.**
+1. **Fixed** in `82c92f3d8`: the hit-test and touch walk now follow
+   `pointer_events` with CSS inheritance, the native contract.
+   **An invisible scrim catches every click on page content.**
    - The idea-ui-nav `Drawer` keeps its scrim mounted at all times and turns
      it off with `pointer_events: None` (`crates/ui/idea-ui-nav/src/drawer.rs`).
    - The GPU engine never reads `pointer_events`: there is no match for it
@@ -52,13 +57,20 @@ them would make the app clickable.
      paint order, wins every hit-test outside the sidebar.
    - Observed: the theme switcher and the Browse button do nothing until
      the scrim is removed.
-2. **Links can't be clicked.** `NodeKind::Link` is missing from both
-   hit-test lists: the `kind_matches` list in `hit_test_node` (host.rs) and
-   `pick_action`. As a result:
+2. **Fixed** in `d7055ff5d`: a link activates on release, like a
+   release-mode pressable. **Links can't be clicked.** `NodeKind::Link` is
+   missing from both hit-test lists: the `kind_matches` list in
+   `hit_test_node` (host.rs) and `pick_action`. As a result:
    - the sidebar navigation is dead,
    - so are the hero buttons and every idea-ui `Link`,
    - a click on a sidebar item falls through to the scrim.
-3. **Content inside an overlay can't be clicked, and an open overlay can't
+3. **Fixed** in `eed7edc5a` and `5e6840c28`. Input now tries the open
+   overlays first, topmost down, where the overlay pass painted them, and
+   an unclaimed Escape calls the topmost overlay's `on_dismiss`. The second
+   commit makes `Host::remove_child` detach. It was a no-op, so a Modal
+   that animated out was never removed, and once overlays took clicks, the
+   closed palette blocked the page.
+   **Content inside an overlay can't be clicked, and an open overlay can't
    be dismissed.**
    - In the command palette and the Modal, the hit-test never reaches the
      overlay content: items, the search input, and Cancel/Confirm do
@@ -129,12 +141,13 @@ them would make the app clickable.
     leaves the value at 50%.
 13. **Hover doesn't open anything.** A Tooltip trigger held under the
     pointer for 1.5s shows nothing, and HoverCard behaves the same.
-14. **Escape does nothing in any overlay** (Modal, Select, palette). The key
-    is reported unhandled.
+14. **Fixed** with 3 (`eed7edc5a`). **Escape does nothing in any overlay**
+    (Modal, Select, palette). The key is reported unhandled.
 15. **The Spinner is invisible.** `paint_activity_indicator` is a no-op in
     `NativeSkin`, same as 4.
-16. **Stray paint.** After navigating, the closed command palette's search
-    icon and scroll indicator are drawn over the Color page.
+16. **Fixed** with 3 (`5e6840c28`): it was the closed palette, never
+    unmounted. **Stray paint.** After navigating, the closed command
+    palette's search icon and scroll indicator are drawn over the Color page.
 17. **Missing text styling.**
     - No `letter_spacing` or `text_transform`: the uppercase eyebrows
       ("Get started", "Foundations") render mixed case.
@@ -175,7 +188,8 @@ them would make the app clickable.
   icons draw.
 - **Scrolling.** Wheel scrolling works in both the sidebar and the page.
 - **Theme switching.** Light/Dark switching is live.
-- **Pressable-based controls** respond once the scrim is out of the way:
+- **Pressable-based controls** respond (in the review, only once the scrim
+  was out of the way; since #774, directly):
   - Checkbox and Switch toggle.
   - Collapsible expands with its height animation.
   - Tabs switch panels.
@@ -203,12 +217,7 @@ same time, so treat the numbers as rough.
 
 ## Suggested order
 
-- **1–3 first.** These are three small changes in the hit-test:
-  - honor `pointer_events`,
-  - add `Link`,
-  - include overlay roots and the overlay's Escape/backdrop path.
-
-  Together they make the app usable with a mouse.
+- **1–3 first.** Done (#774). The app is usable with a mouse.
 - **Then 4 and 15.** Decide whether `NativeSkin` should paint text-field
   contents and spinners, or whether the engine should paint them for every
   skin.
