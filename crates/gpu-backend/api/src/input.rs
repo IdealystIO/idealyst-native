@@ -66,10 +66,35 @@ pub struct PointerEvent {
 /// scrolls down (reveals what is below), the web `WheelEvent.deltaY`
 /// convention. Scroll events come from a mouse wheel or trackpad, never
 /// from a finger (touch shells feed finger drags as pointer moves).
+///
+/// `phase` is the trackpad gesture phase where the platform reports one
+/// (macOS), else [`ScrollPhase::Unknown`].
 #[derive(Clone, Copy, Debug)]
 pub struct ScrollEvent {
     pub position: (f32, f32),
     pub delta: (f32, f32),
+    pub phase: ScrollPhase,
+}
+
+/// Where a scroll event sits in its trackpad gesture. The render side
+/// uses it to decide when a new gesture starts, so a scroll begun
+/// while the last one is still coasting goes to the scroll view under
+/// the pointer, not to the one that is coasting.
+///
+/// A gesture reports `Started`, `Moved`…, `Ended` while the fingers
+/// are down, and, after a fling, the momentum that follows as another
+/// `Started`, `Moved`…, `Ended`, arriving right after the fingers'
+/// `Ended` (winit merges a platform's touch and momentum phases this
+/// way). A mouse wheel, and every platform that reports no phases,
+/// sends `Unknown`; the render side then ends a gesture after an idle
+/// gap instead.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScrollPhase {
+    #[default]
+    Unknown,
+    Started,
+    Moved,
+    Ended,
 }
 
 /// Keyboard input. `text` is filled when the press produced

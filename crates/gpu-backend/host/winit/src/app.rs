@@ -25,7 +25,7 @@ use std::sync::Arc;
 
 use render_api::{
     DeviceProfile, Key, KeyEvent, KeyModifiers, PointerButton, PointerEvent, PointerId,
-    ScrollEvent,
+    ScrollEvent, ScrollPhase,
 };
 use render_wgpu::newcore::SceneElement;
 use render_wgpu::{install_redraw_hook, Host, Painter, Renderer};
@@ -237,7 +237,9 @@ mod mac {
     }
 }
 use render_wgpu::PointerControl;
-use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event::{
+    DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent,
+};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::window::CursorGrabMode;
 use winit::keyboard::{Key as WKey, KeyCode, NamedKey, PhysicalKey};
@@ -1362,15 +1364,23 @@ impl ApplicationHandler<AppEvent> for App {
                     ElementState::Released => self.host.pointer_up(pe),
                 }
             }
-            WindowEvent::MouseWheel { delta, .. } => {
+            WindowEvent::MouseWheel { delta, phase, .. } => {
                 // Content-logical px, web sign (see `wheel_delta`). The
                 // engine hands it to the app pointer sink as a `Wheel`
                 // first, then (unless claimed) scrolls the scrollview
                 // under the cursor.
                 let (dx, dy) = wheel_delta(delta, self.viewport.logical_per_phys());
+                // winit reports a mouse wheel's events as `Moved`; only a
+                // trackpad (macOS) sends `Started`/`Ended`.
+                let phase = match phase {
+                    TouchPhase::Started => ScrollPhase::Started,
+                    TouchPhase::Moved => ScrollPhase::Moved,
+                    TouchPhase::Ended | TouchPhase::Cancelled => ScrollPhase::Ended,
+                };
                 self.host.scroll(ScrollEvent {
                     position: self.last_pointer,
                     delta: (dx, dy),
+                    phase,
                 });
             }
             WindowEvent::KeyboardInput { event, .. } => {

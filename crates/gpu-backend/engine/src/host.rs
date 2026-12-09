@@ -52,7 +52,7 @@ use crate::node::{
 use crate::painter::Painter;
 use crate::text::TextStore;
 use render_api::EventSink;
-use render_api::{Key, KeyEvent, PointerButton, PointerEvent, PointerId, ScrollEvent};
+use render_api::{Key, KeyEvent, PointerButton, PointerEvent, PointerId, ScrollEvent, ScrollPhase};
 use runtime_shared::pointer_input::{PointerOutcome, PointerPhase};
 
 use crate::app_pointer::{self, PointerControl};
@@ -171,6 +171,8 @@ pub struct Host {
     /// The scroll view the current wheel gesture moves, if one is in
     /// progress. See [`WheelLatch`].
     wheel_latch: Option<WheelLatch>,
+    /// Where the trackpad gesture is. See [`WheelStage`].
+    wheel_stage: WheelStage,
 }
 
 /// One tappable header-bar slot. Pushed during render by
@@ -297,24 +299,46 @@ impl PanGesture {
     }
 }
 
-/// The scroll view a wheel gesture is latched to. Every wheel event
-/// within [`WHEEL_LATCH_IDLE`] of the last goes to it, wherever the
-/// pointer is: content scrolling under a still cursor must not hand
-/// the gesture to the nested scroller that slides beneath it, and a
-/// latched scroller that reaches its end keeps the rest of the
-/// gesture instead of chaining to its parent (the browsers' wheel
-/// latching). A new gesture picks again ([`pick_scroll_target`]).
+/// The scroll view a wheel gesture is latched to. Every event of the
+/// gesture goes to it, wherever the pointer is: content scrolling
+/// under a still cursor must not hand the gesture to the nested
+/// scroller that slides beneath it, and a latched scroller that
+/// reaches its end keeps the rest of the gesture instead of chaining
+/// to its parent (the browsers' wheel latching). A new gesture picks
+/// again ([`pick_scroll_target`]); [`WheelStage`] says when one starts.
 struct WheelLatch {
     scrollview: WgpuNode,
     last: Instant,
 }
 
-/// How long a wheel gesture stays latched after its last event. The
-/// shells report no gesture phases, so an idle gap ends the gesture.
-/// Trackpad and momentum events arrive every frame and a wheel's
-/// notches well inside this, while a deliberate move to another
-/// scroller and a new scroll takes longer.
+/// Where the trackpad gesture feeding the wheel is, read from the
+/// shell's [`ScrollPhase`]s.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum WheelStage {
+    /// No phased gesture in progress: a mouse wheel, a platform that
+    /// reports no phases, or the gap between trackpad gestures. A
+    /// gesture here ends after [`WHEEL_LATCH_IDLE`].
+    Unphased,
+    /// Fingers on the trackpad.
+    Touching,
+    /// Fingers lifted at `at`. A `Started` within [`MOMENTUM_HANDOFF`]
+    /// is the momentum that follows a fling (winit reports its start
+    /// as `Started` too); a later one is fingers going down again.
+    Lifted { at: Instant },
+    /// Momentum after a fling. Fingers going down again end it with a
+    /// fresh `Started`, which starts a new gesture where they are.
+    Coasting,
+}
+
+/// How long a gesture without phases stays latched after its last
+/// event. A wheel's notches arrive well inside this, while a
+/// deliberate move to another scroller and a new scroll takes longer.
 const WHEEL_LATCH_IDLE: Duration = Duration::from_millis(300);
+
+/// How soon after the fingers lift a `Started` counts as the momentum
+/// that follows. AppKit sends momentum's start in the same burst as
+/// the lift; fingers cannot go down again that fast.
+const MOMENTUM_HANDOFF: Duration = Duration::from_millis(100);
 
 /// Offset slack (px) under which a scroller counts as at its edge, so
 /// float residue from clamping never makes a scroller at its end look
@@ -461,6 +485,7 @@ impl Host {
             app_pointer_last: None,
             modifiers: render_api::KeyModifiers::default(),
             wheel_latch: None,
+            wheel_stage: WheelStage::Unphased,
         }
     }
 
@@ -1642,6 +1667,36 @@ impl Host {
     /// natural-scrolling later.
     pub fn scroll(&mut self, ev: ScrollEvent) {
         report_user_activity();
+        let now = Instant::now();
+        // Track the gesture before the app sees the event, so the stage
+        // stays right even while the app claims the wheel.
+        if ev.phase == ScrollPhase::Started {
+            let momentum = matches!(self.wheel_stage,
+                WheelStage::Lifted { at } if now.duration_since(at) <= MOMENTUM_HANDOFF);
+            if momentum {
+                self.wheel_stage = WheelStage::Coasting;
+            } else {
+                // Fingers down: a new gesture, wherever the last one is.
+                self.wheel_stage = WheelStage::Touching;
+                self.wheel_latch = None;
+            }
+        }
+        self.scroll_to_target(&ev, now);
+        if ev.phase == ScrollPhase::Ended {
+            self.wheel_stage = match self.wheel_stage {
+                WheelStage::Touching => WheelStage::Lifted { at: now },
+                _ => {
+                    // Momentum over: the gesture is done.
+                    self.wheel_latch = None;
+                    WheelStage::Unphased
+                }
+            };
+        }
+    }
+
+    /// The scrolling half of [`Self::scroll`]: the app's `Wheel`, then
+    /// the latched (or newly picked) scroll view.
+    fn scroll_to_target(&mut self, ev: &ScrollEvent, now: Instant) {
         // App-level `Wheel` first; `PreventDefault` suppresses the
         // engine's scrollview scrolling (the page-scroll default).
         let wheel = app_pointer::wheel_event(ev.position, ev.delta, self.modifiers);
@@ -1656,11 +1711,17 @@ impl Host {
             (dx, dy) if self.modifiers.shift && dx == 0.0 => (dy, dx),
             d => d,
         };
-        let now = Instant::now();
+        // A phased gesture holds its latch until it ends; one without
+        // phases until it goes idle.
+        let phased = match self.wheel_stage {
+            WheelStage::Touching | WheelStage::Coasting => true,
+            WheelStage::Lifted { at } => now.duration_since(at) <= MOMENTUM_HANDOFF,
+            WheelStage::Unphased => false,
+        };
         let latched = self
             .wheel_latch
             .as_ref()
-            .filter(|l| now.duration_since(l.last) < WHEEL_LATCH_IDLE)
+            .filter(|l| phased || now.duration_since(l.last) < WHEEL_LATCH_IDLE)
             .map(|l| l.scrollview.clone());
         let target = latched.or_else(|| {
             let backend = self.backend.borrow();
@@ -4652,7 +4713,7 @@ mod tests {
         render_api::EventSink::pointer_move(&mut host, mouse(PointerButton::Primary, (15.0, 7.0)));
         render_api::EventSink::pointer_down(&mut host, mouse(PointerButton::Secondary, (15.0, 7.0)));
         render_api::EventSink::pointer_up(&mut host, mouse(PointerButton::Secondary, (15.0, 7.0)));
-        render_api::EventSink::scroll(&mut host, ScrollEvent { position: (15.0, 7.0), delta: (0.0, 24.0) });
+        render_api::EventSink::scroll(&mut host, ScrollEvent { position: (15.0, 7.0), delta: (0.0, 24.0), phase: ScrollPhase::Unknown });
         // A finger: not app-pointer input.
         render_api::EventSink::pointer_down(
             &mut host,
@@ -4792,7 +4853,7 @@ mod tests {
             || {},
         );
         install_pointer_sink(&host, Some(sink));
-        render_api::EventSink::scroll(&mut host, ScrollEvent { position: (0.0, 0.0), delta: (0.0, 1.0) });
+        render_api::EventSink::scroll(&mut host, ScrollEvent { position: (0.0, 0.0), delta: (0.0, 1.0), phase: ScrollPhase::Unknown });
         assert!(ok.get());
         assert!(backend.borrow().pointer_sink.is_none());
     }
@@ -4828,7 +4889,7 @@ mod tests {
         assert_eq!(ticks(&mut |h| EventSink::pointer_down(h, at(PointerButton::Secondary))), 1, "right click");
         assert_eq!(ticks(&mut |h| EventSink::pointer_down(h, touch.clone())), 1, "touch begin");
         assert_eq!(
-            ticks(&mut |h| EventSink::scroll(h, ScrollEvent { position: (5.0, 5.0), delta: (0.0, 3.0) })),
+            ticks(&mut |h| EventSink::scroll(h, ScrollEvent { position: (5.0, 5.0), delta: (0.0, 3.0), phase: ScrollPhase::Unknown })),
             1,
             "wheel"
         );
@@ -4869,7 +4930,7 @@ mod tests {
         );
         assert_eq!((user_activity::count(), log.events.borrow().len()), (1, 1), "claimed press");
         user_activity::reset_for_tests();
-        EventSink::scroll(&mut host, ScrollEvent { position: (1.0, 1.0), delta: (0.0, 1.0) });
+        EventSink::scroll(&mut host, ScrollEvent { position: (1.0, 1.0), delta: (0.0, 1.0), phase: ScrollPhase::Unknown });
         assert_eq!(user_activity::count(), 1, "claimed wheel");
         user_activity::reset_for_tests();
         assert!(
@@ -4935,7 +4996,7 @@ mod tests {
     }
 
     fn wheel(host: &mut Host, delta: (f32, f32)) {
-        host.scroll(ScrollEvent { position: (50.0, 50.0), delta });
+        host.scroll(ScrollEvent { position: (50.0, 50.0), delta, phase: ScrollPhase::Unknown });
     }
 
     /// The scroller's Taffy frame is bounded by its parent on every
@@ -5068,7 +5129,11 @@ mod tests {
     const OVER_HEADER: (f32, f32) = (50.0, 20.0);
 
     fn wheel_at(host: &mut Host, at: (f32, f32), delta: (f32, f32)) {
-        host.scroll(ScrollEvent { position: at, delta });
+        phased_wheel(host, at, delta, ScrollPhase::Unknown);
+    }
+
+    fn phased_wheel(host: &mut Host, at: (f32, f32), delta: (f32, f32), phase: ScrollPhase) {
+        host.scroll(ScrollEvent { position: at, delta, phase });
     }
 
     fn set_offsets(sv: &WgpuNode, to: (f32, f32)) {
@@ -5140,6 +5205,54 @@ mod tests {
         wheel_at(&mut host, OVER_INNER, (0.0, 30.0));
         assert_eq!(offsets(&inner), (0.0, 30.0), "after the idle gap a new gesture picks again");
         assert_eq!(offsets(&outer), (0.0, 40.0));
+    }
+
+    /// Fingers on the trackpad over `at`, then a fling: `Started`,
+    /// `Moved` by `delta`, `Ended`, and the momentum's `Started` (winit
+    /// reports momentum's start that way, right after the lift).
+    fn fling(host: &mut Host, at: (f32, f32), delta: (f32, f32)) {
+        phased_wheel(host, at, (0.0, 0.0), ScrollPhase::Started);
+        phased_wheel(host, at, delta, ScrollPhase::Moved);
+        phased_wheel(host, at, (0.0, 0.0), ScrollPhase::Ended);
+        phased_wheel(host, at, (0.0, 0.0), ScrollPhase::Started);
+    }
+
+    /// Bug: scrolling a table, lifting the fingers and starting again
+    /// outside it moved the table: its momentum events kept the latch
+    /// alive. Fingers going down are a new gesture, picked where they
+    /// are, even while the last one coasts.
+    #[test]
+    fn regression_new_trackpad_gesture_during_momentum_picks_under_the_fingers() {
+        let (mut host, outer, inner) =
+            host_with_nested_scrollers(runtime_shared::ScrollAxis::Vertical, (100.0, 300.0));
+        fling(&mut host, OVER_INNER, (0.0, 30.0));
+        phased_wheel(&mut host, OVER_INNER, (0.0, 20.0), ScrollPhase::Moved);
+        assert_eq!(offsets(&inner), (0.0, 50.0), "the momentum moves the table");
+
+        // Fingers down again over the header, momentum still running.
+        phased_wheel(&mut host, OVER_HEADER, (0.0, 0.0), ScrollPhase::Started);
+        phased_wheel(&mut host, OVER_HEADER, (0.0, 25.0), ScrollPhase::Moved);
+        assert_eq!(offsets(&inner), (0.0, 50.0), "the table lets go");
+        assert_eq!(offsets(&outer), (0.0, 25.0), "the page under the fingers scrolls");
+    }
+
+    /// The momentum after a fling stays with the scroller the fingers
+    /// moved, whatever slides under the cursor, and a trackpad gesture
+    /// stays latched however long the fingers rest.
+    #[test]
+    fn trackpad_gesture_and_its_momentum_stay_latched() {
+        let (mut host, outer, inner) =
+            host_with_nested_scrollers(runtime_shared::ScrollAxis::Vertical, (100.0, 300.0));
+        phased_wheel(&mut host, OVER_HEADER, (0.0, 0.0), ScrollPhase::Started);
+        phased_wheel(&mut host, OVER_HEADER, (0.0, 10.0), ScrollPhase::Moved);
+        std::thread::sleep(WHEEL_LATCH_IDLE);
+        phased_wheel(&mut host, OVER_INNER, (0.0, 10.0), ScrollPhase::Moved);
+        assert_eq!(offsets(&outer), (0.0, 20.0), "resting fingers keep the gesture");
+        phased_wheel(&mut host, OVER_INNER, (0.0, 0.0), ScrollPhase::Ended);
+        phased_wheel(&mut host, OVER_INNER, (0.0, 0.0), ScrollPhase::Started);
+        phased_wheel(&mut host, OVER_INNER, (0.0, 15.0), ScrollPhase::Moved);
+        assert_eq!(offsets(&outer), (0.0, 35.0), "the momentum stays with the page");
+        assert_eq!(offsets(&inner), (0.0, 0.0));
     }
 
     /// A latched scroller that reaches its end keeps the rest of the

@@ -267,6 +267,7 @@ docs! {
             pub struct ScrollEvent {
                 pub position: (f32, f32),
                 pub delta: (f32, f32),
+                pub phase: ScrollPhase, // Unknown | Started | Moved | Ended
             }
         "##),
         p("One event for both mouse wheels and trackpad two-finger \
@@ -279,6 +280,12 @@ docs! {
           " scrolls content up (reveals content below). The winit shell \
            inverts winit's native sign to match this; other shells \
            should normalize the same way."),
+        p(code("phase"), " is the trackpad gesture phase where the \
+           platform reports one (winit passes macOS's through), else ",
+          code("Unknown"), ". The render side starts a new gesture on a \
+           fingers-down ", code("Started"), ", so a scroll begun while \
+           the last one coasts goes to the scroll view under the \
+           pointer; without phases it ends a gesture after an idle gap."),
     },
 
     section(heading = "DeviceProfile and Painter") {

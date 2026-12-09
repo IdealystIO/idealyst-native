@@ -8,7 +8,7 @@ use std::rc::Rc;
 use runtime_shared::driver::{render_loop, RenderLoop};
 use runtime_shared::primitives::graphics::GraphicsSurface;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use render_api::{DeviceProfile, PointerButton, PointerEvent, PointerId, ScrollEvent};
+use render_api::{DeviceProfile, PointerButton, PointerEvent, PointerId, ScrollEvent, ScrollPhase};
 use render_wgpu::{Host, Renderer, Painter};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
@@ -705,7 +705,8 @@ fn wheel_listener(
             -(ev.delta_x() as f32) * scale_x,
             -(ev.delta_y() as f32) * scale_y,
         );
-        inner.host.scroll(ScrollEvent { position: pos, delta });
+        // `WheelEvent` carries no gesture phase.
+        inner.host.scroll(ScrollEvent { position: pos, delta, phase: ScrollPhase::Unknown });
     });
     let _ = target
         .add_event_listener_with_callback("wheel", closure.as_ref().unchecked_ref());

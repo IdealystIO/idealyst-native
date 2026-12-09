@@ -31,6 +31,11 @@ releases.
   idle for 300 ms or the drag ends. Scrolling a page no longer stops when a code block or table
   slides under the cursor, and a vertical wheel over a horizontal scroller scrolls the page
   instead of the scroller. Shift turns a vertical wheel horizontal on every platform.
+  A trackpad gesture follows its phases (`render-api` major: `ScrollEvent` has a `phase`, a
+  `ScrollPhase`, which the winit shell fills from macOS and the web shell leaves `Unknown`):
+  the fingers going down start a new gesture where they are, even while the last one is still
+  coasting, and the momentum after a fling stays with the scroll view the fingers moved. A
+  shell that builds `ScrollEvent` must set `phase`.
 
 - **Context follows the tree** (`runtime-world` and `runtime-scene` minor, `runtime-vocabulary`
   and `remote-host` patch). A `provide` made while a tree builds is visible to what is built

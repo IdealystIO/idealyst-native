@@ -52,7 +52,7 @@ pub mod input;
 pub mod profile;
 
 pub use input::{
-    Key, KeyEvent, KeyModifiers, PointerButton, PointerEvent, PointerId, ScrollEvent,
+    Key, KeyEvent, KeyModifiers, PointerButton, PointerEvent, PointerId, ScrollEvent, ScrollPhase,
 };
 pub use profile::DeviceProfile;
 
