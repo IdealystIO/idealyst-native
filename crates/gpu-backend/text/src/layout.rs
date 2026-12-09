@@ -256,6 +256,11 @@ pub struct GlyphKey {
     /// Horizontal subpixel position, quarters of a pixel (0-3).
     pub x_bin: u8,
     pub synthetic_italic: bool,
+    /// The text is light (drawn on a dark background), which macOS font
+    /// smoothing thickens more than dark text (the rasterizer's
+    /// `stem_darkening`). [`LayoutGlyph::physical`]
+    /// leaves it `false`; the drawing code sets it from the glyph's color.
+    pub light_text: bool,
 }
 
 /// Where a glyph lands on a surface, in physical px.
@@ -290,6 +295,7 @@ impl LayoutGlyph {
                 size_bits: (self.font_size * scale).to_bits(),
                 x_bin,
                 synthetic_italic: self.synthetic_italic,
+                light_text: false,
             },
             x,
             y,

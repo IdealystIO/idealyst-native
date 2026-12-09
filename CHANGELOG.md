@@ -4641,6 +4641,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   was hovered, pressed or sent `on_touch` (the docs sidebar, whose items are followed by a
   reactive section). Only an anchor's descendants claim a point now.
 
+- **GPU text on a 1x display is as heavy as a browser's** (`render-text` minor, `render-wgpu`
+  patch). Text on a non-Retina monitor looked thin and soft next to the same app in a browser.
+  Core Text's font smoothing grows every outline slightly, light text on dark about twice as much
+  as dark text on light; the GPU drew the bare outline. Glyph outlines are now grown by Core
+  Text's amounts (the factors WebRender and Pathfinder use), keyed on whether the text is light,
+  which brings the ink within 7% of Chrome's at 1x and 2x in both polarities. `GlyphKey` has a
+  new `light_text` field.
+
 - **GPU edges are crisp on a Retina screen** (`render-wgpu` patch). Rect, border and clip edges
   were antialiased over one point, which is two device pixels at 2x, so an edge lying on a pixel
   boundary still left its outer device row and column a quarter uncovered (a red box's edge

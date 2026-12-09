@@ -1261,3 +1261,61 @@ fn regression_gpu_clip_edges_blended_a_quarter_on_a_2x_surface() {
     });
     assert_crisp_box(&shot.capture_rgba(), w);
 }
+
+// ---------------------------------------------------------------------------
+// 1x displays: macOS font smoothing and soft rotated edges
+// ---------------------------------------------------------------------------
+
+/// A 14 pt line, `fg` on `bg`, at 1x.
+fn line_on(bg: &'static str, fg: &'static str) -> Element {
+    runtime_vocabulary::view()
+        .style(StyleRules {
+            width: Some(Tokenized::Literal(Length::Percent(100.0))),
+            height: Some(Tokenized::Literal(Length::Percent(100.0))),
+            background: Some(Tokenized::Literal(Color(bg.to_string()))),
+            padding_top: px_of(8.0),
+            padding_left: px_of(8.0),
+            ..Default::default()
+        })
+        .child(
+            runtime_vocabulary::builders::text()
+                .content("The GPU-host worker has started bumping ade")
+                .style(StyleRules {
+                    color: Some(Tokenized::Literal(Color(fg.to_string()))),
+                    font_size: Some(Tokenized::Literal(Length::Px(14.0))),
+                    ..Default::default()
+                })
+                .build(),
+        )
+        .build()
+}
+
+/// Total coverage of `fg` over `bg` (red channel), in pixels.
+fn ink(rgba: &[u8], bg: u8, fg: u8) -> f32 {
+    rgba.chunks(4)
+        .map(|p| (p[0] as f32 - bg as f32).abs() / (fg as f32 - bg as f32).abs())
+        .sum()
+}
+
+/// Bug: text on a 1x display looked thinner and softer than a browser's
+/// on the same screen. Core Text's font smoothing thickens stems, light
+/// text on dark more than dark text on light; the GPU drew the bare
+/// outline, so both came out equally thin. Light text must now carry
+/// clearly more ink than dark text of the same line.
+#[test]
+fn regression_gpu_text_lacked_macos_font_smoothing_at_1x() {
+    let (w, h) = (360u32, 32u32);
+    let measure = |bg: &'static str, fg: &'static str, b: u8, f: u8| {
+        let mut shot = try_screenshotter(w, h)?;
+        let _app = render_wgpu::newcore::start(shot.backend(), |_| {}, move || line_on(bg, fg));
+        Some(ink(&shot.capture_rgba(), b, f))
+    };
+    let Some(light) = measure("#1e1e1e", "#e6e6e6", 0x1e, 0xe6) else {
+        return;
+    };
+    let dark = measure("#ffffff", "#1a1a1a", 0xff, 0x1a).unwrap();
+    assert!(
+        light > dark * 1.08,
+        "light text on dark must be smoothed heavier than dark on light: {light} vs {dark}"
+    );
+}

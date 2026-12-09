@@ -423,11 +423,12 @@ impl TextCtx {
                     continue;
                 }
                 for glyph in run.glyphs {
-                    let phys = glyph.physical((left, top), run.line_y, scale);
+                    let color = glyph.color_opt.map_or(default_color, |c| c.0);
+                    let mut phys = glyph.physical((left, top), run.line_y, scale);
+                    phys.key.light_text = is_light(color);
                     let Some(cell) = self.cell(fs, device, queue, phys.key, rebind)? else {
                         continue;
                     };
-                    let color = glyph.color_opt.map_or(default_color, |c| c.0);
                     if let Some(inst) =
                         clip_quad(phys.x + cell.left, phys.y - cell.top, &cell, &b, color)
                     {
@@ -443,6 +444,13 @@ impl TextCtx {
 
 /// The text's atlas filled at the device's texture limit.
 struct AtlasFull;
+
+/// Whether a packed text color is lighter than mid-gray (sRGB luma),
+/// the split macOS font smoothing makes: light text is thickened more.
+fn is_light(argb: u32) -> bool {
+    let ch = |shift: u32| ((argb >> shift) & 0xff) as f32 / 255.0;
+    0.2126 * ch(16) + 0.7152 * ch(8) + 0.0722 * ch(0) > 0.5
+}
 
 fn pack(c: [f32; 4]) -> u32 {
     let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u32;

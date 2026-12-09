@@ -78,7 +78,35 @@ pub fn render_glyph(fs: &mut FontSystem, key: GlyphKey) -> Option<GlyphImage> {
             &mut path,
         )
         .ok()?;
+    let (ax, ay) = stem_darkening(size, key.light_text);
+    path.dilate(ax, ay);
     Some(path.into_mask())
+}
+
+/// How far each side of a stem grows, in device px, for a glyph of
+/// `size` device px: `(horizontal, vertical)`. `light_text` is text
+/// lighter than mid-gray.
+///
+/// macOS text is font-smoothed: Core Text grows every outline a little
+/// before filling it, so its stems are wider than the bare outline and
+/// a browser on macOS draws text visibly heavier than an unhinted
+/// coverage raster of the same outline (measured against Chrome: about
+/// 18% more ink for dark text on white, 45% for light text on dark, at
+/// 1x). It matters most at 1x, where a stem is only one or two pixels
+/// wide. The factors are the ones WebRender and Pathfinder use to match
+/// Core Text: proportional to the size, capped at 0.3 px, a quarter
+/// more vertically than horizontally. They match light text; dark text
+/// grows half as much (Chrome's ink, at 1x and 2x).
+pub fn stem_darkening(size: f32, light_text: bool) -> (f32, f32) {
+    const FACTOR_X: f32 = 0.0121;
+    const FACTOR_Y: f32 = FACTOR_X * 1.25;
+    const MAX: f32 = 0.3;
+    const DARK_TEXT_SHARE: f32 = 0.5;
+    let share = if light_text { 1.0 } else { DARK_TEXT_SHARE };
+    (
+        (size * FACTOR_X).min(MAX) * share,
+        (size * FACTOR_Y).min(MAX) * share,
+    )
 }
 
 /// Maps outline coordinates (y up, px) to image space (y down) before
@@ -145,6 +173,52 @@ impl PathCollector {
         b
     }
 
+    /// Grow the ink by `ax` px on each left and right side and `ay` px on
+    /// each top and bottom side: every point, control points included,
+    /// moves away from the ink along its corner's bisector, far enough
+    /// that both edges meeting there shift by the amount.
+    ///
+    /// Ink is on the same side of every contour (the outer contours and
+    /// the holes wind oppositely), so the sign of the whole path's area
+    /// says which side that is.
+    pub fn dilate(&mut self, ax: f32, ay: f32) {
+        if ax <= 0.0 && ay <= 0.0 {
+            return;
+        }
+        let contours = split_contours(&self.els);
+        let area: f32 = contours.iter().map(|c| shoelace(&c.points)).sum();
+        if area == 0.0 {
+            return;
+        }
+        // The normal pointing away from the ink, for a unit direction.
+        let side = area.signum();
+        let outward = |(dx, dy): (f32, f32)| (side * dy, -side * dx);
+        let mut out = Vec::with_capacity(self.els.len());
+        for c in contours {
+            let n = c.points.len();
+            let moved: Vec<(f32, f32)> = (0..n)
+                .map(|i| {
+                    let p = c.points[i];
+                    let (Some(prev), Some(next)) = (
+                        distinct_neighbour(&c.points, i, n - 1),
+                        distinct_neighbour(&c.points, i, 1),
+                    ) else {
+                        return p;
+                    };
+                    let n0 = outward(unit((p.0 - prev.0, p.1 - prev.1)));
+                    let n1 = outward(unit((next.0 - p.0, next.1 - p.1)));
+                    // The miter: offsetting both edges by 1 moves the corner
+                    // by (n0 + n1) / (1 + n0·n1). Floor the divisor so a
+                    // hairpin turn doesn't throw the point far away.
+                    let k = 1.0 / (1.0 + n0.0 * n1.0 + n0.1 * n1.1).max(0.25);
+                    (p.0 + (n0.0 + n1.0) * k * ax, p.1 + (n0.1 + n1.1) * k * ay)
+                })
+                .collect();
+            c.rebuild(&moved, &mut out);
+        }
+        self.els = out;
+    }
+
     /// The coverage mask of the path, its image placed on whole pixels.
     pub fn into_mask(self) -> GlyphImage {
         let Some((x0, y0, x1, y1)) = self.bounds() else {
@@ -202,6 +276,109 @@ impl OutlinePen for PathCollector {
     fn close(&mut self) {
         self.els.push(PathEl::Close);
     }
+}
+
+/// One contour of a path, flattened to its points (control points
+/// included) with the element shapes kept to rebuild it.
+struct Contour {
+    points: Vec<(f32, f32)>,
+    /// Each element after the move: how many points it takes, and its kind.
+    shape: Vec<PathEl>,
+    closed: bool,
+}
+
+impl Contour {
+    /// Push this contour's elements, with `pts` in place of its points.
+    fn rebuild(&self, pts: &[(f32, f32)], out: &mut Vec<PathEl>) {
+        let mut i = 0;
+        let mut take = || {
+            let p = pts[i];
+            i += 1;
+            p
+        };
+        let (x, y) = take();
+        out.push(PathEl::Move(x, y));
+        for el in &self.shape {
+            out.push(match el {
+                PathEl::Line(..) => {
+                    let (x, y) = take();
+                    PathEl::Line(x, y)
+                }
+                PathEl::Quad(..) => {
+                    let (a, b) = take();
+                    let (x, y) = take();
+                    PathEl::Quad(a, b, x, y)
+                }
+                PathEl::Cubic(..) => {
+                    let (a, b) = take();
+                    let (c, d) = take();
+                    let (x, y) = take();
+                    PathEl::Cubic(a, b, c, d, x, y)
+                }
+                PathEl::Move(..) | PathEl::Close => continue,
+            });
+        }
+        if self.closed {
+            out.push(PathEl::Close);
+        }
+    }
+}
+
+fn split_contours(els: &[PathEl]) -> Vec<Contour> {
+    let mut out: Vec<Contour> = Vec::new();
+    for el in els {
+        match *el {
+            PathEl::Move(x, y) => out.push(Contour {
+                points: vec![(x, y)],
+                shape: Vec::new(),
+                closed: false,
+            }),
+            PathEl::Close => {
+                if let Some(c) = out.last_mut() {
+                    c.closed = true;
+                }
+            }
+            _ => {
+                let Some(c) = out.last_mut() else { continue };
+                match *el {
+                    PathEl::Line(x, y) => c.points.push((x, y)),
+                    PathEl::Quad(a, b, x, y) => c.points.extend([(a, b), (x, y)]),
+                    PathEl::Cubic(a, b, cx, cy, x, y) => {
+                        c.points.extend([(a, b), (cx, cy), (x, y)])
+                    }
+                    _ => unreachable!(),
+                }
+                c.shape.push(*el);
+            }
+        }
+    }
+    out
+}
+
+/// Twice the signed area of a closed polygon.
+fn shoelace(pts: &[(f32, f32)]) -> f32 {
+    let n = pts.len();
+    (0..n)
+        .map(|i| {
+            let (a, b) = (pts[i], pts[(i + 1) % n]);
+            a.0 * b.1 - b.0 * a.1
+        })
+        .sum()
+}
+
+/// The nearest point to `pts[i]`, stepping by `step` (1 forward, n - 1
+/// back) around the closed contour, that isn't at the same place.
+fn distinct_neighbour(pts: &[(f32, f32)], i: usize, step: usize) -> Option<(f32, f32)> {
+    let n = pts.len();
+    let p = pts[i];
+    (1..n)
+        .map(|k| pts[(i + k * step) % n])
+        .find(|q| (q.0 - p.0).abs() > 1e-4 || (q.1 - p.1).abs() > 1e-4)
+}
+
+fn unit((x, y): (f32, f32)) -> (f32, f32) {
+    let l = (x * x + y * y).sqrt();
+    (x / l, y / l)
 }
 
 /// Signed-area coverage accumulation over a `w` x `h` image.
@@ -553,6 +730,58 @@ mod tests {
             (c[1] - 0.5).abs() < 1e-5 && (c[2] - 0.5).abs() < 1e-5,
             "{c:?}"
         );
+    }
+
+    fn square(x0: f32, y0: f32, x1: f32, y1: f32, clockwise: bool) -> Vec<PathEl> {
+        let mut pts = vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1)];
+        if !clockwise {
+            pts.reverse();
+        }
+        let mut els = vec![PathEl::Move(pts[0].0, pts[0].1)];
+        els.extend(pts[1..].iter().map(|p| PathEl::Line(p.0, p.1)));
+        els.push(PathEl::Close);
+        els
+    }
+
+    fn area(els: Vec<PathEl>, w: usize, h: usize) -> f32 {
+        let mut r = Rasterizer::new(w, h);
+        r.fill_path(&els, 0.0, 0.0);
+        r.coverage().iter().sum()
+    }
+
+    fn dilated(els: Vec<PathEl>, ax: f32, ay: f32) -> Vec<PathEl> {
+        let mut p = PathCollector { t: PenTransform { scale: 1.0, dx: 0.0, skew: 0.0 }, els };
+        p.dilate(ax, ay);
+        p.els
+    }
+
+    /// Dilating grows each side by its own amount, whichever way the
+    /// contour winds.
+    #[test]
+    fn dilate_grows_each_side_by_the_amount() {
+        for clockwise in [true, false] {
+            let a = area(dilated(square(2.0, 2.0, 6.0, 6.0, clockwise), 0.25, 0.5), 8, 8);
+            assert!((a - 4.5 * 5.0).abs() < 1e-3, "clockwise {clockwise}: area {a}");
+        }
+    }
+
+    /// A hole shrinks: the ink around it grows into it.
+    #[test]
+    fn dilate_shrinks_holes() {
+        let mut ring = square(1.0, 1.0, 9.0, 9.0, true);
+        ring.extend(square(3.0, 3.0, 7.0, 7.0, false));
+        let a = area(dilated(ring, 0.5, 0.5), 10, 10);
+        assert!((a - (9.0 * 9.0 - 3.0 * 3.0)).abs() < 1e-3, "area {a}");
+    }
+
+    /// Light text is smoothed more than dark, both scale with size up to
+    /// a cap, and vertical stems grow more than horizontal ones.
+    #[test]
+    fn stem_darkening_follows_core_text() {
+        let (lx, ly) = stem_darkening(14.0, true);
+        let (dx, dy) = stem_darkening(14.0, false);
+        assert!(lx > dx && ly > dy && ly > lx, "{lx} {ly} {dx} {dy}");
+        assert_eq!(stem_darkening(200.0, true), (0.3, 0.3));
     }
 
     /// A diagonal edge covers half of each pixel it halves.
