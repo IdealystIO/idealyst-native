@@ -4566,6 +4566,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **The GPU backend draws a frame in one pass and one submit** (`render-wgpu` patch). It used to
+  start a render pass and a queue submit, each with its own buffer upload, wherever a rect was
+  drawn after text, which on a docs page is hundreds of times a frame: 15–20 ms of main-thread
+  time on every frame, idle ones included, in the size-optimized build. Each pipeline now
+  uploads the frame's instances once and the pass draws them as ranges, in the same order, so
+  output is pixel-identical and a frame costs about 2 ms of CPU.
+
 - **An `Autocomplete`'s phone sheet shows its `header` and `footer` slots** (`idea-ui` patch;
   #785). Below `Sm` the sheet built only its search and rows, so a footer action such as
   "New contact" was gone on phones. The header now sits under the sheet's search and the footer

@@ -302,14 +302,16 @@ impl RectPipeline {
         }
     }
 
-    /// Upload `instances` and the current viewport size, then encode
-    /// the draw. Caller is responsible for the render pass's color
-    /// attachment + clear.
-    pub fn render<'a>(
-        &'a mut self,
+    /// Upload the frame's `instances` (every layer's rects, in draw
+    /// order) and the viewport size, once per frame; [`Self::draw`] then
+    /// draws ranges of them. One upload per frame lets every batch share
+    /// one pass and one submit: a queue applies all its buffer writes
+    /// before the submit's commands run, so a second upload to the same
+    /// buffer within a submit would replace the first batch's rects.
+    pub fn upload(
+        &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        pass: &mut wgpu::RenderPass<'a>,
         viewport: [f32; 2],
         instances: &[Instance],
     ) {
@@ -342,11 +344,17 @@ impl RectPipeline {
             }),
         );
         queue.write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(instances));
+    }
 
+    /// Draw the uploaded instances in `range`.
+    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, range: std::ops::Range<u32>) {
+        if range.is_empty() {
+            return;
+        }
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.bind_group, &[]);
         pass.set_vertex_buffer(0, self.instance_buffer.slice(..));
-        pass.draw(0..6, 0..instances.len() as u32);
+        pass.draw(0..6, range);
     }
 }
 

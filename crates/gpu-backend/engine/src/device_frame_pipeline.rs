@@ -105,19 +105,9 @@ impl DeviceFramePipeline {
         }
     }
 
-    /// Paint the device frame for one frame. Call inside an
-    /// active render pass — the caller controls z-order via
-    /// where in the pass sequence this runs.
-    pub fn render(
-        &mut self,
-        queue: &wgpu::Queue,
-        pass: &mut wgpu::RenderPass<'_>,
-        viewport: [f32; 2],
-        corner_radius: f32,
-    ) {
-        if corner_radius <= 0.0 {
-            return;
-        }
+    /// Upload the frame's viewport and corner radius. Called before the
+    /// frame's pass is encoded, like the other pipelines' uploads.
+    pub fn upload(&self, queue: &wgpu::Queue, viewport: [f32; 2], corner_radius: f32) {
         queue.write_buffer(
             &self.globals,
             0,
@@ -127,6 +117,11 @@ impl DeviceFramePipeline {
                 _pad: 0.0,
             }),
         );
+    }
+
+    /// Paint the device frame uploaded by [`Self::upload`]. The caller
+    /// controls z-order by where in the pass this runs.
+    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.bind_group, &[]);
         pass.draw(0..6, 0..1);

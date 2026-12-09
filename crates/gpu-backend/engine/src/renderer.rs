@@ -38,7 +38,7 @@ use crate::node::{
 use crate::pipeline::{Instance as RectInstance, RectPipeline};
 use crate::style_convert::{srgb_rgba_to_linear, ResolvedGradient, ResolvedGradientKind};
 use crate::text::{StagedText, TextStore};
-use crate::text_draw::{render_text, TextCtx};
+use crate::text_draw::{draw_text, prepare_text, TextCtx};
 
 /// Zeroed `RectInstance` for the spread-syntax base in struct
 /// literals that don't paint a gradient. Lets call sites omit
@@ -142,7 +142,7 @@ pub struct Renderer {
     pub text: TextCtx,
     pub image: ImagePipeline,
     /// Paints opaque black outside the rounded display path.
-    /// Runs last in the overlay submit so it composites over
+    /// Runs last in the frame's pass so it composites over
     /// everything else (app, drawer, modals, chrome) — gives
     /// the simulator its "device sitting on a black table"
     /// look without needing per-skin corner-mask rects.
@@ -164,6 +164,10 @@ pub struct Renderer {
     /// eviction pass keyed on `drop_subtree` would close
     /// the leak when the framework supports release_graphics.
     graphics_cache: std::collections::HashMap<runtime_layout::LayoutNode, GraphicsTextureEntry>,
+    /// Queue submits the last frame made: one for the frame, plus one
+    /// before it when a `Graphics` node drew offscreen. Kept so a test
+    /// can hold the frame to that.
+    pub(crate) last_frame_submits: u32,
 }
 
 /// GPU resources backing one `NodeKind::Graphics` node:
@@ -312,6 +316,7 @@ impl Renderer {
             image_cache: std::collections::HashMap::new(),
             frame_counter: 0,
             graphics_cache: std::collections::HashMap::new(),
+            last_frame_submits: 0,
         }
     }
 
@@ -468,6 +473,7 @@ impl Renderer {
         surface_viewport: (f32, f32, f32, f32),
     ) {
         let viewport = [logical_viewport.0, logical_viewport.1];
+        self.last_frame_submits = 0;
 
         // Run Taffy layout against the logical viewport, then
         // a second compute pass for every overlay subtree.
@@ -979,6 +985,7 @@ impl Renderer {
                 }
             }
             queue.submit(std::iter::once(encoder0.finish()));
+            self.last_frame_submits += 1;
         }
 
         // Build textured-quad specs for each Graphics node so the
@@ -1032,315 +1039,163 @@ impl Renderer {
             &self.graphics_cache,
         );
 
-        // ----- Submit 1: main content + keyboard -----
+        // ----- The frame's draw: one upload per pipeline, one pass -----
         //
-        // Encoded + submitted alone so the overlay batch's
-        // `queue.write_buffer` calls land *after* this pass
-        // executes on the GPU. wgpu's queue applies all pending
-        // buffer writes at the start of each submit, so a
-        // shared instance buffer used twice within one submit
-        // would only see the latest write — losing the main
-        // batch's contents.
-        {
-            // Build the image-draw list *outside* the pass scope
-            // so its borrowed bind-group references outlive the
-            // pass borrow that consumes them.
-            let mut main_image_draws: Vec<ImageDraw<'_>> = main_image_specs
-                .iter()
-                .map(|(inst, key)| ImageDraw {
-                    instance: *inst,
-                    bind_group: match self.image_cache.get(key) {
-                        Some(e) => &e.bind_group,
-                        None => unreachable!("resolved-but-missing image texture in cache"),
-                    },
-                })
-                .collect();
-            // Append Graphics composites — same image pipeline,
-            // bind groups come from `graphics_cache` instead of
-            // `image_cache`.
-            main_image_draws.extend(main_graphics_specs.iter().map(|(inst, layout_id)| {
-                ImageDraw {
-                    instance: *inst,
-                    bind_group: &self.graphics_cache[layout_id].bind_group,
-                }
-            }));
-            // Build a draw plan that interleaves rects and texts in
-            // DOM order. `text_barriers[i]` is `rects.len()` at the
-            // moment `texts[i]` was staged, so the plan is:
-            //
-            //   rects[0..B0]  → texts[group_0]
-            //   rects[B0..B1] → texts[group_1]
-            //   ...
-            //   rects[B_last..rects.len()]   (final tail, no text)
-            //
-            // Each entry runs as its own queue submit because the
-            // rect pipeline shares one instance buffer across calls
-            // — multiple `rect.render(...)` invocations in a single
-            // submit would all draw the LATEST write, smearing
-            // batches together.
-            let mut phases: Vec<(usize, usize, usize, usize)> = Vec::new();
-            {
-                let mut last_rect = 0usize;
-                let mut i = 0usize;
-                while i < text_barriers.len() {
-                    let barrier = text_barriers[i];
-                    let mut group_end = i + 1;
-                    while group_end < text_barriers.len() && text_barriers[group_end] == barrier {
-                        group_end += 1;
-                    }
-                    phases.push((last_rect, barrier, i, group_end));
-                    last_rect = barrier;
-                    i = group_end;
-                }
-                // Tail rects with no following text.
-                if last_rect < rects.len() {
-                    phases.push((last_rect, rects.len(), texts.len(), texts.len()));
-                }
-                // Edge case: nothing to draw → single empty phase
-                // so the clear still fires.
-                if phases.is_empty() {
-                    phases.push((0, 0, 0, 0));
-                }
-            }
+        // Every layer's rects, images and glyphs are uploaded once, in
+        // draw order, then one pass draws them as ranges: the main
+        // content (with the keyboard), the nav-slide top screen over it,
+        // then the overlays and the device frame on top. A queue applies
+        // all its buffer writes before a submit's commands run, so
+        // uploading once per frame is what lets every batch share a
+        // submit; a submit per batch costs a pass, a command buffer and
+        // a staging write each, and a docs page has hundreds of batches.
+        let image_draw = |(inst, key): &(ImageInstance, _)| ImageDraw {
+            instance: *inst,
+            bind_group: match self.image_cache.get(key) {
+                Some(e) => &e.bind_group,
+                None => unreachable!("resolved-but-missing image texture in cache"),
+            },
+        };
+        let graphics_draw = |(inst, layout_id): &(ImageInstance, runtime_layout::LayoutNode)| ImageDraw {
+            instance: *inst,
+            bind_group: &self.graphics_cache[layout_id].bind_group,
+        };
+        let mut image_draws: Vec<ImageDraw<'_>> = Vec::new();
+        let mut layer_images = |specs: &[(ImageInstance, _)], graphics: &[(ImageInstance, runtime_layout::LayoutNode)]| {
+            let lo = image_draws.len() as u32;
+            image_draws.extend(specs.iter().map(image_draw));
+            image_draws.extend(graphics.iter().map(graphics_draw));
+            lo..image_draws.len() as u32
+        };
+        let main_images = layer_images(&main_image_specs, &main_graphics_specs);
+        let nav_top_images = layer_images(&nav_top_image_specs, &nav_top_graphics_specs);
+        let overlay_images = layer_images(&overlay_image_specs, &overlay_graphics_specs);
 
-            let mut first_phase = true;
-            for (phase_idx, &(rect_lo, rect_hi, text_lo, text_hi)) in phases.iter().enumerate() {
-                let last_phase = phase_idx == phases.len() - 1;
-                let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("idealyst-main-phase"),
-                });
-                {
-                    let load = if first_phase {
-                        // Clear to white. The display region shows
-                        // this when the app's root has no explicit
-                        // background, which makes default text +
-                        // idea-ui chrome read naturally instead of
-                        // being lost on black. The device silhouette
-                        // (bezel + notch + rounded corners) is painted
-                        // *opaque black on top* by the skin and the
-                        // `device_frame` inverse-SDF pass — so the
-                        // bezel still looks bezel-like, we just don't
-                        // bleed black into the app's drawing surface.
-                        wgpu::LoadOp::Clear(wgpu::Color {
-                            r: 1.0,
-                            g: 1.0,
-                            b: 1.0,
-                            a: 1.0,
-                        })
-                    } else {
-                        wgpu::LoadOp::Load
-                    };
-                    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                        label: Some("idealyst-main-pass"),
-                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                            view: target_view,
-                            resolve_target: None,
-                            depth_slice: None,
-                            ops: wgpu::Operations {
-                                load,
-                                store: wgpu::StoreOp::Store,
-                            },
-                        })],
-                        depth_stencil_attachment: None,
-                        timestamp_writes: None,
-                        occlusion_query_set: None,
-                        multiview_mask: None,
-                    });
-                    pass.set_viewport(vx, vy, vw.max(1.0), vh.max(1.0), 0.0, 1.0);
-                    if rect_hi > rect_lo {
-                        self.rect.render(
-                            device,
-                            queue,
-                            &mut pass,
-                            viewport,
-                            &rects[rect_lo..rect_hi],
-                        );
-                    }
-                    // Images render in the LAST phase so they
-                    // composite above the rect base AND below any
-                    // text that wants to sit on top. The welcome
-                    // doesn't use images; production apps that do
-                    // can revisit this if they need finer
-                    // image/text interleaving.
-                    if last_phase && !main_image_draws.is_empty() {
-                        self.image
-                            .render(device, queue, &mut pass, viewport, &main_image_draws);
-                    }
-                    if text_hi > text_lo {
-                        let mut fs = host.font_system().borrow_mut();
-                        let _ = render_text(
-                            &mut self.text,
-                            &mut fs,
-                            device,
-                            queue,
-                            &mut pass,
-                            viewport_px,
-                            &texts[text_lo..text_hi],
-                        );
-                    }
-                }
-                queue.submit(std::iter::once(encoder.finish()));
-                first_phase = false;
-            }
-        }
-
-        // ----- Submit 1.5: nav-slide top screen (loads pass 1) -----
-        //
-        // Rendered between main and overlay so the slide
-        // composites over the under-screen's content (incl. the
-        // on-screen keyboard, which paints into the main batch).
-        // Without this dedicated submit, the per-submit
-        // text writes from the under-screen would land *on top*
-        // of the slide-in screen's rects in raster order — the
-        // exact same bleed-through pattern the overlay split
-        // fixes, just for nav screens.
-        let has_nav_top_content = !nav_top_rects.is_empty()
-            || !nav_top_texts.is_empty()
-            || !nav_top_image_specs.is_empty();
-        if has_nav_top_content {
-            let mut nav_top_image_draws: Vec<ImageDraw<'_>> = nav_top_image_specs
-                .iter()
-                .map(|(inst, key)| ImageDraw {
-                    instance: *inst,
-                    bind_group: match self.image_cache.get(key) {
-                        Some(e) => &e.bind_group,
-                        None => unreachable!("resolved-but-missing image texture in cache"),
-                    },
-                })
-                .collect();
-            nav_top_image_draws.extend(nav_top_graphics_specs.iter().map(|(inst, layout_id)| {
-                ImageDraw {
-                    instance: *inst,
-                    bind_group: &self.graphics_cache[layout_id].bind_group,
-                }
-            }));
-            let mut encoder_mid = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("idealyst-nav-slide"),
-            });
-            {
-                let mut pass = encoder_mid.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("idealyst-nav-slide-pass"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: target_view,
-                        resolve_target: None,
-                        depth_slice: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Load,
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: None,
-                    timestamp_writes: None,
-                    occlusion_query_set: None,
-                    multiview_mask: None,
-                });
-                pass.set_viewport(vx, vy, vw.max(1.0), vh.max(1.0), 0.0, 1.0);
-                self.rect
-                    .render(device, queue, &mut pass, viewport, &nav_top_rects);
-                if !nav_top_image_draws.is_empty() {
-                    self.image
-                        .render(device, queue, &mut pass, viewport, &nav_top_image_draws);
-                }
-                let mut fs = host.font_system().borrow_mut();
-                let _ = render_text(
-                    &mut self.text,
-                    &mut fs,
-                    device,
-                    queue,
-                    &mut pass,
-                    viewport_px,
-                    &nav_top_texts,
-                );
-            }
-            queue.submit(std::iter::once(encoder_mid.finish()));
-        }
-
-        // ----- Submit 2: overlay content (loads pass 1) -----
-        // The device frame (rounded-display mask) also paints
-        // here, last, so any skin with a non-zero corner radius
-        // forces this submit even when no app overlay is in
-        // flight.
+        // Rects: main, then nav-top, then overlay, in one buffer.
+        let nav_top_rect_base = rects.len() as u32;
+        let overlay_rect_base = nav_top_rect_base + nav_top_rects.len() as u32;
+        let rect_count = overlay_rect_base + overlay_rects.len() as u32;
+        let mut all_rects = rects;
+        all_rects.extend_from_slice(&nav_top_rects);
+        all_rects.extend_from_slice(&overlay_rects);
+        self.rect.upload(device, queue, viewport, &all_rects);
+        self.image.upload(device, queue, viewport, &image_draws);
+        // Glyphs: `text_starts[i]` is where the i-th text (main, then
+        // nav-top, then overlay) begins.
+        let text_starts = {
+            let mut fs = host.font_system().borrow_mut();
+            prepare_text(
+                &mut self.text,
+                &mut fs,
+                device,
+                queue,
+                viewport_px,
+                &[&texts, &nav_top_texts, &overlay_texts],
+            )
+        };
+        let text_range = |lo: usize, hi: usize| text_starts[lo]..text_starts[hi];
+        let nav_top_text_base = texts.len();
+        let overlay_text_base = nav_top_text_base + nav_top_texts.len();
+        let text_count = overlay_text_base + overlay_texts.len();
         let device_corner_radius = skin.device_corner_radius();
-        let has_overlay_content = !overlay_rects.is_empty()
-            || !overlay_texts.is_empty()
-            || !overlay_image_specs.is_empty()
-            || device_corner_radius > 0.0;
-        if has_overlay_content {
-            let mut overlay_image_draws: Vec<ImageDraw<'_>> = overlay_image_specs
-                .iter()
-                .map(|(inst, key)| ImageDraw {
-                    instance: *inst,
-                    bind_group: match self.image_cache.get(key) {
-                        Some(e) => &e.bind_group,
-                        None => unreachable!("resolved-but-missing image texture in cache"),
-                    },
-                })
-                .collect();
-            overlay_image_draws.extend(overlay_graphics_specs.iter().map(|(inst, layout_id)| {
-                ImageDraw {
-                    instance: *inst,
-                    bind_group: &self.graphics_cache[layout_id].bind_group,
-                }
-            }));
-            let mut encoder2 = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("idealyst-overlays"),
-            });
-            {
-                let mut pass = encoder2.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("idealyst-overlay-pass"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: target_view,
-                        resolve_target: None,
-                        depth_slice: None,
-                        ops: wgpu::Operations {
-                            // Load the main pass's output so the
-                            // overlay composites on top instead
-                            // of clearing the frame.
-                            load: wgpu::LoadOp::Load,
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: None,
-                    timestamp_writes: None,
-                    occlusion_query_set: None,
-                    multiview_mask: None,
-                });
-                pass.set_viewport(vx, vy, vw.max(1.0), vh.max(1.0), 0.0, 1.0);
-                if !overlay_rects.is_empty() {
-                    self.rect
-                        .render(device, queue, &mut pass, viewport, &overlay_rects);
-                }
-                if !overlay_image_draws.is_empty() {
-                    self.image
-                        .render(device, queue, &mut pass, viewport, &overlay_image_draws);
-                }
-                if !overlay_texts.is_empty() {
-                    let mut fs = host.font_system().borrow_mut();
-                    let _ = render_text(
-                        &mut self.text,
-                        &mut fs,
-                        device,
-                        queue,
-                        &mut pass,
-                        viewport_px,
-                        &overlay_texts,
-                    );
-                }
-                // Device frame — paints opaque black outside
-                // the rounded display path. Drawn LAST in this
-                // overlay submit so it sits on top of every
-                // other layer (app, drawer, modals, status bar,
-                // home indicator). With this in place, the
-                // skin's chrome doesn't need corner masks or
-                // edge strips — the inverse-SDF shader gives a
-                // clean rounded device silhouette.
-                if device_corner_radius > 0.0 {
-                    self.device_frame
-                        .render(queue, &mut pass, viewport, device_corner_radius);
-                }
-            }
-            queue.submit(std::iter::once(encoder2.finish()));
+        if device_corner_radius > 0.0 {
+            self.device_frame.upload(queue, viewport, device_corner_radius);
         }
+
+        // The main layer interleaves rects and texts in DOM order.
+        // `text_barriers[i]` is `rects.len()` at the moment `texts[i]`
+        // was staged, so the plan is:
+        //
+        //   rects[0..B0]  → texts[group_0]
+        //   rects[B0..B1] → texts[group_1]
+        //   ...
+        //   rects[B_last..rects.len()]   (final tail, no text)
+        let mut phases: Vec<(usize, usize, usize, usize)> = Vec::new();
+        {
+            let mut last_rect = 0usize;
+            let mut i = 0usize;
+            while i < text_barriers.len() {
+                let barrier = text_barriers[i];
+                let mut group_end = i + 1;
+                while group_end < text_barriers.len() && text_barriers[group_end] == barrier {
+                    group_end += 1;
+                }
+                phases.push((last_rect, barrier, i, group_end));
+                last_rect = barrier;
+                i = group_end;
+            }
+            // Tail rects with no following text.
+            let main_rects = nav_top_rect_base as usize;
+            if last_rect < main_rects {
+                phases.push((last_rect, main_rects, nav_top_text_base, nav_top_text_base));
+            }
+        }
+
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("idealyst-frame"),
+        });
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("idealyst-frame-pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target_view,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        // Clear to white. The display region shows this
+                        // when the app's root has no explicit background,
+                        // which makes default text + idea-ui chrome read
+                        // naturally instead of being lost on black. The
+                        // device silhouette (bezel + notch + rounded
+                        // corners) is painted *opaque black on top* by the
+                        // skin and the `device_frame` inverse-SDF draw.
+                        load: wgpu::LoadOp::Clear(wgpu::Color::WHITE),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_viewport(vx, vy, vw.max(1.0), vh.max(1.0), 0.0, 1.0);
+
+            // Main content + keyboard.
+            let last = phases.len().saturating_sub(1);
+            for (i, &(rect_lo, rect_hi, text_lo, text_hi)) in phases.iter().enumerate() {
+                self.rect.draw(&mut pass, rect_lo as u32..rect_hi as u32);
+                // Images draw in the LAST phase so they composite above
+                // the rect base AND below any text that wants to sit on
+                // top.
+                if i == last {
+                    self.image.draw(&mut pass, &image_draws, main_images.clone());
+                }
+                draw_text(&self.text, &mut pass, text_range(text_lo, text_hi));
+            }
+            if phases.is_empty() {
+                self.image.draw(&mut pass, &image_draws, main_images.clone());
+            }
+
+            // Nav-slide top screen, over the under-screen's content
+            // (including the on-screen keyboard, which paints into the
+            // main layer).
+            self.rect.draw(&mut pass, nav_top_rect_base..overlay_rect_base);
+            self.image.draw(&mut pass, &image_draws, nav_top_images);
+            draw_text(&self.text, &mut pass, text_range(nav_top_text_base, overlay_text_base));
+
+            // Overlays, then the device frame: opaque black outside the
+            // rounded display path, last so it sits on top of every
+            // other layer (app, drawer, modals, status bar, home
+            // indicator), so the skin's chrome needs no corner masks.
+            self.rect.draw(&mut pass, overlay_rect_base..rect_count);
+            self.image.draw(&mut pass, &image_draws, overlay_images);
+            draw_text(&self.text, &mut pass, text_range(overlay_text_base, text_count));
+            if device_corner_radius > 0.0 {
+                self.device_frame.draw(&mut pass);
+            }
+        }
+        queue.submit(std::iter::once(encoder.finish()));
+        self.last_frame_submits += 1;
 
         drop(text_store);
         drop(backend);

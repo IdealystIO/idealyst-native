@@ -2,7 +2,8 @@
 //!
 //! Each glyph image (`render_text::render_glyph`) is packed once into an
 //! atlas, the mask atlas for coverage or the color atlas for emoji, and
-//! each draw is one instanced quad per glyph. Placement follows the
+//! each glyph draws as one instanced quad. A frame's quads are built and
+//! uploaded once ([`prepare_text`]) and drawn as ranges ([`draw_text`]). Placement follows the
 //! layout's physical positions: the pen on a quarter pixel horizontally
 //! (the image is rasterized at that offset), the baseline on a whole
 //! pixel, the image on whole pixels from there. Glyphs are clipped to
@@ -10,7 +11,7 @@
 //!
 //! An atlas that fills doubles, up to the device's texture limit, and
 //! keeps every glyph where it was; at the limit both atlases are emptied
-//! and the draw is prepared again, so a frame never draws a stale cell.
+//! and the frame is prepared again, so a frame never draws a stale cell.
 
 use std::collections::HashMap;
 use std::num::NonZeroU64;
@@ -391,18 +392,22 @@ impl TextCtx {
         Ok(cell)
     }
 
-    /// Build every glyph quad for `items`.
+    /// Build every glyph quad for the items of `batches`, in order,
+    /// recording in `starts` where each item's quads begin.
     fn prepare(
         &mut self,
         fs: &mut FontSystem,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         target: &TextTarget,
-        items: &[StagedText<'_>],
+        batches: &[&[StagedText<'_>]],
+        starts: &mut Vec<u32>,
         rebind: &mut bool,
     ) -> Result<(), AtlasFull> {
         self.scratch.clear();
-        for item in items {
+        starts.clear();
+        for item in batches.iter().flat_map(|b| b.iter()) {
+            starts.push(self.scratch.len() as u32);
             let (left, top, scale, b) = physical_area(item, target);
             let b = TextBounds {
                 left: b.left.max(0),
@@ -431,6 +436,7 @@ impl TextCtx {
                 }
             }
         }
+        starts.push(self.scratch.len() as u32);
         Ok(())
     }
 }
@@ -480,35 +486,50 @@ pub fn physical_area(item: &StagedText<'_>, target: &TextTarget) -> (f32, f32, f
     (item.x * sx, item.y * sy, sx.min(sy), bounds)
 }
 
-/// Draw `items` into `pass`.
-pub fn render_text<'a>(
-    ctx: &'a mut TextCtx,
+/// Build and upload the glyph quads of every text in the frame, once:
+/// `batches` are the frame's text lists (each layer's), in draw order.
+/// Returns where each item's quads start, across the batches in order,
+/// plus the total at the end, so item `i`'s quads are
+/// `starts[i]..starts[i + 1]` for [`draw_text`]. One upload per frame
+/// lets every text batch share one pass and one submit (see
+/// `RectPipeline::upload`).
+pub fn prepare_text(
+    ctx: &mut TextCtx,
     font_system: &mut FontSystem,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    pass: &mut wgpu::RenderPass<'a>,
     target: TextTarget,
-    items: &[StagedText<'_>],
-) {
+    batches: &[&[StagedText<'_>]],
+) -> Vec<u32> {
+    let mut starts = Vec::new();
     let mut rebind = false;
     if ctx
-        .prepare(font_system, device, queue, &target, items, &mut rebind)
+        .prepare(font_system, device, queue, &target, batches, &mut starts, &mut rebind)
         .is_err()
     {
         // Full at the limit: start both atlases over and pack only what
-        // this draw needs. A draw that alone overflows the limit drops
+        // this frame needs. A frame that alone overflows the limit drops
         // the glyphs that don't fit.
         ctx.mask.clear(device);
         ctx.color.clear(device);
         ctx.cells.clear();
         rebind = true;
-        let _ = ctx.prepare(font_system, device, queue, &target, items, &mut rebind);
+        if ctx
+            .prepare(font_system, device, queue, &target, batches, &mut starts, &mut rebind)
+            .is_err()
+        {
+            // `prepare` stopped at the glyph that did not fit: pad the
+            // starts so every item still has a (possibly short) range.
+            let total = batches.iter().map(|b| b.len()).sum::<usize>() + 1;
+            let end = ctx.scratch.len() as u32;
+            starts.resize(total, end);
+        }
     }
     if rebind {
         ctx.bind_group = TextCtx::bind(device, &ctx.layout, &ctx.mask, &ctx.color, &ctx.params);
     }
     if ctx.scratch.is_empty() {
-        return;
+        return starts;
     }
     let needed = ctx.scratch.len() as u64;
     if needed > ctx.instance_capacity {
@@ -530,14 +551,18 @@ pub fn render_text<'a>(
         }),
     );
     queue.write_buffer(&ctx.instances, 0, bytemuck::cast_slice(&ctx.scratch));
+    starts
+}
+
+/// Draw the glyph quads in `range`, as [`prepare_text`]'s starts give it.
+pub fn draw_text(ctx: &TextCtx, pass: &mut wgpu::RenderPass<'_>, range: std::ops::Range<u32>) {
+    if range.is_empty() {
+        return;
+    }
     pass.set_pipeline(&ctx.pipeline);
     pass.set_bind_group(0, &ctx.bind_group, &[]);
-    pass.set_vertex_buffer(
-        0,
-        ctx.instances
-            .slice(..needed * std::mem::size_of::<GlyphInstance>() as u64),
-    );
-    pass.draw(0..4, 0..needed as u32);
+    pass.set_vertex_buffer(0, ctx.instances.slice(..));
+    pass.draw(0..4, range);
 }
 
 #[cfg(test)]

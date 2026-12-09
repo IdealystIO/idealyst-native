@@ -350,6 +350,12 @@ impl Screenshotter {
     // construction, so a wrapper would only hide which world owns the
     // returned app (the caller must keep it alive across the capture).
 
+    /// Queue submits the last captured frame made: one for the frame,
+    /// plus one before it when a `Graphics` node drew offscreen.
+    pub fn last_frame_submits(&self) -> u32 {
+        self.renderer.last_frame_submits
+    }
+
     /// Current target size in physical pixels.
     pub fn size(&self) -> (u32, u32) {
         (self.width, self.height)

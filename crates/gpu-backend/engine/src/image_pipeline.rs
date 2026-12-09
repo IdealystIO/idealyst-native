@@ -252,19 +252,16 @@ impl ImagePipeline {
         }
     }
 
-    /// Render a batch of image draws inside an open render
-    /// pass. All instances are written to the per-frame buffer
-    /// once, then we iterate them with bind-group switches
-    /// between draws — `pass.draw(0..6, i..i+1)` selects each
-    /// instance by index, so two calls within one submit never
-    /// conflict on the same buffer range.
-    pub fn render<'pass>(
-        &'pass mut self,
+    /// Upload every image draw of the frame (all layers, in draw
+    /// order) once, with the viewport size; [`Self::draw`] then draws
+    /// ranges of them, each by its own instance index. See
+    /// `RectPipeline::upload` for why one upload per frame.
+    pub fn upload(
+        &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        pass: &mut wgpu::RenderPass<'pass>,
         viewport: [f32; 2],
-        items: &'pass [ImageDraw],
+        items: &[ImageDraw],
     ) {
         if items.is_empty() {
             return;
@@ -295,13 +292,19 @@ impl ImagePipeline {
             }),
         );
         queue.write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(&instances));
+    }
 
+    /// Draw the uploaded `items[range]` (the same slice passed to
+    /// [`Self::upload`]), switching to each one's texture.
+    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, items: &[ImageDraw], range: std::ops::Range<u32>) {
+        if range.is_empty() {
+            return;
+        }
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.globals_bind_group, &[]);
         pass.set_vertex_buffer(0, self.instance_buffer.slice(..));
-        for (i, item) in items.iter().enumerate() {
-            pass.set_bind_group(1, item.bind_group, &[]);
-            let idx = i as u32;
+        for idx in range {
+            pass.set_bind_group(1, items[idx as usize].bind_group, &[]);
             pass.draw(0..6, idx..idx + 1);
         }
     }

@@ -1080,3 +1080,89 @@ fn headless_emoji_draws_in_color() {
         .count();
     assert!(saturated > 20, "the emoji drew {saturated} colored pixels");
 }
+
+// ---------------------------------------------------------------------------
+// One submit per frame
+// ---------------------------------------------------------------------------
+
+fn px_len(v: f32) -> Option<Tokenized<Length>> {
+    Some(Tokenized::Literal(Length::Px(v)))
+}
+
+fn mmmm_label(hex: &str) -> Element {
+    runtime_vocabulary::builders::text()
+        .content("MMMMMMMM")
+        .style(StyleRules {
+            color: Some(Tokenized::Literal(Color(hex.to_string()))),
+            font_size: px_len(40.0),
+            ..Default::default()
+        })
+        .build()
+}
+
+/// An absolute layer at the top-left corner holding `child`.
+fn at_origin(width: f32, background: Option<&str>, child: Option<Element>) -> Element {
+    let v = runtime_vocabulary::view().style(StyleRules {
+        position: Some(runtime_shared::Position::Absolute),
+        left: px_len(0.0),
+        top: px_len(0.0),
+        width: px_len(width),
+        height: px_len(80.0),
+        background: background.map(|c| Tokenized::Literal(Color(c.to_string()))),
+        ..Default::default()
+    });
+    match child {
+        Some(c) => v.child(c).build(),
+        None => v.build(),
+    }
+}
+
+/// Bug: the renderer made a queue submit, with its own render pass
+/// and buffer upload, for every run of rects followed by text. A
+/// docs page has hundreds, and they cost 15–20 ms of main-thread
+/// time on every frame, idle ones included. A frame is one submit,
+/// and tree-order layering between rects and text survives in it:
+/// here black text, a red box over its left part, blue text over
+/// the box.
+#[test]
+fn regression_frame_is_one_submit_with_tree_order_layering() {
+    let (w, h) = (400u32, 80u32);
+    let Some(mut shot) = try_screenshotter(w, h) else {
+        return;
+    };
+    let _app = render_wgpu::newcore::start(shot.backend(), |_| {}, || {
+        runtime_vocabulary::view()
+            .style(StyleRules {
+                width: Some(Tokenized::Literal(Length::Percent(100.0))),
+                height: Some(Tokenized::Literal(Length::Percent(100.0))),
+                background: Some(Tokenized::Literal(Color("#ffffff".to_string()))),
+                ..Default::default()
+            })
+            .child(at_origin(400.0, None, Some(mmmm_label("#000000"))))
+            .child(at_origin(100.0, Some("#ff0000"), None))
+            .child(at_origin(400.0, None, Some(mmmm_label("#0000ff"))))
+            .build()
+    });
+    let rgba = shot.capture_rgba();
+    assert_eq!(shot.last_frame_submits(), 1, "the frame is one submit");
+
+    let count = |x0: u32, x1: u32, f: &dyn Fn([u8; 3]) -> bool| {
+        let mut n = 0;
+        for y in 0..h {
+            for x in x0..x1 {
+                let i = ((y * w + x) * 4) as usize;
+                if f([rgba[i], rgba[i + 1], rgba[i + 2]]) {
+                    n += 1;
+                }
+            }
+        }
+        n
+    };
+    let black = |[r, g, b]: [u8; 3]| r < 60 && g < 60 && b < 60;
+    let red = |[r, g, b]: [u8; 3]| r > 200 && g < 60 && b < 60;
+    let blue = |[r, g, b]: [u8; 3]| b > 200 && r < 60 && g < 60;
+    assert_eq!(count(0, 100, &black), 0, "the red box covers the black text under it");
+    assert!(count(0, 100, &red) > 100, "the red box is drawn");
+    assert!(count(0, 100, &blue) > 20, "the blue text is drawn over the red box");
+    assert!(count(100, w, &blue) > 20, "the blue text is drawn past the box");
+}
