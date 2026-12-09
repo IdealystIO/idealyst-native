@@ -245,7 +245,7 @@ use winit::window::CursorGrabMode;
 use winit::keyboard::{Key as WKey, KeyCode, NamedKey, PhysicalKey};
 use winit::window::{Window, WindowId};
 
-use crate::gpu::Gpu;
+use crate::gpu::{Gpu, GpuParts};
 
 #[derive(Debug)]
 pub enum RunError {
@@ -288,6 +288,9 @@ pub(crate) enum AppEvent {
     /// `PENDING_SCREENSHOTS`.
     #[cfg(feature = "robot")]
     Screenshot,
+    /// The worker requesting the adapter and device finished; its result
+    /// is in `App::gpu_ready`. See [`crate::gpu::GpuRequest`].
+    GpuReady,
 }
 
 /// Run `f` on the main thread once the window is up and the app is
@@ -545,6 +548,12 @@ struct App {
     runtime_server_url: Option<String>,
     #[cfg(feature = "runtime-server")]
     runtime_server_shell: Option<std::rc::Rc<runtime_server_shell_native::RuntimeServerShell<render_wgpu::WgpuBackend>>>,
+    /// The window, from `resumed` on. Up and taking events while the
+    /// device is still being requested, before `gpu` exists.
+    window: Option<Arc<Window>>,
+    /// Where the device-request worker leaves its result before posting
+    /// [`AppEvent::GpuReady`].
+    gpu_ready: Arc<std::sync::Mutex<Option<Result<GpuParts, String>>>>,
     gpu: Option<Gpu>,
     renderer: Option<Renderer>,
     host: Host,
@@ -611,6 +620,8 @@ impl App {
         Self {
             profile,
             mount: Some(mount),
+            window: None,
+            gpu_ready: Default::default(),
             gpu: None,
             renderer: None,
             host,
@@ -652,6 +663,8 @@ impl App {
         Self {
             profile,
             mount: None,
+            window: None,
+            gpu_ready: Default::default(),
             gpu: None,
             renderer: None,
             host,
@@ -724,28 +737,52 @@ impl App {
             let w = ((size.height as f32) * target_aspect).round() as u32;
             (w.max(1), size.height)
         };
-        if let Some(gpu) = self.gpu.as_ref() {
-            let _ = gpu.window.request_inner_size(PhysicalSize::new(new_w, new_h));
+        if let Some(window) = self.window.as_ref() {
+            let _ = window.request_inner_size(PhysicalSize::new(new_w, new_h));
         }
         true
+        }
+    }
+
+    /// The device-request worker finished: configure the surface for the
+    /// window's current size, make the renderer and draw the first frame.
+    fn gpu_arrived(&mut self, event_loop: &ActiveEventLoop) {
+        let Some(result) = self.gpu_ready.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
+        let Some(window) = self.window.clone() else { return };
+        match result {
+            Ok(parts) => {
+                let gpu = Gpu::finish(parts, window.clone());
+                self.renderer = Some(Renderer::new(&gpu.device, &gpu.queue, gpu.config.format));
+                self.gpu = Some(gpu);
+                self.refresh_viewport();
+                window.request_redraw();
+                #[cfg(feature = "robot")]
+                self.answer_screenshots();
+            }
+            Err(e) => {
+                log::error!("gpu init failed: {e}");
+                event_loop.exit();
+            }
         }
     }
 
     /// The logical viewport: the profile's size, or for a reflowing
     /// window its live size (surface px over the scale factor).
     fn logical_size(&self) -> (f32, f32) {
-        let surface = self
-            .gpu
-            .as_ref()
-            .map(|gpu| ((gpu.config.width, gpu.config.height), gpu.window.scale_factor()));
+        // The window's size, which the surface is configured to; known
+        // before the device is.
+        let surface = self.window.as_ref().map(|w| {
+            let size = w.inner_size();
+            ((size.width.max(1), size.height.max(1)), w.scale_factor())
+        });
         logical_viewport(self.reflow, self.profile.logical_size, surface)
     }
 
     fn refresh_viewport(&mut self) {
         let logical = self.logical_size();
-        if let Some(gpu) = self.gpu.as_ref() {
-            self.viewport =
-                ViewportScale::new((gpu.config.width, gpu.config.height), logical);
+        if let Some(window) = self.window.as_ref() {
+            let size = window.inner_size();
+            self.viewport = ViewportScale::new((size.width.max(1), size.height.max(1)), logical);
         }
     }
 
@@ -760,7 +797,7 @@ impl App {
     /// and cursor moves are not forwarded while locked. A refused grab
     /// answers `false`.
     fn apply_pointer_control(&mut self, control: PointerControl) {
-        let Some(window) = self.gpu.as_ref().map(|g| g.window.clone()) else {
+        let Some(window) = self.window.clone() else {
             if matches!(control, PointerControl::Lock(true)) {
                 self.host.pointer_lock_changed(false);
             }
@@ -828,8 +865,8 @@ impl App {
             // The shell may have applied new SetAnimated
             // values; keep the redraw loop alive so the
             // animator's next frame paints too.
-            if let Some(gpu) = self.gpu.as_ref() {
-                gpu.window.request_redraw();
+            if let Some(window) = self.window.as_ref() {
+                window.request_redraw();
             }
         }
         match self.render_frame() {
@@ -849,6 +886,11 @@ impl App {
     /// offscreen at the window's physical size and hand back the PNG.
     #[cfg(feature = "robot")]
     fn answer_screenshots(&mut self) {
+        // Before the device arrives the replies stay queued;
+        // `gpu_arrived` answers them.
+        if self.gpu.is_none() {
+            return;
+        }
         let pending = PENDING_SCREENSHOTS.with(|q| std::mem::take(&mut *q.borrow_mut()));
         if pending.is_empty() {
             return;
@@ -1126,7 +1168,7 @@ fn web_code(physical: PhysicalKey) -> String {
 
 impl ApplicationHandler<AppEvent> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.gpu.is_some() {
+        if self.window.is_some() {
             return;
         }
         let mut attrs = Window::default_attributes()
@@ -1154,17 +1196,37 @@ impl ApplicationHandler<AppEvent> for App {
                 return;
             }
         };
-        let gpu = match Gpu::new(window.clone()) {
-            Ok(g) => g,
+        let request = match Gpu::start(&window) {
+            Ok(r) => r,
             Err(e) => {
                 log::error!("gpu init failed: {e}");
                 event_loop.exit();
                 return;
             }
         };
-        let renderer = Renderer::new(&gpu.device, &gpu.queue, gpu.config.format);
-        self.gpu = Some(gpu);
-        self.renderer = Some(renderer);
+        self.window = Some(window.clone());
+        // The adapter and device come on a worker: the first request in a
+        // process can take seconds, and the window must stay live
+        // meanwhile. Everything below (the mount, the a11y bridge, the
+        // Robot) needs no device; the first frame waits for `GpuReady`.
+        match self.proxy.clone() {
+            Some(proxy) => {
+                let slot = self.gpu_ready.clone();
+                std::thread::Builder::new()
+                    .name("wgpu-device".into())
+                    .spawn(move || {
+                        let result = request.run();
+                        *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
+                        let _ = proxy.send_event(AppEvent::GpuReady);
+                    })
+                    .expect("spawn the wgpu device thread");
+            }
+            // No loop to post to: finish here.
+            None => {
+                *self.gpu_ready.lock().unwrap_or_else(|e| e.into_inner()) = Some(request.run());
+                self.gpu_arrived(event_loop);
+            }
+        }
         self.refresh_viewport();
 
         // AccessKit bridge — must be constructed before the window
@@ -1176,7 +1238,7 @@ impl ApplicationHandler<AppEvent> for App {
         // the next `sync` call will push the tree regardless.
         #[cfg(feature = "a11y")]
         {
-            let window_ref = self.gpu.as_ref().expect("gpu set above").window.clone();
+            let window_ref = window.clone();
             self.a11y_bridge = Some(host_wgpu_accesskit::WgpuAccessKitBridge::new(
                 event_loop,
                 &window_ref,
@@ -1266,7 +1328,7 @@ impl ApplicationHandler<AppEvent> for App {
         // follows `Occluded`; reduce-motion has no winit API (default).
         {
             use runtime_shared::app_state::{report, AppStateChange};
-            let focused = self.gpu.as_ref().map_or(true, |g| g.window.has_focus());
+            let focused = self.window.as_ref().map_or(true, |w| w.has_focus());
             report(AppStateChange::PrimaryPointer(runtime_shared::app_state::PointerKind::Fine));
             report(AppStateChange::Focused(focused));
             render_wgpu::newcore::schedule_flush();
@@ -1301,11 +1363,15 @@ impl ApplicationHandler<AppEvent> for App {
         }
     }
 
-    fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: AppEvent) {
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: AppEvent) {
         match event {
+            AppEvent::GpuReady => self.gpu_arrived(event_loop),
             AppEvent::Redraw => {
-                if let Some(gpu) = self.gpu.as_ref() {
-                    gpu.window.request_redraw();
+                // Robot input: delivered now, not on the next frame, which
+                // a covered window never gets.
+                self.host.pump_injected_input();
+                if let Some(window) = self.window.as_ref() {
+                    window.request_redraw();
                 }
             }
             AppEvent::Pointer(control) => self.apply_pointer_control(control),
@@ -1314,8 +1380,8 @@ impl ApplicationHandler<AppEvent> for App {
             AppEvent::Poll(id) => {
                 crate::async_executor::poll(id);
                 // The continuation likely wrote signals; draw the result.
-                if let Some(gpu) = self.gpu.as_ref() {
-                    gpu.window.request_redraw();
+                if let Some(window) = self.window.as_ref() {
+                    window.request_redraw();
                 }
             }
             AppEvent::SchedTick => {
@@ -1327,8 +1393,8 @@ impl ApplicationHandler<AppEvent> for App {
                 // The drain almost certainly touched
                 // `AnimatedValue`s or queued more work — wake the
                 // renderer so it picks up the new values.
-                if let Some(gpu) = self.gpu.as_ref() {
-                    gpu.window.request_redraw();
+                if let Some(window) = self.window.as_ref() {
+                    window.request_redraw();
                 }
             }
         }
@@ -1371,10 +1437,8 @@ impl ApplicationHandler<AppEvent> for App {
         // bool return shape is reserved for future AccessKit
         // versions that may consume gesture events.
         #[cfg(feature = "a11y")]
-        if let (Some(bridge), Some(gpu)) =
-            (self.a11y_bridge.as_mut(), self.gpu.as_ref())
-        {
-            let _ = bridge.handle_event(&gpu.window, &event);
+        if let (Some(bridge), Some(window)) = (self.a11y_bridge.as_mut(), self.window.as_ref()) {
+            let _ = bridge.handle_event(window, &event);
         }
 
         match event {
@@ -1460,11 +1524,10 @@ impl ApplicationHandler<AppEvent> for App {
                 // which the threshold ignores.
                 if let Some(mode) = self.lock {
                     if mode == CursorGrabMode::Confined {
-                        if let Some(gpu) = self.gpu.as_ref() {
-                            let size = gpu.window.inner_size();
+                        if let Some(window) = self.window.clone() {
+                            let size = window.inner_size();
                             let (cx, cy) = (size.width as f64 / 2.0, size.height as f64 / 2.0);
                             if (position.x - cx).abs() > 1.0 || (position.y - cy).abs() > 1.0 {
-                                let window = gpu.window.clone();
                                 self.recenter_confined_cursor(&window);
                             }
                         }
@@ -1532,7 +1595,7 @@ impl ApplicationHandler<AppEvent> for App {
                 // not keep the cursor). `focus_lost` below then reports
                 // `lock_changed(false)` + releases held buttons/keys and
                 // asks us to release again — a no-op by then.
-                if let Some(window) = self.gpu.as_ref().map(|g| g.window.clone()) {
+                if let Some(window) = self.window.clone() {
                     self.release_pointer_lock(&window);
                 }
                 self.host.pointer_cancel();

@@ -20,25 +20,31 @@ pub struct Gpu {
     pub window: Arc<Window>,
 }
 
-impl Gpu {
-    pub fn new(window: Arc<Window>) -> Result<Self, String> {
-        // `InstanceDescriptor` has no `Default` impl; pass explicit
-        // defaults for every field.
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::PRIMARY,
-            flags: wgpu::InstanceFlags::default(),
-            memory_budget_thresholds: Default::default(),
-            backend_options: wgpu::BackendOptions::default(),
-            // Display handle: GLES/Wayland need it; on Vulkan /
-            // Metal / DX12 it's ignored. `None` lets wgpu fall back
-            // to the per-surface handle.
-            display: None,
-        });
+/// The half of GPU start-up that runs off the main thread: the adapter
+/// and device request. The first adapter request in a process is Metal's
+/// (or Vulkan's) device discovery, measured at 3–14 s on a loaded Mac;
+/// on the main thread it froze the new window for that long, so
+/// [`Gpu::start`] makes the surface (which must be made on the main
+/// thread on macOS) and hands this to a worker.
+pub struct GpuRequest {
+    instance: wgpu::Instance,
+    surface: wgpu::Surface<'static>,
+}
 
-        let surface = instance
-            .create_surface(window.clone())
-            .map_err(|e| format!("create_surface failed: {e}"))?;
+/// What [`GpuRequest::run`] produces, for [`Gpu::finish`] on the main
+/// thread.
+pub struct GpuParts {
+    instance: wgpu::Instance,
+    surface: wgpu::Surface<'static>,
+    adapter: wgpu::Adapter,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+}
 
+impl GpuRequest {
+    /// Request the adapter and device. Blocks; call it off the main thread.
+    pub fn run(self) -> Result<GpuParts, String> {
+        let GpuRequest { instance, surface } = self;
         let adapter = pollster::block_on(instance.request_adapter(
             &wgpu::RequestAdapterOptions {
                 power_preference: wgpu::PowerPreference::default(),
@@ -60,7 +66,36 @@ impl Gpu {
             },
         ))
         .map_err(|e| format!("request_device failed: {e}"))?;
+        Ok(GpuParts { instance, surface, adapter, device, queue })
+    }
+}
 
+impl Gpu {
+    /// Make the instance and the window's surface (main thread; cheap).
+    /// The returned request finishes start-up on another thread.
+    pub fn start(window: &Arc<Window>) -> Result<GpuRequest, String> {
+        // `InstanceDescriptor` has no `Default` impl; pass explicit
+        // defaults for every field.
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::PRIMARY,
+            flags: wgpu::InstanceFlags::default(),
+            memory_budget_thresholds: Default::default(),
+            backend_options: wgpu::BackendOptions::default(),
+            // Display handle: GLES/Wayland need it; on Vulkan /
+            // Metal / DX12 it's ignored. `None` lets wgpu fall back
+            // to the per-surface handle.
+            display: None,
+        });
+
+        let surface = instance
+            .create_surface(window.clone())
+            .map_err(|e| format!("create_surface failed: {e}"))?;
+        Ok(GpuRequest { instance, surface })
+    }
+
+    /// Configure the surface for the window's current size (main thread).
+    pub fn finish(parts: GpuParts, window: Arc<Window>) -> Self {
+        let GpuParts { instance, surface, adapter, device, queue } = parts;
         let size = window.inner_size();
         let caps = surface.get_capabilities(&adapter);
         // Prefer a NON-sRGB swapchain format so the GPU's alpha
@@ -103,7 +138,7 @@ impl Gpu {
         #[cfg(target_os = "macos")]
         mac_layer::pin_contents_top_left(&surface);
 
-        Ok(Self {
+        Self {
             instance,
             adapter,
             device,
@@ -111,7 +146,7 @@ impl Gpu {
             surface,
             config,
             window,
-        })
+        }
     }
 
     /// Present the next frame inside the current Core Animation
@@ -209,6 +244,57 @@ pub(crate) mod mac_layer {
             super::set_present_with_transaction(&surface, false);
             assert!(!layer.presentsWithTransaction());
             drop(surface);
+        }
+    }
+}
+
+#[cfg(test)]
+mod request_tests {
+    use super::*;
+
+    /// The worker thread owns the request and hands its result back, so
+    /// both must cross threads.
+    #[test]
+    fn the_device_request_crosses_threads() {
+        fn send<T: Send>() {}
+        send::<GpuRequest>();
+        send::<GpuParts>();
+    }
+
+    /// Bug: the first adapter request in a process (Metal's device
+    /// discovery, 3–14 s on a loaded Mac) ran on the main thread, so the
+    /// new window froze until it finished. `Gpu::start` makes the surface
+    /// on the calling thread and the request finishes on another, which
+    /// is what lets the window stay live meanwhile. The surface here is a
+    /// bare `CAMetalLayer`'s, as no window opens under `cargo test`.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn regression_device_request_runs_off_the_thread_that_made_the_surface() {
+        use objc2_quartz_core::CAMetalLayer;
+        let layer = CAMetalLayer::new();
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::METAL,
+            flags: wgpu::InstanceFlags::default(),
+            memory_budget_thresholds: Default::default(),
+            backend_options: Default::default(),
+            display: None,
+        });
+        // SAFETY: `layer` outlives the surface (the parts are dropped first).
+        let surface = unsafe {
+            instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::CoreAnimationLayer(
+                &*layer as *const CAMetalLayer as *mut std::ffi::c_void,
+            ))
+        }
+        .expect("a wgpu surface on a CAMetalLayer");
+        let request = GpuRequest { instance, surface };
+        let here = std::thread::current().id();
+        let (parts, there) = std::thread::spawn(move || (request.run(), std::thread::current().id()))
+            .join()
+            .expect("the worker finishes");
+        assert_ne!(here, there);
+        match parts {
+            Ok(parts) => assert!(parts.surface.get_capabilities(&parts.adapter).formats.len() > 0),
+            Err(e) => eprintln!("[gpu test] no Metal adapter here: {e}"),
         }
     }
 }

@@ -4722,6 +4722,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   (#927). A main-thread executor now polls each future up to its next `.await`; a wake from any
   thread posts the next poll through the event loop. An app's own workaround executor can go.
 
+- **A GPU window stays live while its graphics device starts** (`host-winit` patch,
+  `host-macos-desktop` patch). The first GPU adapter request in a process (Metal's device
+  discovery) took 3–14 s on a loaded Mac and ran on the main thread, so a new `dev --gpu` window,
+  or a desktop GPU embed, froze until it finished. The request now runs on a worker thread:
+  host-winit shows the window, mounts the app and takes input meanwhile, then draws the first
+  frame (and answers any Robot screenshot asked for meanwhile) when the device arrives.
+
 - **The Robot's real input reaches a GPU app** (`render-wgpu` minor). `pointer_native` (tap,
   press, release, hover, drag) answered "this backend has no native input" on the GPU backend,
   so E2E could not touch a GPU app on the phone shells, where `tap` is adb-only (#940). The
@@ -4729,7 +4736,9 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   `pointer_down` / `pointer_move` / `pointer_up` on the next frame, the path a shell's real
   events take, so no shell hook is needed: one finger under a touch skin (which refuses hover
   and a secondary click, as the touch backends do), the mouse under a desktop one.
-  `headless::Screenshotter::tick` runs a frame's work without drawing.
+  `headless::Screenshotter::tick` runs a frame's work without drawing, and
+  `Host::pump_injected_input` lets a shell deliver the input when woken, as host-winit does: a
+  covered window gets no frames.
 
 - **A GPU text input reports and takes focus from the Robot and its handle** (`render-wgpu`
   patch). `find_element` read `focused: false` for a GPU text input even right after the
