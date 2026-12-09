@@ -100,6 +100,8 @@ impl Gpu {
             view_formats: vec![],
         };
         surface.configure(&device, &config);
+        #[cfg(target_os = "macos")]
+        mac_layer::pin_contents_top_left(&surface);
 
         Ok(Self {
             instance,
@@ -112,6 +114,20 @@ impl Gpu {
         })
     }
 
+    /// Present the next frame inside the current Core Animation
+    /// transaction (`true`), or on the display link as usual
+    /// (`false`). A frame drawn while the window resizes presents in
+    /// the transaction that carries the window's new size, so the two
+    /// land on screen together. Read by wgpu when the next frame's
+    /// texture is acquired. No-op off macOS, where the surface has no
+    /// separate compositor transaction to join.
+    pub fn present_with_transaction(&self, on: bool) {
+        #[cfg(target_os = "macos")]
+        mac_layer::set_present_with_transaction(&self.surface, on);
+        #[cfg(not(target_os = "macos"))]
+        let _ = on;
+    }
+
     pub fn resize(&mut self, width: u32, height: u32) {
         if width == 0 || height == 0 {
             return;
@@ -119,5 +135,80 @@ impl Gpu {
         self.config.width = width;
         self.config.height = height;
         self.surface.configure(&self.device, &self.config);
+    }
+}
+
+/// The `CAMetalLayer` behind a wgpu surface on macOS.
+///
+/// The layer's size follows the window's view at once, through
+/// AppKit, while the frame on it is the last one the app drew. With
+/// the default `kCAGravityResize`, Core Animation scales that frame to
+/// the new size, so during a live resize every fixed-width region (a
+/// sidebar) visibly grows and shrinks until the next frame arrives.
+#[cfg(target_os = "macos")]
+pub(crate) mod mac_layer {
+    use objc2_quartz_core::kCAGravityTopLeft;
+
+    /// Show a frame that does not match the layer's size at its natural
+    /// size, pinned to the top-left, instead of scaling it.
+    pub(crate) fn pin_contents_top_left(surface: &wgpu::Surface<'_>) {
+        with_layer(surface, |layer| {
+            // SAFETY: a CoreAnimation string constant, valid for the
+            // process's lifetime.
+            layer.setContentsGravity(unsafe { kCAGravityTopLeft });
+        });
+    }
+
+    pub(crate) fn set_present_with_transaction(surface: &wgpu::Surface<'_>, on: bool) {
+        with_layer(surface, |layer| layer.setPresentsWithTransaction(on));
+    }
+
+    fn with_layer(surface: &wgpu::Surface<'_>, f: impl FnOnce(&objc2_quartz_core::CAMetalLayer)) {
+        // SAFETY: the layer is only read and its presentation flags set;
+        // the hal surface is not destroyed through this handle.
+        let Some(hal) = (unsafe { surface.as_hal::<wgpu::hal::api::Metal>() }) else {
+            return;
+        };
+        let layer = hal.render_layer().lock();
+        f(&layer);
+    }
+
+    /// Regression: a live resize on macOS stretched the last frame to the
+    /// window's new size until the next one arrived, so the docs app's
+    /// fixed-width sidebar jittered wider and narrower as the window was
+    /// dragged. Builds a wgpu surface on a bare `CAMetalLayer` (no window,
+    /// which `cargo test` cannot open) and checks the layer the shell
+    /// configures never scales its contents.
+    #[cfg(test)]
+    mod tests {
+        use objc2_quartz_core::{kCAGravityTopLeft, CAMetalLayer};
+
+        #[test]
+        fn regression_live_resize_stretched_the_last_frame() {
+            let layer = CAMetalLayer::new();
+            let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+                backends: wgpu::Backends::METAL,
+                flags: wgpu::InstanceFlags::default(),
+                memory_budget_thresholds: Default::default(),
+                backend_options: Default::default(),
+                display: None,
+            });
+            // SAFETY: `layer` outlives `surface` (dropped first below).
+            let surface = unsafe {
+                instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::CoreAnimationLayer(
+                    &*layer as *const CAMetalLayer as *mut std::ffi::c_void,
+                ))
+            }
+            .expect("a wgpu surface on a CAMetalLayer");
+            super::pin_contents_top_left(&surface);
+            let gravity = layer.contentsGravity();
+            // SAFETY: a CoreAnimation string constant.
+            assert_eq!(&*gravity, unsafe { kCAGravityTopLeft }, "the frame must not be scaled to the layer");
+            super::set_present_with_transaction(&surface, true);
+            assert!(layer.presentsWithTransaction());
+            super::set_present_with_transaction(&surface, false);
+            assert!(!layer.presentsWithTransaction());
+            drop(surface);
+        }
     }
 }

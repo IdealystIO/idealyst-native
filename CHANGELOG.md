@@ -4596,6 +4596,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A GPU app on macOS no longer jitters while its window is resized** (`host-winit` patch).
+  During a live resize the window showed the last frame stretched to the new size until the next
+  one arrived, so fixed-width content (a sidebar) seemed to grow and shrink. The Metal layer now
+  pins its contents top-left instead of stretching them, and each resize draws a frame at the
+  new size inside the resize's own Core Animation transaction.
+
 - **The GPU backend draws a frame in one pass and one submit** (`render-wgpu` patch). It used to
   start a render pass and a queue submit, each with its own buffer upload, wherever a rect was
   drawn after text, which on a docs page is hundreds of times a frame: 15–20 ms of main-thread

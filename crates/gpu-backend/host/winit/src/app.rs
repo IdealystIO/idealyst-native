@@ -778,6 +778,43 @@ impl App {
         ));
     }
 
+    /// Draw and present one frame: what `RedrawRequested` does, and
+    /// what a resize does at once.
+    fn redraw(&mut self) {
+        // Runtime-server tick: pulls inbound commands +
+        // applies them through the shared backend the
+        // renderer is about to read, sends RequestFrame so
+        // the sidecar advances its animation clock, and
+        // reports the viewport so welcome's planet-orbit
+        // math (and anything reading `page_ref.frame()`)
+        // tracks window resizes. Has to happen BEFORE
+        // `render_frame` so this frame paints the post-
+        // apply scene. No-op in local-mount mode.
+        #[cfg(feature = "runtime-server")]
+        if let Some(shell) = &self.runtime_server_shell {
+            let (width, height) = self.logical_size();
+            let viewport = Some(runtime_server_shell_native::WireViewport { width, height });
+            shell.tick(viewport);
+            // The shell may have applied new SetAnimated
+            // values; keep the redraw loop alive so the
+            // animator's next frame paints too.
+            if let Some(gpu) = self.gpu.as_ref() {
+                gpu.window.request_redraw();
+            }
+        }
+        match self.render_frame() {
+            FrameOutcome::Ok => {}
+            FrameOutcome::Reconfigure => {
+                if let Some(gpu) = self.gpu.as_mut() {
+                    let w = gpu.config.width;
+                    let h = gpu.config.height;
+                    gpu.resize(w, h);
+                }
+            }
+            FrameOutcome::Skip => {}
+        }
+    }
+
     fn render_frame(&mut self) -> FrameOutcome {
         let Some(gpu) = self.gpu.as_mut() else { return FrameOutcome::Ok };
         let Some(renderer) = self.renderer.as_mut() else { return FrameOutcome::Ok };
@@ -1298,8 +1335,18 @@ impl ApplicationHandler<AppEvent> for App {
                     let (w, h) = self.logical_size();
                     self.host.set_viewport(w, h);
                 }
+                // Draw the new size now, inside the resize, presented in
+                // the window's own Core Animation transaction: the frame
+                // and the window's new size reach the screen together.
+                // A redraw requested for later arrives after the window
+                // has already been shown at its new size with the old
+                // frame on it.
                 if let Some(gpu) = self.gpu.as_ref() {
-                    gpu.window.request_redraw();
+                    gpu.present_with_transaction(true);
+                }
+                self.redraw();
+                if let Some(gpu) = self.gpu.as_ref() {
+                    gpu.present_with_transaction(false);
                 }
             }
             WindowEvent::ScaleFactorChanged { .. } => {
@@ -1406,40 +1453,7 @@ impl ApplicationHandler<AppEvent> for App {
                 // keyboard dispatcher synthesizes them.
                 self.host.focus_lost();
             }
-            WindowEvent::RedrawRequested => {
-                // Runtime-server tick: pulls inbound commands +
-                // applies them through the shared backend the
-                // renderer is about to read, sends RequestFrame so
-                // the sidecar advances its animation clock, and
-                // reports the viewport so welcome's planet-orbit
-                // math (and anything reading `page_ref.frame()`)
-                // tracks window resizes. Has to happen BEFORE
-                // `render_frame` so this frame paints the post-
-                // apply scene. No-op in local-mount mode.
-                #[cfg(feature = "runtime-server")]
-                if let Some(shell) = &self.runtime_server_shell {
-                    let (width, height) = self.logical_size();
-                    let viewport = Some(runtime_server_shell_native::WireViewport { width, height });
-                    shell.tick(viewport);
-                    // The shell may have applied new SetAnimated
-                    // values; keep the redraw loop alive so the
-                    // animator's next frame paints too.
-                    if let Some(gpu) = self.gpu.as_ref() {
-                        gpu.window.request_redraw();
-                    }
-                }
-                match self.render_frame() {
-                    FrameOutcome::Ok => {}
-                    FrameOutcome::Reconfigure => {
-                        if let Some(gpu) = self.gpu.as_mut() {
-                            let w = gpu.config.width;
-                            let h = gpu.config.height;
-                            gpu.resize(w, h);
-                        }
-                    }
-                    FrameOutcome::Skip => {}
-                }
-            }
+            WindowEvent::RedrawRequested => self.redraw(),
             _ => {}
         }
     }
