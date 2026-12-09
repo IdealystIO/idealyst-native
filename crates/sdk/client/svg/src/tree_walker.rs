@@ -338,19 +338,23 @@ fn paint_image<P: SvgPainter>(painter: &mut P, img: &usvg::Image) {
         usvg::ImageKind::SVG(inner) => {
             render_tree(painter, inner);
         }
-        // Raster image: hand the bytes to the backend's image
-        // decoder. `abs_bounding_box` is in canvas coords — the
-        // backend draws at that rect directly, no with_transform
-        // wrap needed.
+        // Raster image: the bitmap fills `(0, 0, size)` in the image's
+        // own space, which `abs_transform` maps to the canvas (usvg folds
+        // `x`/`y`, the `<image>` size and `preserveAspectRatio` into it).
+        // Not `abs_bounding_box`: usvg 0.42 applies the transform to an
+        // already-transformed box there, so a scaled image drew that many
+        // times too large.
         _ => {
-            let bb = img.abs_bounding_box();
+            let size = img.size();
             let rect = Rect {
-                x: bb.x(),
-                y: bb.y(),
-                width: bb.width(),
-                height: bb.height(),
+                x: 0.0,
+                y: 0.0,
+                width: size.width(),
+                height: size.height(),
             };
-            painter.draw_image(img.kind(), rect);
+            painter.with_transform(img.abs_transform(), |painter| {
+                painter.draw_image(img.kind(), rect);
+            });
         }
     }
 }
@@ -505,9 +509,10 @@ pub fn map_point(t: Transform, p: Point) -> Point {
 mod tests {
     use super::*;
 
-    /// Records what the walker asks for, in order.
+    /// Records what the walker asks for, in order. `.1` is the transform
+    /// stack the walker has pushed.
     #[derive(Default)]
-    struct Recorder(Vec<String>);
+    struct Recorder(Vec<String>, Vec<Transform>);
 
     impl SvgPainter for Recorder {
         type Path = ();
@@ -521,9 +526,18 @@ mod tests {
         fn stroke_solid(&mut self, _: &(), _: Color, _: f32, _: StrokeParams) {
             self.0.push("stroke".into());
         }
-        fn draw_image(&mut self, _: &usvg::ImageKind, _: Rect) {}
-        fn with_transform<R>(&mut self, _: Transform, f: impl FnOnce(&mut Self) -> R) -> R {
-            f(self)
+        fn draw_image(&mut self, _: &usvg::ImageKind, r: Rect) {
+            let t = self.1.last().copied().unwrap_or_default();
+            self.0.push(format!(
+                "image {}x{} at scale {},{} offset {},{}",
+                r.width, r.height, t.sx, t.sy, t.tx, t.ty
+            ));
+        }
+        fn with_transform<R>(&mut self, t: Transform, f: impl FnOnce(&mut Self) -> R) -> R {
+            self.1.push(t);
+            let r = f(self);
+            self.1.pop();
+            r
         }
         fn with_clip<R>(&mut self, _: &(), _: FillRule, f: impl FnOnce(&mut Self) -> R) -> R {
             self.0.push("clip(".into());
@@ -603,5 +617,23 @@ mod tests {
         let mut painter = Recorder::default();
         render_tree(&mut painter, &tree);
         assert_eq!(painter.0, ["fill #ff0000"]);
+    }
+
+    /// REGRESSION: a raster `<image>` drawn at any size other than its
+    /// bitmap's drew many times too large on iOS and Android (a 4×4 PNG
+    /// shown at 120×60 covered 3600×900) — the walker took usvg's
+    /// `abs_bounding_box`, which applies the image transform twice. The
+    /// bitmap now fills its own size under the image's transform.
+    #[test]
+    fn regression_scaled_image_fills_its_box_once() {
+        let png = "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAEklEQVR4nGP4z8DwHxkzkC4AADxAH+HggXe0AAAAAElFTkSuQmCC";
+        let svg = format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120">
+            <image x="10" y="20" width="120" height="60" preserveAspectRatio="none" href="data:image/png;base64,{png}"/></svg>"##
+        );
+        let tree = usvg::Tree::from_str(&svg, &usvg::Options::default()).expect("parses");
+        let mut painter = Recorder::default();
+        render_tree(&mut painter, &tree);
+        assert_eq!(painter.0, ["image 4x4 at scale 30,15 offset 10,20"]);
     }
 }

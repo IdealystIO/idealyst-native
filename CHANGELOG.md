@@ -4607,6 +4607,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A scaled `<image>` inside an `Svg` draws at its size on iOS and Android** (`svg` patch).
+  An embedded bitmap shown at any size other than its own drew that many times too large: a 4×4
+  PNG in a 120×60 `<image>` covered 3600×900, because usvg's `abs_bounding_box` for an image
+  applies its transform twice. The walker now draws the bitmap at its own size under the
+  image's transform.
+
 - **A GPU app shows hover and press states** (`render-wgpu` minor, `render-api` minor, `host-winit`
   and `host-web` patch). Nothing was ever `state hovered`, and `on_hover` never fired; only the
   pressable a press hit was `state pressed`. The host now tracks the path under the mouse as
