@@ -9,6 +9,7 @@
 //! [`run_with`] with a [`DeviceProfile`].
 
 mod app;
+mod async_executor;
 mod gpu;
 mod scheduler;
 

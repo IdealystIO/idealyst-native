@@ -144,8 +144,15 @@ pub(crate) fn install(proxy: EventLoopProxy<AppEvent>) {
         *slot = Some(tx);
         thread::Builder::new()
             .name("idealyst-sim-scheduler".to_string())
-            .spawn(move || worker_main(rx, proxy))
+            .spawn({
+                let proxy = proxy.clone();
+                move || worker_main(rx, proxy)
+            })
             .expect("spawn scheduler worker");
+        // The async executor rides the same proxy: its wakers post
+        // re-polls to the main thread instead of `spawn_detached`
+        // blocking it.
+        crate::async_executor::install(proxy);
     }
     install_scheduler(Box::new(WinitScheduler));
 }

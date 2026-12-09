@@ -4660,6 +4660,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   was hovered, pressed or sent `on_touch` (the docs sidebar, whose items are followed by a
   reactive section). Only an anchor's descendants claim a point now.
 
+- **A GPU window keeps running while async work waits** (`host-winit` patch). host-winit
+  installed no async executor, so `spawn_detached` ran a future to completion on the main
+  thread: a socket receive loop froze the window for good, and a slow request stalled it
+  (#927). A main-thread executor now polls each future up to its next `.await`; a wake from any
+  thread posts the next poll through the event loop. An app's own workaround executor can go.
+
 - **A native-skinned GPU host no longer reserves a keyboard band** (`render-wgpu` minor). With an
   input focused, the simulated on-screen keyboard clipped the bottom of the screen and swallowed
   taps there even under `NativeSkin`, which draws no keyboard: the iOS GPU shell showed a blank

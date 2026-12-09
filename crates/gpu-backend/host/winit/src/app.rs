@@ -279,6 +279,9 @@ pub(crate) enum AppEvent {
     /// in the hook because the hook runs while the backend is borrowed
     /// and the answer (`pointer_lock_changed`) re-enters it.
     Pointer(PointerControl),
+    /// A spawned future's waker fired (from any thread): re-poll task
+    /// `id` on the main thread. See [`crate::async_executor`].
+    Poll(u64),
 }
 
 /// Run the preview window until the user closes it. `skin`
@@ -1235,6 +1238,13 @@ impl ApplicationHandler<AppEvent> for App {
                 }
             }
             AppEvent::Pointer(control) => self.apply_pointer_control(control),
+            AppEvent::Poll(id) => {
+                crate::async_executor::poll(id);
+                // The continuation likely wrote signals; draw the result.
+                if let Some(gpu) = self.gpu.as_ref() {
+                    gpu.window.request_redraw();
+                }
+            }
             AppEvent::SchedTick => {
                 // Fire any due `after_ms` closures + tick every
                 // active `raf_loop` client. Drains run on the main
