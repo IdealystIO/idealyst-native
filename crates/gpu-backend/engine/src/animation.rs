@@ -340,19 +340,53 @@ impl Default for Animator {
     }
 }
 
-/// Component-wise linear interpolation for color blending.
-/// Inputs are sRGB-space `[r, g, b, a]`; we lerp in sRGB which
-/// matches CSS / UIKit's `tintColor` transitions (strictly less
-/// "physically correct" than linear-space lerp, but visually
-/// indistinguishable for short transitions between similar
-/// colors).
+/// Interpolate two sRGB `[r, g, b, a]` colors the way CSS
+/// `transition: background` does: in premultiplied-alpha space, then
+/// un-premultiplied.
 ///
-/// Thin wrapper over the core [`Animatable`] impl for `[f32; 4]`
-/// — kept as a function (rather than calling `<[f32; 4] as
-/// Animatable>::lerp` at every call site) because the
-/// `lerp_color` symbol is part of this crate's published surface
-/// and is consumed by skin crates downstream.
+/// A straight per-channel lerp darkens any fade that touches a
+/// transparent endpoint: `transparent` is `[0, 0, 0, 0]` (black at
+/// α 0), so the midpoint of `transparent → white` is a half-opaque
+/// gray that composites as a gray flash (a sidebar row fading to its
+/// active fill went gray first). Premultiplied, a transparent end
+/// adds no color and only alpha ramps, so the midpoint is the target
+/// hue at half alpha. Opaque → opaque fades are unchanged (α stays 1).
+///
+/// A plain function rather than `Animatable::lerp` at each call site:
+/// `lerp_color` is part of this crate's published surface and skin
+/// crates call it.
 pub fn lerp_color(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
     let t = t.clamp(0.0, 1.0);
-    <[f32; 4] as Animatable>::lerp(&a, &b, t)
+    let premul = |c: [f32; 4]| [c[0] * c[3], c[1] * c[3], c[2] * c[3], c[3]];
+    let p = <[f32; 4] as Animatable>::lerp(&premul(a), &premul(b), t);
+    let alpha = p[3];
+    if alpha <= f32::EPSILON {
+        return [0.0, 0.0, 0.0, 0.0];
+    }
+    [p[0] / alpha, p[1] / alpha, p[2] / alpha, alpha]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::lerp_color;
+
+    /// A sidebar row fading from `transparent` to its white active fill
+    /// went gray halfway: the straight lerp's midpoint was half-opaque
+    /// gray. The premultiplied midpoint is white at half alpha.
+    #[test]
+    fn regression_gpu_fade_from_transparent_passed_through_gray() {
+        let mid = lerp_color([0.0, 0.0, 0.0, 0.0], [1.0, 1.0, 1.0, 1.0], 0.5);
+        assert_eq!(mid, [1.0, 1.0, 1.0, 0.5]);
+    }
+
+    #[test]
+    fn opaque_fades_are_a_straight_lerp() {
+        let mid = lerp_color([0.0, 0.5, 1.0, 1.0], [1.0, 0.5, 0.0, 1.0], 0.5);
+        assert_eq!(mid, [0.5, 0.5, 0.5, 1.0]);
+    }
+
+    #[test]
+    fn a_fade_to_transparent_ends_clear() {
+        assert_eq!(lerp_color([1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.0, 0.0], 1.0), [0.0; 4]);
+    }
 }

@@ -4623,6 +4623,11 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   was hovered, pressed or sent `on_touch` (the docs sidebar, whose items are followed by a
   reactive section). Only an anchor's descendants claim a point now.
 
+- **A GPU colour transition from `transparent` no longer flashes gray** (`render-wgpu` patch).
+  `lerp_color` blended each channel straight, so the midpoint of `transparent → white` was a
+  half-opaque gray. It now blends premultiplied, as CSS and the macOS backend do: the midpoint
+  is the target colour at half alpha.
+
 - **A GPU app on macOS no longer jitters while its window is resized** (`host-winit` patch).
   During a live resize the window showed the last frame stretched to the new size until the next
   one arrived, so fixed-width content (a sidebar) seemed to grow and shrink. The Metal layer now
