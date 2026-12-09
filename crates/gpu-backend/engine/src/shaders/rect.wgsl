@@ -201,9 +201,10 @@ fn sd_rounded_box(p: vec2<f32>, b: vec2<f32>, r: vec4<f32>) -> f32 {
 }
 
 // Coverage of the instance's rounded clip at this fragment: 1 inside,
-// 0 outside, with the same 1px antialiased edge as the fill. An
-// unclipped instance (zero-size clip) is fully covered.
-fn clip_coverage(clip_local: vec4<f32>, radii: vec4<f32>) -> f32 {
+// 0 outside, with the same one-device-pixel antialiased edge as the
+// fill (`aa`, see `device_px`). An unclipped instance (zero-size clip)
+// is fully covered.
+fn clip_coverage(clip_local: vec4<f32>, radii: vec4<f32>, aa: f32) -> f32 {
     let size = clip_local.zw;
     if (size.x <= 0.0 && size.y <= 0.0) {
         return 1.0;
@@ -212,17 +213,30 @@ fn clip_coverage(clip_local: vec4<f32>, radii: vec4<f32>) -> f32 {
     // (tl, tr, br, bl) → the helper's (tr, br, tl, bl).
     let r = vec4(radii.y, radii.z, radii.x, radii.w);
     let d = sd_rounded_box(clip_local.xy - half, half, r);
-    return clamp(0.5 - d, 0.0, 1.0);
+    return clamp(0.5 - d / aa, 0.0, 1.0);
+}
+
+// One device pixel, in the screen points every SDF here is measured in
+// (0.5 at a 2x scale). `clip_local.xy` is the fragment's screen-point
+// position less a constant, so its x derivative is exactly that, even
+// on a rotated quad. Edge ramps are this wide, not one point: a point
+// wide ramp at 2x is two device pixels, so an edge lying on a pixel
+// boundary still left its first row a quarter uncovered and blended
+// it with what lay beneath. Taken at the top of `fs_main`, where
+// control flow is uniform, as derivatives require.
+fn device_px(clip_local: vec4<f32>) -> f32 {
+    return abs(dpdx(clip_local.x));
 }
 
 @fragment
 fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
-    var out = shade(in);
-    out.a = out.a * clip_coverage(in.clip_local, in.clip_radii);
+    let aa = device_px(in.clip_local);
+    var out = shade(in, aa);
+    out.a = out.a * clip_coverage(in.clip_local, in.clip_radii, aa);
     return out;
 }
 
-fn shade(in: VertexOut) -> vec4<f32> {
+fn shade(in: VertexOut, aa: f32) -> vec4<f32> {
     // Unpack the inter-stage-packed fields. See VertexOut's docs
     // on the packing scheme — this is the dual side of the vertex
     // shader's pack.
@@ -265,8 +279,7 @@ fn shade(in: VertexOut) -> vec4<f32> {
     let r = vec4(in.corner_radius.y, in.corner_radius.z, in.corner_radius.x, in.corner_radius.w);
     let d = sd_rounded_box(p, half_size, r);
 
-    // 1px antialiased edge.
-    let aa = 1.0;
+    // One-device-pixel antialiased edge (`aa`, see `device_px`).
     let fill_alpha = clamp(0.5 - d / aa, 0.0, 1.0);
 
     // Pick the fill: `bg` for the default path, or the gradient

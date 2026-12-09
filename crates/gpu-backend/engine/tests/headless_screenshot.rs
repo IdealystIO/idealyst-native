@@ -1167,3 +1167,97 @@ fn regression_frame_is_one_submit_with_tree_order_layering() {
     assert!(count(0, 100, &blue) > 20, "the blue text is drawn over the red box");
     assert!(count(100, w, &blue) > 20, "the blue text is drawn past the box");
 }
+
+// ---------------------------------------------------------------------------
+// Edges on a 2x surface: one device pixel of antialiasing, not one point
+// ---------------------------------------------------------------------------
+
+fn px_of(v: f32) -> Option<Tokenized<Length>> {
+    Some(Tokenized::Literal(Length::Px(v)))
+}
+
+/// A white page with a 10-point inset holding `child`.
+fn inset_on_white(child: Element) -> Element {
+    runtime_vocabulary::view()
+        .style(StyleRules {
+            width: Some(Tokenized::Literal(Length::Percent(100.0))),
+            height: Some(Tokenized::Literal(Length::Percent(100.0))),
+            background: Some(Tokenized::Literal(Color("#ffffff".to_string()))),
+            padding_top: px_of(10.0),
+            padding_left: px_of(10.0),
+            align_items: Some(runtime_shared::AlignItems::FlexStart),
+            ..Default::default()
+        })
+        .child(child)
+        .build()
+}
+
+fn red_box(size: f32) -> Element {
+    runtime_vocabulary::view()
+        .style(StyleRules {
+            width: px_of(size),
+            height: px_of(size),
+            flex_shrink: Some(Tokenized::Literal(0.0)),
+            background: Some(Tokenized::Literal(Color("#ff0000".to_string()))),
+            ..Default::default()
+        })
+        .build()
+}
+
+fn rgb(rgba: &[u8], w: u32, x: u32, y: u32) -> [u8; 3] {
+    let i = ((y * w + x) * 4) as usize;
+    [rgba[i], rgba[i + 1], rgba[i + 2]]
+}
+
+/// Asserts the box spanning points 10..30 covers device pixels 20..60 on
+/// both axes exactly: solid red inside, untouched white just outside.
+fn assert_crisp_box(rgba: &[u8], w: u32) {
+    for (x, y) in [(20, 40), (40, 20), (59, 40), (40, 59)] {
+        assert_eq!(rgb(rgba, w, x, y), [255, 0, 0], "edge pixel ({x},{y}) inside the box");
+    }
+    for (x, y) in [(19, 40), (40, 19), (60, 40), (40, 60)] {
+        assert_eq!(rgb(rgba, w, x, y), [255, 255, 255], "pixel ({x},{y}) just outside the box");
+    }
+}
+
+/// Bug: rect and clip edges ramped over one point, which is two device
+/// pixels at 2x, so an edge lying on a pixel boundary left its first
+/// device row and column a quarter uncovered: a red box's edge pixels
+/// came out [255, 64, 64]. (Reported on an `image()` whose top row
+/// blended with the background.)
+#[test]
+fn regression_gpu_edges_blended_a_quarter_on_a_2x_surface() {
+    let (w, h) = (96u32, 96u32);
+    let Some(mut shot) = try_screenshotter(w, h) else {
+        return;
+    };
+    shot.set_scale(2.0);
+    let _app = render_wgpu::newcore::start(shot.backend(), |_| {}, || inset_on_white(red_box(20.0)));
+    assert_crisp_box(&shot.capture_rgba(), w);
+}
+
+/// The same for a clip: a larger red box inside a 20-point `overflow:
+/// hidden` parent shows exactly the parent's box.
+#[test]
+fn regression_gpu_clip_edges_blended_a_quarter_on_a_2x_surface() {
+    let (w, h) = (96u32, 96u32);
+    let Some(mut shot) = try_screenshotter(w, h) else {
+        return;
+    };
+    shot.set_scale(2.0);
+    let _app = render_wgpu::newcore::start(shot.backend(), |_| {}, || {
+        inset_on_white(
+            runtime_vocabulary::view()
+                .style(StyleRules {
+                    width: px_of(20.0),
+                    height: px_of(20.0),
+                    flex_shrink: Some(Tokenized::Literal(0.0)),
+                    overflow: Some(runtime_shared::Overflow::Hidden),
+                    ..Default::default()
+                })
+                .child(red_box(40.0))
+                .build(),
+        )
+    });
+    assert_crisp_box(&shot.capture_rgba(), w);
+}

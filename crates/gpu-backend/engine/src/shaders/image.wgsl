@@ -81,7 +81,8 @@ fn vs_main(
     return out;
 }
 
-// Same rounded-box SDF and clip coverage as rect.wgsl.
+// Same rounded-box SDF, clip coverage and device-pixel edge ramp as
+// rect.wgsl (see its `device_px`).
 fn sd_rounded_box(p: vec2<f32>, b: vec2<f32>, r: vec4<f32>) -> f32 {
     let max_r = min(b.x, b.y);
     var rr = clamp(r, vec4<f32>(0.0), vec4<f32>(max_r));
@@ -91,7 +92,7 @@ fn sd_rounded_box(p: vec2<f32>, b: vec2<f32>, r: vec4<f32>) -> f32 {
     return min(max(q.x, q.y), 0.0) + length(max(q, vec2(0.0))) - rr.x;
 }
 
-fn clip_coverage(clip_local: vec4<f32>, radii: vec4<f32>) -> f32 {
+fn clip_coverage(clip_local: vec4<f32>, radii: vec4<f32>, aa: f32) -> f32 {
     let size = clip_local.zw;
     if (size.x <= 0.0 && size.y <= 0.0) {
         return 1.0;
@@ -99,15 +100,16 @@ fn clip_coverage(clip_local: vec4<f32>, radii: vec4<f32>) -> f32 {
     let half = size * 0.5;
     let r = vec4(radii.y, radii.z, radii.x, radii.w);
     let d = sd_rounded_box(clip_local.xy - half, half, r);
-    return clamp(0.5 - d, 0.0, 1.0);
+    return clamp(0.5 - d / aa, 0.0, 1.0);
 }
 
 @fragment
 fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
+    let aa = abs(dpdx(in.clip_local.x));
     let texel = textureSample(img_tex, img_sampler, in.uv);
     // Tint multiplies (1,1,1,1) by default — opacity ramp lets
     // a fade-in animation reuse the same pipeline.
     var out = texel * in.tint;
-    out.a = out.a * in.opacity * clip_coverage(in.clip_local, in.clip_radii);
+    out.a = out.a * in.opacity * clip_coverage(in.clip_local, in.clip_radii, aa);
     return out;
 }

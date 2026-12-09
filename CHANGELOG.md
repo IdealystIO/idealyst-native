@@ -4641,6 +4641,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   was hovered, pressed or sent `on_touch` (the docs sidebar, whose items are followed by a
   reactive section). Only an anchor's descendants claim a point now.
 
+- **GPU edges are crisp on a Retina screen** (`render-wgpu` patch). Rect, border and clip edges
+  were antialiased over one point, which is two device pixels at 2x, so an edge lying on a pixel
+  boundary still left its outer device row and column a quarter uncovered (a red box's edge
+  came out `[255, 64, 64]`, and an `image()` blended its top row with the page). The ramp is
+  now one device pixel at any scale.
+
 - **A GPU colour transition from `transparent` no longer flashes gray** (`render-wgpu` patch).
   `lerp_color` blended each channel straight, so the midpoint of `transparent → white` was a
   half-opaque gray. It now blends premultiplied, as CSS and the macOS backend do: the midpoint
