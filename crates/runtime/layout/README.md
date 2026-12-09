@@ -134,8 +134,17 @@ properties to the shared style model means extending this translation
 alongside whatever native paint changes the backend needs.
 
 Layout-only properties (flex direction, justify, gap, padding, …) go
-through Taffy. Paint properties (background color, border, shadow, …) are
-the backend's job; this crate has no opinion on them.
+through Taffy. Paint properties (background color, border color and style,
+shadow, …) are the backend's job; this crate has no opinion on them.
+
+Border widths are both. They take layout space, as on web: the box model is
+`box-sizing: border-box` on every backend, so a declared size includes the
+border, an auto-sized box grows by it, and children start inside it
+(`content_box_of`). A backend that insets a leaf's content natively (a
+label's text inset, a list's section inset) uses
+`StyleRules::content_insets`, which is border plus padding; one that folds
+those insets into the leaf's measured size hands this crate
+`StyleRules::without_content_insets` so they are not counted twice.
 
 ## Positioning and containing blocks
 

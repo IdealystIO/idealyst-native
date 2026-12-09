@@ -1,4 +1,4 @@
-use runtime_shared::{Color, Length, StyleRules, Tokenized};
+use runtime_shared::{Color, Length, StyleRules};
 use objc2::encode::{Encode, Encoding};
 use objc2::rc::Retained;
 use objc2::{msg_send, msg_send_id};
@@ -1351,26 +1351,16 @@ fn apply_text_insets_if_label(
         return;
     }
 
-    // Resolve each side's padding. `None` reads as zero. Resolving
-    // the `Tokenized` inside the wrapping apply-style Effect
-    // subscribes to the token signal automatically, so a theme swap
-    // that changes a padding token re-fires this branch with the
-    // new value.
-    let resolve_side = |t: Option<&Tokenized<Length>>| -> f32 {
-        t.map(|tok| match tok.resolve() {
-            Length::Px(px) => px,
-            // Percent paddings on a UILabel don't have a defined
-            // sizing parent (the label is a leaf), so fall back to
-            // zero rather than guessing.
-            _ => 0.0,
-        })
-        .unwrap_or(0.0)
-    };
+    // The text sits inside the border as well as the padding: a border
+    // takes layout space. Resolving the `Tokenized` sides inside the
+    // wrapping apply-style Effect subscribes to the token signal, so a
+    // theme swap that changes a padding token re-fires this branch.
+    let i = style.content_insets();
     let insets = UIEdgeInsetsPayload {
-        top: resolve_side(style.padding_top.as_ref()) as CGFloat,
-        left: resolve_side(style.padding_left.as_ref()) as CGFloat,
-        bottom: resolve_side(style.padding_bottom.as_ref()) as CGFloat,
-        right: resolve_side(style.padding_right.as_ref()) as CGFloat,
+        top: i.top as CGFloat,
+        left: i.left as CGFloat,
+        bottom: i.bottom as CGFloat,
+        right: i.right as CGFloat,
     };
     let _: () = unsafe { msg_send![view, setTextInsets: insets] };
 }

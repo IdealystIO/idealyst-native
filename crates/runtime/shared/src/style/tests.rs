@@ -2781,3 +2781,22 @@ fn regression_a_transform_list_adds_its_translates() {
     let only = [Transform::TranslateX(Length::Full)];
     assert_eq!(StaticTranslate::of(Some(&only)).x, None, "states nothing");
 }
+
+/// A natively inset leaf (a label's text inset) sits inside the border as
+/// well as the padding: borders take layout space, so an inset of the
+/// padding alone puts the text on the border.
+#[test]
+fn content_insets_add_border_to_padding() {
+    let rules = StyleRules {
+        border_top_width: Some(Tokenized::Literal(1.0)),
+        border_left_width: Some(Tokenized::Literal(2.0)),
+        padding_top: Some(Tokenized::Literal(Length::Px(4.0))),
+        padding_right: Some(Tokenized::Literal(Length::Px(8.0))),
+        padding_left: Some(Tokenized::Literal(Length::Percent(10.0))),
+        ..Default::default()
+    };
+    let i = rules.content_insets();
+    assert_eq!((i.top, i.right, i.bottom, i.left), (5.0, 8.0, 0.0, 2.0));
+    let stripped = rules.without_content_insets();
+    assert_eq!(stripped.content_insets(), crate::EdgeInsets::ZERO);
+}

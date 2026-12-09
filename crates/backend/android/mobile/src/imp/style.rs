@@ -42,11 +42,12 @@ pub(crate) fn apply_rules(
     // `setPadding` on top would double-shift, so we explicitly write
     // zero to clear any prior values.
     //
-    // **Text nodes** (a `text`'s `RustLabel`, a `TextView`): padding
-    // goes to the view's own `setPadding(L, T, R, B)` instead. A text
+    // **Text nodes** (a `text`'s `RustLabel`, a `TextView`): border plus
+    // padding (`StyleRules::content_insets`) goes to the view's own
+    // `setPadding(L, T, R, B)` instead. A text
     // node is a Taffy leaf — there are no children to shift. The mobile
     // backend's `apply_style` (in `imp::mod.rs`) already strips
-    // `padding_*` from the Taffy style it hands to
+    // padding and border widths from the Taffy style it hands to
     // `LayoutTree::set_style` for text nodes, so Taffy's outer
     // size is just what `measure_textview` returns — which is the
     // widget's full measured size including its own setPadding.
@@ -61,12 +62,15 @@ pub(crate) fn apply_rules(
     // without being one; `text_call!` picks the class per node.
     let is_label = super::is_label(env, &view);
     let is_text_view = is_label || super::is_text_view(env, &view);
+    // The text sits inside the border as well as the padding (a border
+    // takes layout space), so the native padding is `content_insets`.
     let want_padding = if is_text_view || force_view_padding {
+        let i = rules.content_insets();
         [
-            dp_to_px(env, &view, px_or(rules.padding_left.as_ref(), 0.0)),
-            dp_to_px(env, &view, px_or(rules.padding_top.as_ref(), 0.0)),
-            dp_to_px(env, &view, px_or(rules.padding_right.as_ref(), 0.0)),
-            dp_to_px(env, &view, px_or(rules.padding_bottom.as_ref(), 0.0)),
+            dp_to_px(env, &view, i.left),
+            dp_to_px(env, &view, i.top),
+            dp_to_px(env, &view, i.right),
+            dp_to_px(env, &view, i.bottom),
         ]
     } else {
         [0, 0, 0, 0]

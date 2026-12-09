@@ -1448,20 +1448,15 @@ pub(crate) fn data_changed(scroll_view: &NSView) {
     }
 }
 
-/// The list's own `padding_*` as flow-layout section insets. Unset
-/// padding is 0; a percent length is 0, as for every other padding the
-/// backend realizes outside Taffy (`text_style::length_to_px`).
+/// The list's own border plus padding (`StyleRules::content_insets`) as
+/// flow-layout section insets, so rows start inside the border as on web.
 fn padding_insets(style: &StyleRules) -> NSEdgeInsets {
-    let resolve = |t: &Option<runtime_shared::Tokenized<runtime_shared::Length>>| {
-        t.as_ref()
-            .map(|tok| super::text_style::length_to_px(&tok.resolve()))
-            .unwrap_or(0.0)
-    };
+    let i = style.content_insets();
     NSEdgeInsets {
-        top: resolve(&style.padding_top),
-        left: resolve(&style.padding_left),
-        bottom: resolve(&style.padding_bottom),
-        right: resolve(&style.padding_right),
+        top: i.top as f64,
+        left: i.left as f64,
+        bottom: i.bottom as f64,
+        right: i.right as f64,
     }
 }
 

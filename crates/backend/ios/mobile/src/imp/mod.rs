@@ -4158,22 +4158,18 @@ impl IosBackend {
             &next_layout_key,
         );
         if layout_changed {
-            // A text area takes its padding as its text inset too (see
-            // `IdealystTextView`), which its measure already counts.
+            // A text node or text area takes its border plus padding as its
+            // text inset (`apply_text_insets_if_label`), which its measure
+            // already counts, so the layout must not count them again.
             if node.as_display_text().is_some() || matches!(node, IosNode::TextView(_)) {
-                let mut text_style: StyleRules = (**style).clone();
-                text_style.padding_left = None;
-                text_style.padding_right = None;
-                text_style.padding_top = None;
-                text_style.padding_bottom = None;
-                self.layout.set_author_style(layout_node, &text_style);
+                self.layout.set_author_style(layout_node, &style.without_content_insets());
             } else if let Some(content) = self
                 .external_content_measures
                 .get(&view_key_for_style)
                 .map(|(c, _)| c.clone())
             {
                 // External scroller (SDK leaf like `codeblock`): divert the
-                // author's `padding_*` to the content label's `textInsets`
+                // author's border plus padding to the content label's `textInsets`
                 // so the padding scrolls WITH the content — text sits inset
                 // at rest and reaches the node's own edge mid-scroll,
                 // matching web's `<pre> { padding }` (a UIScrollView always
@@ -4183,22 +4179,13 @@ impl IosBackend {
                 // `sizeThatFits:`, which the measure_fn reports — so like
                 // the Label branch above, Taffy padding must be stripped or
                 // the box double-counts it.
-                let resolve = |t: &Option<runtime_shared::Tokenized<runtime_shared::Length>>| {
-                    t.as_ref()
-                        .map(|tok| match tok.resolve() {
-                            runtime_shared::Length::Px(px) => px as f64,
-                            // Percent/Auto have no defined sizing parent on
-                            // a measured leaf; treat as zero (same policy as
-                            // `apply_text_insets_if_label`).
-                            _ => 0.0,
-                        })
-                        .unwrap_or(0.0)
-                };
+                // Border plus padding, like `apply_text_insets_if_label`.
+                let i = style.content_insets();
                 let insets = text_inset::TextInsets {
-                    top: resolve(&style.padding_top),
-                    left: resolve(&style.padding_left),
-                    bottom: resolve(&style.padding_bottom),
-                    right: resolve(&style.padding_right),
+                    top: i.top as f64,
+                    left: i.left as f64,
+                    bottom: i.bottom as f64,
+                    right: i.right as f64,
                 };
                 let _: () = unsafe { msg_send![&*content, setTextInsets: insets] };
                 // Re-fit the label's frame to the new inset-inclusive size so
@@ -4221,12 +4208,7 @@ impl IosBackend {
                     };
                     let _: () = msg_send![&*content, setFrame: frame];
                 }
-                let mut scroller_style: StyleRules = (**style).clone();
-                scroller_style.padding_left = None;
-                scroller_style.padding_right = None;
-                scroller_style.padding_top = None;
-                scroller_style.padding_bottom = None;
-                self.layout.set_author_style(layout_node, &scroller_style);
+                self.layout.set_author_style(layout_node, &style.without_content_insets());
                 // The measure_fn's output changed (the label folds the new
                 // insets into `sizeThatFits:`), but the padding-STRIPPED
                 // Taffy style may be byte-identical to the previous apply —

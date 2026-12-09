@@ -4153,13 +4153,9 @@ impl AndroidBackend {
         // padding is realized as the view's own `setPadding` (see
         // `apply_rules`), and the generic `View.measure` measure_fn already
         // includes the view's padding in its measured size.
+        // Border widths go with the padding: `apply_rules` insets by both.
         if is_text_view || is_external_scroller {
-            let mut text_style: runtime_shared::StyleRules = (**style).clone();
-            text_style.padding_left = None;
-            text_style.padding_right = None;
-            text_style.padding_top = None;
-            text_style.padding_bottom = None;
-            self.layout.set_author_style(layout_node, &text_style);
+            self.layout.set_author_style(layout_node, &style.without_content_insets());
         } else if let Some(rules) = primitives::overlay::overlay_layout_style(self, node, style) {
             self.layout.set_author_style(layout_node, &rules);
         } else {

@@ -2066,7 +2066,8 @@ fn as_flipped_view(view: &NSView) -> Option<&FlippedView> {
 }
 
 /// Pure half of [`MacosBackend::sync_external_scroller_padding`]: resolve the
-/// author's `padding_*` to `(top, right, bottom, left)` px and decide whether
+/// author's border plus padding (`StyleRules::content_insets`) to
+/// `(top, right, bottom, left)` px and decide whether
 /// the scroller's insets changed. Returns `None` when unchanged so the caller
 /// skips the AppKit reframe + re-measure. Unset padding resolves to 0 — the
 /// framework imposes no default inset on external scrollers; the whole inset
@@ -2076,17 +2077,8 @@ fn external_scroller_insets_change(
     style: &StyleRules,
     current: (f32, f32, f32, f32),
 ) -> Option<(f32, f32, f32, f32)> {
-    let resolve = |t: &Option<runtime_shared::Tokenized<runtime_shared::Length>>| {
-        t.as_ref()
-            .map(|tok| length_to_px(&tok.resolve()) as f32)
-            .unwrap_or(0.0)
-    };
-    let next = (
-        resolve(&style.padding_top),
-        resolve(&style.padding_right),
-        resolve(&style.padding_bottom),
-        resolve(&style.padding_left),
-    );
+    let i = style.content_insets();
+    let next = (i.top, i.right, i.bottom, i.left);
     (next != current).then_some(next)
 }
 
@@ -2148,6 +2140,20 @@ mod external_scroller_padding_tests {
         };
         let change = external_scroller_insets_change(&style, (0.0, 0.0, 0.0, 0.0));
         assert_eq!(change, Some((0.0, 0.0, 0.0, 16.0)));
+    }
+
+    // Regression: borders take layout space, so the content of a bordered
+    // code block must start inside the border as well as the padding;
+    // insetting by the padding alone put the text on the border.
+    #[test]
+    fn regression_scroller_inset_ignored_the_border() {
+        let style = StyleRules {
+            border_top_width: Some(Tokenized::Literal(1.0)),
+            border_left_width: Some(Tokenized::Literal(2.0)),
+            ..padded(10.0, 10.0, 10.0, 10.0)
+        };
+        let change = external_scroller_insets_change(&style, (0.0, 0.0, 0.0, 0.0));
+        assert_eq!(change, Some((11.0, 10.0, 10.0, 12.0)));
     }
 }
 
@@ -5555,12 +5561,8 @@ impl MacosBackend {
                 // `codeblock`) strip for the same reason: their padding is
                 // realized as the content's offset inside the documentView
                 // (applied below), which the measure_fn already folds in.
-                let mut s = (**style).clone();
-                s.padding_top = None;
-                s.padding_right = None;
-                s.padding_bottom = None;
-                s.padding_left = None;
-                self.layout.set_author_style(layout_node, &s)
+                // Borders likewise: the inset below is border plus padding.
+                self.layout.set_author_style(layout_node, &style.without_content_insets())
             } else if let Some(placement) = self.portal_roots.get(&view_key) {
                 // Portal container: its target-derived placement stays the
                 // base and the portal's own style layers on top (see
@@ -5622,23 +5624,20 @@ impl MacosBackend {
                         );
                     }
                 }
-                // Author `padding_*` on a `text()` node: Taffy reserves the
-                // padding (sizing the outer label frame), but the glyphs would
-                // paint flush in a corner without an inset. Push the same per-
-                // side padding into the cell's draw inset (see
+                // Border and padding on a `text()` node: Taffy reserves them
+                // (sizing the outer label frame), but the glyphs would paint
+                // flush in a corner without an inset. Push the same per-side
+                // `content_insets` into the cell's draw inset (see
                 // `view::IdealystLabelCell`) so the text lands in the content
-                // rect. `length_to_px` yields 0 for Percent/Auto (no defined
-                // sizing parent for a leaf), matching the iOS handler.
-                let resolve = |t: &Option<runtime_shared::Tokenized<runtime_shared::Length>>| {
-                    t.as_ref().map(|tok| length_to_px(&tok.resolve())).unwrap_or(0.0)
-                };
+                // rect, matching the iOS handler.
+                let i = style.content_insets();
                 view::set_label_insets(
                     view,
                     view::LabelInsets {
-                        top: resolve(&style.padding_top),
-                        left: resolve(&style.padding_left),
-                        bottom: resolve(&style.padding_bottom),
-                        right: resolve(&style.padding_right),
+                        top: i.top as f64,
+                        left: i.left as f64,
+                        bottom: i.bottom as f64,
+                        right: i.right as f64,
                     },
                 );
                 // A label's intrinsic height depends on its measure inputs —
@@ -5705,20 +5704,17 @@ impl MacosBackend {
                 // CALayer-level props, so without this an NSTextField/NSTextView
                 // ignores `font_family`/`font_size` and renders in the system font.
                 text_style::apply_text_style(target, style, false, false, &self.font_registry);
-                // Author `padding_*` insets the text from the border (Taffy
-                // reserves the padding on the node, but AppKit paints the field's
-                // text flush at the cell origin). Push left/right into the
-                // centering cell so the text doesn't touch the border; vertical
-                // padding is reproduced by the cell's centering. `length_to_px`
-                // yields 0 for Percent/Auto (a leaf has no sizing parent).
-                let resolve = |t: &Option<runtime_shared::Tokenized<runtime_shared::Length>>| {
-                    t.as_ref().map(|tok| length_to_px(&tok.resolve())).unwrap_or(0.0)
-                };
+                // Border plus padding (`content_insets`) insets the text (Taffy
+                // reserves both on the node, but AppKit paints the field's text
+                // flush at the cell origin). Push left/right into the centering
+                // cell so the text clears the border; vertical insets are
+                // reproduced by the cell's centering.
+                let i = style.content_insets();
                 let pad = view::LabelInsets {
-                    top: resolve(&style.padding_top),
-                    left: resolve(&style.padding_left),
-                    bottom: resolve(&style.padding_bottom),
-                    right: resolve(&style.padding_right),
+                    top: i.top as f64,
+                    left: i.left as f64,
+                    bottom: i.bottom as f64,
+                    right: i.right as f64,
                 };
                 if is_text_view(target) {
                     // A multi-line `text_area` (NSTextView) has no framework

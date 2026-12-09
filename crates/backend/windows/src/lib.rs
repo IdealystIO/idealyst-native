@@ -2684,16 +2684,6 @@ fn resolve_radius(t: &Option<runtime_shared::Tokenized<Length>>) -> f32 {
     }
 }
 
-/// A padding side in px, or 0. Px only, like the GTK backend's leaf
-/// margins: a percentage resolves against the PARENT's width, which Taffy
-/// knows and the painter does not.
-fn resolve_padding(t: &Option<runtime_shared::Tokenized<Length>>) -> f32 {
-    match t.as_ref().map(|x| x.resolve()) {
-        Some(Length::Px(v)) => v.max(0.0),
-        _ => 0.0,
-    }
-}
-
 /// Border-width slot in px, or 0.
 fn resolve_width(t: &Option<runtime_shared::Tokenized<f32>>) -> f32 {
     t.as_ref().map(|x| x.resolve()).unwrap_or(0.0)
@@ -3916,13 +3906,13 @@ impl WindowsBackend {
             // restores the default; `invalidate` below repaints, and the
             // hit walk reads the same slot.
             meta.z = style.stacking_z() as f32;
+            // A leaf draws its content inside its border and padding; both
+            // take layout space.
             meta.content_inset = match &meta.kind {
-                NodeKind::Text(_) | NodeKind::Code(_) | NodeKind::Icon(_) | NodeKind::Image(_) => [
-                    resolve_padding(&style.padding_top),
-                    resolve_padding(&style.padding_right),
-                    resolve_padding(&style.padding_bottom),
-                    resolve_padding(&style.padding_left),
-                ],
+                NodeKind::Text(_) | NodeKind::Code(_) | NodeKind::Icon(_) | NodeKind::Image(_) => {
+                    let i = style.content_insets();
+                    [i.top, i.right, i.bottom, i.left]
+                }
                 _ => [0.0; 4],
             };
 

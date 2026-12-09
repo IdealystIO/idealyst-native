@@ -2804,14 +2804,17 @@ impl LinuxBackend {
         // the full box and the widget subtracts its margins to get the
         // content area, so allocating the Taffy frame (padding included)
         // and setting margins equal to the padding insets the content by
-        // exactly the padding — no double-counting.
+        // exactly the padding — no double-counting. The border takes layout
+        // space too, so the margin is border plus padding
+        // (`StyleRules::content_insets`).
         if let Some(st) = self.nodes.get(&id) {
             if !st.widget.is::<IdealystView>() {
                 let w = st.widget.clone();
-                w.set_margin_top(len_px(&style.padding_top).round().max(0.0) as i32);
-                w.set_margin_bottom(len_px(&style.padding_bottom).round().max(0.0) as i32);
-                w.set_margin_start(len_px(&style.padding_left).round().max(0.0) as i32);
-                w.set_margin_end(len_px(&style.padding_right).round().max(0.0) as i32);
+                let i = style.content_insets();
+                w.set_margin_top(i.top.round() as i32);
+                w.set_margin_bottom(i.bottom.round() as i32);
+                w.set_margin_start(i.left.round() as i32);
+                w.set_margin_end(i.right.round() as i32);
             }
         }
 

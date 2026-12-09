@@ -2029,6 +2029,57 @@ pub fn z_paint_order(zs: &[f32]) -> Vec<usize> {
 }
 
 impl StyleRules {
+    /// The width of each border side, `0` for an unset side.
+    pub fn border_insets(&self) -> crate::EdgeInsets {
+        let side = |w: &Option<Tokenized<f32>>| w.as_ref().map_or(0.0, |t| t.resolve().max(0.0));
+        crate::EdgeInsets {
+            top: side(&self.border_top_width),
+            right: side(&self.border_right_width),
+            bottom: side(&self.border_bottom_width),
+            left: side(&self.border_left_width),
+        }
+    }
+
+    /// How far a box's content sits inside its frame on each side: the
+    /// border plus the padding, as in CSS `box-sizing: border-box`. A
+    /// backend that insets content natively (a label's text inset, a list's
+    /// section inset) uses this, never the padding alone: a border takes
+    /// layout space, so text inset by the padding only would sit on the
+    /// border. Percent and `auto` padding count as `0`, since a natively
+    /// inset leaf has no sizing parent to resolve them against.
+    pub fn content_insets(&self) -> crate::EdgeInsets {
+        let pad = |p: &Option<Tokenized<Length>>| match p.as_ref().map(|t| t.resolve()) {
+            Some(Length::Px(v)) => v.max(0.0),
+            _ => 0.0,
+        };
+        let b = self.border_insets();
+        crate::EdgeInsets {
+            top: b.top + pad(&self.padding_top),
+            right: b.right + pad(&self.padding_right),
+            bottom: b.bottom + pad(&self.padding_bottom),
+            left: b.left + pad(&self.padding_left),
+        }
+    }
+
+    /// This style with no padding and no border widths: what a backend
+    /// hands the layout engine for a node whose [`Self::content_insets`]
+    /// it realizes natively and folds into the node's measured size, so
+    /// the layout does not count the insets a second time. Border colors
+    /// and style stay; only the space is removed.
+    pub fn without_content_insets(&self) -> StyleRules {
+        StyleRules {
+            padding_top: None,
+            padding_right: None,
+            padding_bottom: None,
+            padding_left: None,
+            border_top_width: None,
+            border_right_width: None,
+            border_bottom_width: None,
+            border_left_width: None,
+            ..self.clone()
+        }
+    }
+
     /// This style's effective sibling stacking value (see
     /// [`Self::z_index`]): the `z_index`, clamped to `0` when negative;
     /// else [`STICKY_Z`] for `position: Sticky`; else `0`. Every backend

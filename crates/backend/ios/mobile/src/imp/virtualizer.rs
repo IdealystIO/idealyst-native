@@ -1021,19 +1021,13 @@ pub(crate) fn sync_padding(
     let Some(instance) = instances.get(&key) else {
         return;
     };
-    let resolve = |t: &Option<runtime_shared::Tokenized<runtime_shared::Length>>| {
-        t.as_ref()
-            .map(|tok| match tok.resolve() {
-                runtime_shared::Length::Px(px) => px as CGFloat,
-                _ => 0.0,
-            })
-            .unwrap_or(0.0)
-    };
+    // Border plus padding, so rows start inside the border as on web.
+    let i = style.content_insets();
     let next = UIEdgeInsets {
-        top: resolve(&style.padding_top),
-        left: resolve(&style.padding_left),
-        bottom: resolve(&style.padding_bottom),
-        right: resolve(&style.padding_right),
+        top: i.top as CGFloat,
+        left: i.left as CGFloat,
+        bottom: i.bottom as CGFloat,
+        right: i.right as CGFloat,
     };
     let current: UIEdgeInsets = unsafe { msg_send![&instance.layout, sectionInset] };
     if current == next {

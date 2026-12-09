@@ -70,8 +70,8 @@ pub(crate) fn insert_needs_layout_pass(parent_attached_to_window: bool) -> bool 
 
 /// Hash a label's text-measure inputs — the style fields that drive its
 /// intrinsic size (font family/size/weight, line-height, letter-spacing,
-/// padding, text-transform, max-lines). Paint props (color, background, border, radius,
-/// shadow) are deliberately excluded, so a paint-only restyle — e.g. a
+/// padding and border widths, text-transform, max-lines). Paint props (color,
+/// background, border color, radius, shadow) are deliberately excluded, so a paint-only restyle — e.g. a
 /// `:hover` color swap that arrives on every mouse-enter as content scrolls
 /// under the cursor — yields an UNCHANGED signature. The macOS `apply_style`
 /// re-measures the label + schedules a layout pass only when this signature
@@ -97,6 +97,14 @@ pub(crate) fn text_measure_signature(style: &runtime_shared::StyleRules) -> u64 
             &style.padding_right,
             &style.padding_bottom,
             &style.padding_left,
+            // The text sits inside the border too (`content_insets`). One
+            // nested tuple: `Debug` stops at 12-element tuples.
+            (
+                &style.border_top_width,
+                &style.border_right_width,
+                &style.border_bottom_width,
+                &style.border_left_width,
+            ),
             // A line limit caps the measured height (`cellSizeForBounds:`
             // honours `maximumNumberOfLines`), so adding/removing one must
             // re-measure — otherwise the node keeps its stale full height.

@@ -507,7 +507,7 @@ pub struct LayoutTree {
 #[derive(Default)]
 struct Declared {
     /// `DECL_*` bits of the fields the node's style declares.
-    mask: u32,
+    mask: u64,
     /// Each declared field's value from before the style declared it;
     /// fields whose bit is clear are unused.
     seed: Style,
@@ -526,35 +526,39 @@ struct AutoAxes {
     max_width: bool,
 }
 
-const DECL_FLEX_DIRECTION: u32 = 1 << 0;
-const DECL_FLEX_WRAP: u32 = 1 << 1;
-const DECL_ALIGN_ITEMS: u32 = 1 << 2;
-const DECL_ALIGN_CONTENT: u32 = 1 << 3;
-const DECL_GAP_WIDTH: u32 = 1 << 4;
-const DECL_GAP_HEIGHT: u32 = 1 << 5;
-const DECL_FLEX_GROW: u32 = 1 << 6;
-const DECL_FLEX_SHRINK: u32 = 1 << 7;
-const DECL_FLEX_BASIS: u32 = 1 << 8;
-const DECL_ALIGN_SELF: u32 = 1 << 9;
-const DECL_WIDTH: u32 = 1 << 10;
-const DECL_HEIGHT: u32 = 1 << 11;
-const DECL_MIN_WIDTH: u32 = 1 << 12;
-const DECL_MIN_HEIGHT: u32 = 1 << 13;
-const DECL_MAX_WIDTH: u32 = 1 << 14;
-const DECL_MAX_HEIGHT: u32 = 1 << 15;
-const DECL_ASPECT_RATIO: u32 = 1 << 16;
-const DECL_PADDING_TOP: u32 = 1 << 17;
-const DECL_PADDING_RIGHT: u32 = 1 << 18;
-const DECL_PADDING_BOTTOM: u32 = 1 << 19;
-const DECL_PADDING_LEFT: u32 = 1 << 20;
-const DECL_MARGIN_TOP: u32 = 1 << 21;
-const DECL_MARGIN_RIGHT: u32 = 1 << 22;
-const DECL_MARGIN_BOTTOM: u32 = 1 << 23;
-const DECL_MARGIN_LEFT: u32 = 1 << 24;
-const DECL_INSET_TOP: u32 = 1 << 25;
-const DECL_INSET_RIGHT: u32 = 1 << 26;
-const DECL_INSET_BOTTOM: u32 = 1 << 27;
-const DECL_INSET_LEFT: u32 = 1 << 28;
+const DECL_FLEX_DIRECTION: u64 = 1 << 0;
+const DECL_FLEX_WRAP: u64 = 1 << 1;
+const DECL_ALIGN_ITEMS: u64 = 1 << 2;
+const DECL_ALIGN_CONTENT: u64 = 1 << 3;
+const DECL_GAP_WIDTH: u64 = 1 << 4;
+const DECL_GAP_HEIGHT: u64 = 1 << 5;
+const DECL_FLEX_GROW: u64 = 1 << 6;
+const DECL_FLEX_SHRINK: u64 = 1 << 7;
+const DECL_FLEX_BASIS: u64 = 1 << 8;
+const DECL_ALIGN_SELF: u64 = 1 << 9;
+const DECL_WIDTH: u64 = 1 << 10;
+const DECL_HEIGHT: u64 = 1 << 11;
+const DECL_MIN_WIDTH: u64 = 1 << 12;
+const DECL_MIN_HEIGHT: u64 = 1 << 13;
+const DECL_MAX_WIDTH: u64 = 1 << 14;
+const DECL_MAX_HEIGHT: u64 = 1 << 15;
+const DECL_ASPECT_RATIO: u64 = 1 << 16;
+const DECL_PADDING_TOP: u64 = 1 << 17;
+const DECL_PADDING_RIGHT: u64 = 1 << 18;
+const DECL_PADDING_BOTTOM: u64 = 1 << 19;
+const DECL_PADDING_LEFT: u64 = 1 << 20;
+const DECL_MARGIN_TOP: u64 = 1 << 21;
+const DECL_MARGIN_RIGHT: u64 = 1 << 22;
+const DECL_MARGIN_BOTTOM: u64 = 1 << 23;
+const DECL_MARGIN_LEFT: u64 = 1 << 24;
+const DECL_INSET_TOP: u64 = 1 << 25;
+const DECL_INSET_RIGHT: u64 = 1 << 26;
+const DECL_INSET_BOTTOM: u64 = 1 << 27;
+const DECL_INSET_LEFT: u64 = 1 << 28;
+const DECL_BORDER_TOP: u64 = 1 << 29;
+const DECL_BORDER_RIGHT: u64 = 1 << 30;
+const DECL_BORDER_BOTTOM: u64 = 1 << 31;
+const DECL_BORDER_LEFT: u64 = 1 << 32;
 
 /// A style value as the installed theme has it: a token reads the token
 /// registry (`Tokenized::resolve`), a literal is itself. Every layout read
@@ -1430,8 +1434,9 @@ impl LayoutTree {
     ///
     /// Returns `true` iff this changed the node's **layout** geometry. The
     /// Taffy `Style` we build holds geometry only — flex / size / spacing /
-    /// position / aspect-ratio. Paint properties (color, background,
-    /// border-color, border-radius, box-shadow, opacity) never reach it. So a
+    /// border widths / position / aspect-ratio. Paint properties (color,
+    /// background, border-color, border-radius, box-shadow, opacity) never
+    /// reach it. So a
     /// `false` return means a paint-only change (e.g. a `:hover` border-color
     /// swap): a backend can skip scheduling a layout pass for it. Text-measure
     /// inputs (font, line-height) also aren't in the Taffy `Style` — a node
@@ -1778,6 +1783,26 @@ impl LayoutTree {
             }
         }
 
+        // --- Border widths (per-side, all optional) ---
+        //
+        // A border takes layout space, as on web: the framework's box model
+        // is `box-sizing: border-box` everywhere (`BOX_SIZING_RESET` on
+        // web, Taffy's default here), so a declared size includes the
+        // border, and an auto-sized box grows by it. Children start inside
+        // the border, so a backend that paints the border inside its frame
+        // never draws it over them. Web always pairs a width with a line
+        // style, so a width alone is the space it takes.
+        for (rule, side) in [
+            (&rules.border_top_width, &mut style.border.top),
+            (&rules.border_right_width, &mut style.border.right),
+            (&rules.border_bottom_width, &mut style.border.bottom),
+            (&rules.border_left_width, &mut style.border.left),
+        ] {
+            if let Some(w) = rule.as_ref().map(Installed::installed) {
+                *side = LengthPercentage::length(w.max(0.0));
+            }
+        }
+
         // --- Margin (per-side, all optional) ---
 
         if let Some(v) = rules.margin_top.as_ref().map(Installed::installed) {
@@ -1928,7 +1953,7 @@ impl LayoutTree {
         auto_before: AutoAxes,
     ) {
         let mut d = self.declared.remove(&node).unwrap_or_default();
-        let mut released = 0u32;
+        let mut released = 0u64;
         // `track!(BIT, declared_now, field.path)`: remember or restore one
         // Taffy field.
         macro_rules! track {
@@ -1989,6 +2014,10 @@ impl LayoutTree {
         track!(DECL_INSET_RIGHT, rules.right.is_some(), inset.right);
         track!(DECL_INSET_BOTTOM, rules.bottom.is_some(), inset.bottom);
         track!(DECL_INSET_LEFT, rules.left.is_some(), inset.left);
+        track!(DECL_BORDER_TOP, rules.border_top_width.is_some(), border.top);
+        track!(DECL_BORDER_RIGHT, rules.border_right_width.is_some(), border.right);
+        track!(DECL_BORDER_BOTTOM, rules.border_bottom_width.is_some(), border.bottom);
+        track!(DECL_BORDER_LEFT, rules.border_left_width.is_some(), border.left);
 
         if released & DECL_WIDTH != 0 {
             self.declared_width.remove(&node);
@@ -3256,9 +3285,8 @@ impl LayoutTree {
     }
 
     /// `node`'s content box, in its own coordinates: `x`/`y` are its
-    /// left and top padding (plus Taffy border, which stays zero: a
-    /// border paints over the box rather than taking layout space),
-    /// `width`/`height` what is left of the frame inside them. A backend that draws content itself (text
+    /// left and top border plus padding, `width`/`height` what is left of
+    /// the frame inside them. A backend that draws content itself (text
     /// on the GPU backend) wraps and places it in this box. A contents
     /// node has no box of its own: its content box is its frame.
     pub fn content_box_of(&self, node: LayoutNode) -> Frame {
@@ -3811,6 +3839,66 @@ mod tests {
         t.compute(root, 400.0, 400.0);
         let c = t.content_box_of(root);
         assert_eq!((c.x, c.y, c.width, c.height), (10.0, 4.0, 200.0 - 16.0, 100.0 - 6.0));
+    }
+
+    /// REGRESSION: a border took no layout space on native backends, so a
+    /// bordered box came out smaller than on web (a 1px-bordered sidebar row
+    /// was 31px tall natively, 33px on web) and its children sat under the
+    /// border. Like CSS `border-box`, an auto-sized box grows by its border,
+    /// a sized one keeps its size, and children start inside the border.
+    #[test]
+    fn regression_border_took_no_layout_space() {
+        let mut t = LayoutTree::new();
+        let root = t.new_node();
+        let hug = t.new_node();
+        let child = t.new_node();
+        let sized = t.new_node();
+        t.add_child(root, hug);
+        t.add_child(hug, child);
+        t.add_child(root, sized);
+        let px = |v| Some(Tokenized::Literal(FwLength::Px(v)));
+        let w = |v| Some(Tokenized::Literal(v));
+        t.set_style(root, &StyleRules { align_items: Some(FwAlignItems::FlexStart), ..Default::default() });
+        let bordered = StyleRules {
+            border_top_width: w(1.0),
+            border_bottom_width: w(2.0),
+            border_left_width: w(3.0),
+            border_right_width: w(4.0),
+            padding_top: px(5.0),
+            ..Default::default()
+        };
+        t.set_author_style(hug, &bordered);
+        t.set_style(child, &StyleRules { width: px(30.0), height: px(20.0), ..Default::default() });
+        t.set_style(
+            sized,
+            &StyleRules { width: px(50.0), height: px(40.0), ..bordered.clone() },
+        );
+        t.compute(root, 400.0, 400.0);
+
+        let h = t.frame_of(hug);
+        assert_eq!((h.width, h.height), (30.0 + 7.0, 20.0 + 3.0 + 5.0), "auto box grows by its border");
+        let c = t.frame_of(child);
+        assert_eq!((c.x, c.y), (3.0, 1.0 + 5.0), "child starts inside border and padding");
+        let s = t.frame_of(sized);
+        assert_eq!((s.width, s.height), (50.0, 40.0), "a declared size includes the border");
+        let cb = t.content_box_of(sized);
+        assert_eq!((cb.x, cb.y, cb.width, cb.height), (3.0, 6.0, 43.0, 40.0 - 8.0));
+
+        // Dropping the border from the author style gives the space back.
+        t.set_author_style(hug, &StyleRules::default());
+        t.compute(root, 400.0, 400.0);
+        let h = t.frame_of(hug);
+        assert_eq!((h.width, h.height), (30.0, 20.0), "a dropped border takes no space");
+    }
+
+    /// A border-width change is a layout change; a border-color change is not.
+    #[test]
+    fn border_width_restyle_reports_a_layout_change() {
+        let mut t = LayoutTree::new();
+        let node = t.new_node();
+        t.set_style(node, &StyleRules::default());
+        let wide = StyleRules { border_top_width: Some(Tokenized::Literal(2.0)), ..Default::default() };
+        assert!(t.set_style(node, &wide), "a new border width moves the content");
     }
 
     /// REGRESSION: a paint-only restyle (a row's hover tint, a tone)
