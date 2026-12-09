@@ -830,6 +830,8 @@ fn run_style(style: &DecorationStyle) -> TextRunStyle {
             style: u.style,
             color: u.color.clone().map(Tokenized::Literal),
         }),
+        // A decoration has no strikethrough to carry.
+        strikethrough: None,
     }
 }
 
