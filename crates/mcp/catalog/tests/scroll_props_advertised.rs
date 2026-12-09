@@ -62,6 +62,10 @@ fn flat_list_advertises_paging_and_layout_props() {
         "on_scroll",
         "on_end_reached",
         "end_reached_threshold",
+        "anchor",
+        "on_start_reached",
+        "start_reached_threshold",
+        "on_at_end",
     ] {
         assert!(names.contains(&want), "flat_list is missing `{want}`; has {names:?}");
     }

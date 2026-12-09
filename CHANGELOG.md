@@ -1645,6 +1645,23 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **End-anchored lists for chats: `flat_list(..).anchor(ListAnchor::End)`** (`runtime-shared`,
+  `runtime-vocabulary`, `runtime-macros-expand`, `mcp-catalog` minor; `backend-web`,
+  `backend-ios-mobile`, `backend-android-mobile`, `backend-macos`, `backend-linux`,
+  `backend-windows` minor; the remote wire codec moves to v21, so a remote host and its server
+  update together). Index 0 stays the oldest item. The list opens at its end and stays pinned
+  while items arrive, the last row grows or the viewport shrinks. Once the reader scrolls up, a
+  prepended page or rows above being measured leave the rows in view where they are. Content
+  shorter than the viewport sits at its end. The same rules run on every backend through
+  `runtime_shared::primitives::virtualizer_anchor`. New on the builder, the glue and `ui!`:
+  `anchor`, `on_start_reached` with `start_reached_threshold`, and `on_at_end(Fn(bool))`. New
+  on `VirtualizerHandle`: `scroll_to_end()` and `is_at_end()`. Backends receive the settings
+  through the defaulted `VirtualizerOps::configure_virtualizer_anchor`. Scroll coordinates
+  stay start-relative. Linux's `flat_list` now has a handle (`scroll_to_index`,
+  `scroll_offset`, `scroll_to` did nothing there before). The gpu engine's list does not scroll
+  yet, so the anchor does not apply there. See `docs/primitives.md` ("Chat lists") and
+  `docs/proposals/virtualizer-end-anchor.md`.
+
 - **`net`'s WebSocket is a feature, `ws`** (`net` minor, `render-wgpu` patch). It is on by
   default, so nothing changes for existing users. A crate that only makes HTTP requests can
   depend on `net` with `default-features = false` and leave out `tungstenite` and its TLS stack.

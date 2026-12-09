@@ -6,6 +6,7 @@ use runtime_shared::accessibility::AccessibilityProps;
 use runtime_shared::primitives::virtualizer::{
     Axis, ItemDiff, ItemKey, ItemSize, Lanes, VirtualLayout, VirtualizerHandle,
 };
+use runtime_shared::primitives::virtualizer_anchor::{ListAnchor, VirtualizerAnchor};
 use runtime_scene::{item, Element};
 
 use crate::prims::{PrimCell, VirtualizerPrim};
@@ -38,6 +39,7 @@ pub fn virtualizer(
             on_end_reached: None,
             end_reached_threshold: 0.0,
             safe_area: None,
+            anchor: VirtualizerAnchor::default(),
         },
     }
 }
@@ -163,6 +165,49 @@ impl VirtualizerBuilder {
 
     pub fn end_reached_threshold(mut self, px: f32) -> Self {
         self.prim.end_reached_threshold = px;
+        self
+    }
+
+    /// Which edge of its content the list keeps still. Default
+    /// `ListAnchor::Start`.
+    ///
+    /// `ListAnchor::End` is a chat: index 0 is still the oldest item, but
+    /// the list opens at its last one, stays there while items arrive
+    /// and rows grow, and while the reader has scrolled up keeps the last
+    /// row in view where it is as pages are prepended and rows above are
+    /// measured. Content shorter than the list sits at its end. Scroll
+    /// coordinates do not change: `scroll_offset`, `on_scroll` and
+    /// `scroll_to_index` count from index 0 in both modes. See
+    /// `runtime_shared::primitives::virtualizer_anchor` for the rules.
+    pub fn anchor(mut self, anchor: ListAnchor) -> Self {
+        self.prim.anchor.anchor = anchor;
+        self
+    }
+
+    /// Fire once when the reader comes within
+    /// [`start_reached_threshold`](Self::start_reached_threshold) of index
+    /// 0, and re-arm when they leave: the mirror of
+    /// [`on_end_reached`](Self::on_end_reached), for paging back through
+    /// older items in an end-anchored list.
+    pub fn on_start_reached(mut self, handler: impl Fn() + 'static) -> Self {
+        self.prim.anchor.on_start_reached = Some(Rc::new(handler));
+        self
+    }
+
+    /// How close to the start counts as arriving, in logical px. Default
+    /// `0.0`.
+    pub fn start_reached_threshold(mut self, px: f32) -> Self {
+        self.prim.anchor.start_reached_threshold = px;
+        self
+    }
+
+    /// Observe whether the reader is at the end of the list: called with
+    /// the state the list opens in, then `true` / `false` each time the
+    /// reader arrives at the end or leaves it (within
+    /// `virtualizer_anchor::AT_END_TOLERANCE`). In an end-anchored list
+    /// this is "pinned": drive a "jump to latest" button from it.
+    pub fn on_at_end(mut self, handler: impl Fn(bool) + 'static) -> Self {
+        self.prim.anchor.on_at_end = Some(Rc::new(handler));
         self
     }
 

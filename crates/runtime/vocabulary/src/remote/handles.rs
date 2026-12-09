@@ -42,9 +42,10 @@ use runtime_shared::Easing;
 /// - `2` — `KeepRowMounted`.
 /// - `3` — `KeepColMounted`.
 /// - `4` — `TextValue`, `SelectionUtf16`, `SetSelectionUtf16`, `CaretRect`.
+/// - `5` — `ScrollToEnd`, `IsAtEnd`.
 ///
 /// Bump it when appending a call, and gate the new call on the new level.
-pub const HANDLE_CALL_LEVEL: u32 = 4;
+pub const HANDLE_CALL_LEVEL: u32 = 5;
 
 /// One handle method, as it crosses. Each reply is postcard-encoded: the
 /// method's return value, `()` when it has none.
@@ -104,6 +105,10 @@ pub enum HandleCall {
     SetSelectionUtf16 { start: usize, end: usize },
     /// `TextAreaOps::caret_rect` → `Option<ViewportRect>`.
     CaretRect,
+    /// `VirtualizerHandle::scroll_to_end`.
+    ScrollToEnd,
+    /// `VirtualizerHandle::is_at_end` → `bool`.
+    IsAtEnd,
 }
 
 /// A `NavCommand` as it crosses. Typed params never do: the receiving
@@ -380,6 +385,17 @@ mod bundle_side {
         }
         fn scroll_to(&self, node: &dyn Any, x: f32, y: f32) {
             send(node, HandleCall::ScrollTo { x, y })
+        }
+        fn scroll_to_end(&self, node: &dyn Any) {
+            if app_answers(5) {
+                send(node, HandleCall::ScrollToEnd)
+            }
+        }
+        fn is_at_end(&self, node: &dyn Any) -> bool {
+            if !app_answers(5) {
+                return true;
+            }
+            call(node, HandleCall::IsAtEnd).unwrap_or(true)
         }
     }
 
@@ -841,6 +857,8 @@ mod host_side {
             (H::VirtualGrid(h), C::KeepRowMounted(row)) => unit(h.keep_row_mounted(row)),
             (H::VirtualGrid(h), C::KeepColMounted(col)) => unit(h.keep_col_mounted(col)),
             (H::Virtualizer(h), C::ScrollOffset) => to_bytes(&h.scroll_offset()),
+            (H::Virtualizer(h), C::ScrollToEnd) => unit(h.scroll_to_end()),
+            (H::Virtualizer(h), C::IsAtEnd) => to_bytes(&h.is_at_end()),
             (H::VirtualGrid(h), C::ScrollOffset) => to_bytes(&h.scroll_offset()),
             (H::Nav(nav), C::Nav(cmd)) => unit(nav.dispatch(nav_command(cmd))),
             (H::Call(f), C::Invoke(args)) => f(&args)?,
@@ -915,6 +933,7 @@ mod host_side {
                 to_bytes(&None::<runtime_shared::primitives::virtual_grid::Scrollport>)
             }
             HandleCall::SubscribeScrollport { .. } => to_bytes(&0u32),
+            HandleCall::IsAtEnd => to_bytes(&true),
             _ => Vec::new(),
         }
     }

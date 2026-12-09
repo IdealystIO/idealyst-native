@@ -105,7 +105,9 @@ pub mod wasm;
 /// - 19: [`Node::TextArea`] carries `on_selection_change`.
 /// - 20: [`Node::VirtualGrid`]'s `overscan` is a
 ///   [`runtime_shared::primitives::virtual_grid::GridOverscan`] (per axis).
-pub const CODEC_VERSION: u32 = 20;
+/// - 21: [`Node::Virtualizer`] carries `anchor`, `on_start_reached`,
+///   `start_reached_threshold` and `on_at_end`.
+pub const CODEC_VERSION: u32 = 21;
 
 /// A bundle-side callback id. Local to one bundle: a host serving several
 /// bundles holds one [`host::Link`] per bundle.
@@ -336,6 +338,11 @@ pub enum Node {
         on_end_reached: Option<Cb>,
         end_reached_threshold: f32,
         safe_area: Option<u8>,
+        anchor: runtime_shared::primitives::virtualizer_anchor::ListAnchor,
+        on_start_reached: Option<Cb>,
+        start_reached_threshold: f32,
+        /// Takes a `bool`.
+        on_at_end: Option<Cb>,
     },
     VirtualGrid {
         common: Common,

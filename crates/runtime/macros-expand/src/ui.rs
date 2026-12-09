@@ -1771,6 +1771,10 @@ const FLAT_LIST_BUILDER_PROPS: &[&str] = &[
     "on_scroll",
     "on_end_reached",
     "end_reached_threshold",
+    "anchor",
+    "on_start_reached",
+    "start_reached_threshold",
+    "on_at_end",
 ];
 
 /// `GlueFlatList` setters `builder_calls` does not lower BY NAME, with
@@ -3321,6 +3325,10 @@ mod tests {
                 end_reached_threshold = 800.0,
                 safe_area = SafeAreaSides::all(),
                 overscan = 1.5,
+                anchor = ListAnchor::End,
+                on_start_reached = || {},
+                start_reached_threshold = 600.0,
+                on_at_end = |pinned| {},
             )
         });
         for call in [
@@ -3329,6 +3337,10 @@ mod tests {
             ". end_reached_threshold (",
             ". safe_area (",
             ". overscan (",
+            ". anchor (",
+            ". on_start_reached (",
+            ". start_reached_threshold (",
+            ". on_at_end (",
         ] {
             assert!(out.contains(call), "missing `{call}` in:\n{out}");
         }

@@ -88,12 +88,38 @@
 //! removed above it, the scroll offset moves by the same amount, so the
 //! first row in view stays at the same place on screen (a list at its end
 //! stays at its end when rows above it change). Content added below, or a
-//! row in view that grows, still pushes what follows it; there is no
-//! stick-to-end mode. A `Measured` row is measured and placed before the
-//! frame that shows it paints, after `scroll_to_index` too, so it is not
-//! painted at its estimate (content that arrives later, such as an image
-//! loading, is measured when it arrives). The other backends are not yet held to this:
-//! their scroll offset across these changes is whatever their toolkit does.
+//! row in view that grows, still pushes what follows it. A `Measured` row
+//! is measured and placed before the frame that shows it paints, after
+//! `scroll_to_index` too, so it is not painted at its estimate (content
+//! that arrives later, such as an image loading, is measured when it
+//! arrives). In this default `ListAnchor::Start` mode the other backends
+//! are not yet held to this: their scroll offset across these changes is
+//! whatever their toolkit does.
+//!
+//! ## `ListAnchor::End`: chat lists
+//!
+//! An end-anchored list keeps its end still instead, with the same rules on
+//! every backend that applies it (web, iOS, Android, macOS, Linux, Windows;
+//! the gpu virtualizer does not scroll yet). They run on every geometry
+//! change (data, a measured or resized row, a viewport resize), never on the
+//! reader's own scrolls:
+//!
+//! 1. It opens at its end, in the first painted frame.
+//! 2. A reader within [`AT_END_TOLERANCE`](super::virtualizer_anchor::AT_END_TOLERANCE)
+//!    of the end stays at the end: rows arriving, the last row growing,
+//!    the viewport shrinking.
+//! 3. Otherwise the last row in view keeps its distance from the
+//!    viewport's trailing edge: a prepended page or a row above growing
+//!    moves content upward, and what the reader sees stays still.
+//! 4. Content shorter than the viewport sits at its end. The pad adds no
+//!    scroll range.
+//! 5. Scrolling away unpins; scrolling back to the end pins again.
+//!
+//! Coordinates stay start-relative in both modes (`scroll_offset`,
+//! `on_scroll`, `scroll_to`, `scroll_to_index`). The end is reached through
+//! `VirtualizerHandle::scroll_to_end` / `is_at_end` and the `on_at_end` and
+//! `on_start_reached` observers. The rules live in
+//! [`virtualizer_anchor`](super::virtualizer_anchor).
 
 use std::any::Any;
 use std::rc::Rc;
@@ -322,6 +348,20 @@ impl VirtualizerHandle {
     pub fn scroll_to(&self, x: f32, y: f32) {
         self.ops.scroll_to(&*self.node, x, y);
     }
+
+    /// Scroll to the end of the content. An `ListAnchor::End` list is
+    /// pinned again from there: it keeps to the end as items arrive.
+    pub fn scroll_to_end(&self) {
+        self.ops.scroll_to_end(&*self.node);
+    }
+
+    /// Whether the reader is at the end, within
+    /// [`AT_END_TOLERANCE`](super::virtualizer_anchor::AT_END_TOLERANCE):
+    /// the same test `on_at_end` reports. Content that fits its viewport
+    /// is at its end. `true` before the scroller exists.
+    pub fn is_at_end(&self) -> bool {
+        self.ops.is_at_end(&*self.node)
+    }
 }
 
 /// Backend-side implementation of [`VirtualizerHandle`]'s methods.
@@ -342,6 +382,14 @@ pub trait VirtualizerOps {
 
     #[allow(unused_variables)]
     fn scroll_to(&self, node: &dyn Any, x: f32, y: f32) {}
+
+    #[allow(unused_variables)]
+    fn scroll_to_end(&self, node: &dyn Any) {}
+
+    #[allow(unused_variables)]
+    fn is_at_end(&self, node: &dyn Any) -> bool {
+        true
+    }
 }
 
 #[cfg(test)]

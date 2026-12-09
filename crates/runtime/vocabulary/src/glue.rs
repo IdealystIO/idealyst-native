@@ -583,7 +583,7 @@ pub use runtime_shared::{TextRun, TextRunStyle};
 // `flat_list` / `fixed_size` / `FlatListItemSize` at the ROOT too. They
 // also live at `primitives::flat_list::…`, but the documented spelling — taught in `websites/docs`'s lists page — is the root one, so
 // the root is where they have to resolve.
-pub use primitives::flat_list::{fixed_size, flat_list, FlatListItemSize};
+pub use primitives::flat_list::{fixed_size, flat_list, FlatListItemSize, ListAnchor};
 
 /// The styled-text data helpers author code imports by path
 /// (`styled_text::plain_text_of`). The same-named CONSTRUCTOR fn below
@@ -2772,6 +2772,7 @@ pub mod primitives {
         pub use runtime_shared::primitives::virtualizer::{
             Axis, ItemKey, ItemSize, Lanes, VirtualizerHandle,
         };
+        pub use runtime_shared::primitives::virtualizer_anchor::ListAnchor;
 
         /// The third generic is unused — the macro emits
         /// `::<_, _, (), _>`.
@@ -2921,6 +2922,34 @@ pub mod primitives {
             /// How close to the end counts as arriving, in logical px.
             pub fn end_reached_threshold(mut self, px: f32) -> Self {
                 self.b = self.b.end_reached_threshold(px);
+                self
+            }
+
+            /// Which edge the list keeps still: `ListAnchor::End` for a
+            /// chat — see `builders::VirtualizerBuilder::anchor`.
+            pub fn anchor(mut self, anchor: ListAnchor) -> Self {
+                self.b = self.b.anchor(anchor);
+                self
+            }
+
+            /// Page back as the reader nears index 0 — see
+            /// `builders::VirtualizerBuilder::on_start_reached`.
+            pub fn on_start_reached(mut self, handler: impl Fn() + 'static) -> Self {
+                self.b = self.b.on_start_reached(handler);
+                self
+            }
+
+            /// How close to the start counts as arriving, in logical px.
+            pub fn start_reached_threshold(mut self, px: f32) -> Self {
+                self.b = self.b.start_reached_threshold(px);
+                self
+            }
+
+            /// Observe whether the reader is at the end (pinned, in an
+            /// end-anchored list) — see
+            /// `builders::VirtualizerBuilder::on_at_end`.
+            pub fn on_at_end(mut self, handler: impl Fn(bool) + 'static) -> Self {
+                self.b = self.b.on_at_end(handler);
                 self
             }
         }

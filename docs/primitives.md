@@ -908,6 +908,31 @@ Three concepts to understand:
    when a row enters the window, not on every scroll tick; dropping the
    row's `Realized` when it leaves is the whole teardown.
 
+#### Chat lists: `.anchor(ListAnchor::End)`
+
+A chat keeps index 0 as the oldest message and keeps its **end** still:
+
+```rust
+flat_list(messages, |_, m| m.id, FlatListItemSize::Measured(Rc::new(|_, _| 64.0)), render)
+    .anchor(ListAnchor::End)
+    .on_start_reached(move || load_older())     // page back near index 0
+    .start_reached_threshold(600.0)
+    .on_at_end(move |pinned| show_jump.set(!pinned)) // "jump to latest"
+    .on_handle(move |h| list.set(Some(h)))           // h.scroll_to_end()
+```
+
+It opens at its end. While the reader is at the end it stays there as
+messages arrive, the last one grows (a streamed reply) or a keyboard
+shrinks the viewport. Once they scroll up, a prepended page or rows
+above being measured leave the rows they are reading where they are.
+Short content sits at the bottom, next to the input, with no scroll
+range. The reader's own scrolling is never fought. Scroll coordinates
+stay start-relative; `on_at_end` (fired with the opening state, then on
+each change) and `VirtualizerHandle::is_at_end` / `scroll_to_end` are
+how code finds and reaches the end. Web, iOS, Android, macOS, Linux and
+Windows apply it; the gpu engine's list does not scroll yet. The rules
+are in `runtime_shared::primitives::virtualizer` ("`ListAnchor::End`").
+
 This is one of the few primitives that *can't* be composed: every
 backend has a fundamentally different way of doing recycling
 (DOM removal + insertion on web; `UICollectionView.prepareForReuse`

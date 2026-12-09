@@ -519,6 +519,12 @@ status = "gap"
 reason = "a press inside a combobox blurs its text input"
 
 [[allow]]
+method = "VirtualizerOps::configure_virtualizer_anchor"
+backends = ["gpu"]
+status = "gap"
+reason = "the gpu virtualizer mounts every row into a container that does not scroll, so ListAnchor::End, on_at_end and on_start_reached are inert"
+
+[[allow]]
 method = "IntrospectionOps::capture_screenshot"
 backends = ["gpu"]
 status = "gap"

@@ -335,6 +335,7 @@ pub use primitives::scroll_view::{ScrollAxis, ScrollViewHandle, ScrollViewOps};
 pub use primitives::virtualizer::{
     Axis, ItemKey, ItemSize, Lanes, VirtualLayout, VirtualizerHandle,
 };
+pub use primitives::virtualizer_anchor::{ListAnchor, VirtualizerAnchor};
 pub use primitives::link::NavKind;
 pub use primitives::portal::{
     AnchorTarget, AnchorableHandle, ElementAlign, ElementSide, PortalHandle, PortalLayer, PortalOps,

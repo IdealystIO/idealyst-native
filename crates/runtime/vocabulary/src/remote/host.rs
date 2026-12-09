@@ -661,6 +661,10 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
             on_end_reached,
             end_reached_threshold,
             safe_area,
+            anchor,
+            on_start_reached,
+            start_reached_threshold,
+            on_at_end,
         } => {
             use runtime_shared::primitives::virtualizer::{ItemDiff, ItemSize};
             let (test_id, style, a11y, fill) = self::common(conn, common);
@@ -704,6 +708,15 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                     on_end_reached: on_end_reached.map(|id| fire(conn, id)),
                     end_reached_threshold,
                     safe_area: safe_area.map(SafeAreaSides),
+                    anchor: runtime_shared::primitives::virtualizer_anchor::VirtualizerAnchor {
+                        anchor,
+                        on_start_reached: on_start_reached.map(|id| fire(conn, id)),
+                        start_reached_threshold,
+                        on_at_end: on_at_end.map(|id| {
+                            let h = handler::<bool, ()>(conn, id, || ());
+                            Rc::new(move |v: bool| h(&v)) as _
+                        }),
+                    },
                 }),
                 Vec::new(),
             )

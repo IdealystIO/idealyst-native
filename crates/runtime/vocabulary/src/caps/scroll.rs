@@ -172,6 +172,26 @@ pub trait VirtualizerOps: ExternalOps {
     #[allow(unused_variables)]
     fn virtualizer_data_changed(&mut self, node: &Self::Node) {}
 
+    /// The list's anchor settings: `ListAnchor::End`, `on_start_reached`,
+    /// `on_at_end` (`primitives::virtualizer_anchor`). Called once, after
+    /// `create_virtualizer` and before the first
+    /// `virtualizer_data_changed`, and only when one of them is set.
+    ///
+    /// A backend with a virtualizer MUST implement it: an end-anchored
+    /// list that opens at index 0 on one backend gives the same author
+    /// tree a different result there. Follow the rules in
+    /// `virtualizer_anchor` (capture an `EndAnchor` before each geometry
+    /// change, restore after it; sample an `EdgeWatch` on scroll and
+    /// after each restore, delivering its events with no borrow held).
+    /// The default is a no-op so a backend without a virtualizer compiles.
+    #[allow(unused_variables)]
+    fn configure_virtualizer_anchor(
+        &mut self,
+        node: &Self::Node,
+        anchor: primitives::virtualizer_anchor::VirtualizerAnchor,
+    ) {
+    }
+
     /// Tear down backend-side state (listeners, closure handles) so
     /// queued platform events can't call into freed per-item scopes.
     #[allow(unused_variables)]

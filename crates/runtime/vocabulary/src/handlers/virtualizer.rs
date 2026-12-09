@@ -394,6 +394,19 @@ where
         );
     }
 
+    // Anchor settings: before the data effect's first fire, so the first
+    // fill already knows to open at the end. Only when something is set,
+    // so a plain list costs the backend nothing. The observers are
+    // guarded like `on_end_reached`: a queued scroll event can deliver
+    // after the list's scope is gone.
+    if !prim.anchor.is_default() {
+        let guard = crate::callback_guard::ScopeAlive::current();
+        let mut anchor = prim.anchor;
+        anchor.on_start_reached = guard.wrap0_opt(anchor.on_start_reached);
+        anchor.on_at_end = anchor.on_at_end.map(|f| guard.wrap1(f));
+        backend.borrow_mut().configure_virtualizer_anchor(&node, anchor);
+    }
+
     // Data effect: touching item_count subscribes to whatever signals
     // the count closure reads; each change tells the backend to
     // re-query count/key/size and diff its mounted set. First fire at

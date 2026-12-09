@@ -145,6 +145,19 @@ impl EndReach {
     /// ask for its next page the moment it mounted — the failure that
     /// looks like an infinite loop rather than a scroll bug.
     pub fn update(&mut self, offset: f32, viewport: f32, content: f32) -> bool {
+        // Clamped: iOS rubber-banding reports offsets past the end and
+        // below zero, and a negative remaining distance is still
+        // "arrived".
+        self.feed((content - viewport - offset).max(0.0), viewport, content)
+    }
+
+    /// The same rules toward the START (offset 0): a virtualizer's
+    /// `on_start_reached`, which pages back through older items.
+    pub fn update_start(&mut self, offset: f32, viewport: f32, content: f32) -> bool {
+        self.feed(offset.max(0.0), viewport, content)
+    }
+
+    fn feed(&mut self, remaining: f32, viewport: f32, content: f32) -> bool {
         if content <= viewport {
             // Nothing to scroll, so nothing to arrive at — but stay
             // ARMED. Disarming here is a dead end: the reader can only
@@ -159,10 +172,6 @@ impl EndReach {
             self.armed = true;
             return false;
         }
-        // Clamped: iOS rubber-banding reports offsets past the end and
-        // below zero, and a negative remaining distance is still
-        // "arrived".
-        let remaining = (content - viewport - offset).max(0.0);
         let inside = remaining <= self.threshold;
         if inside && self.armed {
             self.armed = false;

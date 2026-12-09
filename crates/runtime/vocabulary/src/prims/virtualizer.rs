@@ -7,6 +7,7 @@ use runtime_shared::SafeAreaSides;
 use runtime_shared::primitives::virtualizer::{
     ItemDiff, ItemKey, ItemSize, VirtualLayout, VirtualizerHandle,
 };
+use runtime_shared::primitives::virtualizer_anchor::VirtualizerAnchor;
 use runtime_scene::Element;
 
 use crate::style_attach::StyleProp;
@@ -89,4 +90,9 @@ pub struct VirtualizerPrim {
     /// Three-state like its neighbours: `None` is silence and the
     /// backend's default stands, `Some(EMPTY)` is an explicit opt-out.
     pub safe_area: Option<SafeAreaSides>,
+    /// Which edge the list keeps still, and its start / at-end observers
+    /// (`runtime_shared::primitives::virtualizer_anchor`). Handed to the
+    /// backend through `configure_virtualizer_anchor` only when something
+    /// in it is set.
+    pub anchor: VirtualizerAnchor,
 }

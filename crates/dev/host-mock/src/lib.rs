@@ -191,6 +191,9 @@ pub struct Shared {
     pub scroll_axes: RefCell<HashMap<Node, runtime_shared::ScrollAxis>>,
     /// Virtualizer callback bundles.
     pub virtualizers: RefCell<Vec<VirtualizerCallbacks<Node>>>,
+    /// `configure_virtualizer_anchor` calls, by node, as delivered. A test
+    /// fires their observers to stand in for the reader moving.
+    pub virtualizer_anchors: RefCell<Vec<(Node, primitives::virtualizer_anchor::VirtualizerAnchor)>>,
     /// `virtual_grid` callback bundles (two-axis).
     pub virtual_grids: RefCell<Vec<primitives::virtual_grid::GridCallbacks<Node>>>,
     /// `virtual_grid` reuse bundles (`set_virtual_grid_recycling`), in order.
@@ -340,6 +343,7 @@ impl Default for Shared {
             end_observers: RefCell::new(Vec::new()),
             scroll_axes: RefCell::new(HashMap::new()),
             virtualizers: RefCell::new(Vec::new()),
+            virtualizer_anchors: RefCell::new(Vec::new()),
             virtual_grids: RefCell::new(Vec::new()),
             virtual_grid_recycling: RefCell::new(Vec::new()),
             graphics: RefCell::new(Vec::new()),
@@ -717,6 +721,13 @@ impl primitives::virtualizer::VirtualizerOps for RecordingHandleOps {
     }
     fn scroll_to_index(&self, node: &dyn Any, index: usize) {
         handle_rec(node, format!("scroll_to_index {index}"))
+    }
+    fn scroll_to_end(&self, node: &dyn Any) {
+        handle_rec(node, "scroll_to_end".into())
+    }
+    fn is_at_end(&self, node: &dyn Any) -> bool {
+        handle_rec(node, "is_at_end".into());
+        true
     }
 }
 
@@ -1605,6 +1616,24 @@ impl caps::VirtualizerOps for HostMock {
         self.mint(format!("virtualizer overscan={overscan} layout={layout:?}"))
     }
 
+    fn configure_virtualizer_anchor(
+        &mut self,
+        node: &Node,
+        anchor: primitives::virtualizer_anchor::VirtualizerAnchor,
+    ) {
+        self.s.rec(
+            "virtualizer_anchor",
+            format!(
+                "virtualizer_anchor n{node} {:?} start={} start_threshold={} at_end={}",
+                anchor.anchor,
+                anchor.on_start_reached.is_some(),
+                anchor.start_reached_threshold,
+                anchor.on_at_end.is_some(),
+            ),
+        );
+        self.s.virtualizer_anchors.borrow_mut().push((*node, anchor));
+    }
+
     fn virtualizer_data_changed(&mut self, node: &Node) {
         self.s.rec(
             "virtualizer_data_changed",
@@ -2295,6 +2324,7 @@ impl Harness {
         drop(std::mem::take(&mut *self.shared.scroll_handlers.borrow_mut()));
         drop(std::mem::take(&mut *self.shared.end_observers.borrow_mut()));
         drop(std::mem::take(&mut *self.shared.virtualizers.borrow_mut()));
+        drop(std::mem::take(&mut *self.shared.virtualizer_anchors.borrow_mut()));
         drop(std::mem::take(&mut *self.shared.virtual_grids.borrow_mut()));
         drop(std::mem::take(&mut *self.shared.virtual_grid_recycling.borrow_mut()));
         drop(std::mem::take(&mut *self.shared.graphics.borrow_mut()));
