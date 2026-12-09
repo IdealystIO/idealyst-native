@@ -74,6 +74,7 @@ members = [
     "crates/gpu-backend/host/winit",
     "crates/gpu-backend/host/web",
     "crates/gpu-backend/host/ios-mobile",
+    "crates/gpu-backend/host/ios-gpu",
     "crates/gpu-backend/host/android-mobile",
     "crates/gpu-backend/host/macos-desktop",
     "crates/gpu-backend/host/windows-desktop",
@@ -634,6 +635,7 @@ android-sim = { path = "crates/gpu-backend/painter/android-sim" }
 host-winit = { path = "crates/gpu-backend/host/winit", version = "14.0.0", registry = "idealyst" }
 host-web = { path = "crates/gpu-backend/host/web", version = "14.0.0", registry = "idealyst" }
 host-ios-mobile = { path = "crates/gpu-backend/host/ios-mobile", version = "14.0.0", registry = "idealyst" }
+host-ios-gpu = { path = "crates/gpu-backend/host/ios-gpu", version = "14.0.0", registry = "idealyst" }
 host-android-mobile = { path = "crates/gpu-backend/host/android-mobile", version = "14.0.0", registry = "idealyst" }
 host-macos-desktop = { path = "crates/gpu-backend/host/macos-desktop", version = "14.0.0", registry = "idealyst" }
 host-windows-desktop = { path = "crates/gpu-backend/host/windows-desktop", version = "13.0.0", registry = "idealyst" }

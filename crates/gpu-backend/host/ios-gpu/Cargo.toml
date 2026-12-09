@@ -1,0 +1,69 @@
+[package]
+name = "host-ios-gpu"
+version = "14.0.0"
+edition.workspace = true
+license.workspace = true
+
+# Full-screen iOS shell for the wgpu render backend: a whole idealyst
+# app drawn by `render-wgpu`, with no UIKit widget backend.
+#
+# The generated Swift host (`idealyst build ios`) calls the wrapper's
+# `ios_main(root_view)`; in GPU mode that calls `run_in_view` here,
+# which fills the root view with a CAMetalLayer-backed view, feeds its
+# touches, keyboard, lifecycle, rotation and safe area into
+# `render_wgpu::Host`, and draws from a CADisplayLink.
+#
+# Not to be confused with `host-ios-mobile`, which embeds a GPU preview
+# inside a UIKit app's `graphics` primitive and links the UIKit backend.
+#
+# The pure decisions (touch ids, viewport, frame pacing, key input)
+# are platform-free `*_policy` modules, built and tested on every
+# target; the UIKit glue is iOS-only.
+
+[dependencies]
+render-api = { workspace = true }
+# Native shell: `face!` fonts are baked in and load synchronously at
+# `register_asset` (no async font fetcher off the web), as in host-winit.
+render-wgpu = { workspace = true, features = ["embed-font-bytes"] }
+runtime-shared = { workspace = true }
+# `safe_area::push`: the per-world safe-area source that author
+# `safe_area_insets()` readers and every `safe_area` container's
+# re-apply effect subscribe to.
+runtime-vocabulary = { workspace = true }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+# `run_in_view`'s build closure returns a scene element.
+runtime-scene = { workspace = true }
+# The process ends with the app; leave the worlds in the thread-locals
+# rather than running their cleanups in TLS destructors.
+runtime-world = { workspace = true }
+# The CFRunLoop scheduler (timers, microtasks, the flush driver's
+# `schedule_microtask`) and the NSLog logger. Shared with the UIKit and
+# AppKit backends; carries no UIKit widget code.
+backend-apple-core = { workspace = true, features = ["async-driver"] }
+wgpu = { version = "29", default-features = false, features = ["metal", "wgsl"] }
+raw-window-handle = "0.6"
+pollster = "0.4"
+log = "0.4"
+objc2 = "0.5"
+objc2-foundation = { version = "0.2", features = [
+    "NSString",
+    "NSSet",
+    "NSEnumerator",
+    "NSNotification",
+    "NSObject",
+    "NSThread",
+    "NSValue",
+    "NSDictionary",
+    "NSGeometry",
+] }
+objc2-ui-kit = { version = "0.2", features = [
+    "UIEvent",
+    "UIGeometry",
+    "UIResponder",
+    "UIScreen",
+    "UITextInput",
+    "UITextInputTraits",
+    "UITouch",
+    "UIView",
+] }
