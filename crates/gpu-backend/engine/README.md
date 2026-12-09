@@ -27,7 +27,12 @@ implementations; new platforms slot in next to them.
   ([`ios-sim`](../painter/ios-sim), [`android-sim`](../painter/android-sim))
   live in their own crates; `NativeSkin` (in this crate) is the painter for
   native-looking output; the renderer holds an `Rc<dyn Painter>` and
-  dispatches every widget + keyboard paint call through it.
+  dispatches every widget + keyboard paint call through it. Form widgets
+  (text field, toggle, slider, spinner) default to `widgets::standard`, so a
+  skin overrides only the ones it restyles. A skin that draws a field's whole
+  frame says so with `draws_widget_frames()`; otherwise the field's box comes
+  from its style, like any view, with `text_input_defaults()` merged under
+  the author's style.
 - **`scheduler::install_redraw_hook`**: the shell installs its redraw
   closure here; render-side state changes call `request_redraw()` to wake
   it.

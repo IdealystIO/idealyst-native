@@ -425,18 +425,6 @@ impl TextStore {
         }
     }
 
-    /// Set `id`'s alignment alone, for a node whose font doesn't come from its
-    /// style. The text stays as it's shaped.
-    pub fn set_align(&mut self, font_system: &mut FontSystem, id: LayoutNode, align: TextAlign) {
-        if let Some(entry) = self.buffers.get_mut(&id) {
-            if entry.attrs.align != align {
-                entry.attrs.align = align;
-                apply_buffer_align(&mut entry.buffer, align);
-                entry.buffer.shape_until_scroll(font_system, false);
-            }
-        }
-    }
-
     /// Build a new buffer for `id` with `content` at `font_size`,
     /// shaped against `font_system`. Replaces any existing entry.
     /// Initial attrs are the default fallback (SansSerif, Normal,

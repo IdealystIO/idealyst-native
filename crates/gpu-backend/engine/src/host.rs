@@ -3197,62 +3197,6 @@ mod tests {
     struct TestPainter;
     impl crate::painter::Painter for TestPainter {
         // No-op paint impls — these tests never enter the renderer.
-        // Signatures track `crate::painter::Painter`; refreshed when the
-        // trait surface changed (the prior shortened forms were
-        // pre-trait-update bit-rot).
-        fn paint_toggle(
-            &self,
-            _x: f32,
-            _y: f32,
-            _w: f32,
-            _h: f32,
-            _t: f32,
-            _tint: Option<[f32; 4]>,
-            _rects: &mut Vec<crate::pipeline::Instance>,
-        ) {
-        }
-        fn paint_slider(
-            &self,
-            _x: f32,
-            _y: f32,
-            _w: f32,
-            _h: f32,
-            _value: f32,
-            _min: f32,
-            _max: f32,
-            _tint: Option<[f32; 4]>,
-            _rects: &mut Vec<crate::pipeline::Instance>,
-        ) {
-        }
-        fn paint_text_input<'a>(
-            &self,
-            _x: f32,
-            _y: f32,
-            _w: f32,
-            _h: f32,
-            _is_focused: bool,
-            _draw_caret: bool,
-            _is_placeholder: bool,
-            _buffer: &'a glyphon::Buffer,
-            _caret_x_local: f32,
-            _text_offset_x: f32,
-            _text_color: [f32; 4],
-            _field_bg: Option<[f32; 4]>,
-            _rects: &mut Vec<crate::pipeline::Instance>,
-            _texts: &mut Vec<crate::text::StagedText<'a>>,
-        ) {
-        }
-        fn paint_activity_indicator(
-            &self,
-            _x: f32,
-            _y: f32,
-            _w: f32,
-            _h: f32,
-            _phase: f32,
-            _tint: Option<[f32; 4]>,
-            _rects: &mut Vec<crate::pipeline::Instance>,
-        ) {
-        }
         fn keyboard_rows(&self) -> Vec<Vec<crate::keyboard::KeySpec>> {
             Vec::new()
         }

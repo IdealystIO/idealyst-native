@@ -1607,6 +1607,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **The GPU backend draws form widgets on every skin** (`render-wgpu` minor, `ios-sim` and
+  `android-sim` patch). The desktop and headless skins drew nothing for a text field, toggle,
+  slider or spinner. `Painter`'s widget methods now default to `widgets::standard`, so a skin
+  overrides only what it restyles. On the standard path a field's box (fill, border, radius)
+  comes from its style like any view, with a default border, radius and padding merged under
+  the author's style, and its text sits in the content box. A field takes its font size,
+  family and weight from its style instead of a fixed 17px, and its height is its line plus
+  padding and border (the 36px floor stays on skins that draw the whole field,
+  `Painter::draws_widget_frames`). Fixed with it: text a skin staged for a field had no
+  barrier, so the frame's last text was dropped and later texts layered over the wrong rects.
+
 - **The Robot holds the app's dark mode, reduce-motion, focus and visibility** (`runtime-shared`,
   `runtime-vocabulary`, `robot-test`, `mcp-server` minor). New bridge verbs `get_app_state`,
   `set_appearance {color_scheme?, reduce_motion?}` and `set_app_state {focused?, visible?}` hold

@@ -106,11 +106,34 @@ pub trait Painter {
 
     // -----------------------------------------------------------
     // Native widgets
+    //
+    // Every method has a default: the engine's standard widgets
+    // (`crate::widgets::standard`), which follow the author's style.
+    // A skin with a platform look of its own (the iOS and Android
+    // simulators) overrides them and says so with
+    // `draws_widget_frames`.
     // -----------------------------------------------------------
+
+    /// Whether this skin draws a text input's and text area's whole
+    /// frame (fill, border, corners) in [`Self::paint_text_input`].
+    /// `false` by default: the renderer draws the field's box from its
+    /// style like any view's, and the skin draws only what is inside.
+    fn draws_widget_frames(&self) -> bool {
+        false
+    }
+
+    /// Default `StyleRules` for a text input and text area, merged
+    /// underneath the author's like [`Self::button_defaults`]. The
+    /// default is [`crate::widgets::standard::text_input_defaults`]; a
+    /// skin that draws its own frames returns empty rules.
+    fn text_input_defaults(&self) -> runtime_shared::StyleRules {
+        crate::widgets::standard::text_input_defaults()
+    }
 
     /// Append rect instances for a Toggle at the given frame.
     /// `t` is the thumb position in `0..=1`; `tint` overrides the
     /// ON-state track color (else use the skin's default accent).
+    #[allow(clippy::too_many_arguments)]
     fn paint_toggle(
         &self,
         x: f32,
@@ -120,7 +143,9 @@ pub trait Painter {
         t: f32,
         tint: Option<[f32; 4]>,
         rects: &mut Vec<RectInstance>,
-    );
+    ) {
+        crate::widgets::standard::paint_toggle(x, y, w, h, t, tint, rects);
+    }
 
     /// Append rect instances for a Slider at the given frame.
     /// `tint` overrides the active-track color.
@@ -136,14 +161,19 @@ pub trait Painter {
         max: f32,
         tint: Option<[f32; 4]>,
         rects: &mut Vec<RectInstance>,
-    );
+    ) {
+        crate::widgets::standard::paint_slider(x, y, w, h, value, min, max, tint, rects);
+    }
 
-    /// Append rect + text instances for a TextInput. `field_bg`
-    /// overrides the field's fill color. `text_offset_x` is how far the text and
-    /// caret sit past the field's leading padding, for its `text_align`
-    /// ([`crate::widgets::text_input_text_offset`]). A TextArea comes here too, at
-    /// an offset of 0: its `buffer` has each line aligned already, and
-    /// `caret_x_local` includes where the first one went.
+    /// Append rect + text instances for a TextInput. `content` is the
+    /// field's content box (inside its border and padding), absolute.
+    /// `field_bg` overrides the field's fill color, for a skin that draws
+    /// its frame. `text_offset_x` is how far the text and caret sit past
+    /// the start of the line's room, for its `text_align`
+    /// ([`crate::widgets::text_input_text_offset`]). A TextArea comes here
+    /// too, `multiline`, at an offset of 0: its `buffer` has each line
+    /// aligned already, and `caret_x_local` includes where the first one
+    /// went.
     #[allow(clippy::too_many_arguments)]
     fn paint_text_input<'a>(
         &self,
@@ -151,6 +181,8 @@ pub trait Painter {
         y: f32,
         w: f32,
         h: f32,
+        content: (f32, f32, f32, f32),
+        multiline: bool,
         is_focused: bool,
         draw_caret: bool,
         is_placeholder: bool,
@@ -161,11 +193,27 @@ pub trait Painter {
         field_bg: Option<[f32; 4]>,
         rects: &mut Vec<RectInstance>,
         texts: &mut Vec<StagedText<'a>>,
-    );
+    ) {
+        let _ = (is_focused, field_bg);
+        crate::widgets::standard::paint_text_input(
+            (x, y, w, h),
+            content,
+            multiline,
+            draw_caret,
+            is_placeholder,
+            buffer,
+            caret_x_local,
+            text_offset_x,
+            text_color,
+            rects,
+            texts,
+        );
+    }
 
     /// Append rect instances for an ActivityIndicator. `phase`
     /// is the rotation phase in `[0.0, 1.0)`; `tint` overrides
     /// the skin's default spinner color.
+    #[allow(clippy::too_many_arguments)]
     fn paint_activity_indicator(
         &self,
         x: f32,
@@ -175,7 +223,9 @@ pub trait Painter {
         phase: f32,
         tint: Option<[f32; 4]>,
         rects: &mut Vec<RectInstance>,
-    );
+    ) {
+        crate::widgets::standard::paint_activity_indicator(x, y, w, h, phase, tint, rects);
+    }
 
     // -----------------------------------------------------------
     // On-screen keyboard

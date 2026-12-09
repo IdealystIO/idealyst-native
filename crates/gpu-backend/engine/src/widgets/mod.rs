@@ -1,13 +1,17 @@
 //! Helpers + shared constants for native-widget paint code.
 //!
-//! Painter implementations (`ios-sim`, `android-sim`) draw all
-//! widget chrome themselves; this module exposes only:
+//! [`standard`] holds the engine's own form widgets, which every
+//! [`crate::Painter`] method falls back to. Painters with a platform
+//! look (`ios-sim`, `android-sim`) draw their widgets themselves; for
+//! them this module exposes:
 //!
 //! - [`rect_inst`] / [`rect_inst_rotated`] — build a
 //!   `RectInstance` with the sRGB→linear conversion baked in,
 //!   so skin paint code never talks to `style_convert` directly.
 //! - Inter-widget layout constants used by both the
 //!   backend's intrinsic-size setup and the skins.
+
+pub mod standard;
 
 use crate::pipeline::Instance as RectInstance;
 use runtime_shared::TextAlign;
@@ -121,11 +125,13 @@ pub const TEXT_INPUT_HPAD: f32 = 10.0;
 /// system font in a 36pt field.
 pub const TEXT_INPUT_VPAD: f32 = 8.0;
 
-/// How far a line sits past a text input's or text area's leading padding, for
-/// `align`, in a field `field_w` wide holding a line `line_w` wide. Text wider than
-/// the field starts at the padding.
-pub fn text_input_text_offset(align: TextAlign, field_w: f32, line_w: f32) -> f32 {
-    let slack = (field_w - TEXT_INPUT_HPAD * 2.0 - line_w).max(0.0);
+/// How far a line sits past the start of a text input's or text area's line
+/// room, for `align`, when that room is `room_w` wide and the line `line_w`.
+/// Text wider than the room starts at its start. The room is the content box
+/// for the standard widgets, and the field less [`TEXT_INPUT_HPAD`] each side
+/// for a skin that draws its own frame.
+pub fn text_input_text_offset(align: TextAlign, room_w: f32, line_w: f32) -> f32 {
+    let slack = (room_w - line_w).max(0.0);
     match align {
         TextAlign::Left | TextAlign::Justify => 0.0,
         TextAlign::Center => slack * 0.5,

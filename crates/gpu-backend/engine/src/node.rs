@@ -118,10 +118,10 @@ pub const SLIDER_THUMB_SIZE: f32 = 28.0;
 /// slider's vertical extent).
 pub const SLIDER_TRACK_HEIGHT: f32 = 4.0;
 
-/// Default height for a `TextInput` that hasn't been explicitly
-/// sized. Authors should still pass a `font_size` (and usually a
-/// `padding`/`background`) via style — but a sensible height keeps
-/// unstyled inputs visible in early bring-up.
+/// The least height of a `TextInput` on a skin that draws the field's
+/// frame itself (`Painter::draws_widget_frames`): the platform's field
+/// height. Elsewhere a field is as tall as its line plus its padding and
+/// border.
 pub const TEXT_INPUT_DEFAULT_HEIGHT: f32 = 36.0;
 /// Default height for an unstyled `TextArea`. ≈4 lines at the
 /// default text-input metrics so multi-line content is visible

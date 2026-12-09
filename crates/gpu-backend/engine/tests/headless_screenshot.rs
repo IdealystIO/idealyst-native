@@ -955,3 +955,97 @@ fn regression_gpu_one_sided_solid_border_drew_nothing() {
     let [r, g, b, _] = pixel(&rgba, w, 30, 1);
     assert!(r > 230 && g > 230 && b > 230, "no top border was set, got ({r},{g},{b})");
 }
+
+/// A white page holding `child` at its top-left corner.
+fn on_white_page(child: Element) -> Element {
+    runtime_vocabulary::view()
+        .style(StyleRules {
+            width: Some(Tokenized::Literal(Length::Percent(100.0))),
+            height: Some(Tokenized::Literal(Length::Percent(100.0))),
+            background: Some(Tokenized::Literal(Color("#ffffff".to_string()))),
+            align_items: Some(runtime_shared::AlignItems::FlexStart),
+            ..Default::default()
+        })
+        .child(child)
+        .build()
+}
+
+/// A 300px-wide black-text input holding `value`, at `font_size` when given.
+fn black_input(value: &'static str, font_size: Option<f32>) -> Element {
+    runtime_vocabulary::builders::text_input()
+        .value(value.to_string())
+        .style(StyleRules {
+            width: Some(Tokenized::Literal(Length::Px(300.0))),
+            color: Some(Tokenized::Literal(Color("#000000".to_string()))),
+            font_size: font_size.map(|px| Tokenized::Literal(Length::Px(px))),
+            ..Default::default()
+        })
+        .build()
+}
+
+/// The rows of `rgba` holding dark (text) pixels between columns `x0..x1`.
+fn inked_rows(rgba: &[u8], w: u32, h: u32, x0: u32, x1: u32) -> Vec<u32> {
+    (0..h)
+        .filter(|&y| (x0..x1).any(|x| pixel(rgba, w, x, y)[0] < 100))
+        .collect()
+}
+
+/// The desktop and headless skins had no-op form widgets, and the renderer
+/// skipped a text field's own box: an input drew nothing at all, neither
+/// its text nor its border.
+#[test]
+fn regression_gpu_desktop_skin_drew_an_empty_text_input() {
+    let (w, h) = (400u32, 100u32);
+    let Some(mut shot) = try_screenshotter(w, h) else { return };
+    let _app = render_wgpu::newcore::start(shot.backend(), |_| {}, || on_white_page(black_input("MMMM", None)));
+    let rgba = shot.capture_rgba();
+    maybe_dump(&mut shot, "text_input_drawn");
+
+    let ink = inked_rows(&rgba, w, h, 4, 296);
+    assert!(!ink.is_empty(), "the input's text was drawn");
+    let [r, ..] = pixel(&rgba, w, 150, 0);
+    assert!(r < 240, "an unstyled input has a border along its top, got {r}");
+    let [r, ..] = pixel(&rgba, w, 150, 60);
+    assert_eq!(r, 255, "nothing is drawn below the field");
+}
+
+/// A text field kept the 17px font it was created with whatever its style
+/// said, so a field styled at 30px drew the same small text; and it was
+/// pinned 36px tall, so a larger font would have been clipped by it.
+#[test]
+fn regression_gpu_text_input_ignored_font_size() {
+    let (w, h) = (400u32, 100u32);
+    if try_screenshotter(w, h).is_none() {
+        return;
+    }
+    let ink_height = |font_size: f32| {
+        let mut shot = try_screenshotter(w, h).expect("an adapter was found above");
+        let _app =
+            render_wgpu::newcore::start(shot.backend(), |_| {}, move || on_white_page(black_input("MMMM", Some(font_size))));
+        let rgba = shot.capture_rgba();
+        let ink = inked_rows(&rgba, w, h, 4, 296);
+        let (first, last) = ink.first().zip(ink.last()).unwrap_or_else(|| panic!("a {font_size}px input draws its text"));
+        last - first + 1
+    };
+    let (small, large) = (ink_height(12.0), ink_height(30.0));
+    assert!(large as f32 > small as f32 * 2.0, "30px caps stand over twice as tall as 12px ones: {large} vs {small}");
+}
+
+/// A toggle drew nothing on the desktop and headless skins.
+#[test]
+fn regression_gpu_desktop_skin_drew_an_empty_toggle() {
+    let (w, h) = (120u32, 60u32);
+    let Some(mut shot) = try_screenshotter(w, h) else { return };
+    let _app = render_wgpu::newcore::start(shot.backend(), |_| {}, || {
+        on_white_page(runtime_vocabulary::builders::toggle().value(true).build())
+    });
+    let rgba = shot.capture_rgba();
+    let blue = (0..h)
+        .flat_map(|y| (0..w).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            let [r, g, b, _] = pixel(&rgba, w, x, y);
+            b > 180 && r < 120 && g < 160
+        })
+        .count();
+    assert!(blue > 100, "an ON toggle draws its accent track, got {blue} accent pixels");
+}

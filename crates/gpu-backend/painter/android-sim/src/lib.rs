@@ -499,12 +499,25 @@ impl Painter for AndroidSim {
     // TextInput — M3 Outlined Text Field
     // -----------------------------------------------------------
 
+    /// This skin draws a field's whole frame in `paint_text_input`, in the
+    /// platform's look, so the renderer draws none and adds no default
+    /// style underneath the author's.
+    fn draws_widget_frames(&self) -> bool {
+        true
+    }
+
+    fn text_input_defaults(&self) -> runtime_shared::StyleRules {
+        runtime_shared::StyleRules::default()
+    }
+
     fn paint_text_input<'a>(
         &self,
         x: f32,
         y: f32,
         w: f32,
         h: f32,
+        _content: (f32, f32, f32, f32),
+        _multiline: bool,
         is_focused: bool,
         _draw_caret: bool,
         is_placeholder: bool,

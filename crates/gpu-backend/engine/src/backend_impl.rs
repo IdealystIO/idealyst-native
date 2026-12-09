@@ -335,6 +335,35 @@ impl WgpuBackend {
     /// wrapped extent given the constraint Taffy passes in. Captures
     /// `Weak`s to the shared text + font_system stores so the
     /// closure can outlive the backend without dangling.
+    /// A text input is as tall as its line, as a browser's `<input>` is:
+    /// layout adds its padding and border, so a field styled at a larger
+    /// font grows instead of clipping its text. A skin that draws its own
+    /// frame insets by a fixed amount and keeps its platform's minimum
+    /// height. Width has no intrinsic answer here: a field in a column
+    /// stretches across it, and elsewhere takes its style's width.
+    fn install_text_input_measure(&mut self, id: LayoutNode) {
+        let text_weak: Weak<RefCell<TextStore>> = Rc::downgrade(&self.text);
+        let skin_frames = self.skin.draws_widget_frames();
+        self.layout.set_measure_fn(
+            id,
+            Rc::new(move |known, _available| {
+                let line = text_weak
+                    .upgrade()
+                    .and_then(|text| text.borrow().buffers.get(&id).map(|e| e.buffer.metrics().line_height))
+                    .unwrap_or(0.0);
+                let height = if skin_frames {
+                    (line + crate::widgets::TEXT_INPUT_VPAD * 2.0).max(TEXT_INPUT_DEFAULT_HEIGHT)
+                } else {
+                    line
+                };
+                runtime_layout::Size {
+                    width: known.width.unwrap_or(0.0),
+                    height: known.height.unwrap_or(height),
+                }
+            }),
+        );
+    }
+
     fn install_text_measure(&mut self, id: LayoutNode) {
         self.text.borrow_mut().mark_flowed(id);
         let text_weak: Weak<RefCell<TextStore>> = Rc::downgrade(&self.text);
@@ -495,24 +524,10 @@ impl WgpuBackend {
         );
         init_node_a11y(&node, a11y, PrimitiveKind::Button);
 
-        // Stamp the skin's button defaults *at create time* so an
-        // unstyled `button(...)` looks platform-native without
-        // depending on the framework to call `apply_style` at all
-        // (it doesn't, for primitives the author leaves unstyled).
-        // If the author *does* attach a stylesheet, `apply_style`
-        // fires later and re-stamps via the same merge path —
-        // defaults under, author on top — so this isn't redundant
-        // with that flow, it's the unstyled-path entry point.
-        let defaults = self.skin.button_defaults();
-        if !defaults_are_empty(&defaults) {
-            // Re-use `apply_style`'s machinery so font-size,
-            // background color tween anchoring, text font-size
-            // sync, etc. all run through one code path. The
-            // merge in `apply_style` handles `defaults <- defaults`
-            // as a no-op when the author hasn't supplied any.
-            let rules = Rc::new(defaults);
-            self.apply_style_impl(&node, &rules);
-        }
+        // Stamp the skin's defaults at create time: the framework calls
+        // `apply_style` only for primitives the author styles, and an
+        // author style later re-stamps through the same merge.
+        self.apply_style_defaults(&node);
 
         self.roots.push(node.clone());
         node
@@ -596,10 +611,7 @@ impl WgpuBackend {
             let mut fs = self.font_system.borrow_mut();
             text.create(&mut fs, layout, visible, 17.0);
         }
-        // Pin the field's height; width flexes by default so an
-        // input in a column stretches across the parent.
-        self.layout
-            .set_intrinsic_size(layout, -1.0, TEXT_INPUT_DEFAULT_HEIGHT);
+        self.install_text_input_measure(layout);
         let node = new_node(
             NodeKind::TextInput {
                 value: initial_value.to_string(),
@@ -610,6 +622,7 @@ impl WgpuBackend {
             layout,
         );
         init_node_a11y(&node, a11y, PrimitiveKind::TextInput);
+        self.apply_style_defaults(&node);
         self.roots.push(node.clone());
         node
     }
@@ -726,6 +739,7 @@ impl WgpuBackend {
             layout,
         );
         init_node_a11y(&node, a11y, PrimitiveKind::TextArea);
+        self.apply_style_defaults(&node);
         self.roots.push(node.clone());
         node
     }
@@ -1936,31 +1950,42 @@ impl WgpuBackend {
         node.borrow_mut().state_setter = None;
     }
 
+    /// The skin's default style for a primitive of `kind`, merged under
+    /// the author's, or `None` when it has none.
+    fn style_defaults_for(&self, kind: &NodeKind) -> Option<StyleRules> {
+        let defaults = match kind {
+            NodeKind::Button { .. } => self.skin.button_defaults(),
+            NodeKind::TextInput { .. } | NodeKind::TextArea { .. } => self.skin.text_input_defaults(),
+            _ => return None,
+        };
+        (!defaults_are_empty(&defaults)).then_some(defaults)
+    }
+
+    /// Give a just-created node its skin's default style, so an unstyled
+    /// one looks right before (or without) an author `apply_style`.
+    fn apply_style_defaults(&mut self, node: &WgpuNode) {
+        if self.style_defaults_for(&node.borrow().kind).is_some() {
+            self.apply_style_impl(node, &Rc::new(StyleRules::default()));
+        }
+    }
+
     pub(crate) fn apply_style_impl(&mut self, node: &WgpuNode, style: &Rc<StyleRules>) {
         let layout = node.borrow().layout;
 
-        // Merge skin-supplied platform defaults *under* the author
-        // style for primitives that ship with a native look (Button
-        // today; more primitives can opt in by extending the
-        // `Painter` trait). Author rules win on any field they set;
-        // the default fills in the rest so an unstyled `button(...)`
-        // renders as iOS-tinted text or an M3 filled-pill without
-        // the author writing a stylesheet at all.
-        let is_button = matches!(node.borrow().kind, NodeKind::Button { .. });
-        let effective_style: Rc<StyleRules> = if is_button {
-            let defaults = self.skin.button_defaults();
-            // `merge` semantics: any field set in `style` overrides
-            // the corresponding field in `defaults`. Allocate a new
-            // Rc only when defaults actually contribute something —
-            // skins that don't opinion buttons (default impl returns
-            // empty rules) pay zero cost.
-            if defaults_are_empty(&defaults) {
-                style.clone()
-            } else {
-                Rc::new(defaults.merge(style.as_ref()))
-            }
-        } else {
-            style.clone()
+        // Merge skin-supplied defaults *under* the author style for
+        // primitives that ship with a look of their own: buttons, and
+        // text inputs and areas. Author rules win on any field they
+        // set; the default fills in the rest so an unstyled
+        // `button(...)` renders as iOS-tinted text or an M3 filled-pill,
+        // and an unstyled field has a border and padding, without the
+        // author writing a stylesheet at all.
+        let defaults = self.style_defaults_for(&node.borrow().kind);
+        // `merge` semantics: any field set in `style` overrides the
+        // corresponding field in `defaults`. Allocate a new Rc only when
+        // defaults actually contribute something.
+        let effective_style: Rc<StyleRules> = match defaults {
+            Some(defaults) => Rc::new(defaults.merge(style.as_ref())),
+            None => style.clone(),
         };
         let style: &Rc<StyleRules> = &effective_style;
 
@@ -1978,13 +2003,21 @@ impl WgpuBackend {
         let had_prior_style = node.borrow().style.is_some();
         let old_render = node.borrow().render.clone();
 
-        let (is_text, is_text_area, font_size, new_render) = {
+        // A text field's line takes its font from the style too, as a
+        // label's does: every other backend's native field follows the
+        // author's font size, family and weight.
+        let (is_text, font_size, new_render) = {
             let mut data = node.borrow_mut();
             data.render.apply(style);
             data.style = Some(style.clone());
             (
-                matches!(data.kind, NodeKind::Text { .. } | NodeKind::Button { .. }),
-                matches!(data.kind, NodeKind::TextArea { .. }),
+                matches!(
+                    data.kind,
+                    NodeKind::Text { .. }
+                        | NodeKind::Button { .. }
+                        | NodeKind::TextInput { .. }
+                        | NodeKind::TextArea { .. }
+                ),
                 data.render.font_size,
                 data.render.clone(),
             )
@@ -2112,10 +2145,6 @@ impl WgpuBackend {
             drop(text);
             drop(fs);
             self.layout.mark_dirty(layout);
-        }
-        if is_text_area {
-            let mut fs = self.font_system.borrow_mut();
-            self.text.borrow_mut().set_align(&mut fs, layout, new_render.text_align);
         }
         request_redraw();
     }
@@ -2844,59 +2873,6 @@ mod a11y_tests {
     /// and unifying them would entangle two unrelated changes.
     struct TestPainter;
     impl crate::painter::Painter for TestPainter {
-        fn paint_toggle(
-            &self,
-            _x: f32,
-            _y: f32,
-            _w: f32,
-            _h: f32,
-            _t: f32,
-            _tint: Option<[f32; 4]>,
-            _rects: &mut Vec<crate::pipeline::Instance>,
-        ) {
-        }
-        fn paint_slider(
-            &self,
-            _x: f32,
-            _y: f32,
-            _w: f32,
-            _h: f32,
-            _value: f32,
-            _min: f32,
-            _max: f32,
-            _tint: Option<[f32; 4]>,
-            _rects: &mut Vec<crate::pipeline::Instance>,
-        ) {
-        }
-        fn paint_text_input<'a>(
-            &self,
-            _x: f32,
-            _y: f32,
-            _w: f32,
-            _h: f32,
-            _is_focused: bool,
-            _draw_caret: bool,
-            _is_placeholder: bool,
-            _buffer: &'a glyphon::Buffer,
-            _caret_x_local: f32,
-            _text_offset_x: f32,
-            _text_color: [f32; 4],
-            _field_bg: Option<[f32; 4]>,
-            _rects: &mut Vec<crate::pipeline::Instance>,
-            _texts: &mut Vec<crate::text::StagedText<'a>>,
-        ) {
-        }
-        fn paint_activity_indicator(
-            &self,
-            _x: f32,
-            _y: f32,
-            _w: f32,
-            _h: f32,
-            _phase: f32,
-            _tint: Option<[f32; 4]>,
-            _rects: &mut Vec<crate::pipeline::Instance>,
-        ) {
-        }
         fn keyboard_rows(&self) -> Vec<Vec<crate::keyboard::KeySpec>> {
             Vec::new()
         }

@@ -82,7 +82,8 @@ right, and the window reflows on resize. Text fields still draw nothing (4).
    - In the real app, clicking "Search components…" in the sidebar opens
      the palette, and nothing closes it again. The app is stuck until it
      is restarted.
-4. **Text inputs draw nothing.**
+4. **Fixed.** Form widgets default to `widgets::standard` for every skin;
+   a field's box comes from its style. **Text inputs draw nothing.**
    - `NativeSkin::paint_text_input` is a no-op by design
      (`engine/src/native_skin.rs`), and text, caret and placeholder are
      painted only by the skin.
@@ -134,7 +135,7 @@ right, and the window reflows on resize. Text fields still draw nothing (4).
     pointer for 1.5s shows nothing, and HoverCard behaves the same.
 14. **Fixed** with 3 (`eed7edc5a`). **Escape does nothing in any overlay**
     (Modal, Select, palette). The key is reported unhandled.
-15. **The Spinner is invisible.** `paint_activity_indicator` is a no-op in
+15. **Fixed** with 4. **The Spinner is invisible.** `paint_activity_indicator` is a no-op in
     `NativeSkin`, same as 4.
 16. **Fixed** with 3 (`5e6840c28`): it was the closed palette, never
     unmounted. **Stray paint.** After navigating, the closed command
@@ -209,9 +210,8 @@ same time, so treat the numbers as rough.
 ## Suggested order
 
 - **1–3 first.** Done (#774). The app is usable with a mouse.
-- **Then 4 and 15.** Decide whether `NativeSkin` should paint text-field
-  contents and spinners, or whether the engine should paint them for every
-  skin.
+- **Then 4 and 15.** Done: the engine paints standard form widgets for
+  every skin, and the sim skins override them.
 - **Then 6, 7 and 11** (text shaping and inline layout). Done (#775).
 - **Then 9 and 10 together.** Done (#775): resize reflows, and the stale
   style effect is gone.

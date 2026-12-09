@@ -254,6 +254,26 @@ pub struct GraphicsRequest {
     pub clip: ([f32; 4], [f32; 4]),
 }
 
+/// Where a text field's line goes, relative to the field: `(x, y, w, h)`.
+/// For the standard widgets that is the field's content box, inside its
+/// border and padding. A skin that draws its own frame insets by its fixed
+/// [`crate::widgets::TEXT_INPUT_HPAD`] / [`crate::widgets::TEXT_INPUT_VPAD`]
+/// instead, as it always has.
+fn text_field_room(
+    layout: &runtime_layout::LayoutTree,
+    node: runtime_layout::LayoutNode,
+    skin_frames: bool,
+) -> (f32, f32, f32, f32) {
+    if skin_frames {
+        let f = layout.frame_of(node);
+        let (hp, vp) = (crate::widgets::TEXT_INPUT_HPAD, crate::widgets::TEXT_INPUT_VPAD);
+        (hp, vp, (f.width - hp * 2.0).max(0.0), (f.height - vp * 2.0).max(0.0))
+    } else {
+        let c = layout.content_box_of(node);
+        (c.x, c.y, c.width, c.height)
+    }
+}
+
 /// The surface format a host should configure for the renderer: the
 /// first non-sRGB format the surface offers.
 ///
@@ -492,9 +512,10 @@ impl Renderer {
         let backend = host.backend().borrow();
         // Ahead of the read borrow: text areas align their lines inside a width
         // that only exists now layout has run.
+        let skin_frames = host.skin().draws_widget_frames();
         host.text_store().borrow_mut().sync_text_area_widths(
             &mut host.font_system().borrow_mut(),
-            |id| (backend.layout.frame_of(id).width - crate::widgets::TEXT_INPUT_HPAD * 2.0).max(0.0),
+            |id| text_field_room(&backend.layout, id, skin_frames).2,
         );
         let text_store = host.text_store().borrow();
         // Hold the chrome-glyph cache for the full render — the
@@ -1512,20 +1533,16 @@ fn walk<'a>(
     let child_acc_scale_y = acc_scale_y * combined_sy;
     let child_acc_opacity = node_opacity;
 
-    // Form inputs paint their own background/border via the
-    // platform-skinned widget renderer; skip the generic background
-    // path for them. The spinner is included even though it doesn't
-    // paint a chrome rect — its `background` style is consumed as
-    // a tint override by the widget, so it shouldn't double as the
-    // node's own fill.
-    let is_native_widget = matches!(
-        data.kind,
-        NodeKind::Toggle { .. }
-            | NodeKind::Slider { .. }
-            | NodeKind::TextInput { .. }
-            | NodeKind::TextArea { .. }
-            | NodeKind::ActivityIndicator { .. }
-    );
+    // A toggle, slider and spinner take their `background` style as
+    // the tint of their active part, so it must not also fill the
+    // node. A text field's box is drawn from its style here like any
+    // view's, unless the skin draws the whole field itself
+    // (`Painter::draws_widget_frames`).
+    let is_native_widget = match data.kind {
+        NodeKind::Toggle { .. } | NodeKind::Slider { .. } | NodeKind::ActivityIndicator { .. } => true,
+        NodeKind::TextInput { .. } | NodeKind::TextArea { .. } => skin.draws_widget_frames(),
+        _ => false,
+    };
 
     let r = &data.render;
     // Portals are hoisted to the top-z viewport pass — they
@@ -1985,8 +2002,10 @@ fn walk<'a>(
                     // buffer already places each of its lines
                     // (`TextStore::sync_text_area_widths`), so only the caret,
                     // on the first line, needs to know where that one went.
+                    let content = text_field_room(&backend.layout, data.layout, skin.draws_widget_frames());
+                    let content = (x + content.0, y + content.1, content.2, content.3);
                     let align_offset =
-                        crate::widgets::text_input_text_offset(r.text_align, w, line_w);
+                        crate::widgets::text_input_text_offset(r.text_align, content.2, line_w);
                     let (text_offset_x, caret_local) =
                         if matches!(data.kind, NodeKind::TextInput { .. }) {
                             (align_offset, line_w)
@@ -2000,11 +2019,14 @@ fn walk<'a>(
                             now,
                         )
                     });
+                    let staged = texts.len();
                     skin.paint_text_input(
                         x,
                         y,
                         w,
                         h,
+                        content,
+                        matches!(data.kind, NodeKind::TextArea { .. }),
                         is_focused,
                         draw_caret,
                         is_placeholder,
@@ -2016,6 +2038,12 @@ fn walk<'a>(
                         rects,
                         texts,
                     );
+                    // Every staged text needs its barrier: the draw plan
+                    // pairs `texts[i]` with `text_barriers[i]`, so one
+                    // missing drops the frame's last text and draws each
+                    // text after it with the wrong shapes beneath. What
+                    // the skin drew for the field goes beneath its text.
+                    text_barriers.extend(std::iter::repeat_n(rects.len(), texts.len() - staged));
                 }
             }
             NodeKind::Image { src, alt, load } => {

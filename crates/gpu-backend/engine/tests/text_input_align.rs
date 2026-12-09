@@ -21,7 +21,6 @@ use render_wgpu::headless::Screenshotter;
 use render_wgpu::keyboard::{KeySpec, LaidKey, LayoutMetrics};
 use render_wgpu::pipeline::Instance as RectInstance;
 use render_wgpu::text::StagedText;
-use render_wgpu::widgets::TEXT_INPUT_HPAD;
 use render_wgpu::{NavigatorHeaderChrome, NavigatorHeaderHit, Painter};
 use runtime_shared::{Color, ColorScheme, Length, StyleRules, TextAlign, Tokenized};
 
@@ -77,6 +76,8 @@ impl Painter for Recording {
         _y: f32,
         _w: f32,
         _h: f32,
+        _content: (f32, f32, f32, f32),
+        _multiline: bool,
         _is_focused: bool,
         _draw_caret: bool,
         _is_placeholder: bool,
@@ -151,6 +152,11 @@ impl Painter for Recording {
 }
 
 const FIELD_WIDTH: f32 = 300.0;
+/// The field's own padding and border, each side. The text's room is the
+/// content box inside them.
+const FIELD_PAD: f32 = 10.0;
+const FIELD_BORDER: f32 = 2.0;
+const ROOM: f32 = FIELD_WIDTH - (FIELD_PAD + FIELD_BORDER) * 2.0;
 
 fn screenshotter(painted: Rc<RefCell<Vec<Painted>>>) -> Option<Screenshotter> {
     let skin = Rc::new(Recording { painted });
@@ -166,15 +172,19 @@ fn screenshotter(painted: Rc<RefCell<Vec<Painted>>>) -> Option<Screenshotter> {
 fn aligned(align: Option<TextAlign>) -> StyleRules {
     StyleRules {
         width: Some(Tokenized::Literal(Length::Px(FIELD_WIDTH))),
+        padding_left: Some(Tokenized::Literal(Length::Px(FIELD_PAD))),
+        padding_right: Some(Tokenized::Literal(Length::Px(FIELD_PAD))),
+        border_left_width: Some(Tokenized::Literal(FIELD_BORDER)),
+        border_right_width: Some(Tokenized::Literal(FIELD_BORDER)),
         color: Some(Tokenized::Literal(Color("#000000".into()))),
         text_align: align,
         ..Default::default()
     }
 }
 
-/// The offset the renderer hands a skin for an input aligned `align`, or `None`
-/// without a wgpu adapter.
-fn offset_for(align: Option<TextAlign>) -> Option<f32> {
+/// The offset the renderer hands a skin for an input aligned `align`, and the
+/// line's width, or `None` without a wgpu adapter.
+fn painted_for(align: Option<TextAlign>) -> Option<(f32, f32)> {
     let painted = Rc::new(RefCell::new(Vec::new()));
     let mut shot = screenshotter(painted.clone())?;
     let _app = render_wgpu::newcore::start(shot.backend(), |_| {}, move || {
@@ -185,7 +195,12 @@ fn offset_for(align: Option<TextAlign>) -> Option<f32> {
     });
     shot.capture_rgba();
     let recorded = painted.borrow();
-    Some(recorded.last().expect("the input was painted").offset)
+    let input = recorded.last().expect("the input was painted");
+    Some((input.offset, input.caret_x_local))
+}
+
+fn offset_for(align: Option<TextAlign>) -> Option<f32> {
+    painted_for(align).map(|(offset, _)| offset)
 }
 
 /// A reactive alignment, built by `build` and flipped through a signal. `step` runs
@@ -243,7 +258,7 @@ fn regression_gpu_removed_text_align_keeps_alignment_on_an_input() {
 /// its own, and the caret follows the first.
 #[test]
 fn regression_gpu_text_area_ignored_text_align() {
-    let inner = FIELD_WIDTH - TEXT_INPUT_HPAD * 2.0;
+    let inner = ROOM;
     let painted = Rc::new(RefCell::new(Vec::new()));
     let seen = painted.clone();
     flip_through(
@@ -313,5 +328,7 @@ fn regression_gpu_text_input_ignored_text_align() {
     let center = offset_for(Some(TextAlign::Center)).unwrap();
     assert!(right > 0.0, "right moves the text, got {right}");
     assert!((center - right / 2.0).abs() < 0.5, "centre is half of right: {center} and {right}");
-    assert!(right < FIELD_WIDTH - TEXT_INPUT_HPAD * 2.0, "by the room the text leaves, got {right}");
+    assert!(right < ROOM, "by the room the text leaves, got {right}");
+    let (_, line_w) = painted_for(Some(TextAlign::Right)).unwrap();
+    assert!((right + line_w - ROOM).abs() < 1.0, "right ends at the content box's edge: {right} + {line_w}");
 }

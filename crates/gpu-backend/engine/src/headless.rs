@@ -141,76 +141,16 @@ use crate::{Host, Renderer, WgpuBackend};
 const TARGET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 /// A no-chrome [`Painter`] for headless rendering: zero safe-area
-/// insets, no device bezel, and no-op native-widget paints. The skin is
-/// a cosmetic platform-approximation layer (see the module docs);
-/// headless capture is about layout/content/style fidelity, which is
-/// skin-independent, so drawing none is intentional. Views, text,
-/// buttons, images, gradients, borders, shadows and animations render
-/// via the `Renderer` directly (not the painter).
+/// insets, no device bezel and no on-screen keyboard. Form widgets are the
+/// engine's standard ones (the [`Painter`] defaults), as on the desktop
+/// window. Views, text, buttons, images, gradients, borders, shadows and
+/// animations render via the `Renderer` directly (not the painter).
 pub struct HeadlessSkin;
 
 impl Painter for HeadlessSkin {
-    // Native widgets — stubbed. The layout box still exists (the
-    // framework laid it out and the renderer drew its background/border
-    // if styled); only the skin-drawn knob/track/caret is absent.
-    fn paint_toggle(
-        &self,
-        _x: f32,
-        _y: f32,
-        _w: f32,
-        _h: f32,
-        _t: f32,
-        _tint: Option<[f32; 4]>,
-        _rects: &mut Vec<RectInstance>,
-    ) {
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn paint_slider(
-        &self,
-        _x: f32,
-        _y: f32,
-        _w: f32,
-        _h: f32,
-        _value: f32,
-        _min: f32,
-        _max: f32,
-        _tint: Option<[f32; 4]>,
-        _rects: &mut Vec<RectInstance>,
-    ) {
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn paint_text_input<'a>(
-        &self,
-        _x: f32,
-        _y: f32,
-        _w: f32,
-        _h: f32,
-        _is_focused: bool,
-        _draw_caret: bool,
-        _is_placeholder: bool,
-        _buffer: &'a Buffer,
-        _caret_x_local: f32,
-        _text_offset_x: f32,
-        _text_color: [f32; 4],
-        _field_bg: Option<[f32; 4]>,
-        _rects: &mut Vec<RectInstance>,
-        _texts: &mut Vec<StagedText<'a>>,
-    ) {
-    }
-
-    fn paint_activity_indicator(
-        &self,
-        _x: f32,
-        _y: f32,
-        _w: f32,
-        _h: f32,
-        _phase: f32,
-        _tint: Option<[f32; 4]>,
-        _rects: &mut Vec<RectInstance>,
-    ) {
-    }
+    // Form widgets: the trait's defaults, the engine's standard widgets,
+    // so a capture shows the same fields, toggles and sliders as the
+    // desktop window.
 
     // On-screen keyboard — never shown headlessly (no rows → the
     // layout engine produces nothing to paint).
