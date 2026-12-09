@@ -8,6 +8,7 @@
 
 use backend_android_core::helpers::apply_default_layout_params;
 use crate::imp::{with_env, AndroidBackend};
+use crate::list_anchor_policy::ListAnchorState;
 use runtime_shared::{Lanes, VirtualizerCallbacks, VirtualLayout};
 use jni::objects::{GlobalRef, JValue};
 use jni::sys::jlong;
@@ -40,6 +41,119 @@ thread_local! {
     /// The callbacks pointer each live list's rows are recorded under, by the
     /// list's view key.
     static LIST_CALLBACKS: RefCell<HashMap<usize, jlong>> = RefCell::new(HashMap::new());
+    /// End anchoring and edge observers, by the list's view key; see
+    /// `list_anchor_policy`. `RustEndAnchor` (Kotlin) looks its list up
+    /// here, so a report for a list already released finds nothing.
+    static ANCHORS: RefCell<HashMap<usize, std::rc::Rc<ListAnchorState>>> = RefCell::new(HashMap::new());
+}
+
+/// The anchor state of the list with view key `key`, cloned out so no
+/// borrow of the registry is held while it runs.
+pub(crate) fn anchor(key: usize) -> Option<std::rc::Rc<ListAnchorState>> {
+    ANCHORS.with(|a| a.borrow().get(&key).cloned())
+}
+
+/// `configure_virtualizer_anchor`: register the list's anchor state, point
+/// its layout manager at it, and listen for its scrolls. The observers are
+/// delivered on a later turn: they are sampled inside the toolkit's layout
+/// pass.
+pub(crate) fn configure_anchor(node: &GlobalRef, mut config: runtime_shared::VirtualizerAnchor) {
+    use std::rc::Rc;
+    config.on_start_reached = config.on_start_reached.map(|f| -> Rc<dyn Fn()> {
+        Rc::new(move || {
+            let f = f.clone();
+            runtime_shared::schedule_microtask(move || f());
+        })
+    });
+    config.on_at_end = config.on_at_end.map(|f| -> Rc<dyn Fn(bool)> {
+        Rc::new(move |v| {
+            let f = f.clone();
+            runtime_shared::schedule_microtask(move || f(v));
+        })
+    });
+    let key = AndroidBackend::node_key_of(node);
+    ANCHORS.with(|a| a.borrow_mut().insert(key, Rc::new(ListAnchorState::new(config))));
+    with_env(|env| {
+        let lm = env
+            .call_method(
+                node.as_obj(),
+                "getLayoutManager",
+                "()Landroidx/recyclerview/widget/RecyclerView$LayoutManager;",
+                &[],
+            )
+            .and_then(|v| v.l());
+        match lm {
+            Ok(lm) if !lm.is_null() => {
+                if env.call_method(&lm, "setAnchorKey", "(J)V", &[JValue::Long(key as jlong)]).is_err() {
+                    let _ = env.exception_clear();
+                }
+            }
+            _ => {
+                let _ = env.exception_clear();
+            }
+        }
+        let class = env
+            .find_class("io/idealyst/runtime/RustEndAnchorListener")
+            .expect("RustEndAnchorListener class — staged with the Kotlin runtime");
+        let listener = env.new_object(&class, "(J)V", &[JValue::Long(key as jlong)]).unwrap();
+        env.call_method(
+            node.as_obj(),
+            "addOnScrollListener",
+            "(Landroidx/recyclerview/widget/RecyclerView$OnScrollListener;)V",
+            &[JValue::Object(&listener)],
+        )
+        .unwrap();
+        // Lay out again under the anchor: the list may have had its first
+        // pass already.
+        let _ = env.call_method(node.as_obj(), "requestLayout", "()V", &[]);
+    });
+}
+
+/// `VirtualizerHandle::scroll_to_end`: re-pin, then bring the last row in;
+/// the layout pass that follows aligns it exactly.
+pub(crate) fn scroll_to_end(node: &GlobalRef) {
+    let key = AndroidBackend::node_key_of(node);
+    if let Some(state) = anchor(key) {
+        state.pin();
+    }
+    with_env(|env| {
+        let count = env
+            .call_method(node.as_obj(), "getAdapter", "()Landroidx/recyclerview/widget/RecyclerView$Adapter;", &[])
+            .and_then(|v| v.l())
+            .and_then(|adapter| {
+                if adapter.is_null() {
+                    Ok(0)
+                } else {
+                    env.call_method(&adapter, "getItemCount", "()I", &[]).and_then(|v| v.i())
+                }
+            })
+            .unwrap_or_else(|_| {
+                let _ = env.exception_clear();
+                0
+            });
+        if count > 0 {
+            let _ = env.call_method(node.as_obj(), "scrollToPosition", "(I)V", &[JValue::Int(count - 1)]);
+        }
+    });
+}
+
+/// `VirtualizerHandle::is_at_end`: the anchor's last sample when the list
+/// has one (its pad is not scroll range), else the toolkit's answer.
+pub(crate) fn is_at_end(node: &GlobalRef) -> bool {
+    if let Some(state) = anchor(AndroidBackend::node_key_of(node)) {
+        return state.at_end();
+    }
+    // A list scrolls on one axis; the other always reads "can't".
+    with_env(|env| {
+        ["canScrollVertically", "canScrollHorizontally"].iter().all(|method| {
+            !env.call_method(node.as_obj(), *method, "(I)Z", &[JValue::Int(1)])
+                .and_then(|v| v.z())
+                .unwrap_or_else(|_| {
+                    let _ = env.exception_clear();
+                    false
+                })
+        })
+    })
 }
 
 /// Record a row just mounted, and ask for the layout pass that gives it its
@@ -74,6 +188,7 @@ pub(crate) fn release(node: &GlobalRef) {
             let _ = env.exception_clear();
         }
     });
+    ANCHORS.with(|a| a.borrow_mut().remove(&key));
     if let Some(list) = LIST_CALLBACKS.with(|l| l.borrow_mut().remove(&key)) {
         ROWS.with(|r| r.borrow_mut().retain(|_, row| row.list != list));
     }
@@ -317,7 +432,10 @@ pub(crate) fn scroll_offset(node: &GlobalRef) -> (f32, f32) {
             .call_method(&view, "computeVerticalScrollOffset", "()I", &[])
             .and_then(|v| v.i())
             .unwrap_or(0) as f32;
-        (x / d, y / d)
+        // Not below 0: an end-anchored list's short content is shifted down
+        // by its pad, which the toolkit's estimate reads as a negative
+        // offset; the pad is not scroll range.
+        ((x / d).max(0.0), (y / d).max(0.0))
     })
 }
 

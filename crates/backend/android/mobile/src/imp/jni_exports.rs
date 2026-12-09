@@ -1180,6 +1180,141 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustVirtualGrid_nativeVie
     crate::imp::primitives::virtual_grid::drain_pending();
 }
 
+// ---------------------------------------------------------------------------
+// `RustEndAnchor` (Kotlin): end anchoring and the edge observers of a
+// `RecyclerView`, looked up by the list's view key; see
+// `list_anchor_policy`. A list released in the meantime finds no state and
+// the call does nothing.
+// ---------------------------------------------------------------------------
+
+/// The snapshot `RustEndAnchor` sends, in dp. `first` / `last` are NaN when
+/// row 0 / the last row is not laid out.
+#[allow(clippy::too_many_arguments)]
+fn anchor_snapshot(
+    env: &mut JNIEnv,
+    viewport: jfloat,
+    estimated_offset: jfloat,
+    keys: &jni::objects::JLongArray,
+    starts: &jni::objects::JFloatArray,
+    ends: &jni::objects::JFloatArray,
+    first: jfloat,
+    last: jfloat,
+) -> crate::list_anchor_policy::Snapshot {
+    let n = env.get_array_length(keys).unwrap_or(0).max(0) as usize;
+    let mut k = vec![0i64; n];
+    let mut s = vec![0f32; n];
+    let mut e = vec![0f32; n];
+    let ok = env.get_long_array_region(keys, 0, &mut k).is_ok()
+        && env.get_float_array_region(starts, 0, &mut s).is_ok()
+        && env.get_float_array_region(ends, 0, &mut e).is_ok();
+    if !ok {
+        let _ = env.exception_clear();
+    }
+    crate::list_anchor_policy::Snapshot {
+        viewport,
+        estimated_offset,
+        rows: if ok { (0..n).map(|i| (k[i] as u64, s[i], e[i])).collect() } else { Vec::new() },
+        first_start: (!first.is_nan()).then_some(first),
+        last_end: (!last.is_nan()).then_some(last),
+    }
+}
+
+/// Before a layout pass: whether the list is pinned (bring its last row in).
+#[no_mangle]
+pub unsafe extern "system" fn Java_io_idealyst_runtime_RustEndAnchor_nativePinned(
+    _env: JNIEnv,
+    _class: jni::objects::JClass,
+    key: jlong,
+) -> jboolean {
+    let pinned = run_returning_callback("anchor", || {
+        crate::imp::primitives::virtualizer::anchor(key as usize).is_some_and(|a| a.pinned())
+    });
+    pinned as jboolean
+}
+
+/// After the toolkit's layout pass: `[delta, shift]` in dp (see
+/// `list_anchor_policy::Correction`).
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "system" fn Java_io_idealyst_runtime_RustEndAnchor_nativeLayout(
+    mut env: JNIEnv,
+    _class: jni::objects::JClass,
+    key: jlong,
+    viewport: jfloat,
+    estimated_offset: jfloat,
+    keys: jni::objects::JLongArray,
+    starts: jni::objects::JFloatArray,
+    ends: jni::objects::JFloatArray,
+    first: jfloat,
+    last: jfloat,
+) -> jfloatArray {
+    let snapshot = anchor_snapshot(&mut env, viewport, estimated_offset, &keys, &starts, &ends, first, last);
+    let correction = run_returning_callback("anchor", std::panic::AssertUnwindSafe(|| {
+        crate::imp::primitives::virtualizer::anchor(key as usize)
+            .map(|a| a.layout(&snapshot))
+            .unwrap_or_default()
+    }));
+    match env.new_float_array(2) {
+        Ok(arr) => {
+            let _ = env.set_float_array_region(&arr, 0, &[correction.delta, correction.shift]);
+            arr.into_raw()
+        }
+        Err(_) => {
+            let _ = env.exception_clear();
+            std::ptr::null_mut()
+        }
+    }
+}
+
+/// After the correction: recapture and report the edges.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "system" fn Java_io_idealyst_runtime_RustEndAnchor_nativeSettled(
+    mut env: JNIEnv,
+    _class: jni::objects::JClass,
+    key: jlong,
+    viewport: jfloat,
+    estimated_offset: jfloat,
+    keys: jni::objects::JLongArray,
+    starts: jni::objects::JFloatArray,
+    ends: jni::objects::JFloatArray,
+    first: jfloat,
+    last: jfloat,
+) {
+    let snapshot = anchor_snapshot(&mut env, viewport, estimated_offset, &keys, &starts, &ends, first, last);
+    run_void_callback("anchor", std::panic::AssertUnwindSafe(|| {
+        if let Some(a) = crate::imp::primitives::virtualizer::anchor(key as usize) {
+            let events = a.settled(&snapshot);
+            a.callbacks().deliver(events);
+        }
+    }));
+}
+
+/// A scroll (not the zero-delta report after a layout pass): recapture and
+/// report the edges.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "system" fn Java_io_idealyst_runtime_RustEndAnchor_nativeScrolled(
+    mut env: JNIEnv,
+    _class: jni::objects::JClass,
+    key: jlong,
+    viewport: jfloat,
+    estimated_offset: jfloat,
+    keys: jni::objects::JLongArray,
+    starts: jni::objects::JFloatArray,
+    ends: jni::objects::JFloatArray,
+    first: jfloat,
+    last: jfloat,
+) {
+    let snapshot = anchor_snapshot(&mut env, viewport, estimated_offset, &keys, &starts, &ends, first, last);
+    run_void_callback("anchor", std::panic::AssertUnwindSafe(|| {
+        if let Some(a) = crate::imp::primitives::virtualizer::anchor(key as usize) {
+            let events = a.scrolled(&snapshot);
+            a.callbacks().deliver(events);
+        }
+    }));
+}
+
 /// `RustEndReachListener`: a `RecyclerView` moved, or laid out. Looked up by
 /// node key, so a report for a list already torn down finds no watcher. The
 /// `Rc` is cloned out before the call: the watcher runs author code that may

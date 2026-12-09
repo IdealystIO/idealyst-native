@@ -219,8 +219,13 @@ recapture.
   against a real `NSCollectionView` in an off-screen window. Fails
   without the feature.
 - **Android.** `list_anchor_policy`'s host tests run the policy over a
-  model of `LinearLayoutManager`'s pass. The emulator run is listed in
-  the commit that ships it.
+  model of `LinearLayoutManager`'s pass. `tests/end-anchor/run.sh`
+  drives a probe app on an emulator and checks, from where rows sit on
+  screen: open, pin through an append and a growth, the reader's row
+  through a prepend and an arrival below, the edges, `scroll_to_end`,
+  and short content. 8 of its 12 checks fail without the feature (the
+  prepend ones hold either way: `RecyclerView` keeps its first child
+  still on its own).
 - **Linux.** `tests/virtualizer_end_anchor.rs`, the same scenarios
   against a real `ScrolledWindow`, in the Docker GTK harness. Fails
   without the feature.

@@ -8,6 +8,7 @@ import android.graphics.Rect
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.OrientationHelper
 import androidx.recyclerview.widget.RecyclerView
 import androidx.recyclerview.widget.SimpleItemAnimator
 import kotlin.math.roundToInt
@@ -93,6 +94,7 @@ class RustListAdapter(private val nativePtr: Long) :
         }
         val mount = nativeMountItem(nativePtr, position, horizontal)
         holder.scopeId = mount.scopeId
+        holder.container.itemKey = getItemId(position)
         holder.container.addView(mount.view)
         // The item root's Z was written while it was realized, before
         // it had this parent; copy it up so the row orders against its
@@ -223,6 +225,9 @@ class RustRowContainer(context: Context) : FrameLayout(context) {
         clipChildren = false
     }
 
+    /** The item key of the row this container hosts, for [RustEndAnchor]. */
+    var itemKey: Long = 0L
+
     companion object {
         /**
          * Write a stacking `translationZ` (device px) on [view]; when
@@ -262,10 +267,13 @@ class RustScrollListener(private val nativePtr: Long) : RecyclerView.OnScrollLis
     override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
         val density = recyclerView.resources.displayMetrics.density
         if (density <= 0f) return
+        // Not below 0: an end-anchored list's short content is shifted
+        // down by its pad (see [RustEndAnchor]), which the estimate reads
+        // as a negative offset; the pad is not scroll range.
         nativeOnScroll(
             nativePtr,
-            recyclerView.computeHorizontalScrollOffset() / density,
-            recyclerView.computeVerticalScrollOffset() / density,
+            (recyclerView.computeHorizontalScrollOffset() / density).coerceAtLeast(0f),
+            (recyclerView.computeVerticalScrollOffset() / density).coerceAtLeast(0f),
         )
     }
 
@@ -316,6 +324,171 @@ class RustEndReachListener(
 }
 
 /**
+ * The layout managers a virtualizer uses: each runs [RustEndAnchor] around
+ * its own `onLayoutChildren`. [anchorKey] is the list's view key, set from
+ * Rust when the list is end-anchored or observes its edges; 0 otherwise,
+ * and then the anchor does nothing.
+ */
+interface RustAnchoredLayoutManager {
+    var anchorKey: Long
+    val anchorDensity: Float
+}
+
+/**
+ * End anchoring (`ListAnchor::End`) and the edge observers of a
+ * `RecyclerView`. The rules and their frame live in Rust
+ * (`list_anchor_policy`); this side takes the readings and applies the
+ * result.
+ *
+ * Every layout pass: before the toolkit lays out, a pinned list whose last
+ * row is not laid out asks for it with `scrollToPosition` (consumed by the
+ * same pass). After it, a snapshot of the laid-out rows goes to Rust, which
+ * answers with a shift (rows of short content move to the end, rule 4) and
+ * a scroll that puts the reader back (rules 2 and 3). The scroll is
+ * `scrollVerticallyBy` inside `onLayoutChildren`, the way
+ * `LinearLayoutManager` closes its own end gap, so no frame shows the
+ * uncorrected layout. Grids go the same way: `GridLayoutManager` has no
+ * `stackFromEnd`.
+ *
+ * A scroll with a nonzero delta (the reader's, or `scrollBy`) recaptures
+ * the reader's place ([RustEndAnchorListener]); the zero-delta report
+ * `RecyclerView` sends after a layout does not, the pass already settled.
+ *
+ * Positions are dp along the scroll axis, relative to the viewport's
+ * leading edge inside the list's padding.
+ */
+object RustEndAnchor {
+    @JvmStatic
+    fun beforeLayout(lm: LinearLayoutManager, key: Long) {
+        if (key == 0L) return
+        val last = lm.itemCount - 1
+        if (last >= 0 && nativePinned(key) && lm.findViewByPosition(last) == null) {
+            lm.scrollToPosition(last)
+        }
+    }
+
+    @JvmStatic
+    fun afterLayout(
+        lm: LinearLayoutManager,
+        key: Long,
+        density: Float,
+        recycler: RecyclerView.Recycler,
+        state: RecyclerView.State,
+    ) {
+        if (key == 0L || state.isPreLayout || density <= 0f) return
+        val vertical = lm.orientation == RecyclerView.VERTICAL
+        val before = Snapshot.of(lm, density, estimatedOffset(lm, state, vertical) / density)
+        val r = before.send { v, o, k, s, e, f, l -> nativeLayout(key, v, o, k, s, e, f, l) } ?: return
+        val shift = (r[1] * density).roundToInt()
+        if (shift != 0) {
+            if (vertical) lm.offsetChildrenVertical(shift) else lm.offsetChildrenHorizontal(shift)
+        }
+        val delta = (r[0] * density).roundToInt()
+        if (delta != 0) {
+            if (vertical) lm.scrollVerticallyBy(delta, recycler, state)
+            else lm.scrollHorizontallyBy(delta, recycler, state)
+        }
+        val after = Snapshot.of(lm, density, estimatedOffset(lm, state, vertical) / density)
+        after.send { v, o, k, s, e, f, l -> nativeSettled(key, v, o, k, s, e, f, l) }
+    }
+
+    @JvmStatic
+    fun scrolled(rv: RecyclerView, key: Long) {
+        val lm = rv.layoutManager as? LinearLayoutManager ?: return
+        val density = rv.resources.displayMetrics.density
+        if (density <= 0f) return
+        val offset = if (lm.orientation == RecyclerView.VERTICAL) {
+            rv.computeVerticalScrollOffset()
+        } else {
+            rv.computeHorizontalScrollOffset()
+        }
+        Snapshot.of(lm, density, offset / density)
+            .send { v, o, k, s, e, f, l -> nativeScrolled(key, v, o, k, s, e, f, l) }
+    }
+
+    private fun estimatedOffset(lm: LinearLayoutManager, state: RecyclerView.State, vertical: Boolean): Int =
+        if (vertical) lm.computeVerticalScrollOffset(state) else lm.computeHorizontalScrollOffset(state)
+
+    /** The laid-out rows, in dp from the viewport's leading edge. */
+    private class Snapshot(
+        val viewport: Float,
+        val estimatedOffset: Float,
+        val keys: LongArray,
+        val starts: FloatArray,
+        val ends: FloatArray,
+        /** Row 0's leading edge, NaN when it is not laid out. */
+        val first: Float,
+        /** The last row's trailing edge, NaN when it is not laid out. */
+        val last: Float,
+    ) {
+        fun <R> send(f: (Float, Float, LongArray, FloatArray, FloatArray, Float, Float) -> R): R =
+            f(viewport, estimatedOffset, keys, starts, ends, first, last)
+
+        companion object {
+            fun of(lm: LinearLayoutManager, density: Float, estimatedOffset: Float): Snapshot {
+                val helper = OrientationHelper.createOrientationHelper(lm, lm.orientation)
+                val lead = helper.startAfterPadding
+                val lastPos = lm.itemCount - 1
+                val keys = ArrayList<Long>(lm.childCount)
+                val starts = ArrayList<Float>(lm.childCount)
+                val ends = ArrayList<Float>(lm.childCount)
+                var first = Float.NaN
+                var last = Float.NaN
+                for (i in 0 until lm.childCount) {
+                    val child = lm.getChildAt(i) ?: continue
+                    val params = child.layoutParams as? RecyclerView.LayoutParams ?: continue
+                    // A row animating out is not part of the new layout.
+                    if (params.isItemRemoved) continue
+                    val pos = lm.getPosition(child)
+                    if (pos == RecyclerView.NO_POSITION) continue
+                    val start = (helper.getDecoratedStart(child) - lead) / density
+                    val end = (helper.getDecoratedEnd(child) - lead) / density
+                    keys.add((child as? RustRowContainer)?.itemKey ?: continue)
+                    starts.add(start)
+                    ends.add(end)
+                    if (pos == 0) first = start
+                    if (pos == lastPos) last = end
+                }
+                return Snapshot(
+                    helper.totalSpace / density,
+                    estimatedOffset,
+                    keys.toLongArray(),
+                    starts.toFloatArray(),
+                    ends.toFloatArray(),
+                    first,
+                    last,
+                )
+            }
+        }
+    }
+
+    @JvmStatic private external fun nativePinned(key: Long): Boolean
+
+    @JvmStatic private external fun nativeLayout(
+        key: Long, viewport: Float, estimatedOffset: Float,
+        keys: LongArray, starts: FloatArray, ends: FloatArray, first: Float, last: Float,
+    ): FloatArray?
+
+    @JvmStatic private external fun nativeSettled(
+        key: Long, viewport: Float, estimatedOffset: Float,
+        keys: LongArray, starts: FloatArray, ends: FloatArray, first: Float, last: Float,
+    )
+
+    @JvmStatic private external fun nativeScrolled(
+        key: Long, viewport: Float, estimatedOffset: Float,
+        keys: LongArray, starts: FloatArray, ends: FloatArray, first: Float, last: Float,
+    )
+}
+
+/** A scroll with a nonzero delta reaches [RustEndAnchor]. */
+class RustEndAnchorListener(private val key: Long) : RecyclerView.OnScrollListener() {
+    override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+        if (dx == 0 && dy == 0) return
+        RustEndAnchor.scrolled(recyclerView, key)
+    }
+}
+
+/**
  * `LinearLayoutManager` that pre-lays-out extra pixels off-screen so
  * scrolling has work to do before the next bind cycle. The framework
  * passes `overscan` as a fraction-of-viewport multiplier; we compute
@@ -326,7 +499,16 @@ class RustLinearLayoutManager(
     context: Context,
     orientation: Int,
     private val overscanFactor: Float,
-) : LinearLayoutManager(context, orientation, false) {
+) : LinearLayoutManager(context, orientation, false), RustAnchoredLayoutManager {
+    override var anchorKey: Long = 0L
+    override val anchorDensity: Float = context.resources.displayMetrics.density
+
+    override fun onLayoutChildren(recycler: RecyclerView.Recycler, state: RecyclerView.State) {
+        RustEndAnchor.beforeLayout(this, anchorKey)
+        super.onLayoutChildren(recycler, state)
+        RustEndAnchor.afterLayout(this, anchorKey, anchorDensity, recycler, state)
+    }
+
     override fun calculateExtraLayoutSpace(state: RecyclerView.State, extraLayoutSpace: IntArray) {
         val extent = if (orientation == HORIZONTAL) width else height
         val px = (extent * overscanFactor).toInt().coerceAtLeast(0)
@@ -345,7 +527,16 @@ class RustGridLayoutManager(
     spanCount: Int,
     orientation: Int,
     private val overscanFactor: Float,
-) : GridLayoutManager(context, spanCount, orientation, false) {
+) : GridLayoutManager(context, spanCount, orientation, false), RustAnchoredLayoutManager {
+    override var anchorKey: Long = 0L
+    override val anchorDensity: Float = context.resources.displayMetrics.density
+
+    override fun onLayoutChildren(recycler: RecyclerView.Recycler, state: RecyclerView.State) {
+        RustEndAnchor.beforeLayout(this, anchorKey)
+        super.onLayoutChildren(recycler, state)
+        RustEndAnchor.afterLayout(this, anchorKey, anchorDensity, recycler, state)
+    }
+
     override fun calculateExtraLayoutSpace(state: RecyclerView.State, extraLayoutSpace: IntArray) {
         val extent = if (orientation == HORIZONTAL) width else height
         val px = (extent * overscanFactor).toInt().coerceAtLeast(0)
@@ -368,8 +559,10 @@ class RustAutofitGridLayoutManager(
     crossSpacingDp: Float,
     orientation: Int,
     private val overscanFactor: Float,
-) : GridLayoutManager(context, 1, orientation, false) {
+) : GridLayoutManager(context, 1, orientation, false), RustAnchoredLayoutManager {
+    override var anchorKey: Long = 0L
     private val density = context.resources.displayMetrics.density
+    override val anchorDensity: Float = density
     private val minCrossPx = (minCrossDp * density).toInt().coerceAtLeast(1)
     private val crossSpacingPx = (crossSpacingDp * density).toInt().coerceAtLeast(0)
     private var lastCross = -1
@@ -385,7 +578,9 @@ class RustAutofitGridLayoutManager(
             val n = ((cross + crossSpacingPx) / (minCrossPx + crossSpacingPx)).coerceAtLeast(1)
             if (n != spanCount) spanCount = n
         }
+        RustEndAnchor.beforeLayout(this, anchorKey)
         super.onLayoutChildren(recycler, state)
+        RustEndAnchor.afterLayout(this, anchorKey, anchorDensity, recycler, state)
     }
 
     override fun calculateExtraLayoutSpace(state: RecyclerView.State, extraLayoutSpace: IntArray) {

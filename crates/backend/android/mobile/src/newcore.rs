@@ -1597,6 +1597,28 @@ mod native {
             AndroidBackend::virtualizer_data_changed_impl(self, node)
         }
 
+        fn configure_virtualizer_anchor(
+            &mut self,
+            node: &Self::Node,
+            mut anchor: primitives::virtualizer_anchor::VirtualizerAnchor,
+        ) {
+            // Dispatch-site glue, as for `on_scroll`: the observers run
+            // author code that stages writes.
+            anchor.on_start_reached = anchor.on_start_reached.map(|f| -> Rc<dyn Fn()> {
+                Rc::new(move || {
+                    f();
+                    schedule_flush();
+                })
+            });
+            anchor.on_at_end = anchor.on_at_end.map(|f| -> Rc<dyn Fn(bool)> {
+                Rc::new(move |v| {
+                    f(v);
+                    schedule_flush();
+                })
+            });
+            AndroidBackend::configure_virtualizer_anchor_impl(self, node, anchor);
+        }
+
         fn release_virtualizer(&mut self, node: &Self::Node) {
             AndroidBackend::release_virtualizer_impl(self, node)
         }

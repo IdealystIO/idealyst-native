@@ -224,6 +224,11 @@ mod hosted_root_policy;
 /// `imp/primitives/scroll_view.rs`.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod scroll_axis_policy;
+/// End anchoring and the edge observers on a `RecyclerView`: the frame the
+/// shared rules run in; see the module. Un-gated so the tests run on the
+/// host.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod list_anchor_policy;
 /// The device-pixel arithmetic of `on_end_reached`; see the module. Un-gated
 /// so the regression tests run on the host.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]

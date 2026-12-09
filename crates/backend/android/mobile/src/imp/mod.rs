@@ -2382,6 +2382,19 @@ impl runtime_shared::primitives::virtualizer::VirtualizerOps for AndroidVirtuali
             primitives::virtualizer::scroll_to(n, x, y);
         }
     }
+
+    fn scroll_to_end(&self, node: &dyn std::any::Any) {
+        if let Some(n) = node.downcast_ref::<GlobalRef>() {
+            primitives::virtualizer::scroll_to_end(n);
+        }
+    }
+
+    fn is_at_end(&self, node: &dyn std::any::Any) -> bool {
+        match node.downcast_ref::<GlobalRef>() {
+            Some(n) => primitives::virtualizer::is_at_end(n),
+            None => true,
+        }
+    }
 }
 pub(crate) static ANDROID_VIRTUALIZER_OPS: AndroidVirtualizerOps = AndroidVirtualizerOps;
 
@@ -3738,6 +3751,15 @@ impl AndroidBackend {
     pub(crate) fn release_virtualizer_impl(&mut self, node: &GlobalRef) {
         self.list_end_watchers.remove(&Self::node_key(node));
         primitives::virtualizer::release(node)
+    }
+
+    /// End anchoring and the edge observers; see `list_anchor_policy`.
+    pub(crate) fn configure_virtualizer_anchor_impl(
+        &mut self,
+        node: &GlobalRef,
+        anchor: runtime_shared::VirtualizerAnchor,
+    ) {
+        primitives::virtualizer::configure_anchor(node, anchor);
     }
 
     pub(crate) fn virtualizer_data_changed_impl(&mut self, node: &GlobalRef) {
