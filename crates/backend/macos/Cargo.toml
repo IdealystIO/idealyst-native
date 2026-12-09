@@ -303,6 +303,12 @@ harness = false
 name = "virtualizer_measured"
 harness = false
 
+# Real-AppKit end-anchored `flat_list` (chat-style): opens at its end, stays
+# pinned, keeps the reader's place and reports its edges. Main-thread only.
+[[test]]
+name = "virtualizer_end_anchor"
+harness = false
+
 # Real-AppKit test of a horizontal `scroll_view`: the content row is as wide
 # as its tabs, and a click on a tab past the first screenful lands on it once
 # scrolled to. Main-thread only, as `focus_attach`.

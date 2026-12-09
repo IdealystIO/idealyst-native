@@ -1414,6 +1414,28 @@ impl caps::VirtualizerOps for MacosBackend {
         MacosBackend::virtualizer_data_changed_impl(self, node)
     }
 
+    fn configure_virtualizer_anchor(
+        &mut self,
+        node: &Self::Node,
+        mut anchor: runtime_shared::VirtualizerAnchor,
+    ) {
+        // Dispatch-site glue, as for `on_scroll`: the observers run
+        // author code that stages writes.
+        anchor.on_start_reached = anchor.on_start_reached.map(|f| -> Rc<dyn Fn()> {
+            Rc::new(move || {
+                f();
+                schedule_flush();
+            })
+        });
+        anchor.on_at_end = anchor.on_at_end.map(|f| -> Rc<dyn Fn(bool)> {
+            Rc::new(move |v| {
+                f(v);
+                schedule_flush();
+            })
+        });
+        MacosBackend::configure_virtualizer_anchor_impl(self, node, anchor)
+    }
+
     fn make_virtualizer_handle(
         &self,
         node: &Self::Node,

@@ -323,6 +323,19 @@ impl runtime_shared::primitives::virtualizer::VirtualizerOps for MacosVirtualize
         // redraws against it.
         let _: () = unsafe { msg_send![&**scroll, reflectScrolledClipView: clip] };
     }
+
+    fn scroll_to_end(&self, node: &dyn Any) {
+        if let Some(MacosNode::View(scroll)) = node.downcast_ref::<MacosNode>() {
+            super::virtualizer::scroll_to_end(scroll);
+        }
+    }
+
+    fn is_at_end(&self, node: &dyn Any) -> bool {
+        match node.downcast_ref::<MacosNode>() {
+            Some(MacosNode::View(scroll)) => super::virtualizer::is_at_end(scroll),
+            _ => true,
+        }
+    }
 }
 
 pub(crate) static MACOS_VIRTUALIZER_OPS: MacosVirtualizerOps = MacosVirtualizerOps;

@@ -68,6 +68,9 @@ use objc2_foundation::{
     CGFloat, CGRect, CGSize, MainThreadMarker, NSEdgeInsets, NSInteger, NSObject, NSString,
 };
 use runtime_shared::primitives::virtualizer::ItemKey;
+use runtime_shared::primitives::virtualizer_anchor::{
+    self as anchor_rules, AnchorDriver, AnchorGeometry, RowSpan, VirtualizerAnchor,
+};
 use runtime_shared::primitives::virtualizer_diff::{diff_keys, KeyedUpdate, MAX_BATCH_OPS};
 use runtime_shared::{StyleRules, VirtualizerCallbacks, VirtualLayout};
 
@@ -168,7 +171,14 @@ impl RowMeasure {
         }
         if changed {
             if let Some(cv) = self.collection_view.load() {
+                let ds = data_source_of(&cv);
+                if let Some(ds) = &ds {
+                    ds.anchor_before(&cv);
+                }
                 invalidate_item_sizes(&cv);
+                if let Some(ds) = &ds {
+                    ds.anchor_settle(&cv);
+                }
             }
         }
     }
@@ -327,6 +337,19 @@ pub(crate) struct VirtualizerDataSourceIvars {
     /// the collection view's old one but its content came from the new
     /// data, so a keyed batch would keep a wrong row: the apply reloads.
     mounted_while_pending: Cell<bool>,
+    /// End anchoring and the edge observers, when configured (see "End
+    /// anchoring"). Cloned out before use: the driver's own calls scroll,
+    /// and a scroll re-enters this object.
+    anchor: RefCell<Option<Rc<RefCell<AnchorDriver>>>>,
+    /// The end pad currently added to the flow layout's leading
+    /// `sectionInset` (rule 4; 0 unless end-anchored with short content).
+    end_pad: Cell<f64>,
+    /// Set from [`VirtualizerDataSource::anchor_before`] to the end of
+    /// the settle: the change's own scrolls must not recapture over the
+    /// anchor taken before it.
+    anchor_settling: Cell<bool>,
+    /// A resize restore is scheduled (see `anchor_after_tile`).
+    resize_queued: Cell<bool>,
 }
 
 declare_class!(
@@ -612,6 +635,10 @@ impl VirtualizerDataSource {
             known_keys: Rc::new(RefCell::new(None)),
             pending: Cell::new(false),
             mounted_while_pending: Cell::new(false),
+            anchor: RefCell::new(None),
+            end_pad: Cell::new(0.0),
+            anchor_settling: Cell::new(false),
+            resize_queued: Cell::new(false),
         });
         unsafe { msg_send_id![super(this), init] }
     }
@@ -636,6 +663,12 @@ impl VirtualizerDataSource {
         if !*self.ivars().alive.borrow() {
             return;
         }
+        self.anchor_before(cv);
+        self.apply_data_change_inner(cv, mounted_in_gap);
+        self.anchor_settle(cv);
+    }
+
+    fn apply_data_change_inner(&self, cv: &NSView, mounted_in_gap: bool) {
         let (new_keys, changed) = {
             let cb_opt = self.ivars().callbacks.borrow();
             let Some(cb) = cb_opt.as_ref() else {
@@ -678,6 +711,75 @@ impl VirtualizerDataSource {
         self.reindex_mounts(&new_keys);
         if let Some(offset) = offset {
             offset.restore(cv);
+        }
+    }
+
+    fn anchor_driver(&self) -> Option<Rc<RefCell<AnchorDriver>>> {
+        self.ivars().anchor.borrow().clone()
+    }
+
+    /// Before a geometry change (see "End anchoring"). Until the
+    /// matching [`anchor_settle`](Self::anchor_settle), scroll events are
+    /// the change's own (a batch update scrolls the clip as the content
+    /// moves), not the reader's.
+    fn anchor_before(&self, cv: &NSView) {
+        let Some(driver) = self.anchor_driver() else { return };
+        if let Some(g) = ListGeometry::of(cv, self) {
+            driver.borrow_mut().before_change(&g);
+        }
+        self.ivars().anchor_settling.set(true);
+    }
+
+    /// After a geometry change: lay out, pad, restore, recapture, and
+    /// report the edges.
+    fn anchor_settle(&self, cv: &NSView) {
+        let Some(driver) = self.anchor_driver() else { return };
+        self.ivars().anchor_settling.set(true);
+        if *self.ivars().alive.borrow() {
+            if let Some(g) = ListGeometry::of(cv, self) {
+                g.layout();
+                if driver.borrow().is_end() {
+                    g.apply_end_pad();
+                }
+                anchor_rules::restore_and_settle(&driver, &g, |t| g.set_offset(t));
+            }
+        }
+        self.ivars().anchor_settling.set(false);
+    }
+
+    /// From the scroll view's `tile`: restore when the viewport was
+    /// resized (or first given one).
+    fn anchor_after_tile(&self, cv: &NSView) {
+        let Some(driver) = self.anchor_driver() else { return };
+        let Some(g) = ListGeometry::of(cv, self) else { return };
+        let changed = driver.borrow().viewport_changed(&g);
+        if !changed || self.ivars().resize_queued.replace(true) {
+            return;
+        }
+        // On a later turn: `tile` runs inside the backend's layout pass,
+        // under its borrow, and the settle lays the collection view out,
+        // which mounts rows (they borrow the backend: an abort).
+        let (Some(ds), Some(cv)) = (
+            unsafe { Retained::retain(self as *const Self as *mut Self) },
+            unsafe { Retained::retain(cv as *const NSView as *mut NSView) },
+        ) else {
+            return;
+        };
+        runtime_shared::schedule_microtask(move || {
+            ds.ivars().resize_queued.set(false);
+            ds.anchor_settle(&cv);
+        });
+    }
+
+    /// From the scroll view's `reflectScrolledClipView:`: the reader's
+    /// place moves with the scroll; never restored from here (rule 5).
+    fn anchor_scrolled(&self, cv: &NSView) {
+        if self.ivars().anchor_settling.get() {
+            return;
+        }
+        let Some(driver) = self.anchor_driver() else { return };
+        if let Some(g) = ListGeometry::of(cv, self) {
+            anchor_rules::scrolled(&driver, &g);
         }
     }
 
@@ -1036,6 +1138,25 @@ declare_class!(
                 // context that sets `invalidateFlowLayoutDelegateMetrics`,
                 // so the item sizes are re-queried at the new width.
                 invalidate_item_sizes(unsafe { &*doc });
+            }
+            let doc: &NSView = unsafe { &*doc };
+            if let Some(ds) = data_source_of(doc) {
+                ds.anchor_after_tile(doc);
+            }
+        }
+
+        // Every scroll of the clip (a gesture, `scrollToPoint:`) reaches
+        // here: the end anchor recaptures and the edges are sampled.
+        #[method(reflectScrolledClipView:)]
+        fn reflect_scrolled_clip_view(&self, clip: &NSView) {
+            let _: () = unsafe { msg_send![super(self), reflectScrolledClipView: clip] };
+            let doc: *mut NSView = unsafe { msg_send![self, documentView] };
+            if doc.is_null() {
+                return;
+            }
+            let doc: &NSView = unsafe { &*doc };
+            if let Some(ds) = data_source_of(doc) {
+                ds.anchor_scrolled(doc);
             }
         }
 
@@ -1479,7 +1600,14 @@ pub(crate) fn sync_padding(
     let Some(instance) = instances.get(&key) else {
         return;
     };
-    let next = padding_insets(style);
+    let mut next = padding_insets(style);
+    // An end-anchored list's short-content pad rides on the leading side.
+    let pad = instance.data_source.ivars().end_pad.get();
+    if instance.data_source.ivars().layout.axis.is_horizontal() {
+        next.left += pad;
+    } else {
+        next.top += pad;
+    }
     let current: NSEdgeInsets = unsafe { msg_send![&instance.layout, sectionInset] };
     if current == next {
         return;
@@ -1487,6 +1615,225 @@ pub(crate) fn sync_padding(
     let _: () = unsafe { msg_send![&instance.layout, setSectionInset: next] };
     // The cached item sizes were sized against the old cross extent.
     invalidate_item_sizes(&instance.collection_view);
+}
+
+// =========================================================================
+// End anchoring (`ListAnchor::End`) and the edge observers.
+//
+// The rules are `runtime_shared::primitives::virtualizer_anchor`'s, run by
+// its `AnchorDriver` over [`ListGeometry`]. AppKit has no reverse layout,
+// so the list keeps the reader's place by scrolling its clip view after
+// each geometry change: a data change
+// ([`VirtualizerDataSource::apply_data_change`]), a measured size
+// ([`RowMeasure::drain`]), and a resize ([`VirtualizerScrollView`]'s
+// `tile`). Scrolls only recapture (`reflectScrolledClipView:`). Content
+// shorter than the list is pushed to its end by adding the gap to the
+// flow layout's leading `sectionInset`, on top of the list's padding
+// ([`sync_padding`] keeps it): the content then exactly fills the clip,
+// so there is no scroll range and the offset reads 0, as on web.
+// =========================================================================
+
+/// The list's data source, when `cv` is one of ours and still connected.
+fn data_source_of(cv: &NSView) -> Option<Retained<VirtualizerDataSource>> {
+    let ds: *mut AnyObject = unsafe { msg_send![cv, dataSource] };
+    if ds.is_null() {
+        return None;
+    }
+    // SAFETY: non-null, checked just above.
+    if unsafe { (*ds).class() } != VirtualizerDataSource::class() {
+        return None;
+    }
+    // SAFETY: the class check above.
+    unsafe { Retained::retain(ds as *mut VirtualizerDataSource) }
+}
+
+/// A collection view seen through the anchor rules' frame: offsets are
+/// the clip view's bounds origin, as `on_scroll` reports them.
+struct ListGeometry<'a> {
+    cv: &'a NSView,
+    ds: &'a VirtualizerDataSource,
+    scroll: Retained<NSView>,
+    clip: Retained<NSView>,
+    horizontal: bool,
+}
+
+impl<'a> ListGeometry<'a> {
+    fn of(cv: &'a NSView, ds: &'a VirtualizerDataSource) -> Option<Self> {
+        let scroll: Option<Retained<NSView>> = unsafe { msg_send_id![cv, enclosingScrollView] };
+        let scroll = scroll?;
+        let clip: Retained<NSView> = unsafe { msg_send_id![&scroll, contentView] };
+        Some(Self { cv, ds, scroll, clip, horizontal: ds.ivars().layout.axis.is_horizontal() })
+    }
+
+    fn layout(&self) {
+        let _: () = unsafe { msg_send![&self.scroll, layoutSubtreeIfNeeded] };
+        let _: () = unsafe { msg_send![self.cv, layoutSubtreeIfNeeded] };
+    }
+
+    fn flow(&self) -> Retained<NSObject> {
+        unsafe { msg_send_id![self.cv, collectionViewLayout] }
+    }
+
+    fn main(&self, size: CGSize) -> f64 {
+        if self.horizontal { size.width } else { size.height }
+    }
+
+    fn item_span(&self, idx: usize) -> Option<(f32, f32)> {
+        let path = index_path(idx);
+        let attrs: Option<Retained<NSObject>> =
+            unsafe { msg_send_id![&self.flow(), layoutAttributesForItemAtIndexPath: &*path] };
+        let frame: CGRect = unsafe { msg_send![&attrs?, frame] };
+        Some(self.span(frame))
+    }
+
+    fn span(&self, frame: CGRect) -> (f32, f32) {
+        if self.horizontal {
+            (frame.origin.x as f32, (frame.origin.x + frame.size.width) as f32)
+        } else {
+            (frame.origin.y as f32, (frame.origin.y + frame.size.height) as f32)
+        }
+    }
+
+    fn set_offset(&self, t: f32) {
+        let bounds: CGRect = unsafe { msg_send![&self.clip, bounds] };
+        let target = if self.horizontal {
+            objc2_foundation::CGPoint { x: t as f64, y: bounds.origin.y }
+        } else {
+            objc2_foundation::CGPoint { x: bounds.origin.x, y: t as f64 }
+        };
+        let _: () = unsafe { msg_send![&self.clip, scrollToPoint: target] };
+        let _: () = unsafe { msg_send![&self.scroll, reflectScrolledClipView: &*self.clip] };
+    }
+
+    /// Rule 4: pad short content to the end through the leading
+    /// `sectionInset`. The pad fills exactly the gap, so the scroll range
+    /// stays empty.
+    fn apply_end_pad(&self) {
+        let ivars = self.ds.ivars();
+        let current = ivars.end_pad.get();
+        let unpadded = self.content() as f64 - current;
+        let pad = anchor_rules::end_leading_pad(self.viewport(), unpadded as f32) as f64;
+        if (pad - current).abs() < 0.5 {
+            return;
+        }
+        ivars.end_pad.set(pad);
+        let flow = self.flow();
+        let mut inset: NSEdgeInsets = unsafe { msg_send![&flow, sectionInset] };
+        if self.horizontal {
+            inset.left += pad - current;
+        } else {
+            inset.top += pad - current;
+        }
+        let _: () = unsafe { msg_send![&flow, setSectionInset: inset] };
+        let _: () = unsafe { msg_send![&flow, invalidateLayout] };
+        self.layout();
+    }
+}
+
+impl AnchorGeometry for ListGeometry<'_> {
+    fn offset(&self) -> f32 {
+        let b: CGRect = unsafe { msg_send![&self.clip, bounds] };
+        (if self.horizontal { b.origin.x } else { b.origin.y }) as f32
+    }
+
+    fn viewport(&self) -> f32 {
+        let b: CGRect = unsafe { msg_send![&self.clip, bounds] };
+        self.main(b.size) as f32
+    }
+
+    /// The flow layout's own content size, not the document frame (which
+    /// AppKit stretches to the clip when the content is shorter).
+    fn content(&self) -> f32 {
+        let size: CGSize = unsafe { msg_send![&self.flow(), collectionViewContentSize] };
+        self.main(size) as f32
+    }
+
+    fn rows(&self) -> Vec<RowSpan> {
+        let known = self.ds.ivars().known_keys.borrow().clone().unwrap_or_default();
+        let visible: CGRect = unsafe { msg_send![&self.clip, bounds] };
+        let attrs: Option<Retained<NSObject>> =
+            unsafe { msg_send_id![&self.flow(), layoutAttributesForElementsInRect: visible] };
+        let Some(attrs) = attrs else { return Vec::new() };
+        let n: usize = unsafe { msg_send![&attrs, count] };
+        (0..n)
+            .filter_map(|i| {
+                let a: Retained<NSObject> = unsafe { msg_send_id![&attrs, objectAtIndex: i] };
+                // NSCollectionElementCategoryItem = 0.
+                let category: isize = unsafe { msg_send![&a, representedElementCategory] };
+                if category != 0 {
+                    return None;
+                }
+                let path: Option<Retained<NSObject>> = unsafe { msg_send_id![&a, indexPath] };
+                let item: NSInteger = unsafe { msg_send![&path?, item] };
+                let key = *known.get(usize::try_from(item).ok()?)?;
+                let frame: CGRect = unsafe { msg_send![&a, frame] };
+                let (start, end) = self.span(frame);
+                Some(RowSpan { key, start, end })
+            })
+            .collect()
+    }
+
+    fn row_end(&self, key: ItemKey) -> Option<f32> {
+        let idx = self.ds.ivars().known_keys.borrow().as_ref()?.iter().position(|k| *k == key)?;
+        self.item_span(idx).map(|(_, end)| end)
+    }
+}
+
+/// `configure_virtualizer_anchor`: install the list's [`AnchorDriver`].
+/// The observers are delivered on a later turn: AppKit scrolls the clip
+/// synchronously inside whatever author code scrolled, and inside the
+/// data-change apply.
+pub(crate) fn configure_anchor(
+    instances: &HashMap<usize, VirtualizerInstance>,
+    scroll_view: &NSView,
+    mut anchor: VirtualizerAnchor,
+) {
+    let Some(instance) = instances.get(&(scroll_view as *const NSView as usize)) else {
+        return;
+    };
+    anchor.on_start_reached = anchor.on_start_reached.map(|f| -> Rc<dyn Fn()> {
+        Rc::new(move || {
+            let f = f.clone();
+            runtime_shared::schedule_microtask(move || f());
+        })
+    });
+    anchor.on_at_end = anchor.on_at_end.map(|f| -> Rc<dyn Fn(bool)> {
+        Rc::new(move |v| {
+            let f = f.clone();
+            runtime_shared::schedule_microtask(move || f(v));
+        })
+    });
+    *instance.data_source.ivars().anchor.borrow_mut() =
+        Some(Rc::new(RefCell::new(AnchorDriver::new(anchor))));
+}
+
+/// Whether the list is at the end of its scroll range, for the handle.
+pub(crate) fn is_at_end(scroll_view: &NSView) -> bool {
+    let doc: *mut NSView = unsafe { msg_send![scroll_view, documentView] };
+    if doc.is_null() {
+        return true;
+    }
+    let doc: &NSView = unsafe { &*doc };
+    let Some(ds) = data_source_of(doc) else { return true };
+    let Some(g) = ListGeometry::of(doc, &ds) else { return true };
+    anchor_rules::is_at_end(g.offset(), g.viewport(), g.content())
+}
+
+/// Scroll to the end of the range and re-pin an end-anchored list, for
+/// the handle.
+pub(crate) fn scroll_to_end(scroll_view: &NSView) {
+    let doc: *mut NSView = unsafe { msg_send![scroll_view, documentView] };
+    if doc.is_null() {
+        return;
+    }
+    let doc: &NSView = unsafe { &*doc };
+    let Some(ds) = data_source_of(doc) else { return };
+    if let Some(driver) = ds.anchor_driver() {
+        driver.borrow_mut().pin();
+    }
+    let Some(g) = ListGeometry::of(doc, &ds) else { return };
+    g.layout();
+    g.set_offset(anchor_rules::max_offset(g.viewport(), g.content()));
 }
 
 /// Tear down — disconnect the data source so AppKit events stop,
