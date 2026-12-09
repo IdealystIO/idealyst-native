@@ -3488,6 +3488,18 @@ impl WindowsBackend {
         virtualizer::release(self, node.id);
     }
 
+    /// End anchoring and the edge observers; see `virtualizer`.
+    pub(crate) fn configure_virtualizer_anchor(
+        &mut self,
+        node: &WindowsNode,
+        anchor: runtime_shared::VirtualizerAnchor,
+    ) {
+        if let Some(st) = self.virtualizers.get_mut(&node.id) {
+            st.anchor = Some(Rc::new(runtime_shared::primitives::virtualizer_anchor::PassAnchor::new(anchor)));
+        }
+        virtualizer::schedule(self, node.id);
+    }
+
     /// After any change to scroll view `id`'s offset (wheel, robot, code):
     /// re-pin its sticky descendants, re-window a virtualized list, and
     /// queue `on_end_reached` if the offset arrived at the end. The

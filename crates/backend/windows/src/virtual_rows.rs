@@ -83,6 +83,23 @@ pub(crate) fn cumulative(sizes: &[f32], gap: f32) -> (Vec<f32>, f32) {
     (offsets, acc)
 }
 
+/// [`cumulative`], with an end-anchored list's (`ListAnchor::End`) short
+/// content pushed to its end: the gap between the content and the
+/// `viewport` goes before row 0, and the extent becomes the viewport, so
+/// the pad adds no scroll range.
+pub(crate) fn offsets_of(sizes: &[f32], gap: f32, end: bool, viewport: f32) -> (Vec<f32>, f32) {
+    let (mut offsets, total) = cumulative(sizes, gap);
+    let pad = if end && viewport > 0.0 {
+        runtime_shared::primitives::virtualizer_anchor::end_leading_pad(viewport, total)
+    } else {
+        0.0
+    };
+    if pad > 0.0 {
+        offsets.iter_mut().for_each(|o| *o += pad);
+    }
+    (offsets, total + pad)
+}
+
 /// The half-open index range of items intersecting `[scroll, scroll +
 /// viewport)` widened by `overscan` viewports on each side; `(0, 0)` for
 /// an empty list or no viewport yet.

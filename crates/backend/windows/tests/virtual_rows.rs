@@ -166,3 +166,19 @@ fn visible_range_selects_intersecting_items_with_overscan() {
     assert_eq!(visible_range(&[], &[], 0.0, 200.0, 0.0), (0, 0));
     assert_eq!(visible_range(&offs, &sizes, 0.0, 0.0, 0.0), (0, 0), "no viewport yet");
 }
+
+/// `ListAnchor::End`: short content sits at the end of the viewport, with
+/// no scroll range; once it fills the viewport there is no pad, and a
+/// start-anchored list never has one.
+#[test]
+fn end_anchored_short_content_is_padded_to_the_end_only_while_short() {
+    let (offs, extent) = offsets_of(&[50.0, 50.0, 50.0], 0.0, true, 300.0);
+    assert_eq!(offs, vec![150.0, 200.0, 250.0], "rows sit at the bottom");
+    assert_eq!(extent, 300.0, "the pad adds no range");
+    let (offs, extent) = offsets_of(&[50.0; 8], 0.0, true, 300.0);
+    assert_eq!((offs[0], extent), (0.0, 400.0), "long content is not padded");
+    let (offs, extent) = offsets_of(&[50.0, 50.0], 0.0, false, 300.0);
+    assert_eq!((offs[0], extent), (0.0, 100.0), "a start-anchored list is not padded");
+    let (offs, _) = offsets_of(&[50.0, 50.0], 0.0, true, 0.0);
+    assert_eq!(offs[0], 0.0, "no viewport yet, no pad");
+}

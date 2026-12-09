@@ -250,6 +250,32 @@ impl runtime_shared::primitives::virtualizer::VirtualizerOps for Win32Virtualize
             state.with_backend_mut(|b, n| b.set_node_scroll(n, x, y));
         }
     }
+
+    fn scroll_to_end(&self, node: &dyn Any) {
+        if let Some(state) = node.downcast_ref::<HandleState>() {
+            state.with_backend_mut(|b, n| {
+                let Some(st) = b.virtualizers.get(&n.id) else { return };
+                if let Some(anchor) = &st.anchor {
+                    anchor.pin();
+                }
+                let horizontal = st.horizontal;
+                let (max_x, max_y) = crate::scene::max_scroll_offsets(b, n.id);
+                let (x, y) = if horizontal { (max_x, 0.0) } else { (0.0, max_y) };
+                b.set_node_scroll(n, x, y);
+            });
+        }
+    }
+
+    fn is_at_end(&self, node: &dyn Any) -> bool {
+        let Some(state) = node.downcast_ref::<HandleState>() else { return true };
+        let Some(b) = state.backend.upgrade() else { return true };
+        let Ok(b) = b.try_borrow() else { return true };
+        let horizontal = b.virtualizers.get(&state.node.id).is_some_and(|st| st.horizontal);
+        let (x, y) = b.node_scroll(&state.node);
+        let (max_x, max_y) = crate::scene::max_scroll_offsets(&b, state.node.id);
+        let (offset, max) = if horizontal { (x, max_x) } else { (y, max_y) };
+        max - offset <= runtime_shared::primitives::virtualizer_anchor::AT_END_TOLERANCE
+    }
 }
 
 pub(crate) fn make_virtualizer_handle(

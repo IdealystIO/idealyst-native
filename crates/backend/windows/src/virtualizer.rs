@@ -38,14 +38,26 @@
 //! follow the rendered size ([`crate::virtual_rows`]). The vocabulary keeps
 //! measured sizes by item key, so a row scrolled out and back keeps its
 //! measured size. Lanes (grids) are laid out as one lane.
+//!
+//! ## End anchoring (`ListAnchor::End`) and the edge observers
+//!
+//! The rules are `runtime_shared::primitives::virtualizer_anchor`'s. A
+//! resync runs after every geometry change and every scroll and knows every
+//! row's exact offset, so it runs the list's `PassAnchor` once the offsets
+//! are computed and before it windows: a pass whose content or viewport
+//! differs from the last settled one restores, any other pass whose offset
+//! moved recaptures. Short content in an end-anchored list is pushed to its
+//! end by adding the gap to every offset ([`offsets_of`]); the scroll
+//! extent then equals the viewport, so there is no range.
 
 use std::collections::BTreeMap;
 use std::rc::{Rc, Weak};
 use std::cell::RefCell;
 
+use runtime_shared::primitives::virtualizer_anchor::{max_offset, OffsetsGeometry, PassAnchor};
 use runtime_shared::{VirtualLayout, VirtualizerCallbacks};
 
-use crate::virtual_rows::{cumulative, lay_out_rows, visible_range, RowLayout};
+use crate::virtual_rows::{lay_out_rows, offsets_of, visible_range, RowLayout};
 use crate::{NodeKind, WindowsBackend, WindowsNode};
 
 /// One mounted row: its root node and the scope `release_item` drops.
@@ -74,7 +86,10 @@ pub(crate) struct VirtState {
     pub pending: Rc<std::cell::Cell<bool>>,
     /// The next resync recycles every row first (data changed).
     pub reload: bool,
+    /// End anchoring and the edge observers, when configured.
+    pub anchor: Option<Rc<PassAnchor>>,
 }
+
 
 impl VirtState {
     pub(crate) fn new(callbacks: VirtualizerCallbacks<WindowsNode>, overscan: f32, layout: VirtualLayout) -> Self {
@@ -89,6 +104,7 @@ impl VirtState {
             viewport: (0.0, 0.0),
             pending: Rc::new(std::cell::Cell::new(false)),
             reload: false,
+            anchor: None,
         }
     }
 }
@@ -97,6 +113,7 @@ impl VirtState {
 /// them.
 struct Cbs {
     item_count: Rc<dyn Fn() -> usize>,
+    item_key: Rc<dyn Fn(usize) -> runtime_shared::primitives::virtualizer::ItemKey>,
     item_size: Rc<dyn Fn(usize) -> f32>,
     mount_item: Rc<dyn Fn(usize) -> (WindowsNode, u64)>,
     release_item: Rc<dyn Fn(u64)>,
@@ -122,7 +139,7 @@ pub(crate) fn schedule(b: &mut WindowsBackend, id: u64) {
 pub(crate) fn resync(weak: &Weak<RefCell<WindowsBackend>>, id: u64) {
     let Some(rc) = weak.upgrade() else { return };
     // Phase 1 (short borrow): what to read and what is mounted.
-    let (callbacks, overscan, gap, horizontal, viewport, scroll, recycled) = {
+    let (callbacks, overscan, gap, horizontal, viewport, scroll, recycled, anchor) = {
         // Busy: a re-entrant message, or a scheduler-less host where the
         // "next turn" ran inline inside the borrow that scheduled it.
         // Rescheduling here could recurse forever in the latter; the
@@ -141,17 +158,35 @@ pub(crate) fn resync(weak: &Weak<RefCell<WindowsBackend>>, id: u64) {
         let c = &st.callbacks;
         let callbacks = Cbs {
             item_count: c.item_count.clone(),
+            item_key: c.item_key.clone(),
             item_size: c.item_size.clone(),
             mount_item: c.mount_item.clone(),
             release_item: c.release_item.clone(),
         };
-        (callbacks, st.overscan, st.layout.main_spacing, st.horizontal, viewport, scroll, recycled)
+        (callbacks, st.overscan, st.layout.main_spacing, st.horizontal, viewport, scroll, recycled, st.anchor.clone())
     };
 
     let count = (callbacks.item_count)();
     let sizes: Vec<f32> = (0..count).map(|i| (callbacks.item_size)(i)).collect();
-    let (offsets, total) = cumulative(&sizes, gap);
     let (main_scroll, main_view) = if horizontal { (scroll.0, viewport.0) } else { (scroll.1, viewport.1) };
+    let end = anchor.as_ref().is_some_and(|a| a.is_end());
+    let (offsets, total) = offsets_of(&sizes, gap, end, main_view);
+
+    // The anchor, before windowing: a restore changes what is in view.
+    // No backend borrow is held, so the observers it delivers may run.
+    let main_scroll = match &anchor {
+        Some(anchor) => {
+            let keys: Vec<_> = (0..count).map(|i| (callbacks.item_key)(i)).collect();
+            let content = total.max(main_view);
+            let geometry =
+                |offset| OffsetsGeometry { offsets: &offsets, sizes: &sizes, keys: &keys, offset, viewport: main_view, content };
+            // The painted scroller takes any offset in range at once.
+            let max = max_offset(main_view, content);
+            anchor.pass(geometry, main_scroll, main_view, content, |t| t.clamp(0.0, max), || true)
+        }
+        None => main_scroll,
+    };
+    let restored = (main_scroll - if horizontal { scroll.0 } else { scroll.1 }).abs() >= 0.5;
     let (first, last) = visible_range(&offsets, &sizes, main_scroll, main_view, overscan);
 
     // Rows to release: everything recycled, plus mounted rows outside the
@@ -196,15 +231,36 @@ pub(crate) fn resync(weak: &Weak<RefCell<WindowsBackend>>, id: u64) {
         st.offsets = offsets;
         st.sizes = sizes;
     }
+    let mut on_scroll: Option<(Rc<dyn Fn(f32, f32)>, f32, f32)> = None;
     if let Some(meta) = b.nodes.get_mut(&id) {
         if let NodeKind::View(v) = &mut meta.kind {
             if let Some(s) = &mut v.scroll {
                 s.extent = Some(if horizontal { (total, 0.0) } else { (0.0, total) });
+                if restored {
+                    if horizontal {
+                        s.offset_x = main_scroll;
+                    } else {
+                        s.offset_y = main_scroll;
+                    }
+                    on_scroll = s.on_scroll.as_ref().map(|f| (f.clone(), s.offset_x, s.offset_y));
+                }
             }
         }
     }
+    if restored {
+        // As any offset change: sticky rows, `on_end_reached`, native
+        // children. The resync it schedules finds nothing moved.
+        b.scroll_changed(id);
+        b.position_native_children();
+    }
     b.layout_pass();
     b.invalidate();
+    drop(b);
+    // The anchor moved the scroller, as a reader's scroll does: the
+    // author's `on_scroll` hears it.
+    if let Some((f, x, y)) = on_scroll {
+        f(x, y);
+    }
 }
 
 /// Record row `idx` of list `id` and add its root to the list's scene
@@ -279,7 +335,9 @@ impl WindowsBackend {
             if !changed {
                 continue;
             }
-            let (offsets, total) = cumulative(&st.sizes, st.layout.main_spacing);
+            let end = st.anchor.as_ref().is_some_and(|a| a.is_end());
+            let main_view = if horizontal { viewport.0 } else { viewport.1 };
+            let (offsets, total) = offsets_of(&st.sizes, st.layout.main_spacing, end, main_view);
             st.offsets = offsets;
             if let Some(NodeKind::View(v)) = self.nodes.get_mut(&id).map(|m| &mut m.kind) {
                 if let Some(s) = &mut v.scroll {
@@ -446,6 +504,92 @@ mod tests {
         assert!(reports.borrow().is_empty());
         assert_eq!(row_geometry(&cell.borrow(), list.id, 1), (132.0, 132.0));
         VirtualizerOps::release_virtualizer(&mut *cell.borrow_mut(), &list);
+    }
+
+    /// `ListAnchor::End` through a live list's resync: opens at its end,
+    /// stays pinned through an append, keeps a scrolled-up reader's rows
+    /// in view through a prepend, pads short content to the end, and
+    /// reports its edges.
+    #[test]
+    fn end_anchored_list_follows_the_anchor_rules() {
+        use runtime_shared::accessibility::AccessibilityProps;
+        use runtime_shared::{ListAnchor, VirtualizerAnchor};
+        use windows::Win32::Foundation::HWND;
+
+        const ROW: f32 = 50.0;
+        const VIEW: f32 = 300.0;
+        let mount = |n: u64| {
+            let cell = Rc::new(RefCell::new(WindowsBackend::new(HWND(std::ptr::null_mut()))));
+            cell.borrow_mut().set_self_ref(Rc::downgrade(&cell));
+            let keys = Rc::new(RefCell::new((0..n).collect::<Vec<u64>>()));
+            let weak = Rc::downgrade(&cell);
+            let (k1, k2) = (keys.clone(), keys.clone());
+            let callbacks = VirtualizerCallbacks {
+                item_count: Rc::new(move || k1.borrow().len()),
+                item_key: Rc::new(move |i| k2.borrow()[i]),
+                item_size: Rc::new(|_| ROW),
+                measure_sizes: false,
+                mount_item: Rc::new(move |i| {
+                    let rc = weak.upgrade().unwrap();
+                    let root = rc.borrow_mut().create_view(&AccessibilityProps::default());
+                    (root, 1000 + i as u64)
+                }),
+                release_item: Rc::new(|_| {}),
+                set_measured_size: Rc::new(|_, _| {}),
+                on_scroll: None,
+                item_changed: None,
+            };
+            let list = VirtualizerOps::create_virtualizer(
+                &mut *cell.borrow_mut(),
+                callbacks,
+                0.0,
+                VirtualLayout::default(),
+                &AccessibilityProps::default(),
+            );
+            let at_end: Rc<RefCell<Vec<bool>>> = Rc::default();
+            let log = at_end.clone();
+            cell.borrow_mut().configure_virtualizer_anchor(
+                &list,
+                VirtualizerAnchor {
+                    anchor: ListAnchor::End,
+                    on_at_end: Some(Rc::new(move |v| log.borrow_mut().push(v))),
+                    ..Default::default()
+                },
+            );
+            {
+                // `layout_pass` needs a real client rect: frame the list
+                // directly, as `measured_list` does.
+                let mut b = cell.borrow_mut();
+                b.root_id = Some(list.id);
+                b.nodes.get_mut(&list.id).unwrap().frame = (0.0, 0.0, VIEW, VIEW);
+                let l = b.layout_for_id[&list.id];
+                b.layout.compute(l, VIEW, VIEW);
+            }
+            resync(&Rc::downgrade(&cell), list.id);
+            (cell, list, keys, at_end)
+        };
+        let offset = |cell: &Rc<RefCell<WindowsBackend>>, list: &WindowsNode| cell.borrow().node_scroll(list).1;
+        let change = |cell: &Rc<RefCell<WindowsBackend>>, list: &WindowsNode, keys: &Rc<RefCell<Vec<u64>>>, to: Vec<u64>| {
+            *keys.borrow_mut() = to;
+            cell.borrow_mut().virtualizer_data_changed(list);
+            resync(&Rc::downgrade(cell), list.id);
+        };
+
+        let (cell, list, keys, at_end) = mount(60);
+        assert_eq!(offset(&cell, &list), 60.0 * ROW - VIEW, "opened at the end");
+        assert_eq!(*at_end.borrow(), vec![true]);
+        change(&cell, &list, &keys, (0..65).collect());
+        assert_eq!(offset(&cell, &list), 65.0 * ROW - VIEW, "still pinned after an append");
+
+        cell.borrow_mut().set_node_scroll(&list, 0.0, 1200.0);
+        resync(&Rc::downgrade(&cell), list.id);
+        assert_eq!(*at_end.borrow(), vec![true, false], "left the end");
+        change(&cell, &list, &keys, (100..110).chain(0..65).collect());
+        assert_eq!(offset(&cell, &list), 1200.0 + 10.0 * ROW, "the rows in view stay in view");
+
+        let (cell, list, _, _) = mount(3);
+        assert_eq!(cell.borrow().virtualizers[&list.id].offsets[0], VIEW - 3.0 * ROW, "rows sit at the bottom");
+        assert_eq!(crate::scene::max_scroll_offsets(&cell.borrow(), list.id), (0.0, 0.0), "no scroll range");
     }
 
     /// Rows are plain siblings of the list node, so a `z_index` on an item
