@@ -1688,8 +1688,9 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   that coverage to `Host::set_system_keyboard_height` with the keyboard's own timing (iOS
   `UIKeyboardWillChangeFrameNotification`, Android's IME insets animation), so
   `keyboard_avoiding_view` and `keyboard_inset()` follow the real keyboard; a hardware, hidden
-  or floating keyboard covers nothing. The iOS shell is checked on the Simulator; the Android
-  shell compiles and its rules are tested, but it has not run on a device yet. The CLI has no
+  or floating keyboard covers nothing. On Android 11+ the window is laid out edge to edge,
+  since only then do the bar and IME insets reach the view. Both shells are checked on a
+  Simulator / emulator (iPhone 17, Pixel 7 API 34). The CLI has no
   `--gpu` path yet, so both crates are driven from a wrapper for now.
 - **`Svg` draws on macOS and on the GPU backend** (`svg` minor, `backend-macos` minor,
   `mcp-catalog` patch). macOS mounted the "not supported" placeholder for `svg::SvgProps`; it now

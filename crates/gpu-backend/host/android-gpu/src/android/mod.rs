@@ -46,6 +46,8 @@ thread_local! {
     /// Keyboard reports not yet given to the engine. Outside the shell's
     /// cell: an inset can arrive while the shell is borrowed.
     static KEYBOARD: RefCell<KeyboardMailbox> = RefCell::new(KeyboardMailbox::default());
+    /// Which IME inset reports move the engine (see `ImeReports`).
+    static IME_REPORTS: RefCell<insets_policy::ImeReports> = RefCell::new(insets_policy::ImeReports::default());
 }
 
 type MountFn = Box<dyn FnOnce(Rc<RefCell<WgpuBackend>>) -> NewCoreApp>;
@@ -423,6 +425,7 @@ pub extern "system" fn Java_io_idealyst_gpu_RustGpuView_nativeInsets<'l>(
 pub extern "system" fn Java_io_idealyst_gpu_RustGpuView_nativeKeyboard<'l>(
     _env: JNIEnv<'l>,
     _this: JObject<'l>,
+    phase: jint,
     ime_bottom: jint,
     duration_ms: jlong,
     view_x: jint,
@@ -439,6 +442,9 @@ pub extern "system" fn Java_io_idealyst_gpu_RustGpuView_nativeKeyboard<'l>(
         (window_width, window_height),
         density,
     );
+    let Some(phase) = insets_policy::ImePhase::from_code(phase) else { return };
+    let report = IME_REPORTS.with(|r| r.borrow_mut().report(phase, height, duration_ms));
+    let Some((height, duration_ms)) = report else { return };
     KEYBOARD.with(|k| k.borrow_mut().post(height, keyboard_policy::android_transition(duration_ms)));
     apply_keyboard();
     request_frame();

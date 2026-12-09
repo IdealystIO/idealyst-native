@@ -35,11 +35,13 @@ import android.view.inputmethod.InputMethodManager
  *   changes. A hardware keyboard arrives through `onKeyDown`.
  * - The window's system-bar and cutout insets → `nativeInsets`, with
  *   the view's rect in the window, so Rust can work out the safe area.
- * - The IME's inset → `nativeKeyboard`, with the duration of the
- *   keyboard's slide (API 30+). The window does not resize or pan for
- *   the keyboard: the engine keeps the focused input clear itself, as
- *   on iOS. Before API 30 there is no IME inset, so the window resizes
- *   to the space above the keyboard instead.
+ * - The IME's inset → `nativeKeyboard`, on every insets change and at
+ *   each phase of the keyboard's slide (API 30+). The window is laid
+ *   out edge to edge there, since the insets reach this view only then,
+ *   and it does not resize or pan for the keyboard: the engine keeps the
+ *   focused input clear itself, as on iOS. Before API 30 there is no IME
+ *   inset, so the window resizes to the space above the keyboard
+ *   instead.
  * - Window visibility and focus → app visible / focused.
  *
  * One instance per process; the Rust side keeps its state in a
@@ -49,8 +51,6 @@ class RustGpuView(context: Context) : SurfaceView(context), SurfaceHolder.Callba
     Choreographer.FrameCallback {
 
     private var framePosted = false
-    /** The last IME inset reported, px; `-1` before the first. */
-    private var lastImeBottom = -1
 
     init {
         holder.addCallback(this)
@@ -58,6 +58,12 @@ class RustGpuView(context: Context) : SurfaceView(context), SurfaceHolder.Callba
         isFocusableInTouchMode = true
         val window = (context as? Activity)?.window
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            // Edge to edge: with the decor fitting the system bars it
+            // consumes the window insets before this view sees them, so
+            // neither the IME inset nor its animation reaches us and the
+            // keyboard covers the focused field. The engine draws under
+            // the bars and pads by the safe area reported below instead.
+            window?.setDecorFitsSystemWindows(false)
             window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
             setWindowInsetsAnimationCallback(ImeAnimation())
         } else {
@@ -189,16 +195,13 @@ class RustGpuView(context: Context) : SurfaceView(context), SurfaceHolder.Callba
 
     override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
         reportInsets()
-        // An IME change without an animation (a hardware keyboard
-        // attached, a rotation) arrives only here.
-        reportKeyboard(0)
+        reportKeyboard(IME_APPLY, 0)
         return super.onApplyWindowInsets(insets)
     }
 
     /**
-     * Reports the IME's end inset when its slide starts, with the
-     * slide's duration, so the engine moves on the keyboard's timing.
-     * At `onStart` the view's insets already hold the end state.
+     * Forwards each phase of an IME slide; Rust decides which report
+     * moves the engine, and on what timing (`insets_policy::ImeReports`).
      */
     private inner class ImeAnimation :
         WindowInsetsAnimation.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
@@ -207,27 +210,34 @@ class RustGpuView(context: Context) : SurfaceView(context), SurfaceHolder.Callba
             running: MutableList<WindowInsetsAnimation>,
         ): WindowInsets = insets
 
+        override fun onPrepare(animation: WindowInsetsAnimation) {
+            if (isIme(animation)) reportKeyboard(IME_PREPARE, 0)
+        }
+
         override fun onStart(
             animation: WindowInsetsAnimation,
             bounds: WindowInsetsAnimation.Bounds,
         ): WindowInsetsAnimation.Bounds {
-            if (animation.typeMask and WindowInsets.Type.ime() != 0) {
-                reportKeyboard(animation.durationMillis)
-            }
+            if (isIme(animation)) reportKeyboard(IME_START, animation.durationMillis)
             return bounds
         }
+
+        override fun onEnd(animation: WindowInsetsAnimation) {
+            if (isIme(animation)) reportKeyboard(IME_END, 0)
+        }
+
+        private fun isIme(animation: WindowInsetsAnimation) =
+            animation.typeMask and WindowInsets.Type.ime() != 0
     }
 
-    private fun reportKeyboard(durationMs: Long) {
+    private fun reportKeyboard(phase: Int, durationMs: Long) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         val insets = rootWindowInsets ?: return
         val ime = insets.getInsets(WindowInsets.Type.ime()).bottom
-        if (ime == lastImeBottom) return
-        lastImeBottom = ime
         val loc = IntArray(2)
         getLocationInWindow(loc)
         val root: View = rootView
-        nativeKeyboard(ime, durationMs, loc[0], loc[1], width, height, root.width, root.height, density)
+        nativeKeyboard(phase, ime, durationMs, loc[0], loc[1], width, height, root.width, root.height, density)
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
@@ -290,8 +300,16 @@ class RustGpuView(context: Context) : SurfaceView(context), SurfaceHolder.Callba
         viewX: Int, viewY: Int, viewWidth: Int, viewHeight: Int,
         windowWidth: Int, windowHeight: Int, density: Float,
     )
+    private companion object {
+        // `insets_policy::ImePhase::from_code`.
+        const val IME_APPLY = 0
+        const val IME_PREPARE = 1
+        const val IME_START = 2
+        const val IME_END = 3
+    }
+
     external fun nativeKeyboard(
-        imeBottom: Int, durationMs: Long,
+        phase: Int, imeBottom: Int, durationMs: Long,
         viewX: Int, viewY: Int, viewWidth: Int, viewHeight: Int,
         windowWidth: Int, windowHeight: Int, density: Float,
     )
