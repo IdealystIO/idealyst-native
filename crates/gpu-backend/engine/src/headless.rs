@@ -380,6 +380,13 @@ impl Screenshotter {
         )
     }
 
+    /// Run one frame's per-frame work (`Host::tick`) without drawing:
+    /// animations, and input queued for the host (the Robot's
+    /// `tap_native`). Returns whether another frame is wanted.
+    pub fn tick(&mut self) -> bool {
+        self.host.tick()
+    }
+
     /// Render the current tree and encode it as PNG bytes.
     pub fn capture_png(&mut self) -> Result<Vec<u8>, String> {
         let rgba = self.capture_rgba();

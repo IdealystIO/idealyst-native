@@ -1548,6 +1548,10 @@ impl caps::IntrospectionOps for WgpuBackend {
         WgpuBackend::absolute_frame_impl(self, node)
     }
 
+    fn native_pointer(&self, _node: &Self::Node, steps: &[caps::PointerStep]) -> Option<caps::NativeInjection> {
+        WgpuBackend::native_pointer_impl(self, steps)
+    }
+
     fn is_focused(&self, node: &Self::Node) -> Option<bool> {
         Some(self.focused_input.as_ref().is_some_and(|f| Rc::ptr_eq(f, node)))
     }

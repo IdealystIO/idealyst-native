@@ -68,3 +68,41 @@ fn regression_robot_focus_on_a_gpu_text_input_reads_back_focused() {
     let field = find();
     assert_eq!(field["state"]["focused"], json!(true), "the Robot's focus reads back: {field}");
 }
+
+/// Bug (#940): `tap_native` on a GPU app answered "this backend has no
+/// native input", so E2E could not touch a GPU app on the phone shells.
+/// The backend now queues the Robot's pointer steps and the host replays
+/// them through its own `pointer_*` entry points on the next frame.
+#[test]
+fn regression_robot_native_tap_reaches_a_gpu_pressable() {
+    use runtime_shared::{Length, StyleRules, Tokenized};
+    let mut shot = match render_wgpu::headless::Screenshotter::new(200, 120) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("[robot test] skipping — no usable wgpu adapter: {e}");
+            return;
+        }
+    };
+    let presses = Rc::new(Cell::new(0));
+    let p = presses.clone();
+    let _app = render_wgpu::newcore::start(shot.backend(), |_| {}, move || {
+        let px = |v| Some(Tokenized::Literal(Length::Px(v)));
+        runtime_vocabulary::view()
+            .child(
+                runtime_vocabulary::pressable(move || p.set(p.get() + 1))
+                    .test_id("go")
+                    .style(StyleRules { width: px(80.0), height: px(40.0), ..Default::default() })
+                    .build(),
+            )
+            .build()
+    });
+    // Lay the tree out so the element has a frame to tap.
+    let _ = shot.capture_rgba();
+    let found: Value =
+        serde_json::from_str(&invoke_command("find_element", &json!({"test_id": "go"})).unwrap()).unwrap();
+    let how: Value =
+        serde_json::from_str(&invoke_command("tap_native", &json!({"element_id": found["id"]})).unwrap()).unwrap();
+    assert_eq!(how["mechanism"], json!("native"), "{how}");
+    shot.tick();
+    assert_eq!(presses.get(), 1, "the synthesized press and release reach the handler");
+}

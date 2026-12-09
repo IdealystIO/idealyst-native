@@ -4710,6 +4710,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   (#927). A main-thread executor now polls each future up to its next `.await`; a wake from any
   thread posts the next poll through the event loop. An app's own workaround executor can go.
 
+- **The Robot's real input reaches a GPU app** (`render-wgpu` minor). `pointer_native` (tap,
+  press, release, hover, drag) answered "this backend has no native input" on the GPU backend,
+  so E2E could not touch a GPU app on the phone shells, where `tap` is adb-only (#940). The
+  backend now queues the Robot's pointer steps and the host replays them through its own
+  `pointer_down` / `pointer_move` / `pointer_up` on the next frame, the path a shell's real
+  events take, so no shell hook is needed: one finger under a touch skin (which refuses hover
+  and a secondary click, as the touch backends do), the mouse under a desktop one.
+  `headless::Screenshotter::tick` runs a frame's work without drawing.
+
 - **A GPU text input reports and takes focus from the Robot and its handle** (`render-wgpu`
   patch). `find_element` read `focused: false` for a GPU text input even right after the
   Robot's own `focus`: the backend had no text-input handle, so `focus`, `blur` and

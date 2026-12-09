@@ -939,6 +939,15 @@ impl Host {
         // framework's installed source, so wasm32 doesn't panic on
         // `std::time::Instant::now()`).
         let now = Instant::now();
+        // Robot pointer input, through the same entry points a shell uses.
+        let injected = std::mem::take(&mut self.backend.borrow_mut().injected_pointer);
+        for step in injected {
+            match step {
+                crate::backend_impl::InjectedPointer::Down(ev) => self.pointer_down(ev),
+                crate::backend_impl::InjectedPointer::Move(ev) => self.pointer_move(ev),
+                crate::backend_impl::InjectedPointer::Up(ev) => self.pointer_up(ev),
+            }
+        }
         let any_anim = self.backend.borrow_mut().animator.tick(now);
         // Settle finished `image()` fetches (worker → UI thread hop; the
         // worker's redraw request is what got us here).

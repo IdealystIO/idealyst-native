@@ -166,6 +166,12 @@ pub struct WgpuBackend {
     /// `is_focused` query reach it; the host reads and writes it through
     /// `Host::focused_input` / `Host::set_focused_input`.
     pub(crate) focused_input: Option<WgpuNode>,
+    /// Pointer input the Robot asked for (`IntrospectionOps::native_pointer`),
+    /// waiting for the host. The backend cannot reach the `Host` that owns
+    /// it, so the injection queues here and requests a frame; `Host::tick`
+    /// replays the queue through its own `pointer_*` entry points, the
+    /// path a shell's real events take.
+    pub(crate) injected_pointer: Vec<InjectedPointer>,
     /// App-level pointer sink (mouse buttons / moves / wheel anywhere in
     /// the app, `lock_changed`, `focus_lost`), installed by
     /// `set_pointer_sink` while the pointer dispatcher wants a source.
@@ -247,6 +253,7 @@ impl WgpuBackend {
             skin,
             self_weak: std::cell::OnceCell::new(),
             focused_input: None,
+            injected_pointer: Vec::new(),
             pending_announcements: Vec::new(),
             presence_tweens: std::collections::HashMap::new(),
             sticky_registry: crate::sticky::StickyRegistry::new(),
@@ -3837,5 +3844,53 @@ impl LiftTween {
         }
         let t = runtime_shared::animation::curve::apply_easing(elapsed / dur, self.easing);
         (self.from + (self.to - self.from) * t, true)
+    }
+}
+
+/// One queued Robot pointer step (see `WgpuBackend::injected_pointer`).
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum InjectedPointer {
+    Down(render_api::PointerEvent),
+    Move(render_api::PointerEvent),
+    Up(render_api::PointerEvent),
+}
+
+impl WgpuBackend {
+    /// Queue the Robot's pointer `steps` for the host (see
+    /// `injected_pointer`). A touch skin (iOS, Android) gets one finger and
+    /// refuses a hover or a secondary click, as the touch backends do; a
+    /// desktop skin gets the mouse.
+    pub(crate) fn native_pointer_impl(
+        &self,
+        steps: &[runtime_vocabulary::caps::PointerStep],
+    ) -> Option<runtime_vocabulary::caps::NativeInjection> {
+        use render_api::{PointerButton, PointerEvent, PointerId};
+        use runtime_vocabulary::caps::PointerStepPhase as P;
+        let touch = matches!(self.platform_impl(), runtime_shared::Platform::Ios | runtime_shared::Platform::Android);
+        // A finger id no shell hands out, so a Robot touch never merges
+        // with a real one in progress.
+        let id = if touch { PointerId(u64::MAX) } else { PointerId::MOUSE };
+        let ev = |x: f32, y: f32, button| PointerEvent { id, button, position: (x, y) };
+        let mut queue = Vec::new();
+        for s in steps {
+            match s.phase {
+                P::Down => queue.push(InjectedPointer::Down(ev(s.x, s.y, PointerButton::Primary))),
+                P::Move => queue.push(InjectedPointer::Move(ev(s.x, s.y, PointerButton::Primary))),
+                P::Up => queue.push(InjectedPointer::Up(ev(s.x, s.y, PointerButton::Primary))),
+                P::Hover if !touch => queue.push(InjectedPointer::Move(ev(s.x, s.y, PointerButton::Primary))),
+                P::SecondaryClick if !touch => {
+                    queue.push(InjectedPointer::Down(ev(s.x, s.y, PointerButton::Secondary)));
+                    queue.push(InjectedPointer::Up(ev(s.x, s.y, PointerButton::Secondary)));
+                }
+                P::Hover | P::SecondaryClick => return None,
+            }
+        }
+        let weak = self.self_weak.get()?.clone();
+        Some(Box::new(move || {
+            let rc = weak.upgrade().ok_or("the GPU backend is gone")?;
+            rc.try_borrow_mut().map_err(|_| "the GPU backend is busy")?.injected_pointer.extend(queue);
+            request_redraw();
+            Ok(())
+        }))
     }
 }
