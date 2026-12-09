@@ -66,6 +66,11 @@ pub mod widgets;
 #[cfg(feature = "headless")]
 pub mod headless;
 
+/// Offscreen render + readback, shared by the headless screenshotter
+/// and a windowed host answering the Robot's `screenshot` verb.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod capture;
+
 /// `runtime_scene::Host` + the `runtime_vocabulary::caps` traits on
 /// `WgpuBackend`, the `newcore::start` mount path, and the
 /// dispatch-site flush driver. `host_winit::run` is the windowed entry

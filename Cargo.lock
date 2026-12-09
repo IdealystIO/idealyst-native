@@ -10778,6 +10778,7 @@ dependencies = [
  "runtime-shared",
  "runtime-vocabulary",
  "runtime-world",
+ "serde_json",
  "wasm-bindgen-test",
  "web-glue",
  "wgpu",

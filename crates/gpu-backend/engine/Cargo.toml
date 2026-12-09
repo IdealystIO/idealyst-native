@@ -38,6 +38,15 @@ headless = ["dep:pollster", "embed-font-bytes"]
 # Keeping it off-by-default stops the feature from unifying ON across
 # the whole wasm graph and double-paying for fonts (embedded + served).
 embed-font-bytes = ["runtime-shared/embed-font-bytes"]
+# Robot/automation surface. Turns on the vocabulary's element REGISTRY
+# (every mounted primitive is registered into it) and the shared bridge
+# TRANSPORT, and has `newcore::start` point the bridge at that registry
+# (`newcore::install_robot_env`). Both halves are needed: with only the
+# transport the bridge answers every verb from an empty registry, so
+# `find_element` is `null` and `get_snapshot` is `[]` on a healthy app.
+# The `screenshot` verb is the windowed host's to register: it owns the
+# device (`host-winit/robot`).
+robot = ["runtime-vocabulary/robot", "runtime-shared/robot"]
 
 [dependencies]
 render-api = { workspace = true }
@@ -115,5 +124,11 @@ backend-image-source = { workspace = true }
 # Browser tests for the wasm32 image decode path (`image_load::web_tests`):
 # `cargo test -p render-wgpu --target wasm32-unknown-unknown --lib` with
 # CHROMEDRIVER set (the workspace runner supplies web-glue's JS).
+[dev-dependencies]
+# `tests/robot.rs` reads the bridge's JSON replies.
+serde_json = { workspace = true }
+# `tests/capture.rs` blocks on its own device request.
+pollster = "0.4"
+
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "0.3"

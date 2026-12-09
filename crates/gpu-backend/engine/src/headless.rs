@@ -365,106 +365,25 @@ impl Screenshotter {
     /// pixels back as tightly-packed RGBA8 (`width * height * 4`
     /// bytes, row-major, no padding).
     pub fn capture_rgba(&mut self) -> Vec<u8> {
-        let (w, h) = (self.width, self.height);
-
-        let target = self.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("headless-screenshot-target"),
-            size: wgpu::Extent3d {
-                width: w,
-                height: h,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: TARGET_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
-        let view = target.create_view(&wgpu::TextureViewDescriptor::default());
-
-        // Same Renderer + shaders the windowed host runs; only the
-        // target view differs. The tree lays out at the logical size
-        // and draws into the full physical surface rect.
+        // The tree lays out at the logical size and draws into the full
+        // physical capture rect.
         let logical = self.logical_size();
         self.host.set_viewport(logical.0, logical.1);
-        self.renderer.render(
+        crate::capture::render_rgba(
+            &mut self.renderer,
             &self.host,
             &self.device,
             &self.queue,
-            &view,
+            TARGET_FORMAT,
             logical,
-            (0.0, 0.0, w as f32, h as f32),
-        );
-
-        // copy_texture_to_buffer requires bytes_per_row to be a
-        // multiple of 256, so the readback buffer is row-padded; we
-        // strip the padding after mapping.
-        let unpadded_bpr = w * 4;
-        let padded_bpr = unpadded_bpr.div_ceil(256) * 256;
-
-        let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("headless-screenshot-readback"),
-            size: (padded_bpr as u64) * (h as u64),
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("headless-screenshot-copy"),
-            });
-        encoder.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo {
-                texture: &target,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            wgpu::TexelCopyBufferInfo {
-                buffer: &readback,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(padded_bpr),
-                    rows_per_image: Some(h),
-                },
-            },
-            wgpu::Extent3d {
-                width: w,
-                height: h,
-                depth_or_array_layers: 1,
-            },
-        );
-        self.queue.submit([encoder.finish()]);
-
-        // Map + block until the GPU finishes.
-        let slice = readback.slice(..);
-        slice.map_async(wgpu::MapMode::Read, |_| {});
-        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
-
-        let data = slice.get_mapped_range();
-        let mut out = Vec::with_capacity((unpadded_bpr as usize) * (h as usize));
-        for row in 0..h {
-            let start = (row * padded_bpr) as usize;
-            let end = start + unpadded_bpr as usize;
-            out.extend_from_slice(&data[start..end]);
-        }
-        drop(data);
-        readback.unmap();
-        out
+            (self.width, self.height),
+        )
     }
 
     /// Render the current tree and encode it as PNG bytes.
     pub fn capture_png(&mut self) -> Result<Vec<u8>, String> {
         let rgba = self.capture_rgba();
-        let img = image::RgbaImage::from_raw(self.width, self.height, rgba)
-            .ok_or_else(|| "captured buffer size does not match dimensions".to_string())?;
-        let mut png = Vec::new();
-        image::DynamicImage::ImageRgba8(img)
-            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
-            .map_err(|e| format!("PNG encode failed: {e}"))?;
-        Ok(png)
+        crate::capture::encode_png(rgba, self.width, self.height)
     }
 }
 

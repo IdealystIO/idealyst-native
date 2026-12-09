@@ -344,6 +344,11 @@ pub fn start_with<S, R, B>(
     // see the viewport-source section for the embed rationale).
     set_viewport_sink(Some(vp_sig));
     BACKEND.with(|b| *b.borrow_mut() = Some(Rc::downgrade(&backend)));
+    // Point the Robot bridge at the registry this boot fills. Windowed
+    // boots only: an embedded app shares its host page's world and
+    // bridge, which the page's own backend set up.
+    #[cfg(feature = "robot")]
+    install_robot_env();
     NewCoreApp {
         realized,
         owned: None,
@@ -478,6 +483,46 @@ pub fn start_in_world_with<S, R, B>(
 
 fn set_flush_world(world: Option<World>) {
     FLUSH_WORLD.with(|w| *w.borrow_mut() = world);
+}
+
+/// Point the Robot bridge at the vocabulary registry and give it a way
+/// into the mounted world.
+///
+/// There are two robot registries: the shared substrate's and
+/// `runtime_vocabulary`'s, which realize registers every mounted
+/// primitive into. The shared bridge dispatches to its own by default,
+/// so a GPU app that only starts the bridge answers every verb from an
+/// empty registry: `find_element` is `null`, `get_snapshot` is `[]`.
+/// `install_verb_router` sends verbs to the vocabulary's dispatch,
+/// falling back on the precise `unknown command:` marker so verbs it
+/// does not own (`get_logs`, the host's `screenshot`) still resolve.
+///
+/// `install_driver_env` lets queries run inside the mounted world (a
+/// reactive label reads world signals) and settles actions with a flush,
+/// so a `click` returns after the callback's writes are committed.
+#[cfg(feature = "robot")]
+fn install_robot_env() {
+    runtime_vocabulary::robot::install_driver_env(
+        |f| match FLUSH_WORLD.with(|w| w.borrow().clone()) {
+            Some(world) => world.enter(|| f()),
+            // Before boot or after teardown there is no world; run plainly
+            // so a query still resolves static labels.
+            None => f(),
+        },
+        || {
+            if let Some(world) = FLUSH_WORLD.with(|w| w.borrow().clone()) {
+                if !world.is_flushing() {
+                    world.flush();
+                }
+            }
+        },
+    );
+    runtime_shared::robot::bridge::install_verb_router(|cmd, args| {
+        match runtime_vocabulary::robot::bridge::invoke_command(cmd, args) {
+            Err(e) if e.starts_with("unknown command:") => None,
+            other => Some(other),
+        }
+    });
 }
 
 /// True while an app is mounted (`start` ran, `stop` hasn't).
