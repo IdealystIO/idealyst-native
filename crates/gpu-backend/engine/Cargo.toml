@@ -1,6 +1,6 @@
 [package]
 name = "render-wgpu"
-version = "13.0.0"
+version = "14.0.0"
 edition.workspace = true
 license.workspace = true
 # Retained stub — see `build.rs`. No custom cfgs surfaced today.
@@ -79,7 +79,7 @@ image = { version = "0.25", default-features = false }
 # `workspace = true`, to turn off its default `ws` feature: the engine
 # makes no WebSocket, and the workspace entry keeps net's defaults for
 # everyone else.
-net = { path = "../../sdk/client/net", version = "1.9.0", registry = "idealyst", default-features = false }
+net = { path = "../../sdk/client/net", version = "2.0.0", registry = "idealyst", default-features = false }
 
 # Block on async wgpu device-request + buffer-map during headless
 # screenshot capture. Only pulled in by the `headless` feature — the
