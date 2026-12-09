@@ -4651,6 +4651,11 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   was hovered, pressed or sent `on_touch` (the docs sidebar, whose items are followed by a
   reactive section). Only an anchor's descendants claim a point now.
 
+- **GPU text keeps a word too long for its line whole** (`render-wgpu` patch). A word wider than
+  its line broke across lines, so a narrow upper-case table header drew "NOTIFICATIO / NS"
+  (#931). Text now breaks only between words, and a longer word overflows its box, as CSS's
+  default `overflow-wrap: normal` does on web.
+
 - **Markdown inline code and links stay inside their paragraph** (`markdown` patch,
   `runtime-shared` minor, `css` minor, `backend-apple-core` minor, `backend-macos`,
   `backend-ios-mobile`, `backend-android-mobile` and `render-wgpu` patch). Each inline run was

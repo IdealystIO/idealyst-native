@@ -27,6 +27,13 @@ use render_text::{
 use runtime_layout::LayoutNode;
 use runtime_shared::{FontStyle, FontWeight, TextAlign, TextTransform};
 
+/// How text lines break: between words only, and a word wider than its
+/// line overflows it, as CSS's default `overflow-wrap: normal` does on
+/// web. Not `WordOrGlyph`: that splits a long word across lines
+/// ("NOTIFICATIO / NS" in a narrow table header) where every browser
+/// keeps it whole. Text areas override this with [`Wrap::None`].
+pub const TEXT_WRAP: Wrap = Wrap::Word;
+
 /// Per-text-node state held in [`TextStore`].
 ///
 /// `content` + `attrs` are duplicated alongside the shaped `buffer`
@@ -348,6 +355,7 @@ impl TextStore {
         let attrs = TextAttrs::default();
         let metrics = line_metrics(font_system, &attrs, font_size);
         let mut buffer = Buffer::new(font_system, metrics);
+        buffer.set_wrap(font_system, TEXT_WRAP);
         buffer.set_align(font_system, text_align_to_buffer(attrs.align));
         let shaped = attrs.shaping(font_system.db(), font_size);
         buffer.set_text(font_system, &attrs.transform.apply(content), &shaped);
@@ -378,6 +386,7 @@ impl TextStore {
         let attrs = TextAttrs::default();
         let metrics = line_metrics(font_system, &attrs, font_size);
         let mut buffer = Buffer::new(font_system, metrics);
+        buffer.set_wrap(font_system, TEXT_WRAP);
         buffer.set_align(font_system, text_align_to_buffer(attrs.align));
         shape_rich(&mut buffer, font_system, &spans, &attrs, font_size);
         let content: String = spans.iter().map(|sp| sp.text.as_str()).collect();
@@ -528,8 +537,8 @@ impl TextStore {
     /// the wrapped extent. Used by the Taffy measure closure.
     /// Measure the text wrapped to `max_width` (`None` = unbounded, a
     /// single line). This is the **max-content** / definite-width path:
-    /// Taffy's resolved or unconstrained width. Wrap stays `WordOrGlyph`
-    /// (long words break rather than overflow), matching the render pass.
+    /// Taffy's resolved or unconstrained width, wrapped by [`TEXT_WRAP`]
+    /// as the render pass draws it.
     pub fn measure(
         &mut self,
         font_system: &mut FontSystem,
@@ -557,12 +566,8 @@ impl TextStore {
     /// with `min-width:0` items the layout would shrink the text to width
     /// 0, forcing per-glyph wrapping (tall 1-char columns).
     ///
-    /// Probe with `Wrap::Word` at width 0 so a word that can't fit *stays*
-    /// on its line (overflows) rather than breaking to glyphs — the
-    /// default `WordOrGlyph` would report ~1 glyph, defeating the floor.
-    /// Wrap is restored to `WordOrGlyph` afterward; the next measure call
-    /// (Taffy's final resolved-width pass) re-shapes the buffer for the
-    /// render, so this leaves no lasting state.
+    /// Probe at width 0: under [`TEXT_WRAP`] every word lands on its own
+    /// line and none breaks, so the widest line is the longest word.
     pub fn measure_min_content(
         &mut self,
         font_system: &mut FontSystem,
@@ -571,7 +576,6 @@ impl TextStore {
         let Some(entry) = self.buffers.get_mut(&id) else {
             return (0.0, 0.0);
         };
-        entry.buffer.set_wrap(font_system, Wrap::Word);
         entry.buffer.set_size(font_system, Some(0.0), None);
         let mut w: f32 = 0.0;
         let mut line_h: f32 = entry.buffer.metrics().line_height;
@@ -579,13 +583,12 @@ impl TextStore {
             w = w.max(run.line_w);
             line_h = run.line_height;
         }
-        // Restore the buffer to the render-time wrap mode AND re-shape it
-        // unbounded, so a min-content probe never leaves the buffer shaped
-        // at width 0 (one glyph per line). Taffy is free to call this as a
-        // node's LAST measure; the renderer draws whatever the buffer was
-        // last shaped to, so a collapsed leftover would render as a single
-        // glyph. Re-shaping here makes the probe state-neutral.
-        entry.buffer.set_wrap(font_system, Wrap::WordOrGlyph);
+        // Re-shape unbounded, so a min-content probe never leaves the
+        // buffer shaped at width 0 (one word per line). Taffy is free to
+        // call this as a node's LAST measure; the renderer draws whatever
+        // the buffer was last shaped to, so a collapsed leftover would
+        // render one word per line. Re-shaping here makes the probe
+        // state-neutral.
         entry.buffer.set_size(font_system, None, None);
         // Min-content height is one line tall (the cross-axis size is
         // recomputed once the real width is known).
@@ -1041,5 +1044,26 @@ mod tests {
         let entry = &store.buffers[&id];
         assert_eq!(entry.buffer.layout_runs().next().unwrap().text, "GET STARTED");
         assert_eq!(entry.content, "Get started");
+    }
+
+    /// Bug (#931): a word wider than its line broke across lines, so a
+    /// narrow upper-case table header drew "NOTIFICATIO / NS" where web
+    /// keeps the word whole and lets it overflow. Measured or drawn at a
+    /// width narrower than the word, a single word stays one line, while
+    /// two words still wrap between them.
+    #[test]
+    fn regression_gpu_broke_a_long_word_mid_word() {
+        let mut fs = host_font_system();
+        let upper = TextAttrs { transform: TextTransform::Uppercase, ..Default::default() };
+        let (mut store, id) = styled(&mut fs, "Notifications", 12.0, upper.clone());
+        let (one_line_w, one_line_h) = store.measure(&mut fs, id, None);
+        let (w, h) = store.measure(&mut fs, id, Some(one_line_w / 2.0));
+        assert_eq!(store.buffers[&id].buffer.layout_runs().count(), 1, "the word stays whole");
+        assert_eq!((w, h), (one_line_w, one_line_h), "and overflows its width");
+
+        let (mut store, id) = styled(&mut fs, "Notifications here", 12.0, upper);
+        let (full, _) = store.measure(&mut fs, id, None);
+        store.measure(&mut fs, id, Some(full * 0.8));
+        assert_eq!(store.buffers[&id].buffer.layout_runs().count(), 2, "words still wrap between them");
     }
 }
