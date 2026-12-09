@@ -1674,8 +1674,10 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   the system keyboard on every press that lands on the focused text input
   (`Host::input_press_count`), not only when focus changes, so a field whose keyboard the user
   closed (Android Back, the iPad's hide key) gets it back. On Android the re-raise only shows
-  the IME (`RustGpuView.raiseKeyboard`), keeping a composition in progress. The decision is
-  `host_phone_policy::ime_raise_policy::ImeRaise`.
+  the IME (`RustGpuView.raiseKeyboard`), keeping a composition in progress. The shells reconcile
+  the keyboard every frame, so a focus set from code or by the Robot raises it too, and focus
+  moving to another input starts a new edit session for it. The decision is
+  `host_phone_policy::ime_raise_policy::ImeRaise`, now keyed by the focused input.
 
 - **`Host::input_press_count` tells a GPU shell a text input was pressed** (`render-wgpu` minor).
   It counts presses that land on a text input, the focused one included. A press on the input

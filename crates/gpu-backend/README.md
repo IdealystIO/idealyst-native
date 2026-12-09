@@ -81,7 +81,8 @@ bar and IME insets reach the view.
 A press on a text input that already has focus raises the keyboard
 again (`Host::input_press_count`, `phone-policy`'s `ime_raise_policy`),
 so a field whose keyboard the user closed (Android Back, the iPad's hide
-key) brings it back when tapped.
+key) brings it back when tapped. The shells reconcile the keyboard every
+frame, so a focus set from code or by the Robot raises it as a tap does.
 
 Open:
 

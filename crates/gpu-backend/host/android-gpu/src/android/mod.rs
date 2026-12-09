@@ -27,6 +27,7 @@ use raw_window_handle::{
 use render_api::{KeyEvent, PointerButton, PointerEvent};
 use render_wgpu::newcore::{NewCoreApp, SceneElement, SceneRegistry};
 use render_wgpu::{install_redraw_hook, Host, Painter, Renderer, WgpuBackend};
+use runtime_layout::LayoutNode;
 use runtime_shared::app_state::{report, AppStateChange, PointerKind};
 
 use crate::motion_policy::{self, Phase};
@@ -100,7 +101,7 @@ struct Shell {
     visible: bool,
     /// When to raise and lower the soft keyboard: input focus, and
     /// presses on the focused input.
-    ime: ImeRaise,
+    ime: ImeRaise<LayoutNode>,
     /// The last safe area pushed, logical px (left, top, right, bottom).
     safe_area: insets_policy::Edges<f32>,
 }
@@ -577,7 +578,7 @@ fn push_safe_area((left, top, right, bottom): insets_policy::Edges<f32>) {
 /// synchronously.
 fn sync_keyboard() {
     let change = with_shell(|shell| {
-        let focused = shell.visible && shell.host.focused_input_layout().is_some();
+        let focused = shell.host.focused_input_layout().filter(|_| shell.visible);
         let action = shell.ime.sync(focused, shell.host.input_press_count());
         (action != KeyboardAction::None).then(|| (shell.view.clone(), action))
     })
@@ -622,6 +623,9 @@ fn request_frame() {
 /// Draw if the pacer says so; returns whether frames should continue.
 fn draw_now() -> bool {
     apply_keyboard();
+    // Every frame, not only after a touch: focus set from code or by the
+    // Robot comes with no input event, and requests a frame instead.
+    sync_keyboard();
     #[cfg(feature = "robot")]
     answer_screenshots();
     let tick = with_shell(|shell| {

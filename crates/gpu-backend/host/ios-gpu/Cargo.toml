@@ -35,6 +35,7 @@ render-api = { workspace = true }
 # `register_asset` (no async font fetcher off the web), as in host-winit.
 render-wgpu = { workspace = true, features = ["embed-font-bytes"] }
 runtime-shared = { workspace = true }
+runtime-layout = { workspace = true }
 # `safe_area::push`: the per-world safe-area source that author
 # `safe_area_insets()` readers and every `safe_area` container's
 # re-apply effect subscribe to.
