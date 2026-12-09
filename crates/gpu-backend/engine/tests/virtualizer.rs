@@ -1,0 +1,539 @@
+//! `flat_list` / `virtualizer` on the GPU engine: a scrolling, windowed
+//! list with the handle, scroll and edge callbacks, and the reader's place
+//! kept across geometry changes, as on the other backends.
+//!
+//! Each frame is run with `render_wgpu::lay_out`, the layout step the
+//! renderer runs before it draws, so these need no GPU.
+
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeSet, VecDeque};
+use std::rc::Rc;
+
+use render_wgpu::newcore::{self, NewCoreApp};
+use render_wgpu::{NativeSkin, NodeKind, WgpuBackend, WgpuNode};
+use runtime_shared::primitives::virtualizer::{ItemSize, VirtualizerHandle};
+use runtime_shared::primitives::virtualizer_anchor::ListAnchor;
+use runtime_shared::scheduling::{install_scheduler, ScheduleHandle, Scheduler};
+use runtime_shared::{ColorScheme, Length, Platform, StyleRules, Tokenized};
+use runtime_vocabulary::{text, view};
+use runtime_world::{signal, Signal};
+
+// ---------------------------------------------------------------------------
+// A manually pumped scheduler, as in `tests/newcore.rs`.
+// ---------------------------------------------------------------------------
+
+thread_local! {
+    static MICROTASKS: RefCell<VecDeque<Box<dyn FnOnce() + 'static>>> =
+        RefCell::new(VecDeque::new());
+}
+
+struct TestScheduler;
+struct InertHandle;
+impl ScheduleHandle for InertHandle {
+    fn cancel(&mut self) {}
+}
+// SAFETY: zero-sized; all state is thread-local.
+unsafe impl Send for TestScheduler {}
+unsafe impl Sync for TestScheduler {}
+
+impl Scheduler for TestScheduler {
+    fn schedule_microtask(&self, f: Box<dyn FnOnce() + 'static>) {
+        MICROTASKS.with(|q| q.borrow_mut().push_back(f));
+    }
+    fn after_animation_frame(&self, _f: Box<dyn FnOnce() + 'static>) -> Box<dyn ScheduleHandle> {
+        Box::new(InertHandle)
+    }
+    fn after_ms(&self, _ms: i32, _f: Box<dyn FnOnce() + 'static>) -> Box<dyn ScheduleHandle> {
+        Box::new(InertHandle)
+    }
+    fn raf_loop(&self, _f: Box<dyn FnMut() + 'static>) -> Box<dyn ScheduleHandle> {
+        Box::new(InertHandle)
+    }
+    fn drain_buffered_microtasks(&self) {
+        while let Some(f) = MICROTASKS.with(|q| q.borrow_mut().pop_front()) {
+            f();
+        }
+    }
+}
+
+fn drain() {
+    runtime_shared::scheduling::drain_buffered_microtasks();
+}
+
+// ---------------------------------------------------------------------------
+// Fixture
+// ---------------------------------------------------------------------------
+
+const VIEWPORT: f32 = 200.0;
+const ROW: f32 = 20.0;
+
+fn px(v: f32) -> Option<Tokenized<Length>> {
+    Some(Tokenized::Literal(Length::Px(v)))
+}
+
+fn fill() -> StyleRules {
+    StyleRules {
+        width: Some(Tokenized::Literal(Length::Percent(100.0))),
+        height: Some(Tokenized::Literal(Length::Percent(100.0))),
+        ..Default::default()
+    }
+}
+
+/// What the author wired, as the list reports it back.
+#[derive(Default)]
+struct Seen {
+    handle: RefCell<Option<VirtualizerHandle>>,
+    scrolls: RefCell<Vec<(f32, f32)>>,
+    end_reached: Cell<usize>,
+    start_reached: Cell<usize>,
+    at_end: RefCell<Vec<bool>>,
+}
+
+struct List {
+    app: NewCoreApp,
+    host: RefCell<render_wgpu::Host>,
+    backend: Rc<RefCell<WgpuBackend>>,
+    seen: Rc<Seen>,
+    count: Signal<usize>,
+    /// Per-index height of a `Measured` row's content.
+    heights: Signal<Vec<f32>>,
+}
+
+/// How a test's list is built.
+struct Spec {
+    count: usize,
+    measured: bool,
+    anchor: ListAnchor,
+}
+
+impl Default for Spec {
+    fn default() -> Self {
+        Spec { count: 100, measured: false, anchor: ListAnchor::Start }
+    }
+}
+
+fn list(spec: Spec) -> List {
+    install_scheduler(Box::new(TestScheduler));
+    let mut host =
+        render_wgpu::Host::new(Rc::new(NativeSkin::new(Platform::MacOs)), ColorScheme::Light);
+    host.set_viewport(VIEWPORT, VIEWPORT);
+    let backend = host.backend().clone();
+    let seen = Rc::new(Seen::default());
+    let slot: Rc<Cell<Option<(Signal<usize>, Signal<Vec<f32>>)>>> = Rc::default();
+    let app = {
+        let seen = seen.clone();
+        let slot = slot.clone();
+        newcore::start(backend.clone(), |_| {}, move || {
+            let count = signal(spec.count);
+            let heights = signal(vec![ROW; 1000]);
+            slot.set(Some((count, heights)));
+            let size = if spec.measured {
+                ItemSize::Measured(Rc::new(|_| ROW))
+            } else {
+                ItemSize::Known(Rc::new(|_| ROW))
+            };
+            let measured = spec.measured;
+            let (s1, s2, s3, s4, s5) =
+                (seen.clone(), seen.clone(), seen.clone(), seen.clone(), seen.clone());
+            let list = runtime_vocabulary::builders::virtualizer(
+                move || count.get(),
+                |i| i as u64,
+                size,
+                move |i| {
+                    // A row whose content is `heights[i]` tall when
+                    // measured; a Known row fills its slot.
+                    let style = move || {
+                        Rc::new(StyleRules {
+                            height: if measured { px(heights.get()[i]) } else { None },
+                            ..Default::default()
+                        })
+                    };
+                    view().style(style).child(text().content(format!("row-{i}")).build()).build()
+                },
+            )
+            .anchor(spec.anchor)
+            .on_handle(move |h| *s1.handle.borrow_mut() = Some(h))
+            .on_scroll(move |x, y| s2.scrolls.borrow_mut().push((x, y)))
+            .on_end_reached(move || s3.end_reached.set(s3.end_reached.get() + 1))
+            .on_start_reached(move || s4.start_reached.set(s4.start_reached.get() + 1))
+            .on_at_end(move |at| s5.at_end.borrow_mut().push(at))
+            .style(fill())
+            .build();
+            view().style(fill()).child(list).build()
+        })
+    };
+    drain();
+    let (count, heights) = slot.get().expect("build ran");
+    let l = List { app, host: RefCell::new(host), backend, seen, count, heights };
+    l.frame();
+    l
+}
+
+impl List {
+    /// Commit pending writes, run one frame's layout, then the flushes it
+    /// scheduled.
+    fn frame(&self) {
+        self.app.world().flush();
+        drain();
+        render_wgpu::lay_out(&self.backend, [VIEWPORT, VIEWPORT]);
+        self.app.world().flush();
+        drain();
+    }
+
+    fn handle(&self) -> VirtualizerHandle {
+        self.seen.handle.borrow().clone().expect("on_handle ran")
+    }
+
+    fn offset(&self) -> f32 {
+        self.handle().scroll_offset().1
+    }
+
+    /// The reader scrolls the list to `y` (as the host's wheel routing
+    /// does: write the offset, tell `on_scroll`), then a frame runs.
+    fn reader_scrolls_to(&self, y: f32) {
+        let scroller = self.scroller();
+        if let NodeKind::ScrollView { offset_y, .. } = &mut scroller.borrow_mut().kind {
+            *offset_y = y;
+        }
+        self.frame();
+    }
+
+    fn scroller(&self) -> WgpuNode {
+        fn find(n: &WgpuNode) -> Option<WgpuNode> {
+            let is_list = matches!(n.borrow().kind, NodeKind::ScrollView { .. })
+                && n.borrow()
+                    .children
+                    .first()
+                    .is_some_and(|c| matches!(c.borrow().kind, NodeKind::Virtualizer { .. }));
+            if is_list {
+                return Some(n.clone());
+            }
+            let children = n.borrow().children.clone();
+            children.iter().find_map(find)
+        }
+        let root = self.backend.borrow().root().expect("mounted");
+        find(&root).expect("a list")
+    }
+
+    /// The indices of the mounted rows.
+    fn mounted(&self) -> BTreeSet<usize> {
+        fn texts(n: &WgpuNode, out: &mut BTreeSet<usize>) {
+            if let NodeKind::Text { content } = &n.borrow().kind {
+                if let Some(i) = content.strip_prefix("row-") {
+                    out.insert(i.parse().expect("row index"));
+                }
+            }
+            for c in n.borrow().children.clone() {
+                texts(&c, out);
+            }
+        }
+        let mut out = BTreeSet::new();
+        texts(&self.scroller(), &mut out);
+        out
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Scrolling and windowing
+// ---------------------------------------------------------------------------
+
+/// A list mounts the rows near its viewport, not all of them, and a
+/// scroll mounts the rows it reaches and releases the ones it leaves.
+#[test]
+fn regression_gpu_virtualizer_mounted_every_row_and_could_not_scroll() {
+    let l = list(Spec::default());
+    let mounted = l.mounted();
+    assert!(mounted.contains(&0) && mounted.contains(&9), "the first screen: {mounted:?}");
+    // One viewport of overscan below: 20 rows, give or take a line.
+    assert!(mounted.len() <= 22, "only the window is mounted, got {} rows", mounted.len());
+    assert!(!mounted.contains(&50));
+
+    l.reader_scrolls_to(1000.0);
+    let mounted = l.mounted();
+    assert!(mounted.contains(&50) && mounted.contains(&59), "rows 50-59 are in view: {mounted:?}");
+    assert!(!mounted.contains(&0), "row 0 left the window: {mounted:?}");
+    assert_eq!(l.offset(), 1000.0);
+}
+
+/// The content is as long as every row, so the list scrolls to its last
+/// row and no further.
+#[test]
+fn virtualizer_scrolls_to_its_last_row_and_no_further() {
+    let l = list(Spec::default());
+    l.handle().scroll_to(0.0, 99_999.0);
+    l.frame();
+    assert_eq!(l.offset(), 100.0 * ROW - VIEWPORT, "clamped at the end");
+    assert!(l.mounted().contains(&99));
+    assert!(l.handle().is_at_end());
+}
+
+/// A wheel over the list scrolls it through the host's scroll routing,
+/// and the next frame mounts the rows it reached.
+#[test]
+fn virtualizer_scrolls_under_the_wheel() {
+    let l = list(Spec::default());
+    l.host.borrow_mut().scroll(render_wgpu::api::ScrollEvent {
+        position: (VIEWPORT / 2.0, VIEWPORT / 2.0),
+        delta: (0.0, 500.0),
+        phase: render_wgpu::api::ScrollPhase::Unknown,
+    });
+    l.frame();
+    assert_eq!(l.offset(), 500.0);
+    assert!(l.mounted().contains(&30), "row 30 is in view: {:?}", l.mounted());
+    assert_eq!(l.seen.scrolls.borrow().last(), Some(&(0.0, 500.0)));
+}
+
+// ---------------------------------------------------------------------------
+// The handle
+// ---------------------------------------------------------------------------
+
+#[test]
+fn virtualizer_handle_scrolls_to_an_index_and_reports_its_offset() {
+    let l = list(Spec::default());
+    assert_eq!(l.handle().scroll_offset(), (0.0, 0.0));
+    assert!(!l.handle().is_at_end());
+
+    l.handle().scroll_to_index(40);
+    l.frame();
+    assert_eq!(l.offset(), 40.0 * ROW, "row 40 at the top");
+    assert!(l.mounted().contains(&40));
+
+    l.handle().scroll_to_end();
+    l.frame();
+    assert_eq!(l.offset(), 100.0 * ROW - VIEWPORT);
+    assert!(l.handle().is_at_end());
+}
+
+/// `scroll_to_index` before the list has laid out lands once it has.
+#[test]
+fn virtualizer_handle_scroll_before_layout_lands_on_the_first_frame() {
+    install_scheduler(Box::new(TestScheduler));
+    let host = render_wgpu::Host::new(Rc::new(NativeSkin::new(Platform::MacOs)), ColorScheme::Light);
+    let backend = host.backend().clone();
+    let app = newcore::start(backend.clone(), |_| {}, || {
+        let list = runtime_vocabulary::builders::virtualizer(
+            || 100,
+            |i| i as u64,
+            ItemSize::Known(Rc::new(|_| ROW)),
+            |i| text().content(format!("row-{i}")).build(),
+        )
+        .on_handle(|h| h.scroll_to_index(30))
+        .style(fill())
+        .build();
+        view().style(fill()).child(list).build()
+    });
+    drain();
+    render_wgpu::lay_out(&backend, [VIEWPORT, VIEWPORT]);
+    let scroller = {
+        let root = backend.borrow().root().expect("root");
+        let list = root.borrow().children[0].clone();
+        list
+    };
+    let offset_y = match &scroller.borrow().kind {
+        NodeKind::ScrollView { offset_y, .. } => *offset_y,
+        _ => panic!("the list is a scroll view"),
+    };
+    assert_eq!(offset_y, 30.0 * ROW);
+    drop(app);
+}
+
+// ---------------------------------------------------------------------------
+// Callbacks
+// ---------------------------------------------------------------------------
+
+#[test]
+fn virtualizer_on_scroll_reports_the_offset() {
+    let l = list(Spec::default());
+    l.handle().scroll_to(0.0, 300.0);
+    l.frame();
+    assert_eq!(l.seen.scrolls.borrow().last(), Some(&(0.0, 300.0)));
+}
+
+/// `on_end_reached` fires once on arriving near the end, and again only
+/// after the reader has left and come back.
+#[test]
+fn virtualizer_on_end_reached_fires_on_arrival() {
+    let l = list(Spec::default());
+    assert_eq!(l.seen.end_reached.get(), 0);
+    l.reader_scrolls_to(500.0);
+    assert_eq!(l.seen.end_reached.get(), 0, "far from the end");
+    l.reader_scrolls_to(100.0 * ROW - VIEWPORT);
+    assert_eq!(l.seen.end_reached.get(), 1, "arrived");
+    l.reader_scrolls_to(100.0 * ROW - VIEWPORT - 1.0);
+    assert_eq!(l.seen.end_reached.get(), 1, "no repeat while there");
+    l.reader_scrolls_to(0.0);
+    l.reader_scrolls_to(100.0 * ROW - VIEWPORT);
+    assert_eq!(l.seen.end_reached.get(), 2, "re-armed after leaving");
+}
+
+// ---------------------------------------------------------------------------
+// Measured rows and the reader's place
+// ---------------------------------------------------------------------------
+
+/// A `Measured` row is laid out at its content's size, and the list's
+/// extent follows.
+#[test]
+fn virtualizer_measured_rows_take_their_content_size() {
+    let l = list(Spec { count: 10, measured: true, ..Default::default() });
+    l.heights.update(|h| {
+        let mut h = h.clone();
+        h[0] = 100.0;
+        h
+    });
+    l.frame();
+    l.handle().scroll_to_end();
+    l.frame();
+    // 9 rows of 20 and one of 100.
+    assert_eq!(l.offset(), 9.0 * ROW + 100.0 - VIEWPORT);
+}
+
+/// A row above the reader growing does not move what the reader sees: the
+/// offset moves with it (#842).
+#[test]
+fn virtualizer_keeps_the_first_visible_row_in_place_when_a_row_above_grows() {
+    let l = list(Spec { measured: true, ..Default::default() });
+    l.reader_scrolls_to(20.0 * ROW + 5.0);
+    assert!(l.mounted().contains(&15), "row 15 is in the overscan");
+    l.heights.update(|h| {
+        let mut h = h.clone();
+        h[15] = ROW + 40.0;
+        h
+    });
+    l.frame();
+    assert_eq!(l.offset(), 20.0 * ROW + 5.0 + 40.0, "row 20 stays 5px under the top");
+}
+
+/// At the end of a `Start` list, content that grows keeps the reader at
+/// the end.
+#[test]
+fn virtualizer_at_the_end_stays_at_the_end_when_rows_are_added() {
+    let l = list(Spec::default());
+    l.handle().scroll_to_end();
+    l.frame();
+    l.count.set(120);
+    l.frame();
+    assert_eq!(l.offset(), 120.0 * ROW - VIEWPORT);
+}
+
+// ---------------------------------------------------------------------------
+// End mode (#866)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn virtualizer_end_mode_opens_at_the_end_and_stays_pinned() {
+    let l = list(Spec { anchor: ListAnchor::End, ..Default::default() });
+    assert_eq!(l.offset(), 100.0 * ROW - VIEWPORT, "opens at its last row");
+    assert!(l.mounted().contains(&99));
+    assert!(l.handle().is_at_end());
+
+    l.count.set(105);
+    l.frame();
+    assert_eq!(l.offset(), 105.0 * ROW - VIEWPORT, "pinned: follows new rows");
+}
+
+/// Scrolled away from the end, new rows below do not move the reader.
+#[test]
+fn virtualizer_end_mode_unpinned_holds_the_reader() {
+    let l = list(Spec { anchor: ListAnchor::End, ..Default::default() });
+    l.reader_scrolls_to(400.0);
+    l.count.set(105);
+    l.frame();
+    assert_eq!(l.offset(), 400.0, "rows added below the reader");
+}
+
+/// Short content sits at the end of an `End` list's viewport.
+#[test]
+fn virtualizer_end_mode_short_content_sits_at_the_end() {
+    let l = list(Spec { count: 3, anchor: ListAnchor::End, ..Default::default() });
+    let rc = l.backend.clone();
+    let content = l.scroller().borrow().children[0].clone();
+    let rows: Vec<WgpuNode> = content.borrow().children.clone();
+    let frame = rc.borrow().layout_frame(rows.last().expect("rows"));
+    let content_frame = rc.borrow().layout_frame(&content);
+    assert_eq!(content_frame.y + frame.y + frame.height, VIEWPORT, "the last row ends at the bottom");
+}
+
+/// `on_at_end` reports leaving and returning to the end;
+/// `on_start_reached` reports arriving at the start.
+#[test]
+fn virtualizer_end_mode_reports_its_edges() {
+    let l = list(Spec { anchor: ListAnchor::End, ..Default::default() });
+    l.reader_scrolls_to(500.0);
+    assert_eq!(l.seen.at_end.borrow().last(), Some(&false), "left the end");
+    l.reader_scrolls_to(100.0 * ROW - VIEWPORT);
+    assert_eq!(l.seen.at_end.borrow().last(), Some(&true), "back at the end");
+    assert_eq!(l.seen.start_reached.get(), 0);
+    l.reader_scrolls_to(0.0);
+    assert_eq!(l.seen.start_reached.get(), 1, "reached the start");
+}
+
+// ---------------------------------------------------------------------------
+// Axis and lanes
+// ---------------------------------------------------------------------------
+
+/// Builds a 100-item list of `ROW`-sized items with `configure`, lays it
+/// out, and returns the backend and the list's content node.
+fn shaped(
+    configure: impl FnOnce(runtime_vocabulary::builders::VirtualizerBuilder) -> runtime_vocabulary::builders::VirtualizerBuilder
+        + 'static,
+) -> (NewCoreApp, Rc<RefCell<WgpuBackend>>, WgpuNode) {
+    install_scheduler(Box::new(TestScheduler));
+    let host = render_wgpu::Host::new(Rc::new(NativeSkin::new(Platform::MacOs)), ColorScheme::Light);
+    let backend = host.backend().clone();
+    let app = newcore::start(backend.clone(), |_| {}, move || {
+        let list = runtime_vocabulary::builders::virtualizer(
+            || 100,
+            |i| i as u64,
+            ItemSize::Known(Rc::new(|_| ROW)),
+            |i| view().child(text().content(format!("row-{i}")).build()).build(),
+        );
+        let list = configure(list).style(fill()).build();
+        view().style(fill()).child(list).build()
+    });
+    drain();
+    render_wgpu::lay_out(&backend, [VIEWPORT, VIEWPORT]);
+    let content = {
+        let root = backend.borrow().root().expect("root");
+        let scroller = root.borrow().children[0].clone();
+        let content = scroller.borrow().children[0].clone();
+        content
+    };
+    (app, backend, content)
+}
+
+/// Row `i`'s frame inside the content node.
+fn row_frame(backend: &Rc<RefCell<WgpuBackend>>, content: &WgpuNode, i: usize) -> runtime_layout::Frame {
+    let label = format!("row-{i}");
+    let rows = content.borrow().children.clone();
+    let row = rows
+        .iter()
+        .find(|r| {
+            r.borrow().children.first().is_some_and(
+                |t| matches!(&t.borrow().kind, NodeKind::Text { content } if *content == label),
+            )
+        })
+        .unwrap_or_else(|| panic!("{label} is mounted"));
+    backend.borrow().layout_frame(row)
+}
+
+#[test]
+fn virtualizer_horizontal_lays_rows_left_to_right() {
+    let (_app, b, content) =
+        shaped(|l| l.axis(runtime_shared::primitives::virtualizer::Axis::Horizontal));
+    let (r0, r3) = (row_frame(&b, &content, 0), row_frame(&b, &content, 3));
+    assert_eq!((r0.x, r0.width), (0.0, ROW));
+    assert_eq!((r3.x, r3.y), (3.0 * ROW, 0.0));
+    assert_eq!(r3.height, VIEWPORT, "a row spans the cross axis");
+}
+
+#[test]
+fn virtualizer_lanes_lay_rows_out_in_a_grid() {
+    let (_app, b, content) = shaped(|l| {
+        l.lanes(runtime_shared::primitives::virtualizer::Lanes::Fixed(2)).spacing(0.0, 0.0)
+    });
+    let (r0, r1, r2) =
+        (row_frame(&b, &content, 0), row_frame(&b, &content, 1), row_frame(&b, &content, 2));
+    assert_eq!((r0.x, r0.y, r0.width), (0.0, 0.0, VIEWPORT / 2.0));
+    assert_eq!((r1.x, r1.y), (VIEWPORT / 2.0, 0.0), "lane two, same line");
+    assert_eq!((r2.x, r2.y), (0.0, ROW), "next line");
+}

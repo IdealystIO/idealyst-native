@@ -128,6 +128,12 @@ pub struct WgpuBackend {
     /// [`crate::sticky::ScrollViewLayouts`]). Added in
     /// `create_scroll_view_impl`, removed in `drop_subtree`.
     pub(crate) scroll_view_layouts: crate::sticky::ScrollViewLayouts,
+    /// Every live virtualizer's content node, for the renderer's
+    /// per-frame window passes (`crate::virtualizer`).
+    pub(crate) virtualizers: Vec<std::rc::Weak<RefCell<crate::node::NodeData>>>,
+    /// Scrollers watched for the reader arriving at their end
+    /// (`observe_scroll_end`), sampled after each frame's layout.
+    pub(crate) scroll_end_watchers: Vec<crate::scroll_end::EndWatcher>,
     /// Image-asset bytes (`embed_asset!` / `BundledEmbedded`) keyed by
     /// `AssetId`. Populated by `register_asset` for `AssetTag::Image`;
     /// an `image()` whose src is `asset://{id}` decodes them
@@ -236,6 +242,8 @@ impl WgpuBackend {
             presence_tweens: std::collections::HashMap::new(),
             sticky_registry: crate::sticky::StickyRegistry::new(),
             scroll_view_layouts: crate::sticky::ScrollViewLayouts::new(),
+            virtualizers: Vec::new(),
+            scroll_end_watchers: Vec::new(),
             image_asset_bytes: std::collections::HashMap::new(),
             images: Default::default(),
             pending_font_urls: Vec::new(),
@@ -289,6 +297,13 @@ impl WgpuBackend {
     /// mounted yet. The renderer reads this on each frame.
     pub fn root(&self) -> Option<WgpuNode> {
         self.roots.last().cloned()
+    }
+
+    /// `node`'s frame from the last layout: position relative to its
+    /// parent's border box, and size. For hosts and tests that check
+    /// where something was laid out.
+    pub fn layout_frame(&self, node: &WgpuNode) -> runtime_layout::Frame {
+        self.layout.frame_of(node.borrow().layout)
     }
 
     /// Shape every text and button label at the content width layout
@@ -1172,60 +1187,27 @@ impl WgpuBackend {
     }
 
     // -----------------------------------------------------------
-    // Virtualizer — for the simulator, mount every item up front
-    // (no actual windowing). The framework's eager-mount path
-    // calls `mount_item` for each index; we insert the result.
+    // Virtualizer — a scroll view over a windowed grid of rows; see
+    // `crate::virtualizer`.
     // -----------------------------------------------------------
 
     pub(crate) fn create_virtualizer_impl(
         &mut self,
         callbacks: runtime_shared::VirtualizerCallbacks<WgpuNode>,
-        _overscan: f32,
+        overscan: f32,
         virt_layout: runtime_shared::VirtualLayout,
         a11y: &runtime_shared::accessibility::AccessibilityProps,
     ) -> WgpuNode {
-        // GPU backend mounts every item (no windowing yet), so
-        // lane/grid layout isn't honored — only the scroll axis maps to
-        // the existing flow. Grid support lands when this grows a real
-        // windowed layout pass.
-        //
-        // The fill is DEFERRED (`schedule_virtualizer_fill`), never run
-        // here: the vocabulary contract forbids invoking `mount_item`
-        // synchronously inside `create_virtualizer` — this method
-        // runs under `backend.borrow_mut()` and `mount_item`
-        // realizes rows through the same `Rc<RefCell<WgpuBackend>>`
-        // (re-entrant borrow panic, caught by
-        // `regression_virtualizer_rows_realize_world_entered`). This
-        // also aligns the GPU backend with web/iOS/Android, which all
-        // defer the initial window fill (handlers/virtualizer.rs).
-        let horizontal = virt_layout.axis.is_horizontal();
-        let layout = self.layout.new_node();
-        // Stash the callbacks on the node so the deferred fill and
-        // `virtualizer_data_changed` re-fills can mount/release items
-        // when the data signal fires.
-        let node = new_node(
-            NodeKind::Virtualizer {
-                horizontal,
-                mount_item: callbacks.mount_item.clone(),
-                release_item: callbacks.release_item.clone(),
-                item_count: callbacks.item_count.clone(),
-                scope_ids: std::cell::RefCell::new(Vec::new()),
-                fill_queued: std::cell::Cell::new(false),
-            },
-            layout,
-        );
-        init_node_a11y(&node, a11y, PrimitiveKind::Virtualizer);
-        self.roots.push(node.clone());
-        schedule_virtualizer_fill(&node);
-        node
+        // Rows mount from the renderer's frame passes, never here: this
+        // runs under `backend.borrow_mut()` and `mount_item` realizes
+        // rows through the same `Rc<RefCell<WgpuBackend>>`.
+        crate::virtualizer::create(self, callbacks, overscan, virt_layout, a11y)
     }
 
     pub(crate) fn virtualizer_data_changed_impl(&mut self, node: &WgpuNode) {
-        // Deferred for the same reason as the initial fill (see
-        // `create_virtualizer`): the vocabulary's data effect calls this
-        // under `backend.borrow_mut()`, and the refill must invoke the
-        // framework callbacks with the backend unborrowed.
-        schedule_virtualizer_fill(node);
+        // Called under `backend.borrow_mut()`: the refill runs in the next
+        // frame's window pass, with the backend unborrowed.
+        crate::virtualizer::data_changed(node);
     }
 
     // -----------------------------------------------------------
@@ -2280,121 +2262,6 @@ pub(crate) fn global_self() -> Option<std::rc::Weak<RefCell<WgpuBackend>>> {
     WGPU_BACKEND_SELF.with(|s| s.borrow().clone())
 }
 
-/// Queue one deferred virtualizer (re)fill for `node` (deduped via the
-/// node's `fill_queued` flag — create + the handler's first data-effect
-/// fire both request one; a single refill serves both).
-///
-/// WHY deferred: `create_virtualizer` / `virtualizer_data_changed` run
-/// under `backend.borrow_mut()`, and the framework's
-/// `mount_item` / `release_item` callbacks realize/release rows through
-/// the same `Rc<RefCell<WgpuBackend>>` — invoking them synchronously is
-/// a re-entrant borrow panic ("RefCell already borrowed" from the
-/// vocabulary text handler). Deferring to a scheduled microtask runs
-/// the fill with the backend unborrowed, matching the deferral
-/// web/iOS/Android already perform. On the winit/headless hosts the
-/// microtask drains on the next event-loop turn; under the no-scheduler
-/// synchronous fallback (bare unit tests) it runs immediately.
-fn schedule_virtualizer_fill(node: &WgpuNode) {
-    {
-        let data = node.borrow();
-        let NodeKind::Virtualizer { fill_queued, .. } = &data.kind else {
-            return;
-        };
-        if fill_queued.replace(true) {
-            return;
-        }
-    }
-    let node = node.clone();
-    runtime_shared::scheduling::schedule_microtask(move || {
-        {
-            let data = node.borrow();
-            if let NodeKind::Virtualizer { fill_queued, .. } = &data.kind {
-                fill_queued.set(false);
-            }
-        }
-        let Some(rc) = global_self().and_then(|w| w.upgrade()) else {
-            return;
-        };
-        refill_virtualizer(&rc, &node);
-    });
-}
-
-/// Release every mounted row of `node`, then mount the current
-/// `item_count()` set — the fill body behind
-/// [`schedule_virtualizer_fill`]. The backend borrow is DROPPED around
-/// every framework callback (`release_item` frees the row scope, whose
-/// cleanups may call back into the backend, e.g. `on_node_unstyled`;
-/// `mount_item` realizes the row through the backend RefCell) and
-/// re-taken for each Taffy/tree mutation.
-///
-/// Release order per row: detach from
-/// Taffy, then `release` (frees the framework scope, which unregisters
-/// theme-cohort entries), then `drop_subtree` (removes the Taffy
-/// slot) — `drop_subtree` first would leave cohort entries pointing at
-/// freed slots ("invalid SlotMap key used" on the next `set_theme`).
-fn refill_virtualizer(rc: &Rc<RefCell<WgpuBackend>>, node: &WgpuNode) {
-    let (mount, release, count_fn, prev_ids) = {
-        let data = node.borrow();
-        let NodeKind::Virtualizer {
-            mount_item,
-            release_item,
-            item_count,
-            scope_ids,
-            ..
-        } = &data.kind
-        else {
-            return;
-        };
-        let snap = (
-            mount_item.clone(),
-            release_item.clone(),
-            item_count.clone(),
-            scope_ids.borrow().clone(),
-        );
-        snap
-    };
-    let parent_layout = node.borrow().layout;
-    let children: Vec<WgpuNode> = node.borrow_mut().children.drain(..).collect();
-    for (child, scope_id) in children.iter().zip(prev_ids.iter()) {
-        {
-            let mut b = rc.borrow_mut();
-            let child_layout = child.borrow().layout;
-            b.layout.remove_child(parent_layout, child_layout);
-        }
-        // Framework callback — backend unborrowed.
-        release(*scope_id);
-        {
-            let b = &mut *rc.borrow_mut();
-            drop_subtree(
-                &mut b.layout,
-                &b.text,
-                &mut b.animator,
-                &mut b.active_spinner_count,
-                &mut b.sticky_registry,
-                &mut b.scroll_view_layouts,
-                child,
-            );
-        }
-    }
-    // Mount the current set.
-    let new_count = count_fn();
-    let mut new_ids = Vec::with_capacity(new_count);
-    for i in 0..new_count {
-        // Framework callback — backend unborrowed.
-        let (child, scope_id) = mount(i);
-        let mut b = rc.borrow_mut();
-        let child_layout = child.borrow().layout;
-        b.layout.add_child(parent_layout, child_layout);
-        node.borrow_mut().children.push(child.clone());
-        b.roots.retain(|n| !Rc::ptr_eq(n, &child));
-        new_ids.push(scope_id);
-    }
-    if let NodeKind::Virtualizer { scope_ids, .. } = &node.borrow().kind {
-        *scope_ids.borrow_mut() = new_ids;
-    }
-    request_redraw();
-}
-
 /// Push a scalar animation property update to `node` through the
 /// installed global backend. Cross-platform animation subscribers
 /// call this when they detect a wgpu node handle. Same shape as
@@ -2553,7 +2420,7 @@ fn defaults_are_empty(r: &StyleRules) -> bool {
         && r.border_bottom_right_radius.is_none()
 }
 
-fn drop_subtree(
+pub(crate) fn drop_subtree(
     layout: &mut LayoutTree,
     text: &Rc<RefCell<TextStore>>,
     animator: &mut Animator,
@@ -2562,7 +2429,12 @@ fn drop_subtree(
     scroll_view_layouts: &mut crate::sticky::ScrollViewLayouts,
     node: &WgpuNode,
 ) {
-    let children: Vec<WgpuNode> = node.borrow().children.clone();
+    let mut children: Vec<WgpuNode> = node.borrow().children.clone();
+    // A list's spacer and filler cells are its own nodes, in its grid
+    // only while the window needs them: free them with it.
+    if let NodeKind::Virtualizer { state, .. } = &node.borrow().kind {
+        children.extend(state.borrow().grid_nodes());
+    }
     for child in &children {
         drop_subtree(
             layout,
@@ -3730,8 +3602,9 @@ mod virtualizer_z_order_tests {
     //! the host's reverse-paint-order hit-walks both see the row roots'
     //! effective z.
     //!
-    //! The rows are mounted by [`super::refill_virtualizer`] — the real
-    //! fill body the deferred `schedule_virtualizer_fill` microtask runs.
+    //! The rows are mounted by the renderer's window passes
+    //! (`crate::virtualizer::before_layout` / `after_layout`), driven here
+    //! by `Fixture::frame`.
     //! The node is built directly rather than through
     //! `create_virtualizer_impl` because lib unit tests run on the
     //! no-scheduler synchronous fallback, where the create-time fill
@@ -3768,6 +3641,8 @@ mod virtualizer_z_order_tests {
     struct Fixture {
         host: crate::Host,
         root: WgpuNode,
+        scroller: WgpuNode,
+        /// The scroller's content node: the rows' parent.
         virt: WgpuNode,
         /// Each row's `z_index`, read by `mount_item` — the item data.
         zs: Rc<RefCell<Vec<Option<i32>>>>,
@@ -3805,29 +3680,30 @@ mod virtualizer_z_order_tests {
             let zs = zs.clone();
             Rc::new(move || zs.borrow().len()) as Rc<dyn Fn() -> usize>
         };
-        let (root, virt) = {
+        let callbacks = runtime_shared::VirtualizerCallbacks {
+            item_count: count,
+            item_key: Rc::new(|i| i as u64),
+            item_size: Rc::new(|_| 40.0),
+            measure_sizes: false,
+            mount_item,
+            release_item,
+            set_measured_size: Rc::new(|_, _| {}),
+            on_scroll: None,
+            item_changed: None,
+        };
+        let (root, scroller, virt) = {
             let mut b = rc.borrow_mut();
             let mut root = b.create_view_impl(&Default::default());
             b.apply_style_impl(&root, &fill_style());
-            let virt = new_node(
-                NodeKind::Virtualizer {
-                    horizontal: false,
-                    mount_item,
-                    release_item,
-                    item_count: count,
-                    scope_ids: RefCell::new(Vec::new()),
-                    fill_queued: std::cell::Cell::new(false),
-                },
-                b.layout.new_node(),
-            );
-            b.apply_style_impl(&virt, &fill_style());
-            b.insert_impl(&mut root, virt.clone());
+            let scroller = b.create_virtualizer_impl(callbacks, 1.0, Default::default(), &Default::default());
+            b.apply_style_impl(&scroller, &fill_style());
+            b.insert_impl(&mut root, scroller.clone());
             b.finish_impl(root.clone());
-            (root, virt)
+            let virt = scroller.borrow().children[0].clone();
+            (root, scroller, virt)
         };
-        super::refill_virtualizer(&rc, &virt);
-        let f = Fixture { host, root, virt, zs, released };
-        f.relayout();
+        let f = Fixture { host, root, scroller, virt, zs, released };
+        f.frame();
         f
     }
 
@@ -3836,6 +3712,17 @@ mod virtualizer_z_order_tests {
             let mut b = self.host.backend().borrow_mut();
             let root_layout = self.root.borrow().layout;
             b.layout.compute(root_layout, 100.0, 100.0);
+        }
+
+        /// What the renderer does around its layout pass: mount the
+        /// window, lay out, read back until settled.
+        fn frame(&self) {
+            let rc = self.host.backend().clone();
+            crate::virtualizer::before_layout(&rc);
+            self.relayout();
+            while crate::virtualizer::after_layout(&rc) {
+                self.relayout();
+            }
         }
 
         fn row(&self, i: usize) -> WgpuNode {
@@ -3910,15 +3797,15 @@ mod virtualizer_z_order_tests {
         assert_eq!(f.hit_row(), 1);
 
         *f.zs.borrow_mut() = vec![None, None, Some(1)];
-        super::refill_virtualizer(f.host.backend(), &f.virt);
-        f.relayout();
+        crate::virtualizer::data_changed(&f.scroller);
+        f.frame();
         assert_eq!(f.released.borrow().len(), 3, "every old row released");
         assert_eq!(f.hit_row(), 2);
         assert_eq!(f.paint_order(), [0, 1, 2]);
 
         *f.zs.borrow_mut() = vec![Some(4), None, None];
-        super::refill_virtualizer(f.host.backend(), &f.virt);
-        f.relayout();
+        crate::virtualizer::data_changed(&f.scroller);
+        f.frame();
         assert_eq!(f.hit_row(), 0);
     }
 }

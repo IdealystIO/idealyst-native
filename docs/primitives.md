@@ -899,7 +899,7 @@ Three concepts to understand:
    *estimate*, backend measures the actual rendered size after
    mount and updates layout. Use `Measured` when content size
    depends on layout/wrap (e.g. text whose width depends on its
-   container). On web, a row above the viewport that is measured or
+   container). On web and wgpu, a row above the viewport that is measured or
    changes size, and rows inserted or removed above it, move the scroll
    offset with them, so what is in view stays put (see "Scroll position"
    in `runtime_shared::primitives::virtualizer`).
@@ -929,8 +929,8 @@ Short content sits at the bottom, next to the input, with no scroll
 range. The reader's own scrolling is never fought. Scroll coordinates
 stay start-relative; `on_at_end` (fired with the opening state, then on
 each change) and `VirtualizerHandle::is_at_end` / `scroll_to_end` are
-how code finds and reaches the end. Web, iOS, Android, macOS, Linux and
-Windows apply it; the gpu engine's list does not scroll yet. The rules
+how code finds and reaches the end. Every backend with a virtualizer
+applies it. The rules
 are in `runtime_shared::primitives::virtualizer` ("`ListAnchor::End`").
 
 This is one of the few primitives that *can't* be composed: every

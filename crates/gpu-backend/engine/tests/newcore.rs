@@ -862,23 +862,33 @@ fn stop_tears_down_without_panic_and_unhooks() {
 ///    run under `backend.borrow_mut()`, while `mount_item` realizes rows
 ///    through the same `Rc<RefCell<WgpuBackend>>` → "RefCell already
 ///    borrowed" abort (the vocabulary contract forbids the synchronous
-///    fill; the fill is deferred via `schedule_virtualizer_fill`).
-/// 2. **World entry** — the deferred fill invokes `mount_item` from a
-///    scheduler microtask, OUTSIDE `World::enter`; row realization is
+///    fill; rows mount from the frame's layout step instead).
+/// 2. **World entry** — the frame invokes `mount_item` OUTSIDE
+///    `World::enter`; row realization is
 ///    creation-side (row signals, Dyn text effects) and panics there
 ///    unless the caps wrapper enters the boot-stored world
 ///    (`enter_mounted_world` — the same gap every backend shared).
 ///
 /// Also covers the data-changed path: growing the count re-fills with
-/// the new rows, again via world-entered deferred callbacks.
+/// the new rows, again via world-entered callbacks. Rows mount from the
+/// frame's layout step (`render_wgpu::lay_out`), with the backend
+/// unborrowed and outside `World::enter`.
 #[test]
 fn regression_virtualizer_rows_realize_world_entered() {
     let count = Rc::new(Cell::new(3usize));
     let count_slot: Rc<Cell<Option<runtime_world::Signal<u32>>>> = Rc::new(Cell::new(None));
+    let backend = make_backend();
+    let frame = {
+        let backend = backend.clone();
+        move || {
+            render_wgpu::lay_out(&backend, [200.0, 200.0]);
+            drain();
+        }
+    };
     let app = {
         let count = count.clone();
         let count_slot = count_slot.clone();
-        boot(move || {
+        newcore::start(backend.clone(), |_| {}, move || {
             // A data signal the vocab handler's data effect subscribes
             // to, so bumping it re-runs `virtualizer_data_changed`.
             let rev = signal(0u32);
@@ -901,8 +911,8 @@ fn regression_virtualizer_rows_realize_world_entered() {
             .build()
         })
     };
-    // The deferred fill + the row texts' batched microtasks.
     drain();
+    frame();
     let root = root_of(&app);
     let texts = texts_of(&root);
     for row in ["row-0", "row-1", "row-2"] {
@@ -917,6 +927,7 @@ fn regression_virtualizer_rows_realize_world_entered() {
     count_slot.get().expect("build ran").update(|r| r + 1);
     app.world().flush();
     drain();
+    frame();
     let texts = texts_of(&root_of(&app));
     assert!(
         texts.iter().any(|t| t.contains("row-3")),

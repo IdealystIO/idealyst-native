@@ -11,6 +11,19 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **A GPU `flat_list` / `virtualizer` scrolls and is windowed** (`render-wgpu` minor,
+  `runtime-layout` minor). It mounted every row into a container that did not scroll; it is now
+  a scroll view over a grid of the rows near the viewport, with the same behaviour as the other
+  backends: `VirtualizerHandle` (`scroll_to_index`, `scroll_to`, `scroll_offset`,
+  `scroll_to_end`, `is_at_end`), `on_scroll`, `on_end_reached`, lanes and the horizontal axis,
+  `Known` sizes as row slots and `Measured` rows measured before the frame that shows them. The
+  first row in view keeps its place when rows above it change, as on web, and
+  `ListAnchor::End` (`on_at_end`, `on_start_reached`) applies. Rows mount from the frame's
+  layout step, now public as `render_wgpu::lay_out`, so a headless test runs it to mount rows
+  without a GPU. `WgpuBackend::layout_frame` reads a node's laid-out frame.
+  `LayoutTree::set_backend_size` sets a backend's size slot under the author's style. Row state
+  still does not survive a data change on this backend (a full refill).
+
 - **A web `flat_list` keeps what is in view where it is** (`backend-web` patch). A row above
   the viewport that is measured or changes size, and rows inserted or removed above it, now move
   the scroll offset by the same amount, so the first row in view stays put; the list's rows are

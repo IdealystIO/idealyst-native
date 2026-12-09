@@ -176,8 +176,7 @@ All of this is additive, so it ships as a minor:
 
 Each backend implements the five rules above, but with its own
 mechanism. Seven backends have a virtualizer: web, iOS, Android and
-macOS, plus Linux (GTK), Windows and wgpu. Six apply the anchor; wgpu
-cannot yet (see its row).
+macOS, plus Linux (GTK), Windows and wgpu. All seven apply the anchor.
 
 Every backend delivers the observers through `schedule_flush`, and none
 calls author code inside a toolkit callback: each defers them to a
@@ -193,7 +192,7 @@ recapture.
 | **Android** (`RecyclerView`) | `stackFromEnd` is not used: `GridLayoutManager` throws on it. Each of the three layout managers wraps `onLayoutChildren`: before it, a pinned list whose last row is not laid out asks for it with `scrollToPosition`; after it, a snapshot of the laid-out rows goes to Rust (`list_anchor_policy`), which answers with a shift (rule 4: the rows move to the end) and a scroll (`scrollVerticallyBy` inside the pass, the way `LinearLayoutManager` closes its own end gap), so no frame shows the uncorrected layout. Scroll listener events with a nonzero delta recapture. |
 | **Linux** (GTK, `Fixed` in `ScrolledWindow`) | A `PassAnchor` in the windowing pass, which knows every row's exact offset; restores go through the `Adjustment`. Rule 4 adds the pad to every row offset, so the `Fixed` exactly fills the viewport. GTK applies a new document size one allocation later, so a restore its old range clamps is owed to the next pass. |
 | **Windows** (painted `ScrollInfo`) | A `PassAnchor` in `resync`, after the offsets and before windowing; the restore sets the `ScrollInfo` offset and fires `on_scroll` as a reader's scroll would. Rule 4 offsets the row slots (`virtual_rows::offsets_of`), also in the layout pass that applies measured sizes. |
-| **wgpu** (one flow, every row mounted) | Not applied. The gpu virtualizer mounts every row into a container that does not scroll: it has no scroll offset, no handle and no edge observers, so there is nothing to anchor. `coverage.toml` lists `configure_virtualizer_anchor` as a gpu gap. Anchoring follows once the gpu virtualizer scrolls. |
+| **wgpu** (a `ScrollView` over a windowed grid) | The engine owns its rows' geometry, like Linux and Windows. The renderer's layout step (`render_wgpu::lay_out`) mounts the window, lays out, then reads back the viewport and the measured rows; around each change the `AnchorDriver` captures, the offset is restored, and the frame is laid out again before it is drawn, so rule 1 holds in the first painted frame. Rule 4 is a leading pad on the content grid. The reader's scrolls are sampled once per frame (`scroll_event`); geometry changes are `settled`. |
 
 ## Tests
 
@@ -247,6 +246,5 @@ recapture.
    with no separate knob. That is what every chat does, and what
    `column-reverse` and Android's `stackFromEnd` do natively. An app
    that wants short content at the top uses `Start` mode.
-2. Linux, Windows and wgpu are in scope (rule 7). Linux and Windows
-   apply the anchor; wgpu has no scrolling virtualizer to apply it to
-   (see "Mechanism per backend").
+2. Linux, Windows and wgpu are in scope (rule 7), and all three apply
+   the anchor (see "Mechanism per backend").

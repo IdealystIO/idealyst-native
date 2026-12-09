@@ -1458,6 +1458,48 @@ impl LayoutTree {
         let _ = self.tree.set_style(node.0, style);
     }
 
+    /// Write one size, `width` when `horizontal` and `height` otherwise,
+    /// as a backend layer, leaving every other field as it is: the slot a
+    /// virtualizer gives a row whose size the author stated
+    /// (`ItemSize::Known`). The author's own declaration of that size wins:
+    /// while their style declares it, this becomes the value the size
+    /// reverts to when the declaration goes away. `None` writes `auto`.
+    pub fn set_backend_size(&mut self, node: LayoutNode, horizontal: bool, size: Option<f32>) {
+        if self.contents.contains(&node.0) {
+            return;
+        }
+        let dim = size.map_or(Dimension::auto(), Dimension::length);
+        let bit = if horizontal { DECL_WIDTH } else { DECL_HEIGHT };
+        if let Some(d) = self.declared.get_mut(&node.0) {
+            if d.mask & bit != 0 {
+                if horizontal {
+                    d.seed.size.width = dim;
+                    d.auto.width = size.is_none();
+                } else {
+                    d.seed.size.height = dim;
+                    d.auto.height = size.is_none();
+                }
+                return;
+            }
+        }
+        // A stated size leaves the `auto_*` set as an author size does, so
+        // the root fill and the revert of a dropped declaration keep it.
+        let auto = if horizontal { &mut self.auto_width } else { &mut self.auto_height };
+        if size.is_some() {
+            auto.remove(&node.0);
+        } else {
+            auto.insert(node.0);
+        }
+        let Ok(existing) = self.tree.style(node.0) else { return };
+        let mut style = existing.clone();
+        let slot = if horizontal { &mut style.size.width } else { &mut style.size.height };
+        if *slot == dim {
+            return;
+        }
+        *slot = dim;
+        let _ = self.tree.set_style(node.0, style);
+    }
+
     /// Apply the node's COMPLETE author style — what a backend's
     /// `StyleOps::apply_style` receives: the resolved base, variants and
     /// active overlays in one `StyleRules`. Like [`Self::set_style`] it

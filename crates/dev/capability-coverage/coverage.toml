@@ -519,12 +519,6 @@ status = "gap"
 reason = "a press inside a combobox blurs its text input"
 
 [[allow]]
-method = "VirtualizerOps::configure_virtualizer_anchor"
-backends = ["gpu"]
-status = "gap"
-reason = "the gpu virtualizer mounts every row into a container that does not scroll, so ListAnchor::End, on_at_end and on_start_reached are inert"
-
-[[allow]]
 method = "IntrospectionOps::capture_screenshot"
 backends = ["gpu"]
 status = "gap"
@@ -703,12 +697,6 @@ status = "gap"
 reason = "robot scroll unsupported"
 
 [[allow]]
-method = "ScrollOps::observe_scroll_end"
-backends = ["gpu"]
-status = "gap"
-reason = "on_end_reached never fires (infinite scroll)"
-
-[[allow]]
 method = "SliderOps::update_slider_value"
 backends = ["windows"]
 status = "gap"
@@ -761,15 +749,3 @@ method = "TextOps::update_styled_text"
 backends = ["linux", "windows"]
 status = "gap"
 reason = "styled runs render as plain text"
-
-[[allow]]
-method = "VirtualizerOps::make_virtualizer_handle"
-backends = ["gpu"]
-status = "gap"
-reason = "scroll_to_index and other list refs are inert"
-
-[[allow]]
-method = "VirtualizerOps::release_virtualizer"
-backends = ["gpu"]
-status = "gap"
-reason = "queued platform events can reach freed row scopes"

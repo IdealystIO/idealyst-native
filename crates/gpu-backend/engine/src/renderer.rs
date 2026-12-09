@@ -18,6 +18,7 @@
 //! NDC mapping uses the logical viewport so geometry coordinates
 //! line up with hit-test coordinates.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 // Framework clock (wasm32-safe) — see `crate::time` for the rationale.
 use crate::time::Instant;
@@ -484,35 +485,8 @@ impl Renderer {
         // size absolute-positioned overlays against their
         // parent's containing block, which is the wrong
         // reference frame for a modal).
+        lay_out(host.backend(), viewport);
         let root = host.backend().borrow().root();
-        if let Some(root) = root.as_ref() {
-            let mut backend = host.backend().borrow_mut();
-            let root_layout = root.borrow().layout;
-            backend
-                .layout
-                .compute(root_layout, viewport[0], viewport[1]);
-            let overlays = collect_overlays(root);
-            for overlay in &overlays {
-                let id = overlay.borrow().layout;
-                backend.layout.compute(id, viewport[0], viewport[1]);
-            }
-            // Refresh cached natural-y values for every
-            // `Position::Sticky` child now that Taffy has settled
-            // on this frame's frames. Without this step, the
-            // walker reads stale natural-y values after a tree
-            // rebuild (branch swap, hot patch, screen push) and
-            // pins to the wrong place — most visibly when the
-            // user scrolls a freshly-mounted screen for the first
-            // time. Mirrors iOS's `refresh_layout_positions`
-            // call at the end of its layout pass. Cheap; the
-            // sticky registry is tiny by construction.
-            let backend_ref: &mut crate::WgpuBackend = &mut backend;
-            crate::sticky::refresh_layout_positions(
-                &mut backend_ref.sticky_registry,
-                &backend_ref.layout,
-            );
-            backend_ref.shape_text_to_layout();
-        }
 
         // Hold the immutable borrows for the rest of the frame.
         // The text store is its own `Rc<RefCell<>>` so text
@@ -4111,6 +4085,71 @@ mod target_format_tests {
         assert_eq!(target_format(&[F::Rgba8Unorm, F::Rgba8UnormSrgb]), Some(F::Rgba8Unorm));
         assert_eq!(target_format(&[F::Bgra8UnormSrgb]), Some(F::Bgra8UnormSrgb));
         assert_eq!(target_format(&[]), None);
+    }
+}
+
+/// The most extra layout passes one frame runs for its virtualizers: a
+/// measured row changes the window, the new rows are measured, and that
+/// settles; a list that is still moving after this many finishes on the
+/// next frame.
+const VIRTUALIZER_LAYOUT_PASSES: usize = 4;
+
+/// Lay out the mounted tree for one frame against the logical
+/// `viewport`, as [`Renderer::render`] does before it draws: no GPU
+/// needed, so a test can run a frame's layout on its own.
+///
+/// Virtualizers mount the rows near their viewport before layout and read
+/// the result back after it; a change (a row measured, a re-window) is
+/// laid out again before anything is drawn, so no row is painted at its
+/// estimate. The passes converge: one changes nothing once sizes and the
+/// window are stable. Then the scroll-end watchers are sampled.
+///
+/// Call with `backend` unborrowed: rows mount and author callbacks run
+/// from here.
+pub fn lay_out(backend: &Rc<RefCell<crate::WgpuBackend>>, viewport: [f32; 2]) {
+    crate::virtualizer::before_layout(backend);
+    layout_pass(backend, viewport);
+    for _ in 0..VIRTUALIZER_LAYOUT_PASSES {
+        if !crate::virtualizer::after_layout(backend) {
+            break;
+        }
+        layout_pass(backend, viewport);
+    }
+    crate::scroll_end::sample(backend);
+}
+
+/// Lay out the tree against the logical viewport: the root, then every
+/// overlay subtree against the full viewport, then the sticky positions
+/// and text shaping that read the result.
+fn layout_pass(rc: &Rc<RefCell<crate::WgpuBackend>>, viewport: [f32; 2]) {
+    let root = rc.borrow().root();
+    if let Some(root) = root.as_ref() {
+        let mut backend = rc.borrow_mut();
+        let root_layout = root.borrow().layout;
+        backend
+            .layout
+            .compute(root_layout, viewport[0], viewport[1]);
+        let overlays = collect_overlays(root);
+        for overlay in &overlays {
+            let id = overlay.borrow().layout;
+            backend.layout.compute(id, viewport[0], viewport[1]);
+        }
+        // Refresh cached natural-y values for every
+        // `Position::Sticky` child now that Taffy has settled
+        // on this frame's frames. Without this step, the
+        // walker reads stale natural-y values after a tree
+        // rebuild (branch swap, hot patch, screen push) and
+        // pins to the wrong place — most visibly when the
+        // user scrolls a freshly-mounted screen for the first
+        // time. Mirrors iOS's `refresh_layout_positions`
+        // call at the end of its layout pass. Cheap; the
+        // sticky registry is tiny by construction.
+        let backend_ref: &mut crate::WgpuBackend = &mut backend;
+        crate::sticky::refresh_layout_positions(
+            &mut backend_ref.sticky_registry,
+            &backend_ref.layout,
+        );
+        backend_ref.shape_text_to_layout();
     }
 }
 

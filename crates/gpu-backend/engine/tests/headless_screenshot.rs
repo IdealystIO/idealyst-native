@@ -598,8 +598,9 @@ fn virtualizer_row_z_index_paints_row_over_neighbouring_rows() {
         app.world().flush();
         runtime_shared::scheduling::drain_buffered_microtasks();
     };
-    assert_eq!(virtualizer_rows(&shot).len(), 3, "rows mounted");
+    // Rows mount from the frame: the first capture lays them out.
     assert_eq!(top_row(&mut shot), "red", "the raised first row paints over later rows");
+    assert_eq!(virtualizer_rows(&shot).len(), 3, "rows mounted");
 
     lift.set(Some(2));
     settle();

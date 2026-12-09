@@ -51,11 +51,13 @@ mod painter;
 pub mod pipeline;
 mod renderer;
 mod scheduler;
+mod scroll_end;
 mod sticky;
 mod style_convert;
 pub mod text;
 pub mod text_draw;
 pub mod time;
+mod virtualizer;
 pub mod widgets;
 
 /// Headless offscreen screenshot rendering (no window). Gated behind
@@ -105,5 +107,5 @@ pub use node::{NodeData, NodeKind};
 pub use painter::{
     ButtonPressVisual, NavigatorHeaderAction, NavigatorHeaderChrome, NavigatorHeaderHit, Painter,
 };
-pub use renderer::{paint_icon, target_format, Renderer};
+pub use renderer::{lay_out, paint_icon, target_format, Renderer};
 pub use scheduler::{install_redraw_hook, request_redraw};

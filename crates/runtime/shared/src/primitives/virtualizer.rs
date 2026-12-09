@@ -60,7 +60,7 @@
 //! and iOS apply it as one `performBatchUpdates`, built by
 //! [`super::virtualizer_diff::diff_keys`], and reload when the diff is
 //! unusable: no prior load, repeated keys, no survivor, too many ops).
-//! GTK and the wgpu engine rebuild every visible row on each data
+//! GTK and the wgpu engine remount every visible row on each data
 //! change (full refill): content is always fresh, but row
 //! state never survives a data change there, even for unchanged items.
 //! That is a known divergence, not a contract — don't rely on either side
@@ -83,26 +83,25 @@
 //!
 //! # Scroll position across size and data changes
 //!
-//! On web the list keeps what is in view where it is: when a row above
-//! the viewport is measured or changes size, or rows are inserted or
-//! removed above it, the scroll offset moves by the same amount, so the
+//! On web and the wgpu engine the list keeps what is in view where it is:
+//! when a row above the viewport is measured or changes size, or rows are
+//! inserted or removed above it, the scroll offset moves by the same amount, so the
 //! first row in view stays at the same place on screen (a list at its end
 //! stays at its end when rows above it change). Content added below, or a
 //! row in view that grows, still pushes what follows it. A `Measured` row
 //! is measured and placed before the frame that shows it paints, after
 //! `scroll_to_index` too, so it is not painted at its estimate (content
 //! that arrives later, such as an image loading, is measured when it
-//! arrives). In this default `ListAnchor::Start` mode the other backends
+//! arrives). In this default `ListAnchor::Start` mode the native backends
 //! are not yet held to this: their scroll offset across these changes is
 //! whatever their toolkit does.
 //!
 //! ## `ListAnchor::End`: chat lists
 //!
 //! An end-anchored list keeps its end still instead, with the same rules on
-//! every backend that applies it (web, iOS, Android, macOS, Linux, Windows;
-//! the gpu virtualizer does not scroll yet). They run on every geometry
-//! change (data, a measured or resized row, a viewport resize), never on the
-//! reader's own scrolls:
+//! every backend (web, iOS, Android, macOS, Linux, Windows and the wgpu
+//! engine). They run on every geometry change (data, a measured or resized
+//! row, a viewport resize), never on the reader's own scrolls:
 //!
 //! 1. It opens at its end, in the first painted frame.
 //! 2. A reader within [`AT_END_TOLERANCE`](super::virtualizer_anchor::AT_END_TOLERANCE)
@@ -158,9 +157,7 @@ pub struct ItemDiff {
 pub enum ItemSize {
     /// Author tells us the exact size. Backend never measures. The size
     /// is the row's slot: a row root that leaves its main-axis size `auto`
-    /// fills it, and one that sets its own keeps that. The GPU engine mounts
-    /// every row into one flow, with no slots, so its rows take their
-    /// content's size.
+    /// fills it, and one that sets its own keeps that.
     Known(Rc<dyn Fn(usize) -> f32>),
     /// Author provides an estimate; backend measures on mount and
     /// updates. Use this when items have data-driven content

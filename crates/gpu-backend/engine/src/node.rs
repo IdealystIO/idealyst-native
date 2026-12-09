@@ -433,34 +433,11 @@ pub enum NodeKind {
         /// where it was painted, not at the portal's in-flow position.
         origin: std::cell::Cell<(f32, f32)>,
     },
-    /// Virtualizer container. The simulator mounts every item
-    /// (no actual windowing) — fine for the moderate list sizes a
-    /// smoke preview uses. The fill is DEFERRED to a scheduled
-    /// microtask (`schedule_virtualizer_fill`), never run inside
-    /// `create_virtualizer` / `virtualizer_data_changed`: the
-    /// vocabulary contract requires `mount_item`/`release_item` to be
-    /// invoked with the backend UNBORROWED (they realize/release rows
-    /// through the shared `Rc<RefCell<WgpuBackend>>`), and both entry
-    /// points are called under `backend.borrow_mut()`.
+    /// A virtualizer's content: the grid inside its `ScrollView` whose
+    /// children are the mounted rows (`crate::virtualizer`).
     Virtualizer {
         horizontal: bool,
-        /// `mount_item(idx) -> (node, scope_id)`. Kept so
-        /// `virtualizer_data_changed` can re-mount items when
-        /// the data signal updates.
-        mount_item: Rc<dyn Fn(usize) -> (WgpuNode, u64)>,
-        /// `release_item(scope_id)`. Called for every removed
-        /// item during the rebuild — drops the framework scope.
-        release_item: Rc<dyn Fn(u64)>,
-        /// `item_count()` — fresh at-call value so rebuilds
-        /// don't see stale snapshots.
-        item_count: Rc<dyn Fn() -> usize>,
-        /// Scope ids for currently-mounted items, in insertion
-        /// order. Parallel to `NodeData.children`.
-        scope_ids: std::cell::RefCell<Vec<u64>>,
-        /// Dedup flag for the deferred fill: one queued refill at a
-        /// time (create + the handler's first data-effect fire both
-        /// request one — a single refill serves both).
-        fill_queued: std::cell::Cell<bool>,
+        state: Rc<RefCell<crate::virtualizer::VirtState>>,
     },
     /// Stack-based navigator. Not constructed by any current mount
     /// path (the navigator variants are dormant substrate — see

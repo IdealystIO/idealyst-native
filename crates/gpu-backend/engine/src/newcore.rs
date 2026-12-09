@@ -1153,6 +1153,21 @@ impl caps::ScrollOps for WgpuBackend {
         });
         WgpuBackend::create_scroll_view_impl(self, axis, on_scroll, a11y)
     }
+
+    fn observe_scroll_end(
+        &mut self,
+        node: &Self::Node,
+        horizontal: bool,
+        threshold: f32,
+        on_end: Rc<dyn Fn()>,
+    ) {
+        // Dispatch-site glue, as `on_scroll`'s.
+        let on_end: Rc<dyn Fn()> = Rc::new(move || {
+            on_end();
+            schedule_flush();
+        });
+        crate::scroll_end::observe(self, node, horizontal, threshold, on_end);
+    }
 }
 
 impl caps::SafeAreaOps for WgpuBackend {
@@ -1246,6 +1261,40 @@ impl caps::VirtualizerOps for WgpuBackend {
 
     fn virtualizer_data_changed(&mut self, node: &Self::Node) {
         WgpuBackend::virtualizer_data_changed_impl(self, node)
+    }
+
+    fn configure_virtualizer_anchor(
+        &mut self,
+        node: &Self::Node,
+        anchor: primitives::virtualizer_anchor::VirtualizerAnchor,
+    ) {
+        // Dispatch-site glue: the edge callbacks are author code run from
+        // the frame passes; stage, then flush.
+        let mut anchor = anchor;
+        anchor.on_start_reached = anchor.on_start_reached.map(|f| -> Rc<dyn Fn()> {
+            Rc::new(move || {
+                f();
+                schedule_flush();
+            })
+        });
+        anchor.on_at_end = anchor.on_at_end.map(|f| -> Rc<dyn Fn(bool)> {
+            Rc::new(move |at| {
+                f(at);
+                schedule_flush();
+            })
+        });
+        crate::virtualizer::configure_anchor(node, anchor);
+    }
+
+    fn release_virtualizer(&mut self, node: &Self::Node) {
+        crate::virtualizer::release(node);
+    }
+
+    fn make_virtualizer_handle(&self, node: &Self::Node) -> primitives::virtualizer::VirtualizerHandle {
+        primitives::virtualizer::VirtualizerHandle::new(
+            Rc::new(node.clone()),
+            &crate::virtualizer::WGPU_VIRTUALIZER_OPS,
+        )
     }
 }
 
