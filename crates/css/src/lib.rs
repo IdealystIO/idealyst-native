@@ -165,10 +165,43 @@ pub const HSCROLL_CONTENT_RESET: &str = ":where([data-ihx] > *, \
 /// `scroll_view` that scrolls along X.
 pub const HSCROLL_MARKER_ATTR: &str = "data-ihx";
 
+/// `touch-action: manipulation` on every element: a touch browser does not
+/// wait for, or act on, a double tap, so two quick presses on a button are
+/// two presses, as on native. iOS Safari ignores `user-scalable=no` and
+/// zooms the page on a double tap anywhere `touch-action` is `auto`.
+///
+/// On every element rather than the root alone: the browser takes the
+/// allowed touch behaviours from the touched element and its ancestors only
+/// up to the nearest scroll container, and an app scrolls inside its own
+/// `scroll_view`s, so a value on `html` never reaches a button inside one.
+/// `manipulation` still allows panning (scroll views scroll) and pinch zoom
+/// (the user can zoom). Zero specificity, and the `touch-action: none` the
+/// web backend writes inline on a node with a touch handler (drag, pan,
+/// pinch gestures) beats it.
+pub const TOUCH_ACTION_RESET: &str = ":where(*) { touch-action: manipulation; }";
+
+/// The document fills the visible viewport: `100dvh`, which follows a phone
+/// browser's toolbars as they show and hide, with `100%` first as the
+/// fallback a browser without dynamic viewport units keeps (it drops the
+/// declaration it can't parse).
+///
+/// `height: 100%` on `html` alone resolves to the large viewport in iOS
+/// Safari, the height with its toolbars collapsed. An app scrolls inside its
+/// own `scroll_view`, so the document never scrolls and the toolbars never
+/// collapse: the bottom of every screen sat under the toolbar. The mount
+/// (`#app`, `height: 100%` in the index.html) resolves against `body`, so it
+/// follows.
+///
+/// Plain `html, body` (specificity 0,0,1), not `:where`: the web backend's
+/// sheet is appended to `<head>` after the page's own `<style>`, so this
+/// replaces the `height: 100%` an app's index.html sets for the same
+/// elements. Web and SSR only (a native backend has no document).
+pub const ROOT_VIEWPORT_RESET: &str = "html, body { height: 100%; height: 100dvh; }";
+
 /// The full base reset stylesheet ([`BOX_SIZING_RESET`] + [`BUTTON_RESET`]
 /// + [`FORM_FONT_RESET`] + [`IMG_FIT_RESET`] +
 /// [`DEFAULT_TEXT_COLOR_RESET`] + [`VIEW_FLEX_RESET`] + [`PRE_MARGIN_RESET`] +
-/// [`HSCROLL_CONTENT_RESET`]).
+/// [`HSCROLL_CONTENT_RESET`] + [`TOUCH_ACTION_RESET`]).
 /// The SSR backend emits this
 /// once in `<head>`; the web backend inserts the rules at low sheet indices.
 ///
@@ -183,7 +216,7 @@ pub const HSCROLL_MARKER_ATTR: &str = "data-ihx";
 /// default text color, names the token every backend already defaults to
 /// and falls back to a concrete color when that token isn't installed.
 pub fn base_reset_css() -> String {
-    format!("{BOX_SIZING_RESET}{BUTTON_RESET}{FORM_FONT_RESET}{IMG_FIT_RESET}{DEFAULT_TEXT_COLOR_RESET}{VIEW_FLEX_RESET}{PRE_MARGIN_RESET}{HSCROLL_CONTENT_RESET}")
+    format!("{BOX_SIZING_RESET}{BUTTON_RESET}{FORM_FONT_RESET}{IMG_FIT_RESET}{DEFAULT_TEXT_COLOR_RESET}{VIEW_FLEX_RESET}{PRE_MARGIN_RESET}{HSCROLL_CONTENT_RESET}{TOUCH_ACTION_RESET}")
 }
 
 /// Default inline style for a `Link` primitive's `<a>`: strip the
@@ -2417,6 +2450,21 @@ mod tests {
     #[test]
     fn regression_base_reset_zeroes_the_pre_margin() {
         assert!(base_reset_css().contains(":where(pre) { margin: 0; }"));
+    }
+
+    #[test]
+    fn regression_ios_double_tap_zoom_base_reset_sets_touch_action_manipulation() {
+        assert!(base_reset_css().contains(":where(*) { touch-action: manipulation; }"));
+    }
+
+    #[test]
+    fn regression_ios_toolbar_clip_root_fills_dynamic_viewport_with_fallback() {
+        // `100%` must come first: a browser without `dvh` drops the second
+        // declaration and keeps the first.
+        let pct = ROOT_VIEWPORT_RESET.find("height: 100%").expect("100% fallback");
+        let dvh = ROOT_VIEWPORT_RESET.find("height: 100dvh").expect("100dvh");
+        assert!(pct < dvh);
+        assert!(ROOT_VIEWPORT_RESET.starts_with("html, body {"));
     }
 
     #[test]

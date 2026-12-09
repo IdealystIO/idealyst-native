@@ -106,6 +106,20 @@ the browser only through chrono's `wasmbind` feature, which links
 through `datetime`. The datetime README has the replacement for each
 call.
 
+## Phone browser defaults
+
+The web backend owns the document defaults a phone browser needs, so an
+app's `index.html` doesn't have to. It installs them in its own sheet
+(`css::TOUCH_ACTION_RESET`, `css::ROOT_VIEWPORT_RESET`), after the page's
+`<style>`; the SSR shell and the default and scaffolded `index.html` carry
+the same rules for the first paint.
+
+| Default | Why | Rule |
+| --- | --- | --- |
+| The document fills the visible viewport | `height: 100%` is the large viewport in iOS Safari. An app scrolls inside its own `scroll_view`, so the document never scrolls, the toolbar never collapses, and it covered the bottom of every screen. | `html, body { height: 100%; height: 100dvh; }`. The mount (`#app`, `height: 100%`) follows `body`. |
+| Two quick presses are two presses | iOS ignores `user-scalable=no` and zooms the page on a double tap. | `:where(*) { touch-action: manipulation; }`: panning and pinch zoom stay on. A node with a touch handler keeps its inline `touch-action: none`. |
+| A focused field doesn't zoom the page | iOS Safari zooms when an input under 16px takes focus. | Not a CSS rule: the viewport meta in the default and scaffolded `index.html` carries `maximum-scale=1`, which iOS honours for that zoom while still letting the user pinch. An app with its own `index.html` writes `<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />`. Input font sizes are untouched. |
+
 ## Text input
 
 | Capability | Needed by | Framework API | Web | Native | Status |

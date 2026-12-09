@@ -7077,3 +7077,59 @@ fn regression_683_web_observer_taking_the_release_cancels_the_rows_tap() {
     assert_eq!(r.row_taps.get(), 0, "a recognized hold must not tap the row");
     assert_eq!(*r.child_heard.borrow(), [TouchPhase::Began, TouchPhase::Ended]);
 }
+
+/// REGRESSION TEST (#1983, iOS Safari double-tap zoom): two quick presses on
+/// a button zoomed the page, because `touch-action` was `auto` on every
+/// element. A pressable, and a plain view beside it, now compute
+/// `manipulation` (pan and pinch stay on, double-tap zoom is off), and a node
+/// with a touch handler keeps the inline `none` its gestures need.
+#[wasm_bindgen_test]
+fn regression_ios_double_tap_zoom_pressables_get_touch_action_manipulation() {
+    use std::rc::Rc;
+    install_mount();
+    let mut backend = WebBackend::new("#app");
+    let win = web_glue::dom::window().unwrap();
+    let touch_action = |node: &web_glue::dom::Node| {
+        let el: &web_glue::dom::Element = node.dyn_ref().unwrap();
+        win.get_computed_style(el).unwrap().unwrap().get_property_value("touch-action").unwrap()
+    };
+
+    let pressable = backend.create_pressable_impl(Rc::new(|| {}), &Default::default());
+    let view = backend.create_view_impl(&Default::default());
+    let gesture = backend.create_view_impl(&Default::default());
+    for n in [&pressable, &view, &gesture] {
+        backend.mount.append_child(n).unwrap();
+    }
+    backend.install_touch_handler_impl(&gesture, Rc::new(|_| runtime_shared::TouchResponse::CONSUMED));
+
+    assert_eq!(touch_action(&pressable), "manipulation");
+    assert_eq!(touch_action(&view), "manipulation");
+    assert_eq!(touch_action(&gesture), "none", "a touch handler's inline none must win over the reset");
+    for n in [&pressable, &view, &gesture] {
+        n.dyn_ref::<web_glue::dom::Element>().unwrap().remove();
+    }
+}
+
+/// REGRESSION TEST (#1983, bottom clipped under iOS Safari's toolbar): the
+/// document filled `height: 100%`, the large viewport, so the toolbar covered
+/// the bottom of every screen. The backend's sheet now sizes html and body to
+/// `100dvh` (a browser with dynamic viewport units keeps it over the `100%`
+/// fallback), and the document element computes to the visible viewport.
+#[wasm_bindgen_test]
+fn regression_ios_toolbar_clip_root_fills_dynamic_viewport() {
+    install_mount();
+    let mut backend = WebBackend::new("#app");
+    let rules = backend.sheet().css_rules().expect("css_rules");
+    let root = (0..rules.length())
+        .filter_map(|i| rules.get(i))
+        .filter_map(|r| r.dyn_into::<web_glue::dom::CssStyleRule>().ok())
+        .find(|r| r.selector_text() == "html, body")
+        .expect("the root viewport rule is in the backend's sheet");
+    assert_eq!(root.style().get_property_value("height").unwrap(), "100dvh");
+
+    let win = web_glue::dom::window().unwrap();
+    let html = win.document().unwrap().document_element().unwrap();
+    let height = win.get_computed_style(&html).unwrap().unwrap().get_property_value("height").unwrap();
+    let inner = win.inner_height().unwrap().as_f64().unwrap();
+    assert_eq!(height, format!("{inner}px"), "html fills the visible viewport");
+}

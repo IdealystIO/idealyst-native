@@ -1707,11 +1707,18 @@ pub fn default_index_html(title: &str, lib_name: &str) -> String {
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
+    <!-- maximum-scale=1: iOS Safari zooms the page when a field under 16px
+         takes focus, and honours this for that zoom while still letting
+         the user pinch. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
     <base href="/" />
     <title>{title}</title>
     <style>
       html, body, #app {{ height: 100%; margin: 0; }}
+      /* Fill the visible viewport, which follows a phone browser's toolbars;
+         `100%` alone is the large viewport, under iOS Safari's toolbar. The
+         web backend installs the same rule at boot. */
+      html, body {{ height: 100dvh; }}
       /* The platform UI font, as the native backends use for text with no
          font set. Without it an app with no theme font renders in the
          browser's serif default on the web alone. */
@@ -5248,6 +5255,22 @@ mod regression_tests {
     fn regression_default_index_sets_the_platform_ui_font() {
         let html = default_index_html("My App", "my_app");
         assert!(html.contains("font-family: system-ui"), "got:\n{html}");
+    }
+
+    /// Regression: the page filled `height: 100%`, the large viewport in
+    /// iOS Safari, so its toolbar covered the bottom of the first paint.
+    #[test]
+    fn regression_default_index_fills_dynamic_viewport() {
+        let html = default_index_html("My App", "my_app");
+        assert!(html.contains("html, body { height: 100dvh; }"), "got:\n{html}");
+    }
+
+    /// Regression: iOS Safari zoomed the page when a field under 16px
+    /// took focus; `maximum-scale=1` stops that zoom.
+    #[test]
+    fn regression_default_index_stops_ios_focus_zoom() {
+        let html = default_index_html("My App", "my_app");
+        assert!(html.contains("maximum-scale=1"), "got:\n{html}");
     }
 
     #[test]

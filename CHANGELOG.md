@@ -11,6 +11,22 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **A web app fills the visible viewport and ignores double taps** (`css` minor, `backend-web`
+  minor, `backend-ssr` minor, `build-web` patch, `idealyst-cli` patch). Two phone-browser
+  defaults the web backend now owns, seen in iOS Safari. `html, body` are `100dvh` tall (with
+  a `100%` fallback): `100%` is the large viewport there, and since an app scrolls inside its
+  own `scroll_view` the toolbar never collapses, so it covered the bottom of every screen. And
+  every element gets `touch-action: manipulation` (zero specificity): iOS ignores
+  `user-scalable=no` and zoomed the page when a button was pressed twice quickly. Panning and
+  pinch zoom are unchanged, and a node with a touch handler keeps its `touch-action: none`.
+  The backend installs both rules in its own sheet, after the page's `<style>`, so an app's
+  own `index.html` `height: 100%` is replaced; the SSR shell and the default and scaffolded
+  `index.html` carry the same rules for the first paint (the SSR mount is `height: 100%`, no
+  longer `100vh`). The default and scaffolded `index.html` viewport meta also carries
+  `maximum-scale=1`, so iOS no longer zooms the page when a field under 16px takes focus (the
+  user can still pinch). Upgrading: drop an app-wide `100dvh` or `touch-action` workaround,
+  and add `maximum-scale=1` to the viewport meta of your own `index.html`.
+
 - **A sized scroll viewport keeps its size on native** (`runtime-layout` major). A
   `flat_list`, virtual grid or vertical `scroll_view` given a `height` (a horizontal list: a
   `width`) is that size on iOS, macOS, Android, Linux, Windows and wgpu, as it already was on

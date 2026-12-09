@@ -160,10 +160,10 @@ impl WebBackend {
             head.append_child(&elem).expect("append style to head");
             self.style_element = Some(elem);
 
-            // Seed the resets at indices 0–7. We never delete or
+            // Seed the resets at indices 0–11. We never delete or
             // shift these, so the rule recycler in `insert_rule`
             // doesn't need to know about them — it appends or
-            // recycles at index ≥ 8.
+            // recycles at index ≥ 12.
             let sheet = self
                 .style_element
                 .as_ref()
@@ -259,10 +259,22 @@ impl WebBackend {
 
             // Index 9 — a portal root's base `z-index`, below any `z_index`
             // its style sets. See `css::PORTAL_ROOT_RESET`. Web-only.
-            // These ten fixed resets occupy indices 0–9; author rules
-            // append at sheet length (index 10+) or recycle deleted author
-            // slots, so these indices never collide.
             let _ = sheet.insert_rule_with_index(css::PORTAL_ROOT_RESET, 9);
+
+            // Index 10 — `touch-action: manipulation` everywhere, so a
+            // phone browser never turns two quick presses into a
+            // double-tap zoom. See `css::TOUCH_ACTION_RESET`.
+            let _ = sheet.insert_rule_with_index(css::TOUCH_ACTION_RESET, 10);
+
+            // Index 11 — the document fills the visible viewport
+            // (`100dvh`), not the large one, so a phone browser's toolbar
+            // never covers the bottom of the app. See
+            // `css::ROOT_VIEWPORT_RESET`.
+            //
+            // These twelve fixed resets occupy indices 0–11; author rules
+            // append at sheet length (index 12+) or recycle deleted author
+            // slots, so these indices never collide.
+            let _ = sheet.insert_rule_with_index(css::ROOT_VIEWPORT_RESET, 11);
         }
         self.style_element.as_ref().unwrap().clone()
     }

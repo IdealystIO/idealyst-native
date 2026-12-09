@@ -924,13 +924,18 @@ pub fn render_document(
         }
         doc.push('>');
     }
-    // Baseline so a navigator app-shell works: no body margin, and the
-    // mount is a fixed-viewport-height flex column. The navigator's body
-    // is a ScrollView, so content scrolls inside it (sidebar stays put)
-    // rather than the whole page scrolling.
+    // Baseline so a navigator app-shell works: no body margin, the
+    // document fills the visible viewport (`css::ROOT_VIEWPORT_RESET`,
+    // the rule the live web backend installs too), and the mount is a
+    // flex column as tall as `body`. The navigator's body is a
+    // ScrollView, so content scrolls inside it (sidebar stays put)
+    // rather than the whole page scrolling. Not `100vh` on the mount:
+    // that is the large viewport, which a phone browser's toolbar
+    // overlaps.
+    doc.push_str("<style>html,body{margin:0}");
+    doc.push_str(css::ROOT_VIEWPORT_RESET);
     doc.push_str(
-        "<style>html,body{margin:0;height:100%}\
-         #app{display:flex;flex-direction:column;height:100vh}\
+        "#app{display:flex;flex-direction:column;height:100%}\
          #app>*{flex:1;min-height:0}</style>",
     );
     // Stylesheets the render registered (navigator layout, etc.) — the
@@ -1704,6 +1709,23 @@ mod tests {
         let doc = render_document(&page, None, None, None);
         assert!(doc.contains(r#"<div id="app" data-ssr-viewport="1280x800"><div>hi</div></div>"#));
         assert!(!doc.contains("<script"), "no bundle => no script, got: {doc}");
+    }
+
+    /// The SSR shell fills the visible viewport, as the live web backend
+    /// does: `100dvh` (with a `100%` fallback) on html/body and the mount
+    /// at `100%` of body. A `100vh` mount is the large viewport, so iOS
+    /// Safari's toolbar covered the bottom of the first paint.
+    #[test]
+    fn regression_ios_toolbar_clip_ssr_shell_fills_dynamic_viewport() {
+        let page = RenderedPage {
+            html: String::new(),
+            metadata: Default::default(),
+            head_css: String::new(),
+        };
+        let doc = render_document(&page, None, None, None);
+        assert!(doc.contains(css::ROOT_VIEWPORT_RESET), "got: {doc}");
+        assert!(!doc.contains("100vh"), "mount must not use the large viewport: {doc}");
+        assert!(doc.contains("#app{display:flex;flex-direction:column;height:100%}"));
     }
 
     /// `font_src_urls` extracts ONLY `@font-face` `src:url(…)` — never a
