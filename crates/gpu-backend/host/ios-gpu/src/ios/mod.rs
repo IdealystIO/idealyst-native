@@ -27,6 +27,7 @@ use render_wgpu::{install_redraw_hook, Host, Painter, Renderer, WgpuBackend};
 use runtime_shared::app_state::{report, AppStateChange, PointerKind};
 
 use host_phone_policy::frame_policy::{FramePacer, Tick};
+use host_phone_policy::ime_raise_policy::{ImeRaise, KeyboardAction};
 use host_phone_policy::key_input_policy;
 use host_phone_policy::keyboard_policy::{self, KeyboardMailbox};
 use host_phone_policy::touch_ids_policy::TouchIds;
@@ -71,8 +72,9 @@ struct Shell {
     pacer: FramePacer,
     /// False while the app is in the background.
     active: bool,
-    /// The view is first responder (the software keyboard is up).
-    keyboard_up: bool,
+    /// When to raise and lower the keyboard: input focus, and presses on
+    /// the focused input.
+    ime: ImeRaise,
     link: Option<Retained<NSObject>>,
 }
 
@@ -94,7 +96,7 @@ impl GpuApp {
             let center: *mut AnyObject = msg_send![objc2::class!(NSNotificationCenter), defaultCenter];
             let _: () = msg_send![center, removeObserver: &*shell.view];
         }
-        if shell.keyboard_up {
+        if shell.ime.wanted() {
             let _: bool = unsafe { msg_send![&shell.view, resignFirstResponder] };
         }
         unsafe { shell.view.removeFromSuperview() };
@@ -180,7 +182,7 @@ where
             touches: TouchIds::new(),
             pacer: FramePacer::default(),
             active: true,
-            keyboard_up: false,
+            ime: ImeRaise::default(),
             link: None,
         })
     });
@@ -513,24 +515,25 @@ fn draw_frame(shell: &mut Shell) -> bool {
     shell.host.tick()
 }
 
-/// Bring the software keyboard up while a text input has focus, and
-/// down when it loses it. Runs outside the shell borrow: becoming or
-/// resigning first responder posts keyboard notifications synchronously.
+/// Bring the software keyboard up when a text input gains focus or the
+/// focused input is pressed, and down when no input has focus
+/// ([`ImeRaise`]). A press matters after the user closed the keyboard
+/// (the iPad's hide key resigns the view while the input keeps its focus):
+/// becoming first responder again brings it back, and is a no-op while the
+/// view still is. Runs outside the shell borrow: becoming or resigning
+/// first responder posts keyboard notifications synchronously.
 fn sync_keyboard() {
     let change = with_shell(|shell| {
-        let want = shell.active && shell.host.focused_input_layout().is_some();
-        (want != shell.keyboard_up).then(|| {
-            shell.keyboard_up = want;
-            (shell.view.clone(), want)
-        })
+        let focused = shell.active && shell.host.focused_input_layout().is_some();
+        let action = shell.ime.sync(focused, shell.host.input_press_count());
+        (action != KeyboardAction::None).then(|| (shell.view.clone(), action))
     })
     .flatten();
-    if let Some((view, up)) = change {
+    if let Some((view, action)) = change {
         let _: bool = unsafe {
-            if up {
-                msg_send![&view, becomeFirstResponder]
-            } else {
-                msg_send![&view, resignFirstResponder]
+            match action {
+                KeyboardAction::Hide => msg_send![&view, resignFirstResponder],
+                _ => msg_send![&view, becomeFirstResponder],
             }
         };
     }

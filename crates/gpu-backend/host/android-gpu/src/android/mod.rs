@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use host_phone_policy::frame_policy::{FramePacer, Tick};
+use host_phone_policy::ime_raise_policy::{ImeRaise, KeyboardAction};
 use host_phone_policy::key_input_policy;
 use host_phone_policy::keyboard_policy::{self, KeyboardMailbox};
 use host_phone_policy::touch_ids_policy::TouchIds;
@@ -97,8 +98,9 @@ struct Shell {
     pacer: FramePacer,
     /// False while the window is not visible.
     visible: bool,
-    /// The soft keyboard is up.
-    keyboard_up: bool,
+    /// When to raise and lower the soft keyboard: input focus, and
+    /// presses on the focused input.
+    ime: ImeRaise,
     /// The last safe area pushed, logical px (left, top, right, bottom).
     safe_area: insets_policy::Edges<f32>,
 }
@@ -116,7 +118,7 @@ impl GpuApp {
         let shell = SHELL.with(|s| s.borrow_mut().take());
         let Some(mut shell) = shell else { return };
         *VIEW.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        if shell.keyboard_up {
+        if shell.ime.wanted() {
             let _ = env.call_method(shell.view.as_obj(), "setKeyboardShown", "(Z)V", &[JValue::Bool(JNI_FALSE)]);
         }
         if let Some(app) = shell.app.take() {
@@ -203,7 +205,7 @@ where
             touches: TouchIds::new(),
             pacer: FramePacer::default(),
             visible: true,
-            keyboard_up: false,
+            ime: ImeRaise::default(),
             safe_area: (0.0, 0.0, 0.0, 0.0),
         })
     });
@@ -565,21 +567,32 @@ fn push_safe_area((left, top, right, bottom): insets_policy::Edges<f32>) {
     render_wgpu::newcore::schedule_flush();
 }
 
-/// Raise the soft keyboard while a text input has focus, and lower it
-/// when it loses focus. The JNI call runs outside the shell borrow:
-/// `showSoftInput` can call back into the view synchronously.
+/// Bring the soft keyboard up when a text input gains focus or the
+/// focused input is pressed, and down when no input has focus
+/// ([`ImeRaise`]). A press matters after the user closed the keyboard
+/// with Back while the input kept its focus: `raiseKeyboard` shows it
+/// again without restarting the edit session, so a composition in
+/// progress survives a tap on its own field. The JNI call runs outside
+/// the shell borrow: `showSoftInput` can call back into the view
+/// synchronously.
 fn sync_keyboard() {
     let change = with_shell(|shell| {
-        let want = shell.visible && shell.host.focused_input_layout().is_some();
-        (want != shell.keyboard_up).then(|| {
-            shell.keyboard_up = want;
-            (shell.view.clone(), want)
-        })
+        let focused = shell.visible && shell.host.focused_input_layout().is_some();
+        let action = shell.ime.sync(focused, shell.host.input_press_count());
+        (action != KeyboardAction::None).then(|| (shell.view.clone(), action))
     })
     .flatten();
-    if let Some((view, shown)) = change {
+    if let Some((view, action)) = change {
         backend_android::with_jni_env(|env| {
-            let _ = env.call_method(view.as_obj(), "setKeyboardShown", "(Z)V", &[JValue::Bool(to_jboolean(shown))]);
+            let _ = match action {
+                KeyboardAction::Raise => env.call_method(view.as_obj(), "raiseKeyboard", "()V", &[]),
+                KeyboardAction::Show => {
+                    env.call_method(view.as_obj(), "setKeyboardShown", "(Z)V", &[JValue::Bool(JNI_TRUE)])
+                }
+                KeyboardAction::Hide | KeyboardAction::None => {
+                    env.call_method(view.as_obj(), "setKeyboardShown", "(Z)V", &[JValue::Bool(JNI_FALSE)])
+                }
+            };
             clear_exception(env);
         });
     }

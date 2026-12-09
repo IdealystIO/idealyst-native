@@ -32,7 +32,8 @@ import android.view.inputmethod.InputMethodManager
  * - Touches → `nativeTouch` with every pointer of the event, in px.
  * - The soft keyboard: this view is the text editor the IME connects
  *   to; `setKeyboardShown` raises and lowers it as Rust's focused input
- *   changes. A hardware keyboard arrives through `onKeyDown`.
+ *   changes, and `raiseKeyboard` brings it back when the focused input is
+ *   pressed after the user closed it. A hardware keyboard arrives through `onKeyDown`.
  * - The window's system-bar and cutout insets → `nativeInsets`, with
  *   the view's rect in the window, so Rust can work out the safe area.
  * - The IME's inset → `nativeKeyboard`, on every insets change and at
@@ -143,6 +144,17 @@ class RustGpuView(context: Context) : SurfaceView(context), SurfaceHolder.Callba
         } else {
             imm.hideSoftInputFromWindow(windowToken, 0)
         }
+    }
+
+    /**
+     * Show the keyboard for the input that already has focus, after the
+     * user closed it (Back). Keeps the edit session: no `restartInput`, so
+     * a composition in progress survives. A no-op while it is up.
+     */
+    fun raiseKeyboard() {
+        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        requestFocus()
+        imm.showSoftInput(this, 0)
     }
 
     override fun onCheckIsTextEditor(): Boolean = true

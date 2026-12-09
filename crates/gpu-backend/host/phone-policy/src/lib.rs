@@ -7,6 +7,7 @@
 //! keyboard edits into key events and measure the keyboard the same way.
 
 pub mod frame_policy;
+pub mod ime_raise_policy;
 pub mod key_input_policy;
 pub mod keyboard_policy;
 pub mod touch_ids_policy;

@@ -78,20 +78,18 @@ Checked on an iPhone 17 Simulator and a Pixel 7 API 34 emulator:
 On Android 11+ the window is laid out edge to edge; only then do the
 bar and IME insets reach the view.
 
+A press on a text input that already has focus raises the keyboard
+again (`Host::input_press_count`, `phone-policy`'s `ime_raise_policy`),
+so a field whose keyboard the user closed (Android Back, the iPad's hide
+key) brings it back when tapped.
+
 Open:
 
-- **Safe area at launch.** Safe-area padding the engine applies at
-  mount is lost when the insets are known before mount, so on Android
-  an app opens with its top content under the status bar until the
-  insets next change (a rotation). iOS reports its insets after mount
-  and does not show it.
-- **Re-raising a closed keyboard.** After the user closes the IME
-  (Android Back) while a field keeps focus, tapping that field does not
-  bring the keyboard back; the engine has no signal yet for a press on
-  the already-focused input. Blurring and refocusing does.
-- **Gap above the keyboard.** A `keyboard_avoiding_view` with bottom
-  safe area keeps that inset under the keyboard, so the lifted field
-  sits higher than on the native backends.
+- **Fixed, not yet re-checked on a device:** the safe area at launch on
+  Android (it was lost when the insets were known before mount), the
+  bottom inset under the keyboard (a `keyboard_avoiding_view` with bottom
+  safe area kept it, leaving a gap above the keyboard), and the keyboard
+  re-raise above.
 - **Not yet run:** a physical iPhone or Android device, Android below
   API 30 (where the window resizes for the IME instead).
 

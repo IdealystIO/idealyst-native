@@ -1669,6 +1669,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **A tap on a focused field brings back a closed keyboard on the phone GPU shells**
+  (`host-ios-gpu` patch, `host-android-gpu` patch, `host-phone-policy` minor). Both shells raise
+  the system keyboard on every press that lands on the focused text input
+  (`Host::input_press_count`), not only when focus changes, so a field whose keyboard the user
+  closed (Android Back, the iPad's hide key) gets it back. On Android the re-raise only shows
+  the IME (`RustGpuView.raiseKeyboard`), keeping a composition in progress. The decision is
+  `host_phone_policy::ime_raise_policy::ImeRaise`.
+
 - **`Host::input_press_count` tells a GPU shell a text input was pressed** (`render-wgpu` minor).
   It counts presses that land on a text input, the focused one included. A press on the input
   that already has focus changes nothing else a shell can see, so after the user dismissed the
