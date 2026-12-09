@@ -110,6 +110,10 @@ tone::Neutral))` (a signal, an `rx!` or a plain number) draws the number
 at the row's end and a dot on the glyph in the rail, and nothing at zero. Sidebar content of your own (a logo, a
 footer) can read `sidebar.is_rail()` to adapt.
 
+The frame does not avoid the soft keyboard; the app viewport never shrinks
+for it. An app with text fields wraps the frame in a
+`keyboard_avoiding_view`: `keyboard_avoiding_view { AppFrame(...) { ... } }`.
+
 ## Step 2: choose a layout for the screen
 
 Ask in order and stop at the first yes.

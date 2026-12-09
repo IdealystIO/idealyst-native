@@ -717,7 +717,8 @@ impl ScreenBoxObserverView {
 // instead observe `UIKeyboardWillChangeFrameNotification` (which covers show,
 // hide, and frame/height changes in one), read the keyboard's end frame, and
 // hand it to the backend, which computes how much of the host it covers and
-// shrinks the layout viewport by that amount.
+// moves the `keyboard_avoiding_view`s by that amount. The layout viewport
+// itself never shrinks.
 //
 // NSNotificationCenter does NOT retain its `addObserver:selector:…` observers,
 // so the backend retains this object in `callback_targets`; dropping that ref

@@ -12,8 +12,11 @@
 //! # Why this exists
 //!
 //! The backend keeps the keyboard's coverage of the host as STATE
-//! (`keyboard_overlap`) and shrinks the layout viewport by it. That state is
-//! only correct if every frame change reaches it — open AND close.
+//! (`keyboard_overlap`). It never shrinks the layout viewport (the app's
+//! `viewport_size` stays the full host): that state is what
+//! `keyboard_inset()` reports and what moves the `keyboard_avoiding_view`s,
+//! the only nodes that avoid the keyboard. It is only correct if every frame
+//! change reaches it — open AND close.
 //!
 //! Reaching the backend through `with_backend` is not enough: it takes the
 //! backend with `try_borrow_mut` and silently returns `None` when it is

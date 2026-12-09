@@ -468,6 +468,14 @@ ui! {
 Cyclic but stable — backends are required to no-op when set to
 their current value, so the round-trip terminates.
 
+**The soft keyboard covers a field unless something avoids it.** The app
+viewport never shrinks for the keyboard on any backend; only a
+[`keyboard_avoiding_view`](#keyboard_avoiding_view--a-view-that-stays-clear-of-the-soft-keyboard)
+moves out of its way. Wrap the app root once,
+`ui! { keyboard_avoiding_view(style = Screen()) { App() } }`, and the
+content of any portal that holds text fields. See
+[`keyboard.md`](keyboard.md).
+
 Imperative handle: `focus()`, `blur()`, `select_all()`,
 `insert_text()`.
 

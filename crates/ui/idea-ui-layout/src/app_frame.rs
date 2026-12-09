@@ -198,6 +198,12 @@ impl Default for AppFrameProps {
 /// for the screen to be raised above, and a phone has no room to spend
 /// on a margin.
 ///
+/// The frame does not avoid the soft keyboard: the app viewport never
+/// shrinks for it, and only a `keyboard_avoiding_view` moves out of its
+/// way. On a phone, wrap the frame in one so a field near the bottom of a
+/// screen stays above the keyboard:
+/// `ui! { keyboard_avoiding_view { AppFrame(state = sidebar, ...) { ... } } }`.
+///
 /// ```ignore
 /// let sidebar = SidebarState::new(SidebarCollapse::Icons);
 /// AppFrame(
