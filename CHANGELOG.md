@@ -1669,6 +1669,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`Host::input_press_count` tells a GPU shell a text input was pressed** (`render-wgpu` minor).
+  It counts presses that land on a text input, the focused one included. A press on the input
+  that already has focus changes nothing else a shell can see, so after the user dismissed the
+  system keyboard (Android's Back) a tap on the field could not bring it back (#940). A shell
+  compares the count with the one it last saw and raises the keyboard when it has grown.
+
 - **`idealyst dev --gpu`: run an app on the GPU renderer in a desktop window** (`idealyst-cli`
   minor, `build-macos` minor, `host-winit` minor, `render-wgpu` minor). `--gpu` is a modifier
   on a target: `dev --macos --gpu` (bare `dev --gpu` means the desktop you're on) and

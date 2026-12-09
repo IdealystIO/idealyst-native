@@ -81,6 +81,9 @@ pub struct Host {
     /// Currently keyboard-focused TextInput, if any. Cleared on
     /// click outside any input or on Esc.
     focused_input: Option<WgpuNode>,
+    /// Presses that landed on a text input, the focused one included
+    /// (see [`Host::input_press_count`]).
+    input_presses: u64,
     /// Active pointer-down interaction, if any. iOS-style: a press
     /// captures a node and a release action; whether the action
     /// fires depends on whether the pointer is still inside the
@@ -494,6 +497,7 @@ impl Host {
             font_system,
             skin,
             focused_input: None,
+            input_presses: 0,
             active_press: None,
             momentum: None,
             pointer: (0.0, 0.0),
@@ -890,6 +894,18 @@ impl Host {
     pub fn skin(&self) -> &Rc<dyn Painter> {
         &self.skin
     }
+    /// How many presses have landed on a text input: one that focused
+    /// it, or one on the input that already had focus. A shell that
+    /// raises the system keyboard compares this with the count it last
+    /// saw, because a press on the focused input changes nothing else it
+    /// can see: after the user dismisses the keyboard (Android's Back,
+    /// the iPad's hide key) the input keeps its focus, and a tap on it
+    /// should bring the keyboard back. Only presses count, never a
+    /// programmatic focus.
+    pub fn input_press_count(&self) -> u64 {
+        self.input_presses
+    }
+
     pub fn focused_input_layout(&self) -> Option<LayoutNode> {
         self.focused_input.as_ref().map(|n| n.borrow().layout)
     }
@@ -1716,6 +1732,7 @@ impl Host {
             }
             HitAction::FocusInput => {
                 self.focused_input = Some(node.clone());
+                self.input_presses += 1;
             }
             HitAction::Nothing => {
                 // No actionable widget, but if there's a scrollview
@@ -5877,6 +5894,23 @@ mod keyboard_band_tests {
         assert!(!host.keyboard_visible(), "no simulated keyboard to paint or clip to");
         tap(&mut host, H - 20.0);
         assert_eq!(*presses.borrow(), 1, "a tap in the bottom band reaches the button");
+    }
+
+    /// Ask (#940): after Back closed the IME, a tap on the still-focused
+    /// field left nothing the shell could see changed, so the keyboard
+    /// would not come back. Every press on a text input counts, the
+    /// focused one included; a press elsewhere does not.
+    #[test]
+    fn a_press_on_the_focused_input_is_counted() {
+        let (mut host, _) = native_host();
+        assert_eq!(host.input_press_count(), 0);
+        tap(&mut host, 20.0);
+        assert_eq!(host.input_press_count(), 1, "the press that focuses it");
+        tap(&mut host, 20.0);
+        assert!(host.focused_input.is_some());
+        assert_eq!(host.input_press_count(), 2, "a press on the input already focused");
+        tap(&mut host, H - 20.0);
+        assert_eq!(host.input_press_count(), 2, "a press on a button is not one");
     }
 
     /// The shell's report of the real keyboard reaches `keyboard_inset()`.
