@@ -700,6 +700,15 @@ pub struct Args {
     #[arg(long)]
     pub linux: bool,
 
+    /// Draw with the framework's GPU renderer (`render-wgpu`) instead of
+    /// the platform's widgets. A modifier on a native target:
+    /// `--macos --gpu`; bare `--gpu` means the desktop you're on. macOS
+    /// only for now; other targets are refused with the reason. The app
+    /// is rebuilt and restarted on each save (no hot reload), and the
+    /// Robot reaches it like any native app.
+    #[arg(long)]
+    pub gpu: bool,
+
     /// Build and run as a native Windows Win32 app (`host-win32` +
     /// `backend-windows`). Local-mount only for now — no runtime-server
     /// hot-reload, so source edits require a rebuild + relaunch.
@@ -1762,18 +1771,18 @@ pub fn run(mut args: Args) -> Result<()> {
     if let Some(pid) = host_pid {
         watch_pids.push(pid);
     }
-    if let Some(pid) = *macos_app_pid.lock().unwrap() {
-        watch_pids.push(pid);
-    }
+    // The desktop app is watched by its live pid, read on each poll: a
+    // `--gpu` app restarts on save under a new pid ([`swap_app_process`]).
+    let app_watch = macos_app_pid.lock().unwrap().is_some().then_some(&macos_app_pid);
     // Native-only backend server (web-inclusive sessions run it inside the
     // blocking web worker instead). Its exit is reported, and ends the dev
     // session only when nothing else holds it: the apps and the robot relay
     // are still worth having, and the server may run elsewhere.
     let robot_held = robot_relay.is_some();
-    let server = backend_pid.filter(|_| robot_held || !watch_pids.is_empty());
+    let server = backend_pid.filter(|_| robot_held || !watch_pids.is_empty() || app_watch.is_some());
     watch_pids.extend(backend_pid.filter(|_| server.is_none()));
-    if !watch_pids.is_empty() || server.is_some() {
-        wait_for_any_child_exit(&children, &watch_pids, server);
+    if !watch_pids.is_empty() || app_watch.is_some() || server.is_some() {
+        wait_for_any_child_exit(&children, &watch_pids, app_watch, server);
         if let Ok(mut guard) = children.lock() {
             for mut child in guard.drain(..) {
                 let _ = child.kill();
@@ -1985,7 +1994,12 @@ fn forward_child_output(child: &mut Child, source: &'static str) {
 /// watched pid is no longer tracked in `children` at all — that means the
 /// Ctrl-C handler already drained the vec (the process is exiting
 /// underneath us).
-fn wait_for_any_child_exit(children: &Arc<Mutex<Vec<Child>>>, watch_pids: &[u32], mut server: Option<u32>) {
+fn wait_for_any_child_exit(
+    children: &Arc<Mutex<Vec<Child>>>,
+    watch_pids: &[u32],
+    app_pid: Option<&Arc<Mutex<Option<u32>>>>,
+    mut server: Option<u32>,
+) {
     loop {
         std::thread::sleep(std::time::Duration::from_millis(250));
         let mut guard = match children.lock() {
@@ -2011,7 +2025,12 @@ fn wait_for_any_child_exit(children: &Arc<Mutex<Vec<Child>>>, watch_pids: &[u32]
                 Some(Err(_)) | None => return,
             }
         }
-        for pid in watch_pids {
+        // Read under the `children` lock, which a restart holds across its
+        // whole swap: the pid is either the old process, still tracked, or
+        // the new one. `None` mid-restart (a failed build left no app):
+        // nothing to watch until the next one starts.
+        let app = app_pid.and_then(|p| *p.lock().unwrap_or_else(|e| e.into_inner()));
+        for pid in watch_pids.iter().chain(app.as_ref()) {
             match guard.iter_mut().find(|c| c.id() == *pid) {
                 // Still tracked — check whether it has exited.
                 Some(child) => match child.try_wait() {
@@ -2048,6 +2067,45 @@ fn wait_for_any_child_exit(children: &Arc<Mutex<Vec<Child>>>, watch_pids: &[u32]
 /// dev-mode pipeline yet (see [`launch_target`]); spawning it would
 /// just emit a launch-failed line for no reason.
 fn resolve_targets(args: &Args, manifest_targets: &[Target]) -> Result<Vec<Target>> {
+    let targets = resolve_platform_targets(args, manifest_targets)?;
+    if args.gpu {
+        for t in &targets {
+            crate::renderer::check_gpu_target(gpu_target(*t))?;
+        }
+    }
+    Ok(targets)
+}
+
+/// The desktop the CLI runs on, as a dev target: what bare `--gpu` means.
+fn host_desktop_target() -> Target {
+    if cfg!(target_os = "macos") {
+        Target::Macos
+    } else if cfg!(target_os = "windows") {
+        Target::Windows
+    } else {
+        Target::Linux
+    }
+}
+
+/// `target` as `--gpu` sees it ([`crate::renderer::check_gpu_target`]).
+fn gpu_target(target: Target) -> crate::renderer::GpuTarget {
+    use crate::renderer::GpuTarget;
+    match target {
+        // A desktop target is the GPU desktop only on its own OS; on
+        // another it is not something `--gpu` can run.
+        t @ (Target::Macos | Target::Linux | Target::Windows) if t == host_desktop_target() => GpuTarget::Desktop,
+        Target::Macos => GpuTarget::Other("macos"),
+        Target::Linux => GpuTarget::Other("linux"),
+        Target::Windows => GpuTarget::Other("windows"),
+        Target::Ios => GpuTarget::Ios,
+        Target::Android => GpuTarget::Android,
+        Target::Web => GpuTarget::Other("web"),
+        Target::Terminal => GpuTarget::Other("terminal"),
+        Target::Roku => GpuTarget::Other("roku"),
+    }
+}
+
+fn resolve_platform_targets(args: &Args, manifest_targets: &[Target]) -> Result<Vec<Target>> {
     let mut from_flags: Vec<Target> = Vec::new();
     if args.all {
         from_flags.extend(all_targets_for_host());
@@ -2076,6 +2134,10 @@ fn resolve_targets(args: &Args, manifest_targets: &[Target]) -> Result<Vec<Targe
 
     if !from_flags.is_empty() {
         return Ok(dedup_preserve_order(from_flags));
+    }
+    // Bare `--gpu` names its target: the desktop the CLI runs on.
+    if args.gpu {
+        return Ok(vec![host_desktop_target()]);
     }
     // `--ssr` / `--static` are pseudo-targets (their own HTTP servers,
     // independent of the platform target dispatch). If the user passed
@@ -2371,6 +2433,9 @@ fn launch_target(
         Target::Roku => anyhow::bail!(
             "Roku has no dev-mode story yet; use `idealyst build roku` for the package"
         ),
+        Target::Macos if args.gpu => {
+            initial_native_build("macos", || launch_macos_gpu(dir, args, children, macos_app_pid))
+        }
         Target::Macos => initial_native_build("macos", || {
             launch_macos(dir, args, children, macos_app_pid, runtime_server_port)
         }),
@@ -5918,6 +5983,114 @@ fn relaunch_hook() -> robot_relay::Relaunch {
     }))
 }
 
+/// `--macos --gpu` launcher: build the app on the GPU desktop host
+/// (`build_macos::BuildMode::Gpu`, a `host-winit` window with the macOS
+/// native skin), start it, and rebuild and restart it on each save.
+///
+/// There is no hot reload on this host: a save rebuilds the wrapper and
+/// replaces the running app, so the app's state starts over. The Robot
+/// reaches it like the AppKit app: the wrapper's `dev` feature starts the
+/// bridge, dialling this session's relay when it has one.
+fn launch_macos_gpu(
+    dir: &Path,
+    args: &Args,
+    children: Arc<Mutex<Vec<Child>>>,
+    app_pid: Arc<Mutex<Option<u32>>>,
+) -> Result<()> {
+    crate::dlog!("dev macos", "building + launching on the GPU renderer (restarts on save)…");
+    let started = std::time::SystemTime::now();
+    build_and_swap_macos_gpu(dir, args, &children, &app_pid)?;
+    track_project_root(dir);
+
+    let roots = dev_reload::watch_roots(&dir.join("Cargo.toml"));
+    let (dir_owned, args_owned) = (dir.to_path_buf(), args.shallow_clone());
+    let (handle, control) = dev_reload::start_watch_with(
+        roots.clone(),
+        dev_reload::ReloadSignal::new(),
+        "macos",
+        dev_events::global(),
+        crate::dev_log::no_watch(),
+        move || {
+            build_and_swap_macos_gpu(&dir_owned, &args_owned, &children, &app_pid)?;
+            Ok(dev_reload::Rebuilt::Changed)
+        },
+    )?;
+    // A save made during the first build raised no event: catch it up.
+    if !dev_reload::modified_since(&roots, started).is_empty() {
+        control.request_rebuild();
+    }
+    crate::dev_log::register_rebuilder("macos", Arc::new(move |n| control.request_rebuild_numbered(n)));
+    // The watcher lives for the session.
+    std::mem::forget(handle);
+    Ok(())
+}
+
+/// Build the GPU wrapper, then replace the running app with the new
+/// binary. The old app keeps running through the build, so a failed
+/// build leaves it up.
+fn build_and_swap_macos_gpu(
+    dir: &Path,
+    args: &Args,
+    children: &Arc<Mutex<Vec<Child>>>,
+    app_pid: &Arc<Mutex<Option<u32>>>,
+) -> Result<()> {
+    let built = build_macos::build(
+        dir,
+        build_macos::BuildOptions {
+            release: false,
+            mode: build_macos::BuildMode::Gpu,
+            source: crate::framework_source::resolve(dir)?,
+            user_features: dev_user_features_native(dir, args),
+            universal: false,
+        },
+    )
+    .context("macOS GPU dev build failed")?;
+    let app_name = project_app_name(dir);
+    pre_launch_clear_registry(dir);
+    let mut env_vars = dev_env_vars(dir, args, &app_name, Some(&built.binary), None);
+    // The app's launcher-watchdog exits it when this CLI dies.
+    env_vars.push(("IDEALYST_LAUNCHER_PID".to_string(), std::process::id().to_string()));
+    let binary = built.binary.clone();
+    swap_app_process(children, app_pid, || {
+        let mut child = Command::new(&binary)
+            .envs(env_vars)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .with_context(|| format!("spawn {}", binary.display()))?;
+        forward_child_output(&mut child, "macos");
+        Ok(child)
+    })?;
+    write_catalog_path(dir, &built.binary);
+    crate::dlog!("dev macos", "running {}", built.binary.display());
+    Ok(())
+}
+
+/// Replace the session's desktop app with the process `spawn` starts.
+///
+/// Holds the `children` lock across the whole swap, and the session's
+/// exit wait reads the app pid under that lock
+/// ([`wait_for_any_child_exit`]), so it sees the old app or the new one,
+/// never the gap: killing the old app for a restart does not end the
+/// session.
+fn swap_app_process(
+    children: &Arc<Mutex<Vec<Child>>>,
+    app_pid: &Arc<Mutex<Option<u32>>>,
+    spawn: impl FnOnce() -> Result<Child>,
+) -> Result<()> {
+    let mut kids = children.lock().map_err(|_| anyhow::anyhow!("children lock poisoned"))?;
+    let old = app_pid.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let Some(i) = old.and_then(|pid| kids.iter().position(|c| c.id() == pid)) {
+        let mut old = kids.remove(i);
+        let _ = old.kill();
+        let _ = old.wait();
+    }
+    let child = spawn()?;
+    *app_pid.lock().unwrap_or_else(|e| e.into_inner()) = Some(child.id());
+    kids.push(child);
+    Ok(())
+}
+
 /// macOS launcher — build the AppKit-backed binary via
 /// `build-macos`, then `run-macos` spawns it. No simulator step
 /// (we're already on macOS) and no runtime-server shell yet — the macOS
@@ -6201,6 +6374,7 @@ impl Args {
             macos: self.macos,
             terminal: self.terminal,
             linux: self.linux,
+            gpu: self.gpu,
             windows: self.windows,
             all: self.all,
             ssr: self.ssr,
@@ -7957,7 +8131,7 @@ mod tests {
         let children: Arc<Mutex<Vec<Child>>> = Arc::new(Mutex::new(vec![child]));
 
         let start = Instant::now();
-        wait_for_any_child_exit(&children, &[pid], None);
+        wait_for_any_child_exit(&children, &[pid], None, None);
         let elapsed = start.elapsed();
 
         assert!(
@@ -7978,7 +8152,7 @@ mod tests {
     fn wait_for_host_exit_returns_when_host_not_tracked() {
         let children: Arc<Mutex<Vec<Child>>> = Arc::new(Mutex::new(Vec::new()));
         let start = Instant::now();
-        wait_for_any_child_exit(&children, &[999_999], None);
+        wait_for_any_child_exit(&children, &[999_999], None, None);
         assert!(
             start.elapsed() < Duration::from_secs(2),
             "a missing host pid must return promptly, not hang",
@@ -7996,8 +8170,29 @@ mod tests {
         let (server_pid, anchor_pid) = (server.id(), anchor.id());
         let children: Arc<Mutex<Vec<Child>>> = Arc::new(Mutex::new(vec![server, anchor]));
         let start = Instant::now();
-        wait_for_any_child_exit(&children, &[anchor_pid], Some(server_pid));
+        wait_for_any_child_exit(&children, &[anchor_pid], None, Some(server_pid));
         assert!(start.elapsed() >= Duration::from_millis(1000), "ended with the server: {:?}", start.elapsed());
+    }
+
+    /// A `--gpu` desktop app restarts on save under a new pid. The session
+    /// must follow the new process, not end when the old one is killed,
+    /// and still end when the app the user sees exits.
+    #[test]
+    fn regression_a_restarted_app_did_not_end_the_session() {
+        let children: Arc<Mutex<Vec<Child>>> = Arc::new(Mutex::new(Vec::new()));
+        let app_pid: Arc<Mutex<Option<u32>>> = Arc::new(Mutex::new(None));
+        swap_app_process(&children, &app_pid, || Ok(Command::new("sleep").arg("5").spawn()?)).unwrap();
+        let (c, a) = (children.clone(), app_pid.clone());
+        let restarter = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            swap_app_process(&c, &a, || Ok(Command::new("sleep").arg("1.2").spawn()?)).unwrap();
+        });
+        let start = Instant::now();
+        wait_for_any_child_exit(&children, &[], Some(&app_pid), None);
+        restarter.join().unwrap();
+        let took = start.elapsed();
+        assert!(took >= Duration::from_millis(1400), "ended at the restart, not with the new app: {took:?}");
+        assert!(took < Duration::from_secs(4), "outlived the new app: {took:?}");
     }
 
     /// Regression guard for the dev-bundle-in-production bug: `idealyst

@@ -25,6 +25,7 @@ mod framework_source;
 mod headless_client;
 mod memory_limit;
 mod platform;
+mod renderer;
 mod server_hot;
 mod session_check;
 

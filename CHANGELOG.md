@@ -1669,6 +1669,19 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`idealyst dev --gpu`: run an app on the GPU renderer in a desktop window** (`idealyst-cli`
+  minor, `build-macos` minor, `host-winit` minor, `render-wgpu` minor). `--gpu` is a modifier
+  on a target: `dev --macos --gpu` (bare `dev --gpu` means the desktop you're on) and
+  `run macos --gpu` build the app on `host-winit` with the macOS native skin
+  (`build_macos::BuildMode::Gpu`). macOS only for now; `--ios --gpu`, `--android --gpu` and any
+  other target are refused with the reason. There is no hot reload: `dev` rebuilds and restarts
+  the app on each save (and on the panel's `r`), keeping the old app up until the new build
+  succeeds. The Robot reaches it like the AppKit app: the new `render-wgpu/robot` feature points
+  the bridge at the registry the mount fills, and `host-winit/robot` registers a live
+  `screenshot` verb that draws a fresh frame offscreen (`render_wgpu::capture`, which the
+  headless screenshotter now shares). `host_winit::on_main_loop_start` runs work once the window
+  is up, as `host_gtk`'s and `host_appkit`'s do.
+
 - **Whole app drawn by the GPU backend on iOS and Android** (new crates `host-ios-gpu`,
   `host-android-gpu`, `host-phone-policy`). On iOS, `host-ios-gpu` is the phone shell for the
   wgpu engine (`render-wgpu`): `run_in_view(root_view, skin, register, build)` puts one

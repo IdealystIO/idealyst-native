@@ -161,6 +161,31 @@ pub struct Args {
     /// examples follow); the SDK default is 3000.
     #[arg(long)]
     pub port: Option<u16>,
+
+    /// Draw with the framework's GPU renderer (`render-wgpu`) instead of
+    /// the platform's widgets: `run macos --gpu`. macOS only for now;
+    /// other targets are refused with the reason.
+    #[arg(long)]
+    pub gpu: bool,
+}
+
+/// `platform` as `--gpu` sees it ([`crate::renderer::check_gpu_target`]):
+/// a desktop target is the GPU desktop only on its own OS.
+fn gpu_target(platform: Platform) -> crate::renderer::GpuTarget {
+    use crate::renderer::GpuTarget;
+    let host_desktop = if cfg!(target_os = "macos") {
+        Platform::Macos
+    } else if cfg!(target_os = "windows") {
+        Platform::Windows
+    } else {
+        Platform::Linux
+    };
+    match platform {
+        p if p == host_desktop => GpuTarget::Desktop,
+        Platform::Ios => GpuTarget::Ios,
+        Platform::Android => GpuTarget::Android,
+        other => GpuTarget::Other(other.as_str()),
+    }
 }
 
 /// The simulator a non-`--device` `run ios` targets. `--udid` names a
@@ -221,6 +246,12 @@ pub fn run(mut args: Args) -> anyhow::Result<()> {
     // One core: `--new-core` is a no-op, `--old-core` is a hard error.
     crate::core_mode::validate_flags(args.new_core, args.old_core)?;
     let features = run_features(&args)?;
+    if args.gpu {
+        if args.runtime_server {
+            anyhow::bail!("`--gpu` mounts the app in-process; drop `--runtime-server`");
+        }
+        crate::renderer::check_gpu_target(gpu_target(args.platform))?;
+    }
     match args.platform {
         Platform::Ios if args.device => {
             // Physical-device path: build a signed .app via xcodebuild and
@@ -454,6 +485,26 @@ pub fn run(mut args: Args) -> anyhow::Result<()> {
                 .with_context(|| format!("spawn sim binary {}", artifact.binary.display()))?;
             if !status.success() {
                 anyhow::bail!("sim binary exited with {status}");
+            }
+            Ok(())
+        }
+        Platform::Macos if args.gpu => {
+            let source = crate::framework_source::resolve(&args.dir)?;
+            let built = build_macos::build(
+                &args.dir,
+                build_macos::BuildOptions {
+                    release: args.release,
+                    mode: build_macos::BuildMode::Gpu,
+                    source,
+                    user_features: features,
+                    universal: false,
+                },
+            )?;
+            eprintln!("[idealyst run macos --gpu] {}", built.binary.display());
+            // Foreground, like `run macos`: Ctrl-C ends the app with it.
+            let status = std::process::Command::new(&built.binary).status()?;
+            if !status.success() {
+                anyhow::bail!("the app exited with {status}");
             }
             Ok(())
         }

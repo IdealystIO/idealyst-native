@@ -32,10 +32,16 @@ use build_ios::{parse_manifest, FrameworkSource, Manifest};
 /// over WebSocket and applies the sidecar's command stream. The two
 /// modes land in distinct wrapper dirs (`macos/` vs `macos-runtime-server/`)
 /// and produce distinct binary names so they coexist on disk.
+///
+/// `Gpu` mounts `app()` in-process like `Local`, but in a `host-winit`
+/// window drawn by the GPU renderer (`render-wgpu`) with the macOS native
+/// skin, instead of AppKit widgets: `idealyst dev --macos --gpu`. It has
+/// its own wrapper dir (`macos-gpu/`) and binary name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BuildMode {
     Local,
     RuntimeServer,
+    Gpu,
 }
 
 impl BuildMode {
@@ -92,7 +98,11 @@ pub fn build(project_dir: &Path, opts: BuildOptions) -> Result<BuildArtifact> {
     let manifest = parse_manifest(&project_dir)?;
 
     let wrapper_root = opts.source.wrapper_root(&project_dir);
-    let subdir = if opts.mode.is_runtime_server() { "macos-runtime-server" } else { "macos" };
+    let subdir = match opts.mode {
+        BuildMode::Local => "macos",
+        BuildMode::RuntimeServer => "macos-runtime-server",
+        BuildMode::Gpu => "macos-gpu",
+    };
     let wrapper_dir = wrapper_root.join(&manifest.name).join(subdir);
     // PRIVATE to the wrapper — see `build_ios::wrapper_target_dir`. It used
     // to be the project's shared `target/`; what that sharing was worth
@@ -211,6 +221,7 @@ fn binary_name(project_name: &str, mode: BuildMode) -> String {
     match mode {
         BuildMode::Local => format!("{project_name}-macos"),
         BuildMode::RuntimeServer => format!("{project_name}-macos-runtime-server"),
+        BuildMode::Gpu => format!("{project_name}-macos-gpu"),
     }
 }
 
@@ -291,6 +302,35 @@ fn generate_wrapper(
             );
             (deps, features, main)
         }
+        BuildMode::Gpu => {
+            let user_dep = format!("{{ path = \"{}\" }}", project_dir.display());
+            let winit_dep = opts.source.dep("crates/gpu-backend/host/winit", &[]);
+            let wgpu_dep = opts.source.dep("crates/gpu-backend/engine", &[]);
+            let deps = format!(
+                "host-winit = {winit_dep}\n\
+                 render-wgpu = {wgpu_dep}\n\
+                 runtime-core = {runtime_core_dep}\n\
+                 runtime-shared = {shared_dep}\n\
+                 {user_name} = {user_dep}\n",
+                user_name = manifest.name,
+            );
+            // The same three as the AppKit wrapper, with `host-winit/robot`
+            // as the third: it turns on `render-wgpu/robot`, which points the
+            // bridge at the registry the mount fills, and registers the live
+            // `screenshot` verb. Without it the bridge answers from an empty
+            // registry.
+            let features = "[features]\n\
+                dev = [\"runtime-core/dev\", \"runtime-shared/robot\", \"host-winit/robot\"]\n"
+                .to_string();
+            let main = gpu_main_rs(
+                &manifest.lib_name,
+                &manifest.name,
+                &bundle_id,
+                &bin_name,
+                &project_dir.display().to_string(),
+            );
+            (deps, features, main)
+        }
         BuildMode::RuntimeServer => {
             // No dep on the user crate — the sidecar owns it. The
             // wrapper just connects to the dev-server URL (set by
@@ -346,12 +386,21 @@ edition = "2021"
 [profile.dev.package.objc2]
 debug-assertions = false
 {patch_block}"#,
-        mode = if opts.mode.is_runtime_server() { "runtime-server" } else { "local" },
-        mode_desc = if opts.mode.is_runtime_server() {
-            "Connects to the dev-server and renders commands from the sidecar; \
-             does NOT depend on the user crate."
-        } else {
-            "Depends on `host-appkit` + the user crate, mounts `app()` in-process."
+        mode = match opts.mode {
+            BuildMode::Local => "local",
+            BuildMode::RuntimeServer => "runtime-server",
+            BuildMode::Gpu => "gpu",
+        },
+        mode_desc = match opts.mode {
+            BuildMode::RuntimeServer => {
+                "Connects to the dev-server and renders commands from the sidecar; \
+                 does NOT depend on the user crate."
+            }
+            BuildMode::Local => "Depends on `host-appkit` + the user crate, mounts `app()` in-process.",
+            BuildMode::Gpu => {
+                "Depends on `host-winit` + the user crate, mounts `app()` in-process \
+                 and draws it with the GPU renderer."
+            }
         },
         bin_name = bin_name,
         deps_block = deps_block,
@@ -473,6 +522,74 @@ fn main() {{
         app_name = app_name,
         bundle_id = bundle_id,
         bin_name = bin_name,
+    )
+}
+
+fn gpu_main_rs(
+    user_lib: &str,
+    app_name: &str,
+    bundle_id: &str,
+    bin_name: &str,
+    project_root: &str,
+) -> String {
+    let project_root = format!("{project_root:?}");
+    format!(
+        r#"//! GENERATED by `idealyst build --macos --gpu`.
+//! Wrapper binary: the app in a `host-winit` window, drawn by the GPU
+//! renderer with the macOS native skin.
+
+fn main() {{
+    // `--emit-catalog`: dump the MCP catalog JSON and exit without
+    // opening a window (`idealyst mcp --from-bin`). `dev` builds only.
+    #[cfg(feature = "dev")]
+    {{
+        if std::env::args().any(|a| a == "--emit-catalog") {{
+            let json = ::runtime_core::__mcp::catalog_json();
+            println!("{{}}", ::runtime_core::__serde_json::to_string_pretty(&json).unwrap());
+            return;
+        }}
+    }}
+
+    // Register the project's identity for the Robot bridge, then start
+    // it once the loop turns: its poll is scheduler-driven, and
+    // `run_with` installs the scheduler. A relay URL (`idealyst dev`
+    // sets one) means dial out; otherwise bind a local listener.
+    #[cfg(feature = "dev")]
+    {{
+        ::runtime_shared::robot::bridge::set_app_identity(
+            ::runtime_shared::robot::bridge::AppIdentity {{
+                name: "{app_name}".to_string(),
+                bundle_id: Some("{bundle_id}".to_string()),
+                // Project-scoped discovery filters on it.
+                project_root: Some({project_root}.to_string()),
+            }},
+        );
+        host_winit::on_main_loop_start(|| {{
+            match ::runtime_shared::robot::bridge::relay_url_from_env() {{
+                Some(url) => ::runtime_shared::robot::bridge::start_relay_client(url),
+                None => ::runtime_shared::robot::bridge::start_auto_polling(
+                    ::runtime_shared::robot::bridge::DEFAULT_PORT,
+                ),
+            }}
+        }});
+    }}
+
+    let profile = host_winit::DeviceProfile {{
+        logical_size: (1024, 768),
+        position: None,
+        title: "{app_name}".to_string(),
+        color_scheme: ::runtime_shared::ColorScheme::Light,
+    }};
+    let skin = std::rc::Rc::new(render_wgpu::NativeSkin::new(::runtime_shared::Platform::MacOs));
+    // `run_with` so the app's `register_scene_extensions` seam runs after
+    // the builtins: SDK payload handlers register there, and an
+    // unregistered payload panics at realize.
+    if let Err(e) = host_winit::run_with(profile, skin, {user_lib}::register_scene_extensions, {user_lib}::app) {{
+        eprintln!("[{bin_name}] runtime error: {{e:?}}");
+        std::process::exit(1);
+    }}
+}}
+"#,
     )
 }
 
@@ -791,7 +908,7 @@ mod regression_tests {
     /// failed to build for macOS right after the iOS one was fixed.
     #[test]
     fn regression_macos_wrapper_patches_git_deps_onto_workspace_checkout() {
-        for mode in [BuildMode::Local, BuildMode::RuntimeServer] {
+        for mode in [BuildMode::Local, BuildMode::RuntimeServer, BuildMode::Gpu] {
             let (wrapper_dir, _tmp) = run_generator(mode);
             let cargo = std::fs::read_to_string(wrapper_dir.join("Cargo.toml"))
                 .expect("read Cargo.toml");
@@ -950,4 +1067,37 @@ mod regression_tests {
         super::ship_assets(&project, &binary).unwrap();
         assert!(tmp.path().join("target/debug/assets/images/logo.png").is_file());
     }
+
+    /// `--macos --gpu` mounts the app in a `host-winit` window with the
+    /// macOS native skin, through `run_with` so SDK payload handlers
+    /// register, in its own wrapper dir beside the AppKit one.
+    #[test]
+    fn gpu_wrapper_mounts_on_host_winit_with_the_macos_native_skin() {
+        let (wrapper_dir, _tmp) = run_generator(BuildMode::Gpu);
+        let main_rs = std::fs::read_to_string(wrapper_dir.join("src/main.rs")).expect("read main.rs");
+        assert!(
+            main_rs.contains("host_winit::run_with(profile, skin, demo::register_scene_extensions, demo::app)"),
+            "the GPU wrapper mounts through host_winit::run_with; got:\n{main_rs}",
+        );
+        assert!(main_rs.contains("NativeSkin::new(::runtime_shared::Platform::MacOs)"), "{main_rs}");
+        assert_eq!(binary_name("demo", BuildMode::Gpu), "demo-macos-gpu");
+    }
+
+    /// A `dev --gpu` app must be reachable by the Robot: all three `dev`
+    /// pieces (registry, transport, and `host-winit/robot`, which points
+    /// the bridge at the registry and registers `screenshot`), and a bridge
+    /// started once the loop turns, carrying the project root.
+    #[test]
+    fn gpu_wrapper_dev_builds_start_a_robot_bridge_that_sees_the_app() {
+        let (wrapper_dir, _tmp) = run_generator(BuildMode::Gpu);
+        let cargo = std::fs::read_to_string(wrapper_dir.join("Cargo.toml")).expect("read Cargo.toml");
+        for feature in ["runtime-core/dev", "runtime-shared/robot", "host-winit/robot"] {
+            assert!(cargo.contains(feature), "`dev` must enable {feature}; got:\n{cargo}");
+        }
+        let main_rs = std::fs::read_to_string(wrapper_dir.join("src/main.rs")).expect("read main.rs");
+        for needle in ["host_winit::on_main_loop_start", "start_auto_polling", "start_relay_client", "project_root: Some("] {
+            assert!(main_rs.contains(needle), "the GPU wrapper must contain `{needle}`; got:\n{main_rs}");
+        }
+    }
+
 }

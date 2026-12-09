@@ -53,6 +53,7 @@ fn build_run() -> Element {
     let snippet = "idealyst new my-app             # scaffold a cross-platform project\n\
                    idealyst dev --web              # build + serve + hot reload\n\
                    idealyst dev --macos            # native window, tied to the CLI's lifetime\n\
+                   idealyst dev --gpu              # the same app on the GPU renderer (macOS)\n\
                    idealyst run ios                # build + boot the iOS simulator\n\
                    idealyst run android            # build + install on emulator or device\n\
                    idealyst build --web --release  # content-hashed production bundle";
@@ -68,6 +69,10 @@ fn build_run() -> Element {
                 "For a project with a `server_bin`, `dev --web` runs the full \
                  stack \u{2014} wasm bundle, API server, file watcher \u{2014} as one \
                  command on one port.".to_string(),
+                "`--gpu` draws a native target with the framework's GPU renderer instead \
+                 of the platform's widgets. On macOS, `dev --gpu` opens the app in a GPU \
+                 window and rebuilds and restarts it on each save; there is no hot \
+                 reload on this path.".to_string(),
             ],
             code = Some(snippet.to_string()),
         )
