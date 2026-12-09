@@ -32,6 +32,7 @@ const DROPPED: [&str; 2] = ["after its Rust owner dropped it", "after being drop
 
 /// Loopback port 1 refuses immediately on both schemes, so a connect
 /// failure needs no test server.
+#[cfg(feature = "ws")]
 const REFUSED_WS: &str = "ws://127.0.0.1:1";
 const REFUSED_SSE: &str = "http://127.0.0.1:1/events";
 
@@ -85,6 +86,7 @@ async fn settle(ms: i32) {
 
 /// A refused handshake is followed by a `close` event. The bug: that event
 /// invoked the just-dropped `onclose` shim.
+#[cfg(feature = "ws")]
 #[wasm_bindgen_test]
 async fn regression_failed_ws_connect_leaves_no_dead_handlers() {
     let spy = ErrorSpy::install();

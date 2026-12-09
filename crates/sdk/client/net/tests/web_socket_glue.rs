@@ -10,7 +10,7 @@
 //! Run with `cargo test -p net --target wasm32-unknown-unknown` (the
 //! workspace runner supplies web-glue's JS; `wasm-pack test` cannot).
 
-#![cfg(target_arch = "wasm32")]
+#![cfg(all(target_arch = "wasm32", feature = "ws"))]
 
 use net::{Error, EventSource, WebSocket, WsClose, WsMessage};
 use wasm_bindgen_test::*;

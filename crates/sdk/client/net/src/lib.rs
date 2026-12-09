@@ -40,7 +40,7 @@
 //! | Android | `HttpURLConnection` via JNI on a worker thread |
 //! | web (wasm32) | `fetch` via web-glue bindings (AbortController for cancel and timeout) |
 //!
-//! [`WebSocket`] and [`EventSource`] follow the same split — see their
+//! [`WebSocket`] (the default `ws` feature) and [`EventSource`] follow the same split — see their
 //! module docs for the per-target byte sources. No arm needs an async runtime
 //! from its caller, so any executor can await it: WebSocket / desktop SSE
 //! drive a blocking I/O worker thread and bridge to `.await` via
@@ -104,12 +104,13 @@ mod response;
     target_os = "android"
 ))]
 mod timeout_policy;
+#[cfg(feature = "ws")]
 mod websocket;
 // `wss://` on Android: the platform TLS socket, and the reader thread that
 // makes its reads non-blocking for the WebSocket I/O loop.
-#[cfg(target_os = "android")]
+#[cfg(all(target_os = "android", feature = "ws"))]
 mod android_tls;
-#[cfg(any(target_os = "android", test))]
+#[cfg(any(all(target_os = "android", feature = "ws"), test))]
 mod ws_pump;
 
 pub use body::{FromBody, IntoBody};
@@ -125,6 +126,7 @@ pub use method::Method;
 pub use request::RequestBuilder;
 pub use response::Response;
 pub use eventsource::{EventSource, EventSourceCloser};
+#[cfg(feature = "ws")]
 pub use websocket::{WebSocket, WsClose, WsMessage, WsSender};
 
 // Platform-specific transport. Exactly one of these is compiled per

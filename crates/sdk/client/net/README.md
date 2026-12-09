@@ -46,7 +46,9 @@ let user: User = client
   never-on-the-wire codes synthesized the way browsers do — 1005 for a
   close frame without a code (and a local `close()`), 1006 for a
   connection that dropped with no close frame — so `is_normal()` (1000)
-  means the same thing on every target.
+  means the same thing on every target. It is the default `ws` feature:
+  a crate that only makes HTTP requests can depend on `net` with
+  `default-features = false` and leave out `tungstenite` and its TLS stack.
 - **Server-Sent Events** — `EventSource::connect` + `recv` for consuming a
   `text/event-stream` (what a `#[sse]` endpoint serves), with a cloneable
   `EventSourceCloser`.

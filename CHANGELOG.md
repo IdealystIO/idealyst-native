@@ -1620,6 +1620,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`net`'s WebSocket is a feature, `ws`** (`net` minor, `render-wgpu` patch). It is on by
+  default, so nothing changes for existing users. A crate that only makes HTTP requests can
+  depend on `net` with `default-features = false` and leave out `tungstenite` and its TLS stack.
+  The GPU engine does: it fetches images and opens no WebSocket, so its dependency graph is 51
+  crates smaller on iOS, 39 on Android and 14 on desktop.
+
 - **The GPU backend draws form widgets on every skin** (`render-wgpu` minor, `ios-sim` and
   `android-sim` patch). The desktop and headless skins drew nothing for a text field, toggle,
   slider or spinner. `Painter`'s widget methods now default to `widgets::standard`, so a skin

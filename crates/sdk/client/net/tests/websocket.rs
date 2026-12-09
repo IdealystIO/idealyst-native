@@ -3,7 +3,7 @@
 //! tokio-tungstenite echo server. Proves connect / send / recv / close
 //! and the futures-channel bridge from the worker thread into async.
 
-#![cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#![cfg(all(feature = "ws", not(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))))]
 
 use std::time::Duration;
 

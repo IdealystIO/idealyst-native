@@ -3,6 +3,10 @@
 //! clearing its `on<event>` handler slots, and reading an event's payload.
 //!
 //! The HTTP arm (`web.rs`) declares its own fetch module.
+//!
+//! Without the `ws` feature only the EventSource arm uses this module, so
+//! the WebSocket-only bindings go unused.
+#![cfg_attr(not(feature = "ws"), allow(dead_code))]
 
 use web_glue::{string, Closure, JsError, JsValue};
 

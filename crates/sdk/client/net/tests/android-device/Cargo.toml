@@ -16,6 +16,6 @@ crate-type = ["cdylib"]
 path = "src/lib.rs"
 
 [dependencies]
-net = { path = "../..", default-features = false }
+net = { path = "../..", default-features = false, features = ["ws"] }
 jni = "0.21"
 ndk-context = "0.1"

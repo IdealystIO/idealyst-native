@@ -29,9 +29,13 @@ license.workspace = true
 capabilities = ["internet"]
 
 [features]
-default = ["json", "form"]
+default = ["json", "form", "ws"]
 json = ["dep:serde_json"]
 form = ["dep:serde_urlencoded"]
+# `WebSocket`. Its native arm is `tungstenite` (with rustls on desktop and
+# Apple), about 70 crates that an HTTP-only user, such as the GPU engine
+# fetching images, can leave out with `default-features = false`.
+ws = ["dep:tungstenite"]
 
 [dependencies]
 serde = { workspace = true }
@@ -74,7 +78,7 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 # does not hand to build scripts); its `wss://` runs plain tungstenite over
 # the platform's own `SSLSocket` instead (`src/android_tls.rs`).
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]
-tungstenite = { version = "0.21", features = ["rustls-tls-webpki-roots"] }
+tungstenite = { version = "0.21", features = ["rustls-tls-webpki-roots"], optional = true }
 
 # Web (wasm) target: every browser call is a web-glue binding
 # (docs/proposals/own-web-bindings.md) — `fetch` + AbortController for the
@@ -125,7 +129,7 @@ futures-channel = "0.3"
 jni = "0.21"
 ndk-context = "0.1"
 futures-channel = "0.3"
-tungstenite = "0.21"
+tungstenite = { version = "0.21", optional = true }
 
 # Native test servers (tokio/hyper/mio) cannot build for wasm32, so the
 # native dev-deps are target-gated — otherwise `wasm-pack test` fails to
