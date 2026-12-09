@@ -748,8 +748,8 @@ scroller:
   content with children keeps its full size. A child that is only a
   declared size with nothing inside it is still a flex item and shrinks
   to the viewport, as on web, unless it sets `flex_shrink: 0`. The
-  viewport itself is bounded like any scroller (`max_height`, a bounded
-  parent);
+  viewport itself is sized like any scroller (a `height`, a `max_height`
+  cap, or a bounded parent to fill);
 - `on_scroll` reports both offsets;
 - `Position::Sticky` children pin on both axes — `top: 0` + `left: 0`
   keeps a corner cell put whichever way the reader scrolls (a sticky

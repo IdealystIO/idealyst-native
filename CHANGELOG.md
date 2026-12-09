@@ -11,6 +11,17 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **A sized scroll viewport keeps its size on native** (`runtime-layout` major). A
+  `flat_list`, virtual grid or vertical `scroll_view` given a `height` (a horizontal list: a
+  `width`) is that size on iOS, macOS, Android, Linux, Windows and wgpu, as it already was on
+  web. The fill seed native backends give a viewport (`flex_basis: 0` + `flex_grow: 1`) shadowed a
+  bare `height`, so a list styled 400 tall filled the screen; it now gives way to a definite px
+  size on the scroll axis unless the author sets `flex_basis` or `flex_grow` themselves. An
+  unsized viewport still fills its parent, `max_height` still caps it, and a cross-axis size
+  leaves the fill alone. Upgrading: an app that set `height` and relied on it being ignored (the
+  viewport filling) drops the `height`; an app that wrote `flex_basis` + `flex_grow: 0` or
+  `min_height` = `max_height` to pin a size can use `height`.
+
 - **A GPU `flat_list` / `virtualizer` scrolls and is windowed** (`render-wgpu` minor,
   `runtime-layout` minor). It mounted every row into a container that did not scroll; it is now
   a scroll view over a grid of the rows near the viewport, with the same behaviour as the other

@@ -703,13 +703,11 @@ pub fn LayersPopover(props: &LayersPopoverProps) -> Element {
                 gap: Some(Length::Px(6.0).into()),
                 ..Default::default()
             });
-            // The scroll region needs a DEFINITE height pinned via min_height ==
-            // max_height (NOT `height`): the macOS scroll_view's Taffy node is
-            // marked `Overflow::Scroll`, which sizes it FROM ITS PARENT — and in
-            // this absolutely-positioned, content-sized popover the parent height
-            // is indefinite, so a plain `height` is ignored and the scroll view
-            // collapses to 0 (nothing shows). Pinning min==max forces a concrete
-            // frame regardless (the catalog-docs `ResultsScroll` pattern). We
+            // The scroll region needs a DEFINITE height: a scroll_view fills
+            // its parent unless sized, and this absolutely-positioned,
+            // content-sized popover has no height to fill, so unsized it
+            // collapses to 0 (nothing shows). min_height == max_height pins a
+            // concrete frame (the catalog-docs `ResultsScroll` pattern). We
             // compute a content-fit height (cards + gaps) capped at a fraction of
             // the viewport, so the popover grows with the canvases then scrolls.
             let aspect = s.aspect;

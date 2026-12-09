@@ -555,7 +555,7 @@ inventory::submit! {
     PrimitiveEntry {
         name: "scroll_view",
         pascal_name: "ScrollView",
-        docs: "Scrollable container. Backed by `UIScrollView` (iOS), `ScrollView` (Android), CSS `overflow: auto` (web), `NSScrollView` (macOS). Preserves scroll position across layout passes. Sized as a viewport: it fills the available main-axis space of its parent rather than growing to its content — bound it with `max_height`/`max_width` (a bare `height` is shadowed by the flex seed, as in CSS).",
+        docs: "Scrollable container. Backed by `UIScrollView` (iOS), `ScrollView` (Android), CSS `overflow: auto` (web), `NSScrollView` (macOS). Preserves scroll position across layout passes. Sized as a viewport: it fills the available main-axis space of its parent rather than growing to its content. A `height` on a vertical one (a `width` on a horizontal virtualizer) sets its size instead; `max_height`/`max_width` cap it.",
         props: &[
             PropFieldSpec {
                 name: "children",
@@ -711,7 +711,7 @@ inventory::submit! {
     PrimitiveEntry {
         name: "flat_list",
         pascal_name: "FlatList",
-        docs: "Virtualized (recycled-row) list primitive — the virtualizer. Renders only the items currently in the viewport; intended for long lists where `scroll_view` over `for` would blow up the view tree. Written `flat_list(data = …, render = …)` in `ui!`, or `flat_list(..)` from `idealyst::primitives::flat_list`; the primitive-set name (`primitives = [...]`) is `virtualizer`. Sized as a viewport: it fills its parent's main axis — bound it with `max_height`, not a bare `height`.",
+        docs: "Virtualized (recycled-row) list primitive — the virtualizer. Renders only the items currently in the viewport; intended for long lists where `scroll_view` over `for` would blow up the view tree. Written `flat_list(data = …, render = …)` in `ui!`, or `flat_list(..)` from `idealyst::primitives::flat_list`; the primitive-set name (`primitives = [...]`) is `virtualizer`. Sized as a viewport: it fills its parent's main axis unless it is given a size on its scroll axis (`height`, or `width` when horizontal); `max_height` caps it.",
         props: &[
             PropFieldSpec {
                 name: "data",

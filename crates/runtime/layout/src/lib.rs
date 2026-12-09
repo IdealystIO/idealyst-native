@@ -390,6 +390,14 @@ pub struct LayoutTree {
     /// be wider than the viewport (so it can scroll), so those children
     /// are exempted from the `100%` width clamp.
     hscroll_parents: HashSet<NodeId>,
+    /// Viewports given the fill seed by `mark_overflow_scroll`, with the
+    /// axes it was seeded on (`x`, `y`): see [`Self::apply_fill_seed`].
+    fill_seeded: HashMap<NodeId, (bool, bool)>,
+    /// Nodes whose `flex_basis` / `flex_grow` a backend layer (`set_style`)
+    /// set: theirs, like an author's, so the fill seed leaves them alone.
+    /// An author's are read from `declared` instead, which forgets them when
+    /// a restyle drops them.
+    flex_set_by_layer: HashSet<NodeId>,
     /// Direct children of a [`hscroll_parents`](Self::hscroll_parents)
     /// node — exempt from the default width clamp, and sized
     /// `width: max-content` while the author leaves `width` unset, so
@@ -627,6 +635,8 @@ impl LayoutTree {
             auto_max_width: HashSet::new(),
             capped_percent_width: HashSet::new(),
             hscroll_parents: HashSet::new(),
+            fill_seeded: HashMap::new(),
+            flex_set_by_layer: HashSet::new(),
             hscroll_content: HashSet::new(),
             author_padding: HashMap::new(),
             safe_area_extra: HashMap::new(),
@@ -1171,6 +1181,8 @@ impl LayoutTree {
         self.auto_max_width.remove(&node.0);
         self.capped_percent_width.remove(&node.0);
         self.hscroll_parents.remove(&node.0);
+        self.fill_seeded.remove(&node.0);
+        self.flex_set_by_layer.remove(&node.0);
         self.hscroll_content.remove(&node.0);
         self.author_padding.remove(&node.0);
         self.safe_area_extra.remove(&node.0);
@@ -1901,6 +1913,10 @@ impl LayoutTree {
         } else {
             self.capped_percent_width.remove(&node.0);
         }
+        if !author && (rules.flex_basis.is_some() || rules.flex_grow.is_some()) {
+            self.flex_set_by_layer.insert(node.0);
+        }
+        self.apply_fill_seed(node.0, &mut style);
 
         // Geometry-only diff: equal Taffy `Style` ⇒ a paint-only change.
         // A text with a line limit truncates rather than overflows, so like
@@ -2370,18 +2386,11 @@ impl LayoutTree {
             if axis.scrolls_y() {
                 style.overflow.y = taffy::Overflow::Scroll;
             }
-            // `flex_basis: 0` + `flex_grow: 1` tells Taffy "fill the
-            // available main-axis space from the parent" rather than
-            // "be as big as your content". Without this the ScrollView
-            // would size itself to its content (and so have zero
-            // scrollable area). A style overrides only what it declares
-            // (and an author style restores this seed when the declaration
-            // goes away), so an author can still pin the size — but NOT with a bare
-            // `height`: in a flex column `flex_basis` shadows `height`
-            // for the base size (CSS rule), so `height: 200` on a seeded
-            // viewport still fills. `max_height` bounds it; `flex_basis`
-            // with `flex_grow: 0` pins it. Pinned by
-            // `an_author_pins_a_seeded_viewport_with_max_height_or_flex_basis_not_height`.
+            // The fill seed (`flex_basis: 0` + `flex_grow: 1`: "fill the
+            // available main-axis space from the parent" rather than "be as
+            // big as your content", which would leave no scrollable area) is
+            // written below by `apply_fill_seed`, which gives way to an
+            // author's own size on the scroll axis.
             //
             // A `scroll_view` is seeded only when it scrolls vertically
             // (`seed_fill`). A horizontal-only one (a tab strip) is
@@ -2395,12 +2404,18 @@ impl LayoutTree {
             // automatic minimum is 0 (`overflow.x: Scroll`), so it shrinks
             // to the space there is. Pinned by
             // `regression_horizontal_scroller_in_a_column_is_content_tall_not_seeded`.
-            if seed_fill {
-                style.flex_basis = taffy::Dimension::from_length(0.0);
-                style.flex_grow = 1.0;
-            }
             style
         });
+        if seed_fill {
+            let axes = self.fill_seeded.entry(node.0).or_insert((false, false));
+            axes.0 |= axis.scrolls_x();
+            axes.1 |= axis.scrolls_y();
+            if let Ok(existing) = self.tree.style(node.0) {
+                let mut style = existing.clone();
+                self.apply_fill_seed(node.0, &mut style);
+                let _ = self.tree.set_style(node.0, style);
+            }
+        }
         // A horizontal scroller's content is meant to exceed the
         // viewport (that's what scrolls), so its children opt out of the
         // default `max-width: 100%` clamp and are sized to their content
@@ -2416,6 +2431,42 @@ impl LayoutTree {
                     self.exempt_as_hscroll_content(child);
                 }
             }
+        }
+    }
+
+    /// The fill seed of a viewport `mark_overflow_scroll` seeded:
+    /// `flex_basis: 0` + `flex_grow: 1`, so it fills its parent rather than
+    /// growing to its content, unless the author sized it.
+    ///
+    /// A definite px size on the viewport's scroll axis (`height` on a
+    /// vertical one, `width` on a horizontal-only one) means that size, as it
+    /// does on the web, whose scroll boxes carry no seed: the seed gives way
+    /// to `flex_basis: auto` + `flex_grow: 0`, so the size is the base size.
+    /// Left in place, the seed's `flex_basis: 0` shadows `height` in a flex
+    /// column (CSS's own rule), and a list styled 400 tall filled the screen
+    /// (#901). An author's `flex_basis` or `flex_grow`, or one a backend
+    /// layer set, is theirs and is never touched. A size on the cross axis
+    /// leaves the seed alone: dropping it would collapse an unmeasured
+    /// viewport to 0 on its scroll axis.
+    ///
+    /// Derived from the merged style on every write, so removing the size
+    /// restores the fill. Pinned by `regression_a_sized_list_keeps_its_height_not_the_fill`.
+    fn apply_fill_seed(&self, node: NodeId, style: &mut Style) {
+        let Some(&(x, y)) = self.fill_seeded.get(&node) else { return };
+        if self.flex_set_by_layer.contains(&node) {
+            return;
+        }
+        let mask = self.declared.get(&node).map_or(0, |d| d.mask);
+        let author_grow = mask & DECL_FLEX_GROW != 0;
+        let author_basis = mask & DECL_FLEX_BASIS != 0;
+        let scroll_size = if y { style.size.height } else if x { style.size.width } else { return };
+        let sized = matches!(scroll_size.expand(), ExpandedDimension::Length(_));
+        if !author_basis {
+            style.flex_basis =
+                if sized { taffy::Dimension::auto() } else { taffy::Dimension::from_length(0.0) };
+        }
+        if !author_grow {
+            style.flex_grow = if sized { 0.0 } else { 1.0 };
         }
     }
 
@@ -4195,30 +4246,27 @@ mod tests {
         assert_eq!(f.y + f.height, 725.0, "bounded by the parent, not overflowing it");
     }
 
-    /// An author's own size still wins over the seed: `set_style` is a
-    /// partial merge, so a viewport given `height: 200` stays 200 after
-    /// seeding rather than being forced to fill.
-    /// How an author pins a seeded viewport to an explicit size — and
-    /// how they do NOT. The seed is `flex_basis: 0` + `flex_grow: 1`, and
-    /// in a flex column `flex_basis` shadows `height` for the main-axis
-    /// base size, exactly as CSS specifies. So a bare `height: 200` on a
-    /// `scroll_view` or a virtualizer in a column still fills the parent
-    /// — it always has for `scroll_view`; the virtualizers now match.
-    /// `max_height` is the plain way to bound one; `flex_basis` with
-    /// `flex_grow: 0` is the flex-native way.
+    /// REGRESSION (#901, Android): a `flat_list` styled `height: 400` filled
+    /// the screen (725dp). The fill seed is `flex_basis: 0` + `flex_grow: 1`,
+    /// and in a flex column `flex_basis` shadows `height` for the base size,
+    /// so the author's height was ignored on every native backend while the
+    /// web (no seed) honoured it. A definite size on the scroll axis now
+    /// replaces the seed; `max_height` and an author `flex_basis` still work
+    /// as before, and removing the size brings the fill back.
     #[test]
-    fn an_author_pins_a_seeded_viewport_with_max_height_or_flex_basis_not_height() {
+    fn regression_a_sized_list_keeps_its_height_not_the_fill() {
         fn seeded_with(f: impl Fn(&mut StyleRules)) -> f32 {
             viewport_in_bounded_column(None, |t, n| {
                 t.set_overflow_scroll(n, false);
                 let mut s = StyleRules::default();
                 f(&mut s);
-                t.set_style(n, &s);
+                t.set_author_style(n, &s);
             })
             .height
         }
         let px = |v: f32| Some(runtime_shared::Length::Px(v).into());
 
+        assert_eq!(seeded_with(|s| s.height = px(200.0)), 200.0, "a height is that height");
         assert_eq!(seeded_with(|s| s.max_height = px(200.0)), 200.0, "max_height bounds it");
         assert_eq!(
             seeded_with(|s| {
@@ -4229,10 +4277,69 @@ mod tests {
             "flex_basis + flex_grow: 0 pins it"
         );
         assert_eq!(
-            seeded_with(|s| s.height = px(200.0)),
+            seeded_with(|s| {
+                s.height = px(200.0);
+                s.flex_grow = Some(1.0f32.into());
+            }),
             665.0,
-            "a bare height is shadowed by the flex_basis: 0 seed and it still fills"
+            "the author's own flex_grow is theirs: it grows from its 200 basis"
         );
+        assert_eq!(seeded_with(|_| {}), 665.0, "unsized, it fills");
+        assert_eq!(seeded_with(|s| s.width = px(200.0)), 665.0, "a cross-axis size leaves the fill");
+    }
+
+    /// The seed is derived from the merged style, so dropping the size on a
+    /// restyle brings the fill back, whichever order the seed and the
+    /// author's style arrive in.
+    #[test]
+    fn a_viewport_fills_again_when_its_size_goes_away() {
+        let px = |v: f32| Some(runtime_shared::Length::Px(v).into());
+        let sized = || {
+            let mut s = StyleRules::default();
+            s.height = px(300.0);
+            s
+        };
+        // Styled before it is seeded, then restyled without the height.
+        let h = viewport_in_bounded_column(None, |t, n| {
+            t.set_author_style(n, &sized());
+            t.set_overflow_scroll(n, false);
+        })
+        .height;
+        assert_eq!(h, 300.0, "a size styled before the seed still wins");
+        let h = viewport_in_bounded_column(None, |t, n| {
+            t.set_overflow_scroll(n, false);
+            t.set_author_style(n, &sized());
+            t.set_author_style(n, &StyleRules::default());
+        })
+        .height;
+        assert_eq!(h, 665.0, "the height went away: it fills again");
+    }
+
+    /// A horizontal list (the virtualizers' one-axis seed) gives way to an
+    /// author `width`, its scroll axis, and keeps filling on a `height`.
+    #[test]
+    fn a_horizontal_list_gives_way_to_its_width_only() {
+        fn row_list(f: impl Fn(&mut StyleRules)) -> Frame {
+            let mut t = LayoutTree::new();
+            let root = t.new_node();
+            let mut rs = StyleRules::default();
+            rs.flex_direction = Some(runtime_shared::FlexDirection::Row);
+            rs.width = Some(runtime_shared::Length::Px(390.0).into());
+            rs.height = Some(runtime_shared::Length::Px(100.0).into());
+            t.set_style(root, &rs);
+            let list = t.new_node();
+            t.set_overflow_scroll(list, true);
+            let mut s = StyleRules::default();
+            f(&mut s);
+            t.set_author_style(list, &s);
+            t.add_child(root, list);
+            t.compute(root, 390.0, 100.0);
+            t.frame_of(list)
+        }
+        let px = |v: f32| Some(runtime_shared::Length::Px(v).into());
+        assert_eq!(row_list(|s| s.width = px(150.0)).width, 150.0);
+        assert_eq!(row_list(|s| s.height = px(50.0)).width, 390.0, "a cross-axis height leaves the fill");
+        assert_eq!(row_list(|_| {}).width, 390.0);
     }
 
     /// REGRESSION (CrewForge, iOS): idea-ui-layout's `SplitView` docks an
@@ -5782,17 +5889,14 @@ mod tests {
     ///
     /// Every native backend seeds a scroll node with `flex_grow:1 /
     /// flex_basis:0` (the "fill a bounded parent" shape) via
-    /// `set_overflow_scroll`. An author's explicit `height` alone doesn't clear
-    /// that seed: with `flex_basis:0` the scroll node contributes 0 to a
-    /// hug-content parent's main size, so the parent hugs to its OTHER children
-    /// and the scroll node's `flex_grow:1` then finds no free space — it
-    /// collapses. Web has no such seed, so `height:160` "just works" there —
-    /// the exact native/web divergence seen on the primitives-demo scroll cell
-    /// once the wrapping grid put it alone in a line (no taller sibling to
-    /// stretch the cell and accidentally feed `flex_grow`). The fix an author
-    /// applies (mirroring idea-ui's `modal_scroll_sheet`, and now
-    /// `PrimScrollBox`) is `flex_grow:0 + flex_basis:auto`, which lets `height`
-    /// drive the box on both engines. This pins the Taffy half of both states.
+    /// `set_overflow_scroll`. Left in place under an explicit `height`, the
+    /// seed made the node contribute 0 to a hug-content parent's main size,
+    /// so the parent hugged its OTHER children and the node collapsed, where
+    /// the web (no seed) gave it its height: seen on the primitives-demo
+    /// scroll cell. A definite height on the scroll axis now replaces the
+    /// seed (`apply_fill_seed`), so `height:160` drives the box on both
+    /// engines, with or without the explicit `flex_grow:0 + flex_basis:auto`
+    /// idea-ui's `modal_scroll_sheet` and `PrimScrollBox` spell out.
     #[test]
     fn regression_fixed_height_scroll_box_in_hug_parent_honors_height() {
         // `cell` = a hug-content column (the demo grid's card). `scroller` =
@@ -5839,23 +5943,14 @@ mod tests {
             (t.frame_of(cell).height, t.frame_of(scroller).height)
         }
 
-        // The bug: the seed makes the scroller collapse and the cell hug only
-        // its label.
-        let (cell, scroller) = scroller_height(false);
-        assert!(
-            scroller < 1.0,
-            "seeded scroll box collapses in a hug parent (the divergence), got {scroller}"
-        );
-        assert!((cell - 40.0).abs() < 1.0, "cell hugs only its label, got {cell}");
-
-        // The fix: `flex_grow:0 + flex_basis:auto` lets `height:160` drive the
-        // box, and the cell hugs label + box.
-        let (cell, scroller) = scroller_height(true);
-        assert!(
-            (scroller - 160.0).abs() < 1.0,
-            "seed-undo makes the scroll box honor height:160 (web parity), got {scroller}"
-        );
-        assert!((cell - 200.0).abs() < 1.0, "cell hugs label + box (40+160), got {cell}");
+        for seed_undo in [false, true] {
+            let (cell, scroller) = scroller_height(seed_undo);
+            assert!(
+                (scroller - 160.0).abs() < 1.0,
+                "the scroll box honours height:160 (web parity), seed_undo {seed_undo}, got {scroller}"
+            );
+            assert!((cell - 200.0).abs() < 1.0, "cell hugs label + box (40+160), got {cell}");
+        }
     }
 
     /// The AppShell-sidebar shape: a `scroll_view` (flex column, definite
@@ -6273,9 +6368,8 @@ mod tests {
         t.set_overflow_scroll_axis(scroller, runtime_shared::ScrollAxis::Both);
         let mut scr = StyleRules::default();
         scr.width = Some(pct(100.0));
-        // Bound the viewport the way an author does on a seeded scroll
-        // node (`max_height`; a bare `height` is shadowed by the seed's
-        // `flex_basis`).
+        // Cap the viewport the way an author does when short content should
+        // hug (`max_height`; a `height` would fix it at 300).
         scr.max_height = Some(px(300.0));
         scr.align_items = Some(runtime_shared::AlignItems::FlexStart);
         t.set_style(scroller, &scr);
