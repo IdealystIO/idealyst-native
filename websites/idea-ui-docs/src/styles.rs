@@ -403,9 +403,6 @@ stylesheet! {
                 color: t.color.text(),
             }
         }
-        state hovered(t) {
-            color: t.color.text(),
-        }
         transitions {
             color: 180ms EaseOut,
         }
@@ -923,6 +920,19 @@ stylesheet! {
                 background: t.color.control(),
                 border_color: t.color.border(),
             }
+        }
+        // The whole row answers the pointer. Hover draws the open row's
+        // hairline and a press shows its raised fill, so the press lands
+        // at once and opening the page changes nothing further; the open
+        // row already wears both, so it stays put under the pointer. The
+        // label has no hover of its own: a text node is only as wide as
+        // its words, so it would light up only over them.
+        state hovered(t) {
+            border_color: t.color.border(),
+        }
+        state pressed(t) {
+            background: t.color.control(),
+            border_color: t.color.border(),
         }
         transitions { background: 150ms EaseOut, border_color: 150ms EaseOut, }
     }
