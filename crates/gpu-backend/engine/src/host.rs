@@ -168,6 +168,9 @@ pub struct Host {
     /// Latest keyboard modifier state (from `modifiers_changed` and from
     /// key events), stamped onto app-level pointer events.
     modifiers: render_api::KeyModifiers,
+    /// The scroll view the current wheel gesture moves, if one is in
+    /// progress. See [`WheelLatch`].
+    wheel_latch: Option<WheelLatch>,
 }
 
 /// One tappable header-bar slot. Pushed during render by
@@ -258,11 +261,71 @@ enum ScrollMotionKind {
     SpringBack { target: (f32, f32) },
 }
 
+/// A drag that scrolls. The scroll view it moves is picked once, when
+/// the drag passes [`PAN_THRESHOLD`] and its direction is known
+/// ([`pick_pan_target`]), and then keeps the whole drag: crossing a
+/// nested scroller mid-drag never hands the drag to it.
+struct PanGesture {
+    /// The scroll views under the press, innermost first.
+    chain: Vec<WgpuNode>,
+    /// The scroll view this drag moves; `None` until picked.
+    scrollview: Option<WgpuNode>,
+    /// Pointer position the next delta is measured from. It stays at
+    /// `start` until a target is picked, so the first scroll applies
+    /// the drag the threshold held back and the content stays under
+    /// the pointer.
+    last: (f32, f32),
+    /// When `last` was taken, for the smoothed `velocity` (px/sec in
+    /// screen space) handed to the momentum kick-off on release.
+    last_time: Instant,
+    velocity: (f32, f32),
+    /// Pointer position at press-down. `pointer_up` measures total
+    /// motion against it to tell a real pan from a tap on empty space.
+    start: (f32, f32),
+}
+
+impl PanGesture {
+    fn new(chain: Vec<WgpuNode>, start: (f32, f32)) -> Self {
+        PanGesture {
+            chain,
+            scrollview: None,
+            last: start,
+            last_time: Instant::now(),
+            velocity: (0.0, 0.0),
+            start,
+        }
+    }
+}
+
+/// The scroll view a wheel gesture is latched to. Every wheel event
+/// within [`WHEEL_LATCH_IDLE`] of the last goes to it, wherever the
+/// pointer is: content scrolling under a still cursor must not hand
+/// the gesture to the nested scroller that slides beneath it, and a
+/// latched scroller that reaches its end keeps the rest of the
+/// gesture instead of chaining to its parent (the browsers' wheel
+/// latching). A new gesture picks again ([`pick_scroll_target`]).
+struct WheelLatch {
+    scrollview: WgpuNode,
+    last: Instant,
+}
+
+/// How long a wheel gesture stays latched after its last event. The
+/// shells report no gesture phases, so an idle gap ends the gesture.
+/// Trackpad and momentum events arrive every frame and a wheel's
+/// notches well inside this, while a deliberate move to another
+/// scroller and a new scroll takes longer.
+const WHEEL_LATCH_IDLE: Duration = Duration::from_millis(300);
+
+/// Offset slack (px) under which a scroller counts as at its edge, so
+/// float residue from clamping never makes a scroller at its end look
+/// movable.
+const SCROLL_EDGE_EPSILON: f32 = 0.5;
+
 /// What a pointer-down created. Lives only while the pointer is
 /// held; cleared on up/cancel.
 enum ActivePress {
     /// Pressable / Button / Toggle: press → maybe-fire on release.
-    /// If `scrollview` is set, dragging past [`PAN_THRESHOLD`]
+    /// If `scroll_chain` is non-empty, dragging past [`PAN_THRESHOLD`]
     /// converts this into a `Pan` (cancelling the click).
     Click {
         node: WgpuNode,
@@ -271,31 +334,18 @@ enum ActivePress {
         /// Toggles as the pointer moves in/out of the bounds; the
         /// release action fires only if `over` is true at up.
         over: bool,
-        /// Innermost scrollview at the press origin, if any.
-        /// Lets a deliberate drag upgrade the press into a pan.
-        scrollview: Option<WgpuNode>,
+        /// The scroll views at the press origin, innermost first
+        /// ([`scroll_chain_at`]). Lets a deliberate drag upgrade the
+        /// press into a pan.
+        scroll_chain: Vec<WgpuNode>,
         /// Pointer position at press-down. Used to measure the
         /// drag distance against [`PAN_THRESHOLD`].
         start: (f32, f32),
     },
     /// Phone-style pan scrolling: pointer-drag inside (or starting
     /// from empty space within) a scrollview translates the
-    /// content with the cursor. `last` is updated on every move so
-    /// the next delta is relative; `last_time` is the timestamp of
-    /// that update, used to derive the smoothed `velocity` (px/sec
-    /// in screen space) that we hand to the momentum kick-off on
-    /// release. `start` is the pointer position at the moment the
-    /// pan began (either an empty-area press or the upgrade point
-    /// from a `Click`) — `pointer_up` measures total motion
-    /// against it to decide whether the gesture was a real pan
-    /// or a tap on empty space.
-    Pan {
-        scrollview: WgpuNode,
-        last: (f32, f32),
-        last_time: Instant,
-        velocity: (f32, f32),
-        start: (f32, f32),
-    },
+    /// content with the cursor. See [`PanGesture`].
+    Pan(PanGesture),
     /// Slider: press fires the initial value, every move updates,
     /// release just ends the drag.
     SliderDrag { node: WgpuNode },
@@ -410,6 +460,7 @@ impl Host {
             header_hits: std::cell::RefCell::new(Vec::new()),
             app_pointer_last: None,
             modifiers: render_api::KeyModifiers::default(),
+            wheel_latch: None,
         }
     }
 
@@ -868,7 +919,7 @@ impl Host {
 
     /// Pointer moved. Drives:
     /// - Slider drag → value update.
-    /// - Click press whose `scrollview` is set → if cumulative
+    /// - Click press over a scroll view → if cumulative
     ///   drag exceeds [`PAN_THRESHOLD`], cancel the press (clear
     ///   PRESSED state) and convert to a `Pan`. Otherwise update
     ///   the `over` flag for visual press feedback.
@@ -1188,70 +1239,26 @@ impl Host {
                 self.update_slider_drag(&node);
                 self.active_press = Some(ActivePress::SliderDrag { node });
             }
-            ActivePress::Pan {
-                scrollview,
-                last,
-                last_time,
-                velocity,
-                start,
-            } => {
-                let dx = ev.position.0 - last.0;
-                let dy = ev.position.1 - last.1;
-                // Drag-and-stick semantics: a finger moving down
-                // (positive dy) drags the content down. Content
-                // moving down = scroll offset *decreases* (we're
-                // revealing what's above). So we feed `-dy`.
-                // `rubber_band: true` so the user can drag past
-                // the edges with damped overshoot — released
-                // past-bound, the spring-back kicks in.
-                self.apply_scroll(&scrollview, -dx, -dy, true);
-
-                // Update smoothed velocity (px/sec, screen-space).
-                // Clamp dt to a tiny floor so two same-frame moves
-                // don't produce explosive raw velocities.
-                let now = Instant::now();
-                let dt = now.duration_since(last_time).as_secs_f32().max(0.001);
-                let raw = (dx / dt, dy / dt);
-                let a = SCROLL_VELOCITY_SMOOTHING;
-                let new_velocity = (
-                    velocity.0 * (1.0 - a) + raw.0 * a,
-                    velocity.1 * (1.0 - a) + raw.1 * a,
-                );
-
-                self.active_press = Some(ActivePress::Pan {
-                    scrollview,
-                    last: ev.position,
-                    last_time: now,
-                    velocity: new_velocity,
-                    start,
-                });
-            }
+            ActivePress::Pan(pan) => self.drive_pan(pan, ev.position),
             ActivePress::Click {
                 node,
                 action,
                 over,
-                scrollview,
+                scroll_chain,
                 start,
             } => {
                 // If the press is over a scrollview and the
                 // drag has gone past the slop, upgrade to a pan
-                // and cancel the click. Preserve the original
-                // press position as the pan's `start` so the
-                // total-motion check at `pointer_up` reflects
-                // the whole gesture, not just post-upgrade
-                // motion.
-                if let Some(sv) = scrollview.as_ref() {
+                // and cancel the click. The pan starts from the
+                // original press position, so the total-motion
+                // check at `pointer_up` reflects the whole gesture
+                // and the content catches up with the pointer.
+                if !scroll_chain.is_empty() {
                     let dx = ev.position.0 - start.0;
                     let dy = ev.position.1 - start.1;
                     if (dx * dx + dy * dy).sqrt() > PAN_THRESHOLD {
                         set_state(&self.backend, &node, StateBits::PRESSED, false);
-                        self.active_press = Some(ActivePress::Pan {
-                            scrollview: sv.clone(),
-                            last: ev.position,
-                            last_time: Instant::now(),
-                            velocity: (0.0, 0.0),
-                            start,
-                        });
+                        self.drive_pan(PanGesture::new(scroll_chain, start), ev.position);
                         return;
                     }
                 }
@@ -1265,7 +1272,7 @@ impl Host {
                     node,
                     action,
                     over: new_over,
-                    scrollview,
+                    scroll_chain,
                     start,
                 });
             }
@@ -1287,6 +1294,8 @@ impl Host {
     /// - nothing          → drop any active TextInput focus.
     pub fn pointer_down(&mut self, ev: PointerEvent) {
         report_user_activity();
+        // A press ends any wheel gesture.
+        self.wheel_latch = None;
         // App-level `Down` first: `PreventDefault` claims the press, so
         // the engine's own handling (focus change, press / pan / slider
         // capture, a secondary press's `on_touch` delivery — this
@@ -1423,14 +1432,14 @@ impl Host {
             return;
         }
 
-        // Hit-test in one pass for both an interactive leaf and
-        // the innermost scrollview ancestor at this point.
-        let (hit, scrollview_at) = {
+        // Hit-test for both an interactive leaf and the scroll views
+        // at this point (innermost first).
+        let (hit, scroll_chain) = {
             let backend = self.backend.borrow();
             let Some(root) = backend.root() else { return };
             let h = hit_test_at(&backend, &root, ev.position);
-            let sv = scroll_view_at(&backend, &root, ev.position);
-            (h, sv)
+            let chain = scroll_chain_at(&backend, &root, ev.position);
+            (h, chain)
         };
 
         // Note: we don't eagerly clear `focused_input` on
@@ -1444,14 +1453,8 @@ impl Host {
             // No interactive hit. If there's a scrollview under
             // the pointer, drag-to-scroll starts immediately —
             // the empty-area-grabs-the-scroll iOS behavior.
-            if let Some(sv) = scrollview_at {
-                self.active_press = Some(ActivePress::Pan {
-                    scrollview: sv,
-                    last: ev.position,
-                    last_time: Instant::now(),
-                    velocity: (0.0, 0.0),
-                    start: ev.position,
-                });
+            if !scroll_chain.is_empty() {
+                self.active_press = Some(ActivePress::Pan(PanGesture::new(scroll_chain, ev.position)));
             }
             return;
         };
@@ -1473,7 +1476,7 @@ impl Host {
                     node: node.clone(),
                     action: ReleaseAction::Fire(cb),
                     over: true,
-                    scrollview: scrollview_at,
+                    scroll_chain: scroll_chain.clone(),
                     start: ev.position,
                 });
             }
@@ -1483,7 +1486,7 @@ impl Host {
                     node: node.clone(),
                     action: ReleaseAction::FlipToggle(on_change),
                     over: true,
-                    scrollview: scrollview_at,
+                    scroll_chain: scroll_chain.clone(),
                     start: ev.position,
                 });
             }
@@ -1503,14 +1506,8 @@ impl Host {
             HitAction::Nothing => {
                 // No actionable widget, but if there's a scrollview
                 // here, allow pan from this position.
-                if let Some(sv) = scrollview_at {
-                    self.active_press = Some(ActivePress::Pan {
-                        scrollview: sv,
-                        last: ev.position,
-                        last_time: Instant::now(),
-                        velocity: (0.0, 0.0),
-                        start: ev.position,
-                    });
+                if !scroll_chain.is_empty() {
+                    self.active_press = Some(ActivePress::Pan(PanGesture::new(scroll_chain, ev.position)));
                 }
             }
         }
@@ -1556,13 +1553,13 @@ impl Host {
                 // value. Treat as not-a-dismiss — user was
                 // interacting with a control.
             }
-            ActivePress::Pan {
+            ActivePress::Pan(PanGesture {
                 scrollview,
                 last_time,
                 velocity,
                 start,
                 ..
-            } => {
+            }) => {
                 // Compute total motion since press-down. A short
                 // motion means the user tapped (on empty area or
                 // through a button-then-drag-cancel that never
@@ -1575,9 +1572,13 @@ impl Host {
                 let total_motion = (dx_total * dx_total + dy_total * dy_total).sqrt();
                 let was_pan = total_motion >= PAN_THRESHOLD;
 
-                if was_pan {
-                    // Real pan: maybe hand off to momentum, don't
-                    // dismiss the keyboard.
+                if !was_pan {
+                    // Tap on empty area inside the scrollview —
+                    // treat as a dismiss gesture.
+                    is_tap_outside = true;
+                } else if let Some(scrollview) = scrollview {
+                    // Real pan that moved a scroller: maybe hand off
+                    // to momentum, don't dismiss the keyboard.
                     let now = Instant::now();
                     let stale =
                         now.duration_since(last_time).as_millis() > SCROLL_MOMENTUM_STALE_MS;
@@ -1599,10 +1600,6 @@ impl Host {
                     // could apply — momentum past a wall would
                     // just buzz.
                     self.maybe_spring_back(&scrollview, now);
-                } else {
-                    // Tap on empty area inside the scrollview —
-                    // treat as a dismiss gesture.
-                    is_tap_outside = true;
                 }
             }
             ActivePress::Click {
@@ -1630,11 +1627,13 @@ impl Host {
         }
     }
 
-    /// Scroll event (wheel / two-finger pan). Routed to the
-    /// innermost `ScrollView` under `ev.position`. If no scroll
-    /// container hits, the event is dropped — there's no
-    /// document-level scroll (the root frame is always the
-    /// viewport size).
+    /// Scroll event (wheel / two-finger pan). A new gesture goes to
+    /// the innermost `ScrollView` under `ev.position` that can move
+    /// along the gesture's main axis, walking outward past scrollers
+    /// at their end or on the other axis ([`pick_scroll_target`]);
+    /// the gesture then stays latched to it ([`WheelLatch`]). If none
+    /// can move, the event is dropped — there's no document-level
+    /// scroll (the root frame is always the viewport size).
     ///
     /// `ev.delta` carries the platform's wheel delta. We pass it
     /// through `apply_scroll` with a positive sign so wheel-down
@@ -1649,21 +1648,77 @@ impl Host {
         if self.deliver_app_pointer(&wheel) == PointerOutcome::PreventDefault {
             return;
         }
-        let hit = {
-            let backend = self.backend.borrow();
-            let Some(root) = backend.root() else { return };
-            scroll_view_at(&backend, &root, ev.position)
+        // Shift turns a vertical-only wheel horizontal, as browsers do
+        // on every platform. macOS already does it in the OS (the
+        // event arrives with only `dx`), so the swap never applies
+        // twice.
+        let (dx, dy) = match ev.delta {
+            (dx, dy) if self.modifiers.shift && dx == 0.0 => (dy, dx),
+            d => d,
         };
-        let Some(node) = hit else { return };
-        // Both wheel axes go to `apply_scroll`, which routes them by
-        // the scroller's axis (a horizontal one also takes the
-        // vertical wheel — mice with only a vertical wheel emit the
-        // user's twist on `.1`).
-        let (dx, dy) = (ev.delta.0, ev.delta.1);
+        let now = Instant::now();
+        let latched = self
+            .wheel_latch
+            .as_ref()
+            .filter(|l| now.duration_since(l.last) < WHEEL_LATCH_IDLE)
+            .map(|l| l.scrollview.clone());
+        let target = latched.or_else(|| {
+            let backend = self.backend.borrow();
+            let root = backend.root()?;
+            pick_scroll_target(&backend, &scroll_chain_at(&backend, &root, ev.position), (dx, dy))
+        });
+        let Some(node) = target else {
+            self.wheel_latch = None;
+            return;
+        };
+        self.wheel_latch = Some(WheelLatch {
+            scrollview: node.clone(),
+            last: now,
+        });
         // Wheel doesn't get rubber-band: there's no "release"
         // event to spring back from, and trackpad inertia
         // already mimics a fling visually.
         self.apply_scroll(&node, dx, dy, false);
+    }
+
+    /// Move a drag-pan: pick its scroll view once the drag passes
+    /// [`PAN_THRESHOLD`], then scroll it by the motion since `last`.
+    fn drive_pan(&mut self, mut pan: PanGesture, pos: (f32, f32)) {
+        if pan.scrollview.is_none() {
+            let (tx, ty) = (pos.0 - pan.start.0, pos.1 - pan.start.1);
+            if (tx * tx + ty * ty).sqrt() > PAN_THRESHOLD {
+                pan.scrollview = pick_pan_target(&self.backend.borrow(), &pan.chain, (-tx, -ty));
+            }
+        }
+        let Some(sv) = pan.scrollview.clone() else {
+            self.active_press = Some(ActivePress::Pan(pan));
+            return;
+        };
+        let dx = pos.0 - pan.last.0;
+        let dy = pos.1 - pan.last.1;
+        // Drag-and-stick semantics: a finger moving down
+        // (positive dy) drags the content down. Content
+        // moving down = scroll offset *decreases* (we're
+        // revealing what's above). So we feed `-dy`.
+        // `rubber_band: true` so the user can drag past
+        // the edges with damped overshoot — released
+        // past-bound, the spring-back kicks in.
+        self.apply_scroll(&sv, -dx, -dy, true);
+
+        // Update smoothed velocity (px/sec, screen-space).
+        // Clamp dt to a tiny floor so two same-frame moves
+        // don't produce explosive raw velocities.
+        let now = Instant::now();
+        let dt = now.duration_since(pan.last_time).as_secs_f32().max(0.001);
+        let raw = (dx / dt, dy / dt);
+        let a = SCROLL_VELOCITY_SMOOTHING;
+        pan.velocity = (
+            pan.velocity.0 * (1.0 - a) + raw.0 * a,
+            pan.velocity.1 * (1.0 - a) + raw.1 * a,
+        );
+        pan.last = pos;
+        pan.last_time = now;
+        self.active_press = Some(ActivePress::Pan(pan));
     }
 
     /// Apply a delta in *content* space to a scrollview's offset.
@@ -1699,10 +1754,12 @@ impl Host {
         } = &mut sv.borrow_mut().kind
         {
             match axis {
-                // A single-axis scroller folds the other axis's delta
-                // in, so a mouse with only a vertical wheel still
-                // scrolls a horizontal carousel.
-                runtime_shared::ScrollAxis::Horizontal => *offset_x = settle(*offset_x + dx + dy, max_x, span_x),
+                // A single-axis scroller takes only its own axis's
+                // delta: a vertical wheel or drag over a horizontal
+                // scroller belongs to the vertical scroller around it
+                // (`pick_scroll_target`), and Shift turns a wheel
+                // horizontal (`scroll`).
+                runtime_shared::ScrollAxis::Horizontal => *offset_x = settle(*offset_x + dx, max_x, span_x),
                 runtime_shared::ScrollAxis::Vertical => *offset_y = settle(*offset_y + dy, max_y, span_y),
                 // Two-axis: each delta drives its own offset, each
                 // clamped (or rubber-banded) to its own axis's range.
@@ -2336,7 +2393,7 @@ fn visible_children_for_input(node: &WgpuNode) -> Vec<WgpuNode> {
 /// [`visible_children_for_input`] without portals. A portal's content
 /// paints in the overlay pass at the origin that pass placed it, above the
 /// whole tree, so the in-flow walks below skip it and the entry points
-/// ([`hit_test_at`], [`touch_path_at`], [`scroll_view_at`]) try it first
+/// ([`hit_test_at`], [`touch_path_at`], [`scroll_chain_at`]) try it first
 /// as its own layer.
 fn in_flow_children(node: &WgpuNode) -> Vec<WgpuNode> {
     let mut children = visible_children_for_input(node);
@@ -2434,60 +2491,156 @@ pub(crate) fn touch_path_at(
     collect_touch_path(backend, root, 0.0, 0.0, point, out);
 }
 
-/// The innermost scroll view at `point`, overlays first (see
-/// [`hit_test_at`]), so a wheel over an overlay's list scrolls that list
-/// and never the screen beneath it.
-fn scroll_view_at(backend: &WgpuBackend, root: &WgpuNode, point: (f32, f32)) -> Option<WgpuNode> {
+/// The scroll views at `point`, innermost first: the chain a wheel or
+/// drag walks outward through to find one that can move. Overlays come
+/// first (see [`hit_test_at`]), and an overlay layer that claims the
+/// point ends the chain, so a wheel over an overlay's list never
+/// scrolls the screen beneath it.
+fn scroll_chain_at(backend: &WgpuBackend, root: &WgpuNode, point: (f32, f32)) -> Vec<WgpuNode> {
+    let mut chain = Vec::new();
     for layer in overlay_layers(root) {
         let (ox, oy) = portal_origin(&layer).unwrap_or_default();
         for child in in_flow_children(&layer).iter().rev() {
-            if let Some(sv) = find_scroll_view_at(backend, child, ox, oy, point) {
-                return Some(sv);
+            if collect_scroll_chain(backend, child, ox, oy, point, &mut chain) {
+                return chain;
             }
         }
         if layer_claims(backend, &layer, point) {
-            return None;
+            return chain;
         }
     }
-    find_scroll_view_at(backend, root, 0.0, 0.0, point)
+    collect_scroll_chain(backend, root, 0.0, 0.0, point, &mut chain);
+    chain
 }
 
-fn find_scroll_view_at(
+/// Push the scroll views on the path to `point` under `node` onto
+/// `out`, innermost first. Returns whether any was pushed.
+fn collect_scroll_chain(
     backend: &WgpuBackend,
     node: &WgpuNode,
     parent_x: f32,
     parent_y: f32,
     point: (f32, f32),
-) -> Option<WgpuNode> {
+    out: &mut Vec<WgpuNode>,
+) -> bool {
     let frame = backend.layout.frame_of(node.borrow().layout);
     let x = parent_x + frame.x;
     let y = parent_y + frame.y;
     let inside =
         point.0 >= x && point.0 <= x + frame.width && point.1 >= y && point.1 <= y + frame.height;
     if !inside {
-        return None;
+        return false;
     }
-    // Descend children first — favor the innermost scrollview
-    // when nested.
+    // Descend children first so the innermost scrollview comes
+    // first.
     let (child_origin, this_is_scroll) = match &node.borrow().kind {
         NodeKind::ScrollView {
             offset_x, offset_y, ..
         } => ((x - *offset_x, y - *offset_y), true),
         _ => ((x, y), false),
     };
-    let children = in_flow_children(node);
-    for child in children.iter().rev() {
-        if let Some(hit) =
-            find_scroll_view_at(backend, child, child_origin.0, child_origin.1, point)
-        {
-            return Some(hit);
+    let before = out.len();
+    for child in in_flow_children(node).iter().rev() {
+        if collect_scroll_chain(backend, child, child_origin.0, child_origin.1, point, out) {
+            break;
         }
     }
     if this_is_scroll {
-        Some(node.clone())
-    } else {
-        None
+        out.push(node.clone());
     }
+    out.len() > before
+}
+
+/// Whether `sv` can move its offset by `delta` along one axis
+/// (`vertical`, else horizontal; content space, positive toward the
+/// end): it scrolls on that axis and has room left that way.
+fn can_scroll_toward(backend: &WgpuBackend, sv: &WgpuNode, vertical: bool, delta: f32) -> bool {
+    if delta == 0.0 {
+        return false;
+    }
+    let (offset, scrolls) = match &sv.borrow().kind {
+        NodeKind::ScrollView {
+            axis,
+            offset_x,
+            offset_y,
+            ..
+        } => {
+            let scrolls = match axis {
+                runtime_shared::ScrollAxis::Vertical => vertical,
+                runtime_shared::ScrollAxis::Horizontal => !vertical,
+                runtime_shared::ScrollAxis::Both => true,
+            };
+            (if vertical { *offset_y } else { *offset_x }, scrolls)
+        }
+        _ => return false,
+    };
+    if !scrolls {
+        return false;
+    }
+    let frame = backend.layout.frame_of(sv.borrow().layout);
+    let extent = scrollview_content_extent(backend, sv);
+    let max = if vertical {
+        extent.1 - frame.height
+    } else {
+        extent.0 - frame.width
+    }
+    .max(0.0);
+    if delta > 0.0 {
+        offset < max - SCROLL_EDGE_EPSILON
+    } else {
+        offset > SCROLL_EDGE_EPSILON
+    }
+}
+
+/// The axes a gesture with `delta` tries, main axis first: the larger
+/// component's axis alone (a mostly-vertical trackpad swipe with a
+/// little sideways drift must not latch a horizontal code block), or
+/// both, vertical first, on an exact tie. `true` is vertical.
+fn gesture_axes(delta: (f32, f32)) -> &'static [bool] {
+    let (ax, ay) = (delta.0.abs(), delta.1.abs());
+    if ay > ax {
+        &[true]
+    } else if ax > ay {
+        &[false]
+    } else {
+        &[true, false]
+    }
+}
+
+/// The scroll view a new gesture with offset-space `delta` moves: the
+/// first in `chain` (innermost first) that can move along the
+/// gesture's main axis in its direction. A scroller at its end, on the
+/// other axis, or with nothing to scroll passes the gesture outward,
+/// as the browsers chain a scroll to the nearest scrollable ancestor.
+fn pick_scroll_target(backend: &WgpuBackend, chain: &[WgpuNode], delta: (f32, f32)) -> Option<WgpuNode> {
+    for &vertical in gesture_axes(delta) {
+        let d = if vertical { delta.1 } else { delta.0 };
+        if let Some(sv) = chain.iter().find(|sv| can_scroll_toward(backend, sv, vertical, d)) {
+            return Some(sv.clone());
+        }
+    }
+    None
+}
+
+/// [`pick_scroll_target`] for a drag. When nothing can move that way,
+/// the innermost scroller on the drag's main axis takes it anyway, so
+/// the drag rubber-bands past the edge and springs back, as a touch
+/// scroller does at its end.
+fn pick_pan_target(backend: &WgpuBackend, chain: &[WgpuNode], delta: (f32, f32)) -> Option<WgpuNode> {
+    pick_scroll_target(backend, chain, delta).or_else(|| {
+        let vertical = gesture_axes(delta)[0];
+        chain
+            .iter()
+            .find(|sv| match &sv.borrow().kind {
+                NodeKind::ScrollView { axis, .. } => match axis {
+                    runtime_shared::ScrollAxis::Vertical => vertical,
+                    runtime_shared::ScrollAxis::Horizontal => !vertical,
+                    runtime_shared::ScrollAxis::Both => true,
+                },
+                _ => false,
+            })
+            .cloned()
+    })
 }
 
 /// Returns the deepest interactive node containing `point` along
@@ -4827,10 +4980,9 @@ mod tests {
         );
     }
 
-    /// Single-axis scrollers keep their routing: a vertical one ignores
-    /// the horizontal wheel delta; a horizontal one folds the vertical
-    /// wheel into X (a mouse with only a vertical wheel still scrolls a
-    /// carousel), and neither ever moves its cross-axis offset.
+    /// A single-axis scroller takes only its own axis's wheel delta and
+    /// never moves its cross-axis offset. A horizontal one picks up a
+    /// gesture only when the horizontal component leads.
     #[test]
     fn single_axis_wheel_never_moves_the_cross_offset() {
         let (mut host, sv, _) = host_with_scroller(runtime_shared::ScrollAxis::Vertical);
@@ -4838,8 +4990,20 @@ mod tests {
         assert_eq!(offsets(&sv), (0.0, 40.0));
 
         let (mut host, sv, _) = host_with_scroller(runtime_shared::ScrollAxis::Horizontal);
-        wheel(&mut host, (30.0, 40.0));
-        assert_eq!(offsets(&sv), (70.0, 0.0));
+        wheel(&mut host, (40.0, 30.0));
+        assert_eq!(offsets(&sv), (40.0, 0.0));
+    }
+
+    /// Shift turns a vertical-only wheel horizontal, as browsers do, so
+    /// a mouse with one wheel can still scroll a horizontal scroller.
+    #[test]
+    fn shift_wheel_scrolls_a_horizontal_scroller() {
+        let (mut host, sv, _) = host_with_scroller(runtime_shared::ScrollAxis::Horizontal);
+        wheel(&mut host, (0.0, 40.0));
+        assert_eq!(offsets(&sv), (0.0, 0.0), "a plain vertical wheel is not its gesture");
+        host.modifiers_changed(render_api::KeyModifiers { shift: true, ..Default::default() });
+        wheel(&mut host, (0.0, 40.0));
+        assert_eq!(offsets(&sv), (40.0, 0.0));
     }
 
     /// A drag pan on a two-axis scroller moves the content with the
@@ -4852,6 +5016,160 @@ mod tests {
         host.pointer_move(primary_press((30.0, 20.0)));
         assert_eq!(offsets(&sv), (30.0, 50.0), "pan delta lands on both offsets");
         assert_eq!(log.borrow().last().copied(), Some((30.0, 50.0)));
+    }
+
+    /// A 100×100 root holding a vertical outer scroller whose content
+    /// column is a 50px header, an 80px-tall frame holding an inner
+    /// `scroll_view(inner_axis)` around an `inner_block`-sized block,
+    /// and a 200px footer. At outer offset 0 the inner scroller covers
+    /// y 50..130, so [`OVER_INNER`] is on it and [`OVER_HEADER`] is on
+    /// the outer scroller alone.
+    fn host_with_nested_scrollers(
+        inner_axis: runtime_shared::ScrollAxis,
+        inner_block: (f32, f32),
+    ) -> (Host, WgpuNode, WgpuNode) {
+        let host = Host::new(Rc::new(TestPainter), ColorScheme::Light);
+        let (outer, inner) = {
+            let backend = host.backend().clone();
+            let mut b = backend.borrow_mut();
+            let mut sized = |b: &mut WgpuBackend, w: f32, h: f32| {
+                let v = b.create_view_impl(&Default::default());
+                let l = v.borrow().layout;
+                b.layout.set_style(l, &px_rules(w, h));
+                v
+            };
+            let mut root = b.create_view_impl(&Default::default());
+            let mut outer =
+                b.create_scroll_view_impl(runtime_shared::ScrollAxis::Vertical, None, &Default::default());
+            let mut column = b.create_view_impl(&Default::default());
+            let header = sized(&mut b, 100.0, 50.0);
+            let mut frame = sized(&mut b, 100.0, 80.0);
+            let mut inner = b.create_scroll_view_impl(inner_axis, None, &Default::default());
+            let mut inner_content = b.create_view_impl(&Default::default());
+            let block = sized(&mut b, inner_block.0, inner_block.1);
+            let footer = sized(&mut b, 100.0, 200.0);
+            b.insert_impl(&mut inner_content, block);
+            b.insert_impl(&mut inner, inner_content);
+            b.insert_impl(&mut frame, inner.clone());
+            b.insert_impl(&mut column, header);
+            b.insert_impl(&mut column, frame);
+            b.insert_impl(&mut column, footer);
+            b.insert_impl(&mut outer, column);
+            b.insert_impl(&mut root, outer.clone());
+            b.finish_impl(root.clone());
+            let root_layout = root.borrow().layout;
+            b.layout.compute(root_layout, 100.0, 100.0);
+            (outer, inner)
+        };
+        (host, outer, inner)
+    }
+
+    const OVER_INNER: (f32, f32) = (50.0, 70.0);
+    const OVER_HEADER: (f32, f32) = (50.0, 20.0);
+
+    fn wheel_at(host: &mut Host, at: (f32, f32), delta: (f32, f32)) {
+        host.scroll(ScrollEvent { position: at, delta });
+    }
+
+    fn set_offsets(sv: &WgpuNode, to: (f32, f32)) {
+        if let NodeKind::ScrollView { offset_x, offset_y, .. } = &mut sv.borrow_mut().kind {
+            (*offset_x, *offset_y) = to;
+        }
+    }
+
+    /// Bug: a wheel over a nested scroller already at its bottom was
+    /// swallowed; nothing scrolled. A new gesture passes outward to the
+    /// first scroller that can still move that way.
+    #[test]
+    fn regression_wheel_over_inner_scroller_at_its_end_scrolls_the_outer() {
+        let (mut host, outer, inner) =
+            host_with_nested_scrollers(runtime_shared::ScrollAxis::Vertical, (100.0, 300.0));
+        set_offsets(&inner, (0.0, 220.0));
+        wheel_at(&mut host, OVER_INNER, (0.0, 40.0));
+        assert_eq!(offsets(&inner), (0.0, 220.0), "the inner scroller is at its end");
+        assert_eq!(offsets(&outer), (0.0, 40.0), "the outer scroller takes the gesture");
+        // Scrolling back up, the inner scroller has room again and takes it.
+        host.wheel_latch = None;
+        wheel_at(&mut host, OVER_INNER, (0.0, -30.0));
+        assert_eq!(offsets(&inner), (0.0, 190.0));
+        assert_eq!(offsets(&outer), (0.0, 40.0));
+    }
+
+    /// Bug: a scroller with nothing to scroll still swallowed the wheel.
+    #[test]
+    fn regression_wheel_over_scroller_with_nothing_to_scroll_scrolls_the_outer() {
+        let (mut host, outer, inner) =
+            host_with_nested_scrollers(runtime_shared::ScrollAxis::Vertical, (100.0, 40.0));
+        wheel_at(&mut host, OVER_INNER, (0.0, 40.0));
+        assert_eq!(offsets(&inner), (0.0, 0.0));
+        assert_eq!(offsets(&outer), (0.0, 40.0));
+    }
+
+    /// Bug: a vertical wheel over a horizontal scroller (a code block, a
+    /// wide table) scrolled it sideways instead of scrolling the page.
+    #[test]
+    fn regression_vertical_wheel_over_horizontal_scroller_scrolls_the_outer() {
+        let (mut host, outer, inner) =
+            host_with_nested_scrollers(runtime_shared::ScrollAxis::Horizontal, (300.0, 60.0));
+        wheel_at(&mut host, OVER_INNER, (0.0, 40.0));
+        assert_eq!(offsets(&inner), (0.0, 0.0));
+        assert_eq!(offsets(&outer), (0.0, 40.0));
+        // A trackpad swipe that is mostly vertical, with some sideways
+        // drift, stays with the page too.
+        wheel_at(&mut host, OVER_INNER, (6.0, 30.0));
+        assert_eq!(offsets(&inner), (0.0, 0.0));
+        assert_eq!(offsets(&outer), (0.0, 70.0));
+    }
+
+    /// Bug: scrolling the page, a nested scroller arriving under the
+    /// still cursor took over the gesture. The gesture stays latched to
+    /// the scroller it started on until the wheel goes idle; the next
+    /// gesture picks again.
+    #[test]
+    fn regression_wheel_gesture_stays_latched_while_a_nested_scroller_slides_under_the_cursor() {
+        let (mut host, outer, inner) =
+            host_with_nested_scrollers(runtime_shared::ScrollAxis::Vertical, (100.0, 300.0));
+        wheel_at(&mut host, OVER_HEADER, (0.0, 10.0));
+        wheel_at(&mut host, OVER_INNER, (0.0, 30.0));
+        assert_eq!(offsets(&outer), (0.0, 40.0), "the page keeps the gesture");
+        assert_eq!(offsets(&inner), (0.0, 0.0), "the inner scroller under the cursor is left alone");
+
+        std::thread::sleep(WHEEL_LATCH_IDLE);
+        // At outer offset 40 the point is at content y 110, inside the
+        // inner scroller (50..130).
+        wheel_at(&mut host, OVER_INNER, (0.0, 30.0));
+        assert_eq!(offsets(&inner), (0.0, 30.0), "after the idle gap a new gesture picks again");
+        assert_eq!(offsets(&outer), (0.0, 40.0));
+    }
+
+    /// A latched scroller that reaches its end keeps the rest of the
+    /// gesture rather than chaining to its parent mid-gesture, as the
+    /// browsers do: flinging a list to its end must not lurch the page.
+    #[test]
+    fn latched_scroller_at_its_end_keeps_the_gesture() {
+        let (mut host, outer, inner) =
+            host_with_nested_scrollers(runtime_shared::ScrollAxis::Vertical, (100.0, 300.0));
+        wheel_at(&mut host, OVER_INNER, (0.0, 1000.0));
+        wheel_at(&mut host, OVER_INNER, (0.0, 40.0));
+        assert_eq!(offsets(&inner), (0.0, 220.0));
+        assert_eq!(offsets(&outer), (0.0, 0.0));
+    }
+
+    /// Bug: a vertical drag that started on a horizontal scroller moved
+    /// it sideways. The drag goes to the scroller on its main axis.
+    #[test]
+    fn regression_vertical_drag_over_horizontal_scroller_pans_the_outer() {
+        let (mut host, outer, inner) =
+            host_with_nested_scrollers(runtime_shared::ScrollAxis::Horizontal, (300.0, 60.0));
+        host.pointer_down(primary_press(OVER_INNER));
+        host.pointer_move(primary_press((52.0, 40.0)));
+        assert_eq!(offsets(&inner), (0.0, 0.0));
+        assert_eq!(offsets(&outer), (0.0, 30.0));
+        // Once picked, the drag stays with the page even as it turns
+        // sideways.
+        host.pointer_move(primary_press((20.0, 30.0)));
+        assert_eq!(offsets(&inner), (0.0, 0.0));
+        assert_eq!(offsets(&outer), (0.0, 40.0));
     }
 }
 

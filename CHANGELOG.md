@@ -24,6 +24,14 @@ releases.
   `render_wgpu::text_draw`. A buffer is laid out when it is set (`set_text`, `set_size`,
   `set_align`), so there is no `shape_until_scroll` and no `Shaping` argument.
 
+- **The GPU backend picks which scroll view a wheel or drag moves, as browsers do**
+  (`render-wgpu` patch). A new gesture goes to the innermost scroll view under the pointer that
+  can move along the gesture's main axis, passing outward over one at its end, one with nothing
+  to scroll, or one on the other axis, and then stays with that scroll view until the wheel is
+  idle for 300 ms or the drag ends. Scrolling a page no longer stops when a code block or table
+  slides under the cursor, and a vertical wheel over a horizontal scroller scrolls the page
+  instead of the scroller. Shift turns a vertical wheel horizontal on every platform.
+
 - **Context follows the tree** (`runtime-world` and `runtime-scene` minor, `runtime-vocabulary`
   and `remote-host` patch). A `provide` made while a tree builds is visible to what is built
   inside its provider: the rest of the providing body, the components it builds, the nodes
