@@ -5,7 +5,8 @@
 //! Architecture:
 //!
 //! - The collection view is a `UICollectionView` (`IdealystCollectionView`,
-//!   whose only override is the z-ordered `hitTest:`), built
+//!   which overrides the z-ordered `hitTest:` and `layoutSubviews` for end
+//!   anchoring), built
 //!   with a `UICollectionViewFlowLayout` instance. Scroll direction
 //!   is set from the `horizontal` flag handed to
 //!   `VirtualizerOps::create_virtualizer`.
@@ -73,6 +74,9 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use runtime_shared::primitives::virtualizer::ItemKey;
+use runtime_shared::primitives::virtualizer_anchor::{
+    self as anchor_rules, AnchorDriver, AnchorGeometry, RowSpan, VirtualizerAnchor,
+};
 use runtime_shared::primitives::virtualizer_diff::{diff_keys, KeyedUpdate, MAX_BATCH_OPS};
 use runtime_shared::{VirtualizerCallbacks, VirtualLayout};
 use objc2::rc::Retained;
@@ -210,11 +214,256 @@ pub(crate) fn measured_row(key: usize) -> Option<(u64, Rc<dyn Fn(u64, f32)>, boo
 /// new layout can dequeue cells for rows that just scrolled into range,
 /// and mounting a row borrows the backend the pass is holding.
 pub(crate) fn relayout_measured(list: &UIView) {
+    let ds = data_source_of(list);
+    if let Some(ds) = &ds {
+        ds.anchor_before(list);
+    }
     let layout: *mut objc2::runtime::AnyObject = unsafe { msg_send![list, collectionViewLayout] };
     if !layout.is_null() {
         let _: () = unsafe { msg_send![layout, invalidateLayout] };
     }
     let _: () = unsafe { msg_send![list, layoutIfNeeded] };
+    if let Some(ds) = &ds {
+        ds.anchor_settle(list);
+    }
+}
+
+/// The list's data source (which is also its delegate and holds its
+/// anchor state), or `None` once it is released.
+fn data_source_of(list: &UIView) -> Option<Retained<VirtualizerDataSource>> {
+    let ds: Option<Retained<NSObject>> = unsafe { msg_send_id![list, dataSource] };
+    let ds = ds?;
+    let is_ours: bool = unsafe { msg_send![&ds, isKindOfClass: VirtualizerDataSource::class()] };
+    if !is_ours {
+        return None;
+    }
+    // SAFETY: checked to be a `VirtualizerDataSource` just above.
+    Some(unsafe { Retained::cast::<VirtualizerDataSource>(ds) })
+}
+
+// =========================================================================
+// End anchoring (`ListAnchor::End`) and the edge observers.
+//
+// The rules are `runtime_shared::primitives::virtualizer_anchor`'s, run by
+// its `AnchorDriver` over [`ListGeometry`]. UIKit has no reverse layout, so
+// the list keeps the reader's place by setting `contentOffset` after each
+// geometry change: a data change ([`VirtualizerDataSource::apply_data_change`]),
+// a measured size ([`relayout_measured`]), and a bounds change
+// ([`IdealystCollectionView`]'s `layoutSubviews`: a keyboard, a rotation,
+// the first layout that gives the list a size). Scroll events only
+// recapture (`scrollViewDidScroll:`). Content shorter than the list is
+// pushed to its end by `contentInset.top` (`.left` when horizontal), which
+// the framework does not otherwise use: the safe area reaches a list
+// through `contentInsetAdjustmentBehavior`, which UIKit adds on top. That
+// inset is left out of every offset the list reports or accepts
+// (`on_scroll`, the handle), so a short list reads 0 as on web.
+// =========================================================================
+
+/// A collection view seen through the anchor rules' frame: offsets from
+/// the top of the scroll range (`contentOffset` + the adjusted inset), and
+/// rows from the layout's attributes in the same frame.
+struct ListGeometry<'a> {
+    cv: &'a UIView,
+    ds: &'a VirtualizerDataSource,
+    horizontal: bool,
+}
+
+impl ListGeometry<'_> {
+    fn insets(&self) -> UIEdgeInsets {
+        unsafe { msg_send![self.cv, adjustedContentInset] }
+    }
+
+    /// The leading adjusted inset: where the scroll range starts.
+    fn lead(&self) -> f64 {
+        let i = self.insets();
+        if self.horizontal { i.left } else { i.top }
+    }
+
+    fn item_span(&self, idx: usize) -> Option<(f32, f32)> {
+        let layout: Retained<NSObject> = unsafe { msg_send_id![self.cv, collectionViewLayout] };
+        let path = index_path(idx);
+        let attrs: Option<Retained<NSObject>> =
+            unsafe { msg_send_id![&layout, layoutAttributesForItemAtIndexPath: &*path] };
+        let frame: CGRect = unsafe { msg_send![&attrs?, frame] };
+        let lead = self.lead();
+        Some(if self.horizontal {
+            ((frame.origin.x + lead) as f32, (frame.origin.x + frame.size.width + lead) as f32)
+        } else {
+            ((frame.origin.y + lead) as f32, (frame.origin.y + frame.size.height + lead) as f32)
+        })
+    }
+
+    fn set_offset(&self, t: f32) {
+        let current: CGPoint = unsafe { msg_send![self.cv, contentOffset] };
+        let raw = t as f64 - self.lead();
+        let next = if self.horizontal { CGPoint::new(raw, current.y) } else { CGPoint::new(current.x, raw) };
+        let _: () = unsafe { msg_send![self.cv, setContentOffset: next, animated: false] };
+    }
+
+    /// Rule 4: pad short content to the end with the leading
+    /// `contentInset`. The pad fills exactly the gap, so the scroll range
+    /// stays empty.
+    fn apply_end_pad(&self) {
+        let bounds: CGRect = unsafe { msg_send![self.cv, bounds] };
+        let size: CGSize = unsafe { msg_send![self.cv, contentSize] };
+        let own: UIEdgeInsets = unsafe { msg_send![self.cv, contentInset] };
+        let adj = self.insets();
+        let (viewport, content, others, current) = if self.horizontal {
+            (bounds.size.width, size.width, adj.left - own.left + adj.right, own.left)
+        } else {
+            (bounds.size.height, size.height, adj.top - own.top + adj.bottom, own.top)
+        };
+        let pad = anchor_rules::end_leading_pad(viewport as f32, (content + others) as f32) as f64;
+        if (pad - current).abs() < 0.5 {
+            return;
+        }
+        let mut next = own;
+        if self.horizontal {
+            next.left = pad;
+        } else {
+            next.top = pad;
+        }
+        let _: () = unsafe { msg_send![self.cv, setContentInset: next] };
+    }
+}
+
+impl AnchorGeometry for ListGeometry<'_> {
+    fn offset(&self) -> f32 {
+        let o: CGPoint = unsafe { msg_send![self.cv, contentOffset] };
+        ((if self.horizontal { o.x } else { o.y }) + self.lead()) as f32
+    }
+
+    fn viewport(&self) -> f32 {
+        let b: CGRect = unsafe { msg_send![self.cv, bounds] };
+        (if self.horizontal { b.size.width } else { b.size.height }) as f32
+    }
+
+    fn content(&self) -> f32 {
+        let size: CGSize = unsafe { msg_send![self.cv, contentSize] };
+        let i = self.insets();
+        (if self.horizontal { size.width + i.left + i.right } else { size.height + i.top + i.bottom }) as f32
+    }
+
+    /// The rows the layout places in the viewport, from its attributes
+    /// rather than `indexPathsForVisibleItems`: right after a
+    /// `setContentOffset:` the visible cells are still the old ones until
+    /// the next layout pass.
+    fn rows(&self) -> Vec<RowSpan> {
+        let known = self.ds.ivars().known_keys.borrow().clone().unwrap_or_default();
+        let layout: Retained<NSObject> = unsafe { msg_send_id![self.cv, collectionViewLayout] };
+        let bounds: CGRect = unsafe { msg_send![self.cv, bounds] };
+        let attrs: Option<Retained<NSObject>> =
+            unsafe { msg_send_id![&layout, layoutAttributesForElementsInRect: bounds] };
+        let Some(attrs) = attrs else { return Vec::new() };
+        let n: usize = unsafe { msg_send![&attrs, count] };
+        let lead = self.lead();
+        (0..n)
+            .filter_map(|i| {
+                let a: Retained<NSObject> = unsafe { msg_send_id![&attrs, objectAtIndex: i] };
+                // UICollectionElementCategoryCell = 0.
+                let category: usize = unsafe { msg_send![&a, representedElementCategory] };
+                if category != 0 {
+                    return None;
+                }
+                let path: Retained<NSObject> = unsafe { msg_send_id![&a, indexPath] };
+                let row: NSInteger = unsafe { msg_send![&path, item] };
+                let key = *known.get(usize::try_from(row).ok()?)?;
+                let frame: CGRect = unsafe { msg_send![&a, frame] };
+                let (start, end) = if self.horizontal {
+                    (frame.origin.x, frame.origin.x + frame.size.width)
+                } else {
+                    (frame.origin.y, frame.origin.y + frame.size.height)
+                };
+                Some(RowSpan { key, start: (start + lead) as f32, end: (end + lead) as f32 })
+            })
+            .collect()
+    }
+
+    fn row_end(&self, key: ItemKey) -> Option<f32> {
+        let idx = self.ds.ivars().known_keys.borrow().as_ref()?.iter().position(|k| *k == key)?;
+        self.item_span(idx).map(|(_, end)| end)
+    }
+}
+
+/// `scroll_offset` / `on_scroll` / `scroll_to` leave out the end pad: the
+/// leading `contentInset` the list sets itself (0 unless end-anchored
+/// with short content).
+pub(crate) fn end_pad(cv: &UIView, horizontal: bool) -> f64 {
+    let own: UIEdgeInsets = unsafe { msg_send![cv, contentInset] };
+    if horizontal { own.left } else { own.top }
+}
+
+/// The end pad as an `(x, y)` offset shift, for the handle's
+/// `scroll_offset` / `scroll_to`.
+pub(crate) fn end_pad_shift(cv: &UIView) -> (f64, f64) {
+    let horizontal = data_source_of(cv).is_some_and(|ds| ds.ivars().layout.axis.is_horizontal());
+    let pad = end_pad(cv, horizontal);
+    if horizontal { (pad, 0.0) } else { (0.0, pad) }
+}
+
+/// Whether `cv` is at the end of its scroll range
+/// (`virtualizer_anchor::is_at_end`), for the handle.
+pub(crate) fn is_at_end(cv: &UIView) -> bool {
+    let horizontal = data_source_of(cv).is_some_and(|ds| ds.ivars().layout.axis.is_horizontal());
+    let o: CGPoint = unsafe { msg_send![cv, contentOffset] };
+    let b: CGRect = unsafe { msg_send![cv, bounds] };
+    let size: CGSize = unsafe { msg_send![cv, contentSize] };
+    let i: UIEdgeInsets = unsafe { msg_send![cv, adjustedContentInset] };
+    let (offset, viewport, content) = if horizontal {
+        (o.x + i.left, b.size.width, size.width + i.left + i.right)
+    } else {
+        (o.y + i.top, b.size.height, size.height + i.top + i.bottom)
+    };
+    anchor_rules::is_at_end(offset as f32, viewport as f32, content as f32)
+}
+
+/// Scroll `cv` to the end of its range and re-pin an end-anchored list,
+/// for the handle.
+pub(crate) fn scroll_to_end(cv: &UIView) {
+    let ds = data_source_of(cv);
+    let horizontal = ds.as_ref().is_some_and(|ds| ds.ivars().layout.axis.is_horizontal());
+    if let Some(driver) = ds.as_ref().and_then(|ds| ds.anchor_driver()) {
+        driver.borrow_mut().pin();
+    }
+    let b: CGRect = unsafe { msg_send![cv, bounds] };
+    let size: CGSize = unsafe { msg_send![cv, contentSize] };
+    let i: UIEdgeInsets = unsafe { msg_send![cv, adjustedContentInset] };
+    let current: CGPoint = unsafe { msg_send![cv, contentOffset] };
+    let next = if horizontal {
+        CGPoint::new((size.width + i.right - b.size.width).max(-i.left), current.y)
+    } else {
+        CGPoint::new(current.x, (size.height + i.bottom - b.size.height).max(-i.top))
+    };
+    let _: () = unsafe { msg_send![cv, setContentOffset: next, animated: false] };
+}
+
+/// `configure_virtualizer_anchor`: install the list's [`AnchorDriver`].
+/// The observers are delivered on a later turn, like `on_scroll` (see
+/// `create`): UIKit calls `scrollViewDidScroll:` and `layoutSubviews`
+/// synchronously from `setContentOffset:`, inside whatever author code
+/// scrolled.
+pub(crate) fn configure_anchor(
+    instances: &HashMap<usize, VirtualizerInstance>,
+    view: &UIView,
+    mut anchor: VirtualizerAnchor,
+) {
+    let Some(instance) = instances.get(&(view as *const UIView as usize)) else {
+        return;
+    };
+    anchor.on_start_reached = anchor.on_start_reached.map(|f| -> Rc<dyn Fn()> {
+        Rc::new(move || {
+            let f = f.clone();
+            runtime_shared::schedule_microtask(move || f());
+        })
+    });
+    anchor.on_at_end = anchor.on_at_end.map(|f| -> Rc<dyn Fn(bool)> {
+        Rc::new(move |v| {
+            let f = f.clone();
+            runtime_shared::schedule_microtask(move || f(v));
+        })
+    });
+    *instance.data_source.ivars().anchor.borrow_mut() =
+        Some(Rc::new(RefCell::new(AnchorDriver::new(anchor))));
 }
 
 // =========================================================================
@@ -258,6 +507,21 @@ declare_class!(
     impl DeclaredClass for IdealystCollectionView {}
 
     unsafe impl IdealystCollectionView {
+        /// A bounds change (a keyboard, a rotation, the first layout that
+        /// gives the list a size) restores the end anchor. Scrolling
+        /// lays the collection view out every frame too; the driver only
+        /// acts when the viewport SIZE moved (`viewport_changed`).
+        #[method(layoutSubviews)]
+        fn layout_subviews(&self) {
+            let _: () = unsafe { msg_send![super(self), layoutSubviews] };
+            crate::imp::ffi_guard::guard_ffi("IdealystCollectionView::layoutSubviews", || {
+                let view: &UIView = unsafe { &*(self as *const Self as *const UIView) };
+                if let Some(ds) = data_source_of(view) {
+                    ds.anchor_after_layout(view);
+                }
+            });
+        }
+
         #[method_id(hitTest:withEvent:)]
         fn hit_test(
             &self,
@@ -363,6 +627,17 @@ pub(crate) struct VirtualizerDataSourceIvars {
     /// collection view's old one but its content came from the new data, so
     /// a keyed batch would keep a wrong row: the apply reloads.
     mounted_while_pending: Cell<bool>,
+    /// End anchoring and the edge observers, when configured (see "End
+    /// anchoring"). Cloned out before use: the driver's own calls scroll,
+    /// and a scroll re-enters this object.
+    anchor: RefCell<Option<Rc<RefCell<AnchorDriver>>>>,
+    /// Set from [`VirtualizerDataSource::anchor_before`] to the end of
+    /// the settle. The change and the settle's own `setContentInset:` /
+    /// `setContentOffset:` call `scrollViewDidScroll:` synchronously; a
+    /// recapture there would replace the anchor taken before the change
+    /// (clearing the pad as short content grows reads "not at the end"
+    /// and drops the pin).
+    anchor_settling: Cell<bool>,
 }
 
 declare_class!(
@@ -533,6 +808,15 @@ declare_class!(
                     || on_end(),
                 );
             }
+            // The reader's place moves with the scroll; it is never
+            // restored from here (rule 5).
+            if let Some(driver) = self.anchor_driver().filter(|_| !self.ivars().anchor_settling.get()) {
+                let view: &UIView = unsafe { &*(scroll_view as *const NSObject as *const UIView) };
+                let g = self.geometry(view);
+                crate::imp::ffi_guard::guard_ffi("VirtualizerDataSource::anchorScrolled", || {
+                    anchor_rules::scrolled(&driver, &g)
+                });
+            }
             let on_scroll = {
                 let cb_opt = self.ivars().callbacks.borrow();
                 cb_opt.as_ref().and_then(|c| c.on_scroll.clone())
@@ -544,8 +828,13 @@ declare_class!(
             // deferred (see `create`, which wraps the closure), so what
             // runs here is only the read + enqueue.
             let offset: CGPoint = unsafe { msg_send![scroll_view, contentOffset] };
+            // Without the end pad (see "End anchoring").
+            let view: &UIView = unsafe { &*(scroll_view as *const NSObject as *const UIView) };
+            let horizontal = self.ivars().layout.axis.is_horizontal();
+            let pad = end_pad(view, horizontal);
+            let (x, y) = if horizontal { (offset.x + pad, offset.y) } else { (offset.x, offset.y + pad) };
             crate::imp::ffi_guard::guard_ffi("VirtualizerDataSource::scrollViewDidScroll", || {
-                on_scroll(offset.x as f32, offset.y as f32)
+                on_scroll(x as f32, y as f32)
             });
         }
     }
@@ -656,6 +945,49 @@ unsafe impl objc2::RefEncode for UIEdgeInsets {
 }
 
 impl VirtualizerDataSource {
+    fn anchor_driver(&self) -> Option<Rc<RefCell<AnchorDriver>>> {
+        self.ivars().anchor.borrow().clone()
+    }
+
+    fn geometry<'a>(&'a self, cv: &'a UIView) -> ListGeometry<'a> {
+        ListGeometry { cv, ds: self, horizontal: self.ivars().layout.axis.is_horizontal() }
+    }
+
+    /// Before a geometry change (see "End anchoring"). Until the
+    /// matching [`anchor_settle`](Self::anchor_settle), scroll events are
+    /// the change's own (UIKit clamps `contentOffset` as the content
+    /// moves), not the reader's.
+    fn anchor_before(&self, cv: &UIView) {
+        if let Some(driver) = self.anchor_driver() {
+            driver.borrow_mut().before_change(&self.geometry(cv));
+            self.ivars().anchor_settling.set(true);
+        }
+    }
+
+    /// After a geometry change is laid out: pad, restore, recapture, and
+    /// report the edges.
+    fn anchor_settle(&self, cv: &UIView) {
+        let Some(driver) = self.anchor_driver() else { return };
+        self.ivars().anchor_settling.set(true);
+        if *self.ivars().alive.borrow() {
+            let g = self.geometry(cv);
+            if driver.borrow().is_end() {
+                g.apply_end_pad();
+            }
+            anchor_rules::restore_and_settle(&driver, &g, |t| g.set_offset(t));
+        }
+        self.ivars().anchor_settling.set(false);
+    }
+
+    /// From `layoutSubviews`: restore when the viewport was resized.
+    fn anchor_after_layout(&self, cv: &UIView) {
+        let Some(driver) = self.anchor_driver() else { return };
+        let changed = driver.borrow().viewport_changed(&self.geometry(cv));
+        if changed {
+            self.anchor_settle(cv);
+        }
+    }
+
     /// Install (or replace) the end-of-scroll observer. Mirrors
     /// `ScrollDelegate::set_end` — same `EndReach` state machine, so
     /// the arm/re-arm behaviour is identical on both scrollers.
@@ -804,6 +1136,8 @@ impl VirtualizerDataSource {
             known_keys: RefCell::new(None),
             pending: Cell::new(false),
             mounted_while_pending: Cell::new(false),
+            anchor: RefCell::new(None),
+            anchor_settling: Cell::new(false),
         });
         unsafe { msg_send_id![super(this), init] }
     }
@@ -828,6 +1162,12 @@ impl VirtualizerDataSource {
         if !*self.ivars().alive.borrow() {
             return;
         }
+        self.anchor_before(cv);
+        self.apply_data_change_inner(cv, mounted_in_gap);
+        self.anchor_settle(cv);
+    }
+
+    fn apply_data_change_inner(&self, cv: &UIView, mounted_in_gap: bool) {
         let (new_keys, changed) = {
             let cb_opt = self.ivars().callbacks.borrow();
             let Some(cb) = cb_opt.as_ref() else {
@@ -855,6 +1195,8 @@ impl VirtualizerDataSource {
         let Some(update) = update else {
             *self.ivars().known_keys.borrow_mut() = Some(new_keys);
             let _: () = unsafe { msg_send![cv, reloadData] };
+            // Laid out now, so the anchor restores against the new rows.
+            let _: () = unsafe { msg_send![cv, layoutIfNeeded] };
             return;
         };
         if update.is_empty() {
@@ -864,6 +1206,7 @@ impl VirtualizerDataSource {
             *self.ivars().known_keys.borrow_mut() = Some(new_keys);
             let layout: Retained<NSObject> = unsafe { msg_send_id![cv, collectionViewLayout] };
             invalidate_item_sizes(&layout);
+            let _: () = unsafe { msg_send![cv, layoutIfNeeded] };
             return;
         }
         // The rows the batch takes away, by cell: the cell goes to UIKit's

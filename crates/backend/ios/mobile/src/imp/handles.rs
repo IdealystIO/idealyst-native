@@ -259,18 +259,36 @@ impl runtime_shared::primitives::virtualizer::VirtualizerOps for IosVirtualizerO
             return (0.0, 0.0);
         };
         let offset: CGPoint = unsafe { msg_send![cv, contentOffset] };
-        (offset.x as f32, offset.y as f32)
+        // An end-anchored list pads short content with `contentInset`;
+        // offsets are reported without it (see the virtualizer's "End
+        // anchoring").
+        let (dx, dy) = super::virtualizer::end_pad_shift(cv);
+        ((offset.x + dx) as f32, (offset.y + dy) as f32)
     }
 
     fn scroll_to(&self, node: &dyn Any, x: f32, y: f32) {
         let Some(IosNode::View(cv)) = node.downcast_ref::<IosNode>() else {
             return;
         };
-        let offset = CGPoint { x: x as f64, y: y as f64 };
+        let (dx, dy) = super::virtualizer::end_pad_shift(cv);
+        let offset = CGPoint { x: x as f64 - dx, y: y as f64 - dy };
         // animated:false for the same reason `IosScrollViewOps` uses
         // it — a caller driving pacing per frame would fight UIKit's
         // own animation.
         let _: () = unsafe { msg_send![cv, setContentOffset: offset, animated: false] };
+    }
+
+    fn scroll_to_end(&self, node: &dyn Any) {
+        if let Some(IosNode::View(cv)) = node.downcast_ref::<IosNode>() {
+            super::virtualizer::scroll_to_end(cv);
+        }
+    }
+
+    fn is_at_end(&self, node: &dyn Any) -> bool {
+        match node.downcast_ref::<IosNode>() {
+            Some(IosNode::View(cv)) => super::virtualizer::is_at_end(cv),
+            _ => true,
+        }
     }
 }
 pub(crate) static IOS_VIRTUALIZER_OPS: IosVirtualizerOps = IosVirtualizerOps;

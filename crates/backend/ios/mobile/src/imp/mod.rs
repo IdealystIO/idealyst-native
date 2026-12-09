@@ -2941,6 +2941,16 @@ impl IosBackend {
         node
     }
 
+    /// End anchoring and the edge observers; see the virtualizer's "End
+    /// anchoring".
+    pub(crate) fn configure_virtualizer_anchor_impl(
+        &mut self,
+        node: &IosNode,
+        anchor: runtime_shared::VirtualizerAnchor,
+    ) {
+        virtualizer::configure_anchor(&self.virtualizer_instances, node.as_view(), anchor);
+    }
+
     pub(crate) fn virtualizer_data_changed_impl(&mut self, node: &IosNode) {
         // Schedules the keyed batch update (or a reload when the diff is
         // unusable) for a later main-loop turn; see

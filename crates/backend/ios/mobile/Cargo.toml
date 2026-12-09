@@ -189,6 +189,12 @@ harness = false
 name = "flat_list_data_change"
 harness = false
 
+# Real UIKit: an end-anchored `flat_list` (chat-style) opens at its end,
+# stays pinned, keeps the reader's place and reports its edges.
+[[test]]
+name = "flat_list_end_anchor"
+harness = false
+
 [[test]]
 name = "percent_translate"
 harness = false
