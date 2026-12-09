@@ -282,6 +282,33 @@ pub(crate) enum AppEvent {
     /// A spawned future's waker fired (from any thread): re-poll task
     /// `id` on the main thread. See [`crate::async_executor`].
     Poll(u64),
+    /// The Robot asked for a screenshot. Posted instead of captured in
+    /// the verb because the verb runs in the bridge's poll, away from
+    /// the window's device and renderer; the waiting replies sit in
+    /// `PENDING_SCREENSHOTS`.
+    #[cfg(feature = "robot")]
+    Screenshot,
+}
+
+/// Run `f` on the main thread once the window is up and the app is
+/// mounted: the scheduler is installed and the event loop is turning.
+/// For work that needs both, such as starting the Robot bridge, whose
+/// poll is scheduler-driven and binds a socket nothing polls if started
+/// before. Call before [`run`] / [`run_with`].
+pub fn on_main_loop_start(f: impl FnOnce() + 'static) {
+    MAIN_LOOP_START.with(|q| q.borrow_mut().push(Box::new(f)));
+}
+
+thread_local! {
+    static MAIN_LOOP_START: std::cell::RefCell<Vec<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(feature = "robot")]
+type ScreenshotReply = Box<dyn FnOnce(Result<runtime_shared::Screenshot, String>)>;
+
+#[cfg(feature = "robot")]
+thread_local! {
+    static PENDING_SCREENSHOTS: std::cell::RefCell<Vec<ScreenshotReply>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// Run the preview window until the user closes it. `skin`
@@ -818,6 +845,35 @@ impl App {
         }
     }
 
+    /// Answer every waiting Robot `screenshot`: draw the current tree
+    /// offscreen at the window's physical size and hand back the PNG.
+    #[cfg(feature = "robot")]
+    fn answer_screenshots(&mut self) {
+        let pending = PENDING_SCREENSHOTS.with(|q| std::mem::take(&mut *q.borrow_mut()));
+        if pending.is_empty() {
+            return;
+        }
+        let shot = match (self.gpu.as_ref(), self.renderer.as_mut()) {
+            (Some(gpu), Some(renderer)) => {
+                let size = (gpu.config.width, gpu.config.height);
+                let rgba = render_wgpu::capture::render_rgba(
+                    renderer,
+                    &self.host,
+                    &gpu.device,
+                    &gpu.queue,
+                    gpu.config.format,
+                    self.viewport.logical,
+                    size,
+                );
+                render_wgpu::capture::encode_png(rgba, size.0, size.1).map(|png| (png, size))
+            }
+            _ => Err("the window has no GPU surface yet".to_string()),
+        };
+        for done in pending {
+            done(shot.clone().map(|(png, (width, height))| runtime_shared::Screenshot { png, width, height }));
+        }
+    }
+
     fn render_frame(&mut self) -> FrameOutcome {
         let Some(gpu) = self.gpu.as_mut() else { return FrameOutcome::Ok };
         let Some(renderer) = self.renderer.as_mut() else { return FrameOutcome::Ok };
@@ -1189,6 +1245,21 @@ impl ApplicationHandler<AppEvent> for App {
         if let Some(mount) = self.mount.take() {
             mount(&mut self.host);
         }
+        // The live `screenshot` verb: queue the reply and wake the loop,
+        // which draws a fresh frame offscreen and answers.
+        #[cfg(feature = "robot")]
+        if let Some(proxy) = self.proxy.clone() {
+            let proxy = std::sync::Mutex::new(proxy);
+            runtime_shared::robot::screenshot::register_native_screenshot(move |done| {
+                PENDING_SCREENSHOTS.with(|q| q.borrow_mut().push(done));
+                if let Ok(proxy) = proxy.lock() {
+                    let _ = proxy.send_event(AppEvent::Screenshot);
+                }
+            });
+        }
+        for f in MAIN_LOOP_START.with(|q| std::mem::take(&mut *q.borrow_mut())) {
+            f();
+        }
         // App situation at boot: what winit can read up front. A
         // desktop window's primary pointer is a mouse/trackpad (Fine);
         // visibility starts true (the window was just shown) and
@@ -1238,6 +1309,8 @@ impl ApplicationHandler<AppEvent> for App {
                 }
             }
             AppEvent::Pointer(control) => self.apply_pointer_control(control),
+            #[cfg(feature = "robot")]
+            AppEvent::Screenshot => self.answer_screenshots(),
             AppEvent::Poll(id) => {
                 crate::async_executor::poll(id);
                 // The continuation likely wrote signals; draw the result.

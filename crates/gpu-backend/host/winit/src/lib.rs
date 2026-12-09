@@ -13,7 +13,7 @@ mod async_executor;
 mod gpu;
 mod scheduler;
 
-pub use app::{run, run_with, RunError};
+pub use app::{on_main_loop_start, run, run_with, RunError};
 
 /// Re-exports [`crate::run`] / [`crate::run_with`] under the
 /// `host_winit::newcore::` path that existing callers and docs still use.

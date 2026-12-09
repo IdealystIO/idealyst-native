@@ -28,6 +28,12 @@ runtime-server = ["dep:runtime-server-shell-native", "runtime-server-shell-nativ
 # + its platform bindings into the dep graph. Enable per app at the
 # binary's Cargo.toml.
 a11y = ["dep:host-wgpu-accesskit"]
+# Robot/automation surface for a dev build: `render-wgpu/robot` points
+# the bridge at the registry the mount fills, and this crate registers
+# the live `screenshot` verb (it owns the window's device). The app's
+# own entry point still sets its identity and starts the bridge
+# (`on_main_loop_start`), as on the other native hosts.
+robot = ["render-wgpu/robot", "runtime-shared/robot"]
 
 [dependencies]
 render-api = { workspace = true }
