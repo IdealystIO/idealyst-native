@@ -39,6 +39,8 @@ backend-macos = { workspace = true, features = ["async-driver"] }
 # Match host-ios-mobile's wgpu major (29), Metal backend.
 wgpu = { version = "29", default-features = false, features = ["metal", "wgsl"] }
 raw-window-handle = "0.6"
+# Drives the wgpu adapter / device request on its worker thread.
+pollster = "0.4"
 log = "0.4"
 # Used by the per-frame visibility check (`view.window != nil` +
 # recursive `!isHidden` / `alphaValue > 0`) so the wgpu render loop
@@ -46,3 +48,7 @@ log = "0.4"
 # navigator's persistent-but-not-visible screen.
 objc2 = "0.5"
 objc2-foundation = { version = "0.2", features = ["NSObject"] }
+
+[dev-dependencies]
+# Drives `off_thread`'s test future (it is not macOS-only).
+pollster = "0.4"

@@ -234,30 +234,32 @@ async fn init_wgpu(
     let surface = instance
         .create_surface(surface_handle)
         .map_err(|_| MountError::CreateSurface)?;
-    let adapter = instance
-        .request_adapter(&wgpu::RequestAdapterOptions {
+    // The adapter and device on a worker (see `crate::off_thread`): wgpu
+    // does the request inside the first poll, which on this thread would
+    // freeze the embedding app for the whole of Metal's device discovery.
+    let (surface, adapter, device, queue) = crate::off_thread::off_thread("wgpu-device", move || {
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             compatible_surface: Some(&surface),
             force_fallback_adapter: false,
-        })
-        .await
+        }))
         .map_err(|_| MountError::NoAdapter)?;
-    // Clamp requested limits to what the adapter advertises — a no-op
-    // on desktop Metal in practice, kept for parity with the iOS host
-    // (where the Simulator's Metal reports lower caps).
-    let adapter_limits = adapter.limits();
-    let (device, queue) = adapter
-        .request_device(&wgpu::DeviceDescriptor {
+        // Clamp requested limits to what the adapter advertises — a no-op
+        // on desktop Metal in practice, kept for parity with the iOS host
+        // (where the Simulator's Metal reports lower caps).
+        let adapter_limits = adapter.limits();
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("host-macos-desktop-device"),
             required_features: wgpu::Features::empty(),
-            required_limits: wgpu::Limits::downlevel_defaults()
-                .using_resolution(adapter_limits),
+            required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter_limits),
             memory_hints: wgpu::MemoryHints::default(),
             experimental_features: wgpu::ExperimentalFeatures::default(),
             trace: wgpu::Trace::Off,
-        })
-        .await
+        }))
         .map_err(|_| MountError::RequestDevice)?;
+        Ok::<_, MountError>((surface, adapter, device, queue))
+    })
+    .await?;
     let caps = surface.get_capabilities(&adapter);
     // Non-sRGB: the renderer writes sRGB numbers as-is (see
     // `render_wgpu::target_format`).

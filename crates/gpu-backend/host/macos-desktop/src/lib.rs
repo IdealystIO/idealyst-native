@@ -23,6 +23,8 @@
 
 #![allow(clippy::new_without_default)]
 
+mod off_thread;
+
 #[cfg(target_os = "macos")]
 mod macos;
 
