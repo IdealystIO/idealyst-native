@@ -43,7 +43,7 @@ use runtime_shared::{
 use crate::backend_impl::WgpuBackend;
 use crate::keyboard;
 use crate::node::{
-    NodeKind, WgpuNode, HIT_SLOP, IOS_MIN_HIT_TARGET, KEYBOARD_ANIM_MS, KEYBOARD_HEIGHT,
+    NodeKind, WgpuNode, KEYBOARD_ANIM_MS, KEYBOARD_HEIGHT,
     KEYBOARD_INPUT_MARGIN, PAN_THRESHOLD, SCROLL_MOMENTUM_DECAY_PER_SEC,
     SCROLL_MOMENTUM_MIN_VELOCITY, SCROLL_MOMENTUM_STALE_MS, SCROLL_RUBBERBAND_RESISTANCE,
     SCROLL_SPRINGBACK_EPSILON, SCROLL_SPRINGBACK_RATE_PER_SEC, SCROLL_VELOCITY_SMOOTHING,
@@ -1033,9 +1033,9 @@ impl Host {
     }
 
     /// The enabled `PressActivation::Down` pressable a primary press at
-    /// `position` would act on, if any — the same `hit_test_node` (and
-    /// so the same inflated touch target) `pointer_down`'s widget-action
-    /// step resolves, so the two always agree on the node.
+    /// `position` would act on, if any — the same `hit_test_node`
+    /// `pointer_down`'s widget-action step resolves, so the two always
+    /// agree on the node.
     fn down_pressable_at(&self, position: (f32, f32)) -> Option<WgpuNode> {
         let backend = self.backend.borrow();
         let root = backend.root()?;
@@ -2498,17 +2498,13 @@ fn find_scroll_view_at(
 }
 
 /// Returns the deepest interactive node containing `point` along
-/// with its absolute *visual* frame (x, y, w, h), or None.
+/// with its absolute frame (x, y, w, h), or None.
 ///
-/// Hit-test uses an *inflated* rectangle for small native widgets:
-/// any interactive node whose visual bounds are below the iOS
-/// 44pt minimum touch target is expanded outward symmetrically.
-/// The reported frame is still the visual one — callers that need
-/// the widget's actual pixel rect (slider drag value mapping, for
-/// instance) get the truth, while the touch zone is generous.
-///
-/// Containers (a plain `View`) are walked but never hit-tested
-/// inflated — only the leaf-interactive node gets the bonus.
+/// A node takes the points inside its drawn frame and no others, as on
+/// UIKit, AppKit, Android and the web. Not an enlarged touch target:
+/// adjacent rows (a sidebar's 33px items) would overlap, and since
+/// later siblings are tested first, a click near the bottom of one row
+/// would land on the row below.
 pub(crate) fn hit_test_node(
     backend: &WgpuBackend,
     node: &WgpuNode,
@@ -2553,9 +2549,6 @@ fn hit_test_inherited(
     let w = frame.width;
     let h = frame.height;
 
-    // For interactive leaves, expand the touch rect outward to at
-    // least the iOS minimum. For containers, use the literal frame
-    // so we still recurse into children at their proper bounds.
     let kind_matches = matches!(
         &node.borrow().kind,
         NodeKind::Pressable { .. }
@@ -2566,28 +2559,7 @@ fn hit_test_inherited(
             | NodeKind::TextInput { .. }
             | NodeKind::TextArea { .. }
     );
-    // Two components per axis:
-    //   - the `44pt - size` correction so tiny controls grow to
-    //     the iOS minimum touch target,
-    //   - a constant `HIT_SLOP` on top, so even controls that are
-    //     already wider than 44pt accept a few pixels of overshoot
-    //     past their visual edge (UIKit apps do this routinely via
-    //     `hitTest` overrides).
-    let inflate_w = if kind_matches {
-        ((IOS_MIN_HIT_TARGET - w) * 0.5).max(0.0) + HIT_SLOP
-    } else {
-        0.0
-    };
-    let inflate_h = if kind_matches {
-        ((IOS_MIN_HIT_TARGET - h) * 0.5).max(0.0) + HIT_SLOP
-    } else {
-        0.0
-    };
-    let hx0 = x - inflate_w;
-    let hy0 = y - inflate_h;
-    let hx1 = x + w + inflate_w;
-    let hy1 = y + h + inflate_h;
-    let inside = point.0 >= hx0 && point.0 <= hx1 && point.1 >= hy0 && point.1 <= hy1;
+    let inside = point.0 >= x && point.0 <= x + w && point.1 >= y && point.1 <= y + h;
     if !inside {
         return None;
     }
@@ -2629,10 +2601,8 @@ fn hit_test_inherited(
     }
 
     if kind_matches && pointer_events != PointerEvents::None {
-        // Return the visual frame, not the inflated one. The
-        // slider value mapping uses these coordinates to map
-        // pointer x → value, and we want it relative to the
-        // *visible* track.
+        // The slider value mapping reads this frame to map pointer
+        // x → value along the visible track.
         Some((node.clone(), x, y, w, h))
     } else {
         None
@@ -2656,9 +2626,7 @@ pub(crate) struct TouchPathEntry {
 ///
 /// Returns an empty vec if `point` is outside the root or no ancestor
 /// on the path subscribed. The "deepest hit" boundary matches
-/// `hit_test_node`'s frame logic but without the interactive-leaf
-/// inflation — touch handlers fire against their literal visual
-/// rect, slop is the recognizer's job (see future `TapRecognizer`).
+/// `hit_test_node`'s: each node's drawn frame.
 pub(crate) fn collect_touch_path(
     backend: &WgpuBackend,
     node: &WgpuNode,
@@ -3582,6 +3550,43 @@ mod tests {
         host.pointer_down(press((50.0, 50.0)));
         host.pointer_up(press((50.0, 50.0)));
         assert_eq!(log.borrow().as_slice(), &["page"], "the portal's in-flow slot is not the overlay");
+    }
+
+    /// REGRESSION: the hit-test enlarged every interactive node to a
+    /// 44pt touch target plus 8px of slop, so stacked 33px sidebar rows
+    /// overlapped and, later siblings being tested first, a click in the
+    /// bottom 13px of a row selected the row below it. A row takes exactly
+    /// the points it draws.
+    #[test]
+    fn regression_wgpu_click_near_a_rows_bottom_hit_the_row_below() {
+        let log: PressLog = Rc::default();
+        let mut host = Host::new(Rc::new(TestPainter), ColorScheme::Light);
+        let root = {
+            let backend = host.backend().clone();
+            let mut b = backend.borrow_mut();
+            let mut root = b.create_view_impl(&Default::default());
+            let upper = b.create_pressable_impl(logging(&log, "upper"), &Default::default());
+            let lower = b.create_pressable_impl(logging(&log, "lower"), &Default::default());
+            let row = Rc::new(runtime_shared::StyleRules { height: Some(33.0.into()), ..Default::default() });
+            b.apply_style_impl(&upper, &row);
+            b.apply_style_impl(&lower, &row);
+            b.insert_impl(&mut root, upper);
+            b.insert_impl(&mut root, lower);
+            b.finish_impl(root.clone());
+            root
+        };
+        host.set_viewport(400.0, 800.0);
+        {
+            let mut b = host.backend().borrow_mut();
+            let l = root.borrow().layout;
+            b.layout.compute(l, 400.0, 800.0);
+        }
+        for (y, want) in [(2.0, Some("upper")), (31.0, Some("upper")), (35.0, Some("lower")), (64.0, Some("lower")), (70.0, None)] {
+            log.borrow_mut().clear();
+            host.pointer_down(press((50.0, y)));
+            host.pointer_up(press((50.0, y)));
+            assert_eq!(log.borrow().first().copied(), want, "click at y={y}");
+        }
     }
 
     /// An overlay owns the points over its content even where nothing

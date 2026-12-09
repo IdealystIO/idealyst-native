@@ -22,21 +22,6 @@ use crate::style_convert::RenderStyle;
 pub const TOGGLE_WIDTH: f32 = 51.0;
 pub const TOGGLE_HEIGHT: f32 = 31.0;
 
-/// Apple Human Interface Guidelines minimum hit-target. UIKit
-/// expands the touch region around small controls (`UISwitch`,
-/// `UISlider`, tiny buttons) to at least this size so users hit
-/// them at finger precision rather than pixel precision.
-/// We apply the same inflation in our hit-test path.
-pub const IOS_MIN_HIT_TARGET: f32 = 44.0;
-
-/// Unconditional touch slop added on every side of an interactive
-/// leaf's hit rect, on top of the [`IOS_MIN_HIT_TARGET`] floor.
-/// Real iOS apps routinely add a few pixels of slop even when a
-/// control is nominally large enough — clicking 1px past the
-/// visual edge of a switch should still register. 8pt matches
-/// UIKit's typical `hitTest` override patterns.
-pub const HIT_SLOP: f32 = 8.0;
-
 /// Distance the pointer must move from its press origin before a
 /// tap-press is converted to a scroll pan. Matches iOS
 /// `UIScrollView`'s default `panGestureRecognizer` slop.
