@@ -207,6 +207,8 @@ where
             safe_area: (0.0, 0.0, 0.0, 0.0),
         })
     });
+    #[cfg(feature = "robot")]
+    register_screenshot();
     GpuApp { _not_send: std::marker::PhantomData }
 }
 
@@ -607,6 +609,8 @@ fn request_frame() {
 /// Draw if the pacer says so; returns whether frames should continue.
 fn draw_now() -> bool {
     apply_keyboard();
+    #[cfg(feature = "robot")]
+    answer_screenshots();
     let tick = with_shell(|shell| {
         let tick = shell.pacer.tick(shell.visible, DIRTY.swap(false, Ordering::SeqCst));
         if tick == Tick::Draw {
@@ -741,6 +745,55 @@ fn clear_exception(env: &mut JNIEnv) {
 }
 
 /// Run `f` on the shell, if one is attached and not already borrowed.
+/// The Robot's live `screenshot` verb: draw the current tree offscreen
+/// at the surface's physical size and reply with the PNG. The verb runs
+/// in the bridge's poll on the main thread; if that poll ever lands while
+/// the shell is borrowed, the reply waits for the next frame.
+#[cfg(feature = "robot")]
+fn register_screenshot() {
+    runtime_shared::robot::screenshot::register_native_screenshot(|done| {
+        PENDING_SCREENSHOTS.with(|q| q.borrow_mut().push(done));
+        answer_screenshots();
+        request_frame();
+    });
+}
+
+#[cfg(feature = "robot")]
+type ScreenshotReply = Box<dyn FnOnce(Result<runtime_shared::Screenshot, String>)>;
+
+#[cfg(feature = "robot")]
+thread_local! {
+    static PENDING_SCREENSHOTS: RefCell<Vec<ScreenshotReply>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Answer every waiting `screenshot`, if the shell is free.
+#[cfg(feature = "robot")]
+fn answer_screenshots() {
+    if PENDING_SCREENSHOTS.with(|q| q.borrow().is_empty()) {
+        return;
+    }
+    let Some(shot) = with_shell(|shell| match (shell.gpu.as_mut(), shell.viewport) {
+        (Some(gpu), Some(vp)) => {
+            let rgba = render_wgpu::capture::render_rgba(
+                &mut gpu.renderer,
+                &shell.host,
+                &gpu.device,
+                &gpu.queue,
+                gpu.format,
+                vp.logical,
+                vp.physical,
+            );
+            render_wgpu::capture::encode_png(rgba, vp.physical.0, vp.physical.1).map(|png| (png, vp.physical))
+        }
+        _ => Err("the view has no GPU surface yet".to_string()),
+    }) else {
+        return;
+    };
+    for done in PENDING_SCREENSHOTS.with(|q| std::mem::take(&mut *q.borrow_mut())) {
+        done(shot.clone().map(|(png, (width, height))| runtime_shared::Screenshot { png, width, height }));
+    }
+}
+
 fn with_shell<T>(f: impl FnOnce(&mut Shell) -> T) -> Option<T> {
     SHELL.with(|s| {
         let mut slot = s.try_borrow_mut().ok()?;

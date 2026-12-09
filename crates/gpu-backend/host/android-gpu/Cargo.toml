@@ -21,6 +21,14 @@ license.workspace = true
 # ones (MotionEvent decoding, insets, IME edits) are the `*_policy`
 # modules here. All are built and tested on every target.
 
+[features]
+# Robot/automation surface for a dev build: `render-wgpu/robot` points
+# the bridge at the registry the mount fills, and this crate registers
+# the live `screenshot` verb (it owns the view's device). The app's
+# entry point sets its identity and starts the bridge after `attach`,
+# as on the other native hosts.
+robot = ["render-wgpu/robot", "runtime-shared/robot"]
+
 [dependencies]
 host-phone-policy = { workspace = true }
 render-api = { workspace = true }
