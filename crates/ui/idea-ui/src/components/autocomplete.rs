@@ -79,8 +79,9 @@
 //!   `Select`. The filter matches the group name too, and the keyboard cursor
 //!   walks the rows only.
 //! - Optional `header` / `footer` slots render pinned above / below the
-//!   scrolling row area — they never scroll away with the rows. Each is a
-//!   builder invoked when the menu opens with an [`AutocompleteSlotCx`]
+//!   scrolling row area — they never scroll away with the rows. The phone
+//!   sheet carries them too: the header under its search, the footer as its
+//!   foot. Each is a builder invoked when the menu or sheet opens with an [`AutocompleteSlotCx`]
 //!   carrying the live typed query and a `dismiss` handle, which is what an
 //!   "Add ‹query›" footer needs: render the current text reactively and
 //!   close the menu after acting. Slots are press surfaces inside the
@@ -454,13 +455,15 @@ pub struct AutocompleteProps {
     /// reads the installed [`UiLabels::no_results`](crate::UiLabels::no_results).
     pub empty_text: Option<String>,
     /// Optional slot pinned ABOVE the scrolling row area (a caption, a
-    /// hint, …). Built per menu-open with an [`AutocompleteSlotCx`].
+    /// hint, …); in the phone sheet, under the search. Built per open with
+    /// an [`AutocompleteSlotCx`].
     #[prop(static)]
     pub header: Option<AutocompleteSlot>,
     /// Optional slot pinned BELOW the scrolling row area. The canonical use
     /// is an "Add ‹query›" action when no existing option fits: read
     /// `cx.query` reactively for the label, create + commit the option
-    /// host-side on press, then `(cx.dismiss)()`. Built per menu-open.
+    /// host-side on press, then `(cx.dismiss)()`. The phone sheet pins it
+    /// as its foot, and `dismiss` closes the sheet. Built per open.
     #[prop(static)]
     pub footer: Option<AutocompleteSlot>,
     /// MULTI-SELECT. Bind a `Vec<String>` of chosen option ids and the
@@ -1263,6 +1266,7 @@ pub fn Autocomplete(props: AutocompleteProps) -> Element {
     // a dismissal closes it.
     let dismiss_revert = menu_revert.clone();
     let dismiss_commit_typed = commit_typed.clone();
+    let slot_in_sheet = in_sheet.clone();
     let sheet_dismiss: Rc<dyn Fn()> = Rc::new(move || {
         open.set(false);
         sheet_mode.set(false);
@@ -1274,9 +1278,31 @@ pub fn Autocomplete(props: AutocompleteProps) -> Element {
         }
     });
     let sheet_placeholder = props.placeholder.clone();
+    // A slot's `dismiss` in the sheet takes the same close-and-revert path
+    // as in the menu, and also leaves sheet mode: a field still marked as
+    // in a sheet treats its next blur as a hand-off and never closes.
+    let slot_revert: Rc<dyn Fn()> = {
+        let in_sheet = slot_in_sheet;
+        let revert = menu_revert.clone();
+        Rc::new(move || {
+            sheet_mode.set(false);
+            in_sheet.set(false);
+            (revert)();
+        })
+    };
+    let (sheet_header_slot, sheet_footer_slot) = (props.header.clone(), props.footer.clone());
     let build_sheet = move || {
         let (typing, rows, sheet_styles) = (on_type.clone(), build_rows.clone(), styles.clone());
         let (sheet_size, sheet_placeholder) = (sheet_size.clone(), sheet_placeholder.clone());
+        // The header and footer slots, built per open as the menu's are,
+        // and pinned around the scrolling rows: the header under the
+        // search, the footer as the sheet's foot.
+        let cx = slot_cx(query, open, slot_revert.clone());
+        let (header_slot, header_cx) = (sheet_header_slot.clone(), cx.clone());
+        let foot: Option<Rc<dyn Fn() -> Element>> = sheet_footer_slot.clone().map(|slot| {
+            let cx = cx.clone();
+            Rc::new(move || slot.build(cx.clone())) as Rc<dyn Fn() -> Element>
+        });
         // The search is the sheet's pinned head, so it stays in view while
         // the rows scroll, with a ✕ beside it to close the sheet.
         let head: super::picker_sheet::SheetHead = Rc::new(move |close: Rc<dyn Fn()>| {
@@ -1290,9 +1316,13 @@ pub fn Autocomplete(props: AutocompleteProps) -> Element {
                 .autofocus(true)
                 .with_style(style)
                 .into_element();
-            super::picker_sheet::search_head(search, close)
+            let search = super::picker_sheet::search_head(search, close);
+            match header_slot.as_ref() {
+                Some(slot) => super::picker_sheet::head_with_slot(search, slot.build(header_cx.clone())),
+                None => search,
+            }
         });
-        super::picker_sheet::picker_sheet_with_head(Some(sheet_dismiss.clone()), Some(head), move || vec![rows()])
+        super::picker_sheet::picker_sheet_framed(Some(sheet_dismiss.clone()), Some(head), foot, move || vec![rows()])
     };
 
     ui! {

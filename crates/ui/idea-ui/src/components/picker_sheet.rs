@@ -154,6 +154,28 @@ runtime_core::stylesheet! {
     }
 }
 
+/// A sheet's pinned head with a slot under it: an `Autocomplete`'s search
+/// and its `header`, both kept in view while the rows scroll.
+pub(crate) fn head_with_slot(head: Element, slot: Element) -> Element {
+    ui! {
+        view(style = PickerSheetHeadStack()) {
+            head
+            slot
+        }
+    }
+}
+
+runtime_core::stylesheet! {
+    // A head and the slot under it, each the sheet's width.
+    PickerSheetHeadStack<crate::theme::IdeaThemeRef> {
+        base(t) {
+            flex_direction: runtime_core::FlexDirection::Column,
+            align_items: runtime_core::AlignItems::Stretch,
+            gap: t.spacing.sm(),
+        }
+    }
+}
+
 runtime_core::stylesheet! {
     // The search field and its ✕ on one line.
     PickerSheetSearch<crate::theme::IdeaThemeRef> {

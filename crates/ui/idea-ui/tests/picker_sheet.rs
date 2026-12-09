@@ -414,3 +414,71 @@ fn regression_a_popover_sheet_without_on_dismiss_closes_on_its_scrim() {
     h.flush();
     assert!(!screen(&h).contains("\"PANEL\""), "the scrim closed it:\n{}", screen(&h));
 }
+
+/// The node showing `text` and its ancestors' kinds, nearest first.
+fn ancestors_of_text(h: &host_mock::Harness, text: &str) -> Vec<String> {
+    let quoted = format!("text {text:?}");
+    let node = h
+        .shared
+        .kinds
+        .borrow()
+        .iter()
+        .find(|(n, k)| **k == quoted && !h.shared.released.borrow().contains(n))
+        .map(|(n, _)| *n)
+        .unwrap_or_else(|| panic!("{text:?} is not mounted:\n{}", screen(h)));
+    let mut out = Vec::new();
+    let mut at = node;
+    while let Some(parent) = h.shared.parent.borrow().get(&at).copied() {
+        out.push(h.kind_of(parent).unwrap_or_default());
+        at = parent;
+    }
+    out
+}
+
+/// An Autocomplete's `header` and `footer` slots are part of its phone
+/// sheet too, pinned around the scrolling rows like the menu's. The sheet
+/// once built only its search and rows, so a footer action ("New
+/// contact") vanished below `Sm`. The footer's `dismiss` closes the sheet,
+/// and its `query` is what was typed in the sheet's search.
+#[test]
+fn regression_autocomplete_phone_sheet_drops_header_and_footer_slots() {
+    use idea_ui::AutocompleteSlot;
+    let seen_query = Rc::new(std::cell::RefCell::new(None::<String>));
+    let seen = seen_query.clone();
+    let (h, _r) = boot(PHONE, move || {
+        let val = signal(String::new());
+        let footer = AutocompleteSlot::new(move |cx| {
+            let seen = seen.clone();
+            runtime_core::pressable(vec![runtime_core::text("NEW").into_element()], move || {
+                *seen.borrow_mut() = Some(cx.query.get());
+                (cx.dismiss)();
+            })
+            .into_element()
+        });
+        ui! {
+            Autocomplete(
+                value = val,
+                on_change = Rc::new(move |s: String| val.set(s)) as Rc<dyn Fn(String)>,
+                options = vec![SelectOption::new("apple", "Apple"), SelectOption::new("pear", "Pear")],
+                header = Some(AutocompleteSlot::new(|_cx| runtime_core::text("FRUITS").into_element())),
+                footer = Some(footer),
+            )
+        }
+    });
+    let log = focus_field(&h);
+    assert!(is_sheet(&log), "a sheet on a phone:\n{log}");
+    let scrolls = |kinds: &[String]| kinds.iter().any(|k| k.starts_with("scroll"));
+    assert!(scrolls(&ancestors_of_text(&h, "Apple")), "the rows scroll:\n{}", screen(&h));
+    assert!(!scrolls(&ancestors_of_text(&h, "FRUITS")), "the header is in the sheet, pinned:\n{}", screen(&h));
+    assert!(!scrolls(&ancestors_of_text(&h, "NEW")), "the footer is in the sheet, pinned:\n{}", screen(&h));
+
+    let typed = h.text_input_change(1);
+    h.world.enter(|| typed("Kiwi".to_string()));
+    h.flush();
+    h.press_labelled("NEW");
+    h.flush();
+    host_mock::pump::pump_timers();
+    h.flush();
+    assert_eq!(seen_query.borrow().as_deref(), Some("Kiwi"), "the footer reads the sheet's query");
+    assert!(!screen(&h).contains("\"NEW\""), "the footer's dismiss closes the sheet:\n{}", screen(&h));
+}

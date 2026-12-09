@@ -4554,6 +4554,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **An `Autocomplete`'s phone sheet shows its `header` and `footer` slots** (`idea-ui` patch;
+  #785). Below `Sm` the sheet built only its search and rows, so a footer action such as
+  "New contact" was gone on phones. The header now sits under the sheet's search and the footer
+  is its pinned foot, built per open with the same `AutocompleteSlotCx`: `query` is what was
+  typed in the sheet, and `dismiss` closes the sheet.
+
 - **Table rows from a reactive `for` or `if` line up with the written rows** (`idea-ui` patch,
   `table` minor, `runtime-scene` minor, `runtime-vocabulary` minor; #591). The table styled and
   placed its rows once, at build, and a region that reads a signal builds its rows later, so
