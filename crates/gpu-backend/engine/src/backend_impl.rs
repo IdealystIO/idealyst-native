@@ -1918,12 +1918,10 @@ impl WgpuBackend {
         node: &WgpuNode,
         sides: runtime_shared::SafeAreaSides,
     ) {
-        // Read the current insets and stamp them onto the
-        // node's Taffy style as padding. The vocabulary calls
-        // this from a reactive Effect that re-fires on
-        // every change to the insets signal, so we just need to
-        // produce the new padding rules from the current value.
-        apply_safe_area_to_node(&mut self.layout, node, sides, /*as_padding*/ true);
+        // The vocabulary calls this from an effect that re-fires on
+        // every change to the insets signal, so this only sets the
+        // node's safe-area layer from the current value.
+        apply_safe_area_to_node(&mut self.layout, node, sides);
         request_redraw();
     }
 
@@ -1939,7 +1937,7 @@ impl WgpuBackend {
         // origin insets. Our renderer paints the scrollbar
         // against the scrollview's frame regardless of padding,
         // so a plain padding push gives the right look here.
-        apply_safe_area_to_node(&mut self.layout, node, sides, /*as_padding*/ true);
+        apply_safe_area_to_node(&mut self.layout, node, sides);
         request_redraw();
     }
 
@@ -2501,53 +2499,27 @@ const _: fn() = || {
     let _: fn(&NodeData) -> Option<&Rc<StyleRules>> = |n| n.style.as_ref();
 };
 
-/// Stamp the framework's current safe-area insets onto `node`'s
-/// Taffy padding rules. Combines with the author's most-recently-
-/// applied padding (matches iOS `contentInset` semantics — combine,
-/// don't clobber).
-fn apply_safe_area_to_node(
-    layout: &mut LayoutTree,
-    node: &WgpuNode,
-    sides: runtime_shared::SafeAreaSides,
-    _as_padding: bool,
-) {
-    use runtime_shared::{Length, SafeAreaSides};
+/// Hand the framework's current safe-area insets for the opted-in
+/// `sides` to the layout tree as the node's safe-area layer
+/// (`LayoutTree::set_safe_area_extra`), as the UIKit and Android
+/// backends do. The layer is kept apart from the author's padding, so:
+/// - an author style applied later (a deferred first apply, a theme or
+///   state re-apply) recombines with the inset rather than replacing it;
+/// - a `keyboard_avoiding_view`'s keyboard padding collapses a bottom
+///   inset the keyboard covers, so the content sits on the keyboard
+///   without a home-indicator-sized gap.
+fn apply_safe_area_to_node(layout: &mut LayoutTree, node: &WgpuNode, sides: runtime_shared::SafeAreaSides) {
+    use runtime_shared::SafeAreaSides;
     let insets = runtime_shared::safe_area_insets().get();
-    let author = node.borrow().style.clone();
-    let author_padding = |t: Option<&Tokenized<Length>>| -> f32 {
-        t.and_then(|t| match t.resolve() {
-            Length::Px(v) => Some(v),
-            _ => None,
-        })
-        .unwrap_or(0.0)
-    };
-    let (ap_top, ap_right, ap_bottom, ap_left) = if let Some(s) = author.as_ref() {
-        (
-            author_padding(s.padding_top.as_ref()),
-            author_padding(s.padding_right.as_ref()),
-            author_padding(s.padding_bottom.as_ref()),
-            author_padding(s.padding_left.as_ref()),
-        )
-    } else {
-        (0.0, 0.0, 0.0, 0.0)
-    };
-    let combine = |flag: SafeAreaSides, base: f32, inset: f32| -> Tokenized<Length> {
-        let total = if sides.contains(flag) {
-            base + inset
-        } else {
-            base
-        };
-        Tokenized::Literal(Length::Px(total))
-    };
-    let rules = StyleRules {
-        padding_top: Some(combine(SafeAreaSides::TOP, ap_top, insets.top)),
-        padding_right: Some(combine(SafeAreaSides::RIGHT, ap_right, insets.right)),
-        padding_bottom: Some(combine(SafeAreaSides::BOTTOM, ap_bottom, insets.bottom)),
-        padding_left: Some(combine(SafeAreaSides::LEFT, ap_left, insets.left)),
-        ..Default::default()
-    };
+    let side = |flag: SafeAreaSides, inset: f32| if sides.contains(flag) { inset } else { 0.0 };
     let id = node.borrow().layout;
-    layout.set_style(id, &rules);
+    layout.set_safe_area_extra(
+        id,
+        side(SafeAreaSides::TOP, insets.top),
+        side(SafeAreaSides::RIGHT, insets.right),
+        side(SafeAreaSides::BOTTOM, insets.bottom),
+        side(SafeAreaSides::LEFT, insets.left),
+    );
     layout.mark_dirty(id);
 }
 

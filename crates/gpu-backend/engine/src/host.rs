@@ -5985,6 +5985,96 @@ mod keyboard_band_tests {
         assert_eq!(*presses.borrow(), 2, "and back at the bottom once the keyboard goes");
     }
 
+    fn insets(top: f32, bottom: f32) {
+        runtime_shared::set_safe_area_insets(runtime_shared::EdgeInsets { top, bottom, ..runtime_shared::EdgeInsets::ZERO });
+    }
+
+    fn pad(top: f32, bottom: f32) -> Rc<StyleRules> {
+        let px = |v| Some(Tokenized::Literal(Length::Px(v)));
+        Rc::new(StyleRules { padding_top: px(top), padding_bottom: px(bottom), ..Default::default() })
+    }
+
+    /// Bug (#940, every Android GPU launch): with the insets known before
+    /// mount, a container whose author padding landed after its safe-area
+    /// apply lost the inset until the next inset change (a rotation): the
+    /// safe area was written as one combined padding, and the author's
+    /// write replaced it.
+    #[test]
+    fn regression_author_padding_after_the_safe_area_dropped_the_inset() {
+        let mut host = Host::new(Rc::new(crate::native_skin::NativeSkin::new(Platform::Android)), ColorScheme::Light);
+        insets(52.0, 0.0);
+        let (root, child) = {
+            let backend = host.backend().clone();
+            let mut b = backend.borrow_mut();
+            let mut root = b.create_view_impl(&Default::default());
+            b.apply_style_impl(&root, &at(0.0, H));
+            let child = b.create_view_impl(&Default::default());
+            b.apply_style_impl(&child, &at_flow(10.0));
+            b.insert_impl(&mut root, child.clone());
+            b.apply_safe_area_padding_impl(&root, runtime_shared::SafeAreaSides::ALL);
+            b.apply_style_impl(&root, &pad(8.0, 0.0));
+            b.finish_impl(root.clone());
+            (root, child)
+        };
+        host.set_viewport(W, H);
+        relayout(&host, &root);
+        let y = host.backend().borrow().layout.frame_of(child.borrow().layout).y;
+        insets(0.0, 0.0);
+        assert_eq!(y, 52.0 + 8.0, "the first layout is inset by the safe area and the author's padding");
+    }
+
+    /// A child in flow (no absolute position), `height` points tall.
+    fn at_flow(height: f32) -> Rc<StyleRules> {
+        Rc::new(StyleRules { height: Some(Tokenized::Literal(Length::Px(height))), ..Default::default() })
+    }
+
+    /// Bug (#940): a `.safe_area(BOTTOM)` composer inside a `Padding`
+    /// avoider kept its home-indicator inset under the keyboard, leaving a
+    /// gap that tall between the field and the keyboard. The inset
+    /// collapses by what the keyboard covers (as on UIKit) and comes back
+    /// when it goes.
+    #[test]
+    fn regression_bottom_safe_area_stayed_under_the_keyboard() {
+        use runtime_shared::{FlexDirection, KeyboardAvoid, KeyboardAvoidBehavior, SafeAreaSides};
+        let mut host = Host::new(Rc::new(crate::native_skin::NativeSkin::new(Platform::Ios)), ColorScheme::Light);
+        insets(0.0, 34.0);
+        let (root, fill) = {
+            let backend = host.backend().clone();
+            let mut b = backend.borrow_mut();
+            let mut root = b.create_view_impl(&Default::default());
+            b.apply_style_impl(
+                &root,
+                &Rc::new(StyleRules { flex_direction: Some(FlexDirection::Column), ..(*at(0.0, H)).clone() }),
+            );
+            b.mark_keyboard_avoiding_impl(&root, KeyboardAvoid { behavior: KeyboardAvoidBehavior::Padding, animated: false });
+            let fill = b.create_view_impl(&Default::default());
+            b.apply_style_impl(&fill, &Rc::new(StyleRules { flex_grow: Some(Tokenized::Literal(1.0)), ..Default::default() }));
+            let mut composer = b.create_view_impl(&Default::default());
+            b.apply_style_impl(&composer, &Rc::new(StyleRules { flex_shrink: Some(Tokenized::Literal(0.0)), ..(*pad(0.0, 6.0)).clone() }));
+            b.apply_safe_area_padding_impl(&composer, SafeAreaSides::BOTTOM);
+            let field = b.create_view_impl(&Default::default());
+            b.apply_style_impl(&field, &at_flow(20.0));
+            b.insert_impl(&mut composer, field);
+            b.insert_impl(&mut root, fill.clone());
+            b.insert_impl(&mut root, composer);
+            b.finish_impl(root.clone());
+            (root, fill)
+        };
+        host.set_viewport(W, H);
+        relayout(&host, &root);
+        let before = height_of(&host, &fill);
+        host.set_system_keyboard_height(300.0, INSTANT);
+        relayout(&host, &root);
+        let up = height_of(&host, &fill);
+        host.set_system_keyboard_height(0.0, INSTANT);
+        relayout(&host, &root);
+        let after = height_of(&host, &fill);
+        insets(0.0, 0.0);
+        assert_eq!(before, H - 20.0 - 6.0 - 34.0, "the composer clears the home indicator");
+        assert_eq!(up, H - 300.0 - 20.0 - 6.0, "the field sits on the keyboard: no inset under it");
+        assert_eq!(after, before, "the inset comes back with the keyboard gone");
+    }
+
     /// An animated `Translate` avoider slides on the keyboard's timing:
     /// partway there mid-transition, all the way once it has run.
     #[test]

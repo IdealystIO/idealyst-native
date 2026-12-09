@@ -4683,6 +4683,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   (#927). A main-thread executor now polls each future up to its next `.await`; a wake from any
   thread posts the next poll through the event loop. An app's own workaround executor can go.
 
+- **GPU safe-area padding survives the author's padding and collapses under the keyboard**
+  (`render-wgpu` patch). The GPU backend wrote a `.safe_area(...)` inset as one combined padding,
+  so an author padding applied after it replaced the inset: with the insets known before mount
+  (every Android GPU launch), a padded root container drew under the status bar until a rotation.
+  The same write kept a `.safe_area(BOTTOM)` composer's home-indicator inset under the keyboard,
+  leaving a gap that tall above it. The inset now goes in the layout's safe-area layer, as on
+  UIKit and Android: it adds to the author's padding whenever either changes, and a `Padding`
+  avoider's keyboard collapses a bottom inset it covers.
+
 - **A native-skinned GPU host no longer reserves a keyboard band** (`render-wgpu` minor). With an
   input focused, the simulated on-screen keyboard clipped the bottom of the screen and swallowed
   taps there even under `NativeSkin`, which draws no keyboard: the iOS GPU shell showed a blank
