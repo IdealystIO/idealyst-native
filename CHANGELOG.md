@@ -4617,6 +4617,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   hosts when the cursor leaves) ends hover. `Host::refresh_hover` and `Host::pointer_left` are
   public.
 
+- **An `if` or `for` no longer hides the content beside it from the GPU's pointer**
+  (`render-wgpu` patch). A reactive branch mounts a box-less anchor whose frame is its parent's
+  whole box; mounted after its siblings, it claimed every point over them, so nothing under it
+  was hovered, pressed or sent `on_touch` (the docs sidebar, whose items are followed by a
+  reactive section). Only an anchor's descendants claim a point now.
+
 - **A GPU app on macOS no longer jitters while its window is resized** (`host-winit` patch).
   During a live resize the window showed the last frame stretched to the new size until the next
   one arrived, so fixed-width content (a sidebar) seemed to grow and shrink. The Metal layer now

@@ -272,3 +272,41 @@ fn hover_follows_content_scrolled_under_a_still_mouse() {
     f.frame();
     assert_eq!(f.width(0), REST, "scrolled out from under the mouse");
 }
+
+/// A reactive branch (`if`, `for`) mounts a box-less anchor whose frame is
+/// its parent's whole box. Mounted after the styled item, it covered it:
+/// the walk stopped at the anchor and nothing under it was ever hovered or
+/// pressed (the docs sidebar, whose items are followed by a reactive
+/// section).
+#[test]
+fn regression_gpu_reactive_sibling_hid_the_item_from_hover_and_press() {
+    let mut f = mount(|| {
+        view()
+            .child(view().style(stateful()).build())
+            .child(runtime_scene::dyn_element(|| view().style(sized(10.0, 10.0)).build()))
+            .build()
+    });
+    f.mouse(50.0, 20.0);
+    assert_eq!(f.width(0), HOVERED);
+    f.down(50.0, 20.0);
+    assert_eq!(f.width(0), PRESSED);
+}
+
+/// The same anchor hid a node's `on_touch`: the touch path stopped at it.
+#[test]
+fn regression_gpu_reactive_sibling_hid_on_touch() {
+    let touched = Rc::new(std::cell::Cell::new(0));
+    let t = touched.clone();
+    let mut f = mount(move || {
+        let handler: runtime_shared::TouchHandler = Rc::new(move |_| {
+            t.set(t.get() + 1);
+            runtime_shared::TouchResponse::CONSUMED
+        });
+        view()
+            .child(view().style(sized(100.0, 50.0)).on_touch(handler).build())
+            .child(runtime_scene::dyn_element(|| view().style(sized(10.0, 10.0)).build()))
+            .build()
+    });
+    f.down(50.0, 20.0);
+    assert!(touched.get() > 0, "the touch reached the node under the anchor's box");
+}

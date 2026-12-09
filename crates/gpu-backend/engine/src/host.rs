@@ -2735,11 +2735,20 @@ fn collect_pointer_path(
             return true;
         }
     }
-    if pointer_events == PointerEvents::None {
+    if pointer_events == PointerEvents::None || has_no_box(backend, node) {
         out.truncate(mark);
         return false;
     }
     true
+}
+
+/// A `display: contents` node (a reactive anchor: an `if`, `for` or other
+/// reactive branch) draws no box of its own; its frame is its real
+/// ancestor's box. It must not claim a point itself, or a reactive branch
+/// mounted after its siblings would cover all of them: only a descendant
+/// claims a point through it.
+fn has_no_box(backend: &WgpuBackend, node: &WgpuNode) -> bool {
+    backend.layout.is_contents(node.borrow().layout)
 }
 
 /// Tell `node` the mouse entered (`true`) or left it: its `HOVERED` state
@@ -3113,10 +3122,10 @@ fn collect_touch_path_inherited(
             return true;
         }
     }
-    // A `None` node is transparent: unless a descendant claimed the
-    // point, report a miss so the caller's sibling walk reaches the
-    // content painted beneath it.
-    pointer_events != PointerEvents::None
+    // A `None` node is transparent, and a box-less anchor is not there
+    // at all: unless a descendant claimed the point, report a miss so the
+    // caller's sibling walk reaches the content painted beneath it.
+    pointer_events != PointerEvents::None && !has_no_box(backend, node)
 }
 
 /// Process-monotonic timestamp in nanoseconds. Suitable for
