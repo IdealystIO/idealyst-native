@@ -16,6 +16,11 @@
 //!   author-supplied only (see the primitive's module docs). That
 //!   removes the scope-id → key reverse map entirely.
 //!
+//! Like a list's rows, each cell is built in the context frame the grid
+//! mounted in, so a cell `inject`s what the components above the grid
+//! provided — on first build, on a rebuild, and for a reused cell, whose
+//! position-driven effects keep the frame they were created in.
+//!
 //! Cells register in the robot registry under the grid's own element
 //! (`ElementKind::Virtualizer`), as a virtualizer's rows do under the list.
 
@@ -87,8 +92,14 @@ where
     let col_count: Rc<dyn Fn() -> usize> = Rc::from(prim.col_count);
     let row_count: Rc<dyn Fn() -> usize> = Rc::from(prim.row_count);
 
+    // The context frame the grid mounts in. The backend asks for cells
+    // later, from its own scroll and layout callbacks, where no tree frame
+    // is ambient; each cell is built inside this one so its `inject` sees
+    // what the components above the grid provided, as a plain child would.
+    let context = runtime_world::context_frame();
+
     // mount_cell: realize the cell for `(col, row)` detached, inside a
-    // fresh ownership scope.
+    // fresh ownership scope, in the grid's context frame.
     let mount_cell: Rc<dyn Fn(usize, usize) -> (H::Node, u64)> = {
         let backend = backend.clone();
         let registry = registry.clone();
@@ -97,11 +108,12 @@ where
         let scopes = scopes.clone();
         let next_id = next_scope_id.clone();
         let cell_parent = cell_parent.clone();
+        let context = context.clone();
         Rc::new(move |col, row| {
             // Element construction runs INSIDE the cell's collector and
             // untracked — only the backend's window math decides cell
             // lifetime, never a stray signal read during construction.
-            let ((node, realized, slot), extra) = cell_parent.enter(|| {
+            let ((node, realized, slot), extra) = context.enter(|| cell_parent.enter(|| {
                 collect_owned(|| {
                     // A reusable cell reads its position from a signal it
                     // owns, so a rebind can move it; a fixed one is built
@@ -127,7 +139,7 @@ where
                     };
                     (node, realized, slot)
                 })
-            });
+            }));
             let id = {
                 let mut n = next_id.borrow_mut();
                 let v = *n;

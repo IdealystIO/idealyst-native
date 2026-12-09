@@ -88,6 +88,13 @@ struct RowScope<N> {
 ///   Taffy-orphan cells laid out via `layout_detached_root`; the
 ///   handler hands the backend
 ///   a bare node and the backend owns placement.
+/// - **Rows build in the list's context frame.** A row is built long
+///   after the walk that mounted the list has returned, from a backend
+///   callback where no tree frame is ambient, so `mount_item` re-enters
+///   the frame captured at mount (`runtime_world::ContextFrame`). A row's
+///   `inject` then sees what the components above the list provided,
+///   exactly as a plain child does; without it the row was the root of a
+///   new tree and saw only world-wide provisions.
 /// - **Per-row ownership scope**: each row's signals/effects die on
 ///   `release_item` (drop of its [`RowScope`]) — without this, queued
 ///   platform events fire into freed row state ("signal used after its
@@ -170,8 +177,15 @@ where
         })
     };
 
+    // The context frame the list mounts in. The backend asks for rows
+    // later, from its own scroll and layout callbacks, where no tree frame
+    // is ambient; each row is built inside this one so its `inject` sees
+    // what the components above the list provided, as a plain child would.
+    let context = runtime_world::context_frame();
+
     // mount_item: realize the row for `idx` detached, inside a fresh
-    // ownership scope, and record scope-id → key.
+    // ownership scope in the list's context frame, and record
+    // scope-id → key.
     let mount_item: Rc<dyn Fn(usize) -> (H::Node, u64)> = {
         let backend = backend.clone();
         let registry = registry.clone();
@@ -183,6 +197,7 @@ where
         let live = live_by_key.clone();
         let capture = item_diff.as_ref().map(|d| d.capture.clone());
         let row_parent = row_parent.clone();
+        let context = context.clone();
         Rc::new(move |idx| {
             // Element construction runs INSIDE the row's collector (and
             // untracked, like keyed row renders — only the backend's
@@ -192,7 +207,7 @@ where
             // Snapshot BEFORE rendering, from the same data the render
             // reads (untracked, like the render itself).
             let snapshot = capture.as_ref().and_then(|c| untrack(|| c(idx)));
-            let ((node, realized), extra) = row_parent.enter(|| {
+            let ((node, realized), extra) = context.enter(|| row_parent.enter(|| {
                 collect_owned(|| {
                     let element = untrack(|| render(idx));
                     // The engine measures and positions this one node, so a
@@ -209,7 +224,7 @@ where
                     };
                     (node, realized)
                 })
-            });
+            }));
             let id = {
                 let mut n = next_id.borrow_mut();
                 let v = *n;

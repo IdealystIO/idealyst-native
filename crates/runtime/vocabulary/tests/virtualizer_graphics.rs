@@ -751,3 +751,52 @@ fn regression_view_handle_receivers_compose() {
     assert!(filled.0, "bind's Ref is filled");
     assert!(seen.get(), "and on_mount ran");
 }
+
+// ===========================================================================
+// Virtualizer: rows see what was provided above the list
+// ===========================================================================
+
+#[derive(Clone, Debug, PartialEq)]
+struct AboveTheList(&'static str);
+
+/// A list's rows are built from backend callbacks after the mount walk has
+/// returned. Each row was the root of a new context tree, so a row
+/// component's `inject` missed what a component above the list provided.
+/// Rows now build in the list's frame.
+#[test]
+fn regression_virtualizer_row_injects_ancestor_context() {
+    let h = harness();
+    let seen: Rc<RefCell<Vec<Option<AboveTheList>>>> = Rc::default();
+    let seen_rows = seen.clone();
+    let _realized = h.world.enter(|| {
+        realize(
+            &h.backend,
+            &h.registry,
+            runtime_scene::component_scope(move || {
+                runtime_world::provide(AboveTheList("shell"));
+                virtualizer(
+                    || 5,
+                    |i| i as u64,
+                    ItemSize::Known(Rc::new(|_| 40.0)),
+                    move |idx| {
+                        let seen = seen_rows.clone();
+                        runtime_scene::component_scope(move || {
+                            seen.borrow_mut().push(runtime_world::inject::<AboveTheList>());
+                            text().content(format!("row {idx}")).build()
+                        })
+                    },
+                )
+                .build()
+            }),
+        )
+    });
+    let cbs = h.virtualizer(0);
+    let (_a, first) = h.world.enter(|| (cbs.mount_item)(3));
+    h.world.enter(|| (cbs.release_item)(first));
+    let _again = h.world.enter(|| (cbs.mount_item)(3));
+    assert_eq!(
+        *seen.borrow(),
+        vec![Some(AboveTheList("shell")); 2],
+        "every row build sees the context of the component that built the list"
+    );
+}

@@ -638,3 +638,120 @@ fn a_plain_grid_does_not_ask_for_reuse() {
     let _realized = h.world.enter(|| realize(&h.backend, &h.registry, grid_4x3()));
     assert!(h.take_log().iter().all(|l| !l.starts_with("set_virtual_grid_recycling")));
 }
+
+// ---------------------------------------------------------------------------
+// Context: a cell sees what was provided above the grid
+// ---------------------------------------------------------------------------
+
+/// What a component above the grid provides (LumiTask's shell provides its
+/// drag context the same way, then a screen renders a virtualized table).
+#[derive(Clone, Debug, PartialEq)]
+struct AboveTheGrid(&'static str);
+
+/// A component that provides [`AboveTheGrid`] and renders `grid` below it.
+fn provided_above(grid: impl FnOnce() -> runtime_scene::Element + 'static) -> runtime_scene::Element {
+    runtime_scene::component_scope(move || {
+        runtime_world::provide(AboveTheGrid("shell"));
+        grid()
+    })
+}
+
+/// A cell component that records what it injects.
+fn injecting_cell(seen: &Rc<RefCell<Vec<Option<AboveTheGrid>>>>, label: String) -> runtime_scene::Element {
+    let seen = seen.clone();
+    runtime_scene::component_scope(move || {
+        seen.borrow_mut().push(runtime_world::inject::<AboveTheGrid>());
+        text().content(label).build()
+    })
+}
+
+/// The backend asks for cells from its own callbacks, long after the walk
+/// that mounted the grid returned. Each cell was built as the root of a new
+/// context tree, so a cell component's `inject` missed what a component
+/// above the grid provided: LumiTask's virtualized table panicked on its
+/// drag context and rendered empty. Cells now build in the grid's frame.
+#[test]
+fn regression_virtual_grid_cell_injects_ancestor_context() {
+    let h = harness();
+    let seen: Rc<RefCell<Vec<Option<AboveTheGrid>>>> = Rc::default();
+    let seen_cells = seen.clone();
+    let _realized = h.world.enter(|| {
+        realize(
+            &h.backend,
+            &h.registry,
+            provided_above(move || {
+                virtual_grid(
+                    || 4,
+                    || 3,
+                    |_| 100.0,
+                    |_| 40.0,
+                    |c, r| (c * 1000 + r) as u64,
+                    move |c, r| injecting_cell(&seen_cells, format!("c{c}r{r}")),
+                )
+                .build()
+            }),
+        )
+    });
+    let cbs = h.virtual_grid(0);
+    // First build, then a cell released and built again (a rebuild).
+    let (_a, first) = h.world.enter(|| (cbs.mount_cell)(1, 2));
+    h.world.enter(|| (cbs.release_cell)(first));
+    let _again = h.world.enter(|| (cbs.mount_cell)(1, 2));
+    assert_eq!(
+        *seen.borrow(),
+        vec![Some(AboveTheGrid("shell")); 2],
+        "every cell build sees the context of the component that built the grid"
+    );
+}
+
+/// The same hole on the reusable form (idea-ui's virtualized `Table`): a
+/// cell's first build, and the position-driven content of a cell the host
+/// points at another position, both see the provision above the grid.
+#[test]
+fn regression_recycled_grid_cell_injects_ancestor_context() {
+    let h = harness();
+    let seen: Rc<RefCell<Vec<Option<AboveTheGrid>>>> = Rc::default();
+    let seen_cells = seen.clone();
+    let _realized = h.world.enter(|| {
+        realize(
+            &h.backend,
+            &h.registry,
+            provided_above(move || {
+                runtime_vocabulary::builders::virtual_grid_recycled(
+                    || 4,
+                    || 100,
+                    |_| 100.0,
+                    |_| 40.0,
+                    |c, r| (c * 1000 + r) as u64,
+                    |c, _| c as u64,
+                    move |at| {
+                        let seen = seen_cells.clone();
+                        runtime_scene::component_scope(move || {
+                            seen.borrow_mut().push(runtime_world::inject::<AboveTheGrid>());
+                            text()
+                                .content(move || {
+                                    let (c, r) = at.get();
+                                    let ctx = runtime_world::inject::<AboveTheGrid>();
+                                    format!("c{c}r{r} {}", ctx.map_or("none", |a| a.0))
+                                })
+                                .build()
+                        })
+                    },
+                )
+                .build()
+            }),
+        )
+    });
+    let cbs = h.virtual_grid(0);
+    let recycling = h.shared.virtual_grid_recycling.borrow()[0].clone();
+    let (node, scope) = h.world.enter(|| (cbs.mount_cell)(2, 7));
+    assert_eq!(*seen.borrow(), vec![Some(AboveTheGrid("shell"))], "the cell's body");
+    assert!(h.live_tree(node).contains("c2r7 shell"), "{}", h.live_tree(node));
+    h.world.enter(|| (recycling.rebind_cell)(scope, 2, 90));
+    h.flush();
+    assert!(
+        h.live_tree(node).contains("c2r90 shell"),
+        "a reused cell's content still sees the context: {}",
+        h.live_tree(node)
+    );
+}
