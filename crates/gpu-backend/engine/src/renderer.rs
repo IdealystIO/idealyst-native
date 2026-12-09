@@ -1267,7 +1267,9 @@ fn walk<'a>(
         let av = data.animated.as_deref();
         (
             av.and_then(|a| a.translate_x).unwrap_or(0.0),
-            av.and_then(|a| a.translate_y).unwrap_or(0.0),
+            // A `Translate` keyboard avoider's lift composes with the
+            // author's own animated translate.
+            av.and_then(|a| a.translate_y).unwrap_or(0.0) - data.keyboard_lift,
             av.and_then(|a| a.scale_x).unwrap_or(1.0),
             av.and_then(|a| a.scale_y).unwrap_or(1.0),
             av.and_then(|a| a.opacity),

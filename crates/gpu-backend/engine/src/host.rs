@@ -141,6 +141,16 @@ pub struct Host {
     /// moving between hidden and visible. Cleared automatically
     /// when [`tick_animations`] notices the duration has elapsed.
     keyboard_anim: Option<KeyboardAnim>,
+    /// Does the skin draw its own on-screen keyboard (it has key rows)?
+    /// Only then does a focused input raise the simulated keyboard band
+    /// that clips content and takes taps. Under a native skin the
+    /// operating system owns the keyboard, and the shell reports its
+    /// height through [`Host::set_system_keyboard_height`].
+    simulated_keyboard: bool,
+    /// The operating system keyboard's height over the window's bottom
+    /// edge, as the shell last reported it. `0.0` when hidden, and
+    /// always `0.0` under a skin that simulates its own keyboard.
+    system_keyboard_height: f32,
     /// Label of the keyboard key currently shown as pressed, if
     /// any. Set on tap (virtual keyboard) or on physical
     /// keystroke (resolved via [`label_for_key_event`]) and
@@ -417,6 +427,7 @@ impl Host {
         // it — which is also what keeps a sim skin's non-`Web` platform
         // from constructing the std-backed default on wasm32.
         runtime_shared::time::install_default_time_source(skin.platform());
+        let simulated_keyboard = !skin.keyboard_rows().is_empty();
         let text = Rc::new(RefCell::new(TextStore::new()));
         let font_system = Rc::new(RefCell::new(FontSystem::new()));
         // Register the bundled default font BEFORE anything reads from
@@ -496,6 +507,8 @@ impl Host {
             chrome_clock_minute: std::cell::Cell::new(current_clock_minute()),
             keyboard_value: 0.0,
             keyboard_anim: None,
+            simulated_keyboard,
+            system_keyboard_height: 0.0,
             keyboard_pressed_label: std::cell::Cell::new(None),
             keyboard_pressed_at: std::cell::Cell::new(None),
             active_touches: HashMap::new(),
@@ -534,7 +547,126 @@ impl Host {
     /// [`Host::sample_keyboard`]; this method is a coarse
     /// "should I paint anything at all" check.
     pub fn keyboard_visible(&self) -> bool {
-        self.focused_input.is_some() || self.keyboard_anim.is_some()
+        self.simulated_keyboard && (self.focused_input.is_some() || self.keyboard_anim.is_some())
+    }
+
+    /// The shell reports the operating system keyboard: the `height` it
+    /// covers over the window's bottom edge (`0.0` when it hides) and the
+    /// timing of its move there. Under a skin that draws its own keyboard
+    /// this is ignored; that skin's band is the keyboard.
+    ///
+    /// Publishes the value as `keyboard_inset()`, so author code and
+    /// avoiding views react to the real keyboard, and scrolls a focused
+    /// input up out from under it, as the simulated keyboard's focus-in
+    /// does.
+    pub fn set_system_keyboard_height(&mut self, height: f32, transition: runtime_shared::Transition) {
+        if self.simulated_keyboard {
+            return;
+        }
+        let height = height.max(0.0);
+        self.system_keyboard_height = height;
+        runtime_vocabulary::keyboard::push(runtime_shared::KeyboardInset::new(height, transition));
+        self.move_keyboard_avoiders(Some(transition), Instant::now());
+        if height > 0.0 {
+            self.auto_scroll_focused_into_view(Instant::now());
+        }
+        crate::scheduler::request_redraw();
+    }
+
+    /// Bring every `keyboard_avoiding_view` to its overlap with the system
+    /// keyboard: the part of the view's bottom edge below the keyboard's
+    /// top. `Padding` pads the view's bottom by it (the next frame's
+    /// layout re-flows its content, once, as Android does); `Translate`
+    /// lifts the view by it, sliding on the keyboard's own `transition`
+    /// when the avoider is `animated`. With no `transition` (the per-frame
+    /// reconcile, for an avoider mounted or moved while the keyboard is
+    /// up) every change applies at once. Returns whether anything moved.
+    fn move_keyboard_avoiders(&mut self, transition: Option<runtime_shared::Transition>, now: Instant) -> bool {
+        let height = self.system_keyboard_height;
+        let kb_top = self.viewport.1 - height;
+        let mut guard = self.backend.borrow_mut();
+        let b = &mut *guard;
+        b.keyboard_avoiders.retain(|a| a.node.strong_count() > 0);
+        let mut moved = false;
+        for i in 0..b.keyboard_avoiders.len() {
+            let Some(node) = b.keyboard_avoiders[i].node.upgrade() else { continue };
+            let layout = node.borrow().layout;
+            if b.layout.is_dropped(layout) {
+                continue;
+            }
+            // Measured where layout puts the view, without its own lift.
+            let lift = node.borrow().keyboard_lift;
+            let origin = absolute_origin(b, &node);
+            let bottom = origin.1 + lift + b.layout.frame_of(layout).height;
+            let overlap = if height > 0.0 {
+                runtime_shared::keyboard_overlap(bottom, kb_top)
+            } else {
+                0.0
+            };
+            let a = &mut b.keyboard_avoiders[i];
+            if a.applied == overlap {
+                continue;
+            }
+            a.applied = overlap;
+            moved = true;
+            match a.avoid.behavior {
+                runtime_shared::KeyboardAvoidBehavior::Padding => {
+                    b.layout.set_keyboard_padding(layout, overlap);
+                }
+                runtime_shared::KeyboardAvoidBehavior::Translate => {
+                    match transition.filter(|t| a.avoid.animated && t.duration_ms > 0) {
+                        Some(t) => {
+                            a.lift = Some(crate::backend_impl::LiftTween {
+                                from: lift,
+                                to: overlap,
+                                started: now,
+                                duration: Duration::from_millis(t.duration_ms as u64),
+                                easing: t.easing,
+                            });
+                        }
+                        None => {
+                            a.lift = None;
+                            node.borrow_mut().keyboard_lift = overlap;
+                        }
+                    }
+                }
+            }
+        }
+        drop(guard);
+        if moved {
+            crate::scheduler::request_redraw();
+        }
+        moved
+    }
+
+    /// Advance the `Translate` avoiders' lift slides. Returns whether one
+    /// is still moving, so the frame loop keeps running.
+    fn tick_keyboard_lifts(&mut self, now: Instant) -> bool {
+        let mut alive = false;
+        let mut b = self.backend.borrow_mut();
+        for a in b.keyboard_avoiders.iter_mut() {
+            let Some(tween) = a.lift else { continue };
+            let (lift, running) = tween.sample(now);
+            if let Some(node) = a.node.upgrade() {
+                node.borrow_mut().keyboard_lift = lift;
+            }
+            if running {
+                alive = true;
+            } else {
+                a.lift = None;
+            }
+        }
+        alive
+    }
+
+    /// How much of the viewport's bottom the keyboard covers once it
+    /// rests: the simulated band's height, or the system keyboard's.
+    fn keyboard_cover_height(&self) -> f32 {
+        if self.simulated_keyboard {
+            KEYBOARD_HEIGHT
+        } else {
+            self.system_keyboard_height
+        }
     }
 
     /// Current keyboard slide value, in `[0.0, 1.0]`:
@@ -592,6 +724,16 @@ impl Host {
     /// scrollview up so the input sits above the keyboard's
     /// final rest position (iOS auto-scroll).
     fn sync_keyboard(&mut self) {
+        if !self.simulated_keyboard {
+            // The operating system raises its own keyboard; once the
+            // shell reports its height, `set_system_keyboard_height`
+            // scrolls the input clear. A keyboard already up when focus
+            // moves to another input does the same here.
+            if self.focused_input.is_some() && self.system_keyboard_height > 0.0 {
+                self.auto_scroll_focused_into_view(Instant::now());
+            }
+            return;
+        }
         let desired: f32 = if self.focused_input.is_some() {
             1.0
         } else {
@@ -635,7 +777,11 @@ impl Host {
         if vw <= 0.0 || vh <= 0.0 {
             return;
         }
-        let kb_top = vh - KEYBOARD_HEIGHT.min(vh);
+        let cover = self.keyboard_cover_height();
+        if cover <= 0.0 {
+            return;
+        }
+        let kb_top = vh - cover.min(vh);
 
         let backend = self.backend.borrow();
         let Some(root) = backend.roots.first() else {
@@ -793,6 +939,9 @@ impl Host {
         if self.chrome_clock_minute.get() != current_clock_minute() {
             self.refresh_clock_glyph();
         }
+        // Keyboard avoiders: pick up any mounted or moved while the
+        // keyboard is up, then step the lift slides.
+        let any_avoider = self.move_keyboard_avoiders(None, now) | self.tick_keyboard_lifts(now);
         // A focused input that went `disabled` since the last frame
         // loses focus now — before the keyboard anim is sampled, so the
         // slide-out it starts is counted as alive below.
@@ -835,6 +984,7 @@ impl Host {
             || press_alive
             || any_nav
             || any_drawer
+            || any_avoider
     }
 
     /// Re-shape the status-bar clock glyph against the current
@@ -2719,7 +2869,7 @@ fn collect_pointer_path(
     let pointer_events = effective_pointer_events(node, inherited);
     let frame = backend.layout.frame_of(node.borrow().layout);
     let x = parent_x + frame.x;
-    let y = parent_y + frame.y;
+    let y = parent_y + frame.y - node.borrow().keyboard_lift;
     let inside = point.0 >= x && point.0 <= x + frame.width && point.1 >= y && point.1 <= y + frame.height;
     if !inside {
         return false;
@@ -2800,7 +2950,7 @@ fn collect_scroll_chain(
 ) -> bool {
     let frame = backend.layout.frame_of(node.borrow().layout);
     let x = parent_x + frame.x;
-    let y = parent_y + frame.y;
+    let y = parent_y + frame.y - node.borrow().keyboard_lift;
     let inside =
         point.0 >= x && point.0 <= x + frame.width && point.1 >= y && point.1 <= y + frame.height;
     if !inside {
@@ -2966,7 +3116,8 @@ fn hit_test_inherited(
     let pointer_events = effective_pointer_events(node, inherited);
     let frame = backend.layout.frame_of(node.borrow().layout);
     let x = parent_x + frame.x;
-    let y = parent_y + frame.y;
+    // A `Translate` keyboard avoider takes taps where it is drawn.
+    let y = parent_y + frame.y - node.borrow().keyboard_lift;
     let w = frame.width;
     let h = frame.height;
 
@@ -3075,7 +3226,7 @@ fn collect_touch_path_inherited(
     let pointer_events = effective_pointer_events(node, inherited);
     let frame = backend.layout.frame_of(node.borrow().layout);
     let x = parent_x + frame.x;
-    let y = parent_y + frame.y;
+    let y = parent_y + frame.y - node.borrow().keyboard_lift;
     let w = frame.width;
     let h = frame.height;
     let inside = point.0 >= x && point.0 <= x + w && point.1 >= y && point.1 <= y + h;
@@ -3164,7 +3315,7 @@ fn walk_for_origin(
     out: &mut (f32, f32),
 ) -> bool {
     let frame = backend.layout.frame_of(node.borrow().layout);
-    let here = (parent.0 + frame.x, parent.1 + frame.y);
+    let here = (parent.0 + frame.x, parent.1 + frame.y - node.borrow().keyboard_lift);
     if node.borrow().layout == target {
         *out = here;
         return true;
@@ -3222,7 +3373,7 @@ fn find_input_in_scrollview(
 ) -> Option<(f32, f32, WgpuNode)> {
     let frame = backend.layout.frame_of(node.borrow().layout);
     let x = parent_x + frame.x;
-    let y = parent_y + frame.y;
+    let y = parent_y + frame.y - node.borrow().keyboard_lift;
 
     if node.borrow().layout == target {
         return enclosing_sv.map(|sv| (y, frame.height, sv));
@@ -5644,5 +5795,206 @@ mod z_order_tests {
         crate::node::sort_into_paint_order(&mut sorted, |n| n);
         let idx: Vec<usize> = sorted.iter().map(|s| nodes.iter().position(|n| Rc::ptr_eq(n, s)).unwrap()).collect();
         assert_eq!(idx, [1, 3, 0, 2]);
+    }
+}
+
+#[cfg(test)]
+mod keyboard_band_tests {
+    //! The simulated on-screen keyboard belongs to skins that draw one.
+    //! Under a native skin the operating system owns the keyboard, so a
+    //! focused input must not reserve, clip or intercept a bottom band.
+    use super::*;
+    use render_api::{PointerButton, PointerEvent, PointerId};
+    use runtime_shared::{ColorScheme, Easing, Length, Platform, Position, StyleRules, Tokenized, Transition};
+
+    const W: f32 = 100.0;
+    const H: f32 = 400.0;
+
+    fn at(top: f32, height: f32) -> Rc<StyleRules> {
+        let px = |v| Some(Tokenized::Literal(Length::Px(v)));
+        Rc::new(StyleRules {
+            position: Some(Position::Absolute),
+            left: px(0.0),
+            top: px(top),
+            width: px(W),
+            height: px(height),
+            ..Default::default()
+        })
+    }
+
+    /// A native-skinned host: a text input across the top and a button
+    /// across the bottom 40 points, well inside where the simulated
+    /// keyboard's band would sit.
+    fn native_host() -> (Host, Rc<RefCell<u32>>) {
+        let mut host = Host::new(Rc::new(crate::native_skin::NativeSkin::new(Platform::Ios)), ColorScheme::Light);
+        let presses = Rc::new(RefCell::new(0));
+        let root = {
+            let backend = host.backend().clone();
+            let mut b = backend.borrow_mut();
+            let mut root = b.create_view_impl(&Default::default());
+            b.apply_style_impl(
+                &root,
+                &Rc::new(StyleRules {
+                    width: Some(Tokenized::Literal(Length::Px(W))),
+                    height: Some(Tokenized::Literal(Length::Px(H))),
+                    ..Default::default()
+                }),
+            );
+            let input = b.create_text_input_impl("", None, Rc::new(|_: String| {}), None, None, false, &Default::default());
+            b.apply_style_impl(&input, &at(0.0, 40.0));
+            let p = presses.clone();
+            let button = b.create_pressable_impl(Rc::new(move || *p.borrow_mut() += 1), &Default::default());
+            b.apply_style_impl(&button, &at(H - 40.0, 40.0));
+            b.insert_impl(&mut root, input);
+            b.insert_impl(&mut root, button);
+            b.finish_impl(root.clone());
+            root
+        };
+        {
+            let mut b = host.backend().borrow_mut();
+            let l = root.borrow().layout;
+            b.layout.compute(l, W, H);
+        }
+        host.set_viewport(W, H);
+        (host, presses)
+    }
+
+    fn tap(host: &mut Host, y: f32) {
+        let ev = PointerEvent { id: PointerId::MOUSE, button: PointerButton::Primary, position: (W / 2.0, y) };
+        host.pointer_down(ev);
+        host.pointer_up(ev);
+    }
+
+    /// Bug (#962): with an input focused, the simulated keyboard's band
+    /// clipped the bottom of the screen and swallowed taps in it even
+    /// under a native skin, which draws no keyboard: on the iOS GPU shell
+    /// the bottom of the screen went blank and its buttons went dead.
+    #[test]
+    fn regression_native_skin_focused_input_kept_a_keyboard_band() {
+        let (mut host, presses) = native_host();
+        tap(&mut host, 20.0);
+        assert!(host.focused_input.is_some(), "the input takes focus");
+        assert!(!host.keyboard_visible(), "no simulated keyboard to paint or clip to");
+        tap(&mut host, H - 20.0);
+        assert_eq!(*presses.borrow(), 1, "a tap in the bottom band reaches the button");
+    }
+
+    /// The shell's report of the real keyboard reaches `keyboard_inset()`.
+    #[test]
+    fn system_keyboard_height_publishes_the_inset() {
+        let (mut host, _) = native_host();
+        let slide = Transition { duration_ms: 250, easing: Easing::EaseOut };
+        host.set_system_keyboard_height(300.0, slide);
+        assert_eq!(runtime_vocabulary::keyboard::latest().height, 300.0);
+        assert!(!host.keyboard_visible(), "a reported keyboard is still not a simulated one");
+        host.set_system_keyboard_height(0.0, slide);
+        assert_eq!(runtime_vocabulary::keyboard::latest().height, 0.0);
+    }
+
+    /// A native-skinned host holding one `keyboard_avoiding_view` that
+    /// fills the screen, with a child that grows to fill it, plus a
+    /// button in the bottom 40 points inside a separate `Translate`
+    /// avoider. Returns the host, the growing child and the press count.
+    fn avoider_host(behavior: runtime_shared::KeyboardAvoidBehavior) -> (Host, WgpuNode, Rc<RefCell<u32>>) {
+        use runtime_shared::{FlexDirection, KeyboardAvoid};
+        let mut host = Host::new(Rc::new(crate::native_skin::NativeSkin::new(Platform::Ios)), ColorScheme::Light);
+        let presses = Rc::new(RefCell::new(0));
+        let (root, fill) = {
+            let backend = host.backend().clone();
+            let mut b = backend.borrow_mut();
+            let mut root = b.create_view_impl(&Default::default());
+            b.apply_style_impl(
+                &root,
+                &Rc::new(StyleRules {
+                    width: Some(Tokenized::Literal(Length::Px(W))),
+                    height: Some(Tokenized::Literal(Length::Px(H))),
+                    ..Default::default()
+                }),
+            );
+            let mut avoider = b.create_view_impl(&Default::default());
+            b.apply_style_impl(
+                &avoider,
+                &Rc::new(StyleRules { flex_direction: Some(FlexDirection::Column), ..(*at(0.0, H)).clone() }),
+            );
+            b.mark_keyboard_avoiding_impl(&avoider, KeyboardAvoid { behavior, animated: true });
+            let fill = b.create_view_impl(&Default::default());
+            b.apply_style_impl(
+                &fill,
+                &Rc::new(StyleRules { flex_grow: Some(Tokenized::Literal(1.0)), ..Default::default() }),
+            );
+            let p = presses.clone();
+            let button = b.create_pressable_impl(Rc::new(move || *p.borrow_mut() += 1), &Default::default());
+            b.apply_style_impl(
+                &button,
+                &Rc::new(StyleRules {
+                    height: Some(Tokenized::Literal(Length::Px(40.0))),
+                    flex_shrink: Some(Tokenized::Literal(0.0)),
+                    ..Default::default()
+                }),
+            );
+            b.insert_impl(&mut avoider, fill.clone());
+            b.insert_impl(&mut avoider, button);
+            b.insert_impl(&mut root, avoider);
+            b.finish_impl(root.clone());
+            (root, fill)
+        };
+        host.set_viewport(W, H);
+        relayout(&host, &root);
+        (host, fill, presses)
+    }
+
+    fn relayout(host: &Host, root_child: &WgpuNode) {
+        let mut b = host.backend().borrow_mut();
+        let root = b.roots.first().cloned().unwrap_or_else(|| root_child.clone());
+        let l = root.borrow().layout;
+        b.layout.compute(l, W, H);
+    }
+
+    fn height_of(host: &Host, node: &WgpuNode) -> f32 {
+        host.backend().borrow().layout.frame_of(node.borrow().layout).height
+    }
+
+    const INSTANT: Transition = Transition { duration_ms: 0, easing: Easing::Linear };
+
+    /// A `Padding` avoider pads its bottom by the keyboard the shell
+    /// reports, so its content ends at the keyboard's top, and by nothing
+    /// when the keyboard goes (or a hardware keyboard reports 0).
+    #[test]
+    fn padding_avoider_pads_by_the_reported_keyboard() {
+        let (mut host, fill, _) = avoider_host(runtime_shared::KeyboardAvoidBehavior::Padding);
+        assert_eq!(height_of(&host, &fill), H - 40.0);
+        host.set_system_keyboard_height(300.0, INSTANT);
+        relayout(&host, &fill);
+        assert_eq!(height_of(&host, &fill), H - 40.0 - 300.0, "content ends at the keyboard's top");
+        host.set_system_keyboard_height(0.0, INSTANT);
+        relayout(&host, &fill);
+        assert_eq!(height_of(&host, &fill), H - 40.0, "no keyboard, no padding");
+    }
+
+    /// A `Translate` avoider lifts by the reported keyboard, and its
+    /// lifted button takes taps where it is drawn; at 0 it sits back down.
+    #[test]
+    fn translate_avoider_lifts_and_takes_taps_where_drawn() {
+        let (mut host, fill, presses) = avoider_host(runtime_shared::KeyboardAvoidBehavior::Translate);
+        host.set_system_keyboard_height(100.0, INSTANT);
+        assert_eq!(height_of(&host, &fill), H - 40.0, "a lift does not re-lay out");
+        tap(&mut host, H - 100.0 - 20.0);
+        assert_eq!(*presses.borrow(), 1, "the lifted button answers where it is drawn");
+        host.set_system_keyboard_height(0.0, INSTANT);
+        tap(&mut host, H - 20.0);
+        assert_eq!(*presses.borrow(), 2, "and back at the bottom once the keyboard goes");
+    }
+
+    /// An animated `Translate` avoider slides on the keyboard's timing:
+    /// partway there mid-transition, all the way once it has run.
+    #[test]
+    fn animated_translate_avoider_slides_with_the_keyboard() {
+        let (mut host, _, _) = avoider_host(runtime_shared::KeyboardAvoidBehavior::Translate);
+        host.set_system_keyboard_height(100.0, Transition { duration_ms: 250, easing: Easing::Linear });
+        let tween = host.backend().borrow().keyboard_avoiders[0].lift.expect("a slide is running");
+        let (mid, running) = tween.sample(tween.started + Duration::from_millis(125));
+        assert!(running && (mid - 50.0).abs() < 0.5, "halfway at half time: {mid}");
+        let (end, running) = tween.sample(tween.started + Duration::from_millis(300));
+        assert!(!running && end == 100.0, "all the way once it has run: {end}");
     }
 }

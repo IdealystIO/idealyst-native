@@ -1190,6 +1190,10 @@ impl caps::SafeAreaOps for WgpuBackend {
     fn apply_scroll_view_safe_area_inset(&mut self, node: &Self::Node, sides: SafeAreaSides) {
         WgpuBackend::apply_scroll_view_safe_area_inset_impl(self, node, sides)
     }
+
+    fn mark_keyboard_avoiding(&mut self, node: &Self::Node, avoid: runtime_shared::KeyboardAvoid) {
+        WgpuBackend::mark_keyboard_avoiding_impl(self, node, avoid)
+    }
 }
 
 // No two-axis grid engine on this backend yet; every `GridOps`

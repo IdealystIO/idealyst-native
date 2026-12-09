@@ -72,7 +72,9 @@ A `view` that also accepts `behavior` and `animated`. It takes the same
   Put the transform on a child instead. (iOS composes the lift with the
   view's own transform.)
 - **Backends without a soft keyboard** (macOS, desktop GPU hosts,
-  terminal, SSR) render it as a plain `view`.
+  terminal, SSR) render it as a plain `view`. On a GPU host it avoids
+  the system keyboard the shell reports (see `keyboard_inset()` below):
+  `Padding` lays out once, `Translate` slides on the keyboard's timing.
 
 ## `keyboard_inset()`
 
@@ -88,6 +90,14 @@ It updates **once per keyboard move**, with the value the keyboard is
 heading to, never per frame. Use it to hide a tab bar while typing, or
 pass `transition` to your own style transition to move something in step.
 It stays `KeyboardInset::HIDDEN` on platforms without a soft keyboard.
+
+On a GPU host with a native skin (the iOS and Android GPU shells), the
+operating system draws the keyboard, and the shell reports it with
+`Host::set_system_keyboard_height(height, transition)`. That value is
+what `keyboard_inset()` carries and what `keyboard_avoiding_view`s move
+by, and the host scrolls the focused input clear of it. With a hardware keyboard attached, the shell reports
+nothing, so nothing is reserved. Only the device-preview skins, which
+draw their own keyboard, reserve a band when an input is focused.
 `viewport_size()` is unaffected by the keyboard.
 
 ## Per-backend mechanism

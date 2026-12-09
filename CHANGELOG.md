@@ -4660,6 +4660,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   was hovered, pressed or sent `on_touch` (the docs sidebar, whose items are followed by a
   reactive section). Only an anchor's descendants claim a point now.
 
+- **A native-skinned GPU host no longer reserves a keyboard band** (`render-wgpu` minor). With an
+  input focused, the simulated on-screen keyboard clipped the bottom of the screen and swallowed
+  taps there even under `NativeSkin`, which draws no keyboard: the iOS GPU shell showed a blank
+  band (#962). Only a skin with key rows raises the simulated keyboard now. Under a native skin
+  the shell reports the system keyboard with the new `Host::set_system_keyboard_height`, which
+  publishes `keyboard_inset()`, scrolls the focused input clear, and moves every
+  `keyboard_avoiding_view` (until now inert on the GPU backend): `Padding` pads by the overlap,
+  `Translate` lifts on the keyboard's timing and takes taps where it is drawn. With a hardware
+  keyboard the shell reports nothing and nothing is reserved.
+
 - **GPU text keeps a word too long for its line whole** (`render-wgpu` patch). A word wider than
   its line broke across lines, so a narrow upper-case table header drew "NOTIFICATIO / NS"
   (#931). Text now breaks only between words, and a longer word overflows its box, as CSS's

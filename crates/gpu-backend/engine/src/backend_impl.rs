@@ -158,6 +158,9 @@ pub struct WgpuBackend {
     /// out and drop the backend borrow before calling it — listeners can
     /// add/remove listeners, which re-enters `set_keyboard_sink`.
     pub(crate) keyboard_sink: Option<runtime_shared::primitives::key::KeyboardSink>,
+    /// Live `keyboard_avoiding_view`s, moved by the system keyboard the
+    /// shell reports (`Host::set_system_keyboard_height`).
+    pub(crate) keyboard_avoiders: Vec<KeyboardAvoider>,
     /// App-level pointer sink (mouse buttons / moves / wheel anywhere in
     /// the app, `lock_changed`, `focus_lost`), installed by
     /// `set_pointer_sink` while the pointer dispatcher wants a source.
@@ -248,6 +251,7 @@ impl WgpuBackend {
             images: Default::default(),
             pending_font_urls: Vec::new(),
             keyboard_sink: None,
+            keyboard_avoiders: Vec::new(),
             pointer_sink: None,
             pointer_control: None,
             pointer_lock_requested: false,
@@ -1417,6 +1421,19 @@ impl WgpuBackend {
             node,
         );
         request_redraw();
+    }
+
+    /// Register a `keyboard_avoiding_view`. If a keyboard is already up
+    /// (a screen mounted while typing), the host's next frame brings it
+    /// to its overlap.
+    pub(crate) fn mark_keyboard_avoiding_impl(&mut self, node: &WgpuNode, avoid: runtime_shared::KeyboardAvoid) {
+        self.keyboard_avoiders.push(KeyboardAvoider {
+            node: Rc::downgrade(node),
+            avoid,
+            applied: 0.0,
+            lift: None,
+        });
+        crate::scheduler::request_redraw();
     }
 
     pub(crate) fn set_keyboard_sink_impl(
@@ -3807,5 +3824,40 @@ mod virtualizer_z_order_tests {
         crate::virtualizer::data_changed(&f.scroller);
         f.frame();
         assert_eq!(f.hit_row(), 0);
+    }
+}
+
+/// A `keyboard_avoiding_view` and the overlap last applied to it.
+pub(crate) struct KeyboardAvoider {
+    pub(crate) node: Weak<RefCell<NodeData>>,
+    pub(crate) avoid: runtime_shared::KeyboardAvoid,
+    /// The overlap now applied: keyboard padding for `Padding`, the lift
+    /// a `Translate` avoider is at or heading to.
+    pub(crate) applied: f32,
+    /// A `Translate` avoider's lift moving in step with the keyboard.
+    pub(crate) lift: Option<LiftTween>,
+}
+
+/// A `Translate` avoider's lift sliding between two heights on the
+/// keyboard's own timing.
+#[derive(Clone, Copy)]
+pub(crate) struct LiftTween {
+    pub(crate) from: f32,
+    pub(crate) to: f32,
+    pub(crate) started: crate::time::Instant,
+    pub(crate) duration: std::time::Duration,
+    pub(crate) easing: runtime_shared::Easing,
+}
+
+impl LiftTween {
+    /// The lift at `now`, and whether the tween is still running.
+    pub(crate) fn sample(&self, now: crate::time::Instant) -> (f32, bool) {
+        let dur = self.duration.as_secs_f32();
+        let elapsed = now.saturating_duration_since(self.started).as_secs_f32();
+        if dur <= 0.0 || elapsed >= dur {
+            return (self.to, false);
+        }
+        let t = runtime_shared::animation::curve::apply_easing(elapsed / dur, self.easing);
+        (self.from + (self.to - self.from) * t, true)
     }
 }

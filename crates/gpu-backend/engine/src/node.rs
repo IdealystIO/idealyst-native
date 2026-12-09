@@ -771,6 +771,12 @@ pub struct NodeData {
     /// 99% of nodes that aren't animated. See [`AnimatedOverrides`]
     /// for the per-property semantics.
     pub animated: Option<Box<AnimatedOverrides>>,
+    /// How far a `Translate` keyboard avoider is lifted, in points (up is
+    /// positive). Separate from `animated` so it composes with the
+    /// author's own transform animations; the renderer, the hit test and
+    /// `absolute_origin` all subtract it, so the lifted view takes taps
+    /// where it is drawn.
+    pub keyboard_lift: f32,
     /// The framework's accessibility prop bag for this node. wgpu
     /// has no real platform widget to attach a11y to, so the prop
     /// bag is stashed here verbatim and surfaced via
@@ -848,6 +854,7 @@ pub fn new_node(kind: NodeKind, layout: LayoutNode) -> WgpuNode {
         touch_handler: None,
         hover_handler: None,
         animated: None,
+        keyboard_lift: 0.0,
         accessibility: AccessibilityProps::default(),
         inferred_role: None,
     }))
