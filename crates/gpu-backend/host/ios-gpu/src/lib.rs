@@ -21,8 +21,11 @@
 //!   Drag-to-scroll, momentum and press states are the engine's.
 //! - The software keyboard comes up while a text input has focus; the
 //!   view adopts `UIKeyInput` and turns its edits into key events
-//!   ([`key_input_policy`]). Keyboard avoiding (`keyboard_avoiding_view`)
-//!   is not wired yet: the wgpu backend has no keyboard-frame input.
+//!   ([`key_input_policy`]). How much of the view the keyboard covers
+//!   (`UIKeyboardWillChangeFrameNotification`, [`keyboard_policy`]) goes
+//!   to `Host::set_system_keyboard_height` with the keyboard's own
+//!   timing, which drives `keyboard_inset()` and every
+//!   `keyboard_avoiding_view`; a hardware keyboard covers nothing.
 //! - `safeAreaInsets` feed `runtime_shared::set_safe_area_insets`, which
 //!   the wgpu backend's safe-area padding reads.
 //! - Rotation and resizes reconfigure the surface and push the new
@@ -33,7 +36,9 @@
 
 #![allow(clippy::new_without_default)]
 
-pub use host_phone_policy::{frame_policy, key_input_policy, touch_ids_policy, viewport_policy};
+pub use host_phone_policy::{
+    frame_policy, key_input_policy, keyboard_policy, touch_ids_policy, viewport_policy,
+};
 
 #[cfg(target_os = "ios")]
 mod ios;

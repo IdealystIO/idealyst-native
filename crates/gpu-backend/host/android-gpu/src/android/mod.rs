@@ -14,10 +14,11 @@ use std::sync::Mutex;
 
 use host_phone_policy::frame_policy::{FramePacer, Tick};
 use host_phone_policy::key_input_policy;
+use host_phone_policy::keyboard_policy::{self, KeyboardMailbox};
 use host_phone_policy::touch_ids_policy::TouchIds;
 use host_phone_policy::viewport_policy::{self, Viewport};
 use jni::objects::{GlobalRef, JFloatArray, JIntArray, JObject, JString, JValue};
-use jni::sys::{jboolean, jfloat, jint, JNI_FALSE, JNI_TRUE};
+use jni::sys::{jboolean, jfloat, jint, jlong, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 use raw_window_handle::{
     AndroidDisplayHandle, AndroidNdkWindowHandle, RawDisplayHandle, RawWindowHandle,
@@ -42,6 +43,9 @@ static VIEW: Mutex<Option<GlobalRef>> = Mutex::new(None);
 
 thread_local! {
     static SHELL: RefCell<Option<Shell>> = const { RefCell::new(None) };
+    /// Keyboard reports not yet given to the engine. Outside the shell's
+    /// cell: an inset can arrive while the shell is borrowed.
+    static KEYBOARD: RefCell<KeyboardMailbox> = RefCell::new(KeyboardMailbox::default());
 }
 
 type MountFn = Box<dyn FnOnce(Rc<RefCell<WgpuBackend>>) -> NewCoreApp>;
@@ -416,6 +420,42 @@ pub extern "system" fn Java_io_idealyst_gpu_RustGpuView_nativeInsets<'l>(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_io_idealyst_gpu_RustGpuView_nativeKeyboard<'l>(
+    _env: JNIEnv<'l>,
+    _this: JObject<'l>,
+    ime_bottom: jint,
+    duration_ms: jlong,
+    view_x: jint,
+    view_y: jint,
+    view_width: jint,
+    view_height: jint,
+    window_width: jint,
+    window_height: jint,
+    density: jfloat,
+) {
+    let height = insets_policy::keyboard_overlap(
+        ime_bottom,
+        (view_x, view_y, view_width, view_height),
+        (window_width, window_height),
+        density,
+    );
+    KEYBOARD.with(|k| k.borrow_mut().post(height, keyboard_policy::android_transition(duration_ms)));
+    apply_keyboard();
+    request_frame();
+}
+
+/// Give the newest keyboard report to the engine, if the shell is free;
+/// otherwise it waits for the next frame.
+fn apply_keyboard() {
+    let pending = KEYBOARD.with(|k| k.borrow_mut().take());
+    let Some((height, transition)) = pending else { return };
+    let applied = with_shell(|shell| shell.host.set_system_keyboard_height(height, transition));
+    if applied.is_none() {
+        KEYBOARD.with(|k| k.borrow_mut().restore(height, transition));
+    }
+}
+
+#[no_mangle]
 pub extern "system" fn Java_io_idealyst_gpu_RustGpuView_nativeVisible<'l>(
     _env: JNIEnv<'l>,
     _this: JObject<'l>,
@@ -560,6 +600,7 @@ fn request_frame() {
 
 /// Draw if the pacer says so; returns whether frames should continue.
 fn draw_now() -> bool {
+    apply_keyboard();
     let tick = with_shell(|shell| {
         let tick = shell.pacer.tick(shell.visible, DIRTY.swap(false, Ordering::SeqCst));
         if tick == Tick::Draw {

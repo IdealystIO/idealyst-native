@@ -1,5 +1,6 @@
 package io.idealyst.gpu
 
+import android.app.Activity
 import android.content.Context
 import android.os.Build
 import android.os.Looper
@@ -11,6 +12,8 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
 import android.view.WindowInsets
+import android.view.WindowInsetsAnimation
+import android.view.WindowManager
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
@@ -32,6 +35,11 @@ import android.view.inputmethod.InputMethodManager
  *   changes. A hardware keyboard arrives through `onKeyDown`.
  * - The window's system-bar and cutout insets → `nativeInsets`, with
  *   the view's rect in the window, so Rust can work out the safe area.
+ * - The IME's inset → `nativeKeyboard`, with the duration of the
+ *   keyboard's slide (API 30+). The window does not resize or pan for
+ *   the keyboard: the engine keeps the focused input clear itself, as
+ *   on iOS. Before API 30 there is no IME inset, so the window resizes
+ *   to the space above the keyboard instead.
  * - Window visibility and focus → app visible / focused.
  *
  * One instance per process; the Rust side keeps its state in a
@@ -41,11 +49,20 @@ class RustGpuView(context: Context) : SurfaceView(context), SurfaceHolder.Callba
     Choreographer.FrameCallback {
 
     private var framePosted = false
+    /** The last IME inset reported, px; `-1` before the first. */
+    private var lastImeBottom = -1
 
     init {
         holder.addCallback(this)
         isFocusable = true
         isFocusableInTouchMode = true
+        val window = (context as? Activity)?.window
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+            setWindowInsetsAnimationCallback(ImeAnimation())
+        } else {
+            window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
     }
 
     private val density: Float
@@ -172,7 +189,45 @@ class RustGpuView(context: Context) : SurfaceView(context), SurfaceHolder.Callba
 
     override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
         reportInsets()
+        // An IME change without an animation (a hardware keyboard
+        // attached, a rotation) arrives only here.
+        reportKeyboard(0)
         return super.onApplyWindowInsets(insets)
+    }
+
+    /**
+     * Reports the IME's end inset when its slide starts, with the
+     * slide's duration, so the engine moves on the keyboard's timing.
+     * At `onStart` the view's insets already hold the end state.
+     */
+    private inner class ImeAnimation :
+        WindowInsetsAnimation.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+        override fun onProgress(
+            insets: WindowInsets,
+            running: MutableList<WindowInsetsAnimation>,
+        ): WindowInsets = insets
+
+        override fun onStart(
+            animation: WindowInsetsAnimation,
+            bounds: WindowInsetsAnimation.Bounds,
+        ): WindowInsetsAnimation.Bounds {
+            if (animation.typeMask and WindowInsets.Type.ime() != 0) {
+                reportKeyboard(animation.durationMillis)
+            }
+            return bounds
+        }
+    }
+
+    private fun reportKeyboard(durationMs: Long) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val insets = rootWindowInsets ?: return
+        val ime = insets.getInsets(WindowInsets.Type.ime()).bottom
+        if (ime == lastImeBottom) return
+        lastImeBottom = ime
+        val loc = IntArray(2)
+        getLocationInWindow(loc)
+        val root: View = rootView
+        nativeKeyboard(ime, durationMs, loc[0], loc[1], width, height, root.width, root.height, density)
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
@@ -232,6 +287,11 @@ class RustGpuView(context: Context) : SurfaceView(context), SurfaceHolder.Callba
     external fun nativeKeyCode(keyCode: Int): Boolean
     external fun nativeInsets(
         left: Int, top: Int, right: Int, bottom: Int,
+        viewX: Int, viewY: Int, viewWidth: Int, viewHeight: Int,
+        windowWidth: Int, windowHeight: Int, density: Float,
+    )
+    external fun nativeKeyboard(
+        imeBottom: Int, durationMs: Long,
         viewX: Int, viewY: Int, viewWidth: Int, viewHeight: Int,
         windowWidth: Int, windowHeight: Int, density: Float,
     )

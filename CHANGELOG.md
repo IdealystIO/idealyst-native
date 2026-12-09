@@ -1684,9 +1684,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   touches per pointer, the soft keyboard through an `InputConnection`, hardware keys, the
   window's bar and cutout insets as the safe area, and a surface rebuilt on return to the
   screen. `host-phone-policy` holds the rules both shells share (frame pacing, viewport, finger
-  ids, keyboard edits). The iOS shell is checked on the Simulator; the Android shell compiles
-  and its rules are tested, but it has not run on a device yet. The engine's own keyboard
-  overlay still reserves the bottom of the screen while a field is focused, and the CLI has no
+  ids, keyboard edits, how much of the view the system keyboard covers). Both shells report
+  that coverage to `Host::set_system_keyboard_height` with the keyboard's own timing (iOS
+  `UIKeyboardWillChangeFrameNotification`, Android's IME insets animation), so
+  `keyboard_avoiding_view` and `keyboard_inset()` follow the real keyboard; a hardware, hidden
+  or floating keyboard covers nothing. The iOS shell is checked on the Simulator; the Android
+  shell compiles and its rules are tested, but it has not run on a device yet. The CLI has no
   `--gpu` path yet, so both crates are driven from a wrapper for now.
 - **`Svg` draws on macOS and on the GPU backend** (`svg` minor, `backend-macos` minor,
   `mcp-catalog` patch). macOS mounted the "not supported" placeholder for `svg::SvgProps`; it now

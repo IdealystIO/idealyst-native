@@ -13,6 +13,16 @@
 //!   nothing.
 //!
 //! All rects are in the view's own coordinates, logical px.
+//!
+//! A report can arrive while the shell is busy: UIKit posts the
+//! keyboard's frame change synchronously from inside
+//! `resignFirstResponder`, which can run while the engine is mid-update.
+//! Dropping it would leave the old height in place (a close lost leaves
+//! a band the size of the keyboard), so reports wait in a
+//! [`KeyboardMailbox`] that keeps only the newest.
+
+use runtime_shared::keyboard::{ANDROID_IME_EASING, IOS_KEYBOARD_EASING};
+use runtime_shared::Transition;
 
 /// A rect as `(x, y, width, height)`.
 pub type Rect = (f64, f64, f64, f64);
@@ -42,6 +52,46 @@ pub fn overlap(view_size: (f64, f64), keyboard: Rect) -> f32 {
         return 0.0;
     }
     (bottom - top) as f32
+}
+
+/// The timing of an iOS keyboard move: the notification's duration
+/// (seconds; 0 for an unanimated change such as attaching a hardware
+/// keyboard) on UIKit's keyboard curve.
+pub fn ios_transition(duration_s: f64) -> Transition {
+    let s = if duration_s.is_finite() { duration_s.max(0.0) } else { 0.0 };
+    Transition::new((s * 1000.0).round() as u32, IOS_KEYBOARD_EASING)
+}
+
+/// The timing of an Android IME move: the insets animation's duration
+/// (ms; 0 when the inset changed without one) on the IME's curve.
+pub fn android_transition(duration_ms: i64) -> Transition {
+    Transition::new(duration_ms.clamp(0, u32::MAX as i64) as u32, ANDROID_IME_EASING)
+}
+
+/// The newest keyboard report not yet given to the engine.
+#[derive(Debug, Default)]
+pub struct KeyboardMailbox {
+    pending: Option<(f32, Transition)>,
+}
+
+impl KeyboardMailbox {
+    /// Hold `height` and its timing, replacing an older report.
+    pub fn post(&mut self, height: f32, transition: Transition) {
+        self.pending = Some((height, transition));
+    }
+
+    /// The report to apply, if any; empties the box.
+    pub fn take(&mut self) -> Option<(f32, Transition)> {
+        self.pending.take()
+    }
+
+    /// Put back a report that could not be applied, unless a newer one
+    /// arrived meanwhile.
+    pub fn restore(&mut self, height: f32, transition: Transition) {
+        if self.pending.is_none() {
+            self.pending = Some((height, transition));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -89,5 +139,47 @@ mod tests {
     #[test]
     fn non_finite_input_reserves_nothing() {
         assert_eq!(overlap(PHONE, (0.0, f64::NAN, 402.0, 336.0)), 0.0);
+    }
+
+    #[test]
+    fn transitions_carry_the_reported_duration() {
+        assert_eq!(ios_transition(0.25), Transition::new(250, IOS_KEYBOARD_EASING));
+        assert_eq!(ios_transition(-1.0).duration_ms, 0);
+        assert_eq!(ios_transition(f64::NAN).duration_ms, 0);
+        assert_eq!(android_transition(285), Transition::new(285, ANDROID_IME_EASING));
+        assert_eq!(android_transition(-5).duration_ms, 0);
+    }
+
+    #[test]
+    fn regression_a_close_reported_while_busy_is_not_lost() {
+        // The open lands, then the close arrives while the shell is
+        // borrowed: the mailbox keeps it for the next frame.
+        let mut mailbox = KeyboardMailbox::default();
+        mailbox.post(336.0, ios_transition(0.25));
+        assert_eq!(mailbox.take().map(|(h, _)| h), Some(336.0));
+        mailbox.post(0.0, ios_transition(0.25));
+        assert_eq!(mailbox.take().map(|(h, _)| h), Some(0.0));
+        assert!(mailbox.take().is_none());
+    }
+
+    #[test]
+    fn a_restored_report_never_replaces_a_newer_one() {
+        let mut mailbox = KeyboardMailbox::default();
+        mailbox.post(336.0, ios_transition(0.25));
+        let (h, t) = mailbox.take().unwrap();
+        // The engine was busy; meanwhile the keyboard closed.
+        mailbox.post(0.0, ios_transition(0.25));
+        mailbox.restore(h, t);
+        assert_eq!(mailbox.take().map(|(h, _)| h), Some(0.0));
+        mailbox.restore(h, t);
+        assert_eq!(mailbox.take().map(|(h, _)| h), Some(336.0));
+    }
+
+    #[test]
+    fn only_the_newest_report_is_applied() {
+        let mut mailbox = KeyboardMailbox::default();
+        mailbox.post(336.0, ios_transition(0.25));
+        mailbox.post(0.0, ios_transition(0.0));
+        assert_eq!(mailbox.take(), Some((0.0, ios_transition(0.0))));
     }
 }

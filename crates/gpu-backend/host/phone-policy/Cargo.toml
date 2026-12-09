@@ -13,3 +13,5 @@ license.workspace = true
 
 [dependencies]
 render-api = { workspace = true }
+# `Transition` and the platforms' keyboard curves.
+runtime-shared = { workspace = true }

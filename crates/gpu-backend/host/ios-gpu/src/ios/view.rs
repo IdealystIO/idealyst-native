@@ -103,6 +103,11 @@ declare_class!(
         fn app_did_become_active(&self, _n: &NSNotification) {
             super::on_focus(true);
         }
+
+        #[method(keyboardWillChangeFrame:)]
+        fn keyboard_will_change_frame(&self, n: &NSNotification) {
+            super::on_keyboard_frame(self, n);
+        }
     }
 
     unsafe impl NSObjectProtocol for GpuView {}

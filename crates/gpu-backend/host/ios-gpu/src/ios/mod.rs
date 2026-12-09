@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject};
 use objc2::{msg_send, msg_send_id, sel};
-use objc2_foundation::{MainThreadMarker, NSSet, NSString};
+use objc2_foundation::{CGRect, MainThreadMarker, NSNotification, NSSet, NSString};
 use objc2_ui_kit::{UITouch, UIView, UIViewAutoresizing};
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle, UiKitDisplayHandle, UiKitWindowHandle};
 use render_api::{PointerButton, PointerEvent};
@@ -28,6 +28,7 @@ use runtime_shared::app_state::{report, AppStateChange, PointerKind};
 
 use host_phone_policy::frame_policy::{FramePacer, Tick};
 use host_phone_policy::key_input_policy;
+use host_phone_policy::keyboard_policy::{self, KeyboardMailbox};
 use host_phone_policy::touch_ids_policy::TouchIds;
 use host_phone_policy::viewport_policy::{self, Viewport};
 
@@ -41,6 +42,9 @@ static LINK_PAUSED: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
     static SHELL: RefCell<Option<Shell>> = const { RefCell::new(None) };
+    /// Keyboard reports not yet given to the engine. Outside the shell's
+    /// cell: UIKit can post one while the shell is borrowed.
+    static KEYBOARD: RefCell<KeyboardMailbox> = RefCell::new(KeyboardMailbox::default());
 }
 
 type MountFn = Box<dyn FnOnce(Rc<RefCell<WgpuBackend>>) -> NewCoreApp>;
@@ -329,6 +333,61 @@ fn on_delete_backward() {
     request_frame();
 }
 
+/// `UIKeyboardWillChangeFrameNotification`: how much of the view the
+/// system keyboard will cover, and how it gets there. A hardware,
+/// hidden or floating keyboard covers nothing
+/// ([`keyboard_policy::overlap`]).
+fn on_keyboard_frame(view: &GpuView, note: &NSNotification) {
+    let Some((frame, duration_s)) = (unsafe { keyboard_frame_end(note) }) else { return };
+    // The frame is in the screen's coordinates; `fromView: nil` maps
+    // from the window's, which match for the full-screen window.
+    let nil_view: Option<&UIView> = None;
+    let in_view: CGRect = unsafe { msg_send![view, convertRect: frame, fromView: nil_view] };
+    let bounds = view.bounds();
+    let height = keyboard_policy::overlap(
+        (bounds.size.width, bounds.size.height),
+        (in_view.origin.x, in_view.origin.y, in_view.size.width, in_view.size.height),
+    );
+    KEYBOARD.with(|k| k.borrow_mut().post(height, keyboard_policy::ios_transition(duration_s)));
+    apply_keyboard();
+    request_frame();
+}
+
+/// Give the newest keyboard report to the engine, if the shell is free;
+/// otherwise it waits for the next frame.
+fn apply_keyboard() {
+    let pending = KEYBOARD.with(|k| k.borrow_mut().take());
+    let Some((height, transition)) = pending else { return };
+    let applied = with_shell(|shell| shell.host.set_system_keyboard_height(height, transition));
+    if applied.is_none() {
+        KEYBOARD.with(|k| k.borrow_mut().restore(height, transition));
+    }
+}
+
+/// The keyboard's end frame (screen coordinates) and animation
+/// duration (seconds) from a keyboard notification's `userInfo`.
+///
+/// # Safety
+/// `note` must be a valid `NSNotification`.
+unsafe fn keyboard_frame_end(note: &NSNotification) -> Option<(CGRect, f64)> {
+    let user_info: *mut NSObject = msg_send![note, userInfo];
+    if user_info.is_null() {
+        return None;
+    }
+    let lookup = |name: &str| -> *mut NSObject {
+        let key = NSString::from_str(name);
+        msg_send![user_info, objectForKey: &*key]
+    };
+    let value = lookup("UIKeyboardFrameEndUserInfoKey");
+    if value.is_null() {
+        return None;
+    }
+    let frame: CGRect = msg_send![value, CGRectValue];
+    let duration = lookup("UIKeyboardAnimationDurationUserInfoKey");
+    let duration_s: f64 = if duration.is_null() { 0.0 } else { msg_send![duration, doubleValue] };
+    Some((frame, duration_s))
+}
+
 fn on_display_link() {
     draw_now();
     sync_keyboard();
@@ -398,6 +457,7 @@ fn set_link_paused(paused: bool) {
 }
 
 fn draw_now() {
+    apply_keyboard();
     let tick = with_shell(|shell| {
         let tick = shell.pacer.tick(shell.active, DIRTY.swap(false, Ordering::SeqCst));
         if tick == Tick::Draw {
@@ -493,6 +553,7 @@ fn observe_lifecycle(view: &GpuView) {
         (sel!(appWillEnterForeground:), "UIApplicationWillEnterForegroundNotification"),
         (sel!(appWillResignActive:), "UIApplicationWillResignActiveNotification"),
         (sel!(appDidBecomeActive:), "UIApplicationDidBecomeActiveNotification"),
+        (sel!(keyboardWillChangeFrame:), "UIKeyboardWillChangeFrameNotification"),
     ];
     unsafe {
         let center: *mut AnyObject = msg_send![objc2::class!(NSNotificationCenter), defaultCenter];

@@ -25,8 +25,12 @@
 //!   [`host_phone_policy::touch_ids_policy`]).
 //! - The soft keyboard comes up while a text input has focus; the view is
 //!   the IME's text editor and its edits become key events
-//!   ([`ime_policy`]). Keyboard avoiding is not wired yet: the wgpu
-//!   backend has no keyboard-frame input.
+//!   ([`ime_policy`]). The IME's inset, clipped to the view
+//!   ([`insets_policy::keyboard_overlap`]), goes to
+//!   `Host::set_system_keyboard_height` with the slide's duration, which
+//!   drives `keyboard_inset()` and every `keyboard_avoiding_view`; the
+//!   window itself neither resizes nor pans (API 30+). A hardware
+//!   keyboard covers nothing.
 //! - The window's bar and cutout insets, clipped to the view, are the
 //!   safe area ([`insets_policy`]).
 //! - The surface is destroyed when the app leaves the screen and
