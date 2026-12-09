@@ -5801,6 +5801,12 @@ fn initial_native_build(target: &'static str, build: impl FnOnce() -> Result<()>
 /// hosts, so a save restarts the app and its state starts over. `launch`
 /// is the target's one-shot local build-install-launch, which reads
 /// `args.gpu` for the wrapper.
+/// The log tag for `--<target> --gpu` (`dev ios`). `dlog!` takes its tag
+/// as a plain string, never a format string, so it is built here.
+fn phone_gpu_tag(target: &str) -> String {
+    format!("dev {target}")
+}
+
 fn launch_phone_gpu(
     target: &'static str,
     dir: &Path,
@@ -5813,7 +5819,7 @@ fn launch_phone_gpu(
              with the platform's widgets. Drop `--runtime-server`."
         );
     }
-    crate::dlog!("dev {target}", "building + launching on the GPU renderer (restarts on save)…");
+    crate::dlog!(&phone_gpu_tag(target), "building + launching on the GPU renderer (restarts on save)…");
     let started = std::time::SystemTime::now();
     launch(dir, args, None)?;
 
@@ -6532,6 +6538,14 @@ mod tests {
     use super::*;
     use std::process::Command;
     use std::time::{Duration, Instant};
+
+    /// Bug (#940): `dev --ios --gpu` logged a literal `[dev {target}]`:
+    /// the tag went to `dlog!` as a string literal, which it never formats.
+    #[test]
+    fn regression_phone_gpu_log_tag_names_the_target() {
+        assert_eq!(phone_gpu_tag("ios"), "dev ios");
+        assert_eq!(phone_gpu_tag("android"), "dev android");
+    }
 
     /// An iOS `--local` session had no watcher, so a rebuild request
     /// (`dev_session` `rebuild`, the panel's `r`) reached nothing and the only way to
