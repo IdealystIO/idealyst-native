@@ -1669,6 +1669,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **The phone GPU shells no longer block the main thread on the GPU device** (`host-ios-gpu`
+  patch, `host-android-gpu` patch, `host-phone-policy` minor). The adapter and device were
+  requested on the main thread inside the first layout or surface callback, and a cold Metal
+  adapter request (the iOS Simulator's runs through the Mac's GPU) froze a launch for up to 19 s.
+  Both shells now request them on a worker thread from startup, mount the app at once, and draw
+  the first frame when the device arrives; teardown before then drops the late device, and a
+  rotation or a background trip meanwhile is applied when it arrives. A Robot `screenshot` taken
+  before the first frame waits for it. The hand-off is
+  `host_phone_policy::device_request_policy`.
+
 - **A tap on a focused field brings back a closed keyboard on the phone GPU shells**
   (`host-ios-gpu` patch, `host-android-gpu` patch, `host-phone-policy` minor). Both shells raise
   the system keyboard on every press that lands on the focused text input

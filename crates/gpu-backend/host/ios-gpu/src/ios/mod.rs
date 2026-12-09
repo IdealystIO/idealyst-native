@@ -27,6 +27,7 @@ use render_wgpu::{install_redraw_hook, Host, Painter, Renderer, WgpuBackend};
 use runtime_layout::LayoutNode;
 use runtime_shared::app_state::{report, AppStateChange, PointerKind};
 
+use host_phone_policy::device_request_policy::{self, Pending};
 use host_phone_policy::frame_policy::{FramePacer, Tick};
 use host_phone_policy::ime_raise_policy::{ImeRaise, KeyboardAction};
 use host_phone_policy::key_input_policy;
@@ -51,6 +52,20 @@ thread_local! {
 
 type MountFn = Box<dyn FnOnce(Rc<RefCell<WgpuBackend>>) -> NewCoreApp>;
 
+/// What the worker thread hands back: everything here is `Send`.
+struct Device {
+    adapter: wgpu::Adapter,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+}
+
+/// The surface, created on the main thread at startup, and the device
+/// request it waits for ([`device_request_policy`]).
+struct Awaiting {
+    surface: wgpu::Surface<'static>,
+    device: Pending<Result<Device, String>>,
+}
+
 struct Gpu {
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
@@ -65,7 +80,11 @@ struct Shell {
     app: Option<NewCoreApp>,
     view: Retained<GpuView>,
     host: Host,
+    /// Set once the device has arrived; until then frames draw nothing.
     gpu: Option<Gpu>,
+    /// The surface and the device request while the device is on its way;
+    /// `None` once adopted, or when the request failed.
+    awaiting: Option<Awaiting>,
     viewport: Option<Viewport>,
     /// The app's build, run at the first layout with real bounds.
     mount: Option<MountFn>,
@@ -113,7 +132,9 @@ impl GpuApp {
 /// `register` runs after the builtin primitives are registered, the seam
 /// for apps and SDKs to add scene payload handlers. The app mounts at
 /// the view's first layout with real bounds, so its first build sees the
-/// real viewport and safe area.
+/// real viewport and safe area. The GPU device is requested on a worker
+/// thread from here on and is not waited for: the app mounts and takes
+/// input meanwhile, and the first frame draws when the device arrives.
 ///
 /// # Safety
 /// - Main thread only.
@@ -156,6 +177,13 @@ where
     }
     root.addSubview(&view);
     observe_lifecycle(&view);
+    let awaiting = match request_device(&view) {
+        Ok(a) => Some(a),
+        Err(e) => {
+            log::error!("host-ios-gpu: wgpu init failed: {e}");
+            None
+        }
+    };
 
     let color_scheme = runtime_shared::ColorScheme::Light;
     let host = Host::new(skin, color_scheme);
@@ -178,6 +206,7 @@ where
             view: view.clone(),
             host,
             gpu: None,
+            awaiting,
             viewport: None,
             mount: Some(mount),
             touches: TouchIds::new(),
@@ -214,19 +243,12 @@ fn on_layout(view: &GpuView) {
     let Some(next) = viewport_policy::viewport((bounds.size.width, bounds.size.height), scale) else {
         return;
     };
-    // First real bounds: seed the environment, create the GPU, mount.
+    // First real bounds: seed the environment and mount, with or without
+    // the GPU device (it is requested off the main thread and may still
+    // be on its way; `adopt_device` sizes the surface when it arrives).
     let mount = SHELL.with(|s| {
         let mut slot = s.borrow_mut();
         let shell = slot.as_mut()?;
-        if shell.gpu.is_none() {
-            match create_gpu(&shell.view, next.physical) {
-                Ok(gpu) => shell.gpu = Some(gpu),
-                Err(e) => {
-                    log::error!("host-ios-gpu: wgpu init failed: {e}");
-                    return None;
-                }
-            }
-        }
         if !viewport_policy::changed(shell.viewport, next) {
             return None;
         }
@@ -462,6 +484,7 @@ fn set_link_paused(paused: bool) {
 }
 
 fn draw_now() {
+    with_shell(adopt_device);
     apply_keyboard();
     // Every frame, not only after a touch: focus set from code or by the
     // Robot comes with no input event, and requests a frame instead.
@@ -581,7 +604,12 @@ fn observe_lifecycle(view: &GpuView) {
     }
 }
 
-fn create_gpu(view: &GpuView, physical: (u32, u32)) -> Result<Gpu, String> {
+/// Create the surface (main thread: it attaches a Metal layer to the
+/// view) and start the device request on a worker thread. A cold
+/// `request_adapter` can take seconds (the Simulator's Metal runs through
+/// the Mac's GPU), so it never runs on the main thread; the worker wakes
+/// the frame loop when the device is ready.
+fn request_device(view: &GpuView) -> Result<Awaiting, String> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends: wgpu::Backends::METAL,
         flags: wgpu::InstanceFlags::empty(),
@@ -599,39 +627,79 @@ fn create_gpu(view: &GpuView, physical: (u32, u32)) -> Result<Gpu, String> {
     // view is still retained by it).
     let surface = unsafe { instance.create_surface_unsafe(target) }
         .map_err(|e| format!("create_surface: {e}"))?;
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::HighPerformance,
-        compatible_surface: Some(&surface),
-        force_fallback_adapter: false,
-    }))
-    .map_err(|e| format!("no Metal adapter: {e}"))?;
-    // The Simulator's Metal reports lower limits than hardware; ask for
-    // exactly what the adapter advertises.
-    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        label: Some("host-ios-gpu"),
-        required_features: wgpu::Features::empty(),
-        required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
-        memory_hints: wgpu::MemoryHints::default(),
-        experimental_features: wgpu::ExperimentalFeatures::default(),
-        trace: wgpu::Trace::Off,
-    }))
-    .map_err(|e| format!("request_device: {e}"))?;
+    let (pending, deliver) = device_request_policy::request();
+    std::thread::Builder::new()
+        .name("host-ios-gpu-device".into())
+        .spawn(move || {
+            // No `compatible_surface`: the surface stays on the main
+            // thread, and every Metal device presents to a Metal layer
+            // (`adopt_device` still checks).
+            let device = (|| {
+                let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                    power_preference: wgpu::PowerPreference::HighPerformance,
+                    compatible_surface: None,
+                    force_fallback_adapter: false,
+                }))
+                .map_err(|e| format!("no Metal adapter: {e}"))?;
+                // The Simulator's Metal reports lower limits than
+                // hardware; ask for exactly what the adapter advertises.
+                let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+                    label: Some("host-ios-gpu"),
+                    required_features: wgpu::Features::empty(),
+                    required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
+                    memory_hints: wgpu::MemoryHints::default(),
+                    experimental_features: wgpu::ExperimentalFeatures::default(),
+                    trace: wgpu::Trace::Off,
+                }))
+                .map_err(|e| format!("request_device: {e}"))?;
+                Ok(Device { adapter, device, queue })
+            })();
+            if deliver.send(device) {
+                request_frame();
+            }
+        })
+        .map_err(|e| format!("spawn the device thread: {e}"))?;
+    Ok(Awaiting { surface, device: pending })
+}
+
+/// Take the device if it has arrived: build the renderer and size the
+/// surface from the current viewport (a rotation while it was on its way
+/// is already in `shell.viewport`; before the first layout, `on_layout`
+/// sizes it). Runs at the start of every frame; a no-op once adopted.
+fn adopt_device(shell: &mut Shell) {
+    let Some(arrived) = shell.awaiting.as_ref().and_then(|a| a.device.take()) else { return };
+    let Awaiting { surface, .. } = shell.awaiting.take().expect("checked above");
+    let Device { adapter, device, queue } = match arrived {
+        Ok(d) => d,
+        Err(e) => {
+            log::error!("host-ios-gpu: wgpu init failed: {e}");
+            return;
+        }
+    };
+    if !adapter.is_surface_supported(&surface) {
+        log::error!("host-ios-gpu: wgpu init failed: the Metal device cannot present to the view");
+        return;
+    }
     let caps = surface.get_capabilities(&adapter);
     // Non-sRGB: the renderer writes sRGB numbers as-is.
     let format = render_wgpu::target_format(&caps.formats).unwrap_or(caps.formats[0]);
+    let (width, height) = shell.viewport.map_or((1, 1), |vp| vp.physical);
     let config = wgpu::SurfaceConfiguration {
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         format,
-        width: physical.0,
-        height: physical.1,
+        width,
+        height,
         present_mode: wgpu::PresentMode::Fifo,
         desired_maximum_frame_latency: 2,
         alpha_mode: caps.alpha_modes[0],
         view_formats: vec![],
     };
-    surface.configure(&device, &config);
+    if shell.viewport.is_some() {
+        surface.configure(&device, &config);
+    }
     let renderer = Renderer::new(&device, &queue, format);
-    Ok(Gpu { surface, device, queue, config, renderer })
+    shell.gpu = Some(Gpu { surface, device, queue, config, renderer });
+    DIRTY.store(true, Ordering::SeqCst);
 }
 
 /// Run `f` on the shell, if one is mounted and not already borrowed.
@@ -673,10 +741,13 @@ fn answer_screenshots() {
                 vp.logical,
                 vp.physical,
             );
-            render_wgpu::capture::encode_png(rgba, vp.physical.0, vp.physical.1).map(|png| (png, vp.physical))
+            Some(render_wgpu::capture::encode_png(rgba, vp.physical.0, vp.physical.1).map(|png| (png, vp.physical)))
         }
-        _ => Err("the view has no GPU surface yet".to_string()),
-    }) else {
+        // The device is still on its way: answer once it draws.
+        _ if shell.awaiting.is_some() => None,
+        _ => Some(Err("the view has no GPU surface".to_string())),
+    })
+    .flatten() else {
         return;
     };
     for done in PENDING_SCREENSHOTS.with(|q| std::mem::take(&mut *q.borrow_mut())) {

@@ -6,6 +6,7 @@
 //! so the two platforms pace frames, size the surface, map fingers, turn
 //! keyboard edits into key events and measure the keyboard the same way.
 
+pub mod device_request_policy;
 pub mod frame_policy;
 pub mod ime_raise_policy;
 pub mod key_input_policy;

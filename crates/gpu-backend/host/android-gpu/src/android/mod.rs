@@ -12,6 +12,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
+use host_phone_policy::device_request_policy::{self, Pending};
 use host_phone_policy::frame_policy::{FramePacer, Tick};
 use host_phone_policy::ime_raise_policy::{ImeRaise, KeyboardAction};
 use host_phone_policy::key_input_policy;
@@ -54,11 +55,19 @@ thread_local! {
 
 type MountFn = Box<dyn FnOnce(Rc<RefCell<WgpuBackend>>) -> NewCoreApp>;
 
+/// What the worker thread hands back: everything here is `Send`.
+struct Device {
+    adapter: wgpu::Adapter,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+}
+
 /// What outlives a surface: Android destroys the surface whenever the
 /// app leaves the screen, and the device, its renderer (glyph atlas,
-/// pipelines) and the app keep going.
+/// pipelines) and the app keep going. Built from the [`Device`] and the
+/// first surface after it arrives (the renderer's format comes from the
+/// surface).
 struct Gpu {
-    instance: wgpu::Instance,
     adapter: wgpu::Adapter,
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -69,7 +78,8 @@ struct Gpu {
 /// One `Surface` from `surfaceChanged` until `surfaceDestroyed`.
 struct Target {
     surface: ManuallyDrop<wgpu::Surface<'static>>,
-    config: wgpu::SurfaceConfiguration,
+    /// `None` until the device has arrived and the surface is sized.
+    config: Option<wgpu::SurfaceConfiguration>,
     window: NonNull<ndk_sys::ANativeWindow>,
 }
 
@@ -90,7 +100,15 @@ struct Shell {
     app: Option<NewCoreApp>,
     view: GlobalRef,
     host: Host,
+    instance: wgpu::Instance,
+    /// The device request while the device is on its way
+    /// ([`device_request_policy`]); `None` once it has arrived or failed.
+    awaiting: Option<Pending<Result<Device, String>>>,
+    /// An arrived device waiting for a surface to build [`Gpu`] with.
+    device: Option<Device>,
     target: Option<Target>,
+    /// Set once the device and a surface are both there; until then
+    /// frames draw nothing.
     gpu: Option<Gpu>,
     viewport: Option<Viewport>,
     /// The app's build, run when the surface first has a size.
@@ -150,7 +168,10 @@ impl GpuApp {
 /// activity set as its content. `register` runs after the builtin
 /// primitives are registered, the seam for apps and SDKs to add scene
 /// payload handlers. The app mounts when the view's surface first has a
-/// size, so its first build sees the real viewport and safe area.
+/// size, so its first build sees the real viewport and safe area. The
+/// GPU device is requested on a worker thread from here on and is not
+/// waited for: the app mounts and takes input meanwhile, and the first
+/// frame draws when the device arrives.
 ///
 /// Call on the main thread, from the JNI `attach` the activity calls
 /// (the `RustGpuView` class is found through that call's class loader).
@@ -185,6 +206,21 @@ where
     let view = env.new_global_ref(&view).expect("host-android-gpu: global ref to the view");
     *VIEW.lock().unwrap_or_else(|e| e.into_inner()) = Some(view.clone());
 
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::VULKAN,
+        flags: wgpu::InstanceFlags::empty(),
+        memory_budget_thresholds: Default::default(),
+        backend_options: wgpu::BackendOptions::default(),
+        display: None,
+    });
+    let awaiting = match request_device(&instance) {
+        Ok(p) => Some(p),
+        Err(e) => {
+            log::error!("host-android-gpu: wgpu init failed: {e}");
+            None
+        }
+    };
+
     let host = Host::new(skin, runtime_shared::ColorScheme::Light);
     let mount: MountFn = Box::new(move |backend| {
         // The process ends with the app: leave the worlds in the
@@ -199,6 +235,9 @@ where
             app: None,
             view,
             host,
+            instance,
+            awaiting,
+            device: None,
             target: None,
             gpu: None,
             viewport: None,
@@ -250,7 +289,7 @@ pub extern "system" fn Java_io_idealyst_gpu_RustGpuView_nativeSurfaceChanged<'l>
             unsafe { ndk_sys::ANativeWindow_release(window.as_ptr()) };
         } else {
             shell.target = None;
-            match create_target(&mut shell.gpu, window, next.physical) {
+            match create_target(&shell.instance, window) {
                 Ok(target) => shell.target = Some(target),
                 Err(e) => {
                     log::error!("host-android-gpu: wgpu init failed: {e}");
@@ -259,13 +298,6 @@ pub extern "system" fn Java_io_idealyst_gpu_RustGpuView_nativeSurfaceChanged<'l>
             }
         }
         let resized = viewport_policy::changed(shell.viewport, next);
-        if let (Some(target), Some(gpu)) = (shell.target.as_mut(), shell.gpu.as_ref()) {
-            if resized || !same_window {
-                target.config.width = next.physical.0;
-                target.config.height = next.physical.1;
-                target.surface.configure(&gpu.device, &target.config);
-            }
-        }
         if resized {
             shell.viewport = Some(next);
             // The first build classifies its breakpoint from this TLS
@@ -277,6 +309,9 @@ pub extern "system" fn Java_io_idealyst_gpu_RustGpuView_nativeSurfaceChanged<'l>
             });
             shell.host.set_viewport(next.logical.0, next.logical.1);
         }
+        // Sizes the surface if the device is here; if not, the app
+        // mounts anyway and the surface is sized when it arrives.
+        fit_surface(shell);
         let mount = shell.mount.take()?;
         Some((mount, shell.host.backend().clone(), shell.safe_area))
     });
@@ -622,6 +657,7 @@ fn request_frame() {
 
 /// Draw if the pacer says so; returns whether frames should continue.
 fn draw_now() -> bool {
+    with_shell(adopt_device);
     apply_keyboard();
     // Every frame, not only after a touch: focus set from code or by the
     // Robot comes with no input event, and requests a frame instead.
@@ -645,10 +681,11 @@ fn draw_frame(shell: &mut Shell) -> bool {
     else {
         return false;
     };
+    let Some(config) = target.config.as_ref() else { return false };
     let tex = match target.surface.get_current_texture() {
         wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
         wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
-            target.surface.configure(&gpu.device, &target.config);
+            target.surface.configure(&gpu.device, config);
             DIRTY.store(true, Ordering::SeqCst);
             return true;
         }
@@ -669,87 +706,130 @@ fn draw_frame(shell: &mut Shell) -> bool {
     shell.host.tick()
 }
 
-/// A surface for `window`, creating the device on first use.
-fn create_target(
-    gpu: &mut Option<Gpu>,
-    window: NonNull<ndk_sys::ANativeWindow>,
-    physical: (u32, u32),
-) -> Result<Target, String> {
-    let instance = match gpu {
-        Some(g) => g.instance.clone(),
-        None => wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::VULKAN,
-            flags: wgpu::InstanceFlags::empty(),
-            memory_budget_thresholds: Default::default(),
-            backend_options: wgpu::BackendOptions::default(),
-            display: None,
-        }),
+/// Start the device request on a worker thread. A cold
+/// `request_adapter` can take seconds on a loaded machine, so it never
+/// runs on the main thread; the worker wakes the frame loop when the
+/// device is ready.
+fn request_device(instance: &wgpu::Instance) -> Result<Pending<Result<Device, String>>, String> {
+    let instance = instance.clone();
+    let (pending, deliver) = device_request_policy::request();
+    std::thread::Builder::new()
+        .name("host-android-gpu-device".into())
+        .spawn(move || {
+            // No `compatible_surface`: the request starts before the view
+            // has a surface (`fit_surface` checks presentation when it
+            // does).
+            let device = (|| {
+                let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                    power_preference: wgpu::PowerPreference::HighPerformance,
+                    compatible_surface: None,
+                    force_fallback_adapter: false,
+                }))
+                .map_err(|e| format!("no Vulkan adapter: {e}"))?;
+                // Exactly the adapter's limits: the emulator advertises
+                // some below `downlevel_defaults`, and the renderer needs
+                // nothing past what every adapter has.
+                let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+                    label: Some("host-android-gpu"),
+                    required_features: wgpu::Features::empty(),
+                    required_limits: adapter.limits(),
+                    memory_hints: wgpu::MemoryHints::default(),
+                    experimental_features: wgpu::ExperimentalFeatures::default(),
+                    trace: wgpu::Trace::Off,
+                }))
+                .map_err(|e| format!("request_device: {e}"))?;
+                Ok(Device { adapter, device, queue })
+            })();
+            // `request_frame` posts to the main looper from this thread.
+            if deliver.send(device) {
+                request_frame();
+            }
+        })
+        .map_err(|e| format!("spawn the device thread: {e}"))?;
+    Ok(pending)
+}
+
+/// Take the device if it has arrived and size the surface for it. Runs
+/// at the start of every frame; a no-op once the device is here.
+fn adopt_device(shell: &mut Shell) {
+    let Some(arrived) = shell.awaiting.as_ref().and_then(|p| p.take()) else { return };
+    shell.awaiting = None;
+    match arrived {
+        Ok(device) => {
+            shell.device = Some(device);
+            fit_surface(shell);
+            DIRTY.store(true, Ordering::SeqCst);
+        }
+        Err(e) => log::error!("host-android-gpu: wgpu init failed: {e}"),
+    }
+}
+
+/// Size the current surface to the viewport, building [`Gpu`] first if
+/// the device has arrived but had no surface yet. Waits (does nothing)
+/// while the device, the surface or the viewport is missing: whichever
+/// comes last calls this again. A rotation or a new window while the
+/// device was on its way is already in `shell.viewport` / `shell.target`.
+fn fit_surface(shell: &mut Shell) {
+    let (Some(target), Some(vp)) = (shell.target.as_mut(), shell.viewport) else { return };
+    if shell.gpu.is_none() {
+        let Some(device) = shell.device.take() else { return };
+        match build_gpu(device, &target.surface) {
+            Ok(gpu) => shell.gpu = Some(gpu),
+            Err(e) => {
+                log::error!("host-android-gpu: wgpu init failed: {e}");
+                return;
+            }
+        }
+    }
+    let gpu = shell.gpu.as_ref().expect("built above");
+    let size = vp.physical;
+    if target.config.as_ref().is_some_and(|c| (c.width, c.height) == size) {
+        return;
+    }
+    // The surface's own default config for this adapter: the emulator
+    // is fussy about format and alpha-mode pairs. Then the renderer's
+    // format and vsync.
+    let Some(mut config) = target.surface.get_default_config(&gpu.adapter, size.0, size.1) else {
+        log::error!("host-android-gpu: the surface is not supported by the adapter");
+        return;
     };
+    config.format = gpu.format;
+    config.usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
+    config.present_mode = wgpu::PresentMode::Fifo;
+    target.surface.configure(&gpu.device, &config);
+    target.config = Some(config);
+}
+
+/// The renderer for `device`, in the format `surface` takes.
+fn build_gpu(device: Device, surface: &wgpu::Surface<'static>) -> Result<Gpu, String> {
+    let Device { adapter, device, queue } = device;
+    if !adapter.is_surface_supported(surface) {
+        return Err("the Vulkan device cannot present to the view".into());
+    }
+    let caps = surface.get_capabilities(&adapter);
+    // Non-sRGB: the renderer writes sRGB numbers as-is.
+    let format = render_wgpu::target_format(&caps.formats)
+        .or_else(|| caps.formats.first().copied())
+        .ok_or("the surface supports no format")?;
+    let renderer = Renderer::new(&device, &queue, format);
+    Ok(Gpu { adapter, device, queue, renderer, format })
+}
+
+/// A surface for `window`, sized later by [`fit_surface`].
+fn create_target(instance: &wgpu::Instance, window: NonNull<ndk_sys::ANativeWindow>) -> Result<Target, String> {
     let handle = wgpu::SurfaceTargetUnsafe::RawHandle {
         raw_display_handle: Some(RawDisplayHandle::Android(AndroidDisplayHandle::new())),
         raw_window_handle: RawWindowHandle::AndroidNdk(AndroidNdkWindowHandle::new(window.cast())),
     };
     // SAFETY: `Target` holds a reference on the window and drops the
     // surface before releasing it.
-    let surface = match unsafe { instance.create_surface_unsafe(handle) } {
-        Ok(s) => s,
+    match unsafe { instance.create_surface_unsafe(handle) } {
+        Ok(surface) => Ok(Target { surface: ManuallyDrop::new(surface), config: None, window }),
         Err(e) => {
             unsafe { ndk_sys::ANativeWindow_release(window.as_ptr()) };
-            return Err(format!("create_surface: {e}"));
-        }
-    };
-    // On an error the surface goes first, then the window reference
-    // (as `Target::drop` does).
-    let fail = |surface: wgpu::Surface<'static>, e: String| {
-        drop(surface);
-        unsafe { ndk_sys::ANativeWindow_release(window.as_ptr()) };
-        Err(e)
-    };
-    if gpu.is_none() {
-        let built = (|| {
-            let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
-                compatible_surface: Some(&surface),
-                force_fallback_adapter: false,
-            }))
-            .map_err(|e| format!("no Vulkan adapter: {e}"))?;
-            // Exactly the adapter's limits: the emulator advertises some
-            // below `downlevel_defaults`, and the renderer needs nothing
-            // past what every adapter has.
-            let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-                label: Some("host-android-gpu"),
-                required_features: wgpu::Features::empty(),
-                required_limits: adapter.limits(),
-                memory_hints: wgpu::MemoryHints::default(),
-                experimental_features: wgpu::ExperimentalFeatures::default(),
-                trace: wgpu::Trace::Off,
-            }))
-            .map_err(|e| format!("request_device: {e}"))?;
-            let caps = surface.get_capabilities(&adapter);
-            // Non-sRGB: the renderer writes sRGB numbers as-is.
-            let format = render_wgpu::target_format(&caps.formats)
-                .or_else(|| caps.formats.first().copied())
-                .ok_or("the surface supports no format")?;
-            let renderer = Renderer::new(&device, &queue, format);
-            Ok::<_, String>(Gpu { instance: instance.clone(), adapter, device, queue, renderer, format })
-        })();
-        match built {
-            Ok(g) => *gpu = Some(g),
-            Err(e) => return fail(surface, e),
+            Err(format!("create_surface: {e}"))
         }
     }
-    let g = gpu.as_ref().expect("device created above");
-    // The surface's own default config for this adapter: the emulator
-    // is fussy about format and alpha-mode pairs. Then the renderer's
-    // format and vsync.
-    let Some(mut config) = surface.get_default_config(&g.adapter, physical.0, physical.1) else {
-        return fail(surface, "the surface is not supported by the adapter".into());
-    };
-    config.format = g.format;
-    config.usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
-    config.present_mode = wgpu::PresentMode::Fifo;
-    surface.configure(&g.device, &config);
-    Ok(Target { surface: ManuallyDrop::new(surface), config, window })
 }
 
 /// A Java exception left pending makes every later JNI call fail; log
@@ -800,10 +880,13 @@ fn answer_screenshots() {
                 vp.logical,
                 vp.physical,
             );
-            render_wgpu::capture::encode_png(rgba, vp.physical.0, vp.physical.1).map(|png| (png, vp.physical))
+            Some(render_wgpu::capture::encode_png(rgba, vp.physical.0, vp.physical.1).map(|png| (png, vp.physical)))
         }
-        _ => Err("the view has no GPU surface yet".to_string()),
-    }) else {
+        // The device is still on its way: answer once it draws.
+        _ if shell.awaiting.is_some() || shell.device.is_some() => None,
+        _ => Some(Err("the view has no GPU surface".to_string())),
+    })
+    .flatten() else {
         return;
     };
     for done in PENDING_SCREENSHOTS.with(|q| std::mem::take(&mut *q.borrow_mut())) {

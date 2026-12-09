@@ -84,6 +84,12 @@ so a field whose keyboard the user closed (Android Back, the iPad's hide
 key) brings it back when tapped. The shells reconcile the keyboard every
 frame, so a focus set from code or by the Robot raises it as a tap does.
 
+The shells request the GPU adapter and device on a worker thread and do
+not wait for it: a cold Metal or Vulkan adapter request can take seconds
+on a loaded machine (the iOS Simulator's Metal runs through the Mac's
+GPU). The app mounts and takes input meanwhile, and the first frame
+draws when the device arrives (`phone-policy`'s `device_request_policy`).
+
 Open:
 
 - **Fixed, not yet re-checked on a device:** the safe area at launch on
