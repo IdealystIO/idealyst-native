@@ -106,3 +106,34 @@ fn regression_robot_native_tap_reaches_a_gpu_pressable() {
     shot.tick();
     assert_eq!(presses.get(), 1, "the synthesized press and release reach the handler");
 }
+
+/// A native tap on a text input focuses it, as a finger does.
+#[test]
+fn robot_native_tap_focuses_a_gpu_text_input() {
+    use runtime_shared::{Length, StyleRules, Tokenized};
+    let mut shot = match render_wgpu::headless::Screenshotter::new(200, 120) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("[robot test] skipping — no usable wgpu adapter: {e}");
+            return;
+        }
+    };
+    let _app = render_wgpu::newcore::start(shot.backend(), |_| {}, || {
+        let px = |v| Some(Tokenized::Literal(Length::Px(v)));
+        runtime_vocabulary::view()
+            .child(
+                runtime_vocabulary::text_input()
+                    .test_id("field")
+                    .style(StyleRules { width: px(160.0), height: px(30.0), ..Default::default() })
+                    .build(),
+            )
+            .build()
+    });
+    let _ = shot.capture_rgba();
+    let find = || -> Value {
+        serde_json::from_str(&invoke_command("find_element", &json!({"test_id": "field"})).unwrap()).unwrap()
+    };
+    invoke_command("tap_native", &json!({"element_id": find()["id"]})).unwrap();
+    shot.tick();
+    assert_eq!(find()["state"]["focused"], json!(true), "{}", find());
+}
