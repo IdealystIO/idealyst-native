@@ -40,6 +40,7 @@ const KEY_FOREGROUND: &str = "NSColor";
 const KEY_BACKGROUND: &str = "NSBackgroundColor";
 const KEY_UNDERLINE: &str = "NSUnderline";
 const KEY_UNDERLINE_COLOR: &str = "NSUnderlineColor";
+const KEY_STRIKETHROUGH: &str = "NSStrikethrough";
 const KEY_PARAGRAPH_STYLE: &str = "NSParagraphStyle";
 
 /// `NSUnderlineStyleSingle` — the "draw one line" bit. The pattern bits
@@ -105,6 +106,9 @@ pub struct RunAttrs {
     /// `NSUnderlineColor`; `None` leaves the line following the run's
     /// foreground color, which is the toolkit default.
     pub underline_color: Option<Retained<NSObject>>,
+    /// A single line through the run, in its foreground color
+    /// (`NSStrikethrough` = `NSUnderlineStyleSingle`).
+    pub strikethrough: bool,
 }
 
 impl RunAttrs {
@@ -114,6 +118,7 @@ impl RunAttrs {
             && self.background.is_none()
             && self.underline.is_none()
             && self.underline_color.is_none()
+            && !self.strikethrough
     }
 }
 
@@ -192,6 +197,11 @@ fn attrs_dict(attrs: &RunAttrs) -> Retained<NSMutableDictionary<NSString, NSObje
     if let Some(c) = &attrs.underline_color {
         put(KEY_UNDERLINE_COLOR, c);
     }
+    if attrs.strikethrough {
+        let number = NSNumber::new_i64(underline_mask(runtime_shared::UnderlineStyle::Solid));
+        let value: &NSObject = unsafe { &*(&*number as *const NSNumber as *const NSObject) };
+        put(KEY_STRIKETHROUGH, value);
+    }
     dict
 }
 
@@ -268,6 +278,7 @@ mod tests {
                     background: None,
                     underline: None,
                     underline_color: None,
+                    strikethrough: false,
                 },
             ),
             (
@@ -278,6 +289,7 @@ mod tests {
                     background: Some(marker),
                     underline: None,
                     underline_color: None,
+                    strikethrough: false,
                 },
             ),
             (
@@ -288,6 +300,7 @@ mod tests {
                     background: None,
                     underline: None,
                     underline_color: None,
+                    strikethrough: false,
                 },
             ),
         ];
@@ -357,6 +370,21 @@ mod tests {
             background: None,
             underline: Some(underline_mask(runtime_shared::UnderlineStyle::Dotted)),
             underline_color: None,
+            strikethrough: false,
+        };
+        assert!(!attrs.is_empty());
+    }
+
+    /// A strike-only run (markdown's `~~strike~~`) carries attributes.
+    #[test]
+    fn strike_only_run_is_not_empty() {
+        let attrs = RunAttrs {
+            font: None,
+            foreground: None,
+            background: None,
+            underline: None,
+            underline_color: None,
+            strikethrough: true,
         };
         assert!(!attrs.is_empty());
     }

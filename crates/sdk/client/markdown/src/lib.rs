@@ -71,8 +71,8 @@ use std::rc::Rc;
 
 use runtime_shared::accessibility::AccessibilityProps;
 use runtime_shared::{
-    Color, FlexDirection, FontFamily, FontStyle, FontWeight, Length, Ref, ScrollAxis, StyleRules,
-    Tokenized,
+    Color, FlexDirection, FontFamily, FontStyle, FontWeight, Length, Ref, RunUnderline, ScrollAxis,
+    StyleRules, TextRun, TextRunStyle, Tokenized,
 };
 use runtime_scene::{item, Element, Host, MountCx, Registry};
 use runtime_vocabulary::caps::{ScrollOps, TextOps};
@@ -484,7 +484,16 @@ where
     }
 }
 
-/// Append the inline runs of a block as styled text children.
+/// Append a block's inline runs as ONE styled-text child.
+///
+/// One node per block, not one per run: a paragraph wraps as a single
+/// unit only inside one text engine (the DOM's inline flow, Core Text,
+/// a `SpannableString`, cosmic-text). Sibling text nodes are separate
+/// layout boxes, which a flex column stacks one per line on every host
+/// without an inline formatting context, the GPU and native ones. The
+/// runs carry the inline deltas (code face and chip, link color and
+/// underline, bold, italic, strike); the node itself takes the block's
+/// base color.
 fn append_runs<H>(
     backend: &Rc<RefCell<H>>,
     parent: &H::Node,
@@ -495,38 +504,42 @@ fn append_runs<H>(
 ) where
     H: StyleServices + TextOps,
 {
+    let text_runs: Vec<TextRun> = runs.iter().map(|run| text_run(run, theme)).collect();
+    let node = backend.borrow_mut().create_styled_text(&text_runs, a11y);
+    let mut rs = StyleRules::default();
+    rs.color = Some(Tokenized::Literal(Color(base_color.to_string())));
+    backend.borrow_mut().apply_style(&node, &Rc::new(rs));
     let mut parent = parent.clone();
-    for run in runs {
-        let node = backend.borrow_mut().create_text(&run.text, a11y);
-        let mut rs = StyleRules::default();
-        let color = if run.link.is_some() {
-            &theme.link
-        } else if run.code {
-            &theme.code_fg
-        } else {
-            base_color
-        };
-        rs.color = Some(Tokenized::Literal(Color(color.to_string())));
-        if run.bold {
-            rs.font_weight = Some(FontWeight::Bold);
-        }
-        if run.italic {
-            rs.font_style = Some(FontStyle::Italic);
-        }
-        if run.strike {
-            rs.strikethrough = Some(true);
-        }
-        if run.link.is_some() {
-            rs.underline = Some(true);
-        }
-        if run.code {
-            rs.font_family = Some(mono_family(theme));
-            rs.background = Some(Tokenized::Literal(Color(theme.code_bg.clone())));
-            rs.padding_left = Some(Tokenized::Literal(Length::Px(4.0)));
-            rs.padding_right = Some(Tokenized::Literal(Length::Px(4.0)));
-        }
-        backend.borrow_mut().apply_style(&node, &Rc::new(rs));
-        backend.borrow_mut().insert(&mut parent, node);
+    backend.borrow_mut().insert(&mut parent, node);
+}
+
+/// One markdown run as a styled-text run: `None` style for plain text,
+/// so it takes the block's own color, size and weight.
+fn text_run(run: &MdRun, theme: &MdTheme) -> TextRun {
+    let mut style = TextRunStyle::default();
+    if run.link.is_some() {
+        style.color = Some(Tokenized::Literal(Color(theme.link.clone())));
+        style.underline = Some(RunUnderline::solid());
+    } else if run.code {
+        style.color = Some(Tokenized::Literal(Color(theme.code_fg.clone())));
+    }
+    if run.code {
+        style.font_family = Some(mono_family(theme));
+        style.background = Some(Tokenized::Literal(Color(theme.code_bg.clone())));
+    }
+    if run.bold {
+        style.font_weight = Some(FontWeight::Bold);
+    }
+    if run.italic {
+        style.font_style = Some(FontStyle::Italic);
+    }
+    if run.strike {
+        style.strikethrough = Some(true);
+    }
+    if style.is_empty() {
+        TextRun::plain(run.text.clone())
+    } else {
+        TextRun::styled(run.text.clone(), style)
     }
 }
 

@@ -4,8 +4,8 @@
 //!
 //! The op-log assertion pins the semantic-DOM shape: outer `<div>`
 //! (theme base color/size), per block a semantic element styled then
-//! filled with per-run styled text, block inserted into the root AFTER
-//! its runs. This is the regression fence — if the handler's emission
+//! filled with ONE styled-text node holding its runs, block inserted
+//! into the root AFTER its text. This is the regression fence — if the handler's emission
 //! order or per-run styling drifts, this fails before any live parity
 //! diff does.
 
@@ -48,11 +48,11 @@ fn harness() -> Harness {
 
 /// The op-log fence: exact op-log for a small doc, in the handler's call
 /// sequence (create root div + root style →
-/// per block: create element, style it, per run create_text + style +
-/// insert, then insert the block into the root). Light theme:
-/// text=#1f2328, heading=#0b0c0e, base 16px, h1 = 16 × 2.0 = 32px;
-/// heading runs take the heading color, paragraph runs the text color,
-/// the `**bold**` run adds `font_weight: Bold`.
+/// per block: create element, style it, create one styled text holding
+/// the block's runs + style + insert, then insert the block into the
+/// root). Light theme: text=#1f2328, heading=#0b0c0e, base 16px, h1 =
+/// 16 × 2.0 = 32px; the heading's text takes the heading color, the
+/// paragraph's the text color.
 #[test]
 fn mounts_the_old_web_handler_dom_shape() {
     let h = harness();
@@ -66,18 +66,15 @@ fn mounts_the_old_web_handler_dom_shape() {
          style n0 color=#1f2328 size=16\n\
          create n1 element \"h1\"\n\
          style n1 color=#0b0c0e size=32 bold\n\
-         create n2 text \"Hello\"\n\
+         create n2 styled_text [\"Hello\"]\n\
          style n2 color=#0b0c0e\n\
          insert n1 <- n2\n\
          insert n0 <- n1\n\
          create n3 element \"p\"\n\
          style n3\n\
-         create n4 text \"World \"\n\
+         create n4 styled_text [\"World \", \"bold\"]\n\
          style n4 color=#1f2328\n\
          insert n3 <- n4\n\
-         create n5 text \"bold\"\n\
-         style n5 color=#1f2328 bold\n\
-         insert n3 <- n5\n\
          insert n0 <- n3",
         "markdown semantic-DOM shape drifted"
     );
@@ -141,13 +138,13 @@ fn markdown_tag_switch_rebuilds_on_source_change() {
     let _realized: Realized<u32> = h.mount(element);
 
     let log = h.take_log().join("\n");
-    assert!(log.contains("text \"One\""), "initial doc mounted: {log}");
+    assert!(log.contains("styled_text [\"One\"]"), "initial doc mounted: {log}");
 
     h.world.enter(|| src.set("# Two".to_string()));
     h.flush();
     let log = h.take_log().join("\n");
     assert!(
-        log.contains("text \"Two\""),
+        log.contains("styled_text [\"Two\"]"),
         "source change must rebuild the doc: {log}"
     );
 
@@ -313,4 +310,46 @@ fn regression_code_block_long_line_scrolls_not_overflows() {
         log.contains(&format!("style n{pre} pad")),
         "the <pre> carries the padding and no panel of its own: {log:?}"
     );
+}
+
+/// Bug (#930): every inline run was its own text node, so on hosts
+/// without an inline formatting context (the GPU and native ones) a
+/// paragraph with inline code or a link stacked into a column, one run
+/// per line. A paragraph is now one styled-text node, and its runs carry
+/// the inline styling: code face and chip, link color and underline,
+/// bold, italic, strike.
+#[test]
+fn regression_inline_code_and_links_stay_in_one_paragraph_node() {
+    use runtime_shared::{FontFamily, RunUnderline};
+    let h = harness();
+    let theme = MdTheme::light();
+    let element = markdown(
+        "In `mod.rs`: a [link](https://x.dev), **b**, *i*, ~~s~~ end",
+        theme.clone(),
+    )
+    .into_element();
+    let _realized: Realized<u32> = h.mount(element);
+
+    let log = h.ops();
+    let texts: Vec<&String> = log.iter().filter(|l| l.contains(" text ") || l.contains("styled_text")).collect();
+    assert_eq!(texts.len(), 1, "one text node for the whole paragraph: {log:?}");
+
+    let runs = h.shared.live_runs.borrow();
+    let (_, runs) = runs.iter().next().expect("the paragraph's runs");
+    let text: Vec<&str> = runs.iter().map(|r| r.text.as_str()).collect();
+    assert_eq!(
+        text,
+        ["In ", "mod.rs", ": a ", "link", ", ", "b", ", ", "i", ", ", "s", " end"]
+    );
+    assert!(runs[0].style.is_none(), "plain text takes the block's style");
+    let code = runs[1].style.as_ref().expect("code is styled");
+    assert!(matches!(code.font_family, Some(FontFamily::System(_))));
+    assert_eq!(code.background, Some(Tokenized::Literal(runtime_shared::Color(theme.code_bg.clone()))));
+    assert_eq!(code.color, Some(Tokenized::Literal(runtime_shared::Color(theme.code_fg.clone()))));
+    let link = runs[3].style.as_ref().expect("link is styled");
+    assert_eq!(link.color, Some(Tokenized::Literal(runtime_shared::Color(theme.link.clone()))));
+    assert_eq!(link.underline, Some(RunUnderline::solid()));
+    assert_eq!(runs[5].style.as_ref().and_then(|s| s.font_weight), Some(FontWeight::Bold));
+    assert_eq!(runs[7].style.as_ref().and_then(|s| s.font_style), Some(FontStyle::Italic));
+    assert!(runs[9].style.as_ref().is_some_and(|s| s.strikes()));
 }

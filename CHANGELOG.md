@@ -4641,6 +4641,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   was hovered, pressed or sent `on_touch` (the docs sidebar, whose items are followed by a
   reactive section). Only an anchor's descendants claim a point now.
 
+- **Markdown inline code and links stay inside their paragraph** (`markdown` patch,
+  `runtime-shared` minor, `css` minor, `backend-apple-core` minor, `backend-macos`,
+  `backend-ios-mobile`, `backend-android-mobile` and `render-wgpu` patch). Each inline run was
+  its own text node, so on the GPU and native hosts, which have no inline formatting context,
+  a paragraph with inline code or a link stacked into a column, one run per line (#930). A
+  block's runs are now one styled-text node that the platform text engine wraps as a unit.
+  Code chips lose their 4px side padding, which styled runs can't express on every host.
+  `TextRunStyle` has a new `strikethrough` field so `~~strike~~` keeps its line; every
+  backend draws it, and Apple's `RunAttrs` has a matching `strikethrough` field.
+
 - **GPU text on a 1x display is as heavy as a browser's** (`render-text` minor, `render-wgpu`
   patch). Text on a non-Retina monitor looked thin and soft next to the same app in a browser.
   Core Text's font smoothing grows every outline slightly, light text on dark about twice as much

@@ -1661,8 +1661,9 @@ fn walk<'a>(
                     // the same visual web's inline spans produce.
                     if let Some(rich) = &entry.rich {
                         let any_bg = rich.iter().any(|sp| sp.background.is_some());
-                        let any_underline = rich.iter().any(|sp| sp.underline.is_some());
-                        if any_bg || any_underline {
+                        let any_line =
+                            rich.iter().any(|sp| sp.underline.is_some() || sp.strike);
+                        if any_bg || any_line {
                             for lrun in entry.buffer.layout_runs() {
                                 let glyphs = lrun.glyphs;
                                 let mut i = 0;
@@ -1707,6 +1708,39 @@ fn walk<'a>(
                                     // tile the run with the shared
                                     // on/off lengths, so the pattern
                                     // matches Android's hand-drawn one.
+                                    // Strikethrough: a solid line through the
+                                    // run at half the x-height, in the run's
+                                    // own foreground, one rect per line.
+                                    if span.is_some_and(|sp| sp.strike) {
+                                        use runtime_shared::styled_text::underline_geometry as ug;
+                                        let font_px = entry.font_size;
+                                        let thickness =
+                                            (font_px * ug::THICKNESS_RATIO).max(1.0);
+                                        let y = text_y + lrun.line_y
+                                            - font_px * ug::STRIKE_RAISE_RATIO
+                                            - thickness / 2.0;
+                                        let line_srgb = span
+                                            .and_then(|sp| sp.color)
+                                            .map(|[r, g, b, a]| {
+                                                [
+                                                    r as f32 / 255.0,
+                                                    g as f32 / 255.0,
+                                                    b as f32 / 255.0,
+                                                    (a as f32 / 255.0) * node_opacity,
+                                                ]
+                                            })
+                                            .unwrap_or(color);
+                                        rects.push(RectInstance {
+                                            rect: [text_x + start_gx, y, end_gx - start_gx, thickness],
+                                            bg: srgb_rgba_to_linear(line_srgb),
+                                            corner_radius: [0.0; 4],
+                                            border_color: [0.0; 4],
+                                            border_width: 0.0,
+                                            rotation: local_rot,
+                                            shadow_blur: 0.0,
+                                            ..no_gradient_fields()
+                                        });
+                                    }
                                     if let Some((style, line_color)) =
                                         span.and_then(|sp| sp.underline.as_ref())
                                     {

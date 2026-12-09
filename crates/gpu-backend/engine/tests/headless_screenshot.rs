@@ -1356,3 +1356,44 @@ fn regression_gpu_rotated_edges_lost_their_outer_antialiasing() {
         "a diagonal stroke's edges must be antialiased: {soft} soft pixels, {solid} solid"
     );
 }
+
+/// A struck run draws a line through itself, in its own color, as web's
+/// `line-through` and Core Text's `NSStrikethrough` do. Spaces have no
+/// ink of their own, so a struck run of spaces is all line: the struck
+/// render must carry ink where the plain one has none, and the line must
+/// sit above the baseline, inside the text's line box.
+#[test]
+fn gpu_struck_run_draws_a_line_through_it() {
+    use runtime_shared::{TextRun, TextRunStyle};
+    let (w, h) = (200u32, 40u32);
+    let render = |struck: bool| {
+        let mut shot = try_screenshotter(w, h)?;
+        let _app = render_wgpu::newcore::start(shot.backend(), |_| {}, move || {
+            let style = TextRunStyle { strikethrough: Some(struck), ..Default::default() };
+            inset_on_white(
+                runtime_vocabulary::builders::text()
+                .runs(vec![TextRun::styled("                    ", style)])
+                .style(StyleRules {
+                    color: Some(Tokenized::Literal(Color("#000000".to_string()))),
+                    font_size: Some(Tokenized::Literal(Length::Px(20.0))),
+                    ..Default::default()
+                })
+                .build(),
+            )
+        });
+        Some(shot.capture_rgba())
+    };
+    let Some(plain) = render(false) else {
+        return;
+    };
+    let struck = render(true).unwrap();
+    assert_eq!(ink(&plain, 0xff, 0x00), 0.0, "spaces alone draw nothing");
+    let rows: Vec<u32> = (0..h)
+        .filter(|&y| (0..w).any(|x| rgb(&struck, w, x, y)[0] < 128))
+        .collect();
+    assert!(!rows.is_empty(), "a struck run draws a line");
+    assert!(rows.len() <= 3, "one thin line: rows {rows:?}");
+    // Padding 10 + a 20px font's line box: the line is in its middle
+    // band, well clear of both the top and the baseline area.
+    assert!(rows.iter().all(|&y| (16..=26).contains(&y)), "line mid-text: rows {rows:?}");
+}

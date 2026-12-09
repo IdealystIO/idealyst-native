@@ -1029,13 +1029,22 @@ pub fn text_run_style_css(style: &runtime_shared::TextRunStyle) -> String {
     if let Some(s) = style.font_style {
         push_decl(&mut out, "font-style", font_style_css(s));
     }
+    // The longhands, never the `text-decoration` shorthand: the shorthand
+    // resets `text-decoration-color` to `currentColor` whenever it omits a
+    // color, which would silently drop a themed underline color emitted as
+    // `var(--token)` by the declaration that follows it. One
+    // `text-decoration-line` carries both lines; a strike shares the
+    // underline's style and color, as CSS draws them.
+    let line = match (style.underline.is_some(), style.strikes()) {
+        (true, true) => Some("underline line-through"),
+        (true, false) => Some("underline"),
+        (false, true) => Some("line-through"),
+        (false, false) => None,
+    };
+    if let Some(line) = line {
+        push_decl(&mut out, "text-decoration-line", line);
+    }
     if let Some(u) = &style.underline {
-        // The three longhands, never the `text-decoration` shorthand:
-        // the shorthand resets `text-decoration-color` to `currentColor`
-        // whenever it omits a color, which would silently drop a themed
-        // underline color emitted as `var(--token)` by the declaration
-        // that follows it.
-        push_decl(&mut out, "text-decoration-line", "underline");
         push_decl(&mut out, "text-decoration-style", underline_style_css(u.style));
         if let Some(c) = &u.color {
             push_decl(&mut out, "text-decoration-color", &tokenized_color_css(c));
@@ -2070,6 +2079,25 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(text_run_style_css(&style), "font-style: italic");
+    }
+
+    /// A struck run is a line-through; struck and underlined share one
+    /// `text-decoration-line`, since a second declaration would replace
+    /// the first.
+    #[test]
+    fn run_strikethrough_emits_line_through() {
+        use runtime_shared::{RunUnderline, TextRunStyle};
+        let struck = TextRunStyle { strikethrough: Some(true), ..Default::default() };
+        assert_eq!(text_run_style_css(&struck), "text-decoration-line: line-through");
+        let both = TextRunStyle {
+            strikethrough: Some(true),
+            underline: Some(RunUnderline::solid()),
+            ..Default::default()
+        };
+        assert_eq!(
+            text_run_style_css(&both),
+            "text-decoration-line: underline line-through; text-decoration-style: solid"
+        );
     }
 
     #[test]

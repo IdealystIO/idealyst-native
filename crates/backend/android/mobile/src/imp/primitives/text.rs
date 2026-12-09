@@ -259,6 +259,13 @@ pub(crate) fn set_styled(view: &GlobalRef, runs: &[runtime_shared::TextRun]) {
                         }
                     }
                 }
+                if style.strikes() {
+                    // `StrikethroughSpan` draws one line through the range
+                    // in the text's own colour, as web and Core Text do.
+                    let cls = env.find_class("android/text/style/StrikethroughSpan").unwrap();
+                    let span = env.new_object(&cls, "()V", &[]).unwrap();
+                    set_span(env, &sp, span, start, end);
+                }
                 if let Some(runtime_shared::Length::Px(px)) =
                     style.font_size.as_ref().map(|t| t.resolve())
                 {

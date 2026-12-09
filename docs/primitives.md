@@ -316,7 +316,7 @@ pub fn styled_text(runs: impl IntoTextRuns) -> GlueText   // StyledText = GlueTe
 
 A text node whose content is a list of `TextRun`s, each optionally
 carrying a `TextRunStyle` delta (font family / weight / style / size,
-foreground, background, underline). This is how mixed-style text that
+foreground, background, underline, strikethrough). This is how mixed-style text that
 must wrap as ONE paragraph is expressed — inline code chips in prose
 being the canonical case:
 

@@ -88,6 +88,7 @@ pub(crate) fn realize(
                     background: None,
                     underline: None,
                     underline_color: None,
+                    strikethrough: false,
                 },
                 Some(s) => RunAttrs {
                     font: Some(if run_needs_font(s) {
@@ -113,6 +114,7 @@ pub(crate) fn realize(
                         .as_ref()
                         .and_then(|u| u.color.as_ref())
                         .map(|c| uicolor_as_nsobject(&color_to_uicolor(&c.resolve()))),
+                    strikethrough: s.strikes(),
                 },
             };
             (run.text.as_str(), attrs)

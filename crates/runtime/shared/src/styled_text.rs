@@ -69,6 +69,10 @@ pub struct TextRunStyle {
     pub color: Option<Tokenized<Color>>,
     pub background: Option<Tokenized<Color>>,
     pub underline: Option<RunUnderline>,
+    /// A line through the run, in its own text color (markdown's
+    /// `~~strike~~`). `Some(false)` is the same as `None`.
+    #[cfg_attr(feature = "remote-serde", serde(default))]
+    pub strikethrough: Option<bool>,
 }
 
 impl TextRunStyle {
@@ -82,6 +86,12 @@ impl TextRunStyle {
             && self.color.is_none()
             && self.background.is_none()
             && self.underline.is_none()
+            && !self.strikes()
+    }
+
+    /// Whether the run is struck through.
+    pub fn strikes(&self) -> bool {
+        self.strikethrough == Some(true)
     }
 }
 
@@ -160,6 +170,10 @@ pub mod underline_geometry {
     /// Dash: on-length and off-length, in multiples of the thickness.
     pub const DASH_ON: f32 = 3.0;
     pub const DASH_OFF: f32 = 2.5;
+    /// A strikethrough's center above the baseline, as a fraction of font
+    /// size: about half the x-height, where the platform text engines
+    /// draw it. Same thickness as the underline.
+    pub const STRIKE_RAISE_RATIO: f32 = 0.3;
 
     /// The `(on, off)` dash lengths in px for a style at a given
     /// thickness. `Solid` reports `None` — one unbroken run.

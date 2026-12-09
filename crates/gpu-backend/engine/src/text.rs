@@ -72,6 +72,9 @@ pub struct RichSpan {
     /// `None` in the
     /// colour means "the run's own foreground".
     pub underline: Option<(runtime_shared::UnderlineStyle, Option<[f32; 4]>)>,
+    /// A line through the run in its own foreground, painted like the
+    /// underline: a rect per line the run wraps onto.
+    pub strike: bool,
 }
 
 /// Family choice for one rich span: a generic role, or a font stack
@@ -636,6 +639,7 @@ pub fn resolve_rich_spans(runs: &[runtime_shared::TextRun]) -> Vec<RichSpan> {
                 background,
                 style: style.and_then(|s| s.font_style),
                 underline,
+                strike: style.is_some_and(|s| s.strikes()),
             }
         })
         .collect()

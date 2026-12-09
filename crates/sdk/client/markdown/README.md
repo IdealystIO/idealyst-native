@@ -60,7 +60,7 @@ reactive `Element`s, so there is no per-node reactive overhead.
 | Quote | `<blockquote>` with a 3px left rule + italic |
 | List | a column `<div>` of row `<div>`s: marker text + content, indented per nesting depth |
 | Rule | `<hr>` with a 1px top border |
-| Inline run | a styled text node (color, bold, italic, strikethrough, underline for links, mono + tinted background for code) |
+| Inline runs | ONE styled text node per block, its runs carrying the inline styling (color, bold, italic, strikethrough, underline for links, mono + tinted background for code), so a paragraph wraps as one unit on every host |
 
 A code block keeps to its parent's width when that parent has one: a
 fixed or stretched width, or a `max_width`. It is a scroller, so a
