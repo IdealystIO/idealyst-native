@@ -340,7 +340,7 @@ sdk!(
     "svg",
     SdkCategory::Ui,
     SdkKind::External,
-    "Third-party SVG renderer. WEB REGISTRATION REQUIRED: call `svg::register(&mut backend)` from your wasm32 `register_extensions` or it renders an unsupported-`External` placeholder (runtime, not compile-time); native self-registers. See the `sdks` guide's \"Registering External UI SDKs\" section."
+    "Third-party SVG renderer: the browser on web, a native vector walk on iOS, macOS and Android, resvg on Linux, Windows and the GPU backend. The GPU backend (render-wgpu) needs the `gpu` feature, or it renders the unsupported-`External` placeholder. WEB REGISTRATION REQUIRED: call `svg::register(&mut backend)` from your wasm32 `register_extensions` or it renders an unsupported-`External` placeholder (runtime, not compile-time); native self-registers. See the `sdks` guide's \"Registering External UI SDKs\" section."
 );
 sdk!(
     "markdown",

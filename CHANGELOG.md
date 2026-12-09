@@ -1669,6 +1669,18 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`Svg` draws on macOS and on the GPU backend** (`svg` minor, `backend-macos` minor,
+  `mcp-catalog` patch). macOS mounted the "not supported" placeholder for `svg::SvgProps`; it now
+  draws through the same Core Graphics painter as iOS, from a flipped `NSView` that redraws on
+  resize and when the window moves between a 1× and a 2× display, with the same fills,
+  gradients, strokes, opacity, clip paths, masks, embedded images and filters. The painter
+  (`src/cg.rs`) is now plain Core Graphics shared by iOS and macOS. On the GPU backend
+  (`render-wgpu`), enable the new `gpu` feature (`svg = { …, features = ["gpu"] }`): an `Svg` is
+  one `image()` of its markup, drawn by the engine's resvg path at the surface's pixel scale, as
+  on Windows. `backend-macos` gains `install_intrinsic_content_measure` and
+  `intrinsic_content_size_changed`, the iOS backend's helpers for an external view with a
+  natural size.
+
 - **End-anchored lists for chats: `flat_list(..).anchor(ListAnchor::End)`** (`runtime-shared`,
   `runtime-vocabulary`, `runtime-macros-expand`, `mcp-catalog` minor; `backend-web`,
   `backend-ios-mobile`, `backend-android-mobile`, `backend-macos`, `backend-linux`,

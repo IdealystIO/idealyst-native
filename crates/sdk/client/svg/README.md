@@ -47,15 +47,19 @@ output. The *mechanism* differs per platform:
 | --- | --- |
 | Web (wasm32) | `innerHTML` into a wrapper `<div>` (built with web-glue, the framework's own JS bindings) — the browser is the SVG renderer |
 | iOS | `usvg` parse → replay into a `UIView` subclass's `drawRect:` `CGContext` (resolution-independent; only a filter's blurred layers are rasterized) |
+| macOS | the same Core Graphics painter as iOS (`src/cg.rs`), from a flipped `NSView`'s `drawRect:`; redraws on resize and on a backing-scale change |
 | Android | `usvg` parse → walk into a `Picture` → `PictureDrawable` on an `ImageView` (scales with bounds; only a filter's blurred layers are rasterized) |
 | Linux (GTK4) | `resvg` raster into a `gtk::Picture` texture, supersampled 2× |
 | Windows | one `image()` node whose `src` is the markup as a `data:image/svg+xml,` URI — the backend's own `resvg` path, re-rasterized at the displayed size and DPI. SVG `<text>` is not drawn (the native image decoder carries no fonts) |
-| Other (macOS, SSR, wgpu desktop, terminal, …) | the frozen External "not supported" placeholder |
+| GPU backend (`render-wgpu`, with the `gpu` feature) | one `image()` node fed the markup as a `data:` URI, as on Windows — the engine's `resvg` path at the surface's pixel scale (`src/gpu.rs` says why not a vector path) |
+| Other (SSR, terminal, the GPU backend without `gpu`, …) | the frozen External "not supported" placeholder |
+
+An app on the GPU backend opts in with `svg = { …, features = ["gpu"] }`.
 
 ## Filters
 
-Web, Linux and Windows draw every SVG filter (the browser, resvg). On iOS
-and Android the vector walker draws the filters made of these primitives:
+Web, Linux, Windows and the GPU backend draw every SVG filter (the
+browser, resvg). On iOS, macOS and Android the vector walker draws the filters made of these primitives:
 
 | Drawn natively | Notes |
 | --- | --- |
@@ -77,10 +81,10 @@ Lengths follow resvg: the filter region (default -10% / 120% of the
 bounding box, so a glow isn't clipped) and `stdDeviation` are in the
 element's user units, scaled by the drawing's transform. The source
 layer of a glow stays vector; blurred layers are rasterized at the screen's
-pixel density (iOS: the `drawRect:` context's scale; Android: the display
+pixel density (iOS and macOS: the `drawRect:` context's scale; Android: the display
 density, since the `Picture` is recorded in SVG units), at most 2048 px
 on a side, and blurred by the SDK itself with the SVG-specified blur, so
-both platforms produce the same pixels. `examples/svg-filters` draws a
+every native painter produces the same pixels. `examples/svg-filters` draws a
 glow, a drop shadow and an unsupported filter next to the same markup
 rendered by resvg.
 
@@ -88,7 +92,7 @@ The native backends re-draw the parsed vector tree at the view's
 current bounds every frame, so output stays crisp through resize,
 scroll, transform, and retina/non-retina scale changes. A shared
 `tree_walker` translates the parsed `usvg::Tree` into per-backend
-vector primitive calls (iOS + Android only); web hands markup straight
+vector primitive calls (iOS, macOS and Android); web hands markup straight
 to the browser.
 
 ## Reactive markup
@@ -107,7 +111,7 @@ native; a stub on web, where the failure path isn't observable).
 
 An `Svg` with no `width` / `height` in its style lays out at its document's
 size — the `<svg>`'s `width` / `height`, else its `viewBox` — on every
-backend (iOS reports it as the view's `intrinsicContentSize`; Android
+backend (iOS and macOS report it as the view's `intrinsicContentSize`; Android
 through `AndroidBackend::install_intrinsic_size_measure`, one dp per SVG
 unit). A size in its style wins, and the drawing scales to fit
 it, keeping its aspect ratio.

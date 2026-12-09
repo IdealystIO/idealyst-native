@@ -9,20 +9,26 @@
 //!   it. Reactive markup rides a world effect with a last-markup dedup
 //!   (re-setting identical `innerHTML` tears down browser animation
 //!   state), and `on_load` fires after each assignment.
-//! - **iOS / Android** — `usvg` parses to a normalized tree and the
-//!   walker in [`tree_walker`](crate) emits *native vector primitives*:
-//!   `UIBezierPath` + `CGContext` on iOS, `android.graphics.Path` +
-//!   `Canvas` recorded into a `Picture` on Android. No rasterization
-//!   step outside a filter's blurred layers — the view's `drawRect:` / `PictureDrawable.draw(canvas)`
-//!   re-runs at the layout-time pixel resolution, so the output stays
-//!   crisp at any scale and through transform animations.
+//! - **iOS / macOS / Android** — `usvg` parses to a normalized tree and
+//!   the walker in [`tree_walker`](crate) emits *native vector
+//!   primitives*: Core Graphics (`CGPath` + `CGContext`, one painter
+//!   shared by iOS and macOS, `src/cg.rs`) from a `UIView` / flipped
+//!   `NSView` `drawRect:`, and `android.graphics.Path` + `Canvas`
+//!   recorded into a `Picture` on Android. No rasterization step outside
+//!   a filter's blurred layers — the view's `drawRect:` /
+//!   `PictureDrawable.draw(canvas)` re-runs at the layout-time pixel
+//!   resolution, so the output stays crisp at any scale, on a backing
+//!   scale change, and through transform animations.
 //! - **Linux** — resvg rasterizes into a `gtk::Picture` texture.
-//! - **Windows** — one `image()` node whose `src` is the markup as a
+//! - **Windows, and the GPU backend (`render-wgpu`, with the `gpu`
+//!   feature)** — one `image()` node whose `src` is the markup as a
 //!   `data:image/svg+xml,` URI: the backend's own SVG image path
-//!   (resvg, re-rasterized at the displayed size and DPI). SVG `<text>`
-//!   is not drawn there (the native image decoder carries no fonts).
-//! - **Every other host (macOS, SSR, terminal, gpu, host-mock)** — the frozen
-//!   External-placeholder degradation path
+//!   (resvg, re-rasterized at the displayed size and pixel scale; see
+//!   `src/image_leaf.rs` and `src/gpu.rs` for why). SVG `<text>` is not
+//!   drawn on Windows (its image decoder carries no fonts).
+//! - **Every other host (SSR, terminal, host-mock, and the GPU backend
+//!   without the `gpu` feature)** — the frozen External-placeholder
+//!   degradation path
 //!   ([`ExternalOps::create_external`]): children + author style + ref
 //!   fill + `release_external` teardown still flow, but nothing is
 //!   painted.
@@ -55,7 +61,7 @@
 //!   code (fetch bytes via the standard `image` pipeline, pass the
 //!   markup string here).
 //!
-//! On iOS / Android the walker also covers group opacity, clipPaths,
+//! On iOS / macOS / Android the walker also covers group opacity, clipPaths,
 //! masks and embedded raster / nested-SVG `<image>`s (see
 //! `src/tree_walker.rs` for the `SvgPainter` trait that bridges to native
 //! primitives), and filters built from `feGaussianBlur`, `feOffset`,
@@ -65,7 +71,8 @@
 //! matrices, morphology, lighting, turbulence, `feBlend`, …), a primitive
 //! subregion, or more than one filter on an element renders the filtered
 //! group's children unfiltered; `src/filter.rs` has the exact rules.
-//! Web, Linux and Windows draw every filter (the browser, resvg).
+//! Web, Linux, Windows and the GPU backend draw every filter (the
+//! browser, resvg).
 //!
 //! # Usage
 //!
@@ -100,27 +107,47 @@ pub(crate) mod web_util;
 mod android;
 #[cfg(all(target_os = "ios", not(target_arch = "wasm32")))]
 mod ios;
+#[cfg(all(target_os = "macos", not(target_arch = "wasm32")))]
+mod macos;
+// The Core Graphics painter iOS and macOS share.
+#[cfg(all(any(target_os = "ios", target_os = "macos"), not(target_arch = "wasm32")))]
+pub(crate) mod cg;
+// The image-node leaf Windows and the GPU backend share.
+#[cfg(all(
+    any(feature = "gpu", target_os = "windows"),
+    not(target_arch = "wasm32")
+))]
+pub(crate) mod image_leaf;
+#[cfg(all(feature = "gpu", not(target_arch = "wasm32")))]
+mod gpu;
 #[cfg(all(target_os = "linux", not(target_arch = "wasm32")))]
 mod linux;
 #[cfg(all(target_os = "windows", not(target_arch = "wasm32")))]
 mod windows;
 
 // The walker translates a parsed `usvg::Tree` into trait-driven calls
-// against per-backend native vector primitives. Only the iOS and
-// Android painters consume it; host tests run it on a recording painter.
+// against per-backend native vector primitives. The Core Graphics (iOS,
+// macOS) and Android painters consume it; host tests run it on a
+// recording painter.
 #[cfg(all(
-    any(test, target_os = "ios", target_os = "android"),
+    any(test, target_os = "ios", target_os = "macos", target_os = "android"),
     not(target_arch = "wasm32")
 ))]
-#[cfg_attr(not(any(target_os = "ios", target_os = "android")), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_os = "ios", target_os = "macos", target_os = "android")),
+    allow(dead_code)
+)]
 pub(crate) mod tree_walker;
 // Filter planning + the pixel work for blurred layers, beside the walker
 // that drives them.
 #[cfg(all(
-    any(test, target_os = "ios", target_os = "android"),
+    any(test, target_os = "ios", target_os = "macos", target_os = "android"),
     not(target_arch = "wasm32")
 ))]
-#[cfg_attr(not(any(target_os = "ios", target_os = "android")), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_os = "ios", target_os = "macos", target_os = "android")),
+    allow(dead_code)
+)]
 pub(crate) mod filter;
 
 use std::any::Any;
@@ -155,7 +182,7 @@ pub struct SvgProps {
     pub on_load: Option<Rc<dyn Fn()>>,
     /// Fires when the markup fails to parse. Not observable on web
     /// (browsers accept malformed SVG and render partial trees), so no
-    /// callback fires there; on iOS / Android it carries usvg's parse
+    /// callback fires there; everywhere else it carries usvg's parse
     /// error.
     pub on_error: Option<Rc<dyn Fn(String)>>,
 }
@@ -250,7 +277,14 @@ impl SvgHandle {
     /// (or `width`/`height` attributes if no viewBox is present).
     /// Returns `None` until the first successful render.
     pub fn intrinsic_size(&self) -> Option<(f32, f32)> {
-        self.ops.intrinsic_size(&*self.node)
+        let size = self.ops.intrinsic_size(&*self.node);
+        // `OPS` is the target's native leaf; an app on the GPU backend binds
+        // the same handle to a GPU node.
+        #[cfg(all(feature = "gpu", not(target_arch = "wasm32")))]
+        if size.is_none() {
+            return crate::gpu::OPS.intrinsic_size(&*self.node);
+        }
+        size
     }
 }
 
@@ -273,6 +307,8 @@ impl SvgOps for UnsupportedOps {}
 static OPS: &dyn SvgOps = web_leg::OPS;
 #[cfg(all(target_os = "ios", not(target_arch = "wasm32")))]
 static OPS: &dyn SvgOps = crate::ios::OPS;
+#[cfg(all(target_os = "macos", not(target_arch = "wasm32")))]
+static OPS: &dyn SvgOps = crate::macos::OPS;
 #[cfg(all(target_os = "android", not(target_arch = "wasm32")))]
 static OPS: &dyn SvgOps = crate::android::OPS;
 #[cfg(all(target_os = "linux", not(target_arch = "wasm32")))]
@@ -282,6 +318,7 @@ static OPS: &dyn SvgOps = crate::windows::OPS;
 #[cfg(not(any(
     target_arch = "wasm32",
     target_os = "ios",
+    target_os = "macos",
     target_os = "android",
     target_os = "linux",
     target_os = "windows"
@@ -441,6 +478,35 @@ fn mount_svg_ios(
     node
 }
 
+/// macOS mount handler — `Registry<MacosBackend>`-concrete: the flipped
+/// `NSView` in `macos.rs` painting through the Core Graphics painter iOS
+/// uses.
+#[cfg(all(target_os = "macos", not(target_arch = "wasm32")))]
+fn mount_svg_macos(
+    cx: &mut MountCx<'_, backend_macos::MacosBackend>,
+    prim: &Rc<SvgPrim>,
+    _children: Vec<Element>,
+) -> backend_macos::MacosNode {
+    let backend = cx.backend().clone();
+    let node = crate::macos::build_svg(&prim.props, &backend);
+    finish_mount(&backend, &node, prim);
+    node
+}
+
+/// GPU backend mount handler — `Registry<WgpuBackend>`-concrete, behind the
+/// `gpu` feature: an image node fed the markup (see `gpu.rs`).
+#[cfg(all(feature = "gpu", not(target_arch = "wasm32")))]
+fn mount_svg_gpu(
+    cx: &mut MountCx<'_, render_wgpu::WgpuBackend>,
+    prim: &Rc<SvgPrim>,
+    _children: Vec<Element>,
+) -> render_wgpu::WgpuNode {
+    let backend = cx.backend().clone();
+    let node = crate::gpu::build(&prim.props, &backend);
+    finish_mount(&backend, &node, prim);
+    node
+}
+
 /// Linux (GTK4) mount handler — `Registry<LinuxBackend>`-concrete.
 ///
 /// Unlike iOS/Android (which walk `usvg` into native vector primitives),
@@ -491,11 +557,12 @@ fn mount_svg_android(
 /// `backend_web::newcore::start_in` / `backend_ssr::newcore::
 /// render_path_with` / a native host's `run_with`).
 ///
-/// The platform dispatch happens ONCE here, by registry type: on iOS /
-/// Android the concrete native registry gets the real vector-walk
-/// handler, and every other host gets the External placeholder. A cfg
-/// split alone could not express that — `target_os = "ios"` is also
-/// true for a host-side SSR render inside an iOS app build graph.
+/// The platform dispatch happens ONCE here, by registry type: each
+/// concrete native registry (iOS, macOS, Android, Linux, Windows, and the
+/// GPU backend with the `gpu` feature) gets its real handler, and every
+/// other host gets the External placeholder. A cfg split alone could not
+/// express that — `target_os = "macos"` is also true for a host-side SSR
+/// render, or a GPU-backend app, built for macOS.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn register<H>(registry: &mut Registry<H>)
 where
@@ -506,6 +573,22 @@ where
         let any: &mut dyn Any = registry;
         if let Some(reg) = any.downcast_mut::<Registry<backend_ios::IosBackend>>() {
             reg.register::<SvgPrim, _>(mount_svg_ios);
+            return;
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let any: &mut dyn Any = registry;
+        if let Some(reg) = any.downcast_mut::<Registry<backend_macos::MacosBackend>>() {
+            reg.register::<SvgPrim, _>(mount_svg_macos);
+            return;
+        }
+    }
+    #[cfg(feature = "gpu")]
+    {
+        let any: &mut dyn Any = registry;
+        if let Some(reg) = any.downcast_mut::<Registry<render_wgpu::WgpuBackend>>() {
+            reg.register::<SvgPrim, _>(mount_svg_gpu);
             return;
         }
     }

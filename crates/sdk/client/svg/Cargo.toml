@@ -11,14 +11,19 @@ license.workspace = true
 #
 # - **Web**: native browser `<svg>` element via `innerHTML`. The
 #   browser is itself a spec-compliant vector SVG renderer.
-# - **iOS / Android**: `usvg` parses to a normalized tree; we then
-#   walk that tree and emit *native vector primitives* — UIBezierPath
-#   + CGContext on iOS, `android.graphics.Path` + `Canvas` recorded
-#   into a `Picture` on Android. No rasterization step, outside a
-#   filter's blurred layers (src/filter.rs blurs those). The view's
-#   `drawRect:` / `PictureDrawable.draw(canvas)` re-runs at the
-#   layout-time pixel resolution, so the output stays crisp at any
-#   scale and through transform animations.
+# - **iOS / macOS / Android**: `usvg` parses to a normalized tree; we
+#   then walk that tree and emit *native vector primitives* — Core
+#   Graphics `CGPath` + `CGContext` on iOS and macOS (one painter,
+#   src/cg.rs), `android.graphics.Path` + `Canvas` recorded into a
+#   `Picture` on Android. No rasterization step, outside a filter's
+#   blurred layers (src/filter.rs blurs those). The view's `drawRect:`
+#   / `PictureDrawable.draw(canvas)` re-runs at the layout-time pixel
+#   resolution, so the output stays crisp at any scale and through
+#   transform animations.
+# - **Linux**: resvg into a GTK texture.
+# - **Windows, and the GPU backend with the `gpu` feature**: the
+#   backend's own SVG `image()` path (resvg at the displayed size and
+#   pixel scale), fed the markup as a `data:` URI.
 # - **Everything else**: the frozen External-placeholder path.
 #
 # This honors the "backend impls diverge in mechanism, converge in
@@ -40,14 +45,14 @@ license.workspace = true
 #   code (fetch bytes via the standard image pipeline, pass the
 #   markup string here).
 #
-# The iOS / Android walker also draws group opacity, clipPaths, masks,
+# The iOS / macOS / Android walker also draws group opacity, clipPaths, masks,
 # embedded `<image>`s and filters made of `feGaussianBlur`, `feOffset`,
 # `feMerge`, `feFlood`, `feComposite` (in / over) and `feDropShadow`
 # (glows, drop shadows). Any other filter primitive renders the filtered
 # group unfiltered — `src/filter.rs` lists the rules. See
 # `src/tree_walker.rs` for the `SvgPainter` trait that bridges to native
 # primitives.
-description = "Third-party SVG renderer SDK — browser SVG on web, native vector walk on iOS/Android, resvg raster on Linux and Windows."
+description = "Third-party SVG renderer SDK — browser SVG on web, native vector walk on iOS, macOS and Android, resvg raster on Linux, Windows and the GPU backend."
 
 [dependencies]
 # `thread_local!` that costs Android one pthread key per process
@@ -63,6 +68,24 @@ runtime-world = { workspace = true }
 # The permanent shared substrate: `Ref` (the handle slot `.bind` fills),
 # `accessibility`, the style data model.
 runtime-shared = { workspace = true }
+
+# `gpu`: the handler for the GPU backend (render-wgpu). Opt in from an app
+# that runs on it; a feature rather than a target gate, because the GPU
+# backend runs on the same OSes as the native ones. `resvg` only PARSES
+# here (for `on_error` and the handle's intrinsic size); the engine's
+# image path draws.
+[features]
+gpu = ["dep:render-wgpu", "dep:resvg"]
+
+[dependencies.render-wgpu]
+workspace = true
+optional = true
+
+# The version and features `backend-image-source` already pulls in.
+[dependencies.resvg]
+version = "0.45"
+default-features = false
+optional = true
 
 [dev-dependencies]
 # tests/scene.rs mounts `Svg(...)` through the scene registry end-to-end
@@ -88,7 +111,7 @@ web-glue = { workspace = true }
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "0.3"
 
-# `usvg` is only used by the iOS and Android painters — the web
+# `usvg` is only used by the iOS, macOS and Android painters — the web
 # backend uses native browser SVG, and other hosts fall through to
 # the placeholder. We pull in `text` + `system-fonts` so usvg
 # resolves and shapes <text> elements through whatever fonts the OS
@@ -100,7 +123,7 @@ wasm-bindgen-test = "0.3"
 #
 # `fontdb` is exposed publicly so we can construct a `Database` and
 # load system fonts at registration time.
-[target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
+[target.'cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))'.dependencies]
 usvg = { version = "0.42", default-features = false, features = ["text", "system-fonts"] }
 fontdb = "0.18"
 
@@ -146,3 +169,13 @@ objc2-ui-kit = { version = "0.2", features = [
     "UIView",
     "UIResponder",
 ] }
+
+# macOS leaf: a flipped `NSView` drawing through the Core Graphics painter
+# iOS uses. objc2 versions match `backend-macos` so the `NSView` in
+# `MacosNode::View(...)` is the same type across the crate boundary.
+[target.'cfg(all(target_os = "macos", not(target_arch = "wasm32")))'.dependencies]
+backend-macos = { workspace = true }
+objc2 = "0.5"
+objc2-foundation = { version = "0.2", features = ["NSGeometry"] }
+objc2-app-kit = { version = "0.2", features = ["NSView", "NSResponder"] }
+

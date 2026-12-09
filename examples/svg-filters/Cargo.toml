@@ -30,4 +30,4 @@ backend-web = { workspace = true }
 name      = "SVG Filters"
 bundle_id = "io.idealyst.svgfilters"
 version   = "0.0.1"
-targets   = ["web", "ios", "android"]
+targets   = ["web", "ios", "android", "macos"]
