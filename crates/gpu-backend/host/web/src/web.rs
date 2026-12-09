@@ -594,6 +594,7 @@ fn install_listeners(
         pointer_listener(target.clone(), "pointermove", inner.clone(), PointerPhase::Move),
         pointer_listener(target.clone(), "pointerup", inner.clone(), PointerPhase::Up),
         pointer_cancel_listener(target.clone(), inner.clone()),
+        pointer_leave_listener(target.clone(), inner.clone()),
         wheel_listener(target, inner),
     ]
 }
@@ -651,6 +652,21 @@ fn pointer_listener(
         event,
         closure,
     }
+}
+
+/// The mouse left the canvas: nothing in the app is hovered. A pen or
+/// finger leaving has no hover to end.
+fn pointer_leave_listener(target: web_sys::EventTarget, inner: Rc<RefCell<HostInner>>) -> EventListener {
+    let closure: Closure<dyn FnMut(JsValue)> = Closure::new(move |jsv: JsValue| {
+        let Ok(ev) = jsv.dyn_into::<web_sys::PointerEvent>() else { return };
+        if ev.pointer_type() != "mouse" {
+            return;
+        }
+        let Ok(mut inner) = inner.try_borrow_mut() else { return };
+        inner.host.pointer_left();
+    });
+    let _ = target.add_event_listener_with_callback("pointerleave", closure.as_ref().unchecked_ref());
+    EventListener { target, event: "pointerleave", closure }
 }
 
 fn pointer_cancel_listener(

@@ -98,6 +98,21 @@ pub struct Host {
     /// every pointer event so slider drag has fresh coordinates
     /// when the platform only delivers a `down` (no `move`).
     pointer: (f32, f32),
+    /// Where the mouse is, while it is over the window: what hover is
+    /// tracked against. `None` before the first mouse move and after the
+    /// mouse leaves ([`Host::pointer_left`]). Touch never sets it: a
+    /// finger has no hover.
+    mouse: std::cell::Cell<Option<(f32, f32)>>,
+    /// The nodes under the mouse with hover styling or an `on_hover`,
+    /// root first: each holds `HOVERED` and has been told it entered.
+    hovered: RefCell<Vec<WgpuNode>>,
+    /// The nodes under the current primary press with state styling,
+    /// root first, each holding `PRESSED` (`:active` on web): the node
+    /// the press hit and every ancestor, interactive or not. Cleared when
+    /// the press ends or turns into a scroll.
+    press_chain: Vec<WgpuNode>,
+    /// Where the press that set `press_chain` went down.
+    press_start: (f32, f32),
     /// Logical viewport size in CSS pixels. Set by the shell via
     /// [`Host::set_viewport`] on startup and on resize; used to
     /// position the on-screen keyboard against the bottom edge.
@@ -471,6 +486,10 @@ impl Host {
             active_press: None,
             momentum: None,
             pointer: (0.0, 0.0),
+            mouse: std::cell::Cell::new(None),
+            hovered: RefCell::new(Vec::new()),
+            press_chain: Vec::new(),
+            press_start: (0.0, 0.0),
             viewport: (0.0, 0.0),
             keyboard_glyphs,
             chrome_glyphs: std::cell::RefCell::new(chrome_glyphs),
@@ -1227,6 +1246,21 @@ impl Host {
 
     pub fn pointer_move(&mut self, ev: PointerEvent) {
         if ev.id == PointerId::MOUSE {
+            self.mouse.set(Some(ev.position));
+            self.refresh_hover();
+        }
+        self.pointer_move_inner(ev);
+        // A press that became a scroll is no longer `:active`.
+        if !self.press_chain.is_empty() && matches!(self.active_press, Some(ActivePress::Pan(_))) {
+            let (dx, dy) = (ev.position.0 - self.press_start.0, ev.position.1 - self.press_start.1);
+            if (dx * dx + dy * dy).sqrt() > PAN_THRESHOLD {
+                self.clear_press_chain();
+            }
+        }
+    }
+
+    fn pointer_move_inner(&mut self, ev: PointerEvent) {
+        if ev.id == PointerId::MOUSE {
             // App-level `Move`. While locked the position is pinned and
             // motion arrives through `mouse_motion` instead (shells stop
             // forwarding cursor moves then; a stray one is ignored).
@@ -1333,11 +1367,16 @@ impl Host {
             return;
         }
         self.pointer = ev.position;
+        if ev.id == PointerId::MOUSE {
+            self.mouse.set(Some(ev.position));
+            self.refresh_hover();
+        }
         self.drop_inert_focus();
         // Tap-to-catch: a press anywhere stops any in-flight
         // momentum scroll, matching `UIScrollView`'s behavior of
         // halting deceleration on touch-down.
         self.momentum = None;
+        self.set_press_chain(ev.position);
 
         // Raw-touch responder chain runs first. A consumed `Began`
         // captures the interaction; the widget-action and
@@ -1551,6 +1590,9 @@ impl Host {
         // platform default, and skipping it would strand an engine press
         // whose down was not claimed.
         let _ = self.app_pointer_button(&ev, PointerPhase::Up);
+        if matches!(ev.button, PointerButton::Primary) {
+            self.clear_press_chain();
+        }
         if self.dispatch_touch_ended(&ev, false) {
             return;
         }
@@ -1667,6 +1709,9 @@ impl Host {
     /// natural-scrolling later.
     pub fn scroll(&mut self, ev: ScrollEvent) {
         report_user_activity();
+        // A wheel is a mouse over the window; hover follows the content
+        // it scrolls once the next frame lays it out.
+        self.mouse.set(Some(ev.position));
         let now = Instant::now();
         // Track the gesture before the app sees the event, so the stage
         // stays right even while the app claims the wheel.
@@ -1873,7 +1918,83 @@ impl Host {
     /// Cancel an in-progress pointer interaction (window lost
     /// focus, OS-canceled touch). Clears PRESSED state without
     /// firing the release action.
+    /// The mouse left the window: nothing is hovered any more.
+    pub fn pointer_left(&mut self) {
+        self.mouse.set(None);
+        self.refresh_hover();
+    }
+
+    /// Re-check what the mouse is over and move `HOVERED` / `on_hover`
+    /// to match, as web's `:hover` does: the node under the mouse and
+    /// every ancestor of it. Runs on each mouse event and after each
+    /// frame's layout, so content that scrolls or changes under a still
+    /// mouse updates too. Leaves go out deepest first, then enters root
+    /// first, with the backend unborrowed (`on_hover` is author code).
+    pub fn refresh_hover(&self) {
+        let now: Vec<WgpuNode> = match self.mouse.get() {
+            Some(point) => {
+                let backend = self.backend.borrow();
+                match backend.root() {
+                    Some(root) => pointer_path_at(&backend, &root, point)
+                        .into_iter()
+                        .filter(|e| e.pointer_events != PointerEvents::None)
+                        .map(|e| e.node)
+                        .filter(|n| {
+                            let n = n.borrow();
+                            n.state_setter.is_some() || n.hover_handler.is_some()
+                        })
+                        .collect(),
+                    None => Vec::new(),
+                }
+            }
+            None => Vec::new(),
+        };
+        let before = std::mem::take(&mut *self.hovered.borrow_mut());
+        let had = |n: &WgpuNode, set: &[WgpuNode]| set.iter().any(|m| Rc::ptr_eq(m, n));
+        for left in before.iter().rev().filter(|n| !had(n, &now)) {
+            hover_changed(left, false);
+        }
+        for entered in now.iter().filter(|n| !had(n, &before)) {
+            hover_changed(entered, true);
+        }
+        *self.hovered.borrow_mut() = now;
+    }
+
+    /// A primary press went down at `point`: every node under it with
+    /// state styling holds `PRESSED` until the press ends.
+    fn set_press_chain(&mut self, point: (f32, f32)) {
+        self.clear_press_chain();
+        let chain: Vec<WgpuNode> = {
+            let backend = self.backend.borrow();
+            let Some(root) = backend.root() else { return };
+            pointer_path_at(&backend, &root, point)
+                .into_iter()
+                .filter(|e| e.pointer_events != PointerEvents::None)
+                .map(|e| e.node)
+                .filter(|n| n.borrow().state_setter.is_some())
+                .collect()
+        };
+        for node in &chain {
+            let setter = node.borrow().state_setter.clone();
+            if let Some(setter) = setter {
+                setter(StateBits::PRESSED, true);
+            }
+        }
+        self.press_chain = chain;
+        self.press_start = point;
+    }
+
+    fn clear_press_chain(&mut self) {
+        for node in std::mem::take(&mut self.press_chain) {
+            let setter = node.borrow().state_setter.clone();
+            if let Some(setter) = setter {
+                setter(StateBits::PRESSED, false);
+            }
+        }
+    }
+
     pub fn pointer_cancel(&mut self) {
+        self.clear_press_chain();
         match self.active_press.take() {
             Some(ActivePress::Click { node, .. }) | Some(ActivePress::HeldDown { node }) => {
                 set_state(&self.backend, &node, StateBits::PRESSED, false);
@@ -2552,6 +2673,90 @@ pub(crate) fn touch_path_at(
     collect_touch_path(backend, root, 0.0, 0.0, point, out);
 }
 
+/// One node on the path under a point ([`pointer_path_at`]).
+pub(crate) struct PathEntry {
+    pub node: WgpuNode,
+    /// The node's effective `pointer-events`: a `None` node is on the
+    /// path only as the ancestor of one that takes the pointer.
+    pub pointer_events: PointerEvents,
+}
+
+/// Every node under `point`, root first: the topmost node there and its
+/// ancestors, the chain web's `:hover` and `:active` match. Overlays come
+/// first and their path starts at their content, as in [`touch_path_at`].
+/// The boundaries are [`hit_test_node`]'s: each node's drawn frame,
+/// scroll offsets applied, the visible screen of a navigator only.
+pub(crate) fn pointer_path_at(backend: &WgpuBackend, root: &WgpuNode, point: (f32, f32)) -> Vec<PathEntry> {
+    let mut out = Vec::new();
+    for layer in overlay_layers(root) {
+        let (ox, oy) = portal_origin(&layer).unwrap_or_default();
+        for child in in_flow_children(&layer).iter().rev() {
+            if collect_pointer_path(backend, child, ox, oy, point, &mut out, PointerEvents::Auto) {
+                return out;
+            }
+        }
+        if layer_claims(backend, &layer, point) {
+            return out;
+        }
+    }
+    collect_pointer_path(backend, root, 0.0, 0.0, point, &mut out, PointerEvents::Auto);
+    out
+}
+
+/// [`pointer_path_at`]'s walk below `node`. `true` when the point is
+/// claimed in this subtree; a `None` node claims only through a
+/// descendant, so a miss under it leaves nothing of it on the path and
+/// the caller's sibling walk reaches what is painted beneath.
+fn collect_pointer_path(
+    backend: &WgpuBackend,
+    node: &WgpuNode,
+    parent_x: f32,
+    parent_y: f32,
+    point: (f32, f32),
+    out: &mut Vec<PathEntry>,
+    inherited: PointerEvents,
+) -> bool {
+    let pointer_events = effective_pointer_events(node, inherited);
+    let frame = backend.layout.frame_of(node.borrow().layout);
+    let x = parent_x + frame.x;
+    let y = parent_y + frame.y;
+    let inside = point.0 >= x && point.0 <= x + frame.width && point.1 >= y && point.1 <= y + frame.height;
+    if !inside {
+        return false;
+    }
+    let mark = out.len();
+    out.push(PathEntry { node: node.clone(), pointer_events });
+    let (cx, cy) = match &node.borrow().kind {
+        NodeKind::ScrollView { offset_x, offset_y, .. } => (x - *offset_x, y - *offset_y),
+        _ => (x, y),
+    };
+    for child in in_flow_children(node).iter().rev() {
+        if collect_pointer_path(backend, child, cx, cy, point, out, pointer_events) {
+            return true;
+        }
+    }
+    if pointer_events == PointerEvents::None {
+        out.truncate(mark);
+        return false;
+    }
+    true
+}
+
+/// Tell `node` the mouse entered (`true`) or left it: its `HOVERED` state
+/// and its `on_hover`.
+fn hover_changed(node: &WgpuNode, entered: bool) {
+    let (setter, handler) = {
+        let n = node.borrow();
+        (n.state_setter.clone(), n.hover_handler.clone())
+    };
+    if let Some(setter) = setter {
+        setter(StateBits::HOVERED, entered);
+    }
+    if let Some(handler) = handler {
+        handler(entered);
+    }
+}
+
 /// The scroll views at `point`, innermost first: the chain a wheel or
 /// drag walks outward through to find one that can move. Overlays come
 /// first (see [`hit_test_at`]), and an overlay layer that claims the
@@ -3101,6 +3306,9 @@ impl EventSink for Host {
     }
     fn pointer_cancel(&mut self) {
         Host::pointer_cancel(self)
+    }
+    fn pointer_left(&mut self) {
+        Host::pointer_left(self)
     }
     fn scroll(&mut self, ev: ScrollEvent) {
         Host::scroll(self, ev)

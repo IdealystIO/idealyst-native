@@ -1365,6 +1365,10 @@ impl ApplicationHandler<AppEvent> for App {
                 };
                 self.host.modifiers_changed(self.modifiers);
             }
+            WindowEvent::CursorLeft { .. } => {
+                // Restyles from the hover change request their own redraw.
+                self.host.pointer_left();
+            }
             WindowEvent::CursorMoved { position, .. } => {
                 // Locked: the cursor position is meaningless (movement
                 // arrives as raw `DeviceEvent::MouseMotion`). Under a

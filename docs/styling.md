@@ -681,8 +681,10 @@ subtree); a leaf widget (a label) only honors its *own* explicit value
 there. Windows applies the same rule in its hit walk
 (`backend_windows::scene::hit_chain`), which every painted-view input
 channel shares: pressable clicks, `on_touch`, `on_wheel` and `on_hover`.
-Android and the GPU backend do not implement `pointer_events` yet — an
-always-mounted `None` overlay will swallow input there.
+The GPU engine applies it in its hit walks too: presses, `on_touch`,
+`on_hover` and the `state hovered` / `state pressed` path. Android does
+not implement `pointer_events` yet — an always-mounted `None` overlay
+will swallow input there.
 
 A portal's own `style` (what `click_through` sets) is layered OVER the
 container's placement layout on every native backend, never in place

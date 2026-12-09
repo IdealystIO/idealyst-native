@@ -730,6 +730,10 @@ pub struct NodeData {
     /// `touch_handler` is `Some` and invoking them deepest-first
     /// until one returns `consumed: true`.
     pub touch_handler: Option<TouchHandler>,
+    /// Author `on_hover`: `true` when the mouse enters this node or a
+    /// descendant, `false` when it leaves. Driven by the host's hover
+    /// tracking (`Host::refresh_hover`).
+    pub hover_handler: Option<runtime_shared::HoverHandler>,
     /// Set when this node is the root of a screen mounted into a
     /// `Navigator`. Forces the node to fill its navigator's rect
     /// regardless of what styles the screen author set on the
@@ -842,6 +846,7 @@ pub fn new_node(kind: NodeKind, layout: LayoutNode) -> WgpuNode {
         state_setter: None,
         disabled: false,
         touch_handler: None,
+        hover_handler: None,
         animated: None,
         accessibility: AccessibilityProps::default(),
         inferred_role: None,

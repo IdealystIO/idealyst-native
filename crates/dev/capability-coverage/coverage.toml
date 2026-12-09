@@ -495,12 +495,6 @@ status = "gap"
 reason = "on_file_drop is inert (iPadOS and Android support drag and drop)"
 
 [[allow]]
-method = "InputOps::install_hover_handler"
-backends = ["gpu"]
-status = "gap"
-reason = "on_hover is inert"
-
-[[allow]]
 method = "InputOps::install_focus_handler"
 backends = ["gpu"]
 status = "gap"

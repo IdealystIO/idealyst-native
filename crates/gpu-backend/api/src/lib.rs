@@ -159,4 +159,9 @@ pub trait EventSink {
     /// grab lost). A shell that cannot lock never calls this with `true`.
     #[allow(unused_variables)]
     fn pointer_lock_changed(&mut self, locked: bool) {}
+
+    /// The mouse left the window (or the canvas): nothing is under it, so
+    /// nothing is hovered. A shell whose platform reports the cursor
+    /// leaving calls this; touch-only shells never do.
+    fn pointer_left(&mut self) {}
 }

@@ -4596,6 +4596,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A GPU app shows hover and press states** (`render-wgpu` minor, `render-api` minor, `host-winit`
+  and `host-web` patch). Nothing was ever `state hovered`, and `on_hover` never fired; only the
+  pressable a press hit was `state pressed`. The host now tracks the path under the mouse as
+  web's `:hover` and `:active` do: the node under the pointer and every ancestor, interactive
+  or not, are hovered (re-checked after each frame's layout, so content scrolling under a
+  still mouse updates) and, while held, pressed. A press that turns into a scroll stops being
+  pressed, a touch never hovers, and `EventSink::pointer_left` (called by the winit and web
+  hosts when the cursor leaves) ends hover. `Host::refresh_hover` and `Host::pointer_left` are
+  public.
+
 - **A GPU app on macOS no longer jitters while its window is resized** (`host-winit` patch).
   During a live resize the window showed the last frame stretched to the new size until the next
   one arrived, so fixed-width content (a sidebar) seemed to grow and shrink. The Metal layer now

@@ -486,6 +486,9 @@ impl Renderer {
         // parent's containing block, which is the wrong
         // reference frame for a modal).
         lay_out(host.backend(), viewport);
+        // Content may have moved under a still mouse (a scroll, a screen
+        // change): hover follows what is under it now.
+        host.refresh_hover();
         let root = host.backend().borrow().root();
 
         // Hold the immutable borrows for the rest of the frame.

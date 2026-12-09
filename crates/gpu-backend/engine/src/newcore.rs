@@ -828,6 +828,18 @@ impl caps::InputOps for WgpuBackend {
         };
         WgpuBackend::install_touch_handler_impl(self, node, handler)
     }
+
+    fn install_hover_handler(&mut self, node: &Self::Node, handler: runtime_shared::HoverHandler) {
+        // Dispatch-site glue (module docs): flush after author code.
+        let handler: runtime_shared::HoverHandler = {
+            let f = handler;
+            Rc::new(move |entered| {
+                f(entered);
+                schedule_flush();
+            })
+        };
+        node.borrow_mut().hover_handler = Some(handler);
+    }
 }
 
 impl caps::PressableOps for WgpuBackend {
