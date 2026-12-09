@@ -9,7 +9,9 @@
 #   3. scrolled up, a prepended page of 10 leaves the row the reader was
 #      looking at where it was on screen, and a row arriving below does too;
 #   4. scrolling to the top fires on_start_reached; scroll_to_end pins again;
-#   5. three rows sit at the bottom of the list with no scroll range.
+#   5. three rows sit at the bottom of the list with no scroll range;
+#   6. with rows of mixed sizes, scroll_to(1200) reads back 1200;
+#   7. the list is the 400dp its style gives it.
 #
 # Checks read where rows are on screen, not `scroll_offset`: RecyclerView
 # reports an offset estimated from the average laid-out row, which drifts
@@ -75,6 +77,10 @@ near() { [[ -n "$1" ]] && (( $1 - $2 >= -3 && $1 - $2 <= 3 )); }
 # The last row, $1 dp tall, ends at the list's bottom.
 pinned() { local t; t=$(top_of "$2"); near "$t" $(( list_bottom - $(dp "$1") )) && echo true || echo false; }
 
+set -- $(bounds_by class RecyclerView)
+check "a list styled 400dp tall is 400dp tall (#901)" \
+    "$(near $(( $4 - $2 )) "$(dp 400)" && echo true || echo false)" "list $2..$4, 400dp = $(dp 400)px"
+
 s=$(status)
 check "opens at its end" "$(pinned 50 59)" "row 59 top $(top_of 59), list bottom $list_bottom"
 expect "and reports it" 'at_end: true, events: T,' "$s"
@@ -105,5 +111,11 @@ want=$(( list_bottom - 150 * dpi / 160 ))
 check "short content sits at the bottom of the list" \
     "$([[ $(( row_top - want )) -ge -3 && $(( row_top - want )) -le 3 ]] && echo true || echo false)" \
     "row 0 top $row_top, expected $want (list bottom $list_bottom, ${dpi}dpi)"
+
+# Rows of seven sizes (30..150dp): the handle's offset is summed from them,
+# so scroll_to(1200) reads back 1200 (#902); RecyclerView's own estimate,
+# the average laid-out row times the first row's index, does not.
+tap Mixed; tap Up; s=$(status)
+expect "with mixed row sizes, scroll_to reads back its offset" 'offset: 1200,' "$s"
 
 [[ $failures == 0 ]] && echo "all checks passed" || { echo "$failures check(s) failed"; exit 1; }

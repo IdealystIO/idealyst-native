@@ -254,30 +254,52 @@ class RustRowContainer(context: Context) : FrameLayout(context) {
  * phone than on the web, which is exactly the per-platform divergence
  * the backend seam exists to absorb.
  *
- * `computeHorizontalScrollOffset` / `computeVerticalScrollOffset` are
- * used rather than accumulating `dx`/`dy`: the accumulator drifts on
- * programmatic `scrollToPosition` (which reports no delta) and resets
- * wrongly across data changes, whereas the computed offset is
- * RecyclerView's own authoritative answer.
+ * The offset is summed in Rust from the rows' sizes, starting at the first
+ * laid-out row ([RustListPosition.first]): `computeVerticalScrollOffset`
+ * is the average laid-out row's size times the first row's index, wrong
+ * once rows differ in size.
  *
  * Attached only when the author supplied a handler; a virtualizer
  * without `on_scroll` installs no listener at all.
  */
 class RustScrollListener(private val nativePtr: Long) : RecyclerView.OnScrollListener() {
     override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
-        val density = recyclerView.resources.displayMetrics.density
-        if (density <= 0f) return
-        // Not below 0: an end-anchored list's short content is shifted
-        // down by its pad (see [RustEndAnchor]), which the estimate reads
-        // as a negative offset; the pad is not scroll range.
-        nativeOnScroll(
-            nativePtr,
-            (recyclerView.computeHorizontalScrollOffset() / density).coerceAtLeast(0f),
-            (recyclerView.computeVerticalScrollOffset() / density).coerceAtLeast(0f),
-        )
+        val horizontal = recyclerView.layoutManager?.canScrollHorizontally() ?: false
+        nativeOnScroll(nativePtr, recyclerView, horizontal)
     }
 
-    private external fun nativeOnScroll(ptr: Long, x: Float, y: Float)
+    private external fun nativeOnScroll(ptr: Long, list: RecyclerView, horizontal: Boolean)
+}
+
+/**
+ * Where a list's first laid-out row is, for the exact offset Rust sums from
+ * the rows' sizes (`list_offset_policy`).
+ */
+object RustListPosition {
+    /**
+     * `[index, leading, lanes]` of the first item laid out at or past the
+     * viewport's leading edge: its adapter position, its *decorated* leading
+     * edge relative to the viewport's (inside the padding) in dp, negative
+     * once scrolled above it, and the live span count. Decorated, because
+     * [RustGridSpacingDecoration] puts each row's gap above it, and the
+     * offset Rust sums counts the gaps. `null` before the first layout.
+     */
+    @JvmStatic
+    fun first(rv: RecyclerView): DoubleArray? {
+        val lm = rv.layoutManager as? LinearLayoutManager ?: return null
+        val density = rv.resources.displayMetrics.density
+        if (density <= 0f) return null
+        val position = lm.findFirstVisibleItemPosition()
+        if (position == RecyclerView.NO_POSITION) return null
+        val view = lm.findViewByPosition(position) ?: return null
+        val helper = OrientationHelper.createOrientationHelper(lm, lm.orientation)
+        val leading = helper.getDecoratedStart(view) - helper.startAfterPadding
+        return doubleArrayOf(position.toDouble(), (leading / density).toDouble(), lanes(rv).toDouble())
+    }
+
+    /** The live span count: a grid's lanes, 1 for a list. */
+    @JvmStatic
+    fun lanes(rv: RecyclerView): Int = (rv.layoutManager as? GridLayoutManager)?.spanCount ?: 1
 }
 
 /**

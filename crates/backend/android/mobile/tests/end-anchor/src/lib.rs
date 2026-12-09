@@ -27,6 +27,15 @@ stylesheet! {
     }
 }
 
+stylesheet! {
+    /// A list styled 400 tall is 400 tall, not the screen's leftover (#901).
+    pub List<()> {
+        base(_t) {
+            height: 400.0,
+        }
+    }
+}
+
 /// `(key, height)`.
 type Item = (u64, f32);
 
@@ -87,12 +96,16 @@ pub fn app() -> Element {
                     if let Some(h) = h3.borrow().as_ref() { h.scroll_to_end() }
                 })
                 button(label = "Short".to_string(), on_click = move || data.set(rows(0..3)))
+                button(label = "Mixed".to_string(), on_click = move || {
+                    data.set((0..60).map(|k| (k, 30.0 + (k % 7) as f32 * 20.0)).collect())
+                })
             }
             flat_list(
                 data = data,
                 key = |_, r: &Item| r.0,
                 size = FlatListItemSize::Known(Rc::new(|_, r: &Item| r.1)),
                 render = |_, r: &Item| ui! { view { text { format!("row {}", r.0) } } },
+                style = List(),
                 anchor = ListAnchor::End,
                 on_at_end = move |v: bool| events.update(|e| format!("{e}{}", if v { 'T' } else { 'F' })),
                 on_start_reached = move || starts.set(starts.get() + 1),

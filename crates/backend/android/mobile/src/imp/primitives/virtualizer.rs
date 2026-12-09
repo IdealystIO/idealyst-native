@@ -9,6 +9,7 @@
 use backend_android_core::helpers::apply_default_layout_params;
 use crate::imp::{with_env, AndroidBackend};
 use crate::list_anchor_policy::ListAnchorState;
+use crate::list_offset_policy::{RowStarts, Rows};
 use runtime_shared::{Lanes, VirtualizerCallbacks, VirtualLayout};
 use jni::objects::{GlobalRef, JValue};
 use jni::sys::jlong;
@@ -45,6 +46,90 @@ thread_local! {
     /// `list_anchor_policy`. `RustEndAnchor` (Kotlin) looks its list up
     /// here, so a report for a list already released finds nothing.
     static ANCHORS: RefCell<HashMap<usize, std::rc::Rc<ListAnchorState>>> = RefCell::new(HashMap::new());
+    /// Each live list's row gap and summed row starts, by its callbacks
+    /// pointer; see `list_offset_policy`.
+    static OFFSETS: RefCell<HashMap<jlong, ListOffsets>> = RefCell::new(HashMap::new());
+}
+
+/// What `exact_offset` needs about a list beyond its callbacks.
+struct ListOffsets {
+    gap: f32,
+    starts: RowStarts,
+}
+
+/// Forget list `ptr`'s summed row starts: its data or a row's size changed.
+pub(crate) fn invalidate_offsets(ptr: jlong) {
+    OFFSETS.with(|o| {
+        if let Some(l) = o.borrow_mut().get_mut(&ptr) {
+            l.starts.invalidate();
+        }
+    });
+}
+
+/// The first laid-out item of `rv`, from `RustListPosition.first`: its
+/// index, its decorated leading edge relative to the viewport's in dp, and
+/// the live span count. `None` before the first layout.
+fn first_laid_out(env: &mut jni::JNIEnv, rv: &jni::objects::JObject) -> Option<(usize, f32, usize)> {
+    let class = env.find_class("io/idealyst/runtime/RustListPosition").expect("RustListPosition class");
+    let array = env
+        .call_static_method(
+            class,
+            "first",
+            "(Landroidx/recyclerview/widget/RecyclerView;)[D",
+            &[JValue::Object(rv)],
+        )
+        .and_then(|v| v.l())
+        .expect("RustListPosition.first");
+    if array.is_null() {
+        return None;
+    }
+    let array = jni::objects::JDoubleArray::from(array);
+    let mut out = [0.0f64; 3];
+    env.get_double_array_region(&array, 0, &mut out).expect("RustListPosition.first's array");
+    Some((out[0] as usize, out[1] as f32, out[2] as usize))
+}
+
+/// The list's scroll offset along its axis, in dp, summed from its rows'
+/// sizes; see `list_offset_policy`. `None` before the first layout, or for
+/// a view that is not a live list.
+fn exact_offset(env: &mut jni::JNIEnv, rv: &jni::objects::JObject, ptr: jlong) -> Option<f32> {
+    let (first, leading, lanes) = first_laid_out(env, rv)?;
+    // SAFETY: `ptr` is a live list's callbacks box: it is only looked up
+    // through `LIST_CALLBACKS` / a listener of the list, both dropped with
+    // the list.
+    let cbs = unsafe { &*(ptr as *const crate::imp::jni_exports::AndroidVirtCallbacks) };
+    OFFSETS.with(|o| {
+        let mut o = o.borrow_mut();
+        let list = o.get_mut(&ptr)?;
+        // A pure read for whoever asked: an effect reading the handle must
+        // not subscribe to the list's data.
+        Some(runtime_world::untrack(|| {
+            let size = |i: usize| (cbs.item_size)(i);
+            let rows = Rows { count: (cbs.item_count)(), lanes, gap: list.gap, size: &size };
+            list.starts.offset(&rows, first, leading)
+        }))
+    })
+}
+
+/// `exact_offset` for a scroll listener, which has the list's pointer.
+pub(crate) fn exact_offset_of(rv: &jni::objects::JObject, ptr: jlong) -> Option<f32> {
+    with_env(|env| exact_offset(env, rv, ptr))
+}
+
+/// Where offset `y` falls in list `ptr`: the first item of its row and that
+/// row's leading edge relative to the viewport's, in dp.
+fn locate(ptr: jlong, lanes: usize, y: f32) -> Option<(usize, f32)> {
+    // SAFETY: as in `exact_offset`.
+    let cbs = unsafe { &*(ptr as *const crate::imp::jni_exports::AndroidVirtCallbacks) };
+    OFFSETS.with(|o| {
+        let mut o = o.borrow_mut();
+        let list = o.get_mut(&ptr)?;
+        Some(runtime_world::untrack(|| {
+            let size = |i: usize| (cbs.item_size)(i);
+            let rows = Rows { count: (cbs.item_count)(), lanes, gap: list.gap, size: &size };
+            list.starts.locate(&rows, y)
+        }))
+    })
 }
 
 /// The anchor state of the list with view key `key`, cloned out so no
@@ -191,6 +276,7 @@ pub(crate) fn release(node: &GlobalRef) {
     ANCHORS.with(|a| a.borrow_mut().remove(&key));
     if let Some(list) = LIST_CALLBACKS.with(|l| l.borrow_mut().remove(&key)) {
         ROWS.with(|r| r.borrow_mut().retain(|_, row| row.list != list));
+        OFFSETS.with(|o| o.borrow_mut().remove(&list));
     }
 }
 
@@ -397,6 +483,9 @@ pub(crate) fn create(
         apply_default_layout_params(env, &rv);
         let node = env.new_global_ref(rv).unwrap();
         LIST_CALLBACKS.with(|l| l.borrow_mut().insert(AndroidBackend::node_key_of(&node), ptr));
+        OFFSETS.with(|o| {
+            o.borrow_mut().insert(ptr, ListOffsets { gap: layout.main_spacing, starts: RowStarts::default() })
+        });
         node
     })
 }
@@ -416,54 +505,106 @@ pub(crate) fn scroll_to_index(node: &GlobalRef, index: usize) {
     });
 }
 
-/// Current scroll offset in density-independent units — the same space
-/// `RustScrollListener` reports and the same space web/iOS/macOS use.
-/// Density comes from the view's own display (`density_of`), matching
-/// `AndroidScrollViewOps::scroll_to`.
+/// Current scroll offset in density-independent units: the same space
+/// `RustScrollListener` reports and web/iOS/macOS use. Summed from the rows'
+/// sizes (`exact_offset`), not `computeVerticalScrollOffset`, whose
+/// average-row estimate is wrong once rows differ in size. The cross axis
+/// does not scroll and reads 0.
 pub(crate) fn scroll_offset(node: &GlobalRef) -> (f32, f32) {
-    with_env(|env| {
-        let view = node.as_obj();
-        let d = crate::imp::density_of(env, &view).unwrap_or(1.0);
-        let x = env
-            .call_method(&view, "computeHorizontalScrollOffset", "()I", &[])
-            .and_then(|v| v.i())
-            .unwrap_or(0) as f32;
-        let y = env
-            .call_method(&view, "computeVerticalScrollOffset", "()I", &[])
-            .and_then(|v| v.i())
-            .unwrap_or(0) as f32;
-        // Not below 0: an end-anchored list's short content is shifted down
-        // by its pad, which the toolkit's estimate reads as a negative
-        // offset; the pad is not scroll range.
-        ((x / d).max(0.0), (y / d).max(0.0))
-    })
+    let Some(ptr) = list_ptr(node) else { return (0.0, 0.0) };
+    let horizontal = is_horizontal(node);
+    let main = with_env(|env| exact_offset(env, node.as_obj(), ptr)).unwrap_or(0.0);
+    if horizontal { (main, 0.0) } else { (0.0, main) }
 }
 
-/// Scroll to an absolute offset. RecyclerView deliberately does NOT
-/// support `View.scrollTo` (it throws / corrupts its own layout
-/// bookkeeping) — the supported form is the relative `scrollBy`, so
-/// the delta is computed against the current offset. That's why this
-/// reads the offset first instead of assuming a starting position.
+/// Scroll to an absolute offset along the list's axis (the other coordinate
+/// is ignored: a list does not scroll across).
+///
+/// Laid out, the list scrolls by the exact distance with `scrollBy`, which
+/// lays out the rows it brings in at once, so a read right after sees the new
+/// offset. A measured list's rows can turn out another size than their
+/// estimate as they arrive, which moves the target in the content; the loop
+/// scrolls again by what is left, until it is there or the list stops (its
+/// end). Before the first layout there is nothing to scroll by, and
+/// `scrollToPositionWithOffset` places the row holding `y` for that layout.
+/// (`View.scrollTo` is not supported by `RecyclerView`.)
 pub(crate) fn scroll_to(node: &GlobalRef, x: f32, y: f32) {
-    let (cur_x, cur_y) = scroll_offset(node);
+    let Some(ptr) = list_ptr(node) else { return };
+    let horizontal = is_horizontal(node);
+    let target = if horizontal { x } else { y };
     with_env(|env| {
         let view = node.as_obj();
         let d = crate::imp::density_of(env, &view).unwrap_or(1.0);
-        let dx = ((x - cur_x) * d).round() as i32;
-        let dy = ((y - cur_y) * d).round() as i32;
-        if dx == 0 && dy == 0 {
+        let Some(mut current) = exact_offset(env, view, ptr) else {
+            let lanes = first_lanes(env, view);
+            if let Some((index, leading)) = locate(ptr, lanes, target) {
+                let lm = env
+                    .call_method(view, "getLayoutManager", "()Landroidx/recyclerview/widget/RecyclerView$LayoutManager;", &[])
+                    .and_then(|v| v.l())
+                    .expect("a list's layout manager");
+                env.call_method(
+                    &lm,
+                    "scrollToPositionWithOffset",
+                    "(II)V",
+                    &[JValue::Int(index as i32), JValue::Int((leading * d).round() as i32)],
+                )
+                .expect("scrollToPositionWithOffset");
+            }
             return;
+        };
+        // Within half a device pixel is there.
+        for _ in 0..MAX_SCROLL_STEPS {
+            let px = ((target - current) * d).round() as i32;
+            if px == 0 {
+                break;
+            }
+            let (dx, dy) = if horizontal { (px, 0) } else { (0, px) };
+            env.call_method(view, "scrollBy", "(II)V", &[JValue::Int(dx), JValue::Int(dy)]).expect("scrollBy");
+            let Some(now) = exact_offset(env, view, ptr) else { break };
+            if (now - current).abs() * d < 0.5 {
+                // It did not move: the list's end (or start).
+                break;
+            }
+            current = now;
         }
-        let _ = env.call_method(
-            &view,
-            "scrollBy",
-            "(II)V",
-            &[JValue::Int(dx), JValue::Int(dy)],
-        );
     });
 }
 
+/// `scroll_to`'s corrections for rows that measured differently than their
+/// estimate. Each step brings the remaining rows' sizes in, so the second
+/// one usually lands; the bound keeps a list whose rows keep changing from
+/// spinning.
+const MAX_SCROLL_STEPS: usize = 4;
+
+/// The callbacks pointer of the list `node`, if it is a live list.
+fn list_ptr(node: &GlobalRef) -> Option<jlong> {
+    LIST_CALLBACKS.with(|l| l.borrow().get(&AndroidBackend::node_key_of(node)).copied())
+}
+
+/// Whether the list scrolls horizontally, from its layout manager.
+fn is_horizontal(node: &GlobalRef) -> bool {
+    with_env(|env| {
+        let lm = env
+            .call_method(node.as_obj(), "getLayoutManager", "()Landroidx/recyclerview/widget/RecyclerView$LayoutManager;", &[])
+            .and_then(|v| v.l())
+            .expect("a list's layout manager");
+        env.call_method(&lm, "canScrollHorizontally", "()Z", &[]).and_then(|v| v.z()).unwrap_or(false)
+    })
+}
+
+/// The live span count of the list's layout manager (1 for a list).
+fn first_lanes(env: &mut jni::JNIEnv, rv: &jni::objects::JObject) -> usize {
+    let class = env.find_class("io/idealyst/runtime/RustListPosition").expect("RustListPosition class");
+    env.call_static_method(class, "lanes", "(Landroidx/recyclerview/widget/RecyclerView;)I", &[JValue::Object(rv)])
+        .and_then(|v| v.i())
+        .expect("RustListPosition.lanes")
+        .max(1) as usize
+}
+
 pub(crate) fn data_changed(node: &GlobalRef) {
+    if let Some(ptr) = list_ptr(node) {
+        invalidate_offsets(ptr);
+    }
     // Fetch the RecyclerView's adapter and tell it the data changed.
     // The adapter computes a key diff against its last snapshot and
     // dispatches granular updates so surviving items don't rebind.

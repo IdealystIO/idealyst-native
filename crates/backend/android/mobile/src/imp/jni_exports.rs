@@ -1124,7 +1124,8 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustListAdapter_nativeSet
     let _ = with_callbacks(ptr, |cbs| {
         // A known size is the author's; a report must not override it.
         if cbs.measure_sizes {
-            (cbs.set_measured_size)(scope_id as u64, size)
+            (cbs.set_measured_size)(scope_id as u64, size);
+            crate::imp::primitives::virtualizer::invalidate_offsets(ptr);
         }
     });
 }
@@ -1349,17 +1350,20 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustEndReachListener_nati
 /// declaring class, so the symbol must match the Kotlin class that
 /// declares `external fun nativeOnScroll`.
 ///
-/// `x`/`y` arrive already converted to density-independent units by
-/// the Kotlin side, so they land in the framework in the same space as
-/// web CSS pixels and UIKit points.
+/// The offset is summed from the rows' sizes in dp
+/// (`virtualizer::exact_offset_of`), the same space as web CSS pixels and
+/// UIKit points and the same value the handle's `scroll_offset` reads; the
+/// cross axis reads 0.
 #[no_mangle]
 pub unsafe extern "system" fn Java_io_idealyst_runtime_RustScrollListener_nativeOnScroll(
     _env: JNIEnv,
     _this: JObject,
     ptr: jlong,
-    x: f32,
-    y: f32,
+    list: JObject,
+    horizontal: jni::sys::jboolean,
 ) {
+    let Some(main) = crate::imp::primitives::virtualizer::exact_offset_of(&list, ptr) else { return };
+    let (x, y) = if horizontal != 0 { (main, 0.0) } else { (0.0, main) };
     let _ = with_callbacks(ptr, |cbs| {
         if let Some(on_scroll) = cbs.on_scroll.as_ref() {
             on_scroll(x, y);

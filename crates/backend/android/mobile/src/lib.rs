@@ -229,6 +229,11 @@ mod scroll_axis_policy;
 /// host.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod list_anchor_policy;
+/// A list's exact scroll offset from its rows' sizes, not the toolkit's
+/// average-based estimate; see the module. Un-gated so the tests run on the
+/// host.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod list_offset_policy;
 /// The device-pixel arithmetic of `on_end_reached`; see the module. Un-gated
 /// so the regression tests run on the host.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
