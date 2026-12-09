@@ -1,0 +1,702 @@
+//! The Android glue: the JNI natives of `io.idealyst.gpu.RustGpuView`,
+//! the wgpu device and surface, and the frame loop.
+//!
+//! Everything runs on the main thread except [`request_frame`], the
+//! engine's redraw hook, which may run anywhere: it marks the scene
+//! dirty and asks the view for a `Choreographer` frame through JNI.
+
+use std::cell::RefCell;
+use std::mem::ManuallyDrop;
+use std::ptr::NonNull;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+
+use host_phone_policy::frame_policy::{FramePacer, Tick};
+use host_phone_policy::key_input_policy;
+use host_phone_policy::touch_ids_policy::TouchIds;
+use host_phone_policy::viewport_policy::{self, Viewport};
+use jni::objects::{GlobalRef, JFloatArray, JIntArray, JObject, JString, JValue};
+use jni::sys::{jboolean, jfloat, jint, JNI_FALSE, JNI_TRUE};
+use jni::JNIEnv;
+use raw_window_handle::{
+    AndroidDisplayHandle, AndroidNdkWindowHandle, RawDisplayHandle, RawWindowHandle,
+};
+use render_api::{KeyEvent, PointerButton, PointerEvent};
+use render_wgpu::newcore::{NewCoreApp, SceneElement, SceneRegistry};
+use render_wgpu::{install_redraw_hook, Host, Painter, Renderer, WgpuBackend};
+use runtime_shared::app_state::{report, AppStateChange, PointerKind};
+
+use crate::motion_policy::{self, Phase};
+use crate::{ime_policy, insets_policy};
+
+const VIEW_CLASS: &str = "io/idealyst/gpu/RustGpuView";
+
+/// The scene asked for a paint since the last drawn frame.
+static DIRTY: AtomicBool = AtomicBool::new(true);
+/// A `Choreographer` frame is posted, or the loop is about to post one.
+/// Lets the redraw hook skip the JNI call while frames are running.
+static FRAMES_RUNNING: AtomicBool = AtomicBool::new(false);
+/// The view, for [`request_frame`] on any thread.
+static VIEW: Mutex<Option<GlobalRef>> = Mutex::new(None);
+
+thread_local! {
+    static SHELL: RefCell<Option<Shell>> = const { RefCell::new(None) };
+}
+
+type MountFn = Box<dyn FnOnce(Rc<RefCell<WgpuBackend>>) -> NewCoreApp>;
+
+/// What outlives a surface: Android destroys the surface whenever the
+/// app leaves the screen, and the device, its renderer (glyph atlas,
+/// pipelines) and the app keep going.
+struct Gpu {
+    instance: wgpu::Instance,
+    adapter: wgpu::Adapter,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    renderer: Renderer,
+    format: wgpu::TextureFormat,
+}
+
+/// One `Surface` from `surfaceChanged` until `surfaceDestroyed`.
+struct Target {
+    surface: ManuallyDrop<wgpu::Surface<'static>>,
+    config: wgpu::SurfaceConfiguration,
+    window: NonNull<ndk_sys::ANativeWindow>,
+}
+
+impl Drop for Target {
+    fn drop(&mut self) {
+        // The wgpu surface draws into the window: drop it before giving
+        // back the reference `ANativeWindow_fromSurface` took.
+        unsafe {
+            ManuallyDrop::drop(&mut self.surface);
+            ndk_sys::ANativeWindow_release(self.window.as_ptr());
+        }
+    }
+}
+
+struct Shell {
+    /// Declared first so the app unmounts while the host and GPU it
+    /// draws through are still alive.
+    app: Option<NewCoreApp>,
+    view: GlobalRef,
+    host: Host,
+    target: Option<Target>,
+    gpu: Option<Gpu>,
+    viewport: Option<Viewport>,
+    /// The app's build, run when the surface first has a size.
+    mount: Option<MountFn>,
+    touches: TouchIds,
+    pacer: FramePacer,
+    /// False while the window is not visible.
+    visible: bool,
+    /// The soft keyboard is up.
+    keyboard_up: bool,
+    /// The last safe area pushed, logical px (left, top, right, bottom).
+    safe_area: insets_policy::Edges<f32>,
+}
+
+/// The running GPU app. Keep it for the activity's lifetime;
+/// [`GpuApp::stop`] unmounts the app and removes the view (the wrapper's
+/// `detach`).
+pub struct GpuApp {
+    _not_send: std::marker::PhantomData<*const ()>,
+}
+
+impl GpuApp {
+    /// Unmount the app, drop the surface and remove the view.
+    pub fn stop(self, env: &mut JNIEnv) {
+        let shell = SHELL.with(|s| s.borrow_mut().take());
+        let Some(mut shell) = shell else { return };
+        *VIEW.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        if shell.keyboard_up {
+            let _ = env.call_method(shell.view.as_obj(), "setKeyboardShown", "(Z)V", &[JValue::Bool(JNI_FALSE)]);
+        }
+        if let Some(app) = shell.app.take() {
+            app.stop();
+        }
+        shell.target = None;
+        let parent = env
+            .call_method(shell.view.as_obj(), "getParent", "()Landroid/view/ViewParent;", &[])
+            .and_then(|p| p.l());
+        if let Ok(parent) = parent {
+            if !parent.is_null() {
+                let _ = env.call_method(
+                    &parent,
+                    "removeView",
+                    "(Landroid/view/View;)V",
+                    &[JValue::Object(shell.view.as_obj())],
+                );
+            }
+        }
+        clear_exception(env);
+    }
+}
+
+/// Run `build`'s app full screen in `root`, drawn by `render-wgpu` with
+/// `skin` (normally `NativeSkin::new(Platform::Android)`).
+///
+/// `context` is the activity, `root` the `ViewGroup` the wrapper's
+/// activity set as its content. `register` runs after the builtin
+/// primitives are registered, the seam for apps and SDKs to add scene
+/// payload handlers. The app mounts when the view's surface first has a
+/// size, so its first build sees the real viewport and safe area.
+///
+/// Call on the main thread, from the JNI `attach` the activity calls
+/// (the `RustGpuView` class is found through that call's class loader).
+pub fn attach<R, B>(
+    env: &mut JNIEnv,
+    context: &JObject,
+    root: &JObject,
+    skin: Rc<dyn Painter>,
+    register: R,
+    build: B,
+) -> GpuApp
+where
+    R: FnOnce(&mut SceneRegistry<WgpuBackend>) + 'static,
+    B: FnOnce() -> SceneElement + 'static,
+{
+    // The flush driver rides `schedule_microtask`, so the scheduler
+    // exists before anything mounts. Idempotent.
+    backend_android::install_scheduler();
+    install_redraw_hook(Box::new(request_frame));
+
+    let view = env
+        .new_object(VIEW_CLASS, "(Landroid/content/Context;)V", &[JValue::Object(context)])
+        .expect("host-android-gpu: construct io.idealyst.gpu.RustGpuView (is the crate's runtime/kotlin in the APK?)");
+    // `ViewGroup.addView(child, width, height)` with MATCH_PARENT (-1).
+    env.call_method(
+        root,
+        "addView",
+        "(Landroid/view/View;II)V",
+        &[JValue::Object(&view), JValue::Int(-1), JValue::Int(-1)],
+    )
+    .expect("host-android-gpu: add the GPU view to the root");
+    let view = env.new_global_ref(&view).expect("host-android-gpu: global ref to the view");
+    *VIEW.lock().unwrap_or_else(|e| e.into_inner()) = Some(view.clone());
+
+    let host = Host::new(skin, runtime_shared::ColorScheme::Light);
+    let mount: MountFn = Box::new(move |backend| {
+        // The process ends with the app: leave the worlds in the
+        // thread-locals rather than tearing them down in TLS
+        // destructors, where a cleanup can abort.
+        runtime_world::leave_worlds_at_thread_end();
+        render_wgpu::newcore::start(backend, register, build)
+    });
+
+    SHELL.with(|s| {
+        *s.borrow_mut() = Some(Shell {
+            app: None,
+            view,
+            host,
+            target: None,
+            gpu: None,
+            viewport: None,
+            mount: Some(mount),
+            touches: TouchIds::new(),
+            pacer: FramePacer::default(),
+            visible: true,
+            keyboard_up: false,
+            safe_area: (0.0, 0.0, 0.0, 0.0),
+        })
+    });
+    GpuApp { _not_send: std::marker::PhantomData }
+}
+
+// ---------------------------------------------------------------------------
+// Natives of io.idealyst.gpu.RustGpuView
+// ---------------------------------------------------------------------------
+
+#[no_mangle]
+pub extern "system" fn Java_io_idealyst_gpu_RustGpuView_nativeSurfaceChanged<'l>(
+    env: JNIEnv<'l>,
+    _this: JObject<'l>,
+    surface: JObject<'l>,
+    width: jint,
+    height: jint,
+    density: jfloat,
+) {
+    let scale = if density.is_finite() && density > 0.0 { density as f64 } else { 1.0 };
+    let bounds = (width as f64 / scale, height as f64 / scale);
+    let Some(next) = viewport_policy::viewport(bounds, scale) else { return };
+    // SAFETY: `surface` is the live `android.view.Surface` the callback
+    // was given; the window reference this takes is released by
+    // `Target::drop`.
+    let window = unsafe { ndk_sys::ANativeWindow_fromSurface(env.get_raw().cast(), surface.as_raw().cast()) };
+    let Some(window) = NonNull::new(window) else {
+        log::error!("host-android-gpu: ANativeWindow_fromSurface returned null");
+        return;
+    };
+
+    let mount = SHELL.with(|s| {
+        let mut slot = s.borrow_mut();
+        let shell = slot.as_mut()?;
+        let same_window = shell.target.as_ref().is_some_and(|t| t.window == window);
+        if same_window {
+            // A resize of the surface we already draw to: give back the
+            // extra reference and reconfigure.
+            unsafe { ndk_sys::ANativeWindow_release(window.as_ptr()) };
+        } else {
+            shell.target = None;
+            match create_target(&mut shell.gpu, window, next.physical) {
+                Ok(target) => shell.target = Some(target),
+                Err(e) => {
+                    log::error!("host-android-gpu: wgpu init failed: {e}");
+                    return None;
+                }
+            }
+        }
+        let resized = viewport_policy::changed(shell.viewport, next);
+        if let (Some(target), Some(gpu)) = (shell.target.as_mut(), shell.gpu.as_ref()) {
+            if resized || !same_window {
+                target.config.width = next.physical.0;
+                target.config.height = next.physical.1;
+                target.surface.configure(&gpu.device, &target.config);
+            }
+        }
+        if resized {
+            shell.viewport = Some(next);
+            // The first build classifies its breakpoint from this TLS
+            // seed (the live viewport sink is installed by `start`);
+            // later changes reach the app through `Host::set_viewport`.
+            runtime_shared::set_viewport_size(runtime_shared::ViewportSize {
+                width: next.logical.0,
+                height: next.logical.1,
+            });
+            shell.host.set_viewport(next.logical.0, next.logical.1);
+        }
+        let mount = shell.mount.take()?;
+        Some((mount, shell.host.backend().clone(), shell.safe_area))
+    });
+    if let Some((mount, backend, safe_area)) = mount {
+        push_safe_area(safe_area);
+        let app = mount(backend);
+        report(AppStateChange::PrimaryPointer(PointerKind::Coarse));
+        report(AppStateChange::Focused(true));
+        render_wgpu::newcore::schedule_flush();
+        with_shell(|shell| shell.app = Some(app));
+    }
+    // Draw the new size now, inside the surface callback, so the first
+    // frame after a resize or a return to the screen is never stale.
+    DIRTY.store(true, Ordering::SeqCst);
+    draw_now();
+    request_frame();
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_idealyst_gpu_RustGpuView_nativeSurfaceDestroyed<'l>(
+    _env: JNIEnv<'l>,
+    _this: JObject<'l>,
+) {
+    // The window goes away when this returns: stop drawing into it.
+    with_shell(|shell| shell.target = None);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_idealyst_gpu_RustGpuView_nativeFrame<'l>(
+    _env: JNIEnv<'l>,
+    _this: JObject<'l>,
+) -> jboolean {
+    let keep_going = draw_now();
+    sync_keyboard();
+    if keep_going {
+        return JNI_TRUE;
+    }
+    FRAMES_RUNNING.store(false, Ordering::SeqCst);
+    // A request that raced the stop saw frames still running and did
+    // not post; keep going for it.
+    if DIRTY.load(Ordering::SeqCst) && !FRAMES_RUNNING.swap(true, Ordering::SeqCst) {
+        return JNI_TRUE;
+    }
+    JNI_FALSE
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_idealyst_gpu_RustGpuView_nativeTouch<'l>(
+    env: JNIEnv<'l>,
+    _this: JObject<'l>,
+    action: jint,
+    action_index: jint,
+    ids: JIntArray<'l>,
+    xs: JFloatArray<'l>,
+    ys: JFloatArray<'l>,
+    density: jfloat,
+) {
+    let Some(pointers) = read_pointers(&env, &ids, &xs, &ys) else { return };
+    let changes = motion_policy::changes(action, action_index, &pointers, density);
+    with_shell(|shell| {
+        for c in changes {
+            let key = c.pointer as usize;
+            let id = match c.phase {
+                Phase::Began => Some(shell.touches.begin(key)),
+                Phase::Moved => shell.touches.get(key),
+                Phase::Ended | Phase::Cancelled => shell.touches.end(key),
+            };
+            let Some(id) = id else { continue };
+            let ev = PointerEvent { id, button: PointerButton::Primary, position: c.position };
+            match c.phase {
+                Phase::Began => shell.host.pointer_down(ev),
+                Phase::Moved => shell.host.pointer_move(ev),
+                Phase::Ended => shell.host.pointer_up(ev),
+                Phase::Cancelled => shell.host.pointer_cancel(),
+            }
+        }
+    });
+    request_frame();
+    // A tap may have focused or blurred a text input.
+    sync_keyboard();
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_idealyst_gpu_RustGpuView_nativeCommitText<'l>(
+    mut env: JNIEnv<'l>,
+    _this: JObject<'l>,
+    text: JString<'l>,
+) -> jboolean {
+    let Ok(text) = env.get_string(&text).map(String::from) else { return JNI_FALSE };
+    to_jboolean(send_keys(key_input_policy::insert_text(&text)))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_idealyst_gpu_RustGpuView_nativeDeleteSurrounding<'l>(
+    _env: JNIEnv<'l>,
+    _this: JObject<'l>,
+    before: jint,
+    after: jint,
+) {
+    send_keys(ime_policy::delete_surrounding(before, after));
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_idealyst_gpu_RustGpuView_nativeKeyCode<'l>(
+    _env: JNIEnv<'l>,
+    _this: JObject<'l>,
+    key_code: jint,
+) -> jboolean {
+    match ime_policy::key_code(key_code) {
+        Some(events) => to_jboolean(send_keys(events)),
+        None => JNI_FALSE,
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_idealyst_gpu_RustGpuView_nativeInsets<'l>(
+    _env: JNIEnv<'l>,
+    _this: JObject<'l>,
+    left: jint,
+    top: jint,
+    right: jint,
+    bottom: jint,
+    view_x: jint,
+    view_y: jint,
+    view_width: jint,
+    view_height: jint,
+    window_width: jint,
+    window_height: jint,
+    density: jfloat,
+) {
+    let next = insets_policy::safe_area(
+        (left, top, right, bottom),
+        (view_x, view_y, view_width, view_height),
+        (window_width, window_height),
+        density,
+    );
+    let mounted = with_shell(|shell| {
+        let changed = shell.safe_area != next;
+        shell.safe_area = next;
+        changed && shell.app.is_some()
+    });
+    // Before the mount the value waits in the shell and is pushed
+    // with the first build.
+    if mounted == Some(true) {
+        push_safe_area(next);
+        request_frame();
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_idealyst_gpu_RustGpuView_nativeVisible<'l>(
+    _env: JNIEnv<'l>,
+    _this: JObject<'l>,
+    visible: jboolean,
+) {
+    let visible = visible != JNI_FALSE;
+    let changed = with_shell(|shell| {
+        if shell.visible == visible {
+            return false;
+        }
+        shell.visible = visible;
+        if visible {
+            shell.pacer.reset();
+        } else if !shell.touches.clear().is_empty() {
+            // Android cancels the gesture of a window that goes away
+            // without always delivering ACTION_CANCEL to it.
+            shell.host.pointer_cancel();
+        }
+        shell.host.app_visibility(visible);
+        true
+    });
+    if changed == Some(true) {
+        report(AppStateChange::Visible(visible));
+        if visible {
+            request_frame();
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_idealyst_gpu_RustGpuView_nativeFocus<'l>(
+    _env: JNIEnv<'l>,
+    _this: JObject<'l>,
+    focused: jboolean,
+) {
+    let focused = focused != JNI_FALSE;
+    with_shell(|shell| {
+        if focused {
+            shell.host.focus_gained();
+        } else {
+            shell.host.pointer_cancel();
+            shell.host.focus_lost();
+        }
+    });
+    report(AppStateChange::Focused(focused));
+}
+
+// ---------------------------------------------------------------------------
+// Input helpers
+// ---------------------------------------------------------------------------
+
+fn read_pointers(
+    env: &JNIEnv,
+    ids: &JIntArray,
+    xs: &JFloatArray,
+    ys: &JFloatArray,
+) -> Option<Vec<(i32, f32, f32)>> {
+    let n = env.get_array_length(ids).ok()? as usize;
+    let mut id_buf = vec![0; n];
+    let mut x_buf = vec![0.0; n];
+    let mut y_buf = vec![0.0; n];
+    env.get_int_array_region(ids, 0, &mut id_buf).ok()?;
+    env.get_float_array_region(xs, 0, &mut x_buf).ok()?;
+    env.get_float_array_region(ys, 0, &mut y_buf).ok()?;
+    Some((0..n).map(|i| (id_buf[i], x_buf[i], y_buf[i])).collect())
+}
+
+/// Feed key events to the host; true when the host took the press.
+fn send_keys(events: Vec<KeyEvent>) -> bool {
+    let handled = with_shell(|shell| {
+        let mut handled = false;
+        for ev in &events {
+            let took = shell.host.key(ev);
+            if ev.pressed {
+                handled |= took;
+            }
+        }
+        handled
+    })
+    .unwrap_or(false);
+    request_frame();
+    sync_keyboard();
+    handled
+}
+
+fn to_jboolean(b: bool) -> jboolean {
+    if b { JNI_TRUE } else { JNI_FALSE }
+}
+
+/// Report the safe area to the mounted world's source
+/// (`runtime_vocabulary::safe_area`), which every `safe_area` container
+/// re-applies from, and to `runtime_shared`'s signal, which the wgpu
+/// backend's padding reads; the push runs outside `World::enter`, so a
+/// flush commits it.
+fn push_safe_area((left, top, right, bottom): insets_policy::Edges<f32>) {
+    let insets = runtime_shared::EdgeInsets { top, right, bottom, left };
+    runtime_shared::set_safe_area_insets(insets);
+    runtime_vocabulary::safe_area::push(insets);
+    render_wgpu::newcore::schedule_flush();
+}
+
+/// Raise the soft keyboard while a text input has focus, and lower it
+/// when it loses focus. The JNI call runs outside the shell borrow:
+/// `showSoftInput` can call back into the view synchronously.
+fn sync_keyboard() {
+    let change = with_shell(|shell| {
+        let want = shell.visible && shell.host.focused_input_layout().is_some();
+        (want != shell.keyboard_up).then(|| {
+            shell.keyboard_up = want;
+            (shell.view.clone(), want)
+        })
+    })
+    .flatten();
+    if let Some((view, shown)) = change {
+        backend_android::with_jni_env(|env| {
+            let _ = env.call_method(view.as_obj(), "setKeyboardShown", "(Z)V", &[JValue::Bool(to_jboolean(shown))]);
+            clear_exception(env);
+        });
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Frames
+// ---------------------------------------------------------------------------
+
+/// The engine's redraw hook (any thread): mark dirty and make sure a
+/// `Choreographer` frame is coming.
+fn request_frame() {
+    DIRTY.store(true, Ordering::SeqCst);
+    if FRAMES_RUNNING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let view = VIEW.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    match view {
+        Some(view) => backend_android::with_jni_env(|env| {
+            let _ = env.call_method(view.as_obj(), "requestFrame", "()V", &[]);
+            clear_exception(env);
+        }),
+        None => FRAMES_RUNNING.store(false, Ordering::SeqCst),
+    }
+}
+
+/// Draw if the pacer says so; returns whether frames should continue.
+fn draw_now() -> bool {
+    let tick = with_shell(|shell| {
+        let tick = shell.pacer.tick(shell.visible, DIRTY.swap(false, Ordering::SeqCst));
+        if tick == Tick::Draw {
+            let animating = draw_frame(shell);
+            shell.pacer.drew(animating);
+        }
+        tick
+    });
+    matches!(tick, Some(Tick::Draw | Tick::Skip))
+}
+
+/// Draw one frame; returns whether animations are still in flight.
+fn draw_frame(shell: &mut Shell) -> bool {
+    let (Some(target), Some(gpu), Some(vp)) = (shell.target.as_mut(), shell.gpu.as_mut(), shell.viewport)
+    else {
+        return false;
+    };
+    let tex = match target.surface.get_current_texture() {
+        wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
+        wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+            target.surface.configure(&gpu.device, &target.config);
+            DIRTY.store(true, Ordering::SeqCst);
+            return true;
+        }
+        wgpu::CurrentSurfaceTexture::Timeout
+        | wgpu::CurrentSurfaceTexture::Occluded
+        | wgpu::CurrentSurfaceTexture::Validation => return false,
+    };
+    let view = tex.texture.create_view(&wgpu::TextureViewDescriptor::default());
+    gpu.renderer.render(
+        &shell.host,
+        &gpu.device,
+        &gpu.queue,
+        &view,
+        vp.logical,
+        (0.0, 0.0, vp.physical.0 as f32, vp.physical.1 as f32),
+    );
+    tex.present();
+    shell.host.tick()
+}
+
+/// A surface for `window`, creating the device on first use.
+fn create_target(
+    gpu: &mut Option<Gpu>,
+    window: NonNull<ndk_sys::ANativeWindow>,
+    physical: (u32, u32),
+) -> Result<Target, String> {
+    let instance = match gpu {
+        Some(g) => g.instance.clone(),
+        None => wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::VULKAN,
+            flags: wgpu::InstanceFlags::empty(),
+            memory_budget_thresholds: Default::default(),
+            backend_options: wgpu::BackendOptions::default(),
+            display: None,
+        }),
+    };
+    let handle = wgpu::SurfaceTargetUnsafe::RawHandle {
+        raw_display_handle: Some(RawDisplayHandle::Android(AndroidDisplayHandle::new())),
+        raw_window_handle: RawWindowHandle::AndroidNdk(AndroidNdkWindowHandle::new(window.cast())),
+    };
+    // SAFETY: `Target` holds a reference on the window and drops the
+    // surface before releasing it.
+    let surface = match unsafe { instance.create_surface_unsafe(handle) } {
+        Ok(s) => s,
+        Err(e) => {
+            unsafe { ndk_sys::ANativeWindow_release(window.as_ptr()) };
+            return Err(format!("create_surface: {e}"));
+        }
+    };
+    // On an error the surface goes first, then the window reference
+    // (as `Target::drop` does).
+    let fail = |surface: wgpu::Surface<'static>, e: String| {
+        drop(surface);
+        unsafe { ndk_sys::ANativeWindow_release(window.as_ptr()) };
+        Err(e)
+    };
+    if gpu.is_none() {
+        let built = (|| {
+            let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                compatible_surface: Some(&surface),
+                force_fallback_adapter: false,
+            }))
+            .map_err(|e| format!("no Vulkan adapter: {e}"))?;
+            // Exactly the adapter's limits: the emulator advertises some
+            // below `downlevel_defaults`, and the renderer needs nothing
+            // past what every adapter has.
+            let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+                label: Some("host-android-gpu"),
+                required_features: wgpu::Features::empty(),
+                required_limits: adapter.limits(),
+                memory_hints: wgpu::MemoryHints::default(),
+                experimental_features: wgpu::ExperimentalFeatures::default(),
+                trace: wgpu::Trace::Off,
+            }))
+            .map_err(|e| format!("request_device: {e}"))?;
+            let caps = surface.get_capabilities(&adapter);
+            // Non-sRGB: the renderer writes sRGB numbers as-is.
+            let format = render_wgpu::target_format(&caps.formats)
+                .or_else(|| caps.formats.first().copied())
+                .ok_or("the surface supports no format")?;
+            let renderer = Renderer::new(&device, &queue, format);
+            Ok::<_, String>(Gpu { instance: instance.clone(), adapter, device, queue, renderer, format })
+        })();
+        match built {
+            Ok(g) => *gpu = Some(g),
+            Err(e) => return fail(surface, e),
+        }
+    }
+    let g = gpu.as_ref().expect("device created above");
+    // The surface's own default config for this adapter: the emulator
+    // is fussy about format and alpha-mode pairs. Then the renderer's
+    // format and vsync.
+    let Some(mut config) = surface.get_default_config(&g.adapter, physical.0, physical.1) else {
+        return fail(surface, "the surface is not supported by the adapter".into());
+    };
+    config.format = g.format;
+    config.usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
+    config.present_mode = wgpu::PresentMode::Fifo;
+    surface.configure(&g.device, &config);
+    Ok(Target { surface: ManuallyDrop::new(surface), config, window })
+}
+
+/// A Java exception left pending makes every later JNI call fail; log
+/// and clear it.
+fn clear_exception(env: &mut JNIEnv) {
+    if env.exception_check().unwrap_or(false) {
+        let _ = env.exception_describe();
+        let _ = env.exception_clear();
+    }
+}
+
+/// Run `f` on the shell, if one is attached and not already borrowed.
+fn with_shell<T>(f: impl FnOnce(&mut Shell) -> T) -> Option<T> {
+    SHELL.with(|s| {
+        let mut slot = s.try_borrow_mut().ok()?;
+        slot.as_mut().map(f)
+    })
+}

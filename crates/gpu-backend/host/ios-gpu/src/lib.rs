@@ -33,10 +33,7 @@
 
 #![allow(clippy::new_without_default)]
 
-pub mod frame_policy;
-pub mod key_input_policy;
-pub mod touch_ids_policy;
-pub mod viewport_policy;
+pub use host_phone_policy::{frame_policy, key_input_policy, touch_ids_policy, viewport_policy};
 
 #[cfg(target_os = "ios")]
 mod ios;

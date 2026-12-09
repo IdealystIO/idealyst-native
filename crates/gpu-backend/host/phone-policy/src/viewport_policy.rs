@@ -1,24 +1,23 @@
-//! The GPU view's geometry: from UIKit's bounds (points) and scale to
-//! the wgpu surface size (physical px) and the app's logical viewport.
+//! The GPU view's geometry: from its bounds in logical px and its scale
+//! to the wgpu surface size (physical px) and the app's logical viewport.
 //!
-//! UIKit reports bounds and touch locations in points, and the engine
-//! lays out and hit-tests in logical CSS px. They are the same unit, so
-//! the logical viewport is the bounds and touches need no conversion.
-//! The surface is bounds × `contentScaleFactor`, rounded, so the render
-//! covers every device pixel.
+//! The engine lays out and hit-tests in logical CSS px. UIKit's points
+//! are that unit already; Android reports physical px, which the shell
+//! divides by the display density first. The surface is bounds × scale,
+//! rounded, so the render covers every device pixel.
 
 /// What a layout pass resolves to.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Viewport {
     /// The wgpu surface size in physical pixels.
     pub physical: (u32, u32),
-    /// The app's viewport in logical px (points).
+    /// The app's viewport in logical px.
     pub logical: (f32, f32),
     /// Physical pixels per logical px.
     pub scale: f32,
 }
 
-/// The viewport for `bounds` (points) at `scale`, or `None` while the
+/// The viewport for `bounds` (logical px) at `scale`, or `None` while the
 /// view has no area yet. UIKit lays a view out at zero size before its
 /// first real frame; configuring a surface at 0×0 is a wgpu validation
 /// error, and mounting at a 0-wide viewport classifies the first build

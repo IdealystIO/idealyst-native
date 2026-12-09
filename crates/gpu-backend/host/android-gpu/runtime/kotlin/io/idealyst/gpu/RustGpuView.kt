@@ -1,0 +1,240 @@
+package io.idealyst.gpu
+
+import android.content.Context
+import android.os.Build
+import android.os.Looper
+import android.text.InputType
+import android.view.Choreographer
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.view.View
+import android.view.WindowInsets
+import android.view.inputmethod.BaseInputConnection
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputMethodManager
+
+/**
+ * The full-screen view of `host-android-gpu`: a `SurfaceView` the wgpu
+ * renderer draws into, and the JVM half of the shell. It owns nothing
+ * but the Android plumbing; every decision is made in Rust.
+ *
+ * - Surface lifecycle (`SurfaceHolder.Callback`) → create, resize or
+ *   drop the wgpu surface.
+ * - `Choreographer` frames, posted only while the Rust side asks for
+ *   them (`requestFrame`; `nativeFrame` returns whether to keep going),
+ *   so an idle app draws nothing.
+ * - Touches → `nativeTouch` with every pointer of the event, in px.
+ * - The soft keyboard: this view is the text editor the IME connects
+ *   to; `setKeyboardShown` raises and lowers it as Rust's focused input
+ *   changes. A hardware keyboard arrives through `onKeyDown`.
+ * - The window's system-bar and cutout insets → `nativeInsets`, with
+ *   the view's rect in the window, so Rust can work out the safe area.
+ * - Window visibility and focus → app visible / focused.
+ *
+ * One instance per process; the Rust side keeps its state in a
+ * main-thread slot, so the natives carry no handle.
+ */
+class RustGpuView(context: Context) : SurfaceView(context), SurfaceHolder.Callback,
+    Choreographer.FrameCallback {
+
+    private var framePosted = false
+
+    init {
+        holder.addCallback(this)
+        isFocusable = true
+        isFocusableInTouchMode = true
+    }
+
+    private val density: Float
+        get() = resources.displayMetrics.density
+
+    // ---- surface ----------------------------------------------------
+
+    override fun surfaceCreated(holder: SurfaceHolder) {
+        // `surfaceChanged` always follows with the size; the surface is
+        // created there.
+    }
+
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+        reportInsets()
+        nativeSurfaceChanged(holder.surface, width, height, density)
+    }
+
+    override fun surfaceDestroyed(holder: SurfaceHolder) {
+        nativeSurfaceDestroyed()
+    }
+
+    // ---- frames -----------------------------------------------------
+
+    /** Ask for a frame. Safe from any thread. */
+    fun requestFrame() {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            postFrame()
+        } else {
+            post { postFrame() }
+        }
+    }
+
+    private fun postFrame() {
+        if (!framePosted) {
+            framePosted = true
+            Choreographer.getInstance().postFrameCallback(this)
+        }
+    }
+
+    override fun doFrame(frameTimeNanos: Long) {
+        framePosted = false
+        if (nativeFrame()) {
+            postFrame()
+        }
+    }
+
+    // ---- touch ------------------------------------------------------
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        val n = event.pointerCount
+        val ids = IntArray(n)
+        val xs = FloatArray(n)
+        val ys = FloatArray(n)
+        for (i in 0 until n) {
+            ids[i] = event.getPointerId(i)
+            xs[i] = event.getX(i)
+            ys[i] = event.getY(i)
+        }
+        nativeTouch(event.actionMasked, event.actionIndex, ids, xs, ys, density)
+        return true
+    }
+
+    // ---- keyboard ---------------------------------------------------
+
+    /** Raise or lower the soft keyboard. Main thread. */
+    fun setKeyboardShown(shown: Boolean) {
+        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        if (shown) {
+            requestFocus()
+            imm.restartInput(this)
+            imm.showSoftInput(this, 0)
+        } else {
+            imm.hideSoftInputFromWindow(windowToken, 0)
+        }
+    }
+
+    override fun onCheckIsTextEditor(): Boolean = true
+
+    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection {
+        outAttrs.inputType = InputType.TYPE_CLASS_TEXT
+        // No full-screen extract UI in landscape: the app draws its own
+        // field, and the extract view would hide it.
+        outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+        return Connection(this)
+    }
+
+    private class Connection(private val view: RustGpuView) : BaseInputConnection(view, false) {
+        override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+            if (text != null && text.isNotEmpty()) {
+                view.nativeCommitText(text.toString())
+            }
+            return true
+        }
+
+        override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+            view.nativeDeleteSurrounding(beforeLength, afterLength)
+            return true
+        }
+
+        override fun sendKeyEvent(event: KeyEvent): Boolean {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                view.handleKeyDown(event)
+            }
+            return true
+        }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
+        handleKeyDown(event) || super.onKeyDown(keyCode, event)
+
+    /** A key press from a hardware keyboard or the IME. */
+    internal fun handleKeyDown(event: KeyEvent): Boolean {
+        if (nativeKeyCode(event.keyCode)) {
+            return true
+        }
+        val ch = event.unicodeChar
+        if (ch != 0 && !Character.isISOControl(ch)) {
+            return nativeCommitText(String(Character.toChars(ch)))
+        }
+        return false
+    }
+
+    // ---- insets -----------------------------------------------------
+
+    override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
+        reportInsets()
+        return super.onApplyWindowInsets(insets)
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        if (changed) reportInsets()
+    }
+
+    private fun reportInsets() {
+        // Window insets from API 23; before that the activity is never
+        // edge to edge and there are no cutouts, so the safe area is 0.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        val insets = rootWindowInsets ?: return
+        val e: IntArray = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val i = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+            intArrayOf(i.left, i.top, i.right, i.bottom)
+        } else {
+            legacyInsets(insets)
+        }
+        val loc = IntArray(2)
+        getLocationInWindow(loc)
+        val root: View = rootView
+        nativeInsets(e[0], e[1], e[2], e[3], loc[0], loc[1], width, height, root.width, root.height, density)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun legacyInsets(insets: WindowInsets): IntArray {
+        // The system-window insets include the status and navigation
+        // bars; cutouts before API 28 are inside the status bar.
+        return intArrayOf(
+            insets.systemWindowInsetLeft,
+            insets.systemWindowInsetTop,
+            insets.systemWindowInsetRight,
+            insets.systemWindowInsetBottom,
+        )
+    }
+
+    // ---- lifecycle --------------------------------------------------
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        nativeVisible(visibility == View.VISIBLE)
+    }
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        nativeFocus(hasWindowFocus)
+    }
+
+    // ---- natives (host-android-gpu) ---------------------------------
+
+    external fun nativeSurfaceChanged(surface: android.view.Surface, width: Int, height: Int, density: Float)
+    external fun nativeSurfaceDestroyed()
+    external fun nativeFrame(): Boolean
+    external fun nativeTouch(action: Int, actionIndex: Int, ids: IntArray, xs: FloatArray, ys: FloatArray, density: Float)
+    external fun nativeCommitText(text: String): Boolean
+    external fun nativeDeleteSurrounding(before: Int, after: Int)
+    external fun nativeKeyCode(keyCode: Int): Boolean
+    external fun nativeInsets(
+        left: Int, top: Int, right: Int, bottom: Int,
+        viewX: Int, viewY: Int, viewWidth: Int, viewHeight: Int,
+        windowWidth: Int, windowHeight: Int, density: Float,
+    )
+    external fun nativeVisible(visible: Boolean)
+    external fun nativeFocus(focused: Boolean)
+}

@@ -1,0 +1,47 @@
+//! Full-screen Android shell for the wgpu render backend.
+//!
+//! Runs a whole idealyst app on Android phones and tablets with every
+//! pixel drawn by `render-wgpu`, the Android counterpart of
+//! `host-ios-gpu`. The CLI's generated Kotlin activity keeps owning the
+//! `Activity`, deep links and the manifest; its JNI `attach(context,
+//! root)` hands the root `ViewGroup` to [`attach`], which:
+//!
+//! 1. installs the main-Looper scheduler (from `backend-android-mobile`,
+//!    whose `JNI_OnLoad` also routes `log` to logcat);
+//! 2. fills the root with `io.idealyst.gpu.RustGpuView`, a `SurfaceView`
+//!    shipped in this crate's `runtime/kotlin` and compiled into the APK
+//!    by `idealyst build android`;
+//! 3. creates the Vulkan surface when the view's surface first has a
+//!    size, the `render_wgpu::Host` with the caller's painter (normally
+//!    `NativeSkin::new(Platform::Android)`), and mounts the app with
+//!    `render_wgpu::newcore::start`;
+//! 4. draws from `Choreographer` frames, requested only while the scene
+//!    asked for a redraw or an animation runs
+//!    ([`host_phone_policy::frame_policy`]).
+//!
+//! Input and environment:
+//! - Touches go to `Host::pointer_down/move/up/cancel`, one non-mouse
+//!   [`render_api::PointerId`] per finger ([`motion_policy`],
+//!   [`host_phone_policy::touch_ids_policy`]).
+//! - The soft keyboard comes up while a text input has focus; the view is
+//!   the IME's text editor and its edits become key events
+//!   ([`ime_policy`]). Keyboard avoiding is not wired yet: the wgpu
+//!   backend has no keyboard-frame input.
+//! - The window's bar and cutout insets, clipped to the view, are the
+//!   safe area ([`insets_policy`]).
+//! - The surface is destroyed when the app leaves the screen and
+//!   recreated on return; the device, renderer and app survive it.
+
+#![allow(clippy::new_without_default)]
+
+pub mod ime_policy;
+pub mod insets_policy;
+pub mod motion_policy;
+
+#[cfg(target_os = "android")]
+mod android;
+
+#[cfg(target_os = "android")]
+pub use android::{attach, GpuApp};
+
+pub use render_wgpu::{NativeSkin, Painter};

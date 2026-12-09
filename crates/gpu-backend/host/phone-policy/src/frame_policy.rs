@@ -1,13 +1,15 @@
-//! When the display link draws, and when it stops.
+//! When the frame callback draws, and when it stops.
 //!
-//! The shell draws from a `CADisplayLink`. A frame is drawn when the
+//! A phone shell draws from the display's vsync callback (iOS
+//! `CADisplayLink`, Android `Choreographer`). A frame is drawn when the
 //! scene asked for one (the engine's redraw hook marked it dirty) or an
 //! animation is still in flight (`Host::tick` returned true last frame).
-//! After a few frames with neither, the link pauses so an idle app costs
-//! no CPU or GPU; the redraw hook wakes it.
+//! After a few frames with neither, the callback stops so an idle app
+//! costs no CPU or GPU; the redraw hook starts it again.
 //!
-//! In the background nothing is drawn and the link stays paused: iOS
-//! terminates an app that submits Metal work while backgrounded.
+//! In the background nothing is drawn: iOS terminates an app that
+//! submits Metal work while backgrounded, and Android destroys the
+//! surface.
 
 /// Idle frames drawn before the link pauses. A few frames of slack
 /// keeps a redraw that lands right after an animation's last tick from

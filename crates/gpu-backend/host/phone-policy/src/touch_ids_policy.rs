@@ -1,7 +1,9 @@
-//! Stable pointer ids for UIKit touches.
+//! Stable pointer ids for fingers.
 //!
-//! UIKit identifies a finger by its `UITouch` object, which lives from
-//! `touchesBegan` to `touchesEnded`/`touchesCancelled`. The engine wants
+//! The platform names a finger by its own key: UIKit by the `UITouch`
+//! object, which lives from `touchesBegan` to `touchesEnded`/
+//! `touchesCancelled`; Android by the `MotionEvent` pointer id, which
+//! lives from its down to its up. The engine wants
 //! a [`PointerId`] that is stable for that interaction and is never
 //! [`PointerId::MOUSE`] (0): a mouse id would route a finger into the
 //! app-level mouse API (`runtime_shared::pointer_input`) and the hover
@@ -14,7 +16,8 @@ use std::collections::HashMap;
 
 use render_api::PointerId;
 
-/// Maps a live touch's key (the `UITouch` address) to its pointer id.
+/// Maps a live touch's key (the `UITouch` address, the Android pointer
+/// id) to its pointer id.
 #[derive(Default, Debug)]
 pub struct TouchIds {
     live: HashMap<usize, PointerId>,

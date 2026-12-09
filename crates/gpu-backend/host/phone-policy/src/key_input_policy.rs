@@ -1,11 +1,12 @@
 //! The software keyboard's edits as `render-api` key events.
 //!
-//! The GPU view adopts `UIKeyInput`: UIKit calls `insertText:` with the
-//! text a key (or an autocorrection, or a paste from the keyboard's
-//! suggestion bar) produced, and `deleteBackward` for backspace. Neither
-//! reports a release, so each edit becomes a press followed by a release
-//! (`render_api::KeyEvent::pressed` requires that of shells that only
-//! see presses, so no key looks held).
+//! A software keyboard reports edits, not key presses: iOS calls
+//! `UIKeyInput`'s `insertText:` with the text a key (or an
+//! autocorrection, or a suggestion) produced and `deleteBackward` for
+//! backspace; Android's `InputConnection` gets `commitText` and
+//! `deleteSurroundingText`. None of them reports a release, so each edit
+//! becomes a press followed by a release (`render_api::KeyEvent::pressed`
+//! requires that of shells that only see presses, so no key looks held).
 //!
 //! A newline is the keyboard's return key: it becomes [`Key::Enter`] so
 //! a text field submits instead of inserting a line break the engine
@@ -13,7 +14,8 @@
 
 use render_api::{Key, KeyEvent, KeyModifiers};
 
-/// The events for one `insertText:` call, in order.
+/// The events for one inserted run of text (`insertText:`,
+/// `commitText`), in order.
 pub fn insert_text(text: &str) -> Vec<KeyEvent> {
     let mut out = Vec::new();
     let mut run = String::new();
@@ -35,8 +37,14 @@ pub fn insert_text(text: &str) -> Vec<KeyEvent> {
 
 /// The events for one `deleteBackward` call.
 pub fn delete_backward() -> Vec<KeyEvent> {
+    named_key(Key::Backspace, "Backspace")
+}
+
+/// A press and release of a named (non-text) key, with its
+/// `KeyboardEvent.code` name.
+pub fn named_key(key: Key, code: &str) -> Vec<KeyEvent> {
     let mut out = Vec::new();
-    tap(&mut out, Key::Backspace, None, "Backspace");
+    tap(&mut out, key, None, code);
     out
 }
 
@@ -98,5 +106,12 @@ mod tests {
     #[test]
     fn empty_insert_sends_nothing() {
         assert!(insert_text("").is_empty());
+    }
+
+    #[test]
+    fn a_named_key_is_a_press_and_release_with_its_code() {
+        let events = named_key(Key::Delete, "Delete");
+        assert_eq!(summary(&events), vec![(Key::Delete, None, true), (Key::Delete, None, false)]);
+        assert!(events.iter().all(|e| e.code == "Delete"));
     }
 }

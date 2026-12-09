@@ -1,0 +1,59 @@
+[package]
+name = "host-android-gpu"
+version = "14.0.0"
+edition.workspace = true
+license.workspace = true
+
+# Full-screen Android shell for the wgpu render backend: a whole
+# idealyst app drawn by `render-wgpu`, with no Android widget backend.
+#
+# The generated Kotlin activity calls the wrapper's JNI `attach(context,
+# root)`; in GPU mode that calls `attach` here, which fills the root
+# `ViewGroup` with a `SurfaceView` (`io.idealyst.gpu.RustGpuView`, below),
+# feeds its touches, soft keyboard, insets and lifecycle into
+# `render_wgpu::Host`, and draws from `Choreographer`.
+#
+# Not to be confused with `host-android-mobile`, which embeds a GPU
+# preview inside an Android-widget app's `graphics` primitive.
+#
+# The pure decisions shared with `host-ios-gpu` (frame pacing, viewport,
+# key input, finger ids) come from `host-phone-policy`; the Android-only
+# ones (MotionEvent decoding, insets, IME edits) are the `*_policy`
+# modules here. All are built and tested on every target.
+
+[dependencies]
+host-phone-policy = { workspace = true }
+render-api = { workspace = true }
+# Native shell: `face!` fonts are baked in and load synchronously at
+# `register_asset` (no async font fetcher off the web), as in host-winit.
+render-wgpu = { workspace = true, features = ["embed-font-bytes"] }
+runtime-shared = { workspace = true }
+# `safe_area::push`: the per-world safe-area source that author
+# `safe_area_insets()` readers and every `safe_area` container's
+# re-apply effect subscribe to.
+runtime-vocabulary = { workspace = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+# `attach`'s build closure returns a scene element.
+runtime-scene = { workspace = true }
+# The process ends with the app; leave the worlds in the thread-locals
+# rather than running their cleanups in TLS destructors.
+runtime-world = { workspace = true }
+# The main-Looper scheduler (timers, microtasks, the flush driver's
+# `schedule_microtask`) and its async executor, `JNI_OnLoad` (the cached
+# `JavaVM` and the logcat logger), and `with_jni_env` for calls from any
+# thread. No Android widget is created.
+backend-android-mobile = { workspace = true, features = ["async-driver"] }
+# Vulkan only, as in host-android-mobile: the emulator's GL backend
+# fails `eglCreateWindowSurface`, and devices ship Vulkan from API 24.
+wgpu = { version = "29", default-features = false, features = ["vulkan", "wgsl"] }
+raw-window-handle = "0.6"
+pollster = "0.4"
+log = "0.4"
+jni = "0.21"
+ndk-sys = "0.6"
+
+# The JVM half of the shell. `idealyst build android` compiles these
+# into the APK of any app whose wrapper depends on this crate.
+[package.metadata.idealyst.android]
+runtime_kotlin = ["runtime/kotlin/io/idealyst/gpu/RustGpuView.kt"]

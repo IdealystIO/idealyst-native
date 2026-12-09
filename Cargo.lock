@@ -5815,6 +5815,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "host-android-gpu"
+version = "14.0.0"
+dependencies = [
+ "backend-android-mobile",
+ "host-phone-policy",
+ "jni 0.21.1",
+ "log",
+ "ndk-sys 0.6.0+11769913",
+ "pollster 0.4.0",
+ "raw-window-handle",
+ "render-api",
+ "render-wgpu",
+ "runtime-scene",
+ "runtime-shared",
+ "runtime-vocabulary",
+ "runtime-world",
+ "wgpu",
+]
+
+[[package]]
 name = "host-android-mobile"
 version = "14.0.0"
 dependencies = [
@@ -5858,6 +5878,7 @@ name = "host-ios-gpu"
 version = "14.0.0"
 dependencies = [
  "backend-apple-core",
+ "host-phone-policy",
  "log",
  "objc2 0.5.2",
  "objc2-foundation 0.2.2",
@@ -5929,6 +5950,13 @@ dependencies = [
  "runtime-shared",
  "runtime-vocabulary",
  "runtime-world",
+]
+
+[[package]]
+name = "host-phone-policy"
+version = "14.0.0"
+dependencies = [
+ "render-api",
 ]
 
 [[package]]

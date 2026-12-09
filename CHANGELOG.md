@@ -1669,16 +1669,25 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
-- **Whole app drawn by the GPU backend on iOS** (new crate `host-ios-gpu`). The crate is the
-  phone shell for the wgpu engine (`render-wgpu`): `run_in_view(root_view, skin, register,
-  build)` puts one Metal-backed view over the host's root view and draws the app into it at the
-  screen's native scale. A `CADisplayLink` drives frames and pauses when there's nothing to draw.
+- **Whole app drawn by the GPU backend on iOS and Android** (new crates `host-ios-gpu`,
+  `host-android-gpu`, `host-phone-policy`). On iOS, `host-ios-gpu` is the phone shell for the
+  wgpu engine (`render-wgpu`): `run_in_view(root_view, skin, register, build)` puts one
+  Metal-backed view over the host's root view and draws the app into it at the screen's native
+  scale. A `CADisplayLink` drives frames and pauses when there's nothing to draw.
   Touches go to the engine's pointer input, one id per finger, so taps, presses and
   scroll-with-momentum work as on the phone simulator. The safe area is pushed on every change.
   Text comes from the system keyboard through `UIKeyInput`, which raises and lowers with input
-  focus. Moving to the background stops drawing and cancels live touches. The engine's own
-  keyboard overlay still reserves the bottom of the screen while a field is focused, and the
-  CLI has no `--gpu` path yet, so the crate is driven from a wrapper for now.
+  focus. Moving to the background stops drawing and cancels live touches. On Android,
+  `host-android-gpu`'s `attach(env, context, root, skin, register, build)` does the same with a
+  `SurfaceView` (`io.idealyst.gpu.RustGpuView`, shipped in the crate's `runtime/kotlin` and
+  compiled into the APK by `idealyst build android`) over Vulkan, drawing from `Choreographer`:
+  touches per pointer, the soft keyboard through an `InputConnection`, hardware keys, the
+  window's bar and cutout insets as the safe area, and a surface rebuilt on return to the
+  screen. `host-phone-policy` holds the rules both shells share (frame pacing, viewport, finger
+  ids, keyboard edits). The iOS shell is checked on the Simulator; the Android shell compiles
+  and its rules are tested, but it has not run on a device yet. The engine's own keyboard
+  overlay still reserves the bottom of the screen while a field is focused, and the CLI has no
+  `--gpu` path yet, so both crates are driven from a wrapper for now.
 - **`Svg` draws on macOS and on the GPU backend** (`svg` minor, `backend-macos` minor,
   `mcp-catalog` patch). macOS mounted the "not supported" placeholder for `svg::SvgProps`; it now
   draws through the same Core Graphics painter as iOS, from a flipped `NSView` that redraws on

@@ -26,10 +26,10 @@ use render_wgpu::newcore::{NewCoreApp, SceneElement, SceneRegistry};
 use render_wgpu::{install_redraw_hook, Host, Painter, Renderer, WgpuBackend};
 use runtime_shared::app_state::{report, AppStateChange, PointerKind};
 
-use crate::frame_policy::{FramePacer, Tick};
-use crate::key_input_policy;
-use crate::touch_ids_policy::TouchIds;
-use crate::viewport_policy::{self, Viewport};
+use host_phone_policy::frame_policy::{FramePacer, Tick};
+use host_phone_policy::key_input_policy;
+use host_phone_policy::touch_ids_policy::TouchIds;
+use host_phone_policy::viewport_policy::{self, Viewport};
 
 use view::GpuView;
 

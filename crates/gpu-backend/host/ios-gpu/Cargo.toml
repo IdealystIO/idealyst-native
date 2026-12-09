@@ -17,10 +17,11 @@ license.workspace = true
 # inside a UIKit app's `graphics` primitive and links the UIKit backend.
 #
 # The pure decisions (touch ids, viewport, frame pacing, key input)
-# are platform-free `*_policy` modules, built and tested on every
-# target; the UIKit glue is iOS-only.
+# come from `host-phone-policy`, shared with `host-android-gpu`; the
+# UIKit glue is iOS-only.
 
 [dependencies]
+host-phone-policy = { workspace = true }
 render-api = { workspace = true }
 # Native shell: `face!` fonts are baked in and load synchronously at
 # `register_asset` (no async font fetcher off the web), as in host-winit.
