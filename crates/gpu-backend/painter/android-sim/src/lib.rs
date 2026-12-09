@@ -16,7 +16,8 @@ pub use device::{BezelStyle, DeviceConfig, DeviceModel, NotchStyle, StatusBarSty
 
 use std::collections::HashMap;
 
-use glyphon::{Buffer, TextBounds};
+use render_text::Buffer;
+use render_wgpu::text::TextBounds;
 
 use render_wgpu::keyboard::{KeyAction, KeySpec, LaidKey, LayoutMetrics};
 use render_wgpu::pipeline::Instance as RectInstance;
@@ -1047,7 +1048,7 @@ impl Painter for AndroidSim {
     }
 }
 
-/// Measure a pre-laid glyphon buffer's natural bounding box.
+/// Measure a laid-out text buffer's natural bounding box.
 /// Used by `paint_navigator_header` for left-aligned title
 /// placement + clip-rect sizing.
 fn measure_buffer(buffer: &Buffer) -> (f32, f32) {
@@ -1063,17 +1064,17 @@ fn measure_buffer(buffer: &Buffer) -> (f32, f32) {
 #[cfg(test)]
 mod text_input_align_tests {
     use super::*;
-    use glyphon::{FontSystem, Metrics};
+    use render_text::Metrics;
 
     /// `text_offset_x` moves the text and the caret, and the clip stays the
     /// field's: the offset only says where the line starts in it.
     #[test]
     fn regression_text_input_paints_its_text_at_the_alignment_offset() {
         let skin = AndroidSim::new();
-        let buffer = Buffer::new(&mut FontSystem::new(), Metrics::new(17.0, 20.0));
+        let buffer = Buffer::new_empty(Metrics::new(17.0, 20.0));
         let paint = |offset: f32| {
             let (mut rects, mut texts) = (Vec::new(), Vec::new());
-            skin.paint_text_input(10.0, 0.0, 300.0, 36.0, true, true, false, &buffer, 20.0, offset, [0.0; 4], None, &mut rects, &mut texts);
+            skin.paint_text_input(10.0, 0.0, 300.0, 36.0, (10.0, 0.0, 300.0, 36.0), false, true, true, false, &buffer, 20.0, offset, [0.0; 4], None, &mut rects, &mut texts);
             let text = &texts[0];
             (text.x, text.clip.left, rects.last().expect("the caret").rect[0])
         };

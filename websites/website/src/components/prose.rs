@@ -9,7 +9,7 @@
 //! text node whose runs carry per-range deltas, realized by each
 //! backend's own text engine — nested `<span>`s on web/SSR,
 //! `NSAttributedString` on iOS/macOS, `SpannableString` on Android,
-//! cosmic-text rich spans on the GPU renderer. Mixed prose/code wraps
+//! rich spans of the GPU text layer on the GPU renderer. Mixed prose/code wraps
 //! as a single paragraph on every platform; this component just
 //! parses backticks and picks the chip style.
 //!

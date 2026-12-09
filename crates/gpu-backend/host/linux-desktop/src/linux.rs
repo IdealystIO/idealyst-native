@@ -200,7 +200,7 @@ pub async fn mount(
     if !pending.is_empty() {
         log::debug!(
             "host-linux-desktop: skipped fetch for {} pending font URL(s); \
-             cosmic-text will fall back to embedded faces",
+             text falls back to embedded faces",
             pending.len()
         );
     }

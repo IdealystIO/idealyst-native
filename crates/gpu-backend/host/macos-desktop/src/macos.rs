@@ -11,8 +11,8 @@
 //!
 //! Font behavior matches iOS: no fetching — `face!` fonts on macOS
 //! are embedded into the binary by the `embed-font-bytes` feature, so
-//! the wgpu Host's cosmic-text shaper falls back to its built-in
-//! default face when the registered fonts aren't bytes-backed.
+//! the wgpu Host's text layer falls back to the generic sans-serif
+//! face when the registered fonts aren't bytes-backed.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -298,7 +298,7 @@ fn finish_mount(
     if !pending.is_empty() {
         log::debug!(
             "host-macos-desktop: skipped fetch for {} pending font URL(s); \
-             cosmic-text will fall back to embedded faces",
+             text falls back to embedded faces",
             pending.len()
         );
     }

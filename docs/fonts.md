@@ -9,7 +9,7 @@ separate file — is the framework's problem.
 
 **Web links fonts as files; native embeds the bytes.** The binary only
 carries the font bytes when a *byte-consuming* backend is in the build
-(cosmic-text/wgpu Simulator, CoreText on iOS/macOS, Android
+(the GPU renderer's text layer, CoreText on iOS/macOS, Android
 `Typeface`). Those backends turn on the `embed-font-bytes` cargo
 feature on `runtime-core` through their own dep; the macro reacts to
 the unified feature set. A pure web (DOM) build links none of them, so

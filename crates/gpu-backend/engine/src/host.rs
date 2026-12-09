@@ -32,7 +32,7 @@ use std::time::Duration;
 // (crate::newcore) realize the scene into a world and own the resulting
 // `Realized`; this type is purely the interaction + layout + render
 // surface the platform shell drives.
-use glyphon::FontSystem;
+use render_text::FontSystem;
 use runtime_layout::LayoutNode;
 #[allow(unused_imports)]
 use runtime_shared::{
@@ -60,7 +60,7 @@ use crate::app_pointer::{self, PointerControl};
 /// Bundled default font (Inter Regular, SIL Open Font License 1.1 —
 /// see `assets/fonts/LICENSE-Inter.txt`). Registered in the
 /// `FontSystem` by `Host::new` so wasm32 builds (where
-/// `cosmic-text` finds no system fonts) have a guaranteed baseline
+/// the font database finds no system fonts) have a guaranteed baseline
 /// for shaping. Native builds get it too — system fonts are still
 /// available via fontconfig/CoreText, but the bundled font means
 /// "no default font" is never the failure mode on any target.
@@ -102,17 +102,17 @@ pub struct Host {
     /// [`Host::set_viewport`] on startup and on resize; used to
     /// position the on-screen keyboard against the bottom edge.
     pub(crate) viewport: (f32, f32),
-    /// Pre-built glyphon buffers for every on-screen keyboard
+    /// Pre-built text buffers for every on-screen keyboard
     /// label. Constructed once in [`Host::new`] so the renderer's
     /// read-only walk can borrow them straight out — no
     /// per-frame text allocation.
-    pub(crate) keyboard_glyphs: HashMap<&'static str, glyphon::Buffer>,
-    /// Pre-built glyphon buffers for the device chrome (clock,
+    pub(crate) keyboard_glyphs: HashMap<&'static str, render_text::Buffer>,
+    /// Pre-built text buffers for the device chrome (clock,
     /// status digits, etc.). RefCell so the host can refresh
     /// the clock label once a minute without invalidating the
     /// surrounding immutable borrows the renderer holds during
     /// its read-only walk.
-    pub(crate) chrome_glyphs: std::cell::RefCell<HashMap<&'static str, glyphon::Buffer>>,
+    pub(crate) chrome_glyphs: std::cell::RefCell<HashMap<&'static str, render_text::Buffer>>,
     /// Last wall-clock minute we re-shaped the chrome clock
     /// glyph for. The host's tick compares `current_clock_minute()`
     /// against this and re-shapes when the minute rolls over.
@@ -332,9 +332,9 @@ impl Host {
         let font_system = Rc::new(RefCell::new(FontSystem::new()));
         // Register the bundled default font BEFORE anything reads from
         // the font system. On wasm32 there are no system fonts at all
-        // — `FontSystem::new()` returns an empty DB and `cosmic-text`
-        // would panic with "no default font found" inside the very
-        // first text shape (the keyboard glyph cache below). On native
+        // — `FontSystem::new()` returns an empty DB and the very
+        // first text shape (the keyboard glyph cache below) would
+        // find no face to shape with. On native
         // the system DB is populated via fontconfig/CoreText, but we
         // still register Inter so every host has a guaranteed
         // baseline font regardless of platform.
@@ -342,8 +342,8 @@ impl Host {
             .borrow_mut()
             .db_mut()
             .load_font_data(DEFAULT_FONT_BYTES.to_vec());
-        // Generic families name loaded faces, or cosmic-text falls back
-        // to an arbitrary face per weight (`text::install_generic_families`).
+        // Generic families name loaded faces, or a generic matches
+        // nothing (`text::install_generic_families`).
         crate::text::install_generic_families(font_system.borrow_mut().db_mut());
         // Pre-build keyboard glyph buffers for the active skin
         // while we have exclusive access to the font system. Cheap
@@ -619,7 +619,7 @@ impl Host {
     }
 
     /// Feed fetched font bytes into the text shaper's font database.
-    /// cosmic-text's db is append-only, so this is safe any time; pair
+    /// The font database only grows, so this is safe any time; pair
     /// with [`Host::invalidate_text_layout`] when fonts arrive after
     /// text was already shaped.
     pub fn load_font_bytes(&self, bytes: Vec<u8>) {
@@ -751,15 +751,8 @@ impl Host {
         let mut fs = self.font_system.borrow_mut();
         let mut glyphs = self.chrome_glyphs.borrow_mut();
         if let Some(buf) = glyphs.get_mut("clock") {
-            use glyphon::{Attrs, Family, Shaping};
-            buf.set_text(
-                &mut fs,
-                &label,
-                &Attrs::new().family(Family::SansSerif),
-                Shaping::Advanced,
-                None,
-            );
-            buf.shape_until_scroll(&mut fs, false);
+            use render_text::{Attrs, Family};
+            buf.set_text(&mut fs, &label, &Attrs::new().family(Family::SansSerif));
         }
         self.chrome_clock_minute.set(current_clock_minute());
         crate::scheduler::request_redraw();
@@ -3087,7 +3080,7 @@ fn label_for_key_event(skin: &dyn Painter, event: &KeyEvent) -> Option<&'static 
 // Device chrome — clock + status digit glyph cache, minute tick
 // ---------------------------------------------------------------------------
 
-/// Build a glyphon buffer for each label the active skin
+/// Build a text buffer for each label the active skin
 /// declares via `chrome_glyph_labels`. Same pattern as the
 /// keyboard glyph cache — one allocation up front, looked up
 /// by `&'static str` key during paint.
@@ -3096,10 +3089,10 @@ fn label_for_key_event(skin: &dyn Painter, event: &KeyEvent) -> Option<&'static 
 /// re-shapes that buffer on every minute boundary so the
 /// status-bar time stays accurate without per-frame work.
 fn build_chrome_glyph_cache(
-    font_system: &mut glyphon::FontSystem,
+    font_system: &mut render_text::FontSystem,
     skin: &dyn Painter,
-) -> HashMap<&'static str, glyphon::Buffer> {
-    use glyphon::{Attrs, Buffer, Family, Metrics, Shaping};
+) -> HashMap<&'static str, render_text::Buffer> {
+    use render_text::{Attrs, Buffer, Family, Metrics};
     let mut cache = HashMap::new();
     for (key, text, size) in skin.chrome_glyph_labels() {
         let initial = if key == "clock" {
@@ -3108,15 +3101,7 @@ fn build_chrome_glyph_cache(
             text
         };
         let mut buf = Buffer::new(font_system, Metrics::new(size, size * 1.2));
-        buf.set_size(font_system, None, None);
-        buf.set_text(
-            font_system,
-            &initial,
-            &Attrs::new().family(Family::SansSerif),
-            Shaping::Advanced,
-            None,
-        );
-        buf.shape_until_scroll(font_system, false);
+        buf.set_text(font_system, &initial, &Attrs::new().family(Family::SansSerif));
         cache.insert(key, buf);
     }
     cache
@@ -3185,7 +3170,7 @@ mod tests {
     use runtime_shared::{ColorScheme, TouchResponse};
 
     /// Build a bare-bones [`WgpuBackend`] suitable for headless
-    /// touch-pipeline tests. `glyphon::FontSystem::new` scans the
+    /// touch-pipeline tests. `render_text::FontSystem::new` scans the
     /// system font cache; that's slow on first call but the OS
     /// caches it for the rest of the process so subsequent test
     /// runs are cheap.
@@ -3213,7 +3198,7 @@ mod tests {
             _keyboard_rect: (f32, f32, f32, f32),
             _laid_keys: &[crate::keyboard::LaidKey],
             _pressed_label: Option<&'static str>,
-            _glyphs: &'a std::collections::HashMap<&'static str, glyphon::Buffer>,
+            _glyphs: &'a std::collections::HashMap<&'static str, render_text::Buffer>,
             _rects: &mut Vec<crate::pipeline::Instance>,
             _texts: &mut Vec<crate::text::StagedText<'a>>,
         ) {
@@ -3231,7 +3216,7 @@ mod tests {
 
     fn make_backend() -> Rc<RefCell<WgpuBackend>> {
         let text = Rc::new(RefCell::new(crate::text::TextStore::new()));
-        let fs = Rc::new(RefCell::new(glyphon::FontSystem::new()));
+        let fs = Rc::new(RefCell::new(render_text::FontSystem::new()));
         Rc::new(RefCell::new(WgpuBackend::new(
             text,
             fs,

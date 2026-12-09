@@ -31,7 +31,7 @@ default = []
 # `screenshot`: adds the headless GPU path — replay a wire command
 # stream (or mount an app) into a real `WgpuBackend` and rasterize a
 # PNG via `render-wgpu`'s offscreen renderer. Off by default so the
-# lightweight logical `WireHarness` doesn't drag in wgpu/glyphon.
+# lightweight logical `WireHarness` doesn't drag in wgpu and the text layer.
 screenshot = ["dep:headless-screenshot"]
 
 [dependencies]

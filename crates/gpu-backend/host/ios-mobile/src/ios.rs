@@ -10,8 +10,8 @@
 //!    meaningful target inside the wgpu scene).
 //! 3. No font fetching. `face!` fonts on iOS are embedded into the
 //!    binary by the `embed-font-bytes` feature, so the wgpu Host's
-//!    cosmic-text shaper falls back to its built-in default face
-//!    when the registered fonts aren't bytes-backed. The result is
+//!    text layer falls back to the generic sans-serif face when
+//!    the registered fonts aren't bytes-backed. The result is
 //!    visually close enough for a preview embed; if pixel-perfect
 //!    typography matters in a future use case, plumb the bytes from
 //!    `runtime_shared::assets::*` here.
@@ -308,7 +308,7 @@ fn finish_mount(
     if !pending.is_empty() {
         log::debug!(
             "host-ios-mobile: skipped fetch for {} pending font URL(s); \
-             cosmic-text will fall back to embedded faces",
+             text falls back to embedded faces",
             pending.len()
         );
     }

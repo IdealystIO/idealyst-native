@@ -54,6 +54,7 @@ mod scheduler;
 mod sticky;
 mod style_convert;
 pub mod text;
+pub mod text_draw;
 pub mod time;
 pub mod widgets;
 

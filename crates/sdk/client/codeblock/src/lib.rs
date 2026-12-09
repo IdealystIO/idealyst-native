@@ -43,7 +43,7 @@
 //!   `create_colored_code_leaf`, wrapped in a `create_view` so author box
 //!   styling lands like everywhere else.
 //! - **GPU (`render-wgpu`, with the `gpu` feature)** — one styled-text
-//!   node (a cosmic-text buffer with a color per run) in a horizontal
+//!   node (one text buffer with a color per run) in a horizontal
 //!   scroll view; the author style lands on the text (see `gpu.rs`).
 //!   Without the feature the GPU backend gets the portable handler and
 //!   stacks one token per line.

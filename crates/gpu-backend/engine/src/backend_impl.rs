@@ -3,7 +3,7 @@
 //! `runtime_scene::Host` + `runtime_vocabulary::caps`).
 //!
 //! Builds and mutates the node tree + Taffy layout tree. Text state
-//! (glyphon buffers + the shared `FontSystem`) lives in two shared
+//! (text buffers + the shared `FontSystem`) lives in two shared
 //! `Rc<RefCell<>>`s so this module can mutate them inline from
 //! backend methods while the renderer and Taffy measure closures
 //! reach the same data through their own clones.
@@ -16,7 +16,7 @@ use std::rc::{Rc, Weak};
 // Framework clock (wasm32-safe) — see `crate::time` for the rationale.
 use crate::time::Instant;
 
-use glyphon::FontSystem;
+use render_text::FontSystem;
 use runtime_layout::{LayoutNode, LayoutTree, Size as TaffySize, WrapWidth};
 use runtime_shared::accessibility::{
     default_role, AccessibilityNode, AccessibilityProps, AccessibilityRect, AccessibilityTree,
@@ -141,7 +141,7 @@ pub struct WgpuBackend {
     /// off — the web host path). `register_asset` pushes `/{path}`
     /// here; the async host (`host-web`) drains this via
     /// [`WgpuBackend::drain_pending_font_urls`] after mount, fetches
-    /// each file, and feeds the bytes to cosmic-text. Stays empty on
+    /// each file, and feeds the bytes to the font database. Stays empty on
     /// native, where `face!` carries the bytes inline (`BundledEmbedded`)
     /// and they're loaded synchronously below.
     pub(crate) pending_font_urls: Vec<String>,
@@ -331,7 +331,7 @@ impl WgpuBackend {
         self.text.borrow_mut().buffers.clear();
     }
 
-    /// Install a Taffy measure callback that asks glyphon for the
+    /// Install a Taffy measure callback that asks the text store for the
     /// wrapped extent given the constraint Taffy passes in. Captures
     /// `Weak`s to the shared text + font_system stores so the
     /// closure can outlive the backend without dangling.
@@ -1566,7 +1566,7 @@ impl WgpuBackend {
         kind: runtime_shared::AssetTag,
         source: &runtime_shared::AssetSource,
     ) {
-        // Two paths: Font assets go into cosmic-text's font db so
+        // Two paths: Font assets go into the font database so
         // the text shaper can resolve them. Image assets go into
         // our local byte cache so an `image()` whose src is
         // `asset://{id}` decodes them (`crate::image_load`). Other asset
@@ -1674,8 +1674,8 @@ impl WgpuBackend {
     ) {
         // Remove the cached bytes when the framework hot-reloads or
         // explicitly retires an asset. Font removal can't be undone
-        // through cosmic-text's `load_font_data` API (the database
-        // is append-only), so we just drop our image-side entry.
+        // through the font database's `load_font_data` API (faces
+        // stay loaded), so we just drop our image-side entry.
         if matches!(kind, runtime_shared::AssetTag::Image) {
             self.image_asset_bytes.remove(&id);
             self.images.bundled_assets.remove(&id);
@@ -2131,7 +2131,7 @@ impl WgpuBackend {
             // attrs haven't changed (the store's set_attrs returns
             // early on equal-attrs); the welcome's stylesheet picks
             // up `INTER` here so the headline / subtitle stop falling
-            // back to cosmic-text's SansSerif.
+            // back to the generic SansSerif.
             let attrs = crate::text::TextAttrs {
                 family: new_render.font_family.clone(),
                 weight: new_render.font_weight,
@@ -2889,7 +2889,7 @@ mod a11y_tests {
             _keyboard_rect: (f32, f32, f32, f32),
             _laid_keys: &[crate::keyboard::LaidKey],
             _pressed_label: Option<&'static str>,
-            _glyphs: &'a std::collections::HashMap<&'static str, glyphon::Buffer>,
+            _glyphs: &'a std::collections::HashMap<&'static str, render_text::Buffer>,
             _rects: &mut Vec<crate::pipeline::Instance>,
             _texts: &mut Vec<crate::text::StagedText<'a>>,
         ) {
@@ -2907,7 +2907,7 @@ mod a11y_tests {
 
     fn make_backend() -> WgpuBackend {
         let text = Rc::new(RefCell::new(crate::text::TextStore::new()));
-        let fs = Rc::new(RefCell::new(glyphon::FontSystem::new()));
+        let fs = Rc::new(RefCell::new(render_text::FontSystem::new()));
         WgpuBackend::new(text, fs, ColorScheme::Light, Rc::new(TestPainter))
     }
 
@@ -3629,7 +3629,7 @@ mod a11y_tests {
     /// Regression: `RenderStyle` kept the last alignment when a style dropped it,
     /// so a `text` stayed aligned, both on the buffer's lines and on the offset the
     /// renderer works out from `render.text_align`. Back to `None` on the lines is
-    /// cosmic-text's natural, which starts right-to-left text on the right.
+    /// the paragraph direction's start, which puts right-to-left text on the right.
     #[test]
     fn regression_gpu_removed_text_align_keeps_alignment_on_text() {
         use runtime_shared::TextAlign;
@@ -3637,11 +3637,11 @@ mod a11y_tests {
         let node = b.create_text_impl("Twelve", &AccessibilityProps::default());
         let layout = node.borrow().layout;
         let rules = |text_align| Rc::new(StyleRules { text_align, ..Default::default() });
-        let line_align = |b: &WgpuBackend| b.text.borrow().buffers[&layout].buffer.lines[0].align();
+        let line_align = |b: &WgpuBackend| b.text.borrow().buffers[&layout].buffer.align();
 
         b.apply_style_impl(&node, &rules(Some(TextAlign::Right)));
         assert_eq!(node.borrow().render.text_align, TextAlign::Right);
-        assert_eq!(line_align(&b), Some(glyphon::cosmic_text::Align::Right));
+        assert_eq!(line_align(&b), Some(render_text::Align::Right));
 
         b.apply_style_impl(&node, &rules(None));
         assert_eq!(node.borrow().render.text_align, TextAlign::Left);

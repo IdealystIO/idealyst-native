@@ -303,13 +303,13 @@ fn finish_mount(
     // 2a. Drain any pending font URLs the host accumulated during
     //     mount. Android doesn't fetch them today — `face!` fonts
     //     are embedded into the binary via the `embed-font-bytes`
-    //     feature, so cosmic-text falls back to the registered
-    //     embedded faces (or its built-in default).
+    //     feature, so the text layer falls back to the registered
+    //     embedded faces (or the generic sans-serif).
     let pending = host.take_pending_font_urls();
     if !pending.is_empty() {
         log::debug!(
             "host-android-mobile: skipped fetch for {} pending font URL(s); \
-             cosmic-text will fall back to embedded faces",
+             text falls back to embedded faces",
             pending.len()
         );
     }

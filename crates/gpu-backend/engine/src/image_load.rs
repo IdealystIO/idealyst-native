@@ -616,7 +616,7 @@ mod tests {
 
     fn make_backend() -> WgpuBackend {
         let text = Rc::new(RefCell::new(crate::text::TextStore::new()));
-        let fs = Rc::new(RefCell::new(glyphon::FontSystem::new()));
+        let fs = Rc::new(RefCell::new(render_text::FontSystem::new()));
         WgpuBackend::new(
             text,
             fs,
@@ -1077,7 +1077,7 @@ mod web_tests {
 
     fn make_backend() -> WgpuBackend {
         let text = Rc::new(RefCell::new(crate::text::TextStore::new()));
-        let fs = Rc::new(RefCell::new(glyphon::FontSystem::new()));
+        let fs = Rc::new(RefCell::new(render_text::FontSystem::new()));
         WgpuBackend::new(
             text,
             fs,

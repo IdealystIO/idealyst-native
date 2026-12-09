@@ -12,7 +12,8 @@
 //! sliders and spinners draw a plain, neutral shape in their frame; an
 //! author `background` tints the active part, as on the device skins.
 
-use glyphon::{Buffer, TextBounds};
+use crate::text::TextBounds;
+use render_text::Buffer;
 use runtime_shared::{Color, Length, StyleRules, Tokenized};
 
 use super::{rect_inst, rect_inst_rotated};

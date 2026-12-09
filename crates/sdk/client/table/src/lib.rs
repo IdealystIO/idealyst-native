@@ -2766,7 +2766,7 @@ mod native_styles {
     /// run its `table-layout: auto` column sizing (short columns hug
     /// content, a text-heavy column absorbs the remaining width and
     /// wraps). `min-content` is unusable as a track floor here —
-    /// glyphon reports ~0 for a long unbroken token — so the water-fill
+    /// a text measure can report ~0 for a long unbroken token — so the water-fill
     /// column sizing in `runtime-layout` measures per-cell max-content
     /// instead.
     fn column_track() -> TrackSize {

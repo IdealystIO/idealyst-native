@@ -24,7 +24,7 @@
 
 use std::collections::HashMap;
 
-use glyphon::Buffer;
+use render_text::Buffer;
 use runtime_shared::Platform;
 
 use crate::keyboard::{KeySpec, LaidKey, LayoutMetrics};

@@ -1,0 +1,26 @@
+[package]
+name = "render-text"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Text shaping, line layout and glyph rasterizing for the GPU backend"
+
+# The GPU backend's text engine, CPU side only: fonts and fallback, shaping,
+# bidi and line breaking, and glyph images (outlines, color layers, emoji
+# bitmaps). No wgpu: `render-wgpu` owns the atlas and the draw.
+#
+# Built on a few font-format crates and nothing that lays text out for us,
+# so variable-font axes (weight, optical size) and every placement rule
+# stay ours:
+# - fontdb: finds system fonts and answers CSS-style face queries.
+# - harfrust: OpenType shaping (a HarfBuzz port).
+# - skrifa: outlines, metrics, color glyphs and bitmap strikes.
+# - unicode-bidi / unicode-linebreak: the Unicode tables for both.
+
+[dependencies]
+fontdb = "0.23"
+harfrust = { version = "0.5", default-features = false, features = ["std"] }
+skrifa = { version = "0.40", default-features = false, features = ["std"] }
+unicode-bidi = { version = "0.3.18", default-features = false, features = ["hardcoded-data", "std"] }
+unicode-linebreak = "0.1.5"
+png = "0.18"

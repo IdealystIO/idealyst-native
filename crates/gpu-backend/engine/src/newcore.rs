@@ -5,7 +5,7 @@
 //!
 //! Each trait method is a thin adapter onto the backend's inherent
 //! `*_impl` methods (`backend_impl.rs`), which own the GPU mechanism —
-//! node/Taffy tree building, glyphon text, the animator, style→render
+//! node/Taffy tree building, text, the animator, style→render
 //! projection. The only logic added here is the author-callback
 //! wrapping described under *Flush driver*. Parallels
 //! `backend-macos/src/newcore.rs` and `backend-web/src/newcore.rs`.

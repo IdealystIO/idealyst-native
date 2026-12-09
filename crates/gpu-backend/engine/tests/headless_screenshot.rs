@@ -724,8 +724,8 @@ fn gray_label() -> Element {
         .build()
 }
 
-/// Bug: glyphon's default `ColorMode::Accurate` converts glyph colors to
-/// linear before writing them to a target that stores sRGB numbers, so
+/// Bug: the text pass converted glyph colors to linear before
+/// writing them to a target that stores sRGB numbers, so
 /// every non-black text came out far darker than on web (#737373 drew
 /// as ~44 instead of 115) while rects of the same color were exact.
 #[test]
@@ -1048,4 +1048,35 @@ fn regression_gpu_desktop_skin_drew_an_empty_toggle() {
         })
         .count();
     assert!(blue > 100, "an ON toggle draws its accent track, got {blue} accent pixels");
+}
+
+// ---------------------------------------------------------------------------
+// Color glyphs
+// ---------------------------------------------------------------------------
+
+/// Emoji draw from the color atlas in their own colors, not as a mask
+/// tinted with the text color: black text with an emoji must put
+/// saturated pixels on screen. Skips where no color emoji font is
+/// installed.
+#[test]
+fn headless_emoji_draws_in_color() {
+    let (w, h) = (160u32, 48u32);
+    let Some(mut shot) = try_screenshotter(w, h) else {
+        return;
+    };
+    if !render_text::FontSystem::new().db().faces().any(|f| f.families.iter().any(|(n, _)| n.contains("Emoji"))) {
+        eprintln!("[headless test] skipping — no emoji font");
+        return;
+    }
+    let _app = render_wgpu::newcore::start(shot.backend(), |_| {}, || black_label("a 🍎 b"));
+    maybe_dump(&mut shot, "emoji.png");
+    let rgba = shot.capture_rgba();
+    let saturated = rgba
+        .chunks(4)
+        .filter(|p| {
+            let (hi, lo) = (p[0].max(p[1]).max(p[2]), p[0].min(p[1]).min(p[2]));
+            hi - lo > 80
+        })
+        .count();
+    assert!(saturated > 20, "the emoji drew {saturated} colored pixels");
 }

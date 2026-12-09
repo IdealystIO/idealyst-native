@@ -1,9 +1,11 @@
-//! Text rendering via glyphon (cosmic-text + wgpu glyph atlas).
+//! Text state for the GPU backend: per-node shaped buffers
+//! (`render-text`) and the style they shape with. Drawing lives in
+//! [`crate::text_draw`].
 //!
 //! Text state is split across two `Rc<RefCell<>>`s that the backend
 //! and renderer share:
 //!
-//! - [`FontSystem`] (cosmic-text's font DB + shaper). Owned via
+//! - [`FontSystem`] (the font database, instances and fallback). Owned via
 //!   `Rc<RefCell<FontSystem>>` so the framework-side `create_text`
 //!   path (running inside backend methods) and the GPU-side
 //!   `render_text` (running inside the wgpu render pass) can both
@@ -18,10 +20,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use glyphon::{
-    cosmic_text::Align as GAlign, Attrs, Buffer, Cache, Color as GColor, Family, FontSystem,
-    Metrics, Resolution, Shaping, Stretch as GStretch, Style as GStyle, SwashCache, TextArea,
-    TextAtlas, TextBounds, TextRenderer as GRenderer, Viewport, Weight as GWeight, Wrap,
+use render_text::{
+    fontdb, Align as GAlign, Attrs, Buffer, Color as GColor, Family, FontSystem, Metrics,
+    Stretch as GStretch, Style as GStyle, Weight as GWeight, Wrap,
 };
 use runtime_layout::LayoutNode;
 use runtime_shared::{FontStyle, FontWeight, TextAlign, TextTransform};
@@ -62,14 +63,13 @@ pub struct RichSpan {
     /// Foreground, resolved sRGB 0-255.
     pub color: Option<[u8; 4]>,
     /// Background, resolved sRGB 0.0-1.0 — painted by the renderer as
-    /// a rect behind the span's glyphs (cosmic-text has no background
-    /// attribute).
+    /// a rect behind the span's glyphs.
     pub background: Option<[f32; 4]>,
     /// Italic delta for this run.
     pub style: Option<runtime_shared::FontStyle>,
     /// Underline, painted by the renderer as rect(s) below the
-    /// baseline off the same glyph geometry the background chips use
-    /// — cosmic-text has no underline attribute either. `None` in the
+    /// baseline off the same glyph geometry the background chips use.
+    /// `None` in the
     /// colour means "the run's own foreground".
     pub underline: Option<(runtime_shared::UnderlineStyle, Option<[f32; 4]>)>,
 }
@@ -86,7 +86,7 @@ pub enum RichFamily {
 }
 
 impl RichFamily {
-    fn to_glyphon<'a>(&'a self, db: &glyphon::fontdb::Database) -> Family<'a> {
+    fn to_family<'a>(&'a self, db: &fontdb::Database) -> Family<'a> {
         match self {
             RichFamily::Monospace => Family::Monospace,
             RichFamily::SansSerif => Family::SansSerif,
@@ -100,12 +100,10 @@ impl RichFamily {
 /// generic (`monospace`, `system-ui`, …) or names a loaded face. With
 /// none, the generic sans-serif.
 ///
-/// Not the raw stack as one name: cosmic-text has no face called
-/// "ui-monospace, Menlo, monospace", so its fallback picks whatever face
-/// sorts first at the requested weight, which on a Mac with TeamViewer
-/// installed is the TeamViewer icon font for Medium (letters drawn as
-/// icons).
-pub fn resolve_stack<'a>(stack: &'a str, db: &glyphon::fontdb::Database) -> Family<'a> {
+/// Not the raw stack as one name: no face is called
+/// "ui-monospace, Menlo, monospace", so the whole stack would miss and
+/// fall to the generic.
+pub fn resolve_stack<'a>(stack: &'a str, db: &fontdb::Database) -> Family<'a> {
     for entry in stack.split(',') {
         let entry = entry.trim().trim_matches('"').trim_matches('\'');
         if entry.is_empty() {
@@ -124,15 +122,14 @@ pub fn resolve_stack<'a>(stack: &'a str, db: &glyphon::fontdb::Database) -> Fami
     Family::SansSerif
 }
 
-fn face_loaded(db: &glyphon::fontdb::Database, name: &str) -> bool {
+fn face_loaded(db: &fontdb::Database, name: &str) -> bool {
     db.faces().any(|f| f.families.iter().any(|(n, _)| n.eq_ignore_ascii_case(name)))
 }
 
 /// Faces tried, in order, for each generic family. fontdb's own defaults
 /// (Arial, Times New Roman, Courier New) are often not loaded, and a
-/// generic that names no loaded face makes cosmic-text fall back to an
-/// arbitrary face at the requested weight. Inter is bundled, so sans-serif
-/// always resolves.
+/// generic that names no loaded face matches nothing. Inter is bundled,
+/// so sans-serif always resolves.
 const SANS_SERIF_FACES: &[&str] = &[
     "System Font", ".SF NS", "Segoe UI", "Roboto", "Noto Sans", "Cantarell", "DejaVu Sans",
     "Helvetica Neue", "Helvetica", "Arial", "Inter",
@@ -146,63 +143,12 @@ const SERIF_FACES: &[&str] = &[
     "Liberation Serif",
 ];
 
-/// The weights CSS names, 100 to 900.
-const STANDARD_WEIGHTS: [u16; 9] = [100, 200, 300, 400, 500, 600, 700, 800, 900];
-
-/// Give `family` a face at every standard weight it lacks, per style: an
-/// entry that points at the family's nearest face (same file, same
-/// index), stamped with the missing weight.
-///
-/// cosmic-text uses a family only when it has a face at exactly the
-/// requested weight; otherwise it shapes with whatever face of ANY family
-/// has that weight (an icon font, a Korean face). CSS picks the nearest
-/// weight in the family instead, and this gives cosmic-text that. The
-/// requested weight still reaches the font: cosmic-text sets a variable
-/// face's `wght` axis from it, so the system font (one variable face) and
-/// any other variable family render the true weight, and a static family
-/// renders its nearest design.
-pub fn fill_family_weights(font_system: &mut FontSystem, family: &str) {
-    let faces: Vec<glyphon::fontdb::FaceInfo> = font_system
-        .db()
-        .faces()
-        .filter(|f| f.families.iter().any(|(n, _)| n == family))
-        .cloned()
-        .collect();
-    let mut added = Vec::new();
-    for style in [GStyle::Normal, GStyle::Italic, GStyle::Oblique] {
-        let same_style: Vec<&glyphon::fontdb::FaceInfo> = faces.iter().filter(|f| f.style == style).collect();
-        if same_style.is_empty() {
-            continue;
-        }
-        for w in STANDARD_WEIGHTS {
-            if same_style.iter().any(|f| f.weight.0 == w) {
-                continue;
-            }
-            // Nearest weight; a tie goes heavier from 500 up, lighter below.
-            let nearest = same_style
-                .iter()
-                .min_by_key(|f| (f.weight.0.abs_diff(w), if w >= 500 { u16::MAX - f.weight.0 } else { f.weight.0 }))
-                .expect("non-empty");
-            let mut instance = (*nearest).clone();
-            instance.id = glyphon::fontdb::ID::dummy();
-            instance.weight = glyphon::fontdb::Weight(w);
-            added.push(instance);
-        }
-    }
-    if !added.is_empty() {
-        let db = font_system.db_mut();
-        for instance in added {
-            db.push_face_info(instance);
-        }
-    }
-}
-
 /// Point fontdb's generic families at faces that are loaded: the first of
 /// each candidate list present in `db`. Call once the database holds its
 /// fonts (system scan plus the bundled Inter). A generic with no loaded
 /// candidate keeps fontdb's default.
-pub fn install_generic_families(db: &mut glyphon::fontdb::Database) {
-    let first = |db: &glyphon::fontdb::Database, list: &[&str]| {
+pub fn install_generic_families(db: &mut fontdb::Database) {
+    let first = |db: &fontdb::Database, list: &[&str]| {
         list.iter().find(|n| face_loaded(db, n)).map(|n| n.to_string())
     };
     if let Some(name) = first(db, SANS_SERIF_FACES) {
@@ -229,12 +175,11 @@ pub struct TextAttrs {
     pub family: Option<String>,
     pub weight: FontWeight,
     pub style: FontStyle,
-    /// Per-line text alignment. Stored here (rather than as a
-    /// per-fragment x-offset at stage time) because cosmic-text
-    /// aligns each `BufferLine` independently — multi-line text
-    /// gets per-line centering within the buffer's width, which
-    /// can't be reproduced by a single staging-side offset on
-    /// the buffer as a whole.
+    /// Text alignment. Stored here (rather than as a per-fragment
+    /// x-offset at stage time) because the buffer aligns each line on
+    /// its own: multi-line text gets per-line centering within the
+    /// buffer's width, which a single offset on the whole buffer
+    /// can't reproduce.
     pub align: TextAlign,
     /// CSS `line-height` in px. `None` is `normal`: the primary face's
     /// own line spacing (see [`normal_line_height`]).
@@ -251,24 +196,13 @@ pub struct TextAttrs {
 const FALLBACK_NORMAL_LINE_HEIGHT: f32 = 1.2;
 
 /// CSS `line-height: normal` for `attrs` at `font_size`: the primary
-/// face's ascent + descent + line gap, which is what browsers use.
-/// skrifa reads them from OS/2 when the face sets `USE_TYPO_METRICS`
-/// and from `hhea` otherwise, the same choice browsers make.
+/// face's ascent + descent + line gap at that size's instance, which is
+/// what browsers use.
 pub fn normal_line_height(font_system: &mut FontSystem, attrs: &Attrs<'_>, font_size: f32) -> f32 {
-    let id = font_system.db().query(&glyphon::fontdb::Query {
-        families: &[attrs.family],
-        weight: attrs.weight,
-        stretch: attrs.stretch,
-        style: attrs.style,
-    });
-    let Some(font) = id.and_then(|id| font_system.get_font(id, attrs.weight)) else {
-        return font_size * FALLBACK_NORMAL_LINE_HEIGHT;
-    };
-    let m = font.metrics();
-    if m.units_per_em == 0 {
-        return font_size * FALLBACK_NORMAL_LINE_HEIGHT;
-    }
-    (m.ascent - m.descent + m.leading) / m.units_per_em as f32 * font_size
+    font_system
+        .query(&attrs.family, attrs.weight, attrs.style)
+        .and_then(|id| font_system.font(id, attrs.weight, font_size))
+        .map_or(font_size * FALLBACK_NORMAL_LINE_HEIGHT, |font| font.normal_line_height(font_size))
 }
 
 /// The buffer metrics for `attrs` at `font_size`: the author's line
@@ -277,7 +211,7 @@ fn line_metrics(font_system: &mut FontSystem, attrs: &TextAttrs, font_size: f32)
     let line_height = match attrs.line_height {
         Some(px) => px,
         None => {
-            let shaped = attrs.to_glyphon(font_system.db());
+            let shaped = attrs.to_attrs(font_system.db());
             normal_line_height(font_system, &shaped, font_size)
         }
     };
@@ -285,10 +219,10 @@ fn line_metrics(font_system: &mut FontSystem, attrs: &TextAttrs, font_size: f32)
 }
 
 impl TextAttrs {
-    /// [`Self::to_glyphon`] plus the letter spacing, which cosmic-text
+    /// [`Self::to_attrs`] plus the letter spacing, which the buffer
     /// takes in ems of `font_size`.
-    pub fn shaping<'a>(&'a self, db: &glyphon::fontdb::Database, font_size: f32) -> Attrs<'a> {
-        let attrs = self.to_glyphon(db);
+    pub fn shaping<'a>(&'a self, db: &fontdb::Database, font_size: f32) -> Attrs<'a> {
+        let attrs = self.to_attrs(db);
         if self.letter_spacing != 0.0 && font_size > 0.0 {
             attrs.letter_spacing(self.letter_spacing / font_size)
         } else {
@@ -296,22 +230,22 @@ impl TextAttrs {
         }
     }
 
-    /// Construct a glyphon `Attrs` for shaping, the family resolved
-    /// against the faces loaded in `db`.
-    pub fn to_glyphon<'a>(&'a self, db: &glyphon::fontdb::Database) -> Attrs<'a> {
+    /// The shaping `Attrs`, the family resolved against the faces
+    /// loaded in `db`.
+    pub fn to_attrs<'a>(&'a self, db: &fontdb::Database) -> Attrs<'a> {
         let family = match &self.family {
             Some(stack) => resolve_stack(stack, db),
             None => Family::SansSerif,
         };
         Attrs::new()
             .family(family)
-            .weight(font_weight_to_glyphon(self.weight))
-            .style(font_style_to_glyphon(self.style))
+            .weight(font_weight_to_attrs(self.weight))
+            .style(font_style_to_attrs(self.style))
             .stretch(GStretch::Normal)
     }
 }
 
-fn font_weight_to_glyphon(w: FontWeight) -> GWeight {
+fn font_weight_to_attrs(w: FontWeight) -> GWeight {
     match w {
         FontWeight::Thin => GWeight::THIN,
         FontWeight::ExtraLight => GWeight::EXTRA_LIGHT,
@@ -325,18 +259,18 @@ fn font_weight_to_glyphon(w: FontWeight) -> GWeight {
     }
 }
 
-fn font_style_to_glyphon(s: FontStyle) -> GStyle {
+fn font_style_to_attrs(s: FontStyle) -> GStyle {
     match s {
         FontStyle::Normal => GStyle::Normal,
         FontStyle::Italic => GStyle::Italic,
     }
 }
 
-/// Translate the framework's `TextAlign` into cosmic-text's
-/// per-line `Align`. `Left` returns `None` so cosmic-text picks
-/// LTR-aware defaults (left for LTR, right for RTL); the other
-/// variants pin to a specific direction.
-fn text_align_to_glyphon(a: TextAlign) -> Option<GAlign> {
+/// Translate the framework's `TextAlign` into the buffer's `Align`.
+/// `Left` returns `None` so each paragraph starts at its direction's
+/// start (left for LTR, right for RTL); the other variants pin to a
+/// specific side.
+pub fn text_align_to_buffer(a: TextAlign) -> Option<GAlign> {
     match a {
         TextAlign::Left => None,
         TextAlign::Right => Some(GAlign::Right),
@@ -345,17 +279,6 @@ fn text_align_to_glyphon(a: TextAlign) -> Option<GAlign> {
     }
 }
 
-/// Push the current `attrs.align` to every `BufferLine` so each
-/// line aligns within the buffer's width. Cosmic-text aligns per
-/// line, so multi-line text gets the right look without a
-/// staging-side fudge. Called from every TextStore path that
-/// changes either the text or the alignment.
-fn apply_buffer_align(buffer: &mut Buffer, align: TextAlign) {
-    let g = text_align_to_glyphon(align);
-    for line in buffer.lines.iter_mut() {
-        line.set_align(g);
-    }
-}
 
 /// Shared text-buffer store. Both the backend (writer) and
 /// the renderer + measure-fn closures (readers) hold an
@@ -363,14 +286,12 @@ fn apply_buffer_align(buffer: &mut Buffer, align: TextAlign) {
 pub struct TextStore {
     pub buffers: HashMap<LayoutNode, BufferEntry>,
     /// Nodes whose buffer is a text area's: unwrapped, but as wide as the field,
-    /// which is what cosmic-text aligns each line within. See
+    /// which is what each line aligns within. See
     /// [`TextStore::sync_text_area_widths`].
     text_areas: HashSet<LayoutNode>,
     /// Nodes whose size comes from a text measure (text, button labels).
     /// See [`TextStore::shape_to_laid_out_widths`].
     flowed: HashSet<LayoutNode>,
-    /// Families [`fill_family_weights`] has already run for.
-    weight_filled: HashSet<String>,
 }
 
 impl TextStore {
@@ -379,21 +300,6 @@ impl TextStore {
             buffers: HashMap::new(),
             text_areas: HashSet::new(),
             flowed: HashSet::new(),
-            weight_filled: HashSet::new(),
-        }
-    }
-
-    /// Fill in the standard weights of every family `attrs` and `spans`
-    /// resolve to (once per family), before they shape.
-    fn fill_weights(&mut self, font_system: &mut FontSystem, attrs: &TextAttrs, spans: &[RichSpan]) {
-        let mut names = vec![font_system.db().family_name(&attrs.to_glyphon(font_system.db()).family).to_string()];
-        for f in spans.iter().filter_map(|sp| sp.family.as_ref()) {
-            names.push(font_system.db().family_name(&f.to_glyphon(font_system.db())).to_string());
-        }
-        for name in names {
-            if self.weight_filled.insert(name.clone()) {
-                fill_family_weights(font_system, &name);
-            }
         }
     }
 
@@ -420,7 +326,6 @@ impl TextStore {
             let width = inner_width(*id);
             if entry.buffer.size().0 != Some(width) {
                 entry.buffer.set_size(font_system, Some(width), None);
-                entry.buffer.shape_until_scroll(font_system, false);
             }
         }
     }
@@ -438,20 +343,11 @@ impl TextStore {
         font_size: f32,
     ) {
         let attrs = TextAttrs::default();
-        self.fill_weights(font_system, &attrs, &[]);
         let metrics = line_metrics(font_system, &attrs, font_size);
         let mut buffer = Buffer::new(font_system, metrics);
-        buffer.set_size(font_system, None, None);
+        buffer.set_align(font_system, text_align_to_buffer(attrs.align));
         let shaped = attrs.shaping(font_system.db(), font_size);
-        buffer.set_text(
-            font_system,
-            &attrs.transform.apply(content),
-            &shaped,
-            Shaping::Advanced,
-            None,
-        );
-        apply_buffer_align(&mut buffer, attrs.align);
-        buffer.shape_until_scroll(font_system, false);
+        buffer.set_text(font_system, &attrs.transform.apply(content), &shaped);
         self.buffers.insert(
             id,
             BufferEntry {
@@ -477,13 +373,10 @@ impl TextStore {
         font_size: f32,
     ) {
         let attrs = TextAttrs::default();
-        self.fill_weights(font_system, &attrs, &spans);
         let metrics = line_metrics(font_system, &attrs, font_size);
         let mut buffer = Buffer::new(font_system, metrics);
-        buffer.set_size(font_system, None, None);
+        buffer.set_align(font_system, text_align_to_buffer(attrs.align));
         shape_rich(&mut buffer, font_system, &spans, &attrs, font_size);
-        apply_buffer_align(&mut buffer, attrs.align);
-        buffer.shape_until_scroll(font_system, false);
         let content: String = spans.iter().map(|sp| sp.text.as_str()).collect();
         self.buffers.insert(
             id,
@@ -511,8 +404,6 @@ impl TextStore {
                 entry.font_size,
             );
             entry.rich = Some(spans);
-            apply_buffer_align(&mut entry.buffer, entry.attrs.align);
-            entry.buffer.shape_until_scroll(font_system, false);
         }
     }
 
@@ -526,18 +417,7 @@ impl TextStore {
             entry.rich = None;
             entry.content = content.to_string();
             let shaped = entry.attrs.shaping(font_system.db(), entry.font_size);
-            entry.buffer.set_text(
-                font_system,
-                &entry.attrs.transform.apply(content),
-                &shaped,
-                Shaping::Advanced,
-                None,
-            );
-            // set_text resets the lines' alignment to None, so
-            // re-stamp it here. Otherwise a text update would
-            // silently revert centered headlines to left-aligned.
-            apply_buffer_align(&mut entry.buffer, entry.attrs.align);
-            entry.buffer.shape_until_scroll(font_system, false);
+            entry.buffer.set_text(font_system, &entry.attrs.transform.apply(content), &shaped);
         }
     }
 
@@ -558,9 +438,6 @@ impl TextStore {
     /// re-shape through this without needing to re-issue the
     /// `create_text` content payload.
     pub fn set_attrs(&mut self, font_system: &mut FontSystem, id: LayoutNode, attrs: TextAttrs) {
-        if self.buffers.contains_key(&id) {
-            self.fill_weights(font_system, &attrs, &[]);
-        }
         if let Some(entry) = self.buffers.get_mut(&id) {
             if entry.attrs == attrs {
                 return;
@@ -575,6 +452,7 @@ impl TextStore {
                 || entry.attrs.weight != attrs.weight
                 || entry.attrs.style != attrs.style;
             entry.attrs = attrs;
+            entry.buffer.set_align(font_system, text_align_to_buffer(entry.attrs.align));
             if remetric {
                 let metrics = line_metrics(font_system, &entry.attrs, entry.font_size);
                 entry.buffer.set_metrics(font_system, metrics);
@@ -582,9 +460,8 @@ impl TextStore {
             if reshape {
                 // Font family / weight / style affect glyph
                 // selection — re-shape the text against the new
-                // attrs. Re-stamp alignment afterwards (set_text
-                // resets it). Rich buffers re-shape through their
-                // spans so run deltas survive a base-style change.
+                // attrs. Rich buffers re-shape through their spans
+                // so run deltas survive a base-style change.
                 if let Some(spans) = entry.rich.take() {
                     shape_rich(
                         &mut entry.buffer,
@@ -596,19 +473,9 @@ impl TextStore {
                     entry.rich = Some(spans);
                 } else {
                     let shaped = entry.attrs.shaping(font_system.db(), entry.font_size);
-                    entry.buffer.set_text(
-                        font_system,
-                        &entry.attrs.transform.apply(&entry.content),
-                        &shaped,
-                        Shaping::Advanced,
-                        None,
-                    );
+                    entry.buffer.set_text(font_system, &entry.attrs.transform.apply(&entry.content), &shaped);
                 }
             }
-            // Alignment is a per-line property — re-stamp it
-            // whether or not the text was re-shaped above.
-            apply_buffer_align(&mut entry.buffer, entry.attrs.align);
-            entry.buffer.shape_until_scroll(font_system, false);
         }
     }
 
@@ -650,7 +517,6 @@ impl TextStore {
             let Some(width) = width_of(*id).filter(|w| *w > 0.0) else { continue };
             if entry.buffer.size().0 != Some(width) {
                 entry.buffer.set_size(font_system, Some(width), None);
-                entry.buffer.shape_until_scroll(font_system, false);
             }
         }
     }
@@ -671,7 +537,6 @@ impl TextStore {
             return (0.0, 0.0);
         };
         entry.buffer.set_size(font_system, max_width, None);
-        entry.buffer.shape_until_scroll(font_system, false);
         let mut w: f32 = 0.0;
         let mut h: f32 = 0.0;
         for run in entry.buffer.layout_runs() {
@@ -705,7 +570,6 @@ impl TextStore {
         };
         entry.buffer.set_wrap(font_system, Wrap::Word);
         entry.buffer.set_size(font_system, Some(0.0), None);
-        entry.buffer.shape_until_scroll(font_system, false);
         let mut w: f32 = 0.0;
         let mut line_h: f32 = entry.buffer.metrics().line_height;
         for run in entry.buffer.layout_runs() {
@@ -720,7 +584,6 @@ impl TextStore {
         // glyph. Re-shaping here makes the probe state-neutral.
         entry.buffer.set_wrap(font_system, Wrap::WordOrGlyph);
         entry.buffer.set_size(font_system, None, None);
-        entry.buffer.shape_until_scroll(font_system, false);
         // Min-content height is one line tall (the cross-axis size is
         // recomputed once the real width is known).
         (w.ceil(), line_h.ceil())
@@ -730,7 +593,7 @@ impl TextStore {
 /// Resolve a framework `TextRun` list into engine [`RichSpan`]s:
 /// tokenized colors resolve against the CURRENT theme (which is why
 /// theme swaps re-enter here via `TextOps::update_styled_text`),
-/// families classify to cosmic-text roles, sizes flatten to px.
+/// families classify to generic roles, sizes flatten to px.
 pub fn resolve_rich_spans(runs: &[runtime_shared::TextRun]) -> Vec<RichSpan> {
     runs.iter()
         .map(|run| {
@@ -825,15 +688,15 @@ fn shape_rich(
             Some(match base.line_height {
                 Some(lh) => lh,
                 None => {
-                    let mut a = base.to_glyphon(font_system.db());
+                    let mut a = base.to_attrs(font_system.db());
                     if let Some(f) = &sp.family {
-                        a = a.family(f.to_glyphon(font_system.db()));
+                        a = a.family(f.to_family(font_system.db()));
                     }
                     if let Some(w) = sp.weight {
-                        a = a.weight(font_weight_to_glyphon(w));
+                        a = a.weight(font_weight_to_attrs(w));
                     }
                     if let Some(s) = sp.style {
-                        a = a.style(font_style_to_glyphon(s));
+                        a = a.style(font_style_to_attrs(s));
                     }
                     normal_line_height(font_system, &a, px)
                 }
@@ -844,20 +707,20 @@ fn shape_rich(
     let texts: Vec<std::borrow::Cow<'_, str>> =
         spans.iter().map(|sp| base.transform.apply(&sp.text)).collect();
     let base_attrs = base.shaping(font_system.db(), base_size);
-    let glyphon_spans: Vec<(&str, Attrs<'_>)> = spans
+    let shaped_spans: Vec<(&str, Attrs<'_>)> = spans
         .iter()
         .enumerate()
         .map(|(i, sp)| {
             let size = sp.size.unwrap_or(base_size);
             let mut a = base.shaping(font_system.db(), size).metadata(i);
             if let Some(f) = &sp.family {
-                a = a.family(f.to_glyphon(font_system.db()));
+                a = a.family(f.to_family(font_system.db()));
             }
             if let Some(w) = sp.weight {
-                a = a.weight(font_weight_to_glyphon(w));
+                a = a.weight(font_weight_to_attrs(w));
             }
             if let Some(s) = sp.style {
-                a = a.style(font_style_to_glyphon(s));
+                a = a.style(font_style_to_attrs(s));
             }
             if let (Some(px), Some(line)) = (sp.size, span_lines[i]) {
                 a = a.metrics(Metrics::new(px, line));
@@ -873,50 +736,16 @@ fn shape_rich(
             (texts[i].as_ref(), a)
         })
         .collect();
-    buffer.set_rich_text(
-        font_system,
-        glyphon_spans,
-        &base_attrs,
-        Shaping::Advanced,
-        None,
-    );
+    buffer.set_rich_text(font_system, shaped_spans, &base_attrs);
 }
 
-/// GPU-side text infrastructure: the atlas, the wgpu pipeline, and
-/// the per-draw swash cache. Separate from [`TextStore`] because
-/// it's GPU-bound and only exists once the surface is up.
-pub struct TextCtx {
-    pub swash_cache: SwashCache,
-    // Held for the same reason the wgpu Gpu retains its instance:
-    // glyphon's Atlas + Viewport borrow internally from `cache`.
-    #[allow(dead_code)]
-    pub cache: Cache,
-    pub atlas: TextAtlas,
-    pub viewport: Viewport,
-    pub renderer: GRenderer,
-}
-
-impl TextCtx {
-    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
-        let swash_cache = SwashCache::new();
-        let cache = Cache::new(device);
-        // `Web`, not glyphon's default `Accurate`: the target stores sRGB
-        // numbers as-is (see `style_convert::srgb_rgba_to_linear`), and
-        // `Accurate` converts glyph colors to linear first, which draws
-        // every non-black text far darker than the same color on a rect.
-        let mut atlas =
-            TextAtlas::with_color_mode(device, queue, &cache, format, glyphon::ColorMode::Web);
-        let viewport = Viewport::new(device, &cache);
-        let renderer = GRenderer::new(&mut atlas, device, wgpu::MultisampleState::default(), None);
-
-        Self {
-            swash_cache,
-            cache,
-            atlas,
-            viewport,
-            renderer,
-        }
-    }
+/// A clip rectangle for a staged text, in logical px.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextBounds {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
 }
 
 /// One staged text draw — built per-frame by the renderer walker.
@@ -928,101 +757,12 @@ pub struct StagedText<'a> {
     pub clip: TextBounds,
 }
 
-/// Errors from a single text-render pass. We unify glyphon's
-/// distinct `PrepareError` / `RenderError` into one type so callers
-/// can use a single `?` path.
-#[derive(Debug)]
-pub enum TextRenderError {
-    Prepare(#[allow(dead_code)] glyphon::PrepareError),
-    Render(#[allow(dead_code)] glyphon::RenderError),
-}
-
-impl From<glyphon::PrepareError> for TextRenderError {
-    fn from(e: glyphon::PrepareError) -> Self {
-        TextRenderError::Prepare(e)
-    }
-}
-
-impl From<glyphon::RenderError> for TextRenderError {
-    fn from(e: glyphon::RenderError) -> Self {
-        TextRenderError::Render(e)
-    }
-}
-
 /// The surface a text pass draws into: its size in physical px and the
 /// physical px per logical px on each axis.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextTarget {
     pub size: [u32; 2],
     pub scale: (f32, f32),
-}
-
-/// Where a staged text lands on `target`, in physical px: `(left, top,
-/// glyph scale, clip)`. Glyphs rasterize at the glyph scale, so on a 2x
-/// surface they are drawn at twice the size rather than stretched. A
-/// non-uniform scale (a simulator canvas stretched to a window) places
-/// on both axes and sizes glyphs by the smaller.
-pub fn physical_area(item: &StagedText<'_>, target: &TextTarget) -> (f32, f32, f32, TextBounds) {
-    let (sx, sy) = target.scale;
-    let c = item.clip;
-    let bounds = TextBounds {
-        left: (c.left as f32 * sx).floor() as i32,
-        top: (c.top as f32 * sy).floor() as i32,
-        right: (c.right as f32 * sx).ceil() as i32,
-        bottom: (c.bottom as f32 * sy).ceil() as i32,
-    };
-    (item.x * sx, item.y * sy, sx.min(sy), bounds)
-}
-
-pub fn render_text<'a>(
-    ctx: &'a mut TextCtx,
-    font_system: &mut FontSystem,
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    pass: &mut wgpu::RenderPass<'a>,
-    target: TextTarget,
-    items: &[StagedText<'a>],
-) -> Result<(), TextRenderError> {
-    ctx.viewport.update(
-        queue,
-        Resolution {
-            width: target.size[0],
-            height: target.size[1],
-        },
-    );
-
-    let areas: Vec<TextArea<'_>> = items
-        .iter()
-        .map(|item| {
-            let (left, top, scale, bounds) = physical_area(item, &target);
-            TextArea {
-                buffer: item.buffer,
-                left,
-                top,
-                scale,
-                bounds,
-                default_color: GColor::rgba(
-                    (item.color[0] * 255.0) as u8,
-                    (item.color[1] * 255.0) as u8,
-                    (item.color[2] * 255.0) as u8,
-                    (item.color[3] * 255.0) as u8,
-                ),
-                custom_glyphs: &[],
-            }
-        })
-        .collect();
-
-    ctx.renderer.prepare(
-        device,
-        queue,
-        font_system,
-        &mut ctx.atlas,
-        &ctx.viewport,
-        areas,
-        &mut ctx.swash_cache,
-    )?;
-    ctx.renderer.render(&ctx.atlas, &ctx.viewport, pass)?;
-    Ok(())
 }
 
 #[cfg(test)]
@@ -1035,11 +775,10 @@ mod tests {
 
     /// Rich creation shapes the full concatenated paragraph and stamps
     /// each glyph's `metadata` with its span index — the invariant the
-    /// renderer's background-rect pass depends on. Headless: cosmic's
-    /// FontSystem shapes without a GPU.
+    /// renderer's background-rect pass depends on. Shapes without a GPU.
     #[test]
     fn create_rich_stamps_span_metadata_on_glyphs() {
-        let mut fs = FontSystem::new();
+        let mut fs = host_font_system();
         let mut store = TextStore::new();
         let id = layout_node();
         store.create_rich(
@@ -1083,7 +822,7 @@ mod tests {
     /// re-shapes THROUGH the stored spans so run deltas survive.
     #[test]
     fn set_text_drops_rich_and_set_attrs_preserves_it() {
-        let mut fs = FontSystem::new();
+        let mut fs = host_font_system();
         let mut store = TextStore::new();
         let id = layout_node();
         store.create_rich(
@@ -1122,8 +861,35 @@ mod tests {
         store.create(fs, id, text, 12.0);
         store.set_attrs(fs, id, attrs.clone());
         let entry = store.buffers.get(&id).expect("entry");
-        let font = entry.buffer.layout_runs().next().expect("a run").glyphs[0].font_id;
+        let font = entry.buffer.layout_runs().next().expect("a run").glyphs[0].font.id;
         fs.db().face(font).expect("face").families.iter().map(|(n, _)| n.clone()).collect()
+    }
+
+    /// GPU text takes its widths from the face instance at the text's
+    /// own size (`opsz` = CSS px, as browsers set it), through the store.
+    /// San Francisco's small instances are wider per em than its display
+    /// ones; text laid out at one instance for every size came out about
+    /// 6% narrower than web's at body sizes. Skips where San Francisco
+    /// isn't installed.
+    #[test]
+    fn regression_gpu_text_width_follows_optical_size() {
+        let mut fs = host_font_system();
+        if fs.query(&Family::Name("System Font"), GWeight(600), GStyle::Normal).is_none() {
+            return;
+        }
+        let mut store = TextStore::new();
+        let id = layout_node();
+        store.create(&mut fs, id, "Light", 13.0);
+        store.set_attrs(
+            &mut fs,
+            id,
+            TextAttrs { family: Some("system-ui, -apple-system, sans-serif".into()), weight: FontWeight::SemiBold, ..Default::default() },
+        );
+        let per_em = |store: &TextStore| store.buffers[&id].buffer.layout_runs().next().expect("a run").line_w;
+        let small = per_em(&store) / 13.0;
+        store.set_font_size(&mut fs, id, 40.0);
+        let large = per_em(&store) / 40.0;
+        assert!(small > large * 1.02, "13px is {small}/em, 40px is {large}/em: one instance for both");
     }
 
     /// The system database plus the bundled Inter, set up as `Host::new`
@@ -1234,7 +1000,7 @@ mod tests {
         let (mut store, id) = styled(&mut fs, "Body", 20.0, TextAttrs::default());
         let normal = {
             let attrs = TextAttrs::default();
-            let shaped = attrs.to_glyphon(fs.db());
+            let shaped = attrs.to_attrs(fs.db());
             normal_line_height(&mut fs, &shaped, 20.0)
         };
         assert!(

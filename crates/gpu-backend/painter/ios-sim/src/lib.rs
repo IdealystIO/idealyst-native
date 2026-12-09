@@ -17,7 +17,8 @@ pub use device::{BezelStyle, DeviceConfig, DeviceModel, NotchStyle, StatusBarSty
 
 use std::collections::HashMap;
 
-use glyphon::{Buffer, TextBounds};
+use render_text::Buffer;
+use render_wgpu::text::TextBounds;
 
 use render_wgpu::keyboard::{KeyAction, KeySpec, LaidKey, LayoutMetrics};
 use render_wgpu::pipeline::Instance as RectInstance;
@@ -637,9 +638,8 @@ impl Painter for IosSim {
             ));
 
             if let Some(buf) = glyphs.get(k.label) {
-                // Glyphon doesn't expose a measured-width API;
-                // the first layout run's `line_w` is close enough
-                // for centered labels.
+                // A key label is one line, so the first layout
+                // run's `line_w` is its width.
                 let label_w = buf.layout_runs().next().map(|r| r.line_w).unwrap_or(0.0);
                 let label_h = KEYBOARD_KEY_FONT_SIZE * 1.2;
                 let tx = k.x + (k.w - label_w) * 0.5;
@@ -767,7 +767,7 @@ impl Painter for IosSim {
 
         // Title — centered horizontally, vertically.
         if let Some(buffer) = chrome.title {
-            // Measure the glyph extent to recenter — glyphon's
+            // Measure the glyph extent to recenter — the buffer's
             // own layout already wrapped to the buffer's max
             // width, so we read the first run's bounds.
             let (text_w, text_h) = measure_buffer(buffer);
@@ -959,11 +959,11 @@ impl Painter for IosSim {
     }
 }
 
-/// Measure a pre-laid glyphon buffer's tight bounding box. Used
+/// Measure a laid-out text buffer's tight bounding box. Used
 /// to center the navigator header's title text — the renderer
 /// already laid out the buffer at its natural wrap width, so we
-/// read the lines' actual run extents instead of asking glyphon
-/// to relayout. Returns `(width, height)` in logical px.
+/// read the lines' actual run extents instead of laying it out
+/// again. Returns `(width, height)` in logical px.
 fn measure_buffer(buffer: &Buffer) -> (f32, f32) {
     let mut max_w: f32 = 0.0;
     let mut total_h: f32 = 0.0;
@@ -977,17 +977,17 @@ fn measure_buffer(buffer: &Buffer) -> (f32, f32) {
 #[cfg(test)]
 mod text_input_align_tests {
     use super::*;
-    use glyphon::{FontSystem, Metrics};
+    use render_text::Metrics;
 
     /// `text_offset_x` moves the text and the caret, and the clip stays the
     /// field's: the offset only says where the line starts in it.
     #[test]
     fn regression_text_input_paints_its_text_at_the_alignment_offset() {
         let skin = IosSim::new();
-        let buffer = Buffer::new(&mut FontSystem::new(), Metrics::new(17.0, 20.0));
+        let buffer = Buffer::new_empty(Metrics::new(17.0, 20.0));
         let paint = |offset: f32| {
             let (mut rects, mut texts) = (Vec::new(), Vec::new());
-            skin.paint_text_input(10.0, 0.0, 300.0, 36.0, true, true, false, &buffer, 20.0, offset, [0.0; 4], None, &mut rects, &mut texts);
+            skin.paint_text_input(10.0, 0.0, 300.0, 36.0, (10.0, 0.0, 300.0, 36.0), false, true, true, false, &buffer, 20.0, offset, [0.0; 4], None, &mut rects, &mut texts);
             let text = &texts[0];
             (text.x, text.clip.left, rects.last().expect("the caret").rect[0])
         };

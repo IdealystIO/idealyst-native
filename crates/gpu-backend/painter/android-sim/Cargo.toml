@@ -18,4 +18,4 @@ publish = false
 [dependencies]
 render-wgpu = { workspace = true }
 runtime-shared = { workspace = true }
-glyphon = "0.11"
+render-text = { workspace = true }

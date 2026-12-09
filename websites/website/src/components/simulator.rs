@@ -31,7 +31,7 @@ use runtime_core::{
 // fall back without target gates.
 //
 // Code-reachability cost on web: `host_wgpu` transitively pulls the
-// `host-web` → `render-wgpu` → `glyphon` / `cosmic-text` / `wgpu` /
+// `host-web` → `render-wgpu` → `render-text` / `wgpu` /
 // `naga` graph. wasm-split keeps that behind the simulator's lazy
 // chunk (only `mount`/`DeviceProfile` are reachable from it).
 //
@@ -220,7 +220,7 @@ fn preview_dimensions(logical: (u32, u32)) -> (f32, f32) {
 /// canvas's aspect ratio. Plain `(u32, u32)` instead of
 /// `host_web::DeviceProfile` so this function — which IS reachable
 /// from the base bundle (via `.placeholder(|| simulator_placeholder())`)
-/// — doesn't drag the wgpu / cosmic-text / naga stack into base.
+/// — doesn't drag the wgpu / text layer / naga stack into base.
 pub fn simulator_placeholder(logical_size: Option<(u32, u32)>) -> Element {
     // Welcome app's COLOR_LIGHT_BG. Inlined rather than imported so
     // the placeholder stays in main's bundle on web (importing the

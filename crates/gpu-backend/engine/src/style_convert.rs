@@ -71,12 +71,12 @@ pub struct RenderStyle {
     pub static_scale: [f32; 2],
 
     /// Resolved font family name. `None` keeps the renderer's
-    /// fallback (cosmic-text's `Family::SansSerif`). `Some(name)`
+    /// fallback (the generic `Family::SansSerif`). `Some(name)`
     /// is passed to `Attrs::family(Family::Name(...))`. For
     /// [`FontFamily::Typeface`] this is the typeface's
     /// `family_name`; the framework registers the font bytes via
     /// `register_asset` before the first `apply_style` references
-    /// the family, so cosmic-text resolves it by name.
+    /// the family, so the font database resolves it by name.
     pub font_family: Option<String>,
     pub font_weight: FontWeight,
     pub font_style: FontStyle,
@@ -204,7 +204,7 @@ impl RenderStyle {
         // shaper. `FontFamily::Typeface` resolves to the typeface's
         // family_name (the framework has called `register_asset` for
         // each face's bytes by the time this style applies, so
-        // cosmic-text can resolve the name).
+        // the font database can resolve the name).
         if let Some(fam) = rules.font_family.as_ref() {
             self.font_family = Some(match fam {
                 FontFamily::System(name) => name.clone(),
@@ -221,7 +221,7 @@ impl RenderStyle {
             self.object_fit = fit;
         }
         // `Left` is the renderer's natural, not a stated left
-        // (`text::text_align_to_glyphon`), so right-to-left text keeps its start.
+        // (`text::text_align_to_buffer`), so right-to-left text keeps its start.
         self.text_align = rules.text_align.unwrap_or(TextAlign::Left);
         self.line_height = rules.line_height.as_ref().map(|lh| lh.resolve());
         self.letter_spacing = rules.letter_spacing.as_ref().map_or(0.0, |ls| ls.resolve());
@@ -483,7 +483,7 @@ mod tests {
     /// Regression: `RenderStyle::apply` kept the last `text_align` when a style
     /// dropped it, so a `Field(text_align)` going back to `Natural` or a variant
     /// without an alignment stayed where it was. `Left` is what the renderer
-    /// treats as natural (see `text::text_align_to_glyphon`).
+    /// treats as natural (see `text::text_align_to_buffer`).
     #[test]
     fn regression_gpu_removed_text_align_keeps_alignment() {
         let mut style = RenderStyle::default();

@@ -3,7 +3,7 @@
 //! The GPU backend has no document flow: the portable `<pre>`/span
 //! handler's `create_element("pre")` is a plain view there, and views are
 //! flex columns, so each token stacked on its own line. The backend's
-//! single rich-text node is its styled text (one cosmic-text buffer
+//! single rich-text node is its styled text (one text buffer
 //! with a color per run), so the block is one styled-text node, the
 //! analogue of the native handlers' attributed-string label.
 //!

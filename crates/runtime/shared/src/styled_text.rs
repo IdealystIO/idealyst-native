@@ -5,8 +5,8 @@
 //! per-range emphasis) is ONE text node whose content is a list of
 //! [`TextRun`]s. Inline wrapping is delegated to each backend's own
 //! text engine — `NSAttributedString` on Apple, `SpannableString` on
-//! Android, nested `<span>`s on web/SSR, cosmic-text rich spans on the
-//! GPU backend — which is the only place mixed-style text can wrap
+//! Android, nested `<span>`s on web/SSR, rich spans of the GPU text
+//! layer on the GPU backend — which is the only place mixed-style text can wrap
 //! *through* run boundaries as a single paragraph. The framework's
 //! layout tree (Taffy) has no inline formatting context, so modeling
 //! runs as sibling text nodes can never converge across backends;
@@ -141,7 +141,7 @@ pub enum UnderlineStyle {
 ///
 /// Web and Apple get their underline drawn by the toolkit and use its
 /// own metrics. The two backends that must DRAW the line themselves —
-/// the GPU renderer (cosmic-text has no underline) and Android (see
+/// the GPU renderer (its text layout has no underline) and Android (see
 /// `RustUnderlineSpan.kt`, whose Kotlin `companion object` mirrors these
 /// values) — share these so the mark comes out the same thickness and
 /// pattern on both instead of each picking its own pixel constants.

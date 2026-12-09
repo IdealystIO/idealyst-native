@@ -33,6 +33,12 @@ implementations; new platforms slot in next to them.
   frame says so with `draws_widget_frames()`; otherwise the field's box comes
   from its style, like any view, with `text_input_defaults()` merged under
   the author's style.
+- **Text**: `text::TextStore` keeps one laid-out `render_text::Buffer` per
+  text node; [`render-text`](../text) does the fonts, shaping, line layout
+  and glyph images. `text_draw` packs glyph images into a mask atlas and a
+  color (emoji) atlas and draws one instanced quad per glyph, clipped to
+  its text's bounds. Each `render_text` call rewrites one instance buffer,
+  so the renderer gives each text phase its own queue submit.
 - **`scheduler::install_redraw_hook`**: the shell installs its redraw
   closure here; render-side state changes call `request_redraw()` to wake
   it.

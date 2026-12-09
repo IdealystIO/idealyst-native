@@ -26,7 +26,7 @@
 //! node, wrapping through the platform's own text engine) is already
 //! solved by `styled_text`: `NSAttributedString` on Apple,
 //! `SpannableString` on Android, nested `<span>`s on web/SSR,
-//! cosmic-text rich spans on the GPU backend. Reimplementing an
+//! rich spans of the GPU text layer on the GPU backend. Reimplementing an
 //! editable `NSTextView`/`UITextView`/`EditText` per backend inside
 //! this SDK would duplicate the controlled-value binding, key handling,
 //! focus and IME plumbing that `text_area` already owns on all of them.

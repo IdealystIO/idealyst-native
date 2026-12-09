@@ -18,7 +18,7 @@
 //!   [`AssetSource::Bundled`] — path only, no bytes in the binary. The
 //!   web backend links the font as a separately-fetched file.
 //! - **feature on** (any build that links a byte-consuming backend —
-//!   cosmic-text/wgpu, CoreText, Android): `face!` emits
+//!   the GPU text layer, CoreText, Android): `face!` emits
 //!   [`AssetSource::BundledEmbedded`], which carries the bytes *and*
 //!   the path. Native/wgpu use the bytes; web still prefers the path.
 //!
@@ -38,8 +38,8 @@
 //!   an image becomes a `UIImage(named:)` lookup against the .app bundle.
 //! - **Android**: assets land in `AssetManager` and become `Typeface` /
 //!   `Bitmap` lookups.
-//! - **wgpu / native renderer**: bytes go to cosmic-text /
-//!   texture-upload paths.
+//! - **wgpu / native renderer**: bytes go to the text layer's font
+//!   database / texture-upload paths.
 //! - **runtime-server / wire**: bytes ship over the wire on first reference and
 //!   live in the dev server's `SceneModel` snapshot.
 //!
@@ -154,7 +154,7 @@ pub enum AssetSource {
     /// Both a bundle-relative `path` (for backends that fetch the file
     /// by URL — the web backend's `@font-face { src: url(...) }`) and
     /// the file's `bytes` embedded at compile time (for backends that
-    /// consume bytes directly — cosmic-text/wgpu, CoreText, Android).
+    /// consume bytes directly — the GPU text layer, CoreText, Android).
     ///
     /// Emitted by [`face!`] when the `embed-font-bytes` feature is on.
     /// Each backend picks the half it needs: web ignores `bytes` and
@@ -712,7 +712,7 @@ mod tests {
     #[cfg(feature = "embed-font-bytes")]
     fn face_embeds_bytes_and_path_when_feature_on() {
         // Byte-consuming-backend path: bytes baked in for
-        // cosmic-text/CoreText/Android, path kept for web linking.
+        // the GPU text layer/CoreText/Android, path kept for web linking.
         let tf: Typeface = typeface! {
             name: "Mono",
             faces: [

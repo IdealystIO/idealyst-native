@@ -40,7 +40,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
-use glyphon::Buffer;
+use render_text::Buffer;
 use runtime_shared::scheduling::{
     install_scheduler, is_scheduler_installed, ScheduleHandle, Scheduler,
 };

@@ -4,7 +4,7 @@
 //! device + surface.
 //!
 //! Owns the per-pipeline GPU resources (the rect pipeline and the
-//! glyphon text context). The shell creates the [`Renderer`] once
+//! glyph atlas and text pipeline, [`crate::text_draw`]). The shell creates the [`Renderer`] once
 //! the wgpu device is up and drives [`Renderer::render`] per
 //! frame against its surface texture.
 //!
@@ -22,7 +22,8 @@ use std::rc::Rc;
 // Framework clock (wasm32-safe) — see `crate::time` for the rationale.
 use crate::time::Instant;
 
-use glyphon::{Buffer, TextBounds};
+use crate::text::TextBounds;
+use render_text::Buffer;
 use runtime_layout::LayoutNode;
 
 use crate::animation::{AnimProperty, TweenKey};
@@ -36,7 +37,8 @@ use crate::node::{
 };
 use crate::pipeline::{Instance as RectInstance, RectPipeline};
 use crate::style_convert::{srgb_rgba_to_linear, ResolvedGradient, ResolvedGradientKind};
-use crate::text::{render_text, StagedText, TextCtx, TextStore};
+use crate::text::{StagedText, TextStore};
+use crate::text_draw::{render_text, TextCtx};
 
 /// Zeroed `RectInstance` for the spread-syntax base in struct
 /// literals that don't paint a gradient. Lets call sites omit
@@ -133,7 +135,7 @@ struct StagedGradient {
 }
 
 /// GPU-side rendering bundle. Holds the rect pipeline + the
-/// glyphon text context + the textured-quad pipeline + per-src
+/// text context + the textured-quad pipeline + per-src
 /// image cache. One per surface.
 pub struct Renderer {
     pub rect: RectPipeline,
@@ -507,7 +509,7 @@ impl Renderer {
         }
 
         // Hold the immutable borrows for the rest of the frame.
-        // The text store is its own `Rc<RefCell<>>` so glyphon
+        // The text store is its own `Rc<RefCell<>>` so text
         // buffer refs stay valid across the encode.
         let backend = host.backend().borrow();
         // Ahead of the read borrow: text areas align their lines inside a width
@@ -536,7 +538,7 @@ impl Renderer {
         // Sample the keyboard's slide value once per frame.
         // While the keyboard is visible (even partially), narrow
         // the walker's viewport clip to exclude the area it
-        // covers. Glyphon's `TextBounds` then clip app text
+        // covers. Each text's `TextBounds` then clip app text
         // glyphs at the keyboard's top edge so they don't punch
         // through the keyboard's panel (the bug that was making
         // the keyboard look semi-transparent).
@@ -566,7 +568,7 @@ impl Renderer {
         // push/pop slide. Deferred so they paint in their own
         // render submit between the main pass and the overlay
         // pass — splitting them out is the only way to keep
-        // glyphon's main-pass text writes from bleeding through
+        // the main pass's text writes from bleeding through
         // the slide-in screen's background.
         let mut deferred_nav_tops: Vec<DeferredNavTop> = Vec::new();
         // Drawer navigators in any state other than fully
@@ -785,7 +787,7 @@ impl Renderer {
         );
 
         let (vx, vy, vw, vh) = surface_viewport;
-        // Text rasterizes at the surface's density: glyphon gets the pass's
+        // Text rasterizes at the surface's density: the text pass gets the pass's
         // physical size and each area its physical position and scale. At
         // the logical size glyphs were drawn at 1x and the pass viewport
         // stretched them (blurry on a 2x display); rects are vector and
@@ -1187,7 +1189,7 @@ impl Renderer {
         // Rendered between main and overlay so the slide
         // composites over the under-screen's content (incl. the
         // on-screen keyboard, which paints into the main batch).
-        // Without this dedicated submit, glyphon's per-submit
+        // Without this dedicated submit, the per-submit
         // text writes from the under-screen would land *on top*
         // of the slide-in screen's rects in raster order — the
         // exact same bleed-through pattern the overlay split
@@ -1806,7 +1808,7 @@ fn walk<'a>(
                     // is offset by the slack on each axis. Text draws at
                     // its content box (inside padding); its buffer is
                     // shaped at that width with `text_align` on each
-                    // line (`shape_text_to_layout`), so cosmic-text has
+                    // line (`shape_text_to_layout`), so the layout has
                     // already placed a centered or right-aligned line
                     // and no offset is added here.
                     let (text_x, text_y) = if matches!(data.kind, NodeKind::Button { .. }) {
@@ -1818,7 +1820,7 @@ fn walk<'a>(
                     };
                     let tb = intersect_rect((x, y, w, h), clip);
                     // Run background chips for rich (styled-runs) text:
-                    // cosmic-text has no background attribute, so paint a
+                    // the text layout has no background attribute, so paint a
                     // rect per contiguous same-metadata glyph group whose
                     // span declares one. Pushed BEFORE the barrier below so
                     // they render beneath this text's glyphs. Geometry comes
@@ -1864,7 +1866,7 @@ fn walk<'a>(
                                             ..no_gradient_fields()
                                         });
                                     }
-                                    // Underline: cosmic-text has no
+                                    // Underline: the text layout has no
                                     // underline attribute either, so the
                                     // line is rect(s) under the baseline
                                     // off this same glyph group — which
@@ -2235,8 +2237,8 @@ fn walk<'a>(
                 if let Some(frame) = frame {
                     // Painting both screens in one submit would let
                     // the under-screen's text bleed through the top
-                    // screen's background (glyphon writes all text
-                    // in one queue.submit unless we split). Walk
+                    // screen's background (a submit draws all its text
+                    // after its rects unless we split). Walk
                     // the under-screen inline with its sampled
                     // transform and defer the top screen to the
                     // dedicated nav-slide pass.
@@ -2512,7 +2514,7 @@ use crate::nav_anim::ScreenXform;
 /// the overlay pass. Held aside so the slide's rects+text
 /// composite cleanly on top of the under-screen (which painted
 /// in the main pass) instead of interleaving in a single submit
-/// — without this split, glyphon writes from the under-screen
+/// — without this split, text writes from the under-screen
 /// would visibly bleed through the top screen's background.
 pub(crate) struct DeferredNavTop {
     pub node: WgpuNode,
@@ -2865,7 +2867,7 @@ fn composite_over(under: [f32; 4], over: [f32; 4]) -> [f32; 4] {
     ]
 }
 
-/// Pull the (width, height) of a glyphon `Buffer`'s current
+/// Pull the (width, height) of a text `Buffer`'s current
 /// shaped layout. Iterates `layout_runs` rather than re-shaping
 /// — the buffer was already shaped by the Taffy measure pass,
 /// so this is a cheap read of cached state. Used to center

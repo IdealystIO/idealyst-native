@@ -69,6 +69,7 @@ members = [
 
     # GPU Backend — composed of Host + Painter + Engine.
     "crates/gpu-backend/api",
+    "crates/gpu-backend/text",
     "crates/gpu-backend/engine",
     "crates/gpu-backend/host/winit",
     "crates/gpu-backend/host/web",
@@ -627,6 +628,7 @@ welcome = { path = "examples/welcome" }
 idea-ui-docs = { path = "websites/idea-ui-docs", default-features = false, version = "29.0.0", registry = "idealyst" }
 render-api = { path = "crates/gpu-backend/api", version = "9.0.1", registry = "idealyst" }
 render-wgpu = { path = "crates/gpu-backend/engine", version = "13.0.0", registry = "idealyst" }
+render-text = { path = "crates/gpu-backend/text", version = "0.1.0", registry = "idealyst" }
 ios-sim = { path = "crates/gpu-backend/painter/ios-sim" }
 android-sim = { path = "crates/gpu-backend/painter/android-sim" }
 host-winit = { path = "crates/gpu-backend/host/winit", version = "13.0.0", registry = "idealyst" }

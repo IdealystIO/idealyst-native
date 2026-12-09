@@ -18,7 +18,7 @@
 
 use std::collections::HashMap;
 
-use glyphon::Buffer;
+use render_text::Buffer;
 
 use crate::keyboard::{KeySpec, LaidKey, LayoutMetrics};
 use crate::pipeline::Instance as RectInstance;
@@ -355,7 +355,7 @@ pub trait Painter {
         0.0
     }
 
-    /// Labels the skin needs glyphon buffers for in
+    /// Labels the skin needs text buffers for in
     /// [`paint_device_chrome`]. The host pre-builds one
     /// `Buffer` per label at startup and refreshes any whose
     /// value changes (e.g., the clock once per minute). Each
@@ -372,7 +372,7 @@ pub trait Painter {
 
 /// Slots + author-supplied colors handed to
 /// [`Painter::paint_navigator_header`]. Borrows everything by
-/// reference: the renderer owns the underlying glyphon buffer,
+/// reference: the renderer owns the underlying text buffer,
 /// option strings, and color slots, and they outlive the paint
 /// call.
 ///

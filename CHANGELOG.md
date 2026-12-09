@@ -11,6 +11,19 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **The GPU backend lays out and draws text with its own text layer** (new crate `render-text`,
+  `render-wgpu` major, `ios-sim` and `android-sim` patch). glyphon and cosmic-text are gone:
+  `render-text` shapes (harfrust), breaks lines and bidi-orders (the Unicode tables), and
+  rasterizes outlines, color glyphs and emoji bitmaps (skrifa) itself, and `render-wgpu` owns
+  the glyph atlas and the glyph draw (`text_draw`). Variable fonts now take their optical size
+  from the font size, as browsers do (`font-optical-sizing: auto`), so San Francisco body text is
+  as wide as web's (it was about 6% narrower) and headings as tight. A line wider than its box
+  stays at its start and overflows the far side, as CSS lays it out. Breaking for code outside
+  the engine: `Painter` methods and `StagedText` take `render_text::Buffer`, `TextBounds` is
+  `render_wgpu::text::TextBounds`, and `TextCtx`/`render_text` moved to
+  `render_wgpu::text_draw`. A buffer is laid out when it is set (`set_text`, `set_size`,
+  `set_align`), so there is no `shape_until_scroll` and no `Shaping` argument.
+
 - **Context follows the tree** (`runtime-world` and `runtime-scene` minor, `runtime-vocabulary`
   and `remote-host` patch). A `provide` made while a tree builds is visible to what is built
   inside its provider: the rest of the providing body, the components it builds, the nodes

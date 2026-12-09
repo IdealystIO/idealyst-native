@@ -16,7 +16,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use glyphon::Buffer;
+use render_text::Buffer;
 use render_wgpu::headless::Screenshotter;
 use render_wgpu::keyboard::{KeySpec, LaidKey, LayoutMetrics};
 use render_wgpu::pipeline::Instance as RectInstance;

@@ -396,7 +396,7 @@ mod tests {
     /// We exercise the registry's `HashMap` behaviour directly —
     /// `register` requires a `WgpuBackend` with a populated tree
     /// (it walks Taffy parents to find the scroll ancestor), which
-    /// pulls in glyphon + wgpu Device dependencies. Constructing
+    /// pulls in the text layer + wgpu Device dependencies. Constructing
     /// that for a unit test would be ~50 lines of setup. The
     /// HashMap behaviour IS the regression we care about; the
     /// "walks parents to find scroll" path is covered by

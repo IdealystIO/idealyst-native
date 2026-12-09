@@ -337,8 +337,8 @@ The node's own style is the paragraph style; run deltas layer over
 it. Each backend realizes the runs through its platform's own
 attributed-text mechanism (`TextOps::create_styled_text`): nested
 `<span>`s on web/SSR, `NSAttributedString` on iOS/macOS,
-`SpannableString` on Android, cosmic-text rich spans on the GPU
-renderer. Inline wrapping happens INSIDE the platform text engine —
+`SpannableString` on Android, rich spans of the GPU text layer
+(`render-text`) on the GPU renderer. Inline wrapping happens INSIDE the platform text engine —
 the framework's layout tree has no inline formatting context, which
 is exactly why runs live inside one text node instead of being
 sibling nodes. Backends without a styled realization fall back to

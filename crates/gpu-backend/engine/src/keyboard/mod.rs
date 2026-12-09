@@ -11,7 +11,7 @@
 //! Glyph buffers for every key label are created once at
 //! [`Host`](crate::Host) construction and live for the host's
 //! lifetime — the renderer's read-only walk just borrows them.
-//! Tiny memory cost (~3 dozen glyphon Buffers) and zero per-tap
+//! Tiny memory cost (~3 dozen text Buffers) and zero per-tap
 //! allocation.
 //!
 //! This module owns the **shared** layout engine. Per-platform
@@ -22,7 +22,7 @@
 
 use std::collections::HashMap;
 
-use glyphon::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping};
+use render_text::{Attrs, Buffer, Family, FontSystem, Metrics};
 
 use render_api::{Key, KeyEvent, KeyModifiers};
 
@@ -139,7 +139,7 @@ pub struct LayoutMetrics {
     pub vert_margin: f32,
 }
 
-/// Construct glyphon buffers for every label the given `skin`
+/// Construct text buffers for every label the given `skin`
 /// can show. Caller stores the result on the host and re-uses
 /// the buffers across frames. If the skin changes at runtime
 /// (e.g. iOS↔Android flip), the host rebuilds.
@@ -158,15 +158,11 @@ pub fn build_glyph_cache(
                 font_system,
                 Metrics::new(KEYBOARD_KEY_FONT_SIZE, KEYBOARD_KEY_FONT_SIZE * 1.2),
             );
-            buf.set_size(font_system, None, None);
             buf.set_text(
                 font_system,
                 k.label,
                 &Attrs::new().family(Family::SansSerif),
-                Shaping::Advanced,
-                None,
             );
-            buf.shape_until_scroll(font_system, false);
             cache.insert(k.label, buf);
         }
     }

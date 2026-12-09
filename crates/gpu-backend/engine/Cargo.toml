@@ -28,7 +28,7 @@ async-driver = ["runtime-shared/async-driver"]
 # The screenshotter mounts through `newcore::start`, so the
 # headless pipeline needs the scene/world crates the boot path uses.
 headless = ["dep:pollster", "embed-font-bytes"]
-# `embed-font-bytes`: the wgpu Simulator shapes text with cosmic-text,
+# `embed-font-bytes`: the wgpu Simulator shapes text with `render-text`,
 # which needs the raw font bytes. NATIVE hosts (`host-winit`, the
 # mobile sims) enable this so `face!` fonts are `include_bytes!`-baked
 # and `register_asset` loads them synchronously — those backends have
@@ -47,11 +47,12 @@ runtime-world = { workspace = true }
 runtime-scene = { workspace = true }
 runtime-vocabulary = { workspace = true }
 
-# Wgpu pipelines + glyph atlas. No platform deps come along.
-# `wgpu 29` is required for Blitz's vello renderer; bumping
-# `glyphon` to 0.11 keeps it on the same wgpu major.
+# Wgpu pipelines. No platform deps come along. `wgpu 29` is
+# required for Blitz's vello renderer.
 wgpu = "29"
-glyphon = "0.11"
+# Fonts, shaping, line layout and glyph images; the atlas and the
+# glyph draw are this crate's (`text_draw`).
+render-text = { workspace = true }
 
 # Vertex / uniform buffer POD encoding.
 bytemuck = { version = "1.18", features = ["derive"] }

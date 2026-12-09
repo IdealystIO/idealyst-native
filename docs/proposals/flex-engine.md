@@ -273,7 +273,7 @@ theme change works because the backend's style effect runs again.
 | Android | Choreographer frame, **every root every pass** | all views in one JNI batch, no diff | `RustLabel.measureSize` over JNI, per-pass memo on (view, wspec, hspec) |
 | Linux | in `size_allocate`; host pumps `queue_allocate` **every 16 ms** | every node | GTK → Pango, GTK's own cache |
 | Windows | lazily on paint and `WM_SIZE` | all frames stored | pure-Rust `WrapPlan` over word widths measured once |
-| Terminal / CPU / GPU | every rendered frame | painter reads frames | cell math / none / cosmic-text reshaped on every call |
+| Terminal / CPU / GPU | every rendered frame | painter reads frames | cell math / none / text reshaped on every call |
 
 **Animation.** Transforms, opacity and colour never enter layout.
 `MaxHeight` is the only animated layout property. macOS runs a full
