@@ -1685,6 +1685,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`keyboard_inset()` follows the system keyboard on the phone GPU shells** (`host-ios-gpu`
+  patch, `host-android-gpu` patch). The shells reported the keyboard to the engine without
+  scheduling a flush, so the staged `keyboard_inset()` write waited for whatever flushed next: on
+  Android author code read the keyboard one move late, and on iOS it stayed "hidden". Layout
+  avoidance was unaffected. Each report now schedules the flush, as the safe-area report does.
+
 - **The phone GPU shells no longer block the main thread on the GPU device** (`host-ios-gpu`
   patch, `host-android-gpu` patch, `host-phone-policy` minor). The adapter and device were
   requested on the main thread inside the first layout or surface callback, and a cold Metal

@@ -388,7 +388,13 @@ fn apply_keyboard() {
     let applied = with_shell(|shell| shell.host.set_system_keyboard_height(height, transition));
     if applied.is_none() {
         KEYBOARD.with(|k| k.borrow_mut().restore(height, transition));
+        return;
     }
+    // `set_system_keyboard_height` publishes `keyboard_inset()` through a
+    // staged write, outside `World::enter`; it commits at the next flush.
+    // Without one here the value waits for whatever flushes next (a key,
+    // a tap), so author code reads the keyboard one move late, or never.
+    render_wgpu::newcore::schedule_flush();
 }
 
 /// The keyboard's end frame (screen coordinates) and animation
