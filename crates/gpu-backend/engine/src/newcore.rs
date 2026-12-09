@@ -1095,6 +1095,10 @@ impl caps::TextInputOps for WgpuBackend {
         WgpuBackend::update_text_input_value_impl(self, node, value)
     }
 
+    fn make_text_input_handle(&self, node: &Self::Node) -> primitives::text_input::TextInputHandle {
+        primitives::text_input::TextInputHandle::new(Rc::new(node.clone()), &crate::handles::WGPU_TEXT_INPUT_OPS)
+    }
+
     fn update_text_input_secure(&mut self, node: &Self::Node, secure: bool) {
         WgpuBackend::update_text_input_secure_impl(self, node, secure)
     }
@@ -1542,6 +1546,10 @@ impl caps::IntrospectionOps for WgpuBackend {
 
     fn absolute_frame(&self, node: &Self::Node) -> Option<ViewportRect> {
         WgpuBackend::absolute_frame_impl(self, node)
+    }
+
+    fn is_focused(&self, node: &Self::Node) -> Option<bool> {
+        Some(self.focused_input.as_ref().is_some_and(|f| Rc::ptr_eq(f, node)))
     }
 
     fn supports_native_introspection(&self) -> bool {

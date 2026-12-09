@@ -161,6 +161,11 @@ pub struct WgpuBackend {
     /// Live `keyboard_avoiding_view`s, moved by the system keyboard the
     /// shell reports (`Host::set_system_keyboard_height`).
     pub(crate) keyboard_avoiders: Vec<KeyboardAvoider>,
+    /// The text input holding keyboard focus. Owned here, not by the
+    /// `Host`, so the field's handle (`focus` / `blur`) and the Robot's
+    /// `is_focused` query reach it; the host reads and writes it through
+    /// `Host::focused_input` / `Host::set_focused_input`.
+    pub(crate) focused_input: Option<WgpuNode>,
     /// App-level pointer sink (mouse buttons / moves / wheel anywhere in
     /// the app, `lock_changed`, `focus_lost`), installed by
     /// `set_pointer_sink` while the pointer dispatcher wants a source.
@@ -241,6 +246,7 @@ impl WgpuBackend {
             active_spinner_count: 0,
             skin,
             self_weak: std::cell::OnceCell::new(),
+            focused_input: None,
             pending_announcements: Vec::new(),
             presence_tweens: std::collections::HashMap::new(),
             sticky_registry: crate::sticky::StickyRegistry::new(),

@@ -95,3 +95,55 @@ impl TextOps for WgpuTextOps {
         }
     }
 }
+
+/// A text input's imperative handle. Focus lives on the backend
+/// (`WgpuBackend::focused_input`), so `focus` / `blur` take effect at
+/// once; the host reconciles the keyboard for it on its next frame. A
+/// GPU node is reachable as soon as it exists, so the attach-safe
+/// contract needs no pending state here.
+pub(crate) struct WgpuTextInputOps;
+
+pub(crate) static WGPU_TEXT_INPUT_OPS: WgpuTextInputOps = WgpuTextInputOps;
+
+fn with_backend(f: impl FnOnce(&mut crate::backend_impl::WgpuBackend)) {
+    let Some(rc) = crate::backend_impl::global_self().and_then(|w| w.upgrade()) else { return };
+    let Ok(mut b) = rc.try_borrow_mut() else { return };
+    f(&mut b);
+}
+
+impl runtime_shared::primitives::text_input::TextInputOps for WgpuTextInputOps {
+    fn focus(&self, node: &dyn Any) {
+        let Some(n) = node.downcast_ref::<WgpuNode>() else { return };
+        if n.borrow().disabled {
+            return;
+        }
+        with_backend(|b| b.focused_input = Some(n.clone()));
+        crate::scheduler::request_redraw();
+    }
+
+    fn blur(&self, node: &dyn Any) {
+        let Some(n) = node.downcast_ref::<WgpuNode>() else { return };
+        with_backend(|b| {
+            if b.focused_input.as_ref().is_some_and(|f| std::rc::Rc::ptr_eq(f, n)) {
+                b.focused_input = None;
+            }
+        });
+        crate::scheduler::request_redraw();
+    }
+
+    /// The field has no selection: its caret is always at the end.
+    fn select_all(&self, _node: &dyn Any) {}
+
+    /// Appends at the caret (always the end) and fires `on_change`, as a
+    /// typed key does.
+    fn insert_text(&self, node: &dyn Any, text: &str) {
+        let Some(n) = node.downcast_ref::<WgpuNode>() else { return };
+        let edit = match &n.borrow().kind {
+            crate::node::NodeKind::TextInput { value, on_change, .. } => Some((format!("{value}{text}"), on_change.clone())),
+            _ => None,
+        };
+        if let Some((value, on_change)) = edit {
+            on_change(value);
+        }
+    }
+}

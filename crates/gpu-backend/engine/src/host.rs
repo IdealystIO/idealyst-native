@@ -78,9 +78,11 @@ pub struct Host {
     /// widget + keyboard paint, and to the keyboard hit-test path
     /// so taps on synthesized keys land in the right `KeySpec`s.
     skin: Rc<dyn Painter>,
-    /// Currently keyboard-focused TextInput, if any. Cleared on
-    /// click outside any input or on Esc.
-    focused_input: Option<WgpuNode>,
+    /// The focused input the keyboard was last reconciled for
+    /// ([`Self::sync_keyboard`]). A focus change that did not come from
+    /// the host (a field's handle, the Robot) is noticed on the next
+    /// frame by comparing against it.
+    synced_focus: Option<LayoutNode>,
     /// Presses that landed on a text input, the focused one included
     /// (see [`Host::input_press_count`]).
     input_presses: u64,
@@ -496,7 +498,7 @@ impl Host {
             text,
             font_system,
             skin,
-            focused_input: None,
+            synced_focus: None,
             input_presses: 0,
             active_press: None,
             momentum: None,
@@ -551,7 +553,7 @@ impl Host {
     /// [`Host::sample_keyboard`]; this method is a coarse
     /// "should I paint anything at all" check.
     pub fn keyboard_visible(&self) -> bool {
-        self.simulated_keyboard && (self.focused_input.is_some() || self.keyboard_anim.is_some())
+        self.simulated_keyboard && (self.focused_input().is_some() || self.keyboard_anim.is_some())
     }
 
     /// The shell reports the operating system keyboard: the `height` it
@@ -700,8 +702,8 @@ impl Host {
     /// `disabled` (`StyleOps::set_disabled`). Returns `true` when focus
     /// was dropped.
     ///
-    /// The backend that receives `set_disabled` cannot reach the host's
-    /// `focused_input`, so the host re-checks the node's `disabled` flag
+    /// The backend that receives `set_disabled` does not move focus, so
+    /// the host re-checks the node's `disabled` flag
     /// at every point focus is consumed: each frame (`tick`), each key
     /// (`key`) and each press (`pointer_down`). Checking in `key` as well
     /// as `tick` is what makes it airtight — a keystroke that arrives
@@ -710,11 +712,10 @@ impl Host {
     /// the moment a control goes inert.
     pub(crate) fn drop_inert_focus(&mut self) -> bool {
         let inert = self
-            .focused_input
-            .as_ref()
+            .focused_input()
             .is_some_and(|n| n.borrow().disabled);
         if inert {
-            self.focused_input = None;
+            self.set_focused_input(None);
             self.sync_keyboard();
         }
         inert
@@ -728,17 +729,18 @@ impl Host {
     /// scrollview up so the input sits above the keyboard's
     /// final rest position (iOS auto-scroll).
     fn sync_keyboard(&mut self) {
+        self.synced_focus = self.focused_input_layout();
         if !self.simulated_keyboard {
             // The operating system raises its own keyboard; once the
             // shell reports its height, `set_system_keyboard_height`
             // scrolls the input clear. A keyboard already up when focus
             // moves to another input does the same here.
-            if self.focused_input.is_some() && self.system_keyboard_height > 0.0 {
+            if self.focused_input().is_some() && self.system_keyboard_height > 0.0 {
                 self.auto_scroll_focused_into_view(Instant::now());
             }
             return;
         }
-        let desired: f32 = if self.focused_input.is_some() {
+        let desired: f32 = if self.focused_input().is_some() {
             1.0
         } else {
             0.0
@@ -773,7 +775,7 @@ impl Host {
     /// (plus a small margin). Re-uses the SpringBack scroll
     /// motion for a smooth eased transition.
     fn auto_scroll_focused_into_view(&mut self, now: Instant) {
-        let Some(input) = self.focused_input.clone() else {
+        let Some(input) = self.focused_input() else {
             return;
         };
         let target_layout = input.borrow().layout;
@@ -906,8 +908,17 @@ impl Host {
         self.input_presses
     }
 
+    /// The text input holding keyboard focus (kept on the backend).
+    pub(crate) fn focused_input(&self) -> Option<WgpuNode> {
+        self.backend.borrow().focused_input.clone()
+    }
+
+    pub(crate) fn set_focused_input(&mut self, node: Option<WgpuNode>) {
+        self.backend.borrow_mut().focused_input = node;
+    }
+
     pub fn focused_input_layout(&self) -> Option<LayoutNode> {
-        self.focused_input.as_ref().map(|n| n.borrow().layout)
+        self.focused_input().map(|n| n.borrow().layout)
     }
 
     /// Advance the per-frame state that the renderer samples:
@@ -962,6 +973,11 @@ impl Host {
         // loses focus now — before the keyboard anim is sampled, so the
         // slide-out it starts is counted as alive below.
         self.drop_inert_focus();
+        // Focus moved outside a press (a field's handle, the Robot):
+        // reconcile the keyboard for it as a press would have.
+        if self.focused_input_layout() != self.synced_focus {
+            self.sync_keyboard();
+        }
         // Tick the keyboard slide. Once duration elapses, drop
         // the anim so we stop firing redraws.
         let mut kb_alive = false;
@@ -986,7 +1002,7 @@ impl Host {
                 press_alive = true;
             }
         }
-        let caret_alive = self.focused_input.is_some();
+        let caret_alive = self.focused_input().is_some();
         // Any visible spinner needs the next frame to advance its
         // rotation phase.
         let spinner_alive = self.backend.borrow().active_spinner_count > 0;
@@ -1731,7 +1747,7 @@ impl Host {
                 self.active_press = Some(ActivePress::SliderDrag { node: node.clone() });
             }
             HitAction::FocusInput => {
-                self.focused_input = Some(node.clone());
+                self.set_focused_input(Some(node.clone()));
                 self.input_presses += 1;
             }
             HitAction::Nothing => {
@@ -1855,8 +1871,8 @@ impl Host {
                 // they didn't commit.
             }
         }
-        if is_tap_outside && self.focused_input.is_some() {
-            self.focused_input = None;
+        if is_tap_outside && self.focused_input().is_some() {
+            self.set_focused_input(None);
             self.sync_keyboard();
         }
     }
@@ -2288,7 +2304,7 @@ impl Host {
         if self.drop_inert_focus() {
             return true;
         }
-        let Some(node) = self.focused_input.clone() else {
+        let Some(node) = self.focused_input() else {
             return false;
         };
 
@@ -2326,7 +2342,7 @@ impl Host {
                 }
             }
             Key::Escape => {
-                self.focused_input = None;
+                self.set_focused_input(None);
                 self.sync_keyboard();
                 return true;
             }
@@ -4524,7 +4540,7 @@ mod tests {
         host.pointer_down(primary_press((50.0, 50.0)));
         host.pointer_up(primary_press((50.0, 50.0)));
         assert!(
-            host.focused_input.is_none(),
+            host.focused_input().is_none(),
             "a click on a disabled text_input must not focus it",
         );
         assert!(!host.keyboard_visible(), "and must not raise the keyboard");
@@ -4535,7 +4551,7 @@ mod tests {
         // flag is a live toggle, not a one-way latch.
         host.backend().borrow_mut().set_disabled_impl(&input, false);
         host.pointer_down(primary_press((50.0, 50.0)));
-        assert!(host.focused_input.is_some(), "re-enabled field takes focus");
+        assert!(host.focused_input().is_some(), "re-enabled field takes focus");
         host.key(&char_key("a"));
         assert_eq!(edits.borrow().as_slice(), &["a".to_string()]);
     }
@@ -4550,20 +4566,20 @@ mod tests {
         // Key path: disable, then type before any frame runs.
         let (mut host, input, edits) = host_with_text_input();
         host.pointer_down(primary_press((50.0, 50.0)));
-        assert!(host.focused_input.is_some());
+        assert!(host.focused_input().is_some());
         host.backend().borrow_mut().set_disabled_impl(&input, true);
         host.key(&char_key("x"));
         assert!(edits.borrow().is_empty(), "the keystroke after disable is refused");
-        assert!(host.focused_input.is_none(), "and focus is released");
+        assert!(host.focused_input().is_none(), "and focus is released");
 
         // Frame path: disable, then the next `tick` releases focus and
         // starts the keyboard slide-out with no input event at all.
         let (mut host, input, _edits) = host_with_text_input();
         host.pointer_down(primary_press((50.0, 50.0)));
-        assert!(host.focused_input.is_some());
+        assert!(host.focused_input().is_some());
         host.backend().borrow_mut().set_disabled_impl(&input, true);
         host.tick();
-        assert!(host.focused_input.is_none(), "the next frame drops focus");
+        assert!(host.focused_input().is_none(), "the next frame drops focus");
         assert_eq!(host.keyboard_value, 0.0, "and the keyboard heads off-screen");
     }
 
@@ -4929,7 +4945,7 @@ mod tests {
         let (sink, events, _) = recording_sink(KeyOutcome::Default);
         caps::AppEnvOps::set_keyboard_sink(&mut *host.backend().borrow_mut(), Some(sink));
         host.pointer_down(primary_press((50.0, 50.0)));
-        assert!(host.focused_input.is_some());
+        assert!(host.focused_input().is_some());
 
         host.key(&physical(Key::Character, Some("a"), "KeyA", true));
         host.key(&physical(Key::Character, Some("a"), "KeyA", false));
@@ -5131,12 +5147,12 @@ mod tests {
         install_pointer_sink(&host, Some(sink));
         render_api::EventSink::pointer_down(&mut host, primary_press((50.0, 50.0)));
         render_api::EventSink::pointer_up(&mut host, primary_press((50.0, 50.0)));
-        assert!(host.focused_input.is_none(), "claimed press must not focus the input");
+        assert!(host.focused_input().is_none(), "claimed press must not focus the input");
 
         let (sink, _log) = recording_pointer_sink(PointerOutcome::Default);
         install_pointer_sink(&host, Some(sink));
         render_api::EventSink::pointer_down(&mut host, primary_press((50.0, 50.0)));
-        assert!(host.focused_input.is_some(), "unclaimed press keeps the engine default");
+        assert!(host.focused_input().is_some(), "unclaimed press keeps the engine default");
     }
 
     /// Lock / cursor requests reach the shell hook; the shell's answer
@@ -5890,7 +5906,7 @@ mod keyboard_band_tests {
     fn regression_native_skin_focused_input_kept_a_keyboard_band() {
         let (mut host, presses) = native_host();
         tap(&mut host, 20.0);
-        assert!(host.focused_input.is_some(), "the input takes focus");
+        assert!(host.focused_input().is_some(), "the input takes focus");
         assert!(!host.keyboard_visible(), "no simulated keyboard to paint or clip to");
         tap(&mut host, H - 20.0);
         assert_eq!(*presses.borrow(), 1, "a tap in the bottom band reaches the button");
@@ -5907,7 +5923,7 @@ mod keyboard_band_tests {
         tap(&mut host, 20.0);
         assert_eq!(host.input_press_count(), 1, "the press that focuses it");
         tap(&mut host, 20.0);
-        assert!(host.focused_input.is_some());
+        assert!(host.focused_input().is_some());
         assert_eq!(host.input_press_count(), 2, "a press on the input already focused");
         tap(&mut host, H - 20.0);
         assert_eq!(host.input_press_count(), 2, "a press on a button is not one");

@@ -4710,6 +4710,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   (#927). A main-thread executor now polls each future up to its next `.await`; a wake from any
   thread posts the next poll through the event loop. An app's own workaround executor can go.
 
+- **A GPU text input reports and takes focus from the Robot and its handle** (`render-wgpu`
+  patch). `find_element` read `focused: false` for a GPU text input even right after the
+  Robot's own `focus`: the backend had no text-input handle, so `focus`, `blur` and
+  `insert_text` did nothing, and it gave no `is_focused` answer (#940). Focus now lives on the
+  backend, the handle moves it, and the host raises or lowers the keyboard for the change on
+  its next frame, as for a press.
+
 - **GPU safe-area padding survives the author's padding and collapses under the keyboard**
   (`render-wgpu` patch). The GPU backend wrote a `.safe_area(...)` inset as one combined padding,
   so an author padding applied after it replaced the inset: with the insets known before mount
