@@ -4649,6 +4649,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   which brings the ink within 7% of Chrome's at 1x and 2x in both polarities. `GlyphKey` has a
   new `light_text` field.
 
+- **Rotated GPU shapes are antialiased; icons no longer look pixelated at 1x** (`render-wgpu`
+  patch). A rect's quad covered exactly the rect, so the outer half of every edge's
+  antialiasing ramp was never drawn: edges on the pixel grid were unaffected, but a rotated
+  shape (every icon stroke is a rotated capsule) drew stair-stepped. The quad now reaches one
+  point past the rect so the edge fades out.
+
 - **GPU edges are crisp on a Retina screen** (`render-wgpu` patch). Rect, border and clip edges
   were antialiased over one point, which is two device pixels at 2x, so an edge lying on a pixel
   boundary still left its outer device row and column a quarter uncovered (a red box's edge

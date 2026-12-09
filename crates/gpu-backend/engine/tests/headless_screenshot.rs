@@ -1319,3 +1319,40 @@ fn regression_gpu_text_lacked_macos_font_smoothing_at_1x() {
         "light text on dark must be smoothed heavier than dark on light: {light} vs {dark}"
     );
 }
+
+/// Bug: a rect's quad covered exactly the rect, so the outer half of an
+/// edge's antialiasing ramp was never drawn. Axis-aligned edges on the
+/// pixel grid didn't show it; a rotated one (every icon stroke is a
+/// rotated capsule) came out stair-stepped, nearly every inked pixel
+/// solid. A diagonal stroke at 1x must have soft edge pixels.
+#[test]
+fn regression_gpu_rotated_edges_lost_their_outer_antialiasing() {
+    const DIAGONAL: runtime_shared::IconData = runtime_shared::IconData {
+        view_box: (24, 24),
+        paths: &["M4 4 L20 20"],
+        fill_rule: runtime_shared::FillRule::NonZero,
+        filled: false,
+    };
+    let (w, h) = (40u32, 40u32);
+    let Some(mut shot) = try_screenshotter(w, h) else {
+        return;
+    };
+    let _app = render_wgpu::newcore::start(shot.backend(), |_| {}, || {
+        inset_on_white(
+            runtime_vocabulary::builders::icon()
+                .data(DIAGONAL)
+                .color(Color("#000000".into()))
+                .style(StyleRules { width: px_of(16.0), height: px_of(16.0), ..Default::default() })
+                .build(),
+        )
+    });
+    let rgba = shot.capture_rgba();
+    let cov: Vec<f32> = rgba.chunks(4).map(|p| 1.0 - p[0] as f32 / 255.0).collect();
+    let solid = cov.iter().filter(|c| **c > 0.9).count();
+    let soft = cov.iter().filter(|c| **c > 0.1 && **c <= 0.9).count();
+    assert!(solid > 0, "the stroke drew nothing");
+    assert!(
+        soft as f32 > solid as f32 * 0.6,
+        "a diagonal stroke's edges must be antialiased: {soft} soft pixels, {solid} solid"
+    );
+}

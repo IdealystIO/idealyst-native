@@ -21,6 +21,10 @@ struct Globals {
 
 @group(0) @binding(0) var<uniform> globals: Globals;
 
+// Points the quad extends past its rect on each side: covers the outer
+// half of a one-device-pixel edge ramp at any scale down to 0.5.
+const QUAD_MARGIN: f32 = 1.0;
+
 struct Instance {
     @location(0) rect: vec4<f32>,           // x, y, w, h in px (top-left origin)
     @location(1) bg: vec4<f32>,             // background RGBA (premultiplied at fragment stage)
@@ -101,7 +105,12 @@ fn vs_main(
         vec2(0.0, 1.0),
     );
     let unit = corners[vi];
-    let local_px = unit * inst.rect.zw;
+    // The quad reaches one point past the rect on every side: an edge's
+    // antialiasing ramp is half outside the shape (see `device_px`), and
+    // fragments outside the quad are never shaded. Without the margin a
+    // rotated or off-grid edge lost its outer half and drew stair-stepped
+    // (icon strokes are rotated capsules). The SDF fades it to zero.
+    let local_px = unit * (inst.rect.zw + 2.0 * QUAD_MARGIN) - QUAD_MARGIN;
     // Rotate the quad's corners around the rect's center in
     // screen space. The local SDF coordinate stays axis-aligned
     // (passed to fragment via `out.local = local_px`) so corner
