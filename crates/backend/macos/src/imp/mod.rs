@@ -1137,6 +1137,29 @@ impl MacosBackend {
         }
     }
 
+    /// SDK extension helper: lay `view` out at its own
+    /// `intrinsicContentSize` (the `image()` measure), so an external view
+    /// with a natural size — an `Svg` document — sizes itself when the
+    /// author's style does not. Pair with
+    /// [`Self::intrinsic_content_size_changed`]. Mirrors
+    /// `IosBackend::install_intrinsic_content_measure`.
+    pub fn install_intrinsic_content_measure(&mut self, view: &NSView) {
+        // SAFETY: `view` is a live NSView; retaining it keeps it alive for
+        // the measure closure.
+        let view: Retained<NSView> =
+            unsafe { Retained::retain(view as *const NSView as *mut NSView).unwrap() };
+        self.install_image_measure(&view);
+    }
+
+    /// `view`'s `intrinsicContentSize` changed: re-measure it on the next
+    /// layout pass (and schedule one). Taffy caches a clean node's size, so
+    /// without this a new natural size is never read.
+    pub fn intrinsic_content_size_changed(&mut self, view: &NSView) {
+        let layout = self.layout_for_view(view);
+        self.layout.mark_dirty(layout);
+        schedule_layout_pass();
+    }
+
     /// Install a Taffy `measure_fn` for an `NSImageView` so flex
     /// layout reads its `intrinsicContentSize` (driven by the
     /// assigned `NSImage.size`) instead of collapsing to 0×0.
@@ -6994,5 +7017,86 @@ mod external_content_tests {
         b.run_layout_pass_now();
         let (_, after) = frame(&blocks[0]);
         assert_eq!(after, before + 16.0);
+    }
+}
+
+/// `install_intrinsic_content_measure` + `intrinsic_content_size_changed`:
+/// the measure an external view with a natural size (an `Svg`) uses.
+#[cfg(test)]
+mod intrinsic_content_measure_tests {
+    use super::{MacosBackend, MacosNode};
+    use objc2::rc::Retained;
+    use objc2::{declare_class, msg_send, msg_send_id, mutability, ClassType, DeclaredClass};
+    use objc2_app_kit::NSView;
+    use objc2_foundation::{CGPoint, CGRect, CGSize, MainThreadMarker};
+    use runtime_scene::Host;
+    use runtime_shared::{AlignItems, StyleRules};
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    thread_local! {
+        static NATURAL: Cell<(f64, f64)> = const { Cell::new((40.0, 30.0)) };
+    }
+
+    declare_class!(
+        /// A view whose `intrinsicContentSize` is `NATURAL`.
+        struct SizedView;
+
+        unsafe impl ClassType for SizedView {
+            type Super = NSView;
+            type Mutability = mutability::MainThreadOnly;
+            const NAME: &'static str = "IdealystTestSizedView";
+        }
+
+        impl DeclaredClass for SizedView {}
+
+        unsafe impl SizedView {
+            #[method(intrinsicContentSize)]
+            fn intrinsic_content_size(&self) -> CGSize {
+                let (w, h) = NATURAL.with(|n| n.get());
+                CGSize::new(w, h)
+            }
+        }
+    );
+
+    fn frame(view: &NSView) -> (f64, f64) {
+        let f: CGRect = unsafe { msg_send![view, frame] };
+        (f.size.width, f.size.height)
+    }
+
+    /// An external view lays out at its natural size, and a new natural
+    /// size reaches layout only once the backend is told — Taffy caches the
+    /// clean node's measurement.
+    #[test]
+    fn external_view_sizes_to_its_intrinsic_content_and_follows_changes() {
+        let mtm = unsafe { MainThreadMarker::new_unchecked() };
+        let mut b = MacosBackend::new(mtm);
+        let host = b.create_host_root().expect("host root");
+        let bounds = CGRect {
+            origin: CGPoint { x: 0.0, y: 0.0 },
+            size: CGSize { width: 400.0, height: 300.0 },
+        };
+        let _: () = unsafe { msg_send![&host, setFrame: bounds] };
+        b.set_host_root(host);
+        let mut column = b.create_view_impl(&Default::default());
+        b.apply_style_impl(
+            &column,
+            &Rc::new(StyleRules { align_items: Some(AlignItems::FlexStart), ..Default::default() }),
+        );
+        NATURAL.with(|n| n.set((40.0, 30.0)));
+        let sized: Retained<SizedView> = unsafe { msg_send_id![mtm.alloc::<SizedView>(), init] };
+        let view: Retained<NSView> = unsafe { Retained::cast(sized) };
+        b.register_external_view(&view);
+        b.install_intrinsic_content_measure(&view);
+        b.insert(&mut column, MacosNode::View(view.clone()));
+        b.finish_impl(column);
+        assert_eq!(frame(&view), (40.0, 30.0));
+
+        NATURAL.with(|n| n.set((80.0, 20.0)));
+        b.run_layout_pass_now();
+        assert_eq!(frame(&view), (40.0, 30.0), "unchanged until the backend is told");
+        b.intrinsic_content_size_changed(&view);
+        b.run_layout_pass_now();
+        assert_eq!(frame(&view), (80.0, 20.0));
     }
 }
