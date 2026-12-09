@@ -163,8 +163,8 @@ pub struct Args {
     pub port: Option<u16>,
 
     /// Draw with the framework's GPU renderer (`render-wgpu`) instead of
-    /// the platform's widgets: `run macos --gpu`. macOS only for now;
-    /// other targets are refused with the reason.
+    /// the platform's widgets: `run macos --gpu`, `run ios --gpu`,
+    /// `run android --gpu`. Other targets are refused with the reason.
     #[arg(long)]
     pub gpu: bool,
 }
@@ -270,6 +270,12 @@ pub fn run(mut args: Args) -> anyhow::Result<()> {
                      pass one (use `--udid` to pick the device)."
                 );
             }
+            if args.gpu {
+                anyhow::bail!(
+                    "`run ios --device --gpu` isn't supported: the GPU renderer has run on the \
+                     Simulator only, not on a phone. Drop `--device` to run it on the Simulator."
+                );
+            }
             let team = run_ios::device::resolve_team(args.team.as_deref())?;
             eprintln!("[idealyst run ios --device] signing team {team}");
             // Default RELEASE for device (debug is unusably slow on-device);
@@ -318,10 +324,14 @@ pub fn run(mut args: Args) -> anyhow::Result<()> {
                     // No dev session advertises anything here; the relay
                     // URL and test-driver flag are still inherited.
                     env_vars: Vec::new(),
+                    gpu: args.gpu,
                 },
             )?;
             eprintln!();
             match &artifact.mode {
+                run_ios::RunMode::Local if args.gpu => {
+                    eprintln!("[idealyst run ios --gpu] launched");
+                }
                 run_ios::RunMode::Local => {
                     eprintln!("[idealyst run ios] launched");
                 }
@@ -417,10 +427,14 @@ pub fn run(mut args: Args) -> anyhow::Result<()> {
                     // `idealyst run android` doesn't host a dev relay.
                     robot_relay_url: None,
                     env_vars: Vec::new(),
+                    gpu: args.gpu,
                 },
             )?;
             eprintln!();
             match mode {
+                run_android::RunMode::Local if args.gpu => {
+                    eprintln!("[idealyst run android --gpu] launched");
+                }
                 run_android::RunMode::Local => {
                     eprintln!("[idealyst run android] launched");
                 }

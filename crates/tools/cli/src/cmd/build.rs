@@ -755,6 +755,7 @@ fn build_ios_target(dir: &std::path::Path, args: &Args) -> Result<()> {
             device: args.device,
             source,
             user_features: Vec::new(),
+            gpu: false,
         },
     )?;
     eprintln!(
@@ -780,6 +781,7 @@ fn build_android_target(dir: &std::path::Path, args: &Args) -> Result<()> {
             // A distribution APK keeps Android's secure default; only the
             // `run`/`dev` APK talks to an `http://` dev server.
             cleartext: false,
+            gpu: false,
         },
     )?;
     let manifest = parse_manifest(dir)?;

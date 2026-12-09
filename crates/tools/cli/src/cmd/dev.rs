@@ -702,10 +702,10 @@ pub struct Args {
 
     /// Draw with the framework's GPU renderer (`render-wgpu`) instead of
     /// the platform's widgets. A modifier on a native target:
-    /// `--macos --gpu`; bare `--gpu` means the desktop you're on. macOS
-    /// only for now; other targets are refused with the reason. The app
-    /// is rebuilt and restarted on each save (no hot reload), and the
-    /// Robot reaches it like any native app.
+    /// `--macos --gpu`, `--ios --gpu`, `--android --gpu`; bare `--gpu`
+    /// means the desktop you're on (macOS only for now). Other targets are
+    /// refused with the reason. The app is rebuilt and restarted on each
+    /// save (no hot reload), and the Robot reaches it like any native app.
     #[arg(long)]
     pub gpu: bool,
 
@@ -2428,7 +2428,11 @@ fn launch_target(
 ) -> Result<()> {
     match target {
         Target::Web => launch_web(dir, args, runtime_server_port, children),
+        Target::Ios if args.gpu => initial_native_build("ios", || launch_phone_gpu("ios", dir, args, launch_ios_once)),
         Target::Ios => initial_native_build("ios", || launch_ios(dir, args, runtime_server_port)),
+        Target::Android if args.gpu => {
+            initial_native_build("android", || launch_phone_gpu("android", dir, args, launch_android_once))
+        }
         Target::Android => initial_native_build("android", || launch_android(dir, args, runtime_server_port)),
         Target::Roku => anyhow::bail!(
             "Roku has no dev-mode story yet; use `idealyst build roku` for the package"
@@ -5791,6 +5795,51 @@ fn initial_native_build(target: &'static str, build: impl FnOnce() -> Result<()>
     result
 }
 
+/// `--ios --gpu` / `--android --gpu` launcher: build the app on the
+/// phone's GPU shell, install and launch it, then rebuild and relaunch on
+/// each save, like `--macos --gpu`. There is no hot reload on these
+/// hosts, so a save restarts the app and its state starts over. `launch`
+/// is the target's one-shot local build-install-launch, which reads
+/// `args.gpu` for the wrapper.
+fn launch_phone_gpu(
+    target: &'static str,
+    dir: &Path,
+    args: &Args,
+    launch: fn(&Path, &Args, Option<u16>) -> Result<()>,
+) -> Result<()> {
+    if !args.local {
+        anyhow::bail!(
+            "`--{target} --gpu` mounts the app in-process; the runtime-server sidecar renders \
+             with the platform's widgets. Drop `--runtime-server`."
+        );
+    }
+    crate::dlog!("dev {target}", "building + launching on the GPU renderer (restarts on save)…");
+    let started = std::time::SystemTime::now();
+    launch(dir, args, None)?;
+
+    let roots = dev_reload::watch_roots(&dir.join("Cargo.toml"));
+    let (dir_owned, args_owned) = (dir.to_path_buf(), args.shallow_clone());
+    let (handle, control) = dev_reload::start_watch_with(
+        roots.clone(),
+        dev_reload::ReloadSignal::new(),
+        target,
+        dev_events::global(),
+        crate::dev_log::no_watch(),
+        move || {
+            launch(&dir_owned, &args_owned, None)?;
+            Ok(dev_reload::Rebuilt::Changed)
+        },
+    )?;
+    // A save made during the first build raised no event: catch it up.
+    if !dev_reload::modified_since(&roots, started).is_empty() {
+        control.request_rebuild();
+    }
+    crate::dev_log::register_rebuilder(target, Arc::new(move |n| control.request_rebuild_numbered(n)));
+    // The watcher lives for the session.
+    std::mem::forget(handle);
+    Ok(())
+}
+
 fn launch_ios_once(dir: &Path, args: &Args, runtime_server_port: Option<u16>) -> Result<()> {
     let mode = if args.local {
         run_ios::RunMode::Local
@@ -5820,6 +5869,7 @@ fn launch_ios_once(dir: &Path, args: &Args, runtime_server_port: Option<u16>) ->
             clean: false,
             simulator: args.simulator.clone(),
             env_vars: device_app_env(dir, args, |k| std::env::var(k).ok()),
+            gpu: args.gpu,
         },
     )
     .context("iOS dev launch failed")?;
@@ -5949,6 +5999,7 @@ fn launch_android_once(dir: &Path, args: &Args, runtime_server_port: Option<u16>
                 .into_iter()
                 .filter(|(k, _)| !HOST_PATH_ENV.contains(&k.as_str()))
                 .collect(),
+            gpu: args.gpu,
         },
     )
     .context("Android dev launch failed")?;

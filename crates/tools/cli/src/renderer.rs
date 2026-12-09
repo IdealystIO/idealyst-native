@@ -37,17 +37,13 @@ pub fn check_gpu_target(target: GpuTarget) -> Result<()> {
                 )
             }
         }
-        GpuTarget::Ios => bail!(
-            "`--ios --gpu` isn't wired yet: the iOS GPU shell is in progress (idealyst #940). \
-             Drop `--gpu` to run on UIKit."
-        ),
-        GpuTarget::Android => bail!(
-            "`--android --gpu` isn't wired yet: the Android GPU shell is in progress \
-             (idealyst #940). Drop `--gpu` to run on Android views."
-        ),
+        // The phone shells (`host-ios-gpu`, `host-android-gpu`) build
+        // for their device targets from any host the native target builds
+        // from.
+        GpuTarget::Ios | GpuTarget::Android => Ok(()),
         GpuTarget::Other(name) => bail!(
             "`--{name} --gpu` isn't a GPU target: `--gpu` runs on the desktop you're on \
-             (`--macos` on a Mac), and on `--ios` / `--android` once their GPU shells land."
+             (`--macos` on a Mac), `--ios` and `--android`."
         ),
     }
 }
@@ -56,13 +52,13 @@ pub fn check_gpu_target(target: GpuTarget) -> Result<()> {
 mod tests {
     use super::*;
 
-    /// The desktop is the one GPU target today, and only on macOS; every
-    /// other target is refused with its reason rather than run natively.
+    /// The Mac desktop and the two phones take `--gpu`; every other
+    /// target is refused with its reason rather than run natively.
     #[test]
-    fn only_the_mac_desktop_takes_gpu_for_now() {
+    fn gpu_runs_on_the_mac_desktop_and_the_phones() {
         assert_eq!(check_gpu_target(GpuTarget::Desktop).is_ok(), cfg!(target_os = "macos"));
-        let ios = check_gpu_target(GpuTarget::Ios).unwrap_err().to_string();
-        assert!(ios.contains("#940"), "{ios}");
+        assert!(check_gpu_target(GpuTarget::Ios).is_ok());
+        assert!(check_gpu_target(GpuTarget::Android).is_ok());
         let web = check_gpu_target(GpuTarget::Other("web")).unwrap_err().to_string();
         assert!(web.contains("--web --gpu"), "{web}");
     }

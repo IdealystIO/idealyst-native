@@ -117,6 +117,11 @@ pub struct RunOptions {
     /// the device's `127.0.0.1` reaches the host (see
     /// [`loopback_reverse_ports`]).
     pub env_vars: Vec<(String, String)>,
+    /// Draw the app with the GPU renderer instead of Android views
+    /// (`--android --gpu`, [`build_android::BuildMode::Gpu`]). Local mode
+    /// only. The Java glue is the same; the APK is assembled in its own
+    /// directory.
+    pub gpu: bool,
 }
 
 /// Mirrors `run-ios::RunMode` — same trade-offs (local self-contained
@@ -155,6 +160,8 @@ pub struct PackageOptions {
     /// developer's machine; off for a distribution APK, which keeps Android's
     /// secure default.
     pub cleartext: bool,
+    /// [`RunOptions::gpu`].
+    pub gpu: bool,
 }
 
 /// A signed APK, ready to install.
@@ -233,6 +240,7 @@ pub fn run(project_dir: &Path, opts: RunOptions) -> Result<RunArtifact> {
             robot_relay_url: opts.robot_relay_url.clone(),
             env_vars: opts.env_vars.clone(),
             cleartext: true,
+            gpu: opts.gpu,
         },
     )?;
     let sdk = find_android_sdk()?;
@@ -312,7 +320,12 @@ pub fn package(project_dir: &Path, opts: &PackageOptions) -> Result<PackagedApk>
             release: opts.release,
             api_level: 21,
             mode: match opts.mode {
+                RunMode::Local if opts.gpu => build_android::BuildMode::Gpu,
                 RunMode::Local => build_android::BuildMode::Local,
+                RunMode::RuntimeServer if opts.gpu => anyhow::bail!(
+                    "the GPU renderer runs the app in-process; runtime-server mode renders \
+                     with Android views. Drop --gpu or the runtime-server flag"
+                ),
                 RunMode::RuntimeServer => build_android::BuildMode::RuntimeServer,
             },
             source: opts.source.clone(),
@@ -338,6 +351,8 @@ pub fn package(project_dir: &Path, opts: &PackageOptions) -> Result<PackagedApk>
     // staged Java sources + APKs don't stomp each other.
     let app_subdir = if opts.mode.is_runtime_server() {
         "android-runtime-server/app"
+    } else if opts.gpu {
+        "android-gpu/app"
     } else {
         "android/app"
     };

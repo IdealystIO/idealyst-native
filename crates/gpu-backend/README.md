@@ -55,10 +55,14 @@ implementation.
 ## Whole apps on phones: `ios-gpu` and `android-gpu`
 
 These two hosts draw an entire app with the GPU engine, with no native
-widget backend underneath. The CLI has no `--gpu` path yet, so each is
-started from a hand-written wrapper: `host_ios_gpu::run_in_view` from the
-Swift host's root view, `host_android_gpu::attach` from the Kotlin
-activity's root `FrameLayout`.
+widget backend underneath. `idealyst dev --ios --gpu`, `--android --gpu`,
+`idealyst run ios --gpu` and `run android --gpu` build the app on them:
+the generated wrapper keeps the native target's Swift or Kotlin glue and
+entry points, and mounts through `host_ios_gpu::run_in_view` from the
+Swift host's root view or `host_android_gpu::attach` from the Kotlin
+activity's root `FrameLayout`. A save rebuilds and relaunches the app (no
+hot reload). With the `robot` feature (on in a dev build) each shell
+answers the Robot's `screenshot` by drawing the current tree offscreen.
 
 Checked on an iPhone 17 Simulator and a Pixel 7 API 34 emulator:
 

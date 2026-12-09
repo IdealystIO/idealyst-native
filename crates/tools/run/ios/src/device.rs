@@ -142,6 +142,7 @@ pub fn run(project_dir: &Path, opts: DeviceOptions) -> Result<DeviceArtifact> {
             device: true,
             source: opts.source.clone(),
             user_features: opts.user_features.clone(),
+            gpu: false,
         },
     )?;
 

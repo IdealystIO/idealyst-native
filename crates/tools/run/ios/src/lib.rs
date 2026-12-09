@@ -190,6 +190,11 @@ pub struct RunOptions {
     /// [`simctl_launch_env`] turns these into the `SIMCTL_CHILD_*`
     /// variables `simctl launch` delivers.
     pub env_vars: Vec<(String, String)>,
+    /// Draw the app with the GPU renderer instead of UIKit widgets
+    /// (`--ios --gpu`, [`build_ios::BuildOptions::gpu`]). Local mode only:
+    /// the runtime-server shell is a UIKit renderer. The Swift host is the
+    /// same; the bundle is assembled in its own directory.
+    pub gpu: bool,
 }
 
 #[derive(Debug)]
@@ -207,6 +212,12 @@ pub fn run(project_dir: &Path, opts: RunOptions) -> Result<RunArtifact> {
     let project_dir = fs::canonicalize(project_dir)
         .with_context(|| format!("resolve project dir {}", project_dir.display()))?;
     let manifest = build_ios::parse_manifest(&project_dir)?;
+    if opts.gpu && opts.mode.is_runtime_server() {
+        anyhow::bail!(
+            "the GPU renderer runs the app in-process; runtime-server mode renders \
+             with UIKit. Drop --gpu or the runtime-server flag"
+        );
+    }
 
     // ── 0. Resolve the target simulator UP FRONT ─────────────────
     // Before the (slow) build, so the person sees which simulator the app
@@ -241,6 +252,7 @@ pub fn run(project_dir: &Path, opts: RunOptions) -> Result<RunArtifact> {
                     device: false,
                     source: opts.source.clone(),
                     user_features: opts.user_features.clone(),
+                    gpu: opts.gpu,
                 },
             )?;
             let manifest_path = artifact.wrapper_dir.join("Cargo.toml");
@@ -275,7 +287,13 @@ pub fn run(project_dir: &Path, opts: RunOptions) -> Result<RunArtifact> {
     };
 
     // ── 2. Lay out the bundle dir ────────────────────────────────
-    let ios_subdir = if opts.mode.is_runtime_server() { "ios-runtime-server" } else { "ios" };
+    let ios_subdir = if opts.mode.is_runtime_server() {
+        "ios-runtime-server"
+    } else if opts.gpu {
+        "ios-gpu"
+    } else {
+        "ios"
+    };
     let bundle_root = opts
         .source
         .wrapper_root(&project_dir)

@@ -149,6 +149,7 @@ pub fn publish(project_dir: &Path, opts: PublishOptions) -> Result<PublishArtifa
             device: true,
             source: opts.source.clone(),
             user_features: opts.user_features.clone(),
+            gpu: false,
         },
     )?;
 

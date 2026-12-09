@@ -1675,12 +1675,26 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   system keyboard (Android's Back) a tap on the field could not bring it back (#940). A shell
   compares the count with the one it last saw and raises the keyboard when it has grown.
 
+- **`--ios --gpu` and `--android --gpu`: run an app on the GPU renderer on a phone**
+  (`idealyst-cli` minor, `build-ios` minor, `build-android` minor, `run-ios` minor,
+  `run-android` minor, `host-ios-gpu` minor, `host-android-gpu` minor). `idealyst dev --ios
+  --gpu`, `dev --android --gpu`, `run ios --gpu` and `run android --gpu` build the app on
+  `host-ios-gpu` / `host-android-gpu` with the platform's native skin. The generated wrapper
+  (`build_ios::BuildOptions::gpu`, `build_android::BuildMode::Gpu`) keeps the native target's
+  Swift / Kotlin glue and entry points, so links and the dev environment reach the app as
+  before; it builds in its own wrapper directory. `dev` rebuilds and relaunches the app on
+  each save (no hot reload). The new `robot` feature on each shell, on in a dev build, points
+  the bridge at the registry the mount fills and answers `screenshot` by drawing the current
+  tree offscreen. `run ios --device --gpu` and `--gpu` with `--runtime-server` are refused:
+  the GPU renderer hasn't run on a physical iPhone, and the runtime-server client draws with
+  the platform's widgets.
+
 - **`idealyst dev --gpu`: run an app on the GPU renderer in a desktop window** (`idealyst-cli`
   minor, `build-macos` minor, `host-winit` minor, `render-wgpu` minor). `--gpu` is a modifier
   on a target: `dev --macos --gpu` (bare `dev --gpu` means the desktop you're on) and
   `run macos --gpu` build the app on `host-winit` with the macOS native skin
-  (`build_macos::BuildMode::Gpu`). macOS only for now; `--ios --gpu`, `--android --gpu` and any
-  other target are refused with the reason. There is no hot reload: `dev` rebuilds and restarts
+  (`build_macos::BuildMode::Gpu`). On the desktop it runs on macOS only for now; targets
+  `--gpu` doesn't apply to are refused with the reason. There is no hot reload: `dev` rebuilds and restarts
   the app on each save (and on the panel's `r`), keeping the old app up until the new build
   succeeds. The Robot reaches it like the AppKit app: the new `render-wgpu/robot` feature points
   the bridge at the registry the mount fills, and `host-winit/robot` registers a live
@@ -1709,8 +1723,7 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   `keyboard_avoiding_view` and `keyboard_inset()` follow the real keyboard; a hardware, hidden
   or floating keyboard covers nothing. On Android 11+ the window is laid out edge to edge,
   since only then do the bar and IME insets reach the view. Both shells are checked on a
-  Simulator / emulator (iPhone 17, Pixel 7 API 34). The CLI has no
-  `--gpu` path yet, so both crates are driven from a wrapper for now.
+  Simulator / emulator (iPhone 17, Pixel 7 API 34).
 - **`Svg` draws on macOS and on the GPU backend** (`svg` minor, `backend-macos` minor,
   `mcp-catalog` patch). macOS mounted the "not supported" placeholder for `svg::SvgProps`; it now
   draws through the same Core Graphics painter as iOS, from a flipped `NSView` that redraws on
