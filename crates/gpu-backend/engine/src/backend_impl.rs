@@ -1032,8 +1032,18 @@ impl WgpuBackend {
         a11y: &runtime_shared::accessibility::AccessibilityProps,
     ) -> WgpuNode {
         let layout = self.layout.new_node();
-        self.layout
-            .set_intrinsic_size(layout, ICON_DEFAULT_SIZE, ICON_DEFAULT_SIZE);
+        // The default square is the icon's content size, not a minimum: a
+        // declared `width` / `height` arrives as a known dimension and
+        // replaces it on that axis, as on every other backend. A minimum
+        // would hold an 18px icon at 24px tall, since only a declared
+        // width also floors the box at its own size.
+        self.layout.set_measure_fn(
+            layout,
+            Rc::new(|known, _available| runtime_layout::Size {
+                width: known.width.unwrap_or(ICON_DEFAULT_SIZE),
+                height: known.height.unwrap_or(ICON_DEFAULT_SIZE),
+            }),
+        );
         // `IconData.paths` is `&'static [&'static str]` and
         // `view_box` is plain `(u16, u16)` — both Copy and
         // safe to stash on the node without lifetime tricks.
@@ -3079,6 +3089,47 @@ mod a11y_tests {
 
     /// `size_dyn` was ignored after creation: the spinner kept its first
     /// diameter in layout and in the `kind` the renderer paints from.
+    /// REGRESSION: an icon's 24px default was a minimum size, so an icon
+    /// declared 18x18 laid out 18x24 and made a button row 6px taller
+    /// than on web. A declared size replaces the default on both axes;
+    /// an unsized icon keeps the 24px square.
+    #[test]
+    fn regression_gpu_icon_default_floored_a_declared_height() {
+        const DATA: runtime_shared::primitives::icon::IconData =
+            runtime_shared::primitives::icon::IconData {
+                view_box: (24, 24),
+                paths: &[],
+                fill_rule: runtime_shared::FillRule::NonZero,
+                filled: false,
+            };
+        let mut b = make_backend();
+        let root = b.create_view_impl(&Default::default());
+        let sized = b.create_icon_impl(&DATA, None, &Default::default());
+        let bare = b.create_icon_impl(&DATA, None, &Default::default());
+        let root_layout = root.borrow().layout;
+        let mut parent = root.clone();
+        b.insert_impl(&mut parent, sized.clone());
+        b.insert_impl(&mut parent, bare.clone());
+        let px = |v| Some(runtime_shared::Tokenized::Literal(runtime_shared::Length::Px(v)));
+        b.apply_style_impl(
+            &root,
+            &Rc::new(StyleRules {
+                align_items: Some(runtime_shared::AlignItems::FlexStart),
+                ..Default::default()
+            }),
+        );
+        b.apply_style_impl(
+            &sized,
+            &Rc::new(StyleRules { width: px(18.0), height: px(18.0), ..Default::default() }),
+        );
+
+        b.layout.compute(root_layout, 200.0, 100.0);
+        let f = b.layout.frame_of(sized.borrow().layout);
+        assert_eq!((f.width, f.height), (18.0, 18.0), "a declared size wins on both axes");
+        let f = b.layout.frame_of(bare.borrow().layout);
+        assert_eq!((f.width, f.height), (ICON_DEFAULT_SIZE, ICON_DEFAULT_SIZE), "unsized icon keeps the default");
+    }
+
     #[test]
     fn regression_gpu_activity_indicator_ignored_a_live_size() {
         let mut b = make_backend();
