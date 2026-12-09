@@ -11,6 +11,18 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **A web `flat_list` keeps what is in view where it is** (`backend-web` patch). A row above
+  the viewport that is measured or changes size, and rows inserted or removed above it, now move
+  the scroll offset by the same amount, so the first row in view stays put; the list's rows are
+  absolutely positioned, which turns off the browser's own scroll anchoring. A list at its end
+  stays at its end when rows above it change. A `Measured` row is measured in a microtask after
+  it mounts, before the frame paints, so the first frame after `scroll_to_index` (or a scroll
+  into unmeasured rows) shows rows at their real sizes instead of their estimates. Code that
+  compensated by hand (re-scrolling after older items load, revealing a list a few frames after
+  a jump) can drop it. The scroll offset an anchoring move produces is reported to `on_scroll`.
+  A hidden `Measured` list (under `display: none`, or detached) keeps its rows' sizes instead of
+  measuring every row as 0.
+
 - **The GPU backend lays out and draws text with its own text layer** (new crate `render-text`,
   `render-wgpu` major, `ios-sim` and `android-sim` patch). glyphon and cosmic-text are gone:
   `render-text` shapes (harfrust), breaks lines and bidi-orders (the Unicode tables), and

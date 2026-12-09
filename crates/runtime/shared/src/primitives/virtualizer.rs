@@ -80,6 +80,20 @@
 //!   macOS, Linux, Windows) in their layout pass, which re-lays out and
 //!   re-measures (`LayoutTree::measure_main`) a mounted row whose subtree
 //!   changed and reports it through `set_measured_size`.
+//!
+//! # Scroll position across size and data changes
+//!
+//! On web the list keeps what is in view where it is: when a row above
+//! the viewport is measured or changes size, or rows are inserted or
+//! removed above it, the scroll offset moves by the same amount, so the
+//! first row in view stays at the same place on screen (a list at its end
+//! stays at its end when rows above it change). Content added below, or a
+//! row in view that grows, still pushes what follows it; there is no
+//! stick-to-end mode. A `Measured` row is measured and placed before the
+//! frame that shows it paints, after `scroll_to_index` too, so it is not
+//! painted at its estimate (content that arrives later, such as an image
+//! loading, is measured when it arrives). The other backends are not yet held to this:
+//! their scroll offset across these changes is whatever their toolkit does.
 
 use std::any::Any;
 use std::rc::Rc;

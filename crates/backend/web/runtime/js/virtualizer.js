@@ -17,6 +17,24 @@
 // list path is exactly the grid path with `L === 1`, so there is no
 // separate code path and no list-vs-grid branch in the hot loop.
 //
+// # Scroll anchoring
+//
+// Rows are absolutely positioned and `refresh()` rewrites their offsets,
+// which turns off the browser's own `overflow-anchor`. So `refresh()`
+// anchors by hand: before it recomputes the offsets it records the
+// first mounted row in view (by key) and how far its grid-row sits from
+// the viewport's leading edge, and afterwards it scrolls so that row
+// sits there again. A row above the viewport that is measured, grows or
+// shrinks, or rows inserted or removed above it, then leave what is on
+// screen where it was, and a list at its end stays at its end when rows
+// above it change. Content added below, or a row in view that grows,
+// still moves what follows it: the anchor is the first row in view.
+//
+// A measured row is measured in a microtask after it mounts, queued
+// behind the backend's class and text flushes, so it is in place at its
+// real size before the frame paints. The ResizeObserver on each row
+// catches later changes (an image loading, a font arriving).
+//
 // `lanesFixed` (a column count, 1 = list) and `lanesMinCross` (a
 // responsive minimum lane size, CSS `auto-fill`-style) are mutually
 // exclusive; the Rust side sets exactly one. `mainSpacing` is the gap
@@ -102,6 +120,9 @@
             this.lastStart = -1;
             this.lastEnd = -1;
             this.totalSize = 0;
+            // Measured rows mounted since the last measuring microtask.
+            this._unmeasured = [];
+            this._measureQueued = false;
             // prefixRow[r] = main-axis offset of grid-row r (cumulative
             // row extents + inter-row spacing). Length = rowCount + 1.
             this.prefixRow = [0];
@@ -217,9 +238,64 @@
             return ext;
         }
 
-        /** Recompute lanes + prefix sums + spacer extent + visible range from scratch. */
+        _scrollMain() {
+            return this.horizontal ? this.container.scrollLeft : this.container.scrollTop;
+        }
+
+        _setScrollMain(v) {
+            if (this.horizontal) {
+                this.container.scrollLeft = v;
+            } else {
+                this.container.scrollTop = v;
+            }
+        }
+
+        /**
+         * The mounted rows in view, first row first, each as its key and
+         * the offset of its grid-row from the viewport's leading edge.
+         * Read against the CURRENT `prefixRow` and entry indices, i.e.
+         * where the rows sit on screen now. Several, not one, so a
+         * data change that removes the first can fall back to the next.
+         */
+        _captureAnchor() {
+            if (this.mountedByIdx.size === 0 || this.rowCount === 0) return null;
+            const scroll = this._scrollMain();
+            const viewport = this.horizontal ? this.container.clientWidth : this.container.clientHeight;
+            const L = this.lanes;
+            const inView = [];
+            for (const [idx, entry] of this.mountedByIdx) {
+                const row = (idx / L) | 0;
+                if (row >= this.rowCount) continue;
+                const start = this.prefixRow[row];
+                if (this.prefixRow[row + 1] <= scroll || start >= scroll + viewport) continue;
+                inView.push({ idx, key: entry.key, offset: start - scroll });
+            }
+            if (inView.length === 0) return null;
+            inView.sort((a, b) => a.idx - b.idx);
+            return inView;
+        }
+
+        /** Scroll so the first anchor row whose key survived sits where
+         *  `_captureAnchor` found it. Needs the new `prefixRow`,
+         *  `keyToIdx` and spacer extent. */
+        _restoreAnchor(anchor) {
+            if (!anchor) return;
+            for (const a of anchor) {
+                const idx = this.keyToIdx.get(a.key);
+                if (idx === undefined) continue;
+                const row = (idx / this.lanes) | 0;
+                const target = (this.prefixRow[row] || 0) - a.offset;
+                if (Math.abs(target - this._scrollMain()) >= 0.5) this._setScrollMain(target);
+                return;
+            }
+        }
+
+        /** Recompute lanes + prefix sums + spacer extent + visible range
+         *  from scratch, keeping the first row in view where it was (see
+         *  "Scroll anchoring" above). */
         refresh() {
             if (this._released) return;
+            const anchor = this._captureAnchor();
             this._resolveLanes();
             const L = this.lanes;
             const n = this.cb.itemCount();
@@ -247,6 +323,7 @@
             for (let i = 0; i < n; i++) {
                 this.keyToIdx.set(this.cb.itemKey(i), i);
             }
+            this._restoreAnchor(anchor);
 
             // Reconcile mounted set against the new data in two
             // passes. Phase 1: unmount any entry whose key is gone
@@ -405,23 +482,65 @@
             this.keyToIdx.set(key, idx);
             this._positionEntry(idx, entry);
 
-            // If we measure sizes, install a ResizeObserver. On
-            // rendered-size change, push the new value back to Rust
-            // and ourselves, then refresh layout. We observe the
-            // main-axis dimension only — the cross axis is pinned to
-            // the lane width.
-            if (this.cb.measureSizes && typeof ResizeObserver !== 'undefined') {
-                const obs = new ResizeObserver(() => {
-                    const rect = node.getBoundingClientRect();
-                    const newSize = this.horizontal ? rect.width : rect.height;
-                    if (Math.abs(newSize - entry.size) < 0.5) return;
-                    entry.size = newSize;
-                    this.cb.setMeasuredSize(scopeId, newSize);
-                    this.refresh();
-                });
-                obs.observe(node);
-                entry.observer = obs;
+            // A measured row is measured once its content is in (see
+            // `_queueMeasure`), and again by a ResizeObserver whenever
+            // it changes size. We observe the main-axis dimension only:
+            // the cross axis is pinned to the lane width.
+            if (this.cb.measureSizes) {
+                this._queueMeasure(entry);
+                if (typeof ResizeObserver !== 'undefined') {
+                    const obs = new ResizeObserver(() => {
+                        if (this._released) return;
+                        if (this._takeMeasure(entry)) this.refresh();
+                    });
+                    obs.observe(node);
+                    entry.observer = obs;
+                }
             }
+        }
+
+        /** Read `entry`'s rendered main-axis size; if it moved, store it
+         *  here and in Rust. Returns whether it moved. A row with no
+         *  layout box (the list detached, or under `display: none`)
+         *  reads as 0 wide and 0 tall, which is not its size: skip it
+         *  rather than store 0 for every row of a hidden list. */
+        _takeMeasure(entry) {
+            if (entry.node.getClientRects().length === 0) return false;
+            const rect = entry.node.getBoundingClientRect();
+            const size = this.horizontal ? rect.width : rect.height;
+            if (Math.abs(size - entry.size) < 0.5) return false;
+            entry.size = size;
+            this.cb.setMeasuredSize(entry.scopeId, size);
+            return true;
+        }
+
+        /**
+         * Measure a newly mounted row in a microtask. Not synchronously:
+         * `mountItem` leaves the row's classes and text in the backend's
+         * microtask-flushed queues, so the row is not its real size until
+         * those run, and this microtask is queued after them. Not by the
+         * ResizeObserver alone: a row mounted from inside an observer
+         * callback (a refresh that let more rows into the window) is
+         * observed only in the NEXT frame, so it would paint once at its
+         * estimate. Microtasks all run before the frame paints.
+         */
+        _queueMeasure(entry) {
+            this._unmeasured.push(entry);
+            if (this._measureQueued) return;
+            this._measureQueued = true;
+            queueMicrotask(() => {
+                this._measureQueued = false;
+                if (this._released) return;
+                const batch = this._unmeasured;
+                this._unmeasured = [];
+                let moved = false;
+                for (const e of batch) {
+                    // Unmounted (or replaced) since it was queued.
+                    if (this.mountedByIdx.get(e.idx) !== e) continue;
+                    if (this._takeMeasure(e)) moved = true;
+                }
+                if (moved) this.refresh();
+            });
         }
 
         _unmountEntry(idx) {
@@ -514,17 +633,24 @@
          * after a `refresh()`, so a call landing before the
          * constructor's queued microtask clamps to 0 rather than
          * reading `undefined`.
+         *
+         * The window is re-run in a microtask rather than left to the
+         * `scroll` event, so the rows at the target mount, are measured
+         * (`_queueMeasure`) and anchored before the frame paints: the
+         * first frame after the jump shows them at their real sizes,
+         * not their estimates. A microtask, not now: the caller may
+         * still hold the backend borrow `mountItem` needs.
          */
         scrollToIndex(idx) {
             if (this._released) return;
             const L = this.lanes || 1;
             const row = Math.max(0, (idx / L) | 0);
             const main = this.prefixRow[Math.min(row, this.rowCount)] || 0;
-            if (this.horizontal) {
-                this.container.scrollLeft = main;
-            } else {
-                this.container.scrollTop = main;
-            }
+            this._setScrollMain(main);
+            queueMicrotask(() => {
+                if (this._released) return;
+                this.update();
+            });
         }
 
         /** Called by Rust when data changes (item_count effect fires).

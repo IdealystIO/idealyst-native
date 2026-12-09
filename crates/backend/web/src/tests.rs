@@ -3857,6 +3857,206 @@ async fn a_measured_flat_list_row_keeps_its_content_height() {
     list.remove();
 }
 
+/// A `Measured` list of keyed rows, `(key, content height)` each, that
+/// scrolls: 300×200, no scrollbar. A row's estimate is `estimate` until it
+/// reports its measured size (scope id = key), as the vocabulary's size store
+/// does. Returns the list and its rows, which a test can change and follow
+/// with `virtualizer_data_changed_impl`.
+async fn keyed_measured_list(
+    backend: &mut WebBackend,
+    rows: Vec<(u64, f64)>,
+    estimate: f32,
+) -> (web_glue::dom::HtmlElement, std::rc::Rc<std::cell::RefCell<Vec<(u64, f64)>>>) {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::rc::Rc;
+
+    let doc = web_glue::dom::window().unwrap().document().unwrap();
+    let mount_doc = doc.clone();
+    let rows = Rc::new(RefCell::new(rows));
+    let measured: Rc<RefCell<HashMap<u64, f32>>> = Rc::new(RefCell::new(HashMap::new()));
+    let (count, key, size, mount) = (rows.clone(), rows.clone(), rows.clone(), rows.clone());
+    let (read, write) = (measured.clone(), measured.clone());
+    let callbacks = runtime_shared::VirtualizerCallbacks::<web_glue::dom::Node> {
+        item_count: Rc::new(move || count.borrow().len()),
+        item_key: Rc::new(move |i| key.borrow()[i].0),
+        item_size: Rc::new(move |i| {
+            let k = size.borrow()[i].0;
+            read.borrow().get(&k).copied().unwrap_or(estimate)
+        }),
+        measure_sizes: true,
+        mount_item: Rc::new(move |i| {
+            let (k, h) = mount.borrow()[i];
+            let row = mount_doc.create_element("div").unwrap();
+            let _ = row.set_attribute("data-key", &k.to_string());
+            let content = mount_doc.create_element("div").unwrap();
+            let _ = content.set_attribute("style", &format!("height: {h}px;"));
+            row.append_child(&content).unwrap();
+            (row.unchecked_into(), k)
+        }),
+        release_item: Rc::new(|_| {}),
+        set_measured_size: Rc::new(move |k, s| {
+            write.borrow_mut().insert(k, s);
+        }),
+        on_scroll: None,
+        item_changed: None,
+    };
+    let list = backend.create_virtualizer_impl(
+        callbacks,
+        1.0,
+        runtime_shared::VirtualLayout::default(),
+        &Default::default(),
+    );
+    let list_el: web_glue::dom::HtmlElement = list.clone().unchecked_into();
+    let _ = list_el.set_attribute(
+        "style",
+        "width: 300px; height: 200px; overflow: hidden auto; scrollbar-width: none;",
+    );
+    doc.body().unwrap().append_child(&list_el).unwrap();
+    sleep_ms(30).await;
+    (list_el, rows)
+}
+
+/// Where the row for `key` starts, from the top of the list's viewport.
+fn keyed_row_top(list: &web_glue::dom::HtmlElement, key: u64) -> f64 {
+    let row = list
+        .query_selector(&format!("[data-key=\"{key}\"]"))
+        .unwrap()
+        .unwrap_or_else(|| panic!("row {key} is mounted"));
+    row.get_bounding_client_rect().top() - list.get_bounding_client_rect().top()
+}
+
+/// Scroll the list as a user would: move it and fire its `scroll` event.
+fn scroll_list_to(list: &web_glue::dom::HtmlElement, y: i32) {
+    list.set_scroll_top(y);
+    list.dispatch_event(&web_glue::dom::Event::new("scroll").unwrap()).unwrap();
+}
+
+/// Set the content height of the mounted row for `key`.
+fn grow_keyed_row(list: &web_glue::dom::HtmlElement, key: u64, height: f64) {
+    let content = list
+        .query_selector(&format!("[data-key=\"{key}\"] > div"))
+        .unwrap()
+        .unwrap_or_else(|| panic!("row {key} is mounted"));
+    let _ = content.set_attribute("style", &format!("height: {height}px;"));
+}
+
+/// REGRESSION TEST (LumiTask #842).
+///
+/// In a `Measured` list, a row above the viewport that changed size moved
+/// every row in view by the change: the ResizeObserver stored the new size
+/// and repositioned the rows but left `scrollTop` alone, and the browser's own
+/// scroll anchoring is off for absolutely-positioned rows. A chat jumped
+/// whenever a message above the one being read finished laying out.
+#[wasm_bindgen_test]
+async fn regression_web_measured_flat_list_jumped_when_a_row_above_the_viewport_grew() {
+    install_mount();
+    let mut backend = WebBackend::new("#app");
+    let rows = (0..40).map(|k| (k, 40.0)).collect();
+    let (list, _) = keyed_measured_list(&mut backend, rows, 40.0).await;
+    scroll_list_to(&list, 400);
+    sleep_ms(30).await;
+    assert_eq!(keyed_row_top(&list, 10), 0.0, "row 10 starts the viewport");
+
+    grow_keyed_row(&list, 8, 100.0);
+    sleep_ms(50).await;
+    assert_eq!(keyed_row_top(&list, 10), 0.0, "row 10 stays put while row 8 grows above it");
+    assert_eq!(list.scroll_top(), 460, "the list scrolled by what row 8 gained");
+    list.remove();
+}
+
+/// A list scrolled to its end stays at its end when a row above the viewport
+/// changes size: the chat that is pinned to its newest message on load.
+#[wasm_bindgen_test]
+async fn a_measured_flat_list_at_its_end_stays_there_when_a_row_above_grows() {
+    install_mount();
+    let mut backend = WebBackend::new("#app");
+    let rows = (0..40).map(|k| (k, 40.0)).collect();
+    let (list, _) = keyed_measured_list(&mut backend, rows, 40.0).await;
+    scroll_list_to(&list, 1400);
+    sleep_ms(30).await;
+    let at_end = |l: &web_glue::dom::HtmlElement| l.scroll_top() + l.client_height() == l.scroll_height();
+    assert!(at_end(&list), "scrolled to the end");
+
+    grow_keyed_row(&list, 33, 45.0);
+    sleep_ms(50).await;
+    assert!(at_end(&list), "still at the end after row 33 grew by 5");
+    assert_eq!(keyed_row_top(&list, 39), 160.0, "the last row stays where it was");
+    list.remove();
+}
+
+/// A hidden `Measured` list keeps its rows' sizes: under `display: none` a
+/// row has no layout box and reads as 0 tall, which is not a measurement.
+/// Storing it collapsed the whole list to nothing until it was shown again,
+/// and the scroll offset with it.
+#[wasm_bindgen_test]
+async fn a_hidden_measured_flat_list_keeps_its_row_sizes() {
+    install_mount();
+    let mut backend = WebBackend::new("#app");
+    let rows = (0..10).map(|k| (k, 40.0)).collect();
+    let (list, _) = keyed_measured_list(&mut backend, rows, 60.0).await;
+    let spacer: web_glue::dom::HtmlElement =
+        list.first_element_child().expect("the spacer").unchecked_into();
+    assert_eq!(spacer.style().get_property_value("height").unwrap(), "400px");
+    let _ = list.style().set_property("display", "none");
+    sleep_ms(50).await;
+    assert_eq!(
+        spacer.style().get_property_value("height").unwrap(),
+        "400px",
+        "the rows keep their measured 40 px while the list is hidden"
+    );
+    list.remove();
+}
+
+/// REGRESSION TEST (LumiTask #842).
+///
+/// Rows inserted above the viewport pushed what was in view down by their
+/// size: `dataChanged` recomputed the offsets and left `scrollTop` alone. A
+/// chat paging in older messages jumped by the whole page.
+#[wasm_bindgen_test]
+async fn regression_web_flat_list_jumped_when_rows_were_prepended() {
+    install_mount();
+    let mut backend = WebBackend::new("#app");
+    let rows = (100..140).map(|k| (k, 40.0)).collect();
+    let (list, rows) = keyed_measured_list(&mut backend, rows, 40.0).await;
+    scroll_list_to(&list, 415);
+    sleep_ms(30).await;
+    assert_eq!(keyed_row_top(&list, 110), -15.0, "row 110 starts 15 px above the viewport");
+
+    rows.borrow_mut().splice(0..0, (0..5).map(|k| (k, 30.0)));
+    let node: web_glue::dom::Node = list.clone().unchecked_into();
+    backend.virtualizer_data_changed_impl(&node);
+    sleep_ms(50).await;
+    assert_eq!(keyed_row_top(&list, 110), -15.0, "row 110 stays put with five rows above it");
+    list.remove();
+}
+
+/// REGRESSION TEST (LumiTask #842).
+///
+/// After `scroll_to_index`, the first frame showed the rows at the target at
+/// their ESTIMATED sizes, and they jumped to their measured places a frame
+/// later: they mounted from the `scroll` event and were measured by a
+/// ResizeObserver, which reports after that frame's layout. Checked in the
+/// first animation frame after the call, which runs before that frame paints.
+#[wasm_bindgen_test]
+async fn regression_web_measured_flat_list_painted_estimates_after_scroll_to_index() {
+    use runtime_shared::primitives::virtualizer::VirtualizerOps;
+
+    install_mount();
+    let mut backend = WebBackend::new("#app");
+    let rows = (0..100).map(|k| (k, 18.0)).collect();
+    let (list, _) = keyed_measured_list(&mut backend, rows, 60.0).await;
+    crate::primitives::virtualizer::WEB_VIRTUALIZER_OPS.scroll_to_index(&list, 50);
+    next_frame().await;
+    assert_eq!(keyed_row_top(&list, 50), 0.0, "row 50 starts the viewport");
+    assert_eq!(
+        keyed_row_top(&list, 51) - keyed_row_top(&list, 50),
+        18.0,
+        "row 51 follows at row 50's measured height, not its 60 px estimate"
+    );
+    list.remove();
+}
+
 /// REGRESSION TEST — the 2-D twin of the row-order test above: virtual-grid
 /// cells sit in row-major DOM order, not the order they scrolled in.
 #[wasm_bindgen_test]

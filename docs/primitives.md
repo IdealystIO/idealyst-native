@@ -899,7 +899,10 @@ Three concepts to understand:
    *estimate*, backend measures the actual rendered size after
    mount and updates layout. Use `Measured` when content size
    depends on layout/wrap (e.g. text whose width depends on its
-   container).
+   container). On web, a row above the viewport that is measured or
+   changes size, and rows inserted or removed above it, move the scroll
+   offset with them, so what is in view stays put (see "Scroll position"
+   in `runtime_shared::primitives::virtualizer`).
 3. **`render_item`** runs **once per mount**, inside a fresh per-row
    ownership scope (`MountCx::realize_detached`). Re-mount happens only
    when a row enters the window, not on every scroll tick; dropping the
