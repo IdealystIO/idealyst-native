@@ -36,9 +36,36 @@ pub fn safe_area(
     )
 }
 
+/// The height the soft keyboard covers at the bottom of the view, in
+/// logical px, from the window's IME inset (`WindowInsets.Type.ime()`,
+/// px). A hardware keyboard, a hidden IME and a floating one report no
+/// bottom inset, so they cover nothing.
+pub fn keyboard_overlap(
+    ime_bottom: i32,
+    view: (i32, i32, i32, i32),
+    window: (i32, i32),
+    density: f32,
+) -> f32 {
+    safe_area((0, 0, 0, ime_bottom), view, window, density).3
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_keyboard_covers_the_view_from_the_bottom() {
+        // 2400 px window, IME 900 px tall, density 2.5.
+        assert_eq!(keyboard_overlap(900, (0, 0, 1080, 2400), (1080, 2400), 2.5), 360.0);
+        // A view ending 100 px above the window's bottom is covered 800 px.
+        assert_eq!(keyboard_overlap(900, (0, 0, 1080, 2300), (1080, 2400), 2.5), 320.0);
+    }
+
+    #[test]
+    fn regression_hardware_keyboard_reserves_nothing() {
+        // With a hardware keyboard the IME inset is 0.
+        assert_eq!(keyboard_overlap(0, (0, 0, 1080, 2400), (1080, 2400), 2.5), 0.0);
+    }
 
     #[test]
     fn an_edge_to_edge_view_takes_the_bars_as_its_safe_area() {

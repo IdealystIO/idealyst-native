@@ -6,8 +6,9 @@ license.workspace = true
 
 # The pure decisions the full-screen phone shells for the wgpu render
 # backend (`host-ios-gpu`, `host-android-gpu`) share: frame pacing,
-# viewport geometry, software-keyboard edits as key events, and stable
-# pointer ids for fingers. Platform-free, so both shells behave the same
+# viewport geometry, software-keyboard edits as key events, how much of
+# the view the system keyboard covers, and stable pointer ids for
+# fingers. Platform-free, so both shells behave the same
 # and the rules are tested on every target.
 
 [dependencies]
