@@ -4068,6 +4068,24 @@ impl LinuxBackend {
         node
     }
 
+    fn configure_virtualizer_anchor(
+        &mut self,
+        node: &LinuxNode,
+        anchor: runtime_shared::VirtualizerAnchor,
+    ) {
+        virtualizer::configure_anchor(node.id, anchor);
+    }
+
+    fn make_virtualizer_handle(
+        &self,
+        node: &LinuxNode,
+    ) -> runtime_shared::primitives::virtualizer::VirtualizerHandle {
+        runtime_shared::primitives::virtualizer::VirtualizerHandle::new(
+            Rc::new(node.id),
+            &virtualizer::LINUX_VIRTUALIZER_OPS,
+        )
+    }
+
     fn virtualizer_data_changed(&mut self, node: &LinuxNode) {
         // Deferred: the reload re-borrows the backend (row teardown + row
         // realize), and the caller holds it — see `virtualizer::data_changed`.

@@ -74,6 +74,25 @@
 //! which respaces the row, every row after it, the document extent and the
 //! visible window. The row is laid out at its old box until then.
 //!
+//! ## End anchoring (`ListAnchor::End`) and the edge observers
+//!
+//! The rules are `runtime_shared::primitives::virtualizer_anchor`'s, run by
+//! its `PassAnchor` inside [`resync_pass`], which knows every row's exact
+//! offset. A pass whose content or viewport extent differs from the last
+//! settled one is a geometry change: the anchor's target is applied to the
+//! adjustment before the window is computed. Any other pass that finds the
+//! adjustment moved is a scroll: it only recaptures. Content shorter than
+//! the viewport is pushed to the end by adding the gap to every row's
+//! offset (rule 4); the document then exactly fills the viewport.
+//!
+//! GTK applies a new document size on the next allocation, so right after
+//! a change the adjustment's `upper` is still the old one and clamps the
+//! restore. The anchor then stays owed (`PassAnchor::pass`'s
+//! `range_ready`): nothing is captured, and the `changed` pass after the
+//! allocation restores again.
+//! The adjustment moves the anchor makes itself are not scroll events
+//! ([`State::restoring`]).
+//!
 //! ## Row stacking
 //!
 //! Rows are siblings in the `Fixed`, which paints its children in sibling
@@ -94,6 +113,10 @@ use std::rc::{Rc, Weak};
 use gtk4::glib;
 use gtk4::prelude::*;
 
+use runtime_shared::primitives::virtualizer::ItemKey;
+use runtime_shared::primitives::virtualizer_anchor::{
+    end_leading_pad, OffsetsGeometry, PassAnchor, VirtualizerAnchor,
+};
 use runtime_shared::{VirtualLayout, VirtualizerCallbacks};
 
 use crate::{IdealystView, LinuxBackend, LinuxNode};
@@ -150,6 +173,12 @@ struct State {
     /// `(scope_id, size)`, waiting for the idle that reports them (see
     /// [`relayout_dirty_rows`]). Non-empty ⇔ that idle is queued.
     pending_reports: Vec<(u64, f32)>,
+    /// End anchoring and the edge observers, when configured (see "End
+    /// anchoring").
+    anchor: Option<Rc<PassAnchor>>,
+    /// The anchor is moving the adjustment: the `value-changed` it fires is
+    /// not a scroll.
+    restoring: bool,
 }
 
 thread_local! {
@@ -252,6 +281,8 @@ pub(crate) fn create(
         reload_pending: false,
         measure_retry_pending: false,
         pending_reports: Vec::new(),
+        anchor: None,
+        restoring: false,
     }));
 
     // Re-window on scroll (value-changed) and on viewport/content resize
@@ -266,7 +297,11 @@ pub(crate) fn create(
     };
     {
         let st = state.clone();
-        let id = adj.connect_value_changed(move |_| resync(&st));
+        let id = adj.connect_value_changed(move |_| {
+            if !st.borrow().restoring {
+                resync(&st);
+            }
+        });
         state.borrow_mut().handlers.push((adj.clone(), id));
     }
     {
@@ -334,6 +369,98 @@ pub(crate) fn data_changed(node_id: u64) {
         reload(&state);
         glib::ControlFlow::Break
     });
+}
+
+/// `configure_virtualizer_anchor`: install the list's anchor, which the
+/// first windowing pass (an idle after `create`) runs. The observers are delivered from a glib idle: they are sampled
+/// inside a windowing pass, which may run in a GTK signal or a layout.
+pub(crate) fn configure_anchor(node_id: u64, mut anchor: VirtualizerAnchor) {
+    let state = STATES.with(|m| m.borrow().get(&node_id).cloned());
+    let Some(state) = state else { return };
+    anchor.on_start_reached = anchor.on_start_reached.map(|f| -> Rc<dyn Fn()> {
+        Rc::new(move || {
+            let f = f.clone();
+            glib::idle_add_local_once(move || f());
+        })
+    });
+    anchor.on_at_end = anchor.on_at_end.map(|f| -> Rc<dyn Fn(bool)> {
+        Rc::new(move |v| {
+            let f = f.clone();
+            glib::idle_add_local_once(move || f(v));
+        })
+    });
+    state.borrow_mut().anchor = Some(Rc::new(PassAnchor::new(anchor)));
+}
+
+/// `VirtualizerOps` for the handle: the node is the list's node id.
+pub(crate) struct LinuxVirtualizerOps;
+
+pub(crate) static LINUX_VIRTUALIZER_OPS: LinuxVirtualizerOps = LinuxVirtualizerOps;
+
+fn state_of(node: &dyn std::any::Any) -> Option<Rc<RefCell<State>>> {
+    let id = node.downcast_ref::<u64>()?;
+    STATES.with(|m| m.borrow().get(id).cloned())
+}
+
+/// The main-axis adjustment and the row offsets (end pad included) of the
+/// list, read with no borrow held afterwards.
+fn adjustment_and_offsets(state: &Rc<RefCell<State>>) -> (gtk4::Adjustment, Vec<f32>) {
+    let s = state.borrow();
+    let adj = if s.horizontal { s.scrolled.hadjustment() } else { s.scrolled.vadjustment() };
+    let sizes: Vec<f32> = (0..(s.callbacks.item_count)()).map(|i| (s.callbacks.item_size)(i)).collect();
+    let (mut offsets, total) = cumulative(&sizes, s.layout.main_spacing);
+    let is_end = s.anchor.as_ref().is_some_and(|a| a.is_end());
+    if is_end {
+        let pad = end_leading_pad(adj.page_size() as f32, total);
+        offsets.iter_mut().for_each(|o| *o += pad);
+    }
+    (adj, offsets)
+}
+
+impl runtime_shared::primitives::virtualizer::VirtualizerOps for LinuxVirtualizerOps {
+    fn scroll_to_index(&self, node: &dyn std::any::Any, index: usize) {
+        let Some(state) = state_of(node) else { return };
+        let (adj, offsets) = adjustment_and_offsets(&state);
+        if let Some(&at) = offsets.get(index) {
+            adj.set_value(at as f64);
+        }
+    }
+
+    fn scroll_offset(&self, node: &dyn std::any::Any) -> (f32, f32) {
+        let Some(state) = state_of(node) else { return (0.0, 0.0) };
+        let s = state.borrow();
+        (s.scrolled.hadjustment().value() as f32, s.scrolled.vadjustment().value() as f32)
+    }
+
+    fn scroll_to(&self, node: &dyn std::any::Any, x: f32, y: f32) {
+        let Some(state) = state_of(node) else { return };
+        let (h, v) = {
+            let s = state.borrow();
+            (s.scrolled.hadjustment(), s.scrolled.vadjustment())
+        };
+        h.set_value(x as f64);
+        v.set_value(y as f64);
+    }
+
+    fn scroll_to_end(&self, node: &dyn std::any::Any) {
+        let Some(state) = state_of(node) else { return };
+        if let Some(anchor) = state.borrow().anchor.clone() {
+            // Restored by the next pass even if the adjustment is behind.
+            anchor.pin();
+        }
+        let (adj, _) = adjustment_and_offsets(&state);
+        adj.set_value(adj.upper() - adj.page_size());
+    }
+
+    fn is_at_end(&self, node: &dyn std::any::Any) -> bool {
+        let Some(state) = state_of(node) else { return true };
+        let (adj, _) = adjustment_and_offsets(&state);
+        runtime_shared::primitives::virtualizer_anchor::is_at_end(
+            adj.value() as f32,
+            adj.page_size() as f32,
+            adj.upper() as f32,
+        )
+    }
 }
 
 /// The deferred body of [`data_changed`]: recycle every mounted cell, free
@@ -531,17 +658,23 @@ fn resync_pass(state: &Rc<RefCell<State>>) -> bool {
         let s = state.borrow();
         (0..count).map(|i| (s.callbacks.item_size)(i)).collect()
     };
-    let (offsets, total) = cumulative(&sizes, main_gap);
+    let (mut offsets, mut total) = cumulative(&sizes, main_gap);
 
     // Viewport + scroll from the main-axis adjustment; cross extent from
     // the allocated widget size.
-    let (scroll, viewport, cross) = if horizontal {
-        let adj = scrolled.hadjustment();
-        (adj.value() as f32, adj.page_size() as f32, scrolled.height() as f32)
-    } else {
-        let adj = scrolled.vadjustment();
-        (adj.value() as f32, adj.page_size() as f32, scrolled.width() as f32)
-    };
+    let adj = if horizontal { scrolled.hadjustment() } else { scrolled.vadjustment() };
+    let (mut scroll, viewport) = (adj.value() as f32, adj.page_size() as f32);
+    let cross = if horizontal { scrolled.height() as f32 } else { scrolled.width() as f32 };
+
+    // Rule 4: an end-anchored list's short content sits at its end.
+    let anchor = state.borrow().anchor.clone();
+    if anchor.as_ref().is_some_and(|a| a.is_end()) && viewport > 0.0 {
+        let pad = end_leading_pad(viewport, total);
+        if pad > 0.0 {
+            offsets.iter_mut().for_each(|o| *o += pad);
+            total += pad;
+        }
+    }
 
     // Size the document so the scrollbar reflects the full content extent.
     if horizontal {
@@ -553,6 +686,14 @@ fn resync_pass(state: &Rc<RefCell<State>>) -> bool {
     // Nothing measurable yet (pre-allocation) — wait for the next pass.
     if viewport <= 0.0 || cross <= 0.0 {
         return false;
+    }
+
+    if let Some(anchor) = &anchor {
+        let keys: Vec<ItemKey> = {
+            let s = state.borrow();
+            (0..count).map(|i| (s.callbacks.item_key)(i)).collect()
+        };
+        scroll = anchor_pass(state, anchor, &adj, &offsets, &sizes, &keys, scroll, viewport, total);
     }
 
     let (first, last) = visible_range(&offsets, &sizes, scroll, viewport, overscan);
@@ -645,6 +786,38 @@ fn resync_pass(state: &Rc<RefCell<State>>) -> bool {
         restack(state);
     }
     reported
+}
+
+/// The anchor's part of a windowing pass (see "End anchoring"); returns
+/// the scroll the window is computed at.
+#[allow(clippy::too_many_arguments)]
+fn anchor_pass(
+    state: &Rc<RefCell<State>>,
+    anchor: &PassAnchor,
+    adj: &gtk4::Adjustment,
+    offsets: &[f32],
+    sizes: &[f32],
+    keys: &[ItemKey],
+    scroll: f32,
+    viewport: f32,
+    content: f32,
+) -> f32 {
+    let geometry = |offset| OffsetsGeometry { offsets, sizes, keys, offset, viewport, content };
+    anchor.pass(
+        geometry,
+        scroll,
+        viewport,
+        content,
+        |target| {
+            state.borrow_mut().restoring = true;
+            adj.set_value(target as f64);
+            state.borrow_mut().restoring = false;
+            adj.value() as f32
+        },
+        // The adjustment still has the old document's range until GTK
+        // allocates the new size: a restore may have been clamped by it.
+        || (adj.upper() as f32 - content.max(viewport)).abs() <= 0.5,
+    )
 }
 
 /// Measure a mounted row's main-axis size at the cross extent `cross` and,

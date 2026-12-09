@@ -764,7 +764,7 @@ reason = "styled runs render as plain text"
 
 [[allow]]
 method = "VirtualizerOps::make_virtualizer_handle"
-backends = ["linux", "gpu"]
+backends = ["gpu"]
 status = "gap"
 reason = "scroll_to_index and other list refs are inert"
 

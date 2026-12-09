@@ -1206,6 +1206,32 @@ impl caps::VirtualizerOps for LinuxBackend {
         // Real GTK body; the caps default here is a silent no-op.
         LinuxBackend::release_virtualizer(self, node)
     }
+
+    fn configure_virtualizer_anchor(
+        &mut self,
+        node: &Self::Node,
+        mut anchor: primitives::virtualizer_anchor::VirtualizerAnchor,
+    ) {
+        // Dispatch-site glue, as for `on_scroll`: the observers run author
+        // code that stages writes.
+        anchor.on_start_reached = anchor.on_start_reached.map(|f| -> Rc<dyn Fn()> {
+            Rc::new(move || {
+                f();
+                schedule_flush();
+            })
+        });
+        anchor.on_at_end = anchor.on_at_end.map(|f| -> Rc<dyn Fn(bool)> {
+            Rc::new(move |v| {
+                f(v);
+                schedule_flush();
+            })
+        });
+        LinuxBackend::configure_virtualizer_anchor(self, node, anchor)
+    }
+
+    fn make_virtualizer_handle(&self, node: &Self::Node) -> primitives::virtualizer::VirtualizerHandle {
+        LinuxBackend::make_virtualizer_handle(self, node)
+    }
     fn create_virtualizer(
         &mut self,
         callbacks: VirtualizerCallbacks<Self::Node>,
