@@ -69,6 +69,12 @@ pub(crate) fn create(
     let virt_id = b.next_virtualizer_id;
     b.next_virtualizer_id += 1;
     let _ = container.set_attribute("data-virtualizer-id", &virt_id.to_string());
+    // The scroll axis, for the handle's `is_at_end`, which reads plain
+    // element properties so it keeps working after `release`.
+    let _ = container.set_attribute(
+        "data-virtualizer-axis",
+        if layout.axis.is_horizontal() { "x" } else { "y" },
+    );
     let container_node: Node = container.clone().unchecked_into();
     let id = virt_id;
 
@@ -406,6 +412,47 @@ fn set_released_now(js_instance: &JsValue) {
     );
 }
 
+/// `configure_virtualizer_anchor`: hand the anchor mode and the edge
+/// observers to the JS instance (`configureAnchor`), which runs the rules
+/// of `runtime_shared::primitives::virtualizer_anchor` (see the shim's
+/// "End anchoring" header). Called before the instance's first refresh,
+/// which is a microtask after `create`. The closures join the instance's
+/// `_closures`, so `release` drops them with the rest.
+pub(crate) fn configure_anchor(
+    b: &mut WebBackend,
+    node: &Node,
+    anchor: runtime_shared::primitives::virtualizer_anchor::VirtualizerAnchor,
+) {
+    let Some(id) = virtualizer_id_of(node) else { return };
+    let Some(instance) = b.virtualizer_instances.get_mut(&id) else { return };
+    let on_start = anchor.on_start_reached.map(|f| {
+        crate::glue_dom::fn0r(move || {
+            f();
+            JsValue::UNDEFINED
+        })
+    });
+    let on_at_end = anchor.on_at_end.map(|f| {
+        crate::glue_dom::fn1(move |v: JsValue| f(v.as_bool().unwrap_or(false)))
+    });
+    let args = web_glue::js::Array::new_with_length(4);
+    args.set(0, JsValue::from_bool(anchor.anchor.is_end()));
+    args.set(1, JsValue::from_f64(anchor.start_reached_threshold as f64));
+    args.set(2, on_start.as_ref().map_or(JsValue::NULL, |c| c.as_js().clone()));
+    args.set(3, on_at_end.as_ref().map_or(JsValue::NULL, |c| c.as_js().clone()));
+    if let Some(f) = web_glue::js::Reflect::get(&instance.js, &JsValue::from_str("configureAnchor"))
+        .ok()
+        .and_then(|f| f.dyn_into::<web_glue::js::Function>().ok())
+    {
+        let _ = f.apply(&instance.js, &args);
+    }
+    if let Some(c) = on_start {
+        instance._closures.push(Box::new(c));
+    }
+    if let Some(c) = on_at_end {
+        instance._closures.push(Box::new(c));
+    }
+}
+
 pub(crate) fn data_changed(b: &mut WebBackend, node: &Node) {
     let Some(id) = virtualizer_id_of(node) else { return };
     let Some(instance) = b.virtualizer_instances.get(&id) else { return };
@@ -465,6 +512,46 @@ impl runtime_shared::primitives::virtualizer::VirtualizerOps for WebVirtualizerO
             el.set_scroll_left(x as i32);
             el.set_scroll_top(y as i32);
         }
+    }
+
+    /// Through the shim, which also re-pins an end-anchored list at once
+    /// (before the `scroll` event arrives) and re-windows.
+    fn scroll_to_end(&self, node: &dyn std::any::Any) {
+        let Some(el) = node.downcast_ref::<web_glue::dom::HtmlElement>() else {
+            return;
+        };
+        let instance = web_glue::js::Reflect::get(el, &JsValue::from_str(JS_INSTANCE_PROP))
+            .unwrap_or(JsValue::UNDEFINED);
+        let called = !instance.is_undefined()
+            && !instance.is_null()
+            && web_glue::js::Reflect::get(&instance, &JsValue::from_str("scrollToEnd"))
+                .ok()
+                .and_then(|f| f.dyn_into::<web_glue::js::Function>().ok())
+                .map(|f| f.call0(&instance))
+                .is_some();
+        if !called {
+            // Released: plain element properties still work.
+            el.set_scroll_left(el.scroll_width());
+            el.set_scroll_top(el.scroll_height());
+        }
+    }
+
+    /// Plain element properties, like `scroll_offset`.
+    fn is_at_end(&self, node: &dyn std::any::Any) -> bool {
+        let Some(el) = node.downcast_ref::<web_glue::dom::HtmlElement>() else {
+            return true;
+        };
+        let horizontal = el.get_attribute("data-virtualizer-axis").as_deref() == Some("x");
+        let (offset, viewport, content) = if horizontal {
+            (el.scroll_left(), el.client_width(), el.scroll_width())
+        } else {
+            (el.scroll_top(), el.client_height(), el.scroll_height())
+        };
+        runtime_shared::primitives::virtualizer_anchor::is_at_end(
+            offset as f32,
+            viewport as f32,
+            content as f32,
+        )
     }
 }
 

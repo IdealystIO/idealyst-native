@@ -30,6 +30,33 @@
 // above it change. Content added below, or a row in view that grows,
 // still moves what follows it: the anchor is the first row in view.
 //
+// # End anchoring (`ListAnchor::End`)
+//
+// `configureAnchor(true, …)` makes the list a chat: it follows the rules
+// of `runtime_shared::primitives::virtualizer_anchor` (the canonical,
+// tested copy; this file mirrors them in JS because the scroll math runs
+// here). The list keeps `_endAnchor`, the reader's place as last settled:
+// pinned (within `AT_END_TOLERANCE` of the end), or else the rows in
+// view, each with the distance from its trailing edge to the viewport's.
+// It is recaptured after every settle and on every scroll event, and
+// restored after every geometry change: `refresh()` (data, measurement)
+// and a container resize (a keyboard opening). Pinned restores to the
+// new end; otherwise the last row in view keeps its distance from the
+// viewport's trailing edge, so what the reader sees holds while pages
+// are prepended above or items arrive below. A scroll event only
+// recaptures, never restores: the reader's own scrolling is never
+// fought. The list starts pinned, so the first fill opens at the end.
+// Content shorter than the viewport is pushed to the end by a leading
+// margin on the spacer (`_applyEndPad`), which adds no scroll range.
+//
+// Scroll coordinates do not change in this mode: `scrollTop` still counts
+// from index 0, as `scroll_offset` / `on_scroll` report on every backend.
+// (`flex-direction: column-reverse` would anchor natively but makes
+// `scrollTop` 0 at the end and negative above it.)
+//
+// `onStartReached` / `onAtEnd` (either mode) are sampled after each
+// settle and on each scroll event with `EndReach` / `AtEndWatch`'s rules.
+//
 // A measured row is measured in a microtask after it mounts, queued
 // behind the backend's class and text flushes, so it is in place at its
 // real size before the frame paints. The ResizeObserver on each row
@@ -72,6 +99,11 @@
 (function () {
     if (typeof window === 'undefined') return;
     if (window.__idealystVirtualizer) return; // idempotent inject
+
+    // `runtime_shared::primitives::virtualizer_anchor::AT_END_TOLERANCE`:
+    // device-pixel rounding and a settling rubber band land a fraction
+    // of a pixel off the end.
+    const AT_END_TOLERANCE = 2.0;
 
     class Virtualizer {
         /**
@@ -129,6 +161,15 @@
             this.rowCount = 0;
             // Resolved cross-axis extent per lane, set in refresh().
             this.laneCross = 0;
+            // End anchoring + edge observers (`configureAnchor`).
+            this.endMode = false;
+            this._endAnchor = null;
+            this._endPad = 0;
+            this._onStartReached = null;
+            this._startThreshold = 0;
+            this._startArmed = true;
+            this._onAtEnd = null;
+            this._lastAtEnd = null;
 
             // Store the scroll handler as a named property so
             // `release()` can detach it. An anonymous arrow would
@@ -136,6 +177,10 @@
             this._scrollHandler = () => {
                 if (this._released) return;
                 this.update();
+                // The reader's own scroll moves the anchor; it never
+                // restores it (rule 5).
+                if (this.endMode) this._endAnchor = this._captureEndAnchor();
+                this._sampleEdges();
                 // Report the offset AFTER the range diff, so an author
                 // handler that reads back geometry (a sticky header
                 // measuring the list, a "load more" checking the tail)
@@ -157,6 +202,12 @@
             if (typeof ResizeObserver !== 'undefined') {
                 this._containerObserver = new ResizeObserver(() => {
                     if (this._released) return;
+                    if (this.endMode) {
+                        // The viewport changed (a keyboard, a window
+                        // resize): restore the place captured before it.
+                        this.refresh();
+                        return;
+                    }
                     const prevLanes = this.lanes;
                     const prevCross = this.laneCross;
                     if (this._resolveLanes() !== prevLanes) {
@@ -295,7 +346,8 @@
          *  "Scroll anchoring" above). */
         refresh() {
             if (this._released) return;
-            const anchor = this._captureAnchor();
+            const anchor = this.endMode ? null : this._captureAnchor();
+            if (this.endMode) this._freshenEndAnchor();
             this._resolveLanes();
             const L = this.lanes;
             const n = this.cb.itemCount();
@@ -317,13 +369,18 @@
             } else {
                 this.spacer.style.height = this.totalSize + 'px';
             }
+            if (this.endMode) this._applyEndPad();
 
             // Rebuild keyToIdx from current data.
             this.keyToIdx.clear();
             for (let i = 0; i < n; i++) {
                 this.keyToIdx.set(this.cb.itemKey(i), i);
             }
-            this._restoreAnchor(anchor);
+            if (this.endMode) {
+                this._restoreEndAnchor(this._endAnchor);
+            } else {
+                this._restoreAnchor(anchor);
+            }
 
             // Reconcile mounted set against the new data in two
             // passes. Phase 1: unmount any entry whose key is gone
@@ -393,6 +450,184 @@
             this.lastStart = -1;
             this.lastEnd = -1;
             this.update();
+            if (this.endMode) this._endAnchor = this._captureEndAnchor();
+            this._sampleEdges();
+        }
+
+        // ----- End anchoring (see "End anchoring" above) -----------------
+
+        /** Viewport extent along the main axis (the scrollport). */
+        _viewportMain() {
+            return this.horizontal ? this.container.clientWidth : this.container.clientHeight;
+        }
+
+        /** Scrollable content extent along the main axis, as the DOM
+         *  measures it (spacer, leading pad and container padding). */
+        _contentMain() {
+            return this.horizontal ? this.container.scrollWidth : this.container.scrollHeight;
+        }
+
+        /** `virtualizer_anchor::is_at_end`, in DOM scroll coordinates. */
+        _isAtEnd() {
+            const max = Math.max(0, this._contentMain() - this._viewportMain());
+            return max - this._scrollMain() <= AT_END_TOLERANCE;
+        }
+
+        /** Rule 4: push short content to the end with a leading margin on
+         *  the spacer. The margin fills exactly the gap, so it adds no
+         *  scroll range. */
+        _applyEndPad() {
+            const cs = getComputedStyle(this.container);
+            const padBefore = parseFloat(this.horizontal ? cs.paddingLeft : cs.paddingTop) || 0;
+            const padAfter = parseFloat(this.horizontal ? cs.paddingRight : cs.paddingBottom) || 0;
+            const inner = this._viewportMain() - padBefore - padAfter;
+            const pad = inner > 0 ? Math.max(0, inner - this.totalSize) : 0;
+            if (Math.abs(pad - this._endPad) < 0.5) return;
+            this._endPad = pad;
+            if (this.horizontal) {
+                this.spacer.style.marginLeft = pad + 'px';
+            } else {
+                this.spacer.style.marginTop = pad + 'px';
+            }
+        }
+
+        /** Trailing edge of grid-row `row`, in the same frame as
+         *  `_scrollMain()` (container padding left out; it cancels). */
+        _rowEnd(row) {
+            return (this.prefixRow[row + 1] || 0) - this.mainSpacing + this._endPad;
+        }
+
+        /** `EndAnchor::capture`: pinned, or the rows in view (last
+         *  first) with the distance from each one's trailing edge to the
+         *  viewport's. */
+        _captureEndAnchor() {
+            const scroll = this._scrollMain();
+            const viewport = this._viewportMain();
+            if (this._isAtEnd()) return { pinned: true, rows: [], scroll, viewport };
+            const bottom = scroll + viewport;
+            const L = this.lanes;
+            const rows = [];
+            for (const [idx, entry] of this.mountedByIdx) {
+                const row = (idx / L) | 0;
+                if (row >= this.rowCount) continue;
+                const start = (this.prefixRow[row] || 0) + this._endPad;
+                const end = this._rowEnd(row);
+                if (end <= scroll || start >= bottom) continue;
+                rows.push({ key: entry.key, end, gap: bottom - end });
+            }
+            rows.sort((a, b) => b.end - a.end);
+            return { pinned: false, rows, scroll, viewport };
+        }
+
+        /** Before a geometry change: if the reader has scrolled since the
+         *  anchor was captured and the scroll event has not arrived yet
+         *  (events come once a frame), recapture now, while `prefixRow`
+         *  still holds the old geometry. Restoring a stale anchor would
+         *  pull the reader back by what they just scrolled. Not when the
+         *  viewport changed: then the scroll offset may be the browser's
+         *  clamp, and the stored anchor is the reader's place. */
+        _freshenEndAnchor() {
+            const a = this._endAnchor;
+            if (!a || a.scroll === undefined) return;
+            if (Math.abs(this._viewportMain() - a.viewport) >= 0.5) return;
+            if (Math.abs(this._scrollMain() - a.scroll) >= 0.5) {
+                this._endAnchor = this._captureEndAnchor();
+            }
+        }
+
+        /** `EndAnchor::restore`, applied to the scroller. Needs the new
+         *  `prefixRow`, `keyToIdx`, spacer extent and pad. */
+        _restoreEndAnchor(anchor) {
+            if (!anchor) return;
+            const viewport = this._viewportMain();
+            const max = Math.max(0, this._contentMain() - viewport);
+            let target = null;
+            if (anchor.pinned) {
+                target = max;
+            } else {
+                for (const a of anchor.rows) {
+                    const idx = this.keyToIdx.get(a.key);
+                    if (idx === undefined) continue;
+                    const row = (idx / this.lanes) | 0;
+                    target = Math.min(max, Math.max(0, this._rowEnd(row) + a.gap - viewport));
+                    break;
+                }
+            }
+            if (target !== null && Math.abs(target - this._scrollMain()) >= 0.5) {
+                this._setScrollMain(target);
+            }
+        }
+
+        /** Report `onStartReached` (edge-triggered, re-armed on leaving:
+         *  `EndReach::update_start`) and `onAtEnd` transitions
+         *  (`AtEndWatch`). Author code: runs last, with the list's state
+         *  settled. */
+        _sampleEdges() {
+            if (!this._onStartReached && !this._onAtEnd) return;
+            const offset = this._scrollMain();
+            const viewport = this._viewportMain();
+            const content = this._contentMain();
+            let start = false;
+            if (this._onStartReached) {
+                if (content <= viewport) {
+                    this._startArmed = true;
+                } else {
+                    const inside = Math.max(0, offset) <= this._startThreshold;
+                    if (inside && this._startArmed) {
+                        this._startArmed = false;
+                        start = true;
+                    } else if (!inside) {
+                        this._startArmed = true;
+                    }
+                }
+            }
+            let atEnd = null;
+            if (this._onAtEnd) {
+                const now = this._isAtEnd();
+                if (now !== this._lastAtEnd) {
+                    this._lastAtEnd = now;
+                    atEnd = now;
+                }
+            }
+            if (start) this._onStartReached();
+            if (atEnd !== null && !this._released) this._onAtEnd(atEnd);
+        }
+
+        /**
+         * Called by Rust from `configure_virtualizer_anchor`, once, before
+         * the constructor's first `refresh()` runs (that is a microtask
+         * away). `end` turns on end anchoring; the observers work in
+         * either mode.
+         */
+        configureAnchor(end, startThreshold, onStartReached, onAtEnd) {
+            this.endMode = !!end;
+            this._startThreshold = Math.max(0, +startThreshold || 0);
+            this._onStartReached = onStartReached || null;
+            this._onAtEnd = onAtEnd || null;
+            if (this.endMode) {
+                // Rule 1: start pinned, so the first fill opens at the end.
+                this._endAnchor = { pinned: true, rows: [] };
+                // Absolute rows already turn the browser's own scroll
+                // anchoring off; say so, so a margin change can't engage it.
+                this.container.style.overflowAnchor = 'none';
+            }
+        }
+
+        /** `VirtualizerHandle::scroll_to_end`: scroll to the end; an
+         *  end-anchored list is pinned again from here. */
+        scrollToEnd() {
+            if (this._released) return;
+            this._setScrollMain(Math.max(0, this._contentMain() - this._viewportMain()));
+            if (this.endMode) this._endAnchor = { pinned: true, rows: [] };
+            queueMicrotask(() => {
+                if (this._released) return;
+                this.update();
+            });
+        }
+
+        /** `VirtualizerHandle::is_at_end`. */
+        isAtEnd() {
+            return this._isAtEnd();
         }
 
         /**

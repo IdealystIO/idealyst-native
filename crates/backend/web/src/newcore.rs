@@ -1704,6 +1704,32 @@ impl caps::VirtualizerOps for WebBackend {
         WebBackend::create_virtualizer_impl(self, callbacks, overscan, layout, a11y)
     }
 
+    fn configure_virtualizer_anchor(
+        &mut self,
+        node: &Self::Node,
+        anchor: primitives::virtualizer_anchor::VirtualizerAnchor,
+    ) {
+        // Dispatch-site glue, like `on_scroll`: the observers are author
+        // callbacks fired from the shim's scroll handling; stage, then
+        // flush.
+        let anchor = primitives::virtualizer_anchor::VirtualizerAnchor {
+            on_start_reached: anchor.on_start_reached.map(|f| -> Rc<dyn Fn()> {
+                Rc::new(move || {
+                    f();
+                    schedule_flush();
+                })
+            }),
+            on_at_end: anchor.on_at_end.map(|f| -> Rc<dyn Fn(bool)> {
+                Rc::new(move |v| {
+                    f(v);
+                    schedule_flush();
+                })
+            }),
+            ..anchor
+        };
+        crate::primitives::virtualizer::configure_anchor(self, node, anchor)
+    }
+
     fn virtualizer_data_changed(&mut self, node: &Self::Node) {
         WebBackend::virtualizer_data_changed_impl(self, node)
     }

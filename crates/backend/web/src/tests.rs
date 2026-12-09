@@ -3867,6 +3867,17 @@ async fn keyed_measured_list(
     rows: Vec<(u64, f64)>,
     estimate: f32,
 ) -> (web_glue::dom::HtmlElement, std::rc::Rc<std::cell::RefCell<Vec<(u64, f64)>>>) {
+    keyed_measured_list_anchored(backend, rows, estimate, None).await
+}
+
+/// [`keyed_measured_list`], configured with `anchor` (as the vocabulary
+/// does: after `create`, before the shim's first refresh).
+async fn keyed_measured_list_anchored(
+    backend: &mut WebBackend,
+    rows: Vec<(u64, f64)>,
+    estimate: f32,
+    anchor: Option<runtime_shared::primitives::virtualizer_anchor::VirtualizerAnchor>,
+) -> (web_glue::dom::HtmlElement, std::rc::Rc<std::cell::RefCell<Vec<(u64, f64)>>>) {
     use std::cell::RefCell;
     use std::collections::HashMap;
     use std::rc::Rc;
@@ -3907,6 +3918,9 @@ async fn keyed_measured_list(
         runtime_shared::VirtualLayout::default(),
         &Default::default(),
     );
+    if let Some(anchor) = anchor {
+        crate::primitives::virtualizer::configure_anchor(backend, &list, anchor);
+    }
     let list_el: web_glue::dom::HtmlElement = list.clone().unchecked_into();
     let _ = list_el.set_attribute(
         "style",
@@ -4054,6 +4068,204 @@ async fn regression_web_measured_flat_list_painted_estimates_after_scroll_to_ind
         18.0,
         "row 51 follows at row 50's measured height, not its 60 px estimate"
     );
+    list.remove();
+}
+
+// ---------------------------------------------------------------------------
+// End-anchored lists (`ListAnchor::End`, LumiTask #866). Each of these fails
+// against a start-anchored list: it opens at offset 0, does not follow
+// content added below, and anchors the FIRST row in view, not the last.
+// ---------------------------------------------------------------------------
+
+fn end_anchor() -> runtime_shared::primitives::virtualizer_anchor::VirtualizerAnchor {
+    runtime_shared::primitives::virtualizer_anchor::VirtualizerAnchor {
+        anchor: runtime_shared::ListAnchor::End,
+        ..Default::default()
+    }
+}
+
+fn list_at_end(l: &web_glue::dom::HtmlElement) -> bool {
+    l.scroll_top() + l.client_height() == l.scroll_height()
+}
+
+fn append_rows(backend: &mut WebBackend, list: &web_glue::dom::HtmlElement, rows: &std::rc::Rc<std::cell::RefCell<Vec<(u64, f64)>>>, new: impl IntoIterator<Item = (u64, f64)>) {
+    rows.borrow_mut().extend(new);
+    let node: web_glue::dom::Node = list.clone().unchecked_into();
+    backend.virtualizer_data_changed_impl(&node);
+}
+
+/// An end-anchored list opens at its end, with the rows there at their
+/// MEASURED sizes (estimate 60, content 40): the last row's bottom is the
+/// viewport's.
+#[wasm_bindgen_test]
+async fn an_end_anchored_flat_list_opens_at_its_end() {
+    install_mount();
+    let mut backend = WebBackend::new("#app");
+    let rows = (0..40).map(|k| (k, 40.0)).collect();
+    let (list, _) = keyed_measured_list_anchored(&mut backend, rows, 60.0, Some(end_anchor())).await;
+    sleep_ms(30).await;
+    assert!(list_at_end(&list), "opened at {} of {}", list.scroll_top(), list.scroll_height());
+    // The rows at the end are measured (40) before they paint; rows that
+    // never mounted keep their estimate, so the extent is not 40 × 40.
+    assert_eq!(keyed_row_top(&list, 39), 160.0, "the last row ends at the viewport's bottom");
+    assert_eq!(keyed_row_top(&list, 38), 120.0, "at its measured size, not the 60 estimate");
+    list.remove();
+}
+
+/// Pinned at the end, it follows items appended below and a last row that
+/// grows (a streamed reply), and a viewport that shrinks (a keyboard).
+#[wasm_bindgen_test]
+async fn an_end_anchored_flat_list_stays_pinned_while_items_arrive() {
+    install_mount();
+    let mut backend = WebBackend::new("#app");
+    let rows = (0..40).map(|k| (k, 40.0)).collect();
+    let (list, rows) = keyed_measured_list_anchored(&mut backend, rows, 40.0, Some(end_anchor())).await;
+    sleep_ms(30).await;
+    assert!(list_at_end(&list));
+
+    append_rows(&mut backend, &list, &rows, [(40, 40.0), (41, 70.0)]);
+    sleep_ms(50).await;
+    assert!(list_at_end(&list), "followed the appended rows");
+    assert_eq!(keyed_row_top(&list, 41), 130.0, "the new last row ends at the bottom");
+
+    grow_keyed_row(&list, 41, 150.0);
+    sleep_ms(50).await;
+    assert!(list_at_end(&list), "followed the last row growing");
+    assert_eq!(keyed_row_top(&list, 41), 50.0);
+
+    let _ = list.style().set_property("height", "120px");
+    sleep_ms(50).await;
+    assert!(list_at_end(&list), "stayed at the end as the viewport shrank");
+    list.remove();
+}
+
+/// Scrolled up, the reader's place holds while a page is prepended above
+/// (rows estimated at 60 that measure 30) and while items arrive below.
+#[wasm_bindgen_test]
+async fn an_end_anchored_flat_list_keeps_the_readers_place_when_scrolled_up() {
+    install_mount();
+    let mut backend = WebBackend::new("#app");
+    let rows = (100..140).map(|k| (k, 40.0)).collect();
+    let (list, rows) = keyed_measured_list_anchored(&mut backend, rows, 40.0, Some(end_anchor())).await;
+    sleep_ms(30).await;
+    scroll_list_to(&list, 415);
+    sleep_ms(30).await;
+    assert_eq!(keyed_row_top(&list, 110), -15.0);
+    assert_eq!(keyed_row_top(&list, 114), 145.0);
+
+    rows.borrow_mut().splice(0..0, (0..5).map(|k| (k, 30.0)));
+    let node: web_glue::dom::Node = list.clone().unchecked_into();
+    backend.virtualizer_data_changed_impl(&node);
+    sleep_ms(50).await;
+    assert_eq!(keyed_row_top(&list, 114), 145.0, "the rows in view hold through the prepend");
+    assert_eq!(keyed_row_top(&list, 110), -15.0);
+
+    append_rows(&mut backend, &list, &rows, [(200, 40.0)]);
+    sleep_ms(50).await;
+    assert_eq!(keyed_row_top(&list, 114), 145.0, "and through an item arriving below");
+    assert!(!list_at_end(&list), "a reader scrolled up is not pulled to the end");
+    list.remove();
+}
+
+/// A row in view that grows pushes what is above it up: the bottom of what
+/// the reader sees holds, as `column-reverse` / `stackFromEnd` behave.
+#[wasm_bindgen_test]
+async fn an_end_anchored_flat_list_grows_rows_in_view_upward() {
+    install_mount();
+    let mut backend = WebBackend::new("#app");
+    let rows = (0..40).map(|k| (k, 40.0)).collect();
+    let (list, _) = keyed_measured_list_anchored(&mut backend, rows, 40.0, Some(end_anchor())).await;
+    sleep_ms(30).await;
+    scroll_list_to(&list, 600);
+    sleep_ms(30).await;
+    // 600..800: rows 15 to 19, row 19 ending at the bottom.
+    assert_eq!(keyed_row_top(&list, 19), 160.0);
+    grow_keyed_row(&list, 17, 100.0);
+    sleep_ms(50).await;
+    assert_eq!(keyed_row_top(&list, 19), 160.0, "the last row in view holds");
+    assert_eq!(keyed_row_top(&list, 18), 120.0);
+    list.remove();
+}
+
+/// Content shorter than the list sits at its end, with nothing to scroll.
+#[wasm_bindgen_test]
+async fn an_end_anchored_flat_list_lays_short_content_at_its_end() {
+    install_mount();
+    let mut backend = WebBackend::new("#app");
+    let (list, rows) =
+        keyed_measured_list_anchored(&mut backend, vec![(0, 40.0), (1, 40.0)], 40.0, Some(end_anchor())).await;
+    sleep_ms(30).await;
+    assert_eq!(keyed_row_top(&list, 0), 120.0);
+    assert_eq!(keyed_row_top(&list, 1), 160.0);
+    assert_eq!(list.scroll_height(), 200, "the pad adds no scroll range");
+    assert_eq!(list.scroll_top(), 0);
+
+    // It stops padding once the content fills the list, and stays pinned.
+    append_rows(&mut backend, &list, &rows, (2..10).map(|k| (k, 40.0)));
+    sleep_ms(50).await;
+    assert_eq!(list.scroll_height(), 400);
+    assert!(list_at_end(&list));
+    assert_eq!(keyed_row_top(&list, 9), 160.0);
+    list.remove();
+}
+
+/// `on_start_reached` fires on arriving near index 0 (once, re-armed on
+/// leaving); `on_at_end` reports the opening state, then each change.
+#[wasm_bindgen_test]
+async fn an_end_anchored_flat_list_reports_its_edges() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    install_mount();
+    let mut backend = WebBackend::new("#app");
+    let starts = Rc::new(RefCell::new(0u32));
+    let ends = Rc::new(RefCell::new(Vec::new()));
+    let (s, e) = (starts.clone(), ends.clone());
+    let anchor = runtime_shared::primitives::virtualizer_anchor::VirtualizerAnchor {
+        anchor: runtime_shared::ListAnchor::End,
+        on_start_reached: Some(Rc::new(move || *s.borrow_mut() += 1)),
+        start_reached_threshold: 100.0,
+        on_at_end: Some(Rc::new(move |v| e.borrow_mut().push(v))),
+    };
+    let rows = (0..40).map(|k| (k, 40.0)).collect();
+    let (list, _) = keyed_measured_list_anchored(&mut backend, rows, 40.0, Some(anchor)).await;
+    sleep_ms(30).await;
+    assert_eq!(*ends.borrow(), vec![true], "reported pinned on opening");
+    assert_eq!(*starts.borrow(), 0);
+
+    scroll_list_to(&list, 50);
+    sleep_ms(30).await;
+    assert_eq!(*starts.borrow(), 1, "arrived near the start");
+    assert_eq!(*ends.borrow(), vec![true, false]);
+    scroll_list_to(&list, 0);
+    sleep_ms(30).await;
+    assert_eq!(*starts.borrow(), 1, "once per arrival");
+
+    scroll_list_to(&list, 1400);
+    sleep_ms(30).await;
+    assert_eq!(*ends.borrow(), vec![true, false, true], "pinned again");
+    list.remove();
+}
+
+/// The handle: `scroll_to_end` re-pins, and `is_at_end` reads the DOM.
+#[wasm_bindgen_test]
+async fn an_end_anchored_flat_list_handle_scrolls_to_the_end() {
+    use runtime_shared::primitives::virtualizer::VirtualizerOps;
+    install_mount();
+    let mut backend = WebBackend::new("#app");
+    let rows = (0..40).map(|k| (k, 40.0)).collect();
+    let (list, rows) = keyed_measured_list_anchored(&mut backend, rows, 40.0, Some(end_anchor())).await;
+    sleep_ms(30).await;
+    let ops = &crate::primitives::virtualizer::WEB_VIRTUALIZER_OPS;
+    scroll_list_to(&list, 100);
+    sleep_ms(30).await;
+    assert!(!ops.is_at_end(&list));
+    ops.scroll_to_end(&list);
+    // Pinned at once, before its scroll event: a page arriving now follows.
+    append_rows(&mut backend, &list, &rows, [(40, 40.0)]);
+    sleep_ms(50).await;
+    assert!(ops.is_at_end(&list));
+    assert!(list_at_end(&list));
+    assert_eq!(keyed_row_top(&list, 40), 160.0);
     list.remove();
 }
 
