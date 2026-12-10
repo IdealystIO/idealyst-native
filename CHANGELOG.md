@@ -4723,6 +4723,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **`idealyst dev` rebuilds when a `Cargo.toml` changes beside an unchanged `.rs` file**
+  (`dev-reload` patch). The decision only read `.rs` files, so a batch of a manifest edit and a
+  re-saved file with identical bytes was "no UI or code change": a `--no-watch` rebuild request
+  after a dependency bump left the page on the old dependencies. Any saved file the archives
+  can't judge (a manifest, `Cargo.lock`, a non-Rust file, a deleted file) now makes the save a
+  rebuild, as it already did alone.
+
 - **`idealyst dev` sees edits in a directory made after it started, in a devcontainer**
   (`dev-events` minor, `dev-reload` patch, `dev-server` patch, `mcp-server` patch). Docker
   Desktop reports a directory created on the macOS host as a bare `IN_CREATE`, without

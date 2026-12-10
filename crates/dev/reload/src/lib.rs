@@ -2283,9 +2283,12 @@ fn watch_loop(
             let is_superseded = || token.is_superseded();
 
             let stale_hit = changed_paths.iter().any(|p| stale_after_build.contains(p));
+            let undescribed = undescribed_change(&ws, &changed_paths);
             let cause = if forced {
                 dev_events::BuildCause::Forced
-            } else if let Some(reason) = owed_rebuild(stale_hit, reload_owed, last_build_failed) {
+            } else if let Some(reason) =
+                owed_rebuild(stale_hit, reload_owed, last_build_failed, undescribed.is_some())
+            {
                 reporter.emit(dev_events::DevEvent::Decided {
                     target: TARGET.into(),
                     decision: dev_events::Decision::Rebuild { reason: Some(reason.into()) },
@@ -2863,8 +2866,15 @@ fn handle_save(
 /// to its built text, or only moves server code, reads as "unchanged" while
 /// the failed save's other files have never been built, and the page runs
 /// the old code with no error showing.
-fn owed_rebuild(stale_hit: bool, reload_owed: bool, last_build_failed: bool) -> Option<&'static str> {
-    if last_build_failed {
+fn owed_rebuild(
+    stale_hit: bool,
+    reload_owed: bool,
+    last_build_failed: bool,
+    undescribed: bool,
+) -> Option<&'static str> {
+    if undescribed {
+        Some("a file the archives cannot describe changed (a manifest, a non-Rust file, or a deleted file)")
+    } else if last_build_failed {
         Some("the last build failed, so the page does not have the sources it was building")
     } else if stale_hit {
         Some("saved while the first build ran, so the served bundle may not have it")
@@ -3046,6 +3056,23 @@ fn read_saved(ws: &dev_overlay::Workspace, paths: &[PathBuf]) -> Vec<dev_overlay
         });
     }
     out
+}
+
+/// The first saved path the decision cannot judge from the archives: one
+/// routed to no crate's `.rs` sources (a `Cargo.toml`, `Cargo.lock`, cargo
+/// config, a non-Rust file under `src/`), or one that no longer reads (a
+/// deleted file). [`read_saved`] skips such a path, so a batch naming it
+/// beside an `.rs` file whose bytes the archive already has would be
+/// decided `Unchanged` and never built. Its presence makes the save a
+/// rebuild, the answer it already gets when it is saved alone. Scratch
+/// files ([`saved_paths`]) and files of crates the build never compiled
+/// (dropped by [`drop_not_built`] first) are not saves.
+fn undescribed_change(ws: &dev_overlay::Workspace, paths: &[PathBuf]) -> Option<PathBuf> {
+    saved_paths(paths).into_iter().find(|p| match ws.route(p) {
+        dev_overlay::Route::Crate { .. } | dev_overlay::Route::Outside { .. } => !p.is_file(),
+        dev_overlay::Route::Unknown => true,
+        dev_overlay::Route::NotBuilt { .. } => false,
+    })
 }
 
 /// Remove from `paths` every file of a crate the served base's build did
@@ -5606,6 +5633,43 @@ mod tests {
         assert!(matches!(ws.decide(&saved, false), dev_overlay::WorkspaceDecision::HotPatch(_)));
     }
 
+    /// Regression (#460, CrewForge): a `--no-watch` rebuild request released
+    /// a batch of the app's `Cargo.toml` (a dependency bump) and an `.rs`
+    /// file re-saved with identical bytes. `read_saved` skips the manifest,
+    /// the `.rs` file alone decides `Unchanged`, and the loop answered "no
+    /// UI or code change": the page kept the old dependencies. A watching
+    /// session batching the same two files took the same path. The web loop
+    /// needs a real bundle build to run, so this covers the decision it
+    /// takes before `handle_save`.
+    #[test]
+    fn regression_a_manifest_edit_beside_an_unchanged_file_rebuilds() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let ws = two_crate_workspace(&root);
+        let manifest = root.join("Cargo.toml");
+        let app = root.join("src/lib.rs");
+        let batch = vec![app.clone(), manifest.clone()];
+
+        let saved = read_saved(&ws, &batch);
+        assert!(
+            matches!(ws.decide(&saved, false), dev_overlay::WorkspaceDecision::Unchanged),
+            "decided from the files it reads, the batch looks like nothing"
+        );
+        let undescribed = undescribed_change(&ws, &batch);
+        assert_eq!(undescribed.as_deref(), Some(manifest.as_path()));
+        assert!(owed_rebuild(false, false, false, undescribed.is_some()).is_some(), "so it must rebuild");
+
+        // Every other file the archives cannot judge is the same case; a
+        // batch of `.rs` files that read, or of scratch files, is not.
+        let lock = root.join("Cargo.lock");
+        std::fs::write(&lock, "# lock\n").unwrap();
+        assert!(undescribed_change(&ws, &[app.clone(), lock]).is_some());
+        let gone = root.join("lab-shared/src/gone.rs");
+        assert!(undescribed_change(&ws, &[app.clone(), gone]).is_some(), "a deleted file");
+        assert!(undescribed_change(&ws, &[app.clone(), root.join("src/lib.rs.tmp.1.ab")]).is_none());
+        assert!(undescribed_change(&ws, &[app, root.join("lab-shared/src/lib.rs")]).is_none());
+    }
+
     /// Regression (CrewForge): a batch failed to build, and a fix restored
     /// one of its files to the built text. Decided alone that file is
     /// unchanged, so the answer was "no UI or code change" with the batch's
@@ -5636,8 +5700,8 @@ mod tests {
             matches!(ws.decide(&saved, false), dev_overlay::WorkspaceDecision::Unchanged),
             "decided from its own files, the save looks like nothing"
         );
-        assert!(owed_rebuild(false, false, true).is_some(), "so a failed build must owe one");
-        assert!(owed_rebuild(false, false, false).is_none(), "and a good one owes nothing");
+        assert!(owed_rebuild(false, false, true, false).is_some(), "so a failed build must owe one");
+        assert!(owed_rebuild(false, false, false, false).is_none(), "and a good one owes nothing");
     }
 
     /// Regression: a rebuild-tier save on CrewForge reloaded the page
