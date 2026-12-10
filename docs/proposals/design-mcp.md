@@ -846,11 +846,9 @@ and property panel, and the one-way import from existing `ui!` code.
 
 ---
 
-## 9. Decisions and open questions
+## 9. Decisions
 
-Nicho answered the first round on 2026-12-10.
-
-**Decided:**
+Nicho answered these on 2026-12-10.
 
 1. **Generated modules are committed**, with the `@generated` header,
    and `design_check` in CI catches hand edits.
@@ -869,16 +867,11 @@ Nicho answered the first round on 2026-12-10.
    (§4.1).
 7. **Model files are JSON.**
 
-**Open:**
+8. **Escape nodes are switched on per file, and hard-coded values
+   warn.** A new model file allows only the kit; project components,
+   primitives and code nodes are each switched on in that file's
+   `palette`. The `theme-only` check warns on a hard-coded colour or
+   size in escape code, and refuses to generate only when the file sets
+   `strict_theme`.
 
-8. **The escape hatch's default.** When a screen needs something the kit
-   doesn't have (a chart, a canvas), the model can use the app's own
-   components, raw primitives or a hand-written code node (§2.2). Two
-   choices:
-   - Should a new model file allow those from the start, or must the
-     agent switch each on for that file? Recommend switched on per file:
-     a prototype stays all-kit unless someone decides otherwise, and the
-     file says so.
-   - When escape code hard-codes a colour or size, should the check warn
-     or refuse to generate? Recommend warn, with a per-file `strict_theme`
-     switch that makes it refuse.
+No questions are open.
