@@ -42,7 +42,6 @@ pub(crate) fn build(spans: &[(String, Color)], backend: &mut MacosBackend) -> Ma
         // exposes the overflow instead of truncating with an ellipsis.
         let _: () = msg_send![&cell, setLineBreakMode: 2u64];
     }
-    set_monospace_font(&label, 13.0);
 
     // Attributed text: one `NSForegroundColorAttributeName` range per run.
     let attributed = build_attributed_string(spans, mtm);
@@ -113,6 +112,10 @@ pub(crate) fn build(spans: &[(String, Color)], backend: &mut MacosBackend) -> Ma
     // This also registers the node for the padding divert described above.
     let label_view: &NSView = &label;
     backend.install_external_content_measure(&scroll, label_view);
+    // The label's face: 13pt monospace unless the author's style on the
+    // code_block sets its own font facets (the backend layers them over
+    // this base on every restyle).
+    backend.set_external_content_font(&scroll, crate::native_code_font());
 
     MacosNode::View(scroll)
 }
@@ -169,26 +172,5 @@ fn color_to_nscolor(color: &Color) -> Retained<NSColor> {
             rgba.b as f64 / 255.0,
             rgba.a as f64 / 255.0,
         )
-    }
-}
-
-/// `+[NSFont monospacedSystemFontOfSize:weight:]` (macOS 10.15+). Falls back to
-/// Menlo by name if unavailable. Mirrors the iOS handler's `set_monospace_font`.
-fn set_monospace_font(label: &NSTextField, size: f64) {
-    unsafe {
-        let cls = objc2::class!(NSFont);
-        // weight 0.0 = NSFontWeightRegular
-        let font: Option<Retained<NSObject>> =
-            msg_send_id![cls, monospacedSystemFontOfSize: size, weight: 0.0_f64];
-        if let Some(f) = font {
-            let _: () = msg_send![label, setFont: &*f];
-            return;
-        }
-        let menlo = NSString::from_str("Menlo");
-        let font: Option<Retained<NSObject>> =
-            msg_send_id![cls, fontWithName: &*menlo, size: size];
-        if let Some(f) = font {
-            let _: () = msg_send![label, setFont: &*f];
-        }
     }
 }

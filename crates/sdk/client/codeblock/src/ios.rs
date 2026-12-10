@@ -45,10 +45,6 @@ pub(crate) fn build(spans: &[(String, Color)], backend: &mut IosBackend) -> IosN
     // `numberOfLines = 0`; the attributed string carries `\n`s.
     let label = backend.new_text_inset_label();
     let _: () = unsafe { msg_send![&label, setNumberOfLines: 0isize] };
-    // Monospace font. UIFont's `monospacedSystemFont` is the right
-    // call on iOS 13+; that's well below our deployment floor.
-    set_monospace_font(&label, 13.0);
-
     // Compose the attributed text from all spans. Cast the
     // NSMutableAttributedString down to its NSAttributedString
     // superclass for setAttributedText: — UILabel doesn't care
@@ -93,6 +89,10 @@ pub(crate) fn build(spans: &[(String, Color)], backend: &mut IosBackend) -> IosN
     // height) and the codeblock renders blank. This also registers the
     // node for the padding→textInsets divert described in the module doc.
     backend.install_external_content_measure(&scroll, &label);
+    // The label's font: SF Mono at 13pt, under the author's font facets
+    // from `.with_style` on this node (the backend re-derives it on every
+    // style apply). Set before the `sizeToFit` below.
+    backend.set_external_content_font(&scroll, crate::native_code_font());
 
     // We need the label's intrinsic size to actually drive the
     // scroll view's contentSize. Without a layout pass, UILabel
@@ -156,34 +156,5 @@ fn build_color_dict(color: &NSObject) -> Retained<NSDictionary<NSString, NSObjec
             dictionaryWithObject: color,
             forKey: &*key,
         ]
-    }
-}
-
-/// `UIFont.monospacedSystemFontOfSize:weight:` on iOS 13+. Falls
-/// back to a Menlo lookup if the API isn't available; on any modern
-/// device the primary path always succeeds.
-fn set_monospace_font(label: &objc2_ui_kit::UIView, size: f64) {
-    unsafe {
-        let cls = objc2::class!(UIFont);
-        // weight = UIFontWeightRegular = 0.0
-        let font: Option<Retained<NSObject>> = msg_send_id![
-            cls,
-            monospacedSystemFontOfSize: size,
-            weight: 0.0_f64,
-        ];
-        if let Some(f) = font {
-            let _: () = msg_send![label, setFont: &*f];
-            return;
-        }
-        // Fallback: ask UIKit for the Menlo face by name.
-        let ns = NSString::from_str("Menlo");
-        let font: Option<Retained<NSObject>> = msg_send_id![
-            cls,
-            fontWithName: &*ns,
-            size: size,
-        ];
-        if let Some(f) = font {
-            let _: () = msg_send![label, setFont: &*f];
-        }
     }
 }

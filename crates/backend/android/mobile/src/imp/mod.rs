@@ -423,6 +423,15 @@ pub struct AndroidBackend {
     /// by [`Self::register_external_scroller`]. Mirrors the iOS/macOS
     /// `external_content_measures` registries.
     pub(crate) external_scrollers: std::collections::HashSet<usize>,
+    /// An external scroller's content font: the base text style its SDK
+    /// registered ([`Self::set_external_content_font`]) and the font facets
+    /// last set on the content. `apply_style` layers the author's font
+    /// facets over the base (`StyleRules::typography_over`) and sets them
+    /// on the widget's content TextView (`contentView()`), as it diverts
+    /// padding to `setPadding`: the author styles the scroller, the text
+    /// lives in the TextView, and a TextView inherits nothing from the view
+    /// around it.
+    pub(crate) external_content_fonts: HashMap<usize, (StyleRules, Option<StyleRules>)>,
     /// ScrollView outer→inner mapping. Keyed by the outer
     /// (framework-visible) ScrollView's raw `JObject*` pointer; value
     /// is a `GlobalRef` to its inner LinearLayout, where child
@@ -1265,6 +1274,7 @@ impl AndroidBackend {
             root,
             anim_state: HashMap::new(),
             external_scrollers: std::collections::HashSet::new(),
+            external_content_fonts: HashMap::new(),
             scroll_view_inner: HashMap::new(),
             portal_instances: HashMap::new(),
             image_cache: HashMap::new(),
@@ -1354,6 +1364,24 @@ impl AndroidBackend {
     /// Taffy padding. See the `external_scrollers` field doc.
     pub fn register_external_scroller(&mut self, view: &GlobalRef) {
         self.external_scrollers.insert(Self::node_key_of(view));
+    }
+
+    /// SDK extension helper: give an external scroller's content its base
+    /// text style (family, size, weight, slant), the font it draws in when
+    /// the author's style on `view` sets none. `view` must be registered
+    /// with [`Self::register_external_scroller`] and expose its text as
+    /// `contentView(): TextView` (`RustCodeBlock` does). The font is set
+    /// now and re-derived on every `apply_style`, with the author's font
+    /// facets layered over `base`.
+    pub fn set_external_content_font(&mut self, view: &GlobalRef, base: StyleRules) {
+        let key = Self::node_key_of(view);
+        assert!(
+            self.external_scrollers.contains(&key),
+            "set_external_content_font: the view is not a registered external scroller"
+        );
+        let font = base.typography_over(&StyleRules::default());
+        with_env(|env| style::set_content_font(env, view, &font, &self.font_registry));
+        self.external_content_fonts.insert(key, (base, Some(font)));
     }
 
     /// SDK extension helper: register an SDK-built `ViewGroup` as a
@@ -4063,6 +4091,7 @@ impl AndroidBackend {
         self.scroll_view_inner.remove(&key);
         self.image_states.remove(&key);
         self.external_scrollers.remove(&key);
+        self.external_content_fonts.remove(&key);
         self.text_input_modes.remove(&key);
         self.natural_hint_colors.remove(&key);
         self.pending_sticky.remove(&key);
@@ -4175,6 +4204,20 @@ impl AndroidBackend {
         // frame, which itself reads the style's width/height/
         // padding/etc., so the final frame matches author intent.
         let layout_node = self.layout_for_view(node);
+        // An external scroller's content font: the author's facets over the
+        // SDK's base, set on the content only when they change (a new face
+        // re-measures the content).
+        if let Some((base, last)) = self.external_content_fonts.get(&key) {
+            let font = style.typography_over(base);
+            if last.as_ref() != Some(&font) {
+                with_env(|env| style::set_content_font(env, node, &font, &self.font_registry));
+                if let Some(entry) = self.external_content_fonts.get_mut(&key) {
+                    entry.1 = Some(font);
+                }
+                self.layout.mark_dirty(layout_node);
+                crate::imp::scheduler::schedule_layout_pass_retry(0);
+            }
+        }
         // Strip padding from Text leaves: padding on a Text node has
         // no children to shift and the renderer (TextView) doesn't
         // honor it natively in a way that's portable. Authors wrap a

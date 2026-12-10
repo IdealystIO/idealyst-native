@@ -182,6 +182,14 @@ pub struct IosBackend {
     /// measurement and tanked scroll perf on codeblock-heavy pages.
     external_content_measures:
         HashMap<usize, (Retained<UIView>, std::rc::Rc<std::cell::Cell<(f32, f32)>>)>,
+    /// An external scroller's content font: the base text style its SDK
+    /// registered ([`Self::set_external_content_font`]) and the font facets
+    /// last set on the content. `apply_style` layers the author's font
+    /// facets over the base (`StyleRules::typography_over`) and sets the
+    /// result on the content label, as it diverts padding to its insets:
+    /// the author styles the scroller, the text lives in the label, and a
+    /// native label inherits nothing from the view around it.
+    external_content_fonts: HashMap<usize, (StyleRules, Option<StyleRules>)>,
     /// Cache of rasterized icon UIImages keyed by (icon identity, size).
     /// Icon identity = pointer address of the `paths` static slice.
     /// Size = point size as u16 (half-point granularity is enough).
@@ -809,6 +817,7 @@ impl IosBackend {
             first_frame_watch: None,
             scroll_views: std::collections::HashSet::new(),
             external_content_measures: HashMap::new(),
+            external_content_fonts: HashMap::new(),
             icon_image_cache: HashMap::new(),
             image_cache: HashMap::new(),
             font_registry: backend_ios_core::font::FontRegistry::new(),
@@ -927,6 +936,7 @@ impl IosBackend {
         // recycled pointer that was a content-measured scroller
         // must not divert the new view's padding to a dead label.
         self.external_content_measures.remove(&key);
+        self.external_content_fonts.remove(&key);
         // ...and for styled-text runs: a recycled pointer must not make
         // the new label re-realize a dead label's runs on theme swap.
         self.styled_texts.remove(&key);
@@ -1322,6 +1332,47 @@ impl IosBackend {
     /// be an inset-honoring label from [`Self::new_text_inset_label`] —
     /// its `sizeThatFits:` then includes the padding, so the measure
     /// accounts for it exactly once.
+    /// Give an external scroller's content its base text style (family,
+    /// size, weight, slant), the font it draws in when the author's style
+    /// on `node` sets none. Call after
+    /// [`Self::install_external_content_measure`]; the font is set on the
+    /// content now and re-derived on every `apply_style` to `node`, with
+    /// the author's font facets layered over `base`.
+    pub fn set_external_content_font(&mut self, node: &objc2_ui_kit::UIView, base: StyleRules) {
+        let key = node as *const UIView as usize;
+        let Some((content, _)) = self.external_content_measures.get(&key).cloned() else {
+            panic!("set_external_content_font: the node has no install_external_content_measure");
+        };
+        let font = base.typography_over(&StyleRules::default());
+        self.set_content_font(&content, &font);
+        self.external_content_fonts.insert(key, (base, Some(font)));
+    }
+
+    /// UIKit's default label point size: the size a content font takes
+    /// when neither the author nor the SDK's base sets one.
+    const DEFAULT_LABEL_FONT_SIZE: f64 = 17.0;
+
+    /// Set `font`'s facets as `content`'s whole font. On a label holding an
+    /// attributed string `setFont:` restyles every range's face and keeps
+    /// the ranges' colors.
+    fn set_content_font(&self, content: &UIView, font: &StyleRules) {
+        let run = runtime_shared::TextRunStyle {
+            font_family: font.font_family.clone(),
+            font_weight: font.font_weight,
+            font_style: font.font_style,
+            font_size: font.font_size.clone(),
+            ..Default::default()
+        };
+        let face = styled_text::run_font(
+            &run,
+            Self::DEFAULT_LABEL_FONT_SIZE,
+            runtime_shared::FontWeight::Normal,
+            runtime_shared::FontStyle::Normal,
+            &self.font_registry,
+        );
+        let _: () = unsafe { msg_send![content, setFont: &*face] };
+    }
+
     pub fn install_external_content_measure(
         &mut self,
         node: &objc2_ui_kit::UIView,
@@ -3775,6 +3826,7 @@ impl IosBackend {
         self.keyboard_avoiders.remove(&k);
         self.layout_style_keys.remove(&k);
         self.external_content_measures.remove(&k);
+        self.external_content_fonts.remove(&k);
         self.styled_texts.remove(&k);
         self.label_texts.remove(&k);
         self.pending_sticky.remove(&k);
@@ -4235,6 +4287,23 @@ impl IosBackend {
                 self.layout.set_author_style(layout_node, style);
             }
             self.layout_style_keys.insert(view_key_for_style, next_layout_key);
+        }
+
+        // An external scroller's content font: the author's facets over the
+        // SDK's base, set on the label only when they change (a new face
+        // re-measures the content).
+        if let Some((base, last)) = self.external_content_fonts.get(&view_key_for_style) {
+            let font = style.typography_over(base);
+            if last.as_ref() != Some(&font) {
+                if let Some((content, _)) = self.external_content_measures.get(&view_key_for_style).cloned() {
+                    self.set_content_font(&content, &font);
+                }
+                if let Some(entry) = self.external_content_fonts.get_mut(&view_key_for_style) {
+                    entry.1 = Some(font);
+                }
+                self.layout.mark_dirty(layout_node);
+                schedule_layout_pass();
+            }
         }
 
         match node {
@@ -4802,6 +4871,7 @@ impl IosBackend {
         // Drop the external-scroller padding-divert registration (and its
         // retained content view) for content-measured leaves like `codeblock`.
         self.external_content_measures.remove(&node.view_key());
+        self.external_content_fonts.remove(&node.view_key());
     }
 
     /// UIScrollView content offset, in points. Non-scroll nodes read (0,0),

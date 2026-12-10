@@ -143,7 +143,7 @@ pub(crate) fn realize(
 /// `"ui-monospace, SF Mono, Menlo, monospace"` resolves to a real
 /// monospace face instead of falling through to the system sans (the
 /// whole-stack `fontWithName:` lookup can never match).
-fn run_font(
+pub(crate) fn run_font(
     s: &TextRunStyle,
     base_size: f64,
     base_weight: FontWeight,

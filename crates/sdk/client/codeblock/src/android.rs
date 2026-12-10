@@ -24,6 +24,10 @@ pub(crate) fn build(spans: &[(String, Color)], backend: &mut AndroidBackend) -> 
     // scroll viewport. Mirrors the iOS/macOS handlers' registration via
     // `install_external_content_measure`.
     backend.register_external_scroller(&node);
+    // The TextView's font: monospace at 13dp, under the author's font
+    // facets from `.with_style` on this node (the backend re-derives it on
+    // every style apply).
+    backend.set_external_content_font(&node, crate::native_code_font());
     node
 }
 

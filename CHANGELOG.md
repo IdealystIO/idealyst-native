@@ -4843,6 +4843,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A code block takes the author's font on iOS, macOS and Android** (`codeblock` minor,
+  `runtime-shared` minor, `backend-ios-mobile`, `backend-macos`, `backend-android-mobile`
+  minor). A native code block drew in a fixed 13pt monospace whatever `font_size`,
+  `font_family`, `font_weight` or `font_style` its `.with_style` set (#2837). The backends
+  now divert those facets from the scroller to its text label, as they already divert padding:
+  `set_external_content_font(node, base)` gives the label its SDK's base face, and each
+  restyle layers the author's facets over it (`StyleRules::typography_over`), so a size alone
+  keeps the monospace face. 13pt monospace stays the default; on Android it is now 13dp
+  monospace rather than the TextView default. Span colours are unchanged: every span carries
+  its own, as on web.
+
 - **Pagination and IconButton text take their size on iOS and Android** (`idea-ui` minor).
   A page number, a ‹ › stepper and an `IconButton` glyph were text inside a styled pressable,
   and native text inherits nothing from its parent, so they drew at the platform default size

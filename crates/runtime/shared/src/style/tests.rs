@@ -2800,3 +2800,38 @@ fn content_insets_add_border_to_padding() {
     let stripped = rules.without_content_insets();
     assert_eq!(stripped.content_insets(), crate::EdgeInsets::ZERO);
 }
+
+/// An author's font facets layer over a leaf's own (#2837): a size alone
+/// keeps the base face, a family replaces it, unset facets fall through,
+/// and nothing but the four font facets comes back.
+#[test]
+fn typography_over_layers_author_facets_over_the_base() {
+    let base = StyleRules {
+        font_family: Some(FontFamily::System("ui-monospace, monospace".into())),
+        font_size: Some(Tokenized::Literal(Length::Px(13.0))),
+        ..Default::default()
+    };
+    let size_only = StyleRules {
+        font_size: Some(Tokenized::Literal(Length::Px(20.0))),
+        padding_left: Some(Tokenized::Literal(Length::Px(12.0))),
+        color: Some(Tokenized::Literal(Color("#123456".into()))),
+        ..Default::default()
+    };
+    let t = size_only.typography_over(&base);
+    assert_eq!(t.font_size, size_only.font_size, "the author's size wins");
+    assert_eq!(t.font_family, base.font_family, "a size alone keeps the base face");
+    assert!(t.padding_left.is_none() && t.color.is_none(), "only font facets come back");
+
+    let family = StyleRules {
+        font_family: Some(FontFamily::System("Menlo".into())),
+        font_weight: Some(FontWeight::Bold),
+        font_style: Some(FontStyle::Italic),
+        ..Default::default()
+    };
+    let t = family.typography_over(&base);
+    assert_eq!(t.font_family, family.font_family);
+    assert_eq!(t.font_size, base.font_size, "an unset size falls through to the base");
+    assert_eq!((t.font_weight, t.font_style), (Some(FontWeight::Bold), Some(FontStyle::Italic)));
+
+    assert_eq!(StyleRules::default().typography_over(&base), base.typography_over(&StyleRules::default()));
+}

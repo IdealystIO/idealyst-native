@@ -53,6 +53,13 @@ inset in the code block's style, not on a wrapping panel; panel padding
 would shrink the native scroll viewport and clip moving text before the
 panel's edge.
 
+The font is author-driven the same way. `font_family`, `font_size`,
+`font_weight` and `font_style` in the style reach the block's text on
+every backend: CSS inherits them into the `<pre>`, and the iOS, macOS
+and Android backends set them on the label, layered over a 13pt
+monospace base, so a size alone keeps the monospace face. Colors come
+from the runs; the style's `color` does not repaint them.
+
 ## Editing with decorations
 
 `code_editor` is the editable sibling. It takes the buffer as a

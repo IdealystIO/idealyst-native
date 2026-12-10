@@ -1432,6 +1432,41 @@ fn apply_drawable_path(
     }
 }
 
+/// Set `font`'s facets on an external scroller's content TextView (its
+/// `contentView()`): the size in dp, as a text node's `font_size` is, and
+/// the face through the font registry. A facet `font` leaves unset keeps
+/// the TextView's current value.
+pub(crate) fn set_content_font(
+    env: &mut JNIEnv,
+    scroller: &GlobalRef,
+    font: &StyleRules,
+    registry: &FontRegistry,
+) {
+    let Ok(content) = env
+        .call_method(scroller.as_obj(), "contentView", "()Landroid/widget/TextView;", &[])
+        .and_then(|v| v.l())
+    else {
+        let _ = env.exception_clear();
+        return;
+    };
+    if let Some(runtime_shared::Length::Px(size)) = font.font_size.as_ref().map(|t| t.resolve()) {
+        let _ = env.call_method(
+            &content,
+            "setTextSize",
+            "(IF)V",
+            &[JValue::Int(COMPLEX_UNIT_DIP), JValue::Float(size)],
+        );
+    }
+    apply_resolved_font_to_textview(
+        env,
+        &content,
+        registry,
+        font.font_family.as_ref(),
+        font.font_weight.unwrap_or(runtime_shared::FontWeight::Normal),
+        font.font_style.unwrap_or(runtime_shared::FontStyle::Normal),
+    );
+}
+
 /// `TypedValue.COMPLEX_UNIT_PX`: `getTextSize` reports px.
 const COMPLEX_UNIT_PX: i32 = 0;
 /// `TypedValue.COMPLEX_UNIT_DIP`: a style's `font_size` is dp.

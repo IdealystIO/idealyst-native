@@ -117,6 +117,26 @@ mod linux;
 #[cfg(all(target_os = "windows", not(target_arch = "wasm32")))]
 mod windows;
 
+/// The font a native code block draws in when the author's style sets
+/// none: the platform's monospace at 13pt. Each native handler hands it to
+/// its backend as the content's base text style, and the backend layers the
+/// author's `font_family` / `font_size` / `font_weight` / `font_style` from
+/// `.with_style` over it, so a size alone keeps the monospace face, as it
+/// does on a web `<pre>`. Color is not a facet: every span carries its own,
+/// on web too.
+#[cfg(all(any(target_os = "ios", target_os = "android", target_os = "macos"), not(target_arch = "wasm32")))]
+fn native_code_font() -> StyleRules {
+    StyleRules {
+        font_family: Some(runtime_shared::FontFamily::System("monospace".to_string())),
+        font_size: Some(Tokenized::Literal(runtime_shared::Length::Px(CODE_FONT_SIZE))),
+        ..Default::default()
+    }
+}
+
+/// A native code block's default font size, in points (dp on Android).
+#[cfg(all(any(target_os = "ios", target_os = "android", target_os = "macos"), not(target_arch = "wasm32")))]
+const CODE_FONT_SIZE: f32 = 13.0;
+
 /// Payload for a code block. Single-take style slot (the vocabulary
 /// `PrimCell` discipline, inlined): the scene hands the handler a
 /// shared `&Rc<Self>`, but `StyleProp` must move at mount.

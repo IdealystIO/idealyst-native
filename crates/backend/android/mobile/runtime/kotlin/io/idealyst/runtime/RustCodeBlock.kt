@@ -128,6 +128,13 @@ class RustCodeBlock(context: Context) : HorizontalScrollView(context) {
     }
 
     /**
+     * The TextView holding the code. The backend sets the block's font
+     * on it: the author's style lands on this scroll view, and a
+     * TextView inherits nothing from the view around it.
+     */
+    fun contentView(): TextView = textView
+
+    /**
      * Override the per-block text size in scaled pixels. Called from
      * the Rust handler so authors can change codeblock typography via
      * the SDK style; we don't pull it from the framework's style

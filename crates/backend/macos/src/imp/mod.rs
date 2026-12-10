@@ -210,6 +210,14 @@ pub struct MacosBackend {
     /// [`Self::install_external_content_measure`]; cleaned in
     /// `release_external`.
     external_content_measures: HashMap<usize, ExternalScrollerEntry>,
+    /// An external scroller's content font: the base text style its SDK
+    /// registered ([`Self::set_external_content_font`]) and the font facets
+    /// last set on the content. `apply_style` layers the author's font
+    /// facets over the base (`StyleRules::typography_over`) and sets the
+    /// result on the content label, as it diverts padding to the content's
+    /// offset: the author styles the scroller, the text lives in the label,
+    /// and a native label inherits nothing from the view around it.
+    external_content_fonts: HashMap<usize, (StyleRules, Option<StyleRules>)>,
     /// Decoded `NSImage` cache keyed by `AssetId`. Populated by
     /// `register_asset` for `AssetTag::Image`; queried by
     /// `create_image` / `update_image_src` when the framework hands
@@ -747,6 +755,7 @@ impl MacosBackend {
             gradient_states: HashMap::new(),
             styled_texts: HashMap::new(),
             external_content_measures: HashMap::new(),
+            external_content_fonts: HashMap::new(),
             image_cache: HashMap::new(),
             virtualizer_instances: HashMap::new(),
             detached_window_roots: HashMap::new(),
@@ -926,33 +935,61 @@ impl MacosBackend {
             let layout_node = *layout_node;
             self.layout.mark_dirty(layout_node);
         }
-        let (top, right, bottom, left) = next;
-        unsafe {
-            let content = &*entry.content;
-            let content_frame: CGRect = msg_send![content, frame];
-            let new_frame = CGRect {
-                origin: objc2_foundation::CGPoint {
-                    x: left as f64,
-                    y: bottom as f64,
-                },
-                size: content_frame.size,
-            };
-            let _: () = msg_send![content, setFrame: new_frame];
-            // The container documentView wraps content + insets; the scroll
-            // view's contentSize follows its frame.
-            let container: *mut NSView = msg_send![content, superview];
-            if !container.is_null() {
-                let container_frame = CGRect {
-                    origin: objc2_foundation::CGPoint { x: 0.0, y: 0.0 },
-                    size: CGSize {
-                        width: content_frame.size.width + (left + right) as f64,
-                        height: content_frame.size.height + (top + bottom) as f64,
-                    },
-                };
-                let _: () = msg_send![&*container, setFrame: container_frame];
-            }
-        }
+        place_external_content(&entry.content, next);
         true
+    }
+
+    /// Give an external scroller's content its base text style (family,
+    /// size, weight, slant), the font it draws in when the author's style
+    /// on `node` sets none. Call after
+    /// [`Self::install_external_content_measure`]; the font is set on the
+    /// content now and re-derived on every `apply_style` to `node`, with
+    /// the author's font facets layered over `base`.
+    pub fn set_external_content_font(&mut self, node: &NSView, base: StyleRules) {
+        let key = node as *const NSView as usize;
+        let Some(entry) = self.external_content_measures.get(&key) else {
+            panic!("set_external_content_font: the node has no install_external_content_measure");
+        };
+        let (content, insets) = (entry.content.clone(), entry.insets.get());
+        let font = base.typography_over(&StyleRules::default());
+        self.set_content_font(&content, &font, insets);
+        self.external_content_fonts.insert(key, (base, Some(font)));
+    }
+
+    /// AppKit's default label point size: the size a content font takes
+    /// when neither the author nor the SDK's base sets one.
+    const DEFAULT_LABEL_FONT_SIZE: f64 = 13.0;
+
+    /// Set `font`'s facets as `content`'s whole font, then refit it and its
+    /// documentView container. On a field holding an attributed string
+    /// `setFont:` restyles every range's face and keeps the ranges' colors.
+    fn set_content_font(
+        &self,
+        content: &NSView,
+        font: &StyleRules,
+        insets: (f32, f32, f32, f32),
+    ) {
+        let run = runtime_shared::TextRunStyle {
+            font_family: font.font_family.clone(),
+            font_weight: font.font_weight,
+            font_style: font.font_style,
+            font_size: font.font_size.clone(),
+            ..Default::default()
+        };
+        let face = styled_text::run_font(
+            &run,
+            Self::DEFAULT_LABEL_FONT_SIZE,
+            runtime_shared::FontWeight::Normal,
+            runtime_shared::FontStyle::Normal,
+            &self.font_registry,
+        );
+        unsafe {
+            let _: () = msg_send![content, setFont: &*face];
+            // The content isn't a Taffy node: its frame is its natural size,
+            // which the new face changed.
+            let _: () = msg_send![content, sizeToFit];
+        }
+        place_external_content(content, insets);
     }
 
     /// `MainThreadMarker` accessor for third-party SDK extension code
@@ -1057,6 +1094,7 @@ impl MacosBackend {
         // recycled pointer that was a content-measured scroller must
         // not divert the new view's padding to a dead label.
         self.external_content_measures.remove(&key);
+        self.external_content_fonts.remove(&key);
         // ...and for styled-text runs: a recycled pointer must not make the
         // new label re-realize a dead label's attributed runs on theme swap.
         self.styled_texts.remove(&key);
@@ -2085,6 +2123,38 @@ fn as_flipped_view(view: &NSView) -> Option<&FlippedView> {
         Some(unsafe { &*(view as *const NSView as *const FlippedView) })
     } else {
         None
+    }
+}
+
+/// Place an external scroller's content inside its documentView container
+/// at the (top, right, bottom, left) `insets`, and size the container to
+/// the content plus the insets. Non-flipped container: the y origin
+/// measures from the BOTTOM, so the vertical offset is the bottom inset.
+fn place_external_content(content: &NSView, insets: (f32, f32, f32, f32)) {
+    let (top, right, bottom, left) = insets;
+    unsafe {
+        let content_frame: CGRect = msg_send![content, frame];
+        let new_frame = CGRect {
+            origin: objc2_foundation::CGPoint {
+                x: left as f64,
+                y: bottom as f64,
+            },
+            size: content_frame.size,
+        };
+        let _: () = msg_send![content, setFrame: new_frame];
+        // The container documentView wraps content + insets; the scroll
+        // view's contentSize follows its frame.
+        let container: *mut NSView = msg_send![content, superview];
+        if !container.is_null() {
+            let container_frame = CGRect {
+                origin: objc2_foundation::CGPoint { x: 0.0, y: 0.0 },
+                size: CGSize {
+                    width: content_frame.size.width + (left + right) as f64,
+                    height: content_frame.size.height + (top + bottom) as f64,
+                },
+            };
+            let _: () = msg_send![&*container, setFrame: container_frame];
+        }
     }
 }
 
@@ -5343,6 +5413,7 @@ impl MacosBackend {
             self.pending_sticky.remove(&k);
             self.styled_texts.remove(&k);
             self.external_content_measures.remove(&k);
+            self.external_content_fonts.remove(&k);
             sticky::deregister(&mut self.sticky_registry, &view);
             transitions::forget_view(&view);
             presence::forget_view(&view);
@@ -5621,6 +5692,26 @@ impl MacosBackend {
         // mid-scroll, matching web's `<pre> { padding }`.
         if is_external_scroller {
             measure_changed |= self.sync_external_scroller_padding(view_key, style);
+        }
+        // An external scroller's content font: the author's facets over the
+        // SDK's base, set on the label only when they change (a new face
+        // re-measures the content).
+        if let Some((base, last)) = self.external_content_fonts.get(&view_key) {
+            let font = style.typography_over(base);
+            if last.as_ref() != Some(&font) {
+                if let Some(entry) = self.external_content_measures.get(&view_key) {
+                    let (content, insets) = (entry.content.clone(), entry.insets.get());
+                    self.set_content_font(&content, &font, insets);
+                }
+                if let Some(entry) = self.external_content_fonts.get_mut(&view_key) {
+                    entry.1 = Some(font);
+                }
+                if let Some((_, layout_node)) = self.view_to_layout.get(&view_key) {
+                    let layout_node = *layout_node;
+                    self.layout.mark_dirty(layout_node);
+                }
+                measure_changed = true;
+            }
         }
         // A virtualizer's padding insets its rows (they are collection-view
         // cells, out of Taffy's reach): see `virtualizer::sync_padding`.
@@ -6595,6 +6686,7 @@ impl MacosBackend {
         // Drop the external-scroller padding-divert registration (and its
         // retained content view) for content-measured leaves like `codeblock`.
         self.external_content_measures.remove(&node.view_key());
+        self.external_content_fonts.remove(&node.view_key());
     }
 
     pub(crate) fn finish_impl(&mut self, root: MacosNode) {
@@ -7027,6 +7119,53 @@ mod external_content_tests {
         b.run_layout_pass_now();
         let (_, after) = frame(&blocks[0]);
         assert_eq!(after, before + 16.0);
+    }
+
+    /// The label's face as (point size, fixed pitch).
+    fn face(label: &NSTextField) -> (f64, bool) {
+        let font: Retained<objc2::runtime::NSObject> = unsafe { msg_send_id![label, font] };
+        let size: f64 = unsafe { msg_send![&font, pointSize] };
+        let fixed: bool = unsafe { msg_send![&font, isFixedPitch] };
+        (size, fixed)
+    }
+
+    /// REGRESSION (#2837): a code block drew in a hard-coded 13pt
+    /// monospace, whatever font the author's `.with_style` set on it. The
+    /// author's facets now layer over the SDK's base on the label, and the
+    /// taller face re-measures the block.
+    #[test]
+    fn regression_code_block_label_takes_the_authors_font_size() {
+        let (mut b, blocks) = row_of_code_blocks();
+        let label: Retained<NSTextField> = unsafe {
+            msg_send_id![objc2::class!(NSTextField), labelWithString: &*NSString::from_str(CODE)]
+        };
+        b.install_external_content_measure(blocks[0].as_view(), &label);
+        let base = StyleRules {
+            font_family: Some(runtime_shared::FontFamily::System("monospace".into())),
+            font_size: Some(Length::Px(13.0).into()),
+            ..Default::default()
+        };
+        b.set_external_content_font(blocks[0].as_view(), base);
+        b.run_layout_pass_now();
+        assert_eq!(face(&label), (13.0, true), "the SDK's base is the default face");
+        let (_, before) = frame(&blocks[0]);
+
+        let author = StyleRules {
+            flex_grow: Some(1.0.into()),
+            font_size: Some(Length::Px(20.0).into()),
+            ..Default::default()
+        };
+        b.apply_style_impl(&blocks[0], &Rc::new(author));
+        b.run_layout_pass_now();
+        assert_eq!(face(&label), (20.0, true), "a size alone keeps the monospace face");
+        let (_, after) = frame(&blocks[0]);
+        assert!(after > before, "the larger face re-measures the block: {before} -> {after}");
+
+        b.apply_style_impl(
+            &blocks[0],
+            &Rc::new(StyleRules { flex_grow: Some(1.0.into()), ..Default::default() }),
+        );
+        assert_eq!(face(&label), (13.0, true), "dropping the author's size restores the base");
     }
 }
 

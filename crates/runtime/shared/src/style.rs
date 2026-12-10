@@ -2080,6 +2080,26 @@ impl StyleRules {
         }
     }
 
+    /// This style's font facets (family, size, weight, slant) layered over
+    /// `base`'s: each facet is this style's where it sets one, else
+    /// `base`'s. Every other field is unset.
+    ///
+    /// For a backend that draws a leaf's text inside a node the author
+    /// styles: an SDK's code block puts its text in a label inside a
+    /// scroller, the author's `with_style` lands on the scroller, and the
+    /// label's own font (`base`, the SDK's monospace) is the default the
+    /// author's facets refine. A size alone keeps the base's face, as an
+    /// author `font-size` on web keeps a `<pre>`'s monospace.
+    pub fn typography_over(&self, base: &StyleRules) -> StyleRules {
+        StyleRules {
+            font_family: self.font_family.clone().or_else(|| base.font_family.clone()),
+            font_size: self.font_size.clone().or_else(|| base.font_size.clone()),
+            font_weight: self.font_weight.or(base.font_weight),
+            font_style: self.font_style.or(base.font_style),
+            ..StyleRules::default()
+        }
+    }
+
     /// This style's effective sibling stacking value (see
     /// [`Self::z_index`]): the `z_index`, clamped to `0` when negative;
     /// else [`STICKY_Z`] for `position: Sticky`; else `0`. Every backend

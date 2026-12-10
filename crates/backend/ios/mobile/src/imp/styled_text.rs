@@ -143,7 +143,7 @@ pub(crate) fn realize(
 /// `System` stack via the shared classifier so a CSS-ish
 /// `"ui-monospace, SFMono-Regular, Menlo, monospace"` resolves to a
 /// real monospace face.
-fn run_font(
+pub(crate) fn run_font(
     s: &TextRunStyle,
     base_size: f64,
     base_weight: FontWeight,
