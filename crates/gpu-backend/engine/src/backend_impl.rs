@@ -182,6 +182,11 @@ pub struct WgpuBackend {
     /// (`Host::set_pointer_control_hook`). `None` = this shell cannot
     /// lock or hide the cursor; requests are dropped.
     pub(crate) pointer_control: Option<crate::app_pointer::PointerControlHook>,
+    /// The platform shell's full-screen switch
+    /// (`Host::set_fullscreen_hook`), handed to `set_fullscreen` through
+    /// `AppEnvOps::fullscreen_setter`. `None` = this shell has no window
+    /// to make full-screen; `set_fullscreen` does nothing.
+    pub(crate) fullscreen: Option<Rc<dyn Fn(bool)>>,
     /// Last lock state the app asked for (forwarded to the hook).
     pub(crate) pointer_lock_requested: bool,
     /// Platform views placed over the surface, and where this frame's
@@ -271,6 +276,7 @@ impl WgpuBackend {
             keyboard_avoiders: Vec::new(),
             pointer_sink: None,
             pointer_control: None,
+            fullscreen: None,
             pointer_lock_requested: false,
             pointer_locked: false,
             cursor_hidden: false,

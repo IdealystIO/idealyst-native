@@ -672,6 +672,9 @@ mod native {
         // from (a) the author-callback wrappers in the caps impls below
         // and (b) the scheduler/executor post-dispatch hook.
         crate::dispatch_hook::install_dispatch_hook(schedule_flush);
+        // (c) SDKs whose native callbacks this backend never sees (a menu
+        // item, a toolbar button), through `runtime_shared::host::request_flush`.
+        runtime_shared::backend::install_flush_request(Some(schedule_flush));
         set_flush_world(Some(world.clone()));
         // Live viewport source: the deferred mirror in
         // `imp::viewport_size()` reaches the world's ctx through

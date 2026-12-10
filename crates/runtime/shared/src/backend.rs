@@ -79,6 +79,10 @@ pub use crate::host::{
 /// [`crate::host::main_window`]).
 pub use crate::host::{install_main_window, NativeWindow};
 
+/// Each backend's `start` installs its `schedule_flush` here, for SDKs whose
+/// native callbacks it never sees (see [`crate::host::request_flush`]).
+pub use crate::host::install_flush_request;
+
 /// The live half of `color_scheme()`: call from the platform's appearance
 /// callback with the new preference, then schedule the backend's flush.
 /// The boot value still comes from `AppEnvOps::color_scheme` through

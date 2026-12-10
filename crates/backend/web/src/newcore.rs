@@ -491,6 +491,9 @@ pub(crate) fn mount_tree(
     // (a) the author-callback wrappers in the caps impls below and
     // (b) the scheduler/executor post-dispatch hook.
     crate::dispatch_hook::install_dispatch_hook(schedule_flush);
+    // (c) SDKs whose native callbacks this backend never sees (a menu
+    // item, a toolbar button), through `runtime_shared::host::request_flush`.
+    runtime_shared::backend::install_flush_request(Some(schedule_flush));
     FLUSH_WORLD.with(|w| *w.borrow_mut() = Some(world.clone()));
     APP.with(|slot| {
         *slot.borrow_mut() = Some(App {

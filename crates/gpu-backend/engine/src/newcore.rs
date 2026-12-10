@@ -338,6 +338,9 @@ pub fn start_with<S, R, B>(
     // (a) the author-callback wrappers in the caps impls below and
     // (b) the host scheduler's post-dispatch hook.
     crate::dispatch_hook::install_dispatch_hook(schedule_flush);
+    // (c) SDKs whose native callbacks this backend never sees (a menu
+    // item, a toolbar button), through `runtime_shared::host::request_flush`.
+    runtime_shared::backend::install_flush_request(Some(schedule_flush));
     set_flush_world(Some(world.clone()));
     // Live viewport source: `Host::set_viewport` now reaches the
     // world's ctx through `forward_viewport` (windowed boots only —
@@ -837,6 +840,12 @@ impl caps::AppEnvOps for WgpuBackend {
 
     fn set_cursor_hidden(&mut self, hidden: bool) {
         WgpuBackend::set_cursor_hidden_impl(self, hidden)
+    }
+
+    fn fullscreen_setter(&self) -> Option<Rc<dyn Fn(bool)>> {
+        // The shell's window switch (`Host::set_fullscreen_hook`); read
+        // once, by `install_env_services` in `start`.
+        self.fullscreen.clone()
     }
 }
 

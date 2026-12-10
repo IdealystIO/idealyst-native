@@ -244,6 +244,31 @@ fn schedule_flush_dedups_and_commits_on_drain() {
     app.stop();
 }
 
+/// A write staged by a callback the backend never sees (a menu item, a
+/// toolbar button) commits through `runtime_shared::host::request_flush`,
+/// which `start` points at this backend's flush.
+#[test]
+fn sdk_request_flush_commits_a_staged_write() {
+    let slot: Rc<Cell<Option<runtime_world::Signal<i32>>>> = Rc::new(Cell::new(None));
+    let s = slot.clone();
+    let app = boot(move || {
+        let count = signal(0i32);
+        s.set(Some(count));
+        view()
+            .child(text().content(move || format!("n={}", count.get())))
+            .build()
+    });
+    let count = slot.get().expect("signal");
+    let root = root_of(&app);
+
+    count.set(4);
+    runtime_shared::host::request_flush();
+    assert_eq!(texts_of(&root), vec!["n=0".to_string()], "staged until the drain");
+    drain();
+    assert_eq!(texts_of(&root), vec!["n=4".to_string()], "the SDK's request reached schedule_flush");
+    app.stop();
+}
+
 /// `flush_sync` / `schedule_flush` with no mounted app are no-ops (the
 /// scheduler can fire before `start` finishes wiring on a cold boot),
 /// and a re-entrant flush from inside an effect is skipped via

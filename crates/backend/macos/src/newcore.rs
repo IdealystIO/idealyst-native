@@ -400,6 +400,9 @@ pub fn start_with<S, R, B>(
     // (a) the author-callback wrappers in the caps impls below and
     // (b) the apple-core scheduler/executor post-dispatch hook.
     backend_apple_core::dispatch_hook::install_dispatch_hook(schedule_flush);
+    // (c) SDKs whose native callbacks this backend never sees (a menu
+    // item, a toolbar button), through `runtime_shared::host::request_flush`.
+    runtime_shared::backend::install_flush_request(Some(schedule_flush));
     set_flush_world(Some(world.clone()));
     // The boot pass in `finish_impl` queued every `virtual_grid`'s first
     // fill but, unlike a scheduled pass, nothing drains after it: the grid

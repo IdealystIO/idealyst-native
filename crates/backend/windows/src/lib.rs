@@ -131,6 +131,7 @@ mod file_drop;
 /// `on_key_down` for text fields, from the host's message pump.
 pub mod field_keys;
 mod font;
+mod fullscreen;
 mod gradient_raster;
 mod graphics;
 mod layers;

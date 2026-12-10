@@ -313,6 +313,9 @@ pub fn start_with<S, R, B>(
     // (a) the author-callback wrappers in the caps impls below and
     // (b) the host shell's post-dispatch hook fires.
     crate::dispatch_hook::install_dispatch_hook(schedule_flush);
+    // (c) SDKs whose native callbacks this backend never sees (a menu
+    // item, a toolbar button), through `runtime_shared::host::request_flush`.
+    runtime_shared::backend::install_flush_request(Some(schedule_flush));
     set_flush_world(Some(world.clone()));
     // Live viewport source: `LinuxBackend::run_layout` reaches the
     // world's ctx through `forward_viewport`, so breakpoint-dependent
@@ -699,6 +702,20 @@ impl caps::AppEnvOps for LinuxBackend {
 
     fn set_cursor_hidden(&mut self, hidden: bool) {
         LinuxBackend::set_cursor_hidden_impl(self, hidden)
+    }
+
+    /// `set_fullscreen`: `gtk_window_fullscreen` on the host window. GTK
+    /// asks the window manager and keeps the request for a window not
+    /// shown yet.
+    fn fullscreen_setter(&self) -> Option<Rc<dyn Fn(bool)>> {
+        let window = self.host_window().clone();
+        Some(Rc::new(move |on: bool| {
+            if on {
+                window.fullscreen();
+            } else {
+                window.unfullscreen();
+            }
+        }))
     }
 }
 

@@ -179,6 +179,12 @@ mod mac {
         Some(h.ns_view.cast())
     }
 
+    /// The `NSWindow` behind `window`, for `runtime_shared`'s main-window
+    /// seam (chrome SDKs: the menu bar, the toolbar, the dock icon).
+    pub fn ns_window(window: &Window) -> Option<std::ptr::NonNull<std::ffi::c_void>> {
+        ns_window_ptr(window).and_then(|w| std::ptr::NonNull::new(w.cast()))
+    }
+
     fn ns_window_ptr(window: &Window) -> Option<*mut AnyObject> {
         let handle = window.window_handle().ok()?;
         let RawWindowHandle::AppKit(h) = handle.as_raw() else {
@@ -257,6 +263,31 @@ use winit::window::{Window, WindowId};
 
 use crate::gpu::{Gpu, GpuParts};
 
+/// The toolkit window behind `window`, for chrome SDKs
+/// (`runtime_shared::host::main_window`): the `NSWindow` on macOS, the
+/// `HWND` on Windows. `None` elsewhere: X11 and Wayland windows are not
+/// toolkit windows an SDK could add a menu bar or toolbar to.
+fn native_window(window: &Window) -> Option<runtime_shared::backend::NativeWindow> {
+    #[cfg(target_os = "macos")]
+    {
+        mac::ns_window(window).map(runtime_shared::backend::NativeWindow::AppKit)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        let handle = window.window_handle().ok()?;
+        match handle.as_raw() {
+            RawWindowHandle::Win32(h) => Some(runtime_shared::backend::NativeWindow::Win32(h.hwnd.get())),
+            _ => None,
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = window;
+        None
+    }
+}
+
 #[derive(Debug)]
 pub enum RunError {
     EventLoop(String),
@@ -289,6 +320,11 @@ pub(crate) enum AppEvent {
     /// in the hook because the hook runs while the backend is borrowed
     /// and the answer (`pointer_lock_changed`) re-enters it.
     Pointer(PointerControl),
+    /// `set_fullscreen` from the app (`Host::set_fullscreen_hook`): enter
+    /// (`true`) or leave borderless full-screen on the window's monitor.
+    /// Posted so the window changes between author callbacks, not inside
+    /// one.
+    Fullscreen(bool),
     /// A spawned future's waker fired (from any thread): re-poll task
     /// `id` on the main thread. See [`crate::async_executor`].
     Poll(u64),
@@ -1223,6 +1259,9 @@ impl ApplicationHandler<AppEvent> for App {
             }
         };
         self.window = Some(window.clone());
+        // Chrome SDKs (menu bar, toolbar, app icon) reach the window
+        // through runtime-shared. Before the mount, so the root finds it.
+        runtime_shared::backend::install_main_window(native_window(&window));
         // Platform views an SDK places over the surface (a web view)
         // attach to the surface's view. Set before the mount below, which
         // builds them.
@@ -1329,6 +1368,13 @@ impl ApplicationHandler<AppEvent> for App {
                 let _ = proxy.send_event(AppEvent::Pointer(control));
             });
         }
+        // `set_fullscreen`: likewise posted (`AppEvent::Fullscreen`). Set
+        // before the mount, which hands it to `set_fullscreen`.
+        if let Some(proxy) = self.proxy.clone() {
+            self.host.set_fullscreen_hook(move |on| {
+                let _ = proxy.send_event(AppEvent::Fullscreen(on));
+            });
+        }
         if let Some(mount) = self.mount.take() {
             mount(&mut self.host);
         }
@@ -1400,6 +1446,11 @@ impl ApplicationHandler<AppEvent> for App {
                 }
             }
             AppEvent::Pointer(control) => self.apply_pointer_control(control),
+            AppEvent::Fullscreen(on) => {
+                if let Some(window) = self.window.as_ref() {
+                    window.set_fullscreen(on.then_some(winit::window::Fullscreen::Borderless(None)));
+                }
+            }
             #[cfg(feature = "robot")]
             AppEvent::Screenshot => self.answer_screenshots(),
             AppEvent::Poll(id) => {
@@ -1469,6 +1520,7 @@ impl ApplicationHandler<AppEvent> for App {
         match event {
             WindowEvent::CloseRequested => {
                 eprintln!("[close] CloseRequested fired — shutting down");
+                runtime_shared::backend::install_main_window(None);
                 event_loop.exit();
                 // Force the process to exit. On macOS, NSApp
                 // does NOT terminate when the last window

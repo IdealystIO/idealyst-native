@@ -269,6 +269,9 @@ pub fn start_with<S, R, B>(
     // (a) the author-callback wrappers in the caps impls below and
     // (b) the host shell's post-dispatch hook fires.
     crate::dispatch_hook::install_dispatch_hook(schedule_flush);
+    // (c) SDKs whose native callbacks this backend never sees (a menu
+    // item, a toolbar button), through `runtime_shared::host::request_flush`.
+    runtime_shared::backend::install_flush_request(Some(schedule_flush));
     set_flush_world(Some(world.clone()));
     BACKEND.with(|b| *b.borrow_mut() = Some(Rc::downgrade(&backend)));
     // App situation at boot (focus / minimized / reduce motion / pointer
@@ -620,6 +623,13 @@ impl caps::AppEnvOps for WindowsBackend {
     fn set_cursor_hidden(&mut self, hidden: bool) {
         // WM_SETCURSOR over the client area — `app_pointer.rs`.
         WindowsBackend::set_cursor_hidden_impl(self, hidden)
+    }
+
+    /// `set_fullscreen`: the host window drops its frame and covers its
+    /// monitor (`fullscreen.rs`).
+    fn fullscreen_setter(&self) -> Option<Rc<dyn Fn(bool)>> {
+        let hwnd = self.host_hwnd();
+        Some(Rc::new(move |on: bool| crate::fullscreen::set(hwnd, on)))
     }
 }
 

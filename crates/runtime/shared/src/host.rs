@@ -676,6 +676,36 @@ pub fn install_main_window(window: Option<NativeWindow>) {
 }
 
 // ---------------------------------------------------------------------------
+// Flushing from outside the framework's dispatch
+// ---------------------------------------------------------------------------
+
+runtime_tls::thread_local! {
+    static FLUSH_REQUEST: std::cell::Cell<Option<fn()>> = const { std::cell::Cell::new(None) };
+}
+
+/// Ask the running backend to commit the writes an author callback staged.
+///
+/// For SDKs whose native callbacks the backend never sees: a menu item, a
+/// toolbar button, a window-procedure message. Call it after the author
+/// code returns. The backend queues one deduped flush, the same one its own
+/// event handlers queue, so calling it more than once per event is cheap.
+/// A no-op before the backend has started and on a thread without one.
+pub fn request_flush() {
+    if let Some(flush) = FLUSH_REQUEST.with(std::cell::Cell::get) {
+        flush();
+    }
+}
+
+/// Install the flush [`request_flush`] runs: the backend's `schedule_flush`,
+/// or `None` to remove it.
+///
+/// Part of the **backend-author surface** — see [`crate::backend`]. Each
+/// backend's `start` installs it next to its dispatch hook.
+pub fn install_flush_request(flush: Option<fn()>) {
+    FLUSH_REQUEST.with(|cell| cell.set(flush));
+}
+
+// ---------------------------------------------------------------------------
 // Accessibility announcements
 // ---------------------------------------------------------------------------
 
@@ -1072,6 +1102,39 @@ mod tests {
     fn announce_without_announcer_is_noop() {
         install_announcer(None);
         announce("nobody is listening", crate::accessibility::LiveRegionPriority::Polite);
+    }
+
+    runtime_tls::thread_local! {
+        static FLUSHES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+
+    fn count_flush() {
+        FLUSHES.with(|c| c.set(c.get() + 1));
+    }
+
+    /// An SDK's native callback reaches the backend's flush through the
+    /// seam, and does nothing before a backend has installed one.
+    #[test]
+    fn request_flush_runs_the_installed_flush_and_nothing_without_one() {
+        install_flush_request(None);
+        request_flush();
+        assert_eq!(FLUSHES.with(std::cell::Cell::get), 0, "no backend, no flush");
+        install_flush_request(Some(count_flush));
+        request_flush();
+        request_flush();
+        assert_eq!(FLUSHES.with(std::cell::Cell::get), 2, "each request reaches the backend");
+        assert!(
+            std::thread::spawn(|| {
+                request_flush();
+                FLUSHES.with(std::cell::Cell::get) == 0
+            })
+            .join()
+            .unwrap(),
+            "another thread has no backend to flush"
+        );
+        install_flush_request(None);
+        request_flush();
+        assert_eq!(FLUSHES.with(std::cell::Cell::get), 2, "removed");
     }
 
     /// The main window is per UI thread: installed, read back, cleared, and

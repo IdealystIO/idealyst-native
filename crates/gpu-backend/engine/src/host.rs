@@ -2466,6 +2466,17 @@ impl Host {
         self.backend.borrow_mut().pointer_control = Some(Rc::new(hook));
     }
 
+    /// Install the platform shell's full-screen switch: what
+    /// `runtime_shared::host::set_fullscreen` runs on this backend. Call it
+    /// before the app mounts: `start` hands it to `set_fullscreen` once.
+    /// Without one, `set_fullscreen` does nothing (the shell has no window
+    /// to make full-screen). Like the pointer hook it may be called while
+    /// author code runs, so a shell that must touch its window from its
+    /// own event loop posts the request there.
+    pub fn set_fullscreen_hook(&self, hook: impl Fn(bool) + 'static) {
+        self.backend.borrow_mut().fullscreen = Some(Rc::new(hook));
+    }
+
     /// The shell's answer to a lock request, or a platform-side loss.
     /// Forwarded to the app-level pointer sink on change. While locked,
     /// the current mouse position is the lock point.
@@ -5287,6 +5298,23 @@ mod tests {
         install_pointer_sink(&host, Some(sink));
         render_api::EventSink::pointer_down(&mut host, primary_press((50.0, 50.0)));
         assert!(host.focused_input().is_some(), "unclaimed press keeps the engine default");
+    }
+
+    /// `set_fullscreen` reaches the shell's full-screen switch once a
+    /// backend with one is started, and does nothing without one.
+    #[test]
+    fn wgpu_set_fullscreen_reaches_the_shell_hook() {
+        let host = Host::new(Rc::new(TestPainter), ColorScheme::Light);
+        runtime_vocabulary::backend::install_env_services(host.backend());
+        runtime_shared::host::set_fullscreen(true); // no hook: nothing to call
+        let requests: Rc<RefCell<Vec<bool>>> = Rc::default();
+        let r = requests.clone();
+        host.set_fullscreen_hook(move |on| r.borrow_mut().push(on));
+        runtime_vocabulary::backend::install_env_services(host.backend());
+        runtime_shared::host::set_fullscreen(true);
+        runtime_shared::host::set_fullscreen(false);
+        assert_eq!(*requests.borrow(), vec![true, false]);
+        runtime_shared::host::install_fullscreen_setter(None);
     }
 
     /// Lock / cursor requests reach the shell hook; the shell's answer

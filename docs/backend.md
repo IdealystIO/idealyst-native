@@ -387,7 +387,7 @@ for it, and `backend_env_seam.rs` pins the behavior.
 ### The flush driver is part of the backend's job
 
 The kernel stages writes; nothing is observable until someone calls
-`World::flush`. Every backend installs a **flush driver** made of two
+`World::flush`. Every backend installs a **flush driver** made of three
 pieces:
 
 1. **Author-callback wrapping** in the capability impls: call the author
@@ -405,6 +405,12 @@ pieces:
    that implements `subscribe_layout` owes the same fire after it runs
    the callbacks (web: the `ResizeObserver` closure; Apple:
    `backend_apple_core::layout_subs`; Android: `layout_subs`).
+3. **A flush request for SDKs** whose native callbacks the backend never
+   sees: a menu item, a toolbar button. The boot entry installs
+   `schedule_flush` with `runtime_shared::backend::install_flush_request`,
+   and the SDK calls `runtime_shared::host::request_flush()` after the
+   author code. This is how one SDK serves every host, the GPU host
+   included, without naming a backend.
 
 Web schedules one deduped microtask; the native backends mirror the
 design (`crates/backend/{macos,ios/mobile,android/mobile,terminal,cpu,linux,windows}/src/newcore.rs`
