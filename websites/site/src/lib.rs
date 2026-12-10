@@ -31,7 +31,9 @@ use idealyst::{
 /// Neutral gray at about 40% opacity.
 const SCROLLBAR_THUMB: &str = "#8C8C9466";
 
-use routes::{HOME, PHILOSOPHY, PLATFORMS};
+use routes::{
+    ANDROID, GPU, HOME, IOS, LINUX, MACOS, PHILOSOPHY, SERVER, TERMINAL, WEB, WINDOWS,
+};
 use shell::{Footer, TopBar};
 
 /// The whole site: one swap navigator, a top bar, the page, the footer.
@@ -46,7 +48,15 @@ pub fn app() -> Element {
     swap_navigator(&HOME)
         .screen(HOME, |()| pages::home::page())
         .screen(PHILOSOPHY, |()| pages::philosophy::page())
-        .screen(PLATFORMS, |()| pages::platforms::page())
+        .screen(WEB, |()| pages::platforms::web::page())
+        .screen(IOS, |()| pages::platforms::ios::page())
+        .screen(ANDROID, |()| pages::platforms::android::page())
+        .screen(MACOS, |()| pages::platforms::macos::page())
+        .screen(WINDOWS, |()| pages::platforms::windows::page())
+        .screen(LINUX, |()| pages::platforms::linux::page())
+        .screen(GPU, |()| pages::platforms::gpu::page())
+        .screen(TERMINAL, |()| pages::platforms::terminal::page())
+        .screen(SERVER, |()| pages::platforms::server::page())
         // A page is rebuilt each time it is opened: its interactive state
         // (the counter, the platform picker) starts fresh, as it would on
         // a page load.

@@ -4,7 +4,7 @@
 use idealyst::{component, derived, signal, ui, Element, Signal};
 
 use crate::code::{CodeSample, Lang};
-use crate::routes::{GITHUB_URL, ISSUES_URL, PHILOSOPHY, PLATFORMS, RELEASES_URL};
+use crate::routes::{GITHUB_URL, ISSUES_URL, PHILOSOPHY, PLATFORM_PAGES, RELEASES_URL};
 use crate::styles::{
     Body, BodyOn, Card, CardNum, Cards, CodeLine, CodePanel, 
     Eyebrow, EyebrowOn, H1, H1On, H2, H3, Inner, Label, LinkRow, LinkText, LinkTextOn, Pill,
@@ -202,8 +202,13 @@ fn NativeViews() -> Element {
                             "Each platform draws your UI with its own native views. Pick a \
                              primitive to see what it becomes."
                         }
-                        link(route = &PLATFORMS, params = ()) {
-                            text(style = LinkText()) { "How each platform runs the app →" }
+                        text(style = Strong()) { "How each platform runs the app" }
+                        view(style = LinkRow()) {
+                            for (route, name) in PLATFORM_PAGES.iter() {
+                                link(route = *route, params = ()) {
+                                    text(style = LinkText()) { *name }
+                                }
+                            }
                         }
                     }
                     view(style = SplitCol()) {

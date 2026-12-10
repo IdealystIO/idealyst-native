@@ -782,3 +782,264 @@ stylesheet! {
         }
     }
 }
+
+// ---- Platforms menu ----------------------------------------------------
+
+// The top bar's "Platforms" trigger: reads like the other nav links.
+stylesheet! {
+    pub NavButton<()> {
+        base(_t) {
+            padding: 0.0,
+            background: c("transparent"),
+            color: c(ON_DARK_MUTED),
+            font_size: 15.0,
+            cursor: Cursor::Pointer,
+        }
+        state hovered(_t) { color: c(ON_DARK) }
+        variant active {
+            #[default]
+            off(_t) {}
+            on(_t) {
+                color: c(ON_DARK),
+                font_weight: FontWeight::SemiBold,
+            }
+        }
+    }
+}
+
+// The dropdown under the trigger: one row per platform.
+stylesheet! {
+    pub MenuPanel<()> {
+        base(_t) {
+            min_width: 220.0,
+            flex_direction: FlexDirection::Column,
+            padding: 6.0,
+            border_radius: 12.0,
+            border_width: 1.0,
+            border_color: c("#2A2B30"),
+            background: c("#1B1C21"),
+        }
+    }
+}
+
+stylesheet! {
+    pub MenuItem<()> {
+        base(_t) {
+            padding_vertical: 9.0,
+            padding_horizontal: 12.0,
+            border_radius: 8.0,
+        }
+        variant active {
+            #[default]
+            off(_t) {}
+            on(_t) { background: c("#2A2B30") }
+        }
+    }
+}
+
+// ---- Platform pages ----------------------------------------------------
+
+// What each primitive becomes on a platform: name on the left, the
+// native view on the right.
+stylesheet! {
+    pub ViewTable<()> {
+        base(_t) {
+            flex_direction: FlexDirection::Column,
+            border_radius: 14.0,
+            border_width: 1.0,
+            border_color: c(BORDER),
+            background: c(WHITE),
+            overflow: idealyst::Overflow::Hidden,
+        }
+    }
+}
+
+stylesheet! {
+    pub ViewRow<()> {
+        base(_t) {
+            flex_direction: FlexDirection::Row,
+            flex_wrap: FlexWrap::Wrap,
+            column_gap: 16.0,
+            row_gap: 4.0,
+            padding_vertical: 12.0,
+            padding_horizontal: 16.0,
+            border_top_width: 1.0,
+            border_color: c(BORDER),
+        }
+        variant first {
+            #[default]
+            no(_t) {}
+            yes(_t) { border_top_width: 0.0 }
+        }
+    }
+}
+
+stylesheet! {
+    pub ViewName<()> {
+        base(_t) {
+            width: 160.0,
+            font_family: MONO,
+            font_size: 14.0,
+            color: c(INK),
+        }
+    }
+}
+
+stylesheet! {
+    pub ViewNative<()> {
+        base(_t) {
+            flex_grow: 1.0,
+            flex_shrink: 1.0,
+            flex_basis: 200.0,
+            min_width: 0.0,
+            font_size: 15.0,
+            line_height: 22.0,
+            color: c(MUTED),
+        }
+    }
+}
+
+// A topic list: the topic on the left, what to know on the right, a
+// rule between rows. Stacks on a phone.
+stylesheet! {
+    pub TopicList<()> {
+        base(_t) {
+            flex_direction: FlexDirection::Column,
+            border_bottom_width: 1.0,
+            border_color: c(BORDER),
+        }
+    }
+}
+
+stylesheet! {
+    pub TopicRow<()> {
+        base(_t) {
+            flex_direction: FlexDirection::Row,
+            flex_wrap: FlexWrap::Wrap,
+            column_gap: 32.0,
+            row_gap: 6.0,
+            padding_vertical: 18.0,
+            border_top_width: 1.0,
+            border_color: c(BORDER),
+        }
+    }
+}
+
+stylesheet! {
+    pub TopicHead<()> {
+        base(_t) {
+            flex_grow: 0.0,
+            flex_shrink: 0.0,
+            flex_basis: 260.0,
+            font_size: 16.0,
+            line_height: 24.0,
+            font_weight: FontWeight::SemiBold,
+            color: c(INK),
+        }
+    }
+}
+
+stylesheet! {
+    pub TopicBody<()> {
+        base(_t) {
+            flex_grow: 1.0,
+            flex_shrink: 1.0,
+            flex_basis: 320.0,
+            min_width: 0.0,
+            font_size: 16.0,
+            line_height: 25.0,
+            color: c(MUTED),
+        }
+    }
+}
+
+// The build as a row of tools joined by arrows; wraps on a phone.
+stylesheet! {
+    pub Pipeline<()> {
+        base(_t) {
+            flex_direction: FlexDirection::Row,
+            flex_wrap: FlexWrap::Wrap,
+            align_items: AlignItems::Center,
+            gap: 10.0,
+        }
+    }
+}
+
+stylesheet! {
+    pub PipeStep<()> {
+        base(_t) {
+            flex_direction: FlexDirection::Column,
+            gap: 4.0,
+            padding_vertical: 12.0,
+            padding_horizontal: 14.0,
+            border_radius: 10.0,
+            background: c(CODE_BG),
+        }
+        variant last {
+            #[default]
+            no(_t) {}
+            yes(_t) { background: c(OLIVE) }
+        }
+    }
+}
+
+stylesheet! {
+    pub PipeTool<()> {
+        base(_t) {
+            font_family: MONO,
+            font_size: 14.0,
+            color: c(ON_DARK),
+        }
+    }
+}
+
+stylesheet! {
+    pub PipeWhat<()> {
+        base(_t) {
+            font_size: 13.0,
+            color: c(ON_DARK_MUTED),
+        }
+    }
+}
+
+stylesheet! {
+    pub PipeArrow<()> {
+        base(_t) {
+            font_size: 18.0,
+            color: c(SUBTLE),
+        }
+    }
+}
+
+// A command and what it does, one per row.
+stylesheet! {
+    pub CommandRow<()> {
+        base(_t) {
+            flex_direction: FlexDirection::Column,
+            gap: 8.0,
+            padding_vertical: 16.0,
+            border_top_width: 1.0,
+            border_color: c(BORDER),
+        }
+    }
+}
+
+// "Not there yet": a plain list with a dash per line.
+stylesheet! {
+    pub GapRow<()> {
+        base(_t) {
+            flex_direction: FlexDirection::Row,
+            gap: 12.0,
+        }
+    }
+}
+
+stylesheet! {
+    pub GapMark<()> {
+        base(_t) {
+            font_size: 16.0,
+            line_height: 25.0,
+            color: c(SUBTLE),
+        }
+    }
+}
