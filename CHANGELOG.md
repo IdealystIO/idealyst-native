@@ -4728,6 +4728,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   `build --macos --robot` it did nothing, silently. It now fails and names `idealyst run
   <macos|linux|windows|terminal> --robot` (which takes `--release`), and `build --help` says so.
 
+- **`host-windows-desktop` builds again** (`host-windows-desktop` major, `backend-windows`
+  minor). The Windows wgpu embed still called the mount API removed with runtime v2, so it did
+  not compile. It now realizes the preview into the embedding app's world
+  (`backend_windows::newcore::mounted_world`, new), as `host-macos-desktop` does, and requests the
+  DX12 adapter and device on a worker thread so the app keeps pumping messages while the GPU
+  starts. `mount` returns `MountError::NoHostWorld` when called before the app has booted.
+  `WindowsHostHandle::pause` and `resume` are no-ops, as on macOS: drop the handle to tear the
+  preview down.
+
 - **A scaled `<image>` inside an `Svg` draws at its size on iOS and Android** (`svg` patch).
   An embedded bitmap shown at any size other than its own drew that many times too large: a 4×4
   PNG in a 120×60 `<image>` covered 3600×900, because usvg's `abs_bounding_box` for an image

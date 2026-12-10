@@ -33,9 +33,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use render_api::DeviceProfile;
 use render_wgpu::{Host, Painter, Renderer};
-use runtime_core::driver::{render_loop, RenderLoop};
-use runtime_core::primitives::graphics::{ComposedTarget, GraphicsSurface};
-use runtime_core::Element;
+use runtime_scene::Element;
+use runtime_shared::driver::{render_loop, RenderLoop};
+use runtime_shared::primitives::graphics::{ComposedTarget, GraphicsSurface};
 
 use std::sync::Arc;
 
@@ -59,6 +59,11 @@ pub enum MountError {
     NoAdapter,
     /// `Adapter::request_device` rejected the limits we asked for.
     RequestDevice,
+    /// [`mount`] was called before the embedding app booted its tree
+    /// (`backend_windows::newcore::mounted_world()` returned `None`).
+    /// The embedded tree realizes into the app's world — no app world,
+    /// no embed.
+    NoHostWorld,
 }
 
 impl std::fmt::Display for MountError {
@@ -76,6 +81,11 @@ impl std::fmt::Display for MountError {
             MountError::RequestDevice => {
                 write!(f, "host-windows-desktop: wgpu request_device failed")
             }
+            MountError::NoHostWorld => write!(
+                f,
+                "host-windows-desktop: mount() before the app host's boot \
+                 (backend_windows::newcore::mounted_world() is None)"
+            ),
         }
     }
 }
@@ -87,6 +97,12 @@ impl std::error::Error for MountError {}
 /// !Sync` because the interior state is single-threaded (Rc, wgpu
 /// objects, the render-loop guard).
 pub struct WindowsHostHandle {
+    /// The mounted `render_wgpu::newcore` app. Declared FIRST so the
+    /// scene unrealizes (author cleanups, node detach) while the wgpu
+    /// host in `inner` is still alive; `EmbeddedApp::drop` routes
+    /// through `NewCoreApp::stop`, whose embedded path leaves the
+    /// app-host flush driver alone.
+    _app: EmbeddedApp,
     inner: Rc<RefCell<HostInner>>,
     /// Holding the handle keeps the per-frame closure alive; drop =
     /// cancel the raf subscription. Declared LAST so the loop survives
@@ -110,44 +126,38 @@ impl WindowsHostHandle {
         inner.anchor.commit_after_configure();
     }
 
-    /// Pause the embedded app: drop its reactive scope. Pair with
-    /// [`Self::resume`] for `unmountOnBlur` semantics. The wgpu
-    /// device, surface, and renderer stay alive — only the embedded
-    /// `build_ui` tree drops — so a subsequent `resume()` re-mounts
-    /// fresh without paying the wgpu init cost.
+    /// Pause the embedded app.
+    ///
+    /// **Documented gap: this is a no-op**, as on `host-macos-desktop`.
+    /// The handle owns its mounted app for its whole lifetime — drop is
+    /// the only teardown — so suspending would need a visibility gate
+    /// on `render_wgpu`'s `Host`/`Renderer` (stop ticking and drawing
+    /// without unrealizing the scene), which does not exist. The
+    /// per-frame visibility check already skips the GPU encode for a
+    /// hidden surface.
     pub fn pause(&self) {
-        let mut inner = self.inner.borrow_mut();
-        inner.host.unmount();
-        drop(inner);
+        log::warn!("{}: pause() is a no-op (no host visibility gate)", env!("CARGO_PKG_NAME"));
     }
 
-    /// Re-mount the embedded app from its cached `build_ui`.
-    /// Idempotent (no-op if already mounted). Pair with [`Self::pause`].
+    /// Resume the embedded app. No-op — see [`WindowsHostHandle::pause`].
     pub fn resume(&self) {
-        let mut inner = self.inner.borrow_mut();
-        if inner.host.is_mounted() {
-            return;
-        }
-        let build_ui = inner.build_ui.clone();
-        inner.host.mount(move || (&*build_ui)());
-        // The swapchain may have been invalidated during the hidden
-        // period; force a fresh one, else `get_current_texture`
-        // returns Outdated/Lost for several frames and the canvas
-        // stays at the clear color (see the iOS host's `resume`).
-        inner.surface.configure(&inner.device, &inner.config);
-        inner.anchor.commit_after_configure();
+        log::warn!("{}: resume() is a no-op (no host visibility gate)", env!("CARGO_PKG_NAME"));
     }
 
-    /// True iff the embedded app is currently mounted.
+    /// True iff an embedded app is mounted. The handle owns its app
+    /// for its whole lifetime, so this is `true` while alive.
     pub fn is_running(&self) -> bool {
-        self.inner.borrow().host.is_mounted()
+        true
     }
 }
 
 /// Mount the wgpu render backend behind a framework `Graphics`
-/// surface on Windows. Call from inside the surface's `on_ready`,
-/// stash the returned handle so `on_resize` / `on_lost` can
-/// reconfigure or drop it.
+/// surface on Windows and realize `build_ui`'s scene tree into the
+/// embedding app's world (`backend_windows::newcore::mounted_world`),
+/// so the app-host's flush driver commits the embedded app's staged
+/// writes. Call from inside the surface's `on_ready`, stash the
+/// returned handle so `on_resize` / `on_lost` can reconfigure or drop
+/// it.
 pub async fn mount(
     surface_handle: GraphicsSurface,
     size: (u32, u32),
@@ -155,6 +165,10 @@ pub async fn mount(
     skin: Rc<dyn Painter>,
     build_ui: Rc<dyn Fn() -> Element + 'static>,
 ) -> Result<WindowsHostHandle, MountError> {
+    // The app's world must exist BEFORE the async wgpu init runs —
+    // fail fast on a mis-sequenced boot.
+    let world = backend_windows::newcore::mounted_world().ok_or(MountError::NoHostWorld)?;
+
     // 1. Resolve where the swapchain lives. Preferred: the surface's
     //    composition-visual capability (the Windows backend's graphics
     //    surfaces are DirectComposition visuals — see
@@ -193,30 +207,33 @@ pub async fn mount(
             .create_surface(surface_handle)
             .map_err(|_| MountError::CreateSurface)?,
     };
-    let adapter = instance
-        .request_adapter(&wgpu::RequestAdapterOptions {
+    // The adapter and device on a worker (see `crate::off_thread`): wgpu
+    // does the request inside the first poll, which on this thread would
+    // stall the embedding app's message pump for the whole of DX12's
+    // device discovery.
+    let (surface, adapter, device, queue) = crate::off_thread::off_thread("wgpu-device", move || {
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             compatible_surface: Some(&surface),
             force_fallback_adapter: false,
-        })
-        .await
+        }))
         .map_err(|_| MountError::NoAdapter)?;
-    // Clamp requested limits to what the adapter advertises — a no-op
-    // on desktop DX12 in practice, kept for parity with the mobile
-    // hosts (where Metal/GLES report lower caps).
-    let adapter_limits = adapter.limits();
-    let (device, queue) = adapter
-        .request_device(&wgpu::DeviceDescriptor {
+        // Clamp requested limits to what the adapter advertises — a no-op
+        // on desktop DX12 in practice, kept for parity with the mobile
+        // hosts (where Metal/GLES report lower caps).
+        let adapter_limits = adapter.limits();
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("host-windows-desktop-device"),
             required_features: wgpu::Features::empty(),
-            required_limits: wgpu::Limits::downlevel_defaults()
-                .using_resolution(adapter_limits),
+            required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter_limits),
             memory_hints: wgpu::MemoryHints::default(),
             experimental_features: wgpu::ExperimentalFeatures::default(),
             trace: wgpu::Trace::Off,
-        })
-        .await
+        }))
         .map_err(|_| MountError::RequestDevice)?;
+        Ok::<_, MountError>((surface, adapter, device, queue))
+    })
+    .await?;
     let caps = surface.get_capabilities(&adapter);
     // Non-sRGB: the renderer writes sRGB numbers as-is (see
     // `render_wgpu::target_format`).
@@ -249,13 +266,13 @@ pub async fn mount(
     // invisible until some unrelated layout/scroll change commits.
     anchor.commit_after_configure();
 
-    // 3. Build the render-side stack + mount the user app. A fresh
+    // 3. Build the render-side stack + realize the user app. A fresh
     //    `session::REGISTRY` scope isolates the embedded app's
     //    `session::animated(…)` state to this host's lifetime, so a
     //    `LazyDisposing` navigator remount replays the embedded
     //    animation timeline from t=0 (see the iOS host for the full
     //    rationale).
-    let session_scope = runtime_core::session::push_scope();
+    let session_scope = runtime_shared::session::push_scope();
     let renderer = Renderer::new(&device, &queue, config.format);
     let mut host = Host::new(skin, profile.color_scheme);
     let logical = (
@@ -263,10 +280,12 @@ pub async fn mount(
         profile.logical_size.1 as f32,
     );
     host.set_viewport(logical.0, logical.1);
-    {
-        let build_ui = build_ui.clone();
-        host.mount(move || (&*build_ui)());
-    }
+    let app = render_wgpu::newcore::start_in_world(
+        host.backend().clone(),
+        |_| {},
+        move || (&*build_ui)(),
+        world,
+    );
 
     // 3a. Windows doesn't fetch pending font URLs (embedded faces
     //     cover the preview); log the count for diagnosis.
@@ -289,7 +308,6 @@ pub async fn mount(
         logical,
         anchor,
         host_id: NEXT_HOST_ID.fetch_add(1, Ordering::Relaxed),
-        build_ui,
         presented_once: false,
         _session_scope: session_scope,
     }));
@@ -304,6 +322,7 @@ pub async fn mount(
     });
 
     Ok(WindowsHostHandle {
+        _app: EmbeddedApp(Some(app)),
         inner,
         _render_loop: render_loop_handle,
     })
@@ -313,11 +332,25 @@ pub async fn mount(
 // Internals
 // ---------------------------------------------------------------------------
 
+/// Owns the embedded app for a [`mount`] handle. Drop routes through
+/// `render_wgpu::newcore::NewCoreApp::stop` (the embedded path:
+/// unrealize + guarded diagnostic clear, app-host flush driver
+/// untouched — a replacement embed may already have mounted).
+struct EmbeddedApp(Option<render_wgpu::newcore::NewCoreApp>);
+
+impl Drop for EmbeddedApp {
+    fn drop(&mut self) {
+        if let Some(app) = self.0.take() {
+            app.stop();
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Frame-active aggregation across hosts
 // ---------------------------------------------------------------------------
 //
-// `runtime_core::set_frame_active` is ONE thread-local flag, but this
+// `runtime_shared::set_frame_active` is ONE thread-local flag, but this
 // thread can run SEVERAL hosts at once: the website's swap navigator
 // keeps the home screen (and its Simulator host) MOUNTED and merely
 // portal-hides it on navigation, so returning home via a fresh route
@@ -348,7 +381,7 @@ fn publish_visibility(id: u64, visible: bool) {
         m.insert(id, visible);
         aggregate_frame_active(&m)
     });
-    runtime_core::set_frame_active(agg);
+    runtime_shared::set_frame_active(agg);
 }
 
 /// Drop host `id`'s vote and publish the aggregate.
@@ -358,7 +391,7 @@ fn retire_visibility(id: u64) {
         m.remove(&id);
         aggregate_frame_active(&m)
     });
-    runtime_core::set_frame_active(agg);
+    runtime_shared::set_frame_active(agg);
 }
 
 /// Retire this host's visibility vote when it dies, restoring the
@@ -388,15 +421,13 @@ struct HostInner {
     anchor: SurfaceAnchor,
     /// This host's key in the thread's `HOST_VISIBILITY` vote map.
     host_id: u64,
-    /// Re-callable embedded-app builder, cached for [`WindowsHostHandle::resume`].
-    build_ui: Rc<dyn Fn() -> Element + 'static>,
     /// One-shot "first frame presented" diagnostic flag — scriptable
     /// evidence on stderr that the host actually encoded + presented.
     presented_once: bool,
     /// RAII guard for this host's `session::REGISTRY` scope. Declared
     /// LAST so it pops AFTER the renderer / host / wgpu objects drop
     /// (their cleanups may dispatch through scope-anchored timers).
-    _session_scope: runtime_core::session::ScopeGuard,
+    _session_scope: runtime_shared::session::ScopeGuard,
 }
 
 #[cfg(test)]
@@ -481,7 +512,7 @@ impl SurfaceAnchor {
             SurfaceAnchor::Composed(ct) => ct.is_visible(),
             SurfaceAnchor::Window(hwnd) => {
                 let h = HWND(*hwnd as *mut c_void);
-                unsafe { IsWindow(h).as_bool() && IsWindowVisible(h).as_bool() }
+                unsafe { IsWindow(Some(h)).as_bool() && IsWindowVisible(h).as_bool() }
             }
         }
     }
@@ -500,11 +531,11 @@ fn draw_frame(inner: &mut HostInner) {
     // Visibility gate — skip the GPU encode + present when the surface
     // is hidden. Same policy as the other hosts: no auto-unmount here
     // (whether a hidden embedded app keeps running is the caller's
-    // policy via pause/resume).
+    // policy; pause/resume are no-ops today).
     let visible = inner.anchor.is_visible();
     // Vote this host's visibility into the per-thread aggregate (see
     // `HOST_VISIBILITY`) so author-side `raf_loop_scoped` tickers that
-    // read `runtime_core::is_frame_active()` can short-circuit while
+    // read `runtime_shared::is_frame_active()` can short-circuit while
     // nothing paints — without a hidden sibling host freezing them.
     publish_visibility(inner.host_id, visible);
     if !visible {

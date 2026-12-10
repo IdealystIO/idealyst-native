@@ -6,10 +6,13 @@
 //! `GraphicsSurface` it hands to the `on_ready` callback carries it
 //! as a `ComposedTarget` (a raw Win32 window handle is accepted as a
 //! fallback). We take that `GraphicsSurface`, build a wgpu DX12
-//! surface on the visual, spin up the `render_wgpu::Host` + `Renderer`, mount the
-//! caller's UI, and drive per-frame paint via
-//! `runtime_core::driver::render_loop` (the raf-backed driver
-//! `host-win32` installs at boot).
+//! surface on the visual, spin up the `render_wgpu::Host` + `Renderer`,
+//! realize the caller's UI into the embedding app's world
+//! (`backend_windows::newcore::mounted_world`), and drive per-frame
+//! paint via `runtime_shared::driver::render_loop` (the raf-backed
+//! driver `host-win32` installs at boot). The wgpu adapter and device
+//! are requested on a worker thread, so the embedding app keeps
+//! pumping messages while DX12 starts.
 //!
 //! The returned [`WindowsHostHandle`] owns the wgpu objects and the
 //! render-loop subscription; drop it (or pass it through the
@@ -21,6 +24,9 @@
 //! NSView/Metal instead of HWND/DX12.
 
 #![allow(clippy::new_without_default)]
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+mod off_thread;
 
 #[cfg(target_os = "windows")]
 mod windows_impl;

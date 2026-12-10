@@ -7,12 +7,12 @@ license.workspace = true
 # Windows native shell for the wgpu render backend.
 #
 # The Win32 sibling of `host-macos-desktop`: takes the framework's
-# `Graphics`-allocated child-HWND surface (via the Windows backend's
-# `Win32SurfaceProvider`), runs the wgpu init against the DX12
-# backend, constructs the `render_wgpu::Host` + `Renderer`, mounts the
-# caller's UI, and drives per-frame paint through
-# `runtime_core::driver::render_loop` — the raf-backed driver
-# `host-win32` installs at boot alongside its scheduler.
+# `Graphics`-allocated DirectComposition surface (via the Windows
+# backend's `ComposedTarget`), runs the wgpu init against the DX12
+# backend, constructs the `render_wgpu::Host` + `Renderer`, realizes
+# the caller's UI into the embedding app's world, and drives per-frame
+# paint through `runtime_shared::driver::render_loop` — the raf-backed
+# driver `host-win32` installs at boot alongside its scheduler.
 #
 # Used to embed a live preview of an idealyst app (the welcome
 # scaffold, a third-party SDK component) inside another idealyst
@@ -23,21 +23,33 @@ license.workspace = true
 # Windows backend owns hit testing for the surrounding HWND tree).
 
 [dependencies]
+# The scene-element vocabulary `mount`'s build closure returns.
+runtime-scene = { workspace = true }
 render-api = { workspace = true }
 render-wgpu = { workspace = true }
-runtime-core = { workspace = true, features = ["async-driver"] }
+# `async-driver`: `mount` is awaited on the host's async executor.
+runtime-shared = { workspace = true, features = ["async-driver"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
+# The embedding app's backend — `mounted_world()` hands this embed the
+# same world, so one flush driver commits both trees.
+backend-windows = { workspace = true }
 # Match host-macos-desktop's wgpu major (29); DX12 is the native
 # first-class backend on Windows, `wgsl` for the engine's shaders.
 wgpu = { version = "29", default-features = false, features = ["dx12", "wgsl"] }
 raw-window-handle = "0.6"
+# Drives the wgpu adapter / device request on its worker thread.
+pollster = "0.4"
 log = "0.4"
-# Per-frame visibility check (`IsWindow` + `IsWindowVisible` walks the
-# parent chain's WS_VISIBLE bits) so the render loop stops submitting
-# frames for an HWND hidden behind a navigator's persistent-but-not-
-# visible screen.
+# Per-frame visibility check for the HWND fallback (`IsWindow` +
+# `IsWindowVisible` walks the parent chain's WS_VISIBLE bits) so the
+# render loop stops submitting frames for an HWND hidden behind a
+# navigator's persistent-but-not-visible screen.
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[dev-dependencies]
+# Drives `off_thread`'s test future (it is not Windows-only).
+pollster = "0.4"

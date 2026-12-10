@@ -6038,11 +6038,14 @@ dependencies = [
 name = "host-windows-desktop"
 version = "14.0.0"
 dependencies = [
+ "backend-windows",
  "log",
+ "pollster 0.4.0",
  "raw-window-handle",
  "render-api",
  "render-wgpu",
- "runtime-core",
+ "runtime-scene",
+ "runtime-shared",
  "wgpu",
  "windows 0.62.2",
 ]

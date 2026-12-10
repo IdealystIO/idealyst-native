@@ -349,6 +349,18 @@ pub fn is_booted() -> bool {
     FLUSH_WORLD.with(|w| w.borrow().is_some())
 }
 
+/// The mounted app's world, or `None` before [`start`] / after
+/// [`NewCoreApp::stop`].
+///
+/// Host-integration seam: an embedded renderer mounted inside this
+/// app's tree (the wgpu preview, `host_windows_desktop::mount`)
+/// realizes its scene into this same world, so this app's flush driver
+/// commits the embedded app's staged writes with no second driver.
+/// Mirrors `backend_macos::newcore::mounted_world`.
+pub fn mounted_world() -> Option<World> {
+    FLUSH_WORLD.with(|w| w.borrow().clone())
+}
+
 /// Run `f` with the mounted backend (diagnostics). `None` before
 /// [`start`] or after the backend dropped.
 pub fn with_backend<R>(f: impl FnOnce(&Rc<RefCell<WindowsBackend>>) -> R) -> Option<R> {
