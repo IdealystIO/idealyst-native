@@ -357,6 +357,11 @@ impl Screenshotter {
     }
 
     /// Current target size in physical pixels.
+    /// The host, to drive input (scroll, pointer, keys) between captures.
+    pub fn host_mut(&mut self) -> &mut Host {
+        &mut self.host
+    }
+
     pub fn size(&self) -> (u32, u32) {
         (self.width, self.height)
     }

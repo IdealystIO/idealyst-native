@@ -420,6 +420,7 @@ impl WgpuBackend {
     /// text input.
     fn install_text_area_measure(&mut self, id: LayoutNode, min_rows: Option<u32>, max_rows: Option<u32>) {
         let text_weak: Weak<RefCell<TextStore>> = Rc::downgrade(&self.text);
+        let fs_weak: Weak<RefCell<FontSystem>> = Rc::downgrade(&self.font_system);
         let skin_frames = self.skin.draws_widget_frames();
         self.layout.set_measure_fn(
             id,
@@ -431,6 +432,9 @@ impl WgpuBackend {
                 let (line, content) = text_weak
                     .upgrade()
                     .and_then(|text| {
+                        if let Some(fs) = fs_weak.upgrade() {
+                            text.borrow_mut().ensure_shaped(&mut fs.borrow_mut(), id);
+                        }
                         let text = text.borrow();
                         let buffer = &text.buffers.get(&id)?.buffer;
                         let content = buffer

@@ -485,10 +485,12 @@ impl Renderer {
         // size absolute-positioned overlays against their
         // parent's containing block, which is the wrong
         // reference frame for a modal).
+        let _frame = crate::phase_timer::PhaseTimer::start("frame_render");
         lay_out(host.backend(), viewport);
         // Content may have moved under a still mouse (a scroll, a screen
         // change): hover follows what is under it now.
         host.refresh_hover();
+        let _paint = crate::phase_timer::PhaseTimer::start("frame_walk_and_submit");
         let root = host.backend().borrow().root();
 
         // Hold the immutable borrows for the rest of the frame.
@@ -4187,10 +4189,18 @@ const VIRTUALIZER_LAYOUT_PASSES: usize = 4;
 /// Call with `backend` unborrowed: rows mount and author callbacks run
 /// from here.
 pub fn lay_out(backend: &Rc<RefCell<crate::WgpuBackend>>, viewport: [f32; 2]) {
-    crate::virtualizer::before_layout(backend);
+    let _t = crate::phase_timer::PhaseTimer::start("frame_lay_out");
+    {
+        let _t = crate::phase_timer::PhaseTimer::start("virtualizer_before_layout");
+        crate::virtualizer::before_layout(backend);
+    }
     layout_pass(backend, viewport);
     for _ in 0..VIRTUALIZER_LAYOUT_PASSES {
-        if !crate::virtualizer::after_layout(backend) {
+        let more = {
+            let _t = crate::phase_timer::PhaseTimer::start("virtualizer_after_layout");
+            crate::virtualizer::after_layout(backend)
+        };
+        if !more {
             break;
         }
         layout_pass(backend, viewport);
@@ -4204,11 +4214,19 @@ pub fn lay_out(backend: &Rc<RefCell<crate::WgpuBackend>>, viewport: [f32; 2]) {
 fn layout_pass(rc: &Rc<RefCell<crate::WgpuBackend>>, viewport: [f32; 2]) {
     let root = rc.borrow().root();
     if let Some(root) = root.as_ref() {
+        let _t = crate::phase_timer::PhaseTimer::start("layout_pass");
         let mut backend = rc.borrow_mut();
+        // Texts created since the last pass are shaped once, now their
+        // style has set their size and face (`TextStore::shape_pending`).
+        {
+            let backend_ref: &mut crate::WgpuBackend = &mut backend;
+            backend_ref.text.borrow_mut().shape_pending(&mut backend_ref.font_system.borrow_mut());
+        }
         let root_layout = root.borrow().layout;
-        backend
-            .layout
-            .compute(root_layout, viewport[0], viewport[1]);
+        {
+            let _t = crate::phase_timer::PhaseTimer::start("layout_compute");
+            backend.layout.compute(root_layout, viewport[0], viewport[1]);
+        }
         let overlays = collect_overlays(root);
         for overlay in &overlays {
             let id = overlay.borrow().layout;
@@ -4229,6 +4247,7 @@ fn layout_pass(rc: &Rc<RefCell<crate::WgpuBackend>>, viewport: [f32; 2]) {
             &mut backend_ref.sticky_registry,
             &backend_ref.layout,
         );
+        let _t = crate::phase_timer::PhaseTimer::start("shape_text_to_layout");
         backend_ref.shape_text_to_layout();
     }
 }

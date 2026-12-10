@@ -536,10 +536,12 @@ fn sync(rc: &Rc<RefCell<WgpuBackend>>, content: &WgpuNode) -> bool {
     };
     let moved = !leaving.is_empty() || !wanted.is_empty();
     for row in leaving {
+        let _t = crate::phase_timer::PhaseTimer::start("virt_unmount_row");
         unmount(rc, content, row, &cb);
     }
     for index in wanted {
         // Framework callback: backend and state unborrowed.
+        let _t = crate::phase_timer::PhaseTimer::start("virt_mount_row");
         let (node, scope) = (cb.mount)(index);
         let size = state.borrow().sizes.get(index).copied();
         {

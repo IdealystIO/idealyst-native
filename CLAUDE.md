@@ -74,6 +74,7 @@ When diagnosing perf regressions or attributing time across the framework's hot 
 
 - **`runtime_core::debug` module** holds the thread-local counters keyed by `&'static str` phase name. Each entry tracks `call_count`, `total_us`, `max_us`. The module is **owned by `runtime-shared`** (`crates/runtime/shared/src/debug.rs`) and gated by the `debug-stats` feature *there*; `runtime_core::debug` is a re-export through `runtime_vocabulary::glue`, so author-side code keeps the short path. **There is no `runtime-core/debug-stats` feature** — forwarding to one is the standard mistake. When the feature is off, `runtime-shared` swaps in a no-op `debug` shim so call sites still compile and inline to nothing.
 - **`backend-web/src/phase_timer.rs`** exposes `PhaseTimer::start("phase_name")` — returns a guard that fires `record_apply_phase` on drop. Stub-struct equivalent when `debug-stats` is off, so the macro expands to dead code the optimizer strips.
+- **`render-wgpu`** (the GPU backend) has the same `phase_timer.rs` behind its own `debug-stats` feature, timing a frame's layout, row mounts, text shaping and walk. `cargo run --release -p render-wgpu --features headless,debug-stats --example scroll_profile` scrolls a long markdown list headlessly and prints the counters.
 - **Reading counters**: call `runtime_core::debug::take_phase_counters()` (returns + clears) or `clear_phase_counters()`.
 
 ### Adding a timer

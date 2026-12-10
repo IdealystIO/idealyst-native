@@ -4936,6 +4936,19 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **Scrolling a long list on the GPU host shapes each new text once** (`render-wgpu` minor; #2830).
+  Profiled with the new `scroll_profile` example (a `flat_list` of 400 markdown rows, scrolled
+  headlessly at Retina scale, with render-wgpu's new `debug-stats` phase timers): nearly all of a
+  frame's CPU went to mounting rows as they entered the window, and half of that was shaping each
+  text twice, first at the 17 px placeholder size `create` used and again when the style set the
+  real size and face. A new text is now shaped once, when the layout pass first needs it, with the
+  style it has by then. Over 600 frames, render CPU dropped from 803 to 586 ms with three-paragraph
+  rows (peak frame 5.1 → 2.6 ms) and from 1318 to 850 ms with eight-paragraph rows. A long row still
+  shapes all its text on the frame it enters (about 4 ms for eight paragraphs at Retina scale).
+  Upgrading: code that reads a `TextStore` buffer's glyphs straight after creating a text must call
+  `TextStore::shape_pending` (or measure it) first; the renderer and layout already do. Check:
+  render-wgpu's `text::regression_new_text_shaped_twice_on_mount`.
+
 - **The GPU host shows the `cursor` style** (`render-wgpu` minor, `host-winit` patch; #2829). The
   pointer stayed an arrow everywhere: nothing read `cursor`. `Host::cursor()` now gives the shape
   for what the mouse is over, the nearest set `cursor` up the tree as CSS inherits it, the I-beam

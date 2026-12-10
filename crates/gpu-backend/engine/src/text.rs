@@ -56,6 +56,16 @@ pub struct BufferEntry {
     /// span index is stamped into each glyph's `metadata`, which is
     /// how the renderer finds run background rects at stage time.
     pub rich: Option<Vec<RichSpan>>,
+    /// Whether the text has been shaped into `buffer`. A new buffer is
+    /// left empty until it is first measured or laid out
+    /// ([`TextStore::shape_pending`]): `apply_style` sets the node's real
+    /// size and face right after `create`, and shaping at the
+    /// placeholder size first doubled the cost of every text a
+    /// virtualized list mounts as it scrolls. Until then `content`,
+    /// `attrs`, `font_size` and `rich` hold what will be shaped, and the
+    /// buffer's own settings (metrics, wrap, width, alignment) are kept
+    /// current, which is cheap on an empty buffer.
+    pub(crate) shaped: bool,
 }
 
 /// One resolved styled-run for the GPU text engine. Colors are
@@ -302,6 +312,8 @@ pub struct TextStore {
     /// Nodes whose size comes from a text measure (text, button labels).
     /// See [`TextStore::shape_to_laid_out_widths`].
     flowed: HashSet<LayoutNode>,
+    /// Buffers created and not shaped yet ([`BufferEntry::shaped`]).
+    unshaped: HashSet<LayoutNode>,
 }
 
 impl TextStore {
@@ -310,6 +322,7 @@ impl TextStore {
             buffers: HashMap::new(),
             text_areas: HashSet::new(),
             flowed: HashSet::new(),
+            unshaped: HashSet::new(),
         }
     }
 
@@ -352,13 +365,12 @@ impl TextStore {
         content: &str,
         font_size: f32,
     ) {
+        let _t = crate::phase_timer::PhaseTimer::start("text_create");
         let attrs = TextAttrs::default();
         let metrics = line_metrics(font_system, &attrs, font_size);
         let mut buffer = Buffer::new(font_system, metrics);
         buffer.set_wrap(font_system, TEXT_WRAP);
         buffer.set_align(font_system, text_align_to_buffer(attrs.align));
-        let shaped = attrs.shaping(font_system.db(), font_size);
-        buffer.set_text(font_system, &attrs.transform.apply(content), &shaped);
         self.buffers.insert(
             id,
             BufferEntry {
@@ -367,8 +379,10 @@ impl TextStore {
                 content: content.to_string(),
                 attrs,
                 rich: None,
+                shaped: false,
             },
         );
+        self.unshaped.insert(id);
     }
 
     /// Build a new RICH buffer for `id`: one shaped paragraph whose
@@ -383,12 +397,12 @@ impl TextStore {
         spans: Vec<RichSpan>,
         font_size: f32,
     ) {
+        let _t = crate::phase_timer::PhaseTimer::start("text_create_rich");
         let attrs = TextAttrs::default();
         let metrics = line_metrics(font_system, &attrs, font_size);
         let mut buffer = Buffer::new(font_system, metrics);
         buffer.set_wrap(font_system, TEXT_WRAP);
         buffer.set_align(font_system, text_align_to_buffer(attrs.align));
-        shape_rich(&mut buffer, font_system, &spans, &attrs, font_size);
         let content: String = spans.iter().map(|sp| sp.text.as_str()).collect();
         self.buffers.insert(
             id,
@@ -398,16 +412,23 @@ impl TextStore {
                 content,
                 attrs,
                 rich: Some(spans),
+                shaped: false,
             },
         );
+        self.unshaped.insert(id);
     }
 
     /// Replace a rich buffer's spans (theme re-realize / direct
     /// update). No-op for ids that were never rich-created — a plain
     /// text node's content updates route through `set_text`.
     pub fn set_rich(&mut self, font_system: &mut FontSystem, id: LayoutNode, spans: Vec<RichSpan>) {
+        let _t = crate::phase_timer::PhaseTimer::start("text_set_rich");
         if let Some(entry) = self.buffers.get_mut(&id) {
             entry.content = spans.iter().map(|sp| sp.text.as_str()).collect();
+            if !entry.shaped {
+                entry.rich = Some(spans);
+                return;
+            }
             shape_rich(
                 &mut entry.buffer,
                 font_system,
@@ -422,12 +443,16 @@ impl TextStore {
     /// Replace the text of `id`'s buffer. No-op if `id` isn't in
     /// the store (the node was dropped before this update fired).
     pub fn set_text(&mut self, font_system: &mut FontSystem, id: LayoutNode, content: &str) {
+        let _t = crate::phase_timer::PhaseTimer::start("text_set_text");
         if let Some(entry) = self.buffers.get_mut(&id) {
             // A plain-text write onto a rich node replaces the runs
             // wholesale (robot `set_text`, etc.) — matching the DOM
             // backend, where `set_text_content` drops the run spans.
             entry.rich = None;
             entry.content = content.to_string();
+            if !entry.shaped {
+                return;
+            }
             let shaped = entry.attrs.shaping(font_system.db(), entry.font_size);
             entry.buffer.set_text(font_system, &entry.attrs.transform.apply(content), &shaped);
         }
@@ -436,6 +461,7 @@ impl TextStore {
     /// Reset the metrics on `id`'s buffer. Called when the framework
     /// re-applies a style that changed `font_size`.
     pub fn set_font_size(&mut self, font_system: &mut FontSystem, id: LayoutNode, font_size: f32) {
+        let _t = crate::phase_timer::PhaseTimer::start("text_set_font_size");
         if let Some(entry) = self.buffers.get_mut(&id) {
             let metrics = line_metrics(font_system, &entry.attrs, font_size);
             entry.buffer.set_metrics(font_system, metrics);
@@ -450,6 +476,7 @@ impl TextStore {
     /// re-shape through this without needing to re-issue the
     /// `create_text` content payload.
     pub fn set_attrs(&mut self, font_system: &mut FontSystem, id: LayoutNode, attrs: TextAttrs) {
+        let _t = crate::phase_timer::PhaseTimer::start("text_set_attrs");
         if let Some(entry) = self.buffers.get_mut(&id) {
             if entry.attrs == attrs {
                 return;
@@ -469,7 +496,7 @@ impl TextStore {
                 let metrics = line_metrics(font_system, &entry.attrs, entry.font_size);
                 entry.buffer.set_metrics(font_system, metrics);
             }
-            if reshape {
+            if reshape && entry.shaped {
                 // Font family / weight / style affect glyph
                 // selection — re-shape the text against the new
                 // attrs. Rich buffers re-shape through their spans
@@ -491,6 +518,24 @@ impl TextStore {
         }
     }
 
+    /// Shape every buffer not shaped yet (see [`BufferEntry::shaped`]).
+    /// The layout pass calls this before it measures anything.
+    pub fn shape_pending(&mut self, font_system: &mut FontSystem) {
+        let _t = crate::phase_timer::PhaseTimer::start("text_shape_pending");
+        for id in std::mem::take(&mut self.unshaped) {
+            if let Some(entry) = self.buffers.get_mut(&id) {
+                shape_entry(font_system, entry);
+            }
+        }
+    }
+
+    /// Shape `id`'s buffer now if it has not been shaped yet.
+    pub fn ensure_shaped(&mut self, font_system: &mut FontSystem, id: LayoutNode) {
+        if let Some(entry) = self.buffers.get_mut(&id) {
+            shape_entry(font_system, entry);
+        }
+    }
+
     /// Drop a buffer (called from `clear_children` /
     /// `on_node_unstyled` so the store doesn't leak entries past
     /// the node's lifetime).
@@ -498,6 +543,7 @@ impl TextStore {
         self.buffers.remove(&id);
         self.text_areas.remove(&id);
         self.flowed.remove(&id);
+        self.unshaped.remove(&id);
     }
 
     /// Mark `id`'s buffer as one a text measure sizes, so
@@ -524,6 +570,7 @@ impl TextStore {
         font_system: &mut FontSystem,
         width_of: impl Fn(LayoutNode) -> Option<f32>,
     ) {
+        let _t = crate::phase_timer::PhaseTimer::start("text_shape_to_laid_out_widths");
         for id in &self.flowed {
             let Some(entry) = self.buffers.get_mut(id) else { continue };
             let Some(width) = width_of(*id).filter(|w| *w > 0.0) else { continue };
@@ -545,9 +592,11 @@ impl TextStore {
         id: LayoutNode,
         max_width: Option<f32>,
     ) -> (f32, f32) {
+        let _t = crate::phase_timer::PhaseTimer::start("text_measure");
         let Some(entry) = self.buffers.get_mut(&id) else {
             return (0.0, 0.0);
         };
+        shape_entry(font_system, entry);
         entry.buffer.set_size(font_system, max_width, None);
         let mut w: f32 = 0.0;
         let mut h: f32 = 0.0;
@@ -573,9 +622,11 @@ impl TextStore {
         font_system: &mut FontSystem,
         id: LayoutNode,
     ) -> (f32, f32) {
+        let _t = crate::phase_timer::PhaseTimer::start("text_measure_min_content");
         let Some(entry) = self.buffers.get_mut(&id) else {
             return (0.0, 0.0);
         };
+        shape_entry(font_system, entry);
         entry.buffer.set_size(font_system, Some(0.0), None);
         let mut w: f32 = 0.0;
         let mut line_h: f32 = entry.buffer.metrics().line_height;
@@ -678,6 +729,22 @@ impl RichFamily {
 /// for styled ones. The span INDEX rides each glyph's `metadata` so
 /// the renderer can find run boundaries (background rects) in the
 /// laid-out glyphs.
+/// Shape an entry's text into its buffer if it has not been yet, with the
+/// attrs and size it holds now.
+fn shape_entry(font_system: &mut FontSystem, entry: &mut BufferEntry) {
+    if entry.shaped {
+        return;
+    }
+    entry.shaped = true;
+    if let Some(spans) = entry.rich.take() {
+        shape_rich(&mut entry.buffer, font_system, &spans, &entry.attrs, entry.font_size);
+        entry.rich = Some(spans);
+    } else {
+        let shaped = entry.attrs.shaping(font_system.db(), entry.font_size);
+        entry.buffer.set_text(font_system, &entry.attrs.transform.apply(&entry.content), &shaped);
+    }
+}
+
 fn shape_rich(
     buffer: &mut Buffer,
     font_system: &mut FontSystem,
@@ -809,6 +876,7 @@ mod tests {
             ],
             14.0,
         );
+        store.shape_pending(&mut fs);
         let entry = store.buffers.get(&id).expect("entry created");
         assert_eq!(entry.content, "the ui! macro");
         assert!(entry.rich.is_some());
@@ -867,6 +935,7 @@ mod tests {
         let id = layout_node();
         store.create(fs, id, text, 12.0);
         store.set_attrs(fs, id, attrs.clone());
+        store.shape_pending(fs);
         let entry = store.buffers.get(&id).expect("entry");
         let font = entry.buffer.layout_runs().next().expect("a run").glyphs[0].font.id;
         fs.db().face(font).expect("face").families.iter().map(|(n, _)| n.clone()).collect()
@@ -892,11 +961,38 @@ mod tests {
             id,
             TextAttrs { family: Some("system-ui, -apple-system, sans-serif".into()), weight: FontWeight::SemiBold, ..Default::default() },
         );
+        store.shape_pending(&mut fs);
         let per_em = |store: &TextStore| store.buffers[&id].buffer.layout_runs().next().expect("a run").line_w;
         let small = per_em(&store) / 13.0;
         store.set_font_size(&mut fs, id, 40.0);
         let large = per_em(&store) / 40.0;
         assert!(small > large * 1.02, "13px is {small}/em, 40px is {large}/em: one instance for both");
+    }
+
+    /// Regression for #2830: a new text was shaped at the placeholder size
+    /// in `create`, then again when its style set the real size and face,
+    /// so every text a virtualized list mounted while scrolling was shaped
+    /// twice. It is shaped once, at its first measure or layout, with
+    /// the style it has by then.
+    #[test]
+    fn regression_new_text_shaped_twice_on_mount() {
+        let mut fs = host_font_system();
+        let mut store = TextStore::new();
+        let id = layout_node();
+        store.create(&mut fs, id, "Shaped once", 17.0);
+        store.set_font_size(&mut fs, id, 13.0);
+        store.set_attrs(&mut fs, id, TextAttrs { weight: FontWeight::Bold, ..Default::default() });
+        assert!(!store.buffers[&id].shaped, "nothing is shaped before the text is measured");
+        let glyphs: usize = store.buffers[&id].buffer.layout_runs().map(|r| r.glyphs.len()).sum();
+        assert_eq!(glyphs, 0, "no glyphs shaped at the placeholder size");
+        let (w, _) = store.measure(&mut fs, id, None);
+        assert!(w > 0.0);
+        let entry = &store.buffers[&id];
+        assert!(entry.shaped);
+        assert_eq!(entry.buffer.metrics().font_size, 13.0, "shaped at the styled size");
+        // Set-up afterwards reshapes at once, as before.
+        store.set_text(&mut fs, id, "Changed");
+        assert_eq!(store.buffers[&id].buffer.layout_runs().next().unwrap().text, "Changed");
     }
 
     /// The system database plus the bundled Inter, set up as `Host::new`
@@ -985,6 +1081,7 @@ mod tests {
         let id = layout_node();
         store.create(fs, id, content, size);
         store.set_attrs(fs, id, attrs);
+        store.shape_pending(fs);
         (store, id)
     }
 

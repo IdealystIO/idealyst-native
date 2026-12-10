@@ -47,6 +47,11 @@ embed-font-bytes = ["runtime-shared/embed-font-bytes"]
 # The `screenshot` verb is the windowed host's to register: it owns the
 # device (`host-winit/robot`).
 robot = ["runtime-vocabulary/robot", "runtime-shared/robot"]
+# Phase timers (`phase_timer::PhaseTimer`) over a frame's work, read with
+# `runtime_shared::debug::take_phase_counters()`. Off by default: the
+# timer reads skew the frame they measure. `examples/scroll_profile.rs`
+# prints them.
+debug-stats = ["runtime-shared/debug-stats"]
 
 [dependencies]
 render-api = { workspace = true }
@@ -129,6 +134,8 @@ backend-image-source = { workspace = true }
 serde_json = { workspace = true }
 # `tests/capture.rs` blocks on its own device request.
 pollster = "0.4"
+# `examples/scroll_profile.rs` scrolls a list of markdown rows.
+markdown = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "0.3"

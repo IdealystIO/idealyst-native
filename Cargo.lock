@@ -10774,6 +10774,7 @@ dependencies = [
  "bytemuck",
  "image",
  "log",
+ "markdown",
  "net",
  "pollster 0.4.0",
  "render-api",

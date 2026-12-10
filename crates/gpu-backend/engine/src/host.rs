@@ -960,6 +960,7 @@ impl Host {
     }
 
     pub fn tick(&mut self) -> bool {
+        let _t = crate::phase_timer::PhaseTimer::start("host_tick");
         // Sample the clock once per tick so every animation reads
         // the same "now." Shells don't thread an `Instant` across
         // the API boundary — clock choice is local to the render
@@ -1960,6 +1961,7 @@ impl Host {
     /// example level. Flip the sign here if you want
     /// natural-scrolling later.
     pub fn scroll(&mut self, ev: ScrollEvent) {
+        let _t = crate::phase_timer::PhaseTimer::start("host_scroll");
         report_user_activity();
         // A wheel is a mouse over the window; hover follows the content
         // it scrolls once the next frame lays it out.
@@ -4753,6 +4755,9 @@ mod tests {
     fn drawn_text(host: &Host, input: &WgpuNode) -> String {
         let layout = input.borrow().layout;
         let b = host.backend().borrow();
+        // As the next frame's layout would: a new field's text is shaped
+        // then (`TextStore::shape_pending`).
+        b.text.borrow_mut().shape_pending(&mut b.font_system.borrow_mut());
         let text = b.text.borrow();
         let entry = text.buffers.get(&layout).expect("the field has a text buffer");
         entry.buffer.layout_runs().map(|run| run.text.to_string()).collect()

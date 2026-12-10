@@ -50,6 +50,7 @@ mod native_views;
 pub mod nav_anim;
 mod node;
 mod painter;
+mod phase_timer;
 pub mod pipeline;
 mod renderer;
 mod scheduler;
