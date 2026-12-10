@@ -42,6 +42,15 @@ When Nicho believes something is running, check before agreeing.
 - **Sessions:** `list_sessions` (`{"linked": true}` for your own) and
   each session's latest note. A note is a report, not proof: read the
   commit before calling something done.
+- **Hearing from workers in ade:** while you have workers running, keep
+  `ade wait` running in the background (`run_in_background`). When it
+  exits, read what it printed (each notice says which session and why),
+  act on it, then start it again. Filters: `--kinds turn,answer,message`,
+  `--from children`. Exit codes: 0 notices printed, 3 timed out
+  (`--timeout`), 1 this session ended. Run `ade wait --end` when you stop
+  listening, so ade doesn't flag the session as not listening. It
+  replaces polling and "check back later" loops for ade-hosted workers;
+  LumiTask notifications still come through `W watch` (below).
 - **LumiTask, `idealyst` workspace** (not `idealyst-2`):
   - **External Bugs (#19)** and **Feature Requests (#21)**: filed by
     every other project's bot. Group them by reporting project, and
