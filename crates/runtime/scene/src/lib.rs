@@ -54,7 +54,7 @@ mod registry;
 mod tests;
 
 pub use element::{
-    component_scope, dyn_element, dyn_guarded, dyn_keyed, is_region, map_region_builds, payload_type_name, fragment, name_registration, registration_hint, item, keyed, many, owned, single_root, with_realize_hook,
+    component_scope, dyn_element, dyn_guarded, dyn_keyed, is_region, map_region_builds, payload_type_name, fragment, name_registration, registration_advice, registration_hint, item, keyed, many, owned, single_root, with_realize_hook,
     DynKind, DynSpec, Element, Key, RealizeHook, RetireHook,
 };
 /// The overlay's node-origin surface — only under `ui-overlay`.

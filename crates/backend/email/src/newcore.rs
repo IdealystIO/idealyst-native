@@ -191,6 +191,10 @@ impl Host for EmailBackend {
 // ===========================================================================
 
 impl caps::AppEnvOps for EmailBackend {
+    /// Rendered once and served: SDKs register their document handlers
+    /// (canvas emits a bare `<canvas>`) and probe no hardware.
+    const OUTPUT: caps::HostOutput = caps::HostOutput::Document;
+
     fn platform(&self) -> runtime_shared::Platform {
         // Email is closest to the web surface (HTML/CSS output); author code
         // branching on `platform()` treats it like the web target.

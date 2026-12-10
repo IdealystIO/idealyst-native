@@ -40,6 +40,23 @@
 
 pub use runtime_vocabulary::glue::*;
 
+/// The app's one registration hook names these two:
+///
+/// ```ignore
+/// pub fn register_scene_extensions<H: runtime_core::AllCaps + 'static>(
+///     registry: &mut runtime_core::Registry<H>,
+/// ) {
+///     codeblock::register(registry);
+/// }
+/// ```
+///
+/// Every host a wrapper or a hand-written entry point boots — web,
+/// native, GPU, SSR/SSG, the dev recorder — implements `AllCaps`, so that
+/// one function serves them all; each SDK's `register` picks the handler
+/// the host supports (see `HostOutput`).
+pub use runtime_vocabulary::__scene::Registry;
+pub use runtime_vocabulary::caps::{AllCaps, HostOutput};
+
 // The proc-macro set.
 pub use runtime_macros::{
     axis_values, component, component_styles, doc_scope, host_fn, idealyst_tool, jsx, lazy_component, prop_control, props, PropControl, recipe, robot_fn, stylesheet, ui,
@@ -114,6 +131,23 @@ mod _spawn_then_reachable {
     fn spawn_then_is_on_the_author_surface() {
         let _f: fn(std::future::Ready<i32>, fn(i32)) = crate::spawn_then;
         let _g: fn(&crate::ScopeAlive, std::future::Ready<i32>, fn(i32)) = crate::spawn_then_in;
+    }
+}
+
+#[cfg(test)]
+mod _registration_hook_reachable {
+    /// The one registration hook an app writes names `Registry` and
+    /// `AllCaps` from the author root, so an app needs no direct
+    /// `runtime-scene` / `runtime-vocabulary` dependency to declare it.
+    /// That the hook is callable with the SSR and recorder registries is
+    /// proven where those backends are dependencies (`backend-ssr`'s
+    /// `one_hook` test, the runtime-server wrapper tests).
+    #[allow(dead_code)]
+    fn register_scene_extensions<H: crate::AllCaps + 'static>(_registry: &mut crate::Registry<H>) {}
+
+    #[test]
+    fn host_output_is_on_the_author_surface() {
+        assert_ne!(crate::HostOutput::Live, crate::HostOutput::Document);
     }
 }
 

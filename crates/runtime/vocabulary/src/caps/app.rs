@@ -6,6 +6,37 @@ use runtime_shared::primitives;
 use runtime_shared::{Color, ColorScheme, PageMetadata, Platform, Tokenized};
 use runtime_scene::Host;
 
+/// What a host's output IS — the one fact a payload SDK needs, at
+/// registration time, to pick which of its handlers a host can support.
+///
+/// Read through [`AppEnvOps::OUTPUT`]. It is an associated const, not a
+/// method, because registration happens before any backend instance
+/// exists: an SDK's `register<H>(registry)` only has the TYPE `H`. A
+/// const branch also folds away, so the choice costs nothing at mount.
+///
+/// It lets one generic `register` serve every host — the app's single
+/// `register_scene_extensions<H: AllCaps>` hook runs on web, native, GPU,
+/// SSR/SSG and the dev recorder alike — without the SDK depending on any
+/// backend crate to tell them apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum HostOutput {
+    /// Interactive UI on this device: the web DOM, UIKit, AppKit, GTK,
+    /// Win32, Android views, the wgpu renderer, the terminal.
+    Live,
+    /// Markup rendered once and served (`backend-ssr`, which a web bundle
+    /// hydrates later; `backend-email`). Nothing runs after the render: no
+    /// GPU, no native view, no event. An SDK registers the handler that
+    /// emits the element a hydrating client adopts (canvas: a bare
+    /// `<canvas>`), and never probes for hardware.
+    Document,
+    /// Commands recorded here and replayed on a remote client (the
+    /// runtime-server dev recorder). The device mounts the real native
+    /// view, so a payload either lowers to built-in primitives or crosses
+    /// the wire as an external.
+    Recorded,
+}
+
 /// Mount-time app environment: platform identity, appearance, the
 /// self-contained closures `mount(...)` stashes in thread-locals
 /// (`open_url` / `open_url_in_place` / `set_fullscreen`), and app-level chrome (page metadata,
@@ -17,6 +48,10 @@ use runtime_scene::Host;
 /// `runtime_shared::key_input` through the host wired in
 /// `install_env_services`.
 pub trait AppEnvOps: Host {
+    /// What this host's output is. See [`HostOutput`]; every interactive
+    /// backend keeps the `Live` default.
+    const OUTPUT: HostOutput = HostOutput::Live;
+
     /// The platform's current color scheme (default theme selection), read
     /// at mount. A backend that can observe the OS follows it live too, by
     /// calling `runtime_shared::backend::report_color_scheme` from its

@@ -969,6 +969,63 @@ fn unregistered_payload_panics_loudly() {
     let _ = rig.realize(item(Unregistered, vec![]));
 }
 
+/// Run `f`, expecting a panic, and return its message.
+fn panic_message(f: impl FnOnce()) -> String {
+    let err = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
+        .expect_err("expected a panic");
+    err.downcast_ref::<String>()
+        .cloned()
+        .or_else(|| err.downcast_ref::<&str>().map(|s| s.to_string()))
+        .unwrap_or_default()
+}
+
+/// A payload from the framework's own crates (these test payloads live in
+/// `runtime_scene`) is a builtin left out of the booted builtin set, not
+/// an SDK — the advice must not invent a `runtime_scene::register`. (The
+/// SDK-crate advice for a payload from another crate is pinned in
+/// `tests/registration_advice.rs`, where the payload's path is not
+/// `runtime_*`.)
+#[test]
+fn unregistered_framework_payload_panic_points_at_the_builtin_set() {
+    let rig = Rig::new(true);
+    let msg = panic_message(|| {
+        let _ = rig.realize(item(Unregistered, vec![]));
+    });
+    assert!(msg.contains("no handler registered"), "{msg}");
+    assert!(msg.contains("framework builtin primitive"), "{msg}");
+    assert!(msg.contains("primitives"), "{msg}");
+    assert!(!msg.contains("runtime_scene::register"), "{msg}");
+}
+
+/// An SDK whose handler lives in another crate than its payload records
+/// the call with `name_registration`; that hint wins over the type path.
+#[test]
+fn unregistered_payload_panic_prefers_the_sdks_recorded_call() {
+    struct Hinted;
+    crate::name_registration::<Hinted>("canvas_native::register(registry)");
+    let rig = Rig::new(true);
+    let msg = panic_message(|| {
+        let _ = rig.realize(item(Hinted, vec![]));
+    });
+    assert!(msg.contains("the `canvas_native` SDK"), "{msg}");
+    assert!(msg.contains("call `canvas_native::register(registry)`"), "{msg}");
+    assert!(msg.contains("`register_scene_extensions`"), "{msg}");
+}
+
+/// The multi-node miss gives the same advice as the single-node one.
+#[test]
+fn unregistered_many_panic_gives_the_registration_advice() {
+    struct HintedMany;
+    crate::name_registration::<HintedMany>("table::register(registry)");
+    let rig = Rig::new(true);
+    let msg = panic_message(|| {
+        let _ = rig.realize(v(vec![many(HintedMany)]));
+    });
+    assert!(msg.contains("no MANY handler registered"), "{msg}");
+    assert!(msg.contains("the `table` SDK: call `table::register(registry)`"), "{msg}");
+    assert!(msg.contains("`register_scene_extensions`"), "{msg}");
+}
+
 #[test]
 fn double_registration_returns_previous_handler() {
     let mut registry: Registry<TestHost> = Registry::new();

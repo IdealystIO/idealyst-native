@@ -369,6 +369,10 @@ impl Host for SsrBackend {
 // ===========================================================================
 
 impl caps::AppEnvOps for SsrBackend {
+    /// Rendered once and served: SDKs register their document handlers
+    /// (canvas emits a bare `<canvas>`) and probe no hardware.
+    const OUTPUT: caps::HostOutput = caps::HostOutput::Document;
+
     fn platform(&self) -> runtime_shared::Platform {
         runtime_shared::Platform::Web
     }

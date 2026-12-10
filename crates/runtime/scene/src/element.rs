@@ -302,6 +302,47 @@ pub fn registration_hint(id: TypeId) -> Option<&'static str> {
     REGISTRATION_HINTS.with(|m| m.borrow().get(&id).copied())
 }
 
+/// The advice the unregistered-payload panics give: which SDK crate the
+/// payload comes from and the call to add to the app's one registration
+/// hook, `register_scene_extensions`.
+///
+/// The crate comes from the SDK's recorded hint ([`name_registration`])
+/// when it has one (an SDK whose handlers live in another crate than its
+/// payload — canvas — records one), else from the first path segment of
+/// the payload's type name. Release builds record no type names, so a
+/// payload without a hint gets the generic advice. A payload from the
+/// framework's own crates (`runtime_*`) is a builtin primitive, not an SDK:
+/// it is missing because the registry was booted with a builtin set that
+/// leaves it out, so the advice says that instead of naming a `register`
+/// that does not exist.
+pub fn registration_advice(id: TypeId) -> String {
+    let name = payload_type_name(id);
+    let krate = name.and_then(|n| n.split("::").next()).filter(|k| !k.is_empty());
+    if registration_hint(id).is_none() && krate.is_some_and(|k| k.starts_with("runtime_")) {
+        return "it is a framework builtin primitive, and this registry was booted with a builtin \
+                set that leaves it out — add it to `[package.metadata.idealyst.app] primitives` \
+                (or the `BuiltinSet` passed to `register_builtins_with`)"
+            .to_owned();
+    }
+    let call = registration_hint(id)
+        .map(str::to_owned)
+        .or_else(|| krate.map(|k| format!("{k}::register(registry)")));
+    match call {
+        Some(call) => {
+            let krate = call.split("::").next().unwrap_or(&call);
+            format!(
+                "it comes from the `{krate}` SDK: call `{call}` from your app's \
+                 `register_scene_extensions` (the one registration hook every target calls; a \
+                 hand-written entry point passes it as the `register` argument of \
+                 `start_in` / `run_with` / `render_path_with`)"
+            )
+        }
+        None => "register the SDK that ships it: call `<sdk>::register(registry)` from your \
+                 app's `register_scene_extensions` (the one registration hook every target calls)"
+            .to_owned(),
+    }
+}
+
 /// Siblings with no node of their own.
 pub fn fragment(children: Vec<Element>) -> Element {
     Element::Fragment(children)
@@ -337,7 +378,9 @@ pub(crate) fn anchored_fragment(children: Vec<Element>) -> Element {
 /// A multi-node primitive item (see [`Element::Many`]): the payload's
 /// `TypeId` dispatches to the handler registered via
 /// [`register_many`](crate::Registry::register_many).
-pub fn many(data: impl Any) -> Element {
+pub fn many<T: Any>(data: T) -> Element {
+    #[cfg(debug_assertions)]
+    remember_payload_name::<T>();
     Element::Many {
         data: Box::new(data),
     }

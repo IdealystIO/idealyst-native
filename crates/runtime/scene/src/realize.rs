@@ -627,9 +627,9 @@ impl<'a, H: Host> MountCx<'a, H> {
                     let handler = self.registry.get_many(type_id).unwrap_or_else(|| {
                         panic!(
                             "runtime-scene: no MANY handler registered for item payload \
-                             {} — register one via Registry::register_many before \
-                             realizing",
-                            crate::element::describe_payload(type_id)
+                             {} — {}",
+                            crate::element::describe_payload(type_id),
+                            crate::element::registration_advice(type_id)
                         )
                     });
                     let payload: Rc<dyn Any> = Rc::from(data);
@@ -845,17 +845,8 @@ impl<'a, H: Host> MountCx<'a, H> {
                 )
             }
             let payload = crate::element::describe_payload(type_id);
-            match crate::element::registration_hint(type_id) {
-                Some(call) => panic!(
-                    "runtime-scene: no handler registered for item payload {payload} — \
-                     call `{call}` in the registration function the app passes at boot \
-                     (`start_in(\"#app\", register, app)` on web, `render_path_with` for SSR)"
-                ),
-                None => panic!(
-                    "runtime-scene: no handler registered for item payload {payload} — \
-                     register one on this backend's Registry before realizing"
-                ),
-            }
+            let advice = crate::element::registration_advice(type_id);
+            panic!("runtime-scene: no handler registered for item payload {payload} — {advice}")
         });
         let payload: Rc<dyn Any> = Rc::from(data);
         self.frames.push(Vec::new());

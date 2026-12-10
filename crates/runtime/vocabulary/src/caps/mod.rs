@@ -33,7 +33,7 @@ pub use a11y::{
     A11yOps, AnimationOps, ContentClip, IntrospectionOps, NativeInjection, PointerStep, PointerStepPhase, ResolvedStyle,
     ScreenOrientation, ScrollPort, ScrollTarget,
 };
-pub use app::{AppEnvOps, LifecycleOps};
+pub use app::{AppEnvOps, HostOutput, LifecycleOps};
 pub use batch::BatchOps;
 pub use external::{DocumentOps, ExternalOps};
 pub use input::{InputOps, PressableOps, ViewOps};
