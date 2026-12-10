@@ -37,7 +37,7 @@ DOM, and on the GPU it draws its own frames.",
     },
     Idea {
         title: "One way to work",
-        body: "The same CLI builds and runs every target. Hot reload keeps the app's state while \
+        body: "The CLI builds and runs every target. Hot reload keeps the app's state while \
 you edit. The inspector, the test runner and the Robot work the same on a phone, a desktop and \
 a browser, so what you learn on one platform carries to the others.",
     },
