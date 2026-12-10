@@ -4723,6 +4723,11 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **Robot `set_scroll` and `get_state`'s `scroll` work on a `virtual_grid`** (`runtime-vocabulary`
+  patch). The grid (an endless idea-ui `Table`) registered with the Robot with no actions, so a
+  test could not scroll it sideways to mount a far column; it now scrolls through its handle on
+  both axes, and `scroll_into_view` can move it.
+
 - **A web hot patch compiles with the app's compile-time variables** (`idealyst-cli` patch,
   `build-runtime-server` minor, `build-web` minor, `dev-reload` patch). The rustc capture kept
   only `CARGO*`/`RUST*`/`IDEALYST*` variables and the replay clears the rest, so an

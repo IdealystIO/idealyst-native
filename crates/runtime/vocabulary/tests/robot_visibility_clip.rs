@@ -15,7 +15,7 @@ use runtime_scene::realize;
 use runtime_shared::__serde_json::{json, Value};
 use runtime_shared::primitives::portal::ViewportRect;
 use runtime_shared::primitives::virtualizer::ItemSize;
-use runtime_vocabulary::builders::{text, view, virtualizer};
+use runtime_vocabulary::builders::{text, view, virtual_grid, virtualizer};
 use runtime_vocabulary::caps::ContentClip;
 use runtime_vocabulary::robot::bridge::invoke_command;
 use runtime_vocabulary::robot::{ElementKind, Query, Robot, Visibility};
@@ -328,6 +328,48 @@ fn regression_robot_could_not_scroll_a_flat_list() {
         host_mock::take_handle_log().iter().any(|l| l.starts_with("scroll_to 0 500")),
         "through the list's handle"
     );
+    robot.reset();
+}
+
+/// Regression (#629, CrewForge): an endless idea-ui `Table` is a
+/// `virtual_grid`, registered as a `Virtualizer` with no actions, so
+/// `set_scroll` answered "not available" and `get_state` had no `scroll`:
+/// no test could scroll a wide grid sideways to mount a far column. Both
+/// go through the grid's own handle, on both axes.
+#[test]
+fn regression_robot_could_not_scroll_a_virtual_grid() {
+    let robot = Robot::new();
+    robot.reset();
+    let h = Harness::new();
+    let _realized = h.world.enter(|| {
+        realize(
+            &h.backend,
+            &h.registry,
+            view()
+                .test_id("screen")
+                .child(
+                    virtual_grid(
+                        || 8,
+                        || 20,
+                        |_| 120.0,
+                        |_| 40.0,
+                        |c, r| (c * 1000 + r) as u64,
+                        |c, r| text().content(format!("c{c}r{r}")).build(),
+                    )
+                    .build(),
+                )
+                .build(),
+        )
+    });
+    let grid = robot.find(Query::kind(ElementKind::Virtualizer)).expect("the grid is an element");
+    host_mock::take_handle_log();
+    robot.set_scroll(&grid, 400.0, 80.0).expect("a grid scrolls");
+    assert!(
+        host_mock::take_handle_log().iter().any(|l| l.starts_with("scroll_to 400 80")),
+        "through the grid's handle, both axes"
+    );
+    let state = robot.state(&grid).unwrap().expect("a grid reports its scroll");
+    assert_eq!(state.scroll, Some((0.0, 0.0)), "the mock's offset");
     robot.reset();
 }
 

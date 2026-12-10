@@ -303,11 +303,12 @@ A virtualized list (`flat_list`, `virtual_grid`) is an element of kind
 `Virtualizer` (`flat_list(test_id = …)` anchors it), and its rows register
 under it — each row sits in its own native cell on every backend, but
 `get_parent`, `get_children`, `within` and the snapshot see it inside the
-list. Only a mounted element can be scrolled to. A virtualized list's rows
-beyond its window aren't elements yet, and the list has no `set_scroll`,
-so `scroll_into_view` does not move it; bring the
-row in with the list's own scroll (its handle's `scroll_to_index`, exposed
-to a test through a component `#[method]` or a robot function).
+list. Only a mounted element can be scrolled to: a virtualized list's rows
+beyond its window aren't elements yet, so `scroll_into_view` can't name
+them. Scroll the list itself instead: `set_scroll` on the `Virtualizer`
+element moves it through its own handle (a grid on both axes, so a test
+can bring a far column in), its state reports `scroll`, and the rows or
+columns now in view mount and can be found.
 
 `hover_native {element_id}` moves a real mouse over the element's center
 with no button held (`on_hover`, the `state hovered` style).

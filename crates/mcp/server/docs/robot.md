@@ -132,7 +132,7 @@ Give an element (typically a TextInput) keyboard focus, or take it away. Its sta
 
 ## set_scroll
 
-Scrolls a ScrollView's content to offset (`x`, `y`) in logical px through the native scroll view, so its `on_scroll` / `on_end_reached` fire as for a user's scroll.
+Scrolls a ScrollView's content, or a virtualized list's or grid's (an element of kind `Virtualizer`: `flat_list`, `virtual_grid`, an endless Table), to offset (`x`, `y`) in logical px through the native scroller, so its `on_scroll` / `on_end_reached` fire as for a user's scroll, and the rows or columns it brings into view mount. `inspect_element` state reports the offset as `scroll`.
 
 To show an element rather than reach an offset, `call_verb` with `scroll_into_view` and `{ "element_id": … }`: every scroll view the element sits in (nested, either axis) moves the least that shows it in each and in the window, and the reply lists the scrollers it moved, `{ "scrolled": [{ "element_id", "x", "y", "page"? }] }`. Scrollers include any element whose native view scrolls, and on web the page itself (`page: true`) when the app's root outgrows the window. Already in view, nothing moves. Do this before a `pointer_native` tap on an element outside the window. `get_platform` (also through `call_verb`) names the app's platform: `web`, `ios`, `android`, `macos`, `linux`, `windows`.
 

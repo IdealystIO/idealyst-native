@@ -2116,7 +2116,7 @@ impl CatalogService {
         self.robot_call("set_app_state", app.as_deref(), situation.into()).await
     }
 
-    #[tool(description = "Scroll a ScrollView to an offset.")]
+    #[tool(description = "Scroll a ScrollView, or a virtualized list or grid, to an offset.")]
     async fn set_scroll(
         &self,
         Parameters(args): Parameters<RobotSetScroll>,

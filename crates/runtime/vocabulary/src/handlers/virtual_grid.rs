@@ -227,7 +227,25 @@ where
             None,
             prim.a11y.label.clone(),
             None,
-            crate::robot::MountActions::default(),
+            crate::robot::MountActions {
+                // Through the handle, as a virtualizer's: a native scroll
+                // write can run author callbacks that re-borrow the
+                // backend. A grid scrolls both ways, so a test can bring a
+                // far column into view, which then mounts.
+                set_scroll: Some({
+                    let handle = backend.borrow().make_virtual_grid_handle(&node);
+                    Rc::new(move |x, y| handle.scroll_to(x, y))
+                }),
+                scroll_axis: Some(runtime_shared::ScrollAxis::Both),
+                state: Some({
+                    let handle = backend.borrow().make_virtual_grid_handle(&node);
+                    Rc::new(move || {
+                        let (x, y) = handle.scroll_offset();
+                        crate::robot::ElementState { scroll: Some((x as f64, y as f64)), ..Default::default() }
+                    })
+                }),
+                ..Default::default()
+            },
         );
         cell_parent.capture();
     }
