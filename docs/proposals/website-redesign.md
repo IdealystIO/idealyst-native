@@ -241,10 +241,10 @@ Rules for all of them:
 
 Two more needs that are not graphics:
 
-- **W7: client-side page titles.** `set_page_metadata` reaches the SSR
-  backend's `<head>`, but the web backend does not yet set `document.title`
-  and the meta tags on client navigation (its doc comment says "future"). Both
-  sites need correct titles after in-app navigation.
+- **W7: client-side page titles. Done (1917c806c).** Each navigator screen
+  owns the metadata it sets, so the title and meta tags follow navigation
+  in the browser (swap, kept-alive return, stack pop), and SSR and SSG
+  write them into the page head.
 - **W8: site search.** docs.idealyst.io needs a search box. No framework
   change: a build step writes a JSON index of headings and paragraphs, and
   the site searches it in wasm. Listed so it gets built once, as a reusable
@@ -512,6 +512,11 @@ have a home.
 | 2. ui.idealyst.io | Every page to the §6.1 definition; the layout-kit and nav groups; the icon browser; the Brand and Adaptive guides. | No Preview badges; parity tests pass on every route; live at ui.idealyst.io. |
 | 3. idealyst.io | The eleven pages, from the design canvas; graphics A1–A9 (each taking its fallback where its W item has not landed); the changelog page. | Deployed to a preview path and reviewed by Nicho before cutover. |
 | 4. Cutover | New viewer function with the redirect table; `www`; CI deploy on release tags. | Old URLs redirect (checked from a crawl of the live site); the deploy runs from a tag. |
+
+Phase 3 has started early: `websites/site` (de8b3766f) holds the new
+idealyst.io's home, philosophy and platforms pages, built from primitives
+with no component kit. Its palette is a placeholder until §10 Q2 is
+answered, and it is not deployed.
 
 ---
 
