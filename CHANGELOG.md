@@ -11,6 +11,21 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **A word too long for its box stays whole on iOS, Android and macOS** (`backend-ios-mobile`,
+  `backend-android-mobile`, `backend-macos` minor; `backend-apple-core` minor). UIKit, Android's
+  `StaticLayout` and AppKit split a word wider than its line between characters, so a narrow
+  upper-case table header drew "ACTIV" / "E" (#994). A label now breaks lines only where line
+  breaking allows (spaces, after a hyphen, between CJK ideographs): a longer word stays on one
+  line and overflows the box's end edge, as on web and the GPU renderer. Its text measures that
+  wide (min-content is the longest word), and the native label widens to it at the end edge, so
+  a background on such a label covers the word. A label with `max_lines` still truncates in its
+  box. Whether the overflow shows past the parent is the parent's `overflow`: on Android a parent
+  clips unless the whole chain above the label declares `overflow: visible`, as for any overhang.
+  Upgrading: a narrow label that relied on breaking mid-word now overflows instead; give its box
+  room or a `max_lines`. Checks: `backend-apple-core`'s `word_overflow` tests, `backend-macos`'s
+  `word_overflow` AppKit test, and `crates/backend/android/mobile/tests/word-overflow/run.sh` on
+  a device.
+
 - **A phone header keeps two verb glyphs, the primary's counted** (`idea-ui-layout` minor).
   `HEADER_MAX_KEPT_ON_PHONE` (one kept glyph, whatever else was in the row) gives way to
   `HEADER_MAX_PHONE_GLYPHS` (2): beside a primary a phone keeps one `keep_on_phone` verb as

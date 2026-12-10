@@ -1738,7 +1738,7 @@ declare_class!(
     }
 
     impl DeclaredClass for IdealystLabel {
-        type Ivars = ();
+        type Ivars = LabelIvars;
     }
 
     unsafe impl IdealystLabel {
@@ -1748,8 +1748,50 @@ declare_class!(
             // AppKit then resolves the interactive view behind it.
             None
         }
+
+        /// Layout's box for the label. The label keeps it, and is drawn
+        /// wider when a word overflows it ([`IdealystLabel::place`]).
+        #[method(setFrame:)]
+        fn set_frame(&self, frame: CGRect) {
+            self.ivars().box_frame.set(Some(frame));
+            self.place();
+        }
+
+        #[method(setStringValue:)]
+        fn set_string_value(&self, value: *mut AnyObject) {
+            let _: () = unsafe { msg_send![super(self), setStringValue: value] };
+            self.text_changed();
+        }
+
+        #[method(setAttributedStringValue:)]
+        fn set_attributed_string_value(&self, value: *mut AnyObject) {
+            let _: () = unsafe { msg_send![super(self), setAttributedStringValue: value] };
+            self.text_changed();
+        }
+
+        #[method(setFont:)]
+        fn set_font(&self, font: *mut AnyObject) {
+            let _: () = unsafe { msg_send![super(self), setFont: font] };
+            self.text_changed();
+        }
+
+        #[method(setMaximumNumberOfLines:)]
+        fn set_maximum_number_of_lines(&self, lines: isize) {
+            let _: () = unsafe { msg_send![super(self), setMaximumNumberOfLines: lines] };
+            self.text_changed();
+        }
     }
 );
+
+pub struct LabelIvars {
+    /// The text's widest unbreakable run in points
+    /// (`backend_apple_core::word_overflow`), `None` until measured after
+    /// the text, its font or its line limit changes.
+    widest_run: StdCell<Option<CGFloat>>,
+    /// The frame layout last gave the label, before [`IdealystLabel::place`]
+    /// widens it for a word that overflows; `None` until layout places it.
+    box_frame: StdCell<Option<CGRect>>,
+}
 
 impl IdealystLabel {
     /// Create a hit-transparent display label configured like
@@ -1758,8 +1800,11 @@ impl IdealystLabel {
     /// wrap config + font/color styling on top, exactly as it did for the
     /// stock label.
     pub(crate) fn label_with_string(mtm: MainThreadMarker, s: &NSString) -> Retained<NSTextField> {
-        let this: Retained<Self> =
-            unsafe { msg_send_id![mtm.alloc::<Self>(), initWithFrame: CGRect::default()] };
+        let this = mtm.alloc::<Self>().set_ivars(LabelIvars {
+            widest_run: StdCell::new(None),
+            box_frame: StdCell::new(None),
+        });
+        let this: Retained<Self> = unsafe { msg_send_id![super(this), initWithFrame: CGRect::default()] };
         // Swap in an `IdealystLabelCell` so author `padding_*` on a `text()`
         // node insets the drawn glyphs (see that type). Must happen BEFORE the
         // configuration below so `setStringValue:` etc. land on the new cell.
@@ -1779,6 +1824,84 @@ impl IdealystLabel {
         // IdealystLabel IS-A NSTextField; expose it as the super type the rest
         // of the backend (measure_fn, MacosNode::Label) already speaks.
         Retained::into_super(this)
+    }
+
+    /// The widest unbreakable run of `label`'s text, or 0 for a label with
+    /// a line limit (that one truncates in its box, as web clips it) or a
+    /// field that is not an `IdealystLabel`. The measure fits the text at
+    /// least this wide, so a word too long for its line stays whole.
+    pub(crate) fn widest_run_of(label: &NSTextField) -> CGFloat {
+        let ours: bool = unsafe { msg_send![label, isKindOfClass: Self::class()] };
+        if !ours {
+            return 0.0;
+        }
+        // SAFETY: checked above.
+        let this = unsafe { &*(label as *const NSTextField as *const Self) };
+        this.widest_run_if_wrapping()
+    }
+
+    fn widest_run_if_wrapping(&self) -> CGFloat {
+        let lines: isize = unsafe { msg_send![self, maximumNumberOfLines] };
+        if lines != 0 {
+            return 0.0;
+        }
+        if let Some(w) = self.ivars().widest_run.get() {
+            return w;
+        }
+        let text: Option<Retained<objc2_foundation::NSAttributedString>> =
+            unsafe { msg_send_id![self, attributedStringValue] };
+        let w = text.map_or(0.0, |t| {
+            use backend_apple_core::word_overflow::{widest_line_width, widest_unbreakable_width};
+            let widest = widest_unbreakable_width(&t);
+            if widest == 0.0 {
+                return 0.0;
+            }
+            // The cell sets its text inside a line-fragment padding, so a
+            // run needs its own width plus that padding to fit a line. The
+            // padding is the cell's one-line width less the text's.
+            let unbounded = CGRect { origin: CGPoint { x: 0.0, y: 0.0 }, size: CGSize { width: 10_000.0, height: 10_000.0 } };
+            let cell: *mut AnyObject = unsafe { msg_send![self, cell] };
+            let one_line: CGSize = unsafe { msg_send![cell, cellSizeForBounds: unbounded] };
+            (widest + (one_line.width - widest_line_width(&t)).max(0.0)).ceil()
+        });
+        self.ivars().widest_run.set(Some(w));
+        w
+    }
+
+    fn text_changed(&self) {
+        self.ivars().widest_run.set(None);
+        self.place();
+    }
+
+    /// Set the label's real frame from layout's box: the box itself, or,
+    /// when a word is wider than the box's content width, the box widened
+    /// to that word at its end edge (right, or left in a right-to-left
+    /// layout). The word draws whole and overflows, as on web.
+    ///
+    /// Not drawn past the frame instead: an `NSView` draws clipped to its
+    /// bounds. A background on such a label covers the widened box, where
+    /// web's covers the box alone.
+    fn place(&self) {
+        let Some(mut frame) = self.ivars().box_frame.get() else { return };
+        let cell: *mut AnyObject = unsafe { msg_send![self, cell] };
+        let insets = if cell.is_null() {
+            LabelInsets::default()
+        } else {
+            let is_label_cell: bool = unsafe { msg_send![cell, isKindOfClass: IdealystLabelCell::class()] };
+            // SAFETY: checked to be an `IdealystLabelCell`.
+            if is_label_cell { unsafe { &*(cell as *const IdealystLabelCell) }.ivars().insets.get() } else { LabelInsets::default() }
+        };
+        let content = (frame.size.width - insets.left - insets.right).max(0.0);
+        let widest = self.widest_run_if_wrapping();
+        let extra = (backend_apple_core::word_overflow::layout_width(content, widest, false) - content).max(0.0);
+        if extra > 0.0 {
+            frame.size.width += extra;
+            let direction: isize = unsafe { msg_send![self, userInterfaceLayoutDirection] };
+            if direction == 1 {
+                frame.origin.x -= extra;
+            }
+        }
+        let _: () = unsafe { msg_send![super(self), setFrame: frame] };
     }
 }
 

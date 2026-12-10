@@ -27,7 +27,8 @@ use std::rc::Rc;
 use objc2::encode::{Encode, Encoding};
 use objc2::rc::Retained;
 use objc2::{declare_class, msg_send, msg_send_id, mutability, ClassType, DeclaredClass};
-use objc2_foundation::{CGFloat, CGPoint, CGRect, CGSize, MainThreadMarker, NSObject, NSString};
+use backend_apple_core::word_overflow;
+use objc2_foundation::{CGFloat, CGPoint, CGRect, CGSize, MainThreadMarker, NSAttributedString, NSObject, NSString};
 use objc2_ui_kit::{UIColor, UILabel, UITextField, UITextView, UIView};
 
 /// Per-side text inset, in points. Layout matches `UIEdgeInsets`
@@ -52,6 +53,17 @@ unsafe impl Encode for TextInsets {
 
 pub(crate) struct LabelIvars {
     insets: Cell<TextInsets>,
+    /// The text's widest unbreakable run in points
+    /// (`backend_apple_core::word_overflow`), `None` until measured after
+    /// the text, its font or its line limit changes.
+    widest_run: Cell<Option<CGFloat>>,
+    /// The box layout last gave the label (`setBounds:` / `setCenter:`),
+    /// before [`IdealystLabel::place`] widens it for a word that overflows.
+    box_bounds: Cell<CGRect>,
+    box_center: Cell<CGPoint>,
+    /// Layout has placed the label at least once: before that there is no
+    /// box to widen.
+    placed: Cell<bool>,
 }
 
 declare_class!(
@@ -96,18 +108,64 @@ declare_class!(
         /// glyphs — otherwise text would wrap as if the padding
         /// didn't exist, then get clipped when drawn into the inset
         /// rect.
+        ///
+        /// A word wider than the width offered keeps its line: the text is
+        /// fitted at least as wide as its widest word, and that width is
+        /// what the label reports, past the space it was offered (see
+        /// [`IdealystLabel::place`]).
         #[method(sizeThatFits:)]
         fn size_that_fits(&self, size: CGSize) -> CGSize {
             let insets = self.ivars().insets.get();
+            let widest = self.widest_run_if_wrapping();
             let avail = CGSize {
-                width: (size.width - insets.left - insets.right).max(0.0),
+                width: word_overflow::layout_width((size.width - insets.left - insets.right).max(0.0), widest, false),
                 height: (size.height - insets.top - insets.bottom).max(0.0),
             };
             let inner: CGSize = unsafe { msg_send![super(self), sizeThatFits: avail] };
             CGSize {
-                width: inner.width + insets.left + insets.right,
+                width: inner.width.max(widest) + insets.left + insets.right,
                 height: inner.height + insets.top + insets.bottom,
             }
+        }
+
+        /// Layout's box for the label. The label keeps it, and is drawn
+        /// wider when a word overflows it ([`IdealystLabel::place`]).
+        #[method(setBounds:)]
+        fn set_bounds(&self, bounds: CGRect) {
+            self.ivars().box_bounds.set(bounds);
+            self.ivars().placed.set(true);
+            self.place();
+        }
+
+        #[method(setCenter:)]
+        fn set_center(&self, center: CGPoint) {
+            self.ivars().box_center.set(center);
+            self.ivars().placed.set(true);
+            self.place();
+        }
+
+        #[method(setText:)]
+        fn set_text(&self, text: *mut NSObject) {
+            let _: () = unsafe { msg_send![super(self), setText: text] };
+            self.text_changed();
+        }
+
+        #[method(setAttributedText:)]
+        fn set_attributed_text(&self, text: *mut NSObject) {
+            let _: () = unsafe { msg_send![super(self), setAttributedText: text] };
+            self.text_changed();
+        }
+
+        #[method(setFont:)]
+        fn set_font(&self, font: *mut NSObject) {
+            let _: () = unsafe { msg_send![super(self), setFont: font] };
+            self.text_changed();
+        }
+
+        #[method(setNumberOfLines:)]
+        fn set_number_of_lines(&self, lines: isize) {
+            let _: () = unsafe { msg_send![super(self), setNumberOfLines: lines] };
+            self.text_changed();
         }
 
         /// `intrinsicContentSize` is the autolayout entry point for
@@ -143,6 +201,10 @@ impl IdealystLabel {
         let this = mtm.alloc::<Self>();
         let this = this.set_ivars(LabelIvars {
             insets: Cell::new(TextInsets::default()),
+            widest_run: Cell::new(None),
+            box_bounds: Cell::new(CGRect::ZERO),
+            box_center: Cell::new(CGPoint::ZERO),
+            placed: Cell::new(false),
         });
         let label: Retained<Self> = unsafe { msg_send_id![super(this), init] };
         // Break lines as the web, Android and a `UITextView` do. A
@@ -156,6 +218,57 @@ impl IdealystLabel {
         label
     }
 
+    /// The widest unbreakable run of the text, or 0 for a label with a
+    /// line limit: that one truncates in its box, as web clips it.
+    fn widest_run_if_wrapping(&self) -> CGFloat {
+        let lines: isize = unsafe { msg_send![self, numberOfLines] };
+        if lines != 0 {
+            return 0.0;
+        }
+        if let Some(w) = self.ivars().widest_run.get() {
+            return w;
+        }
+        let text: Option<Retained<NSAttributedString>> = unsafe { msg_send_id![self, attributedText] };
+        let w = text.map_or(0.0, |t| word_overflow::widest_unbreakable_width(&t));
+        self.ivars().widest_run.set(Some(w));
+        w
+    }
+
+    fn text_changed(&self) {
+        self.ivars().widest_run.set(None);
+        if self.ivars().placed.get() {
+            self.place();
+        }
+    }
+
+    /// Set the label's real bounds and center from layout's box: the box
+    /// itself, or, when a word is wider than the box's content width, the
+    /// box widened to that word at its end edge (right, or left in a
+    /// right-to-left layout), the rest of the box where layout put it. The
+    /// word draws whole and overflows, as on web.
+    ///
+    /// Not drawn past the bounds instead: a `UILabel` paints into a backing
+    /// store the size of its bounds, so text outside them is cut. A
+    /// background on such a label covers the widened box, where web's
+    /// covers the box alone.
+    fn place(&self) {
+        let ivars = self.ivars();
+        let mut bounds = ivars.box_bounds.get();
+        let mut center = ivars.box_center.get();
+        let insets = ivars.insets.get();
+        let content = (bounds.size.width - insets.left - insets.right).max(0.0);
+        let extra = (word_overflow::layout_width(content, self.widest_run_if_wrapping(), false) - content).max(0.0);
+        if extra > 0.0 {
+            bounds.size.width += extra;
+            let direction: isize = unsafe { msg_send![self, effectiveUserInterfaceLayoutDirection] };
+            let end = if direction == 1 { -1.0 } else { 1.0 };
+            center.x += end * extra / 2.0;
+        }
+        unsafe {
+            let _: () = msg_send![super(self), setBounds: bounds];
+            let _: () = msg_send![super(self), setCenter: center];
+        }
+    }
 }
 
 // =========================================================================

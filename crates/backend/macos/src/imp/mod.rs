@@ -3837,17 +3837,27 @@ impl MacosBackend {
                 // `cellSizeForBounds:` returns the natural wrapped height. A
                 // bounded height here clipped Taffy's min-content height probe
                 // to ~0, which let flex shrink every paragraph to a sliver.
+                //
+                // A word wider than the width offered keeps its line: the
+                // text is fitted at least as wide as its widest word, and
+                // that width is reported, past the space offered (the label
+                // widens its frame to it, `IdealystLabel::place`).
+                let widest = crate::imp::view::IdealystLabel::widest_run_of(&label_for_measure);
                 let bounds = CGRect {
                     origin: objc2_foundation::CGPoint { x: 0.0, y: 0.0 },
                     size: CGSize {
-                        width: if avail_w.is_finite() { avail_w as f64 } else { 10_000.0 },
+                        width: if avail_w.is_finite() {
+                            backend_apple_core::word_overflow::layout_width(avail_w as f64, widest, false)
+                        } else {
+                            10_000.0
+                        },
                         height: 10_000.0,
                     },
                 };
                 let cell: *mut NSObject = unsafe { msg_send![&label_for_measure, cell] };
                 let fitted: CGSize = unsafe { msg_send![cell, cellSizeForBounds: bounds] };
                 runtime_layout::Size {
-                    width: (fitted.width as f32).ceil(),
+                    width: (fitted.width.max(widest) as f32).ceil(),
                     height: (fitted.height as f32).ceil(),
                 }
             }),

@@ -65,6 +65,13 @@ pub enum TextSourceProp {
 }
 
 /// The `text` primitive.
+///
+/// Lines break where Unicode line breaking allows (spaces, after a hyphen,
+/// between CJK ideographs) and nowhere else, on every backend: a word wider
+/// than the box stays whole and overflows its end edge, as CSS's default
+/// `overflow-wrap: normal` does on web. A text with `max_lines` truncates in
+/// its box instead. Whether an overflow shows past the parent is the
+/// parent's `overflow`, as for any overhang.
 pub struct TextPrim {
     /// Robot/automation anchor (`test_id = …`). Always present so the
     /// builder setter compiles in every build; read only by the

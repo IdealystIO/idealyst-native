@@ -17,6 +17,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.TextView
+import java.text.BreakIterator
 import java.util.WeakHashMap
 import kotlin.math.ceil
 
@@ -42,6 +43,13 @@ import kotlin.math.ceil
  *    plus padding, the paragraph capped at [setMaxLines].
  *  - [onDraw] follows `TextView.onDraw`: clipped to the padding box (grown
  *    by the shadow), offset vertically by the gravity.
+ *
+ * One difference from `TextView`, on purpose: a word too long for its line
+ * stays whole and overflows the box's end edge, as on web (CSS
+ * `overflow-wrap: normal`), iOS and macOS, where `StaticLayout` would split
+ * it between characters ("ACTIV" / "E" in a narrow table header). The
+ * paragraph is laid out at least as wide as its widest unbreakable run
+ * ([widestRun]), and [layout] widens the view to that width.
  *  - The backend's `TextView` setup is the default: no font padding, line
  *    spacing 1.0, no minimum height, gravity `CENTER_VERTICAL | START`.
  *
@@ -75,6 +83,9 @@ class RustLabel(context: Context) : View(context) {
     private val layouts = ArrayList<Pair<Int, Layout>>(LAYOUT_CACHE)
     /** The unwrapped width of [text] in px, or -1 until measured. */
     private var desiredWidth = -1
+    /** The widest run of [text] no line may break, in px, or -1 until
+     *  measured. */
+    private var widestRunPx = -1
 
     init {
         defaults = Defaults.of(context)
@@ -206,6 +217,7 @@ class RustLabel(context: Context) : View(context) {
         layout = null
         layouts.clear()
         desiredWidth = -1
+        widestRunPx = -1
         requestLayout()
         invalidate()
     }
@@ -258,9 +270,68 @@ class RustLabel(context: Context) : View(context) {
         return desiredWidth
     }
 
-    /** The layout at content width [width], built once per width. */
+    /**
+     * The width of the widest run of [text] that no line may break, in px:
+     * the text between two line-break opportunities (spaces, after a
+     * hyphen, between CJK ideographs, as `BreakIterator.getLineInstance`
+     * finds them), without the space that ends it. Not a split on
+     * whitespace: a Chinese sentence has none, and would never wrap.
+     *
+     * 0 for a label with a line limit: that one truncates in its box, where
+     * web clips it too.
+     */
+    private fun widestRun(): Int {
+        if (maxLines != Int.MAX_VALUE || ellipsize != null) return 0
+        if (widestRunPx < 0) widestRunPx = measureWidestRun()
+        return widestRunPx
+    }
+
+    private fun measureWidestRun(): Int {
+        if (text.isEmpty()) return 0
+        val breaks = BreakIterator.getLineInstance()
+        breaks.setText(text.toString())
+        var widest = 0f
+        var start = breaks.first()
+        var end = breaks.next()
+        while (end != BreakIterator.DONE) {
+            var last = end
+            while (last > start && isBreakingSpace(text[last - 1])) last--
+            if (last > start) widest = maxOf(widest, Layout.getDesiredWidth(text, start, last, paint))
+            start = end
+            end = breaks.next()
+        }
+        return ceil(widest).toInt()
+    }
+
+    /** A space a line may break after; a no-break space joins its words. */
+    private fun isBreakingSpace(c: Char): Boolean =
+        Character.isWhitespace(c) && c != '\u00A0' && c != '\u2007' && c != '\u202F'
+
+    /** How far the widest run reaches past a box [boxWidth] px wide. */
+    private fun overflowPast(boxWidth: Int): Int =
+        maxOf(0, widestRun() - (boxWidth - paddingLeft - paddingRight))
+
+    /**
+     * Layout's box, widened at its end edge (right, or left for
+     * right-to-left text) when a word is wider than it: the word draws
+     * whole and overflows, as on web. Not drawn past the bounds instead:
+     * the parent clips a child to the child's bounds unless the author
+     * declares `overflow: visible` on it. A background on such a label
+     * covers the widened box, where web's covers the box alone.
+     */
+    override fun layout(l: Int, t: Int, r: Int, b: Int) {
+        val extra = overflowPast(r - l)
+        when {
+            extra == 0 -> super.layout(l, t, r, b)
+            isRtl() -> super.layout(l - extra, t, r, b)
+            else -> super.layout(l, t, r + extra, b)
+        }
+    }
+
+    /** The layout at content width [width] (at least the widest run, so no
+     *  word breaks), built once per width. */
     private fun layoutFor(width: Int): Layout {
-        val w = maxOf(width, 0)
+        val w = maxOf(width, widestRun(), 0)
         for (i in layouts.indices) {
             if (layouts[i].first == w) {
                 layout = layouts[i].second
@@ -320,7 +391,8 @@ class RustLabel(context: Context) : View(context) {
             wSize
         } else {
             val w = maxOf(desiredWidth() + padH, suggestedMinimumWidth)
-            if (wMode == MeasureSpec.AT_MOST) minOf(w, wSize) else w
+            // A word wider than the space offered is reported whole, past it.
+            maxOf(if (wMode == MeasureSpec.AT_MOST) minOf(w, wSize) else w, widestRun() + padH)
         }
         width = maxOf(width, 0)
         val l = layoutFor(width - padH)

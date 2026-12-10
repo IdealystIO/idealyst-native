@@ -134,6 +134,13 @@ raw-window-handle = "0.6"
 name = "text_align"
 harness = false
 
+# Real-AppKit test of a word wider than its label's box (`src/imp/view.rs`
+# `IdealystLabel::place`): it stays one line and draws past the box, read
+# from a rendered bitmap. Main-thread only, like `text_align`; no window.
+[[test]]
+name = "word_overflow"
+harness = false
+
 # Real-AppKit test of the placeholder ink (`src/imp/view.rs`): an empty
 # input's and text area's placeholder drawn into a bitmap, across a secure
 # swap and back to AppKit's own. Main-thread only, like `text_align`.
