@@ -1,0 +1,26 @@
+[package]
+name = "site"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The new idealyst.io: what the framework is, how it runs on each platform, and where to start. Built with idealyst's primitives only, so it shows the framework without any component kit."
+# Not published to the idealyst registry: the site is workspace-internal.
+publish = false
+
+[lib]
+crate-type = ["rlib"]
+
+[features]
+sidecar = ["dep:dev-server"]
+# Turned on by the CLI's SSR/SSG wrapper (`idealyst build --ssg`).
+ssr = []
+
+[dependencies]
+idealyst = { workspace = true }
+dev-server = { workspace = true, optional = true }
+
+[package.metadata.idealyst.app]
+name      = "idealyst"
+bundle_id = "io.idealyst.site"
+version   = "0.0.1"
+targets   = ["web"]

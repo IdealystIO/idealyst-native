@@ -441,6 +441,7 @@ members = [
     "websites/idea-ui-docs-branded",
     "websites/tutorial",
     "websites/website",
+    "websites/site",
 
     # Curated example apps. `welcome` is load-bearing: `idealyst new`
     # embeds its sources verbatim (cli/src/cmd/scaffold_template.rs).
