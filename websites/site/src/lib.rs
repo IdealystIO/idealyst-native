@@ -39,7 +39,9 @@ pub fn app() -> Element {
             let nav = inject::<SwapNav>().expect("SwapNav is provided to the layout");
             let active_route = nav.active_route.read_only();
             // A newly opened page starts at its top, as a page load would;
-            // the scroll view is shared by every page.
+            // the scroll view is shared by every page. Workaround for
+            // LumiTask #2852 (navigators don't reset or restore an
+            // enclosing scroll view); remove it when that lands.
             let scroller: Ref<ScrollViewHandle> = Ref::new();
             on_defer(active_route, move |_, _| {
                 if let Some(handle) = scroller.get() {
