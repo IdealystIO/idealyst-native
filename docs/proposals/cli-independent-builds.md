@@ -1,8 +1,8 @@
 # Proposal: building idealyst apps without the CLI
 
-> **Status:** proposed on 2026-12-10 (LumiTask #2865). Nicho answered
-> questions 1, 2, 5 and 6 on 2026-12-10 (recorded under "Decisions");
-> 3 and 4 are still open. Nothing is built.
+> **Status:** approved on 2026-12-10 (LumiTask #2865). Nicho answered
+> every question that day (recorded under "Decisions"); the slices are
+> ready to start. Nothing is built.
 
 Nicho, 2026-12-10: "to some extent I want to be able to build idealyst
 apps without 100% needing the CLI". This document maps, for each target,
@@ -85,7 +85,7 @@ the Lambda bootstrap (`server_aws::run()`).
 | Target | `cargo build` + run by hand today | What blocks it | Fix | Effort |
 |---|---|---|---|---|
 | Web (CSR) | Builds; does not load | Post-link glue pass (`wasm-carve`) has no standalone tool | Packaging tool `web` step | M |
-| Web SSR | Yes, hand-written `bin` | Only docs; server is tiny_http | Template; axum adapter (Q4) | S / M |
+| Web SSR | Yes, hand-written `bin` | Only docs; server is tiny_http | Template; axum adapter (decision 4) | M |
 | Web SSG | Yes, ~25 lines | Bundle-hash lookup, loop in generated code | `backend_ssr::export_site` | S |
 | Premint (web, SSR, SSG) | No, **not even with the CLI** on a registry pin | `premint-dump` is `publish = false` | Publish it; `premint_dump::run` | M |
 | macOS AppKit | Runs with `cargo run`; images missing | No facade arm; Apple assets read only the bundle dir | Facade arm, cwd asset fallback; bundle step in tool | S / M |
@@ -186,7 +186,7 @@ in generated code.
 ExportOptions { bundle, extra_head, premint_css })`, which the generated
 wrapper then calls too; a documented `src/bin/ssr.rs`; the rule "build
 the client with `idealyst/hydrate`, find it with `resolve_bundle_module`".
-Optionally an axum adapter (Q4). SSG does not pump lazy screens, so a
+And an axum adapter for production (decision 4). SSG does not pump lazy screens, so a
 route reachable only inside a lazy screen is not exported; the doc
 should say so.
 
@@ -284,7 +284,7 @@ build --ios` produces only the `.a`, and hard-codes `gpu: false`.
   exports, not `main`, and a crate type cannot vary by target. The
   packaging tool's `xcode` step generates the small crate that holds it
   under `target/`, as the CLI does today, so the app stays one crate
-  (Q3).
+  (decision 3).
 - A documented Xcode project template: the Swift host with its
   `applyFullscreen:` / `applyPointerLock:` contract, a Run Script phase
   that runs `cargo build --target …`, the weak-link flags.
@@ -347,7 +347,7 @@ runs with `cargo run`, assets resolve through the cwd fallback and fonts
 are embedded. The CLI does no packaging at all for Linux (no `.desktop`
 file, icon, AppImage or deb). **Needs** a `gtk` facade arm. **Effort:
 S.** Packaging is a separate decision that is the same for the CLI and
-plain cargo (Q6).
+plain cargo (decision 6).
 
 ### Windows
 
@@ -394,7 +394,7 @@ dead-strip trap cannot be hit. **Effort: S.**
 idealyst_stream_guest`, then import checks, `requires` extraction,
 metadata stamping and Ed25519 signing) is a release step for `idealyst
 ota`, not an app build. A CLI-free path would be another step on the
-packaging tool. **Effort: M**; not proposed unless wanted (Q6).
+packaging tool. **Effort: M**; out of the first slices (decision 6).
 
 ### Sim (wgpu phone / tablet / TV preview)
 
@@ -426,7 +426,7 @@ watching, serving beyond a static preview, Robot, catalog or hot reload:
 | `premint` | the app manifest | `premint.css` (via `premint_dump::run`) |
 
 The CLI then calls the same library, so there is one implementation and
-the CLI keeps only what is dev-only. This is the main decision (Q1).
+the CLI keeps only what is dev-only. Nicho chose this shape (decision 1).
 
 ## Found along the way
 
@@ -463,11 +463,13 @@ onto the same code path.
    with plain `cargo run` (macOS and Linux locally, Windows as a
    cross-compile check while Windows tests are on hold); a unit test for
    the Apple asset resolver's fallback.
-2. **Server, Lambda, SSR, SSG docs and `export_site`.**
-   `backend_ssr::export_site`, the `src/bin/ssr.rs` template, the Lambda
-   and server docs led by the hand-written bin. **Proof:** an SSG test
-   that exports an example and checks each route's `index.html` against
-   the CLI's export.
+2. **Server, Lambda, SSR, SSG docs, `export_site` and the axum adapter.**
+   `backend_ssr::export_site`, the `src/bin/ssr.rs` template, an axum
+   adapter that serves SSR beside `server::router()`, the Lambda and
+   server docs led by the hand-written bin. **Proof:** an SSG test that
+   exports an example and checks each route's `index.html` against the
+   CLI's export; a test that one axum app answers a page route with
+   server-rendered HTML and a server-function route with its result.
 3. **The packaging tool, `web` step.** Library entry points that take a
    `.wasm`, the binary, the `runner` recipe. **Proof:** an example built
    with `cargo build` + the tool and loaded in the headless browser,
@@ -501,16 +503,10 @@ manager session:
 2. **CLI drops its native wrappers as the facade covers each target:**
    "If this is feasible, great." Feasibility is checked per target as
    each slice lands; iOS and Android keep a generated shim (see Q3).
-5. **Order:** "Ok." Slices 1–4, then 5, then iOS, then Android.
-6. **Out of scope for now:** "Sure for now, once we have a paradigm all
-   platforms should conform though." Linux packaging, remote component
-   bundles and the sim preview stay out of the first slices, and join
-   once the paradigm is set: each gets the same shape (an `idealyst::boot`
-   entry, a packaging-tool step, the CLI calling that step).
-
-## Open questions for Nicho
-
-3. **iOS entry: where do the C exports live?** Nicho asked whether the
+3. **iOS entry:** "yes" to the revised recommendation below: the
+   packaging tool's `xcode` step generates the shim under `target/`, so
+   the app stays one crate. Android's `cdylib` takes the same answer.
+   The question and its reasoning, as asked: Nicho asked whether the
    shim crate is a replacement for the CLI or required even with it, and
    said "I like that I can have one crate that runs everywhere."
 
@@ -518,7 +514,7 @@ manager session:
    `target/idealyst/<app>/ios/` and the author never sees it. The shim
    question is only about the hand-built Xcode path.
 
-   *Recommendation (revised):* the packaging tool's `xcode` step
+   *Recommendation (revised, accepted):* the packaging tool's `xcode` step
    generates the shim under `target/`, the way the CLI does, so the
    author owns one crate on every path. This is feasible with code that
    exists: `build_ios::generate_wrapper` writes the same crate today, and
@@ -540,8 +536,12 @@ manager session:
    `idealyst::ios_entry!` line in the app's `lib.rs`. That still keeps one
    crate and one graph, but puts a platform line in `lib.rs`. Android's
    `cdylib` has the same choice and takes the same answer.
-4. **SSR in production: add an axum adapter?** `backend_ssr::serve` is
-   tiny_http and documented as preview-only, so a production SSR app that
-   also serves server functions hand-glues the two today, CLI or not.
-   *Recommendation:* yes, as part of slice 2; it closes a gap that exists
-   regardless of the CLI.
+4. **SSR in production:** "Yes": slice 2 adds an axum adapter, so a
+   production app serves SSR and its server functions from one process.
+   `backend_ssr::serve` is tiny_http and documented as preview-only.
+5. **Order:** "Ok." Slices 1–4, then 5, then iOS, then Android.
+6. **Out of scope for now:** "Sure for now, once we have a paradigm all
+   platforms should conform though." Linux packaging, remote component
+   bundles and the sim preview stay out of the first slices, and join
+   once the paradigm is set: each gets the same shape (an `idealyst::boot`
+   entry, a packaging-tool step, the CLI calling that step).
