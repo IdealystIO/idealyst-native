@@ -776,6 +776,24 @@ impl WgpuBackend {
         node
     }
 
+    /// Store a user edit in a text input or text area before it is
+    /// reported through `on_change`. The field owns its text, as a native
+    /// widget does: an uncontrolled field (nothing pushes a value back)
+    /// keeps what was typed, and a controlled one is overwritten by the
+    /// value the framework pushes back through `update_*_value`.
+    pub(crate) fn store_text_edit(&mut self, node: &WgpuNode, value: &str) {
+        let is_input = match &node.borrow().kind {
+            NodeKind::TextInput { .. } => true,
+            NodeKind::TextArea { .. } => false,
+            _ => return,
+        };
+        if is_input {
+            self.update_text_input_value_impl(node, value);
+        } else {
+            self.update_text_area_value_impl(node, value);
+        }
+    }
+
     pub(crate) fn update_text_area_value_impl(&mut self, node: &WgpuNode, value: &str) {
         let layout = node.borrow().layout;
         let visible = {

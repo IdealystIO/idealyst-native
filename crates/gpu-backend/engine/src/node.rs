@@ -296,11 +296,12 @@ pub enum NodeKind {
         label: String,
         on_click: Rc<dyn Fn()>,
     },
-    /// Editable single-line text input. The framework owns the
-    /// authoritative value via a `Signal<String>`; the backend
-    /// fires `on_change` on each native edit and the framework
-    /// pushes value updates back through `update_text_input_value`.
-    /// `placeholder` is shown when `value` is empty.
+    /// Editable single-line text input. The field owns its text, as a
+    /// native widget does: each edit is stored in `value`
+    /// (`WgpuBackend::store_text_edit`), then reported through
+    /// `on_change`. A controlled field's framework pushes its value back
+    /// through `update_text_input_value`; an uncontrolled one keeps the
+    /// edit. `placeholder` is shown when `value` is empty.
     TextInput {
         value: String,
         placeholder: Option<String>,

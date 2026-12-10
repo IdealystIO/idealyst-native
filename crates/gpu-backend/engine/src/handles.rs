@@ -139,10 +139,15 @@ impl runtime_shared::primitives::text_input::TextInputOps for WgpuTextInputOps {
     fn insert_text(&self, node: &dyn Any, text: &str) {
         let Some(n) = node.downcast_ref::<WgpuNode>() else { return };
         let edit = match &n.borrow().kind {
-            crate::node::NodeKind::TextInput { value, on_change, .. } => Some((format!("{value}{text}"), on_change.clone())),
+            crate::node::NodeKind::TextInput { value, on_change, .. }
+            | crate::node::NodeKind::TextArea { value, on_change, .. } => {
+                Some((format!("{value}{text}"), on_change.clone()))
+            }
             _ => None,
         };
         if let Some((value, on_change)) = edit {
+            // The field keeps the edit, as a typed key's does (`Host::key`).
+            with_backend(|b| b.store_text_edit(n, &value));
             on_change(value);
         }
     }

@@ -2392,6 +2392,10 @@ impl Host {
         };
 
         if let Some(v) = new_value {
+            // Stored before it is reported, and with the backend released:
+            // a controlled field's `on_change` pushes its value straight back
+            // through `update_text_input_value`.
+            self.backend.borrow_mut().store_text_edit(&node, &v);
             on_change(v);
             true
         } else {
@@ -4574,6 +4578,72 @@ mod tests {
         assert!(host.focused_input().is_some(), "re-enabled field takes focus");
         host.key(&char_key("a"));
         assert_eq!(edits.borrow().as_slice(), &["a".to_string()]);
+    }
+
+    /// The text a field's shaped buffer holds: what the renderer draws.
+    fn drawn_text(host: &Host, input: &WgpuNode) -> String {
+        let layout = input.borrow().layout;
+        let b = host.backend().borrow();
+        let text = b.text.borrow();
+        let entry = text.buffers.get(&layout).expect("the field has a text buffer");
+        entry.buffer.layout_runs().map(|run| run.text.to_string()).collect()
+    }
+
+    /// Bug (#940): an uncontrolled `text_input` (no `value`, an
+    /// `on_change` that stores nothing) kept only the last key, "abc"
+    /// read back "c", and went on drawing its placeholder. The edit paths
+    /// reported `stored + key` to `on_change` but never stored it, so a
+    /// field nobody pushed a value back into stayed empty. A native
+    /// widget owns its text; the GPU field now does too.
+    #[test]
+    fn regression_wgpu_uncontrolled_text_input_keeps_only_the_last_key() {
+        let mut host = Host::new(Rc::new(TestPainter), ColorScheme::Light);
+        let input = {
+            let backend = host.backend().clone();
+            let mut b = backend.borrow_mut();
+            let input = b.create_text_input_impl(
+                "",
+                Some("Name"),
+                Rc::new(|_: String| {}),
+                None,
+                None,
+                false,
+                &Default::default(),
+            );
+            b.finish_impl(input.clone());
+            input
+        };
+        force_layout(host.backend(), &input, 100.0, 100.0);
+        host.set_viewport(400.0, 800.0);
+        assert_eq!(drawn_text(&host, &input), "Name", "the empty field draws its placeholder");
+
+        host.pointer_down(primary_press((50.0, 50.0)));
+        host.pointer_up(primary_press((50.0, 50.0)));
+        for c in ["a", "b", "c"] {
+            host.key(&char_key(c));
+        }
+        let value = match &input.borrow().kind {
+            NodeKind::TextInput { value, .. } => value.clone(),
+            _ => unreachable!(),
+        };
+        assert_eq!(value, "abc", "every key stays in the field");
+        assert_eq!(drawn_text(&host, &input), "abc", "the field draws what was typed, not its placeholder");
+
+        host.key(&KeyEvent { key: Key::Backspace, text: None, ..char_key("") });
+        assert_eq!(drawn_text(&host, &input), "ab", "Backspace edits the stored text");
+    }
+
+    /// Bug (#940), the handle path: `TextInputHandle::insert_text` on an
+    /// uncontrolled GPU field reported `stored + text` and stored nothing,
+    /// so two inserts left only the second one's text.
+    #[test]
+    fn regression_wgpu_insert_text_into_an_uncontrolled_field_keeps_every_insert() {
+        use runtime_shared::primitives::text_input::TextInputOps;
+        let (host, input, _edits) = host_with_text_input();
+        crate::backend_impl::install_global_self(Rc::downgrade(host.backend()));
+        crate::handles::WGPU_TEXT_INPUT_OPS.insert_text(&input, "ab");
+        crate::handles::WGPU_TEXT_INPUT_OPS.insert_text(&input, "c");
+        assert_eq!(drawn_text(&host, &input), "abc", "both inserts stay in the field");
     }
 
     /// Regression: a FOCUSED input that goes disabled kept focus on the

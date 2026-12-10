@@ -1685,6 +1685,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **An uncontrolled `text_input` keeps what is typed on the GPU backend** (`render-wgpu` patch).
+  A field with no `value` kept only the last key ("abc" read back "c") and went on drawing its
+  placeholder: typed keys and `TextInputHandle::insert_text` reported the edit to `on_change` but
+  never stored it. The field now stores each edit before reporting it, as a native widget does;
+  a controlled field is unchanged, since its pushed-back value overwrites the stored one.
+  `insert_text` now also edits a `text_area`.
+
 - **`keyboard_inset()` follows the system keyboard on the phone GPU shells** (`host-ios-gpu`
   patch, `host-android-gpu` patch). The shells reported the keyboard to the engine without
   scheduling a flush, so the staged `keyboard_inset()` write waited for whatever flushed next: on
