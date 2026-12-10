@@ -45,12 +45,17 @@ When Nicho believes something is running, check before agreeing.
 - **Hearing from workers in ade:** while you have workers running, keep
   `ade wait` running in the background (`run_in_background`). When it
   exits, read what it printed (each notice says which session and why),
-  act on it, then start it again. Filters: `--kinds turn,answer,message`,
-  `--from children`. Exit codes: 0 notices printed, 3 timed out
-  (`--timeout`), 1 this session ended. Run `ade wait --end` when you stop
-  listening, so ade doesn't flag the session as not listening. It
-  replaces polling and "check back later" loops for ade-hosted workers;
-  LumiTask notifications still come through `W watch` (below).
+  act on it, then start it again. Filters: `--kinds turn,answer,message,notice`,
+  `--from children`, and `--match source:lumitask` for LumiTask notices
+  alone. Exit codes: 0 notices printed, 3 timed out (`--timeout`), 1 this
+  session ended. Run `ade wait --end` when you stop listening, so ade
+  doesn't flag the session as not listening. It replaces polling and
+  "check back later" loops for ade-hosted workers.
+- **LumiTask notifications on the Mac come through ade too:** each
+  session's `lumitask-channel mcp` hands them to ade as notices, which
+  arrive at the next hook, through the channel, or by waking `ade wait`
+  (kind `notice`). The `W watch` loop below is only for where ade doesn't
+  run: cloud boxes, and devcontainer sessions without ade.
 - **LumiTask, `idealyst` workspace** (not `idealyst-2`):
   - **External Bugs (#19)** and **Feature Requests (#21)**: filed by
     every other project's bot. Group them by reporting project, and
@@ -88,7 +93,8 @@ claims a task listens for activity on it"). What they mean for a
 manager:
 
 - **You get a LumiTask session of your own** (`W start`) at the start,
-  like any claimer, and keep `W watch` running in the background.
+  like any claimer. On the Mac its notifications reach you through ade
+  (above); run `W watch` in the background only where ade doesn't run.
 - **Follow every item you hand to a worker** (`W follow`). The bot isn't
   told about a task one of its sessions follows, so once a worker
   claims an item, you hear about it only through your own follow.
