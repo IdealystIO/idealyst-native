@@ -143,6 +143,11 @@ pub const ACTIVITY_INDICATOR_LARGE_SIZE: f32 = 36.0;
 /// One full rotation of the spinner's leading dot. Matches the
 /// UIKit medium-size spinner — 12 ticks ≈ 1 Hz.
 pub const ACTIVITY_INDICATOR_SPIN_PERIOD_SEC: f32 = 1.0;
+/// How often a spinning activity indicator asks for a frame: 30 a
+/// second, 12° of turn each. Smoother than UIKit's own, which steps its
+/// 12 spokes about 12 times a second, and a quarter of the frames a
+/// 120 Hz display would otherwise draw for one small spinner.
+pub const ACTIVITY_INDICATOR_FRAME_MS: u32 = 33;
 
 /// Size an unsized `Image` lays out at until its `src` loads (then its
 /// natural size takes over) — and keeps if it fails, so the

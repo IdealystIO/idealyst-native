@@ -166,6 +166,10 @@ pub struct Host {
     /// `tick` to clear the label once the flash duration has
     /// elapsed.
     keyboard_pressed_at: std::cell::Cell<Option<Instant>>,
+    /// A redraw booked for a time-driven paint that changes nothing in
+    /// the tree (the caret's next blink, a spinner's next step), with
+    /// when it fires. See [`Self::book_frame`].
+    frame_wake: Option<(Instant, runtime_shared::scheduling::ScheduledTask)>,
 
     /// Live raw-touch interactions tracked by [`TouchId`]. Populated
     /// on `Began` when a `touch_handler` along the hit-test path
@@ -517,6 +521,7 @@ impl Host {
             system_keyboard_height: 0.0,
             keyboard_pressed_label: std::cell::Cell::new(None),
             keyboard_pressed_at: std::cell::Cell::new(None),
+            frame_wake: None,
             active_touches: HashMap::new(),
             observed_touches: HashMap::new(),
             header_hits: std::cell::RefCell::new(Vec::new()),
@@ -1022,21 +1027,46 @@ impl Host {
                 press_alive = true;
             }
         }
-        let caret_alive = self.focused_input().is_some();
-        // Any visible spinner needs the next frame to advance its
-        // rotation phase.
-        let spinner_alive = self.backend.borrow().active_spinner_count > 0;
+        // The caret and spinners change with the clock alone. They book
+        // the one frame they next need rather than keep every display
+        // refresh drawing: a blinking caret changes twice a second, a
+        // spinner steps at `ACTIVITY_INDICATOR_FRAME_MS`.
+        let caret_due = self.focused_input().is_some().then(|| crate::renderer::next_caret_flip(now));
+        let spinner_due = (self.backend.borrow().active_spinner_count > 0).then(|| {
+            now + Duration::from_millis(crate::node::ACTIVITY_INDICATOR_FRAME_MS as u64)
+        });
+        self.book_frame(now, caret_due.into_iter().chain(spinner_due).min());
         any_anim
             || any_image
             || any_presence
             || any_momentum
             || kb_alive
-            || caret_alive
-            || spinner_alive
             || press_alive
             || any_nav
             || any_drawer
             || any_avoider
+    }
+
+    /// Keep one redraw booked for `at` (or none). A booking still pending
+    /// at or before `at` stands: its frame books the next.
+    fn book_frame(&mut self, now: Instant, at: Option<Instant>) {
+        let Some(at) = at else {
+            self.frame_wake = None;
+            return;
+        };
+        if let Some((booked, _)) = &self.frame_wake {
+            if *booked > now && *booked <= at {
+                return;
+            }
+        }
+        let ms = at.saturating_duration_since(now).as_micros().div_ceil(1000);
+        let task = runtime_shared::scheduling::after_ms(ms.min(i32::MAX as u128) as i32, crate::scheduler::request_redraw);
+        self.frame_wake = Some((at, task));
+    }
+
+    /// When the next time-driven frame is booked for, if one is.
+    pub fn booked_frame(&self) -> Option<Instant> {
+        self.frame_wake.as_ref().map(|(at, _)| *at)
     }
 
     /// Re-shape the status-bar clock glyph against the current
@@ -4699,6 +4729,52 @@ mod tests {
         crate::handles::WGPU_TEXT_INPUT_OPS.insert_text(&input, "ab");
         crate::handles::WGPU_TEXT_INPUT_OPS.insert_text(&input, "c");
         assert_eq!(drawn_text(&host, &input), "abc", "both inserts stay in the field");
+    }
+
+    /// Regression for #2840: a focused text field kept `tick` reporting
+    /// "animating" every frame, so the window redrew at the display's
+    /// rate (120 frames a second on a ProMotion Mac) for a caret that
+    /// changes twice a second. It books its next blink instead.
+    #[test]
+    fn regression_focused_caret_redraws_every_display_frame() {
+        let (mut host, _input, _edits) = host_with_text_input();
+        host.pointer_down(primary_press((50.0, 50.0)));
+        assert!(host.focused_input().is_some());
+        host.tick();
+        // Settle the keyboard slide the focus started; only the caret
+        // is left wanting frames.
+        host.keyboard_anim = None;
+        let now = Instant::now();
+        assert!(!host.tick(), "a blinking caret alone keeps no frame loop running");
+        let booked = host.booked_frame().expect("the next blink is booked");
+        let half = Duration::from_secs_f32(crate::node::CARET_BLINK_PERIOD_SEC * 0.5);
+        assert!(booked > now && booked <= now + half + Duration::from_millis(1), "within half a blink");
+
+        // Focus leaves: nothing stays booked.
+        host.set_focused_input(None);
+        host.tick();
+        assert_eq!(host.booked_frame(), None);
+    }
+
+    /// Regression for #2840: a visible spinner kept `tick` reporting
+    /// "animating", redrawing the whole window every display refresh. It
+    /// books a step every `ACTIVITY_INDICATOR_FRAME_MS`.
+    #[test]
+    fn regression_spinner_redraws_every_display_frame() {
+        let mut host = Host::new(Rc::new(TestPainter), ColorScheme::Light);
+        let _spinner = host.backend().borrow_mut().create_activity_indicator_impl(
+            runtime_shared::primitives::activity_indicator::ActivityIndicatorSize::default(),
+            None,
+            &Default::default(),
+        );
+        let now = Instant::now();
+        assert!(!host.tick(), "a spinner alone keeps no frame loop running");
+        let booked = host.booked_frame().expect("the spinner's next step is booked");
+        let step = Duration::from_millis(crate::node::ACTIVITY_INDICATOR_FRAME_MS as u64);
+        assert!(booked >= now + step && booked <= Instant::now() + step);
+        // A second tick before that step keeps the one booking.
+        host.tick();
+        assert_eq!(host.booked_frame(), Some(booked));
     }
 
     /// Regression: a FOCUSED input that goes disabled kept focus on the

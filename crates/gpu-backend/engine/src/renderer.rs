@@ -3895,6 +3895,16 @@ fn caret_blink_visible(now: Instant) -> bool {
     phase < CARET_BLINK_PERIOD_SEC * 0.5
 }
 
+/// When the caret next turns on or off: the next half-period boundary
+/// of the blink after `now`.
+pub(crate) fn next_caret_flip(now: Instant) -> Instant {
+    let half = CARET_BLINK_PERIOD_SEC * 0.5;
+    let epoch = render_epoch(now);
+    let secs = now.duration_since(epoch).as_secs_f32();
+    let next = ((secs / half).floor() + 1.0) * half;
+    epoch + std::time::Duration::from_secs_f32(next)
+}
+
 /// Spinner rotation phase in `[0.0, 1.0)`. Shared epoch with the
 /// caret blink so the two stay in lockstep across the session.
 fn spinner_phase(now: Instant) -> f32 {
