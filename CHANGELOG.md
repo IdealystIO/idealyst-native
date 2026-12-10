@@ -4936,6 +4936,20 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **Keyframe loops run on the GPU host, at the frame rate they need** (`render-wgpu` minor,
+  `host-winit` example only; #2862). `ViewHandle::install_keyframe_animation` returned `false` on
+  the GPU backend, so a loop with no per-frame fallback (ade's status dot) never moved, and one with
+  a fallback (the indeterminate `Progress` sweep) drove an `AnimatedValue` every display frame. The
+  engine now runs the loop itself for opacity, translate, scale, rotation and z-index, with the
+  timing macOS and web use (each segment eased in and out, `autoreverse` plays forward then back,
+  a finite loop holds its last value). It draws one frame per step the value needs to look smooth:
+  the time its value takes, at its fastest, to move by a visible amount (0.05 of opacity, one
+  logical pixel, 1 % of scale, one degree). A loop that needs a step under 12 ms draws every display
+  frame. Measured focused on an M-series Mac with `cargo run -p host-winit --example idle_frames --
+  fade` (opacity 1 → 0.25 over 900 ms, autoreversed): 26 frames/s, against 55 for the same dot
+  driven by a `raf_loop` (`-- pulse`). Checks: render-wgpu's `keyframes` tests and
+  `host::tests::regression_slow_keyframe_fade_redraws_every_display_frame`.
+
 - **A GPU window launched in front draws its first frame** (`host-winit` patch; #2863). When the
   surface gives a frame no drawable (`Occluded`, `Timeout`, or a reconfigure), the frame stays owed:
   it is retried 50 ms later (a covered window after its 1 s period) and drawn at once when the

@@ -6,6 +6,9 @@
 //!   polling pump). Should draw no frames after the first.
 //! - `spinner`: one `activity_indicator`.
 //! - `pulse`: a 12 px dot whose opacity a `raf_loop` animates.
+//! - `fade`: the same dot as an endless keyframe loop
+//!   (`install_keyframe_animation`, opacity 1 → 0.25 over 900 ms,
+//!   autoreversed), which the host steps only as often as it needs.
 //! - `caret`: a focused text input, its caret blinking.
 //!
 //! Read the cost from outside: the process's `accumulatedGPUTime` in
@@ -16,6 +19,7 @@ use std::time::Instant;
 
 use host_winit::DeviceProfile;
 use render_wgpu::NativeSkin;
+use runtime_shared::animation::AnimProp;
 use runtime_shared::scheduling::{after_ms_detached, raf_loop};
 use runtime_shared::{Color, ColorScheme, Length, Platform, StyleRules, Tokenized};
 use runtime_vocabulary::{activity_indicator, text, text_input, view};
@@ -23,6 +27,16 @@ use runtime_world::signal;
 
 fn idle_pump() {
     after_ms_detached(250, idle_pump);
+}
+
+/// A 12 px blue dot.
+fn dot_style() -> StyleRules {
+    StyleRules {
+        width: Some(Tokenized::Literal(Length::Px(12.0))),
+        height: Some(Tokenized::Literal(Length::Px(12.0))),
+        background: Some(Tokenized::Literal(Color::from("#3380ff"))),
+        ..StyleRules::default()
+    }
 }
 
 fn main() {
@@ -47,14 +61,16 @@ fn main() {
                 });
                 std::mem::forget(anim);
                 root.child(view().style(move || StyleRules {
-                    width: Some(Tokenized::Literal(Length::Px(12.0))),
-                    height: Some(Tokenized::Literal(Length::Px(12.0))),
-                    background: Some(Tokenized::Literal(Color::from("#3380ff"))),
                     opacity: Some(Tokenized::Literal(opacity.get())),
-                    ..StyleRules::default()
+                    ..dot_style()
                 }))
                 .build()
             }
+            "fade" => root
+                .child(view().style(dot_style).on_handle(|h| {
+                    h.install_keyframe_animation(AnimProp::Opacity, &[(0.0, 1.0), (1.0, 0.25)], 900, true, true);
+                }))
+                .build(),
             "caret" => root.child(text_input().autofocus(true)).build(),
             _ => {
                 idle_pump();

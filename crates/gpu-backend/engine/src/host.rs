@@ -1031,12 +1031,27 @@ impl Host {
         // the one frame they next need rather than keep every display
         // refresh drawing: a blinking caret changes twice a second, a
         // spinner steps at `ACTIVITY_INDICATOR_FRAME_MS`.
+        // Keyframe loops book theirs the same way, at the step each needs
+        // to look smooth; only a fast one keeps every refresh drawing.
         let caret_due = self.focused_input().is_some().then(|| crate::renderer::next_caret_flip(now));
         let spinner_due = (self.backend.borrow().active_spinner_count > 0).then(|| {
             now + Duration::from_millis(crate::node::ACTIVITY_INDICATOR_FRAME_MS as u64)
         });
-        self.book_frame(now, caret_due.into_iter().chain(spinner_due).min());
+        let keyframes = {
+            let mut b = self.backend.borrow_mut();
+            if b.keyframes.is_empty() {
+                crate::keyframes::KeyframeTick::default()
+            } else {
+                b.keyframes.tick(now)
+            }
+        };
+        self.book_frame(now, caret_due.into_iter().chain(spinner_due).chain(keyframes.next).min());
+        if keyframes.changed && keyframes.next.is_none() && !keyframes.every_frame {
+            // A finished loop's last value, with no booked frame to show it.
+            crate::scheduler::request_redraw();
+        }
         any_anim
+            || keyframes.every_frame
             || any_image
             || any_presence
             || any_momentum
@@ -4775,6 +4790,28 @@ mod tests {
         // A second tick before that step keeps the one booking.
         host.tick();
         assert_eq!(host.booked_frame(), Some(booked));
+    }
+
+    /// Regression for #2862: an endless slow keyframe fade (ade's status
+    /// dot) kept `tick` asking for every display frame. It books one
+    /// frame per step it needs instead.
+    #[test]
+    fn regression_slow_keyframe_fade_redraws_every_display_frame() {
+        let mut host = Host::new(Rc::new(TestPainter), ColorScheme::Light);
+        let dot = host.backend().borrow_mut().create_view_impl(&Default::default());
+        assert!(host.backend().borrow_mut().install_keyframe_animation_impl(
+            &dot,
+            runtime_shared::animation::AnimProp::Opacity,
+            &[(0.0, 1.0), (1.0, 0.25)],
+            900,
+            true,
+            true,
+        ));
+        let now = Instant::now();
+        assert!(!host.tick(), "a slow fade alone keeps no frame loop running");
+        let booked = host.booked_frame().expect("the fade's next step is booked");
+        let wait = booked.saturating_duration_since(now);
+        assert!(wait >= Duration::from_millis(25), "booked {wait:?} ahead: a display-rate loop");
     }
 
     /// Regression: a FOCUSED input that goes disabled kept focus on the

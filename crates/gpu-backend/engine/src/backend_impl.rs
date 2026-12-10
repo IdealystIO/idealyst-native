@@ -69,6 +69,9 @@ pub struct WgpuBackend {
     /// decremented in [`drop_subtree`]. The host's `tick` returns
     /// `true` while this is non-zero so spinners keep spinning.
     pub(crate) active_spinner_count: u32,
+    /// Keyframe loops (`ViewOps::install_keyframe_animation`), stepped by
+    /// the host's `tick` at the rate each needs.
+    pub(crate) keyframes: crate::keyframes::Keyframes,
     /// Active skin — held here so `apply_style` can merge
     /// platform defaults (button visuals, etc.) under the
     /// author's stylesheet without a round-trip through the
@@ -259,6 +262,7 @@ impl WgpuBackend {
             animator: Animator::new(),
             color_scheme,
             active_spinner_count: 0,
+            keyframes: crate::keyframes::Keyframes::default(),
             skin,
             self_weak: std::cell::OnceCell::new(),
             focused_input: None,
@@ -360,6 +364,7 @@ impl WgpuBackend {
     pub fn reset_per_tree_state(&mut self) {
         self.presence_tweens.clear();
         self.animator.clear();
+        self.keyframes.clear();
         self.sticky_registry = crate::sticky::StickyRegistry::new();
         self.active_spinner_count = 0;
         // `text.buffers` is keyed by Taffy `LayoutNode` IDs. Taffy's
@@ -1568,37 +1573,58 @@ impl WgpuBackend {
         prop: runtime_shared::animation::AnimProp,
         value: f32,
     ) {
-        use runtime_shared::animation::AnimProp;
         {
             let mut data = node.borrow_mut();
             let ov = data
                 .animated
                 .get_or_insert_with(|| Box::new(crate::node::AnimatedOverrides::default()));
-            match prop {
-                AnimProp::Opacity => ov.opacity = Some(value),
-                AnimProp::TranslateX => ov.translate_x = Some(value),
-                AnimProp::TranslateY => ov.translate_y = Some(value),
-                AnimProp::Scale => {
-                    ov.scale_x = Some(value);
-                    ov.scale_y = Some(value);
-                }
-                AnimProp::ScaleX => ov.scale_x = Some(value),
-                AnimProp::ScaleY => ov.scale_y = Some(value),
-                AnimProp::RotateZ => ov.rotate_z = Some(value),
-                AnimProp::ZIndex => ov.z_index = Some(value),
-                // No layout-affecting animation on gpu-backend yet —
-                // snap-only (the property value lands on the next
-                // layout pass via normal style application).
-                AnimProp::MaxHeight => {}
-                // Wrong family. Same posture as the iOS / web f32
-                // path — silently ignored; misrouting is a
-                // diagnostic concern, not a runtime crash.
-                AnimProp::BackgroundColor
-                | AnimProp::ForegroundColor
-                | AnimProp::GradientStopColor(_) => {}
-            }
+            // MaxHeight has no animation here (it lands on the next layout
+            // pass through the style); the color props are the wrong
+            // family for this path and are ignored, as on iOS and web.
+            crate::keyframes::write_override(ov, prop, value);
         }
         request_redraw();
+    }
+
+    /// Run a keyframe loop on `node`. `false` (the caller falls back to
+    /// its per-frame clock) for a prop the renderer has no override for,
+    /// or nothing to animate.
+    pub(crate) fn install_keyframe_animation_impl(
+        &mut self,
+        node: &WgpuNode,
+        prop: runtime_shared::animation::AnimProp,
+        keyframes: &[(f32, f32)],
+        duration_ms: u32,
+        repeat_forever: bool,
+        autoreverse: bool,
+    ) -> bool {
+        if !crate::keyframes::supported(prop) {
+            return false;
+        }
+        let now = Instant::now();
+        let Some(anim) = crate::keyframes::KeyframeAnim::new(
+            node,
+            prop,
+            keyframes,
+            duration_ms,
+            repeat_forever,
+            autoreverse,
+            now,
+        ) else {
+            return false;
+        };
+        // The first frame shows the start value; `Host::tick` steps it
+        // from there.
+        {
+            let mut data = node.borrow_mut();
+            let ov = data
+                .animated
+                .get_or_insert_with(|| Box::new(crate::node::AnimatedOverrides::default()));
+            crate::keyframes::write_override(ov, prop, anim.sample(now).0);
+        }
+        self.keyframes.install(anim, node);
+        request_redraw();
+        true
     }
 
     pub(crate) fn register_asset_impl(
@@ -2352,6 +2378,22 @@ pub fn set_animated_f32(
     if let Ok(mut b) = rc.try_borrow_mut() {
         b.set_animated_f32_impl(node, prop, value);
     };
+}
+
+/// Install a keyframe loop on `node` through the installed backend
+/// (see [`WgpuBackend::install_keyframe_animation_impl`]). `false` when no
+/// backend is reachable.
+pub(crate) fn install_keyframe_animation(
+    node: &crate::node::WgpuNode,
+    prop: runtime_shared::animation::AnimProp,
+    keyframes: &[(f32, f32)],
+    duration_ms: u32,
+    repeat_forever: bool,
+    autoreverse: bool,
+) -> bool {
+    let Some(rc) = global_self().and_then(|w| w.upgrade()) else { return false };
+    let Ok(mut b) = rc.try_borrow_mut() else { return false };
+    b.install_keyframe_animation_impl(node, prop, keyframes, duration_ms, repeat_forever, autoreverse)
 }
 
 /// Color-family counterpart of [`set_animated_f32`].

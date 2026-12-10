@@ -378,9 +378,10 @@ pub trait ViewOps {
     /// it natively — the caller then SKIPS the per-frame clock path. Returns
     /// `false` (the default) when the backend has no render-server animation for
     /// this property, so the caller must fall back to driving an
-    /// `AnimatedValue` per frame. Output converges either way (§7): only the
-    /// backends where the per-frame commit is costly (macOS/iOS CALayer)
-    /// override this; web/terminal stay per-frame, which is cheap there.
+    /// `AnimatedValue` per frame. Output converges either way (§7): macOS
+    /// hands it to Core Animation, web to CSS `@keyframes`, and the GPU
+    /// backend steps it itself, drawing only as often as the value visibly
+    /// changes; the others stay per-frame.
     #[allow(unused_variables)]
     fn install_keyframe_animation(
         &self,

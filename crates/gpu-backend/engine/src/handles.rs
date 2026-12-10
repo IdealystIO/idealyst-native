@@ -78,6 +78,21 @@ impl ViewOps for WgpuViewOps {
             crate::backend_impl::set_animated_color(n, prop, value);
         }
     }
+    /// The host steps the loop, booking only the frames it needs (see
+    /// `crate::keyframes`).
+    fn install_keyframe_animation(
+        &self,
+        node: &dyn Any,
+        prop: runtime_shared::animation::AnimProp,
+        keyframes: &[(f32, f32)],
+        duration_ms: u32,
+        repeat_forever: bool,
+        autoreverse: bool,
+    ) -> bool {
+        node.downcast_ref::<WgpuNode>().is_some_and(|n| {
+            crate::backend_impl::install_keyframe_animation(n, prop, keyframes, duration_ms, repeat_forever, autoreverse)
+        })
+    }
 }
 
 pub(crate) struct WgpuTextOps;
