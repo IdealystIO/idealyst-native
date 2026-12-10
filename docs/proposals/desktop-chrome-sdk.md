@@ -1,7 +1,8 @@
 # Proposal: desktop chrome SDKs
 
 > **Status:** proposal, 2026-12-10 (LumiTask #2813). Nothing is built.
-> The API waits on the open questions at the end.
+> Nicho answered questions 1, 2, 4 and 5 on 2026-12-10, each as
+> recommended; 3, 6 and 7 are still open. Building waits for approval.
 
 Nicho, 2026-12-10: "I want desktop controls for things like menu bars, app
 icon updates, window frame styles, badges and such, and other things that
@@ -393,11 +394,11 @@ Per CLAUDE.md §1 and §8, every capability lands with tests:
 
 ## Open questions for Nicho
 
-1. **Break `menu::install`'s signature to reach the GPU host?** Dropping
+1. **Answered: yes.** **Break `menu::install`'s signature to reach the GPU host?** Dropping
    the backend argument is a major bump of `menu` (and a one-line change
    in each app's root). *Recommendation: yes, in phase 2.* Keeping the old
    signature means keeping the per-backend downcasts the seam replaces.
-2. **Windows count badge.** Win32 apps show a badge only as a 16×16
+2. **Answered: draw a default.** **Windows count badge.** Win32 apps show a badge only as a 16×16
    overlay icon, so a count means the SDK draws one: a disk and a number,
    in the system font. Draw a default, or require the author to pass the
    overlay image? *Recommendation: draw a default (a red disk with
@@ -407,11 +408,11 @@ Per CLAUDE.md §1 and §8, every capability lands with tests:
    `badgeLabel`, which shows a small empty red badge. Use it, or make
    `BadgeDot` unsupported on macOS? *Recommendation: use it; it reads as a
    dot.*
-4. **Phones in `app-icon`.** iOS can set the icon badge count; Android
+4. **Answered: include iOS.** **Phones in `app-icon`.** iOS can set the icon badge count; Android
    can't without a notification. Include the iOS count (badge permission
    comes from `notifications`), or keep the crate desktop and web only?
    *Recommendation: include it; `is_supported` covers Android.*
-5. **Live title: `window::use_title`, or `PageMetadata.title` on every
+5. **Answered: `window` owns it.** **Live title: `window::use_title`, or `PageMetadata.title` on every
    backend?** *Recommendation: `window` owns the live title;
    `PageMetadata` stays the server-render head.* The other way puts window
    chrome in the core vocabulary.
