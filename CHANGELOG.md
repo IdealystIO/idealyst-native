@@ -4765,6 +4765,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **The sidebar clears the status bar and home indicator** (`idea-ui-nav` patch; reaches
+  `idea-ui-layout`'s `AppFrame`). `AppShell`'s panel runs the full height of the leading edge,
+  but its content took no safe area, so on a phone or iPad the drawer's (and a docked
+  sidebar's) first row sat under the status bar while the page beside it was inset (#992).
+  The sidebar's content now takes the top, bottom and leading safe-area insets as padding,
+  inside its surface: the background still runs under the system chrome. Upgrading: drop any
+  top spacer a sidebar added to clear the status bar itself.
+
 - **A selected IconButton tells assistive tech it is on** (`idea-ui` patch). `selected`
   drew the accent fill but the button reported no state, so a screen reader could not hear
   that a toggle glyph (a toolbar tool, a PageHeader toggle action) was on. It now reports

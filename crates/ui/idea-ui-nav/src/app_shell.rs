@@ -29,6 +29,12 @@
 //!     })
 //! ```
 //!
+//! The panel runs the full height of the leading edge in both forms, so
+//! its content takes the safe area of the three screen edges it touches
+//! (top, bottom, leading): the sidebar's rows clear the status bar and the
+//! home indicator while its background runs under them. Don't add a
+//! sidebar spacer for the status bar.
+//!
 //! The author's hamburger (in a header inside `children`) toggles `is_open`
 //! and hides itself when [`sidebar_pinned`] reports true; sidebar links close
 //! the drawer only when unpinned (`if !sidebar_pinned(pin_at) { is_open.set(false) }`).
@@ -49,8 +55,8 @@
 use idea_ui::{Surface, SurfaceColor};
 use runtime_core::{
     component, current_breakpoint, pressable, ui, Breakpoint, ChildList, Color, Easing, Element,
-    FlexDirection, IdealystSchema, Length, PointerEvents, Position, Reactive, Signal,
-    StyleApplication, StyleRules, StyleSheet, Tokenized, Transform, Transition,
+    FlexDirection, IdealystSchema, Length, PointerEvents, Position, Reactive, SafeAreaSides,
+    Signal, StyleApplication, StyleRules, StyleSheet, Tokenized, Transform, Transition,
 };
 
 /// How long the sidebar takes to slide, open, close or change width, in
@@ -72,6 +78,13 @@ const DRAWER_Z: i32 = 3;
 /// back while a rail widens — lands on the rail rather than being cut off
 /// by it.
 const PINNED_PANEL_Z: i32 = 0;
+
+/// The screen edges the panel touches, pinned or as a drawer: it runs the
+/// full height on the leading edge, so its content clears the status bar,
+/// the home indicator and a landscape notch. Never the trailing edge,
+/// which borders the page.
+const PANEL_SAFE_AREA: SafeAreaSides =
+    SafeAreaSides(SafeAreaSides::TOP.0 | SafeAreaSides::BOTTOM.0 | SafeAreaSides::LEFT.0);
 
 /// Reactive read: is an [`AppShell`] sidebar with this pin threshold currently
 /// pinned in-flow? Call inside `rx!` / an effect so it re-fires on breakpoint
@@ -400,6 +413,29 @@ pub fn AppShell(props: AppShellProps) -> Element {
     let close = move || is_open.set(false);
     let scrim: Element = pressable(Vec::new(), close).with_style(scrim_style).into();
 
+    // The panel's content seat: the column the sidebar's children lay out
+    // in, padded clear of the system chrome on the three screen edges the
+    // panel touches (status bar, home indicator, a landscape notch). The
+    // padding sits INSIDE the `Surface`, so the sidebar's background still
+    // runs under the chrome and only its rows move. Not on the panel
+    // itself: that has no background, so its padding would leave a strip
+    // of the page showing above an open drawer. Grows and holds a
+    // zero min-height so a sidebar `scroll_view` still clamps (see the
+    // panel's flex column above).
+    let seat_sheet = runtime_core::cached_stylesheet(
+        cache_key(width, pin_axis, 6),
+        move || {
+            StyleSheet::r#static(StyleRules {
+                flex_direction: Some(FlexDirection::Column),
+                flex_grow: Some(Tokenized::Literal(1.0)),
+                min_height: Some(Length::Px(0.0).into()),
+                ..Default::default()
+            })
+            .premint_as(&premint_id(width, pin_axis, "seat"))
+        },
+    );
+    let seat_style = move || StyleApplication::new(seat_sheet.clone());
+
     // The ONE sidebar build (received children, flattened and splatted).
     let panel: Element = {
         let mut children: Vec<Element> = Vec::with_capacity(sidebar.len());
@@ -409,7 +445,9 @@ pub fn AppShell(props: AppShellProps) -> Element {
         ui! {
             view(style = panel_style) {
                 Surface(background = SurfaceColor::Surface, grow = 1.0) {
-                    children
+                    view(style = seat_style, safe_area = PANEL_SAFE_AREA) {
+                        children
+                    }
                 }
             }
         }
@@ -730,6 +768,76 @@ mod tests {
             let scrim = resolve(&scrim, false);
             assert_eq!(scrim.pointer_events, Some(PointerEvents::None), "nothing to dismiss");
             assert_eq!(scrim.opacity, Some(Tokenized::Literal(0.0)));
+        });
+    }
+
+    /// Every `view` in `el`'s subtree, outermost first, as `(depth,
+    /// safe-area sides)`, and the depth of each text under it.
+    fn walk(el: Element, depth: usize, views: &mut Vec<(usize, SafeAreaSides)>, texts: &mut Vec<usize>) {
+        use runtime_vocabulary::prims::{PrimCell, TextPrim, ViewPrim};
+        match el {
+            Element::Owned { element, .. } => walk(*element, depth, views, texts),
+            Element::Fragment(children) => {
+                for c in children {
+                    walk(c, depth, views, texts);
+                }
+            }
+            Element::Item { data, children, .. } => {
+                if let Some(cell) = data.downcast_ref::<PrimCell<ViewPrim>>() {
+                    views.push((depth, cell.take().safe_area));
+                } else if data.downcast_ref::<PrimCell<TextPrim>>().is_some() {
+                    texts.push(depth);
+                }
+                for c in children {
+                    walk(c, depth + 1, views, texts);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The shell's `(content, panel)` elements, unresolved.
+    fn content_and_panel(shell: Element) -> (Element, Element) {
+        let mut children = match classify(shell) {
+            P::View { children, .. } => children,
+            _ => panic!("AppShell root is a view"),
+        };
+        assert_eq!(children.len(), 3, "content, scrim, panel");
+        let panel = children.pop().unwrap();
+        let _scrim = children.pop();
+        (children.pop().unwrap(), panel)
+    }
+
+    // #992: the panel runs the full height of the leading edge, so on a
+    // phone its first row sat under the status bar (and its last over the
+    // home indicator) while the page beside it was inset. The sidebar's
+    // content takes the safe area of the edges the panel touches; the
+    // padding is inside the Surface so the background still bleeds under
+    // the chrome, and the page's column takes none from the shell. The
+    // insets themselves are applied by each backend's
+    // `apply_safe_area_padding`; this pins the opt-in that drives it.
+    #[test]
+    fn regression_sidebar_content_clears_the_status_bar_and_home_indicator() {
+        with_test_world(|| {
+            let (content, panel) = content_and_panel(shell(runtime_core::signal(false)));
+
+            let (mut views, mut texts) = (Vec::new(), Vec::new());
+            walk(panel, 0, &mut views, &mut texts);
+            let padded: Vec<_> = views.iter().filter(|(_, s)| !s.is_empty()).collect();
+            assert_eq!(padded.len(), 1, "exactly one view in the panel takes the safe area: {views:?}");
+            let (seat_depth, sides) = *padded[0];
+            assert_eq!(sides, SafeAreaSides::TOP | SafeAreaSides::BOTTOM | SafeAreaSides::LEFT);
+            assert!(!sides.contains(SafeAreaSides::RIGHT), "the trailing edge borders the page");
+            assert!(seat_depth > 0, "not the panel itself: its padding would uncover the page above an open drawer");
+            assert!(
+                views.iter().any(|(d, _)| *d < seat_depth && *d > 0),
+                "the seat sits inside the Surface, so the background runs under the chrome"
+            );
+            assert_eq!(texts, vec![seat_depth + 1], "the sidebar's content is in the seat");
+
+            let (mut views, mut texts) = (Vec::new(), Vec::new());
+            walk(content, 0, &mut views, &mut texts);
+            assert!(views.iter().all(|(_, s)| s.is_empty()), "the page insets itself: {views:?}");
         });
     }
 
