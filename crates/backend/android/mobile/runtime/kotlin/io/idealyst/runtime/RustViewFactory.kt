@@ -35,7 +35,7 @@ object RustViewFactory {
      * selectable text, a `TextView` with `setTextIsSelectable(true)` —
      * long-press, handles, the copy menu — which a self-drawing
      * [RustLabel] cannot offer. Set up to render as a label does: no font
-     * padding, line spacing 1.0, no minimum height, centred vertically at
+     * padding, line spacing 1.0, no minimum height, drawn from the top at
      * the start, zero padding, and the View default importance for
      * accessibility (the constructor raises it).
      */
@@ -46,7 +46,7 @@ object RustViewFactory {
         v.setLineSpacing(0f, 1f)
         v.minHeight = 0
         v.minimumHeight = 0
-        v.gravity = Gravity.CENTER_VERTICAL or Gravity.START
+        v.gravity = Gravity.TOP or Gravity.START
         v.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         v.setPadding(0, 0, 0, 0)
         v.setTextIsSelectable(true)

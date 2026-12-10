@@ -51,7 +51,9 @@ import kotlin.math.ceil
  * paragraph is laid out at least as wide as its widest unbreakable run
  * ([widestRun]), and [layout] widens the view to that width.
  *  - The backend's `TextView` setup is the default: no font padding, line
- *    spacing 1.0, no minimum height, gravity `CENTER_VERTICAL | START`.
+ *    spacing 1.0, no minimum height, gravity `TOP | START`: a label taller
+ *    than its text (stretched by `align-items: stretch`) draws from its top,
+ *    as web, iOS and macOS do, and its padding is what moves the text in.
  *
  * The setters the backend calls on a text node keep `TextView`'s names and
  * signatures (`setTextColor(int)` is also what `ObjectAnimator`'s
@@ -66,7 +68,7 @@ class RustLabel(context: Context) : View(context) {
     val paint: TextPaint
     private var text: CharSequence = ""
     private var textColor: Int
-    private var gravity = Gravity.CENTER_VERTICAL or Gravity.START
+    private var gravity = Gravity.TOP or Gravity.START
     private var maxLines = Int.MAX_VALUE
     private var ellipsize: TextUtils.TruncateAt? = null
     private var shadowRadius = 0f

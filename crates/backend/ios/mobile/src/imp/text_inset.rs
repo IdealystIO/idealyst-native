@@ -85,20 +85,34 @@ declare_class!(
         /// before forwarding to super is the canonical way to add
         /// padding to a UILabel — no need to override `drawRect:` or
         /// touch the text-layout pipeline.
+        ///
+        /// Super centres the text vertically in the rect it is handed, so
+        /// the rect is also cut to the text's own height at the top of the
+        /// content area: a label taller than its text draws from its top,
+        /// as web does (`label_rect_policy`).
         #[method(drawTextInRect:)]
         fn draw_text_in_rect(&self, rect: CGRect) {
             let insets = self.ivars().insets.get();
-            let inset_rect = CGRect {
-                origin: objc2_foundation::CGPoint {
-                    x: rect.origin.x + insets.left,
-                    y: rect.origin.y + insets.top,
-                },
-                size: CGSize {
-                    width: (rect.size.width - insets.left - insets.right).max(0.0),
-                    height: (rect.size.height - insets.top - insets.bottom).max(0.0),
-                },
+            let content = crate::label_rect_policy::Rect {
+                x: rect.origin.x + insets.left,
+                y: rect.origin.y + insets.top,
+                width: (rect.size.width - insets.left - insets.right).max(0.0),
+                height: (rect.size.height - insets.top - insets.bottom).max(0.0),
             };
-            let _: () = unsafe { msg_send![super(self), drawTextInRect: inset_rect] };
+            let content_rect = CGRect {
+                origin: CGPoint { x: content.x, y: content.y },
+                size: CGSize { width: content.width, height: content.height },
+            };
+            let lines: isize = unsafe { msg_send![self, numberOfLines] };
+            let text: CGRect = unsafe {
+                msg_send![super(self), textRectForBounds: content_rect, limitedToNumberOfLines: lines]
+            };
+            let drawn = crate::label_rect_policy::top_aligned_text_rect(content, text.size.height);
+            let drawn_rect = CGRect {
+                origin: CGPoint { x: drawn.x, y: drawn.y },
+                size: CGSize { width: drawn.width, height: drawn.height },
+            };
+            let _: () = unsafe { msg_send![super(self), drawTextInRect: drawn_rect] };
         }
 
         /// `sizeThatFits:` is what Taffy's `measure_fn` calls during

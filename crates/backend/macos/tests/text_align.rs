@@ -302,6 +302,46 @@ mod imp {
         window.orderOut(None);
     }
 
+    /// Topmost dark row of `view` drawn at its current frame, in points from
+    /// the top of the view.
+    fn top_ink(view: &NSView) -> f64 {
+        let bounds: CGRect = unsafe { msg_send![view, bounds] };
+        let rep: Retained<NSObject> =
+            unsafe { msg_send_id![view, bitmapImageRepForCachingDisplayInRect: bounds] };
+        let _: () = unsafe { msg_send![view, cacheDisplayInRect: bounds, toBitmapImageRep: &*rep] };
+        let w: isize = unsafe { msg_send![&rep, pixelsWide] };
+        let h: isize = unsafe { msg_send![&rep, pixelsHigh] };
+        let scale = h as f64 / bounds.size.height;
+        for y in 0..h {
+            for x in 0..w {
+                let c: Option<Retained<NSObject>> = unsafe { msg_send_id![&rep, colorAtX: x, y: y] };
+                let Some(c) = c else { continue };
+                let (r, a): (CGFloat, CGFloat) =
+                    unsafe { (msg_send![&c, redComponent], msg_send![&c, alphaComponent]) };
+                if a > 0.5 && r < 0.5 {
+                    return y as f64 / scale;
+                }
+            }
+        }
+        panic!("the view drew no text");
+    }
+
+    /// #2839: a label stretched taller than its text (a list marker beside a
+    /// two-line item, under `align-items: stretch`) draws its text at the top
+    /// of the frame, as web does, not centred in it.
+    fn label_taller_than_its_text_draws_at_the_top(backend: &mut MacosBackend) {
+        let tall = CGRect { origin: CGPoint { x: 0.0, y: 0.0 }, size: CGSize { width: WIDTH, height: 200.0 } };
+        let plain = backend.create_text("1.", &AccessibilityProps::default());
+        let styled = backend.create_styled_text(&[TextRun::plain("1.")], &AccessibilityProps::default());
+        for (what, node) in [("label", &plain), ("styled text", &styled)] {
+            let view = view_of(node);
+            backend.apply_style(node, &aligned(None));
+            let _: () = unsafe { msg_send![&view, setFrame: tall] };
+            let top = top_ink(&view);
+            assert!(top < 20.0, "{what}: text starts at the top of a 200pt frame, got {top}");
+        }
+    }
+
     pub fn run() {
         extern "C" {
             fn pthread_main_np() -> std::os::raw::c_int;
@@ -331,6 +371,7 @@ mod imp {
         check("regression_secure_toggle_drops_text_align", &mut || regression_secure_toggle_drops_text_align(&mut backend));
         check("text_area_aligns_its_lines_and_goes_back_to_natural", &mut || text_area_aligns_its_lines_and_goes_back_to_natural(&mut backend));
         check("regression_text_align_restyle_aborted_a_focused_edit", &mut || regression_text_align_restyle_aborted_a_focused_edit(mtm, &mut backend));
+        check("label_taller_than_its_text_draws_at_the_top", &mut || label_taller_than_its_text_draws_at_the_top(&mut backend));
         assert_eq!(failed, 0, "{failed} text_align case(s) failed");
     }
 }

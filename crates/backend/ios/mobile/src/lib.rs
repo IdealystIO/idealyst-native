@@ -40,6 +40,10 @@ mod layout_transition_policy;
 // Un-gated so the regression tests run from any host; the `setText:` /
 // `performSelector:` half is ios-only. See the module docs.
 mod label_text_policy;
+// Where a label draws its text in a frame taller than the text: at the top,
+// as web does. Un-gated so the tests run from any host; the
+// `drawTextInRect:` override is ios-only (`imp/text_inset.rs`).
+mod label_rect_policy;
 
 // Pure four-way decision for draining the coalesced layout pass (run /
 // retry / abandon / no-op). Un-gated so the regression tests run from

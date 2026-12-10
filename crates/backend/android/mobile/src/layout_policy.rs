@@ -608,3 +608,29 @@ mod style_reset_tests {
         assert!(padding_needs_write([Some(8); 4], true, [0; 4]));
     }
 }
+
+/// #2839 / #2859: a label stretched taller than its text (markdown's list
+/// marker beside a two-line item) drew its text centred in the box, where web,
+/// iOS and macOS draw it from the top. The label's default gravity lives in
+/// Kotlin (`RustLabel`, and `RustViewFactory.selectableText` for a selectable
+/// text), where no Rust test can construct a view, so the source is pinned.
+#[cfg(test)]
+mod label_vertical_gravity_tests {
+    const LABEL_KT: &str = include_str!("../runtime/kotlin/io/idealyst/runtime/RustLabel.kt");
+    const FACTORY_KT: &str =
+        include_str!("../runtime/kotlin/io/idealyst/runtime/RustViewFactory.kt");
+
+    #[test]
+    fn regression_tall_label_draws_text_from_the_top() {
+        assert!(
+            LABEL_KT.contains("private var gravity = Gravity.TOP or Gravity.START"),
+            "RustLabel's default gravity must be TOP | START"
+        );
+        assert!(
+            FACTORY_KT.contains("v.gravity = Gravity.TOP or Gravity.START"),
+            "a selectable text's default gravity must be TOP | START"
+        );
+        assert!(!LABEL_KT.contains("gravity = Gravity.CENTER_VERTICAL"));
+        assert!(!FACTORY_KT.contains("gravity = Gravity.CENTER_VERTICAL"));
+    }
+}
