@@ -248,6 +248,8 @@ impl From<MarkdownBound> for Element {
 const BLOCK_GAP: f32 = 12.0;
 /// Indent per list nesting level (px).
 const LIST_INDENT: f32 = 20.0;
+/// A code block's text size, relative to the theme's base size.
+const CODE_SCALE: f32 = 0.9;
 
 /// Register the markdown payload handler on a scene registry. Pass this
 /// as the boot registration seam (the `register` argument of
@@ -373,7 +375,11 @@ where
             // Zero the UA heading margins; the column `gap` owns spacing.
             zero_margins(&mut rs);
             backend.borrow_mut().apply_style(&node, &Rc::new(rs));
-            append_runs(backend, &node, runs, theme, &theme.heading, a11y);
+            let look = TextLook {
+                bold: true,
+                ..TextLook::new(&theme.heading, theme.heading_size(*level))
+            };
+            append_runs(backend, &node, runs, theme, &look, a11y);
             node
         }
         MdBlock::Paragraph { runs } => {
@@ -381,7 +387,7 @@ where
             let mut rs = StyleRules::default();
             zero_margins(&mut rs);
             backend.borrow_mut().apply_style(&node, &Rc::new(rs));
-            append_runs(backend, &node, runs, theme, &theme.text, a11y);
+            append_runs(backend, &node, runs, theme, &TextLook::new(&theme.text, theme.base_size), a11y);
             node
         }
         MdBlock::CodeBlock { text } => {
@@ -414,7 +420,7 @@ where
             let mut rs = StyleRules::default();
             rs.color = Some(Tokenized::Literal(Color(theme.code_fg.clone())));
             rs.font_family = Some(mono_family(theme));
-            rs.font_size = Some(Tokenized::Literal(Length::Px(theme.base_size * 0.9)));
+            rs.font_size = Some(Tokenized::Literal(Length::Px(theme.base_size * CODE_SCALE)));
             pad_all(&mut rs, 12.0);
             // Short code still fills the panel's width.
             rs.min_width = Some(Tokenized::Literal(Length::Percent(100.0)));
@@ -422,6 +428,11 @@ where
             backend.borrow_mut().apply_style(&pre, &Rc::new(rs));
             let mut pre = pre;
             let txt = backend.borrow_mut().create_text(text, a11y);
+            let look = TextLook {
+                family: Some(mono_family(theme)),
+                ..TextLook::new(&theme.code_fg, theme.base_size * CODE_SCALE)
+            };
+            backend.borrow_mut().apply_style(&txt, &Rc::new(look.rules()));
             backend.borrow_mut().insert(&mut pre, txt);
             let mut scroller = scroller;
             backend.borrow_mut().insert(&mut scroller, pre);
@@ -437,7 +448,11 @@ where
             rs.padding_left = Some(Tokenized::Literal(Length::Px(12.0)));
             zero_margins(&mut rs);
             backend.borrow_mut().apply_style(&node, &Rc::new(rs));
-            append_runs(backend, &node, runs, theme, &theme.quote_fg, a11y);
+            let look = TextLook {
+                italic: true,
+                ..TextLook::new(&theme.quote_fg, theme.base_size)
+            };
+            append_runs(backend, &node, runs, theme, &look, a11y);
             node
         }
         MdBlock::List { ordered: _, items } => {
@@ -459,13 +474,13 @@ where
                 let marker = backend
                     .borrow_mut()
                     .create_text(&format!("{}  ", item.marker), a11y);
-                let mut m_rs = StyleRules::default();
-                m_rs.color = Some(Tokenized::Literal(Color(theme.muted.clone())));
+                let m_rs = TextLook::new(&theme.muted, theme.base_size).rules();
                 backend.borrow_mut().apply_style(&marker, &Rc::new(m_rs));
                 backend.borrow_mut().insert(&mut row, marker);
 
                 let content = backend.borrow_mut().create_element("div");
-                append_runs(backend, &content, &item.runs, theme, &theme.text, a11y);
+                let look = TextLook::new(&theme.text, theme.base_size);
+                append_runs(backend, &content, &item.runs, theme, &look, a11y);
                 backend.borrow_mut().insert(&mut row, content);
 
                 backend.borrow_mut().insert(&mut root, row);
@@ -484,6 +499,43 @@ where
     }
 }
 
+/// The complete text style of one text node: its block's color, size,
+/// weight, slant and face.
+///
+/// Every text node carries all of it, because a native node does not
+/// inherit text style from its parent: only CSS cascades. A block element
+/// (`<p>`, `<h1>`, the root `<div>`) styled with a size leaves the text
+/// inside it at the platform default (~17pt on iOS) everywhere but web and
+/// SSR. The block nodes keep their own size as well, so a browser's line
+/// box (its strut) matches the text.
+struct TextLook<'a> {
+    color: &'a str,
+    size: f32,
+    bold: bool,
+    italic: bool,
+    family: Option<FontFamily>,
+}
+
+impl<'a> TextLook<'a> {
+    fn new(color: &'a str, size: f32) -> Self {
+        Self { color, size, bold: false, italic: false, family: None }
+    }
+
+    fn rules(&self) -> StyleRules {
+        let mut rs = StyleRules::default();
+        rs.color = Some(Tokenized::Literal(Color(self.color.to_string())));
+        rs.font_size = Some(Tokenized::Literal(Length::Px(self.size)));
+        if self.bold {
+            rs.font_weight = Some(FontWeight::Bold);
+        }
+        if self.italic {
+            rs.font_style = Some(FontStyle::Italic);
+        }
+        rs.font_family = self.family.clone();
+        rs
+    }
+}
+
 /// Append a block's inline runs as ONE styled-text child.
 ///
 /// One node per block, not one per run: a paragraph wraps as a single
@@ -493,28 +545,26 @@ where
 /// without an inline formatting context, the GPU and native ones. The
 /// runs carry the inline deltas (code face and chip, link color and
 /// underline, bold, italic, strike); the node itself takes the block's
-/// base color.
+/// whole [`TextLook`].
 fn append_runs<H>(
     backend: &Rc<RefCell<H>>,
     parent: &H::Node,
     runs: &[MdRun],
     theme: &MdTheme,
-    base_color: &str,
+    look: &TextLook<'_>,
     a11y: &AccessibilityProps,
 ) where
     H: StyleServices + TextOps,
 {
     let text_runs: Vec<TextRun> = runs.iter().map(|run| text_run(run, theme)).collect();
     let node = backend.borrow_mut().create_styled_text(&text_runs, a11y);
-    let mut rs = StyleRules::default();
-    rs.color = Some(Tokenized::Literal(Color(base_color.to_string())));
-    backend.borrow_mut().apply_style(&node, &Rc::new(rs));
+    backend.borrow_mut().apply_style(&node, &Rc::new(look.rules()));
     let mut parent = parent.clone();
     backend.borrow_mut().insert(&mut parent, node);
 }
 
 /// One markdown run as a styled-text run: `None` style for plain text,
-/// so it takes the block's own color, size and weight.
+/// so it takes its text node's own color, size and weight.
 fn text_run(run: &MdRun, theme: &MdTheme) -> TextRun {
     let mut style = TextRunStyle::default();
     if run.link.is_some() {

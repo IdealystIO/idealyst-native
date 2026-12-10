@@ -7831,6 +7831,7 @@ dependencies = [
  "objc2-ui-kit",
  "pulldown-cmark",
  "runtime-core",
+ "runtime-layout",
  "runtime-scene",
  "runtime-shared",
  "runtime-vocabulary",

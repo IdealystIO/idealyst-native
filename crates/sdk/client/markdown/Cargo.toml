@@ -92,3 +92,6 @@ objc2-ui-kit = { version = "0.2", features = [
 # end-to-end on the shared host-mock recording substrate.
 [dev-dependencies]
 host-mock = { path = "../../../dev/host-mock" }
+# tests/list_layout.rs lays the mounted tree out with the Taffy wrapper the
+# native backends use.
+runtime-layout = { path = "../../../runtime/layout" }

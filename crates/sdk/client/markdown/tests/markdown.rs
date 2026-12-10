@@ -51,8 +51,9 @@ fn harness() -> Harness {
 /// per block: create element, style it, create one styled text holding
 /// the block's runs + style + insert, then insert the block into the
 /// root). Light theme: text=#1f2328, heading=#0b0c0e, base 16px, h1 =
-/// 16 × 2.0 = 32px; the heading's text takes the heading color, the
-/// paragraph's the text color.
+/// 16 × 2.0 = 32px. Each text node carries its block's whole look (the
+/// heading's color, size and weight; the paragraph's color and size), not
+/// only its block element: native nodes don't inherit text style.
 #[test]
 fn mounts_the_old_web_handler_dom_shape() {
     let h = harness();
@@ -67,13 +68,13 @@ fn mounts_the_old_web_handler_dom_shape() {
          create n1 element \"h1\"\n\
          style n1 color=#0b0c0e size=32 bold\n\
          create n2 styled_text [\"Hello\"]\n\
-         style n2 color=#0b0c0e\n\
+         style n2 color=#0b0c0e size=32 bold\n\
          insert n1 <- n2\n\
          insert n0 <- n1\n\
          create n3 element \"p\"\n\
          style n3\n\
          create n4 styled_text [\"World \", \"bold\"]\n\
-         style n4 color=#1f2328\n\
+         style n4 color=#1f2328 size=16\n\
          insert n3 <- n4\n\
          insert n0 <- n3",
         "markdown semantic-DOM shape drifted"
@@ -352,4 +353,78 @@ fn regression_inline_code_and_links_stay_in_one_paragraph_node() {
     assert_eq!(runs[5].style.as_ref().and_then(|s| s.font_weight), Some(FontWeight::Bold));
     assert_eq!(runs[7].style.as_ref().and_then(|s| s.font_style), Some(FontStyle::Italic));
     assert!(runs[9].style.as_ref().is_some_and(|s| s.strikes()));
+}
+
+/// REGRESSION (#2833, ade's chat on iOS): body text ignored
+/// `MdTheme.base_size` on iOS and Android. The size sat only on the root
+/// `<div>` and the headings, and native nodes don't inherit text style
+/// from their parents (only CSS cascades), so paragraph, list, quote and
+/// code text fell back to the platform default (~17pt on iOS) under a
+/// 13pt theme.
+///
+/// Every text node the handler creates must carry its own size, color
+/// and, for code, its face: a parent's style reaches nothing on native.
+#[test]
+fn regression_every_text_node_carries_the_theme_size_natively() {
+    let h = harness();
+    // Record the facets per node: size, color, family, italic.
+    h.set_style_line(|n, s| {
+        let mut line = format!("style n{n}");
+        if let Some(Tokenized::Literal(Length::Px(px))) = &s.font_size {
+            line.push_str(&format!(" size={px}"));
+        }
+        if let Some(Tokenized::Literal(c)) = &s.color {
+            line.push_str(&format!(" color={}", c.0));
+        }
+        if s.font_family.is_some() {
+            line.push_str(" mono");
+        }
+        if matches!(s.font_style, Some(FontStyle::Italic)) {
+            line.push_str(" italic");
+        }
+        line
+    });
+    let theme = MdTheme { base_size: 13.0, ..MdTheme::light() };
+    let source = "Body text.\n\n1. first\n2. second\n\n- bullet\n\n> quoted\n\n```\nlet x = 1;\n```\n";
+    let element = markdown(source, theme.clone()).into_element();
+    let _realized: Realized<u32> = h.mount(element);
+    let ops = h.ops();
+
+    // Every text node (`text` or `styled_text`) and the styles applied to it.
+    let text_nodes: Vec<(String, String)> = ops
+        .iter()
+        .filter_map(|op| {
+            let rest = op.strip_prefix("create n")?;
+            let (n, kind) = rest.split_once(' ')?;
+            (kind.starts_with("text ") || kind.starts_with("styled_text ")).then(|| (n.to_string(), kind.to_string()))
+        })
+        .collect();
+    // Paragraph, two ordered items (marker + content each), one bullet
+    // (marker + content), the quote, the code.
+    assert_eq!(text_nodes.len(), 9, "text nodes:\n{}", ops.join("\n"));
+    let style_of = |n: &str| -> String {
+        let prefix = format!("style n{n}");
+        ops.iter()
+            .filter(|op| op.starts_with(&format!("{prefix} ")) || **op == prefix)
+            .last()
+            .cloned()
+            .unwrap_or_else(|| panic!("n{n} was never styled:\n{}", ops.join("\n")))
+    };
+    for (n, kind) in &text_nodes {
+        let style = style_of(n);
+        let code = kind.contains("let x = 1;");
+        let want = if code { "size=11.7" } else { "size=13 " };
+        assert!(
+            format!("{style} ").contains(want),
+            "{kind} must carry its own size ({want}), got `{style}`:\n{}",
+            ops.join("\n")
+        );
+        assert!(style.contains(" color="), "{kind} must carry its own color, got `{style}`");
+        if code {
+            assert!(style.contains(" mono"), "code text must carry the mono face, got `{style}`");
+        }
+        if kind.contains("quoted") {
+            assert!(style.contains(" italic"), "quote text must carry its slant, got `{style}`");
+        }
+    }
 }

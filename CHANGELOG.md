@@ -4817,6 +4817,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **Markdown text takes the theme's size on iOS and Android** (`markdown` patch). Paragraph,
+  list, quote and code text drew at the platform default size (~17pt on iOS) whatever
+  `MdTheme.base_size` said (#2833). The size was set on the root and the block elements, and
+  native nodes don't inherit text style from their parents. Every text node now carries its
+  block's whole look: colour, size, weight, slant, and the mono face for code.
+
 - **A kept screen's dialog hides with its screen on every backend** (`runtime-vocabulary`,
   `backend-web`, `backend-ios-mobile`, `backend-android-mobile`, `render-wgpu` patch; `css`,
   `wire`, `dev-server`, `dev-client` minor). A navigator asks the backend to
