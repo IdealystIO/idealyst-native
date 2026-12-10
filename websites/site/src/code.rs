@@ -20,6 +20,7 @@ mod palette {
     pub const NUMBER: &str = "#F2B37A";
     pub const ATTRIBUTE: &str = "#9A9B95";
     pub const COMMENT: &str = "#7D7E78";
+    pub const ELEMENT: &str = "#F2879B";
 }
 
 const KEYWORDS: &[&str] = &[
@@ -28,9 +29,17 @@ const KEYWORDS: &[&str] = &[
     "static", "struct", "super", "trait", "true", "type", "use", "where", "while",
 ];
 
+/// The `ui!` primitives. A name from this list followed by `(` or `{` is an
+/// element and gets its own color.
+const ELEMENTS: &[&str] = &[
+    "view", "text", "button", "image", "icon", "text_input", "scroll_view", "slider", "toggle",
+    "link", "overlay", "anchored_overlay", "presence", "activity_indicator", "flat_list", "when",
+    "graphics", "pressable",
+];
+
 /// Split Rust source into `(text, color)` runs. A lexer, not a parser:
 /// it knows comments, attributes, strings, numbers, keywords, macro
-/// calls (`name!`) and types (a capitalised name), and leaves the rest
+/// calls (`name!`), `ui!` elements and types (a capitalised name), and leaves the rest
 /// in the default ink. Enough for short samples to read well.
 pub fn highlight(src: &str) -> Vec<(String, Color)> {
     let chars: Vec<char> = src.chars().collect();
@@ -77,6 +86,8 @@ pub fn highlight(src: &str) -> Vec<(String, Color)> {
                 palette::MACRO
             } else if KEYWORDS.contains(&word.as_str()) {
                 palette::KEYWORD
+            } else if ELEMENTS.contains(&word.as_str()) && opens_element(&chars[i..]) {
+                palette::ELEMENT
             } else if word.starts_with(|ch: char| ch.is_uppercase()) {
                 palette::TYPE
             } else {
@@ -89,6 +100,11 @@ pub fn highlight(src: &str) -> Vec<(String, Color)> {
         }
     }
     runs.into_iter().map(|(text, color)| (text, Color(color.into()))).collect()
+}
+
+/// Whether the text after a name opens an element: `(` or `{`, past spaces.
+fn opens_element(rest: &[char]) -> bool {
+    matches!(rest.iter().find(|ch| **ch != ' '), Some('(') | Some('{'))
 }
 
 /// The language a sample is highlighted as.
@@ -227,6 +243,19 @@ mod tests {
         assert_eq!(color_of("\"hi\""), palette::STRING);
         assert_eq!(color_of("1"), palette::NUMBER);
         assert_eq!(color_of("// done"), palette::COMMENT);
+    }
+
+    #[test]
+    fn colors_ui_elements_but_not_plain_names() {
+        let runs = kinds("ui! { view(style = S()) { text { \"view\" } } }\nlet text = 1;");
+        let elements: Vec<&str> = runs
+            .iter()
+            .filter(|(_, c)| c == palette::ELEMENT)
+            .map(|(t, _)| t.as_str())
+            .collect();
+        // The `view` and `text` elements; not the "view" string, nor the
+        // variable in `let text = 1`.
+        assert_eq!(elements, ["view", "text"]);
     }
 
     #[test]

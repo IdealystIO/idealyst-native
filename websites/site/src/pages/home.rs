@@ -301,6 +301,9 @@ fn TryIt() -> Element {
                             "idealyst is free to use and change, under the MIT or Apache-2.0 \
                              license."
                         }
+                        text(style = Body()) {
+                            "Interested in making idealyst better? Consider contributing!"
+                        }
                         view(style = LinkRow()) {
                             link(external = GITHUB_URL) {
                                 text(style = LinkText()) { "Source →" }

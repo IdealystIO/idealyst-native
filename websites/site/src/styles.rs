@@ -631,9 +631,19 @@ stylesheet! {
             color: c(PAPER),
             font_size: 15.0,
             font_weight: FontWeight::SemiBold,
+            cursor: Cursor::Pointer,
+        }
+        state hovered(_t) { background: c(INK_HOVER) }
+        state pressed(_t) { background: c(INK_PRESSED) }
+        transitions {
+            background: 120ms EaseOut,
         }
     }
 }
+
+/// The primary button's fill under the pointer, and while held down.
+const INK_HOVER: &str = "#3A3C42";
+const INK_PRESSED: &str = "#000000";
 
 // ---- Pickers -----------------------------------------------------------
 
