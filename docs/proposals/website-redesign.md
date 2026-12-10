@@ -1,4 +1,4 @@
-# Proposal: idealyst.io as a promotional site, docs.idealyst.io, and ui.idealyst.io
+# Proposal: a new idealyst.io, docs.idealyst.io, and ui.idealyst.io
 
 LumiTask #2846. Nicho, 2026-12-10:
 
@@ -23,7 +23,7 @@ This proposal splits the work into three sites on three domains:
   depend on idea-ui, and neither of the other two sites may suggest that it
   does. idealyst.io names idea-ui only under "Built with idealyst".
 
-All three stay idealyst apps. That is the strongest promotional fact we have.
+All three stay idealyst apps. That is the most convincing thing the sites can show.
 
 **The visual design** is a canvas with five boards: the idealyst.io home at
 desktop and phone widths, the philosophy page, the docs.idealyst.io home and
@@ -185,7 +185,7 @@ and the source.
 | `/ai` | Working with AI | The second idea in full: the catalog, the Robot, the MCP servers (`idealyst`, `idealyst-design`), benchmarks and phase timers, with the agent loop (A4). |
 | `/features/full-stack` | Full stack | `#[server]` functions (A7), SSR and static export, serverless deploy, OTA updates. Absorbs `/server-functions`, `/features/ssr`, `/code-splitting`. |
 | `/features/extend` | Extend it | SDKs (camera, maps, video, payments, …), the scene `Registry`, writing a backend. The SDK gallery as a grid. |
-| `/get-started` | Get started | Install, `idealyst new`, `idealyst dev` on web, iOS and Android. Then three doors into docs.idealyst.io: the Course, the Guides, the Reference. Absorbs `/install` and `/quickstart`. |
+| `/try` | Try it | Install, `idealyst new`, `idealyst dev` on web, iOS and Android. Then three doors into docs.idealyst.io: the Course, the Guides, the Reference. Absorbs `/install` and `/quickstart`. |
 | `/changelog` | What's new | One entry per release, generated from `CHANGELOG.md` at build time. Shows that the project is alive, which the six-month-old site currently does not. |
 
 Eleven pages, against 33 today. Teaching content (`/concepts`, `/reactivity` as
@@ -429,7 +429,7 @@ add any route the table lacks.
 | `/features/type-safety` | `/philosophy` |
 | `/features/ssr`, `/server-functions`, `/code-splitting` | `/features/full-stack` |
 | `/features/extensibility` | `/features/extend` |
-| `/install`, `/quickstart` | `/get-started` |
+| `/install`, `/quickstart` | `/try` |
 | `/cli` | `docs.idealyst.io/reference/cli` |
 | `/concepts` | `docs.idealyst.io/guides/concepts` |
 | `/reactivity` | `/features/reactivity` |
@@ -461,7 +461,7 @@ with `for` inside `ui!`), and the `websites/docs` crate (§5.2).
 
 | Domain | Serves | Bucket | Distribution |
 |---|---|---|---|
-| `idealyst.io` | the promotional site | `idealyst-static` (existing) | `E30GPUC7HLX309` (existing), with the new viewer function |
+| `idealyst.io` | the project site | `idealyst-static` (existing) | `E30GPUC7HLX309` (existing), with the new viewer function |
 | `www.idealyst.io` | `301` to `idealyst.io` | — | an alias on the same distribution, plus a DNS record |
 | `docs.idealyst.io` | the docs | new, private, Origin Access Control | new; certificate in us-east-1 |
 | `ui.idealyst.io` | idea-ui's site | new, private, Origin Access Control | new; certificate in us-east-1 |
@@ -479,7 +479,7 @@ the release (§5.3). Phase 1 deploys by hand with the script. Phase 4 moves it
 to a GitHub Actions job that runs on release tags, with an OIDC role scoped
 to the three buckets and invalidations (§10 Q8).
 
-**Checks before a deploy.** The SSG golden test for the promotional site
+**Checks before a deploy.** The SSG golden test for idealyst.io
 (regenerated once for the new pages, then frozen again); the idea-ui parity
 test; a link check over all three sites' SSG output (every internal link resolves,
 every redirect target exists); and a Robot screenshot pass of each page at a
@@ -493,7 +493,7 @@ user-written code). It is out of this proposal's first phases (§10 Q7).
 
 ## 9. Phases
 
-Docs first: the promotional site can only drop its teaching pages once they
+Docs first: idealyst.io can only drop its teaching pages once they
 have a home.
 
 | Phase | Delivers | Done when |
