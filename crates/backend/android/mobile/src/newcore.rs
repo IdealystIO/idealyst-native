@@ -956,6 +956,12 @@ mod native {
         fn schedule_layout_pass() {
             AndroidBackend::schedule_layout_pass_impl()
         }
+
+        /// Layout runs on a frame callback (`imp::scheduler`), which hands
+        /// this to the looper once the frame's traversal has sized the views.
+        fn after_next_layout_pass(f: Box<dyn FnOnce()>) {
+            runtime_shared::after_layout::queue(f);
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -1366,6 +1372,14 @@ mod native {
     // -----------------------------------------------------------------------
 
     impl caps::ScrollOps for AndroidBackend {
+        fn node_scroll(&self, node: &Self::Node) -> (f32, f32) {
+            AndroidBackend::node_scroll_impl(self, node)
+        }
+
+        fn set_node_scroll(&mut self, node: &Self::Node, x: f32, y: f32) {
+            AndroidBackend::set_node_scroll_impl(self, node, x, y)
+        }
+
         fn create_scroll_view(
             &mut self,
             axis: runtime_shared::ScrollAxis,

@@ -242,6 +242,32 @@ The compile-checked **`swap_three_screens_tab_bar` recipe** (visible in `list(ki
 
 Derive the header's data from the active screen's slots (the native bar stays hidden; `StackHeader` renders on every backend): `let state = rx!(header_state(&nav.screen_chrome));` feeds `idea_ui_nav::StackHeader`, and `nav.can_go_back` gates the back affordance (`nav.pop` is a no-op at the root).
 
+## Scroll position between screens
+
+A navigator moves the scroll surface around its outlet when it changes screen, the same on every platform:
+
+- **A new screen starts at its top**: a push, a replace or reset, or selecting a swap screen that isn't kept.
+- **Going back returns to where you were**: a pop, a swap navigator's Back (`back_history(true)`), and the browser's Back and Forward each restore the offset that screen was left at.
+- **A kept screen keeps its place**: under the default `MountPolicy::LazyPersistent`, selecting a tab you've visited before returns to its offset.
+- **Re-selecting the screen on show** (only the query changes) leaves the scroll alone.
+
+The surface is the nearest `scroll_view` around the outlet. That's the usual shape for a website or any long-page app: one page scroller shared by every screen, often with a footer below the outlet. A navigator nested in a screen, with no scroller of its own, scrolls the page its parent scrolls, and only the navigator that changed moves it. With no `scroll_view` around the outlet, the outlet itself is the surface, which matters only when you style the outlet as its own scroll box on web. Screens that put their own `scroll_view` inside the screen keep their own offsets anyway, since each screen has its own scroller.
+
+You don't need a `Ref<ScrollViewHandle>` and an `on_defer(active_route, …)` that calls `scroll_to_top()`; drop that if you have one.
+
+On web the framework sets `history.scrollRestoration = "manual"` so the browser doesn't also restore the document's scroll. A link's `#fragment` doesn't scroll to an anchor: the navigator drops the fragment, and a navigation to `/page#section` lands at the top of `/page`.
+
+Turn it off for a navigator whose screens keep their own position on purpose, such as a chat view pinned to its newest message or a feed:
+
+```rust
+SwapNavigator::new(&INBOX)
+    .screen(INBOX, |_| Screen::new(inbox()))
+    .screen(THREAD, |_| Screen::new(thread()))
+    .scroll_restoration(false) // this navigator never touches the scroll
+```
+
+`StackNavigator` has the same `.scroll_restoration(false)`. A stack with a native presenter (UIKit's push transitions) gives each screen its own view, so there is no shared surface to move.
+
 ## Page title and metadata
 
 A screen declares its title, description, preview image and canonical URL with `set_page_metadata`, in its body (or from an effect inside it, once the data a title needs has loaded):

@@ -734,6 +734,7 @@ fn encode_item(data: Box<dyn Any>, children: Vec<Element>) -> Node {
             a11y: wire_a11y(p.a11y).map(Box::new),
             on_handle: nav_fill(p.on_handle),
             nav_label: p.nav_label.map(str::to_owned),
+            scroll_restoration: p.scroll_restoration,
         };
     }
     if let Some(cell) = data.downcast_ref::<PrimCell<SwapNavigatorPrim>>() {
@@ -768,6 +769,7 @@ fn encode_item(data: Box<dyn Any>, children: Vec<Element>) -> Node {
             on_handle: nav_fill(p.on_handle),
             nav_label: p.nav_label.map(str::to_owned),
             back_history: p.back_history,
+            scroll_restoration: p.scroll_restoration,
         };
     }
     if let Some(cell) = data.downcast_ref::<PrimCell<NavigatorOutletPrim>>() {

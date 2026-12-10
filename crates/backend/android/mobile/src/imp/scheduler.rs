@@ -226,6 +226,14 @@ pub(crate) fn schedule_layout_pass_retry(retry_count: u32) {
         // pass (a data change arms one for this). They borrow the backend,
         // so after the borrow above.
         super::primitives::virtual_grid::drain_pending();
+        // Work that waited for this geometry (a navigator's scroll
+        // restore). Not here: the pass wrote LayoutParams, and a
+        // `ScrollView` clamps `scrollTo` to its child's size, which
+        // Android updates in the frame's own measure/layout traversal
+        // after this callback. A looper message runs after that traversal.
+        if runtime_shared::after_layout::has_queued() {
+            post_runnable(0, Box::new(runtime_shared::after_layout::run_queued));
+        }
         if !viewport_ok && retry_count < 4 {
             schedule_layout_pass_retry(retry_count + 1);
         }

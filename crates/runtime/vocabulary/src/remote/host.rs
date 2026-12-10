@@ -753,7 +753,7 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                 Vec::new(),
             )
         }
-        Node::StackNavigator { config, layout, retention, style: st, a11y: a, on_handle, nav_label } => {
+        Node::StackNavigator { config, layout, retention, style: st, a11y: a, on_handle, nav_label, scroll_restoration } => {
             let layout = layout.map(|id| {
                 let render = render_with::<Option<WireStackNav>>(conn, id);
                 Rc::new(move || {
@@ -776,11 +776,12 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                     a11y: a.map(|a| a11y(conn, *a)).unwrap_or_default(),
                     on_handle: fill_handle(conn, on_handle, Held::Nav),
                     nav_label: nav_label.as_deref().map(intern),
+                    scroll_restoration,
                 }),
                 Vec::new(),
             )
         }
-        Node::SwapNavigator { config, layout, mount_policy, select_args, style: st, a11y: a, on_handle, nav_label, back_history } => {
+        Node::SwapNavigator { config, layout, mount_policy, select_args, style: st, a11y: a, on_handle, nav_label, back_history, scroll_restoration } => {
             let layout = layout.map(|id| {
                 let render = render_with::<Option<WireSwapNav>>(conn, id);
                 Rc::new(move || {
@@ -810,6 +811,7 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                     on_handle: fill_handle(conn, on_handle, Held::Nav),
                     nav_label: nav_label.as_deref().map(intern),
                     back_history,
+                    scroll_restoration,
                 }),
                 Vec::new(),
             )

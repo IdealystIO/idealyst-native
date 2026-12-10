@@ -66,6 +66,7 @@ macro_rules! diag_panic {
 pub(crate) use diag_panic;
 
 pub mod accessibility;
+pub mod after_layout;
 pub mod animation;
 pub mod assets;
 pub mod backend;

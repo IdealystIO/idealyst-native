@@ -370,7 +370,22 @@ where
             },
         )
     };
-    cx.realize_children_into(&mut node, children);
+    // A navigator whose outlet is in here scrolls this view when it
+    // changes screen (`nav_scroll`). Writes go through the handle, not
+    // `set_node_scroll` under a borrow, for the reason given at the robot
+    // registration above.
+    let surface = {
+        let (b, n) = (backend.clone(), node.clone());
+        let handle = backend.borrow().make_scroll_view_handle(&node);
+        super::nav_scroll::ScrollSurface::new(
+            move || b.borrow().node_scroll(&n),
+            move |x, y| handle.scroll_to(x, y),
+        )
+    };
+    {
+        let _enclosing = super::nav_scroll::enclose(super::nav_scroll::ScrollTarget::surface(surface));
+        cx.realize_children_into(&mut node, children);
+    }
     if let Some(style) = prim.style {
         attach_style(&backend, &node, style);
         #[cfg(feature = "robot")]

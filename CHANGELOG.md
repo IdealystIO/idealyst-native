@@ -11,6 +11,32 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **Navigators reset and restore the scroll around their outlet** (`runtime-vocabulary` minor,
+  `runtime-shared` minor, `web-glue` minor, `swap-navigator` / `stack-navigator` minor,
+  `backend-web` / `backend-macos` / `backend-ios-mobile` / `backend-android-mobile` minor,
+  `host-mock` minor; #2852). In a layout that wraps the outlet in a scroll view (`scroll_view {
+  navigator_outlet() footer }`, one page scroller shared by every screen), opening a screen kept
+  the previous screen's offset, and Back didn't return to where you were. Now every navigator
+  moves the nearest `scroll_view` around its outlet (else the outlet itself), on every backend. A
+  new screen starts at its top: a push, replace or reset, or a swap selection of a screen that
+  isn't kept. A pop, a swap's Back (`back_history`), the browser's Back/Forward, and a kept
+  (`LazyPersistent`) swap screen shown again each restore the offset that screen was left at.
+  Re-selecting the shown screen leaves the scroll alone. A navigator nested in a screen scrolls the
+  page its parent scrolls, and only the navigator that changed acts. A stack with a native
+  presenter leaves scroll alone. Opt out per navigator with `.scroll_restoration(false)` (new on
+  `swap_navigator` / `stack_navigator` and the `SwapBuilder` / `StackBuilder` SDK traits) for
+  screens that keep their own position (a chat, a feed). An app that scrolled its page to the top
+  from `on_defer(active_route, …)` can drop that. A restore is written again after the next
+  layout pass, through the new `LifecycleOps::after_next_layout_pass`. It defaults to a
+  microtask; macOS, iOS and Android run it after their deferred pass, through the new
+  `runtime_shared::after_layout` queue, because their scrollers clamp an offset to the outgoing
+  screen's content size until then. The web URL-sync service no longer keeps scroll offsets
+  itself. It sets `history.scrollRestoration = "manual"` (new `History::scroll_restoration` /
+  `set_scroll_restoration` in web-glue) so the browser doesn't restore the document's scroll on
+  top. Android's `ScrollOps` now answers `node_scroll` / `set_node_scroll`. The remote codec's
+  navigator nodes carry the flag (`CODEC_VERSION` 22). The host mock's scroll handle now moves
+  the offset `node_scroll` reports, and it gains `Harness::run_layout_pass`.
+
 - **One registration hook for every target, and lint for an SDK left out of it**
   (`runtime-vocabulary` minor, `runtime-core` minor, `runtime-scene` minor, `backend-ssr` /
   `backend-email` / `dev-server` patch, `canvas-native` / `canvas-vello` / `canvas3d-wgpu` /

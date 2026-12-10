@@ -812,6 +812,12 @@ impl caps::LifecycleOps for MacosBackend {
     fn schedule_layout_pass() {
         MacosBackend::schedule_layout_pass_impl()
     }
+
+    /// Layout runs in a queued pass (`imp::run_pending_layout_pass`),
+    /// which drains this after applying its frames.
+    fn after_next_layout_pass(f: Box<dyn FnOnce()>) {
+        runtime_shared::after_layout::queue(f);
+    }
 }
 
 // ---------------------------------------------------------------------------

@@ -3,8 +3,8 @@
 //!
 //! Installed by [`crate::newcore::start_in`] and registered into by the
 //! swap/stack mount handlers. It provides owned-slice comparison,
-//! self-pop echo swallowing, reconciling echo suppression, per-entry
-//! scroll memory and the cold-start history seed. Wiring notes:
+//! self-pop echo swallowing, reconciling echo suppression and the
+//! cold-start history seed. Wiring notes:
 //!
 //! - Dispatch STAGES (the driver commits on the next flush), so the
 //!   reconciling state is captured at dispatch time as
@@ -34,11 +34,11 @@
 //! - Popstate dispatch only STAGES commands, so the listener calls
 //!   [`crate::newcore::schedule_flush`] afterwards — popstate is a raw
 //!   DOM event outside every wrapped author callback.
-//!
-//! Scroll restore reads/writes the OUTLET node's scroll offset (the
-//! registration's type-erased node, downcast to `web_glue::dom::Node`). Only
-//! meaningful when the outlet is itself a scroll surface — screens that
-//! own their scroll via `scroll_view` are unaffected.
+//! - Scroll position is not this module's: the navigators move the scroll
+//!   surface around their outlet themselves, on every backend, and treat
+//!   a dispatch this module reports as its echo (a history walk) as a
+//!   return. [`install`] sets `history.scrollRestoration = "manual"` so
+//!   the browser does not restore the document's scroll as well.
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -437,13 +437,12 @@ fn history_back() {
 // ---------------------------------------------------------------------------
 
 /// One recorded back-history step: the owned URL of the screen a
-/// forward navigation covered, plus the outlet scroll at that moment.
+/// forward navigation covered.
 struct HistoryEntry {
     owned_url: String,
     /// The query that entry carried. Recorded only — nothing reads it (a
     /// Back takes the query from the URL it lands on).
     query: QueryParams,
-    scroll: (f32, f32),
 }
 
 struct NavEntry {
@@ -452,9 +451,6 @@ struct NavEntry {
     base: String,
     resolve_entry: Rc<dyn Fn(&str) -> Option<(&'static str, Box<dyn Any>, String)>>,
     dispatch: Rc<dyn Fn(NavCommand)>,
-    /// The outlet as a DOM element, when the registration's type-erased
-    /// node downcast (foreign node types → `None`, scroll is a no-op).
-    outlet: Option<web_glue::dom::Element>,
     /// The slice of the platform URL this navigator currently owns. PATH
     /// only — this is hierarchy math (which navigator owns which segments),
     /// and a query string in it would break the prefix/suffix arithmetic
@@ -478,20 +474,6 @@ impl NavEntry {
                 .trim_end_matches('/')
                 .to_string(),
             _ => url.trim_end_matches('/').to_string(),
-        }
-    }
-
-    fn current_scroll(&self) -> (f32, f32) {
-        self.outlet
-            .as_ref()
-            .map(|el| (el.scroll_left() as f32, el.scroll_top() as f32))
-            .unwrap_or((0.0, 0.0))
-    }
-
-    fn set_scroll(&self, x: f32, y: f32) {
-        if let Some(el) = &self.outlet {
-            el.set_scroll_left(x as i32);
-            el.set_scroll_top(y as i32);
         }
     }
 }
@@ -536,6 +518,12 @@ pub(crate) fn install() {
     }
     let Some(window) = web_glue::dom::window() else { return };
     INSTALLED.with(|c| c.set(true));
+    // The navigators restore scroll themselves (`nav_scroll` in the
+    // vocabulary); the browser restoring the document's own offset on the
+    // same popstate would fight them.
+    if let Ok(history) = window.history() {
+        let _ = history.set_scroll_restoration("manual");
+    }
     let popstate = crate::glue_dom::listen(&window, "popstate", web_glue::dom::ListenerOptions::default(), move |_| {
         handle_popstate(&pathname());
     });
@@ -578,17 +566,12 @@ impl UrlSyncService for WebUrlSync {
             c.set(v + 1);
             v
         });
-        let outlet = reg
-            .outlet
-            .downcast_ref::<web_glue::dom::Node>()
-            .and_then(|n| n.dyn_ref::<web_glue::dom::Element>().cloned());
         let entry = Rc::new(NavEntry {
             id,
             kind: reg.kind,
             base: reg.base.clone(),
             resolve_entry: reg.resolve_entry,
             dispatch: reg.dispatch,
-            outlet,
             active_owned: RefCell::new(String::new()),
             active_query: RefCell::new(split_query(&reg.active_path).1),
             history: RefCell::new(Vec::new()),
@@ -631,7 +614,6 @@ impl UrlSyncService for WebUrlSync {
                     // The synthesized index entry carries the configured
                     // initial path's own query, not the deep link's.
                     query: split_query(&reg.initial_full_path).1,
-                    scroll: (0.0, 0.0),
                 });
             } else {
                 // Plain mount: claim the current history entry (clears a
@@ -699,11 +681,9 @@ impl UrlSyncService for WebUrlSync {
                 }
                 let covered = entry.active_owned.borrow().clone();
                 let covered_query = entry.active_query.borrow().clone();
-                let scroll = entry.current_scroll();
                 entry.history.borrow_mut().push(HistoryEntry {
                     owned_url: covered,
                     query: covered_query,
-                    scroll,
                 });
                 *entry.active_owned.borrow_mut() = owned;
                 *entry.active_query.borrow_mut() = query.clone();
@@ -740,21 +720,15 @@ impl UrlSyncService for WebUrlSync {
     fn after_commit(&self, id: u64, kind: CommittedKind) {
         let Some(entry) = entry_by_id(id) else { return };
         match kind {
-            CommittedKind::Forward => {
-                // Fresh screen starts at the top. No-op when the outlet
-                // isn't a scroll surface.
-                entry.set_scroll(0.0, 0.0);
-            }
             CommittedKind::Pop => {
                 // Reveal bookkeeping: the popped-to entry's URL becomes
-                // the active owned slice and its scroll is restored.
+                // the active owned slice.
                 let revealed = entry.history.borrow_mut().pop();
                 if let Some(h) = revealed {
                     *entry.active_owned.borrow_mut() = h.owned_url.clone();
-                    entry.set_scroll(h.scroll.0, h.scroll.1);
                 }
             }
-            CommittedKind::Other => {}
+            CommittedKind::Forward | CommittedKind::Other => {}
         }
     }
 
@@ -868,25 +842,15 @@ pub(crate) fn handle_popstate(new_path: &str) {
             }
             RECONCILING.with(|c| c.set(false));
             dispatched = true;
-            // Bookkeeping: drop the popped-over entries, restore the
-            // scroll recorded for the entry we landed on.
-            let landed = {
-                let mut h = entry.history.borrow_mut();
-                let landed = h.get(idx).map(|e| e.scroll);
-                h.truncate(idx);
-                landed
-            };
+            // Bookkeeping: drop the popped-over entries.
+            entry.history.borrow_mut().truncate(idx);
             *entry.active_owned.borrow_mut() = owned;
             *entry.active_query.borrow_mut() = new_query.clone();
-            if let Some((x, y)) = landed {
-                entry.set_scroll(x, y);
-            }
         } else {
             // Forward (or unknown) navigation: the verb matches the
             // navigator kind (`Select` for swap, `Push` for stacks).
             let covered = entry.active_owned.borrow().clone();
             let covered_query = entry.active_query.borrow().clone();
-            let scroll = entry.current_scroll();
             let cmd = match entry.kind {
                 NavSyncKind::Swap => NavCommand::Select {
                     name,
@@ -908,11 +872,9 @@ pub(crate) fn handle_popstate(new_path: &str) {
             entry.history.borrow_mut().push(HistoryEntry {
                 owned_url: covered,
                 query: covered_query,
-                scroll,
             });
             *entry.active_owned.borrow_mut() = owned;
             *entry.active_query.borrow_mut() = new_query.clone();
-            entry.set_scroll(0.0, 0.0);
         }
     }
 
@@ -2400,11 +2362,12 @@ mod tests {
         stop();
     }
 
-    /// Scroll is snapshotted on push and restored on browser back;
-    /// forward navigations land at the top. The outlet is styled as a
-    /// real scroll box (bounded height + `overflow: hidden`, which is
-    /// still programmatically scrollable) over tall screens, so this
-    /// asserts against actual DOM `scrollTop`.
+    /// Scroll is remembered on push and restored on browser back; forward
+    /// navigations land at the top. The navigator does it, not this
+    /// service: with no scroll view around it, the outlet is the surface.
+    /// The outlet is styled as a real scroll box (bounded height +
+    /// `overflow: hidden`, which is still programmatically scrollable)
+    /// over tall screens, so this asserts against actual DOM `scrollTop`.
     #[wasm_bindgen_test]
     fn stack_scroll_snapshot_restores_on_browser_back() {
         use runtime_shared::{Length, StyleRules, Tokenized};
@@ -2486,6 +2449,70 @@ mod tests {
             120,
             "back restores the scroll the user left the root at"
         );
+        stop();
+    }
+
+    /// #2852, the website shape: one `scroll_view` around the outlet,
+    /// shared by every page. Opening a page after scrolling another landed
+    /// as far down the new page; Back did not return to the old offset.
+    /// And the browser must not restore the document's scroll on top.
+    #[wasm_bindgen_test]
+    fn regression_swap_resets_and_restores_the_scroll_view_around_the_outlet() {
+        use runtime_shared::{Length, StyleRules, Tokenized};
+
+        fn tall(label: &'static str) -> runtime_scene::Element {
+            runtime_vocabulary::view()
+                .style(StyleRules {
+                    height: Some(Tokenized::Literal(Length::Px(600.0))),
+                    flex_shrink: Some(Tokenized::Literal(0.0)),
+                    ..Default::default()
+                })
+                .child(runtime_vocabulary::text().content(label))
+                .build()
+        }
+
+        let (mount, sim) = setup_sim("/");
+        let handle: Rc<RefCell<Option<NavHandle>>> = Rc::new(RefCell::new(None));
+        let fill = handle.clone();
+        start(move || {
+            runtime_vocabulary::builders::swap_navigator(&ROOT)
+                .screen(ROOT, |_| tall("PAGE-ROOT"))
+                .screen(DETAIL, |_| tall("PAGE-DETAIL"))
+                .mount_policy(runtime_vocabulary::prims::MountPolicy::LazyDisposing)
+                .layout(|| {
+                    runtime_vocabulary::builders::scroll_view()
+                        .style(StyleRules {
+                            height: Some(Tokenized::Literal(Length::Px(40.0))),
+                            ..Default::default()
+                        })
+                        .child(navigator_outlet())
+                        .build()
+                })
+                .on_handle({
+                    let fill = fill.clone();
+                    move |h| *fill.borrow_mut() = Some(h)
+                })
+                .build()
+        });
+        let nav = { let h = handle.borrow_mut().take(); h.expect("handle") };
+        assert_eq!(
+            web_glue::dom::window().unwrap().history().unwrap().scroll_restoration().unwrap(),
+            "manual",
+            "the browser leaves scroll to the navigators"
+        );
+        let scroller = || mount.first_element_child().expect("nav root").first_element_child().expect("scroll view");
+        assert!(scroller().scroll_height() > scroller().client_height(), "the page overflows its scroller");
+
+        scroller().set_scroll_top(120);
+        assert_eq!(scroller().scroll_top(), 120, "browser accepted the scroll");
+        nav.select(&DETAIL, ());
+        crate::newcore::flush_sync();
+        assert!(text_of(&mount).contains("PAGE-DETAIL"));
+        assert_eq!(scroller().scroll_top(), 0, "a new page starts at its top");
+
+        browser_back(&sim);
+        assert!(text_of(&mount).contains("PAGE-ROOT"));
+        assert_eq!(scroller().scroll_top(), 120, "Back returns to where the page was left");
         stop();
     }
 

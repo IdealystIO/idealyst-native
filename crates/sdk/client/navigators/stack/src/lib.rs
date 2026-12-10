@@ -478,6 +478,12 @@ pub trait StackBuilder: Sized {
         F: Fn(StackContext) -> Element + 'static;
     /// Set the covered-screen lifecycle — see [`StackRetention`].
     fn retention(self, r: StackRetention) -> Self;
+    /// Move the scroll surface around the outlet when the screen changes
+    /// (on by default): a push or replace starts the new screen at its
+    /// top, and a pop returns the revealed screen to where it was covered.
+    /// Off for screens that keep their own position (a chat, a feed). See
+    /// the vocabulary's `StackNavigatorBuilder::scroll_restoration`.
+    fn scroll_restoration(self, on: bool) -> Self;
     /// Bind a `Ref<StackHandle>` for imperative push/pop.
     fn bind(self, r: Ref<StackHandle>) -> Self;
     /// Style the navigator's root, in place of its fill-the-container
@@ -519,6 +525,11 @@ impl StackBuilder for StackNavigator {
 
     fn retention(mut self, r: StackRetention) -> Self {
         self.b = self.b.retention(r);
+        self
+    }
+
+    fn scroll_restoration(mut self, on: bool) -> Self {
+        self.b = self.b.scroll_restoration(on);
         self
     }
 

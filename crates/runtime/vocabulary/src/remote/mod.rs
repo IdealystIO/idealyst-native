@@ -107,7 +107,9 @@ pub mod wasm;
 ///   [`runtime_shared::primitives::virtual_grid::GridOverscan`] (per axis).
 /// - 21: [`Node::Virtualizer`] carries `anchor`, `on_start_reached`,
 ///   `start_reached_threshold` and `on_at_end`.
-pub const CODEC_VERSION: u32 = 21;
+/// - 22: [`Node::SwapNavigator`] and [`Node::StackNavigator`] carry
+///   `scroll_restoration`.
+pub const CODEC_VERSION: u32 = 22;
 
 /// A bundle-side callback id. Local to one bundle: a host serving several
 /// bundles holds one [`host::Link`] per bundle.
@@ -142,6 +144,10 @@ pub struct Crossed {
 }
 
 /// One node of a remote tree.
+///
+/// This is the remote codec's own wire shape, not author API: only the
+/// codec (`remote::bundle` encodes, `remote::host` decodes) builds or
+/// matches it, and its variants change with [`CODEC_VERSION`].
 #[derive(Serialize, Deserialize, Debug)]
 pub enum Node {
     View {
@@ -371,6 +377,7 @@ pub enum Node {
         /// Takes the app's id for the navigator's handle.
         on_handle: Option<Cb>,
         nav_label: Option<String>,
+        scroll_restoration: bool,
     },
     SwapNavigator {
         config: WireNavConfig,
@@ -384,6 +391,7 @@ pub enum Node {
         on_handle: Option<Cb>,
         nav_label: Option<String>,
         back_history: bool,
+        scroll_restoration: bool,
     },
     NavigatorOutlet {
         style: Option<Box<Style>>,

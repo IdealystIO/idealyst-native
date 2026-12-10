@@ -232,6 +232,12 @@ pub trait SwapBuilder: Sized {
     /// Windows and Linux, a mouse's back button. Leave it off for tabs.
     /// See the vocabulary's `SwapNavigatorBuilder::back_history`.
     fn back_history(self, keep: bool) -> Self;
+    /// Move the scroll surface around the outlet when the screen changes
+    /// (on by default): a new screen starts at its top; Back, the
+    /// browser's Back, or a kept screen shown again returns to where it
+    /// was left. Off for screens that keep their own position (a chat, a
+    /// feed). See the vocabulary's `SwapNavigatorBuilder::scroll_restoration`.
+    fn scroll_restoration(self, on: bool) -> Self;
     /// Bind a [`Ref<SwapHandle>`] so the app can switch screens
     /// imperatively.
     fn bind(self, r: Ref<SwapHandle>) -> Self;
@@ -281,6 +287,11 @@ impl SwapBuilder for SwapNavigator {
 
     fn back_history(mut self, keep: bool) -> Self {
         self.b = self.b.back_history(keep);
+        self
+    }
+
+    fn scroll_restoration(mut self, on: bool) -> Self {
+        self.b = self.b.scroll_restoration(on);
         self
     }
 

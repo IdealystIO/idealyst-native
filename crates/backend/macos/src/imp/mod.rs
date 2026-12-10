@@ -699,6 +699,11 @@ fn run_pending_layout_pass(origin: &str) {
         if let Some(t) = drain_started {
             eprintln!("[layout-trace] grid cell mounts {:.2}ms", t.elapsed().as_secs_f64() * 1000.0);
         }
+        // Work that waited for this geometry (a navigator's scroll
+        // restore: `NSClipView` clamps to the document size it has, which
+        // only now is the new screen's). Outside the backend borrow, which
+        // it re-enters.
+        runtime_shared::after_layout::run_queued();
     }));
     if let Some(started) = started {
         let n = PASS_COUNT.with(|c| {

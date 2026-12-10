@@ -1022,6 +1022,16 @@ impl History {
     pub fn length(&self) -> Result<u32, JsError> {
         Ok(prop_num!(self, "length") as u32)
     }
+    /// `history.scrollRestoration`: `"auto"` (the browser restores the
+    /// document's scroll on a history walk) or `"manual"`.
+    pub fn scroll_restoration(&self) -> Result<String, JsError> {
+        Ok(prop_str!(self, "scrollRestoration"))
+    }
+    /// Set `history.scrollRestoration` (see [`Self::scroll_restoration`]).
+    pub fn set_scroll_restoration(&self, value: &str) -> Result<(), JsError> {
+        set_str!(self, "scrollRestoration", value);
+        Ok(())
+    }
 }
 
 impl Location {

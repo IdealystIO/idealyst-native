@@ -699,6 +699,9 @@ pub(crate) fn drain_queued_layout_pass() {
             // them legal — see `virtual_grid::PENDING`.
             drop(backend);
             virtual_grid::drain_pending();
+            // Work that waited for this geometry (a navigator's scroll
+            // restore). After the borrow is dropped: it re-enters.
+            runtime_shared::after_layout::run_queued();
         }
     }
 }

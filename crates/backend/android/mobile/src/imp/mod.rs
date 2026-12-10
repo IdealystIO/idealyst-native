@@ -3729,6 +3729,37 @@ impl AndroidBackend {
         node
     }
 
+    /// A scroll view's offset in dp (`getScrollX/Y` are device px, so
+    /// divided by the view's density, as `on_scroll` reports them). Any
+    /// other node reads `(0, 0)`, per the trait contract: `View.getScrollY`
+    /// would answer for a plain view too.
+    pub(crate) fn node_scroll_impl(&self, node: &GlobalRef) -> (f32, f32) {
+        with_env(|env| {
+            let view = node.as_obj();
+            let classes = primitives::scroll_view::scroll_container_classes(env);
+            if !primitives::scroll_view::is_scroll_container(env, view, &classes) {
+                return (0.0, 0.0);
+            }
+            let d = density_of(env, view).filter(|d| *d > 0.0).unwrap_or(1.0);
+            let x = env.call_method(view, "getScrollX", "()I", &[]).and_then(|v| v.i()).unwrap_or(0);
+            let y = env.call_method(view, "getScrollY", "()I", &[]).and_then(|v| v.i()).unwrap_or(0);
+            (x as f32 / d, y as f32 / d)
+        })
+    }
+
+    /// Set a scroll view's offset in dp; a no-op on any other node, where
+    /// `View.scrollTo` would shift a plain view's content instead.
+    pub(crate) fn set_node_scroll_impl(&mut self, node: &GlobalRef, x: f32, y: f32) {
+        let is_scroller = with_env(|env| {
+            let classes = primitives::scroll_view::scroll_container_classes(env);
+            primitives::scroll_view::is_scroll_container(env, node.as_obj(), &classes)
+        });
+        if is_scroller {
+            use runtime_shared::primitives::scroll_view::ScrollViewOps;
+            ANDROID_SCROLL_VIEW_OPS.scroll_to(node, x, y);
+        }
+    }
+
     pub(crate) fn create_slider_impl(
         &mut self,
         initial_value: f32,

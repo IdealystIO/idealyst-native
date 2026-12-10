@@ -40,6 +40,7 @@ pub fn swap_navigator(initial: &Route<()>) -> SwapNavigatorBuilder {
             on_handle: None,
             nav_label: None,
             back_history: false,
+            scroll_restoration: true,
         },
     }
 }
@@ -92,6 +93,18 @@ impl SwapNavigatorBuilder {
         self
     }
 
+    /// Whether this navigator moves the scroll surface around its outlet
+    /// (default on). Moving to a new screen scrolls it to the top; going
+    /// back, or returning to a screen kept mounted, restores the offset it
+    /// was left at. The surface is the nearest `scroll_view` around the
+    /// outlet, else the outlet itself. Turn it off when the screens keep
+    /// their own position on purpose (a chat view pinned to its newest
+    /// message, a feed).
+    pub fn scroll_restoration(mut self, on: bool) -> Self {
+        self.prim.scroll_restoration = on;
+        self
+    }
+
     pub fn style(mut self, style: impl IntoStyleProp) -> Self {
         self.prim.style = Some(style.into_style_prop());
         self
@@ -137,6 +150,7 @@ pub fn stack_navigator(initial: &Route<()>) -> StackNavigatorBuilder {
             a11y: AccessibilityProps::default(),
             on_handle: None,
             nav_label: None,
+            scroll_restoration: true,
         },
     }
 }
@@ -170,6 +184,15 @@ impl StackNavigatorBuilder {
     /// Covered-screen lifecycle — see [`StackRetention`].
     pub fn retention(mut self, r: StackRetention) -> Self {
         self.prim.retention = r;
+        self
+    }
+
+    /// Whether this navigator moves the scroll surface around its outlet
+    /// (default on): a push or replace starts the new screen at its top,
+    /// and a pop restores the offset the revealed screen was left at. See
+    /// [`SwapNavigatorBuilder::scroll_restoration`].
+    pub fn scroll_restoration(mut self, on: bool) -> Self {
+        self.prim.scroll_restoration = on;
         self
     }
 

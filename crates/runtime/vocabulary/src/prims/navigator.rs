@@ -525,6 +525,11 @@ pub struct SwapNavigatorPrim {
     /// selected before (see `handlers::swap_history`). Off: Back leaves
     /// the navigator alone, as tabs want.
     pub back_history: bool,
+    /// Move the scroll surface around the outlet when the screen changes
+    /// (default on): a new screen starts at its top, and going back (or
+    /// returning to a kept screen) restores the offset it was left at. Off
+    /// for a navigator whose screens manage their own scroll position.
+    pub scroll_restoration: bool,
 }
 
 /// The `stack_navigator` primitive — push/pop over a back-stack, chrome
@@ -544,6 +549,8 @@ pub struct StackNavigatorPrim {
     /// Presentation label for introspection — see
     /// [`SwapNavigatorPrim::nav_label`].
     pub nav_label: Option<&'static str>,
+    /// See [`SwapNavigatorPrim::scroll_restoration`].
+    pub scroll_restoration: bool,
 }
 
 /// What a stack screen asks of the platform while it is on top. The

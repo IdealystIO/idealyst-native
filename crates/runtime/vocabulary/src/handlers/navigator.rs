@@ -59,8 +59,8 @@
 //! a URL-bearing host installs a [`url_sync::UrlSyncService`] and both
 //! navigators register with it at mount, hook every dispatch
 //! (`before_command`, history writes while the outlet still shows the
-//! outgoing screen) and every driver commit (`after_commit`, scroll
-//! restore/reset). The web implementation lives in backend-web's
+//! outgoing screen) and every driver commit (`after_commit`, history
+//! bookkeeping). The web implementation lives in backend-web's
 //! `newcore_url_sync` (installed by `newcore::start`); hosts without
 //! URLs install nothing and the hooks vanish. Cold-start deep links
 //! need no seam: the handlers already `peek_initial_path()`, which the
@@ -106,6 +106,18 @@
 //!   as `ScreenNav` (world context has no scoping).
 //! - Native stacks (UIKit push animations, swipe-back, system Back): see
 //!   [`native_push`].
+//!
+//! # Scroll
+//!
+//! Each navigator moves the scroll surface around its outlet itself, the
+//! same on every backend (`nav_scroll` says how it finds the surface): a
+//! new screen starts at the top; a pop, a swap going back, a history walk
+//! the URL-sync service reports as its echo, or a kept swap screen shown
+//! again restores the offset the screen was left at. A restore is written
+//! again after the next layout pass (`LifecycleOps::after_next_layout_pass`),
+//! when the scroller has the new screen's content size. A stack with a
+//! native presenter leaves scroll alone (each screen has its own view), as
+//! does a navigator built with `scroll_restoration(false)`.
 
 use std::any::Any;
 use std::cell::RefCell;
@@ -122,7 +134,8 @@ use runtime_shared::StyleRules;
 use runtime_scene::{component_scope, realize, Element, MountCx, Realized, Registry};
 use runtime_world::{collect_owned, effect, provide, signal, Owned, Signal};
 
-use crate::caps::{IntrospectionOps, LifecycleOps, ViewOps};
+use crate::caps::{IntrospectionOps, LifecycleOps, ScrollOps, ViewOps};
+use super::nav_scroll::{self, NavScroll, ScrollSurface, ScrollTarget};
 use super::swap_history::{SwapHistory, SwapStep, SwapVisit};
 use crate::prims::{
     LinkActivator, MountPolicy, NavConfig, NavHandle, NavScreenEntry, NavigatorOutletPrim,
@@ -138,8 +151,8 @@ use crate::style_attach::{attach_style, StyleProp, StyleServices};
 /// closes over — bounded unconditionally like every other handler
 /// (`mount_view`), since `IntrospectionOps` is data-only defaults.
 /// Structural ops come from the `Host` supertrait.
-pub trait NavCaps: ViewOps + StyleServices + LifecycleOps + IntrospectionOps {}
-impl<T: ViewOps + StyleServices + LifecycleOps + IntrospectionOps> NavCaps for T {}
+pub trait NavCaps: ViewOps + ScrollOps + StyleServices + LifecycleOps + IntrospectionOps {}
+impl<T: ViewOps + ScrollOps + StyleServices + LifecycleOps + IntrospectionOps> NavCaps for T {}
 
 /// Carry the screen's navigator context (base, screen state, route,
 /// ambient navigator) into every later realization of a reactive region
@@ -160,6 +173,9 @@ fn install_nav_region_context() {
     if INSTALLED.with(|c| c.replace(true)) {
         return;
     }
+    // The scroll surface around a region rides along the same way, so a
+    // navigator a region mounts later still finds the scroller around it.
+    nav_scroll::install_region_capture();
     runtime_scene::install_region_context(|| {
         let captured = runtime_shared::primitives::navigator::capture_ambient_nav_context();
         Rc::new(move |f: &mut dyn FnMut()| {
@@ -207,10 +223,15 @@ runtime_tls::thread_local! {
     #[cfg(feature = "robot")]
     static OUTLET_ROBOT: RefCell<Vec<Rc<RefCell<Option<crate::robot::CapturedParent>>>>> =
         const { RefCell::new(Vec::new()) };
+    /// Beside [`OUTLET_CAPTURE`], one slot per frame: the scroll surface
+    /// the outlet sat in (`nav_scroll`), so the navigator scrolls it.
+    static OUTLET_SCROLL: RefCell<Vec<Rc<RefCell<Option<ScrollTarget>>>>> =
+        const { RefCell::new(Vec::new()) };
 }
 
 struct OutletCaptureGuard<N: Clone + 'static> {
     cell: Rc<RefCell<Option<N>>>,
+    scroll: Rc<RefCell<Option<ScrollTarget>>>,
     #[cfg(feature = "robot")]
     robot: Rc<RefCell<Option<crate::robot::CapturedParent>>>,
 }
@@ -219,6 +240,8 @@ impl<N: Clone + 'static> OutletCaptureGuard<N> {
     fn push() -> Self {
         let cell: Rc<RefCell<Option<N>>> = Rc::new(RefCell::new(None));
         OUTLET_CAPTURE.with(|s| s.borrow_mut().push(Box::new(cell.clone())));
+        let scroll: Rc<RefCell<Option<ScrollTarget>>> = Rc::new(RefCell::new(None));
+        OUTLET_SCROLL.with(|s| s.borrow_mut().push(scroll.clone()));
         #[cfg(feature = "robot")]
         let robot = {
             let robot = Rc::new(RefCell::new(None));
@@ -227,6 +250,7 @@ impl<N: Clone + 'static> OutletCaptureGuard<N> {
         };
         OutletCaptureGuard {
             cell,
+            scroll,
             #[cfg(feature = "robot")]
             robot,
         }
@@ -236,6 +260,11 @@ impl<N: Clone + 'static> OutletCaptureGuard<N> {
     #[cfg(feature = "robot")]
     fn robot_position(&self) -> Option<crate::robot::CapturedParent> {
         self.robot.borrow().clone()
+    }
+
+    /// The scroll surface around the outlet, if one enclosed it.
+    fn scroll_target(&self) -> Option<ScrollTarget> {
+        self.scroll.borrow().clone()
     }
 
     /// The captured outlet node, or `None` if the built layout contained
@@ -249,6 +278,9 @@ impl<N: Clone + 'static> OutletCaptureGuard<N> {
 impl<N: Clone + 'static> Drop for OutletCaptureGuard<N> {
     fn drop(&mut self) {
         OUTLET_CAPTURE.with(|s| {
+            s.borrow_mut().pop();
+        });
+        OUTLET_SCROLL.with(|s| {
             s.borrow_mut().pop();
         });
         #[cfg(feature = "robot")]
@@ -287,6 +319,19 @@ fn seat_robot_screens(
     let Some(at) = at else { return };
     crate::robot::move_under(first_screen, &at);
     *robot_at.borrow_mut() = Some(at);
+}
+
+/// The surface a navigator falls back to when no scroll view encloses its
+/// outlet: the outlet node itself (on web an author can style it as its
+/// own scroll box; elsewhere both calls are no-ops on a plain view).
+fn outlet_surface<H: NavCaps + 'static>(backend: &Rc<RefCell<H>>, outlet: Option<H::Node>) -> ScrollSurface {
+    let Some(outlet) = outlet else { return ScrollSurface::new(|| (0.0, 0.0), |_, _| {}) };
+    let (b, n) = (backend.clone(), outlet.clone());
+    let backend = backend.clone();
+    ScrollSurface::new(
+        move || b.borrow().node_scroll(&n),
+        move |x, y| backend.borrow_mut().set_node_scroll(&outlet, x, y),
+    )
 }
 
 fn outlet_capture_record<N: Clone + 'static>(node: &N) {
@@ -771,9 +816,9 @@ pub mod url_sync {
         /// a platform event — commands commit on the next flush.
         pub dispatch: Rc<dyn Fn(NavCommand)>,
         /// The outlet node, type-erased (`Rc<dyn Any>` around the
-        /// backend's `Node`). A web service downcasts it to read/write
-        /// the outlet's scroll offset for back-restore; `None`able in
-        /// spirit — services must tolerate a foreign node type.
+        /// backend's `Node`, or `()` when the layout had none). Services
+        /// must tolerate a foreign node type. Scroll is not the service's:
+        /// the navigators restore it themselves (module docs, "Scroll").
         pub outlet: Rc<dyn Any>,
     }
 
@@ -824,8 +869,8 @@ pub mod url_sync {
         /// [`after_commit`]: UrlSyncService::after_commit
         fn before_command(&self, id: u64, cmd: &NavCommand) -> bool;
         /// Runs in the driver right after the handler committed a
-        /// command — the outlet shows the new screen (forward =
-        /// scroll-to-top, pop = history bookkeeping + scroll restore).
+        /// command — the outlet shows the new screen (pop = history
+        /// bookkeeping).
         fn after_commit(&self, id: u64, kind: CommittedKind);
         /// Navigator teardown.
         fn deregister(&self, id: u64);
@@ -1264,9 +1309,12 @@ impl SyncSlot {
 // ===========================================================================
 
 /// One staged command: the command, the URL-sync suppress-after bit
-/// (`SyncSlot`), and — for an inbound-link navigation — the FULL link
-/// path the screens it mounts must keep resolving (see [`inbound`]).
-type Staged = (NavCommand, bool, Option<Rc<str>>);
+/// (`SyncSlot`), for an inbound-link navigation the FULL link path the
+/// screens it mounts must keep resolving (see [`inbound`]), and whether
+/// it RETURNS to a screen (the navigator going back, or the platform
+/// walking its own history): a return restores the screen's scroll
+/// offset instead of starting it at the top (`nav_scroll`).
+type Staged = (NavCommand, bool, Option<Rc<str>>, bool);
 
 /// The handler-safe dispatch half: commands queue here (plain interior
 /// state), and the tick signal wakes the driver on the next flush.
@@ -1280,11 +1328,11 @@ impl CommandChannel {
     /// the queue is plain interior state and `tick.update` is
     /// handle-routed. Two dispatches in one window compose (tick +2 →
     /// one driver wake draining both, in order).
-    fn dispatch(&self, cmd: NavCommand, suppress_sync_after: bool, link: Option<Rc<str>>) {
+    fn dispatch(&self, cmd: NavCommand, suppress_sync_after: bool, link: Option<Rc<str>>, returning: bool) {
         // Any navigation supersedes a held launch path (see
         // `inbound::release_launch`).
         inbound::release_launch();
-        self.queue.borrow_mut().push_back((cmd, suppress_sync_after, link));
+        self.queue.borrow_mut().push_back((cmd, suppress_sync_after, link, returning));
         self.tick.update(|n| n + 1);
     }
 }
@@ -1616,6 +1664,11 @@ struct SwapShared<H: NavCaps + 'static> {
     /// (the robot registration in between needs `shared`); filled
     /// before anything can select.
     link_activator: RefCell<Option<LinkActivator>>,
+    /// The scroll surface around the outlet (`nav_scroll`).
+    scroll: NavScroll,
+    /// The offset each screen was left at, by normalized URL: what a
+    /// return to it (going back, or a kept screen shown again) restores.
+    scroll_left_at: RefCell<HashMap<String, (f32, f32)>>,
 }
 
 impl<H: NavCaps + 'static> SwapShared<H> {
@@ -1643,12 +1696,18 @@ impl<H: NavCaps + 'static> SwapShared<H> {
     /// persistent policies — the route builder is NOT re-run — else
     /// mount fresh) and show it. `LazyDisposing` drops the
     /// previously-active screen's `Realized` first.
+    ///
+    /// Scroll: the offset the outgoing screen is at is remembered for it;
+    /// the incoming screen gets the offset it was left at when this is a
+    /// `returning` step or it is a kept (cached) screen shown again, and
+    /// starts at the top otherwise.
     fn select(
         &self,
         name: &'static str,
         url: &str,
         params: Box<dyn Any>,
         query: QueryParams,
+        returning: bool,
     ) {
         let key = url_key(url);
         // Already showing this exact URL — no-op. URL (not route-name)
@@ -1660,6 +1719,12 @@ impl<H: NavCaps + 'static> SwapShared<H> {
             .is_some_and(|(_, active_url)| *active_url == key)
         {
             return;
+        }
+
+        // Read while the outlet still shows the screen being left.
+        let leaving = self.active.borrow().as_ref().map(|(_, u)| u.clone());
+        if let (Some(left), Some(at)) = (leaving, self.scroll.offset()) {
+            self.scroll_left_at.borrow_mut().insert(left, at);
         }
 
         if self.mount_policy == MountPolicy::LazyDisposing {
@@ -1685,9 +1750,11 @@ impl<H: NavCaps + 'static> SwapShared<H> {
             live.meta.raise();
             live.node.clone()
         });
+        let kept = cached.is_some();
         let node = if let Some(n) = cached {
             n
         } else {
+            let _enclosing = nav_scroll::enclose(self.scroll.target());
             let live = at_outlet(
                 #[cfg(feature = "robot")]
                 &self.robot_at,
@@ -1714,7 +1781,13 @@ impl<H: NavCaps + 'static> SwapShared<H> {
             node
         };
         self.show_in_outlet(&node);
+        let to = if returning || kept {
+            self.scroll_left_at.borrow().get(&key).copied().unwrap_or((0.0, 0.0))
+        } else {
+            (0.0, 0.0)
+        };
         *self.active.borrow_mut() = Some((name, key));
+        self.scroll.scroll_to(to);
     }
 }
 
@@ -1805,6 +1878,8 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
         active_query,
         enclosing: enclosing_screen(),
         link_activator: RefCell::new(None),
+        scroll: NavScroll::new(prim.scroll_restoration),
+        scroll_left_at: RefCell::new(HashMap::new()),
     });
 
     // Robot nav registry: snapshot closure over the mirror signals + a
@@ -1890,7 +1965,9 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
                 note_swap_step(h, &cmd, back, suppress);
                 can_go_back.set(h.borrow().can_go_back());
             }
-            channel.dispatch(cmd, suppress, link);
+            // Going back, or the platform replaying its own history (web
+            // Back/Forward through URL sync), returns to a screen.
+            channel.dispatch(cmd, suppress, link, back || suppress);
         })
     };
     let dispatch: Rc<dyn Fn(NavCommand)> = {
@@ -1954,7 +2031,7 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
             let _ = tick.get(); // subscribe; first run sees an empty queue
             loop {
                 let next = queue.borrow_mut().pop_front();
-                let Some((cmd, suppress_sync, link)) = next else { break };
+                let Some((cmd, suppress_sync, link, returning)) = next else { break };
                 let kind = CommittedKind::of(&cmd);
                 // Screens this commit mounts resolve the rest of an
                 // inbound link from here (restored at the end of the
@@ -1968,7 +2045,7 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
                     // one (a redirect from an alias screen showed nothing).
                     NavCommand::Select { name, url, params, query }
                     | NavCommand::Replace { name, url, params, query } => {
-                        shared.select(name, &url, params, query);
+                        shared.select(name, &url, params, query, returning);
                     }
                     // Swap navigators have no stack; the other stack verbs
                     // are ignored, never a panic (a tab handler sending one
@@ -1981,6 +2058,7 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
             }
             // Centralized post-navigation layout guarantee.
             H::schedule_layout_pass();
+            shared.scroll.after_layout::<H>();
         });
     }
 
@@ -1990,6 +2068,7 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
     // the outlet (built below) — the begin/end pair steers the adoption
     // cursor there and back. See `LifecycleOps::hydrate_nav_screen_begin`.
     backend.borrow_mut().hydrate_nav_screen_begin(&root, &base);
+    let enclosing_scroll = nav_scroll::enclose(shared.scroll.target());
     let initial = realize_screen(
         &shared.backend,
         &shared.registry,
@@ -2005,6 +2084,7 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
         initial_query,
         None,
     );
+    drop(enclosing_scroll);
     backend.borrow_mut().hydrate_nav_screen_end();
     // The first screen's elements, registered under the navigator until
     // the layout below gives them the outlet's position.
@@ -2111,7 +2191,9 @@ pub fn mount_swap_navigator<H: NavCaps + 'static>(
     let (layout_root, chrome) = cx.realize_detached(layout_element);
     #[cfg(feature = "robot")]
     let outlet_robot = guard.robot_position();
+    let around_outlet = guard.scroll_target();
     let outlet = guard.take();
+    shared.scroll.seat(around_outlet, || outlet_surface(&backend, outlet.clone()));
     debug_assert!(
         outlet.is_some(),
         "swap_navigator: the author layout must splat `navigator_outlet()` exactly once — \
@@ -2196,6 +2278,9 @@ struct StackEntry<N> {
     /// screen with the same state a live mount did.
     query: QueryParams,
     live: Option<LiveScreen<N>>,
+    /// The scroll offset this screen was covered at, restored when a pop
+    /// reveals it again (`nav_scroll`).
+    scroll: (f32, f32),
 }
 
 /// A stack without a native presenter taking the system Back through the
@@ -2295,6 +2380,8 @@ struct StackShared<H: NavCaps + 'static> {
     /// This navigator's route-link seam (`Push`) — a cell for the same
     /// construction-order reason as [`SwapShared::link_activator`].
     link_activator: RefCell<Option<LinkActivator>>,
+    /// The scroll surface around the outlet (`nav_scroll`).
+    scroll: NavScroll,
 }
 
 impl<H: NavCaps + 'static> StackShared<H> {
@@ -2311,6 +2398,7 @@ impl<H: NavCaps + 'static> StackShared<H> {
     /// `realize_screen`), so it must be the URL the entry actually
     /// carries, never the registered pattern.
     fn mount(&self, name: &'static str, path: &str, params: Box<dyn Any>, query: QueryParams) -> LiveScreen<H::Node> {
+        let _enclosing = nav_scroll::enclose(self.scroll.target());
         at_outlet(
             #[cfg(feature = "robot")]
             &self.robot_at,
@@ -2395,6 +2483,28 @@ impl<H: NavCaps + 'static> StackShared<H> {
         }
     }
 
+    /// Move the scroll surface after a navigation. Not with a native
+    /// presenter: its container keeps every screen in a view of its own,
+    /// so there is no shared surface between screens to move.
+    fn scroll_to(&self, at: (f32, f32)) {
+        if self.presenter.borrow().is_none() {
+            self.scroll.scroll_to(at);
+        }
+    }
+
+    /// Remember the top screen's offset on its entry, before a push
+    /// covers it.
+    fn remember_top_scroll(&self) {
+        if self.presenter.borrow().is_some() {
+            return;
+        }
+        if let Some(at) = self.scroll.offset() {
+            if let Some(top) = self.stack.borrow_mut().last_mut() {
+                top.scroll = at;
+            }
+        }
+    }
+
     fn publish_depth(&self) {
         let len = self.stack.borrow().len();
         self.depth.set(len);
@@ -2466,6 +2576,7 @@ impl<H: NavCaps + 'static> StackShared<H> {
                 path: self.initial_path.clone(),
                 query: self.initial_query.clone(),
                 live: under,
+                scroll: (0.0, 0.0),
             });
         }
         let synthesized_index = route != self.initial_route;
@@ -2474,6 +2585,7 @@ impl<H: NavCaps + 'static> StackShared<H> {
             path,
             query,
             live: Some(live),
+            scroll: (0.0, 0.0),
         });
         // A cold-start deep link synthesized an index BELOW the linked
         // screen. With a presenter the native back-stack has to be given
@@ -2505,10 +2617,12 @@ impl<H: NavCaps + 'static> StackShared<H> {
     }
 
     fn push(&self, name: &'static str, params: Box<dyn Any>, query: QueryParams, url: String) {
+        self.remember_top_scroll();
         let live = self.mount(name, &url, params, query.clone());
         self.dispose_covered_top();
-        self.stack.borrow_mut().push(StackEntry { route: name, path: url, query, live: Some(live) });
+        self.stack.borrow_mut().push(StackEntry { route: name, path: url, query, live: Some(live), scroll: (0.0, 0.0) });
         self.reveal(Reveal::Push);
+        self.scroll_to((0.0, 0.0));
         self.publish_depth();
         self.sync_chrome();
     }
@@ -2553,6 +2667,8 @@ impl<H: NavCaps + 'static> StackShared<H> {
         if drive_presenter || self.presenter.borrow().is_none() {
             self.reveal(Reveal::Pop);
         }
+        let revealed_at = self.stack.borrow().last().map(|e| e.scroll).unwrap_or((0.0, 0.0));
+        self.scroll_to(revealed_at);
         self.publish_depth();
         // Pop carries no route through the command — mirror the revealed
         // entry ourselves. Copied out so no stack
@@ -2596,8 +2712,9 @@ impl<H: NavCaps + 'static> StackShared<H> {
         let live = self.mount(name, &url, params, query.clone());
         let old = self.stack.borrow_mut().pop();
         release_and_drop(&self.backend, old.and_then(|e| e.live));
-        self.stack.borrow_mut().push(StackEntry { route: name, path: url, query, live: Some(live) });
+        self.stack.borrow_mut().push(StackEntry { route: name, path: url, query, live: Some(live), scroll: (0.0, 0.0) });
         self.reveal(Reveal::Replace);
+        self.scroll_to((0.0, 0.0));
         self.publish_depth();
         self.sync_chrome();
     }
@@ -2609,8 +2726,9 @@ impl<H: NavCaps + 'static> StackShared<H> {
             release_and_drop(&self.backend, entry.live);
         }
         let live = self.mount(name, &url, params, query.clone());
-        self.stack.borrow_mut().push(StackEntry { route: name, path: url, query, live: Some(live) });
+        self.stack.borrow_mut().push(StackEntry { route: name, path: url, query, live: Some(live), scroll: (0.0, 0.0) });
         self.reveal(Reveal::Reset);
+        self.scroll_to((0.0, 0.0));
         self.publish_depth();
         self.sync_chrome();
     }
@@ -2696,6 +2814,7 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
         screen_chrome,
         chrome_rev: std::cell::Cell::new(0),
         link_activator: RefCell::new(None),
+        scroll: NavScroll::new(prim.scroll_restoration),
     });
 
     // Robot nav registry: the stack's snapshot reads the live back-stack
@@ -2755,7 +2874,9 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
             let cmd = compose_url(&base, cmd);
             mirror_command(&cmd, active_route, active_path, active_query);
             let suppress = sync.before(&cmd);
-            channel.dispatch(cmd, suppress, link);
+            // A stack returns by popping, whatever asked for it; the flag
+            // is unused here.
+            channel.dispatch(cmd, suppress, link, false);
         })
     };
     let dispatch: Rc<dyn Fn(NavCommand)> = {
@@ -2821,7 +2942,7 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
             let _ = tick.get();
             loop {
                 let next = queue.borrow_mut().pop_front();
-                let Some((cmd, suppress_sync, link)) = next else { break };
+                let Some((cmd, suppress_sync, link, _returning)) = next else { break };
                 let kind = CommittedKind::of(&cmd);
                 // Screens this commit mounts resolve the rest of an
                 // inbound link from here (restored at the end of the
@@ -2846,6 +2967,7 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
                 }
             }
             H::schedule_layout_pass();
+            shared.scroll.after_layout::<H>();
         });
     }
 
@@ -2901,7 +3023,9 @@ pub fn mount_stack_navigator<H: NavCaps + 'static>(
     let (layout_root, chrome) = cx.realize_detached(layout_element);
     #[cfg(feature = "robot")]
     let outlet_robot = guard.robot_position();
+    let around_outlet = guard.scroll_target();
     let outlet = guard.take();
+    shared.scroll.seat(around_outlet, || outlet_surface(&backend, outlet.clone()));
     debug_assert!(
         outlet.is_some(),
         "stack_navigator: the author layout must splat `navigator_outlet()`"
@@ -3093,6 +3217,11 @@ pub fn mount_navigator_outlet<H: NavCaps + 'static>(
     // Record into the innermost active capture cell so the enclosing
     // navigator can address this node for screen swaps.
     outlet_capture_record::<H::Node>(&node);
+    OUTLET_SCROLL.with(|s| {
+        if let Some(top) = s.borrow().last() {
+            *top.borrow_mut() = nav_scroll::innermost();
+        }
+    });
     #[cfg(feature = "robot")]
     OUTLET_ROBOT.with(|s| {
         if let Some(top) = s.borrow().last() {

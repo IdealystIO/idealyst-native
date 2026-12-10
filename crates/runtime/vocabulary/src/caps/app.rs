@@ -212,6 +212,20 @@ pub trait LifecycleOps: Host {
     /// from their driver effect, which holds no backend reference.
     fn schedule_layout_pass() {}
 
+    /// Run `f` once, after the next layout pass has applied its frames.
+    /// The navigators call it right after [`Self::schedule_layout_pass`] to
+    /// write a restored scroll offset a second time: a scroller clamps an
+    /// offset to the content it has when written, and until the pass lays
+    /// the incoming screen out that is still the outgoing screen's.
+    ///
+    /// Default: a microtask, right for a backend whose layout is current
+    /// by then (web lays out synchronously when asked). A backend whose
+    /// pass runs later must override it, `runtime_shared::after_layout`
+    /// holding the work until the pass calls `after_layout::run_queued`.
+    fn after_next_layout_pass(f: Box<dyn FnOnce()>) {
+        runtime_shared::schedule_microtask(f);
+    }
+
     /// Whether the backend is mid SSR-hydration adoption.
     fn is_hydrating(&self) -> bool {
         false

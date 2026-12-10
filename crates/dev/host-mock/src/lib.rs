@@ -686,9 +686,25 @@ pub fn fire_layouts(width: f32, height: f32) -> Vec<Node> {
     subs.into_iter().map(|(n, _)| n).collect()
 }
 
-impl primitives::scroll_view::ScrollViewOps for RecordingHandleOps {
+/// A scroll view's handle node: the mock node plus the recorder, so a
+/// `scroll_to` moves the offset `ScrollOps::node_scroll` reports, as a
+/// real scroller's would.
+struct ScrollHandleNode {
+    node: Node,
+    shared: std::rc::Weak<Shared>,
+}
+
+struct RecordingScrollOps;
+
+static RECORDING_SCROLL_OPS: RecordingScrollOps = RecordingScrollOps;
+
+impl primitives::scroll_view::ScrollViewOps for RecordingScrollOps {
     fn scroll_to(&self, node: &dyn Any, x: f32, y: f32) {
-        handle_rec(node, format!("scroll_to {x} {y}"))
+        let Some(h) = node.downcast_ref::<ScrollHandleNode>() else { return };
+        handle_rec(&h.node, format!("scroll_to {x} {y}"));
+        if let Some(shared) = h.shared.upgrade() {
+            shared.scroll_offsets.borrow_mut().insert(h.node, (x, y));
+        }
     }
 }
 
@@ -951,6 +967,12 @@ impl caps::LifecycleOps for HostMock {
 
     fn run_layout(&mut self) {
         self.s.rec_v("run_layout", "run_layout".to_string());
+    }
+
+    /// The mock lays out only when a test says so ([`Harness::run_layout_pass`]),
+    /// like a backend whose pass runs on a later turn: the work waits for it.
+    fn after_next_layout_pass(f: Box<dyn FnOnce()>) {
+        runtime_shared::after_layout::queue(f);
     }
 
     fn is_hydrating(&self) -> bool {
@@ -1464,7 +1486,10 @@ impl caps::ActivityIndicatorOps for HostMock {
 
 impl caps::ScrollOps for HostMock {
     fn make_scroll_view_handle(&self, node: &Node) -> primitives::scroll_view::ScrollViewHandle {
-        primitives::scroll_view::ScrollViewHandle::new(Rc::new(*node), &RECORDING_HANDLE_OPS)
+        primitives::scroll_view::ScrollViewHandle::new(
+            Rc::new(ScrollHandleNode { node: *node, shared: Rc::downgrade(&self.s) }),
+            &RECORDING_SCROLL_OPS,
+        )
     }
 
     fn create_scroll_view(
@@ -2249,6 +2274,14 @@ impl Harness {
     /// Commit staged writes (world flush).
     pub fn flush(&self) {
         self.world.flush();
+    }
+
+    /// Stand in for the backend's deferred layout pass: record
+    /// `layout_pass` in the handle log, then run what
+    /// `LifecycleOps::after_next_layout_pass` queued for after it.
+    pub fn run_layout_pass(&self) {
+        HANDLE_LOG.with(|l| l.borrow_mut().push("layout_pass".to_string()));
+        self.world.enter(runtime_shared::after_layout::run_queued);
     }
 
     /// Drain the op log.

@@ -30,6 +30,7 @@ use crate::prims::{
 mod graphics;
 mod lazy;
 mod media;
+mod nav_scroll;
 mod navigator;
 mod portal;
 mod presence;

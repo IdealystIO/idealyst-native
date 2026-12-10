@@ -11,9 +11,10 @@ use super::noop;
 use super::ExternalOps;
 
 /// The `scroll_view` primitive plus generic node scroll-offset access
-/// (the navigator's URL-sync scroll snapshot/restore reads any node's
-/// offset, so `node_scroll`/`set_node_scroll` live here with the
-/// scrolling capability rather than on the navigator).
+/// (a navigator remembers and restores the offset of the scroll view
+/// around its outlet, or of the outlet itself, so `node_scroll` /
+/// `set_node_scroll` live here with the scrolling capability rather than
+/// on the navigator).
 pub trait ScrollOps: Host {
     /// Create a scrolling container. `axis` selects which axes scroll —
     /// a [`ScrollAxis::Both`] scroller pans freely in two dimensions,
