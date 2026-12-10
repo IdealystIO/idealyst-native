@@ -586,10 +586,34 @@ stylesheet! {
     pub Command<()> {
         base(_t) {
             align_self: AlignSelf::FlexStart,
-            padding_vertical: 10.0,
-            padding_horizontal: 14.0,
+            max_width: Length::pct(100.0),
+            flex_direction: FlexDirection::Row,
+            align_items: AlignItems::Center,
+            gap: 12.0,
+            padding_vertical: 8.0,
+            padding_left: 14.0,
+            padding_right: 8.0,
             border_radius: 10.0,
-            background: c(DARK),
+            border_width: 1.0,
+            border_color: c("#2A2B30"),
+            background: c(CODE_BG),
+        }
+    }
+}
+
+// The copy button at the end of a one-line command.
+stylesheet! {
+    pub CopyInline<()> {
+        base(_t) {
+            width: 28.0,
+            height: 28.0,
+            flex_shrink: 0.0,
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            border_radius: 7.0,
+            border_width: 1.0,
+            border_color: c("#4A4B50"),
+            cursor: Cursor::Pointer,
         }
     }
 }

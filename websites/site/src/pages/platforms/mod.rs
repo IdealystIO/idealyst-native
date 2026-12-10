@@ -20,8 +20,10 @@ mod server_sample;
 
 use idealyst::{component, derived, ui, Element, Signal};
 
+use crate::code::CommandLine;
+
 use crate::styles::{
-    Body, CodeLine, Command, CommandRow, Eyebrow, GapMark, GapRow, Inner, Narrow, Pill,
+    Body, CommandRow, Eyebrow, GapMark, GapRow, Inner, Narrow, Pill,
     PillActive, PipeArrow, PipeStep, PipeStepLast, PipeTool, PipeWhat, Pipeline as PipelineStyle,
     Section, SectionTone, TopicBody, TopicHead, TopicList, TopicRow, ViewName, ViewNative,
     ViewRow, ViewRowFirst, ViewTable, H1, H2,
@@ -41,9 +43,7 @@ pub(crate) fn PlatformHeader(
                 text(style = Eyebrow()) { "Platform" }
                 text(style = H1()) { name }
                 text(style = Body()) { lead }
-                view(style = Command()) {
-                    text(style = CodeLine()) { cmd }
-                }
+                CommandLine(cmd = cmd, copyable = true)
             }
         }
     }
@@ -124,9 +124,7 @@ pub(crate) fn Commands(
                 view(style = TopicList()) {
                     for (cmd, what) in items.iter() {
                         view(style = CommandRow()) {
-                            view(style = Command()) {
-                                text(style = CodeLine()) { *cmd }
-                            }
+                            CommandLine(cmd = *cmd, copyable = true)
                             text(style = Body()) { *what }
                         }
                     }

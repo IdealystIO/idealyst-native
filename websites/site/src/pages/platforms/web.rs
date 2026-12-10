@@ -1,12 +1,14 @@
 //! `/platforms/web`: the app as WebAssembly in the browser. Its four
 //! delivery modes, code splitting, and what else the web build adds.
 
-use idealyst::{component, derived, signal, ui, Element, Signal};
+use idealyst::{component, derived, memo, signal, ui, Element, Signal};
+
+use crate::code::LiveCommandLine;
 
 use super::{Choice, NotYet, PlatformHeader, Topics};
 use crate::styles::{
     Bar, BarFill, BarFillSize, Body, Cards, ChunkCard, ChunkHead, ChunkName, ChunkRow,
-    ChunkState, CodeLine, Command, Inner, Label, Note, Pills, PrimaryButton, Section,
+    ChunkState, Inner, Label, Note, Pills, PrimaryButton, Section,
     SectionTone, Small, Split, SplitCol, Step, StepPlace, Strong, H2,
 };
 
@@ -163,9 +165,7 @@ fn WebDelivery() -> Element {
                         Choice(index = i, label = md.name, picked = mode)
                     }
                 }
-                view(style = Command()) {
-                    text(style = CodeLine()) { move || m().flag.to_string() }
-                }
+                LiveCommandLine(cmd = memo(move || m().flag))
                 view(style = Cards()) {
                     for i in 0..3 {
                         ModeStepCard(mode = mode, index = i)

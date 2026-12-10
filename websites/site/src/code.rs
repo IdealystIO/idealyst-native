@@ -5,10 +5,13 @@
 use icons_lucide::{CHECK, COPY};
 use idealyst::{
     after_ms_scoped, component, icon, on_defer, pressable, signal, spawn_then, ui, Color, Element,
-    IntoElement,
+    IntoElement, IntoStyleProp, Memo,
 };
 
-use crate::styles::{CodeFrame, CodeText, CopyButton as CopyButtonStyle, CopyGlyph, ACCENT, CODE_INK};
+use crate::styles::{
+    CodeFrame, CodeLine, CodeText, Command, CopyButton as CopyButtonStyle, CopyGlyph, CopyInline,
+    ACCENT, CODE_INK,
+};
 
 /// Colors for each kind of token, tuned for the dark code panel.
 mod palette {
@@ -184,9 +187,41 @@ pub fn CodeSample(
 }
 
 /// A bare, outlined icon button floating at the sample's bottom right.
-/// Copies `source` to the clipboard and shows a check for a moment.
 #[component]
 fn CopyButton(#[prop(static)] source: &'static str) -> Element {
+    copy_button(move || source.to_string(), CopyButtonStyle())
+}
+
+/// A one-line command in a code panel. With `copyable`, a copy button
+/// sits at the end of the line.
+#[component]
+pub fn CommandLine(#[prop(static)] cmd: &'static str, #[prop(static)] copyable: bool) -> Element {
+    ui! {
+        view(style = Command()) {
+            text(style = CodeLine()) { cmd }
+            if copyable {
+                { copy_button(move || cmd.to_string(), CopyInline()) }
+            }
+        }
+    }
+}
+
+/// A one-line command that changes with the page's state, such as the
+/// web delivery mode picked. The copy button copies the current one.
+#[component]
+pub fn LiveCommandLine(#[prop(required)] cmd: Memo<&'static str>) -> Element {
+    ui! {
+        view(style = Command()) {
+            text(style = CodeLine()) { move || cmd.get().to_string() }
+            { copy_button(move || cmd.get().to_string(), CopyInline()) }
+        }
+    }
+}
+
+/// An outlined icon button that copies `source()` to the clipboard and
+/// shows a check for a moment. Built inside a component, whose scope owns
+/// the reset timer.
+fn copy_button(source: impl Fn() -> String + 'static, style: impl IntoStyleProp) -> Element {
     let copied = signal(false);
     // The reset timer starts from this effect, in the component's scope:
     // one started inside the clipboard task's callback would have no
@@ -204,14 +239,15 @@ fn CopyButton(#[prop(static)] source: &'static str) -> Element {
         }
     };
     let button: Element = pressable(vec![glyph], move || {
-        spawn_then(clipboard::set_text(source), move |result| {
+        let text = source();
+        spawn_then(async move { clipboard::set_text(&text).await }, move |result| {
             if result.is_ok() {
                 copied.set(true);
             }
         });
     })
     .a11y_label("Copy")
-    .with_style(CopyButtonStyle())
+    .with_style(style)
     .into_element();
     button
 }
