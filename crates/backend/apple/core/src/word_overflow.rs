@@ -226,6 +226,21 @@ mod tests {
         assert_eq!(widest_line_width(&attributed("")), 0.0);
     }
 
+    /// Bug (#2831): the min-content probe asked a label to fit at width 0,
+    /// which UIKit reads as unbounded, so a label's min-content was its
+    /// whole line and a flex row of a list marker and its text overflowed
+    /// instead of wrapping. At width 0 the label fits its longest word:
+    /// never 0, never the whole line.
+    #[test]
+    fn regression_min_content_is_the_longest_word_not_the_line() {
+        let text = attributed("an extraordinarily long word in a row");
+        let word = widest_unbreakable_width(&text);
+        let probe = layout_width(0.0, word, false);
+        assert_eq!(probe, widest_unbreakable_width(&attributed("extraordinarily")), "the longest word");
+        assert!(probe > 0.0, "not 0, which UIKit reads as unbounded");
+        assert!(probe < widest_line_width(&text), "not the whole line");
+    }
+
     #[test]
     fn a_truncating_label_keeps_its_box() {
         assert_eq!(layout_width(40.0, 90.0, true), 40.0);
