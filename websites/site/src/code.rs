@@ -2,9 +2,9 @@
 //! SDK (one `<pre>` with colored runs on the web, one native text node
 //! elsewhere).
 
-use idealyst::{component, ui, Color, Element};
+use idealyst::{after_ms_scoped, component, on_defer, signal, spawn_then, ui, Color, Element, IntoElement};
 
-use crate::styles::CodeText;
+use crate::styles::{CodeFooter, CodeFrame, CodeText, CopyButton as CopyButtonStyle};
 
 /// Colors for each kind of token, tuned for the dark code panel.
 mod palette {
@@ -134,16 +134,67 @@ pub fn highlight_shell(src: &str) -> Vec<(String, Color)> {
     runs.into_iter().map(|(text, color)| (text, Color(color.into()))).collect()
 }
 
-/// A highlighted, read-only code sample. Long lines scroll sideways.
+/// A highlighted, read-only code sample on a dark panel. Long lines
+/// scroll sideways. With `copyable`, a button at the bottom right copies
+/// the whole sample.
 #[component]
-pub fn CodeSample(#[prop(static)] source: &'static str, #[prop(static)] lang: Lang) -> Element {
+pub fn CodeSample(
+    #[prop(static)] source: &'static str,
+    #[prop(static)] lang: Lang,
+    #[prop(static)] copyable: bool,
+) -> Element {
     let runs = match lang {
         Lang::Rust => highlight(source),
         Lang::Shell => highlight_shell(source),
     };
-    let block = codeblock::code_block(runs).with_style(CodeText());
-    ui! { { block } }
+    let block: Element = codeblock::code_block(runs).with_style(CodeText()).into_element();
+    // The web code block is a plain `<pre>` that does not scroll by itself
+    // (the native code blocks do), so the sample sits in a horizontal
+    // scroll view. Tracked as an SDK fix in LumiTask #2869.
+    ui! {
+        view(style = CodeFrame()) {
+            scroll_view(horizontal = true) {
+                { block }
+            }
+            if copyable {
+                view(style = CodeFooter()) {
+                    CopyButton(source = source)
+                }
+            }
+        }
+    }
 }
+
+/// Copies `source` to the clipboard and says so for a moment.
+#[component]
+fn CopyButton(#[prop(static)] source: &'static str) -> Element {
+    let copied = signal(false);
+    // The reset timer starts from this effect, in the component's scope:
+    // one started inside the clipboard task's callback would have no
+    // scope to belong to and never fire.
+    on_defer(copied, move |now: &bool, _| {
+        if *now {
+            after_ms_scoped(COPIED_MS, move || copied.set(false));
+        }
+    });
+    let label = move || if copied.get() { "Copied".to_string() } else { "Copy".to_string() };
+    ui! {
+        button(
+            label = label,
+            on_click = move || {
+                spawn_then(clipboard::set_text(source), move |result| {
+                    if result.is_ok() {
+                        copied.set(true);
+                    }
+                });
+            },
+            style = CopyButtonStyle(),
+        )
+    }
+}
+
+/// How long the button says "Copied".
+const COPIED_MS: i32 = 1600;
 
 #[cfg(test)]
 mod tests {

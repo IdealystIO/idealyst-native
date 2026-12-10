@@ -274,6 +274,12 @@ stylesheet! {
             flex_direction: FlexDirection::Column,
             gap: 16.0,
         }
+        // `wide` takes twice the spare width of its sibling.
+        variant weight {
+            #[default]
+            even(_t) {}
+            wide(_t) { flex_grow: 2.0, flex_basis: 480.0 }
+        }
     }
 }
 
@@ -512,6 +518,35 @@ stylesheet! {
             font_size: 14.0,
             line_height: 22.0,
             padding: 20.0,
+        }
+    }
+}
+
+// The strip under a code sample that holds its copy button, at the right.
+stylesheet! {
+    pub CodeFooter<()> {
+        base(_t) {
+            flex_direction: FlexDirection::Row,
+            justify_content: JustifyContent::FlexEnd,
+            padding_horizontal: 12.0,
+            padding_bottom: 12.0,
+        }
+    }
+}
+
+stylesheet! {
+    pub CopyButton<()> {
+        base(_t) {
+            padding_vertical: 6.0,
+            padding_horizontal: 12.0,
+            min_height: 32.0,
+            border_radius: 8.0,
+            border_width: 1.0,
+            border_color: c("#3A3B40"),
+            background: c("#24252A"),
+            color: c(ON_DARK),
+            font_size: 13.0,
+            font_weight: FontWeight::SemiBold,
         }
     }
 }

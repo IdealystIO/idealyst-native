@@ -19,6 +19,8 @@ ssr = []
 idealyst = { workspace = true }
 # Highlighted code samples: one colored-runs node per block.
 codeblock = { workspace = true }
+# The copy button on code samples.
+clipboard = { workspace = true }
 dev-server = { workspace = true, optional = true }
 
 [package.metadata.idealyst.app]

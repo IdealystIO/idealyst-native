@@ -6,9 +6,9 @@ use idealyst::{component, derived, signal, ui, Element, Signal};
 use crate::code::{CodeSample, Lang};
 use crate::routes::{GITHUB_URL, ISSUES_URL, PHILOSOPHY, PLATFORMS, RELEASES_URL};
 use crate::styles::{
-    Body, BodyOn, Card, CardNum, Cards, CodeFrame, CodeLine, CodePanel, 
+    Body, BodyOn, Card, CardNum, Cards, CodeLine, CodePanel, 
     Eyebrow, EyebrowOn, H1, H1On, H2, H3, Inner, Label, LinkRow, LinkText, LinkTextOn, Pill,
-    PillActive, Pills, Section, SectionTone, Small, Split, SplitAlign, SplitCol, Strong,
+    PillActive, Pills, Section, SectionTone, Small, Split, SplitAlign, SplitCol, SplitColWeight, Strong,
 };
 
 /// The counter's source as shown in the hero: `counter.rs` from its
@@ -161,9 +161,7 @@ fn Hero() -> Element {
                         }
                     }
                     view(style = SplitCol()) {
-                        view(style = CodeFrame()) {
-                            CodeSample(source = counter_source())
-                        }
+                        CodeSample(source = counter_source())
                         super::counter::Counter()
                     }
                 }
@@ -296,15 +294,13 @@ fn TryIt() -> Element {
         view(style = Section().tone(SectionTone::Panel)) {
             view(style = Inner()) {
                 view(style = Split()) {
-                    view(style = SplitCol()) {
+                    view(style = SplitCol().weight(SplitColWeight::Wide)) {
                         text(style = H2()) { "Try it" }
                         text(style = Body()) {
                             "Install the CLI, then make an app and run it in the browser. The \
                              same project builds for every platform you add."
                         }
-                        view(style = CodeFrame()) {
-                            CodeSample(source = TRY_IT, lang = Lang::Shell)
-                        }
+                        CodeSample(source = TRY_IT, lang = Lang::Shell, copyable = true)
                     }
                     view(style = SplitCol()) {
                         text(style = H2()) { "Open source" }
