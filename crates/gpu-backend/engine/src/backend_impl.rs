@@ -184,6 +184,10 @@ pub struct WgpuBackend {
     pub(crate) pointer_control: Option<crate::app_pointer::PointerControlHook>,
     /// Last lock state the app asked for (forwarded to the hook).
     pub(crate) pointer_lock_requested: bool,
+    /// Platform views placed over the surface, and where this frame's
+    /// walks saw them. A `RefCell` because the walks hold the backend
+    /// by shared reference.
+    pub(crate) native_views: RefCell<crate::native_views::NativeViews>,
     /// Lock state the shell reported through
     /// `EventSink::pointer_lock_changed`.
     pub(crate) pointer_locked: bool,
@@ -270,6 +274,7 @@ impl WgpuBackend {
             pointer_lock_requested: false,
             pointer_locked: false,
             cursor_hidden: false,
+            native_views: RefCell::new(Default::default()),
         }
     }
 
@@ -2179,20 +2184,33 @@ impl WgpuBackend {
 
     pub(crate) fn create_external_impl(
         &mut self,
-        _type_id: std::any::TypeId,
+        type_id: std::any::TypeId,
         type_name: &'static str,
-        _payload: &Rc<dyn std::any::Any>,
+        payload: &Rc<dyn std::any::Any>,
         a11y: &runtime_shared::accessibility::AccessibilityProps,
     ) -> WgpuNode {
+        use render_api::native_view::{native_parent, native_view_factory, NativeViewCx};
         // There is no backend-side External registry: third-party
         // primitives register a payload handler on the scene `Registry`
         // (`runtime_scene::Registry::register`), which dispatches BEFORE
-        // reaching a backend cap — so this method is only ever the
-        // last-resort placeholder an SDK's own degradation handler asks
-        // for on a host it has no leg for.
-        // Visible "kind X not registered" text so author code that mounted
-        // an external with no handler sees the missing wiring at runtime
-        // instead of an empty rect.
+        // reaching a backend cap. This method is reached when an SDK's
+        // handler has no leg of its own for this host. If the SDK
+        // registered a native-view factory for the payload and the host
+        // set a parent to attach views under, the payload becomes a
+        // platform view placed over the surface each frame.
+        if let (Some(factory), Some(parent)) = (native_view_factory(type_id), native_parent()) {
+            let cx = NativeViewCx { parent, flush: Rc::new(crate::newcore::schedule_flush) };
+            let view = factory(payload, &cx);
+            let layout = self.layout.new_node();
+            let node = new_node(NodeKind::NativeView { view: view.clone() }, layout);
+            init_node_a11y(&node, a11y, PrimitiveKind::View);
+            self.native_views.borrow_mut().adopt(layout, view);
+            self.roots.push(node.clone());
+            return node;
+        }
+        // Otherwise: visible "kind X not registered" text, so author code
+        // that mounted an external with no handler sees the missing wiring
+        // at runtime instead of an empty rect.
         let msg = format!(
             "External \"{type_name}\" not registered on wgpu \
              — the SDK leaf must register a scene handler for its payload"
@@ -2200,10 +2218,11 @@ impl WgpuBackend {
         self.create_text_impl(&msg, a11y)
     }
 
-    pub(crate) fn release_external_impl(&mut self, _node: &WgpuNode) {
-        // No per-external bookkeeping today. Future SDKs that hold
-        // GPU resources (custom render targets, sampler caches) can
-        // clean up here keyed by the node's layout id.
+    pub(crate) fn release_external_impl(&mut self, node: &WgpuNode) {
+        let data = node.borrow();
+        if let NodeKind::NativeView { .. } = data.kind {
+            self.native_views.borrow_mut().release(data.layout);
+        }
     }
 }
 

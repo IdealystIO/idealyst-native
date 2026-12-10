@@ -1,0 +1,168 @@
+//! Native views over the GPU surface: a platform view (a web view, a
+//! map) that an SDK places above the pixels the render backend draws,
+//! at a node's frame.
+//!
+//! Three parties, none of which imports another:
+//!
+//! - **The SDK** registers a [`NativeViewFactory`] for its payload type
+//!   ([`register_native_view`]). Its scene handler mounts the payload
+//!   through the backend's `ExternalOps::create_external`, as it does on
+//!   any host it has no leg for.
+//! - **The host** (the window shell) says what to attach views under
+//!   ([`set_native_parent`]) and how many window points one logical px
+//!   is ([`set_native_scale`]).
+//! - **The render backend**, given a payload whose type has a factory
+//!   while a parent is set, builds the view through it and, after each
+//!   frame, hands it its placement: where it is and what of it shows,
+//!   or `None` when it is not on screen (scrolled out, under a branch
+//!   that hid it, or covered by an overlay the backend painted above
+//!   it). A platform view always sits above the GPU surface, so the
+//!   backend hides one rather than let it cover a menu or a dialog.
+//!
+//! A host that sets no parent (a browser canvas, a phone's GPU host)
+//! keeps every payload on the backend's placeholder.
+
+use std::any::{Any, TypeId};
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::ffi::c_void;
+use std::ptr::NonNull;
+use std::rc::Rc;
+
+/// What a host's native views attach under.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeParent {
+    /// The `NSView` the GPU surface is drawn in, on macOS.
+    AppKit {
+        /// The view, alive while the window is open.
+        ns_view: NonNull<c_void>,
+    },
+}
+
+/// A rectangle in the window's logical px, origin at the top left.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NativeRect {
+    /// Left edge.
+    pub x: f32,
+    /// Top edge.
+    pub y: f32,
+    /// Width.
+    pub width: f32,
+    /// Height.
+    pub height: f32,
+}
+
+impl NativeRect {
+    /// The rectangle `(x, y, w, h)`.
+    pub fn new(x: f32, y: f32, width: f32, height: f32) -> Self {
+        Self { x, y, width, height }
+    }
+
+    /// The part both rectangles cover, `None` when they do not overlap.
+    pub fn intersect(self, other: NativeRect) -> Option<NativeRect> {
+        let x0 = self.x.max(other.x);
+        let y0 = self.y.max(other.y);
+        let x1 = (self.x + self.width).min(other.x + other.width);
+        let y1 = (self.y + self.height).min(other.y + other.height);
+        (x1 > x0 && y1 > y0).then(|| NativeRect::new(x0, y0, x1 - x0, y1 - y0))
+    }
+}
+
+/// Where a native view stands for one frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NativePlacement {
+    /// The node's whole frame.
+    pub frame: NativeRect,
+    /// The part of `frame` that shows: the frame cut to every
+    /// scrolling or clipping ancestor. Never empty.
+    pub visible: NativeRect,
+}
+
+/// A platform view a render backend places each frame.
+pub trait NativeView {
+    /// Where the view stands now, or `None` to hide it. Called after
+    /// every frame the backend draws, so an implementation compares
+    /// with what it last applied before touching the platform view.
+    fn place(&self, at: Option<NativePlacement>);
+    /// The node is gone: detach and drop the platform view.
+    fn release(&self);
+}
+
+/// What a factory builds a view with.
+pub struct NativeViewCx {
+    /// What to attach the view under.
+    pub parent: NativeParent,
+    /// Commit state an author callback wrote. Platform callbacks (a
+    /// page finished loading) run outside the framework's dispatch, so
+    /// the view calls this after each author callback it runs.
+    pub flush: Rc<dyn Fn()>,
+}
+
+/// Builds the native view for one mounted payload (the `Rc` the SDK
+/// passed to `create_external`).
+pub type NativeViewFactory = Rc<dyn Fn(&Rc<dyn Any>, &NativeViewCx) -> Rc<dyn NativeView>>;
+
+runtime_tls::thread_local! {
+    static FACTORIES: RefCell<HashMap<TypeId, NativeViewFactory>> = RefCell::new(HashMap::new());
+    static PARENT: Cell<Option<NativeParent>> = const { Cell::new(None) };
+    static SCALE: Cell<(f32, f32)> = const { Cell::new((1.0, 1.0)) };
+}
+
+/// Register the factory for payloads of `type_id`. A later call for the
+/// same type replaces the earlier one.
+pub fn register_native_view(type_id: TypeId, factory: NativeViewFactory) {
+    FACTORIES.with(|f| f.borrow_mut().insert(type_id, factory));
+}
+
+/// The factory registered for `type_id`, if any.
+pub fn native_view_factory(type_id: TypeId) -> Option<NativeViewFactory> {
+    FACTORIES.with(|f| f.borrow().get(&type_id).cloned())
+}
+
+/// Set (or, with `None`, clear) what native views attach under. A host
+/// sets it once its window exists, before it mounts the app.
+pub fn set_native_parent(parent: Option<NativeParent>) {
+    PARENT.with(|p| p.set(parent));
+}
+
+/// What native views attach under, if the host set it.
+pub fn native_parent() -> Option<NativeParent> {
+    PARENT.with(|p| p.get())
+}
+
+/// Set how many window points one logical px spans, per axis: not 1
+/// where a host draws a fixed device size scaled into its window.
+pub fn set_native_scale(points_per_px: (f32, f32)) {
+    SCALE.with(|s| s.set(points_per_px));
+}
+
+/// How many window points one logical px spans, per axis.
+pub fn native_scale() -> (f32, f32) {
+    SCALE.with(|s| s.get())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rects_intersect_or_not() {
+        let a = NativeRect::new(0.0, 0.0, 100.0, 100.0);
+        assert_eq!(a.intersect(NativeRect::new(50.0, 60.0, 100.0, 100.0)), Some(NativeRect::new(50.0, 60.0, 50.0, 40.0)));
+        assert_eq!(a.intersect(NativeRect::new(100.0, 0.0, 10.0, 10.0)), None, "touching edges do not overlap");
+    }
+
+    #[test]
+    fn a_factory_is_found_by_its_payload_type() {
+        struct Payload;
+        struct Nothing;
+        impl NativeView for Nothing {
+            fn place(&self, _at: Option<NativePlacement>) {}
+            fn release(&self) {}
+        }
+        assert!(native_view_factory(TypeId::of::<Payload>()).is_none());
+        register_native_view(TypeId::of::<Payload>(), Rc::new(|_, _| Rc::new(Nothing)));
+        assert!(native_view_factory(TypeId::of::<Payload>()).is_some());
+        assert!(native_view_factory(TypeId::of::<Nothing>()).is_none());
+    }
+}

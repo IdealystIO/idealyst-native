@@ -1718,6 +1718,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   unsupported error on iOS: WebKit only runs scripts asynchronously. The WebKit code is shared in
   `src/apple.rs`, so a macOS leaf hosts the same view. Android still shows the placeholder.
 
+- **Native views over the GPU surface** (`render-api` minor, `render-wgpu` minor, `host-winit`
+  minor). An SDK can now place a platform view (a web view) over the pixels the GPU backend
+  draws: it registers a factory for its payload type with
+  `render_api::native_view::register_native_view`, the window host sets the parent view and
+  scale (`host-winit` does so on macOS), and the engine places the view at its node's frame
+  after every frame, cut to its scrolling ancestors. The view hides while it is off screen or
+  under a keyboard, sliding screen, overlay or drawer the engine painted, and is released with
+  its node. Hosts that set no parent keep the placeholder.
+
 - **A rich text editor can carry an accessible name** (`rich-text` minor, `host-mock` patch).
   `rich_text_editor(value, on_change).a11y_label("Notes")` names the editor for screen readers
   and robot lookups: `aria-label` on web, the text view's accessibility label on iOS, Android,

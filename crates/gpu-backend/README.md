@@ -45,12 +45,32 @@ implementation.
 
 | Layer | Path | Role |
 | --- | --- | --- |
-| Contract | [`api/`](./api) | `EventSink`, `DeviceProfile`, input vocabulary — the small contract crate that lets any Host pair with any Engine without either knowing the other's internals. |
+| Contract | [`api/`](./api) | `EventSink`, `DeviceProfile`, input vocabulary, the native-view seam — the small contract crate that lets any Host pair with any Engine without either knowing the other's internals. |
 | Engine | [`engine/`](./engine) | The wgpu renderer itself. Implements `runtime_scene::Host` + the `runtime_vocabulary::caps` traits + `render_api::EventSink`. Owns the surface, pipeline, frame management, text shaping. Knows nothing about specific primitives — delegates to the Painter. |
 | Text | [`text/`](./text) | `render-text`: fonts and fallback, shaping, bidi and line breaking, glyph images (outlines, color layers, emoji bitmaps). CPU only; the Engine owns the atlas and the draw. |
 | Host | [`host/`](./host) | Platform integration. Owns window + drawing surface + event source; translates platform events into the api vocabulary. Window hosts: `winit`, `appkit`, `web`, `terminal`, plus `wgpu-accesskit` (the accessibility bridge). Full-screen phone hosts that run a whole app on the GPU with no native widget backend: `ios-gpu` (iOS, run from the Swift host's root view) and `android-gpu` (Android, run from the Kotlin activity, with its `SurfaceView` in `runtime/kotlin`); see [Whole apps on phones](#whole-apps-on-phones-ios-gpu-and-android-gpu), sharing frame pacing, viewport, finger ids and keyboard-edit rules through `phone-policy`. Embedding hosts that mount a live GPU preview inside a native idealyst app's `graphics` primitive: `ios-mobile`, `android-mobile`, `macos-desktop`, `linux-desktop`, `windows-desktop`, and `wgpu` (picks the right one for the target). |
 | Painter | [`painter/`](./painter) | Per-primitive look. The Engine receives `create_button` from the capability traits and asks the Painter what a button looks like. Sub-crates: `ios-sim`, `android-sim`. Each defines the platform's chrome. |
 | Variant | [`variant/`](./variant) | Form-factor bundles. `phone`, `tablet`, `tv` — each picks a (host, painter, profile) trio and exposes one `run(...)` entry point. |
+
+## Native views over the surface
+
+A few SDK payloads are a platform's own view (a web view) that the GPU
+cannot draw. `render_api::native_view` lets one sit over the surface:
+
+- The SDK registers a factory for its payload type
+  (`register_native_view`) and mounts the payload through
+  `ExternalOps::create_external`, as on any host it has no leg for.
+- The window host says what views attach under (`set_native_parent`) and
+  how many window points one logical px spans (`set_native_scale`). Only
+  `host-winit` on macOS sets a parent today; every other host keeps the
+  payload on the engine's placeholder.
+- The engine builds the view through the factory and, after every frame,
+  tells it where it stands: its frame, the part of it its scrolling
+  ancestors leave visible, or `None` when it is off screen, transparent,
+  or under something a later pass painted (the keyboard, a sliding screen,
+  an overlay, a drawer). A platform view always sits above the surface, so
+  the engine hides it rather than let it cover a menu. Releasing the node
+  releases the view.
 
 ## Whole apps on phones: `ios-gpu` and `android-gpu`
 

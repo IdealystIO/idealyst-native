@@ -169,6 +169,16 @@ mod mac {
         }
     }
 
+    /// The `NSView` the GPU surface draws in: what platform views
+    /// (`render_api::native_view`) attach under.
+    pub fn surface_view(window: &Window) -> Option<std::ptr::NonNull<std::ffi::c_void>> {
+        let handle = window.window_handle().ok()?;
+        let RawWindowHandle::AppKit(h) = handle.as_raw() else {
+            return None;
+        };
+        Some(h.ns_view.cast())
+    }
+
     fn ns_window_ptr(window: &Window) -> Option<*mut AnyObject> {
         let handle = window.window_handle().ok()?;
         let RawWindowHandle::AppKit(h) = handle.as_raw() else {
@@ -783,6 +793,14 @@ impl App {
         if let Some(window) = self.window.as_ref() {
             let size = window.inner_size();
             self.viewport = ViewportScale::new((size.width.max(1), size.height.max(1)), logical);
+            // Window points per logical px, for platform views placed in
+            // the window's coordinates: 1 unless a fixed device size is
+            // scaled into the window.
+            let points = window.inner_size().to_logical::<f32>(window.scale_factor());
+            render_api::native_view::set_native_scale((
+                points.width / logical.0.max(1.0),
+                points.height / logical.1.max(1.0),
+            ));
         }
     }
 
@@ -1205,6 +1223,13 @@ impl ApplicationHandler<AppEvent> for App {
             }
         };
         self.window = Some(window.clone());
+        // Platform views an SDK places over the surface (a web view)
+        // attach to the surface's view. Set before the mount below, which
+        // builds them.
+        #[cfg(target_os = "macos")]
+        render_api::native_view::set_native_parent(
+            mac::surface_view(&window).map(|ns_view| render_api::native_view::NativeParent::AppKit { ns_view }),
+        );
         // The adapter and device come on a worker: the first request in a
         // process can take seconds, and the window must stay live
         // meanwhile. Everything below (the mount, the a11y bridge, the

@@ -18,3 +18,4 @@ license.workspace = true
 
 [dependencies]
 runtime-shared = { workspace = true }
+runtime-tls = { workspace = true }

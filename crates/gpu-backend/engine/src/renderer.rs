@@ -495,6 +495,7 @@ impl Renderer {
         // The text store is its own `Rc<RefCell<>>` so text
         // buffer refs stay valid across the encode.
         let backend = host.backend().borrow();
+        backend.native_views.borrow_mut().begin_frame();
         // Ahead of the read borrow: text areas align their lines inside a width
         // that only exists now layout has run.
         let skin_frames = host.skin().draws_widget_frames();
@@ -603,6 +604,9 @@ impl Renderer {
                 &mut header_hits,
             );
         }
+        // Rects pushed into the main batch past this point (the
+        // keyboard) paint over what the main walk drew.
+        let main_walk_rects = rects.len();
 
         // On-screen keyboard overlay. Painted *after* the tree
         // walk so it sits on top of regular content; deferred
@@ -642,6 +646,7 @@ impl Renderer {
         // pass currently doesn't split rects around text (only
         // the main pass does), but the walk signature is shared.
         let mut nav_top_text_barriers: Vec<usize> = Vec::new();
+        backend.native_views.borrow_mut().enter_pass(crate::native_views::Pass::NavTop);
         for top in &deferred_nav_tops {
             walk(
                 &backend,
@@ -705,6 +710,7 @@ impl Renderer {
         // drawer: scrim across the navigator's rect, then the
         // sidebar at its sampled slide offset.
         let mut drawer_scrim_hits: Vec<crate::host::HeaderHit> = Vec::new();
+        backend.native_views.borrow_mut().enter_pass(crate::native_views::Pass::Overlay);
         for drawer in &deferred_drawers {
             paint_drawer_overlay(
                 &backend,
@@ -750,6 +756,20 @@ impl Renderer {
                 &mut overlay_rects,
                 &mut overlay_texts,
             );
+        }
+
+        // Place the platform views the walks reached. Done before the
+        // device chrome: a view under a translucent status bar stays up,
+        // as it would on the device.
+        if backend.native_views.borrow().any() {
+            let placements = backend.native_views.borrow_mut().finish_frame([
+                &[&rects[main_walk_rects..], &nav_top_rects, &overlay_rects],
+                &[&overlay_rects],
+                &[],
+            ]);
+            for (view, at) in placements {
+                view.place(at);
+            }
         }
 
         // Device chrome — status bar + home indicator. Painted
@@ -1940,6 +1960,14 @@ fn walk<'a>(
             NodeKind::Graphics { .. } => {
                 // Same shape as Image: just record. The
                 // renderer's pre-pass ensures the offscreen
+            NodeKind::NativeView { .. } => {
+                // Paints nothing: the platform view sits over the
+                // surface. Record where it landed for placement after
+                // the frame; a transparent one is not shown.
+                if r.opacity * acc_opacity > 0.0 {
+                    backend.native_views.borrow_mut().sight(data.layout, (x, y, w, h), clip);
+                }
+            }
                 // texture, invokes the user's drawer to encode
                 // their commands into it, and the main pass
                 // composites the resulting texture via the

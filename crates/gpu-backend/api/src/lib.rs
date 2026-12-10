@@ -49,6 +49,7 @@
 //!    render, profile) trio it ships.
 
 pub mod input;
+pub mod native_view;
 pub mod profile;
 
 pub use input::{
