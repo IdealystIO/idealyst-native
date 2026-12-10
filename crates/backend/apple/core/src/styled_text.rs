@@ -94,6 +94,26 @@ pub fn with_italic_trait(
     }
 }
 
+/// Give an already-resolved `font` the requested `style`.
+///
+/// Every font a label draws with goes through this after its family,
+/// weight and size are resolved, whatever the source: a registered
+/// typeface, a named system face or the plain system font. `font_style:
+/// Italic` therefore lands with or without a `font_family`, as CSS
+/// `font-style` does on web. An italic face the registry already picked
+/// keeps its trait (the descriptor pass is then a no-op), and a family
+/// with no italic cut keeps its upright face.
+pub fn with_font_style(
+    font: Retained<NSObject>,
+    style: runtime_shared::FontStyle,
+    font_class: &AnyClass,
+) -> Retained<NSObject> {
+    match style {
+        runtime_shared::FontStyle::Italic => with_italic_trait(&font, font_class).unwrap_or(font),
+        runtime_shared::FontStyle::Normal => font,
+    }
+}
+
 /// Platform attribute objects for one run — `None` fields inherit the
 /// label's own properties. Built by the leaf backend (it owns
 /// `UIFont`/`NSFont` construction), consumed here.

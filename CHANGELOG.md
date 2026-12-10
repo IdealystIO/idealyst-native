@@ -4881,6 +4881,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **Italic text draws italic on iOS and macOS without a font family** (`backend-apple-core`
+  and `backend-ios-core` minor, `backend-ios-mobile` and `backend-macos` patch). `font_style: Italic`
+  on a text or styled text with no `font_family` (markdown blockquotes, for one) drew upright,
+  because the system-font fallback ignored the style (#2838). Every label, field and styled-text
+  base font now resolves through `styled_uifont` / `styled_nsfont`, which apply the style after
+  the face is found, by the shared `backend_apple_core::styled_text::with_font_style`. A named
+  system family takes italic the same way. Check: backend-macos's
+  `regression_italic_without_family_draws_italic`.
+
 - **A code block takes the author's font on iOS, macOS and Android** (`codeblock` minor,
   `runtime-shared` minor, `backend-ios-mobile`, `backend-macos`, `backend-android-mobile`
   minor). A native code block drew in a fixed 13pt monospace whatever `font_size`,

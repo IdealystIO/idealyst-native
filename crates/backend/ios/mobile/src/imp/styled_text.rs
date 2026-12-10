@@ -29,9 +29,9 @@ use backend_apple_core::font::FontRegistry;
 use backend_apple_core::styled_text::{
     build_attributed, parse_font_stack, run_font_size, run_needs_font, set_paragraph_alignment,
     underline_mask,
-    with_italic_trait, RunAttrs, StackEntry,
+    with_font_style, RunAttrs, StackEntry,
 };
-use backend_ios_core::font::{resolve_uifont, system_font, ui_font_with_name};
+use backend_ios_core::font::{resolve_uifont, styled_uifont, system_font, ui_font_with_name};
 use backend_ios_core::style::color_to_uicolor;
 use runtime_shared::effective_text_color;
 
@@ -67,11 +67,15 @@ pub(crate) fn realize(
     let base_style = para
         .and_then(|s| s.font_style)
         .unwrap_or(runtime_shared::FontStyle::Normal);
-    let base_font = para
-        .and_then(|s| {
-            resolve_uifont(registry, s.font_family.as_ref(), base_weight, base_style, base_size)
-        })
-        .unwrap_or_else(|| system_font(base_weight, base_size));
+    // The same rule a plain label's font takes (`styled_uifont`), so a
+    // node-level `font_style: Italic` with no family still draws italic.
+    let base_font = styled_uifont(
+        registry,
+        para.and_then(|s| s.font_family.as_ref()),
+        base_weight,
+        base_style,
+        base_size,
+    );
     // Base color — the same theme-aware default a plain label gets
     // (`effective_text_color`: explicit para color wins, else the
     // installed theme's `color-text`).
@@ -183,16 +187,9 @@ pub(crate) fn run_font(
         }
         None => system_font(weight, size),
     };
-    match style {
-        // Italic is a derived FACE, not an attribute — same descriptor
-        // route macOS takes, so both toolkits pick the same cut. A
-        // family with no italic returns `None` and keeps the upright
-        // face rather than a synthesized oblique.
-        runtime_shared::FontStyle::Italic => {
-            with_italic_trait(&upright, objc2::class!(UIFont)).unwrap_or(upright)
-        }
-        runtime_shared::FontStyle::Normal => upright,
-    }
+    // Italic is a derived FACE, not an attribute: the shared descriptor
+    // rule both toolkits use, so they pick the same cut.
+    with_font_style(upright, style, objc2::class!(UIFont))
 }
 
 /// `+[UIFont monospacedSystemFontOfSize:weight:]` (iOS 13+) — SF Mono.

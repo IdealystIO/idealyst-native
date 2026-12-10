@@ -68,16 +68,11 @@ pub(crate) fn apply_text_style(
             }
             None => 13.0 as CGFloat,
         };
-        // No explicit `font_family` still means the author-set weight/size/style
-        // must land — web applies `font-weight`/`font-size` to any text
-        // regardless of family, and iOS falls back to the system font here
-        // (`style.rs`'s `!applied` branch). Dropping the whole font when
-        // `resolve_nsfont` returns `None` (no family) would leave a
-        // `font_weight: SemiBold` label at AppKit's default regular 13px. Fall
-        // back to the weighted system font so weight/size apply on every backend (Rule
-        // #7: converge output).
-        let font = resolve_nsfont(font_registry, style.font_family.as_ref(), weight, fstyle, size)
-            .unwrap_or_else(|| system_font(weight, size));
+        // No explicit `font_family` still means the author-set weight, size
+        // and style must land, as web applies `font-weight`/`font-size`/
+        // `font-style` to any text regardless of family: `styled_nsfont`
+        // falls back to the weighted system font and then applies italic.
+        let font = styled_nsfont(font_registry, style.font_family.as_ref(), weight, fstyle, size);
         backend_apple_core::style_reset::remember_natural_font(view);
         // Only on a change: every focus-ring and hover restyle reaches here.
         let current: Option<Retained<NSObject>> = unsafe { msg_send_id![view, font] };
@@ -298,6 +293,24 @@ pub(crate) fn resolve_nsfont(
     }
 }
 
+/// The font a text view draws with for these typography knobs: the
+/// registry's resolution of `family`, else the weighted system font,
+/// then `style` applied through the shared descriptor rule
+/// ([`backend_apple_core::styled_text::with_font_style`]). Labels, fields
+/// and the base of a styled text all come through here, so `font_style:
+/// Italic` lands whether or not a family is set.
+pub(crate) fn styled_nsfont(
+    registry: &FontRegistry,
+    family: Option<&FontFamily>,
+    weight: FontWeight,
+    style: FontStyle,
+    size: CGFloat,
+) -> Retained<NSObject> {
+    let font = resolve_nsfont(registry, family, weight, style, size)
+        .unwrap_or_else(|| system_font(weight, size));
+    backend_apple_core::styled_text::with_font_style(font, style, objc2::class!(NSFont))
+}
+
 /// `+[NSFont fontWithName:size:]` — returns `None` if AppKit
 /// doesn't recognize the name.
 pub(crate) fn ns_font_with_name(name: &str, size: CGFloat) -> Option<Retained<NSObject>> {
@@ -393,20 +406,15 @@ pub(crate) fn length_to_px(len: &runtime_shared::Length) -> CGFloat {
 mod tests {
     use super::*;
 
-    // Regression: macOS dropped the ENTIRE font whenever a text node set
-    // `font_weight`/`font_size` without an explicit `font_family` — `resolve_nsfont`
-    // early-returns `None` on no family, and the old `apply_text_style` only sent
-    // `setFont:` inside `if let Some(f)`. So the idea-ui Button's label (weight
-    // `SemiBold`, no family) rendered at AppKit's default regular 13px: the
-    // "not bold" bug. iOS never had this (its `!applied` branch backfills the
-    // weighted system font). `apply_text_style` now mirrors iOS via
-    // `.unwrap_or_else(|| system_font(weight, size))`.
+    // A text node that sets `font_weight`/`font_size` without a `font_family`
+    // must still get that weight and size: `resolve_nsfont` is `None` with no
+    // family, so `styled_nsfont`'s system-font fallback is what applies them
+    // (the idea-ui Button's SemiBold label is the case that showed it).
     //
     // The live `setFont:` needs a main-thread NSView (the `cargo test` harness
     // runs off the main thread), but `NSFont` is not `MainThreadOnly`, so we
-    // exercise the fallback builder + the family-None gap it covers directly —
-    // the same "test the reachable deterministic pieces" pattern the cell tests
-    // in `view.rs` use.
+    // exercise the font builders directly, the same "test the reachable
+    // deterministic pieces" pattern the cell tests in `view.rs` use.
     #[test]
     fn no_family_leaves_resolve_nsfont_none_so_the_fallback_must_run() {
         let reg = FontRegistry::new();
@@ -417,6 +425,36 @@ mod tests {
             resolved.is_none(),
             "no font_family → resolve_nsfont is None; the system-font fallback covers it"
         );
+    }
+
+    fn is_italic(font: &Retained<NSObject>) -> bool {
+        let descriptor: Retained<NSObject> = unsafe { msg_send_id![&**font, fontDescriptor] };
+        let traits: u32 = unsafe { msg_send![&*descriptor, symbolicTraits] };
+        traits & 1 != 0
+    }
+
+    // #2838: `font_style: Italic` with no `font_family` drew upright, because
+    // the no-family fallback was the plain system font and nothing applied
+    // the style. Labels and the base of a styled text (markdown blockquotes)
+    // both resolve through `styled_nsfont`; iOS's `styled_uifont` shares the
+    // same `with_font_style` rule, which this also covers.
+    #[test]
+    fn regression_italic_without_family_draws_italic() {
+        let reg = FontRegistry::new();
+        let italic = styled_nsfont(&reg, None, FontWeight::Normal, FontStyle::Italic, 14.0);
+        assert!(is_italic(&italic), "no family + Italic must give the italic system face");
+        let size: CGFloat = unsafe { msg_send![&*italic, pointSize] };
+        assert_eq!(size, 14.0, "italic keeps the requested size");
+        let upright = styled_nsfont(&reg, None, FontWeight::Normal, FontStyle::Normal, 14.0);
+        assert!(!is_italic(&upright));
+    }
+
+    #[test]
+    fn italic_applies_to_a_named_system_family() {
+        let reg = FontRegistry::new();
+        let family = FontFamily::System("Helvetica".into());
+        let italic = styled_nsfont(&reg, Some(&family), FontWeight::Normal, FontStyle::Italic, 14.0);
+        assert!(is_italic(&italic), "a named family resolves upright, then takes italic");
     }
 
     // The text-shadow offset must converge with web/iOS: web `text-shadow`

@@ -32,10 +32,10 @@ use backend_apple_core::font::FontRegistry;
 use backend_apple_core::styled_text::{
     build_attributed, parse_font_stack, run_font_size, run_needs_font, set_paragraph_alignment,
     underline_mask,
-    with_italic_trait, RunAttrs, StackEntry,
+    with_font_style, RunAttrs, StackEntry,
 };
 
-use super::text_style::{ns_font_with_name, resolve_nsfont, system_font};
+use super::text_style::{ns_font_with_name, resolve_nsfont, styled_nsfont, system_font};
 use super::{color_to_nscolor, theme_text_color};
 
 /// Per-label styled-text state, keyed by view pointer in
@@ -72,9 +72,13 @@ pub(crate) fn realize(
     let base_style = para
         .and_then(|s| s.font_style)
         .unwrap_or(runtime_shared::FontStyle::Normal);
-    let base_font = para
-        .and_then(|s| resolve_nsfont(registry, s.font_family.as_ref(), base_weight, base_style, base_size))
-        .unwrap_or_else(|| system_font(base_weight, base_size));
+    let base_font = styled_nsfont(
+        registry,
+        para.and_then(|s| s.font_family.as_ref()),
+        base_weight,
+        base_style,
+        base_size,
+    );
     // Base color — explicit paragraph color, else the theme's
     // `color-text` (the same default `create_text` seeds).
     let base_color = para
@@ -183,17 +187,9 @@ pub(crate) fn run_font(
         }
         None => system_font(weight, size),
     };
-    match style {
-        // Italic is a derived FACE, not an attribute: ask the resolved
-        // font's descriptor for its italic variant. Families with no
-        // italic cut return `None` from the descriptor lookup, and we
-        // keep the upright face rather than rendering an oblique
-        // synthesis AppKit would refuse anyway.
-        runtime_shared::FontStyle::Italic => {
-            with_italic_trait(&upright, objc2::class!(NSFont)).unwrap_or(upright)
-        }
-        runtime_shared::FontStyle::Normal => upright,
-    }
+    // Italic is a derived FACE, not an attribute: the shared descriptor
+    // rule both toolkits use, so they pick the same cut.
+    with_font_style(upright, style, objc2::class!(NSFont))
 }
 
 /// `+[NSFont monospacedSystemFontOfSize:weight:]` (10.15+) — SF Mono.

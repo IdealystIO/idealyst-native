@@ -978,9 +978,8 @@ pub fn apply_text_style(
         }
     }
 
-    // Font: route family + weight + style + size through the font
-    // registry first. Falls back to the system-font path below if no
-    // custom typeface applies. A view no typography knob has reached keeps its
+    // Font: family + weight + style + size through `styled_uifont` (the
+    // registry first, else the weighted system font, then italic). A view no typography knob has reached keeps its
     // default font, and one a style has left goes back to it. Read from the view,
     // since a label, a field and a text view each have their own.
     let has_typography = style.font_family.is_some()
@@ -1008,25 +1007,14 @@ pub fn apply_text_style(
             }
             None => 17.0 as CGFloat,
         };
-        let applied = crate::font::apply_resolved_font(
-            view,
+        let font = crate::font::styled_uifont(
             font_registry,
             style.font_family.as_ref(),
             weight,
             fstyle,
             size,
         );
-        if !applied {
-            let ui_weight = font_weight_to_uikit(weight);
-            let font: Retained<NSObject> = unsafe {
-                msg_send_id![
-                    objc2::class!(UIFont),
-                    systemFontOfSize: size,
-                    weight: ui_weight
-                ]
-            };
-            let _: () = unsafe { msg_send![view, setFont: &*font] };
-        }
+        let _: () = unsafe { msg_send![view, setFont: &*font] };
     }
 
     // Text alignment, on every apply so a style that drops it goes back to

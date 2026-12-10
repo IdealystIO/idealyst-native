@@ -117,14 +117,28 @@ pub fn system_font(weight: FontWeight, size: CGFloat) -> Retained<NSObject> {
     font
 }
 
-// ---------------------------------------------------------------------------
-// Direct-set helper for callers that already have a UIView + size
-// ---------------------------------------------------------------------------
+/// The font a text view draws with for these typography knobs: the
+/// registry's resolution of `family`, else the weighted system font,
+/// then `style` applied through the shared descriptor rule
+/// ([`backend_apple_core::styled_text::with_font_style`]). Plain labels,
+/// fields and the base of a styled text all come through here, so
+/// `font_style: Italic` lands whether or not a family is set.
+pub fn styled_uifont(
+    registry: &FontRegistry,
+    family: Option<&FontFamily>,
+    weight: FontWeight,
+    style: FontStyle,
+    size: CGFloat,
+) -> Retained<NSObject> {
+    let font = resolve_uifont(registry, family, weight, style, size)
+        .unwrap_or_else(|| system_font(weight, size));
+    backend_apple_core::styled_text::with_font_style(font, style, objc2::class!(UIFont))
+}
 
-/// Convenience: apply the resolved `UIFont` to a view's `font`
-/// property in one call. Returns `true` if a font was applied so
-/// the caller can fall through to its existing system-font path on
-/// `false`.
+/// Apply the registry's resolution of `family` to a view's `font`
+/// property. Returns `false`, setting nothing, when there is no family
+/// to resolve. Text styling goes through [`styled_uifont`], which also
+/// covers the no-family case and italic.
 pub fn apply_resolved_font(
     view: &objc2_ui_kit::UIView,
     registry: &FontRegistry,
@@ -139,4 +153,3 @@ pub fn apply_resolved_font(
     let _: () = unsafe { msg_send![view, setFont: &*font] };
     true
 }
-
