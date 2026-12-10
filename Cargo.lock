@@ -6069,7 +6069,7 @@ dependencies = [
 
 [[package]]
 name = "host-winit"
-version = "16.0.0"
+version = "16.1.0"
 dependencies = [
  "host-wgpu-accesskit",
  "log",
@@ -10788,7 +10788,7 @@ dependencies = [
 
 [[package]]
 name = "render-wgpu"
-version = "16.0.0"
+version = "16.0.1"
 dependencies = [
  "backend-image-source",
  "bytemuck",

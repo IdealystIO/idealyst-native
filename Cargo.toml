@@ -631,11 +631,11 @@ host-gtk = { path = "crates/host/gtk", version = "12.1.0", registry = "idealyst"
 welcome = { path = "examples/welcome" }
 idea-ui-docs = { path = "websites/idea-ui-docs", default-features = false, version = "32.0.0", registry = "idealyst" }
 render-api = { path = "crates/gpu-backend/api", version = "10.1.0", registry = "idealyst" }
-render-wgpu = { path = "crates/gpu-backend/engine", version = "16.0.0", registry = "idealyst" }
+render-wgpu = { path = "crates/gpu-backend/engine", version = "16.0.1", registry = "idealyst" }
 render-text = { path = "crates/gpu-backend/text", version = "0.2.0", registry = "idealyst" }
 ios-sim = { path = "crates/gpu-backend/painter/ios-sim" }
 android-sim = { path = "crates/gpu-backend/painter/android-sim" }
-host-winit = { path = "crates/gpu-backend/host/winit", version = "16.0.0", registry = "idealyst" }
+host-winit = { path = "crates/gpu-backend/host/winit", version = "16.1.0", registry = "idealyst" }
 host-web = { path = "crates/gpu-backend/host/web", version = "16.0.0", registry = "idealyst" }
 host-ios-mobile = { path = "crates/gpu-backend/host/ios-mobile", version = "16.0.0", registry = "idealyst" }
 host-ios-gpu = { path = "crates/gpu-backend/host/ios-gpu", version = "15.0.0", registry = "idealyst" }
