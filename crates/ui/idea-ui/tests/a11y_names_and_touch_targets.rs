@@ -523,8 +523,10 @@ fn indeterminate_checkbox_reports_neither_checked_nor_unchecked() {
 
 /// IconButton's `selected` drew the accent fill but told assistive tech
 /// nothing, so a screen reader could not hear that a toggle glyph (a
-/// toolbar tool, a PageHeader toggle action) was on. The state is live: it
-/// follows the signal without rebuilding the button.
+/// toolbar tool, a PageHeader toggle action) was on. It is a toggle button
+/// (#2788): `PRESSED` / `UNPRESSED`, which web writes as `aria-pressed`, off
+/// as well as on. The state is live: it follows the signal without
+/// rebuilding the button.
 #[test]
 fn regression_icon_button_selected_reaches_assistive_tech() {
     use idea_ui::IconButton;
@@ -544,16 +546,20 @@ fn regression_icon_button_selected_reaches_assistive_tech() {
         }
     });
     let traits = |h: &host_mock::Harness, name: &str| h.a11y_by_label(name).expect("named").traits;
-    assert!(traits(&h, "Pen").contains(T::SELECTED), "a selected toggle says so");
-    assert!(!traits(&h, "Eraser").contains(T::SELECTED), "an unselected button doesn't");
+    assert!(traits(&h, "Pen").contains(T::PRESSED), "a selected toggle says it is on");
+    assert!(!traits(&h, "Pen").contains(T::SELECTED), "SELECTED is for tabs and rows, not a button");
+    let plain = traits(&h, "Eraser");
+    assert!(!plain.intersects(T::PRESSED | T::UNPRESSED), "a plain button is not a toggle");
     // Disabled reaches the host through its own `set_disabled`, not the bag;
-    // it must not cost the selected state.
-    assert!(traits(&h, "Lock").contains(T::SELECTED), "a disabled toggle still says it is on");
+    // it must not cost the pressed state.
+    assert!(traits(&h, "Lock").contains(T::PRESSED), "a disabled toggle still says it is on");
 
     slot.borrow().unwrap().set(false);
     h.flush();
-    assert!(!traits(&h, "Pen").contains(T::SELECTED), "deselecting clears it");
+    let off = traits(&h, "Pen");
+    assert!(!off.contains(T::PRESSED) && off.contains(T::UNPRESSED), "deselecting says off");
     slot.borrow().unwrap().set(true);
     h.flush();
-    assert!(traits(&h, "Pen").contains(T::SELECTED), "and reselecting sets it again");
+    let on = traits(&h, "Pen");
+    assert!(on.contains(T::PRESSED) && !on.contains(T::UNPRESSED), "and reselecting says on again");
 }

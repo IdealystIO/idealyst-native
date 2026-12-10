@@ -4993,6 +4993,25 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   `pacing::regression_skipped_first_frame_is_never_redrawn` and
   `frame_request_tests::regression_skipped_first_frame_stays_gray`.
 
+- **A toggle button says on and off to screen readers: `aria-pressed` on web** (`runtime-shared`
+  and `backend-apple-core` minor, `idea-ui`, `backend-ios-mobile`, `backend-macos`,
+  `backend-android-mobile`, `backend-linux` and `host-wgpu-accesskit` patch). A selected
+  `IconButton` (and the PageHeader toggle verb built on it) wrote `aria-selected`, which ARIA does
+  not define on a button, so browser screen readers said nothing (#2788). New
+  `AccessibilityTraits::PRESSED` / `UNPRESSED`, set like `EXPANDED` / `COLLAPSED`, mark a toggle
+  button on or off: web writes `aria-pressed="true"` / `"false"`, iOS and macOS an
+  accessibility value of "on" / "off" (now one shared `backend_apple_core::a11y_value`), Android
+  the same words in its description, the GPU host AccessKit's `toggled`, and GTK `State::Pressed`
+  on a `ToggleButton` role. `IconButton(selected)` sets them, off as well as on for a live
+  `selected`; a static `false` stays a plain button. Web now writes `aria-selected` only on a
+  tab, a row or a column header. Upgrading: a test or Robot check that looked for `SELECTED` on a
+  selected `IconButton` looks for `PRESSED`. Checks: backend-web's
+  `regression_web_toggle_button_writes_aria_pressed`, runtime-shared's
+  `regression_toggle_button_says_aria_pressed_not_aria_selected`, apple-core's and Android's
+  `regression_toggle_button_says_on_and_off`, host-wgpu-accesskit's
+  `regression_toggle_button_reports_toggled_on_and_off`, idea-ui's
+  `regression_icon_button_selected_reaches_assistive_tech`.
+
 - **A text taller than its lines draws from the top on iOS and Android** (`backend-ios-mobile`
   and `backend-android-mobile` patch). A label stretched past its text by `align-items: stretch`
   centred its text vertically on iOS and Android, where web draws it from the top; a markdown list

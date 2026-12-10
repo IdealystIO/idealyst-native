@@ -58,12 +58,14 @@
 //!   the state via `accessibilityValue` ("1" / "0") so VoiceOver
 //!   announces "checked" / "unchecked" without the framework having to
 //!   plant a custom action. `MIXED` becomes the value string "mixed";
-//!   `EXPANDED` / `COLLAPSED` ride through "expanded" / "collapsed"
+//!   `EXPANDED` / `COLLAPSED` ride through "expanded" / "collapsed",
+//!   and a toggle button's `PRESSED` / `UNPRESSED` through "on" / "off",
 //!   so screen-reader announcements stay aligned with web ARIA
-//!   semantics.
+//!   semantics. The mapping is shared with iOS:
+//!   `backend_apple_core::a11y_value`.
 
 use runtime_shared::accessibility::{
-    AccessibilityProps, AccessibilityTraits, CheckedState, LiveRegionPriority, Role,
+    AccessibilityProps, AccessibilityTraits, LiveRegionPriority, Role,
 };
 use objc2::msg_send;
 use objc2_app_kit::NSView;
@@ -293,15 +295,7 @@ fn role_to_ns_accessibility_subrole(role: Role) -> Option<&'static NSString> {
 /// boolean attribute (older AT, scripts reading the value attribute)
 /// still gets the state announcement.
 fn derive_accessibility_value(props: &AccessibilityProps) -> Option<&'static str> {
-    let traits = props.traits;
-    match props.checked_state() {
-        Some(CheckedState::Mixed) => Some("mixed"),
-        Some(CheckedState::Checked) => Some("1"),
-        Some(CheckedState::Unchecked) => Some("0"),
-        None if traits.contains(AccessibilityTraits::EXPANDED) => Some("expanded"),
-        None if traits.contains(AccessibilityTraits::COLLAPSED) => Some("collapsed"),
-        None => None,
-    }
+    backend_apple_core::a11y_value::accessibility_value(props)
 }
 
 // ---------------------------------------------------------------------------
@@ -518,37 +512,4 @@ mod tests {
         assert!(role_to_ns_accessibility_subrole(Role::Text).is_none());
     }
 
-    #[test]
-    fn accessibility_value_reflects_state_traits() {
-        assert_eq!(
-            value_of(AccessibilityTraits::CHECKED),
-            Some("1")
-        );
-        assert_eq!(
-            value_of(AccessibilityTraits::EXPANDED),
-            Some("expanded")
-        );
-        assert_eq!(
-            value_of(AccessibilityTraits::COLLAPSED),
-            Some("collapsed")
-        );
-        assert_eq!(value_of(AccessibilityTraits::empty()), None);
-        // MIXED wins over CHECKED (the precedence in the helper).
-        assert_eq!(
-            value_of(AccessibilityTraits::MIXED | AccessibilityTraits::CHECKED),
-            Some("mixed")
-        )
-    }
-
-    #[test]
-    fn accessibility_value_says_unchecked_for_an_authored_checkable_role() {
-        let unchecked = |role| AccessibilityProps { role: Some(role), ..Default::default() };
-        assert_eq!(derive_accessibility_value(&unchecked(Role::Checkbox)), Some("0"));
-        assert_eq!(derive_accessibility_value(&unchecked(Role::RadioButton)), Some("0"));
-        assert_eq!(derive_accessibility_value(&unchecked(Role::Button)), None);
-    }
-
-    fn value_of(traits: AccessibilityTraits) -> Option<&'static str> {
-        derive_accessibility_value(&AccessibilityProps { traits, ..Default::default() })
-    }
 }

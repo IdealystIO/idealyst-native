@@ -261,8 +261,10 @@ pub struct IconButtonProps {
     /// Pair with `variant = Ghost` for the transparent-resting tool button that
     /// fills with the accent when active. For reactive selection, read a signal
     /// in the enclosing render scope (`selected = tool.get() == Tool::Pen`).
-    /// Assistive tech is told too: the button reports the selected state,
-    /// live, so a screen reader announces the toggle as on.
+    /// Assistive tech is told too: the button is a toggle button, pressed
+    /// while selected (web `aria-pressed`, "on" / "off" natively). A live
+    /// `selected` reports off as well as on; a static `false` is a plain
+    /// button.
     pub selected: bool,
     /// Override the square's side length, in px. When `Some`, it replaces the
     /// `size` step's width/height and rescales the icon — for fitting a specific
@@ -491,18 +493,20 @@ pub fn IconButton(props: &IconButtonProps) -> Element {
     }
 
     // `selected` is a toggle's on state, so assistive tech is told it along
-    // with the accent fill: the pressable's live a11y state, written in
-    // place (keeping focus) when a signal flips it. A `Static(false)`
-    // button carries no binding, as with `disabled`.
+    // with the accent fill: `PRESSED` / `UNPRESSED` (web `aria-pressed`, on /
+    // off natively), the pressable's live a11y state, written in place
+    // (keeping focus) when a signal flips it. A live `selected` reports off as
+    // well as on. A `Static(false)` button is not a toggle and carries no
+    // binding, as with `disabled`.
     match props.selected.clone() {
         Reactive::Static(false) => {}
-        Reactive::Static(true) => bound = bound.a11y_traits(AccessibilityTraits::SELECTED),
+        Reactive::Static(true) => bound = bound.a11y_traits(AccessibilityTraits::PRESSED),
         live => {
             bound = bound.a11y_state(move || {
                 if live.get() {
-                    AccessibilityTraits::SELECTED
+                    AccessibilityTraits::PRESSED
                 } else {
-                    AccessibilityTraits::empty()
+                    AccessibilityTraits::UNPRESSED
                 }
             })
         }

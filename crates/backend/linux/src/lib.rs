@@ -234,6 +234,14 @@ pub(crate) fn apply_pressable_a11y(widget: &gtk4::Widget, a11y: &AccessibilityPr
         None
     };
     widget.update_state(&[State::Expanded(expanded)]);
+    // A toggle button's on / off (web `aria-pressed`).
+    if a11y.traits.contains(AccessibilityTraits::PRESSED) {
+        widget.update_state(&[State::Pressed(gtk4::AccessibleTristate::True)]);
+    } else if a11y.traits.contains(AccessibilityTraits::UNPRESSED) {
+        widget.update_state(&[State::Pressed(gtk4::AccessibleTristate::False)]);
+    } else {
+        widget.reset_state(gtk4::AccessibleState::Pressed);
+    }
 }
 
 /// Name of a pressable's activation `GestureClick`, so the press-state
@@ -244,11 +252,14 @@ pub(crate) const PRESS_GESTURE_NAME: &str = "idealyst-press";
 /// reads `accessible-role` once at construction, so this is decided before
 /// the widget exists.
 pub(crate) fn pressable_gtk_role(a11y: &AccessibilityProps) -> gtk4::AccessibleRole {
-    use runtime_shared::accessibility::Role;
+    use runtime_shared::accessibility::{AccessibilityTraits, Role};
     match a11y.role {
         Some(Role::Checkbox) => gtk4::AccessibleRole::Checkbox,
         Some(Role::RadioButton) => gtk4::AccessibleRole::Radio,
         Some(Role::Switch) => gtk4::AccessibleRole::Switch,
+        _ if a11y.traits.intersects(AccessibilityTraits::PRESSED | AccessibilityTraits::UNPRESSED) => {
+            gtk4::AccessibleRole::ToggleButton
+        }
         _ => gtk4::AccessibleRole::Button,
     }
 }
@@ -4506,6 +4517,18 @@ mod layout_tests {
                 crate::pressable_gtk_role(&AccessibilityProps::default()),
                 gtk4::AccessibleRole::Button,
                 "a pressable with no authored role is a button",
+            );
+            // #2788: a toggle button is one to Orca, and says off as well as on.
+            let off = AccessibilityProps { traits: AccessibilityTraits::UNPRESSED, ..Default::default() };
+            assert_eq!(crate::pressable_gtk_role(&off), gtk4::AccessibleRole::ToggleButton);
+            let toggle: crate::IdealystView = gtk4::glib::Object::builder()
+                .property("accessible-role", crate::pressable_gtk_role(&off))
+                .build();
+            let toggle: &gtk4::Widget = toggle.upcast_ref();
+            crate::apply_pressable_a11y(toggle, &off);
+            crate::apply_pressable_a11y(
+                toggle,
+                &AccessibilityProps { traits: AccessibilityTraits::PRESSED, ..Default::default() },
             );
         }
 

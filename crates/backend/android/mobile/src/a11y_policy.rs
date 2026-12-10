@@ -116,8 +116,8 @@ impl A11yWrites {
 
 /// Build the TalkBack-visible contentDescription: author label first,
 /// then a comma-separated tail of state flags that Android has no
-/// first-class setter for (CHECKED, EXPANDED, COLLAPSED, REQUIRED,
-/// READONLY, INVALID, MIXED, BUSY). `None` means "no override" —
+/// first-class setter for (CHECKED, EXPANDED, COLLAPSED, PRESSED,
+/// UNPRESSED, REQUIRED, READONLY, INVALID, MIXED, BUSY). `None` means "no override" —
 /// TalkBack falls back to the View's natural announcement.
 ///
 /// Per-flag string keys are English literals for v1. Localization
@@ -150,6 +150,12 @@ fn state_tail(props: &AccessibilityProps) -> Option<String> {
         parts.push("expanded");
     } else if traits.contains(AccessibilityTraits::COLLAPSED) {
         parts.push("collapsed");
+    }
+    // A toggle button (web `aria-pressed`).
+    if traits.contains(AccessibilityTraits::PRESSED) {
+        parts.push("on");
+    } else if traits.contains(AccessibilityTraits::UNPRESSED) {
+        parts.push("off");
     }
     if traits.contains(AccessibilityTraits::BUSY) {
         parts.push("busy");
@@ -242,6 +248,16 @@ mod tests {
         let traits = AccessibilityTraits::CHECKED | AccessibilityTraits::EXPANDED;
         let props = AccessibilityProps { traits, ..Default::default() };
         assert_eq!(state_tail(&props).as_deref(), Some("checked, expanded"));
+    }
+
+    /// #2788: a toggle button reports off as well as on.
+    #[test]
+    fn regression_toggle_button_says_on_and_off() {
+        let tail = |traits| state_tail(&AccessibilityProps { traits, ..Default::default() });
+        assert_eq!(tail(AccessibilityTraits::PRESSED).as_deref(), Some("on"));
+        assert_eq!(tail(AccessibilityTraits::UNPRESSED).as_deref(), Some("off"));
+        let labelled = AccessibilityProps { label: Some("Bold".into()), traits: AccessibilityTraits::UNPRESSED, ..Default::default() };
+        assert_eq!(compose_label(&labelled).as_deref(), Some("Bold, off"));
     }
 
     #[test]

@@ -2319,6 +2319,39 @@ fn regression_web_checkable_pressable_writes_aria_checked() {
     assert_eq!(checked_attr(&plain), None, "a button has no checked state");
 }
 
+/// REGRESSION TEST (#2788).
+///
+/// A selected toggle button (idea-ui `IconButton(selected)`) wrote
+/// `aria-selected`, which ARIA does not define on a button, so screen readers
+/// said nothing. A toggle writes `aria-pressed`, "false" as well as "true",
+/// and `aria-selected` stays on the roles that define it.
+#[wasm_bindgen_test]
+fn regression_web_toggle_button_writes_aria_pressed() {
+    use runtime_shared::accessibility::{AccessibilityProps, AccessibilityTraits, Role};
+    use std::rc::Rc;
+    install_mount();
+    let mut backend = WebBackend::new("#app");
+    let bag = |role, traits| AccessibilityProps { role, traits, ..Default::default() };
+    let attr = |node: &web_glue::dom::Node, name: &str| {
+        node.dyn_ref::<web_glue::dom::Element>().unwrap().get_attribute(name)
+    };
+    let inferred = Some(Role::Button);
+
+    let node = backend.create_pressable_impl(Rc::new(|| {}), &bag(None, AccessibilityTraits::PRESSED));
+    assert_eq!(attr(&node, "aria-pressed").as_deref(), Some("true"));
+    assert_eq!(attr(&node, "aria-selected"), None);
+
+    backend.update_accessibility_impl(&node, &bag(None, AccessibilityTraits::UNPRESSED), inferred);
+    assert_eq!(attr(&node, "aria-pressed").as_deref(), Some("false"), "off writes false, not nothing");
+
+    backend.update_accessibility_impl(&node, &bag(None, AccessibilityTraits::SELECTED), inferred);
+    assert_eq!(attr(&node, "aria-pressed"), None);
+    assert_eq!(attr(&node, "aria-selected"), None, "ARIA defines no selected state on a button");
+
+    let tab = backend.create_pressable_impl(Rc::new(|| {}), &bag(Some(Role::Tab), AccessibilityTraits::SELECTED));
+    assert_eq!(attr(&tab, "aria-selected").as_deref(), Some("true"), "a tab keeps aria-selected");
+}
+
 /// A pressable activates through a native `click`, a different event channel
 /// from the pointer-based `on_touch` responder chain, so before the fix the
 /// button's `pointerdown` bubbled straight to the row and BOTH fired. The

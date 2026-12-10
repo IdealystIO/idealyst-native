@@ -140,6 +140,14 @@ bitflags::bitflags! {
         /// enough that announcements should be coalesced
         /// (iOS `.updatesFrequently`, web `aria-live=polite`).
         const UPDATES_FREQUENTLY = 1 << 10;
+        /// Toggle button is on (pressed). A button that toggles carries
+        /// this or [`UNPRESSED`](Self::UNPRESSED), so assistive tech says
+        /// "on" as well as "off" (web `aria-pressed`). Not `SELECTED`, which
+        /// ARIA defines only on a tab, a row and a column header.
+        const PRESSED    = 1 << 11;
+        /// Toggle button is off. The pair is set like `EXPANDED` /
+        /// `COLLAPSED`: neither means the button doesn't toggle.
+        const UNPRESSED  = 1 << 12;
     }
 }
 
@@ -393,18 +401,39 @@ impl AccessibilityProps {
     pub fn dom_attributes(
         &self,
         inferred_role: Option<Role>,
-    ) -> [(&'static str, Option<&str>); 14] {
+    ) -> [(&'static str, Option<&str>); 15] {
         let flag = |trait_: AccessibilityTraits| self.traits.contains(trait_).then_some("true");
         let t = self.traits;
+        let role = self.role.or(inferred_role);
         [
-            ("role", self.role.or(inferred_role).and_then(Role::aria)),
+            ("role", role.and_then(Role::aria)),
             ("aria-label", self.label.as_deref()),
             // A free-form hint has no node for `aria-describedby` to point
             // at. Screen readers announce `title` as the description.
             ("title", self.hint.as_deref()),
             ("id", self.identifier.as_deref()),
             ("aria-hidden", self.hidden.then_some("true")),
-            ("aria-selected", flag(AccessibilityTraits::SELECTED)),
+            // ARIA defines `aria-selected` on a tab, a row and a column header
+            // (and option / gridcell, which have no `Role` here); anywhere
+            // else screen readers ignore it, so a toggle says `aria-pressed`.
+            (
+                "aria-selected",
+                if matches!(role, Some(Role::Tab | Role::Row | Role::ColumnHeader)) {
+                    flag(AccessibilityTraits::SELECTED)
+                } else {
+                    None
+                },
+            ),
+            (
+                "aria-pressed",
+                if t.contains(AccessibilityTraits::PRESSED) {
+                    Some("true")
+                } else if t.contains(AccessibilityTraits::UNPRESSED) {
+                    Some("false")
+                } else {
+                    None
+                },
+            ),
             ("aria-disabled", flag(AccessibilityTraits::DISABLED)),
             (
                 "aria-expanded",
@@ -618,6 +647,31 @@ mod tests {
         );
         assert_eq!(attr(&with(None, none), "aria-checked"), None, "a plain button has no checked state");
         assert_eq!(attr(&with(Some(Role::Tab), none), "aria-checked"), None);
+    }
+
+    /// #2788: a selected toggle button wrote `aria-selected`, which ARIA does
+    /// not define on a button, so screen readers said nothing. A toggle says
+    /// `aria-pressed`, off as well as on.
+    #[test]
+    fn regression_toggle_button_says_aria_pressed_not_aria_selected() {
+        let with = |role, traits| AccessibilityProps { role, traits, ..Default::default() };
+        let on = with(None, AccessibilityTraits::PRESSED);
+        assert_eq!(attr(&on, "aria-pressed").as_deref(), Some("true"));
+        let off = with(None, AccessibilityTraits::UNPRESSED);
+        assert_eq!(attr(&off, "aria-pressed").as_deref(), Some("false"));
+        assert_eq!(attr(&with(None, AccessibilityTraits::empty()), "aria-pressed"), None, "a plain button doesn't toggle");
+        assert_eq!(attr(&with(None, AccessibilityTraits::SELECTED), "aria-selected"), None, "not on a button");
+    }
+
+    #[test]
+    fn aria_selected_only_where_aria_defines_it() {
+        let selected = |role| AccessibilityProps { role: Some(role), traits: AccessibilityTraits::SELECTED, ..Default::default() };
+        for role in [Role::Tab, Role::Row, Role::ColumnHeader] {
+            assert_eq!(attr(&selected(role), "aria-selected").as_deref(), Some("true"), "{role:?}");
+        }
+        for role in [Role::Button, Role::ListItem, Role::MenuItem, Role::Cell] {
+            assert_eq!(attr(&selected(role), "aria-selected"), None, "{role:?}");
+        }
     }
 
     #[test]

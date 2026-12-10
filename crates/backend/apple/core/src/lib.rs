@@ -90,6 +90,10 @@ pub use log::apple_log;
 #[cfg(any(target_os = "ios", target_os = "tvos", target_os = "macos"))]
 pub mod styled_text;
 
+// The `accessibilityValue` a view's state flags announce (checked,
+// expanded, pressed), shared by UIKit and AppKit. Pure and host-tested.
+pub mod a11y_value;
+
 /// A word too long for its line stays whole and overflows (CSS
 /// `overflow-wrap: normal`): the widest unbreakable run a label lays its
 /// text out at. OS-gated: it measures with CoreText.

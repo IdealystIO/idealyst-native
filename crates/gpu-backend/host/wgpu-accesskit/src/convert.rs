@@ -162,6 +162,10 @@ fn apply_props(node: &mut Node, props: &AccessibilityProps) {
         Some(CheckedState::Unchecked) => node.set_toggled(accesskit::Toggled::False),
         Some(CheckedState::Checked) => node.set_toggled(accesskit::Toggled::True),
         Some(CheckedState::Mixed) => node.set_toggled(accesskit::Toggled::Mixed),
+        // A toggle button: AccessKit's `toggled` on a button is its pressed
+        // state (`aria-pressed` on web, on / off to VoiceOver and Narrator).
+        None if t.contains(AccessibilityTraits::PRESSED) => node.set_toggled(accesskit::Toggled::True),
+        None if t.contains(AccessibilityTraits::UNPRESSED) => node.set_toggled(accesskit::Toggled::False),
         None => {}
     }
     if t.contains(AccessibilityTraits::BUSY) {
@@ -427,6 +431,28 @@ mod tests {
         assert_eq!(ak.toggled(), Some(accesskit::Toggled::True));
         assert!(ak.is_required());
         assert!(ak.is_disabled());
+    }
+
+    /// #2788: a toggle button says off as well as on (AccessKit's `toggled`
+    /// on a button is its pressed state).
+    #[test]
+    fn regression_toggle_button_reports_toggled_on_and_off() {
+        for (id, traits, want) in [
+            (7, AccessibilityTraits::PRESSED, Some(accesskit::Toggled::True)),
+            (8, AccessibilityTraits::UNPRESSED, Some(accesskit::Toggled::False)),
+            (9, AccessibilityTraits::empty(), None),
+        ] {
+            let n = node(
+                id,
+                Role::Button,
+                rect(0.0, 0.0, 20.0, 20.0),
+                AccessibilityProps { traits, ..Default::default() },
+                vec![],
+            );
+            let update = build_tree(&AccessibilityTree { root: n });
+            let (_, ak) = update.nodes.iter().find(|(nid, _)| *nid == NodeId(id)).unwrap();
+            assert_eq!(ak.toggled(), want, "{traits:?}");
+        }
     }
 
     /// An authored checkbox with no `CHECKED` trait is toggled off, rather than

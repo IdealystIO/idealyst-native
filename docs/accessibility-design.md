@@ -201,6 +201,10 @@ bitflags::bitflags! {
 
         // iOS-specific behavioral hints (see note)
         const UPDATES_FREQUENTLY = 1 << 10;
+
+        // Toggle button on / off (set one or neither, like EXPANDED / COLLAPSED)
+        const PRESSED    = 1 << 11;
+        const UNPRESSED  = 1 << 12;
     }
 }
 ```
@@ -219,7 +223,7 @@ Excluded from the public bitfield (folded into `Role` instead):
 
 | Trait                 | iOS                                       | Android (NodeInfo)               | Web (ARIA)        | macOS (NSAccessibility)             |
 |-----------------------|-------------------------------------------|----------------------------------|-------------------|-------------------------------------|
-| `SELECTED`            | `.selected`                              | `setSelected(true)`              | `aria-selected="true"` | `.setAccessibilitySelected(true)` |
+| `SELECTED`            | `.selected`                              | `setSelected(true)`              | `aria-selected="true"` on a tab, row or column header only (ARIA defines it nowhere else) | `.setAccessibilitySelected(true)` |
 | `DISABLED`            | `.notEnabled`                            | `setEnabled(false)`              | `aria-disabled="true"` | `setAccessibilityEnabled(false)` |
 | `EXPANDED`            | accessibilityValue="expanded"             | `setExpanded(true)` API 33+ / `addAction(ACTION_COLLAPSE)` | `aria-expanded="true"`  | `isAccessibilityExpanded = true` |
 | `COLLAPSED`           | accessibilityValue="collapsed"            | `addAction(ACTION_EXPAND)`       | `aria-expanded="false"` | `isAccessibilityExpanded = false` |
@@ -229,7 +233,14 @@ Excluded from the public bitfield (folded into `Role` instead):
 | `REQUIRED`            | accessibilityHint "required"             | `setRoleDescription` includes "required" | `aria-required="true"` | (no first-class; via label)    |
 | `READONLY`            | (combine with notEnabled if non-interactive) | `addAction` removal           | `aria-readonly="true"`  | `isAccessibilityProtectedContent` |
 | `INVALID`             | accessibilityValue includes "invalid"     | `setError(msg)`                  | `aria-invalid="true"`   | (no first-class; via label)        |
+| `PRESSED`             | accessibilityValue="on"                  | contentDescription tail "on"     | `aria-pressed="true"`   | accessibilityValue="on"           |
+| `UNPRESSED`           | accessibilityValue="off"                 | contentDescription tail "off"    | `aria-pressed="false"`  | accessibilityValue="off"          |
 | `UPDATES_FREQUENTLY`  | `.updatesFrequently`                     | `setLiveRegion(POLITE)`          | `aria-live="polite"`    | post `AXAnnouncementRequested`     |
+
+A toggle button (idea-ui `IconButton(selected)`, a PageHeader toggle verb)
+carries `PRESSED` or `UNPRESSED`, never `SELECTED`: a button has no selected
+state in ARIA, and "off" must be said as well as "on". The GPU host sets
+AccessKit's `toggled`; GTK gets `State::Pressed` on a `ToggleButton` role.
 
 Where a platform has no first-class flag (e.g. `INVALID` on iOS/macOS),
 the backend folds the state into a derived label/hint string — the

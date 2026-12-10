@@ -101,7 +101,13 @@ compose freely with `|`:
 
 `SELECTED`, `DISABLED`, `EXPANDED`, `COLLAPSED`, `CHECKED`, `MIXED`
 (tri-state), `BUSY`, `REQUIRED`, `READONLY`, `INVALID`,
-`UPDATES_FREQUENTLY`.
+`UPDATES_FREQUENTLY`, `PRESSED`, `UNPRESSED`.
+
+A button that toggles carries `PRESSED` while on and `UNPRESSED` while off
+(web `aria-pressed`; "on" / "off" to native screen readers), the way a
+disclosure carries `EXPANDED` or `COLLAPSED`. `SELECTED` is for a tab, a
+table row or a column header: web writes `aria-selected` only on those
+roles, since ARIA defines it nowhere else.
 
 ```rust
 let traits = AccessibilityTraits::SELECTED | AccessibilityTraits::EXPANDED;
