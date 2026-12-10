@@ -4723,6 +4723,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A phone Autocomplete's sheet opens with an empty search and marks one row**
+  (`idea-ui` patch). With a value set, the sheet's search box held the committed label while
+  every row was listed under it, which read as a search that hadn't filtered. It opens
+  empty, and a pick or a dismissal puts the label back in the field (free text keeps its
+  text). Typing there also left a keyboard-cursor wash on the top row beside the solid
+  committed row, though the sheet's search takes no arrow keys: the sheet draws no cursor.
+
 - **`idealyst dev --gpu` relaunches when the GPU shell changes, from a framework checkout**
   (`idealyst-cli` patch). The watch covered only the app's crates; the shell
   (`host-ios-gpu`, `host-android-gpu`, `host-winit`) is a dependency of the generated

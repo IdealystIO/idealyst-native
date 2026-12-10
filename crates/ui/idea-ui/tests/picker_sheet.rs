@@ -482,3 +482,66 @@ fn regression_autocomplete_phone_sheet_drops_header_and_footer_slots() {
     assert_eq!(seen_query.borrow().as_deref(), Some("Kiwi"), "the footer reads the sheet's query");
     assert!(!screen(&h).contains("\"NEW\""), "the footer's dismiss closes the sheet:\n{}", screen(&h));
 }
+
+/// The Autocomplete over three fruit with "pear" committed.
+fn autocomplete_on_pear() -> (host_mock::Harness, Realized, Signal<String>) {
+    let cell = std::cell::Cell::new(None);
+    let (h, r) = boot(PHONE, || {
+        let val = signal("pear".to_string());
+        cell.set(Some(val));
+        ui! {
+            Autocomplete(
+                value = val,
+                on_change = Rc::new(move |s: String| val.set(s)) as Rc<dyn Fn(String)>,
+                options = vec![
+                    SelectOption::new("apple", "Apple"),
+                    SelectOption::new("pear", "Pear"),
+                    SelectOption::new("plum", "Plum"),
+                ],
+            )
+        }
+    });
+    (h, r, cell.take().expect("built"))
+}
+
+/// Regression (CrewForge, idealyst #478): on a phone, an Autocomplete with
+/// a value opened its sheet with the label in the search box and every row
+/// under it, which read as a search that hadn't filtered. The sheet's search
+/// opens empty; closing it puts the label back in the field.
+#[test]
+fn regression_a_phone_autocomplete_sheet_opens_with_an_empty_search() {
+    let (h, _r, value) = autocomplete_on_pear();
+    let log = focus_field(&h);
+    assert!(is_sheet(&log), "{log}");
+    let emptied = log.lines().any(|l| l.starts_with("update_text_input_value") && l.ends_with(" \"\""));
+    assert!(emptied, "the search is empty, not the label:\n{log}");
+    let tree = screen(&h);
+    for fruit in ["Apple", "Pear", "Plum"] {
+        assert!(tree.contains(&format!("\"{fruit}\"")), "every row is listed:\n{tree}");
+    }
+    let close = {
+        let presses = h.shared.press_handlers.borrow();
+        presses[presses.len() - 4].clone()
+    };
+    h.world.enter(|| close());
+    h.flush();
+    let log = h.take_log().join("\n");
+    assert!(log.contains("\"Pear\""), "closing puts the label back:\n{log}");
+    assert_eq!(h.world.enter(|| value.get()), "pear", "closing keeps the value");
+}
+
+/// Regression (idealyst #478): typing in the phone sheet put a keyboard
+/// cursor on the top row beside the solid committed row, two highlighted
+/// rows, though the sheet's search takes no arrow keys. Only the committed
+/// row is marked.
+#[test]
+fn regression_a_phone_autocomplete_sheet_marks_one_row() {
+    let (h, _r, _value) = autocomplete_on_pear();
+    focus_field(&h);
+    h.set_style_line(|node, rules| format!("apply_style n{node} bg={:?}", rules.background));
+    let typed = h.text_input_change(1);
+    h.world.enter(|| typed("p".to_string()));
+    h.flush();
+    let log = h.take_log().join("\n");
+    assert!(!log.contains("surface-alt") && !log.contains("surface_alt"), "no cursor wash in the sheet:\n{log}");
+}

@@ -78,6 +78,11 @@
 //! - Options naming a [`group`](SelectOption::group) draw under a heading, as in
 //!   `Select`. The filter matches the group name too, and the keyboard cursor
 //!   walks the rows only.
+//! - Below `Sm` (`sheet_on_phone`), searching and picking happen in a bottom
+//!   sheet with its own search box. That box opens empty, with every row
+//!   under it (free text keeps its text), and the sheet shows no keyboard
+//!   cursor: its search takes no arrow keys, so only the committed row is
+//!   marked. A pick or a dismissal puts the label back in the field.
 //! - Optional `header` / `footer` slots render pinned above / below the
 //!   scrolling row area — they never scroll away with the rows. The phone
 //!   sheet carries them too: the header under its search, the footer as its
@@ -915,7 +920,17 @@ pub fn Autocomplete(props: AutocompleteProps) -> Element {
     let open_menu: Rc<dyn Fn()> = {
         Rc::new(move || {
             if !open.peek() {
-                sheet_mode.set(sheet_choice.now());
+                let as_sheet = sheet_choice.now();
+                sheet_mode.set(as_sheet);
+                // The sheet's search box is a search, not the field: it
+                // opens empty. Holding the committed label there read as
+                // a search that hadn't filtered (every row listed under
+                // it). A pick or a dismissal puts the label back. Free
+                // text keeps its text: it is the value, and dismissing
+                // commits what the box holds.
+                if as_sheet && !multi && !free_text {
+                    query.set(String::new());
+                }
             }
             open.set(true);
             cursor_engaged.set(!free_text);
@@ -1162,8 +1177,10 @@ pub fn Autocomplete(props: AutocompleteProps) -> Element {
     // --- dropdown -----------------------------------------------------------
     let menu_commit = commit.clone();
     // The id under the keyboard cursor, in the CURRENT filtered list.
+    // None in the phone sheet: its search takes no arrow keys, so a cursor
+    // there would only wash a second row beside the committed one.
     let cursor_id = move || -> Option<String> {
-        if !cursor_engaged.get() {
+        if !cursor_engaged.get() || sheet_mode.get() {
             return None;
         }
         let idxs = filtered.get();
