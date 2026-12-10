@@ -6649,12 +6649,18 @@ version = "14.0.0"
 dependencies = [
  "backend-web",
  "dev-client",
+ "host-appkit",
+ "host-gtk",
  "host-terminal",
+ "host-win32",
+ "host-winit",
  "idealyst-macros",
  "lol_alloc",
+ "render-wgpu",
  "runtime-core",
  "runtime-macros",
  "runtime-scene",
+ "runtime-shared",
  "runtime-tls",
  "runtime-vocabulary",
  "runtime-world",
@@ -9964,12 +9970,15 @@ dependencies = [
 
 [[package]]
 name = "premint-dump"
-version = "1.5.2"
+version = "1.0.0"
 dependencies = [
  "css",
  "host-mock",
  "runtime-core",
+ "runtime-scene",
+ "runtime-shared",
  "runtime-vocabulary",
+ "swap-navigator",
 ]
 
 [[package]]

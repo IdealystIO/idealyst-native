@@ -543,7 +543,7 @@ remote-host = { path = "crates/streaming/host", version = "13.0.0", registry = "
 ota = { path = "crates/ota/client", version = "11.0.0", registry = "idealyst" }
 ota-index = { path = "crates/ota/index", version = "0.2.0", registry = "idealyst" }
 ota-macros = { path = "crates/ota/macros", version = "0.2.0", registry = "idealyst" }
-premint-dump = { path = "crates/tools/premint-dump" }
+premint-dump = { path = "crates/tools/premint-dump", version = "1.0.0", registry = "idealyst" }
 # Link-time distributed slices — the premint style-dump registry
 # (`runtime_core::premint`, `style-dump` feature). Link-section
 # collection instead of first-use registration because the dump must

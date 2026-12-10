@@ -133,8 +133,7 @@ pub struct Package {
     /// Path-only dev-deps are left out: cargo strips them when packaging, so
     /// they neither constrain order nor force a republish. Including them
     /// would create false cycles — `wire` dev-depends on `dev-client`, which
-    /// depends on `wire`, and `idea-ui` dev-depends on `premint-dump`, which
-    /// is not published at all.
+    /// depends on `wire`.
     pub dev_deps: BTreeSet<String>,
     /// Whether other crates can depend on this one: it has a library
     /// target (`lib`, `rlib`, `dylib` or `proc-macro`). A crate without one

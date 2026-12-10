@@ -773,7 +773,13 @@ shared naming scheme:
 
 1. **Dump build.** The CLI generates an ephemeral native binary that
    links the app with `--cfg idealyst_premint_dump` and the
-   `style-dump` feature. The registry itself lives in `runtime-shared`
+   `style-dump` feature. Its whole `main` is a call to
+   `premint_dump::run(my_app::register_scene_extensions, my_app::app,
+   out_path)`, so an app can premint without the CLI from its own
+   `src/bin/premint-dump.rs` with the same call (the `premint-dump`
+   crate is published), built with
+   `RUSTFLAGS="--cfg idealyst_premint_dump"`; the shipped wasm is then
+   built with `--cfg idealyst_premint`. The registry itself lives in `runtime-shared`
    (`runtime_shared::premint`); `runtime-core/style-dump` forwards it
    through the vocabulary so the macro's registration — which spells
    `::runtime_core::premint::…` and retargets to
@@ -787,7 +793,7 @@ shared naming scheme:
    `index.html`.
 
    The dump does not just BUILD the app — it **mounts it, on every
-   literal route**, reusing the SSG crawl (the navigator's headless
+   literal route** (`premint_dump::crawl`), reusing the SSG crawl (the navigator's headless
    deep-link slot plus the shared route collector, one fresh `World`
    per route). Both halves of that are load-bearing, and each was
    learned from a silent breakage:

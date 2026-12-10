@@ -2,6 +2,14 @@
 //! styles (see `runtime_core::premint` for the collection side and
 //! `StyleProp::Preminted` for the runtime side).
 //!
+//! [`run`] is a whole dump binary: it mounts the app at every route on
+//! `host-mock` ([`crawl`]) so every sheet registers, then writes
+//! [`dump_all_css`]'s output. `idealyst build --premint` generates a crate
+//! that calls it, and an app can call it from its own
+//! `src/bin/premint-dump.rs`; either is built with
+//! `RUSTFLAGS="--cfg idealyst_premint_dump"`, and the shipped wasm with
+//! `--cfg idealyst_premint`.
+//!
 //! # The delta model
 //!
 //! [`dump_all_css`] emits, per registered sheet, one rule per LAYER —
@@ -46,6 +54,10 @@
 //! A compound with a state leg on its `off` arm cannot be expressed (there
 //! is no "not hovered" pseudo in this model) and is skipped; such a sheet
 //! keeps that overlay only on the live engine.
+
+mod crawl;
+
+pub use crawl::{crawl, run, Crawl, Register};
 
 use runtime_core::premint::{PremintSheet, PREMINT_SHEETS};
 use runtime_core::{StyleRules, StyleSheet};
@@ -652,6 +664,24 @@ mod tests {
         drop(realized);
     }
 
+    /// The wiring half of the pair above: [`crawl`] itself pumps a lazy
+    /// boundary to its body, so a body-only sheet reaches the CSS. Without
+    /// the crawl's pump loop the route contributes only its placeholder, and
+    /// under `--premint-only` the first navigation to it panics.
+    #[test]
+    fn regression_crawl_resolves_lazy_boundaries() {
+        fn lazy_app() -> runtime_core::Element {
+            lazy_with_body_sheet("dumptest.lazy.crawlbody", "0b1357", false)
+        }
+        let crawl = crate::crawl::crawl_on_parked_thread(|_| {}, lazy_app);
+        let class = runtime_core::premint_class_name("dumptest.lazy.crawlbody");
+        assert!(
+            crawl.css.contains(&*class) && crawl.css.contains("0b1357"),
+            "the crawl must pump the lazy load and run the body; class {class:?} missing from:\n{}",
+            crawl.css
+        );
+    }
+
     /// The other path: a loader that's done on its first poll — every
     /// native `#[component(lazy)]`, so every lazy page the dump crawls —
     /// realizes its body at mount, and the body's sheet is in the dump
@@ -1060,8 +1090,9 @@ mod tests {
     fn regression_static_typeface_sheets_premint_with_font_face() {
         let out = dump_all_css();
         assert!(
-            out.contains(".iy-brand { font-family: \"TestInter\" }"),
-            "typeface sheet must premint with the quoted family; got:\n{out}"
+            out.contains(".iy-brand { font-family: \"TestInter\", system-ui, sans-serif }"),
+            "typeface sheet must premint with the quoted family and its system \
+             fallback stack (`css::font_family_css_value`); got:\n{out}"
         );
         assert!(
             out.contains("@font-face{font-family:\"TestInter\"")

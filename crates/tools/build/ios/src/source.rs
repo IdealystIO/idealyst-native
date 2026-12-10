@@ -193,6 +193,38 @@ impl FrameworkVersions {
         Self { crates }
     }
 
+    /// Every framework crate's version, from a framework workspace's root
+    /// `Cargo.toml` (`[workspace.dependencies]`).
+    ///
+    /// An entry with both `path` and `version` is a published crate — the
+    /// release writes its floor there for every bump — and the path is the
+    /// subpath wrapper generators name it by. Path-only entries are
+    /// unpublished and stay out, so a registry-mode generator that names one
+    /// fails at the call instead of in a manifest the user never wrote.
+    pub fn from_workspace_manifest(manifest: &str) -> Self {
+        let Ok(doc) = manifest.parse::<toml::Table>() else {
+            return Self::default();
+        };
+        let Some(deps) = doc
+            .get("workspace")
+            .and_then(|w| w.get("dependencies"))
+            .and_then(|d| d.as_table())
+        else {
+            return Self::default();
+        };
+        let entries: Vec<(&str, &str, &str)> = deps
+            .iter()
+            .filter_map(|(key, dep)| {
+                let t = dep.as_table()?;
+                let path = t.get("path")?.as_str()?;
+                let version = t.get("version")?.as_str()?;
+                let name = t.get("package").and_then(|p| p.as_str()).unwrap_or(key);
+                Some((path, name, version))
+            })
+            .collect();
+        Self::new(entries)
+    }
+
     /// The requirement for the crate at `subpath`.
     pub fn for_subpath(&self, subpath: &str) -> Option<&str> {
         self.crates
@@ -1686,6 +1718,27 @@ runtime-core = { version = "1.5.2", registry = "idealyst" }
             }
             other => panic!("expected Registry, got {other:?}"),
         }
+    }
+
+    /// The published-or-not rule: `path` + `version` is a published crate
+    /// keyed by its subpath; a path-only entry (an unpublished crate, which
+    /// `premint-dump` was until LumiTask #2864) stays out of the table.
+    #[test]
+    fn workspace_manifest_table_holds_only_published_crates() {
+        let v = FrameworkVersions::from_workspace_manifest(
+            r#"
+[workspace.dependencies]
+runtime-core = { path = "crates/runtime/core", version = "12.1.0", registry = "idealyst" }
+wasm-split = { path = "crates/tools/wasm-split/wasm-split", package = "wasm-splitter", version = "1.5.2", registry = "idealyst" }
+lint = { path = "crates/tools/lint" }
+serde = { version = "1" }
+"#,
+        );
+        assert_eq!(v.for_subpath("crates/runtime/core"), Some("12.1"));
+        assert_eq!(v.for_package("wasm-splitter"), Some("1.5"));
+        assert_eq!(v.for_subpath("crates/tools/lint"), None);
+        assert_eq!(v.for_package("serde"), None);
+        assert_eq!(FrameworkVersions::from_workspace_manifest("not toml ["), FrameworkVersions::default());
     }
 
     /// Regression: a wrapper pinned BELOW the CLI's own requirement could

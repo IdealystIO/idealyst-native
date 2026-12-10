@@ -101,33 +101,12 @@ pub fn registry_defaults() -> RegistryDefaults {
 /// registry install (see build.rs, "Package assets").
 const FRAMEWORK_MANIFEST: &str = include_str!(env!("IDEALYST_FRAMEWORK_MANIFEST"));
 
-/// Every framework crate's version, from `[workspace.dependencies]`.
-///
-/// An entry with both `path` and `version` is a published crate — the
-/// release writes its floor there for every bump — and the path is the
-/// subpath wrapper generators name it by. Path-only entries are
-/// unpublished and stay out, so a registry-mode generator that names one
-/// fails at the call instead of in a manifest the user never wrote.
+/// Every framework crate's version, from `[workspace.dependencies]`
+/// (`FrameworkVersions::from_workspace_manifest`, where the
+/// published-or-not rule lives).
 fn framework_versions(manifest: &str) -> FrameworkVersions {
-    let doc: toml::Table = manifest.parse().expect("the embedded framework manifest is valid TOML");
-    let Some(deps) = doc
-        .get("workspace")
-        .and_then(|w| w.get("dependencies"))
-        .and_then(|d| d.as_table())
-    else {
-        return FrameworkVersions::default();
-    };
-    let entries: Vec<(&str, &str, &str)> = deps
-        .iter()
-        .filter_map(|(key, dep)| {
-            let t = dep.as_table()?;
-            let path = t.get("path")?.as_str()?;
-            let version = t.get("version")?.as_str()?;
-            let name = t.get("package").and_then(|p| p.as_str()).unwrap_or(key);
-            Some((path, name, version))
-        })
-        .collect();
-    FrameworkVersions::new(entries)
+    assert!(manifest.parse::<toml::Table>().is_ok(), "the embedded framework manifest is valid TOML");
+    FrameworkVersions::from_workspace_manifest(manifest)
 }
 
 /// Resolve the framework source for `project_dir`. Single entry point

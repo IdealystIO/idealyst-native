@@ -1,12 +1,9 @@
 [package]
 name = "premint-dump"
-version.workspace = true
+version = "1.0.0"
 edition.workspace = true
 license.workspace = true
-description = "Premint style-dump assembly: turns the framework's PREMINT_SHEETS registry into the shipped .css asset. Linked only by the CLI's ephemeral dump wrapper, never by shipped apps."
-# Not published to the idealyst registry: this crate is workspace-internal
-# (tooling, demo, smoke test, or benchmark). Consumers never name it.
-publish = false
+description = "Premint style dump: mounts an idealyst app at every route on a mock host and writes the preminted .css asset. Called by `idealyst build --premint` and by an app's own premint-dump binary; never linked into a shipped app."
 
 [dependencies]
 # The author-surface facade, aliased to `runtime_core` at the crate root
@@ -16,8 +13,24 @@ publish = false
 # crate's tests register into under `cfg(idealyst_premint_dump)`. The
 # style DATA model (`StyleRules`, `assets`, `FontFamily`) rides the same
 # root.
-runtime-core = { workspace = true, features = ["style-dump"] }
+#
+# `async-driver` compiles `mount_lazy`'s real branch, which the crawl
+# drives (`crawl::settle_lazy_boundaries`). Without it every
+# `#[component(lazy)]` screen contributes only its loading placeholder and
+# its body's styles never mint. It unifies onto the app's own
+# `runtime-core` in the dump binary's graph.
+runtime-core = { workspace = true, features = ["style-dump", "async-driver"] }
 css = { workspace = true }
+# The crawl mounts the app on `host-mock`, which implements `Host` and
+# every capability trait over a recording op log, and pumps its queue
+# executor to resolve lazy boundaries.
+host-mock = { workspace = true }
+# `Registry` / `Element` in `crawl`'s signature.
+runtime-scene = { workspace = true }
+# The navigator deep-link slot, the route collector and the viewport the
+# crawl seeds: thread-level substrate state the facade does not re-export
+# (SSG reaches it the same way).
+runtime-shared = { workspace = true }
 
 [dev-dependencies]
 # The `stylesheet!` invocations in the tests emit absolute
@@ -25,13 +38,6 @@ css = { workspace = true }
 # `cfg(idealyst_premint_dump)` linkme registration, which lands on
 # `glue::premint`), so the vocabulary must be nameable from the test
 # build. The lib itself only reaches the framework through the facade.
-#
-# `async-driver` compiles `mount_lazy`'s real branch so
-# `lazy_body_styles_mint_after_pump` can exercise the exact path the
-# generated dump wrapper drives (the wrapper enables it via
-# `runtime-core/async-driver`; here the dev-dep unifies it onto the same
-# vocabulary instance the facade links).
 runtime-vocabulary = { workspace = true, features = ["async-driver"] }
-# The lazy-premint mechanism test mounts over the same recording Host +
-# manually-pumped executor the generated dump wrapper uses.
-host-mock = { workspace = true }
+# A two-screen app with a parameterized route, for the crawl tests.
+swap-navigator = { workspace = true }
