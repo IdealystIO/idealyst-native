@@ -161,3 +161,10 @@ same default. No corpus page has a horizontal scroller, so no `.html` byte
 moved. Pinned by `regression_hscroll_row_is_as_wide_as_its_tabs_not_the_viewport`
 (runtime-layout) and `regression_horizontal_scroll_view_marks_its_content_axis`
 (backend-ssr).
+
+**Amended 2026-12-09** (phone double-tap zoom): every `.head.css` gained
+exactly one rule, `css::TOUCH_ACTION_RESET` (`:where(*) { touch-action:
+manipulation; }`), appended right after `HSCROLL_CONTENT_RESET`. iOS Safari
+zoomed the page on a quick double press of any pressable (LumiTask #1983);
+zero specificity keeps a touch handler's inline `touch-action: none` in
+charge. No `.html` byte moved, so hydration adoption is untouched.
