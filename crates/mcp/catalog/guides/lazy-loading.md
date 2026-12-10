@@ -239,8 +239,8 @@ The practical recipe:
 // Boot: declare the payload kind late-bound. `main.wasm` never names the
 // handler. (Swap this line for `heavy_sdk::register(registry)` if you'd
 // rather pay for the handler up front.)
-pub fn register_scene_extensions<H: idealyst::scene::Host>(
-    registry: &mut idealyst::scene::Registry<H>,
+pub fn register_scene_extensions<H: idealyst::AllCaps + 'static>(
+    registry: &mut idealyst::Registry<H>,
 ) {
     registry.defer::<heavy_sdk::HeavyProps>();
 }

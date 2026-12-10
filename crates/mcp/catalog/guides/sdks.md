@@ -193,27 +193,39 @@ extension SDKs" just below.
 
 ### Registering extension SDKs
 
-Every extension SDK (`webview`, `maps`, `svg`, `markdown`, `codeblock`,
-`table`, `toolbar`, `video`) exposes a `register(&mut registry)` that installs
-its payload handler. Registration is **mandatory on every target**: the scene
-registry has no fallback handler, so a payload with no handler is a panic at
-realize, not a placeholder. (This is deliberate — a missed `register` fails
-loud instead of rendering a silent grey box.) The table SDK's panic quotes the
-call to add: ``call `table::register(registry)` in the registration function
-the app passes at boot``.
+Every extension SDK (`webview`, `maps`, `svg`, `form`, `markdown`,
+`codeblock`, `table`, `toolbar`, `video`, `pull-refresh`, `rich-text`, the
+`canvas-native` / `canvas-vello` / `canvas3d-wgpu` renderers, and
+`screen-recorder`'s `PrivateLayer`) exposes a `register(&mut registry)` that
+installs its payload handler. Registration is **mandatory on every target**:
+the scene registry has no fallback handler, so a payload with no handler is a
+panic at realize, not a placeholder. (This is deliberate — a missed `register`
+fails loud instead of rendering a silent grey box.) The panic names the SDK
+crate and the call: ``it comes from the `table` SDK: call
+`table::register(registry)` from your app's `register_scene_extensions` ``.
+`idealyst lint` / `lint_project` catch it earlier: the `unregistered-sdk` rule
+names each payload SDK in `[dependencies]` the hook leaves out.
 
-Call it from your crate's `register_scene_extensions` — the seam the
-CLI-generated wrapper invokes after `runtime_vocabulary::register_builtins`:
+Call it from your crate's `register_scene_extensions` — the **one** hook every
+target calls (web, native, GPU, SSR/SSG, and `idealyst dev`'s recorder) after
+`runtime_vocabulary::register_builtins`:
 
 ```rust
-pub fn register_scene_extensions<H: idealyst::scene::Host>(
-    registry: &mut idealyst::scene::Registry<H>,
+pub fn register_scene_extensions<H: idealyst::AllCaps + 'static>(
+    registry: &mut idealyst::Registry<H>,
 ) {
     table::register(registry);      // real <table> on web, CSS-grid on native
     markdown::register(registry);   // CommonMark handler
     // …one line per extension SDK you render.
 }
 ```
+
+`AllCaps` is the bound: every host implements it, so it covers whatever any
+SDK asks for. There is no SSR or recorder variant to write: an SDK picks the
+handler each host supports itself (a canvas server-renders as a bare
+`<canvas>`), and the old `register_ssr_scene_handlers` /
+`register_scene_extensions_recorder` hooks are only honoured for one release.
+See `docs/registration.md` for a hand-written entry point per target.
 
 Every SDK spells that seam `register` — as of 1.1.0 there are no
 `register_handlers` / `register_scene` / `register_generic` variants left, and
@@ -233,12 +245,11 @@ registry to the concrete backend's `Registry<MacosBackend>` / `<IosBackend>` /
 `<AndroidBackend>` and falls through to the portable handler otherwise. A
 `cfg(target_os = "macos")` split alone cannot express that — the cfg is
 equally true for an SSG render running on a macOS host, which needs the
-portable handler. If your `register_scene_extensions` needs to name a concrete
-backend, specialize `H` to that backend's registry type in your app crate and
-add the backend dep.
+portable handler. Keep `register_scene_extensions` generic: a hook pinned to
+one backend's registry can't be called by the other targets.
 
-SSR needs the same handlers so first paint matches the client (see the
-website's `websites/website/examples/serve.rs`, which registers alongside the web build).
+SSR uses the same hook, so first paint matches the client (see the website's
+`websites/website/examples/serve.rs`, which passes `website::register_scene_extensions`).
 
 ### Code-splitting a heavy extension (web)
 

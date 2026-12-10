@@ -115,11 +115,13 @@ names, so don't invent variants.
 | `register_from_chunk()` | inside a `#[component(lazy)]` body | Installs the handler when the chunk lands |
 
 Make `register` **one generic fn**, `register<H>(registry: &mut Registry<H>)`,
-on every target, and pick the backend inside it (below). An app's
-`register_scene_extensions` under `idealyst::entry!` is generic over the host,
-so a backend-concrete `register(&mut Registry<WebBackend>)` can't be called from
-it, or re-exported as it (`pub use my_sdk::register as
-register_scene_extensions;`).
+on every target, and pick the backend inside it (below). An app has one
+registration hook, `register_scene_extensions<H: AllCaps>`, and every target
+calls it — web, native, GPU, the SSR/SSG renderer and `idealyst dev`'s
+recorder — so a backend-concrete `register(&mut Registry<WebBackend>)` can't be
+called from it, or re-exported as it (`pub use my_sdk::register as
+register_scene_extensions;`). Bound `H` on the capability traits your handlers
+use; every one of them is part of `AllCaps`, so the app's bound satisfies it.
 
 Two things not to do:
 
@@ -159,6 +161,35 @@ registry.register::<MapPrim, _>(mount_placeholder::<H>);
 ```
 
 `svg`, `maps` and `canvas-native` are reference implementations.
+
+### Pick the server-rendered handler by `HostOutput`
+
+Your `register` also runs on hosts that show nothing live: `backend-ssr` (a
+document the web bundle hydrates later) and the dev recorder (commands
+replayed on a device). Registration has no backend instance, so the kind of
+host is a constant on a capability trait, `H::OUTPUT`
+(`runtime_vocabulary::caps::HostOutput`, via `AppEnvOps`, which
+`StyleServices` includes):
+
+```rust
+use runtime_vocabulary::caps::HostOutput;
+
+if H::OUTPUT == HostOutput::Document {
+    // The element the hydrating client adopts. Never probe hardware here.
+    registry.register::<CanvasPrim, _>(mount_bare_canvas::<H>);
+    return;
+}
+```
+
+`Live` is every interactive backend, `Document` is SSR and email, and
+`Recorded` is the dev recorder, where the device mounts the real view (a
+payload crosses as builtins or an external). The branch is a constant, so it
+costs nothing. Without it a document host takes your placeholder, which is a
+`<div>` the client then rebuilds. `canvas-native`, `canvas-vello` and
+`canvas3d-wgpu` are the references: the app never writes an `_ssr` call. If
+your payload lives in one crate and its handlers in another, record the call
+for the realize panic with `runtime_scene::name_registration::<YourPrim>(
+"my_renderer::register(registry)")` where you build the payload.
 
 ### Build web nodes through web-glue
 
@@ -336,6 +367,10 @@ change.
       touch handler), so tests can find and drive what you mount.
 - [ ] No no-op `register<B>(_backend: &mut B)` anywhere.
 - [ ] `register` is one generic fn; backends are picked inside it by downcast.
+- [ ] A served-document host (`H::OUTPUT == HostOutput::Document`) gets a
+      handler that renders without hardware, or your placeholder on purpose.
+- [ ] Your crate has a row in the `unregistered-sdk` lint's table
+      (`crates/tools/lint/src/sdk_registration.rs`) if it ships a payload.
 - [ ] The web arm links no wasm-bindgen (web-glue only).
 - [ ] Payload types are private; anything an app must name has a function.
 - [ ] If you support lazy: `defer` exists, `register_from_chunk` exists, and the

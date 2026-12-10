@@ -11,6 +11,61 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **One registration hook for every target, and lint for an SDK left out of it**
+  (`runtime-vocabulary` minor, `runtime-core` minor, `runtime-scene` minor, `backend-ssr` /
+  `backend-email` / `dev-server` patch, `canvas-native` / `canvas-vello` / `canvas3d-wgpu` /
+  `canvas-core` / `canvas3d-core` / `svg` / `form` minor, `build-ios` / `build-ssr` /
+  `build-runtime-server` / `lint` / `idealyst-cli` minor; #2853). An app now registers its SDKs in
+  one function, `pub fn register_scene_extensions<H: AllCaps + 'static>(registry: &mut
+  Registry<H>)` (`runtime_core::{AllCaps, Registry}`, also on `idealyst::`), and every boot path
+  calls it: web, native, GPU, the SSR/SSG wrapper and the runtime-server sidecar. Each SDK's
+  `register` picks the handler a host supports. A native leaf is picked by registry type, as
+  before. The kind of host comes from the new `caps::AppEnvOps::OUTPUT: HostOutput`
+  (`#[non_exhaustive]`): `Live` (the default), `Document` (`SsrBackend`, `EmailBackend`) or
+  `Recorded` (the dev recorder). `canvas_native::register` and `canvas_vello::register` install
+  canvas-core's bare-`<canvas>` handler on a `Document` host, and so does
+  `canvas3d_wgpu::register` with canvas3d-core's; none of them probes the GPU there, and
+  canvas-vello steps aside on `Recorded`. `svg::register` and `form::register` are generic on
+  wasm32 too, so a generic hook can call them. Catching a missed SDK early: `idealyst lint` and
+  the MCP's `lint_project` have a crate-level `unregistered-sdk` rule (warn). It names each
+  payload SDK in `[dependencies]` that a definition of `register_scene_extensions` never
+  registers, following local helper calls and `use … as register_scene_extensions`. The realize
+  panic for an unregistered payload now names the SDK crate (from the payload's type path, or a
+  `name_registration` hint; canvas and canvas3d record theirs) and says to call
+  `<sdk>::register(registry)` from `register_scene_extensions`. `idealyst new` scaffolds no
+  `sidecar` feature and no `dev-server` dependency, and `idealyst new --library` generates one
+  generic `register`. **The old hooks keep working for this release.** The SSR wrapper calls
+  `register_ssr_scene_handlers`, and the sidecar calls `register_scene_extensions_recorder`,
+  when the app still exports one. The wrappers detect a hook by parsing the app's lib root
+  (`[lib] path`, default `src/lib.rs`) with `syn` at wrapper-generation time: a top-level
+  `pub fn` with that name, or a `pub use … as` that exports it (`build_ios::app_hooks`).
+  Otherwise they call `register_scene_extensions`. They enable the app's `ssr` / `sidecar`
+  feature only when the app declares it, so a one-hook app needs neither.
+  **Migrating an app:**
+  (1) Make `register_scene_extensions` generic with `H: AllCaps + 'static`, and give it every
+  `register` call the other hooks made.
+  (2) Delete `register_ssr_scene_handlers`, `register_scene_extensions_recorder` and any
+  cfg-gated `register_extensions(&mut Backend)`; no wrapper has called the last since the scene
+  registry replaced the backend extension table.
+  (3) Drop `canvas_core::register_ssr` / `canvas3d_core::register_ssr` calls; the renderer's
+  `register` covers SSR now.
+  (4) Remove the `sidecar = ["dep:dev-server"]` feature and the optional `dev-server`
+  dependency. Keep an `ssr` feature only if the app's own code uses it.
+  (5) Run `idealyst lint`.
+  A hand-written entry point (no CLI) passes the same hook to each target's host function; see
+  `docs/registration.md`. Checks: the wrapper tests `wrapper_falls_back_to_a_legacy_ssr_hook` /
+  `wrapper_uses_newcore_entries_and_the_one_hook` (build-ssr) and
+  `sidecar_wrapper_falls_back_to_a_legacy_recorder_hook` / `sidecar_wrapper_calls_the_one_hook`
+  (build-runtime-server); `build_ios::app_hooks` tests; codeblock's
+  `one_hook_ssr` (an SSR render with only the one hook renders the code block); canvas-native's
+  and canvas-vello's `regression_one_hook_ssr_renders_a_canvas_element`, and the no-GPU-probe tests
+  in canvas-vello and canvas3d-wgpu; lint's `sdk_registration` tests and
+  `lint_path_reports_an_unregistered_payload_sdk`; runtime-scene's
+  `regression_unregistered_payload_advice_names_the_sdk_and_the_hook` and
+  `unregistered_framework_payload_panic_points_at_the_builtin_set` (a missing builtin gets the
+  builtin-set advice, not an SDK name); dev-server's
+  `the_one_hook_coerces_to_the_recorder_seam`.
+
 - **The GPU window draws only when something changed, and slows down in the background**
   (`host-winit` minor, `render-wgpu` patch; #2840). A timer or async continuation no longer
   redraws the window by itself: a frame is drawn when a scene write asks for one, so an app with a

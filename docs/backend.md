@@ -176,15 +176,19 @@ Three consequences:
 - **TypeId keying is collision-free by construction** — two crates' own
   `MapViewProps` types have distinct TypeIds, where a string-keyed
   registry would conflict.
-- **An unregistered payload panics at realize**:
-  `"runtime-scene: no handler registered for item payload (…) — register
-  one on this backend's Registry before realizing"`
-  (`crates/runtime/scene/src/realize.rs::mount_item`). A missed
-  registration fails loud rather than rendering a placeholder box. An SDK
-  that recorded its boot call with `runtime_scene::name_registration::<T>`
-  gets a panic that quotes it instead (`"… — call
-  `table::register(registry)` in the registration function the app passes
-  at boot …"`).
+- **An unregistered payload panics at realize**, naming the SDK crate and
+  the hook to add it to: `"runtime-scene: no handler registered for item
+  payload codeblock::CodeBlockPrim (…) — it comes from the `codeblock` SDK:
+  call `codeblock::register(registry)` from your app's
+  `register_scene_extensions` …"` (`crates/runtime/scene/src/realize.rs::mount_item`,
+  advice from `element::registration_advice`). The crate is the payload
+  type's first path segment, or the call an SDK recorded with
+  `runtime_scene::name_registration::<T>` when its handlers live in another
+  crate (canvas records `canvas_native::register(registry)`). A payload
+  from the framework's own `runtime_*` crates is a builtin, and its advice
+  points at the booted builtin set (`primitives`) instead. A missed
+  registration fails loud rather than rendering a placeholder box, and
+  `idealyst lint`'s `unregistered-sdk` rule catches it before it runs.
 
 **`H::Node` on the web is `web_glue::dom::Node`**, the framework-owned
 JS boundary's handle — not `web_sys::Node` (see

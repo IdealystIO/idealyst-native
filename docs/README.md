@@ -89,6 +89,12 @@ If you're new to the codebase, read the docs in this order:
 
 ## Platforms
 
+- [`registration.md`](./registration.md). The one registration hook,
+  `register_scene_extensions<H: AllCaps>`, that installs every SDK's
+  payload handler on every target; how an SDK's `register` picks a host's
+  handler (registry type, `HostOutput`); a hand-written entry point per
+  target that calls the hook without the CLI; and migrating off the old
+  per-target hooks.
 - [`android-packaging.md`](./android-packaging.md). How an Android APK is
   built: the app's `[package.metadata.idealyst.app.android]` (versionCode,
   kiosk attributes, background keep-alive, release signing), system Back
