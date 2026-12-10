@@ -19,7 +19,7 @@ const IDEAS: &[Idea] = &[
         title: "Write it once",
         body: "An idealyst app is one tree of components in Rust. For each platform, a layer \
 called a backend turns that tree into the platform's own views and handles its quirks. Adding a \
-platform means writing a backend, not changing your app. The same code builds for iOS, Android, \
+platform means implementing a new backend. The same code builds for iOS, Android, \
 macOS, Windows, Linux, the web, the GPU and the terminal.",
     },
     Idea {
