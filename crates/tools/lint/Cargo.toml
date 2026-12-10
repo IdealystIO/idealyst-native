@@ -27,6 +27,8 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 toml = "0.8"
 anyhow = "1"
+# `to_token_stream` over a hook's body (`unregistered-sdk`).
+quote = "1"
 
 [dev-dependencies]
 tempfile = "3"

@@ -31,6 +31,11 @@
 //!    static twin of the runtime minted-class guard, catching paths a
 //!    dev never exercised before they detonate under `--premint-only`.
 //!
+//! 6. Payload SDKs left out of the app's one registration hook — a crate-
+//!    level check over `Cargo.toml` + the hook (`unregistered-sdk`); an
+//!    SDK the hook misses panics at realize on the first target to show
+//!    its payload.
+//!
 //! The engine is consumed two ways from one implementation:
 //! - the `idealyst lint` CLI subcommand (human report), and
 //! - rust-analyzer's `check.overrideCommand` (cargo-JSON report) — RA runs
@@ -47,9 +52,11 @@ pub mod engine;
 pub mod report;
 
 mod rules;
+mod sdk_registration;
 mod source_map;
 
 pub use config::{Config, Level, Loaded, Suppressions, CONFIG_FILE_NAME};
 pub use diagnostic::{Diagnostic, Severity};
 pub use engine::{discover_rs_files, lint_file, lint_path, lint_source, LintRun};
 pub use rules::{all_rules, RuleInfo};
+pub use sdk_registration::check_crate as check_sdk_registration;

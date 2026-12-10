@@ -126,6 +126,11 @@ pub fn all_rules() -> &'static [RuleInfo] {
             summary: "sheet identity/cache key selected by a runtime conditional — the arm not taken at mount gets no premint CSS (UNCRAWLED panic under --premint-only); make the state a variant axis",
         },
         RuleInfo {
+            id: crate::sdk_registration::RULE,
+            default_level: Level::Warn,
+            summary: "a payload SDK in `[dependencies]` (codeblock, table, canvas, …) that the app's `register_scene_extensions` hook never registers — it panics at realize on any target that shows one",
+        },
+        RuleInfo {
             id: premint_crawl::COMPUTED_RULE,
             default_level: Level::Warn,
             summary: "`with_computed` layer — a premint disqualifier with one slot; use a variant axis, the inline layer, or `stylesheet!`",

@@ -90,6 +90,10 @@ pub fn lint_file(path: &Path, config: &Config) -> std::io::Result<Result<Vec<Dia
 }
 
 /// Lint a path: a single `.rs` file, or a directory walked recursively.
+///
+/// A directory also gets the crate-level `unregistered-sdk` check, on every
+/// crate (`Cargo.toml` with a `[package]`) under it — or, when the
+/// directory sits inside a crate rather than above one, on that crate.
 pub fn lint_path(root: &Path, config: &Config) -> LintRun {
     let files = if root.is_file() {
         vec![root.to_path_buf()]
@@ -113,7 +117,41 @@ pub fn lint_path(root: &Path, config: &Config) -> LintRun {
             }
         }
     }
+    if root.is_dir() {
+        for crate_dir in crate_dirs(root) {
+            run.diagnostics.extend(crate::sdk_registration::check_crate(&crate_dir, config));
+        }
+    }
     run
+}
+
+/// The crates the crate-level checks run on: every dir under `root`
+/// holding a `Cargo.toml` (skipping [`SKIP_DIRS`]), else the nearest
+/// ancestor of `root` that holds one.
+fn crate_dirs(root: &Path) -> Vec<PathBuf> {
+    fn walk_manifests(dir: &Path, out: &mut Vec<PathBuf>) {
+        if dir.join("Cargo.toml").is_file() {
+            out.push(dir.to_path_buf());
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            if entry.file_type().map(|t| t.is_dir()).unwrap_or(false)
+                && !SKIP_DIRS.contains(&name.to_string_lossy().as_ref())
+            {
+                walk_manifests(&entry.path(), out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk_manifests(root, &mut out);
+    if out.is_empty() {
+        if let Some(dir) = root.ancestors().skip(1).find(|d| d.join("Cargo.toml").is_file()) {
+            out.push(dir.to_path_buf());
+        }
+    }
+    out.sort();
+    out
 }
 
 /// Directories never worth walking: build output, VCS metadata, vendored
@@ -302,6 +340,32 @@ mod tests {
         let diags = lint("fn f() { let s = Signal::new(0); }");
         assert_eq!(diags[0].line_start, 1);
         assert_eq!(diags[0].col_start, 18);
+    }
+
+    /// `idealyst lint <dir>` and the MCP's `lint_project` both go through
+    /// `lint_path`, so a payload SDK the app's hook leaves out is reported
+    /// from a directory lint, by name — and from inside the crate (its
+    /// `src/`), where no manifest is below the root.
+    #[test]
+    fn lint_path_reports_an_unregistered_payload_sdk() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("app/src")).unwrap();
+        std::fs::write(
+            dir.path().join("app/Cargo.toml"),
+            "[package]\nname = \"app\"\n[dependencies]\ncodeblock = \"1\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("app/src/lib.rs"),
+            "pub fn register_scene_extensions<H>(_r: &mut Registry<H>) {}\n",
+        )
+        .unwrap();
+        for root in [dir.path().to_path_buf(), dir.path().join("app/src")] {
+            let run = lint_path(&root, &Config::default());
+            let found: Vec<_> = run.diagnostics.iter().filter(|d| d.rule == "unregistered-sdk").collect();
+            assert_eq!(found.len(), 1, "from {}: {:?}", root.display(), run.diagnostics);
+            assert!(found[0].message.contains("`codeblock`"), "{}", found[0].message);
+        }
     }
 
     // Helper: build a Config from inline TOML for tests.
