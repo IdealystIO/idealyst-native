@@ -146,23 +146,22 @@ impl runtime_shared::primitives::text_input::TextInputOps for WgpuTextInputOps {
         crate::scheduler::request_redraw();
     }
 
-    /// The field has no selection: its caret is always at the end.
-    fn select_all(&self, _node: &dyn Any) {}
+    fn select_all(&self, node: &dyn Any) {
+        let Some(n) = node.downcast_ref::<WgpuNode>() else { return };
+        with_backend(|b| b.update_selection(n, |value, edit| edit.select(0..value.len())));
+    }
 
-    /// Appends at the caret (always the end) and fires `on_change`, as a
-    /// typed key does.
+    /// Replaces the selection (or inserts at the caret) and fires
+    /// `on_change`, as typing does.
     fn insert_text(&self, node: &dyn Any, text: &str) {
         let Some(n) = node.downcast_ref::<WgpuNode>() else { return };
-        let edit = match &n.borrow().kind {
-            crate::node::NodeKind::TextInput { value, on_change, .. }
-            | crate::node::NodeKind::TextArea { value, on_change, .. } => {
-                Some((format!("{value}{text}"), on_change.clone()))
-            }
-            _ => None,
-        };
-        if let Some((value, on_change)) = edit {
-            // The field keeps the edit, as a typed key's does (`Host::key`).
-            with_backend(|b| b.store_text_edit(n, &value));
+        let mut changed = None;
+        with_backend(|b| {
+            changed = b.apply_edit(n, crate::text_edit::Command::Insert(text.to_string())).changed;
+        });
+        // Reported with the backend released: a controlled field's
+        // `on_change` pushes the value straight back.
+        if let Some((value, on_change)) = changed {
             on_change(value);
         }
     }

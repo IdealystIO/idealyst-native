@@ -14,6 +14,8 @@ use runtime_shared::accessibility::{AccessibilityProps, Role};
 use runtime_shared::{StateBits, StyleRules, TouchHandler};
 
 use crate::style_convert::RenderStyle;
+use crate::text_edit::EditState;
+use runtime_shared::primitives::key::KeyDownHandler;
 
 /// Default size for an unstyled `Toggle` (matches UISwitch /
 /// `NSSwitch.controlSize = .regular`). Authors can override via
@@ -311,17 +313,23 @@ pub enum NodeKind {
         /// `on_change` reports actual keystrokes.
         secure: bool,
         on_change: Rc<dyn Fn(String)>,
+        /// The author's key handler: runs before the field edits, and
+        /// `KeyOutcome::PreventDefault` stops the edit.
+        on_key_down: Option<KeyDownHandler>,
+        /// Caret, selection and undo history (`crate::text_edit`).
+        edit: EditState,
     },
     /// Editable multi-line text area. Same controlled-component
-    /// shape as `TextInput`; the engine paints it identically for
-    /// now and lets the host's keyboard router treat it the same
-    /// as `TextInput` for focus + key events. Multi-line caret
-    /// movement and visual line-wrapping are pending follow-ups
-    /// on the text-shaping side.
+    /// shape as `TextInput`, and the same editing (`crate::text_edit`),
+    /// with Enter typing a line break and up and down moving between
+    /// its lines. Its lines break only at hard line breaks: `wrap` is
+    /// not honoured yet.
     TextArea {
         value: String,
         placeholder: Option<String>,
         on_change: Rc<dyn Fn(String)>,
+        on_key_down: Option<KeyDownHandler>,
+        edit: EditState,
     },
     /// On/off switch. Same controlled-component pattern as `TextInput`.
     Toggle {

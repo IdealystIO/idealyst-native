@@ -22,6 +22,7 @@ use render_wgpu::text::TextBounds;
 use render_wgpu::keyboard::{KeyAction, KeySpec, LaidKey, LayoutMetrics};
 use render_wgpu::pipeline::Instance as RectInstance;
 use render_wgpu::text::StagedText;
+use render_wgpu::TextFieldPaint;
 use render_wgpu::widgets::{rect_inst, rect_inst_rotated, TEXT_INPUT_HPAD, TEXT_INPUT_VPAD};
 use render_wgpu::{
     paint_icon, NavigatorHeaderAction, NavigatorHeaderChrome, NavigatorHeaderHit, Painter,
@@ -511,26 +512,14 @@ impl Painter for AndroidSim {
         runtime_shared::StyleRules::default()
     }
 
-    fn paint_text_input<'a>(
+    fn paint_text_field<'a>(
         &self,
-        x: f32,
-        y: f32,
-        w: f32,
-        h: f32,
-        _content: (f32, f32, f32, f32),
-        _multiline: bool,
-        is_focused: bool,
-        _draw_caret: bool,
-        is_placeholder: bool,
-        buffer: &'a Buffer,
-        caret_x_local: f32,
-        text_offset_x: f32,
-        text_color: [f32; 4],
-        field_bg: Option<[f32; 4]>,
+        paint: &TextFieldPaint<'a>,
         rects: &mut Vec<RectInstance>,
         texts: &mut Vec<StagedText<'a>>,
     ) {
-        let (border_color, border_w) = if is_focused {
+        let (x, y, w, h) = paint.frame;
+        let (border_color, border_w) = if paint.is_focused {
             (M3_PRIMARY, M3_TEXT_BORDER_W_FOCUSED)
         } else {
             (M3_OUTLINE, M3_TEXT_BORDER_W_UNFOCUSED)
@@ -541,19 +530,26 @@ impl Painter for AndroidSim {
             y,
             w,
             h,
-            field_bg.unwrap_or(M3_SURFACE),
+            paint.field_bg.unwrap_or(M3_SURFACE),
             [M3_TEXT_CORNER_RADIUS; 4],
             border_color,
             border_w,
         ));
-
-        let glyph_color = if is_placeholder { M3_ON_SURFACE_VARIANT } else { text_color };
+        let glyph_color = if paint.is_placeholder { M3_ON_SURFACE_VARIANT } else { paint.text_color };
         let inner_x = x + TEXT_INPUT_HPAD;
-        let text_x = inner_x + text_offset_x;
+        let text_x = inner_x + paint.text_offset_x;
         let text_y = y + TEXT_INPUT_VPAD;
         let inner_w = (w - TEXT_INPUT_HPAD * 2.0).max(0.0);
+        // The selection sits beneath the text, clipped to the field's
+        // inner width like the text.
+        for &[sx, top, sw, sh] in &paint.selection {
+            let (l, r) = ((text_x + sx).max(inner_x), (text_x + sx + sw).min(inner_x + inner_w));
+            if r > l {
+                rects.push(rect_inst(l, text_y + top, r - l, sh, paint.selection_color, [0.0; 4], [0.0; 4], 0.0));
+            }
+        }
         texts.push(StagedText {
-            buffer,
+            buffer: paint.buffer,
             x: text_x,
             y: text_y,
             color: glyph_color,
@@ -565,13 +561,14 @@ impl Painter for AndroidSim {
             },
         });
 
-        if is_focused && _draw_caret && !is_placeholder {
-            let caret_x = text_x + caret_x_local;
-            let caret_y = y + TEXT_INPUT_VPAD;
-            let caret_h = h - TEXT_INPUT_VPAD * 2.0;
+        if paint.draw_caret && !paint.is_placeholder {
+            let [cx, top, line_h] = paint.caret;
+            // A single line's caret spans the field's inner height; a
+            // text area's spans its line.
+            let caret_h = if paint.multiline { line_h } else { h - TEXT_INPUT_VPAD * 2.0 };
             rects.push(rect_inst(
-                caret_x,
-                caret_y,
+                text_x + cx,
+                text_y + top,
                 TEXT_INPUT_CARET_WIDTH,
                 caret_h,
                 M3_PRIMARY,
@@ -580,6 +577,10 @@ impl Painter for AndroidSim {
                 0.0,
             ));
         }
+    }
+
+    fn text_selection_color(&self) -> [f32; 4] {
+        [M3_PRIMARY[0], M3_PRIMARY[1], M3_PRIMARY[2], 0.3]
     }
 
     // -----------------------------------------------------------

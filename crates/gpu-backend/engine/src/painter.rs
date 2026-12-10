@@ -60,6 +60,44 @@ impl ButtonPressVisual {
     }
 }
 
+/// A text input or text area to paint: what [`Painter::paint_text_field`]
+/// receives. Positions are absolute logical px unless they say local.
+pub struct TextFieldPaint<'a> {
+    /// The field's frame: `(x, y, w, h)`.
+    pub frame: (f32, f32, f32, f32),
+    /// The field's content box (inside its border and padding).
+    pub content: (f32, f32, f32, f32),
+    /// A text area: its lines start at the content box's top. A single
+    /// line sits centered in it, as a browser centers an `<input>`'s.
+    pub multiline: bool,
+    pub is_focused: bool,
+    /// Draw the caret this frame: the field is focused, nothing is
+    /// selected, and the blink is in its visible half.
+    pub draw_caret: bool,
+    /// The buffer shows the placeholder (the value is empty).
+    pub is_placeholder: bool,
+    /// The laid-out text: the value, its mask for a password, or the
+    /// placeholder.
+    pub buffer: &'a Buffer,
+    /// How far the buffer sits right of the content box's left edge: an
+    /// input's `text_align` offset, less how far it is scrolled to keep
+    /// the caret in view. A text area's buffer aligns its own lines, so
+    /// its offset is 0.
+    pub text_offset_x: f32,
+    /// The caret, local to the buffer: `[x, line top, line height]`.
+    pub caret: [f32; 3],
+    /// The selection's rectangles, local to the buffer:
+    /// `[x, top, width, height]`. Empty when nothing is selected or the
+    /// field is not focused.
+    pub selection: Vec<[f32; 4]>,
+    /// [`Painter::text_selection_color`].
+    pub selection_color: [f32; 4],
+    pub text_color: [f32; 4],
+    /// The field's fill, for a skin that draws its frame.
+    pub field_bg: Option<[f32; 4]>,
+}
+
+
 pub trait Painter {
     // -----------------------------------------------------------
     // Identity
@@ -115,7 +153,7 @@ pub trait Painter {
     // -----------------------------------------------------------
 
     /// Whether this skin draws a text input's and text area's whole
-    /// frame (fill, border, corners) in [`Self::paint_text_input`].
+    /// frame (fill, border, corners) in [`Self::paint_text_field`].
     /// `false` by default: the renderer draws the field's box from its
     /// style like any view's, and the skin draws only what is inside.
     fn draws_widget_frames(&self) -> bool {
@@ -165,15 +203,63 @@ pub trait Painter {
         crate::widgets::standard::paint_slider(x, y, w, h, value, min, max, tint, rects);
     }
 
+    /// Append rect + text instances for a text input or text area: its
+    /// text, and on a focused field its selection highlight (beneath the
+    /// text) and caret. See [`TextFieldPaint`] for where each goes. The
+    /// default is the engine's standard field
+    /// ([`crate::widgets::standard::paint_text_field`]).
+    ///
+    /// The renderer reads where the skin staged the field's text (the
+    /// [`StagedText`] it pushes) to find the character under a press, so
+    /// a skin must draw the buffer at the position its caret and
+    /// selection are measured from.
+    fn paint_text_field<'a>(
+        &self,
+        paint: &TextFieldPaint<'a>,
+        rects: &mut Vec<RectInstance>,
+        texts: &mut Vec<StagedText<'a>>,
+    ) {
+        let (x, y, w, h) = paint.frame;
+        #[allow(deprecated)]
+        self.paint_text_input(
+            x,
+            y,
+            w,
+            h,
+            paint.content,
+            paint.multiline,
+            paint.is_focused,
+            paint.draw_caret,
+            paint.is_placeholder,
+            paint.buffer,
+            paint.caret[0],
+            paint.text_offset_x,
+            paint.text_color,
+            paint.field_bg,
+            rects,
+            texts,
+        );
+    }
+
+    /// The color a text field's selection is highlighted in. The default
+    /// is the standard widgets' accent, translucent so the text reads
+    /// through it.
+    fn text_selection_color(&self) -> [f32; 4] {
+        crate::widgets::standard::SELECTION
+    }
+
     /// Append rect + text instances for a TextInput. `content` is the
     /// field's content box (inside its border and padding), absolute.
     /// `field_bg` overrides the field's fill color, for a skin that draws
     /// its frame. `text_offset_x` is how far the text and caret sit past
     /// the start of the line's room, for its `text_align`
-    /// ([`crate::widgets::text_input_text_offset`]). A TextArea comes here
-    /// too, `multiline`, at an offset of 0: its `buffer` has each line
-    /// aligned already, and `caret_x_local` includes where the first one
-    /// went.
+    /// ([`crate::widgets::text_input_text_offset`]), less its scroll. A
+    /// TextArea comes here too, `multiline`, at an offset of 0: its
+    /// `buffer` has each line aligned already. `caret_x_local` is the
+    /// caret's x in the buffer, on whichever line it is.
+    ///
+    /// Only [`Self::paint_text_field`]'s default calls this.
+    #[deprecated(note = "override `paint_text_field`: it carries the caret's line and the selection")]
     #[allow(clippy::too_many_arguments)]
     fn paint_text_input<'a>(
         &self,

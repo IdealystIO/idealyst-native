@@ -48,6 +48,7 @@
 //!    variant crate (`variant-phone`, …) picks the (native,
 //!    render, profile) trio it ships.
 
+pub mod clipboard;
 pub mod input;
 pub mod native_view;
 pub mod profile;
@@ -55,6 +56,7 @@ pub mod profile;
 pub use input::{
     Key, KeyEvent, KeyModifiers, PointerButton, PointerEvent, PointerId, ScrollEvent, ScrollPhase,
 };
+pub use clipboard::Clipboard;
 pub use profile::DeviceProfile;
 
 // No time type in the contract. The render backend owns its clock —

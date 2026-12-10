@@ -86,6 +86,9 @@ pub struct Host {
     /// Presses that landed on a text input, the focused one included
     /// (see [`Host::input_press_count`]).
     input_presses: u64,
+    /// The last primary press on a text field, so the next one can tell
+    /// a double- or triple-click from a new click.
+    last_field_click: Option<FieldClick>,
     /// Active pointer-down interaction, if any. iOS-style: a press
     /// captures a node and a release action; whether the action
     /// fires depends on whether the pointer is still inside the
@@ -415,7 +418,26 @@ enum ActivePress {
     /// nor upgrade to a pan, and the release only clears PRESSED — one
     /// press is one action.
     HeldDown { node: WgpuNode },
+    /// A mouse press in a text field: dragging selects. After a double-
+    /// or triple-click (`clicks`) the selection grows by whole words or
+    /// lines from `origin`, the word or line the click selected.
+    TextSelect { node: WgpuNode, clicks: u8, origin: std::ops::Range<usize> },
 }
+
+/// A press on a text field, for counting multi-clicks.
+#[derive(Clone, Copy)]
+struct FieldClick {
+    at: Instant,
+    position: (f32, f32),
+    layout: LayoutNode,
+    clicks: u8,
+}
+
+/// How soon, and how near, a press must follow the last on the same
+/// field to count as its double- or triple-click: the common platform
+/// default interval, and a few px of hand movement.
+const MULTI_CLICK_INTERVAL: Duration = Duration::from_millis(500);
+const MULTI_CLICK_SLOP: f32 = 4.0;
 
 enum ReleaseAction {
     /// Pressable / Button.
@@ -507,6 +529,7 @@ impl Host {
             skin,
             synced_focus: None,
             input_presses: 0,
+            last_field_click: None,
             active_press: None,
             momentum: None,
             pointer: (0.0, 0.0),
@@ -940,21 +963,30 @@ impl Host {
     /// Returns `true` if anything still needs animation — the
     /// shell's render loop should `request_redraw` so the next
     /// frame catches the next step.
-    /// Deliver the Robot's queued pointer input (see
-    /// `WgpuBackend::injected_pointer`) through the entry points a shell's
+    /// Deliver the Robot's queued pointer and key input (see
+    /// `WgpuBackend::injected_pointer` / `injected_keys`) through the entry points a shell's
     /// real events use. [`Self::tick`] calls it each frame; a shell that
     /// can be woken without drawing (a covered desktop window gets no
     /// redraws) also calls it when woken, so the input does not wait for
     /// the window to be visible. Returns whether anything was delivered.
     pub fn pump_injected_input(&mut self) -> bool {
         let injected = std::mem::take(&mut self.backend.borrow_mut().injected_pointer);
-        let any = !injected.is_empty();
+        let keys = std::mem::take(&mut self.backend.borrow_mut().injected_keys);
+        let any = !injected.is_empty() || !keys.is_empty();
         for step in injected {
             match step {
                 crate::backend_impl::InjectedPointer::Down(ev) => self.pointer_down(ev),
                 crate::backend_impl::InjectedPointer::Move(ev) => self.pointer_move(ev),
                 crate::backend_impl::InjectedPointer::Up(ev) => self.pointer_up(ev),
             }
+        }
+        if !keys.is_empty() {
+            for key in keys {
+                self.key(&key);
+            }
+            // The Robot's chord is over: no modifier is still held, as a
+            // shell reports once a real one is let go.
+            self.modifiers_changed(render_api::KeyModifiers::default());
         }
         any
     }
@@ -1537,6 +1569,10 @@ impl Host {
                 // The press already fired; a move changes nothing.
                 self.active_press = Some(ActivePress::HeldDown { node });
             }
+            ActivePress::TextSelect { node, clicks, origin } => {
+                self.drag_text_selection(&node, clicks, &origin, ev.position);
+                self.active_press = Some(ActivePress::TextSelect { node, clicks, origin });
+            }
             ActivePress::SliderDrag { node } => {
                 // A slider that went `disabled` mid-drag ends the drag
                 // instead of tracking on — what a native slider does when
@@ -1817,8 +1853,10 @@ impl Host {
                 self.active_press = Some(ActivePress::SliderDrag { node: node.clone() });
             }
             HitAction::FocusInput => {
+                let was_focused = self.focused_input().is_some_and(|f| Rc::ptr_eq(&f, &node));
                 self.set_focused_input(Some(node.clone()));
                 self.input_presses += 1;
+                self.press_text_field(&node, &ev, was_focused);
             }
             HitAction::Nothing => {
                 // No actionable widget, but if there's a scrollview
@@ -1832,6 +1870,66 @@ impl Host {
         // FocusInput may have set / replaced `focused_input`.
         // Reconcile the keyboard slide.
         self.sync_keyboard();
+    }
+
+    /// A primary press on a text field: place the caret under it, or
+    /// select the word (double-click) or line (triple-click) there, or
+    /// with Shift held on the focused field extend the selection to it.
+    /// A mouse press then selects as it drags; a finger only places the
+    /// caret.
+    fn press_text_field(&mut self, node: &WgpuNode, ev: &PointerEvent, was_focused: bool) {
+        let now = Instant::now();
+        let layout = node.borrow().layout;
+        let clicks = match self.last_field_click {
+            Some(c)
+                if c.layout == layout
+                    && now.saturating_duration_since(c.at) <= MULTI_CLICK_INTERVAL
+                    && distance(c.position, ev.position) <= MULTI_CLICK_SLOP =>
+            {
+                c.clicks % 3 + 1
+            }
+            _ => 1,
+        };
+        self.last_field_click = Some(FieldClick { at: now, position: ev.position, layout, clicks });
+        let extend = clicks == 1 && was_focused && self.modifiers.shift;
+        let mut origin = 0..0;
+        {
+            let backend = self.backend.borrow();
+            let secure = backend.edit_field_of(node).is_some_and(|f| f.secure);
+            let index = backend.field_index_at(node, ev.position);
+            backend.update_selection(node, |value, edit| {
+                origin = click_range(value, index, clicks, secure);
+                if clicks == 1 {
+                    edit.place(index, extend);
+                } else {
+                    edit.select(origin.clone());
+                }
+            });
+        }
+        if ev.id == PointerId::MOUSE {
+            self.active_press = Some(ActivePress::TextSelect { node: node.clone(), clicks, origin });
+        }
+    }
+
+    /// A mouse drag in a text field: the selection's moving end follows
+    /// the pointer, by character, or by word or line from `origin` after
+    /// a double- or triple-click.
+    fn drag_text_selection(&mut self, node: &WgpuNode, clicks: u8, origin: &std::ops::Range<usize>, at: (f32, f32)) {
+        let backend = self.backend.borrow();
+        let secure = backend.edit_field_of(node).is_some_and(|f| f.secure);
+        let index = backend.field_index_at(node, at);
+        backend.update_selection(node, |value, edit| {
+            if clicks == 1 {
+                edit.place(index, true);
+                return;
+            }
+            let under = click_range(value, index, clicks, secure);
+            if index < origin.start {
+                edit.select(origin.end..under.start);
+            } else {
+                edit.select(origin.start..under.end.max(origin.end));
+            }
+        });
     }
 
     /// Pointer released. Ends the active interaction. For a click
@@ -1867,6 +1965,9 @@ impl Host {
                 set_state(&self.backend, &node, StateBits::PRESSED, false);
                 is_tap_outside = true;
             }
+            // A press in a text field leaves the selection it made and
+            // keeps the field focused.
+            ActivePress::TextSelect { .. } => {}
             ActivePress::SliderDrag { .. } => {
                 // Slider drag has no fire-on-release semantics; the
                 // last `pointer_move` already pushed the final
@@ -2331,13 +2432,15 @@ impl Host {
     /// tap enters here: the tap already reported through
     /// [`Self::pointer_down`], and one interaction must be one tick.
     fn dispatch_key(&mut self, event: &KeyEvent) -> bool {
-        // App-level keyboard sink FIRST — it fires regardless of focus
-        // (WASD / arrow game controls, app shortcuts) and for releases
-        // too. Claiming the key (`PreventDefault`) stops the
-        // focused-input path below.
+        // A press reaches the focused field's `on_key_down`, then the
+        // app-level keyboard sink, which fires regardless of focus (WASD /
+        // arrow game controls, app shortcuts) and for releases too.
+        // Either claiming the key (`PreventDefault`) stops the field's
+        // edit below; the sink still hears a key the field claimed, as a
+        // window listener hears a key a browser input's handler prevented.
         //
-        // The clone is bound in its own `let` so the `Ref` from
-        // `borrow()` is dropped BEFORE the sink runs. In an
+        // The handlers are cloned out in their own `let`s so the `Ref`
+        // from `borrow()` is dropped BEFORE they run. In an
         // `if let Some(s) = self.backend.borrow()....clone() { .. }`
         // the temporary `Ref` lives to the end of the whole if-let
         // block (Rust 2021 temporary scope), so a listener that adds or
@@ -2346,6 +2449,15 @@ impl Host {
         // find the backend borrowed and its install change would be
         // deferred instead of applied.
         self.modifiers = event.modifiers;
+        // The focused field's own `on_key_down` first, as a key reaches
+        // the focused control before it bubbles to the app.
+        let mut prevented = false;
+        if event.pressed {
+            let field = self.focused_input().filter(|n| !n.borrow().disabled);
+            if let Some((handler, ev)) = field.as_ref().and_then(|n| crate::text_field::field_key_event(n, event, web_key_name(event))) {
+                prevented = handler(&ev) == runtime_shared::primitives::key::KeyOutcome::PreventDefault;
+            }
+        }
         let sink = self.backend.borrow().keyboard_sink.clone();
         if let Some(sink) = sink {
             let ev = app_key_event(event);
@@ -2353,8 +2465,11 @@ impl Host {
                 sink.key(&ev),
                 runtime_shared::primitives::key::KeyOutcome::PreventDefault
             ) {
-                return true;
+                prevented = true;
             }
+        }
+        if prevented {
+            return true;
         }
         // Releases stop here: a text input only acts on presses.
         if !event.pressed {
@@ -2390,80 +2505,36 @@ impl Host {
         let Some(node) = self.focused_input() else {
             return false;
         };
-
-        let (current_value, on_change) = {
-            let data = node.borrow();
-            match &data.kind {
-                NodeKind::TextInput {
-                    value, on_change, ..
-                }
-                | NodeKind::TextArea {
-                    value, on_change, ..
-                } => (value.clone(), on_change.clone()),
-                _ => return false,
-            }
-        };
-
-        let new_value: Option<String> = match event.key {
-            Key::Character => event.text.as_ref().and_then(|t| {
-                let filtered: String = t.chars().filter(|c| !c.is_control()).collect();
-                if filtered.is_empty() {
-                    None
-                } else {
-                    let mut s = current_value.clone();
-                    s.push_str(&filtered);
-                    Some(s)
-                }
-            }),
-            Key::Backspace => {
-                if current_value.is_empty() {
-                    None
-                } else {
-                    let mut s = current_value.clone();
-                    s.pop();
-                    Some(s)
-                }
-            }
-            Key::Escape => {
-                self.set_focused_input(None);
-                self.sync_keyboard();
-                return true;
-            }
-            // Cursor-movement keys are no-ops in the MVP — caret
-            // is always at end-of-value. Shells should still pass
-            // them through so future arrow / Home / End support
-            // doesn't need a re-plumbing.
-            Key::ArrowLeft
-            | Key::ArrowRight
-            | Key::ArrowUp
-            | Key::ArrowDown
-            | Key::Home
-            | Key::End
-            | Key::PageUp
-            | Key::PageDown
-            | Key::Insert
-            | Key::Shift
-            | Key::Control
-            | Key::Alt
-            | Key::Meta
-            | Key::CapsLock
-            | Key::F(_)
-            | Key::Delete
-            | Key::Enter
-            | Key::Tab
-            | Key::Unknown => None,
-        };
-
-        if let Some(v) = new_value {
-            // Stored before it is reported, and with the backend released:
-            // a controlled field's `on_change` pushes its value straight back
-            // through `update_text_input_value`.
-            self.backend.borrow_mut().store_text_edit(&node, &v);
-            on_change(v);
-            true
-        } else {
-            false
+        if event.key == Key::Escape {
+            self.set_focused_input(None);
+            self.sync_keyboard();
+            return true;
         }
+        let Some(field) = self.backend.borrow().edit_field_of(&node) else {
+            return false;
+        };
+        let Some(cmd) = crate::text_edit::command_for_key(
+            &event.key,
+            &web_key_name(event),
+            event.text.as_deref(),
+            event.modifiers,
+            field,
+        ) else {
+            return false;
+        };
+        self.run_edit(&node, cmd)
+    }
+
+    /// Run `cmd` on a text field: the edit is stored, then reported
+    /// through `on_change` with the backend released (a controlled
+    /// field's `on_change` pushes the value straight back through
+    /// `update_text_input_value`). Whether the field took the command.
+    pub(crate) fn run_edit(&mut self, node: &WgpuNode, cmd: crate::text_edit::Command) -> bool {
+        let edit = self.backend.borrow_mut().apply_edit(node, cmd);
+        if let Some((value, on_change)) = edit.changed {
+            on_change(value);
+        }
+        edit.handled
     }
 
     /// The window stopped receiving keys (blur / app deactivation).
@@ -2527,6 +2598,14 @@ impl Host {
     /// app never sees a lock granted.
     pub fn set_pointer_control_hook(&self, hook: impl Fn(PointerControl) + 'static) {
         self.backend.borrow_mut().pointer_control = Some(Rc::new(hook));
+    }
+
+    /// Install the platform's clipboard: what a text field's copy, cut
+    /// and paste read and write. Without one, the engine keeps its own
+    /// in-process clipboard, so they work within the app but not with
+    /// other apps.
+    pub fn set_clipboard(&self, clipboard: Rc<dyn render_api::Clipboard>) {
+        self.backend.borrow_mut().clipboard = clipboard;
     }
 
     /// Install the platform shell's full-screen switch: what
@@ -3729,6 +3808,22 @@ fn report_user_activity() {
 /// names; `Character` / `Unknown` use the event's `text` payload (so
 /// `+`/`-`/`=`, letters and `" "` are themselves). `code` and `repeat` pass
 /// through from the shell.
+fn distance(a: (f32, f32), b: (f32, f32)) -> f32 {
+    (a.0 - b.0).hypot(a.1 - b.1)
+}
+
+/// What `clicks` presses at `index` select: nothing (a caret) for one, the
+/// word for two, the line for three. A password has no words to show:
+/// a double-click selects all of it, as a browser's password field does.
+fn click_range(value: &str, index: usize, clicks: u8, secure: bool) -> std::ops::Range<usize> {
+    match clicks {
+        1 => index..index,
+        _ if secure => 0..value.len(),
+        2 => crate::text_edit::word_at(value, index),
+        _ => crate::text_edit::paragraph_at(value, index),
+    }
+}
+
 fn app_key_event(event: &KeyEvent) -> runtime_shared::primitives::key::AppKeyEvent {
     use runtime_shared::primitives::key::{AppKeyEvent, KeyPhase};
     AppKeyEvent {

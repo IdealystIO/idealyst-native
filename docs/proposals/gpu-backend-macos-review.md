@@ -90,11 +90,13 @@ right, and the window reflows on resize. Text fields still draw nothing (4).
    - The Field's box is missing too.
    - Typing does update the bound value (checked through the node), so the
      input works but can't be seen.
-5. **Text editing is append and backspace only.** In `Host::dispatch_key`:
-   - Arrow keys, Home/End, Delete and Enter are ignored.
-   - There is no caret position and no selection.
-   - Cmd-A inserts a literal "a"; there is no copy or paste.
+5. **Fixed** (#2861, phases 1 and 2) **but for Tab. Text editing was append
+   and backspace only.** Fields now have a caret and a selection
+   (`engine/src/text_edit.rs`): arrows, Home/End, Delete, Enter in a text
+   area, word and line movement, the Cmd/Ctrl shortcuts with the clipboard,
+   undo, and mouse selection.
    - Tab doesn't move focus.
+   - Read-only text can't be selected, and there is no IME composition.
 6. **Fixed** in `4a22098b2`. **Many text runs rendered with wrong glyphs**
    (small monospace text, control labels, the Overview stat captions). Not
    letter spacing: the faces were wrong. A CSS font stack went to

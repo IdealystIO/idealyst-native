@@ -6066,6 +6066,7 @@ dependencies = [
 name = "host-winit"
 version = "16.2.0"
 dependencies = [
+ "clipboard",
  "host-wgpu-accesskit",
  "log",
  "objc2 0.5.2",
@@ -10785,6 +10786,7 @@ dependencies = [
  "runtime-vocabulary",
  "runtime-world",
  "serde_json",
+ "unicode-segmentation",
  "wasm-bindgen-test",
  "web-glue",
  "wgpu",

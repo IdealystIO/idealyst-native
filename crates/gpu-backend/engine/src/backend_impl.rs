@@ -175,6 +175,13 @@ pub struct WgpuBackend {
     /// replays the queue through its own `pointer_*` entry points, the
     /// path a shell's real events take.
     pub(crate) injected_pointer: Vec<InjectedPointer>,
+    /// Key presses the Robot asked for (`IntrospectionOps::native_key`),
+    /// queued like `injected_pointer` and replayed through `Host::key`.
+    pub(crate) injected_keys: Vec<render_api::KeyEvent>,
+    /// What a text field's copy, cut and paste read and write: the
+    /// shell's system clipboard (`Host::set_clipboard`), else a
+    /// process-local one.
+    pub(crate) clipboard: Rc<dyn render_api::Clipboard>,
     /// App-level pointer sink (mouse buttons / moves / wheel anywhere in
     /// the app, `lock_changed`, `focus_lost`), installed by
     /// `set_pointer_sink` while the pointer dispatcher wants a source.
@@ -267,6 +274,8 @@ impl WgpuBackend {
             self_weak: std::cell::OnceCell::new(),
             focused_input: None,
             injected_pointer: Vec::new(),
+            injected_keys: Vec::new(),
+            clipboard: Rc::new(crate::text_edit::LocalClipboard::default()),
             pending_announcements: Vec::new(),
             presence_tweens: std::collections::HashMap::new(),
             sticky_registry: crate::sticky::StickyRegistry::new(),
@@ -677,7 +686,7 @@ impl WgpuBackend {
         initial_value: &str,
         placeholder: Option<&str>,
         on_change: Rc<dyn Fn(String)>,
-        _on_key_down: Option<runtime_shared::primitives::key::KeyDownHandler>,
+        on_key_down: Option<runtime_shared::primitives::key::KeyDownHandler>,
         _on_blur: Option<runtime_shared::primitives::text_input::BlurHandler>,
         secure: bool,
         a11y: &runtime_shared::accessibility::AccessibilityProps,
@@ -710,6 +719,8 @@ impl WgpuBackend {
                 placeholder: placeholder.map(|s| s.to_string()),
                 secure,
                 on_change,
+                on_key_down,
+                edit: crate::text_edit::EditState::at_end(initial_value),
             },
             layout,
         );
@@ -719,7 +730,16 @@ impl WgpuBackend {
         node
     }
 
+    /// The app set the field's value.
     pub(crate) fn update_text_input_value_impl(&mut self, node: &WgpuNode, value: &str) {
+        self.set_text_input_value(node, value, true);
+    }
+
+    /// Store `value` in a text input. `from_app`: the app set it, so a
+    /// value that differs from the field's own moves the caret to the end
+    /// and drops the undo history, as setting a browser input's `value`
+    /// does; a user edit (`store_text_edit`) leaves both to the edit.
+    fn set_text_input_value(&mut self, node: &WgpuNode, value: &str, from_app: bool) {
         let layout = node.borrow().layout;
         let visible = {
             let mut data = node.borrow_mut();
@@ -727,9 +747,13 @@ impl WgpuBackend {
                 value: stored,
                 placeholder,
                 secure,
+                edit,
                 ..
             } = &mut data.kind
             {
+                if from_app && stored != value {
+                    edit.value_replaced(value);
+                }
                 *stored = value.to_string();
                 if value.is_empty() {
                     placeholder.clone().unwrap_or_default()
@@ -789,15 +813,15 @@ impl WgpuBackend {
         &mut self,
         initial_value: &str,
         placeholder: Option<&str>,
-        // No-wrap (code) vs. soft-wrap. The wgpu text path doesn't wrap
-        // and its caret tracks the first line, so `wrap` is accepted and
-        // not yet honoured. The box grows with its hard lines between the
-        // row bounds (`install_text_area_measure`).
+        // No-wrap (code) vs. soft-wrap. The wgpu text path doesn't wrap a
+        // text area, so `wrap` is accepted and not yet honoured. The box
+        // grows with its hard lines between the row bounds
+        // (`install_text_area_measure`).
         _wrap: bool,
         min_rows: Option<u32>,
         max_rows: Option<u32>,
         on_change: Rc<dyn Fn(String)>,
-        _on_key_down: Option<runtime_shared::primitives::key::KeyDownHandler>,
+        on_key_down: Option<runtime_shared::primitives::key::KeyDownHandler>,
         a11y: &runtime_shared::accessibility::AccessibilityProps,
     ) -> WgpuNode {
         // The renderer + host treat NodeKind::TextArea the same as
@@ -821,6 +845,8 @@ impl WgpuBackend {
                 value: initial_value.to_string(),
                 placeholder: placeholder.map(|s| s.to_string()),
                 on_change,
+                on_key_down,
+                edit: crate::text_edit::EditState::at_end(initial_value),
             },
             layout,
         );
@@ -842,22 +868,32 @@ impl WgpuBackend {
             _ => return,
         };
         if is_input {
-            self.update_text_input_value_impl(node, value);
+            self.set_text_input_value(node, value, false);
         } else {
-            self.update_text_area_value_impl(node, value);
+            self.set_text_area_value(node, value, false);
         }
     }
 
+    /// The app set the text area's value.
     pub(crate) fn update_text_area_value_impl(&mut self, node: &WgpuNode, value: &str) {
+        self.set_text_area_value(node, value, true);
+    }
+
+    /// [`Self::set_text_input_value`] for a text area.
+    fn set_text_area_value(&mut self, node: &WgpuNode, value: &str, from_app: bool) {
         let layout = node.borrow().layout;
         let visible = {
             let mut data = node.borrow_mut();
             if let NodeKind::TextArea {
                 value: stored,
                 placeholder,
+                edit,
                 ..
             } = &mut data.kind
             {
+                if from_app && stored != value {
+                    edit.value_replaced(value);
+                }
                 *stored = value.to_string();
                 if value.is_empty() {
                     placeholder.clone().unwrap_or_default()
@@ -4011,6 +4047,62 @@ impl LiftTween {
         }
         let t = runtime_shared::animation::curve::apply_easing(elapsed / dur, self.easing);
         (self.from + (self.to - self.from) * t, true)
+    }
+}
+
+impl WgpuBackend {
+    /// Queue the Robot's key `press` for the host, as a press and a
+    /// release through `Host::key` (see `injected_keys`): the path a
+    /// shell's real keys take, so a focused field's `on_key_down`, its
+    /// editing shortcuts and the app's key listeners all see it.
+    pub(crate) fn native_key_impl(
+        &self,
+        press: &runtime_vocabulary::caps::KeyPress,
+    ) -> Option<runtime_vocabulary::caps::NativeInjection> {
+        use render_api::{Key, KeyEvent, KeyModifiers};
+        let key = match press.key.as_str() {
+            "Enter" => Key::Enter,
+            "Escape" => Key::Escape,
+            "Tab" => Key::Tab,
+            "Backspace" => Key::Backspace,
+            "Delete" => Key::Delete,
+            "Insert" => Key::Insert,
+            "Home" => Key::Home,
+            "End" => Key::End,
+            "PageUp" => Key::PageUp,
+            "PageDown" => Key::PageDown,
+            "ArrowUp" => Key::ArrowUp,
+            "ArrowDown" => Key::ArrowDown,
+            "ArrowLeft" => Key::ArrowLeft,
+            "ArrowRight" => Key::ArrowRight,
+            "Shift" => Key::Shift,
+            "Control" => Key::Control,
+            "Alt" => Key::Alt,
+            "Meta" => Key::Meta,
+            "CapsLock" => Key::CapsLock,
+            k if k.chars().count() == 1 => Key::Character,
+            k => match k.strip_prefix('F').and_then(|n| n.parse::<u8>().ok()) {
+                Some(n) => Key::F(n),
+                None => Key::Unknown,
+            },
+        };
+        let down = KeyEvent {
+            key,
+            // What the platform's text path delivers: nothing for a chord.
+            text: press.text().map(String::from),
+            modifiers: KeyModifiers { shift: press.shift, ctrl: press.ctrl, alt: press.alt, meta: press.meta },
+            pressed: true,
+            code: press.code.clone(),
+            repeat: false,
+        };
+        let up = KeyEvent { pressed: false, text: None, ..down.clone() };
+        let weak = self.self_weak.get()?.clone();
+        Some(Box::new(move || {
+            let rc = weak.upgrade().ok_or("the GPU backend is gone")?;
+            rc.try_borrow_mut().map_err(|_| "the GPU backend is busy")?.injected_keys.extend([down.clone(), up.clone()]);
+            request_redraw();
+            Ok(())
+        }))
     }
 }
 

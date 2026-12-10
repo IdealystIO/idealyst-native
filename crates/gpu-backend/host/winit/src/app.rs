@@ -1483,6 +1483,8 @@ impl ApplicationHandler<AppEvent> for App {
                 let _ = proxy.send_event(AppEvent::Fullscreen(on));
             });
         }
+        // Text fields copy to and paste from the system clipboard.
+        self.host.set_clipboard(std::rc::Rc::new(crate::clipboard::SystemClipboard));
         if let Some(mount) = self.mount.take() {
             mount(&mut self.host);
         }

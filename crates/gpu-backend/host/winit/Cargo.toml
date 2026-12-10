@@ -49,6 +49,9 @@ render-wgpu = { workspace = true, features = ["embed-font-bytes"] }
 runtime-shared = { workspace = true, features = ["async-driver"] }
 # `leave_worlds_at_thread_end`: the window's close exits the process.
 runtime-world = { workspace = true }
+# The system clipboard behind a text field's copy, cut and paste
+# (`src/clipboard.rs`).
+clipboard = { workspace = true }
 
 # Only used when `runtime-server` is on. Pulls tungstenite + the
 # worker-thread `RuntimeServerShell` from the shared native-shell
@@ -96,3 +99,8 @@ objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
 [dev-dependencies]
 # `examples/idle_frames.rs` builds its scene with the vocabulary builders.
 runtime-vocabulary = { workspace = true }
+
+# `examples/text_editing.rs` starts the Robot bridge.
+[[example]]
+name = "text_editing"
+required-features = ["robot"]

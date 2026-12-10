@@ -10,6 +10,7 @@
 
 mod app;
 mod async_executor;
+mod clipboard;
 mod gpu;
 mod pacing;
 mod scheduler;

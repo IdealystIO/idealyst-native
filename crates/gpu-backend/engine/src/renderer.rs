@@ -35,6 +35,7 @@ use crate::keyboard;
 use crate::node::{
     AnimatedOverrides, NodeKind, WgpuNode, ACTIVITY_INDICATOR_SPIN_PERIOD_SEC,
     CARET_BLINK_PERIOD_SEC, SCROLLBAR_INSET, SCROLLBAR_MIN_THUMB, SCROLLBAR_WIDTH,
+    TEXT_INPUT_CARET_WIDTH,
 };
 use crate::pipeline::{Instance as RectInstance, RectPipeline};
 use crate::style_convert::{srgb_rgba_to_linear, ResolvedGradient, ResolvedGradientKind};
@@ -1880,12 +1881,11 @@ fn walk<'a>(
             NodeKind::ActivityIndicator { color, .. } => {
                 skin.paint_activity_indicator(x, y, w, h, spinner_phase, *color, rects);
             }
-            NodeKind::TextInput { value, .. } | NodeKind::TextArea { value, .. } => {
+            NodeKind::TextInput { value, edit, .. } | NodeKind::TextArea { value, edit, .. } => {
                 let is_focused = focused_input_layout == Some(data.layout);
                 let is_placeholder = value.is_empty();
-                // Only paint the caret on the phase-on half of
-                // the blink. Unfocused inputs never paint a caret.
-                let draw_caret = is_focused && caret_visible;
+                let multiline = matches!(data.kind, NodeKind::TextArea { .. });
+                let secure = matches!(data.kind, NodeKind::TextInput { secure: true, .. });
                 if let Some(entry) = text_store.buffers.get(&data.layout) {
                     let line_w = entry
                         .buffer
@@ -1895,18 +1895,20 @@ fn walk<'a>(
                         .unwrap_or(0.0);
                     // An input moves its one line by an offset. A text area's
                     // buffer already places each of its lines
-                    // (`TextStore::sync_text_area_widths`), so only the caret,
-                    // on the first line, needs to know where that one went.
+                    // (`TextStore::sync_text_area_widths`).
                     let content = text_field_room(&backend.layout, data.layout, skin.draws_widget_frames());
                     let content = (x + content.0, y + content.1, content.2, content.3);
-                    let align_offset =
-                        crate::widgets::text_input_text_offset(r.text_align, content.2, line_w);
-                    let (text_offset_x, caret_local) =
-                        if matches!(data.kind, NodeKind::TextInput { .. }) {
-                            (align_offset, line_w)
-                        } else {
-                            (0.0, line_w + align_offset)
-                        };
+                    let (caret, selection) =
+                        crate::text_field::caret_and_selection(&entry.buffer, value, edit, secure);
+                    let text_offset_x = if multiline {
+                        0.0
+                    } else {
+                        let align = crate::widgets::text_input_text_offset(r.text_align, content.2, line_w);
+                        align - input_scroll(edit, is_focused, align + caret[0], line_w, content.2)
+                    };
+                    // The caret hides while a selection shows, as on a Mac
+                    // and in a browser's field.
+                    let draw_caret = is_focused && caret_visible && !edit.has_selection();
                     let field_bg = r.background.map(|bg_rest| {
                         backend.animator.sample_color(
                             TweenKey::new(data.layout, AnimProperty::BackgroundColor),
@@ -1915,24 +1917,28 @@ fn walk<'a>(
                         )
                     });
                     let staged = texts.len();
-                    skin.paint_text_input(
-                        x,
-                        y,
-                        w,
-                        h,
-                        content,
-                        matches!(data.kind, NodeKind::TextArea { .. }),
-                        is_focused,
-                        draw_caret,
-                        is_placeholder,
-                        &entry.buffer,
-                        caret_local,
-                        text_offset_x,
-                        r.color,
-                        field_bg,
+                    skin.paint_text_field(
+                        &crate::painter::TextFieldPaint {
+                            frame: (x, y, w, h),
+                            content,
+                            multiline,
+                            is_focused,
+                            draw_caret,
+                            is_placeholder,
+                            buffer: &entry.buffer,
+                            text_offset_x,
+                            caret,
+                            selection: if is_focused { selection } else { Vec::new() },
+                            selection_color: skin.text_selection_color(),
+                            text_color: r.color,
+                            field_bg,
+                        },
                         rects,
                         texts,
                     );
+                    // Where the skin drew the text is what a press on the
+                    // field measures from (`WgpuBackend::field_index_at`).
+                    edit.drawn_origin.set(texts.get(staged).map(|t| (t.x, t.y)));
                     // Every staged text needs its barrier: the draw plan
                     // pairs `texts[i]` with `text_barriers[i]`, so one
                     // missing drops the frame's last text and draws each
@@ -3891,6 +3897,28 @@ thread_local! {
 /// `true` if a blinking caret should be visible at `now`.
 /// On for the first half of [`CARET_BLINK_PERIOD_SEC`], off for
 /// the second half. All focused inputs share the same phase.
+/// How far a single-line input's text scrolls left so its caret stays in
+/// view: kept from the last frame while the caret is visible, moved just
+/// enough when it leaves the content box, and never past the text's end.
+/// An unfocused input shows its start, as a browser's does after blur.
+/// `caret_x` is the caret's x from the content box's left edge before
+/// scrolling, `line_w` the text's width and `room` the content box's.
+fn input_scroll(edit: &crate::text_edit::EditState, focused: bool, caret_x: f32, line_w: f32, room: f32) -> f32 {
+    let max = (line_w + TEXT_INPUT_CARET_WIDTH - room).max(0.0);
+    let mut scroll = if focused { edit.scroll_x.get() } else { 0.0 };
+    if focused {
+        if caret_x - scroll > room - TEXT_INPUT_CARET_WIDTH {
+            scroll = caret_x - room + TEXT_INPUT_CARET_WIDTH;
+        }
+        if caret_x - scroll < 0.0 {
+            scroll = caret_x;
+        }
+    }
+    let scroll = scroll.clamp(0.0, max);
+    edit.scroll_x.set(scroll);
+    scroll
+}
+
 fn caret_blink_visible(now: Instant) -> bool {
     let epoch = render_epoch(now);
     let phase = now.duration_since(epoch).as_secs_f32() % CARET_BLINK_PERIOD_SEC;

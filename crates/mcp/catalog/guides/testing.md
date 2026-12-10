@@ -545,13 +545,14 @@ field's `on_key_down` sees `"Enter"`). `app.press_key("Escape")` and
 Key names are Playwright's (`Enter`, `Escape`, `Tab`, `Backspace`,
 `ArrowDown`, `a`, `Shift+Tab`, `Meta+K`); `ControlOrMeta` is Command on
 Apple platforms and Control elsewhere. Both return the mechanism:
-`"native"` on web, macOS, Windows and Android (real key events),
+`"native"` on web, macOS, Windows, Android and the GPU host (real key
+events),
 `"dispatch"` on iOS and Linux, where the framework's key paths run instead
 (the focused field's `on_key_down`, `on_key` listeners, then the field's
 text edit). Either way Backspace deletes, an unconsumed Escape closes the
 topmost overlay with an `on_dismiss`, and Tab / Shift+Tab move focus to the
-next / previous field in the platform's own order — assert it with
-`assert_focused`. Which controls are Tab stops is the platform's: a button
+next / previous field in the platform's own order (not yet on the GPU
+host) — assert it with `assert_focused`. Which controls are Tab stops is the platform's: a button
 is one on web, never on iOS.
 
 ## 4. Run it on every platform

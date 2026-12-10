@@ -67,6 +67,9 @@ wgpu = "29"
 # Fonts, shaping, line layout and glyph images; the atlas and the
 # glyph draw are this crate's (`text_draw`).
 render-text = { workspace = true }
+# Grapheme clusters and word bounds for caret movement in text fields
+# (`text_edit`).
+unicode-segmentation = "1.12"
 
 # Vertex / uniform buffer POD encoding.
 bytemuck = { version = "1.18", features = ["derive"] }

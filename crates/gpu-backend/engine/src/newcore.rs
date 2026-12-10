@@ -1575,6 +1575,17 @@ impl caps::IntrospectionOps for WgpuBackend {
         WgpuBackend::native_pointer_impl(self, steps)
     }
 
+    fn native_key(&self, _node: &Self::Node, press: &caps::KeyPress) -> Option<caps::NativeInjection> {
+        WgpuBackend::native_key_impl(self, press)
+    }
+
+    /// The shortcut modifier the engine's text fields read: the active
+    /// skin's platform, not the machine's (a phone skin on a Mac uses
+    /// iOS's Command or Android's Control).
+    fn shortcut_modifier_is_meta(&self) -> bool {
+        self.platform_impl().is_apple()
+    }
+
     fn is_focused(&self, node: &Self::Node) -> Option<bool> {
         Some(self.focused_input.as_ref().is_some_and(|f| Rc::ptr_eq(f, node)))
     }

@@ -1811,6 +1811,38 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Text editing and selection in GPU text fields** (`render-wgpu` minor, `render-api` minor,
+  `render-text` minor, `host-winit` minor, `ios-sim` / `android-sim` patch; #2861 phases 1 and
+  2). A `text_input` or `text_area` on the GPU host had its caret pinned to the end and took only
+  typing and Backspace. It now has a caret and a selection, and the keys a browser's field takes,
+  with Command as the shortcut modifier on Apple platforms and Control elsewhere (the skin's
+  platform): select all, copy, cut and paste, undo and redo (Cmd+Shift+Z; Ctrl+Y or
+  Ctrl+Shift+Z elsewhere), arrows by character, Option+arrows (Ctrl+arrows elsewhere) by word,
+  Cmd+arrows to the line's and the text's ends, Home/End (the text's ends on a Mac, the line's
+  elsewhere, Ctrl+Home/End the text's), Delete, word and line deletion (Option/Ctrl+Backspace and
+  Delete, Cmd+Backspace), up and down between a text area's lines, Shift with any of them to
+  extend, and Enter typing a line break in a text area. Typing or pasting replaces the selection;
+  a run of typing undoes as one step. A password field can't be copied or cut, and moves by word
+  across its whole value. With the mouse: click to place the caret, drag to select, double-click
+  for a word, triple-click for a line, Shift+click to extend; a double- or triple-click drag
+  grows by words or lines. A finger places the caret. The selection draws in
+  `Painter::text_selection_color()` (new, defaulted: the skin's accent, translucent) while the
+  field is focused; the caret hides while text is selected, draws on its own line in a text
+  area, and a single-line input scrolls to keep it in view. A field's `on_key_down` now runs on
+  the GPU host (it was dropped), before the app's `on_key` listeners, and `PreventDefault` stops
+  the edit, so Enter-to-send works from a field. Copy and paste go through the new
+  `render_api::Clipboard`, which a window shell installs with `Host::set_clipboard`; host-winit
+  installs the system clipboard (the `clipboard` SDK), and without one the engine keeps an
+  in-process clipboard. Skins draw a field through the new `Painter::paint_text_field(&TextFieldPaint)`,
+  which carries the caret's line and the selection; `paint_text_input` is deprecated, and the new
+  method's default forwards to it, so a skin that overrides only the old one keeps its look (no
+  selection, caret on the first line). `render_text::Buffer` gains `caret_at`, `hit`,
+  `hit_line`, `line_at`, `line_range`, `line_count` and `selection_rects`. The Robot's `key` verb
+  is `native` on the GPU host (`IntrospectionOps::native_key`), through `Host::key`, and its
+  `ControlOrMeta` follows the skin's platform. `NodeKind::TextInput` / `TextArea` (the harness
+  seam) carry `on_key_down` and `edit`. Not yet: selecting read-only text, IME composition, Tab
+  focus traversal, and soft wrap in a GPU text area.
+
 - **Fullscreen on Windows, GTK and the GPU host** (`backend-windows` minor, `backend-linux`
   minor, `render-wgpu` minor, `host-winit` minor). `set_fullscreen(true)` covers the monitor
   on Windows (a borderless window, restored to its old place after), calls

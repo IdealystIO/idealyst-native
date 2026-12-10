@@ -23,6 +23,7 @@ use render_wgpu::text::TextBounds;
 use render_wgpu::keyboard::{KeyAction, KeySpec, LaidKey, LayoutMetrics};
 use render_wgpu::pipeline::Instance as RectInstance;
 use render_wgpu::text::StagedText;
+use render_wgpu::TextFieldPaint;
 use render_wgpu::widgets::{rect_inst, rect_inst_rotated, TEXT_INPUT_HPAD, TEXT_INPUT_VPAD};
 use render_wgpu::{
     lerp_color, paint_icon, NavigatorHeaderAction, NavigatorHeaderChrome, NavigatorHeaderHit,
@@ -426,44 +427,39 @@ impl Painter for IosSim {
         runtime_shared::StyleRules::default()
     }
 
-    fn paint_text_input<'a>(
+    fn paint_text_field<'a>(
         &self,
-        x: f32,
-        y: f32,
-        w: f32,
-        h: f32,
-        _content: (f32, f32, f32, f32),
-        _multiline: bool,
-        is_focused: bool,
-        draw_caret: bool,
-        is_placeholder: bool,
-        buffer: &'a Buffer,
-        caret_x_local: f32,
-        text_offset_x: f32,
-        text_color: [f32; 4],
-        field_bg: Option<[f32; 4]>,
+        paint: &TextFieldPaint<'a>,
         rects: &mut Vec<RectInstance>,
         texts: &mut Vec<StagedText<'a>>,
     ) {
-        let border = if is_focused { IOS_BLUE } else { IOS_TEXT_BORDER };
+        let (x, y, w, h) = paint.frame;
+        let border = if paint.is_focused { IOS_BLUE } else { IOS_TEXT_BORDER };
         rects.push(rect_inst(
             x,
             y,
             w,
             h,
-            field_bg.unwrap_or(IOS_TEXT_INPUT_BG),
+            paint.field_bg.unwrap_or(IOS_TEXT_INPUT_BG),
             [8.0; 4],
             border,
             1.0,
         ));
-
-        let glyph_color = if is_placeholder { IOS_PLACEHOLDER } else { text_color };
+        let glyph_color = if paint.is_placeholder { IOS_PLACEHOLDER } else { paint.text_color };
         let inner_x = x + TEXT_INPUT_HPAD;
-        let text_x = inner_x + text_offset_x;
+        let text_x = inner_x + paint.text_offset_x;
         let text_y = y + TEXT_INPUT_VPAD;
         let inner_w = (w - TEXT_INPUT_HPAD * 2.0).max(0.0);
+        // The selection sits beneath the text, clipped to the field's
+        // inner width like the text.
+        for &[sx, top, sw, sh] in &paint.selection {
+            let (l, r) = ((text_x + sx).max(inner_x), (text_x + sx + sw).min(inner_x + inner_w));
+            if r > l {
+                rects.push(rect_inst(l, text_y + top, r - l, sh, paint.selection_color, [0.0; 4], [0.0; 4], 0.0));
+            }
+        }
         texts.push(StagedText {
-            buffer,
+            buffer: paint.buffer,
             x: text_x,
             y: text_y,
             color: glyph_color,
@@ -475,13 +471,14 @@ impl Painter for IosSim {
             },
         });
 
-        if is_focused && draw_caret && !is_placeholder {
-            let caret_x = text_x + caret_x_local;
-            let caret_y = y + TEXT_INPUT_VPAD;
-            let caret_h = h - TEXT_INPUT_VPAD * 2.0;
+        if paint.draw_caret && !paint.is_placeholder {
+            let [cx, top, line_h] = paint.caret;
+            // A single line's caret spans the field's inner height; a
+            // text area's spans its line.
+            let caret_h = if paint.multiline { line_h } else { h - TEXT_INPUT_VPAD * 2.0 };
             rects.push(rect_inst(
-                caret_x,
-                caret_y,
+                text_x + cx,
+                text_y + top,
                 TEXT_INPUT_CARET_WIDTH,
                 caret_h,
                 IOS_BLUE,
@@ -490,6 +487,10 @@ impl Painter for IosSim {
                 0.0,
             ));
         }
+    }
+
+    fn text_selection_color(&self) -> [f32; 4] {
+        [IOS_BLUE[0], IOS_BLUE[1], IOS_BLUE[2], 0.3]
     }
 
     // -----------------------------------------------------------

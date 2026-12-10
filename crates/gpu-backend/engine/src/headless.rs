@@ -148,9 +148,17 @@ const TARGET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 pub struct HeadlessSkin;
 
 impl Painter for HeadlessSkin {
-    // Form widgets: the trait's defaults, the engine's standard widgets,
-    // so a capture shows the same fields, toggles and sliders as the
-    // desktop window.
+    // Form widgets: the engine's standard widgets, so a capture shows
+    // the same fields, toggles and sliders as the desktop window.
+
+    fn paint_text_field<'a>(
+        &self,
+        paint: &crate::painter::TextFieldPaint<'a>,
+        rects: &mut Vec<RectInstance>,
+        texts: &mut Vec<StagedText<'a>>,
+    ) {
+        crate::widgets::standard::paint_text_field(paint, rects, texts);
+    }
 
     // On-screen keyboard — never shown headlessly (no rows → the
     // layout engine produces nothing to paint).

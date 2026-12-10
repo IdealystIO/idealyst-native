@@ -1,0 +1,182 @@
+//! The backend side of text editing: runs [`crate::text_edit`] commands on
+//! a text input's or text area's node, finds the character under a
+//! pointer, and builds what a field's `on_key_down` receives.
+
+use std::rc::Rc;
+
+use render_text::Buffer;
+
+use crate::backend_impl::WgpuBackend;
+use crate::node::{NodeKind, WgpuNode};
+use crate::text_edit::{BufferLines, Command, EditState, Field, Lines, OneLine};
+
+/// What [`WgpuBackend::apply_edit`] did.
+pub(crate) struct AppliedEdit {
+    /// The field took the command (see [`crate::text_edit::Outcome::handled`]).
+    pub handled: bool,
+    /// The new value and the `on_change` to report it to, once the
+    /// backend is released.
+    pub changed: Option<(String, Rc<dyn Fn(String)>)>,
+}
+
+impl WgpuBackend {
+    /// What `node` is as an editable field, or `None` for any other node.
+    pub(crate) fn edit_field_of(&self, node: &WgpuNode) -> Option<Field> {
+        let mac = self.platform_impl().is_apple();
+        match &node.borrow().kind {
+            NodeKind::TextInput { secure, .. } => Some(Field { multiline: false, secure: *secure, mac }),
+            NodeKind::TextArea { .. } => Some(Field { multiline: true, secure: false, mac }),
+            _ => None,
+        }
+    }
+
+    /// Run `cmd` on the field `node`, storing the edit in the field (see
+    /// [`Self::store_text_edit`]). The caller reports
+    /// [`AppliedEdit::changed`] after releasing the backend.
+    pub(crate) fn apply_edit(&mut self, node: &WgpuNode, cmd: Command) -> AppliedEdit {
+        let Some(field) = self.edit_field_of(node) else {
+            return AppliedEdit { handled: false, changed: None };
+        };
+        let layout = node.borrow().layout;
+        let clipboard = self.clipboard.clone();
+        let (outcome, on_change) = {
+            let mut data = node.borrow_mut();
+            let (value, on_change, edit) = match &mut data.kind {
+                NodeKind::TextInput { value, on_change, edit, .. }
+                | NodeKind::TextArea { value, on_change, edit, .. } => (value, on_change.clone(), edit),
+                _ => unreachable!("edit_field_of matched a field"),
+            };
+            let outcome = self.with_field_lines(layout, field, value, |lines| {
+                edit.apply(value, cmd, field, lines, &*clipboard)
+            });
+            (outcome, on_change)
+        };
+        if outcome.moved || outcome.value.is_some() {
+            crate::scheduler::request_redraw();
+        }
+        let changed = outcome.value.map(|v| {
+            // Storing re-sets the field's text; the caret the edit placed
+            // stays (`set_text_input_value` with `from_app == false`).
+            self.store_text_edit(node, &v);
+            (v, on_change)
+        });
+        AppliedEdit { handled: outcome.handled, changed }
+    }
+
+    /// Run `f` with the lines the caret moves through in a field holding
+    /// `value`: a text area's laid-out lines while its buffer shows the
+    /// value, else the whole value as one line (an input, a password's
+    /// mask, an empty field showing its placeholder).
+    fn with_field_lines<R>(&self, layout: runtime_layout::LayoutNode, field: Field, value: &str, f: impl FnOnce(&dyn Lines) -> R) -> R {
+        if field.multiline && !value.is_empty() {
+            let mut text = self.text.borrow_mut();
+            text.ensure_shaped(&mut self.font_system.borrow_mut(), layout);
+            if let Some(entry) = text.buffers.get(&layout).filter(|e| e.buffer.text() == value) {
+                return f(&BufferLines(&entry.buffer));
+            }
+        }
+        f(&OneLine(value.len()))
+    }
+
+    /// The caret index under the absolute point `at` in the field `node`:
+    /// where the field's text was last drawn, then the nearest character
+    /// edge on the line under the point. The end of the value before the
+    /// field has been drawn.
+    pub(crate) fn field_index_at(&self, node: &WgpuNode, at: (f32, f32)) -> usize {
+        let data = node.borrow();
+        let (value, edit, secure) = match &data.kind {
+            NodeKind::TextInput { value, edit, secure, .. } => (value, edit, *secure),
+            NodeKind::TextArea { value, edit, .. } => (value, edit, false),
+            _ => return 0,
+        };
+        let Some(origin) = edit.drawn_origin.get().filter(|_| !value.is_empty()) else {
+            return value.len();
+        };
+        let mut text = self.text.borrow_mut();
+        text.ensure_shaped(&mut self.font_system.borrow_mut(), data.layout);
+        let Some(entry) = text.buffers.get(&data.layout) else {
+            return value.len();
+        };
+        let shown = entry.buffer.hit(at.0 - origin.0, at.1 - origin.1);
+        if secure {
+            // The buffer holds one bullet per character of the value.
+            let chars = entry.buffer.text()[..shown].chars().count();
+            value.char_indices().nth(chars).map_or(value.len(), |(i, _)| i)
+        } else {
+            shown.min(value.len())
+        }
+    }
+
+    /// Change `node`'s caret and selection with `f` (a pointer press or
+    /// drag, a handle's `select_all`), redrawing when they moved.
+    pub(crate) fn update_selection(&self, node: &WgpuNode, f: impl FnOnce(&str, &mut EditState)) {
+        let mut data = node.borrow_mut();
+        if let NodeKind::TextInput { value, edit, .. } | NodeKind::TextArea { value, edit, .. } = &mut data.kind {
+            let before = (edit.anchor, edit.caret);
+            f(value, edit);
+            edit.clamp_to(value);
+            if (edit.anchor, edit.caret) != before {
+                crate::scheduler::request_redraw();
+            }
+        }
+    }
+}
+
+/// Where a field's caret and selection draw within its text buffer:
+/// `buffer` shows `value` (masked for a password, the placeholder when
+/// empty). Returns the caret's `[x, top, height]` and the selection's
+/// rectangles, in the buffer's coordinates.
+pub(crate) fn caret_and_selection(
+    buffer: &Buffer,
+    value: &str,
+    edit: &EditState,
+    secure: bool,
+) -> ([f32; 3], Vec<[f32; 4]>) {
+    if value.is_empty() {
+        // The placeholder is showing: the caret waits at its start.
+        let height = buffer.layout_runs().next().map_or(buffer.metrics().line_height, |r| r.line_height);
+        return ([0.0, 0.0, height], Vec::new());
+    }
+    // A password's buffer holds a bullet per character: map value bytes
+    // to buffer bytes through the character count.
+    let to_buffer = |i: usize| {
+        if secure {
+            let chars = value[..i.min(value.len())].chars().count();
+            buffer.text().char_indices().nth(chars).map_or(buffer.text().len(), |(b, _)| b)
+        } else {
+            i.min(buffer.text().len())
+        }
+    };
+    let caret = buffer.caret_at(to_buffer(edit.caret));
+    let range = edit.selection();
+    let selection = buffer.selection_rects(to_buffer(range.start)..to_buffer(range.end));
+    ([caret.x, caret.top, caret.height], selection)
+}
+
+/// What a field's `on_key_down` receives for a press: the key and its
+/// modifiers, and the field's selection in UTF-16 units. `None` when the
+/// field has no handler.
+pub(crate) fn field_key_event(
+    node: &WgpuNode,
+    event: &render_api::KeyEvent,
+    key_name: String,
+) -> Option<(runtime_shared::primitives::key::KeyDownHandler, runtime_shared::primitives::key::KeyEvent)> {
+    let data = node.borrow();
+    let (value, edit, handler) = match &data.kind {
+        NodeKind::TextInput { value, edit, on_key_down, .. } | NodeKind::TextArea { value, edit, on_key_down, .. } => {
+            (value, edit, on_key_down.clone()?)
+        }
+        _ => return None,
+    };
+    let range = edit.selection();
+    let ev = runtime_shared::primitives::key::KeyEvent {
+        key: key_name,
+        shift: event.modifiers.shift,
+        ctrl: event.modifiers.ctrl,
+        alt: event.modifiers.alt,
+        meta: event.modifiers.meta,
+        selection_start: crate::text_edit::utf16_offset(value, range.start),
+        selection_end: crate::text_edit::utf16_offset(value, range.end),
+    };
+    Some((handler, ev))
+}

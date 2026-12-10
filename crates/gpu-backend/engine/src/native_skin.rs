@@ -58,8 +58,19 @@ impl Painter for NativeSkin {
         false
     }
 
-    // Form widgets: the trait's defaults, the engine's standard widgets
-    // (`crate::widgets::standard`), drawn from the author's style.
+    // Form widgets: the engine's standard widgets
+    // (`crate::widgets::standard`), drawn from the author's style; the
+    // trait's defaults but for the text field, whose default is the
+    // deprecated `paint_text_input`.
+
+    fn paint_text_field<'a>(
+        &self,
+        paint: &crate::painter::TextFieldPaint<'a>,
+        rects: &mut Vec<RectInstance>,
+        texts: &mut Vec<StagedText<'a>>,
+    ) {
+        crate::widgets::standard::paint_text_field(paint, rects, texts);
+    }
 
     // On-screen keyboard — a desktop host has a physical keyboard, so
     // there are no rows to lay out and nothing to paint.

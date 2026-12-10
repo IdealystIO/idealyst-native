@@ -19,10 +19,14 @@ use runtime_shared::{Color, Length, StyleRules, Tokenized};
 use super::{rect_inst, rect_inst_rotated};
 use crate::node::TEXT_INPUT_CARET_WIDTH;
 use crate::pipeline::Instance as RectInstance;
+use crate::painter::TextFieldPaint;
 use crate::text::StagedText;
 
 /// The accent an untinted toggle's ON track and slider fill use.
 const ACCENT: [f32; 4] = [0.231, 0.443, 0.933, 1.0];
+/// A text field's selection: the accent, translucent so the selected
+/// text reads through it (the default `Painter::text_selection_color`).
+pub const SELECTION: [f32; 4] = [ACCENT[0], ACCENT[1], ACCENT[2], 0.3];
 /// A toggle's OFF track and a slider's empty track: a translucent gray
 /// that reads on light and dark surfaces alike.
 const TRACK: [f32; 4] = [0.5, 0.5, 0.52, 0.35];
@@ -78,6 +82,48 @@ pub fn text_input_defaults() -> StyleRules {
         padding_left: px(FIELD_PAD_H),
         padding_right: px(FIELD_PAD_H),
         ..Default::default()
+    }
+}
+
+/// A text input's or text area's contents (see [`TextFieldPaint`]): the
+/// selection highlight, the line or lines (the placeholder in a faded
+/// text color), and on a focused field the caret on its line. A single
+/// line sits centered in the content box, as a browser centers an
+/// `<input>`'s line; a text area's lines start at its top. The frame
+/// clips the text and the highlight, so a line running past the padding
+/// still stops at the field's edge.
+pub fn paint_text_field<'a>(paint: &TextFieldPaint<'a>, rects: &mut Vec<RectInstance>, texts: &mut Vec<StagedText<'a>>) {
+    let (fx, fy, fw, fh) = paint.frame;
+    let (cx, cy, cw, ch) = paint.content;
+    let line_h = paint.buffer.metrics().line_height;
+    let text_y = if paint.multiline { cy } else { cy + (ch - line_h) * 0.5 };
+    let text_x = cx + paint.text_offset_x;
+    let (left, right) = (cx.max(fx), (cx + cw).min(fx + fw));
+    for &[x, top, w, h] in &paint.selection {
+        let (l, r) = ((text_x + x).max(left), (text_x + x + w).min(right));
+        if r > l {
+            rects.push(rect_inst(l, text_y + top, r - l, h, paint.selection_color, [0.0; 4], [0.0; 4], 0.0));
+        }
+    }
+    let color = if paint.is_placeholder {
+        let c = paint.text_color;
+        [c[0], c[1], c[2], c[3] * PLACEHOLDER_ALPHA]
+    } else {
+        paint.text_color
+    };
+    texts.push(StagedText {
+        buffer: paint.buffer,
+        x: text_x,
+        y: text_y,
+        color,
+        clip: TextBounds { left: left as i32, top: fy as i32, right: right as i32, bottom: (fy + fh) as i32 },
+    });
+    if paint.draw_caret {
+        let [x, top, h] = paint.caret;
+        // An empty field's caret waits where typing starts, not after
+        // the placeholder.
+        let caret_x = if paint.is_placeholder { cx } else { text_x + x };
+        rects.push(rect_inst(caret_x, text_y + top, TEXT_INPUT_CARET_WIDTH, h, paint.text_color, [0.0; 4], [0.0; 4], 0.0));
     }
 }
 

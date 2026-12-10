@@ -33,7 +33,9 @@ struct Painted {
     lines: Vec<(f32, f32)>,
 }
 
-/// Records every text input and text area it's asked to paint.
+/// Records every text input and text area it's asked to paint. It overrides
+/// only the deprecated `paint_text_input`, so it also pins that a skin written
+/// against it still gets its fields through `paint_text_field`'s default.
 struct Recording {
     painted: Rc<RefCell<Vec<Painted>>>,
 }
@@ -69,7 +71,7 @@ impl Painter for Recording {
     ) {
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments, deprecated)]
     fn paint_text_input<'a>(
         &self,
         _x: f32,
@@ -255,7 +257,7 @@ fn regression_gpu_removed_text_align_keeps_alignment_on_an_input() {
 }
 
 /// A text area stayed at the start whatever its `text_align`. Each line aligns on
-/// its own, and the caret follows the first.
+/// its own, and the caret, at the value's end, follows the last.
 #[test]
 fn regression_gpu_text_area_ignored_text_align() {
     let inner = ROOM;
@@ -284,10 +286,10 @@ fn regression_gpu_text_area_ignored_text_align() {
                     _ => assert!(start.abs() < 1.0, "{align:?} starts at the padding, got {start}..{end}"),
                 }
             }
-            let first_line_end = area.lines[0].1;
+            let last_line_end = area.lines[1].1;
             assert!(
-                (area.caret_x_local - first_line_end).abs() < 1.0,
-                "{align:?}: the caret sits at the end of the first line {first_line_end}, got {}",
+                (area.caret_x_local - last_line_end).abs() < 1.0,
+                "{align:?}: the caret sits at the end of the last line {last_line_end}, got {}",
                 area.caret_x_local
             );
         },

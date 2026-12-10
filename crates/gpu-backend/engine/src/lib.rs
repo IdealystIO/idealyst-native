@@ -59,6 +59,8 @@ mod sticky;
 mod style_convert;
 pub mod text;
 pub mod text_draw;
+mod text_edit;
+mod text_field;
 pub mod time;
 mod virtualizer;
 pub mod widgets;
@@ -114,6 +116,7 @@ pub use node::{
 pub use node::{NodeData, NodeKind};
 pub use painter::{
     ButtonPressVisual, NavigatorHeaderAction, NavigatorHeaderChrome, NavigatorHeaderHit, Painter,
+    TextFieldPaint,
 };
 pub use renderer::{lay_out, paint_icon, target_format, Renderer};
 pub use scheduler::{install_redraw_hook, request_redraw};
