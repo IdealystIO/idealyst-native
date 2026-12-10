@@ -80,7 +80,7 @@ pub fn Footer() -> Element {
             }
             view(style = FooterCol()) {
                 text(style = FooterHead()) { "Built with idealyst" }
-                text(style = FooterText()) { "This site, from the framework's primitives." }
+                text(style = FooterText()) { "This site" }
                 link(external = "https://ui.idealyst.io") {
                     text(style = FooterText()) { "idea-ui, a design system built with idealyst ↗" }
                 }

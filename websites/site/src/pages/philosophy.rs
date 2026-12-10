@@ -12,8 +12,7 @@ struct Idea {
 }
 
 const INTRO: &str = "Idealyst exists so that an app can be written once and run on every \
-platform people use: phones, desktops, the web, and places without a browser or a window \
-system. It is open source, and it is built around a few ideas.";
+platform people use: phones, desktops, the web and the terminal. It is open source, and it is built around a few ideas.";
 
 const IDEAS: &[Idea] = &[
     Idea {
@@ -26,8 +25,7 @@ macOS, Windows, Linux, the web, the GPU and the terminal.",
         title: "One set of abstractions",
         body: "Views, text, input, gestures, style, layout, animation and navigation each mean \
 one thing. A backend maps them onto its platform: UIKit, Android views, AppKit, the DOM, GTK, \
-Win32, the GPU, a terminal. Where platforms differ, the backend absorbs the difference, so the \
-app reads the same on all of them and the result is native on each.",
+Win32, the GPU, a terminal. Where platforms differ, the backend handles it.",
     },
     Idea {
         title: "Native performance",
@@ -45,16 +43,14 @@ a browser, so what you learn on one platform carries to the others.",
     Idea {
         title: "Reactive underneath",
         body: "State lives in signals. A component runs once to build its part of the tree, and \
-when state changes, only the text, style or list that reads it is updated. That is what lets \
-one model of an app sit comfortably on very different toolkits.",
+when state changes, only the text, style or list that reads it is updated.",
     },
     Idea {
-        title: "Also: working with AI",
+        title: "Built for coding agents",
         body: "We build tools for coding agents as well as people. Every idealyst app carries a \
 catalog of its components and their props. The Robot can see and drive a running app on any \
 platform. Phase timers show where an update spends its time. The idealyst MCP servers expose \
-all of this, so an agent can learn the framework, build with it, test what it built, benchmark \
-it and improve it.",
+all of this, so an agent can learn the framework, build with it, and test what it built.",
     },
 ];
 

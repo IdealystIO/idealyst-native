@@ -6,7 +6,7 @@
 //! `crates/tools/cli/src/cmd/build.rs`) and the guides; a value marked
 //! "to confirm" has not been checked against a real release build.
 
-use idealyst::{component, derived, signal, ui, Element, Signal};
+use idealyst::{component, derived, memo, signal, ui, Element, Signal};
 
 use crate::styles::{
     BarFill, BarFillSize, Body, ChunkCard, ChunkHead, ChunkName, ChunkState, Card, Cards, ChunkRow, CodeLine, Command, PrimaryButton, Eyebrow, H1,
@@ -28,7 +28,7 @@ struct Platform {
     name: &'static str,
     lead: &'static str,
     cmd: &'static str,
-    facts: [Fact; 4],
+    facts: &'static [Fact],
     flow: [FlowStep; 4],
 }
 
@@ -39,7 +39,7 @@ const PLATFORMS: &[Platform] = &[
 in the browser, or be rendered first on a server or at build time and then take over in the \
 browser.",
         cmd: "idealyst build --web --release",
-        facts: [
+        facts: &[
             Fact { k: "Builds to", v: "A WebAssembly module, a small JS loader and index.html, content-hashed for long caching." },
             Fact { k: "Renders with", v: "The DOM, with styles as CSS classes." },
             Fact { k: "Delivered as", v: "A client app, server-rendered pages, static pages, or static HTML only." },
@@ -57,7 +57,7 @@ browser.",
         lead: "The app compiles to a native ARM binary and creates UIKit views directly. The CLI \
 generates and builds the Xcode project for you.",
         cmd: "idealyst dev --ios",
-        facts: [
+        facts: &[
             Fact { k: "Builds to", v: "A Rust library inside a CLI-generated Xcode project." },
             Fact { k: "Renders with", v: "UIKit views." },
             Fact { k: "Ships as", v: "An app uploaded to App Store Connect with idealyst publish." },
@@ -75,7 +75,7 @@ generates and builds the Xcode project for you.",
         lead: "The app compiles to a native library loaded by a thin Android shell, and creates \
 Android views directly.",
         cmd: "idealyst dev --android",
-        facts: [
+        facts: &[
             Fact { k: "Builds to", v: "A native library inside a signed APK the CLI builds." },
             Fact { k: "Renders with", v: "Android views." },
             Fact { k: "Ships as", v: "A signed APK." },
@@ -93,7 +93,7 @@ Android views directly.",
         lead: "A native AppKit app, with real windows, menus and toolbars, built from the same app \
 crate.",
         cmd: "idealyst dev --macos",
-        facts: [
+        facts: &[
             Fact { k: "Builds to", v: "A native macOS app bundle." },
             Fact { k: "Renders with", v: "AppKit views." },
             Fact { k: "Ships as", v: "The Mac App Store, or a notarized download, with idealyst publish." },
@@ -110,11 +110,10 @@ crate.",
         name: "Windows",
         lead: "A native Win32 app built from the same app crate.",
         cmd: "idealyst build --windows",
-        facts: [
+        facts: &[
             Fact { k: "Builds to", v: "A native Windows executable, for x64 or arm64." },
             Fact { k: "Renders with", v: "Win32 windows and controls." },
             Fact { k: "Ships as", v: "Packaging to confirm." },
-            Fact { k: "Extras", v: "Arm64 builds for components Windows loads into its own processes." },
         ],
         flow: [
             FlowStep { place: "Your code", what: "The same app crate." },
@@ -127,7 +126,7 @@ crate.",
         name: "Linux",
         lead: "A native GTK 4 app built from the same app crate.",
         cmd: "idealyst build --linux",
-        facts: [
+        facts: &[
             Fact { k: "Builds to", v: "A native Linux binary." },
             Fact { k: "Renders with", v: "GTK 4 widgets." },
             Fact { k: "Ships as", v: "Packaging to confirm." },
@@ -145,7 +144,7 @@ crate.",
         lead: "The GPU renderer draws every frame itself instead of using platform views. The same \
 app runs in a desktop window, on phones, or in a web canvas.",
         cmd: "idealyst dev --gpu",
-        facts: [
+        facts: &[
             Fact { k: "Builds to", v: "The app plus the wgpu renderer for the chosen host." },
             Fact { k: "Renders with", v: "Its own layout, text shaping and drawing on the GPU." },
             Fact { k: "Runs on", v: "Desktop windows, iOS, Android, and a web canvas." },
@@ -160,9 +159,9 @@ app runs in a desktop window, on phones, or in a web canvas.",
     },
     Platform {
         name: "Terminal",
-        lead: "The same app as a terminal UI: views become regions of character cells.",
+        lead: "The same app, drawn as text in a terminal.",
         cmd: "idealyst build --terminal",
-        facts: [
+        facts: &[
             Fact { k: "Builds to", v: "A native binary for the host." },
             Fact { k: "Renders with", v: "Character cells in the terminal." },
             Fact { k: "Input", v: "Keyboard and mouse from the terminal." },
@@ -180,7 +179,7 @@ app runs in a desktop window, on phones, or in a web canvas.",
         lead: "Not a screen, but part of the app: server functions and server-side rendering, \
 written in the same crate as the components that use them.",
         cmd: "idealyst build --serverless-lambda",
-        facts: [
+        facts: &[
             Fact { k: "Server functions", v: "A #[server] function is called from any platform and runs on your server." },
             Fact { k: "Rendering", v: "The SSR server renders pages per request (see Web)." },
             Fact { k: "Deploy", v: "Its own server binary, or AWS Lambda." },
@@ -322,9 +321,7 @@ code splitting.",
                     text(style = Eyebrow()) { "Platforms" }
                     text(style = H1()) { "How one app runs on each platform" }
                     text(style = Body()) {
-                        "The app is the same everywhere. What differs is how it is built, \
-                         delivered and run on each platform, and what each platform adds. \
-                         Pick one."
+                        "One app. Here's how each platform builds, ships and runs it."
                     }
                     view(style = Pills()) {
                         for (i, p) in PLATFORMS.iter().enumerate() {
@@ -367,6 +364,7 @@ fn Choice(
 #[component]
 fn PlatformDetail(#[prop(required)] plat: Signal<usize>) -> Element {
     let p = move || &PLATFORMS[plat.get()];
+    let facts_len = memo(move || p().facts.len());
     ui! {
         view(style = Section().tone(SectionTone::Panel)) {
             view(style = Inner()) {
@@ -380,10 +378,13 @@ fn PlatformDetail(#[prop(required)] plat: Signal<usize>) -> Element {
                     }
                     view(style = SplitCol()) {
                         view(style = Cards()) {
-                            for i in 0..4 {
+                            // As many cards as the chosen platform has facts. A row
+                            // can read once more after a switch before the range
+                            // shrinks, hence `get`.
+                            for i in 0..facts_len.get() {
                                 view(style = Card()) {
-                                    text(style = Label()) { move || p().facts[i].k.to_string() }
-                                    text(style = Body()) { move || p().facts[i].v.to_string() }
+                                    text(style = Label()) { move || p().facts.get(i).map_or("", |f| f.k).to_string() }
+                                    text(style = Body()) { move || p().facts.get(i).map_or("", |f| f.v).to_string() }
                                 }
                             }
                         }
@@ -471,8 +472,8 @@ fn CodeSplitting() -> Element {
                             "A web app ships as one WebAssembly module, so a heavy feature used \
                              in one corner would make every visitor download it. Mark the \
                              component #[component(lazy)] and its body is compiled into a \
-                             separate chunk, fetched the first time it mounts. Its props are \
-                             what crosses the split, so call sites don't change."
+                             separate chunk, fetched the first time it mounts. Call sites \
+                             don't change."
                         }
                         button(
                             label = move || if open.get() {

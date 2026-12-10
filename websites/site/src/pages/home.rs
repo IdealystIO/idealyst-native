@@ -8,7 +8,7 @@ use crate::routes::{GITHUB_URL, ISSUES_URL, PHILOSOPHY, PLATFORMS, RELEASES_URL}
 use crate::styles::{
     Body, BodyOn, Card, CardNum, Cards, CodeLine, CodePanel, 
     Eyebrow, EyebrowOn, H1, H1On, H2, H3, Inner, Label, LinkRow, LinkText, LinkTextOn, Pill,
-    PillActive, Pills, Section, SectionTone, Small, Split, SplitAlign, SplitCol, SplitColWeight, Strong,
+    PillActive, Pills, Section, SectionTone, Split, SplitAlign, SplitCol, SplitColWeight, Strong,
 };
 
 /// The counter's source as shown in the hero: `counter.rs` from its
@@ -40,8 +40,8 @@ const IDEAS: &[Idea] = &[
         num: "01",
         title: "One set of abstractions",
         body: "Views, text, input, style, layout, animation and navigation mean the same thing \
-on every platform. Each backend maps them onto its own toolkit, so the app does not branch on \
-where it runs.",
+on every platform. Each backend maps them onto its own toolkit, so the app never checks which \
+platform it's on.",
     },
     Idea {
         num: "02",
@@ -60,7 +60,7 @@ one platform and it carries to the rest.",
         num: "04",
         title: "Reactive underneath",
         body: "State lives in signals. A component builds once, and a change updates only the \
-parts of the UI that read it, on every backend alike.",
+parts of the UI that read it.",
     },
 ];
 
@@ -147,9 +147,8 @@ fn Hero() -> Element {
                         text(style = H1().on(H1On::Dark)) { "One app, every platform." }
                         text(style = Body().on(BodyOn::Dark)) {
                             "Write your app once, in Rust, and run it on iOS, Android, macOS, \
-                             Windows, Linux, the web, the GPU and the terminal. Native apps \
-                             compile to machine code and draw with the platform's own toolkit, \
-                             with no JavaScript runtime or embedded browser in between."
+                             Windows, Linux, the web, the GPU and the terminal. Native code \
+                             and native views: no JavaScript runtime, no embedded browser."
                         }
                         view(style = LinkRow()) {
                             link(route = &PHILOSOPHY, params = ()) {
@@ -198,12 +197,10 @@ fn NativeViews() -> Element {
             view(style = Inner()) {
                 view(style = Split()) {
                     view(style = SplitCol()) {
-                        text(style = H2()) { "Same result, built from each platform's own views" }
+                        text(style = H2()) { "Native views on every platform" }
                         text(style = Body()) {
-                            "Your layout, styles and behaviour come out the same on every \
-                             platform. Underneath, each backend builds them from the \
-                             platform's native views, which is where the performance comes \
-                             from. Pick a primitive to see what it is built from."
+                            "Each platform draws your UI with its own native views. Pick a \
+                             primitive to see what it becomes."
                         }
                         link(route = &PLATFORMS, params = ()) {
                             text(style = LinkText()) { "How each platform runs the app →" }
@@ -224,10 +221,6 @@ fn NativeViews() -> Element {
                                     }
                                 }
                             }
-                        }
-                        text(style = Small()) {
-                            "The view names are a summary; each backend's docs list exactly \
-                             what it builds."
                         }
                     }
                 }
@@ -306,8 +299,7 @@ fn TryIt() -> Element {
                         text(style = H2()) { "Open source" }
                         text(style = Body()) {
                             "idealyst is free to use and change, under the MIT or Apache-2.0 \
-                             license. Releases are listed in the changelog, and questions and \
-                             bugs go to the issue tracker."
+                             license."
                         }
                         view(style = LinkRow()) {
                             link(external = GITHUB_URL) {
