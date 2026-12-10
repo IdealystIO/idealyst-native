@@ -4,7 +4,7 @@
 //! same tree reads at phone and desktop widths.
 
 use idealyst::stylesheet;
-use idealyst::{AlignItems, AlignSelf, Color, FlexDirection, FlexWrap, FontWeight, JustifyContent, Length};
+use idealyst::{AlignItems, AlignSelf, Color, Cursor, Position, FlexDirection, FlexWrap, FontWeight, JustifyContent, Length};
 
 const INK: &str = "#16171B";
 const DARK: &str = "#0E0F12";
@@ -17,7 +17,7 @@ const SUBTLE: &str = "#6E6F69";
 const ON_DARK: &str = "#F4F4F0";
 const ON_DARK_MUTED: &str = "#B9BAB4";
 const CODE_BG: &str = "#17181C";
-const CODE_INK: &str = "#D8D9D3";
+pub const CODE_INK: &str = "#D8D9D3";
 pub const ACCENT: &str = "#EFDD74";
 const OLIVE: &str = "#6B5D0F";
 const MONO: &str = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
@@ -522,31 +522,32 @@ stylesheet! {
     }
 }
 
-// The strip under a code sample that holds its copy button, at the right.
+// A bare, outlined icon button floating over a code sample's bottom
+// right corner.
 stylesheet! {
-    pub CodeFooter<()> {
+    pub CopyButton<()> {
         base(_t) {
-            flex_direction: FlexDirection::Row,
-            justify_content: JustifyContent::FlexEnd,
-            padding_horizontal: 12.0,
-            padding_bottom: 12.0,
+            position: Position::Absolute,
+            // Clear of the horizontal scrollbar under the last line.
+            right: 12.0,
+            bottom: 20.0,
+            width: 32.0,
+            height: 32.0,
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            border_radius: 8.0,
+            border_width: 1.0,
+            border_color: c("#4A4B50"),
+            cursor: Cursor::Pointer,
         }
     }
 }
 
 stylesheet! {
-    pub CopyButton<()> {
+    pub CopyGlyph<()> {
         base(_t) {
-            padding_vertical: 6.0,
-            padding_horizontal: 12.0,
-            min_height: 32.0,
-            border_radius: 8.0,
-            border_width: 1.0,
-            border_color: c("#3A3B40"),
-            background: c("#24252A"),
-            color: c(ON_DARK),
-            font_size: 13.0,
-            font_weight: FontWeight::SemiBold,
+            width: 16.0,
+            height: 16.0,
         }
     }
 }
@@ -560,6 +561,8 @@ stylesheet! {
             border_color: c("#2A2B30"),
             background: c(CODE_BG),
             overflow: idealyst::Overflow::Hidden,
+            // The copy button positions against the frame.
+            position: Position::Relative,
         }
     }
 }

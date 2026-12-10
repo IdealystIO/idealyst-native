@@ -2,9 +2,13 @@
 //! SDK (one `<pre>` with colored runs on the web, one native text node
 //! elsewhere).
 
-use idealyst::{after_ms_scoped, component, on_defer, signal, spawn_then, ui, Color, Element, IntoElement};
+use icons_lucide::{CHECK, COPY};
+use idealyst::{
+    after_ms_scoped, component, icon, on_defer, pressable, signal, spawn_then, ui, Color, Element,
+    IntoElement,
+};
 
-use crate::styles::{CodeFooter, CodeFrame, CodeText, CopyButton as CopyButtonStyle};
+use crate::styles::{CodeFrame, CodeText, CopyButton as CopyButtonStyle, CopyGlyph, ACCENT, CODE_INK};
 
 /// Colors for each kind of token, tuned for the dark code panel.
 mod palette {
@@ -157,15 +161,14 @@ pub fn CodeSample(
                 { block }
             }
             if copyable {
-                view(style = CodeFooter()) {
-                    CopyButton(source = source)
-                }
+                CopyButton(source = source)
             }
         }
     }
 }
 
-/// Copies `source` to the clipboard and says so for a moment.
+/// A bare, outlined icon button floating at the sample's bottom right.
+/// Copies `source` to the clipboard and shows a check for a moment.
 #[component]
 fn CopyButton(#[prop(static)] source: &'static str) -> Element {
     let copied = signal(false);
@@ -177,20 +180,24 @@ fn CopyButton(#[prop(static)] source: &'static str) -> Element {
             after_ms_scoped(COPIED_MS, move || copied.set(false));
         }
     });
-    let label = move || if copied.get() { "Copied".to_string() } else { "Copy".to_string() };
-    ui! {
-        button(
-            label = label,
-            on_click = move || {
-                spawn_then(clipboard::set_text(source), move |result| {
-                    if result.is_ok() {
-                        copied.set(true);
-                    }
-                });
-            },
-            style = CopyButtonStyle(),
-        )
-    }
+    let glyph = ui! {
+        if copied.get() {
+            { icon(CHECK).color(|| Color(ACCENT.into())).with_style(CopyGlyph()) }
+        } else {
+            { icon(COPY).color(|| Color(CODE_INK.into())).with_style(CopyGlyph()) }
+        }
+    };
+    let button: Element = pressable(vec![glyph], move || {
+        spawn_then(clipboard::set_text(source), move |result| {
+            if result.is_ok() {
+                copied.set(true);
+            }
+        });
+    })
+    .a11y_label("Copy")
+    .with_style(CopyButtonStyle())
+    .into_element();
+    button
 }
 
 /// How long the button says "Copied".

@@ -21,6 +21,8 @@ idealyst = { workspace = true }
 codeblock = { workspace = true }
 # The copy button on code samples.
 clipboard = { workspace = true }
+# The copy and check glyphs on that button.
+icons-lucide = { workspace = true }
 dev-server = { workspace = true, optional = true }
 
 [package.metadata.idealyst.app]
