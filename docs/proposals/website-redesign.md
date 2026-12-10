@@ -110,9 +110,9 @@ Draft 3, after Nicho's notes on 2026-12-10:
 
 The home page opens with the headline and the first paragraph, and
 `/philosophy` holds the whole text. The philosophy board on the design canvas
-lays it out as a page, with three headline options (§10 Q1).
+lays it out as a page. Nicho chose the headline on 2026-12-10.
 
-> **Write your app once. Run it everywhere.**
+> **One app, every platform.**
 >
 > Idealyst exists so that an app can be written once and run on every
 > platform people use: phones, desktops, the web, and places without a browser
@@ -510,11 +510,9 @@ have a home.
 
 Each has a recommendation; the answer decides the work.
 
-1. **The philosophy text (§2, draft 3).** Does draft 3 say it? Which
-   headline: "Write your app once. Run it everywhere.", "One app, every
-   platform." or "Build once, for everywhere."? (The philosophy board has a
-   Tweaks switch for the three.) *Recommendation:* the first: it is plain and
-   says the whole idea. Then you edit the body until it sounds like you.
+1. **The philosophy text (§2, draft 3).** The headline is decided: "One
+   app, every platform." (Nicho, 2026-12-10). Still open: does the body say
+   it? *Recommendation:* you edit the body until it sounds like you.
 
 2. **The brand.** Today's site uses the lightbulb logo, Inter, and a yellow
    (`#EFDD74`) on the app icon. Is that the brand? If so: what are the primary
