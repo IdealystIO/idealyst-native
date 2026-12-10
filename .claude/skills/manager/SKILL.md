@@ -61,7 +61,7 @@ When Nicho believes something is running, check before agreeing.
     every other project's bot. Group them by reporting project, and
     note which have a `FRAMEWORK-WORKAROUND(#N)` waiting in that
     project's code.
-  - **Internal Bugs (#20)**: yours and Nicho's.
+  - **Internal Bugs (#47)**: yours and Nicho's.
 - **The tree:** `git status --short` (whose uncommitted work is it),
   `git log origin/master..master` (unpushed), recent commits.
 - **Releases:** `git log --oneline --grep='chore(release)'`. Know what
