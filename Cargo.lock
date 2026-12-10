@@ -1395,7 +1395,7 @@ dependencies = [
 
 [[package]]
 name = "backend-android-mobile"
-version = "14.1.0"
+version = "14.2.0"
 dependencies = [
  "android_logger",
  "backend-android-core",
@@ -1431,7 +1431,7 @@ dependencies = [
 
 [[package]]
 name = "backend-apple-core"
-version = "9.2.0"
+version = "9.3.0"
 dependencies = [
  "backend-image-source",
  "block2 0.5.1",
@@ -1491,7 +1491,7 @@ dependencies = [
 
 [[package]]
 name = "backend-ios-mobile"
-version = "15.1.0"
+version = "15.2.0"
 dependencies = [
  "backend-apple-core",
  "backend-image-source",
@@ -1558,7 +1558,7 @@ dependencies = [
 
 [[package]]
 name = "backend-macos"
-version = "15.1.0"
+version = "15.2.0"
 dependencies = [
  "backend-apple-core",
  "backend-image-source",
@@ -1636,7 +1636,7 @@ dependencies = [
 
 [[package]]
 name = "backend-web"
-version = "15.1.0"
+version = "15.2.0"
 dependencies = [
  "css",
  "dev-client",
@@ -1978,7 +1978,7 @@ dependencies = [
 
 [[package]]
 name = "build-ios"
-version = "5.1.0"
+version = "5.2.0"
 dependencies = [
  "anyhow",
  "semver",
@@ -1992,7 +1992,7 @@ dependencies = [
 
 [[package]]
 name = "build-linux"
-version = "5.0.0"
+version = "5.0.1"
 dependencies = [
  "anyhow",
  "build-ios",
@@ -2002,7 +2002,7 @@ dependencies = [
 
 [[package]]
 name = "build-macos"
-version = "5.0.0"
+version = "5.0.1"
 dependencies = [
  "anyhow",
  "build-ios",
@@ -2090,7 +2090,7 @@ dependencies = [
 
 [[package]]
 name = "build-terminal"
-version = "5.0.0"
+version = "5.0.1"
 dependencies = [
  "anyhow",
  "build-ios",
@@ -2099,7 +2099,7 @@ dependencies = [
 
 [[package]]
 name = "build-web"
-version = "11.0.0"
+version = "11.1.0"
 dependencies = [
  "anyhow",
  "brotli 7.0.0",
@@ -2123,7 +2123,7 @@ dependencies = [
 
 [[package]]
 name = "build-windows"
-version = "6.0.0"
+version = "6.0.1"
 dependencies = [
  "anyhow",
  "build-ios",
@@ -5966,7 +5966,7 @@ dependencies = [
 
 [[package]]
 name = "host-mock"
-version = "12.1.0"
+version = "12.2.0"
 dependencies = [
  "runtime-scene",
  "runtime-shared",
@@ -6071,7 +6071,7 @@ dependencies = [
 
 [[package]]
 name = "host-winit"
-version = "16.2.0"
+version = "16.3.0"
 dependencies = [
  "clipboard",
  "host-wgpu-accesskit",
@@ -6652,7 +6652,7 @@ dependencies = [
 
 [[package]]
 name = "idealyst"
-version = "14.0.0"
+version = "14.1.0"
 dependencies = [
  "backend-web",
  "dev-client",
@@ -6676,7 +6676,7 @@ dependencies = [
 
 [[package]]
 name = "idealyst-cli"
-version = "3.6.0"
+version = "3.6.1"
 dependencies = [
  "anyhow",
  "backend-roku-transpile",
@@ -6763,7 +6763,7 @@ dependencies = [
 
 [[package]]
 name = "idealyst-macros"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -7897,7 +7897,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-catalog"
-version = "2.14.1"
+version = "2.15.0"
 dependencies = [
  "catalog-scan",
  "inventory",
@@ -10775,7 +10775,7 @@ dependencies = [
 
 [[package]]
 name = "render-api"
-version = "10.1.0"
+version = "10.2.0"
 dependencies = [
  "runtime-shared",
  "runtime-tls",
@@ -10783,7 +10783,7 @@ dependencies = [
 
 [[package]]
 name = "render-text"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "fontdb 0.23.0",
  "harfrust",
@@ -10795,7 +10795,7 @@ dependencies = [
 
 [[package]]
 name = "render-wgpu"
-version = "16.1.0"
+version = "16.2.0"
 dependencies = [
  "backend-image-source",
  "bytemuck",
@@ -11222,7 +11222,7 @@ dependencies = [
 
 [[package]]
 name = "runtime-shared"
-version = "8.4.0"
+version = "8.5.0"
 dependencies = [
  "base64",
  "bitflags 2.11.1",
@@ -11258,7 +11258,7 @@ version = "0.1.1"
 
 [[package]]
 name = "runtime-vocabulary"
-version = "13.1.0"
+version = "13.2.0"
 dependencies = [
  "dev-hot",
  "host-mock",
@@ -12600,7 +12600,7 @@ dependencies = [
 
 [[package]]
 name = "stack-navigator"
-version = "15.0.0"
+version = "15.1.0"
 dependencies = [
  "android-navigator-helpers",
  "backend-android-mobile",
@@ -12904,7 +12904,7 @@ dependencies = [
 
 [[package]]
 name = "swap-navigator"
-version = "12.0.0"
+version = "12.1.0"
 dependencies = [
  "backend-ssr",
  "host-mock",

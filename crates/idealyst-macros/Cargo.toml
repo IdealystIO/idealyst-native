@@ -7,7 +7,7 @@
 # boot is plain library functions in `idealyst::boot`.
 [package]
 name = "idealyst-macros"
-version = "2.0.0"
+version = "2.1.0"
 edition.workspace = true
 license.workspace = true
 description = "Entry-point macro for idealyst apps"

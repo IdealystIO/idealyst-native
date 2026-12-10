@@ -1,6 +1,6 @@
 [package]
 name = "render-text"
-version = "0.2.0"
+version = "0.3.0"
 edition.workspace = true
 license.workspace = true
 description = "Text shaping, line layout and glyph rasterizing for the GPU backend"
