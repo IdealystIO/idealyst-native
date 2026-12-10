@@ -33,7 +33,7 @@ use crate::engine::{Engine, NativeEditor};
 use crate::markdown::{TextStyle, CODE_BLOCK_TINT_ALPHA, CODE_SCALE, CODE_TINT_ALPHA, HEADING_SCALE, LINK_COLOR, MUTED_ALPHA, QUOTE_ALPHA};
 
 web_glue::import! {
-    fn js_rte_mount(el: u32, on_change: u32, on_select: u32, on_press: u32, on_key: u32, on_copy: u32, on_history: u32, on_html: u32, on_focus: u32, pp: usize, pl: usize, min_rows: u32, max_rows: u32) = "(el, onChange, onSelect, onPress, onKey, onCopy, onHistory, onHtml, onFocus, pp, pl, minRows, maxRows) => {
+    fn js_rte_mount(el: u32, on_change: u32, on_select: u32, on_press: u32, on_key: u32, on_copy: u32, on_history: u32, on_html: u32, on_focus: u32, pp: usize, pl: usize, lp: usize, ll: usize, min_rows: u32, max_rows: u32) = "(el, onChange, onSelect, onPress, onKey, onCopy, onHistory, onHtml, onFocus, pp, pl, lp, ll, minRows, maxRows) => {
         const e = G.get(el);
         const cb = { change: G.get(onChange), select: G.get(onSelect), press: G.get(onPress), key: G.get(onKey), copy: G.get(onCopy), history: G.get(onHistory), html: onHtml ? G.get(onHtml) : null, focus: G.get(onFocus) };
         e.contentEditable = 'true';
@@ -42,6 +42,7 @@ web_glue::import! {
         e.dataset.rte = '';
         const placeholder = pl ? G.str(pp, pl) : '';
         if (placeholder) { e.dataset.placeholder = placeholder; e.setAttribute('aria-placeholder', placeholder); }
+        if (ll) e.setAttribute('aria-label', G.str(lp, ll));
         e.style.whiteSpace = 'pre-wrap';
         e.style.overflowWrap = 'break-word';
         e.style.outline = 'none';
@@ -618,6 +619,8 @@ pub(crate) fn mount(
     };
     let placeholder = prim.placeholder.clone().unwrap_or_default();
     let (pp, pl) = str_abi(&placeholder);
+    let label = prim.a11y_label.clone().unwrap_or_default();
+    let (lp, ll) = str_abi(&label);
     unsafe {
         js_rte_mount(
             el(&node),
@@ -631,6 +634,8 @@ pub(crate) fn mount(
             on_focus.raw(),
             pp,
             pl,
+            lp,
+            ll,
             prim.min_rows.unwrap_or(0),
             prim.max_rows.unwrap_or(0),
         )

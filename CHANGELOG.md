@@ -1710,6 +1710,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **A rich text editor can carry an accessible name** (`rich-text` minor, `host-mock` patch).
+  `rich_text_editor(value, on_change).a11y_label("Notes")` names the editor for screen readers
+  and robot lookups: `aria-label` on web, the text view's accessibility label on iOS, Android,
+  macOS and Linux. It had none on any backend. host-mock now keeps a text area's
+  accessibility bag, so `Harness::a11y_by_label` finds one.
+
 - **A virtualized Table draws its rows as cards on a phone by itself** (`idea-ui` minor).
   `Table(cards_below = Some(Breakpoint::Sm), virtualized = Some(rows))` draws `TableCards`
   under that width and the grid from there up, from the same columns (placed by their

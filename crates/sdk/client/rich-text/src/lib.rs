@@ -158,6 +158,7 @@ pub struct RichTextEditorPrim {
     pub(crate) on_selection_change: Option<Rc<dyn Fn(Range<usize>)>>,
     pub(crate) on_object_press: Option<Rc<dyn Fn(Range<usize>)>>,
     pub(crate) placeholder: Option<String>,
+    pub(crate) a11y_label: Option<String>,
     pub(crate) min_rows: Option<u32>,
     pub(crate) style: RefCell<Option<StyleProp>>,
     pub(crate) ref_fill: RefCell<Option<Box<dyn FnOnce(TextAreaHandle)>>>,
@@ -180,6 +181,7 @@ pub struct RichTextEditorBuilder {
     on_selection_change: Option<Rc<dyn Fn(Range<usize>)>>,
     on_object_press: Option<Rc<dyn Fn(Range<usize>)>>,
     placeholder: Option<String>,
+    a11y_label: Option<String>,
     min_rows: Option<u32>,
     style: Option<StyleProp>,
     ref_fill: Option<Box<dyn FnOnce(TextAreaHandle)>>,
@@ -204,6 +206,7 @@ pub fn rich_text_editor(value: Signal<String>, on_change: impl Fn(String) + 'sta
         on_selection_change: None,
         on_object_press: None,
         placeholder: None,
+        a11y_label: None,
         min_rows: None,
         style: None,
         ref_fill: None,
@@ -255,6 +258,15 @@ impl RichTextEditorBuilder {
 
     pub fn placeholder(mut self, text: impl Into<String>) -> Self {
         self.placeholder = Some(text.into());
+        self
+    }
+
+    /// The editor's accessible name: what a screen reader announces on
+    /// focus and what a robot finds it by. An editor has no visible label
+    /// of its own, so a form gives it the label beside it ("Notes").
+    /// `aria-label` on web; the text view's accessibility label natively.
+    pub fn a11y_label(mut self, label: impl Into<String>) -> Self {
+        self.a11y_label = Some(label.into());
         self
     }
 
@@ -361,6 +373,7 @@ impl IntoElement for RichTextEditorBuilder {
                 on_selection_change: self.on_selection_change,
                 on_object_press: self.on_object_press,
                 placeholder: self.placeholder,
+                a11y_label: self.a11y_label,
                 min_rows: self.min_rows,
                 style: RefCell::new(self.style),
                 ref_fill: RefCell::new(self.ref_fill),
@@ -576,7 +589,7 @@ where
         prim.max_rows,
         on_native_change,
         Some(editor_keys(prim.on_key_down.clone(), Rc::downgrade(&engine))),
-        &AccessibilityProps::default(),
+        &AccessibilityProps { label: prim.a11y_label.clone(), ..Default::default() },
     );
     let handle = backend.borrow().make_text_area_handle(&node);
     {

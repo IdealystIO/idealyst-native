@@ -133,3 +133,14 @@ fn regression_the_editor_counts_as_a_text_entry_while_focused() {
     h.flush();
     assert!(!runtime_shared::focus::text_entry_focused());
 }
+
+/// The editor had no accessible name on any backend: a screen reader read
+/// an anonymous text box and a robot could not find it by label. The name
+/// reaches the text view the native backends mount.
+#[test]
+fn regression_rich_text_editor_carries_its_accessible_name() {
+    let h = Harness::with_registry(|r| rich_text::register(r));
+    let src = h.world.enter(|| signal(String::new()));
+    let _named = h.mount(rich_text_editor(src, move |v| src.set(v)).a11y_label("Notes").into_element());
+    assert!(h.a11y_by_label("Notes").is_some(), "the text view is named");
+}

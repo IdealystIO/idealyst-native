@@ -1342,7 +1342,7 @@ impl caps::TextInputOps for HostMock {
         max_rows: Option<u32>,
         on_change: Rc<dyn Fn(String)>,
         on_key_down: Option<primitives::key::KeyDownHandler>,
-        _a11y: &AccessibilityProps,
+        a11y: &AccessibilityProps,
     ) -> Node {
         self.s.text_input_changes.borrow_mut().push(on_change);
         self.s.key_down_handlers.borrow_mut().push(on_key_down);
@@ -1354,6 +1354,9 @@ impl caps::TextInputOps for HostMock {
         // the create line is the only place they are observable.
         let on_change_model = self.s.text_input_changes.borrow().last().cloned().expect("pushed above");
         let node = self.mint(format!("text_area wrap={wrap} min_rows={min_rows:?} max_rows={max_rows:?}"));
+        // Kept like every other kind's bag, so `a11y_by_label` finds a
+        // text area by its accessible name.
+        self.s.a11y.borrow_mut().insert(node, (a11y.clone(), None));
         let end = initial_value.encode_utf16().count();
         TEXT_AREAS.with(|m| {
             m.borrow_mut().insert(
