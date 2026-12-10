@@ -4,6 +4,9 @@ pub mod counter;
 pub mod home;
 pub mod philosophy;
 pub mod platforms;
+// Shown on the Server tab; compiled here only to prove it builds.
+#[cfg(test)]
+mod server_sample;
 
 use idealyst::{set_page_metadata, PageMetadata};
 

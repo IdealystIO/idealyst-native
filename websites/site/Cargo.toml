@@ -25,6 +25,15 @@ clipboard = { workspace = true }
 icons-lucide = { workspace = true }
 dev-server = { workspace = true, optional = true }
 
+[dev-dependencies]
+# Compiles the Server tab's code sample (src/pages/server_sample.rs).
+server = { workspace = true }
+
+# The sample's #[server] checks a `server` feature, which only a real
+# app's server build turns on.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("server"))'] }
+
 [package.metadata.idealyst.app]
 name      = "idealyst"
 bundle_id = "io.idealyst.site"

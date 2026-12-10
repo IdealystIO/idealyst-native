@@ -8,6 +8,7 @@
 
 use idealyst::{component, derived, memo, signal, ui, Element, Signal};
 
+use crate::code::CodeSample;
 use crate::styles::{
     BarFill, BarFillSize, Body, ChunkCard, ChunkHead, ChunkName, ChunkState, Card, Cards, ChunkRow, CodeLine, Command, PrimaryButton, Eyebrow, H1,
     H2, H3, Inner, Label, Note, Pill, PillActive, Pills, Section, SectionTone, Small, Split,
@@ -113,13 +114,14 @@ crate.",
         facts: &[
             Fact { k: "Builds to", v: "A native Windows executable, for x64 or arm64." },
             Fact { k: "Renders with", v: "Win32 windows and controls." },
-            Fact { k: "Ships as", v: "Packaging to confirm." },
+            Fact { k: "Ships as", v: "A standalone .exe. No installer or code signing step yet." },
+            Fact { k: "Arm PCs", v: "Build with --arch arm64. Anything Windows loads into its own processes, like a virtual camera, must match the PC's CPU." },
         ],
         flow: [
             FlowStep { place: "Your code", what: "The same app crate." },
             FlowStep { place: "Build", what: "Compiled for x64 or arm64 Windows." },
             FlowStep { place: "Desktop", what: "A native app that creates and updates Win32 windows." },
-            FlowStep { place: "Ship", what: "Packaging to confirm." },
+            FlowStep { place: "Ship", what: "Copy the .exe. There is no installer step yet." },
         ],
     },
     Platform {
@@ -129,14 +131,14 @@ crate.",
         facts: &[
             Fact { k: "Builds to", v: "A native Linux binary." },
             Fact { k: "Renders with", v: "GTK 4 widgets." },
-            Fact { k: "Ships as", v: "Packaging to confirm." },
+            Fact { k: "Ships as", v: "A binary that needs GTK 4 on the machine. No .deb, Flatpak or AppImage step yet." },
             Fact { k: "Extras", v: "The same Robot and tests as every other target." },
         ],
         flow: [
             FlowStep { place: "Your code", what: "The same app crate." },
             FlowStep { place: "Build", what: "Compiled for the host Linux target." },
             FlowStep { place: "Desktop", what: "A native app that creates and updates GTK widgets." },
-            FlowStep { place: "Ship", what: "Packaging to confirm." },
+            FlowStep { place: "Ship", what: "Copy the binary to a machine with GTK 4." },
         ],
     },
     Platform {
@@ -177,19 +179,19 @@ app runs in a desktop window, on phones, or in a web canvas.",
     Platform {
         name: "Server",
         lead: "Not a screen, but part of the app: server functions and server-side rendering, \
-written in the same crate as the components that use them.",
-        cmd: "idealyst build --serverless-lambda",
+written in Rust beside the components that use them.",
+        cmd: "cargo build --release --bin server --features server",
         facts: &[
-            Fact { k: "Server functions", v: "A #[server] function is called from any platform and runs on your server." },
+            Fact { k: "Server functions", v: "An async fn marked #[server]. The server keeps its body; every client calls it over HTTP with the same signature." },
+            Fact { k: "Runs in", v: "Your own server binary, as an axum router next to your other routes. Or AWS Lambda." },
+            Fact { k: "Streams", v: "#[subscription] and #[channel] over WebSocket, #[sse] over plain HTTP." },
             Fact { k: "Rendering", v: "The SSR server renders pages per request (see Web)." },
-            Fact { k: "Deploy", v: "Its own server binary, or AWS Lambda." },
-            Fact { k: "Dev", v: "idealyst dev runs the server and the app together." },
         ],
         flow: [
-            FlowStep { place: "Your code", what: "#[server] functions next to the components that call them." },
-            FlowStep { place: "Build", what: "A server binary, or a Lambda bootstrap." },
-            FlowStep { place: "Run", what: "Typed calls from every client platform." },
-            FlowStep { place: "Dev", what: "Served alongside the app while you work." },
+            FlowStep { place: "Your code", what: "#[server] functions beside the components that call them." },
+            FlowStep { place: "Build", what: "Your server binary, or a Lambda bootstrap." },
+            FlowStep { place: "Run", what: "Every client platform calls it with typed stubs." },
+            FlowStep { place: "Dev", what: "idealyst dev rebuilds and restarts it when you save." },
         ],
     },
 ];
@@ -336,6 +338,9 @@ code splitting.",
                 CodeSplitting()
                 WebExtras()
             }
+            if PLATFORMS[plat.get()].name == "Server" {
+                ServerFunctions()
+            }
         }
     }
 }
@@ -396,6 +401,60 @@ fn PlatformDetail(#[prop(required)] plat: Signal<usize>) -> Element {
                         view(style = Card()) {
                             text(style = Eyebrow()) { move || p().flow[i].place.to_string() }
                             text(style = Body()) { move || p().flow[i].what.to_string() }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A server function and the component that calls it: the text of
+/// `server_sample.rs`, which the tests compile, so the sample is real code.
+const SERVER_SAMPLE: &str = include_str!("server_sample.rs");
+
+/// One place a server function can run.
+struct Host {
+    name: &'static str,
+    what: &'static str,
+}
+
+const HOSTS: [Host; 3] = [
+    Host {
+        name: "Your own server",
+        what: "server::router() is an axum router. Serve it on its own, or mount it in your \
+binary beside your own routes and static files.",
+    },
+    Host {
+        name: "AWS Lambda",
+        what: "idealyst build --serverless-lambda wraps the same functions in a Lambda \
+bootstrap. Nothing in the app is tied to it.",
+    },
+    Host {
+        name: "While you work",
+        what: "idealyst dev builds your server binary, serves the app from it, and restarts \
+it when you save.",
+    },
+];
+
+#[component]
+fn ServerFunctions() -> Element {
+    ui! {
+        view(style = Section()) {
+            view(style = Inner()) {
+                text(style = H2()) { "Server functions in a component" }
+                text(style = Body()) {
+                    "Write the backend as async functions beside the components that call \
+                     them. Calls are typed end to end: change a signature and every caller \
+                     stops compiling, on every platform."
+                }
+                CodeSample(source = SERVER_SAMPLE)
+                text(style = H3()) { "Where they run" }
+                view(style = Cards()) {
+                    for h in HOSTS.iter() {
+                        view(style = Card()) {
+                            text(style = Eyebrow()) { h.name }
+                            text(style = Body()) { h.what }
                         }
                     }
                 }
