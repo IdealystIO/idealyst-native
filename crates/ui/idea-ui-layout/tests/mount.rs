@@ -7,7 +7,7 @@ use std::rc::Rc;
 use host_mock::Harness;
 use idea_ui::{install_idea_theme, light_theme, Typography};
 use idea_ui_layout::{
-    Action, ActionMenu, Blank, InspectorPhone, ListPhase, ListStates, Page, PageFrame, PageHeader, PageVariant,
+    Action, ActionMenu, Blank, HeaderWayBack, InspectorPhone, ListPhase, ListStates, Page, PageFrame, PageHeader, PageVariant,
     PinnedPane, SplitMode, SplitView,
 };
 use runtime_core::{signal, ui, viewport_size, Element, IconData, Ref, ScrollViewHandle, Signal, ViewportSize};
@@ -241,6 +241,41 @@ fn an_action_menu_with_no_entries_draws_no_trigger() {
     let m = mount_at(DESKTOP, || ui! { ActionMenu(actions = Vec::<Action>::new()) });
     let log = m.log();
     assert!(!log.contains("pressable"), "{log}");
+}
+
+fn way_back() -> Element {
+    ui! { HeaderWayBack(crumbs = vec![idea_ui::Crumb::linked("Projects", noop())], on_back = Some(noop())) }
+}
+
+/// ade #980: a phone-width window off iOS and Android drew the trail
+/// folded into "…", two presses to go back. It draws the back arrow, one
+/// press that pops; from 640 up the trail, its crumbs named. Crossing 640
+/// swaps them.
+#[test]
+fn regression_980_a_phone_width_way_back_is_one_press_on_the_arrow() {
+    let popped = Rc::new(Cell::new(0));
+    let m = mount_at(PHONE, || {
+        let popped = popped.clone();
+        ui! {
+            HeaderWayBack(
+                crumbs = vec![idea_ui::Crumb::linked("Projects", noop())],
+                on_back = Some(Rc::new(move || popped.set(popped.get() + 1)) as Rc<dyn Fn()>),
+            )
+        }
+    });
+    let phone = m.log();
+    assert!(!phone.contains("\"Projects\""), "no trail at phone width:\n{phone}");
+    assert_eq!(m.h.shared.press_by_node.borrow().len(), 1, "the arrow alone:\n{phone}");
+    (m.h.press_handler(0))();
+    assert_eq!(popped.get(), 1, "one press pops");
+
+    let wide = mount_at(DESKTOP, way_back).log();
+    assert!(wide.contains("\"Projects\""), "the trail names its crumbs from 640 up:\n{wide}");
+
+    m.h.world.enter(|| viewport_size().set(ViewportSize::new(DESKTOP, 800.0)));
+    m.h.flush();
+    let crossed = m.log();
+    assert!(crossed.contains("\"Projects\""), "widening swaps the arrow for the trail:\n{crossed}");
 }
 
 fn page(variant: PageVariant) -> Element {

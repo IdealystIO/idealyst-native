@@ -36,7 +36,8 @@
 //! # The header and the toolbar
 //!
 //! - [`PageHeader`] — the title row, as slots a screen fills: the way
-//!   back (a trail on the web, an arrow on iOS and Android), the title,
+//!   back (a trail on a wide web or desktop window, an arrow on iOS,
+//!   Android and any phone width), the title,
 //!   the record's menu, a status, and the verbs.
 //! - [`Toolbar`] — the row under it: `start` for [`ToolbarTabs`], `end`
 //!   for [`ToolbarSearch`] and [`ToolbarButton`]s. The controls wrap

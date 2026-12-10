@@ -454,8 +454,9 @@ action sheet. Give the primary an `icon` or it keeps its label on a phone.
 
 **The way back.** The `nav` slot takes any element. The kit's own is
 `HeaderWayBack`: hand it both the ancestors and a pop, and it draws a
-linked trail on the web and the desktop and a back arrow on iOS and
-Android.
+back arrow on iOS and Android, and in a window under 640 wide anywhere,
+and a linked trail from 640 up on the web and the desktop. With no pop
+it draws the trail.
 
 ```rust
 PageHeader(

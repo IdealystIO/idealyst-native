@@ -38,8 +38,10 @@ const CRUMB_CHEVRON_PX: f32 = 14.0;
 /// Which form a [`HeaderWayBack`] takes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, IdealystSchema)]
 pub enum WayBack {
-    /// What the platform's own apps do: [`Arrow`](Self::Arrow) on iOS
-    /// and Android, [`Trail`](Self::Trail) everywhere else.
+    /// The back arrow on iOS and Android at every width, and below 640
+    /// on every other platform; [`Trail`](Self::Trail) from 640 up off
+    /// iOS and Android. One press goes back wherever the window is a
+    /// phone's, and a wider window names and links every level.
     #[default]
     Auto,
     /// The ancestors as a breadcrumb trail, each a link, and no arrow: a
@@ -52,15 +54,22 @@ pub enum WayBack {
 }
 
 impl WayBack {
-    /// The form `Auto` takes on `platform`. Keyed to the platform, never
-    /// the width: a narrow browser still has a URL bar and Back.
-    fn resolve(self, platform: Platform) -> WayBack {
-        match self {
+    /// The form drawn on `platform` in a window that is (`phone`) or is
+    /// not a phone's. An arrow needs somewhere to go back to: with no
+    /// pop (`has_back` false) the trail is drawn instead, which a phone
+    /// folds into "…".
+    fn resolve(self, platform: Platform, phone: bool, has_back: bool) -> WayBack {
+        let form = match self {
             WayBack::Auto => match platform {
                 Platform::Ios | Platform::Android => WayBack::Arrow,
+                _ if phone => WayBack::Arrow,
                 _ => WayBack::Trail,
             },
             chosen => chosen,
+        };
+        match (form, has_back) {
+            (WayBack::Arrow, false) => WayBack::Trail,
+            (form, _) => form,
         }
     }
 }
@@ -265,8 +274,9 @@ impl Default for HeaderWayBackProps {
 
 /// The kit's own way back, for a [`PageHeader`]'s `nav` slot (rule
 /// `header-nav`): a screen hands it both the ancestors and a pop, and it
-/// draws the one its platform's apps use. A [`HeaderTrail`] on the web
-/// and the desktop; a [`HeaderBackButton`] on iOS and Android.
+/// draws the form [`WayBack::Auto`] picks: a [`HeaderBackButton`] on iOS
+/// and Android and in a phone-width window anywhere, a [`HeaderTrail`]
+/// from 640 up on the web and the desktop. Crossing 640 swaps the two.
 ///
 /// An app that wants one form everywhere, or its own, fills the slot
 /// with that instead.
@@ -276,12 +286,22 @@ impl Default for HeaderWayBackProps {
 /// ```
 #[component]
 pub fn HeaderWayBack(props: &HeaderWayBackProps) -> Element {
-    // The platform cannot change under a mounted screen, so the form is
-    // decided once.
-    match (props.form.resolve(platform()), props.on_back.clone()) {
-        (WayBack::Arrow, Some(back)) => ui! { HeaderBackButton(on_back = back) },
-        (WayBack::Arrow, None) => ui! { view {} },
-        _ => ui! { HeaderTrail(crumbs = props.crumbs.clone()) },
+    let form = props.form;
+    let crumbs = props.crumbs.clone();
+    let has_back = props.on_back.is_some();
+    let back = props.on_back.clone().unwrap_or_else(|| Rc::new(|| {}));
+    // The platform cannot change under a mounted screen; the width can,
+    // so the form is a branch on it.
+    let on = platform();
+    ui! {
+        match form.resolve(on, is_phone(), has_back) == WayBack::Arrow {
+            true => {
+                HeaderBackButton(on_back = back.clone())
+            }
+            false => {
+                HeaderTrail(crumbs = crumbs.clone())
+            }
+        }
     }
 }
 
@@ -709,16 +729,39 @@ mod tests {
     use super::*;
 
     #[test]
-    fn auto_is_a_back_arrow_on_ios_and_android_and_a_trail_elsewhere() {
-        assert_eq!(WayBack::Auto.resolve(Platform::Ios), WayBack::Arrow);
-        assert_eq!(WayBack::Auto.resolve(Platform::Android), WayBack::Arrow);
-        assert_eq!(WayBack::Auto.resolve(Platform::Web), WayBack::Trail);
-        assert_eq!(WayBack::Auto.resolve(Platform::MacOs), WayBack::Trail);
+    fn auto_is_a_back_arrow_on_ios_and_android_at_every_width() {
+        for phone in [true, false] {
+            assert_eq!(WayBack::Auto.resolve(Platform::Ios, phone, true), WayBack::Arrow);
+            assert_eq!(WayBack::Auto.resolve(Platform::Android, phone, true), WayBack::Arrow);
+        }
+    }
+
+    /// ade #980: on a phone-width browser `Auto` drew the trail folded
+    /// into "…", so going back took two presses (open the sheet, pick the
+    /// crumb). Off iOS and Android a phone width draws the arrow; 640 up
+    /// keeps the trail.
+    #[test]
+    fn regression_980_auto_is_a_back_arrow_at_phone_width_off_ios_and_android() {
+        for platform in [Platform::Web, Platform::MacOs] {
+            assert_eq!(WayBack::Auto.resolve(platform, true, true), WayBack::Arrow, "{platform:?}");
+            assert_eq!(WayBack::Auto.resolve(platform, false, true), WayBack::Trail, "{platform:?}");
+        }
     }
 
     #[test]
-    fn a_chosen_form_holds_on_every_platform() {
-        assert_eq!(WayBack::Arrow.resolve(Platform::Web), WayBack::Arrow);
-        assert_eq!(WayBack::Trail.resolve(Platform::Ios), WayBack::Trail);
+    fn a_chosen_form_holds_on_every_platform_and_width() {
+        for phone in [true, false] {
+            assert_eq!(WayBack::Arrow.resolve(Platform::Web, phone, true), WayBack::Arrow);
+            assert_eq!(WayBack::Trail.resolve(Platform::Ios, phone, true), WayBack::Trail);
+        }
+    }
+
+    /// An arrow with nowhere to go drew an empty view; with no pop the
+    /// trail stands in.
+    #[test]
+    fn regression_an_arrow_with_no_pop_draws_the_trail() {
+        assert_eq!(WayBack::Arrow.resolve(Platform::Web, true, false), WayBack::Trail);
+        assert_eq!(WayBack::Auto.resolve(Platform::Ios, false, false), WayBack::Trail);
+        assert_eq!(WayBack::Auto.resolve(Platform::Web, true, false), WayBack::Trail);
     }
 }

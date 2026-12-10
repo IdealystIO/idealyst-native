@@ -267,20 +267,22 @@ further up.
 - What IS app-wide lives in `AppFrame`: the sidebar.
 
 ### header-nav
-**The way back is the app's to choose; the kit's own is a trail on the
-web and the desktop and a back arrow on iOS and Android.**
+**The way back is the app's to choose; the kit's own is a back arrow on
+iOS, on Android and in any phone-width window, and a trail from 640 up
+on the web and the desktop.**
 
 The header's `nav` slot takes any element. `HeaderWayBack` is the
 kit's: a screen hands it both the ancestors and a pop, and it draws the
 one that fits.
 
-- Web, desktop: the ancestors as a trail before the title, each a link,
-  and no arrow. A browser already has Back, and a trail names and links
-  every level where an arrow is one anonymous step.
-- iOS, Android: a back arrow and the title, no trail. A trail costs the
-  title its room, and its links are below touch size.
-- Keyed to the PLATFORM, never the width. A narrow browser still has a
-  URL bar and Back.
+- Web, desktop, from 640 up: the ancestors as a trail before the title,
+  each a link, and no arrow. A browser already has Back, and a trail
+  names and links every level where an arrow is one anonymous step.
+- iOS and Android at every width, and every platform below 640: a back
+  arrow and the title, no trail. A trail costs the title its room, its
+  links are below touch size, and folded into "…" it takes two presses
+  to go back where the arrow takes one.
+- With no pop to give the arrow, the trail is drawn instead.
 - `HeaderTrail` folds its ancestors into one "…" on a phone, so the row
   stays one line. An app that wants a different answer to a trail that
   does not fit (first and last crumb, a wrapped trail, none at all)

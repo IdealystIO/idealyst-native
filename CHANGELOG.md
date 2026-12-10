@@ -11,6 +11,16 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **The kit's way back is a back arrow at phone width on every platform** (`idea-ui-layout`
+  minor). `HeaderWayBack` with `WayBack::Auto` drew the trail on the web and the desktop at
+  every width, folded into "…" on a phone, so going back took two presses (open the sheet,
+  pick the crumb). Below 640 it now draws the back arrow on every platform, as on iOS and
+  Android; from 640 up the web and the desktop keep the trail, and crossing 640 swaps them.
+  An arrow with no `on_back` (an `Auto` one, or `form = WayBack::Arrow`) draws the trail
+  instead of an empty view. Upgrading: drop a breakpoint switch that passed
+  `form = WayBack::Arrow` below `Sm`; pass `form = WayBack::Trail` to keep the folded trail on
+  a phone.
+
 - **A web app fills the visible viewport and ignores double taps** (`css` minor, `backend-web`
   minor, `backend-ssr` minor, `build-web` patch, `idealyst-cli` patch). Two phone-browser
   defaults the web backend now owns, seen in iOS Safari. `html, body` are `100dvh` tall (with

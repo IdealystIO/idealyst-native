@@ -172,8 +172,8 @@ impl Shell {
     }
 
     /// The way back a pushed screen puts in its header's `nav` slot:
-    /// the kit's own, which is this trail in a browser and an arrow to
-    /// `back` on iOS and Android.
+    /// the kit's own, which is this trail from 640 up in a browser and
+    /// an arrow to `back` on iOS, Android and any phone-width window.
     pub fn way_back(self, crumbs: Vec<Crumb>, back: Demo) -> Element {
         let pop: Rc<dyn Fn()> = Rc::new(move || self.screen.set(back));
         ui! { HeaderWayBack(crumbs = crumbs, on_back = Some(pop)) }
