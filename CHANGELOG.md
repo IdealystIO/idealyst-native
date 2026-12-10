@@ -1763,6 +1763,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   unsupported error on iOS: WebKit only runs scripts asynchronously. The WebKit code is shared in
   `src/apple.rs`, so a macOS leaf hosts the same view. Android still shows the placeholder.
 
+- **`WebView` on the macOS GPU desktop host** (`webview` minor). On `--gpu` on macOS a `WebView`
+  is now the iOS leaf's `WKWebView` (`src/apple.rs`), placed over the GPU surface through
+  render-api's native views (#932): it follows its node's frame, is cut to its scrollers, and
+  hides while a menu, dialog, drawer or sliding screen covers it. Same callbacks and ops as on
+  iOS. The AppKit backend still shows the placeholder.
+
 - **Native views over the GPU surface** (`render-api` minor, `render-wgpu` minor, `host-winit`
   minor). An SDK can now place a platform view (a web view) over the pixels the GPU backend
   draws: it registers a factory for its payload type with
@@ -1774,12 +1780,6 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 - **A rich text editor can carry an accessible name** (`rich-text` minor, `host-mock` patch).
   `rich_text_editor(value, on_change).a11y_label("Notes")` names the editor for screen readers
-- **`WebView` on the macOS GPU desktop host** (`webview` minor). On `--gpu` on macOS a `WebView`
-  is now the iOS leaf's `WKWebView` (`src/apple.rs`), placed over the GPU surface through
-  render-api's native views (#932): it follows its node's frame, is cut to its scrollers, and
-  hides while a menu, dialog, drawer or sliding screen covers it. Same callbacks and ops as on
-  iOS. The AppKit backend still shows the placeholder.
-
   and robot lookups: `aria-label` on web, the text view's accessibility label on iOS, Android,
   macOS and Linux. It had none on any backend. host-mock now keeps a text area's
   accessibility bag, so `Harness::a11y_by_label` finds one.
