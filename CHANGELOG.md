@@ -4936,6 +4936,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **An icon with live data redraws on the GPU host** (`render-wgpu` patch; #2828). The backend
+  had no `IconOps::update_icon_data`, so the trait's no-op ran and an icon whose glyph follows a
+  signal (`Icon(data = rx!(…))`, `icon().data_dyn(…)`) kept its first glyph: a chevron toggled
+  open never turned. The node's paths, view box and fill mode now swap in place. Check:
+  render-wgpu's `newcore::regression_reactive_icon_data_never_redrew`.
+
 - **A text area on the GPU host is as tall as its rows** (`render-wgpu` patch; #2860). The
   renderer ignored `min_rows` / `max_rows` and gave every text area a fixed 144 px height, so a
   one-row `Textarea` stood several lines tall where web drew one. It now measures its lines and

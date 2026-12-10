@@ -1026,6 +1026,10 @@ impl caps::IconOps for WgpuBackend {
         WgpuBackend::update_icon_color_impl(self, node, color)
     }
 
+    fn update_icon_data(&mut self, node: &Self::Node, data: &primitives::icon::IconData) {
+        WgpuBackend::update_icon_data_impl(self, node, data)
+    }
+
     fn update_icon_stroke(&mut self, node: &Self::Node, progress: f32) {
         WgpuBackend::update_icon_stroke_impl(self, node, progress)
     }

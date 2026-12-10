@@ -1183,6 +1183,18 @@ impl WgpuBackend {
         request_redraw();
     }
 
+    /// Swap the glyph in place (`icon().data_dyn(…)`, `Icon(data = rx!(…))`).
+    /// The renderer paints the paths from the node each frame, so the
+    /// next frame draws the new glyph.
+    pub(crate) fn update_icon_data_impl(&mut self, node: &WgpuNode, data: &runtime_shared::primitives::icon::IconData) {
+        if let NodeKind::Icon { paths, view_box, filled, .. } = &mut node.borrow_mut().kind {
+            *paths = data.paths;
+            *view_box = data.view_box;
+            *filled = data.filled;
+        }
+        request_redraw();
+    }
+
     pub(crate) fn update_icon_stroke_impl(&mut self, node: &WgpuNode, progress: f32) {
         if let NodeKind::Icon {
             stroke_progress, ..

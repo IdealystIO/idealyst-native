@@ -432,6 +432,51 @@ fn realize_builds_live_node_tree_and_finish_records_root() {
     app.stop();
 }
 
+/// Regression for #2828: an icon whose data follows a signal kept its
+/// first glyph on the GPU host. `IconOps::update_icon_data` fell through
+/// to the trait's no-op, so a chevron toggled by `rx!` never turned.
+#[test]
+fn regression_reactive_icon_data_never_redrew() {
+    use runtime_shared::primitives::icon::{FillRule, IconData};
+    const RIGHT: IconData = IconData {
+        view_box: (24, 24),
+        paths: &["m9 18 6-6-6-6"],
+        fill_rule: FillRule::NonZero,
+        filled: false,
+    };
+    const DOWN: IconData = IconData {
+        view_box: (24, 24),
+        paths: &["m6 9 6 6 6-6"],
+        fill_rule: FillRule::NonZero,
+        filled: false,
+    };
+    let slot: Rc<Cell<Option<runtime_world::Signal<bool>>>> = Rc::new(Cell::new(None));
+    let s = slot.clone();
+    let app = boot(move || {
+        let open = signal(false);
+        s.set(Some(open));
+        view()
+            .child(runtime_vocabulary::icon().data_dyn(move || if open.get() { DOWN } else { RIGHT }))
+            .build()
+    });
+    let open = slot.get().expect("signal smuggled out of build");
+    let root = root_of(&app);
+    let glyph = |root: &WgpuNode| {
+        let icon = find_node(root, &|k| matches!(k, NodeKind::Icon { .. })).expect("icon realized");
+        let kind = &icon.borrow().kind;
+        match kind {
+            NodeKind::Icon { paths, .. } => paths[0],
+            _ => unreachable!(),
+        }
+    };
+    assert_eq!(glyph(&root), RIGHT.paths[0]);
+    open.set(true);
+    newcore::schedule_flush();
+    drain();
+    assert_eq!(glyph(&root), DOWN.paths[0], "the icon swapped to the new glyph");
+    app.stop();
+}
+
 /// Two apps on the same thread: `stop` then `start` again — the flush
 /// driver re-targets the new world (regression guard for a stale
 /// FLUSH_WORLD surviving `stop`).
