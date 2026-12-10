@@ -1,175 +1,170 @@
 //! Windows implementation of the menu-bar SDK.
 //!
-//! Builds an `HMENU` tree from the supplied [`MenuBarSpec`], wires
-//! each command's callback into [`WindowsBackend::dispatch_command`]
-//! via a unique control id (Win32's `WM_COMMAND` carries the id in
-//! `LOWORD(wParam)`), and installs the bar on the host window via
-//! [`SetMenu`]. The bar appears as a traditional in-window menu strip
-//! below the title bar — the Windows equivalent of macOS's system
-//! menu bar.
+//! Builds an `HMENU` tree from the supplied [`MenuBarSpec`] and puts it
+//! on the host's main window (`runtime_shared::host::main_window`) with
+//! [`SetMenu`]: the in-window menu strip below the title bar, the Windows
+//! counterpart of the macOS menu bar. Any host that records an `HWND`
+//! gets it: the Win32 host and the GPU host on Windows.
 //!
 //! # WM_COMMAND routing
 //!
-//! Every command item gets its own u16 id allocated by
-//! `WindowsBackend::alloc_control_id`. The closure is stored in the
-//! backend's existing `command_handlers` map (the same one button
-//! clicks use), so the host's WndProc just calls
-//! `backend.dispatch_command(LOWORD(wParam))` from its `WM_COMMAND`
-//! arm — same dispatch path as buttons; no separate menu-routing
-//! pipeline.
+//! Choosing a menu item sends its window `WM_COMMAND` with the item's id
+//! in `LOWORD(wParam)`, `0` in `HIWORD(wParam)` and `0` in `lParam`
+//! (a control's notification carries its `HWND` there instead, and an
+//! accelerator's carries `1` in `HIWORD`). The SDK chains the window's
+//! procedure once (`SetWindowLongPtrW(GWLP_WNDPROC)`) and answers the
+//! menu `WM_COMMAND`s whose id it handed out; everything else goes on to
+//! the host's procedure. Item ids are the SDK's own, numbered from 1 for
+//! each bar: control ids cannot collide with them, since a control's
+//! `WM_COMMAND` names its `HWND`.
 //!
 //! # Keyboard shortcuts
 //!
-//! V1 burns the shortcut into the menu item's label via the standard
-//! tab-separated suffix Windows expects (e.g. `"&Save\tCtrl+S"`).
-//! That renders the accelerator hint in the menu and lets the user
-//! see what key fires the command. **Hooking the accelerator into
-//! the message loop requires an accelerator table** (`HACCEL` via
-//! `CreateAcceleratorTable` + `TranslateAccelerator` in the host's
-//! GetMessage loop) — that's host-side plumbing, not SDK-side, and
-//! lands when a `host-win32` crate exists.
+//! The shortcut is shown in the item's label after the tab Windows
+//! expects (`"Save\tCtrl+S"`). Pressing it needs an accelerator table
+//! (`CreateAcceleratorTable` + `TranslateAccelerator` in the host's
+//! message loop), which no host has yet, so it is a label only.
 //!
 //! # Re-installation
 //!
-//! Calling [`install`] a second time replaces the previous menu.
-//! `SetMenu(hwnd, new)` swaps atomically; the previous HMENU is
-//! destroyed via `DestroyMenu` if we tracked it (we do, via the
-//! thread-local anchor).
+//! Calling `install` a second time replaces the previous menu.
+//! `SetMenu(hwnd, new)` swaps it, then the previous `HMENU` is destroyed
+//! and its ids forgotten.
 
 use crate::{MenuBarSpec, MenuCommand, MenuItem, Modifiers, Shortcut};
-use backend_windows::WindowsBackend;
-use std::cell::RefCell;
+use runtime_shared::host::{main_window, NativeWindow};
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
 use windows::core::PCWSTR;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreateMenu, CreatePopupMenu, DestroyMenu, DrawMenuBar, SetMenu, HMENU,
-    MF_ENABLED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING,
+    AppendMenuW, CallWindowProcW, CreateMenu, CreatePopupMenu, DestroyMenu, DrawMenuBar, SetMenu,
+    SetWindowLongPtrW, GWLP_WNDPROC, HMENU, MF_ENABLED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING,
+    WM_COMMAND,
 };
 
-/// Install (or replace) the application's menu bar on the host
-/// window. Idempotent — call again with a new spec to swap the bar
-/// atomically.
-pub fn install(backend: &mut WindowsBackend, spec: MenuBarSpec) {
-    // Build the new top-level HMENU first; if anything fails partway
-    // we DestroyMenu it before bailing rather than leaving the host
-    // window with a half-built bar.
-    let new_menu = match unsafe { CreateMenu() } {
-        Ok(m) => m,
-        Err(_) => return,
-    };
+type WndProc = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT;
 
+runtime_tls::thread_local! {
+    /// The installed bar, so the next `install` can `DestroyMenu` it.
+    static LAST_MENU: Cell<Option<HMENU>> = const { Cell::new(None) };
+    /// The installed bar's handlers, by item id.
+    static COMMANDS: RefCell<HashMap<u16, Rc<dyn Fn()>>> = RefCell::new(HashMap::new());
+    /// The window whose procedure is chained, and the procedure it had.
+    static HOOKED: Cell<Option<(isize, isize)>> = const { Cell::new(None) };
+}
+
+/// Install (or replace) the menu bar on the host's main window. Without
+/// one (no host window yet, or a host that records none) nothing happens.
+pub(crate) fn install(spec: MenuBarSpec) {
+    let Some(NativeWindow::Win32(raw)) = main_window() else {
+        return;
+    };
+    let hwnd = HWND(raw as *mut std::ffi::c_void);
+    let Ok(new_menu) = (unsafe { CreateMenu() }) else {
+        return;
+    };
+    let mut commands: HashMap<u16, Rc<dyn Fn()>> = HashMap::new();
     for menu in &spec.menus {
-        let popup = match unsafe { CreatePopupMenu() } {
-            Ok(p) => p,
-            Err(_) => {
-                let _ = unsafe { DestroyMenu(new_menu) };
-                return;
-            }
+        let Ok(popup) = (unsafe { CreatePopupMenu() }) else {
+            let _ = unsafe { DestroyMenu(new_menu) };
+            return;
         };
-        populate_popup(&popup, &menu.items, backend);
+        populate_popup(&popup, &menu.items, &mut commands);
         let label = wide(&menu.title);
         unsafe {
-            let _ = AppendMenuW(
-                new_menu,
-                MF_POPUP,
-                popup.0 as usize,
-                PCWSTR(label.as_ptr()),
-            );
+            let _ = AppendMenuW(new_menu, MF_POPUP, popup.0 as usize, PCWSTR(label.as_ptr()));
         }
     }
 
-    // Attach. SetMenu retains its HMENU; the previous bar (if any)
-    // is reachable via `LAST_MENU` and we DestroyMenu it below to
-    // release the OS resources.
-    let hwnd = backend.host_hwnd();
+    hook(hwnd);
+    COMMANDS.with(|c| *c.borrow_mut() = commands);
+    // `SetMenu` doesn't destroy the bar it replaces; the app does.
     let _ = unsafe { SetMenu(hwnd, Some(new_menu)) };
-    // Force a redraw so the new bar appears immediately. SetMenu
-    // marks the window as needing a non-client redraw on the next
-    // message-loop tick; DrawMenuBar nudges it now so the user
-    // doesn't see a stale bar before the next event.
+    // Draw the new bar now rather than on the next non-client paint.
     let _ = unsafe { DrawMenuBar(hwnd) };
-
-    LAST_MENU.with(|slot| {
-        if let Some(prev) = slot.borrow_mut().take() {
-            // Destroy the old HMENU now that the new one is attached.
-            // Win32 docs: SetMenu doesn't destroy the previous menu;
-            // the app is responsible.
-            let _ = unsafe { DestroyMenu(prev) };
-        }
-        *slot.borrow_mut() = Some(new_menu);
-    });
+    if let Some(prev) = LAST_MENU.with(|m| m.replace(Some(new_menu))) {
+        let _ = unsafe { DestroyMenu(prev) };
+    }
 }
 
-runtime_tls::thread_local! {
-    /// Anchor for the last-installed HMENU so the next `install` can
-    /// `DestroyMenu` it cleanly. Holding the HMENU here also ensures
-    /// the OS resource lifetime matches our intent (alive while the
-    /// bar is attached; destroyed atomically on replacement).
-    static LAST_MENU: RefCell<Option<HMENU>> = const { RefCell::new(None) };
+/// Chain `hwnd`'s procedure, once, to hear menu `WM_COMMAND`s.
+fn hook(hwnd: HWND) {
+    if HOOKED.with(Cell::get).is_some_and(|(h, _)| h == hwnd.0 as isize) {
+        return;
+    }
+    let previous = unsafe { SetWindowLongPtrW(hwnd, GWLP_WNDPROC, chained as WndProc as usize as isize) };
+    HOOKED.with(|h| h.set(Some((hwnd.0 as isize, previous))));
+}
+
+/// The id of the menu item `WM_COMMAND`'s arguments name, if they come
+/// from a menu (not a control, not an accelerator).
+fn menu_item_id(wparam: usize, lparam: isize) -> Option<u16> {
+    (lparam == 0 && (wparam >> 16) & 0xffff == 0).then_some((wparam & 0xffff) as u16)
+}
+
+unsafe extern "system" fn chained(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if msg == WM_COMMAND {
+        let handler = menu_item_id(wparam.0, lparam.0)
+            .and_then(|id| COMMANDS.with(|c| c.borrow().get(&id).cloned()));
+        // Cloned out first: a handler may install a new bar.
+        if let Some(handler) = handler {
+            handler();
+            return LRESULT(0);
+        }
+    }
+    let previous = HOOKED.with(Cell::get).map_or(0, |(_, p)| p);
+    // SAFETY: `previous` is the procedure `SetWindowLongPtrW` replaced.
+    let previous: WndProc = unsafe { std::mem::transmute(previous) };
+    unsafe { CallWindowProcW(Some(previous), hwnd, msg, wparam, lparam) }
 }
 
 // =========================================================================
 // Popup-menu population
 // =========================================================================
 
-fn populate_popup(popup: &HMENU, items: &[MenuItem], backend: &mut WindowsBackend) {
+fn populate_popup(popup: &HMENU, items: &[MenuItem], commands: &mut HashMap<u16, Rc<dyn Fn()>>) {
     for item in items {
         match item {
-            MenuItem::Command(cmd) => append_command(popup, cmd, backend),
+            MenuItem::Command(cmd) => append_command(popup, cmd, commands),
             MenuItem::Separator => unsafe {
                 let _ = AppendMenuW(*popup, MF_SEPARATOR, 0, PCWSTR::null());
             },
             MenuItem::Submenu(sub) => {
-                let inner = match unsafe { CreatePopupMenu() } {
-                    Ok(p) => p,
-                    Err(_) => continue,
+                let Ok(inner) = (unsafe { CreatePopupMenu() }) else {
+                    continue;
                 };
-                populate_popup(&inner, &sub.items, backend);
+                populate_popup(&inner, &sub.items, commands);
                 let label = wide(&sub.title);
                 unsafe {
-                    let _ = AppendMenuW(
-                        *popup,
-                        MF_POPUP,
-                        inner.0 as usize,
-                        PCWSTR(label.as_ptr()),
-                    );
+                    let _ = AppendMenuW(*popup, MF_POPUP, inner.0 as usize, PCWSTR(label.as_ptr()));
                 }
             }
         }
     }
 }
 
-fn append_command(popup: &HMENU, cmd: &MenuCommand, backend: &mut WindowsBackend) {
-    // Build the displayed label. Win32 splits "label\tshortcut" at
-    // the tab character; the shortcut appears right-aligned in the
-    // popup, matching native apps. The shortcut here is purely
-    // visual — actual key dispatch needs a HACCEL table on the host.
+fn append_command(popup: &HMENU, cmd: &MenuCommand, commands: &mut HashMap<u16, Rc<dyn Fn()>>) {
+    // Win32 splits "label\tshortcut" at the tab and right-aligns the
+    // shortcut, as native apps show it.
     let label = match &cmd.shortcut {
         Some(s) => format!("{}\t{}", cmd.label, format_shortcut(s)),
         None => cmd.label.clone(),
     };
     let label_wide = wide(&label);
-
-    // Allocate a control id only if the command has a callback. No
-    // callback = no dispatch path = no id needed (saves slots in the
-    // u16 namespace).
-    let control_id = match &cmd.on_click {
-        Some(cb) => backend.register_command_handler(cb.clone()),
+    // An id only for a row with a handler. Ids start at 1: 0 is no item.
+    let id = match &cmd.on_click {
+        Some(cb) => {
+            let id = commands.len() as u16 + 1;
+            commands.insert(id, cb.clone());
+            id
+        }
         None => 0,
     };
-
-    let mut flags = MF_STRING;
-    if !cmd.enabled {
-        flags |= MF_GRAYED;
-    } else {
-        flags |= MF_ENABLED;
-    }
+    let flags = MF_STRING | if cmd.enabled { MF_ENABLED } else { MF_GRAYED };
     unsafe {
-        let _ = AppendMenuW(
-            *popup,
-            flags,
-            control_id as usize,
-            PCWSTR(label_wide.as_ptr()),
-        );
+        let _ = AppendMenuW(*popup, flags, id as usize, PCWSTR(label_wide.as_ptr()));
     }
 }
 

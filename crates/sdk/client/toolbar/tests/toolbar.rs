@@ -1,16 +1,14 @@
 //! `Toolbar(ToolbarProps { .. }).with_style(…).bind(r)` mounted through
-//! the scene registry on the shared `host-mock` recording substrate.
+//! the scene registry on the shared `host-mock` recording substrate, with
+//! the real platform leg compiled in.
 //!
-//! The harness exercises the GENERIC placeholder arm of
-//! [`toolbar::register`]: `HostMock` is not a desktop backend, so the
-//! registration-time type dispatch falls through to the
-//! External-placeholder degradation path (`create_external` +
-//! style/ref-fill/teardown). The `MacosBackend`-concrete NSToolbar leg is
-//! covered by the unit tests in `macos_shared`/`macos.rs` (item
-//! translation + click-flush ordering) and by running the
-//! `toolbar-demo` example — NSToolbar/NSWindow construction needs a live
-//! main thread, so no integration test can reach it (documented in
-//! src/macos.rs).
+//! No host records a main window here, so this pins what every host
+//! without one gets (phones, web, a desktop host before its window
+//! exists): an empty view in the tree, no toolbar, and an `items` closure
+//! that never runs. The drawn path (items, clicks, reserved height,
+//! detach) is covered by the unit tests in `src/lib.rs` against a recording
+//! leg, and the native toolbars by running `toolbar-demo`: NSToolbar and
+//! NSWindow need a live main thread.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -25,27 +23,21 @@ fn harness() -> Harness {
     // The SDK's boot registration seam — the same fn an app passes to
     // `host_appkit::newcore::run_with` (macOS) or any other boot entry's
     // register argument.
-    Harness::with_registry(|r| toolbar::register(r))
+    Harness::with_registry(toolbar::register)
 }
 
 #[test]
-fn mounts_the_external_placeholder_on_hosts_without_a_toolbar() {
+fn mounts_an_empty_view_when_there_is_no_main_window() {
     let h = harness();
     let el = Toolbar(ToolbarProps::default()).into_element();
     let _realized: Realized<u32> = h.mount(el);
-
-    // The placeholder posture: ONE `create_external` keyed by the
-    // props type, no other structure.
     let log = h.ops().join("\n");
-    assert_eq!(
-        log, "create n0 external toolbar::ToolbarProps",
-        "placeholder mount shape drifted from the External degradation path"
-    );
+    assert_eq!(log, "create n0 view", "no window: an empty view and nothing else");
 }
 
-/// On hosts with no toolbar leg there is no native toolbar to populate,
-/// so the reactive `items` closure must never be evaluated (no phantom
-/// subscriptions on hosts that render nothing).
+/// With no toolbar drawn there is nothing to populate, so the reactive
+/// `items` closure must never be evaluated (no phantom subscriptions on
+/// hosts that render nothing).
 #[test]
 fn placeholder_mount_never_evaluates_the_items_closure() {
     let h = harness();
@@ -68,10 +60,12 @@ fn placeholder_mount_never_evaluates_the_items_closure() {
 }
 
 #[test]
-fn author_style_lands_on_the_external_node() {
+fn author_style_lands_on_the_view() {
     let h = harness();
-    let mut author = StyleRules::default();
-    author.width = Some(Tokenized::Literal(runtime_shared::Length::Px(120.0)));
+    let author = StyleRules {
+        width: Some(Tokenized::Literal(runtime_shared::Length::Px(120.0))),
+        ..StyleRules::default()
+    };
     let el = Toolbar(ToolbarProps::default())
         .with_style(author)
         .into_element();
@@ -80,7 +74,7 @@ fn author_style_lands_on_the_external_node() {
     let log = h.ops();
     assert!(
         log.iter().any(|l| l.starts_with("apply_style n0")),
-        "author style must attach to the external node: {log:?}"
+        "author style must attach to the view: {log:?}"
     );
 }
 
@@ -88,14 +82,11 @@ fn author_style_lands_on_the_external_node() {
 fn bind_fills_the_ref_at_mount_and_set_visible_is_a_no_op() {
     let h = harness();
     let r: Ref<ToolbarHandle> = Ref::new();
-    let el = Toolbar(ToolbarProps::default()).bind(r.clone()).into_element();
+    let el = Toolbar(ToolbarProps::default()).bind(r).into_element();
     let _realized: Realized<u32> = h.mount(el);
 
-    // Filled at mount. On this host the node is host-mock's, so
-    // `set_visible` silently no-ops
-    // regardless of which ops static is compiled in (on macOS the
-    // shared ops' MacosNode downcast fails; elsewhere UnsupportedOps)
-    // — the documented degradation.
+    // Filled at mount even though nothing was drawn; `set_visible` is
+    // then a no-op.
     let filled = r.with(|handle| {
         handle.set_visible(false);
         handle.set_visible(true);
@@ -103,22 +94,7 @@ fn bind_fills_the_ref_at_mount_and_set_visible_is_a_no_op() {
     assert_eq!(
         filled,
         Some(()),
-        "ref must be filled at mount; set_visible must not panic on a non-macOS node"
-    );
-}
-
-#[test]
-fn teardown_releases_the_external_node() {
-    let h = harness();
-    let el = Toolbar(ToolbarProps::default()).into_element();
-    let realized: Realized<u32> = h.mount(el);
-    let _ = h.take_log();
-
-    drop(realized);
-    let log = h.ops();
-    assert!(
-        log.iter().any(|l| l == "release_external n0"),
-        "unmount must release the external node (teardown-guard contract): {log:?}"
+        "ref must be filled at mount; set_visible must not panic with no toolbar"
     );
 }
 
@@ -137,8 +113,8 @@ fn toolbar_handles_compare_by_mounted_node_identity() {
 
     let ra: Ref<ToolbarHandle> = Ref::new();
     let rb: Ref<ToolbarHandle> = Ref::new();
-    let _a: Realized<u32> = h.mount(Toolbar(ToolbarProps::default()).bind(ra.clone()).into_element());
-    let _b: Realized<u32> = h.mount(Toolbar(ToolbarProps::default()).bind(rb.clone()).into_element());
+    let _a: Realized<u32> = h.mount(Toolbar(ToolbarProps::default()).bind(ra).into_element());
+    let _b: Realized<u32> = h.mount(Toolbar(ToolbarProps::default()).bind(rb).into_element());
 
     let ha = ra.with(|handle| handle.clone()).expect("a mounted");
     let hb = rb.with(|handle| handle.clone()).expect("b mounted");

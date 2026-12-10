@@ -1,100 +1,63 @@
-//! Linux (GTK4) leg — the `LinuxBackend`-concrete scene handler.
+//! The GTK4 leg: a `GtkHeaderBar` as the main window's titlebar.
 //!
-//! Builds a [`GtkHeaderBar`] populated with buttons matching the
-//! reactive [`crate::ToolbarProps::items`] closure, then sets it as the
-//! host window's titlebar via `window.set_titlebar()`. HeaderBar is
-//! the modern GTK4 replacement for the deprecated `GtkToolbar` and
-//! is the closest equivalent to macOS's `NSToolbar` — it replaces
-//! the system's default titlebar with a custom widget tree that
-//! still gets window-decoration treatment from the compositor
-//! (close/minimize/maximize buttons appear at the right by default).
-//!
-//! # Reactive items
-//!
-//! Same effect-driven rebuild as the macOS handler: a
-//! [`runtime_world::effect`] created during realize re-fires whenever the
-//! signals read by `props.items()` change, wiping the HeaderBar's packed
-//! children and appending fresh buttons from the new `items` Vec.
-//!
-//! # Click flush discipline
-//!
-//! `connect_clicked` fires OUTSIDE the runtime's wrapped dispatch sites,
-//! so every button `on_click` is wrapped to call
-//! [`backend_linux::newcore::schedule_flush`] after the author code
-//! returns — otherwise a signal write inside a click handler would stay
-//! staged in the world forever. Same residual the macOS NSToolbar leg
-//! closes.
-//!
-//! # Tree position
-//!
-//! Unlike the macOS NSToolbar (where the in-tree placeholder is 0×0
-//! and invisible), the GTK HeaderBar lives as the window's titlebar
-//! — entirely outside the framework's content tree. The in-tree
-//! `LinuxNode` for the Toolbar primitive is therefore a zero-size empty
-//! `gtk::Box`. Where you mount it in the `ui!` tree doesn't affect
-//! rendering, same model as macOS.
+//! The window comes from `runtime_shared::host::main_window`, which only
+//! the GTK host records (the GPU host's X11 or Wayland window has no
+//! toolkit to put a header bar in, so nothing is drawn there). HeaderBar
+//! is the GTK4 replacement for the deprecated `GtkToolbar` and the closest
+//! match to macOS's `NSToolbar`: it replaces the default titlebar with a
+//! widget row that still gets the window controls (close / minimize /
+//! maximize) at the right.
 
-use crate::{finish_mount, ToolbarItem, ToolbarOps, ToolbarPrim, ToolbarProps};
-use backend_linux::{LinuxBackend, LinuxNode};
+use crate::ToolbarItem;
+use gtk4::glib;
 use gtk4::prelude::*;
-use runtime_scene::{Element, MountCx};
-use std::any::Any;
-use std::rc::Rc;
+use runtime_shared::host::{main_window, NativeWindow};
 
-pub(crate) static OPS: &dyn ToolbarOps = &LinuxToolbarOps;
-
-/// Mount handler for `Registry<LinuxBackend>`: the HeaderBar built and
-/// installed as the window titlebar, reactive items via a world effect,
-/// a zero-size in-tree placeholder returned, then the standard mount
-/// tail (style / ref fill / `release_external` teardown).
-pub(crate) fn mount_toolbar_linux(
-    cx: &mut MountCx<'_, LinuxBackend>,
-    prim: &Rc<ToolbarPrim>,
-    _children: Vec<Element>,
-) -> LinuxNode {
-    let backend = cx.backend().clone();
-    let node = {
-        let mut b = backend.borrow_mut();
-        build_toolbar(&prim.props, &mut b)
-    };
-    finish_mount(&backend, &node, prim);
-    node
+/// The header bar and the window it is the titlebar of.
+#[derive(Clone)]
+pub(crate) struct Native {
+    headerbar: gtk4::HeaderBar,
+    window: gtk4::Window,
 }
 
-// =========================================================================
-// Build + reactive items
-// =========================================================================
-
-fn build_toolbar(props: &Rc<ToolbarProps>, b: &mut LinuxBackend) -> LinuxNode {
-    let window = b.host_window().clone();
-
-    // Build the HeaderBar and install as the window's titlebar.
-    // `show_title_buttons = true` keeps the standard close /
-    // minimize / maximize controls at the right side; our packed
-    // buttons land on the left via `pack_start`.
+/// Put a header bar on the main window. `None` without one.
+pub(crate) fn attach(visible: bool) -> Option<Native> {
+    let Some(NativeWindow::Gtk(raw)) = main_window() else {
+        return None;
+    };
+    // SAFETY: the host records a live `GtkWindow *` and keeps it alive
+    // while it is recorded; `from_glib_none` takes a reference of our own.
+    let window: gtk4::Window = unsafe { glib::translate::from_glib_none(raw.as_ptr().cast::<gtk4::ffi::GtkWindow>()) };
+    // Title buttons stay at the right; ours pack from the left.
     let headerbar = gtk4::HeaderBar::new();
     headerbar.set_show_title_buttons(true);
+    headerbar.set_visible(visible);
     window.set_titlebar(Some(&headerbar));
+    Some(Native { headerbar, window })
+}
 
-    if !props.visible {
-        headerbar.set_visible(false);
+/// Replace the header bar's buttons.
+pub(crate) fn apply(native: &Native, items: Vec<ToolbarItem>) {
+    apply_items(&native.headerbar, items);
+}
+
+/// Show or hide the header bar.
+pub(crate) fn set_visible(native: &Native, visible: bool) {
+    native.headerbar.set_visible(visible);
+}
+
+/// The header bar is the titlebar, outside the content: nothing to reserve
+/// in the tree.
+pub(crate) fn reserved_height(_native: &Native) -> f32 {
+    0.0
+}
+
+/// Give the window its default titlebar back, unless another header bar
+/// has replaced this one.
+pub(crate) fn detach(native: &Native) {
+    if native.window.titlebar().as_ref() == Some(native.headerbar.upcast_ref::<gtk4::Widget>()) {
+        native.window.set_titlebar(None::<&gtk4::Widget>);
     }
-
-    // Reactive items: every re-fire reads `props.items()` and
-    // rebuilds the HeaderBar's packed children.
-    let headerbar_for_effect = headerbar.clone();
-    let props_for_effect = props.clone();
-    runtime_world::effect(move || {
-        let items = (props_for_effect.items)();
-        apply_items(&headerbar_for_effect, items);
-    });
-
-    // Return a zero-size placeholder widget for the framework's
-    // tree. Empty `gtk::Box` with no expand flags — Taffy gives it
-    // 0 width/height by default if the author doesn't style it.
-    let placeholder: gtk4::Widget =
-        gtk4::Box::new(gtk4::Orientation::Horizontal, 0).upcast();
-    b.register_external_view(placeholder)
 }
 
 /// Wipe the HeaderBar's children and append fresh buttons from a
@@ -126,13 +89,7 @@ fn apply_items(headerbar: &gtk4::HeaderBar, items: Vec<ToolbarItem>) {
                     button.set_tooltip_text(Some(tooltip));
                 }
                 if let Some(cb) = btn.on_click {
-                    // `connect_clicked` fires outside the runtime's
-                    // wrapped dispatch sites — append the flush so
-                    // writes inside the author's click land (module docs).
-                    button.connect_clicked(move |_| {
-                        cb();
-                        backend_linux::newcore::schedule_flush();
-                    });
+                    button.connect_clicked(move |_| cb());
                 }
                 // Icon: GTK uses icon-name themed lookup (Freedesktop
                 // icon spec). For v1 we leave icons unwired — the
@@ -164,23 +121,5 @@ fn apply_items(headerbar: &gtk4::HeaderBar, items: Vec<ToolbarItem>) {
                 headerbar.pack_start(&spacer);
             }
         }
-    }
-}
-
-// =========================================================================
-// Imperative ops
-// =========================================================================
-
-struct LinuxToolbarOps;
-
-impl ToolbarOps for LinuxToolbarOps {
-    fn set_visible(&self, _node: &dyn Any, _visible: bool) {
-        // The placeholder LinuxNode doesn't carry a HeaderBar ref
-        // back here (the HeaderBar lives on the window, not in the
-        // tree). Implementing this needs a thread-local anchor
-        // (mirror the macOS macOS LAST_TARGET pattern from the menu
-        // SDK) tracking the most-recently-installed HeaderBar so
-        // set_visible can toggle it. Tracked as a follow-up; v1
-        // is a no-op so user code keeps compiling without crashing.
     }
 }

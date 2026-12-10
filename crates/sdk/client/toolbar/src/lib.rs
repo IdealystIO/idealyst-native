@@ -1,11 +1,13 @@
 //! Third-party `Toolbar` SDK for the idealyst framework.
 //!
-//! Provides a `Toolbar` primitive that attaches to the host window's
-//! chrome on native desktop hosts — title bar on macOS (`NSToolbar`),
-//! Common-Controls toolbar on Windows, `GtkHeaderBar` on GTK4. On every
-//! other platform (iOS, Android, web, terminal, wgpu, ESP, CPU)
-//! [`register`] installs the External-placeholder handler and the
-//! in-tree primitive renders zero-size.
+//! Provides a `Toolbar` primitive that puts a toolbar in the main window's
+//! chrome — `NSToolbar` in the title bar on macOS, a `GtkHeaderBar` as the
+//! titlebar on GTK4, a Common-Controls toolbar docked at the top of the
+//! client area on Windows. It reaches the window through
+//! `runtime_shared::host::main_window`, not the backend, so it works on
+//! every desktop host that records one: the AppKit, Win32 and GTK hosts and
+//! the GPU host (macOS and Windows). Everywhere else (phones, web,
+//! terminal) nothing is drawn and the `items` closure never runs.
 //!
 //! That posture follows the project's mobile-first philosophy: toolbar /
 //! menu chrome belongs in third-party SDKs, not the host capability set.
@@ -20,11 +22,9 @@
 //!     |registry| toolbar::register(registry),
 //! )?;
 //!
-//! // Inside a `ui!` block — the toolbar's in-tree footprint is zero,
-//! // so its position in the tree doesn't matter visually. Convention:
-//! // mount near the root so the items closure is owned by a long-
-//! // lived scope. `.into()` lifts each `ToolbarButton` builder into
-//! // the enum so `vec![]` accepts mixed kinds (buttons + spacers).
+//! // Inside a `ui!` block, at the top of the root column. `.into()` lifts
+//! // each `ToolbarButton` builder into the enum so `vec![]` accepts mixed
+//! // kinds (buttons + spacers).
 //! let count = signal(0_i32);
 //! ui! {
 //!     view {
@@ -32,7 +32,7 @@
 //!             items: Box::new(move || vec![
 //!                 toolbar::ToolbarItem::button("Save")
 //!                     .icon("square.and.arrow.down")
-//!                     .on_click({ let c = count.clone(); move || c.set(c.get() + 1) })
+//!                     .on_click(move || count.set(count.get() + 1))
 //!                     .into(),
 //!                 toolbar::ToolbarItem::flexible_space(),
 //!                 toolbar::ToolbarItem::button("Reload")
@@ -46,6 +46,20 @@
 //! }
 //! ```
 //!
+//! # In the tree
+//!
+//! The primitive mounts an empty view. On macOS and GTK the toolbar is
+//! drawn outside the content (the window shrinks its content to make
+//! room), so the view has no height. On Windows the toolbar covers the top
+//! of the client area, so the view takes the toolbar's height: mount the
+//! `Toolbar` first in the root column and the content starts below it.
+//!
+//! # Handlers
+//!
+//! Each `on_click` runs on the UI thread, and the signal writes it makes
+//! commit as soon as it returns (the SDK asks the backend to flush through
+//! `runtime_shared::host::request_flush`).
+//!
 //! An UNREGISTERED payload panics at realize (the scene contract), so a
 //! missed `register` fails loud.
 #![deny(missing_docs)]
@@ -54,41 +68,39 @@
 // the platform legs.
 mod items;
 
-// Shared macOS NSToolbar machinery (delegate, item construction,
-// wipe+repopulate update, placeholder view, imperative ops). Kept
-// separate from `macos` so the AppKit code stays free of any reactive
-// or scene imports.
-#[cfg(target_os = "macos")]
-mod macos_shared;
-
-// Per-platform concrete scene handlers. Each is
-// `Registry<ConcreteBackend>`-typed: window chrome has no caps-trait
-// expression, so these cannot be caps-generic.
-#[cfg(target_os = "macos")]
-mod macos;
-#[cfg(target_os = "windows")]
-mod windows;
-#[cfg(target_os = "linux")]
-mod linux;
-
-// Hosts must drain freshly-allocated Win32 command ids into the
-// backend's handler map for toolbar buttons to become clickable — see
-// the fn's docs. Windows-only, historically part of this crate's public
-// surface on that target.
-#[cfg(target_os = "windows")]
-pub use crate::windows::flush_pending;
+// The platform legs. Each finds the main window itself and exposes the same
+// five functions (`attach`, `apply`, `set_visible`, `reserved_height`,
+// `detach`) over its own `Native` toolbar type.
+#[cfg(test)]
+#[path = "recording.rs"]
+mod backend;
+#[cfg(all(not(test), target_os = "macos"))]
+#[path = "macos.rs"]
+mod backend;
+// Built in tests too, for the pure item translation's tests.
+#[cfg(all(test, target_os = "macos"))]
+#[path = "macos.rs"]
+#[allow(dead_code)]
+mod macos_leg;
+#[cfg(all(not(test), target_os = "windows"))]
+#[path = "windows.rs"]
+mod backend;
+#[cfg(all(not(test), target_os = "linux"))]
+#[path = "linux.rs"]
+mod backend;
+#[cfg(all(not(test), not(any(target_os = "macos", target_os = "windows", target_os = "linux"))))]
+#[path = "unsupported.rs"]
+mod backend;
 
 use std::any::Any;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use runtime_shared::Ref;
 use runtime_scene::{item, Element, MountCx, Registry};
-use runtime_vocabulary::caps::ExternalOps;
+use runtime_shared::accessibility::AccessibilityProps;
+use runtime_shared::{Length, Ref, StyleRules, Tokenized};
 use runtime_vocabulary::glue::IntoElement;
-use runtime_vocabulary::style_attach::{
-    attach_style, on_teardown, IntoStyleProp, StyleProp, StyleServices,
-};
+use runtime_vocabulary::style_attach::{attach_style, on_teardown, IntoStyleProp, StyleProp, StyleServices};
 
 pub use crate::items::{ToolbarButton, ToolbarItem};
 
@@ -99,13 +111,11 @@ pub use crate::items::{ToolbarButton, ToolbarItem};
 /// Author-supplied props for a `Toolbar` instance. Carried inside the
 /// scene item payload and read back by the registered handler.
 ///
-/// `items` is reactive: each desktop handler subscribes via a world
-/// effect and rebuilds the native toolbar's item list whenever the
-/// signals captured by the closure change.
+/// `items` is reactive: while a native toolbar is drawn, the handler
+/// rebuilds its item list whenever the signals the closure read change.
 pub struct ToolbarProps {
     /// Reactive item list. Re-evaluated whenever its captured signals
-    /// change; the result is diffed against the current toolbar and
-    /// applied via the native toolbar's "set items" call.
+    /// change; the result replaces the toolbar's items.
     pub items: Box<dyn Fn() -> Vec<ToolbarItem>>,
     /// Whether the toolbar is visible initially. Reactive visibility
     /// (driven by a signal) goes through `ToolbarHandle::set_visible`
@@ -158,47 +168,43 @@ impl PartialEq for ToolbarHandle {
 impl Eq for ToolbarHandle {}
 
 impl ToolbarHandle {
-    /// Wrap a type-erased native toolbar node + its backend ops vtable.
+    /// Wrap a type-erased native toolbar + the ops that drive it.
     /// Called by the handler's ref fill after the toolbar mounts; you
     /// don't construct this directly.
     pub fn new(node: Rc<dyn Any>, ops: &'static dyn ToolbarOps) -> Self {
         Self { node, ops }
     }
 
-    /// Show or hide the toolbar. Maps to `NSToolbar.setVisible:` on
-    /// macOS. No-op on backends without toolbar support.
+    /// Show or hide the toolbar (`NSToolbar.setVisible:` on macOS, the
+    /// header bar's visibility on GTK, the control's on Windows, where the
+    /// space it reserves in the tree stays). No-op where none is drawn.
     pub fn set_visible(&self, visible: bool) {
         self.ops.set_visible(&*self.node, visible);
     }
 }
 
-/// Imperative-ops dispatch. The active target's `OPS` static supplies
-/// the impl.
+/// Imperative-ops dispatch behind a [`ToolbarHandle`].
 pub trait ToolbarOps: Sync {
-    /// Show or hide the native toolbar represented by `node`. Backends
-    /// downcast `node` to their concrete native type; the default is a
-    /// silent no-op for backends that don't drive toolbar visibility.
+    /// Show or hide the native toolbar represented by `node`. An impl
+    /// downcasts `node` to its native type; the default is a silent no-op.
     fn set_visible(&self, _node: &dyn Any, _visible: bool) {}
 }
 
-/// Fallback ops used on targets with no toolbar impl. Every method
-/// is a silent no-op; user code keeps compiling but no native toolbar
-/// is created.
+/// Ops for a handle onto a toolbar that was never drawn (no main window).
+/// Every method is a silent no-op.
 pub struct UnsupportedOps;
 impl ToolbarOps for UnsupportedOps {}
 
-// On a desktop target the crate-level OPS is that platform's real ops
-// (each `set_visible` downcasts to its own node type internally, so a
-// foreign node — e.g. host-mock's — degrades to the same silent no-op as
-// `UnsupportedOps`).
-#[cfg(target_os = "macos")]
-static OPS: &dyn ToolbarOps = crate::macos_shared::OPS;
-#[cfg(target_os = "windows")]
-static OPS: &dyn ToolbarOps = crate::windows::OPS;
-#[cfg(target_os = "linux")]
-static OPS: &dyn ToolbarOps = crate::linux::OPS;
-#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-static OPS: &dyn ToolbarOps = &UnsupportedOps;
+/// Ops for a handle onto a drawn toolbar: the node is the platform leg's
+/// `Native` toolbar.
+struct ChromeOps;
+impl ToolbarOps for ChromeOps {
+    fn set_visible(&self, node: &dyn Any, visible: bool) {
+        if let Some(native) = node.downcast_ref::<backend::Native>() {
+            backend::set_visible(native, visible);
+        }
+    }
+}
 
 // ============================================================================
 // Payload + builder — the `.with_style(…)` / `.bind(…)` chain then
@@ -212,14 +218,17 @@ static OPS: &dyn ToolbarOps = &UnsupportedOps;
 pub(crate) struct ToolbarPrim {
     pub(crate) props: Rc<ToolbarProps>,
     pub(crate) style: RefCell<Option<StyleProp>>,
-    pub(crate) ref_fill: RefCell<Option<Box<dyn FnOnce(Rc<dyn Any>)>>>,
+    pub(crate) ref_fill: RefCell<Option<RefFill>>,
 }
+
+/// Fills the author's `Ref` with the mounted handle's node.
+type RefFill = Box<dyn FnOnce(Rc<dyn Any>)>;
 
 /// Author-side builder returned by [`Toolbar`].
 pub struct ToolbarBound {
     props: Rc<ToolbarProps>,
     style: Option<StyleProp>,
-    ref_fill: Option<Box<dyn FnOnce(Rc<dyn Any>)>>,
+    ref_fill: Option<RefFill>,
 }
 
 /// Build a `Toolbar` primitive.
@@ -236,9 +245,9 @@ pub fn Toolbar(props: ToolbarProps) -> ToolbarBound {
 }
 
 impl ToolbarBound {
-    /// Attach the author style — lands on the in-tree placeholder node
-    /// (not a Toolbar idiom — the placeholder is deliberately 0-size —
-    /// but the channel exists for parity with other primitives).
+    /// Attach the author style — lands on the in-tree view (empty, and on
+    /// Windows as tall as the toolbar; not a Toolbar idiom, but the channel
+    /// exists for parity with other primitives).
     pub fn with_style(mut self, style: impl IntoStyleProp) -> Self {
         self.style = Some(style.into_style_prop());
         self
@@ -256,8 +265,9 @@ pub trait ToolbarBind {
 
 impl ToolbarBind for ToolbarBound {
     fn bind(mut self, r: Ref<ToolbarHandle>) -> Self {
-        self.ref_fill = Some(Box::new(move |node_any| {
-            runtime_vocabulary::glue::fill_ref_while_mounted(r, ToolbarHandle::new(node_any, OPS));
+        self.ref_fill = Some(Box::new(move |node| {
+            let ops: &'static dyn ToolbarOps = if node.is::<backend::Native>() { &ChromeOps } else { &UnsupportedOps };
+            runtime_vocabulary::glue::fill_ref_while_mounted(r, ToolbarHandle::new(node, ops));
         }));
         self
     }
@@ -291,102 +301,193 @@ pub mod prelude {
 }
 
 // ============================================================================
-// Handlers + registration seam
+// Handler + registration seam
 // ============================================================================
 
-/// Shared mount tail, run after node creation: (children are none for
-/// toolbar) → author style → ref fill (type-erased node clone) →
-/// scope-tied `release_external` (every External is released on unmount,
-/// handler-backed or not).
-pub(crate) fn finish_mount<H>(backend: &Rc<RefCell<H>>, node: &H::Node, prim: &ToolbarPrim)
+/// The mount handler, one for every host: an empty view in the tree, and
+/// the native toolbar on the main window when the platform leg finds one.
+fn mount_toolbar<H>(cx: &mut MountCx<'_, H>, prim: &Rc<ToolbarPrim>, _children: Vec<Element>) -> H::Node
 where
-    H: ExternalOps + StyleServices,
-{
-    if let Some(style) = prim.style.borrow_mut().take() {
-        attach_style(backend, node, style);
-    }
-    if let Some(fill) = prim.ref_fill.borrow_mut().take() {
-        let any_node: Rc<dyn Any> = Rc::new(node.clone());
-        fill(any_node);
-    }
-    let backend = backend.clone();
-    let node = node.clone();
-    on_teardown(move || {
-        backend.borrow_mut().release_external(&node);
-    });
-}
-
-/// Placeholder handler for hosts with no native toolbar — the External
-/// degradation path (`create_external` renders each host's "not
-/// supported" box). The `items` closure is never evaluated: no native
-/// toolbar means no effect, so no items call.
-fn mount_placeholder<H>(
-    cx: &mut MountCx<'_, H>,
-    prim: &Rc<ToolbarPrim>,
-    _children: Vec<Element>,
-) -> H::Node
-where
-    H: ExternalOps + StyleServices,
+    H: StyleServices,
 {
     let backend = cx.backend().clone();
-    let payload: Rc<dyn Any> = prim.props.clone();
-    let node = backend.borrow_mut().create_external(
-        std::any::TypeId::of::<ToolbarProps>(),
-        std::any::type_name::<ToolbarProps>(),
-        &payload,
-        &runtime_shared::accessibility::AccessibilityProps::default(),
-    );
-    finish_mount(&backend, &node, prim);
+    let node = backend.borrow_mut().create_view(&AccessibilityProps::default());
+    let native = backend::attach(prim.props.visible);
+    if let Some(native) = &native {
+        // Reactive items: runs now (realize has the world entered) and on
+        // every change of a signal the author's `items` read; dies with the
+        // enclosing subtree. Its `Native` capture keeps the toolbar alive.
+        let (n, props) = (native.clone(), prim.props.clone());
+        runtime_world::effect(move || backend::apply(&n, flushing((props.items)())));
+        let height = backend::reserved_height(native);
+        if height > 0.0 {
+            let rules = StyleRules { height: Some(Tokenized::Literal(Length::Px(height))), ..StyleRules::default() };
+            backend.borrow_mut().apply_style(&node, &Rc::new(rules));
+        }
+        let n = native.clone();
+        on_teardown(move || backend::detach(&n));
+    }
+    if let Some(style) = prim.style.borrow_mut().take() {
+        attach_style(&backend, &node, style);
+    }
+    if let Some(fill) = prim.ref_fill.borrow_mut().take() {
+        let handle_node: Rc<dyn Any> = match native {
+            Some(native) => Rc::new(native),
+            None => Rc::new(()),
+        };
+        fill(handle_node);
+    }
     node
 }
 
-/// Register the toolbar payload handler on a scene registry. Pass this
-/// as the boot registration seam — on macOS
-/// (`host_appkit::newcore::run_with(build, opts, |registry|
-/// toolbar::register(registry))`) it installs the real NSToolbar
-/// handler, on Windows the Common-Controls toolbar, on GTK4 the
-/// HeaderBar; against any other host (`backend_web::newcore::start_in`,
-/// host-mock, …) the External-placeholder path.
-///
-/// # One `register`, resolved at registration time
-///
-/// A desktop build must serve BOTH its concrete backend registry (the
-/// real native handler) and `Registry<HostMock>` (the placeholder arm,
-/// exercised by `tests/toolbar.rs`) from the same target. A cfg-split
-/// pair of same-named `register` fns cannot express that, so `register`
-/// stays generic on every target and type-dispatches ONCE at
-/// registration: it downcasts `&mut Registry<H>` to the platform's
-/// concrete registry (`H: 'static` makes the registry `Any`) and
-/// installs the native handler on hit; every other `H` gets the
-/// placeholder handler. Mount-path cost: zero (the dispatch happens
-/// before any element exists).
+/// `items` with every `on_click` followed by a flush. Toolbar clicks reach
+/// the SDK from the platform (AppKit target-action, `WM_COMMAND`, GTK's
+/// `clicked`), outside the backend's own event handling, so without the
+/// flush a signal written in the handler would stay staged until some
+/// later event.
+fn flushing(items: Vec<ToolbarItem>) -> Vec<ToolbarItem> {
+    items
+        .into_iter()
+        .map(|item| match item {
+            ToolbarItem::Button(mut button) => {
+                button.on_click = button.on_click.map(|cb| -> Rc<dyn Fn()> {
+                    Rc::new(move || {
+                        cb();
+                        runtime_shared::host::request_flush();
+                    })
+                });
+                ToolbarItem::Button(button)
+            }
+            other => other,
+        })
+        .collect()
+}
+
+/// Register the toolbar payload handler on a scene registry. Pass this as
+/// the boot registration seam (`host_appkit::newcore::run_with(build,
+/// opts, |registry| toolbar::register(registry))`, or any other boot
+/// entry's). One handler serves every host: it finds the window through
+/// `runtime_shared::host::main_window` when it mounts.
 pub fn register<H>(registry: &mut Registry<H>)
 where
-    H: ExternalOps + StyleServices + 'static,
+    H: StyleServices + 'static,
 {
-    #[cfg(target_os = "macos")]
-    {
-        let any: &mut dyn Any = registry;
-        if let Some(reg) = any.downcast_mut::<Registry<backend_macos::MacosBackend>>() {
-            reg.register::<ToolbarPrim, _>(crate::macos::mount_toolbar_macos);
-            return;
-        }
-    }
-    #[cfg(target_os = "windows")]
-    {
-        let any: &mut dyn Any = registry;
-        if let Some(reg) = any.downcast_mut::<Registry<backend_windows::WindowsBackend>>() {
-            reg.register::<ToolbarPrim, _>(crate::windows::mount_toolbar_windows);
-            return;
-        }
-    }
-    #[cfg(target_os = "linux")]
-    {
-        let any: &mut dyn Any = registry;
-        if let Some(reg) = any.downcast_mut::<Registry<backend_linux::LinuxBackend>>() {
-            reg.register::<ToolbarPrim, _>(crate::linux::mount_toolbar_linux);
-            return;
-        }
-    }
-    registry.register::<ToolbarPrim, _>(mount_placeholder::<H>);
+    registry.register::<ToolbarPrim, _>(mount_toolbar::<H>);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use host_mock::Harness;
+    use runtime_world::signal;
+    use std::cell::Cell;
+
+    runtime_tls::thread_local! {
+        static FLUSHES: Cell<u32> = const { Cell::new(0) };
+    }
+
+    fn count_flush() {
+        FLUSHES.with(|f| f.set(f.get() + 1));
+    }
+
+    fn labels(items: &[ToolbarItem]) -> Vec<String> {
+        items
+            .iter()
+            .map(|i| match i {
+                ToolbarItem::Button(b) => b.label.clone(),
+                _ => "-".into(),
+            })
+            .collect()
+    }
+
+    fn harness() -> Harness {
+        let h = Harness::with_registry(register);
+        h.set_style_line(|n, s| format!("apply_style n{n} height={:?}", s.height));
+        h
+    }
+
+    /// With a main window: the toolbar is drawn, follows its items, its
+    /// clicks flush, the tree reserves its height, the handle drives it, and
+    /// unmounting takes it off the window.
+    #[test]
+    fn a_toolbar_on_the_main_window_follows_items_flushes_clicks_and_detaches() {
+        backend::set_window(true);
+        runtime_shared::backend::install_flush_request(Some(count_flush));
+        let h = harness();
+        let clicks = Rc::new(Cell::new(0));
+        let r: Ref<ToolbarHandle> = Ref::new();
+        let (show, realized) = {
+            let clicks = clicks.clone();
+            let show = h.world.enter(|| signal(false));
+            let el = Toolbar(ToolbarProps {
+                items: Box::new(move || {
+                    let clicks = clicks.clone();
+                    let mut items = vec![ToolbarItem::button("Save").on_click(move || clicks.set(clicks.get() + 1)).into()];
+                    if show.get() {
+                        items.push(ToolbarItem::separator());
+                        items.push(ToolbarItem::button("Reload").into());
+                    }
+                    items
+                }),
+                visible: true,
+            })
+            .bind(r)
+            .into_element();
+            (show, h.mount(el))
+        };
+        let drawn = backend::attached();
+        assert_eq!(drawn.len(), 1, "one toolbar on the window");
+        let rec = drawn[0].0.clone();
+        assert_eq!(rec.items.borrow().iter().map(|i| labels(i)).collect::<Vec<_>>(), vec![vec!["Save"]]);
+        assert!(
+            h.ops().iter().any(|l| l == "apply_style n0 height=Some(Literal(Px(28.0)))"),
+            "the view reserves the toolbar's height: {:?}",
+            h.ops()
+        );
+
+        h.world.enter(|| show.set(true));
+        h.flush();
+        assert_eq!(labels(rec.items.borrow().last().unwrap()), vec!["Save", "-", "Reload"], "items followed the signal");
+
+        let save = match &rec.items.borrow().last().unwrap()[0] {
+            ToolbarItem::Button(b) => b.on_click.clone().expect("Save has a handler"),
+            _ => unreachable!(),
+        };
+        save();
+        assert_eq!((clicks.get(), FLUSHES.with(Cell::get)), (1, 1), "the handler ran, then the flush");
+
+        r.with(|handle| handle.set_visible(false)).expect("bound at mount");
+        assert!(!rec.visible.get(), "the handle reaches the drawn toolbar");
+
+        assert!(!rec.detached.get());
+        drop(realized);
+        assert!(rec.detached.get(), "unmounting takes the toolbar off the window");
+        runtime_shared::backend::install_flush_request(None);
+    }
+
+    /// Without a main window nothing is drawn, the items never run, and the
+    /// tree gets an empty view with no height.
+    #[test]
+    fn without_a_main_window_nothing_is_drawn_and_items_never_run() {
+        backend::set_window(false);
+        let h = harness();
+        let runs = Rc::new(Cell::new(0));
+        let runs_in = runs.clone();
+        let r: Ref<ToolbarHandle> = Ref::new();
+        let el = Toolbar(ToolbarProps {
+            items: Box::new(move || {
+                runs_in.set(runs_in.get() + 1);
+                Vec::new()
+            }),
+            visible: true,
+        })
+        .bind(r)
+        .into_element();
+        let _realized = h.mount(el);
+        assert!(backend::attached().is_empty());
+        assert_eq!(runs.get(), 0);
+        assert_eq!(h.ops(), vec!["create n0 view".to_string()]);
+        assert_eq!(r.with(|handle| handle.set_visible(false)), Some(()), "bound, and a no-op");
+    }
+}
+

@@ -8098,17 +8098,15 @@ dependencies = [
 
 [[package]]
 name = "menu"
-version = "15.0.0"
+version = "16.0.0"
 dependencies = [
- "backend-ios-mobile",
- "backend-linux",
- "backend-macos",
- "backend-windows",
  "block2 0.5.1",
  "gtk4",
+ "host-mock",
  "objc2 0.5.2",
  "objc2-foundation 0.2.2",
  "runtime-core",
+ "runtime-shared",
  "runtime-tls",
  "windows 0.62.2",
 ]
@@ -8117,11 +8115,13 @@ dependencies = [
 name = "menu-demo"
 version = "1.5.2"
 dependencies = [
- "backend-macos",
  "host-appkit",
+ "host-winit",
  "menu",
+ "render-wgpu",
  "runtime-core",
  "runtime-scene",
+ "runtime-shared",
 ]
 
 [[package]]
@@ -10770,6 +10770,7 @@ name = "render-api"
 version = "10.0.0"
 dependencies = [
  "runtime-shared",
+ "runtime-tls",
 ]
 
 [[package]]
@@ -13709,15 +13710,11 @@ checksum = "756daf9b1013ebe47a8776667b466417e2d4c5679d441c26230efd9ef78692db"
 
 [[package]]
 name = "toolbar"
-version = "15.0.0"
+version = "16.0.0"
 dependencies = [
- "backend-linux",
- "backend-macos",
- "backend-windows",
  "gtk4",
  "host-mock",
  "objc2 0.5.2",
- "objc2-app-kit 0.2.2",
  "objc2-foundation 0.2.2",
  "runtime-scene",
  "runtime-shared",
@@ -13732,8 +13729,11 @@ name = "toolbar-demo"
 version = "1.5.2"
 dependencies = [
  "host-appkit",
+ "host-winit",
+ "render-wgpu",
  "runtime-core",
  "runtime-scene",
+ "runtime-shared",
  "toolbar",
 ]
 

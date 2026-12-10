@@ -22,12 +22,12 @@
 fn main() {
     use runtime_core::{install_tokens, signal, view, Element, IntoElement};
 
-    let count = signal(0_i32);
-
     let app = move || -> Element {
         // `install_tokens` is required before render even when no
         // styles read tokens.
         install_tokens(&[]);
+        // Created while the app builds: the world owns it.
+        let count = signal(0_i32);
 
         // Body is intentionally a bare empty view — not a `text(...)`
         // primitive — to dodge a pre-existing crash in the macOS
@@ -72,13 +72,27 @@ fn main() {
         view(vec![bar.into_element()]).into_element()
     };
 
+    if std::env::args().any(|a| a == "--gpu") {
+        let profile = host_winit::DeviceProfile {
+            logical_size: (800, 400),
+            position: None,
+            title: "Toolbar SDK Smoke Test (GPU)".to_string(),
+            color_scheme: runtime_shared::ColorScheme::Light,
+        };
+        let skin = std::rc::Rc::new(render_wgpu::NativeSkin::new(runtime_shared::Platform::MacOs));
+        if let Err(e) = host_winit::run_with(profile, skin, |registry| toolbar::register(registry), app) {
+            eprintln!("toolbar-demo: runtime error: {e:?}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let opts = host_appkit::RunOptions {
         title: "Toolbar SDK Smoke Test".to_string(),
         width: 800.0,
         height: 400.0,
     };
-    if let Err(e) = host_appkit::run_with(app, opts, |backend| {
-        toolbar::register(backend);
+    if let Err(e) = host_appkit::run_with(app, opts, |registry| {
+        toolbar::register(registry);
     }) {
         eprintln!("toolbar-demo: runtime error: {e}");
         std::process::exit(1);

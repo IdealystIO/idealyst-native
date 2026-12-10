@@ -20,11 +20,12 @@ runtime-core = { workspace = true }
 runtime-scene = { workspace = true }
 
 # `host-appkit` for the windowed boot (`run_with`, World + Registry +
-# realize + flush driver) and `backend-macos` for `with_global_backend`
-# — the seam `menu::install` needs, because the menu bar lives on
-# `NSApplication.mainMenu`, entirely outside the view tree, and so has no
-# scene payload to mount through.
+# realize + flush driver).
 [target.'cfg(target_os = "macos")'.dependencies]
 host-appkit = { workspace = true }
-backend-macos = { workspace = true }
+# `--gpu`: the same app on the GPU host (host-winit, macOS native skin),
+# where the SDK reaches the window through the main-window seam.
+host-winit = { workspace = true }
+render-wgpu = { workspace = true }
+runtime-shared = { workspace = true }
 menu = { workspace = true }

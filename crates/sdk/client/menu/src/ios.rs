@@ -42,7 +42,6 @@
 //! for its scheduler / animation work, so this isn't a new floor).
 
 use crate::{Menu, MenuBarSpec, MenuCommand, MenuItem, Modifiers, Shortcut};
-use backend_ios::IosBackend;
 use block2::{Block, RcBlock};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
@@ -57,7 +56,7 @@ use std::os::raw::c_void;
 /// AppDelegate must call [`apply_to_builder`] from its
 /// `buildMenuWithBuilder:` override for the menus to actually
 /// appear.
-pub fn install(_backend: &mut IosBackend, spec: MenuBarSpec) {
+pub(crate) fn install(spec: MenuBarSpec) {
     STORED_SPEC.with(|cell| {
         *cell.borrow_mut() = Some(spec);
     });
@@ -97,8 +96,10 @@ runtime_tls::thread_local! {
 /// `insertChildMenu:atStartOfMenuForIdentifier:`,
 /// `removeMenuForIdentifier:`, etc.
 ///
-/// Safety: `builder` must be a live `id<UIMenuBuilder>` pointer,
-/// non-null. Calling with anything else is undefined behavior.
+/// # Safety
+///
+/// `builder` must be a live `id<UIMenuBuilder>` pointer, or null.
+/// Calling with anything else is undefined behavior.
 #[no_mangle]
 pub unsafe extern "C" fn idealyst_menu_apply_to_builder(builder: *mut c_void) {
     if builder.is_null() {

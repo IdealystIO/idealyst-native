@@ -3,7 +3,7 @@
 //! [`ToolbarItem`] / [`ToolbarButton`] carry no reactive or element
 //! types — they are pure data + builder methods — so they live here and
 //! are re-exported from the crate root. The platform machinery
-//! (`macos_shared`, `windows`, `linux`) consumes them directly, which is
+//! (`macos`, `windows`, `linux`) consumes them directly, which is
 //! what keeps the native code free of any runtime import.
 
 use std::rc::Rc;

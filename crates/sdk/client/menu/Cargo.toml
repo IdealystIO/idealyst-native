@@ -1,23 +1,21 @@
 [package]
 name = "menu"
-version = "15.0.0"
+version = "16.0.0"
 edition.workspace = true
 license.workspace = true
 
 # Third-party SDK for the OS-level menu bar — `NSApplication.mainMenu`
 # on macOS, `HMENU` via `SetMenu` on Windows, `GtkPopoverMenuBar` on
-# GTK. Unlike the `toolbar` SDK (which mounts an `NSToolbar` per
-# window via `Primitive::External`), the system menu bar is a
-# process-level chrome surface — there's exactly one across the app,
-# it doesn't live in any window's view tree. The API reflects that:
-# `menu::install(&mut backend, spec)` runs once at bootstrap rather
-# than as an in-tree primitive.
+# GTK, the keyboard-shortcut menu on iPad. Unlike the `toolbar` SDK
+# (an in-tree scene payload), the system menu bar is a process-level
+# chrome surface: there's exactly one, and it doesn't live in any
+# window's view tree. So `menu::install(spec)` is a plain call, and it
+# takes no backend: the bar goes on `NSApp` or on the host's main
+# window (`runtime_shared::host::main_window`), which works on the GPU
+# host as well as the native ones.
 #
-# On non-desktop targets (iOS, Android, web, terminal, wgpu, ESP)
-# `install` is a no-op — those platforms either have a different
-# menu paradigm (iOS keyboard shortcut palette, Android overflow
-# menu, web `<menu>` element) or no menu surface at all. Native-
-# parity ports will land per-platform as separate follow-ups.
+# Where there is no menu bar (Android, web, terminal, a host with no
+# toolkit window) `install` does nothing.
 
 [dependencies]
 # `thread_local!` that costs Android one pthread key per process
@@ -27,34 +25,37 @@ runtime-tls = { workspace = true }
 # src/lib.rs). Only `watch` is used — but it must be glue's world-effect
 # version, because the spec closure reads the app's (world) signals.
 runtime-core = { workspace = true }
+# `host::request_flush` after each click, and the main window the bar goes
+# on (`host::main_window`).
+runtime-shared = { workspace = true }
+
+[dev-dependencies]
+# `install_reactive` driven through a real world.
+host-mock = { path = "../../../dev/host-mock" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-backend-macos = { workspace = true }
 objc2 = "0.5"
 objc2-foundation = { version = "0.2", features = [
     "NSString",
     "NSObject",
+    # `MainThreadMarker::new`: `install` checks it is on the main thread.
+    "NSThread",
 ] }
 # NSMenu / NSMenuItem / NSApplication aren't gated by objc2-app-kit
 # 0.2 features individually — we reach them at the Obj-C runtime layer
 # via `class!()` + `msg_send`, same posture the `toolbar` SDK takes
-# for NSToolbar. NSApplication IS in the backend-macos feature set,
-# but to keep the SDK self-contained on its dep surface we don't lean
-# on backend-macos re-exports here.
+# for NSToolbar.
 
 [target.'cfg(target_os = "windows")'.dependencies]
-backend-windows = { workspace = true }
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_UI_WindowsAndMessaging",
 ] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-backend-linux = { workspace = true }
 gtk4 = "0.9"
 
 [target.'cfg(target_os = "ios")'.dependencies]
-backend-ios-mobile = { workspace = true }
 objc2 = "0.5"
 objc2-foundation = { version = "0.2", features = [
     "NSString",

@@ -2,50 +2,42 @@
 //!
 //! Installs the system menu bar — **`NSApplication.mainMenu`** on
 //! macOS (the bar at the top of the screen, next to the Apple logo);
-//! `HMENU` via `SetMenu(hwnd, hmenu)` on Windows; `GtkPopoverMenuBar`
-//! on GTK. On platforms with no menu-bar concept (iOS, Android, web,
-//! terminal, wgpu, ESP, CPU), [`install`] is a silent no-op.
+//! `HMENU` via `SetMenu` on the main window on Windows; a
+//! `GtkPopoverMenuBar` above the window's content on GTK; the
+//! keyboard-shortcut menu (`UIMenuBuilder`) on iPad. It takes no backend:
+//! the bar goes on `NSApp` or on the host's main window
+//! (`runtime_shared::host::main_window`), so the same call works on the
+//! native hosts and the GPU host. Where there is no menu bar (Android,
+//! web, terminal, a host with no toolkit window) [`install`] does nothing.
 //!
 //! # Why not a rendered primitive?
 //!
 //! The system menu bar is a process-level chrome surface — there is
 //! exactly one, it lives outside every window's view tree, and macOS
-//! and Windows both treat it as application state set once at boot.
-//! A scene payload with its own mount handler is the right fit for
-//! content that has an
-//! in-tree position (size, layout, parent); the menu bar has none of
-//! those. Modeling it as a primitive would force authors to mount it
-//! "somewhere" arbitrary in the tree (where exactly? the navigator?
-//! the root?), and the lifetime of that "somewhere" doesn't match
-//! the lifetime of the menu bar.
+//! and Windows both treat it as application state. A scene payload with
+//! its own mount handler fits content that has an in-tree position
+//! (size, layout, parent); the menu bar has none of those.
 //!
-//! Instead, the API is a direct call against the backend. Get the concrete
-//! backend from its global self-handle — the boot entry's `register` argument
-//! hands you the scene *registry*, not the backend, so the menu bar is
-//! installed from the app's root component body instead:
+//! Instead, the API is a direct call, made from the root component's body
+//! (or the boot entry's registration closure):
 //!
 //! ```ignore
 //! #[component]
-//! fn app() -> Element {
-//!     backend_macos::with_global_backend(|backend| {
-//!         menu::install(backend, menu::MenuBarSpec {
-//!             menus: vec![
-//!                 menu::Menu::new("File").items(vec![
-//!                     menu::MenuItem::command("New")
-//!                         .shortcut(menu::Shortcut::cmd('n'))
-//!                         .on_click(|| log::info!("new!")),
-//!                     menu::MenuItem::separator(),
-//!                     menu::MenuItem::command("Quit")
-//!                         .shortcut(menu::Shortcut::cmd('q'))
-//!                         .on_click(|| std::process::exit(0)),
-//!                 ]),
-//!                 menu::Menu::new("Edit").items(vec![
-//!                     menu::MenuItem::command("Undo")
-//!                         .shortcut(menu::Shortcut::cmd('z'))
-//!                         .on_click(|| log::info!("undo")),
-//!                 ]),
-//!             ],
-//!         });
+//! fn App() -> Element {
+//!     menu::install(menu::MenuBarSpec {
+//!         menus: vec![
+//!             menu::Menu::new("File").items(vec![
+//!                 menu::MenuItem::command("New")
+//!                     .shortcut(menu::Shortcut::cmd('n'))
+//!                     .on_click(|| log::info!("new!"))
+//!                     .into(),
+//!                 menu::MenuItem::separator(),
+//!                 menu::MenuItem::command("Quit")
+//!                     .shortcut(menu::Shortcut::cmd('q'))
+//!                     .on_click(|| std::process::exit(0))
+//!                     .into(),
+//!             ]),
+//!         ],
 //!     });
 //!     ui! { /* … */ }
 //! }
@@ -56,14 +48,19 @@
 //! [`install`] is a one-shot call — call again with a new spec to
 //! swap the bar. For specs that depend on signals (Save enabled only
 //! when dirty, recent-files submenu populated from a `Signal<Vec>`,
-//! checkmarks on view modes), use [`install_reactive`] which takes a
-//! closure and re-fires whenever any signal it reads changes. Same
-//! shape as the toolbar SDK's reactive `items` closure.
+//! checkmarks on view modes), use [`install_reactive`], which takes a
+//! closure and re-installs the bar whenever a signal it read changes.
 //!
 //! [`install_reactive`] creates a reactive subscription, so it must be called
 //! where effect creation is legal — a component body, an effect, or any
 //! world-entered build scope. Calling it from a pre-world boot hook or from an
 //! event handler panics.
+//!
+//! # Handlers
+//!
+//! Each `on_click` runs on the UI thread, and the signal writes it makes
+//! commit as soon as it returns (the SDK asks the backend to flush through
+//! `runtime_shared::host::request_flush`).
 #![deny(missing_docs)]
 
 use std::rc::Rc;
@@ -304,103 +301,111 @@ impl std::ops::BitOr for Modifiers {
 }
 
 // ============================================================================
-// Backend selector
+// Installing the bar
 // ============================================================================
 
-#[cfg(target_os = "macos")]
-mod macos;
-#[cfg(target_os = "macos")]
-pub use macos::{install, install_reactive};
+/// Install (or replace) the app's menu bar. Call it again with a new spec
+/// to swap the whole bar.
+///
+/// Needs no backend: macOS puts the bar on `NSApp`, Windows and GTK on the
+/// host's main window (`runtime_shared::host::main_window`), so it works
+/// on every desktop host, the GPU host included. Call it on the UI thread
+/// once the host has made its window: the root component's body, or the
+/// boot entry's registration closure. Where there is no menu bar
+/// (Android, web, terminal, a host with no toolkit window) it does nothing.
+///
+/// Each `on_click` runs on the UI thread, and the writes it makes commit
+/// right after it returns.
+pub fn install(spec: MenuBarSpec) {
+    backend::install(flushing(spec));
+}
 
-#[cfg(target_os = "windows")]
-mod windows;
-#[cfg(target_os = "windows")]
-pub use windows::install;
-
-#[cfg(target_os = "windows")]
-/// On Windows, `install_reactive` is best-effort: it calls `spec_fn`
-/// once and installs the result. True reactivity (re-install on
-/// signal change) needs a global-backend hook on `WindowsBackend`
-/// — tracked as a follow-up. The one-shot behavior matches what
-/// `install(backend, spec_fn())` would do.
-pub fn install_reactive<F>(backend: &mut backend_windows::WindowsBackend, spec_fn: F)
+/// Reactive [`install`]: `spec_fn` runs now and again whenever a signal it
+/// read changes, and each result replaces the bar. For a Save that is
+/// enabled only while the document is dirty, a recent-files submenu, a
+/// checked view mode.
+///
+/// It creates a reactive subscription that lives as long as the app, so it
+/// must be called where effect creation is legal: a component body, an
+/// effect, or any world-entered build scope. From a pre-world boot hook or
+/// an event handler it panics; use [`install`] there.
+///
+/// # Example
+/// ```ignore
+/// // inside the root component's body
+/// let is_dirty = signal(false);
+/// menu::install_reactive(move || MenuBarSpec {
+///     menus: vec![
+///         Menu::new("File").items(vec![
+///             MenuItem::command("Save")
+///                 .enabled(is_dirty.get())
+///                 .shortcut(Shortcut::cmd('s'))
+///                 .on_click(|| log::info!("save"))
+///                 .into(),
+///         ]),
+///     ],
+/// });
+/// ```
+pub fn install_reactive<F>(spec_fn: F)
 where
     F: Fn() -> MenuBarSpec + 'static,
 {
-    install(backend, spec_fn());
+    // `.leak()`: the menu bar is app-lifetime, and this is called once.
+    runtime_core::watch(move || install(spec_fn())).leak();
 }
 
-#[cfg(target_os = "linux")]
-mod linux;
-#[cfg(target_os = "linux")]
-pub use linux::install;
-
-#[cfg(target_os = "linux")]
-/// On Linux, `install_reactive` is best-effort: it calls `spec_fn`
-/// once and installs the result. True reactivity (re-install on
-/// signal change) needs a global-backend hook on `LinuxBackend` —
-/// tracked as a follow-up.
-pub fn install_reactive<F>(backend: &mut backend_linux::LinuxBackend, spec_fn: F)
-where
-    F: Fn() -> MenuBarSpec + 'static,
-{
-    install(backend, spec_fn());
+/// `spec` with every `on_click` followed by a flush. Menu clicks reach the
+/// SDK from the platform (AppKit target-action, `WM_COMMAND`, a `GAction`),
+/// outside the backend's own event handling, so without the flush a signal
+/// written in the handler would stay staged until some later event.
+fn flushing(spec: MenuBarSpec) -> MenuBarSpec {
+    fn wrap(items: Vec<MenuItem>) -> Vec<MenuItem> {
+        items
+            .into_iter()
+            .map(|item| match item {
+                MenuItem::Command(mut cmd) => {
+                    cmd.on_click = cmd.on_click.map(|cb| -> Rc<dyn Fn()> {
+                        Rc::new(move || {
+                            cb();
+                            runtime_shared::host::request_flush();
+                        })
+                    });
+                    MenuItem::Command(cmd)
+                }
+                MenuItem::Submenu(menu) => MenuItem::Submenu(Menu { title: menu.title, items: wrap(menu.items) }),
+                MenuItem::Separator => MenuItem::Separator,
+            })
+            .collect()
+    }
+    MenuBarSpec {
+        menus: spec.menus.into_iter().map(|m| Menu { title: m.title, items: wrap(m.items) }).collect(),
+    }
 }
 
-#[cfg(target_os = "ios")]
-mod ios;
-#[cfg(target_os = "ios")]
-pub use ios::{apply_to_builder, force_rebuild, idealyst_menu_apply_to_builder, install};
-
-#[cfg(target_os = "ios")]
-/// On iOS, `install_reactive` is best-effort: it calls `spec_fn`
-/// once and installs the result, then forces UIKit to rebuild. The
-/// rebuild reads the stored spec via `apply_to_builder`, so any
-/// signals the closure read will reflect their **current** values
-/// at that moment — but the closure isn't re-run on subsequent
-/// signal changes. True reactivity needs a `watch(...)` + a
-/// re-trigger of `force_rebuild` on signal change, which is a
-/// follow-up.
-pub fn install_reactive<F>(backend: &mut backend_ios::IosBackend, spec_fn: F)
-where
-    F: Fn() -> MenuBarSpec + 'static,
-{
-    install(backend, spec_fn());
+// The platform legs. Each takes the spec and nothing else.
+#[cfg(test)]
+#[path = "recording.rs"]
+mod backend;
+#[cfg(all(not(test), target_os = "macos"))]
+#[path = "macos.rs"]
+mod backend;
+#[cfg(all(not(test), target_os = "windows"))]
+#[path = "windows.rs"]
+mod backend;
+#[cfg(all(not(test), target_os = "linux"))]
+#[path = "linux.rs"]
+mod backend;
+#[cfg(all(not(test), target_os = "ios"))]
+#[path = "ios.rs"]
+mod backend;
+#[cfg(all(not(test), not(any(target_os = "macos", target_os = "windows", target_os = "linux", target_os = "ios"))))]
+mod backend {
+    /// No menu bar on this target.
+    pub(crate) fn install(_spec: super::MenuBarSpec) {}
 }
 
-#[cfg(not(any(
-    target_os = "macos",
-    target_os = "windows",
-    target_os = "linux",
-    target_os = "ios",
-)))]
-mod fallback {
-    use super::MenuBarSpec;
-
-    // The `B` type parameter is deliberately UNBOUNDED. Each real leg takes
-    // its own concrete backend (`MacosBackend`, `WindowsBackend`, …), so the
-    // no-op leg only has to accept whatever the caller already holds — and
-    // there is no cross-backend trait to bound it by (capability traits are
-    // per-capability and none of them describes "has a menu bar").
-
-    /// No-op `install` for targets with no menu-bar concept. User
-    /// code calls this unconditionally; on iOS / Android / web /
-    /// etc. it's the right thing (no menu bar exists).
-    pub fn install<B>(_backend: &mut B, _spec: MenuBarSpec) {}
-
-    /// No-op reactive `install` for the same targets. Drops the
-    /// closure without calling it; user code that mounts shortcuts
-    /// inside the closure gets nothing on these platforms.
-    pub fn install_reactive<B, F: Fn() -> MenuBarSpec + 'static>(_backend: &mut B, _spec_fn: F) {}
-}
-
-#[cfg(not(any(
-    target_os = "macos",
-    target_os = "windows",
-    target_os = "linux",
-    target_os = "ios",
-)))]
-pub use fallback::{install, install_reactive};
+#[cfg(all(not(test), target_os = "ios"))]
+pub use backend::{apply_to_builder, force_rebuild, idealyst_menu_apply_to_builder};
 
 // ============================================================================
 // Prelude
@@ -413,3 +418,85 @@ pub mod prelude {
         Shortcut,
     };
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use host_mock::Harness;
+    use runtime_core::signal;
+    use std::cell::Cell;
+
+    runtime_tls::thread_local! {
+        static FLUSHES: Cell<u32> = const { Cell::new(0) };
+    }
+
+    fn count_flush() {
+        FLUSHES.with(|f| f.set(f.get() + 1));
+    }
+
+    fn command(spec: &MenuBarSpec, menu: usize, path: &[usize]) -> MenuCommand {
+        let mut items = &spec.menus[menu].items;
+        for (depth, &i) in path.iter().enumerate() {
+            match &items[i] {
+                MenuItem::Command(cmd) if depth == path.len() - 1 => return cmd.clone(),
+                MenuItem::Submenu(sub) => items = &sub.items,
+                _ => panic!("no command at {path:?}"),
+            }
+        }
+        panic!("empty path")
+    }
+
+    /// Regression: a menu click's signal write stayed staged until some
+    /// later event, because the click arrives from the platform, outside the
+    /// backend's flushing handlers. Every handler, nested ones included,
+    /// now asks for a flush after it runs.
+    #[test]
+    fn regression_menu_clicks_flush_their_writes() {
+        backend::reset();
+        runtime_shared::backend::install_flush_request(Some(count_flush));
+        let clicks = Rc::new(Cell::new(0));
+        let (a, b) = (clicks.clone(), clicks.clone());
+        install(MenuBarSpec {
+            menus: vec![Menu::new("File").items(vec![
+                MenuItem::command("New").on_click(move || a.set(a.get() + 1)).into(),
+                MenuItem::separator(),
+                MenuItem::command("Inert").into(),
+                MenuItem::submenu(
+                    Menu::new("Recent").items(vec![MenuItem::command("a.txt").on_click(move || b.set(b.get() + 1)).into()]),
+                ),
+            ])],
+        });
+        let (new, inert, recent) = backend::with_installed(|specs| {
+            let spec = &specs[0];
+            (command(spec, 0, &[0]), command(spec, 0, &[2]), command(spec, 0, &[3, 0]))
+        });
+        assert!(inert.on_click.is_none(), "an inert row stays inert");
+        (new.on_click.unwrap())();
+        assert_eq!((clicks.get(), FLUSHES.with(Cell::get)), (1, 1), "the handler ran, then the flush");
+        (recent.on_click.unwrap())();
+        assert_eq!((clicks.get(), FLUSHES.with(Cell::get)), (2, 2), "nested handlers flush too");
+        runtime_shared::backend::install_flush_request(None);
+    }
+
+    /// `install_reactive` re-installs the bar when a signal its closure read
+    /// changes (it was one-shot on Windows, GTK and iOS).
+    #[test]
+    fn install_reactive_reinstalls_when_a_read_signal_changes() {
+        backend::reset();
+        host_mock::pump::install_scheduler();
+        let h = Harness::new();
+        let dirty = h.world.enter(|| {
+            let dirty = signal(false);
+            install_reactive(move || MenuBarSpec {
+                menus: vec![Menu::new("File").items(vec![MenuItem::command("Save").enabled(dirty.get()).into()])],
+            });
+            dirty
+        });
+        let enabled = || backend::with_installed(|specs| specs.iter().map(|s| command(s, 0, &[0]).enabled).collect::<Vec<_>>());
+        assert_eq!(enabled(), vec![false], "installed at once");
+        h.world.enter(|| dirty.set(true));
+        h.flush();
+        assert_eq!(enabled(), vec![false, true], "re-installed with the new value");
+    }
+}
+

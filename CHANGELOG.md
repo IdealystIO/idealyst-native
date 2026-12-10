@@ -11,6 +11,18 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **Menu bar and toolbar on every desktop host, the GPU host included** (`menu` major, `toolbar`
+  major, `runtime-shared` minor, `host-winit` minor, every backend patch). Both SDKs now find the
+  window through `runtime_shared::host::main_window()`, which host-winit records too, so a menu bar
+  and a toolbar show on `--gpu` on macOS and Windows. Their clicks flush through the new
+  `runtime_shared::host::request_flush()`, which each backend installs at start: a menu item that
+  set a signal used to leave the write staged until something else flushed. Upgrading: write
+  `menu::install(spec)` and `menu::install_reactive(|| spec)`, without the backend argument or the
+  `with_global_backend` wrapper. `toolbar::flush_pending` is gone (delete the call); the toolbar's
+  in-tree node is an empty view, which on Windows takes the toolbar's height, so mount it first in
+  the root column. Checks: the `menu` and `toolbar` unit tests, and `menu-demo` / `toolbar-demo`
+  clicked on macOS with and without `--gpu`. Design: `docs/proposals/desktop-chrome-sdk.md`.
+
 - **A word too long for its box stays whole on iOS, Android and macOS** (`backend-ios-mobile`,
   `backend-android-mobile`, `backend-macos` minor; `backend-apple-core` minor). UIKit, Android's
   `StaticLayout` and AppKit split a word wider than its line between characters, so a narrow
@@ -1724,6 +1736,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   `scroll_y` from `Default`.
 
 ### Added
+
+- **Fullscreen on Windows, GTK and the GPU host** (`backend-windows` minor, `backend-linux`
+  minor, `render-wgpu` minor, `host-winit` minor). `set_fullscreen(true)` covers the monitor
+  on Windows (a borderless window, restored to its old place after), calls
+  `gtk::Window::fullscreen` on GTK, and goes borderless-fullscreen on host-winit, which hands
+  the engine its setter through the new `Host::set_fullscreen_hook`. It did nothing on these
+  hosts before.
 
 - **A badge and a new icon for the app at run time** (`app-icon` new, `runtime-shared` minor,
   `host-appkit` minor, `host-win32` minor, `host-gtk` minor). `app_icon::set_badge(Some(Badge::Count(3)))`,

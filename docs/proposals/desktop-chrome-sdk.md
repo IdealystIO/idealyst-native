@@ -1,12 +1,15 @@
 # Proposal: desktop chrome SDKs
 
-> **Status:** proposal, 2026-12-10 (LumiTask #2813). Nothing is built.
-> Nicho answered every open question on 2026-12-10, each as recommended,
-> and approved phase 1, which is built: the `app-icon` crate (badge and
+> **Status:** proposal, 2026-12-10 (LumiTask #2813).
+> Nicho answered every open question on 2026-12-10, each as recommended.
+> Phases 1 and 2 are built. Phase 1: the `app-icon` crate (badge and
 > runtime icon on macOS, Windows, web, and the iOS count) and the
-> main-window seam, installed by the AppKit, Win32 and GTK hosts. host-winit
-> installs it in phase 2, the first phase that needs it (phase 1's macOS legs
-> go through `NSApp` on every macOS host).
+> main-window seam, installed by the AppKit, Win32 and GTK hosts. Phase 2:
+> host-winit records its window too; `menu` (16.0.0, `install` takes only
+> the spec) and `toolbar` (16.0.0) find the window through the seam and
+> flush their clicks through `runtime_shared::host::request_flush`, so both
+> work on the GPU host; Windows, GTK and the GPU host have fullscreen
+> setters.
 
 Nicho, 2026-12-10: "I want desktop controls for things like menu bars, app
 icon updates, window frame styles, badges and such, and other things that

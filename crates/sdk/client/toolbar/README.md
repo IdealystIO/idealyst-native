@@ -2,9 +2,13 @@
 
 A `Toolbar` primitive for desktop window chrome, built on the
 framework's scene-registry extension mechanism. On **macOS** it attaches
-an `NSToolbar` to the host window's title bar, on **Windows** a
-Common-Controls toolbar, on **GTK4** a `GtkHeaderBar`. Everywhere else it
-is a zero-size no-op, so it renders nothing wherever it's mounted.
+an `NSToolbar` to the main window's title bar, on **Windows** a
+Common-Controls toolbar docked at the top of the client area, on **GTK4**
+a `GtkHeaderBar`. It finds the window through
+`runtime_shared::host::main_window`, which the native desktop hosts and
+the GPU host (`host-winit`) all record, so it works on either. With no
+main window (phones, web, terminal) it renders an empty view and nothing
+else.
 
 This follows the project's mobile-first philosophy: toolbar / menu chrome
 belongs in third-party SDKs, not the host capability set.
@@ -17,9 +21,10 @@ host_appkit::newcore::run_with(
     |registry| toolbar::register(registry),
 )?;
 
-// Inside a `ui!` block — the toolbar's in-tree footprint is zero, so its
-// position doesn't matter visually. Convention: mount near the root so
-// the items closure is owned by a long-lived scope.
+// Inside a `ui!` block. Mount it first in the root column: on Windows the
+// toolbar covers the top of the client area and its in-tree view takes its
+// height, pushing the content below; elsewhere the view is empty. Near the
+// root, the items closure is also owned by a long-lived scope.
 let count = signal(0_i32);
 ui! {
     view {
@@ -45,15 +50,25 @@ ui! {
 
 | Target | Mechanism |
 | --- | --- |
-| macOS | `NSToolbar` on the host window. Buttons become `NSToolbarItem`s (icon = SF Symbol), `Separator`/`Space`/`FlexibleSpace` map to the matching system item identifiers. |
-| Windows | A `ToolbarWindow32` (Common Controls) child HWND parented under the host window and registered with the layout tree, so its in-tree placement DOES matter — mount it at the top of the root flex column with a fixed height. Buttons route through WM_COMMAND; the host must call `toolbar::flush_pending(&mut backend)` once per WndProc frame to make freshly-built buttons clickable. Label-only in v1 (no `TB_SETIMAGELIST` icons). |
-| GTK4 (Linux) | A `GtkHeaderBar` installed as the window titlebar via `set_titlebar`; the in-tree node is a zero-size `gtk::Box`. Icons unwired in v1 (SF Symbol names don't map to Freedesktop icon names). `set_visible` is a no-op — the HeaderBar lives on the window, not in the tree. |
-| iOS / Android / web / terminal / wgpu / ESP / CPU | `register` installs the External-placeholder handler; the in-tree primitive renders zero-size and `items` is never evaluated. |
+| macOS | `NSToolbar` on the main window. Buttons become `NSToolbarItem`s (icon = SF Symbol), `Separator`/`Space`/`FlexibleSpace` map to the matching system item identifiers. Unmounting takes it off the window. |
+| Windows | A `ToolbarWindow32` (Common Controls) child of the main window, docked at the top (`CCS_TOP`) and kept window-wide on every `WM_SIZE`. It covers the top of the client area, so the in-tree view takes its height: mount it first in the root column. Buttons route through `WM_COMMAND` on the main window's procedure, which the SDK chains. Label-only (no `TB_SETIMAGELIST` icons). |
+| GTK4 (Linux) | A `GtkHeaderBar` installed as the window titlebar via `set_titlebar`. Icons unwired (SF Symbol names don't map to Freedesktop icon names). Unmounting gives the window its default titlebar back. |
+| GPU host (`host-winit`) | macOS and Windows as above: the host records its window. Under X11 or Wayland there is no toolkit to put a header bar in, so nothing is drawn. |
+| iOS / Android / web / terminal / ESP / CPU | No main window: an empty view, and `items` is never evaluated. |
+
+## Upgrading from 15.x
+
+- `toolbar::flush_pending` is gone. Clicks flush through the host now, so
+  delete the call.
+- The in-tree node is an empty view, not an `External` placeholder. On
+  Windows it takes the toolbar's height, so mount the toolbar first in the
+  root column.
+- The toolbar draws on the GPU host too.
 
 ## Reactive items
 
-[`ToolbarProps::items`] is a `Box<dyn Fn() -> Vec<ToolbarItem>>`. Each
-desktop handler wraps the call in a `runtime_world::effect`, so reading a
+[`ToolbarProps::items`] is a `Box<dyn Fn() -> Vec<ToolbarItem>>`. The
+handler wraps the call in a `runtime_world::effect`, so reading a
 signal inside the closure makes the toolbar rebuild when that signal
 changes — the same reactive shape as `webview::url`. Initial visibility is
 set via [`ToolbarProps::visible`]; runtime visibility changes go through
@@ -85,23 +100,19 @@ ui! { { toolbar::Toolbar(props).bind(r) } }
 r.with(|h| h.set_visible(false));
 ```
 
-## Registration + the click-flush discipline
+## Registration and click flushing
 
-`register` is generic over the host and type-dispatches ONCE at
-registration time: it downcasts `&mut Registry<H>` to the platform's
-concrete registry and installs the native handler on hit; every other `H`
-gets the External-placeholder handler. A desktop build therefore serves
-both its real backend and `Registry<HostMock>` (the test harness) from
-one function. Mount-path cost is zero — the dispatch happens before any
-element exists.
+`register` installs one mount handler for every host. It makes an empty
+view for the tree, then asks the platform leg (`src/macos.rs`,
+`src/windows.rs`, `src/linux.rs`) to draw a toolbar on the main window.
+The leg answers `None` when there is none, and then the items closure
+never runs.
 
-Every desktop leg wraps each button `on_click` so the backend's
-`newcore::schedule_flush()` runs after the author code returns. Native
-target-action / WM_COMMAND / `connect_clicked` all fire OUTSIDE the
-runtime's wrapped dispatch sites, so an unwrapped click would leave a
-signal write staged in the world forever. The macOS AppKit machinery
-itself lives in `src/macos_shared.rs`, kept free of any runtime import so
-the item translation is unit-testable on its own.
+Every button `on_click` is wrapped so `runtime_shared::host::request_flush`
+runs after the author code returns. Native target-action, `WM_COMMAND` and
+`connect_clicked` all fire outside the runtime's own dispatch sites, so an
+unwrapped click would leave a signal write staged until something else
+flushed. Each backend installs its flush at start.
 
 [`ToolbarProps::items`]: src/lib.rs
 [`ToolbarProps::visible`]: src/lib.rs
@@ -126,25 +137,21 @@ other target renders a zero-size no-op, so most checks verify the *absence* is
 clean.
 
 **Automated**
-- [ ] `cargo test -p toolbar` — the placeholder-arm op-log suite + the
-  item-translation / click-wrap unit tests
-- [ ] `cargo check -p toolbar --target x86_64-pc-windows-gnu`
+- [x] `cargo test -p toolbar`: the no-window op log, plus the drawn path
+  (items follow a signal, a click flushes, the tree reserves the height,
+  unmounting detaches) against a recording leg
+- [x] `cargo clippy -p toolbar --target x86_64-pc-windows-gnu`
 - [ ] `cargo check -p toolbar --target x86_64-unknown-linux-gnu` (needs
-  GTK4 dev libs for the target; not reachable from a bare macOS host)
+  GTK4 dev libs; run in the Linux test container)
 
 **Rendering / behavior**
-- [ ] **macOS** — a real `NSToolbar` appears on the host window's title bar with the
-  `items` (buttons = `NSToolbarItem`, SF Symbol icons; separator/space/flexible-space
-  map to the system identifiers); clicking a button fires its `on_click`; the
-  reactive `items` closure rebuilds the toolbar when a read signal changes;
-  `ToolbarHandle::set_visible(...)` shows/hides it. A signal write inside a
-  click must be visible immediately (the `schedule_flush` wrap).
-- [ ] **Windows** — ⚠️ not yet run. A Common-Controls toolbar renders at the
-  mounted frame; `flush_pending` drained per frame makes buttons clickable;
-  the reactive `items` closure rebuilds the button list.
-- [ ] **GTK4 (Linux)** — ⚠️ not yet run. A HeaderBar replaces the window
-  titlebar with the `items`; clicking fires `on_click`; the reactive closure
-  rebuilds the packed children.
-- [ ] **iOS / Android / web / terminal / gpu** — the External placeholder renders
-  **zero-size**; confirm nothing visible appears and there's no layout artifact
-  wherever the `Toolbar(...)` is mounted.
+- [x] **macOS (AppKit host)**: `cargo run -p toolbar-demo`. An `NSToolbar`
+  shows Increment / Reset / Count; clicking Increment updates "Count: N"
+  at once.
+- [x] **macOS (GPU host)**: `cargo run -p toolbar-demo -- --gpu`, same check.
+- [ ] **Windows**: not yet run. The toolbar docks at the top, the content
+  starts below it, clicks fire, and it stays window-wide on resize.
+- [ ] **GTK4 (Linux)**: not yet run. A HeaderBar replaces the window
+  titlebar with the `items`; clicking fires `on_click`.
+- [ ] **iOS / Android / web / terminal**: nothing visible and no layout
+  artifact wherever the `Toolbar(...)` is mounted.

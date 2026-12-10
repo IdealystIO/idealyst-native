@@ -1,8 +1,11 @@
 //! Linux (GTK4) implementation of the menu-bar SDK.
 //!
 //! Builds a `gio::Menu` model from the [`MenuBarSpec`], wraps it in a
-//! `GtkPopoverMenuBar`, and packs the bar at the top of the host
-//! window's content area (above the framework's root `gtk::Fixed`).
+//! `GtkPopoverMenuBar`, and packs the bar at the top of the host's main
+//! window (`runtime_shared::host::main_window`), above the framework's
+//! root. Only the GTK host records a GTK window; elsewhere on Linux (the
+//! GPU host's X11 or Wayland window) there is no toolkit to add a menu
+//! bar to, and `install` does nothing.
 //! Each command is wired through a window-scoped `gio::SimpleAction`
 //! whose `activate` signal fires the Rust closure.
 //!
@@ -10,7 +13,7 @@
 //!
 //! GMenu items reference actions by **scoped name** — `"win.save"`,
 //! `"win.quit"`, etc. We use the `win` scope (window-action group)
-//! because `LinuxBackend.host_window` is just a `gtk::Window`, not
+//! because the host's main window is a plain `gtk::Window`, not
 //! necessarily a `gtk::ApplicationWindow`, so the `app` scope isn't
 //! guaranteed to exist. Per-install action names are namespaced with
 //! a monotonically increasing index (`win.cmd0`, `win.cmd1`, …) so
@@ -34,7 +37,7 @@
 //! dispatch lands when we add a real Linux host crate.
 
 use crate::{Menu, MenuBarSpec, MenuCommand, MenuItem, Modifiers, Shortcut};
-use backend_linux::LinuxBackend;
+use runtime_shared::host::{main_window, NativeWindow};
 use gtk4::gio;
 use gtk4::glib;
 use gtk4::prelude::*;
@@ -42,8 +45,13 @@ use std::cell::RefCell;
 
 /// Install (or replace) the menu bar on the host window. Idempotent
 /// per call; safe to invoke multiple times to swap the bar.
-pub fn install(backend: &mut LinuxBackend, spec: MenuBarSpec) {
-    let window = backend.host_window().clone();
+pub(crate) fn install(spec: MenuBarSpec) {
+    let Some(NativeWindow::Gtk(raw)) = main_window() else {
+        return;
+    };
+    // SAFETY: the host records a live `GtkWindow *` and keeps it alive
+    // while it is recorded; `from_glib_none` takes a reference of our own.
+    let window: gtk4::Window = unsafe { glib::translate::from_glib_none(raw.as_ptr().cast::<gtk4::ffi::GtkWindow>()) };
 
     // Build the action group + GMenu model in tandem so the actions
     // each menu item references are present by the time the menubar

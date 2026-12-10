@@ -28,4 +28,9 @@ runtime-scene = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 host-appkit = { workspace = true }
+# `--gpu`: the same app on the GPU host (host-winit, macOS native skin),
+# where the SDK reaches the window through the main-window seam.
+host-winit = { workspace = true }
+render-wgpu = { workspace = true }
+runtime-shared = { workspace = true }
 toolbar = { workspace = true }

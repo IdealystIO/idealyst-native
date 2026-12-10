@@ -1,54 +1,73 @@
 # `menu`
 
 Installs the OS-level **system menu bar** — `NSApplication.mainMenu` on
-macOS (the bar at the top of the screen), `HMENU` via `SetMenu` on
-Windows, `GtkPopoverMenuBar` on GTK. On platforms with no menu-bar
-concept (iOS, Android, web, terminal, wgpu, ESP, CPU), [`install`] is a
-silent no-op.
+macOS (the bar at the top of the screen), `HMENU` via `SetMenu` on the
+main window on Windows, a `GtkPopoverMenuBar` on GTK, the keyboard-shortcut
+menu on iPad. It takes no backend: the bar goes on `NSApp` or on the
+host's main window (`runtime_shared::host::main_window`), so the same call
+works on the native hosts and the GPU host. Where there is no menu bar
+(Android, web, terminal, a host with no toolkit window), [`install`] does
+nothing.
 
-Unlike most SDKs in this directory, `menu` is **not** an
+Unlike most SDKs in this directory, `menu` is **not** a
 rendered primitive at all — it's a plain Rust capability API. The
 system menu bar is process-level chrome: there's exactly one, it lives
 outside every window's view tree, and the OS treats it as application
-state set once at boot. It has no in-tree size/layout/parent, so a
-primitive would be the wrong model.
+state. It has no in-tree size/layout/parent, so a primitive would be the
+wrong model.
+
+Call it on the UI thread once the host has made its window: the root
+component's body, or the boot entry's registration closure.
 
 ```rust
-host_appkit::run_with(
-    app,
-    host_appkit::RunOptions::default(),
-    |backend| {
-        menu::install(backend, menu::MenuBarSpec {
-            menus: vec![
-                menu::Menu::new("File").items(vec![
-                    menu::MenuItem::command("New")
-                        .shortcut(menu::Shortcut::cmd('n'))
-                        .on_click(|| log::info!("new!")),
-                    menu::MenuItem::separator(),
-                    menu::MenuItem::command("Quit")
-                        .shortcut(menu::Shortcut::cmd('q'))
-                        .on_click(|| std::process::exit(0)),
-                ]),
-                menu::Menu::new("Edit").items(vec![
-                    menu::MenuItem::command("Undo")
-                        .shortcut(menu::Shortcut::cmd('z'))
-                        .on_click(|| log::info!("undo")),
-                ]),
-            ],
-        });
-    },
-)?;
+#[component]
+fn App() -> Element {
+    menu::install(menu::MenuBarSpec {
+        menus: vec![
+            menu::Menu::new("File").items(vec![
+                menu::MenuItem::command("New")
+                    .shortcut(menu::Shortcut::cmd('n'))
+                    .on_click(|| log::info!("new!"))
+                    .into(),
+                menu::MenuItem::separator(),
+                menu::MenuItem::command("Quit")
+                    .shortcut(menu::Shortcut::cmd('q'))
+                    .on_click(|| std::process::exit(0))
+                    .into(),
+            ]),
+            menu::Menu::new("Edit").items(vec![
+                menu::MenuItem::command("Undo")
+                    .shortcut(menu::Shortcut::cmd('z'))
+                    .on_click(|| log::info!("undo"))
+                    .into(),
+            ]),
+        ],
+    });
+    ui! { /* … */ }
+}
 ```
+
+For a bar that depends on signals (Save enabled only while dirty, a
+recent-files submenu), [`install_reactive`] takes a closure and
+re-installs the bar whenever a signal it read changes. It must be called
+where an effect can be created (a component body).
+
+Each `on_click` runs on the UI thread, and the signal writes it makes
+commit as soon as it returns.
+
+Upgrading from 15.x: `menu::install(backend, spec)` is now
+`menu::install(spec)`, and `install_reactive` likewise drops its backend
+argument. Drop the `with_global_backend` wrapper around the call.
 
 ## Per-platform behavior
 
 | Target | Mechanism |
 | --- | --- |
-| macOS | `NSApplication.mainMenu`. Shortcuts map to `NSMenuItem.keyEquivalent` + `keyEquivalentModifierMask`. [`install_reactive`] is fully reactive — it wraps the spec closure in an `Effect` and re-installs the bar when a read signal changes (requires `backend_macos::install_global_self`, which `host_appkit::run_with` does for you). |
-| Windows | `HMENU` via `SetMenu(hwnd, hmenu)`. [`install_reactive`] is **best-effort**: calls the closure once and installs the result; true re-install-on-change needs a global-backend hook (follow-up). |
-| Linux (GTK) | `GtkPopoverMenuBar`; accelerators via `gtk_application_set_accels_for_action`. [`install_reactive`] is best-effort (same as Windows). |
-| iOS | UIKit menu builder. `install` applies once and forces a UIKit rebuild; [`install_reactive`] reads current signal values at that moment but does not re-run on later changes (follow-up). |
-| Android / web / terminal / wgpu / ESP / CPU | No-op — no menu bar exists. |
+| macOS | `NSApplication.mainMenu`, on the AppKit host and the GPU host. Shortcuts map to `NSMenuItem.keyEquivalent` + `keyEquivalentModifierMask`. |
+| Windows | `HMENU` via `SetMenu` on the main window, on the Win32 host and the GPU host. Clicks come back as `WM_COMMAND` through a chained window procedure. Shortcuts show in the label; pressing one needs an accelerator table no host has yet. |
+| Linux (GTK) | `GtkPopoverMenuBar` above the window's content, GTK host only (the GPU host's X11/Wayland window has no toolkit to add a bar to). |
+| iOS | UIKit menu builder. `install` stores the spec and forces a UIKit rebuild; the host's `buildMenuWithBuilder:` must forward to `apply_to_builder`. |
+| Android / web / terminal / ESP / CPU | No-op — no menu bar exists. |
 
 ## Menu structure
 
@@ -105,16 +124,13 @@ The bar should show the supplied menus left-to-right; opening a menu shows its
 items (commands, separators, submenus); choosing a command fires its `on_click`;
 shortcuts display + trigger; `enabled(false)` greys a command out.
 
-- [ ] **macOS** — `NSApplication.mainMenu` shows the menus at the top of the screen;
-  shortcuts map to `keyEquivalent` + modifier mask and fire; `install_reactive`
-  re-installs the bar when a read signal changes (fully reactive).
-- [ ] **Windows** — ⚠️ not yet device-confirmed. `HMENU` via `SetMenu(hwnd, hmenu)`;
-  `install_reactive` is **best-effort** (one-shot, no re-install on change — verify
-  the initial bar + shortcuts).
-- [ ] **Linux (GTK)** — ⚠️ not yet device-confirmed. `GtkPopoverMenuBar` + accels;
-  `install_reactive` best-effort one-shot (same as Windows).
+- [x] **macOS (AppKit host)** — `NSApplication.mainMenu` shows the menus at the
+  top of the screen; choosing File → New in `menu-demo` fires its handler.
+- [ ] **macOS (GPU host)** — the same bar over a host-winit window.
+- [ ] **Windows** — ⚠️ not yet device-confirmed. `HMENU` via `SetMenu` on the main
+  window; a click fires its handler and its writes show.
+- [ ] **Linux (GTK)** — ⚠️ not yet device-confirmed. `GtkPopoverMenuBar` above the content.
 - [ ] **iOS** — ⚠️ not yet device-confirmed. UIKit menu builder; `install_reactive`
-  reads current signal values once and forces a rebuild, but does **not** re-run on
-  later changes (verify the one-shot result).
-- [ ] **Android / web / terminal / gpu** — `install` is a no-op (no menu bar
+  rebuilds the HUD when a read signal changes.
+- [ ] **Android / web / terminal** — `install` is a no-op (no menu bar
   exists); confirm it's a clean no-op (no crash).

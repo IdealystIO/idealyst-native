@@ -401,13 +401,13 @@ sdk!(
     "toolbar",
     SdkCategory::Ui,
     SdkKind::External,
-    "Third-party `Toolbar` SDK. WEB REGISTRATION REQUIRED: call `toolbar::register(&mut backend)` from your wasm32 `register_extensions` or it renders an unsupported-`External` placeholder (runtime, not compile-time); native self-registers. See the `sdks` guide's \"Registering External UI SDKs\" section."
+    "Desktop window toolbar: `Toolbar(ToolbarProps { items: Box::new(move || vec![ToolbarItem::button(\"Save\").icon(\"square.and.arrow.down\").on_click(..).into(), ToolbarItem::flexible_space()]), visible: true })`. The `items` closure is reactive. macOS: an `NSToolbar` on the main window; Windows: a Common-Controls toolbar docked at the top of the client area (the in-tree view takes its height, so mount it first in the root column); GTK4: a `GtkHeaderBar` titlebar. Works on the native desktop hosts and the GPU host alike; with no main window (phones, web) it is an empty view. Clicks flush on their own. `.bind(Ref<ToolbarHandle>)` for `set_visible`. REGISTRATION REQUIRED: `toolbar::register(registry)` in `register_scene_extensions`, or realize panics on the unregistered payload."
 );
 sdk!(
     "menu",
     SdkCategory::Ui,
     SdkKind::Api,
-    "OS-level menu-bar SDK (desktop)."
+    "The application menu bar (desktop): `menu::install(MenuBarSpec { menus: vec![Menu::new(\"File\").items(vec![MenuItem::command(\"New\").shortcut(Shortcut::cmd('n')).on_click(..).into(), MenuItem::separator()])] })`, a plain call (no registration). `install_reactive(|| spec)` rebuilds it when signals the closure reads change. macOS: `NSApp.mainMenu`; Windows: the main window's `HMENU`; GTK4: a `PopoverMenuBar` on the main window; iOS: `UIMenuBuilder`. Works on the native desktop hosts and the GPU host alike; a no-op without a main window. Clicks flush on their own."
 );
 
 // ---------------------------------------------------------------------

@@ -1,74 +1,54 @@
 [package]
 name = "toolbar"
-version = "15.0.0"
+version = "16.0.0"
 edition.workspace = true
 license.workspace = true
 
-# Third-party `Toolbar` SDK — native window-chrome toolbars on desktop
-# hosts: NSToolbar on macOS, the Common-Controls toolbar on Windows,
-# GtkHeaderBar on GTK4. Other platforms (iOS, Android, web, terminal,
-# wgpu, ESP) get the External-placeholder handler, which is invisible
-# since the Toolbar primitive's in-tree footprint is always zero-size —
-# matches the design where toolbars are window chrome, not view content.
-#
-# Single-crate cfg-gated impl, matching the `webview` SDK pattern
-# (the canonical shape future SDKs should follow per the comment in
-# `crates/sdk/webview/Cargo.toml`).
+# Third-party `Toolbar` SDK — a native toolbar in the main window's
+# chrome: NSToolbar on macOS, GtkHeaderBar on GTK4, the Common-Controls
+# toolbar docked at the top of the client area on Windows. It finds the
+# window through `runtime_shared::host::main_window`, so one handler
+# serves every host, the GPU host included. Elsewhere (phones, web,
+# terminal) nothing is drawn.
 
 [dependencies]
 # `thread_local!` that costs Android one pthread key per process
 # instead of one per static (bionic allows 128).
 runtime-tls = { workspace = true }
-# The scene registry + the vocabulary caps the generic placeholder
-# handler drives (`ExternalOps::create_external`) + `style_attach` for
-# the author-style channel + `runtime_world::effect` for the
-# reactive-items binding on each desktop-concrete leg. `runtime-shared`
-# supplies `Ref` and `accessibility::AccessibilityProps`.
+# The scene registry + the vocabulary caps the handler drives
+# (`create_view`, `apply_style`) + `style_attach` for the author-style
+# channel + `runtime_world::effect` for the reactive items. `runtime-shared`
+# supplies `Ref`, the main window and `request_flush`.
 runtime-scene = { workspace = true }
 runtime-shared = { workspace = true }
 runtime-vocabulary = { workspace = true }
 runtime-world = { workspace = true }
 
 [dev-dependencies]
-# tests/toolbar.rs mounts `Toolbar(...)` through the scene registry
-# end-to-end on the shared host-mock recording substrate (the generic
-# placeholder arm — HostMock is not a desktop backend).
+# Mounts `Toolbar(...)` through the scene registry end to end on the
+# shared host-mock recording substrate.
 host-mock = { path = "../../../dev/host-mock" }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-backend-windows = { workspace = true }
 windows = { version = "0.62", features = [
     "Win32_Foundation",
+    "Win32_UI_HiDpi",
     "Win32_UI_WindowsAndMessaging",
 ] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-backend-linux = { workspace = true }
 gtk4 = "0.9"
 
-# The macOS leg is `MacosBackend`-concrete (NSToolbar attaches to the
-# host NSWindow; window chrome has no caps-trait expression), so
-# `Registry<MacosBackend>` needs the backend's `Host` impl +
-# `newcore::schedule_flush`.
 [target.'cfg(target_os = "macos")'.dependencies]
-backend-macos = { workspace = true }
 objc2 = "0.5"
 objc2-foundation = { version = "0.2", features = [
     "NSString",
     "NSArray",
     "NSObject",
-] }
-# NSView typed binding so we can call `b.register_external_view(&v)` —
-# that method takes `&NSView` from `objc2-app-kit`, so the SDK has to
-# speak the same major version. Just `NSView` + `NSResponder` (its
-# direct superclass) is enough; NSToolbar isn't a feature in
-# objc2-app-kit 0.2 anyway, so we reach it via raw `msg_send`.
-objc2-app-kit = { version = "0.2", features = [
-    "NSResponder",
-    "NSView",
+    # `MainThreadMarker::new`: `attach` checks it is on the main thread.
+    "NSThread",
 ] }
 # NSWindow + NSToolbar typed bindings stay out of the dep — we reach
 # both at the Obj-C runtime layer via `class!()` + `msg_send`, same
 # as `maps-ios` does for MKMapView. `objc2-app-kit` 0.2 doesn't ship
-# an `NSToolbar` feature anyway; the runtime path is the only option
-# without bumping to 0.3 (which conflicts with backend-macos's 0.2).
+# an `NSToolbar` feature anyway.

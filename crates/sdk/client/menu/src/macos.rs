@@ -25,7 +25,6 @@
 //! with a freed target.
 
 use crate::{Menu, MenuBarSpec, MenuCommand, MenuItem, Modifiers, Shortcut};
-use backend_macos::MacosBackend;
 use objc2::rc::Retained;
 use objc2::runtime::{NSObject as NSObjectRuntime, NSObjectProtocol};
 use objc2::{
@@ -35,94 +34,12 @@ use objc2_foundation::{MainThreadMarker, NSObject, NSString};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// Install (or replace) the application's main menu bar. Idempotent
-/// per the docs — call it once at bootstrap, or again any time you
-/// want to swap the entire bar.
-pub fn install(backend: &mut MacosBackend, spec: MenuBarSpec) {
-    install_impl(backend, spec);
-}
-
-/// Reactive variant: takes a closure that returns a fresh
-/// `MenuBarSpec` each time it's invoked. Wraps the call in a
-/// caller-owned `runtime_core::watch(...)` so any signal the closure
-/// reads re-fires the closure (and re-installs the menu bar) on change.
-///
-/// The `watch` is a world effect, so this must be called where effect
-/// creation is legal — a component body, an effect, or any world-entered
-/// build scope. From a pre-world boot hook (or an event handler) it panics;
-/// use the one-shot [`install`] there instead.
-///
-/// On macOS the re-fire re-acquires `&mut MacosBackend` through the
-/// global self-handle (`backend_macos::with_global_backend`), so the
-/// host must have called `backend_macos::install_global_self(...)`
-/// before this — `host_appkit::run_with` does this by default, so
-/// app code using the standard host gets reactive behavior for free.
-///
-/// # Example
-/// ```ignore
-/// // inside a `#[component]` body (the world is entered there)
-/// let is_dirty = signal(false);
-/// backend_macos::with_global_backend(|backend| {
-/// menu::install_reactive(backend, move || MenuBarSpec {
-///     menus: vec![
-///         Menu::new("File").items(vec![
-///             MenuItem::command("Save")
-///                 .enabled(is_dirty.get())
-///                 .shortcut(Shortcut::cmd('s'))
-///                 .on_click(|| log::info!("save"))
-///                 .into(),
-///         ]),
-///     ],
-/// });
-/// });
-/// // Later, from a handler:
-/// is_dirty.set(true);
-/// // → at the flush, Save becomes enabled and the menu bar re-renders.
-/// ```
-pub fn install_reactive<F>(backend: &mut MacosBackend, spec_fn: F)
-where
-    F: Fn() -> MenuBarSpec + 'static,
-{
-    // Initial install runs against the real `&mut backend` we hold.
-    // The reactive closure thereafter re-borrows through the global
-    // self-handle.
-    let initial_spec = spec_fn();
-    install_impl(backend, initial_spec);
-
-    // Re-fire path: Effect closure runs whenever a signal that
-    // `spec_fn` reads changes. We can't hold `&mut MacosBackend`
-    // across re-fires; instead, route through the per-thread global
-    // backend handle (`backend_macos::install_global_self`) the host
-    // installs as part of `host_appkit::run_with`'s setup. The
-    // global handle isn't live yet at the moment THIS function runs
-    // (host installs it AFTER `register_extensions`), so the
-    // closure's FIRST call would no-op — but the initial install
-    // already happened synchronously above, so skipping the first
-    // fire is the right behavior anyway. `watch` always invokes
-    // its closure once synchronously to record dependencies, so a
-    // per-effect cell tracks that first invocation and skips
-    // re-install on it (while still calling spec_fn so the dep set
-    // captures every signal it reads).
-    let first_fire = std::cell::Cell::new(true);
-    // `install_reactive` runs outside any reactive scope (host bootstrap),
-    // so this is a caller-owned `watch`. `.leak()` pins it for the app
-    // lifetime — the menu observer lives as long as the process. Bounded:
-    // at most one per `install_reactive` call.
-    runtime_core::watch(move || {
-        let fresh_spec = spec_fn();
-        if first_fire.get() {
-            first_fire.set(false);
-            return;
-        }
-        backend_macos::with_global_backend(|backend| {
-            install_impl(backend, fresh_spec);
-        });
-    })
-    .leak();
-}
-
-fn install_impl(backend: &mut MacosBackend, spec: MenuBarSpec) {
-    let mtm = backend.mtm();
+/// Install (or replace) the application's main menu bar on `NSApp`. Off
+/// the main thread there is no `NSApp` to touch, so nothing happens.
+pub(crate) fn install(spec: MenuBarSpec) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
 
     // Build the delegate first; we register every command's callback
     // onto it as we walk the spec.
@@ -203,8 +120,11 @@ pub(crate) struct MenuActionTargetIvars {
     /// them out sequentially as we walk the spec), and the read path
     /// is hot (every menu click), so the cache-friendly indexed
     /// access is preferred.
-    callbacks: RefCell<Vec<Option<Rc<dyn Fn()>>>>,
+    callbacks: RefCell<Vec<Option<Callback>>>,
 }
+
+/// A menu item's click handler.
+type Callback = Rc<dyn Fn()>;
 
 declare_class!(
     pub(crate) struct MenuActionTarget;
