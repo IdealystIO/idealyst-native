@@ -39,8 +39,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use build_ios::FrameworkSource;
-use notify_debouncer_mini::new_debouncer;
-use notify_debouncer_mini::notify::RecursiveMode;
+use dev_events::watch::{new_watcher as new_debouncer, RecursiveMode};
 
 /// notify-debouncer-mini's own window: writes this close together (an
 /// editor's write-then-rename, `sed -i`) arrive as ONE batch. The work for
@@ -1102,7 +1101,7 @@ fn recover_first_build(
     let holds = queued.clone();
     let hold_reporter = reporter.clone();
     let tx = tx.clone();
-    let mut debouncer = match new_debouncer(Duration::from_millis(DEBOUNCE_MS), move |r| match &holds {
+    let debouncer = match new_debouncer(Duration::from_millis(DEBOUNCE_MS), move |r| match &holds {
         Some(q) => {
             q.hold(event_paths(&r), r.is_ok(), TARGET, &hold_reporter);
         }
@@ -1118,7 +1117,7 @@ fn recover_first_build(
     };
     let watch_paths = watch_roots(&dir.join("Cargo.toml"));
     for path in &watch_paths {
-        if let Err(e) = debouncer.watcher().watch(path, RecursiveMode::Recursive) {
+        if let Err(e) = debouncer.watch(path, RecursiveMode::Recursive) {
             reporter.warn("dev-reload", format!("cannot watch {}: {e}", path.display()));
         }
     }
@@ -2032,7 +2031,7 @@ fn watch_loop(
     let queued: Option<Queued> = opts.no_watch.then(|| Queued::seeing(seen.clone()));
     let holds = queued.clone();
     let hold_reporter = reporter.clone();
-    let mut debouncer = match new_debouncer(Duration::from_millis(DEBOUNCE_MS), move |r| {
+    let debouncer = match new_debouncer(Duration::from_millis(DEBOUNCE_MS), move |r| {
         // Held to the end of the batch: see `Queued::take`.
         let mut seen = seen.lock().unwrap_or_else(|p| p.into_inner());
         match seen.classify(&r) {
@@ -2059,7 +2058,6 @@ fn watch_loop(
     let mut manifests = ManifestStamp::of(&dir, &watch_paths);
     for path in &watch_paths {
         if let Err(e) = debouncer
-            .watcher()
             .watch(path, RecursiveMode::Recursive)
         {
             reporter.warn("dev-reload", format!("cannot watch {}: {e}", path.display()));
@@ -2480,11 +2478,10 @@ fn watch_loop(
             };
             if fresh != watch_paths {
                 for path in &watch_paths {
-                    let _ = debouncer.watcher().unwatch(path);
+                    let _ = debouncer.unwatch(path);
                 }
                 for path in &fresh {
                     if let Err(e) = debouncer
-                        .watcher()
                         .watch(path, RecursiveMode::Recursive)
                     {
                         reporter.warn("dev-reload", format!("cannot watch {}: {e}", path.display()));
@@ -3585,7 +3582,7 @@ where
             let queued: Option<Queued> = no_watch.then(|| Queued::seeing(seen.clone()));
             let holds = queued.clone();
             let hold_reporter = reporter.clone();
-            let mut debouncer = match new_debouncer(Duration::from_millis(DEBOUNCE_MS), move |r| {
+            let debouncer = match new_debouncer(Duration::from_millis(DEBOUNCE_MS), move |r| {
                 // Held to the end of the batch: see `Queued::take`.
                 let mut seen = seen.lock().unwrap_or_else(|p| p.into_inner());
                 match seen.classify(&r) {
@@ -3615,7 +3612,7 @@ where
                 } else {
                     RecursiveMode::NonRecursive
                 };
-                if let Err(e) = debouncer.watcher().watch(path, mode) {
+                if let Err(e) = debouncer.watch(path, mode) {
                     reporter.warn(
                         format!("dev-reload {label}"),
                         format!("cannot watch {}: {e}", path.display()),

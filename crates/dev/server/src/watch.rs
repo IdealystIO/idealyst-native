@@ -17,7 +17,7 @@ use std::path::PathBuf;
 use std::sync::mpsc as std_mpsc;
 use std::time::Duration;
 
-use notify_debouncer_mini::{new_debouncer, notify::RecursiveMode, DebounceEventResult};
+use dev_events::watch::{new_watcher as new_debouncer, DebounceEventResult, RecursiveMode};
 
 /// Description of the cargo invocation to run when source changes.
 /// Defaults to `cargo build` with no args.
@@ -151,7 +151,7 @@ pub fn spawn_change_loop_numbered(
     std::thread::spawn(move || {
         let (tx, rx) = std_mpsc::channel::<Msg>();
         let fs_tx = tx.clone();
-        let mut debouncer = match new_debouncer(debounce, move |r| {
+        let debouncer = match new_debouncer(debounce, move |r| {
             let _ = fs_tx.send(Msg::Fs(r));
         }) {
             Ok(d) => d,
@@ -168,7 +168,7 @@ pub fn spawn_change_loop_numbered(
             }
         });
         for path in &watch_paths {
-            if let Err(e) = debouncer.watcher().watch(path, RecursiveMode::Recursive) {
+            if let Err(e) = debouncer.watch(path, RecursiveMode::Recursive) {
                 eprintln!("[dev-server] watch {:?} failed: {}", path, e);
             } else {
                 eprintln!("[dev-server] watching {:?}", path);
@@ -276,7 +276,7 @@ fn saved_paths(paths: &[PathBuf]) -> Vec<String> {
 
 fn run(mut config: RebuildConfig) {
     let (tx, rx) = std_mpsc::channel::<DebounceEventResult>();
-    let mut debouncer = match new_debouncer(config.debounce, tx) {
+    let debouncer = match new_debouncer(config.debounce, tx) {
         Ok(d) => d,
         Err(e) => {
             eprintln!("[dev-server] failed to start file watcher: {}", e);
@@ -284,7 +284,7 @@ fn run(mut config: RebuildConfig) {
         }
     };
     for path in &config.watch_paths {
-        if let Err(e) = debouncer.watcher().watch(path, RecursiveMode::Recursive) {
+        if let Err(e) = debouncer.watch(path, RecursiveMode::Recursive) {
             eprintln!("[dev-server] watch {:?} failed: {}", path, e);
         } else {
             eprintln!("[dev-server] watching {:?}", path);

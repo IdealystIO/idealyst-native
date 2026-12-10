@@ -97,8 +97,9 @@ runtime-shared = { workspace = true, features = ["robot"] }
 wire = { workspace = true }
 # The host's and sidecar's save-path facts go to the `idealyst dev`
 # session as typed events: marked lines on stderr when the CLI asked for
-# them (`dev_events::child`), plain lines when run by hand.
-dev-events = { workspace = true }
+# them (`dev_events::child`), plain lines when run by hand. `watch` is
+# the auto-rebuild loop's file watcher (`dev_events::watch`).
+dev-events = { workspace = true, features = ["watch"] }
 
 # The runtime substrate the recorder realizes against: the scene seam +
 # realized-tree drivers, the caps traits + built-in vocabulary, and the
@@ -150,9 +151,6 @@ anyhow = { version = "1", optional = true }
 # Sync WebSocket server. `default-features = false` drops the rustls
 # stack — dev mode is loopback or LAN, no TLS needed.
 tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
-# File-watch + debounce for the auto-rebuild loop. Used only on the
-# dev side; never ships into an app binary.
-notify-debouncer-mini = { version = "0.4", default-features = false }
 
 # Tokio current-thread runtime for the AAS session thread's async
 # executor (`async_executor.rs`). The desktop `net` transport is reqwest

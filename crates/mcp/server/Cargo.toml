@@ -45,11 +45,6 @@ chrono = { version = "0.4", default-features = false, features = ["std"] }
 # the `compare_native_parity` tool.
 native-parity = { workspace = true }
 
-# File-watch. Reuses `notify-debouncer-mini` — same crate
-# the existing `dev-reload` uses, so we don't introduce a second
-# file-watch implementation in the tree.
-notify-debouncer-mini = { version = "0.4", default-features = false }
-
 # stderr logging (rmcp examples use it; not strictly required).
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
@@ -57,7 +52,9 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # The session registry and the control-endpoint client (`dev_sessions`),
 # the build wait and dev status — used on every host, so it is not in the
 # unix-only table below.
-dev-events = { workspace = true }
+# `watch`: the dev loop's file watcher (`dev_events::watch`), shared so the
+# catalog watch follows new directories as the dev session's does.
+dev-events = { workspace = true, features = ["watch"] }
 
 # Liveness checks on discovered apps: the file-based discovery scanner
 # uses `kill(pid, 0)` on POSIX to drop registration files left by

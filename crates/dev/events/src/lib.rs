@@ -93,6 +93,8 @@ pub mod page;
 pub mod process;
 pub mod snapshot;
 pub mod sessions;
+#[cfg(feature = "watch")]
+pub mod watch;
 
 use std::collections::VecDeque;
 use std::io::Write;

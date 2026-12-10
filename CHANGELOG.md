@@ -4723,6 +4723,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **`idealyst dev` sees edits in a directory made after it started, in a devcontainer**
+  (`dev-events` minor, `dev-reload` patch, `dev-server` patch, `mcp-server` patch). Docker
+  Desktop reports a directory created on the macOS host as a bare `IN_CREATE`, without
+  `IN_ISDIR`, so notify's inotify backend never watched it and no save inside it rebuilt.
+  The dev loop's watchers (and the MCP's catalog watcher) now share `dev_events::watch`
+  (feature `watch`), which re-watches every new directory under a recursive root on Linux.
+
 - **A Tooltip whose screen goes behind another closes** (`idea-ui` patch). A navigator that
   keeps a screen (a swap navigator, a stack's covered screens) hid the bubble with it, but
   the Tooltip still counted itself open, so the bubble came back with the screen and nothing

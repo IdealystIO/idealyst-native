@@ -10,7 +10,8 @@
 # producer on the dev path needs it — the CLI, the watcher, the web
 # bundler, the dev HTTP server, the runtime-server sidecar — and they
 # share nothing else. Putting the vocabulary in any one of them would
-# drag that crate's dependencies into all the others.
+# drag that crate's dependencies into all the others. The one heavier
+# piece, the shared file watcher, is the opt-in `watch` feature.
 [package]
 name = "dev-events"
 version = "2.5.1"
@@ -24,13 +25,18 @@ description = "Idealyst dev loop lifecycle events: the typed vocabulary, the rep
 # `--events-schema` needs it, and the producers (the sidecar, the bundler)
 # should not compile a schema generator.
 schema = ["dep:schemars"]
+# `watch`: the dev loop's debounced file watcher, which follows directories
+# created after it starts (see `src/watch.rs`). Only the crates that watch
+# files turn it on.
+watch = ["dep:notify-debouncer-mini"]
 
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
 schemars = { version = "1", optional = true }
+notify-debouncer-mini = { version = "0.4", default-features = false, optional = true }
 
 [dev-dependencies]
 # Itself, with the schema: `cargo test -p dev-events` then covers the
 # schema test without anyone remembering a `--features` flag.
-dev-events = { path = ".", features = ["schema"] }
+dev-events = { path = ".", features = ["schema", "watch"] }

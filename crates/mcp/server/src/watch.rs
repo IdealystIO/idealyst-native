@@ -28,9 +28,7 @@ use std::{
 };
 
 use anyhow::Result;
-use notify_debouncer_mini::{
-    new_debouncer, notify::RecursiveMode, DebouncedEvent, Debouncer,
-};
+use dev_events::watch::{new_watcher as new_debouncer, DebouncedEvent, RecursiveMode, Watcher};
 use rmcp::{service::Peer, RoleServer};
 use tokio::sync::mpsc;
 
@@ -38,7 +36,7 @@ use crate::CatalogService;
 
 /// Handle for the watcher thread; dropping it stops the watch.
 pub struct WatcherHandle {
-    _debouncer: Debouncer<notify_debouncer_mini::notify::RecommendedWatcher>,
+    _debouncer: Watcher,
     _runtime_thread: std::thread::JoinHandle<()>,
 }
 
@@ -56,7 +54,7 @@ pub(crate) fn spawn(
     // consumer task owns `service` and does the async swap.
     let (tx, mut rx) = mpsc::unbounded_channel::<Vec<DebouncedEvent>>();
 
-    let mut debouncer = new_debouncer(Duration::from_millis(250), move |res| {
+    let debouncer = new_debouncer(Duration::from_millis(250), move |res| {
         match res {
             Ok(events) => {
                 if tx.send(events).is_err() {
@@ -72,9 +70,7 @@ pub(crate) fn spawn(
             tracing::warn!("watch path {:?} does not exist; skipping", p);
             continue;
         }
-        debouncer
-            .watcher()
-            .watch(p, RecursiveMode::Recursive)?;
+        debouncer.watch(p, RecursiveMode::Recursive)?;
         tracing::info!("watching {:?}", p);
     }
 
@@ -142,7 +138,7 @@ pub(crate) fn spawn_subprocess(
     initial_extract: bool,
 ) -> Result<WatcherHandle> {
     let (tx, mut rx) = mpsc::unbounded_channel::<Vec<DebouncedEvent>>();
-    let mut debouncer = new_debouncer(Duration::from_millis(250), move |res| match res {
+    let debouncer = new_debouncer(Duration::from_millis(250), move |res| match res {
         Ok(events) => {
             let _ = tx.send(events);
         }
@@ -154,7 +150,7 @@ pub(crate) fn spawn_subprocess(
             tracing::warn!("watch path {:?} does not exist; skipping", p);
             continue;
         }
-        debouncer.watcher().watch(p, RecursiveMode::Recursive)?;
+        debouncer.watch(p, RecursiveMode::Recursive)?;
         tracing::info!("watching {:?}", p);
     }
 

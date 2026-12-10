@@ -3571,6 +3571,7 @@ name = "dev-events"
 version = "2.5.1"
 dependencies = [
  "dev-events",
+ "notify-debouncer-mini",
  "schemars",
  "serde",
  "serde_json",
@@ -3650,7 +3651,6 @@ dependencies = [
  "host-mock",
  "idea-ui",
  "libc",
- "notify-debouncer-mini",
  "pollster 0.3.0",
  "runtime-scene",
  "runtime-server-shell-native",
@@ -7944,7 +7944,6 @@ dependencies = [
  "lint",
  "mcp-catalog",
  "native-parity",
- "notify-debouncer-mini",
  "rmcp",
  "runtime-core",
  "runtime-macros",
