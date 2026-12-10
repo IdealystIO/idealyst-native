@@ -11,6 +11,7 @@
 mod app;
 mod async_executor;
 mod gpu;
+mod pacing;
 mod scheduler;
 
 pub use app::{on_main_loop_start, run, run_with, RunError};

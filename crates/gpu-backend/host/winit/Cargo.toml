@@ -93,3 +93,6 @@ objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
     "objc2-metal",
 ] }
 
+[dev-dependencies]
+# `examples/idle_frames.rs` builds its scene with the vocabulary builders.
+runtime-vocabulary = { workspace = true }

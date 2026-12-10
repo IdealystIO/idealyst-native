@@ -1,0 +1,68 @@
+//! A small window for measuring what an idle or lightly animated GPU
+//! window costs: how many frames it draws, and the GPU time they take.
+//!
+//! `cargo run -p host-winit --example idle_frames -- <mode>`, where mode is
+//! - `idle`: static text plus a 250 ms timer that changes nothing (an app's
+//!   polling pump). Should draw no frames after the first.
+//! - `spinner`: one `activity_indicator`.
+//! - `pulse`: a 12 px dot whose opacity a `raf_loop` animates.
+//! - `caret`: a focused text input, its caret blinking.
+//!
+//! Read the cost from outside: the process's `accumulatedGPUTime` in
+//! `ioreg -l` (macOS) and its CPU time in `ps`.
+
+use std::rc::Rc;
+use std::time::Instant;
+
+use host_winit::DeviceProfile;
+use render_wgpu::NativeSkin;
+use runtime_shared::scheduling::{after_ms_detached, raf_loop};
+use runtime_shared::{Color, ColorScheme, Length, Platform, StyleRules, Tokenized};
+use runtime_vocabulary::{activity_indicator, text, text_input, view};
+use runtime_world::signal;
+
+fn idle_pump() {
+    after_ms_detached(250, idle_pump);
+}
+
+fn main() {
+    let mode = std::env::args().nth(1).unwrap_or_else(|| "idle".to_string());
+    let profile = DeviceProfile {
+        logical_size: (480, 320),
+        position: Some((40, 40)),
+        title: format!("idle_frames: {mode}"),
+        color_scheme: ColorScheme::Light,
+    };
+    let skin = Rc::new(NativeSkin::new(Platform::MacOs));
+    let result = host_winit::run(profile, skin, move || {
+        let root = view().child(text().content(format!("mode: {mode}")));
+        match mode.as_str() {
+            "spinner" => root.child(activity_indicator()).build(),
+            "pulse" => {
+                let opacity = signal(1.0f32);
+                let started = Instant::now();
+                let anim = raf_loop(move || {
+                    let t = started.elapsed().as_secs_f32();
+                    opacity.set(0.5 + 0.5 * (t * std::f32::consts::TAU).cos());
+                });
+                std::mem::forget(anim);
+                root.child(view().style(move || StyleRules {
+                    width: Some(Tokenized::Literal(Length::Px(12.0))),
+                    height: Some(Tokenized::Literal(Length::Px(12.0))),
+                    background: Some(Tokenized::Literal(Color::from("#3380ff"))),
+                    opacity: Some(Tokenized::Literal(opacity.get())),
+                    ..StyleRules::default()
+                }))
+                .build()
+            }
+            "caret" => root.child(text_input().autofocus(true)).build(),
+            _ => {
+                idle_pump();
+                root.build()
+            }
+        }
+    });
+    if let Err(e) = result {
+        eprintln!("idle_frames: {e}");
+    }
+}

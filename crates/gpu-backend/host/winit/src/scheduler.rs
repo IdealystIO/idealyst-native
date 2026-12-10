@@ -30,9 +30,11 @@
 //!   any callbacks whose deadlines have passed.
 //! - **`raf_loop` clients** are stored in a parallel
 //!   `Vec<RafEntry>` in `MAIN_QUEUE`. The worker thread emits a
-//!   16 ms pulse whenever at least one entry is alive; pulses
-//!   become `AppEvent::Tick` and the main thread drains every
-//!   `raf` closure in order.
+//!   pulse whenever at least one entry is alive (16 ms apart while
+//!   the window is in front, slower behind another app's or covered:
+//!   [`set_raf_period`]); pulses become `AppEvent::RafPulse` and the
+//!   main thread drains every `raf` closure in order. A drain draws
+//!   nothing itself: closures that change the scene ask for the frame.
 //!
 //! Cancellation is cooperative: handle `Drop` removes the entry
 //! from `MAIN_QUEUE`; the worker discovers the absence on the
@@ -66,6 +68,9 @@ enum WorkerCmd {
     /// loop iteration. Live state on the main thread is the
     /// authority; this is purely an optimization.
     DisableRaf,
+    /// Pulse raf clients this far apart: slower while the window is
+    /// behind another app's or covered (see [`crate::pacing`]).
+    RafPeriod(Duration),
 }
 
 /// One pending one-shot timer. The deadline is duplicated here
@@ -166,30 +171,14 @@ pub(crate) fn install(proxy: EventLoopProxy<AppEvent>) {
 /// thread. On a missed deadline (e.g. the closure was cancelled
 /// before fire), the main thread's drain step is a no-op.
 fn worker_main(rx: mpsc::Receiver<WorkerCmd>, proxy: EventLoopProxy<AppEvent>) {
-    /// Approximate animation-frame cadence. Real displays vary
-    /// (60 / 90 / 120 Hz), but the framework's tick clamps `dt`
-    /// internally so over-/under-shoot a few ms is fine.
-    const RAF_PERIOD: Duration = Duration::from_millis(16);
-
+    let mut raf = RafPulse { active: false, next: Instant::now(), period: crate::pacing::FOCUSED_RAF };
     let mut timers: Vec<(Instant, u64)> = Vec::new();
-    let mut raf_active = false;
-    let mut next_raf = Instant::now();
 
     loop {
         // Drain any pending commands without blocking.
         loop {
             match rx.try_recv() {
-                Ok(WorkerCmd::AfterMs { id, deadline }) => {
-                    timers.push((deadline, id));
-                    timers.sort_by_key(|(d, _)| *d);
-                }
-                Ok(WorkerCmd::EnableRaf) => {
-                    if !raf_active {
-                        raf_active = true;
-                        next_raf = Instant::now();
-                    }
-                }
-                Ok(WorkerCmd::DisableRaf) => raf_active = false,
+                Ok(cmd) => requeue(cmd, &mut timers, &mut raf),
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => return,
             }
@@ -213,18 +202,18 @@ fn worker_main(rx: mpsc::Receiver<WorkerCmd>, proxy: EventLoopProxy<AppEvent>) {
             let _ = proxy.send_event(AppEvent::SchedTick);
         }
 
-        // Raf pulse: send one wake per RAF_PERIOD while active.
-        if raf_active && now >= next_raf {
-            let _ = proxy.send_event(AppEvent::SchedTick);
-            next_raf = now + RAF_PERIOD;
+        // Raf pulse: send one wake per period while active.
+        if raf.active && now >= raf.next {
+            let _ = proxy.send_event(AppEvent::RafPulse);
+            raf.next = now + raf.period;
         }
 
         // Compute next wake. min(next_timer, next_raf if active).
         // If neither, block on the channel until a command arrives.
-        let next_wake = match (timers.first().map(|(d, _)| *d), raf_active) {
-            (Some(t_d), true) => Some(t_d.min(next_raf)),
+        let next_wake = match (timers.first().map(|(d, _)| *d), raf.active) {
+            (Some(t_d), true) => Some(t_d.min(raf.next)),
             (Some(t_d), false) => Some(t_d),
-            (None, true) => Some(next_raf),
+            (None, true) => Some(raf.next),
             (None, false) => None,
         };
         match next_wake {
@@ -232,7 +221,7 @@ fn worker_main(rx: mpsc::Receiver<WorkerCmd>, proxy: EventLoopProxy<AppEvent>) {
                 let sleep_for = deadline.saturating_duration_since(Instant::now());
                 if sleep_for > Duration::ZERO {
                     match rx.recv_timeout(sleep_for) {
-                        Ok(cmd) => requeue(cmd, &mut timers, &mut raf_active, &mut next_raf),
+                        Ok(cmd) => requeue(cmd, &mut timers, &mut raf),
                         Err(mpsc::RecvTimeoutError::Timeout) => {}
                         Err(mpsc::RecvTimeoutError::Disconnected) => return,
                     }
@@ -240,7 +229,7 @@ fn worker_main(rx: mpsc::Receiver<WorkerCmd>, proxy: EventLoopProxy<AppEvent>) {
             }
             None => {
                 match rx.recv() {
-                    Ok(cmd) => requeue(cmd, &mut timers, &mut raf_active, &mut next_raf),
+                    Ok(cmd) => requeue(cmd, &mut timers, &mut raf),
                     Err(_) => return,
                 }
             }
@@ -248,34 +237,50 @@ fn worker_main(rx: mpsc::Receiver<WorkerCmd>, proxy: EventLoopProxy<AppEvent>) {
     }
 }
 
-/// Apply a worker command received via blocking `recv` (where we
-/// can't drop back into the try_recv drain loop without an extra
-/// branch). Same effect as the loop body — kept out-of-line so
-/// the worker's main loop is readable.
-fn requeue(
-    cmd: WorkerCmd,
-    timers: &mut Vec<(Instant, u64)>,
-    raf_active: &mut bool,
-    next_raf: &mut Instant,
-) {
+/// The worker's raf pulse: whether it runs, when it next fires, and how
+/// far apart.
+struct RafPulse {
+    active: bool,
+    next: Instant,
+    period: Duration,
+}
+
+/// Apply one worker command.
+fn requeue(cmd: WorkerCmd, timers: &mut Vec<(Instant, u64)>, raf: &mut RafPulse) {
     match cmd {
         WorkerCmd::AfterMs { id, deadline } => {
             timers.push((deadline, id));
             timers.sort_by_key(|(d, _)| *d);
         }
         WorkerCmd::EnableRaf => {
-            if !*raf_active {
-                *raf_active = true;
-                *next_raf = Instant::now();
+            if !raf.active {
+                raf.active = true;
+                raf.next = Instant::now();
             }
         }
-        WorkerCmd::DisableRaf => *raf_active = false,
+        WorkerCmd::DisableRaf => raf.active = false,
+        WorkerCmd::RafPeriod(period) => {
+            // A shorter period takes effect now, not after the long
+            // wait already scheduled (a window coming to the front).
+            if period < raf.period {
+                raf.next = raf.next.min(Instant::now() + period);
+            }
+            raf.period = period;
+        }
+    }
+}
+
+/// Run `raf_loop` clients `period` apart from now on.
+pub(crate) fn set_raf_period(period: Duration) {
+    if let Some(tx) = CMD_TX.lock().unwrap().clone() {
+        let _ = tx.send(WorkerCmd::RafPeriod(period));
     }
 }
 
 /// Drain every timer whose deadline has passed and run its
 /// closure. Called from the winit `user_event` handler on
-/// `AppEvent::SchedTick`.
+/// `AppEvent::SchedTick` and, before the raf clients, on
+/// `AppEvent::RafPulse`.
 pub(crate) fn drain_due() {
     let now = Instant::now();
     // Move every due `FnOnce` out of `MAIN_QUEUE` under a short
@@ -306,6 +311,13 @@ pub(crate) fn drain_due() {
     for f in to_fire {
         f();
     }
+}
+
+/// Run every live `raf_loop` client once. Only on a raf pulse
+/// (`AppEvent::RafPulse`): ticking them on every timer wake as well made
+/// a raf loop feed itself, since its write schedules a 0 ms flush timer
+/// whose wake ran the loop again, as fast as the main thread could spin.
+pub(crate) fn tick_rafs() {
     // Tick every active raf client. The closure is `FnMut`, so we
     // need a mutable borrow per call — but a borrow held across
     // every closure would prevent the closure from registering new
@@ -355,7 +367,7 @@ unsafe impl Sync for WinitScheduler {}
 /// wrap. Shared registration body for [`Scheduler::after_ms`] (which
 /// wraps) and [`Scheduler::schedule_microtask`] (which must NOT wrap —
 /// see the comment there).
-fn after_ms_raw(delay_ms: i32, f: Box<dyn FnOnce() + 'static>) -> Box<dyn ScheduleHandle> {
+pub(crate) fn after_ms_raw(delay_ms: i32, f: Box<dyn FnOnce() + 'static>) -> Box<dyn ScheduleHandle> {
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let deadline = Instant::now() + Duration::from_millis(delay_ms.max(0) as u64);
     MAIN_QUEUE.with(|q| {
@@ -633,14 +645,36 @@ mod tests {
         let mut handle = WinitScheduler.raf_loop(Box::new(|| {
             LOG.with(|l| l.borrow_mut().push("cb"));
         }));
-        drain_due();
-        drain_due();
+        tick_rafs();
+        tick_rafs();
         assert_eq!(take_log(), vec!["cb", "hook", "cb", "hook"]);
         handle.cancel();
-        drain_due();
+        tick_rafs();
         assert!(take_log().is_empty(), "cancelled loop is silent");
         drop(handle);
         clear_dispatch_hook();
+    }
+
+    /// Regression for #2840: every timer wake ticked the raf clients too.
+    /// A raf loop's signal write schedules the flush as a 0 ms timer; that
+    /// timer's wake ran the loop again, whose write scheduled another
+    /// flush, so one animated value spun the main thread. Timer wakes now
+    /// run timers only.
+    #[test]
+    fn regression_timer_wake_ticked_raf_loops() {
+        clear_dispatch_hook();
+        let mut handle = WinitScheduler.raf_loop(Box::new(|| {
+            LOG.with(|l| l.borrow_mut().push("raf"));
+        }));
+        WinitScheduler.schedule_microtask(Box::new(|| {
+            LOG.with(|l| l.borrow_mut().push("flush"));
+        }));
+        drain_due();
+        assert_eq!(take_log(), vec!["flush"], "a timer wake runs no raf client");
+        tick_rafs();
+        assert_eq!(take_log(), vec!["raf"]);
+        handle.cancel();
+        drop(handle);
     }
 
     /// With no hook installed, the wrapped closures degrade

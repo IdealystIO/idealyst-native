@@ -262,6 +262,7 @@ use winit::keyboard::{Key as WKey, KeyCode, NamedKey, PhysicalKey};
 use winit::window::{Window, WindowId};
 
 use crate::gpu::{Gpu, GpuParts};
+use crate::pacing::{Ask, FramePacer};
 
 /// The toolkit window behind `window`, for chrome SDKs
 /// (`runtime_shared::host::main_window`): the `NSWindow` on macOS, the
@@ -310,11 +311,13 @@ impl std::error::Error for RunError {}
 pub(crate) enum AppEvent {
     Redraw,
     /// Posted by the scheduler worker thread whenever a registered
-    /// `after_ms` deadline has expired or a 60 Hz raf pulse is due.
-    /// The `user_event` handler calls
-    /// [`crate::scheduler::drain_due`] to fire the matching
-    /// closures on the main thread.
+    /// `after_ms` deadline has expired. The `user_event` handler calls
+    /// [`crate::scheduler::drain_due`] to fire the matching closures on
+    /// the main thread.
     SchedTick,
+    /// A `raf_loop` pulse is due: drain due timers, then run every raf
+    /// client once ([`crate::scheduler::tick_rafs`]).
+    RafPulse,
     /// A pointer-lock / cursor-visibility request from the engine
     /// (`Host::set_pointer_control_hook`). Posted instead of applied
     /// in the hook because the hook runs while the backend is borrowed
@@ -650,6 +653,10 @@ struct App {
     /// backend's parallel semantics tree.
     #[cfg(feature = "a11y")]
     a11y_bridge: Option<host_wgpu_accesskit::WgpuAccessKitBridge>,
+    /// Decides when a frame request becomes a redraw: at once, or held
+    /// back while the window is behind another app's (see
+    /// [`crate::pacing`]).
+    pacer: FramePacer,
 }
 
 impl App {
@@ -687,6 +694,7 @@ impl App {
             _aspect_lock: None,
             #[cfg(feature = "a11y")]
             a11y_bridge: None,
+            pacer: FramePacer::default(),
         }
     }
 
@@ -728,6 +736,7 @@ impl App {
             _aspect_lock: None,
             #[cfg(feature = "a11y")]
             a11y_bridge: None,
+            pacer: FramePacer::default(),
         }
     }
 
@@ -899,9 +908,49 @@ impl App {
         ));
     }
 
+    /// Ask for a frame. Every frame request but the first and a resize's
+    /// goes through here, so [`FramePacer`] can hold it back while the
+    /// window is in the background.
+    fn want_frame(&mut self) -> Ask {
+        let ask = self.pacer.ask(std::time::Instant::now());
+        if ask == Ask::Now {
+            if let Some(window) = self.window.as_ref() {
+                window.request_redraw();
+            }
+        }
+        ask
+    }
+
+    /// The window moved to or from the front, or was covered or shown:
+    /// pace frames and the `raf_loop` pulse for its new state.
+    fn window_state_changed(&mut self) {
+        crate::scheduler::set_raf_period(self.pacer.raf_period());
+        if self.pacer.frame_period(std::time::Instant::now()).is_zero() && self.pacer.take_deferred() {
+            if let Some(window) = self.window.as_ref() {
+                window.request_redraw();
+            }
+        }
+    }
+
+    /// A `SchedTick`: run the due `after_ms` closures. Asks for no frame
+    /// itself: work that changed the scene asked through the backend's
+    /// redraw hook, and an idle timer (an app's polling pump) must not
+    /// redraw the window.
+    fn sched_tick(&mut self) {
+        crate::scheduler::drain_due();
+    }
+
+    /// A raf pulse: [`Self::sched_tick`]'s timers, then the `raf_loop`
+    /// clients. Like it, asks for no frame itself.
+    fn raf_pulse(&mut self) {
+        crate::scheduler::drain_due();
+        crate::scheduler::tick_rafs();
+    }
+
     /// Draw and present one frame: what `RedrawRequested` does, and
     /// what a resize does at once.
     fn redraw(&mut self) {
+        self.pacer.drew(std::time::Instant::now());
         // Runtime-server tick: pulls inbound commands +
         // applies them through the shared backend the
         // renderer is about to read, sends RequestFrame so
@@ -919,9 +968,7 @@ impl App {
             // The shell may have applied new SetAnimated
             // values; keep the redraw loop alive so the
             // animator's next frame paints too.
-            if let Some(window) = self.window.as_ref() {
-                window.request_redraw();
-            }
+            self.want_frame();
         }
         match self.render_frame() {
             FrameOutcome::Ok => {}
@@ -1400,6 +1447,8 @@ impl ApplicationHandler<AppEvent> for App {
         {
             use runtime_shared::app_state::{report, AppStateChange};
             let focused = self.window.as_ref().map_or(true, |w| w.has_focus());
+            self.pacer.set_focused(focused);
+            crate::scheduler::set_raf_period(self.pacer.raf_period());
             report(AppStateChange::PrimaryPointer(runtime_shared::app_state::PointerKind::Fine));
             report(AppStateChange::Focused(focused));
             render_wgpu::newcore::schedule_flush();
@@ -1440,10 +1489,10 @@ impl ApplicationHandler<AppEvent> for App {
             AppEvent::Redraw => {
                 // Robot input: delivered now, not on the next frame, which
                 // a covered window never gets.
-                self.host.pump_injected_input();
-                if let Some(window) = self.window.as_ref() {
-                    window.request_redraw();
+                if self.host.pump_injected_input() {
+                    self.pacer.input(std::time::Instant::now());
                 }
+                self.want_frame();
             }
             AppEvent::Pointer(control) => self.apply_pointer_control(control),
             AppEvent::Fullscreen(on) => {
@@ -1453,25 +1502,28 @@ impl ApplicationHandler<AppEvent> for App {
             }
             #[cfg(feature = "robot")]
             AppEvent::Screenshot => self.answer_screenshots(),
-            AppEvent::Poll(id) => {
-                crate::async_executor::poll(id);
-                // The continuation likely wrote signals; draw the result.
-                if let Some(window) = self.window.as_ref() {
-                    window.request_redraw();
-                }
-            }
-            AppEvent::SchedTick => {
-                // Fire any due `after_ms` closures + tick every
-                // active `raf_loop` client. Drains run on the main
-                // thread (closures aren't `Send`), so this must
-                // stay inside the winit event handler.
-                crate::scheduler::drain_due();
-                // The drain almost certainly touched
-                // `AnimatedValue`s or queued more work — wake the
-                // renderer so it picks up the new values.
-                if let Some(window) = self.window.as_ref() {
-                    window.request_redraw();
-                }
+            // A continuation that wrote signals reaches the scene through
+            // the flush, whose writes ask for the frame.
+            AppEvent::Poll(id) => crate::async_executor::poll(id),
+            // Drains run on the main thread (closures aren't `Send`), so
+            // this must stay inside the winit event handler.
+            AppEvent::SchedTick => self.sched_tick(),
+            AppEvent::RafPulse => self.raf_pulse(),
+        }
+    }
+
+    /// Sleep until a held-back frame is due, if one is.
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        event_loop.set_control_flow(match self.pacer.deferred() {
+            Some(at) => ControlFlow::WaitUntil(at),
+            None => ControlFlow::Wait,
+        });
+    }
+
+    fn new_events(&mut self, _event_loop: &ActiveEventLoop, _cause: winit::event::StartCause) {
+        if self.pacer.due(std::time::Instant::now()) {
+            if let Some(window) = self.window.as_ref() {
+                window.request_redraw();
             }
         }
     }
@@ -1501,6 +1553,18 @@ impl ApplicationHandler<AppEvent> for App {
         // Diag: surface every window event so we can tell what
         // actually fires when the user clicks the red X. Strip
         // once `CloseRequested` is confirmed routing.
+        // Input to the window: its frames answer at once even while it
+        // is behind another app's (macOS delivers hover and wheel there).
+        if matches!(
+            event,
+            WindowEvent::CursorMoved { .. }
+                | WindowEvent::MouseInput { .. }
+                | WindowEvent::MouseWheel { .. }
+                | WindowEvent::KeyboardInput { .. }
+                | WindowEvent::Touch(_)
+        ) {
+            self.pacer.input(std::time::Instant::now());
+        }
         if matches!(event, WindowEvent::CloseRequested | WindowEvent::Destroyed) {
             eprintln!("[diag] window_event: {:?}", event);
         }
@@ -1662,12 +1726,18 @@ impl ApplicationHandler<AppEvent> for App {
                 self.host.key(&ke);
             }
             WindowEvent::Focused(true) => {
+                self.pacer.set_focused(true);
+                self.window_state_changed();
                 self.host.focus_gained();
             }
             WindowEvent::Occluded(occluded) => {
+                self.pacer.set_visible(!occluded);
+                self.window_state_changed();
                 self.host.app_visibility(!occluded);
             }
             WindowEvent::Focused(false) => {
+                self.pacer.set_focused(false);
+                self.window_state_changed();
                 // Drop our OS grab right away (a deactivated window must
                 // not keep the cursor). `focus_lost` below then reports
                 // `lock_changed(false)` + releases held buttons/keys and
@@ -1866,5 +1936,85 @@ mod pointer_translation_tests {
     #[test]
     fn lock_prefers_locked_then_confined() {
         assert_eq!(GRAB_ATTEMPTS, [CursorGrabMode::Locked, CursorGrabMode::Confined]);
+    }
+}
+
+/// When the window asks for frames: the decisions `App` makes on its
+/// events, tested without a window (a windowless `App` records the
+/// requests in its pacer and has nothing to redraw).
+#[cfg(test)]
+mod frame_request_tests {
+    use super::*;
+    use render_wgpu::NativeSkin;
+    use runtime_shared::{ColorScheme, Platform};
+    use std::cell::Cell;
+
+    fn app() -> App {
+        let profile = DeviceProfile {
+            logical_size: (320, 240),
+            position: None,
+            title: "test".to_string(),
+            color_scheme: ColorScheme::Light,
+        };
+        App::new(profile, Rc::new(NativeSkin::new(Platform::MacOs)), Box::new(|_| {}))
+    }
+
+    thread_local! {
+        static HOOK_CALLS: Cell<u32> = const { Cell::new(0) };
+    }
+
+    fn count_redraw_requests() {
+        // The hook is process-wide and first-install-wins; it counts per
+        // thread, so tests running side by side don't see each other's.
+        install_redraw_hook(Box::new(|| HOOK_CALLS.with(|c| c.set(c.get() + 1))));
+    }
+
+    /// Regression for #2840: every `SchedTick` redrew the whole window,
+    /// whether or not the timers it ran changed anything, so an app with
+    /// a recurring timer (a polling pump) drew at that timer's rate.
+    #[test]
+    fn regression_idle_timer_tick_redraws_the_window() {
+        count_redraw_requests();
+        let mut app = app();
+        let ran = Rc::new(Cell::new(false));
+        let r = ran.clone();
+        std::mem::forget(crate::scheduler::after_ms_raw(0, Box::new(move || r.set(true))));
+        let hook_before = HOOK_CALLS.with(Cell::get);
+        app.sched_tick();
+        assert!(ran.get(), "the due timer ran");
+        assert_eq!(app.pacer.asked(), 0, "an idle tick asked for a frame");
+        assert_eq!(HOOK_CALLS.with(Cell::get), hook_before);
+    }
+
+    /// A timer whose work changes the scene still gets its frame: the
+    /// backend's writes call `request_redraw`, which the running host
+    /// turns into `AppEvent::Redraw` → `want_frame`.
+    #[test]
+    fn timer_that_changes_the_scene_asks_through_the_hook() {
+        count_redraw_requests();
+        let mut app = app();
+        std::mem::forget(crate::scheduler::after_ms_raw(
+            0,
+            Box::new(render_wgpu::request_redraw),
+        ));
+        let hook_before = HOOK_CALLS.with(Cell::get);
+        app.sched_tick();
+        assert_eq!(HOOK_CALLS.with(Cell::get), hook_before + 1);
+        assert_eq!(app.want_frame(), Ask::Now);
+    }
+
+    /// Regression for #2840: a visible window behind another app's kept
+    /// drawing its animations at the display's rate.
+    #[test]
+    fn regression_unfocused_window_animates_at_full_rate() {
+        let mut app = app();
+        app.pacer.set_focused(false);
+        assert_eq!(app.want_frame(), Ask::Now);
+        app.redraw();
+        assert!(matches!(app.want_frame(), Ask::Later(_)), "the next frame waits");
+        app.pacer.set_focused(true);
+        app.window_state_changed();
+        assert_eq!(app.pacer.deferred(), None, "coming to the front releases it");
+        assert_eq!(app.want_frame(), Ask::Now);
     }
 }

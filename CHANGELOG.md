@@ -11,6 +11,25 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **The GPU window draws only when something changed, and slows down in the background**
+  (`host-winit` minor, `render-wgpu` patch; #2840). A timer or async continuation no longer
+  redraws the window by itself: a frame is drawn when a scene write asks for one, so an app with a
+  polling timer draws nothing while idle. A blinking caret and a spinner book the frame they next
+  need (the next blink; a spinner step every 33 ms) instead of keeping every display refresh
+  drawing. A window behind another app's draws and pulses `raf_loop` at most 20 times a second, and
+  a covered one once a second (its `raf_loop` pulse stays at 20 a second, so animations keep real
+  time); input to the window, Robot input included, lifts the limit for 250 ms. `raf_loop` clients
+  also stopped running on every timer wake, where a loop's own flush timer ran it again as fast as
+  the main thread could spin. Measured on an M-series Mac with `cargo run -p host-winit --example
+  idle_frames`: an idle 250 ms timer 5.5 → 0 frames/s; a focused caret 118 → 2 frames/s (GPU 55 →
+  1.6 ms/s); a spinner 118 → 22 frames/s (56 → 13 ms/s); an animated opacity 118 → 52 frames/s
+  (60 → 39 ms/s), and 18 frames/s while unfocused. Upgrading: a backend write that changes what
+  draws must call `render_wgpu::request_redraw()` (every built-in one does); code that relied on a
+  timer tick to repaint something drawn from outside the scene must ask too. Checks: host-winit's
+  `pacing` and `frame_request_tests` and `scheduler::regression_timer_wake_ticked_raf_loops`, and
+  render-wgpu's `regression_focused_caret_redraws_every_display_frame` /
+  `regression_spinner_redraws_every_display_frame`.
+
 - **Menu bar and toolbar on every desktop host, the GPU host included** (`menu` major, `toolbar`
   major, `runtime-shared` minor, `host-winit` minor, every backend patch). Both SDKs now find the
   window through `runtime_shared::host::main_window()`, which host-winit records too, so a menu bar
