@@ -1574,6 +1574,11 @@ impl KeyboardDismissTarget {
 
 pub(crate) struct ScrollDelegateIvars {
     callback: RefCell<Option<Rc<dyn Fn(f32, f32)>>>,
+    /// Report `callback`'s offset from the start of the scroll range
+    /// (`scroll_port::lead_inset`) rather than raw `contentOffset`. On for
+    /// a `scroll_view`'s `on_scroll`; a virtual grid keeps raw offsets,
+    /// which its own geometry is written against.
+    from_range_start: bool,
     /// The end-of-scroll observer, when one has been installed: the
     /// axis, the arrival rule, and what to call on arrival.
     ///
@@ -1610,7 +1615,12 @@ declare_class!(
             let offset: objc2_foundation::CGPoint =
                 unsafe { msg_send![scroll_view, contentOffset] };
             if let Some(cb) = ivars.callback.borrow().as_ref() {
-                cb(offset.x as f32, offset.y as f32);
+                let (left, top) = if ivars.from_range_start {
+                    super::scroll_port::lead_inset(scroll_view)
+                } else {
+                    (0.0, 0.0)
+                };
+                cb((offset.x + left) as f32, (offset.y + top) as f32);
             }
             // The three numbers an app cannot get for itself: where the
             // reader is, how much they can see, and how much there is.
@@ -1653,6 +1663,22 @@ impl ScrollDelegate {
         let this = mtm.alloc::<Self>();
         let this = this.set_ivars(ScrollDelegateIvars {
             callback: RefCell::new(Some(callback)),
+            from_range_start: false,
+            end: RefCell::new(None),
+        });
+        unsafe { msg_send_id![super(this), init] }
+    }
+
+    /// [`Self::new`], reporting offsets from the start of the scroll range
+    /// (a `scroll_view`'s `on_scroll`; see `scroll_port::lead_inset`).
+    pub(crate) fn new_from_range_start(
+        mtm: MainThreadMarker,
+        callback: Rc<dyn Fn(f32, f32)>,
+    ) -> Retained<Self> {
+        let this = mtm.alloc::<Self>();
+        let this = this.set_ivars(ScrollDelegateIvars {
+            callback: RefCell::new(Some(callback)),
+            from_range_start: true,
             end: RefCell::new(None),
         });
         unsafe { msg_send_id![super(this), init] }
@@ -1664,6 +1690,7 @@ impl ScrollDelegate {
         let this = mtm.alloc::<Self>();
         let this = this.set_ivars(ScrollDelegateIvars {
             callback: RefCell::new(None),
+            from_range_start: false,
             end: RefCell::new(None),
         });
         unsafe { msg_send_id![super(this), init] }

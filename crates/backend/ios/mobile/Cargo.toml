@@ -179,6 +179,13 @@ harness = false
 name = "anchor_root"
 harness = false
 
+# Real-UIKit test that a `scroll_view` reports and accepts offsets from the
+# start of its scroll range (top = 0 under a safe-area inset). iOS targets
+# only — run the binary on a booted simulator (see the file header).
+[[test]]
+name = "scroll_view_range_start"
+harness = false
+
 [[test]]
 name = "flat_list_measured"
 harness = false

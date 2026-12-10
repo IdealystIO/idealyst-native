@@ -202,7 +202,10 @@ pub(crate) struct IosScrollViewOps;
 impl runtime_shared::primitives::scroll_view::ScrollViewOps for IosScrollViewOps {
     fn scroll_to(&self, node: &dyn Any, x: f32, y: f32) {
         if let Some(IosNode::ScrollView(sv)) = node.downcast_ref::<IosNode>() {
-            let offset = CGPoint { x: x as f64, y: y as f64 };
+            // From the start of the range, not raw `contentOffset`: see
+            // `scroll_port::lead_inset`.
+            let (left, top) = super::scroll_port::lead_inset(&**sv);
+            let offset = CGPoint { x: x as f64 - left, y: y as f64 - top };
             // animated:false — the caller (an autoscroll loop) drives the pacing
             // per frame; UIKit's own animation would fight it.
             let _: () = unsafe { msg_send![sv, setContentOffset: offset, animated: false] };

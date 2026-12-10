@@ -2592,9 +2592,10 @@ impl IosBackend {
         let _: () = unsafe { msg_send![&scroll, setDelaysContentTouches: false] };
 
         // Wire `on_scroll` via UIScrollViewDelegate. The delegate
-        // forwards `scrollViewDidScroll:` into the Rust closure with
-        // (contentOffset.x, contentOffset.y) in UIKit points \u{2014}
-        // same units as the web backend's CSS-pixel offset.
+        // forwards `scrollViewDidScroll:` into the Rust closure with the
+        // offset from the start of the range (`contentOffset` plus
+        // `scroll_port::lead_inset`) in UIKit points \u{2014} same units,
+        // and the same 0 at the top, as the web backend's CSS-pixel offset.
         //
         // Deliver the author callback ASYNCHRONOUSLY (next turn),
         // matching web: `scrollViewDidScroll:` fires synchronously from
@@ -2609,7 +2610,7 @@ impl IosBackend {
                 let cb = cb.clone();
                 runtime_shared::schedule_microtask(move || cb(x, y));
             });
-            let delegate = crate::imp::callbacks::ScrollDelegate::new(self.mtm, deferred);
+            let delegate = crate::imp::callbacks::ScrollDelegate::new_from_range_start(self.mtm, deferred);
             let _: () = unsafe { msg_send![&scroll, setDelegate: &*delegate] };
             self.retain_target(&delegate);
         }
@@ -4877,12 +4878,14 @@ impl IosBackend {
         self.external_content_fonts.remove(&node.view_key());
     }
 
-    /// UIScrollView content offset, in points. Non-scroll nodes read (0,0),
-    /// matching the trait contract.
+    /// UIScrollView content offset, in points, from the start of the range
+    /// (`scroll_port::lead_inset`). Non-scroll nodes read (0,0), matching
+    /// the trait contract.
     pub(crate) fn node_scroll_impl(&self, node: &IosNode) -> (f32, f32) {
         if let IosNode::ScrollView(scroll) = node {
             let p: objc2_foundation::CGPoint = unsafe { msg_send![&**scroll, contentOffset] };
-            (p.x as f32, p.y as f32)
+            let (left, top) = scroll_port::lead_inset(&**scroll);
+            ((p.x + left) as f32, (p.y + top) as f32)
         } else {
             (0.0, 0.0)
         }
@@ -4894,7 +4897,8 @@ impl IosBackend {
     /// a no-op, matching the trait contract.
     pub(crate) fn set_node_scroll_impl(&mut self, node: &IosNode, x: f32, y: f32) {
         if let IosNode::ScrollView(scroll) = node {
-            let p = objc2_foundation::CGPoint { x: x as f64, y: y as f64 };
+            let (left, top) = scroll_port::lead_inset(&**scroll);
+            let p = objc2_foundation::CGPoint { x: x as f64 - left, y: y as f64 - top };
             let _: () = unsafe { msg_send![&**scroll, setContentOffset: p] };
         }
     }

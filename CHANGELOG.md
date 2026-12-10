@@ -11,6 +11,16 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **iOS scroll views measure their offset from the top of the scroll range**
+  (`backend-ios-mobile` minor; #2852). UIKit insets a scroll view that sits under the status bar
+  by the safe area, so at its top `contentOffset.y` is minus that inset (-68 under a Dynamic
+  Island). `scroll_view`'s `on_scroll`, its handle's `scroll_to`, `ScrollOps::node_scroll` /
+  `set_node_scroll` and the Robot's scroll port used that raw offset, so the top read -68 on iOS
+  and 0 everywhere else. A navigator resetting a page to the top put its first 68 points under
+  the status bar. They now add the leading `adjustedContentInset`, as the virtualizer already
+  did: the top reads 0 on iOS as on every other backend. An app that compensated for the
+  negative offset on iOS can drop the compensation.
+
 - **Navigators reset and restore the scroll around their outlet** (`runtime-vocabulary` minor,
   `runtime-shared` minor, `web-glue` minor, `swap-navigator` / `stack-navigator` minor,
   `backend-web` / `backend-macos` / `backend-ios-mobile` / `backend-android-mobile` minor,
