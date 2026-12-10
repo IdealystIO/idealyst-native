@@ -137,6 +137,25 @@ where
         runtime_shared::host::install_fullscreen_setter(caps::AppEnvOps::fullscreen_setter(&*b));
     }
 
+    // Page metadata (title, description, Open Graph): every change to what
+    // the screens on show declare reaches the backend, so moving between
+    // screens after load updates the document too. Same weak /
+    // `try_borrow_mut` shape as the keyboard host below: a busy backend
+    // retries on the next microtask.
+    let weak_meta = Rc::downgrade(backend);
+    runtime_shared::page_meta::install_page_metadata_host(Some(Rc::new(
+        move |meta: &runtime_shared::PageMetadata| {
+            let Some(backend) = weak_meta.upgrade() else {
+                return true;
+            };
+            let Ok(mut b) = backend.try_borrow_mut() else {
+                return false;
+            };
+            caps::AppEnvOps::set_page_metadata(&mut *b, meta);
+            true
+        },
+    )));
+
     // App-level keyboard: `runtime_shared::key_input` installs/removes the
     // backend's key source through this as listeners come and go. Weak for
     // the same reason as the announcer below. `try_borrow_mut`, not

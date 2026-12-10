@@ -242,6 +242,25 @@ The compile-checked **`swap_three_screens_tab_bar` recipe** (visible in `list(ki
 
 Derive the header's data from the active screen's slots (the native bar stays hidden; `StackHeader` renders on every backend): `let state = rx!(header_state(&nav.screen_chrome));` feeds `idea_ui_nav::StackHeader`, and `nav.can_go_back` gates the back affordance (`nav.pop` is a no-op at the root).
 
+## Page title and metadata
+
+A screen declares its title, description, preview image and canonical URL with `set_page_metadata`, in its body (or from an effect inside it, once the data a title needs has loaded):
+
+```rust
+use idealyst::{set_page_metadata, PageMetadata};
+
+set_page_metadata(PageMetadata {
+    title: Some("Pricing · Acme".into()),
+    description: Some("Plans and limits.".into()),
+    ..Default::default()
+});
+```
+
+- **SSR and SSG** write it into each page's `<head>`: `<title>`, `description`, `og:title`, `og:description`, `og:image`, `rel=canonical`.
+- **In the browser** the web backend keeps `document.title` and the same tags current as the app moves between screens: swapping, pushing, popping, and returning to a screen a `LazyPersistent` navigator kept mounted (which is not rebuilt, so the navigator puts its metadata back on top). A field no screen on show sets gets the served page's own value back.
+- **Merging:** each field comes from the newest screen on show that sets it, so a layout or outer screen can set a site-wide description and each inner screen only its title. A second call for the same screen replaces its first.
+- Platforms without a document ignore it.
+
 ## Drawer responsiveness
 
 The drawer navigator should switch between modal (mobile) and pinned (desktop) based on the active theme breakpoint, not a magic pixel threshold ([[drawer_pinned_above_smell]]). Read [[current_breakpoint]] and let the theme own the threshold.

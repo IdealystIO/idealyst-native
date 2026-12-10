@@ -89,6 +89,7 @@ mod robot_screenshot_source;
 pub mod dispatch_hook;
 pub mod drop_deferral;
 pub mod logger;
+mod page_meta;
 mod pending_focus;
 mod phase_timer;
 mod primitives;

@@ -50,8 +50,11 @@ pub trait AppEnvOps: Host {
         None
     }
 
-    /// Declare page-level metadata (title / description / OG) for the
-    /// screen just built.
+    /// Show page-level metadata (title / description / OG / canonical):
+    /// the merge of what the screens on show declared. Called whenever
+    /// that merge changes, including on navigation after the first build
+    /// (`runtime_shared::page_meta`). An unset field means "the document's
+    /// own value".
     #[allow(unused_variables)]
     fn set_page_metadata(&mut self, meta: &PageMetadata) {
         // default: no-op

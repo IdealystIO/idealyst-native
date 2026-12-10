@@ -453,6 +453,10 @@ struct LiveScreen<N> {
     /// handles the entries carry.
     #[allow(dead_code)]
     ctx_scope: Owned,
+    /// The screen's page-metadata identity: the entries its
+    /// `set_page_metadata` calls made leave when this drops, and a
+    /// persistent swap raises it when it shows the screen again.
+    meta: runtime_shared::page_meta::ScreenMeta,
     node: N,
     #[allow(dead_code)]
     realized: Realized<N>,
@@ -523,6 +527,7 @@ fn realize_screen<H: NavCaps + 'static>(
     let _base_guard = NavBaseGuard::push(screen_path.to_string());
     let _state_guard = ScreenStateGuard::push(query);
     let _route_guard = ScreenRouteGuard::push(name);
+    let meta = runtime_shared::page_meta::ScreenMeta::new();
     // Both provisions are collected into a scope this screen OWNS (it
     // rides in the returned `LiveScreen`), so they die exactly when the
     // screen does — see `LiveScreen::ctx_scope`. The `collect_owned`
@@ -543,6 +548,9 @@ fn realize_screen<H: NavCaps + 'static>(
         // nested navigator's screens re-shadow correctly, and so the
         // entry cannot outlive the dispatch signals it closes over.
         provide(link_activator.clone());
+        // Metadata set from an effect inside the screen, after this build,
+        // finds its owner through this.
+        provide(meta.owner());
     });
     let build = entry.build.clone();
     // `component_scope` wraps one Element; the Screen's options ride
@@ -553,14 +561,14 @@ fn realize_screen<H: NavCaps + 'static>(
     // first mounted inside. An overlay in the screen asks how long its
     // opener lives (`runtime_scene::enclosing_region`), and must not be
     // told "as long as the app's login gate".
-    let mut element = runtime_scene::isolated(|| component_scope({
+    let mut element = meta.building(|| runtime_scene::isolated(|| component_scope({
         let options_slot = options_slot.clone();
         move || {
             let crate::prims::Screen { element, options } = build(params);
             *options_slot.borrow_mut() = options;
             element
         }
-    }));
+    })));
     let options = options_slot.borrow_mut().take();
     // A screen built as several roots (a page and its overlays) gets one
     // view around them, so it has a node of its own for the placement below
@@ -585,11 +593,12 @@ fn realize_screen<H: NavCaps + 'static>(
     if let Some(rules) = overlay {
         fold_style_overrides(&mut element, rules);
     }
-    let realized = runtime_scene::isolated(|| realize(backend, registry, element));
+    let realized = meta.building(|| runtime_scene::isolated(|| realize(backend, registry, element)));
     let mut nodes = realized.collect_nodes();
     match nodes.len() {
         1 => LiveScreen {
             ctx_scope,
+            meta,
             node: nodes.pop().expect("len checked"),
             realized,
             options,
@@ -1670,11 +1679,12 @@ impl<H: NavCaps + 'static> SwapShared<H> {
             release_and_drop(&self.backend, evicted);
         }
 
-        let cached = self
-            .mounted
-            .borrow()
-            .get(&key)
-            .map(|live| live.node.clone());
+        let cached = self.mounted.borrow().get(&key).map(|live| {
+            // Shown again without a rebuild: its page metadata goes back
+            // on top, or the screen switched away from keeps the title.
+            live.meta.raise();
+            live.node.clone()
+        });
         let node = if let Some(n) = cached {
             n
         } else {

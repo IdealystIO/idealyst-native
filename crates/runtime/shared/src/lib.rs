@@ -435,7 +435,9 @@ pub use text_defaults::{
 
 pub use styled_text::{RunUnderline, TextRun, TextRunStyle, UnderlineStyle};
 
-pub use page_meta::{set_page_metadata, take_page_metadata, PageMetadata};
+#[allow(deprecated)]
+pub use page_meta::take_page_metadata;
+pub use page_meta::{current_page_metadata, set_page_metadata, PageMetadata};
 
 /// Wraps an expression as a reactive prop value
 /// ([`Reactive::Dynamic`](crate::Reactive)) in this crate's arena. (The

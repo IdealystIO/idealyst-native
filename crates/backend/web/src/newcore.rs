@@ -905,6 +905,10 @@ impl caps::AppEnvOps for WebBackend {
         WebBackend::fullscreen_setter_impl(self)
     }
 
+    fn set_page_metadata(&mut self, meta: &PageMetadata) {
+        crate::page_meta::apply(&self.doc, meta)
+    }
+
     fn set_app_background(&mut self, color: &Tokenized<Color>) {
         WebBackend::set_app_background_impl(self, color)
     }
