@@ -19,9 +19,11 @@ use crate::{record_resolved_lock, FrameworkSource};
 /// features it declares)`.
 pub type StubCrate<'a> = (&'a str, &'a str, &'a [&'a str]);
 
-/// The crates every wrapper names (the facade and the substrate).
+/// The crates every wrapper names (the facade, the app facade the native
+/// wrappers boot through, and the substrate).
 pub const CORE_CRATES: &[StubCrate<'static>] = &[
     ("crates/runtime/core", "runtime-core", &["dev", "catalog"]),
+    ("crates/idealyst", "idealyst", &["terminal", "appkit", "gpu", "gtk", "win32"]),
     ("crates/runtime/shared", "runtime-shared", &["robot"]),
 ];
 

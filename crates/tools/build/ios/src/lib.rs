@@ -46,6 +46,9 @@ use serde::Deserialize;
 pub mod app_hooks;
 /// Copying the app crate's `assets/` into each platform's output (`asset!`).
 pub mod android_app;
+/// The `idealyst::boot` call a generated desktop or terminal wrapper makes,
+/// and the terminal `cell_size` rule it shares with `idealyst::entry!`.
+pub mod facade_boot;
 /// The machine-wide list of target dirs the CLI builds into, and the
 /// age and size-budget eviction over it.
 pub mod build_dirs;
