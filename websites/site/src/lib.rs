@@ -24,8 +24,7 @@ mod styles;
 use idealyst::builders::{navigator_outlet, swap_navigator};
 use idealyst::prims::{MountPolicy, SwapNav};
 use idealyst::{
-    inject, on_defer, set_scrollbar_theme, ui, AllCaps, Color, Element, Ref, Registry,
-    ScrollViewHandle, Tokenized,
+    inject, set_scrollbar_theme, ui, AllCaps, Color, Element, Registry, Tokenized,
 };
 
 /// Neutral gray at about 40% opacity.
@@ -64,20 +63,10 @@ pub fn app() -> Element {
         .layout(|| {
             let nav = inject::<SwapNav>().expect("SwapNav is provided to the layout");
             let active_route = nav.active_route.read_only();
-            // A newly opened page starts at its top, as a page load would;
-            // the scroll view is shared by every page. Workaround for
-            // LumiTask #2852 (navigators don't reset or restore an
-            // enclosing scroll view); remove it when that lands.
-            let scroller: Ref<ScrollViewHandle> = Ref::new();
-            on_defer(active_route, move |_, _| {
-                if let Some(handle) = scroller.get() {
-                    handle.scroll_to_top();
-                }
-            });
             ui! {
                 view(style = styles::Root()) {
                     TopBar(active_route = active_route)
-                    scroll_view(style = styles::Scroll(), bind = scroller) {
+                    scroll_view(style = styles::Scroll()) {
                         view(style = styles::Page()) {
                             // The outlet fills its parent by default; here it
                             // sits in a scrolling column, so it takes its
