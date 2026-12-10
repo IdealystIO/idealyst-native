@@ -923,13 +923,20 @@ impl App {
 
     /// The window moved to or from the front, or was covered or shown:
     /// pace frames and the `raf_loop` pulse for its new state.
-    fn window_state_changed(&mut self) {
+    /// A frame the surface skipped while the window was covered or still
+    /// opening is drawn here, as is one the background pacing held back
+    /// once the window is in front.
+    ///
+    /// Returns whether it asked for a frame.
+    fn window_state_changed(&mut self) -> bool {
         crate::scheduler::set_raf_period(self.pacer.raf_period());
-        if self.pacer.frame_period(std::time::Instant::now()).is_zero() && self.pacer.take_deferred() {
+        let draw = self.pacer.take_owed(std::time::Instant::now());
+        if draw {
             if let Some(window) = self.window.as_ref() {
                 window.request_redraw();
             }
         }
+        draw
     }
 
     /// A `SchedTick`: run the due `after_ms` closures. Asks for no frame
@@ -970,7 +977,15 @@ impl App {
             // animator's next frame paints too.
             self.want_frame();
         }
-        match self.render_frame() {
+        let outcome = self.render_frame();
+        self.frame_done(outcome);
+    }
+
+    /// Act on how a frame went. A frame that never reached the screen
+    /// stays owed (see `FramePacer::skipped`): an idle scene asks for no
+    /// other frame, so dropping it left a window launched in front gray.
+    fn frame_done(&mut self, outcome: FrameOutcome) {
+        match outcome {
             FrameOutcome::Ok => {}
             FrameOutcome::Reconfigure => {
                 if let Some(gpu) = self.gpu.as_mut() {
@@ -978,8 +993,9 @@ impl App {
                     let h = gpu.config.height;
                     gpu.resize(w, h);
                 }
+                self.pacer.skipped(std::time::Instant::now());
             }
-            FrameOutcome::Skip => {}
+            FrameOutcome::Skip => self.pacer.skipped(std::time::Instant::now()),
         }
     }
 
@@ -1114,7 +1130,7 @@ enum FrameOutcome {
     Ok,
     /// Surface needs reconfigure (outdated / lost).
     Reconfigure,
-    /// Frame skipped (timeout / occluded / validation). Drop & try again.
+    /// Frame skipped (timeout / occluded / validation); it stays owed.
     Skip,
 }
 
@@ -1727,17 +1743,23 @@ impl ApplicationHandler<AppEvent> for App {
             }
             WindowEvent::Focused(true) => {
                 self.pacer.set_focused(true);
-                self.window_state_changed();
+                let _ = self.window_state_changed();
                 self.host.focus_gained();
             }
             WindowEvent::Occluded(occluded) => {
                 self.pacer.set_visible(!occluded);
-                self.window_state_changed();
+                // A window coming back on screen always draws once: the
+                // compositor may have dropped its contents while covered.
+                if !self.window_state_changed() && !occluded {
+                    if let Some(window) = self.window.as_ref() {
+                        window.request_redraw();
+                    }
+                }
                 self.host.app_visibility(!occluded);
             }
             WindowEvent::Focused(false) => {
                 self.pacer.set_focused(false);
-                self.window_state_changed();
+                let _ = self.window_state_changed();
                 // Drop our OS grab right away (a deactivated window must
                 // not keep the cursor). `focus_lost` below then reports
                 // `lock_changed(false)` + releases held buttons/keys and
@@ -2013,8 +2035,29 @@ mod frame_request_tests {
         app.redraw();
         assert!(matches!(app.want_frame(), Ask::Later(_)), "the next frame waits");
         app.pacer.set_focused(true);
-        app.window_state_changed();
+        assert!(app.window_state_changed());
         assert_eq!(app.pacer.deferred(), None, "coming to the front releases it");
         assert_eq!(app.want_frame(), Ask::Now);
+    }
+
+    /// Regression for #2863: a window launched in front asked for its
+    /// first drawable while still opening, the surface answered
+    /// `Occluded`, and the skipped frame was dropped. Nothing else asked
+    /// (the scene was idle), so the window stayed gray.
+    #[test]
+    fn regression_skipped_first_frame_stays_gray() {
+        let mut app = app();
+        // The first frame: drawn, but the surface had no drawable.
+        assert_eq!(app.want_frame(), Ask::Now);
+        app.pacer.drew(std::time::Instant::now());
+        app.frame_done(FrameOutcome::Skip);
+        assert!(app.pacer.deferred().is_some(), "a retry is booked with no window event");
+        // The window reports it is on screen: the owed frame draws now.
+        app.pacer.set_visible(true);
+        assert!(app.window_state_changed(), "the skipped frame is drawn once visible");
+        // And a frame that did reach the screen owes nothing.
+        app.pacer.drew(std::time::Instant::now());
+        app.frame_done(FrameOutcome::Ok);
+        assert!(!app.window_state_changed());
     }
 }

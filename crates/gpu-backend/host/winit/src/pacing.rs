@@ -36,6 +36,13 @@ pub(crate) const FOCUSED_RAF: Duration = Duration::from_millis(16);
 /// How long after input to the window its frames go unthrottled.
 pub(crate) const INPUT_GRACE: Duration = Duration::from_millis(250);
 
+/// How soon a visible window tries again after its surface gave it no
+/// drawable (`Occluded`, `Timeout`). macOS answers `Occluded` to a window
+/// launched in front while its opening animation runs, and sends no
+/// `Occluded(false)` afterwards, because winit never reported it covered;
+/// without a retry its first frame is never drawn.
+pub(crate) const SKIP_RETRY: Duration = Duration::from_millis(50);
+
 /// What to do with a frame request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Ask {
@@ -53,6 +60,9 @@ pub(crate) struct FramePacer {
     last_input: Option<Instant>,
     last_frame: Option<Instant>,
     deferred: Option<Instant>,
+    /// The surface skipped the last frame drawn, so what is on screen is
+    /// stale until a frame is presented.
+    owed: bool,
     /// Frame requests made, for tests and diagnostics.
     asked: u64,
 }
@@ -65,6 +75,7 @@ impl Default for FramePacer {
             last_input: None,
             last_frame: None,
             deferred: None,
+            owed: false,
             asked: 0,
         }
     }
@@ -129,6 +140,26 @@ impl FramePacer {
     pub(crate) fn drew(&mut self, now: Instant) {
         self.last_frame = Some(now);
         self.deferred = None;
+        self.owed = false;
+    }
+
+    /// The frame just drawn never reached the screen: the surface gave no
+    /// drawable, or had to be reconfigured. The frame stays owed: it is
+    /// retried after [`SKIP_RETRY`] (a covered window after its
+    /// [`HIDDEN_FRAME`]), and at once when the window is shown or comes to
+    /// the front ([`Self::take_owed`]). Nothing else would ask: an idle
+    /// scene requests no frames.
+    pub(crate) fn skipped(&mut self, now: Instant) {
+        self.owed = true;
+        let retry = if self.visible { SKIP_RETRY } else { HIDDEN_FRAME };
+        let at = now + retry;
+        self.deferred = Some(self.deferred.map_or(at, |d| d.min(at)));
+    }
+
+    /// Whether the screen is missing a frame the surface skipped.
+    #[cfg(test)]
+    pub(crate) fn owed(&self) -> bool {
+        self.owed
     }
 
     /// When a held-back frame is due, if one is.
@@ -151,6 +182,22 @@ impl FramePacer {
     /// its next frame should not wait out the background period).
     pub(crate) fn take_deferred(&mut self) -> bool {
         self.deferred.take().is_some()
+    }
+
+    /// Whether the window should draw now because it changed state: it is
+    /// visible and either the surface skipped its last frame, or it is
+    /// unthrottled and a held-back frame is waiting. Clears what it hands
+    /// back.
+    pub(crate) fn take_owed(&mut self, now: Instant) -> bool {
+        if !self.visible {
+            return false;
+        }
+        let owed = std::mem::take(&mut self.owed);
+        let released = self.frame_period(now).is_zero() && self.take_deferred();
+        if owed {
+            self.deferred = None;
+        }
+        owed || released
     }
 }
 
@@ -234,6 +281,45 @@ mod tests {
         // animation keeps real time while the window is covered.
         assert_eq!(p.raf_period(), UNFOCUSED_FRAME);
         assert!(p.raf_period() <= ms(64));
+    }
+
+    /// Regression for #2863: a window launched in front got `Occluded`
+    /// from its surface for its first frame, and nothing asked again, so
+    /// it stayed an empty gray window until the scene changed.
+    #[test]
+    fn regression_skipped_first_frame_is_never_redrawn() {
+        let mut p = FramePacer::default();
+        let t0 = Instant::now();
+        assert_eq!(p.ask(t0), Ask::Now);
+        p.drew(t0);
+        p.skipped(t0);
+        assert!(p.owed());
+        // Retried soon even if no window event ever comes.
+        assert_eq!(p.deferred(), Some(t0 + SKIP_RETRY));
+        assert!(p.due(t0 + SKIP_RETRY));
+        // Or at once when the window reports it is on screen.
+        p.skipped(t0);
+        assert!(p.take_owed(t0 + ms(1)));
+        assert!(!p.owed());
+        assert_eq!(p.deferred(), None);
+        // A presented frame settles the debt.
+        p.skipped(t0);
+        p.drew(t0 + ms(2));
+        assert!(!p.owed());
+        assert!(!p.take_owed(t0 + ms(3)));
+    }
+
+    #[test]
+    fn covered_window_keeps_a_skipped_frame_until_shown() {
+        let mut p = FramePacer::default();
+        p.set_visible(false);
+        let t0 = Instant::now();
+        p.drew(t0);
+        p.skipped(t0);
+        assert_eq!(p.deferred(), Some(t0 + HIDDEN_FRAME), "a covered window retries slowly");
+        assert!(!p.take_owed(t0 + ms(5)), "nothing to show while covered");
+        p.set_visible(true);
+        assert!(p.take_owed(t0 + ms(6)), "shown: draw it now");
     }
 
     #[test]

@@ -4881,6 +4881,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A GPU window launched in front draws its first frame** (`host-winit` patch; #2863). When the
+  surface gives a frame no drawable (`Occluded`, `Timeout`, or a reconfigure), the frame stays owed:
+  it is retried 50 ms later (a covered window after its 1 s period) and drawn at once when the
+  window is shown or comes to the front. Since #2840 an idle scene asks for no other frame, so a
+  window that asked for its first drawable while still opening stayed an empty gray pane until the
+  scene changed. A window coming back on screen also always draws once. Checks: host-winit's
+  `pacing::regression_skipped_first_frame_is_never_redrawn` and
+  `frame_request_tests::regression_skipped_first_frame_stays_gray`.
+
 - **Italic text draws italic on iOS and macOS without a font family** (`backend-apple-core`
   and `backend-ios-core` minor, `backend-ios-mobile` and `backend-macos` patch). `font_style: Italic`
   on a text or styled text with no `font_family` (markdown blockquotes, for one) drew upright,
