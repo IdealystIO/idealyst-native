@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use icons_lucide::ELLIPSIS_VERTICAL;
+use icons_lucide::{CHECK, ELLIPSIS_VERTICAL};
 use idea_ui::{
     variant, Icon, IconButton, IconButtonSize, IdeaThemeRef, Menu, MenuItem, MenuLabel, MenuSlotStyles, Stack,
     StackAxis, StackGap, StackJustify, ToneRef,
@@ -328,7 +328,9 @@ struct MenuEntryProps {
     pub action: Action,
 }
 
-/// One entry as a menu row, anchored or in the phone sheet.
+/// One entry as a menu row, anchored or in the phone sheet. A toggle
+/// verb ([`Action::selected`]) carries a check at the row's end while it
+/// is on.
 ///
 /// ```ignore
 /// MenuEntry(action = a.clone())
@@ -338,14 +340,30 @@ fn MenuEntry(props: &MenuEntryProps) -> Element {
     let action = props.action.clone();
     let tone = action.tone.clone();
     let leading = action.icon.map(|d| ui! { Icon(data = d, size = MENU_ICON_PX, tone = tone.clone()) });
+    let trailing = action.selected.clone().map(|on| ui! { OnMark(on = on) });
     ui! {
         MenuItem(
             label = action.label.clone(),
             on_select = action.on_press.clone(),
             leading = leading,
+            trailing = trailing,
             test_id = action.test_id,
             styles = toned_item(action.tone.as_ref()),
         )
+    }
+}
+
+/// A toggle verb's check, drawn while `on` reads true.
+///
+/// ```ignore
+/// OnMark(on = rx!(details_open.get()))
+/// ```
+#[component]
+fn OnMark(on: bool) -> Element {
+    ui! {
+        if on.get() {
+            Icon(data = CHECK, size = MENU_ICON_PX)
+        }
     }
 }
 

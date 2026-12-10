@@ -11,6 +11,13 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **A phone header keeps two verb glyphs, the primary's counted** (`idea-ui-layout` minor).
+  `HEADER_MAX_KEPT_ON_PHONE` (one kept glyph, whatever else was in the row) gives way to
+  `HEADER_MAX_PHONE_GLYPHS` (2): beside a primary a phone keeps one `keep_on_phone` verb as
+  before, and a header with no primary now keeps two. `HEADER_MAX_KEPT_ON_PHONE` is deprecated.
+  Upgrading: a primary-less header that marked a second verb `keep_on_phone` now shows it
+  as a glyph; drop the mark to keep it in the ⋮.
+
 - **A Content page rules its header once the body has scrolled** (`idea-ui-layout` minor).
   Content scrolled under a `Content` page's header with no edge between them. While the page
   scroller is off the top, a 1 px rule in `color.border` (a table head row's) now fades in along
@@ -1702,6 +1709,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   `scroll_y` from `Default`.
 
 ### Added
+
+- **A header verb can be a glyph at every width and show it is on** (`idea-ui-layout` minor).
+  `Action::glyph()` draws a verb as its glyph alone (a ghost icon button named by its label) at
+  every width: before the labelled verbs from 640 up, and first among the glyphs a phone keeps.
+  `Action::selected(rx)` marks a toggle on: its glyph takes the icon button's selected fill, and
+  in a menu or a phone's sheet its row carries a check. An `ActionBar` draws a glyph verb as
+  its glyph too. For a panel toggle, a screen no longer has to switch the header on the
+  breakpoint between `trailing` and kept verbs.
 
 - **A split's side region can leave scrolling to its content, and its width can change**
   (`idea-ui-layout` minor). `SplitView(side_scrolls = false)` makes the side region (Nav's

@@ -22,11 +22,18 @@ use crate::LayoutTheme;
 /// means the screen has not decided what its primary act is.
 pub const HEADER_MAX_ACTIONS: usize = 3;
 
-/// The most verbs a phone header keeps in its row as glyphs beside the
-/// primary ([`Action::keep_on_phone`]). One: with a back arrow, the kept
-/// glyph, the primary and the ⋮ a 390 px row still leaves the title about
-/// half its width; a second kept glyph would leave it a third.
-pub const HEADER_MAX_KEPT_ON_PHONE: usize = 1;
+/// The most verb glyphs a phone header's row holds, the primary's
+/// counted, besides the ⋮: the [`glyph`](Action::glyph) verbs, then the
+/// [`keep_on_phone`](Action::keep_on_phone) ones, then the primary. Two:
+/// with a back arrow, two glyphs and the ⋮ a 390 px row still leaves the
+/// title about half its width; a third would leave it a third. So a
+/// header with a primary keeps one other glyph, and one without keeps
+/// two.
+pub const HEADER_MAX_PHONE_GLYPHS: usize = 2;
+
+/// The most verbs a phone header keeps as glyphs beside a primary.
+#[deprecated(note = "use HEADER_MAX_PHONE_GLYPHS, which counts the primary: a header without one keeps two")]
+pub const HEADER_MAX_KEPT_ON_PHONE: usize = HEADER_MAX_PHONE_GLYPHS - 1;
 
 /// The header row's least height, so a header with no action is as tall
 /// as one with a button and the body does not shift between screens.
@@ -132,19 +139,22 @@ impl Default for PageHeaderProps {
 /// them and the header arranges them for the width.
 ///
 /// ```text
-/// wide   [leading] [nav] Title  ⋮ [status]   [trailing] [Search] [Export] [Add heading]
-/// phone  [leading] [nav] Title                                           🔍  (+)  ⋮
+/// wide   [leading] [nav] Title  ⋮ [status]   [trailing] ◧ [Search] [Export] [Add heading]
+/// phone  [leading] [nav] Title                                           ◧  (+)  ⋮
 /// ```
 ///
 /// - What goes in a slot is the app's. The header decides only where
 ///   each slot stands, which ones a phone has room for, and that the
 ///   title gives ground first.
-/// - The verbs are labelled buttons from 640 up, the primary last. On a
-///   phone the primary is its glyph alone and every other verb folds
-///   into ONE ⋮ with the record's menu — except a verb marked
-///   [`keep_on_phone`](Action::keep_on_phone) (and given an icon), which
-///   stays as its glyph before the primary, at most
-///   [`HEADER_MAX_KEPT_ON_PHONE`]. A label is never shortened.
+/// - The verbs are labelled buttons from 640 up, the primary last, with
+///   any [`glyph`](Action::glyph) verb (a panel's toggle, showing it is
+///   on with [`selected`](Action::selected)) as its glyph before them.
+///   On a phone the primary is its glyph alone and every other verb
+///   folds into ONE ⋮ with the record's menu — except the glyph verbs,
+///   then the ones marked [`keep_on_phone`](Action::keep_on_phone) (and
+///   given an icon), which stay as glyphs before the primary, the row
+///   holding at most [`HEADER_MAX_PHONE_GLYPHS`] with the primary's. A
+///   label is never shortened.
 /// - The `status` and `trailing` slots are drawn from 640 up.
 /// - The verbs (buttons, glyphs, ⋮) keep their size. When the row is too
 ///   narrow, the title truncates; nothing else gives.
@@ -187,7 +197,7 @@ pub fn PageHeader(props: PageHeaderProps) -> Element {
     // On a phone: the verbs that stay as glyphs (the first ones asked for,
     // with an icon, up to the cap), then the phone's one menu — the verbs
     // that lost their button, then what the record's menu holds.
-    let (kept, folded) = phone_split(&others, &menu);
+    let (kept, folded) = phone_split(&others, &menu, primary.is_some());
     // An empty menu is left out, not drawn empty: even with no trigger it
     // is a node in the row, which takes the row's gap (the primary then
     // stopped a gap short of the gutter, off the toolbar's edge).
@@ -501,18 +511,23 @@ struct WideVerbsProps {
     pub primary: Option<Action>,
 }
 
-/// A wide header's verbs: labelled buttons, the primary last, in one seat
-/// that never shrinks.
+/// A wide header's verbs: the glyph verbs as glyphs, then labelled
+/// buttons, the primary last, in one seat that never shrinks.
 ///
 /// ```ignore
 /// WideVerbs(others = others, primary = Some(add))
 /// ```
 #[component]
 fn WideVerbs(props: &WideVerbsProps) -> Element {
-    let (others, primary) = (props.others.clone(), props.primary.clone());
+    let primary = props.primary.clone();
+    let (glyphs, labelled): (Vec<Action>, Vec<Action>) =
+        props.others.iter().cloned().partition(|a| a.glyph && a.icon.is_some());
     ui! {
         view(style = HeaderVerbs()) {
-            for a in others.iter(), key = a.label.clone() {
+            for a in glyphs.iter(), key = a.label.clone() {
+                VerbTrigger(action = a.clone(), trigger = glyph_verb(a.clone()))
+            }
+            for a in labelled.iter(), key = a.label.clone() {
                 VerbTrigger(action = a.clone(), trigger = outlined_verb(a.clone()))
             }
             if let Some(a) = primary.clone() {
@@ -522,20 +537,22 @@ fn WideVerbs(props: &WideVerbsProps) -> Element {
     }
 }
 
-/// A phone header's verbs that keep a glyph button (the first
-/// [`HEADER_MAX_KEPT_ON_PHONE`] of `others` marked
-/// [`keep_on_phone`](Action::keep_on_phone) that have an icon), and the
-/// ⋮'s entries: every other verb in order, then the record's menu.
-fn phone_split(others: &[Action], menu: &[Action]) -> (Vec<Action>, Vec<Action>) {
-    let mut kept = Vec::new();
-    let mut folded = Vec::new();
-    for a in others {
-        if a.keep_on_phone && a.icon.is_some() && kept.len() < HEADER_MAX_KEPT_ON_PHONE {
-            kept.push(a.clone());
-        } else {
-            folded.push(a.clone());
-        }
-    }
+/// A phone header's verbs that keep a glyph button, and the ⋮'s entries.
+/// Kept: the [`glyph`](Action::glyph) verbs, then the
+/// [`keep_on_phone`](Action::keep_on_phone) ones, each with an icon, as
+/// far as [`HEADER_MAX_PHONE_GLYPHS`] allows beside the primary's
+/// (`has_primary`), in that order. Folded: every other verb in order,
+/// then the record's menu.
+fn phone_split(others: &[Action], menu: &[Action], has_primary: bool) -> (Vec<Action>, Vec<Action>) {
+    let room = HEADER_MAX_PHONE_GLYPHS - usize::from(has_primary);
+    let glyph = |a: &Action| a.icon.is_some() && a.glyph;
+    let kept_asked = |a: &Action| a.icon.is_some() && a.keep_on_phone && !a.glyph;
+    let order = (0..others.len()).filter(|&i| glyph(&others[i])).chain((0..others.len()).filter(|&i| kept_asked(&others[i])));
+    let kept_at: Vec<usize> = order.take(room).collect();
+    let kept = kept_at.iter().map(|&i| others[i].clone()).collect();
+    // The rest fold in the order the screen gave them, then the record's menu.
+    let mut folded: Vec<Action> =
+        others.iter().enumerate().filter(|(i, _)| !kept_at.contains(i)).map(|(_, a)| a.clone()).collect();
     folded.extend(menu.iter().cloned());
     (kept, folded)
 }
@@ -557,9 +574,17 @@ struct HeaderKeptProps {
 #[component]
 fn HeaderKept(props: &HeaderKeptProps) -> Element {
     let a = props.action.clone();
-    let verb = a.clone();
-    let trigger: Rc<dyn Fn(VerbPress) -> Element> = Rc::new(move |p: VerbPress| {
-        let a = verb.clone();
+    let trigger = glyph_verb(a.clone());
+    ui! { VerbTrigger(action = a, trigger = trigger) }
+}
+
+/// A verb as its glyph alone — a header's [`glyph`](Action::glyph) and
+/// kept verbs, an action bar's glyph verbs — unfilled, named by its
+/// label, in the icon button's selected fill while the verb is
+/// [`selected`](Action::selected), pressing as [`VerbTrigger`] says.
+pub(crate) fn glyph_verb(a: Action) -> Rc<dyn Fn(VerbPress) -> Element> {
+    Rc::new(move |p: VerbPress| {
+        let a = a.clone();
         ui! {
             IconButton(
                 icon = a.icon,
@@ -569,13 +594,13 @@ fn HeaderKept(props: &HeaderKeptProps) -> Element {
                 tone = a.tone.clone().unwrap_or_else(|| tone::Neutral.into()),
                 variant = variant::Ghost,
                 size = IconButtonSize::Md,
+                selected = a.selected_now(),
                 disabled = a.disabled_now(),
                 label = Some(a.label.clone()),
                 test_id = a.test_id,
             )
         }
-    });
-    ui! { VerbTrigger(action = a, trigger = trigger) }
+    })
 }
 
 /// A labelled, outlined verb button — a wide header's other verbs — pressing

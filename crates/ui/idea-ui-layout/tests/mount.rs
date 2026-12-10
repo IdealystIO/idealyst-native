@@ -125,6 +125,39 @@ fn a_kept_verb_is_not_in_the_phone_menu() {
     assert!(!open.contains("\"Search\""), "the kept verb is not:\n{open}");
 }
 
+/// The log of a phone header's ⋮ once opened, with a toggle verb that
+/// folded into it (past the row's glyph room) `on` or off.
+fn folded_toggle_menu(on: bool) -> String {
+    let m = mount_at(PHONE, || {
+        ui! {
+            PageHeader(
+                title = "Session".to_string(),
+                actions = vec![
+                    Action::new("Preview", noop()).icon(icons_lucide::X).glyph(),
+                    Action::new("Details", noop()).icon(icons_lucide::CHECK).glyph().selected(on),
+                    Action::new("Send", noop()).icon(GLYPH).primary(),
+                ],
+            )
+        }
+    });
+    let _ = m.log();
+    // Pressable 0 is the kept Preview glyph, 1 the primary, 2 the ⋮.
+    (m.h.press_handler(2))();
+    m.h.flush();
+    m.log()
+}
+
+/// ade #964: a toggle verb folded into a menu still says it is on: its
+/// row carries a check while `selected` reads true, and none while false.
+#[test]
+fn regression_964_a_folded_toggle_shows_a_check_while_on() {
+    let on = folded_toggle_menu(true);
+    let off = folded_toggle_menu(false);
+    assert!(on.contains("\"Details\"") && off.contains("\"Details\""), "the toggle folds into the ⋮:\n{on}");
+    let icons = |log: &str| log.matches("icon").count();
+    assert!(icons(&on) > icons(&off), "the on row draws one more glyph, its check:\nON\n{on}\nOFF\n{off}");
+}
+
 /// LumiTask #64: a header verb could run only one handler, so two creating
 /// verbs ("New type", "Add unit") could not become one "+ Add" with a menu.
 /// `Action::menu` opens its verbs under the button, wide or on a phone.

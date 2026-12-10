@@ -24,6 +24,8 @@ pub struct Action {
     pub(crate) on_press: Rc<dyn Fn()>,
     pub(crate) primary: bool,
     pub(crate) keep_on_phone: bool,
+    pub(crate) glyph: bool,
+    pub(crate) selected: Option<Reactive<bool>>,
     pub(crate) tone: Option<ToneRef>,
     pub(crate) busy: Option<Reactive<bool>>,
     pub(crate) disabled: Option<Reactive<bool>>,
@@ -42,6 +44,8 @@ impl Action {
             on_press,
             primary: false,
             keep_on_phone: false,
+            glyph: false,
+            selected: None,
             tone: None,
             busy: None,
             disabled: None,
@@ -80,12 +84,36 @@ impl Action {
     /// On a phone, keep this verb in a [`PageHeader`](crate::PageHeader)'s
     /// row as its glyph alone, before the primary, instead of folding it
     /// into the ⋮ (Search beside +). It needs an [`icon`](Self::icon):
-    /// without one it folds as any other verb does. A header keeps at most
-    /// [`HEADER_MAX_KEPT_ON_PHONE`](crate::HEADER_MAX_KEPT_ON_PHONE) so the
-    /// title keeps room; the rest fold. Wide layouts draw it as a labelled
+    /// without one it folds as any other verb does. The row holds at most
+    /// [`HEADER_MAX_PHONE_GLYPHS`](crate::HEADER_MAX_PHONE_GLYPHS), the
+    /// primary's and any [`glyph`](Self::glyph) verb's first, so the title
+    /// keeps room; the rest fold. Wide layouts draw it as a labelled
     /// button like the others.
     pub fn keep_on_phone(mut self) -> Self {
         self.keep_on_phone = true;
+        self
+    }
+
+    /// Draw the verb as its glyph alone at every width: a ghost icon
+    /// button named by its label, for a control the screen uses all the
+    /// time (a panel's toggle). It needs an [`icon`](Self::icon). A
+    /// [`PageHeader`](crate::PageHeader) draws its glyph verbs before its
+    /// labelled ones, and on a phone keeps them in the row ahead of any
+    /// [`keep_on_phone`](Self::keep_on_phone) verb, as far as
+    /// [`HEADER_MAX_PHONE_GLYPHS`](crate::HEADER_MAX_PHONE_GLYPHS) allows;
+    /// past that it folds into the ⋮ with its label.
+    pub fn glyph(mut self) -> Self {
+        debug_assert!(self.icon.is_some(), "Action::glyph needs an icon: call .icon(…) first");
+        self.glyph = true;
+        self
+    }
+
+    /// The verb is ON: a toggle (a panel shown, a filter applied). Its
+    /// glyph takes the icon button's selected fill; in a menu or a phone's
+    /// sheet its row shows a check. A labelled button does not draw it, so
+    /// pair it with [`glyph`](Self::glyph).
+    pub fn selected(mut self, selected: impl Into<Reactive<bool>>) -> Self {
+        self.selected = Some(selected.into());
         self
     }
 
@@ -145,6 +173,10 @@ impl Action {
 
     pub(crate) fn busy_now(&self) -> Reactive<bool> {
         self.busy.clone().unwrap_or(Reactive::Static(false))
+    }
+
+    pub(crate) fn selected_now(&self) -> Reactive<bool> {
+        self.selected.clone().unwrap_or(Reactive::Static(false))
     }
 
     pub(crate) fn disabled_now(&self) -> Reactive<bool> {

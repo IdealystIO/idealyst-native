@@ -461,6 +461,18 @@ them for the width.
 labelled buttons. On a phone the primary is its glyph alone, and every
 other verb folds into one ⋮ with the record's `menu`, which opens as an
 action sheet. Give the primary an `icon` or it keeps its label on a phone.
+`keep_on_phone()` keeps a verb with an icon as its glyph on a phone; the
+row holds two glyphs, the primary's counted. A verb the screen uses all
+the time, such as a panel's toggle, is `glyph()`: its glyph at every width,
+before the labelled verbs. `selected(rx!(open.get()))` shows a toggle is on
+(the glyph's selected fill, a check once it folds into the ⋮):
+
+```rust
+actions = vec![
+    Action::new("Preview", toggle_preview).icon(PANEL_RIGHT).glyph().selected(rx!(preview.get())),
+    Action::new("Details", toggle_details).icon(INFO).glyph().selected(rx!(details.get())),
+],
+```
 
 **The way back.** The `nav` slot takes any element. The kit's own is
 `HeaderWayBack`: hand it both the ancestors and a pop, and it draws a

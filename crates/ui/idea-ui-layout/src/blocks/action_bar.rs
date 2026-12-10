@@ -71,7 +71,12 @@ pub struct ActionBarProps {
 /// ```
 /// An action bar's verb button — the primary filled, the others outlined,
 /// each a whole row's width on a phone — pressing as [`VerbTrigger`] says.
+///
+/// A [`glyph`](Action::glyph) verb is its glyph alone here too.
 fn bar_verb(a: Action, primary: bool) -> Rc<dyn Fn(VerbPress) -> Element> {
+    if a.glyph && a.icon.is_some() {
+        return crate::page::glyph_verb(a);
+    }
     Rc::new(move |p: VerbPress| {
         let a = a.clone();
         let fallback: ToneRef = if primary { tone::Primary.into() } else { tone::Neutral.into() };

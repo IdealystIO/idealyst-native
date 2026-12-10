@@ -90,9 +90,11 @@ pub use overlay::{
     SheetCheckRowProps, SheetHeading, SheetHeadingProps, SheetPickRow, SheetPickRowProps, SheetProps, SheetPushRow,
     SheetPushRowProps,
 };
+#[allow(deprecated)]
+pub use page::HEADER_MAX_KEPT_ON_PHONE;
 pub use page::{
     HeaderBackButton, HeaderBackButtonProps, HeaderTrail, HeaderTrailProps, HeaderWayBack, HeaderWayBackProps, WayBack,
-    HEADER_MAX_ACTIONS, HEADER_MAX_KEPT_ON_PHONE,
+    HEADER_MAX_ACTIONS, HEADER_MAX_PHONE_GLYPHS,
 };
 pub use page::{Page, PageFrame, PageHeader, PageHeaderProps, PageProps, PageVariant, PinnedPane, PinnedPaneProps};
 pub use slot::{OptionalSlot, Slot};
