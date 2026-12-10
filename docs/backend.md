@@ -617,6 +617,13 @@ a Graphics canvas inside a shadow root is not found.
 enter/exit animation for a mounting/unmounting child;
 `create_portal` / `set_portal_hidden` / `release_portal` back
 `overlay` and `anchored_overlay`. Portals degrade to containers by default.
+`set_portal_hidden` is how a navigator hides the portals of a screen it keeps
+behind the one shown: a hidden portal is neither drawn nor hit-tested, and is
+not torn down, so it shows again as it was. Every backend with portals
+implements it (web marks the root `data-portal-hidden`, UIKit and AppKit
+`setHidden:`, Android `INVISIBLE`, wgpu skips it in the overlay pass and the
+input walks, and the runtime-server proxy sends `SetPortalHidden`); the trait's
+no-op default is only for a backend with no portals to hide.
 An anchored portal places through one `AnchoredPlacer`, held for its life and
 built `with_collision_insets` from `PortalTarget::Anchor`, so flip, clamp and the
 settled side are the same everywhere. The runtime-server client is the exception:

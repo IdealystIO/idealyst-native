@@ -1419,6 +1419,16 @@ impl caps::PortalOps for WgpuBackend {
         let on_dismiss = on_dismiss.map(flushing0);
         WgpuBackend::create_portal_impl(self, target, on_dismiss, trap_focus, a11y)
     }
+
+    fn set_portal_hidden(&mut self, node: &Self::Node, hidden: bool) {
+        // Read by the renderer and the input walks; the next frame paints
+        // the portal or leaves it out.
+        if let crate::node::NodeKind::Portal { hidden: flag, .. } = &node.borrow().kind {
+            if flag.replace(hidden) != hidden {
+                crate::scheduler::request_redraw();
+            }
+        }
+    }
 }
 
 impl caps::PresenceOps for WgpuBackend {

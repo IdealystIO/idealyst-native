@@ -143,6 +143,10 @@ pub(crate) struct PortalInstance {
     /// down the host (otherwise the host's dismiss listener would
     /// re-fire the user closure during framework-driven teardown).
     pub(crate) dismiss_cb_ptr: jlong,
+    /// Hidden by `set_portal_hidden` because its screen is behind the one
+    /// shown. The first reveal (`run_layout_pass`'s `pending_reveal`)
+    /// leaves a hidden overlay `INVISIBLE`.
+    pub(crate) hidden: bool,
 }
 
 /// All live portals, keyed by the content-holder node's raw pointer
@@ -214,6 +218,7 @@ fn create_overlay_portal(
         PortalInstance {
             host: PortalHost::ViewOverlay { overlay: overlay.clone(), placement },
             dismiss_cb_ptr,
+            hidden: false,
         },
     );
 
@@ -567,6 +572,7 @@ fn create_anchored_portal(
         PortalInstance {
             host: PortalHost::Anchored { overlay: overlay.clone(), state, _tracker: tracker },
             dismiss_cb_ptr,
+            hidden: false,
         },
     );
 
@@ -666,6 +672,39 @@ pub(crate) fn overlay_layout_style(
 // ---------------------------------------------------------------------------
 // release — common path for both portal kinds
 // ---------------------------------------------------------------------------
+
+/// `PortalOps::set_portal_hidden`: a portal whose screen is behind the one
+/// shown is neither drawn nor touched, and stays mounted. `INVISIBLE`, as
+/// the first reveal uses: the overlay stays in the layout pass (so it
+/// re-shows already placed), paints nothing, and `ViewGroup` dispatches no
+/// touch to a child that is not `VISIBLE`, so a click-away catcher on the
+/// hidden screen can't take the front screen's taps.
+///
+/// An overlay still waiting for its first reveal is only marked: making it
+/// `VISIBLE` here would paint its one unlaid-out frame at 0,0, and the
+/// reveal reads the mark.
+pub(crate) fn set_hidden(b: &mut AndroidBackend, node: &GlobalRef, hidden: bool) {
+    let key = AndroidBackend::node_key_of(node);
+    let Some(instance) = b.portal_instances.get_mut(&key) else {
+        return;
+    };
+    instance.hidden = hidden;
+    let awaiting_reveal = b.pending_reveal.iter().any(|o| AndroidBackend::node_key_of(o) == key);
+    if awaiting_reveal {
+        return;
+    }
+    const VISIBLE: i32 = 0; // View.VISIBLE
+    const INVISIBLE: i32 = 4; // View.INVISIBLE
+    with_env(|env| {
+        let _ = env.call_method(
+            node,
+            "setVisibility",
+            "(I)V",
+            &[JValue::Int(if hidden { INVISIBLE } else { VISIBLE })],
+        );
+        let _ = env.exception_clear();
+    });
+}
 
 pub(crate) fn release(b: &mut AndroidBackend, node: &GlobalRef) {
     let key = AndroidBackend::node_key_of(node);

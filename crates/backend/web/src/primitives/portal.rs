@@ -364,6 +364,23 @@ pub(crate) fn release(b: &mut WebBackend, node: &Node) {
     }
 }
 
+/// `PortalOps::set_portal_hidden`: a portal whose screen is behind the
+/// one shown is neither drawn nor hit-tested, and stays mounted with its
+/// listeners. The root is marked `data-portal-hidden`, which the fixed
+/// reset `css::PORTAL_HIDDEN_RESET` turns into `display: none`; a
+/// `display: none` subtree takes no pointer events, so a click-away
+/// catcher on the hidden screen can't swallow the front screen's clicks.
+pub(crate) fn set_hidden(b: &mut WebBackend, node: &Node, hidden: bool) {
+    let Some(root) = node.dyn_ref::<web_glue::dom::Element>() else { return };
+    if hidden {
+        // The reset lives in the framework sheet, which is made on first use.
+        b.ensure_style_element();
+        let _ = root.set_attribute("data-portal-hidden", "");
+    } else {
+        let _ = root.remove_attribute("data-portal-hidden");
+    }
+}
+
 /// `PortalOps::portal_focus_release`: blur the document's active element
 /// when it sits inside the portal. A `display: none` / hidden subtree
 /// does not lose focus on its own in every browser, so keys typed after

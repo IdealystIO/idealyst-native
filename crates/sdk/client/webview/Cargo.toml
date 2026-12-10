@@ -127,6 +127,19 @@ linux-webkit = [
     "dep:javascriptcore6",
 ]
 
+# macOS: the shared `WKWebView` (`apple.rs`) placed over the GPU desktop
+# host's surface through render-api's native-view seam (`macos.rs`).
+# render-api is the light contract crate (no wgpu). objc2 0.5 matches the
+# GPU host's AppKit code.
+[target.'cfg(target_os = "macos")'.dependencies]
+render-api = { workspace = true }
+objc2 = "0.5"
+objc2-foundation = { version = "0.2", features = [
+    "NSString",
+    "NSGeometry",
+    "NSThread",
+] }
+
 [target.'cfg(target_os = "ios")'.dependencies]
 backend-ios-mobile = { workspace = true }
 objc2 = "0.5"

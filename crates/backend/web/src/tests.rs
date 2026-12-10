@@ -7180,3 +7180,52 @@ fn regression_ios_toolbar_clip_root_fills_dynamic_viewport() {
     let inner = win.inner_height().unwrap().as_f64().unwrap();
     assert_eq!(height, format!("{inner}px"), "html fills the visible viewport");
 }
+
+// ---- portal: a kept screen's portal hides -----------------------------------
+
+/// LumiTask #363: the vocabulary hides the portal of a screen that went
+/// behind (`PortalOps::set_portal_hidden`), and web did nothing, so a
+/// dialog left open on that screen stayed drawn over the screen in front
+/// and took its clicks. Hidden, the portal must be neither drawn nor
+/// hit-tested, and stay mounted; shown again, it must come back as it was
+/// (a `FullScreen` root keeps its inline `display: grid`).
+#[wasm_bindgen_test]
+fn regression_a_hidden_portal_is_not_drawn_or_hit_and_comes_back() {
+    use runtime_shared::primitives::portal::{PortalTarget, ViewportPlacement};
+    use runtime_vocabulary::caps::PortalOps;
+    install_mount();
+    let mut backend = WebBackend::new("#app");
+    let win = web_glue::dom::window().unwrap();
+    let doc = win.document().unwrap();
+
+    let node = backend.create_portal(
+        PortalTarget::Viewport(ViewportPlacement::FullScreen),
+        None,
+        false,
+        &Default::default(),
+    );
+    let root: web_glue::dom::Element = node.clone().dyn_into().unwrap();
+    let catcher = doc.create_element("div").unwrap();
+    catcher.set_attribute("style", "width:100%;height:100%").unwrap();
+    root.append_child(&catcher).unwrap();
+    let display = || win.get_computed_style(&root).unwrap().unwrap().get_property_value("display").unwrap();
+    let (x, y) = (
+        win.inner_width().unwrap().as_f64().unwrap() as f32 / 2.0,
+        win.inner_height().unwrap().as_f64().unwrap() as f32 / 2.0,
+    );
+    let hit_portal = || doc.element_from_point(x, y).is_some_and(|el| root.contains(Some(el.as_ref())));
+
+    assert_eq!(display(), "grid");
+    assert!(hit_portal(), "a shown full-screen portal takes the click");
+
+    backend.set_portal_hidden(&node, true);
+    assert_eq!(display(), "none", "hidden: not drawn");
+    assert!(!hit_portal(), "hidden: not hit-tested");
+    assert!(doc.body().unwrap().contains(Some(root.as_ref())), "hidden, not torn down");
+
+    backend.set_portal_hidden(&node, false);
+    assert_eq!(display(), "grid", "shown again as it was");
+    assert!(hit_portal());
+
+    backend.release_portal(&node);
+}

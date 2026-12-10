@@ -2111,6 +2111,13 @@ impl AndroidBackend {
             with_env(|env| {
                 const VISIBLE: i32 = 0; // View.VISIBLE
                 for overlay in &to_reveal {
+                    // Hidden before its first reveal (its screen went
+                    // behind): stays INVISIBLE until `set_portal_hidden`
+                    // shows it.
+                    let key = AndroidBackend::node_key_of(overlay);
+                    if self.portal_instances.get(&key).is_some_and(|p| p.hidden) {
+                        continue;
+                    }
                     let _ = env.call_method(
                         overlay,
                         "setVisibility",
@@ -3830,6 +3837,10 @@ impl AndroidBackend {
     pub(crate) fn portal_focus_release_impl(&self, node: &GlobalRef) -> Box<dyn FnOnce()> {
         let container = node.clone();
         Box::new(move || primitives::text_input::blur_focus_within(&container))
+    }
+
+    pub(crate) fn set_portal_hidden_impl(&mut self, node: &GlobalRef, hidden: bool) {
+        primitives::overlay::set_hidden(self, node, hidden)
     }
 
     pub(crate) fn release_portal_impl(&mut self, node: &GlobalRef) {

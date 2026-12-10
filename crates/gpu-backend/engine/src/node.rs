@@ -433,6 +433,11 @@ pub enum NodeKind {
         /// (screen-logical). Input reads it so a click lands on the content
         /// where it was painted, not at the portal's in-flow position.
         origin: std::cell::Cell<(f32, f32)>,
+        /// Set by `PortalOps::set_portal_hidden` while the portal's screen
+        /// is behind the one shown: the renderer skips the portal and
+        /// input never reaches it ([`is_hidden_portal`]); it stays in the
+        /// tree, so it shows again as it was.
+        hidden: std::cell::Cell<bool>,
     },
     /// A virtualizer's content: the grid inside its `ScrollView` whose
     /// children are the mounted rows (`crate::virtualizer`).
@@ -893,4 +898,10 @@ pub(crate) fn fire_on_scroll(node: &WgpuNode) {
         }
     };
     cb(x, y);
+}
+
+/// A portal hidden because its screen is behind the one shown
+/// (`PortalOps::set_portal_hidden`): neither drawn nor hit-tested.
+pub(crate) fn is_hidden_portal(node: &WgpuNode) -> bool {
+    matches!(&node.borrow().kind, NodeKind::Portal { hidden, .. } if hidden.get())
 }

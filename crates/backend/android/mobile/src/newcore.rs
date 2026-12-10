@@ -1696,6 +1696,10 @@ mod native {
             AndroidBackend::release_portal_impl(self, node)
         }
 
+        fn set_portal_hidden(&mut self, node: &Self::Node, hidden: bool) {
+            AndroidBackend::set_portal_hidden_impl(self, node, hidden)
+        }
+
         fn portal_focus_release(&self, node: &Self::Node) -> Option<Box<dyn FnOnce()>> {
             Some(AndroidBackend::portal_focus_release_impl(self, node))
         }

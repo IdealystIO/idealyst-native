@@ -37,7 +37,7 @@ where
     // over it. The registry skips it; the backend's own stack (web, macOS,
     // Android's Back) still calls this portal's callback while it is
     // their topmost, so that callback hands the Escape on to the live
-    // portal beneath. Without it, the second of two quick Escapes landed
+    // portal beneath (and does the same while the portal is hidden). Without it, the second of two quick Escapes landed
     // on the fading flyout, did nothing, and left the menu open.
     let leaving = std::rc::Rc::new(std::cell::Cell::new(false));
     if escape.is_some() {
@@ -54,9 +54,15 @@ where
             }
         });
     }
+    // A portal whose screen is behind is passed over the same way. Its
+    // backend hides it (`set_portal_hidden`), but a backend's own stack
+    // (web's window `keydown` over its `EscapeStack`) still has it on
+    // top when it mounted last, and an Escape typed on the screen in
+    // front would close a dialog nobody can see.
+    let hidden_for_backend = hidden.clone();
     let dismiss_for_backend = dismiss.map(|dismiss| {
         std::rc::Rc::new(move || {
-            if leaving.get() {
+            if leaving.get() || hidden_for_backend.get() {
                 crate::escape_dismiss::dismiss_topmost();
             } else {
                 dismiss();

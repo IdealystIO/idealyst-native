@@ -125,6 +125,16 @@ pub const GRAPHICS_FILL_RESET: &str =
 /// Web-only: NOT part of [`base_reset_css`]. SSR emits no portal roots.
 pub const PORTAL_ROOT_RESET: &str = ":where([data-portal-id]) { z-index: 1000; }";
 
+/// A portal whose screen is behind the one shown (`PortalOps::set_portal_hidden`)
+/// is neither drawn nor hit-tested, and stays mounted. The web backend marks
+/// its root `data-portal-hidden`. `!important`, because the root carries
+/// inline `display` for some placements (`FullScreen`'s `display: grid`)
+/// and an author class may set one; a marker rule, not an inline
+/// `display: none`, so showing it again restores whatever was there.
+///
+/// Web-only: NOT part of [`base_reset_css`]. SSR emits no portal roots.
+pub const PORTAL_HIDDEN_RESET: &str = "[data-portal-hidden] { display: none !important; }";
+
 /// Every framework container (`view`, `pressable`, `scroll_view` content,
 /// `link`) is a flex COLUMN, as it is on every native backend, where Taffy
 /// lays out every node as a flex column. The backends mark those elements

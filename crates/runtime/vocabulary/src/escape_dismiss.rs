@@ -25,9 +25,9 @@
 //! with an `on_dismiss` at mount and unregisters it at teardown; a portal
 //! hidden because its screen is not the active route is skipped, and so is
 //! one whose subtree is leaving (held mounted for an exit animation). The
-//! backend's own stacks still call a leaving portal's `on_dismiss` when it
-//! is their topmost; the handler hands that Escape to [`dismiss_topmost`],
-//! which reaches the live portal beneath. "Topmost"
+//! backend's own stacks still call a leaving or hidden portal's `on_dismiss`
+//! when it is their topmost; the handler hands that Escape to
+//! [`dismiss_topmost`], which reaches the live portal beneath. "Topmost"
 //! is the most recently mounted, the same rule macOS's `field_keys` and
 //! the web's portal stack use: an overlay opened from inside another one
 //! mounts after it and sits above it.

@@ -160,10 +160,10 @@ impl WebBackend {
             head.append_child(&elem).expect("append style to head");
             self.style_element = Some(elem);
 
-            // Seed the resets at indices 0–11. We never delete or
+            // Seed the resets at indices 0–12. We never delete or
             // shift these, so the rule recycler in `insert_rule`
             // doesn't need to know about them — it appends or
-            // recycles at index ≥ 12.
+            // recycles at index ≥ 13.
             let sheet = self
                 .style_element
                 .as_ref()
@@ -271,10 +271,15 @@ impl WebBackend {
             // never covers the bottom of the app. See
             // `css::ROOT_VIEWPORT_RESET`.
             //
-            // These twelve fixed resets occupy indices 0–11; author rules
-            // append at sheet length (index 12+) or recycle deleted author
-            // slots, so these indices never collide.
             let _ = sheet.insert_rule_with_index(css::ROOT_VIEWPORT_RESET, 11);
+
+            // Index 12 — a portal whose screen is behind is not drawn.
+            // See `css::PORTAL_HIDDEN_RESET`. Web-only.
+            //
+            // These thirteen fixed resets occupy indices 0–12; author rules
+            // append at sheet length (index 13+) or recycle deleted author
+            // slots, so these indices never collide.
+            let _ = sheet.insert_rule_with_index(css::PORTAL_HIDDEN_RESET, 12);
         }
         self.style_element.as_ref().unwrap().clone()
     }

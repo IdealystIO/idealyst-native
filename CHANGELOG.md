@@ -1729,6 +1729,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 - **A rich text editor can carry an accessible name** (`rich-text` minor, `host-mock` patch).
   `rich_text_editor(value, on_change).a11y_label("Notes")` names the editor for screen readers
+- **`WebView` on the macOS GPU desktop host** (`webview` minor). On `--gpu` on macOS a `WebView`
+  is now the iOS leaf's `WKWebView` (`src/apple.rs`), placed over the GPU surface through
+  render-api's native views (#932): it follows its node's frame, is cut to its scrollers, and
+  hides while a menu, dialog, drawer or sliding screen covers it. Same callbacks and ops as on
+  iOS. The AppKit backend still shows the placeholder.
+
   and robot lookups: `aria-label` on web, the text view's accessibility label on iOS, Android,
   macOS and Linux. It had none on any backend. host-mock now keeps a text area's
   accessibility bag, so `Harness::a11y_by_label` finds one.
@@ -4810,6 +4816,18 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   nested expressions stay rust-analyzer's.
 
 ### Fixed
+
+- **A kept screen's dialog hides with its screen on every backend** (`runtime-vocabulary`,
+  `backend-web`, `backend-ios-mobile`, `backend-android-mobile`, `render-wgpu` patch; `css`,
+  `wire`, `dev-server`, `dev-client` minor). A navigator asks the backend to
+  hide the portals of a screen it keeps behind the one shown (`PortalOps::set_portal_hidden`),
+  but only macOS, Linux and Windows did; on web, iOS, Android, wgpu and over the
+  runtime-server proxy a dialog or popover left open on that screen stayed drawn over the
+  screen in front and took its clicks (#363). Each now hides it without tearing it down:
+  neither drawn nor hit-tested, shown again as it was when its screen returns. An Escape
+  that a backend's own stack hands to a hidden portal now goes to the topmost shown one, as
+  on the shared stack. Wire `PROTOCOL_VERSION` 31 (`SetPortalHidden`). Upgrading: rebuild
+  the dev client with the server.
 
 - **An Android text field's caret starts at the end of its text** (`backend-android-mobile`
   patch). `EditText.setText` leaves the caret at 0, so a field mounted on existing text, or one

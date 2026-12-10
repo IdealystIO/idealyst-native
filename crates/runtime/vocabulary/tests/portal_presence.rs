@@ -220,6 +220,64 @@ fn escape_stack_skips_hidden_portals_and_drops_released_ones() {
     assert!(!dismiss_topmost());
 }
 
+/// LumiTask #363: a backend's own Escape stack (web's window `keydown`
+/// over `EscapeStack`) holds portals in mount order, so a dialog left
+/// open on a screen that went behind can still be its topmost. Its
+/// `on_dismiss` must not close that hidden dialog: the Escape belongs to
+/// the topmost SHOWN portal, as on the shared stack.
+#[test]
+fn regression_a_backend_escape_on_a_hidden_portal_reaches_the_shown_one() {
+    let h = harness();
+    let active = h.world.enter(|| signal("/home".to_string()));
+    let base_dismissed = Rc::new(Cell::new(0usize));
+    let screen_dismissed = Rc::new(Cell::new(0usize));
+    let (b, sd) = (base_dismissed.clone(), screen_dismissed.clone());
+    let _root = h.world.enter(|| {
+        realize(
+            &h.backend,
+            &h.registry,
+            view()
+                .child(
+                    portal(PortalTarget::Viewport(ViewportPlacement::Center))
+                        .on_dismiss(move || b.set(b.get() + 1))
+                        .child(text().content("base"))
+                        .build(),
+                )
+                .child(dyn_keyed(
+                    || (),
+                    move |_| {
+                        // Provided inside the region's scope: only this
+                        // portal belongs to the "home" screen.
+                        provide(home_screen(active));
+                        let sd = sd.clone();
+                        portal(PortalTarget::Viewport(ViewportPlacement::Center))
+                            .on_dismiss(move || sd.set(sd.get() + 1))
+                            .child(text().content("screen"))
+                            .build()
+                    },
+                ))
+                .build(),
+        )
+    });
+    // What the backend was handed, in mount order: its own stack's topmost
+    // is the screen's portal.
+    let backend_topmost = h.shared.portal_dismissals.borrow().last().cloned().flatten().expect("dismissable");
+
+    active.set("/settings".to_string());
+    h.flush();
+    backend_topmost();
+    assert_eq!(
+        (base_dismissed.get(), screen_dismissed.get()),
+        (1, 0),
+        "the hidden portal hands the Escape to the shown one"
+    );
+
+    active.set("/home".to_string());
+    h.flush();
+    backend_topmost();
+    assert_eq!((base_dismissed.get(), screen_dismissed.get()), (1, 1), "shown again: its own Escape");
+}
+
 /// A portal mounted AFTER the scope that provided `ScreenNav` has been
 /// torn down must not abort the app.
 ///

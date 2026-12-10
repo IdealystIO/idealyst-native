@@ -1811,6 +1811,10 @@ impl caps::PortalOps for WebBackend {
         WebBackend::release_portal_impl(self, node)
     }
 
+    fn set_portal_hidden(&mut self, node: &Self::Node, hidden: bool) {
+        crate::primitives::portal::set_hidden(self, node, hidden)
+    }
+
     fn portal_focus_release(&self, node: &Self::Node) -> Option<Box<dyn FnOnce()>> {
         Some(crate::primitives::portal::focus_release(node))
     }

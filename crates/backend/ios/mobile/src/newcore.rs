@@ -1624,6 +1624,10 @@ mod ios_impl {
             IosBackend::release_portal_impl(self, node)
         }
 
+        fn set_portal_hidden(&mut self, node: &Self::Node, hidden: bool) {
+            IosBackend::set_portal_hidden_impl(self, node, hidden)
+        }
+
         fn portal_focus_release(&self, node: &Self::Node) -> Option<Box<dyn FnOnce()>> {
             Some(IosBackend::portal_focus_release_impl(self, node))
         }

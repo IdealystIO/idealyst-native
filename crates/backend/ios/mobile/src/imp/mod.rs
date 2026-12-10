@@ -4680,6 +4680,16 @@ impl IosBackend {
         self.retain_target(&delegate);
     }
 
+    /// `PortalOps::set_portal_hidden`: hide the portal's window-level
+    /// container while its screen is behind the one shown, without tearing
+    /// it down. `setHidden:` stops both drawing and `hitTest:`, so a
+    /// popover's click-away catcher on the hidden screen can't take the
+    /// front screen's taps. The container stays registered as its own
+    /// layout root, and re-shows with the frames it last had.
+    pub(crate) fn set_portal_hidden_impl(&mut self, node: &IosNode, hidden: bool) {
+        let _: () = unsafe { msg_send![node.as_view(), setHidden: hidden] };
+    }
+
     /// `PortalOps::portal_focus_release`: `endEditing:` on the portal's
     /// container resigns the first responder when it is inside it (and
     /// dismisses the keyboard with it); with focus elsewhere it does

@@ -1406,8 +1406,11 @@ fn walk<'a>(
     // position lands, otherwise scrolling the host content
     // (which shifts the portal's flow origin off-clip)
     // would silently drop the modal from the frame.
-    if matches!(data.kind, NodeKind::Portal { .. }) {
-        deferred_overlays.push((node.clone(), (parent_x, parent_y)));
+    if let NodeKind::Portal { hidden, .. } = &data.kind {
+        // A hidden portal (its screen is behind) is not painted at all.
+        if !hidden.get() {
+            deferred_overlays.push((node.clone(), (parent_x, parent_y)));
+        }
         return;
     }
     // Cull entirely-out-of-clip rects. Doesn't handle partial

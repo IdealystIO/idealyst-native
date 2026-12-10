@@ -23,6 +23,10 @@
 //!   WebKit code is shared by the Apple platforms (`apple.rs`); `ios.rs`
 //!   hosts it. `execute_js` is unsupported there, as on Linux and Windows:
 //!   WebKit runs scripts asynchronously.
+//! - **macOS, GPU desktop host** — the same `WKWebView`, placed over the
+//!   GPU surface through `render_api::native_view` (`macos.rs`): the engine
+//!   places it at the node's frame each frame and hides it under a menu it
+//!   painted. The AppKit backend keeps the placeholder.
 //! - **Everywhere else** — [`register`] installs the External-placeholder
 //!   degradation path ([`ExternalOps::create_external`]): the host's
 //!   "not supported" box (a bare `<div>` on SSR), with author style +
@@ -77,13 +81,16 @@ mod linux;
 #[cfg(all(target_os = "windows", not(target_arch = "wasm32")))]
 mod windows;
 // Apple: the `WKWebView` the Apple platforms share, and iOS's hosting of it.
-#[cfg(target_os = "ios")]
+#[cfg(any(target_os = "ios", target_os = "macos"))]
 mod apple;
 #[cfg(target_os = "ios")]
 mod ios;
 // What the native leaves share that names no platform (how a source is
 // shown, how a message reaches page script). Built for the host's tests.
-#[cfg(any(target_os = "ios", test))]
+// macOS: the same view over the GPU desktop host's surface.
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(any(target_os = "ios", target_os = "macos", test))]
 mod script;
 
 use std::any::Any;
@@ -270,7 +277,9 @@ static OPS: &dyn WebViewOps = web_leg::OPS;
 static OPS: &dyn WebViewOps = crate::windows::OPS;
 #[cfg(target_os = "ios")]
 static OPS: &dyn WebViewOps = crate::ios::OPS;
-#[cfg(not(any(target_arch = "wasm32", target_os = "windows", target_os = "ios")))]
+#[cfg(target_os = "macos")]
+static OPS: &dyn WebViewOps = crate::macos::OPS;
+#[cfg(not(any(target_arch = "wasm32", target_os = "windows", target_os = "ios", target_os = "macos")))]
 static OPS: &dyn WebViewOps = &UnsupportedOps;
 
 // ============================================================================
@@ -387,8 +396,10 @@ pub mod prelude {
 // ============================================================================
 
 /// Shared mount tail: (children are none for webview) → author style →
-/// ref fill (type-erased node clone) → scope-tied `release_external`.
-fn finish_mount<H>(backend: &Rc<RefCell<H>>, node: &H::Node, prim: &WebViewPrim)
+/// ref fill → scope-tied `release_external`. The ref is filled with
+/// `handle` when given (a platform view the backend placed for the payload,
+/// see [`native_handle`]), else with a type-erased clone of the node.
+fn finish_mount<H>(backend: &Rc<RefCell<H>>, node: &H::Node, prim: &WebViewPrim, handle: Option<Rc<dyn Any>>)
 where
     H: ExternalOps + StyleServices,
 {
@@ -396,7 +407,7 @@ where
         attach_style(backend, node, style);
     }
     if let Some(fill) = prim.ref_fill.borrow_mut().take() {
-        let any_node: Rc<dyn Any> = Rc::new(node.clone());
+        let any_node: Rc<dyn Any> = handle.unwrap_or_else(|| Rc::new(node.clone()));
         fill(any_node);
     }
     let backend = backend.clone();
@@ -427,8 +438,21 @@ where
         &payload,
         &runtime_shared::accessibility::AccessibilityProps::default(),
     );
-    finish_mount(&backend, &node, prim);
+    finish_mount(&backend, &node, prim, native_handle(&prim.props));
     node
+}
+
+/// The platform view a backend built for `props` through this crate's
+/// native-view factory, when it built one (the GPU desktop host on macOS).
+#[cfg(target_os = "macos")]
+fn native_handle(props: &Rc<WebViewProps>) -> Option<Rc<dyn Any>> {
+    crate::macos::take_built(props)
+}
+
+/// No native-view factory on this target.
+#[cfg(not(target_os = "macos"))]
+fn native_handle(_props: &Rc<WebViewProps>) -> Option<Rc<dyn Any>> {
+    None
 }
 
 /// Windows mount handler — `Registry<WindowsBackend>`-concrete. A real
@@ -441,7 +465,7 @@ fn mount_webview_windows(
 ) -> backend_windows::WindowsNode {
     let backend = cx.backend().clone();
     let node = crate::windows::build(&prim.props, &backend);
-    finish_mount(&backend, &node, prim);
+    finish_mount(&backend, &node, prim, None);
     node
 }
 
@@ -455,7 +479,7 @@ fn mount_webview_ios(
 ) -> backend_ios::IosNode {
     let backend = cx.backend().clone();
     let node = crate::ios::build(&prim.props, &backend);
-    finish_mount(&backend, &node, prim);
+    finish_mount(&backend, &node, prim, None);
     node
 }
 
@@ -469,7 +493,7 @@ fn mount_webview_linux(
 ) -> backend_linux::LinuxNode {
     let backend = cx.backend().clone();
     let node = crate::linux::build_web_view(&prim.props, &mut backend.borrow_mut());
-    finish_mount(&backend, &node, prim);
+    finish_mount(&backend, &node, prim, None);
     node
 }
 
@@ -521,6 +545,11 @@ where
             return;
         }
     }
+    // macOS: a backend that places platform views over its own drawing
+    // (the GPU desktop host) builds a `WKWebView` through this factory from
+    // the placeholder path below; any other keeps the placeholder.
+    #[cfg(target_os = "macos")]
+    crate::macos::install();
     // Feature off (or no WebKitGTK): fall through to the placeholder — the
     // same graceful degradation an unsupported target gets.
     registry.register::<WebViewPrim, _>(mount_placeholder::<H>);
@@ -670,7 +699,7 @@ mod web_leg {
         on_teardown(move || drop(listeners));
 
         let node: web_glue::dom::Node = iframe.into();
-        finish_mount(&backend, &node, prim);
+        finish_mount(&backend, &node, prim, None);
         node
     }
 }

@@ -68,7 +68,7 @@ pub use payload_serde::{
 /// [`WireStyleRules`] carries every `StyleRules` property; the
 /// conversions on both ends are exhaustive destructures, so a new
 /// property cannot compile until it crosses (see `WireStyleRules`).
-pub const PROTOCOL_VERSION: u32 = 30;
+pub const PROTOCOL_VERSION: u32 = 31;
 
 
 /// Alias retained for code/docs that reference `WIRE_VERSION` rather
@@ -795,6 +795,16 @@ pub enum Command {
     UpdateTextInputReturnKey {
         node: NodeId,
         key: WireReturnKey,
+    },
+    /// Hide or show a mounted portal without tearing it down
+    /// (PROTOCOL_VERSION 31): the vocabulary's `set_portal_hidden` op,
+    /// verbatim, sent when the portal's screen goes behind the one shown
+    /// and when it comes back. A hidden portal is neither drawn nor
+    /// hit-tested. Replayed after the create in a snapshot, like
+    /// `UpdateTextInputKeyboard`.
+    SetPortalHidden {
+        node: NodeId,
+        hidden: bool,
     },
     /// Set an existing text input's placeholder ink (PROTOCOL_VERSION 27;
     /// `None`: the toolkit's own) — the vocabulary's

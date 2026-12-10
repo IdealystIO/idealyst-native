@@ -133,6 +133,10 @@ pub struct SceneModel {
     /// Per-text-input latest `UpdateTextInputReturnKey`, replayed like the
     /// keyboard hint.
     node_return_key: HashMap<NodeId, Command>,
+    /// Per-portal latest `SetPortalHidden`, replayed after the create so a
+    /// client that connects while a kept screen is behind gets its portal
+    /// hidden too.
+    node_portal_hidden: HashMap<NodeId, Command>,
     /// Per-text-input / text-area latest placeholder ink
     /// (`Update*PlaceholderColor`), replayed after the create like the
     /// keyboard hint.
@@ -623,6 +627,9 @@ impl SceneModel {
             Command::UpdateTextInputReturnKey { node, .. } => {
                 self.node_return_key.insert(*node, cmd.clone());
             }
+            Command::SetPortalHidden { node, .. } => {
+                self.node_portal_hidden.insert(*node, cmd.clone());
+            }
             Command::UpdateTextInputPlaceholderColor { node, .. }
             | Command::UpdateTextAreaPlaceholderColor { node, .. } => {
                 self.node_placeholder_color.insert(*node, cmd.clone());
@@ -694,6 +701,7 @@ impl SceneModel {
         self.node_text_input_keyboard.remove(&node);
         self.node_content_sensitivity.remove(&node);
         self.node_return_key.remove(&node);
+        self.node_portal_hidden.remove(&node);
         self.node_placeholder_color.remove(&node);
         self.navigators.remove(&node);
         self.nav_style_slots.remove(&node);
@@ -961,6 +969,9 @@ impl SceneModel {
                 out.push(cmd.clone());
             }
             if let Some(cmd) = self.node_return_key.get(id) {
+                out.push(cmd.clone());
+            }
+            if let Some(cmd) = self.node_portal_hidden.get(id) {
                 out.push(cmd.clone());
             }
             if let Some(cmd) = self.node_placeholder_color.get(id) {
@@ -1612,6 +1623,43 @@ mod tests {
                 .collect()
         };
         assert_eq!(sent(&model), [wire::WireReturnKey::Go]);
+        model.apply(&Command::ReleaseNode { node });
+        assert!(sent(&model).is_empty());
+    }
+
+    /// LumiTask #363: a kept screen's portal hidden over the proxy stays
+    /// hidden for a client that connects later. The latest
+    /// `SetPortalHidden` replays after the create and goes with its node.
+    #[test]
+    fn regression_portal_hidden_replays_in_snapshot_after_create() {
+        let mut model = SceneModel::new();
+        let node = wire::NodeId(1);
+        model.apply(&Command::CreatePortal {
+            id: node,
+            target: wire::WirePortalTarget::Viewport(wire::WireViewportPlacement::Center),
+            on_dismiss: None,
+            trap_focus: false,
+            a11y: Default::default(),
+        });
+        for hidden in [false, true] {
+            model.apply(&Command::SetPortalHidden { node, hidden });
+        }
+        model.apply(&Command::Finish { root: node });
+        let sent = |model: &SceneModel| -> Vec<bool> {
+            let snap = model.snapshot_commands();
+            let create = snap.iter().position(|c| matches!(c, Command::CreatePortal { .. })).unwrap_or(usize::MAX);
+            snap.iter()
+                .enumerate()
+                .filter_map(|(i, c)| match c {
+                    Command::SetPortalHidden { hidden, .. } => {
+                        assert!(i > create, "after the create");
+                        Some(*hidden)
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(sent(&model), [true]);
         model.apply(&Command::ReleaseNode { node });
         assert!(sent(&model).is_empty());
     }

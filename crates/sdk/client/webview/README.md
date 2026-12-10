@@ -60,7 +60,8 @@ The *mechanism* differs per platform:
 | iOS | `WKWebView` (`apple.rs`, hosted by `ios.rs` as a view the backend lays out); `on_load` / `on_error` from its navigation delegate (a superseded navigation is not an error), `window.postMessage` routed to a `WKScriptMessageHandler` by a document-start shim, `post_message` replayed as a `message` event; `execute_js` → error (async-only API) |
 | Linux (`linux-webkit` feature) | WebKitGTK 6 (`webkit6::WebView`) |
 | Windows | Microsoft Edge WebView2 in a child window the backend frames; `window.postMessage` routed to `chrome.webview` by an injected shim, `post_message` replayed as a `message` event; `execute_js` → error (async-only API). Needs the WebView2 runtime (in Windows 10/11) and `WebView2Loader.dll` beside the `.exe` — `idealyst build/run --windows` copies it (declared under `[package.metadata.idealyst.windows] runtime-files`); without it the app still starts and the webview reports `on_error` |
-| Other (Android, macOS, wgpu desktop, terminal, …) | the framework's `External` "not supported" placeholder |
+| macOS, GPU desktop host (`--gpu`) | the same `WKWebView` (`apple.rs`), placed over the GPU surface by `macos.rs` through `render_api::native_view`: the engine sets its frame after every frame, cuts it to its scrolling ancestors, and hides it while a menu, dialog, drawer or sliding screen the engine painted covers it. Same callbacks and ops as iOS |
+| Other (Android, the macOS AppKit backend, the GPU host on other platforms, terminal, …) | the framework's `External` "not supported" placeholder |
 
 ### Backend caveats
 
@@ -126,5 +127,11 @@ verification note above). Tick each item as you exercise it.
   `WKNavigationDelegate` + `WKScriptMessageHandler` shim; `reload()`/`post_message`
   drive the native view.
 - [x] **Windows** — `tests/windows_webview.rs` (a host window framed by layout; a missing loader reaches `on_error`) on a Windows 11 VM, and by hand in `examples/sdk-gallery`: example.com loads (`on_load`), the inline page's `postMessage` reaches `on_message`, `post_message` reaches the page, `reload` works.
-- [ ] **Android, macOS / other** — no handler registered; verify the framework's `External`
+- [ ] **macOS, GPU desktop host** — seen once in `examples/sdk-gallery` (`idealyst dev --gpu`):
+  the `WKWebView` sits over the surface at the webview panel's frame, cut at the window's
+  edge. The engine's placement, cut-to-scroller and hide-under-overlay logic is covered
+  headlessly (`render-wgpu` `tests/native_view.rs`), and the frame math by `macos.rs`'s unit
+  tests. Not yet checked by hand: following a scroll, hiding under a menu, both message
+  directions.
+- [ ] **Android, macOS AppKit backend / other** — no handler registered; verify the framework's `External`
   "not supported" placeholder renders cleanly (no layout artifact or crash).

@@ -786,6 +786,9 @@ impl caps::PortalOps for WireRecordingBackend {
         WireRecordingBackend::release_portal(self, node)
     }
 
+    fn set_portal_hidden(&mut self, node: &Self::Node, hidden: bool) {
+        WireRecordingBackend::set_portal_hidden(self, node, hidden)
+    }
 
 }
 

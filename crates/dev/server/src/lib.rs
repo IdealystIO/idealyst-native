@@ -2495,6 +2495,11 @@ impl WireRecordingBackend {
         state.emit_release_node(*node);
     }
 
+    pub fn set_portal_hidden(&mut self, node: &NodeId, hidden: bool) {
+        let mut state = self.inner.borrow_mut();
+        state.emit(Command::SetPortalHidden { node: *node, hidden });
+    }
+
     pub fn release_portal(&mut self, node: &NodeId) {
         let mut state = self.inner.borrow_mut();
         state.emit_release_node(*node);

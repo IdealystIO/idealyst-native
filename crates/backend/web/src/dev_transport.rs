@@ -445,6 +445,7 @@ fn command_kind(c: &wire::Command) -> &'static str {
         UpdateTextInputKeyboard { .. } => "UpdateTextInputKeyboard",
         UpdateTextInputContentSensitivity { .. } => "UpdateTextInputContentSensitivity",
         UpdateTextInputReturnKey { .. } => "UpdateTextInputReturnKey",
+        SetPortalHidden { .. } => "SetPortalHidden",
         UpdateTextInputPlaceholderColor { .. } => "UpdateTextInputPlaceholderColor",
         UpdateTextAreaPlaceholderColor { .. } => "UpdateTextAreaPlaceholderColor",
         MarkKeyboardAvoiding { .. } => "MarkKeyboardAvoiding",

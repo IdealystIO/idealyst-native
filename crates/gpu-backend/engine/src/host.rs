@@ -2724,6 +2724,16 @@ fn pick_action(node: &WgpuNode) -> HitAction {
 /// that let spam-taps stack duplicate pushes through every
 /// stacked home screen.
 fn visible_children_for_input(node: &WgpuNode) -> Vec<WgpuNode> {
+    let mut children = shown_children(node);
+    // A hidden portal (its screen is behind the one shown) is not painted,
+    // so no pointer path, overlay layer or scroll chain may reach it.
+    children.retain(|c| !crate::node::is_hidden_portal(c));
+    children
+}
+
+/// The children the renderer walks: a navigator's active screen, a
+/// drawer's body and open sidebar, every child of anything else.
+fn shown_children(node: &WgpuNode) -> Vec<WgpuNode> {
     match &node.borrow().kind {
         NodeKind::Navigator { .. } => node.borrow().children.last().cloned().into_iter().collect(),
         NodeKind::TabNavigator { active_tab, .. } => {
@@ -4118,6 +4128,40 @@ mod tests {
         host.pointer_down(press((50.0, 50.0)));
         host.pointer_up(press((50.0, 50.0)));
         assert_eq!(log.borrow().as_slice(), &["page"], "the portal's in-flow slot is not the overlay");
+    }
+
+    /// LumiTask #363: a portal whose screen went behind the one shown
+    /// (`PortalOps::set_portal_hidden`) still took clicks on wgpu, so a
+    /// dialog left open on that screen kept swallowing the front screen's
+    /// presses. Hidden, its content takes none; shown again, it does.
+    #[test]
+    fn regression_wgpu_a_hidden_portal_takes_no_press() {
+        use runtime_vocabulary::caps::PortalOps;
+        let log: PressLog = Rc::default();
+        let kept: Rc<RefCell<Option<WgpuNode>>> = Rc::default();
+        let (mut host, _root) = press_host(|b| {
+            let mut root = b.create_view_impl(&Default::default());
+            let mut portal = portal_at(b, (200.0, 300.0));
+            let button = b.create_pressable_impl(logging(&log, "modal"), &Default::default());
+            b.insert_impl(&mut portal, button);
+            *kept.borrow_mut() = Some(portal.clone());
+            b.insert_impl(&mut root, portal);
+            root
+        });
+        let portal = kept.borrow().clone().unwrap();
+        let click = |host: &mut Host| {
+            host.pointer_down(press((250.0, 350.0)));
+            host.pointer_up(press((250.0, 350.0)));
+        };
+
+        host.backend().borrow_mut().set_portal_hidden(&portal, true);
+        click(&mut host);
+        assert!(!log.borrow().contains(&"modal"), "hidden: not hit-tested: {:?}", log.borrow());
+        assert!(crate::node::is_hidden_portal(&portal), "hidden, still in the tree");
+
+        host.backend().borrow_mut().set_portal_hidden(&portal, false);
+        click(&mut host);
+        assert_eq!(log.borrow().last(), Some(&"modal"), "shown again: takes the press");
     }
 
     /// REGRESSION: the hit-test enlarged every interactive node to a

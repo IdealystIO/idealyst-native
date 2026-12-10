@@ -31,8 +31,12 @@ pub trait PortalOps: ExternalOps {
         // default no-op
     }
 
-    /// Show/hide a mounted portal WITHOUT tearing it down (overlays on
-    /// inactive navigator screens).
+    /// Show/hide a mounted portal WITHOUT tearing it down: the portal
+    /// handler hides the portals of a screen a navigator keeps behind the
+    /// one shown, and shows them when it returns. Hidden means neither
+    /// drawn nor hit-tested; shown again, the portal is as it was. Every
+    /// backend with portals implements it; the no-op default is for a
+    /// backend that has none.
     #[allow(unused_variables)]
     fn set_portal_hidden(&mut self, node: &Self::Node, hidden: bool) {
         // default no-op

@@ -1220,7 +1220,7 @@ impl WgpuBackend {
             }
             _ => None,
         };
-        let node = new_node(NodeKind::Portal { target, on_dismiss, placer, origin: Default::default() }, layout);
+        let node = new_node(NodeKind::Portal { target, on_dismiss, placer, origin: Default::default(), hidden: Default::default() }, layout);
         init_node_a11y(&node, a11y, PrimitiveKind::Portal);
         self.roots.push(node.clone());
         node
