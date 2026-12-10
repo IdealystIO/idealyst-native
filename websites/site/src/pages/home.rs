@@ -174,7 +174,7 @@ fn Ideas() -> Element {
     ui! {
         view(style = Section()) {
             view(style = Inner()) {
-                text(style = H2()) { "Four ideas the framework is built around" }
+                text(style = H2()) { "Principles" }
                 view(style = Cards()) {
                     for idea in IDEAS {
                         view(style = Card()) {
@@ -197,12 +197,12 @@ fn NativeViews() -> Element {
             view(style = Inner()) {
                 view(style = Split()) {
                     view(style = SplitCol()) {
-                        text(style = H2()) { "Native views on every platform" }
+                        text(style = H2()) { "Native views" }
                         text(style = Body()) {
                             "Each platform draws your UI with its own native views. Pick a \
                              primitive to see what it becomes."
                         }
-                        text(style = Strong()) { "How each platform runs the app" }
+                        text(style = Strong()) { "Platforms" }
                         view(style = LinkRow()) {
                             for (route, name) in PLATFORM_PAGES.iter() {
                                 link(route = *route, params = ()) {
@@ -260,7 +260,7 @@ fn WorkingWithAi() -> Element {
             view(style = Inner()) {
                 view(style = Split()) {
                     view(style = SplitCol()) {
-                        text(style = H2()) { "Tooling an agent can use" }
+                        text(style = H2()) { "Agent tooling" }
                         text(style = Body()) {
                             "Every idealyst app carries a catalog of its components and their \
                              props. The Robot sees and drives a running app on any platform, \
@@ -293,7 +293,7 @@ fn TryIt() -> Element {
             view(style = Inner()) {
                 view(style = Split()) {
                     view(style = SplitCol().weight(SplitColWeight::Wide)) {
-                        text(style = H2()) { "Try it" }
+                        text(style = H2()) { "Get started" }
                         text(style = Body()) {
                             "Install the CLI, then make an app and run it in the browser. The \
                              same project builds for every platform you add."

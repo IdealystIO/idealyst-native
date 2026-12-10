@@ -93,7 +93,7 @@ const ASK: &[(&str, &str)] = &[
     ("Auth<T>", "The signed-in user. A call without one gets 401."),
     ("Role<M>", "401 when signed out, 403 when signed in without the role."),
     ("Headers, Cookies", "The request's headers and cookies. server::set_cookie sets one, httpOnly and Secure by default."),
-    ("Your own types", "Implement FromContext, or turn a resource into an extractor with server_kit::context!."),
+    ("Custom extractors", "Implement FromContext, or turn a resource into an extractor with server_kit::context!."),
     (
         "Typed errors",
         "A function returns ServerError<E>. Your own error E travels to the client, beside \
@@ -162,16 +162,16 @@ reconnect on their own.",
 
 const DEV: &[(&str, &str)] = &[
     (
-        "One origin",
+        "Serving",
         "Set server_bin in Cargo.toml and idealyst dev builds and runs your server, serving the \
 app and the API from one port.",
     ),
     (
-        "Native apps find it",
+        "Native clients",
         "iOS and Android apps get the server's address automatically, including over USB.",
     ),
     (
-        "Saving server code",
+        "Restarts",
         "A change inside a server function restarts only the server. The page keeps its state. \
 If the new code doesn't compile, the old server keeps running.",
     ),

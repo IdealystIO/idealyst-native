@@ -9,11 +9,11 @@ use super::{Commands, NotYet, PipelineSteps, PlatformHeader, Topics, ViewMap};
 
 const BUILD: &[(&str, &str)] = &[
     (
-        "AppKit, not Catalyst",
+        "AppKit",
         "A desktop app written against AppKit. It isn't an iPad app running on the Mac.",
     ),
     (
-        "Both kinds of Mac",
+        "Universal binary",
         "Published builds are universal: one binary for Apple silicon and Intel. macOS 11 and up \
 by default.",
     ),
@@ -34,7 +34,7 @@ const VIEWS: &[(&str, &str)] = &[
 
 const DESKTOP: &[(&str, &str)] = &[
     (
-        "A real window",
+        "Window",
         "Title bar, traffic lights, resizing. The app quits when its window closes.",
     ),
     (
@@ -44,16 +44,16 @@ menu SDK builds the rest of the menu bar, with shortcuts.",
     ),
     ("Toolbar", "The toolbar SDK puts an NSToolbar with SF Symbols in the title bar."),
     (
-        "Mouse and keyboard",
+        "Input",
         "Hover and the pointing-hand cursor on links, right-click, pointer lock. Tab follows \
 AppKit's key-view order.",
     ),
     (
-        "Smooth animation",
+        "Frame timing",
         "Animations follow the display the window is on, at its refresh rate, ProMotion \
 included.",
     ),
-    ("VoiceOver and dark mode", "Every view gets its accessibility role, and the app follows the system appearance."),
+    ("Accessibility", "Every view gets its accessibility role, and the app follows the system appearance."),
 ];
 
 const DEV: &[(&str, &str)] = &[
@@ -63,11 +63,11 @@ const DEV: &[(&str, &str)] = &[
 state survives a save.",
     ),
     (
-        "Tied to the session",
+        "Lifecycle",
         "Closing the window ends the dev session, and stopping the session closes the app.",
     ),
     (
-        "The Robot",
+        "Robot",
         "Clicks, hover, right-click and keys arrive as real AppKit events. The Robot can also \
 resize the window.",
     ),

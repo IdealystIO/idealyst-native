@@ -9,12 +9,12 @@ use super::{Commands, NotYet, PipelineSteps, PlatformHeader, Topics, ViewMap};
 
 const BUILD: &[(&str, &str)] = &[
     (
-        "AndroidX, pinned",
+        "AndroidX",
         "The AndroidX libraries the runtime needs are pinned by version and checksum, \
 downloaded once and cached. SDKs can add their own Maven libraries.",
     ),
     (
-        "Settings in Cargo.toml",
+        "Manifest",
         "Orientation, kiosk mode, keep-alive, splash screen, version code and signing all live \
 under [package.metadata.idealyst.app.android].",
     ),
@@ -44,22 +44,22 @@ const VIEWS: &[(&str, &str)] = &[
 
 const HANDLED: &[(&str, &str)] = &[
     (
-        "Back button and gesture",
+        "Back navigation",
         "Back goes to the navigators first, then to on_back handlers, then closes the app. An \
 app with no handler keeps Android's predictive back animation.",
     ),
     (
-        "Edge to edge",
+        "Insets",
         "The app draws under the system bars, and safe areas account for the bars and the \
 display cutout.",
     ),
     (
-        "The keyboard",
+        "Keyboard",
         "keyboard_avoiding_view follows the keyboard's own animation frame by frame, so content \
 moves with it rather than after it.",
     ),
     (
-        "Rotation and resizing",
+        "Configuration changes",
         "Rotation, split screen and font size changes don't restart the activity. State and \
 running animations carry on.",
     ),
@@ -69,7 +69,7 @@ running animations carry on.",
 aloud.",
     ),
     (
-        "Links into the app",
+        "Deep links",
         "Custom schemes and verified https App Links. The web build writes the assetlinks.json \
 that verifies them.",
     ),
@@ -77,17 +77,17 @@ that verifies them.",
 
 const ANDROID_ONLY: &[(&str, &str)] = &[
     (
-        "Kiosk and device owner",
+        "Device owner",
         "The device-admin SDK pins the app to the screen, makes it the home app, turns the lock \
 screen off and restricts what users can change. Tested on emulators.",
     ),
     (
-        "Updates without a store",
+        "Silent updates",
         "A device-owner app can install, update and roll back APKs silently, after checking \
 the signing certificate.",
     ),
     (
-        "Staying alive in the background",
+        "Background work",
         "keep_alive adds a foreground service, so Android 12 and later don't freeze the app \
 while it works in the background.",
     ),
@@ -170,6 +170,6 @@ renderer and the app runs on your computer.",
 ];
 
 const ROBOT: &[(&str, &str)] = &[
-    ("Real input", "Taps and keys reach the app as Android touch and key events."),
+    ("Input", "Taps and keys reach the app as Android touch and key events."),
     ("Screenshots", "Drawn from the view tree, so no capture permission is needed."),
 ];

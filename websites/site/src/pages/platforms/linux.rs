@@ -7,13 +7,13 @@ use idealyst::{ui, Element};
 use super::{NotYet, PipelineSteps, PlatformHeader, Topics, ViewMap};
 
 const BUILD: &[(&str, &str)] = &[
-    ("x86_64 or arm64", "Whichever the build machine is."),
+    ("Architectures", "Whichever the build machine is."),
     (
         "GTK 4",
         "The binary links GTK 4.14 or later, so the machine it runs on needs that installed.",
     ),
     (
-        "Images without system codecs",
+        "Images",
         "PNG, JPEG, GIF, WebP and SVG are decoded inside the app, so they work the same on every \
 distribution.",
     ),
@@ -39,25 +39,25 @@ const HANDLED: &[(&str, &str)] = &[
 change with the layout.",
     ),
     (
-        "The desktop's settings",
+        "Appearance",
         "Dark mode comes from the desktop portal and is followed live. Reduce motion comes from \
 GTK's animation setting.",
     ),
     ("HiDPI", "Images, icons and GL views redraw at the screen's scale."),
-    ("Dropping files", "Files dropped on the window arrive with their paths."),
+    ("File drop", "Files dropped on the window arrive with their paths."),
     (
-        "Menus and header bar",
+        "Menus",
         "The menu SDK builds a GTK menu bar; the toolbar SDK puts a GtkHeaderBar in the title bar.",
     ),
     (
-        "Desktop services",
+        "Portals and D-Bus",
         "File pickers, sharing and screen capture go through the desktop portal. Media uses \
 GStreamer, notifications and network status use D-Bus.",
     ),
 ];
 
 const DEV: &[(&str, &str)] = &[
-    ("Each save", "idealyst dev --linux rebuilds and relaunches the app."),
+    ("Rebuilds", "idealyst dev --linux rebuilds and relaunches the app."),
     (
         "Screenshots",
         "The Robot re-renders the window inside the app, so screenshots need no screen-capture \

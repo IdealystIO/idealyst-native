@@ -44,12 +44,12 @@ const HANDLED: &[(&str, &str)] = &[
 containers pad for them.",
     ),
     (
-        "The keyboard",
+        "Keyboard",
         "Layout runs inside UIKit's own keyboard animation, so keyboard_avoiding_view moves in \
 step with the keyboard.",
     ),
     (
-        "iPad mouse and keyboard",
+        "iPad input",
         "Trackpad hover, scrolling and pointer lock work. Escape closes the top overlay, and Tab \
 moves between fields.",
     ),
@@ -60,7 +60,7 @@ aloud.",
     ),
     ("Dark mode", "The app follows the system setting live, along with Reduce Motion."),
     (
-        "Links into the app",
+        "Deep links",
         "Custom URL schemes and universal links. A link that launched the app arrives before \
 the first screen mounts.",
     ),
@@ -142,12 +142,12 @@ API key, so it works in CI.",
 
 const AFTER: &[(&str, &str)] = &[
     (
-        "Updates without review",
+        "Remote components",
         "Remote components run in an interpreter on the device, so a signed bundle from your CDN \
 can update parts of the app between store releases.",
     ),
     (
-        "The Robot",
+        "Robot",
         "iOS can't fake touches, so the Robot taps through UIKit's hit test. The same test suites \
 pass on the Simulator.",
     ),

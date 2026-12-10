@@ -124,7 +124,7 @@ const MODES: &[Mode] = &[
 
 const WEB_EXTRAS: &[(&str, &str)] = &[
     (
-        "Styles at build time",
+        "Premint",
         "With --premint, static styles become a stylesheet at build time. The server and the \
 browser stamp the same class names, so a server-rendered page hydrates without restyling.",
     ),
@@ -134,7 +134,7 @@ browser stamp the same class names, so a server-rendered page hydrates without r
 write them into the page head, and the browser keeps them current as you move between pages.",
     ),
     (
-        "One service worker",
+        "Service worker",
         "A browser allows one service worker per site. SDKs that need one (push, notifications) \
 declare their handlers, and the build composes them into a single worker.",
     ),
@@ -173,11 +173,11 @@ fn WebDelivery() -> Element {
                 }
                 view(style = Cards()) {
                     view(style = Note()) {
-                        text(style = Strong()) { "First thing the visitor sees" }
+                        text(style = Strong()) { "First paint" }
                         text(style = Body()) { move || m().first.to_string() }
                     }
                     view(style = Note()) {
-                        text(style = Strong()) { "Good for" }
+                        text(style = Strong()) { "Best for" }
                         text(style = Body()) { move || m().good.to_string() }
                     }
                 }
@@ -228,7 +228,7 @@ fn CodeSplitting() -> Element {
                     }
                     view(style = SplitCol()) {
                         view(style = ChunkCard()) {
-                            text(style = Label()) { "What the browser has downloaded" }
+                            text(style = Label()) { "Downloaded" }
                             ChunkBar(name = "main.wasm", size = BarFillSize::Main, state = "loaded", open = None)
                             ChunkBar(name = "settings.chunk", size = BarFillSize::Small, state = "loaded", open = None)
                             ChunkBar(name = "editor.chunk", size = BarFillSize::Chunk, state = "", open = Some(open))
@@ -275,7 +275,7 @@ fn ChunkBar(
 
 const BROWSER: &[(&str, &str)] = &[
     (
-        "The address bar",
+        "URLs and history",
         "Navigators keep the URL in step. Back and Forward work, nested navigators included, \
 and scroll position comes back when you go Back.",
     ),
@@ -289,17 +289,17 @@ and scroll position comes back when you go Back.",
 weights it uses. Fonts can be preloaded.",
     ),
     (
-        "Phones",
+        "Mobile browsers",
         "The page fills the visible viewport, so Safari's toolbar never covers content, and \
 tapping a small field doesn't zoom.",
     ),
     (
-        "Safe redeploys",
+        "Fingerprinting",
         "Every .js and .wasm file is named after a hash of the build, so a visitor never gets \
 old and new halves, and files can be cached forever.",
     ),
     (
-        "No wasm-bindgen of its own",
+        "Bindings",
         "The framework talks to the browser through its own bindings. Browser features come \
 from SDKs, not from web-sys calls in your app.",
     ),
@@ -307,16 +307,16 @@ from SDKs, not from web-sys calls in your app.",
 
 const DEV: &[(&str, &str)] = &[
     (
-        "Text edits",
+        "Literal edits",
         "Changing only text or values in ui! patches the page without running the compiler.",
     ),
     (
-        "Code edits",
+        "Hot patching",
         "Changing function bodies loads the new code beside the running app. State is kept and \
 the page doesn't reload.",
     ),
     (
-        "Real browsers",
+        "Browser tests",
         "idealyst test runs Robot suites in Chromium, Firefox and Safari.",
     ),
 ];

@@ -7,14 +7,14 @@ use idealyst::{ui, Element};
 use super::{Commands, NotYet, PipelineSteps, PlatformHeader, Topics, ViewMap};
 
 const BUILD: &[(&str, &str)] = &[
-    ("x64 or Arm", "--arch x64 is the default; --arch arm64 builds for Arm PCs."),
+    ("Architectures", "--arch x64 is the default; --arch arm64 builds for Arm PCs."),
     (
-        "One .exe",
+        "Dependencies",
         "It needs only the DLLs that ship with Windows 10 and 11. Copy its folder to a machine \
 and run it.",
     ),
     (
-        "Taskbar and notifications",
+        "App identity",
         "The app's bundle id becomes its Windows app id, so its windows group on the taskbar and \
 notifications carry its name.",
     ),
@@ -37,14 +37,14 @@ const RENDER: &[(&str, &str)] = &[
 while it catches up.",
     ),
     (
-        "Text that fits",
+        "Text measurement",
         "Text is measured by the same engine that draws it, so lines wrap where they're drawn.",
     ),
 ];
 
 const HANDLED: &[(&str, &str)] = &[
     (
-        "High-DPI screens",
+        "DPI scaling",
         "Each monitor's scale is respected, and the app redraws when it moves to another.",
     ),
     (
@@ -56,7 +56,7 @@ app takes it.",
         "Mouse",
         "Hover and pressed states, cursors, Ctrl+wheel and touchpad pinch, pointer lock.",
     ),
-    ("Dropping files", "Files dragged from Explorer arrive with their real paths."),
+    ("File drop", "Files dragged from Explorer arrive with their real paths."),
     ("Dark mode", "The app follows the system setting live."),
     (
         "Menus and toolbars",

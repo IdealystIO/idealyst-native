@@ -8,22 +8,22 @@ use super::{NotYet, PipelineSteps, PlatformHeader, Topics};
 
 const HOW: &[(&str, &str)] = &[
     (
-        "A grid of characters",
+        "Character grid",
         "Layout runs as usual, then the tree is drawn into a grid of cells. Only the cells that \
 changed are sent to the terminal.",
     ),
     (
-        "Your styles still fit",
+        "Cell size",
         "An app that also targets other platforms gets 8×16 pixels per cell, so the same \
 stylesheets lay out sensibly.",
     ),
     (
-        "What it draws",
+        "Primitives",
         "Text, buttons, toggles, spinners, text fields (with masked passwords), scroll views with \
 scrollbars, borders and gradients, in 24-bit color.",
     ),
     (
-        "Mouse and keys",
+        "Input",
         "Clicks, the wheel and focus work. q, Esc or Ctrl-C quits unless the app uses the key.",
     ),
 ];
@@ -36,11 +36,11 @@ so saves keep state.",
     ),
     ("Logs", "Log output goes to a file, so it doesn't scribble over the screen."),
     (
-        "Tests without a terminal",
+        "Grid snapshots",
         "The backend renders to a grid in memory, and tests compare it with a saved copy.",
     ),
     (
-        "We use it ourselves",
+        "Dogfooding",
         "The status panel of idealyst dev --interactive is an idealyst app on this backend.",
     ),
 ];

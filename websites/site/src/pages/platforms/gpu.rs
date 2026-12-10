@@ -8,22 +8,22 @@ use super::{NotYet, PlatformHeader, Topics};
 
 const HOW: &[(&str, &str)] = &[
     (
-        "It draws everything",
+        "Rendering",
         "No platform views. The renderer does its own layout, hit testing and drawing on a wgpu \
 surface, so the app looks the same on every device.",
     ),
     (
-        "Its own text",
+        "Text",
         "Fonts, fallback, shaping, right-to-left text, line breaking and emoji are handled in \
 Rust. Glyphs are cached in an atlas and drawn in one pass.",
     ),
     (
-        "Look and platform are separate",
+        "Painters and hosts",
         "A painter decides how each control looks. A host owns the window and the input. Swap \
 either without touching the other.",
     ),
     (
-        "No window needed",
+        "Embedding",
         "The renderer only needs a surface. It can draw into another wgpu app, such as a game \
 or a CAD tool, or into an offscreen texture.",
     ),
@@ -34,11 +34,11 @@ const WHERE: &[(&str, &str)] = &[
     ("iPhone", "The whole app on Metal. idealyst run ios --gpu."),
     ("Android", "The whole app on Vulkan. idealyst run android --gpu."),
     (
-        "Inside another app",
+        "Embedded previews",
         "A live GPU preview can sit inside any idealyst app's graphics view, the web included.",
     ),
     (
-        "Phone look on the desktop",
+        "Simulator",
         "idealyst run sim opens a window painted like iOS or Android, at phone, tablet or TV \
 size, so you can design without a simulator.",
     ),
@@ -46,16 +46,16 @@ size, so you can design without a simulator.",
 
 const USES: &[(&str, &str)] = &[
     (
-        "Screenshots without a screen",
+        "Headless rendering",
         "Headless mode renders to a texture and reads it back as a PNG. It falls back to a \
 software GPU on servers that have none.",
     ),
     (
-        "The Robot",
+        "Robot",
         "Dev builds answer the Robot like any native app, screenshots included.",
     ),
     (
-        "Each save",
+        "Rebuilds",
         "The app is rebuilt and restarted. There is no hot reload on the GPU renderer.",
     ),
 ];
