@@ -1984,6 +1984,7 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
+ "syn 2.0.117",
  "tempfile",
  "toml 0.8.23",
  "toml_edit 0.22.27",
@@ -12150,6 +12151,7 @@ checksum = "8ee5873ec9cce0195efcb7a4e9507a04cd49aec9c83d0389df45b1ef7ba2e649"
 name = "site"
 version = "1.5.2"
 dependencies = [
+ "codeblock",
  "dev-server",
  "idealyst",
 ]

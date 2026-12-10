@@ -18,7 +18,7 @@ const ON_DARK: &str = "#F4F4F0";
 const ON_DARK_MUTED: &str = "#B9BAB4";
 const CODE_BG: &str = "#17181C";
 const CODE_INK: &str = "#D8D9D3";
-const ACCENT: &str = "#EFDD74";
+pub const ACCENT: &str = "#EFDD74";
 const OLIVE: &str = "#6B5D0F";
 const MONO: &str = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
 const SANS: &str = "Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
@@ -102,12 +102,11 @@ stylesheet! {
 }
 
 stylesheet! {
-    pub BrandMark<()> {
+    pub BrandLogo<()> {
         base(_t) {
-            width: 14.0,
-            height: 14.0,
-            border_radius: 7.0,
-            background: c(ACCENT),
+            width: 30.0,
+            height: 30.0,
+            flex_shrink: 0.0,
         }
     }
 }
@@ -117,7 +116,7 @@ stylesheet! {
         base(_t) {
             flex_direction: FlexDirection::Row,
             align_items: AlignItems::Center,
-            gap: 10.0,
+            gap: 6.0,
         }
     }
 }
@@ -132,8 +131,11 @@ stylesheet! {
             row_gap: 8.0,
             flex_grow: 1.0,
         }
+        // On a wide screen the links sit at the right of the bar; on a
+        // phone they wrap under the brand, from the left.
         breakpoint md(_t) {
             column_gap: 24.0,
+            justify_content: JustifyContent::FlexEnd,
         }
     }
 }
@@ -253,6 +255,11 @@ stylesheet! {
             flex_wrap: FlexWrap::Wrap,
             gap: 40.0,
             align_items: AlignItems::FlexStart,
+        }
+        variant align {
+            #[default]
+            start(_t) {}
+            center(_t) { align_items: AlignItems::Center }
         }
     }
 }
@@ -490,11 +497,34 @@ stylesheet! {
     }
 }
 
+// The code block itself: monospace, with the panel's inset inside the
+// scrolling region so long lines scroll with their padding.
 stylesheet! {
-    pub CodeLines<()> {
+    pub CodeText<()> {
         base(_t) {
-            flex_direction: FlexDirection::Column,
-            gap: 2.0,
+            font_family: MONO,
+            font_size: 12.0,
+            line_height: 19.0,
+            color: c(CODE_INK),
+            padding: 16.0,
+        }
+        breakpoint md(_t) {
+            font_size: 14.0,
+            line_height: 22.0,
+            padding: 20.0,
+        }
+    }
+}
+
+// A code panel whose block brings its own inset (see `CodeText`).
+stylesheet! {
+    pub CodeFrame<()> {
+        base(_t) {
+            border_radius: 14.0,
+            border_width: 1.0,
+            border_color: c("#2A2B30"),
+            background: c(CODE_BG),
+            overflow: idealyst::Overflow::Hidden,
         }
     }
 }

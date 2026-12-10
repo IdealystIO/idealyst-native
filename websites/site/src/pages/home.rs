@@ -3,33 +3,26 @@
 
 use idealyst::{component, derived, signal, ui, Element, Signal};
 
+use crate::code::CodeSample;
 use crate::routes::{GITHUB_URL, ISSUES_URL, PHILOSOPHY, PLATFORMS, RELEASES_URL};
 use crate::styles::{
-    Body, BodyOn, Card, CardNum, Cards, CodeLine, CodeLines, CodePanel, Command, CountText, DarkButton,
+    Body, BodyOn, Card, CardNum, Cards, CodeFrame, CodeLine, CodePanel, Command, CountText, DarkButton,
     Eyebrow, EyebrowOn, H1, H1On, H2, H3, Inner, Label, LinkRow, LinkText, LinkTextOn, Pill,
-    PillActive, Pills, Rendered, Section, SectionTone, Small, Split, SplitCol, Strong,
+    PillActive, Pills, Rendered, Section, SectionTone, Small, Split, SplitAlign, SplitCol, Strong,
 };
 
 /// The counter, as an author writes it. Shown beside its live render.
-const COUNTER_SOURCE: &[&str] = &[
-    "#[component]",
-    "fn Counter() -> Element {",
-    "    let count = signal(0);",
-    "    ui! {",
-    "        view {",
-    "            text { \"Count: {count}\" }",
-    "            button(label = \"+1\",",
-    "                   on_click = move || count.update(|n| n + 1))",
-    "        }",
-    "    }",
-    "}",
-];
-
-/// Code lines keep their indentation: text collapses runs of ordinary
-/// spaces, so they become non-breaking ones.
-fn keep_spaces(line: &str) -> String {
-    line.replace(' ', "\u{a0}")
-}
+const COUNTER_SOURCE: &str = r#"#[component]
+fn Counter() -> Element {
+    let count = signal(0);
+    ui! {
+        view {
+            text { "Count: {count}" }
+            button(label = "+1",
+                   on_click = move || count.update(|n| n + 1))
+        }
+    }
+}"#;
 
 struct Idea {
     num: &'static str,
@@ -141,7 +134,7 @@ fn Hero() -> Element {
     ui! {
         view(style = Section().tone(SectionTone::Dark)) {
             view(style = Inner()) {
-                view(style = Split()) {
+                view(style = Split().align(SplitAlign::Center)) {
                     view(style = SplitCol()) {
                         text(style = Eyebrow().on(EyebrowOn::Dark)) {
                             "Open source · MIT or Apache-2.0 · written in Rust"
@@ -163,17 +156,8 @@ fn Hero() -> Element {
                         }
                     }
                     view(style = SplitCol()) {
-                        // On a phone the longest line is wider than the
-                        // panel: the code scrolls sideways instead of
-                        // wrapping mid-expression.
-                        view(style = CodePanel()) {
-                            scroll_view(horizontal = true) {
-                                view(style = CodeLines()) {
-                                    for line in COUNTER_SOURCE {
-                                        text(style = CodeLine()) { { keep_spaces(line) } }
-                                    }
-                                }
-                            }
+                        view(style = CodeFrame()) {
+                            CodeSample(source = COUNTER_SOURCE)
                         }
                         Counter()
                     }

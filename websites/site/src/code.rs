@@ -1,0 +1,129 @@
+//! Highlighted Rust for the site's code samples, drawn by the `codeblock`
+//! SDK (one `<pre>` with colored runs on the web, one native text node
+//! elsewhere).
+
+use idealyst::{component, ui, Color, Element};
+
+use crate::styles::CodeText;
+
+/// Colors for each kind of token, tuned for the dark code panel.
+mod palette {
+    pub const INK: &str = "#D8D9D3";
+    pub const KEYWORD: &str = "#EFDD74";
+    pub const STRING: &str = "#A8D8A0";
+    pub const MACRO: &str = "#8DB8F2";
+    pub const TYPE: &str = "#F2B37A";
+    pub const NUMBER: &str = "#F2B37A";
+    pub const ATTRIBUTE: &str = "#9A9B95";
+    pub const COMMENT: &str = "#7D7E78";
+}
+
+const KEYWORDS: &[&str] = &[
+    "as", "async", "await", "const", "crate", "else", "enum", "false", "fn", "for", "if", "impl",
+    "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref", "return", "self", "Self",
+    "static", "struct", "super", "trait", "true", "type", "use", "where", "while",
+];
+
+/// Split Rust source into `(text, color)` runs. A lexer, not a parser:
+/// it knows comments, attributes, strings, numbers, keywords, macro
+/// calls (`name!`) and types (a capitalised name), and leaves the rest
+/// in the default ink. Enough for short samples to read well.
+pub fn highlight(src: &str) -> Vec<(String, Color)> {
+    let chars: Vec<char> = src.chars().collect();
+    let mut runs: Vec<(String, &'static str)> = Vec::new();
+    let mut push = |text: String, color: &'static str| match runs.last_mut() {
+        Some((last, c)) if *c == color => last.push_str(&text),
+        _ => runs.push((text, color)),
+    };
+    let take = |from: usize, to: usize| chars[from..to].iter().collect::<String>();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let start = i;
+        if c == '/' && chars.get(i + 1) == Some(&'/') {
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
+            push(take(start, i), palette::COMMENT);
+        } else if c == '#' && chars.get(i + 1) == Some(&'[') {
+            while i < chars.len() && chars[i] != ']' {
+                i += 1;
+            }
+            i = (i + 1).min(chars.len());
+            push(take(start, i), palette::ATTRIBUTE);
+        } else if c == '"' {
+            i += 1;
+            while i < chars.len() && chars[i] != '"' {
+                i += if chars[i] == '\\' { 2 } else { 1 };
+            }
+            i = (i + 1).min(chars.len());
+            push(take(start, i), palette::STRING);
+        } else if c.is_ascii_digit() {
+            while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '_' || chars[i] == '.') {
+                i += 1;
+            }
+            push(take(start, i), palette::NUMBER);
+        } else if c.is_alphabetic() || c == '_' {
+            while i < chars.len() && (chars[i].is_alphanumeric() || chars[i] == '_') {
+                i += 1;
+            }
+            let word = take(start, i);
+            let color = if chars.get(i) == Some(&'!') {
+                i += 1;
+                palette::MACRO
+            } else if KEYWORDS.contains(&word.as_str()) {
+                palette::KEYWORD
+            } else if word.starts_with(|ch: char| ch.is_uppercase()) {
+                palette::TYPE
+            } else {
+                palette::INK
+            };
+            push(take(start, i), color);
+        } else {
+            i += 1;
+            push(c.to_string(), palette::INK);
+        }
+    }
+    runs.into_iter().map(|(text, color)| (text, Color(color.into()))).collect()
+}
+
+/// A highlighted, read-only Rust sample. Long lines scroll sideways.
+#[component]
+pub fn CodeSample(#[prop(static)] source: &'static str) -> Element {
+    let block = codeblock::code_block(highlight(source)).with_style(CodeText());
+    ui! { { block } }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kinds(src: &str) -> Vec<(String, String)> {
+        highlight(src).into_iter().map(|(t, c)| (t, c.0.to_string())).collect()
+    }
+
+    #[test]
+    fn colors_each_kind_of_token() {
+        let runs = kinds("#[component]\nlet x = ui! { Foo(\"hi\", 1) } // done");
+        let color_of = |needle: &str| {
+            runs.iter()
+                .find(|(t, _)| t.contains(needle))
+                .map(|(_, c)| c.clone())
+                .unwrap_or_else(|| panic!("{needle} in {runs:?}"))
+        };
+        assert_eq!(color_of("#[component]"), palette::ATTRIBUTE);
+        assert_eq!(color_of("let"), palette::KEYWORD);
+        assert_eq!(color_of("ui!"), palette::MACRO);
+        assert_eq!(color_of("Foo"), palette::TYPE);
+        assert_eq!(color_of("\"hi\""), palette::STRING);
+        assert_eq!(color_of("1"), palette::NUMBER);
+        assert_eq!(color_of("// done"), palette::COMMENT);
+    }
+
+    #[test]
+    fn keeps_every_character() {
+        let src = "fn a() {\n    \"x\\\"y\" // é\n}";
+        let joined: String = highlight(src).into_iter().map(|(t, _)| t).collect();
+        assert_eq!(joined, src);
+    }
+}

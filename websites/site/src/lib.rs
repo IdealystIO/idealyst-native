@@ -1,10 +1,11 @@
 //! The new idealyst.io: what the framework is, how one app runs on each
 //! platform, and where to start.
 //!
-//! Built from the framework's own primitives only (`view`, `text`,
-//! `button`, `link`, `scroll_view`, the swap navigator). The site
-//! deliberately uses no component kit, so it shows idealyst without
-//! implying that an app needs one.
+//! Built from the framework's own primitives (`view`, `text`, `button`,
+//! `link`, `scroll_view`, `icon`, the swap navigator), plus the
+//! `codeblock` SDK for highlighted code. The site deliberately uses no
+//! component kit, so it shows idealyst without implying that an app
+//! needs one.
 //!
 //! Every screen declares its page metadata with `set_page_metadata`: SSG
 //! writes it into each page's `<head>`, and the browser keeps the title
@@ -13,6 +14,8 @@
 //! The design these pages follow is the design canvas linked from
 //! `docs/proposals/website-redesign.md`.
 
+mod brand;
+mod code;
 mod pages;
 mod routes;
 mod shell;
@@ -67,22 +70,16 @@ pub fn app() -> Element {
 }
 
 /// SDK-handler registration seam the CLI-generated wrappers call after the
-/// built-ins. The site uses primitives only, so it registers nothing.
-pub fn register_scene_extensions<H: idealyst::scene::Host>(
-    _registry: &mut idealyst::scene::Registry<H>,
-) {
-}
+/// built-ins: the site's one third-party primitive is the code block.
+pub use codeblock::register as register_scene_extensions;
+
+/// The SSR and SSG wrapper's registration seam (`idealyst build --ssr` /
+/// `--ssg`), the same registration.
+#[cfg(feature = "ssr")]
+pub use codeblock::register as register_ssr_scene_handlers;
 
 /// The runtime-server sidecar's twin of [`register_scene_extensions`].
 #[cfg(feature = "sidecar")]
-pub fn register_scene_extensions_recorder(_registry: &mut dev_server::newcore::SceneRegistry) {}
-
-/// The SSR and SSG wrapper's registration seam (`idealyst build --ssr` /
-/// `--ssg`). Generic over the host, like [`register_scene_extensions`],
-/// so the site needs no direct `backend-ssr` dependency.
-#[cfg(feature = "ssr")]
-pub fn register_ssr_scene_handlers<H: idealyst::scene::Host>(
-    registry: &mut idealyst::scene::Registry<H>,
-) {
-    register_scene_extensions(registry);
+pub fn register_scene_extensions_recorder(registry: &mut dev_server::newcore::SceneRegistry) {
+    codeblock::register(registry);
 }

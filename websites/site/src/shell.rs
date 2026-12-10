@@ -1,12 +1,14 @@
 //! The frame around every page: the top bar and the footer.
 
-use idealyst::{component, derived, ui, Element, ReadSignal, Route};
+use idealyst::{component, derived, icon, ui, Color, Easing, Element, ReadSignal, Route};
+
+use crate::brand::LOGO;
 
 use crate::routes::{
     DOCS_URL, GITHUB_URL, HOME, ISSUES_URL, PHILOSOPHY, PLATFORMS, RELEASES_URL,
 };
 use crate::styles::{
-    Brand, BrandMark, BrandRow, Footer as FooterStyle, FooterCol, FooterHead, FooterText,
+    Brand, BrandLogo, BrandRow, ACCENT, Footer as FooterStyle, FooterCol, FooterHead, FooterText,
     NavRow, NavText, NavTextActive, TopBar as TopBarStyle,
 };
 
@@ -17,7 +19,10 @@ pub fn TopBar(#[prop(required)] active_route: ReadSignal<&'static str>) -> Eleme
         view(style = TopBarStyle()) {
             link(route = &HOME, params = ()) {
                 view(style = BrandRow()) {
-                    view(style = BrandMark())
+                    icon(LOGO)
+                        .color(|| Color(ACCENT.into()))
+                        .draw_in(1400, Easing::EaseInOut)
+                        .with_style(BrandLogo())
                     text(style = Brand()) { "idealyst" }
                 }
             }

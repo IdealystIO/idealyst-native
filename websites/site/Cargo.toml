@@ -3,7 +3,7 @@ name = "site"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "The new idealyst.io: what the framework is, how it runs on each platform, and where to start. Built with idealyst's primitives only, so it shows the framework without any component kit."
+description = "The new idealyst.io: what the framework is, how it runs on each platform, and where to start. Built from idealyst's primitives with no component kit; code samples use the codeblock SDK."
 # Not published to the idealyst registry: the site is workspace-internal.
 publish = false
 
@@ -17,6 +17,8 @@ ssr = []
 
 [dependencies]
 idealyst = { workspace = true }
+# Highlighted code samples: one colored-runs node per block.
+codeblock = { workspace = true }
 dev-server = { workspace = true, optional = true }
 
 [package.metadata.idealyst.app]
