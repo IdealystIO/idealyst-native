@@ -78,13 +78,6 @@ pub fn Footer() -> Element {
                 link(external = RELEASES_URL) { text(style = FooterText()) { "Changelog" } }
                 link(external = ISSUES_URL) { text(style = FooterText()) { "Issues" } }
             }
-            view(style = FooterCol()) {
-                text(style = FooterHead()) { "Built with idealyst" }
-                text(style = FooterText()) { "This site" }
-                link(external = "https://ui.idealyst.io") {
-                    text(style = FooterText()) { "idea-ui, a design system built with idealyst ↗" }
-                }
-            }
         }
     }
 }
