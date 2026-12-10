@@ -55,6 +55,12 @@ optional = true
 [dev-dependencies]
 host-mock = { path = "../../../dev/host-mock" }
 
+# `tests/one_hook_ssr.rs`: an app's single `register_scene_extensions` hook,
+# spelled from the author root, server-renders a code block.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+backend-ssr = { workspace = true }
+runtime-core = { workspace = true }
+
 # No wasm32-specific dependency: the web arm IS the portable
 # caps-generic handler, so `register` needs no backend-web dep there.
 

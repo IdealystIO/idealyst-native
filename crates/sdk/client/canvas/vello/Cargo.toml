@@ -131,6 +131,8 @@ web-sys = { version = "0.3", features = [
 # the `DrawOp::Glyphs` arm indexes the font the way vello expects.
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 skrifa = "0.42"
+# `tests/one_hook_ssr.rs`: the one registration hook server-renders a canvas.
+backend-ssr = { workspace = true }
 serde_json = { workspace = true }
 # CPU-vs-GPU rasterization benchmark (`bench_cpu_vs_gpu_rasterization`, #[ignore])
 # loads a real PDF page into a canvas Scene. `pdf` depends only on `canvas-core`

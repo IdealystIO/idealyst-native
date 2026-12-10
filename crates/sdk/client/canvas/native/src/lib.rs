@@ -124,10 +124,21 @@ where
 /// (`H: 'static` makes the registry `Any`) and installs the native
 /// handler on hit; every other `H` gets the placeholder. Mount-path cost:
 /// zero.
+///
+/// A host whose output is a served document (`HostOutput::Document`:
+/// backend-ssr, on any OS) gets canvas-core's bare-`<canvas>` handler
+/// instead — the element a hydrating client adopts — so an app's single
+/// `register_scene_extensions` hook covers SSR/SSG with no `_ssr` call.
+/// That branch comes first because an SSR build on macOS would otherwise
+/// match nothing and take the placeholder.
 pub fn register<H>(registry: &mut Registry<H>)
 where
     H: ExternalOps + StyleServices + 'static,
 {
+    if H::OUTPUT == runtime_vocabulary::caps::HostOutput::Document {
+        canvas_core::register_ssr(registry);
+        return;
+    }
     #[cfg(target_arch = "wasm32")]
     {
         let any: &mut dyn Any = registry;

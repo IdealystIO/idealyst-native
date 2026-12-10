@@ -353,7 +353,6 @@ where
 /// External degradation path, EXTENDED with children (create →
 /// children → style → ref fill → cleanup): the passthrough-container
 /// posture.
-#[cfg(not(target_arch = "wasm32"))]
 fn mount_placeholder<H>(
     cx: &mut MountCx<'_, H>,
     prim: &Rc<FormPrim>,
@@ -403,11 +402,22 @@ fn mount_form_linux(
 /// the boot registration seam (the `register` argument of
 /// `backend_web::newcore::start_in` / `backend_ssr::newcore::
 /// render_path_with`).
-#[cfg(not(target_arch = "wasm32"))]
+///
+/// Generic on every target, web included (the real `<form>` handler is
+/// picked by downcasting to `Registry<WebBackend>`), so an app's one
+/// generic `register_scene_extensions<H>` hook can call it on any host.
 pub fn register<H>(registry: &mut Registry<H>)
 where
     H: ExternalOps + StyleServices + 'static,
 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let any: &mut dyn Any = registry;
+        if let Some(reg) = any.downcast_mut::<Registry<backend_web::WebBackend>>() {
+            reg.register::<FormPrim, _>(web_leg::mount_form_web);
+            return;
+        }
+    }
     #[cfg(all(target_os = "linux", not(target_arch = "wasm32")))]
     {
         let any: &mut dyn Any = registry;
@@ -417,13 +427,6 @@ where
         }
     }
     registry.register::<FormPrim, _>(mount_placeholder::<H>);
-}
-
-/// Register the form payload handler on the web backend's scene
-/// registry — the real `<form>` renderer.
-#[cfg(target_arch = "wasm32")]
-pub fn register(registry: &mut Registry<backend_web::WebBackend>) {
-    registry.register::<FormPrim, _>(web_leg::mount_form_web);
 }
 
 /// Declare this SDK's payload kind **late-bound** instead of installing
@@ -440,14 +443,18 @@ pub fn defer<H>(registry: &mut Registry<H>)
 where
     H: Host + ExternalOps + StyleServices + 'static,
 {
+    // Only the DOM handler arrives in a chunk (`register_from_chunk` is
+    // `WebBackend`-concrete); deferring on any other registry would park
+    // the kind with nothing ever installing it.
     #[cfg(target_arch = "wasm32")]
     {
-        registry.defer::<FormPrim>();
+        let any: &mut dyn Any = registry;
+        if let Some(reg) = any.downcast_mut::<Registry<backend_web::WebBackend>>() {
+            reg.defer::<FormPrim>();
+            return;
+        }
     }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        register(registry);
-    }
+    register(registry);
 }
 
 /// Install the web payload handler from inside a lazy chunk — the chunk

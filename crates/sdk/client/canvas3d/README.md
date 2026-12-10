@@ -28,9 +28,11 @@ ui! {
 }
 ```
 
-At boot, register the renderer: `canvas3d_wgpu::register(registry)`. A
-`Canvas3d` with no renderer registered panics when it mounts. SSR builds
-register `canvas3d::register_ssr` instead, which emits a plain `<canvas>`.
+At boot, register the renderer from the app's `register_scene_extensions`:
+`canvas3d_wgpu::register(registry)`. A `Canvas3d` with no renderer registered
+panics when it mounts. The same call covers SSR: on a served-document host
+(`HostOutput::Document`) it installs `canvas3d::register_ssr`'s plain
+`<canvas>` instead and never probes for a GPU.
 
 `crates/sdk/client/canvas3d/examples/canvas3d-demo` is a working example.
 Fetch its models first with `./scripts/fetch-canvas3d-demo-model.sh`.

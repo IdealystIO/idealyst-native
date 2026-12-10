@@ -34,6 +34,8 @@ wgpu = { version = "29", default-features = false, features = ["webgpu", "webgl"
 gpu-surface = { workspace = true, features = ["webgl"] }
 
 [dev-dependencies]
+# `one_hook_tests`: a document host (backend-ssr) never probes the GPU.
+backend-ssr = { workspace = true }
 # Shader translation check: every WGSL entry point must compile to GLSL ES 3.00
 # (WebGL2) with the naga wgpu 29 uses.
 naga = { version = "29", features = ["wgsl-in", "glsl-out"] }

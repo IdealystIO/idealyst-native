@@ -162,6 +162,9 @@ impl Canvas3dBound {
 impl IntoElement for Canvas3dBound {
     fn into_element(self) -> Element {
         let style = self.style.unwrap_or_else(|| canvas_core::default_fill_style().into_style_prop());
+        // The handler lives in `canvas3d-wgpu`, not this crate — name it for
+        // the unregistered-payload panic.
+        runtime_scene::name_registration::<Canvas3dPrim>("canvas3d_wgpu::register(registry)");
         item(
             Canvas3dPrim { props: self.props, style: RefCell::new(Some(style)), sizing: SizeReporter::new() },
             Vec::new(),
@@ -186,6 +189,10 @@ impl From<Canvas3dBound> for Element {
 /// [`Canvas3dPrim`]: a bare `<canvas>` plus the author style, which the
 /// client renderer adopts. Without it an SSR render of a page containing a
 /// `Canvas3d` has no handler and realize panics.
+///
+/// Apps don't call this: `canvas3d_wgpu::register` installs it on a host
+/// whose `HostOutput` is `Document` (backend-ssr). It stays public for a
+/// registry assembled by hand.
 pub fn register_ssr<H>(registry: &mut Registry<H>)
 where
     H: ExternalOps + StyleServices + 'static,

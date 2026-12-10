@@ -47,12 +47,30 @@ pub(crate) const LABEL: &str = "canvas3d";
 /// features). On a device with none at all, the handler is still installed but
 /// panics when a `Canvas3d` is actually shown, naming why — a 3D view can't
 /// fall back to anything meaningful, and a silent blank is worse.
+///
+/// A served-document host (`HostOutput::Document`: backend-ssr) probes no
+/// GPU: it gets canvas3d-core's bare-`<canvas>` handler, which the
+/// hydrating client adopts.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn register<H>(registry: &mut Registry<H>)
 where
     H: GraphicsOps + StyleServices + 'static,
 {
-    if gpu_surface::adapter_meets_default(gpu_surface::Requirements::NONE, LABEL) {
+    register_probing(registry, || gpu_surface::adapter_meets_default(gpu_surface::Requirements::NONE, LABEL));
+}
+
+/// [`register`] with the GPU probe passed in, so a test can prove a
+/// document host never reaches it.
+#[cfg(not(target_arch = "wasm32"))]
+fn register_probing<H>(registry: &mut Registry<H>, gpu_present: impl FnOnce() -> bool)
+where
+    H: GraphicsOps + StyleServices + 'static,
+{
+    if H::OUTPUT == runtime_vocabulary::caps::HostOutput::Document {
+        canvas3d_core::register_ssr(registry);
+        return;
+    }
+    if gpu_present() {
         registry.register::<Canvas3dPrim, _>(mount::<H>);
     } else {
         registry.register::<Canvas3dPrim, _>(|_cx: &mut MountCx<'_, H>, _prim, _children| {
@@ -112,4 +130,18 @@ where
     on_teardown(move || {
         backend.borrow_mut().release_external(&node);
     });
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod one_hook_tests {
+    /// Regression: on the SSR backend `register` probed for a GPU and, on a
+    /// GPU-less server, installed the handler that panics when a `Canvas3d`
+    /// is shown — so SSR of a page with one panicked. A document host takes
+    /// canvas3d-core's `<canvas>` handler without reaching the probe.
+    #[test]
+    fn regression_document_host_never_probes_the_gpu() {
+        let mut registry = runtime_scene::Registry::<backend_ssr::SsrBackend>::new();
+        super::register_probing(&mut registry, || panic!("probed the GPU on a document host"));
+        assert!(registry.has::<canvas3d_core::Canvas3dPrim>(), "the <canvas> handler is installed");
+    }
 }

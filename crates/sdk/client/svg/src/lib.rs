@@ -442,7 +442,6 @@ where
 /// Placeholder handler for hosts with no real svg renderer — the frozen
 /// External degradation path (each backend's "not supported" box; SSR
 /// renders a bare `<div>`).
-#[cfg(not(target_arch = "wasm32"))]
 fn mount_placeholder<H>(
     cx: &mut MountCx<'_, H>,
     prim: &Rc<SvgPrim>,
@@ -563,11 +562,22 @@ fn mount_svg_android(
 /// other host gets the External placeholder. A cfg split alone could not
 /// express that — `target_os = "macos"` is also true for a host-side SSR
 /// render, or a GPU-backend app, built for macOS.
-#[cfg(not(target_arch = "wasm32"))]
+///
+/// Generic on every target, web included (the DOM `innerHTML` handler is
+/// picked by downcasting to `Registry<WebBackend>`), so an app's one
+/// generic `register_scene_extensions<H>` hook can call it on any host.
 pub fn register<H>(registry: &mut Registry<H>)
 where
     H: ExternalOps + StyleServices + 'static,
 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let any: &mut dyn Any = registry;
+        if let Some(reg) = any.downcast_mut::<Registry<backend_web::WebBackend>>() {
+            reg.register::<SvgPrim, _>(web_leg::mount_svg_web);
+            return;
+        }
+    }
     #[cfg(target_os = "ios")]
     {
         let any: &mut dyn Any = registry;
@@ -619,13 +629,6 @@ where
     registry.register::<SvgPrim, _>(mount_placeholder::<H>);
 }
 
-/// Register the svg payload handler on the web backend's scene
-/// registry — the real `innerHTML` renderer.
-#[cfg(target_arch = "wasm32")]
-pub fn register(registry: &mut Registry<backend_web::WebBackend>) {
-    registry.register::<SvgPrim, _>(web_leg::mount_svg_web);
-}
-
 /// Declare this SDK's payload kind **late-bound** instead of installing
 /// its handler — the boot half of lazy registration. Pair with
 /// [`register_from_chunk`] from inside a `#[component(lazy)]` body.
@@ -643,14 +646,19 @@ pub fn defer<H>(registry: &mut Registry<H>)
 where
     H: Host + ExternalOps + StyleServices + 'static,
 {
+    // Only the DOM handler arrives in a chunk (`register_from_chunk` is
+    // `WebBackend`-concrete); deferring on any other registry — the wgpu
+    // host in a wasm build — would park the kind with nothing ever
+    // installing it.
     #[cfg(target_arch = "wasm32")]
     {
-        registry.defer::<SvgPrim>();
+        let any: &mut dyn Any = registry;
+        if let Some(reg) = any.downcast_mut::<Registry<backend_web::WebBackend>>() {
+            reg.defer::<SvgPrim>();
+            return;
+        }
     }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        register(registry);
-    }
+    register(registry);
 }
 
 /// Install the web payload handler from inside a lazy chunk — the chunk

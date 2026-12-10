@@ -53,11 +53,45 @@ pub use gpu_surface::RenderedImage;
 /// canvas-vello uniformly on every platform: vello wins on a real GPU and steps
 /// aside there, leaving canvas-native — no per-environment `cfg` or
 /// `is_simulator()` needed.
+///
+/// Which renderer a host gets is read off its
+/// [`HostOutput`](runtime_vocabulary::caps::HostOutput), so the app's one
+/// `register_scene_extensions` hook serves every host:
+///
+/// - `Document` (backend-ssr): no GPU to probe and nothing to paint — it
+///   installs canvas-core's bare-`<canvas>` handler, the element the
+///   hydrating client adopts, so an app that registers only canvas-vello
+///   still server-renders its canvases.
+/// - `Recorded` (the runtime-server dev recorder): it steps aside without
+///   probing. The device, not the sidecar, has the GPU; canvas-native's
+///   handler (registered first) carries the canvas to it.
 pub fn register<H>(registry: &mut Registry<H>)
 where
     H: GraphicsOps + StyleServices + 'static,
 {
-    if gpu_surface::adapter_meets_default(VELLO_REQUIREMENTS, LABEL) {
+    register_for(registry, H::OUTPUT, || gpu_surface::adapter_meets_default(VELLO_REQUIREMENTS, LABEL));
+}
+
+/// [`register`] with the host's output and the GPU probe passed in, so a
+/// test can prove the document and recorder hosts never reach the probe (a
+/// probe on an SSR server is a wasted adapter init, and on a GPU-less one
+/// it left the payload unregistered).
+fn register_for<H>(
+    registry: &mut Registry<H>,
+    output: runtime_vocabulary::caps::HostOutput,
+    gpu_runs_vello: impl FnOnce() -> bool,
+) where
+    H: GraphicsOps + StyleServices + 'static,
+{
+    use runtime_vocabulary::caps::HostOutput;
+    if output == HostOutput::Document {
+        canvas_core::register_ssr(registry);
+        return;
+    }
+    if output == HostOutput::Recorded {
+        return;
+    }
+    if gpu_runs_vello() {
         registry.register::<CanvasPrim, _>(mount_canvas::<H>);
     }
 }
@@ -859,6 +893,37 @@ impl SurfaceState for RenderState {
 
 #[cfg(test)]
 mod tests {
+    /// Regression: on the SSR backend `register` probed for a GPU — a
+    /// wasted adapter init per render on a server with one, and on a
+    /// GPU-less server nothing registered, so a page with a canvas panicked
+    /// at realize. A document host must take canvas-core's `<canvas>`
+    /// handler without ever reaching the probe.
+    #[test]
+    fn regression_document_host_never_probes_the_gpu() {
+        use runtime_vocabulary::caps::{AppEnvOps, HostOutput};
+        type Ssr = backend_ssr::SsrBackend;
+        assert_eq!(<Ssr as AppEnvOps>::OUTPUT, HostOutput::Document);
+        let mut registry = runtime_scene::Registry::<Ssr>::new();
+        super::register_for(&mut registry, <Ssr as AppEnvOps>::OUTPUT, || {
+            panic!("probed the GPU on a document host")
+        });
+        assert!(registry.has::<canvas_core::CanvasPrim>(), "the <canvas> handler is installed");
+    }
+
+    /// The dev recorder runs in the sidecar, not on the device: vello steps
+    /// aside there without probing and installs nothing, leaving the
+    /// handler canvas-native registered — what apps did by hand when the
+    /// recorder had its own hook. (The SSR registry only carries the call;
+    /// the output under test is passed in.)
+    #[test]
+    fn recorder_host_never_probes_and_leaves_canvas_native_in_place() {
+        let mut registry = runtime_scene::Registry::<backend_ssr::SsrBackend>::new();
+        super::register_for(&mut registry, runtime_vocabulary::caps::HostOutput::Recorded, || {
+            panic!("probed the GPU on the recorder")
+        });
+        assert!(!registry.has::<canvas_core::CanvasPrim>(), "vello installs nothing on the recorder");
+    }
+
     use super::*;
     use vello::{AaSupport, RendererOptions};
     use canvas_core::{

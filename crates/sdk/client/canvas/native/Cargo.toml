@@ -56,6 +56,10 @@ web-glue = { workspace = true }
 # Browser tests (`tests/web_canvas.rs`) — run with
 # `cargo test -p canvas-native --target wasm32-unknown-unknown` (the
 # workspace runner supplies web-glue's JS; `wasm-pack test` cannot load it).
+# `tests/one_hook_ssr.rs`: the one registration hook server-renders a canvas.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+backend-ssr = { workspace = true }
+
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "0.3"
 media-stream = { workspace = true }

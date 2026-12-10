@@ -117,6 +117,10 @@ impl IntoElement for CanvasBound {
         let style = self
             .style
             .unwrap_or_else(|| default_fill_style().into_style_prop());
+        // The payload lives here but its handlers live in the renderer
+        // crates, so the unregistered-payload panic must not guess
+        // `canvas_core::register` from the type path.
+        runtime_scene::name_registration::<CanvasPrim>("canvas_native::register(registry)");
         item(
             CanvasPrim {
                 props: self.props,
@@ -251,10 +255,14 @@ impl From<CanvasBound> for Element {
 ///
 /// A GPU canvas can't paint its CONTENT on the server (no adapter), but
 /// its host `<canvas>` element is trivially server-renderable — without
-/// this the payload has no handler and realize panics. Pass from an app's
-/// SSR register seam
-/// (`backend_ssr::newcore::render_path_with` / the
-/// `register_ssr_scene_handlers` convention).
+/// this the payload has no handler and realize panics.
+///
+/// Apps don't call this: `canvas_native::register` and
+/// `canvas_vello::register` install it themselves on a host whose
+/// [`HostOutput`](runtime_vocabulary::caps::HostOutput) is `Document`
+/// (backend-ssr), so the app's one `register_scene_extensions` hook covers
+/// SSR/SSG too. It stays public for a registry assembled by hand with no
+/// renderer crate.
 pub fn register_ssr<H>(registry: &mut Registry<H>)
 where
     H: ExternalOps + StyleServices + 'static,
