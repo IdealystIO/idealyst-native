@@ -27,12 +27,9 @@ pub fn TopBar(#[prop(required)] active_route: ReadSignal<&'static str>) -> Eleme
                 link(external = DOCS_URL) {
                     text(style = NavText()) { "Docs ↗" }
                 }
-                link(external = RELEASES_URL) {
-                    text(style = NavText()) { "Changelog ↗" }
+                link(external = GITHUB_URL) {
+                    text(style = NavText()) { "GitHub ↗" }
                 }
-            }
-            link(external = GITHUB_URL) {
-                text(style = NavText().active(NavTextActive::On)) { "GitHub ↗" }
             }
         }
     }

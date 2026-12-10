@@ -20,7 +20,7 @@ mod styles;
 
 use idealyst::builders::{navigator_outlet, swap_navigator};
 use idealyst::prims::{MountPolicy, SwapNav};
-use idealyst::{inject, ui, Element};
+use idealyst::{inject, on_defer, ui, Element, Ref, ScrollViewHandle};
 
 use routes::{HOME, PHILOSOPHY, PLATFORMS};
 use shell::{Footer, TopBar};
@@ -38,10 +38,18 @@ pub fn app() -> Element {
         .layout(|| {
             let nav = inject::<SwapNav>().expect("SwapNav is provided to the layout");
             let active_route = nav.active_route.read_only();
+            // A newly opened page starts at its top, as a page load would;
+            // the scroll view is shared by every page.
+            let scroller: Ref<ScrollViewHandle> = Ref::new();
+            on_defer(active_route, move |_, _| {
+                if let Some(handle) = scroller.get() {
+                    handle.scroll_to_top();
+                }
+            });
             ui! {
                 view(style = styles::Root()) {
                     TopBar(active_route = active_route)
-                    scroll_view(style = styles::Scroll()) {
+                    scroll_view(style = styles::Scroll(), bind = scroller) {
                         view(style = styles::Page()) {
                             // The outlet fills its parent by default; here it
                             // sits in a scrolling column, so it takes its

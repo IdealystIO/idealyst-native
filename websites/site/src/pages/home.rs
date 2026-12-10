@@ -5,7 +5,7 @@ use idealyst::{component, derived, signal, ui, Element, Signal};
 
 use crate::routes::{GITHUB_URL, ISSUES_URL, PHILOSOPHY, PLATFORMS, RELEASES_URL};
 use crate::styles::{
-    Body, BodyOn, Card, CardNum, Cards, CodeLine, CodePanel, Command, CountText, DarkButton,
+    Body, BodyOn, Card, CardNum, Cards, CodeLine, CodeLines, CodePanel, Command, CountText, DarkButton,
     Eyebrow, EyebrowOn, H1, H1On, H2, H3, Inner, Label, LinkRow, LinkText, LinkTextOn, Pill,
     PillActive, Pills, Rendered, Section, SectionTone, Small, Split, SplitCol, Strong,
 };
@@ -163,9 +163,16 @@ fn Hero() -> Element {
                         }
                     }
                     view(style = SplitCol()) {
+                        // On a phone the longest line is wider than the
+                        // panel: the code scrolls sideways instead of
+                        // wrapping mid-expression.
                         view(style = CodePanel()) {
-                            for line in COUNTER_SOURCE {
-                                text(style = CodeLine()) { { keep_spaces(line) } }
+                            scroll_view(horizontal = true) {
+                                view(style = CodeLines()) {
+                                    for line in COUNTER_SOURCE {
+                                        text(style = CodeLine()) { { keep_spaces(line) } }
+                                    }
+                                }
                             }
                         }
                         Counter()

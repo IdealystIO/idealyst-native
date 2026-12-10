@@ -9,7 +9,7 @@
 use idealyst::{component, derived, signal, ui, Element, Signal};
 
 use crate::styles::{
-    BarFill, BarFillSize, Body, ChunkName, ChunkState, Card, Cards, ChunkRow, CodeLine, Command, DarkButton, Eyebrow, H1,
+    BarFill, BarFillSize, Body, ChunkCard, ChunkHead, ChunkName, ChunkState, Card, Cards, ChunkRow, CodeLine, Command, DarkButton, Eyebrow, H1,
     H2, H3, Inner, Label, Note, Pill, PillActive, Pills, Section, SectionTone, Small, Split,
     SplitCol, Step, StepPlace, Strong, Bar,
 };
@@ -485,7 +485,7 @@ fn CodeSplitting() -> Element {
                         )
                     }
                     view(style = SplitCol()) {
-                        view(style = Card()) {
+                        view(style = ChunkCard()) {
                             text(style = Label()) { "What the browser has downloaded" }
                             ChunkBar(name = "main.wasm", size = BarFillSize::Main, state = "loaded", open = None)
                             ChunkBar(name = "settings.chunk", size = BarFillSize::Small, state = "loaded", open = None)
@@ -519,11 +519,13 @@ fn ChunkBar(
     };
     ui! {
         view(style = ChunkRow()) {
-            text(style = ChunkName()) { name }
+            view(style = ChunkHead()) {
+                text(style = ChunkName()) { name }
+                text(style = ChunkState()) { label }
+            }
             view(style = Bar()) {
                 view(style = fill)
             }
-            text(style = ChunkState()) { label }
         }
     }
 }

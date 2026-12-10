@@ -78,11 +78,15 @@ stylesheet! {
             flex_direction: FlexDirection::Row,
             flex_wrap: FlexWrap::Wrap,
             align_items: AlignItems::Center,
-            row_gap: 12.0,
+            row_gap: 10.0,
             column_gap: 32.0,
+            padding_vertical: 14.0,
+            padding_horizontal: 20.0,
+            background: c(DARK),
+        }
+        breakpoint md(_t) {
             padding_vertical: 16.0,
             padding_horizontal: 24.0,
-            background: c(DARK),
         }
     }
 }
@@ -124,9 +128,12 @@ stylesheet! {
             flex_direction: FlexDirection::Row,
             flex_wrap: FlexWrap::Wrap,
             align_items: AlignItems::Center,
-            column_gap: 24.0,
+            column_gap: 20.0,
             row_gap: 8.0,
             flex_grow: 1.0,
+        }
+        breakpoint md(_t) {
+            column_gap: 24.0,
         }
     }
 }
@@ -199,9 +206,13 @@ stylesheet! {
     pub Section<()> {
         base(_t) {
             width: Length::pct(100.0),
+            padding_vertical: 40.0,
+            padding_horizontal: 20.0,
+            align_items: AlignItems::Center,
+        }
+        breakpoint md(_t) {
             padding_vertical: 64.0,
             padding_horizontal: 24.0,
-            align_items: AlignItems::Center,
         }
         variant tone {
             #[default]
@@ -278,7 +289,7 @@ stylesheet! {
             min_width: 0.0,
             flex_direction: FlexDirection::Column,
             gap: 10.0,
-            padding: 24.0,
+            padding: 20.0,
             border_radius: 16.0,
             border_width: 1.0,
             border_color: c(BORDER),
@@ -337,11 +348,16 @@ stylesheet! {
 stylesheet! {
     pub H1<()> {
         base(_t) {
+            font_size: 36.0,
+            line_height: 42.0,
+            letter_spacing: -0.8,
+            font_weight: FontWeight::Bold,
+            color: c(INK),
+        }
+        breakpoint md(_t) {
             font_size: 52.0,
             line_height: 58.0,
             letter_spacing: -1.2,
-            font_weight: FontWeight::Bold,
-            color: c(INK),
         }
         variant on {
             #[default]
@@ -354,11 +370,16 @@ stylesheet! {
 stylesheet! {
     pub H2<()> {
         base(_t) {
+            font_size: 26.0,
+            line_height: 32.0,
+            letter_spacing: -0.4,
+            font_weight: FontWeight::Bold,
+            color: c(INK),
+        }
+        breakpoint md(_t) {
             font_size: 32.0,
             line_height: 38.0,
             letter_spacing: -0.6,
-            font_weight: FontWeight::Bold,
-            color: c(INK),
         }
     }
 }
@@ -460,7 +481,7 @@ stylesheet! {
         base(_t) {
             flex_direction: FlexDirection::Column,
             gap: 2.0,
-            padding: 20.0,
+            padding: 16.0,
             border_radius: 14.0,
             border_width: 1.0,
             border_color: c("#2A2B30"),
@@ -470,12 +491,25 @@ stylesheet! {
 }
 
 stylesheet! {
+    pub CodeLines<()> {
+        base(_t) {
+            flex_direction: FlexDirection::Column,
+            gap: 2.0,
+        }
+    }
+}
+
+stylesheet! {
     pub CodeLine<()> {
         base(_t) {
             font_family: MONO,
+            font_size: 12.0,
+            line_height: 19.0,
+            color: c(CODE_INK),
+        }
+        breakpoint md(_t) {
             font_size: 14.0,
             line_height: 22.0,
-            color: c(CODE_INK),
         }
     }
 }
@@ -590,9 +624,9 @@ stylesheet! {
 stylesheet! {
     pub Bar<()> {
         base(_t) {
-            flex_grow: 1.0,
-            height: 22.0,
-            border_radius: 6.0,
+            width: Length::pct(100.0),
+            height: 14.0,
+            border_radius: 7.0,
             background: c(PANEL),
             overflow: idealyst::Overflow::Hidden,
         }
@@ -600,10 +634,41 @@ stylesheet! {
 }
 
 stylesheet! {
+    pub ChunkCard<()> {
+        base(_t) {
+            flex_direction: FlexDirection::Column,
+            gap: 14.0,
+            padding: 20.0,
+            border_radius: 16.0,
+            border_width: 1.0,
+            border_color: c(BORDER),
+            background: c(WHITE),
+        }
+    }
+}
+
+stylesheet! {
+    pub ChunkRow<()> {
+        base(_t) {
+            flex_direction: FlexDirection::Column,
+            gap: 6.0,
+        }
+    }
+}
+
+stylesheet! {
+    pub ChunkHead<()> {
+        base(_t) {
+            flex_direction: FlexDirection::Row,
+            justify_content: JustifyContent::SpaceBetween,
+            gap: 12.0,
+        }
+    }
+}
+
+stylesheet! {
     pub ChunkName<()> {
         base(_t) {
-            width: 130.0,
-            flex_shrink: 0.0,
             font_family: MONO,
             font_size: 13.0,
             color: c(OLIVE),
@@ -614,20 +679,8 @@ stylesheet! {
 stylesheet! {
     pub ChunkState<()> {
         base(_t) {
-            width: 120.0,
-            flex_shrink: 0.0,
             font_size: 14.0,
             color: c(MUTED),
-        }
-    }
-}
-
-stylesheet! {
-    pub ChunkRow<()> {
-        base(_t) {
-            flex_direction: FlexDirection::Row,
-            align_items: AlignItems::Center,
-            gap: 12.0,
         }
     }
 }
