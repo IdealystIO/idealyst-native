@@ -14,7 +14,7 @@
 # piece, the shared file watcher, is the opt-in `watch` feature.
 [package]
 name = "dev-events"
-version = "2.5.1"
+version = "2.6.0"
 edition.workspace = true
 license.workspace = true
 description = "Idealyst dev loop lifecycle events: the typed vocabulary, the reporter, and its sinks (plain lines, JSON lines, a drainable queue)."
