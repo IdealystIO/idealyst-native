@@ -619,6 +619,8 @@ struct App {
     /// the last move so every `PointerEvent` we hand to the host
     /// has an authoritative position.
     last_pointer: (f32, f32),
+    /// The cursor last set on the window, so it is set only on a change.
+    shown_cursor: runtime_shared::Cursor,
     /// Most recent physical size we accepted, used to detect
     /// which dimension the user is dragging during a resize so
     /// the aspect-lock snaps along the *other* axis instead of
@@ -681,6 +683,7 @@ impl App {
             viewport,
             modifiers: KeyModifiers::default(),
             last_pointer: (0.0, 0.0),
+            shown_cursor: runtime_shared::Cursor::Default,
             last_size: None,
             reflow,
             proxy: None,
@@ -725,6 +728,7 @@ impl App {
             viewport,
             modifiers: KeyModifiers::default(),
             last_pointer: (0.0, 0.0),
+            shown_cursor: runtime_shared::Cursor::Default,
             last_size: None,
             reflow,
             proxy: None,
@@ -921,6 +925,19 @@ impl App {
         ask
     }
 
+    /// Show the cursor the host worked out for what the mouse is over
+    /// (`Host::cursor`), when it changed.
+    fn sync_cursor(&mut self) {
+        let cursor = self.host.cursor();
+        if cursor == self.shown_cursor {
+            return;
+        }
+        self.shown_cursor = cursor;
+        if let Some(window) = self.window.as_ref() {
+            window.set_cursor(cursor_icon(cursor));
+        }
+    }
+
     /// The window moved to or from the front, or was covered or shown:
     /// pace frames and the `raf_loop` pulse for its new state.
     /// A frame the surface skipped while the window was covered or still
@@ -979,6 +996,9 @@ impl App {
         }
         let outcome = self.render_frame();
         self.frame_done(outcome);
+        // The frame's layout re-checked the hover: content that moved
+        // under a still mouse may want another cursor.
+        self.sync_cursor();
     }
 
     /// Act on how a frame went. A frame that never reached the screen
@@ -1141,6 +1161,31 @@ enum FrameOutcome {
 /// Grab modes tried, in order, for a pointer lock (see
 /// [`App::apply_pointer_control`]).
 const GRAB_ATTEMPTS: [CursorGrabMode; 2] = [CursorGrabMode::Locked, CursorGrabMode::Confined];
+
+/// winit's shape for a style `cursor`. Every `Cursor` has a winit icon of
+/// the same name; `Auto` resolves (in `Host::cursor`) before it gets here
+/// and shows the arrow if it does.
+fn cursor_icon(cursor: runtime_shared::Cursor) -> winit::window::CursorIcon {
+    use runtime_shared::Cursor;
+    use winit::window::CursorIcon;
+    match cursor {
+        Cursor::Auto | Cursor::Default => CursorIcon::Default,
+        Cursor::Pointer => CursorIcon::Pointer,
+        Cursor::Text => CursorIcon::Text,
+        Cursor::Wait => CursorIcon::Wait,
+        Cursor::Progress => CursorIcon::Progress,
+        Cursor::Help => CursorIcon::Help,
+        Cursor::NotAllowed => CursorIcon::NotAllowed,
+        Cursor::Move => CursorIcon::Move,
+        Cursor::Grab => CursorIcon::Grab,
+        Cursor::Grabbing => CursorIcon::Grabbing,
+        Cursor::Crosshair => CursorIcon::Crosshair,
+        Cursor::ColResize => CursorIcon::ColResize,
+        Cursor::RowResize => CursorIcon::RowResize,
+        Cursor::EwResize => CursorIcon::EwResize,
+        Cursor::NsResize => CursorIcon::NsResize,
+    }
+}
 
 /// The cursor is shown unless the app hid it or the pointer is locked.
 fn cursor_visible(hidden: bool, locked: bool) -> bool {
@@ -1672,6 +1717,7 @@ impl ApplicationHandler<AppEvent> for App {
             WindowEvent::CursorLeft { .. } => {
                 // Restyles from the hover change request their own redraw.
                 self.host.pointer_left();
+                self.sync_cursor();
             }
             WindowEvent::CursorMoved { position, .. } => {
                 // Locked: the cursor position is meaningless (movement
@@ -1705,6 +1751,7 @@ impl ApplicationHandler<AppEvent> for App {
                     button: PointerButton::Primary,
                     position: p,
                 });
+                self.sync_cursor();
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 let Some(b) = winit_button_to_pointer(button) else { return };
@@ -1952,6 +1999,16 @@ mod pointer_translation_tests {
         assert!(!cursor_visible(true, false));
         assert!(!cursor_visible(false, true));
         assert!(!cursor_visible(true, true));
+    }
+
+    #[test]
+    fn style_cursors_map_to_their_winit_icons() {
+        use runtime_shared::Cursor;
+        use winit::window::CursorIcon;
+        assert_eq!(cursor_icon(Cursor::Pointer), CursorIcon::Pointer);
+        assert_eq!(cursor_icon(Cursor::Text), CursorIcon::Text);
+        assert_eq!(cursor_icon(Cursor::Auto), CursorIcon::Default);
+        assert_eq!(cursor_icon(Cursor::NsResize), CursorIcon::NsResize);
     }
 
     /// `Locked` (macOS) first, `Confined` (Windows / X11) as the fallback.

@@ -4936,6 +4936,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **The GPU host shows the `cursor` style** (`render-wgpu` minor, `host-winit` patch; #2829). The
+  pointer stayed an arrow everywhere: nothing read `cursor`. `Host::cursor()` now gives the shape
+  for what the mouse is over, the nearest set `cursor` up the tree as CSS inherits it, the I-beam
+  over a text field, and the arrow elsewhere. host-winit sets it on the window after each mouse move
+  and each frame (content can move under a still mouse). Checks: render-wgpu's
+  `regression_cursor_style_ignored` and host-winit's `style_cursors_map_to_their_winit_icons`.
+
 - **An icon with live data redraws on the GPU host** (`render-wgpu` patch; #2828). The backend
   had no `IconOps::update_icon_data`, so the trait's no-op ran and an icon whose glyph follows a
   signal (`Icon(data = rx!(…))`, `icon().data_dyn(…)`) kept its first glyph: a chevron toggled

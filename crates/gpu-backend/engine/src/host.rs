@@ -111,6 +111,9 @@ pub struct Host {
     /// The nodes under the mouse with hover styling or an `on_hover`,
     /// root first: each holds `HOVERED` and has been told it entered.
     hovered: RefCell<Vec<WgpuNode>>,
+    /// The pointer shape for what the mouse is over ([`Host::cursor`]),
+    /// worked out with the hover.
+    cursor: std::cell::Cell<runtime_shared::Cursor>,
     /// The nodes under the current primary press with state styling,
     /// root first, each holding `PRESSED` (`:active` on web): the node
     /// the press hit and every ancestor, interactive or not. Cleared when
@@ -509,6 +512,7 @@ impl Host {
             pointer: (0.0, 0.0),
             mouse: std::cell::Cell::new(None),
             hovered: RefCell::new(Vec::new()),
+            cursor: std::cell::Cell::new(runtime_shared::Cursor::Default),
             press_chain: Vec::new(),
             press_start: (0.0, 0.0),
             viewport: (0.0, 0.0),
@@ -2166,6 +2170,14 @@ impl Host {
     /// Cancel an in-progress pointer interaction (window lost
     /// focus, OS-canceled touch). Clears PRESSED state without
     /// firing the release action.
+    /// The pointer shape the window should show: the `cursor` of the
+    /// node under the mouse or its nearest ancestor that sets one, as CSS
+    /// inherits it. Updated on every mouse event and after each frame's
+    /// layout; the shell applies it to its window when it changes.
+    pub fn cursor(&self) -> runtime_shared::Cursor {
+        self.cursor.get()
+    }
+
     /// The mouse left the window: nothing is hovered any more.
     pub fn pointer_left(&mut self) {
         self.mouse.set(None);
@@ -2179,7 +2191,7 @@ impl Host {
     /// mouse updates too. Leaves go out deepest first, then enters root
     /// first, with the backend unborrowed (`on_hover` is author code).
     pub fn refresh_hover(&self) {
-        let now: Vec<WgpuNode> = match self.mouse.get() {
+        let path: Vec<WgpuNode> = match self.mouse.get() {
             Some(point) => {
                 let backend = self.backend.borrow();
                 match backend.root() {
@@ -2187,16 +2199,20 @@ impl Host {
                         .into_iter()
                         .filter(|e| e.pointer_events != PointerEvents::None)
                         .map(|e| e.node)
-                        .filter(|n| {
-                            let n = n.borrow();
-                            n.state_setter.is_some() || n.hover_handler.is_some()
-                        })
                         .collect(),
                     None => Vec::new(),
                 }
             }
             None => Vec::new(),
         };
+        self.cursor.set(cursor_for(&path));
+        let now: Vec<WgpuNode> = path
+            .into_iter()
+            .filter(|n| {
+                let n = n.borrow();
+                n.state_setter.is_some() || n.hover_handler.is_some()
+            })
+            .collect();
         let before = std::mem::take(&mut *self.hovered.borrow_mut());
         let had = |n: &WgpuNode, set: &[WgpuNode]| set.iter().any(|m| Rc::ptr_eq(m, n));
         for left in before.iter().rev().filter(|n| !had(n, &now)) {
@@ -2947,6 +2963,26 @@ pub(crate) fn touch_path_at(
 }
 
 /// One node on the path under a point ([`pointer_path_at`]).
+/// The cursor for a pointer path (root first): the deepest node with a
+/// `cursor` other than `Auto` wins. `Auto` over a text field is the
+/// I-beam, as a browser's is over `<input>` and `<textarea>`; anywhere
+/// else it is the arrow.
+fn cursor_for(path: &[WgpuNode]) -> runtime_shared::Cursor {
+    use runtime_shared::Cursor;
+    for (i, node) in path.iter().enumerate().rev() {
+        let n = node.borrow();
+        match n.style.as_ref().and_then(|s| s.cursor) {
+            Some(Cursor::Auto) | None => {}
+            Some(c) => return c,
+        }
+        let deepest = i + 1 == path.len();
+        if deepest && matches!(n.kind, NodeKind::TextInput { .. } | NodeKind::TextArea { .. }) {
+            return Cursor::Text;
+        }
+    }
+    Cursor::Default
+}
+
 pub(crate) struct PathEntry {
     pub node: WgpuNode,
     /// The node's effective `pointer-events`: a `None` node is on the
@@ -4647,6 +4683,39 @@ mod tests {
         force_layout(host.backend(), &input, 100.0, 100.0);
         host.set_viewport(400.0, 800.0);
         (host, input, edits)
+    }
+
+    /// Regression for #2829: the GPU host ignored the `cursor` style, so
+    /// the pointer stayed an arrow over a clickable row and over a field.
+    /// The host works out the cursor from what the mouse is over: the
+    /// nearest set `cursor` (inherited, as in CSS), the I-beam over a text
+    /// field, the arrow elsewhere.
+    #[test]
+    fn regression_cursor_style_ignored() {
+        use runtime_shared::Cursor;
+        let (mut host, _input, _) = host_with_text_input();
+        host.pointer_move(primary_press((50.0, 50.0)));
+        assert_eq!(host.cursor(), Cursor::Text, "the I-beam over a text field");
+        host.pointer_left();
+        assert_eq!(host.cursor(), Cursor::Default, "the arrow once the mouse leaves");
+
+        let mut host = Host::new(Rc::new(TestPainter), ColorScheme::Light);
+        let row = {
+            let backend = host.backend().clone();
+            let mut b = backend.borrow_mut();
+            let mut row = b.create_view_impl(&Default::default());
+            b.apply_style_impl(&row, &Rc::new(runtime_shared::StyleRules { cursor: Some(Cursor::Pointer), ..Default::default() }));
+            let label = b.create_view_impl(&Default::default());
+            b.insert_impl(&mut row, label);
+            b.finish_impl(row.clone());
+            row
+        };
+        force_layout(host.backend(), &row, 100.0, 100.0);
+        host.set_viewport(400.0, 800.0);
+        host.pointer_move(primary_press((50.0, 50.0)));
+        assert_eq!(host.cursor(), Cursor::Pointer, "a row's hand shows over its child");
+        host.pointer_move(primary_press((300.0, 300.0)));
+        assert_eq!(host.cursor(), Cursor::Default, "and the arrow off it");
     }
 
     /// Regression: on the GPU backend `set_disabled` only flipped the
