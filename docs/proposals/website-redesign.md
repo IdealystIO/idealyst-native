@@ -129,6 +129,12 @@ lays it out as a page. Nicho chose the headline on 2026-12-10.
 > terminal. Where platforms differ, the backend absorbs the difference, so the
 > app reads the same on all of them and the result is native on each.
 >
+> **Native performance.** An idealyst app compiles to native code. On iOS,
+> Android, macOS, Windows and Linux there is no JavaScript runtime and no
+> embedded browser: the app is a native binary that creates and updates the
+> platform's own views directly. On the web it runs as WebAssembly against
+> the DOM, and on the GPU it draws its own frames.
+>
 > **One way to work.** The same CLI builds and runs every target. Hot reload
 > keeps the app's state while you edit. The inspector, the test runner and the
 > Robot work the same on a phone, a desktop and a browser, so what you learn
@@ -149,6 +155,9 @@ lays it out as a page. Nicho chose the headline on 2026-12-10.
 What the text leaves out on purpose:
 - idea-ui. idealyst does not depend on it.
 - Performance numbers (the benchmark embargo still stands, §10 Q6).
+  "Native performance" is stated as its mechanism (compiled code, the
+  platform's own views, no JavaScript runtime or embedded browser), never as
+  a measurement. It does not name other frameworks.
 - Claims stated as another framework's weakness.
 - The Rust question. "Why Rust" becomes one FAQ answer on the docs site.
 
@@ -176,7 +185,7 @@ and the source.
 
 | Route | Page | The story it tells |
 |---|---|---|
-| `/` | Home | 1. The headline, the license line and the hero (A1): one component rendered by four toolkits from one signal. 2. The three ideas (one set of abstractions, one way to work, reactive underneath). 3. Platforms, with the primitive picker (A5). 4. How an update travels (A2). 5. Working with AI, beside an agent transcript (A4). 6. "Try it" (four commands) beside "Open source" (license, repository, changelog, issues). 7. A footer whose "Built with idealyst" column names idea-ui (ui.idealyst.io), the crate registry and the apps (§10 Q5). |
+| `/` | Home | 1. The headline, the license line and the hero (A1): one component rendered by four toolkits from one signal. 2. The four ideas (one set of abstractions, native performance, one way to work, reactive underneath). 3. Platforms, with the primitive picker (A5). 4. How an update travels (A2). 5. Working with AI, beside an agent transcript (A4). 6. "Try it" (four commands) beside "Open source" (license, repository, changelog, issues). 7. A footer whose "Built with idealyst" column names idea-ui (ui.idealyst.io), the crate registry and the apps (§10 Q5). |
 | `/philosophy` | Philosophy | The full text from §2, with one graphic per idea. The page a reader shares. |
 | `/platforms` | Every platform | The backend map (A5): each target, the toolkit it drives, what ships today. Absorbs `/targets` and `/features/cross-platform`. |
 | `/features/reactivity` | Reactivity | Signals, derived values, async resources and animation, shown with A2. What a reader can build, with the real syntax. |
@@ -539,8 +548,9 @@ Each has a recommendation; the answer decides the work.
    it is the most convincing section the site can have.
 
 6. **The benchmark embargo.** Still on? *Recommendation:* keep it. No
-   numbers, no timings on the hot-reload graphic, no performance claims
-   beyond what the mechanism shows.
+   numbers and no timings on the hot-reload graphic. "Native performance"
+   (Nicho, 2026-12-10) is said through its mechanism: native code, the
+   platform's own views, no JavaScript runtime or embedded browser.
 
 7. **The course's fiddle.** Host the compile server now, or ship the course
    with build-time results? *Recommendation:* ship with build-time results
