@@ -1735,12 +1735,6 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   hides while a menu, dialog, drawer or sliding screen covers it. Same callbacks and ops as on
   iOS. The AppKit backend still shows the placeholder.
 
-- **`WebView` on the macOS GPU desktop host** (`webview` minor). On `--gpu` on macOS a `WebView`
-  is now the iOS leaf's `WKWebView` (`src/apple.rs`), placed over the GPU surface through
-  render-api's native views (#932): it follows its node's frame, is cut to its scrollers, and
-  hides while a menu, dialog, drawer or sliding screen covers it. Same callbacks and ops as on
-  iOS. The AppKit backend still shows the placeholder.
-
   and robot lookups: `aria-label` on web, the text view's accessibility label on iOS, Android,
   macOS and Linux. It had none on any backend. host-mock now keeps a text area's
   accessibility bag, so `Harness::a11y_by_label` finds one.
