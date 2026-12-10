@@ -4936,6 +4936,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A text area on the GPU host is as tall as its rows** (`render-wgpu` patch; #2860). The
+  renderer ignored `min_rows` / `max_rows` and gave every text area a fixed 144 px height, so a
+  one-row `Textarea` stood several lines tall where web drew one. It now measures its lines and
+  clamps them between the row bounds with `resolve_text_area_height`, the rule the other backends
+  use, and grows as lines are added: one row is a text input's height. Lines still don't soft-wrap
+  on this backend, so only typed line breaks grow the box. Check: render-wgpu's
+  `regression_gpu_one_row_text_area_taller_than_web`.
+
 - **Keyframe loops run on the GPU host, at the frame rate they need** (`render-wgpu` minor,
   `host-winit` example only; #2862). `ViewHandle::install_keyframe_animation` returned `false` on
   the GPU backend, so a loop with no per-frame fallback (ade's status dot) never moved, and one with

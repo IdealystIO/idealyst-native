@@ -123,11 +123,6 @@ pub const SLIDER_TRACK_HEIGHT: f32 = 4.0;
 /// height. Elsewhere a field is as tall as its line plus its padding and
 /// border.
 pub const TEXT_INPUT_DEFAULT_HEIGHT: f32 = 36.0;
-/// Default height for an unstyled `TextArea`. ≈4 lines at the
-/// default text-input metrics so multi-line content is visible
-/// without the author having to pin a height. Authors still
-/// override via style for forms that need a specific size.
-pub const TEXT_AREA_DEFAULT_HEIGHT: f32 = 144.0;
 /// Width of the blinking caret. Half-pixel widths render fuzzy on
 /// HiDPI; 1.5 splits the difference cleanly between thinness and
 /// visibility.

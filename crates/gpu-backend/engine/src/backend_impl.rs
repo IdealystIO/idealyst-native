@@ -29,7 +29,7 @@ use crate::animation::{AnimProperty, Animator, TweenKey};
 use crate::node::{
     new_node, NodeData, NodeKind, WgpuNode, ACTIVITY_INDICATOR_LARGE_SIZE,
     ACTIVITY_INDICATOR_SMALL_SIZE, ICON_DEFAULT_SIZE, SLIDER_DEFAULT_WIDTH,
-    SLIDER_HEIGHT, TEXT_AREA_DEFAULT_HEIGHT, TEXT_INPUT_DEFAULT_HEIGHT, TOGGLE_ANIM_MS,
+    SLIDER_HEIGHT, TEXT_INPUT_DEFAULT_HEIGHT, TOGGLE_ANIM_MS,
     TOGGLE_HEIGHT, TOGGLE_WIDTH,
 };
 use crate::scheduler::request_redraw;
@@ -412,6 +412,46 @@ impl WgpuBackend {
         );
     }
 
+    /// A text area is as tall as its lines, between `min_rows` and
+    /// `max_rows` lines (`resolve_text_area_height`, the rows→px rule every
+    /// backend follows): layout adds its padding and border, as a browser
+    /// adds them to a `<textarea>`'s rows. A skin that draws its own frame
+    /// insets by a fixed amount. Width has no intrinsic answer, as for a
+    /// text input.
+    fn install_text_area_measure(&mut self, id: LayoutNode, min_rows: Option<u32>, max_rows: Option<u32>) {
+        let text_weak: Weak<RefCell<TextStore>> = Rc::downgrade(&self.text);
+        let skin_frames = self.skin.draws_widget_frames();
+        self.layout.set_measure_fn(
+            id,
+            Rc::new(move |known, _available| {
+                // Lines don't wrap (`mark_text_area`), so the shaped runs
+                // are the hard lines at any width: read them as shaped,
+                // without re-sizing the buffer `sync_text_area_widths`
+                // gave its laid-out width.
+                let (line, content) = text_weak
+                    .upgrade()
+                    .and_then(|text| {
+                        let text = text.borrow();
+                        let buffer = &text.buffers.get(&id)?.buffer;
+                        let content = buffer
+                            .layout_runs()
+                            .map(|run| run.line_top + run.line_height)
+                            .fold(0.0f32, f32::max);
+                        Some((buffer.metrics().line_height, content))
+                    })
+                    .unwrap_or((0.0, 0.0));
+                let v_pad = if skin_frames { crate::widgets::TEXT_INPUT_VPAD } else { 0.0 };
+                let height = runtime_shared::primitives::text_area::resolve_text_area_height(
+                    content, line, v_pad, min_rows, max_rows,
+                );
+                runtime_layout::Size {
+                    width: known.width.unwrap_or(0.0),
+                    height: known.height.unwrap_or(height),
+                }
+            }),
+        );
+    }
+
     fn install_text_measure(&mut self, id: LayoutNode) {
         self.text.borrow_mut().mark_flowed(id);
         let text_weak: Weak<RefCell<TextStore>> = Rc::downgrade(&self.text);
@@ -745,25 +785,20 @@ impl WgpuBackend {
         &mut self,
         initial_value: &str,
         placeholder: Option<&str>,
-        // No-wrap (code) vs. soft-wrap. The wgpu text path doesn't wrap and
-        // its caret tracks the first line (multi-line wrap + caret are pending
-        // the text-shaping work noted below), so `wrap` is accepted and
-        // honored as a follow-up. No `auto_grow`: content-height growth
-        // is intrinsic sizing, which lands with the same shaping work.
+        // No-wrap (code) vs. soft-wrap. The wgpu text path doesn't wrap
+        // and its caret tracks the first line, so `wrap` is accepted and
+        // not yet honoured. The box grows with its hard lines between the
+        // row bounds (`install_text_area_measure`).
         _wrap: bool,
-        // Row bounds (autogrow floor/cap) land with the same multi-line
-        // shaping work `wrap` is waiting on; accepted to match the trait.
-        _min_rows: Option<u32>,
-        _max_rows: Option<u32>,
+        min_rows: Option<u32>,
+        max_rows: Option<u32>,
         on_change: Rc<dyn Fn(String)>,
         _on_key_down: Option<runtime_shared::primitives::key::KeyDownHandler>,
         a11y: &runtime_shared::accessibility::AccessibilityProps,
     ) -> WgpuNode {
-        // MVP: shape identical to TextInput, larger default height.
         // The renderer + host treat NodeKind::TextArea the same as
-        // NodeKind::TextInput but for `text_align`, which its lines
-        // carry; multi-line wrap + caret are pending separate
-        // text-shaping work.
+        // NodeKind::TextInput but for `text_align`, which its lines carry,
+        // and its height, which follows its lines and row bounds.
         let layout = self.layout.new_node();
         let visible = if initial_value.is_empty() {
             placeholder.unwrap_or("")
@@ -776,8 +811,7 @@ impl WgpuBackend {
             text.create(&mut fs, layout, visible, 17.0);
             text.mark_text_area(&mut fs, layout);
         }
-        self.layout
-            .set_intrinsic_size(layout, -1.0, TEXT_AREA_DEFAULT_HEIGHT);
+        self.install_text_area_measure(layout, min_rows, max_rows);
         let node = new_node(
             NodeKind::TextArea {
                 value: initial_value.to_string(),
@@ -3651,6 +3685,38 @@ mod a11y_tests {
             on_change_called.borrow().is_empty(),
             "update_text_area_value must not fire on_change (framework → backend pump only)"
         );
+    }
+
+    /// Regression for #2860: a text area ignored its row bounds and was
+    /// 144 px tall whatever its rows, so a one-row reply box stood far
+    /// taller than on web. It is as tall as its lines between `min_rows`
+    /// and `max_rows` (plus padding), so one row matches a text input.
+    #[test]
+    fn regression_gpu_one_row_text_area_taller_than_web() {
+        let mut b = make_backend();
+        let mut root = b.create_view_impl(&Default::default());
+        let area = |b: &mut WgpuBackend, value: &str, min_rows, max_rows| {
+            b.create_text_area_impl(value, None, true, min_rows, max_rows, Rc::new(|_| {}), None, &AccessibilityProps::default())
+        };
+        let input = b.create_text_input_impl("", None, Rc::new(|_| {}), None, None, false, &AccessibilityProps::default());
+        let one = area(&mut b, "", Some(1), Some(10));
+        let three = area(&mut b, "", Some(3), None);
+        let capped = area(&mut b, "a\nb\nc\nd", Some(1), Some(2));
+        let grown = area(&mut b, "a\nb", Some(1), Some(10));
+        for n in [&input, &one, &three, &capped, &grown] {
+            b.insert_impl(&mut root, n.clone());
+        }
+        let root_layout = root.borrow().layout;
+        b.layout.compute(root_layout, 400.0, 800.0);
+        let h = |n: &WgpuNode| b.layout.frame_of(n.borrow().layout).height;
+        let line = b.text.borrow().buffers[&one.borrow().layout].buffer.metrics().line_height;
+        assert!(line > 0.0);
+        // Within a pixel: layout rounds each edge where it lands.
+        let near = |a: f32, b: f32| (a - b).abs() <= 1.0;
+        assert!(near(h(&one), h(&input)), "one row is a text input's height");
+        assert!(near(h(&three), h(&one) + 2.0 * line), "three rows: two lines more");
+        assert!(near(h(&capped), h(&one) + line), "four lines capped at two rows");
+        assert!(near(h(&grown), h(&one) + line), "two lines grow the box by one");
     }
 
     #[test]
