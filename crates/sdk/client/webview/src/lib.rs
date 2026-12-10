@@ -19,13 +19,15 @@
 //! - **Windows** — Microsoft Edge WebView2 in a child window the backend
 //!   frames; `WebView2Loader.dll` ships beside the `.exe` (declared as a
 //!   Windows runtime file in this crate's manifest). See `windows.rs`.
+//! - **iOS** — `WKWebView`, hosted as a view the backend lays out. The
+//!   WebKit code is shared by the Apple platforms (`apple.rs`); `ios.rs`
+//!   hosts it. `execute_js` is unsupported there, as on Linux and Windows:
+//!   WebKit runs scripts asynchronously.
 //! - **Everywhere else** — [`register`] installs the External-placeholder
 //!   degradation path ([`ExternalOps::create_external`]): the host's
 //!   "not supported" box (a bare `<div>` on SSR), with author style +
-//!   ref fill + `release_external` teardown still flowing. Native
-//!   iOS/Android `WKWebView`/`android.webkit.WebView` renderers are NOT
-//!   implemented — see the crate README/`docs/migrating-to-runtime-v2.md`
-//!   for the seam a native leg would fill.
+//!   ref fill + `release_external` teardown still flowing. Android's
+//!   `android.webkit.WebView` renderer is NOT implemented.
 //!
 //! # Usage
 //!
@@ -74,6 +76,15 @@ mod linux;
 // Windows: Microsoft Edge WebView2 in a child window (see `windows.rs`).
 #[cfg(all(target_os = "windows", not(target_arch = "wasm32")))]
 mod windows;
+// Apple: the `WKWebView` the Apple platforms share, and iOS's hosting of it.
+#[cfg(target_os = "ios")]
+mod apple;
+#[cfg(target_os = "ios")]
+mod ios;
+// What the native leaves share that names no platform (how a source is
+// shown, how a message reaches page script). Built for the host's tests.
+#[cfg(any(target_os = "ios", test))]
+mod script;
 
 use std::any::Any;
 use std::cell::RefCell;
@@ -257,7 +268,9 @@ impl WebViewOps for UnsupportedOps {}
 static OPS: &dyn WebViewOps = web_leg::OPS;
 #[cfg(all(target_os = "windows", not(target_arch = "wasm32")))]
 static OPS: &dyn WebViewOps = crate::windows::OPS;
-#[cfg(not(any(target_arch = "wasm32", target_os = "windows")))]
+#[cfg(target_os = "ios")]
+static OPS: &dyn WebViewOps = crate::ios::OPS;
+#[cfg(not(any(target_arch = "wasm32", target_os = "windows", target_os = "ios")))]
 static OPS: &dyn WebViewOps = &UnsupportedOps;
 
 // ============================================================================
@@ -432,6 +445,20 @@ fn mount_webview_windows(
     node
 }
 
+/// iOS mount handler — `Registry<IosBackend>`-concrete. A real embedded
+/// browser via `WKWebView`, laid out as a view.
+#[cfg(target_os = "ios")]
+fn mount_webview_ios(
+    cx: &mut MountCx<'_, backend_ios::IosBackend>,
+    prim: &Rc<WebViewPrim>,
+    _children: Vec<Element>,
+) -> backend_ios::IosNode {
+    let backend = cx.backend().clone();
+    let node = crate::ios::build(&prim.props, &backend);
+    finish_mount(&backend, &node, prim);
+    node
+}
+
 /// Linux (GTK4) mount handler — `Registry<LinuxBackend>`-concrete. A real
 /// embedded browser via WebKitGTK 6 (`webkit6::WebView`).
 #[cfg(all(target_os = "linux", feature = "linux-webkit", not(target_arch = "wasm32")))]
@@ -483,6 +510,14 @@ where
         let any: &mut dyn Any = registry;
         if let Some(reg) = any.downcast_mut::<Registry<backend_windows::WindowsBackend>>() {
             reg.register::<WebViewPrim, _>(mount_webview_windows);
+            return;
+        }
+    }
+    #[cfg(target_os = "ios")]
+    {
+        let any: &mut dyn Any = registry;
+        if let Some(reg) = any.downcast_mut::<Registry<backend_ios::IosBackend>>() {
+            reg.register::<WebViewPrim, _>(mount_webview_ios);
             return;
         }
     }

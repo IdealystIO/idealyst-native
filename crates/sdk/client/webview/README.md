@@ -57,19 +57,17 @@ The *mechanism* differs per platform:
 | Target | Mechanism |
 | --- | --- |
 | Web (wasm32) | `<iframe>` (web-glue); callbacks are DOM `load` / `error` / `message` listeners, detached at unmount |
-| iOS | `WKWebView` via raw `msg_send`; callbacks via a `WKNavigationDelegate` + `WKScriptMessageHandler` shim |
-| Android | `android.webkit.WebView`; `loadUrl` navigation |
+| iOS | `WKWebView` (`apple.rs`, hosted by `ios.rs` as a view the backend lays out); `on_load` / `on_error` from its navigation delegate (a superseded navigation is not an error), `window.postMessage` routed to a `WKScriptMessageHandler` by a document-start shim, `post_message` replayed as a `message` event; `execute_js` → error (async-only API) |
 | Linux (`linux-webkit` feature) | WebKitGTK 6 (`webkit6::WebView`) |
 | Windows | Microsoft Edge WebView2 in a child window the backend frames; `window.postMessage` routed to `chrome.webview` by an injected shim, `post_message` replayed as a `message` event; `execute_js` → error (async-only API). Needs the WebView2 runtime (in Windows 10/11) and `WebView2Loader.dll` beside the `.exe` — `idealyst build/run --windows` copies it (declared under `[package.metadata.idealyst.windows] runtime-files`); without it the app still starts and the webview reports `on_error` |
-| Other (macOS, wgpu desktop, terminal, …) | the framework's `External` "not supported" placeholder |
+| Other (Android, macOS, wgpu desktop, terminal, …) | the framework's `External` "not supported" placeholder |
 
 ### Backend caveats
 
-- **Android callbacks** (`on_load` / `on_error` / `on_message`) are a
-  no-op in v1 — they need a `WebViewClient` subclass and a
-  `@JavascriptInterface` bridge, which would ship as Kotlin shims from
-  this crate via `[package.metadata.idealyst.android].runtime_kotlin`.
-  Navigation itself works.
+- **Android** has no leaf yet: a `WebView` renders the placeholder. One
+  needs a `WebViewClient` subclass and a `@JavascriptInterface` bridge,
+  which would ship as Kotlin shims from this crate via
+  `[package.metadata.idealyst.android].runtime_kotlin`.
 - **`execute_js`** returns `Err` on backends that can't do synchronous
   JS eval, and on cross-origin content.
 - **`on_error`** on web only covers the iframe's own `error` event;
@@ -127,10 +125,6 @@ verification note above). Tick each item as you exercise it.
   the page; reactive `url` re-navigates; `on_load`/`on_message` fire via the
   `WKNavigationDelegate` + `WKScriptMessageHandler` shim; `reload()`/`post_message`
   drive the native view.
-- [ ] **Android** — ⚠️ not yet device-confirmed. `android.webkit.WebView` loads the
-  URL via `loadUrl` and renders; reactive `url` re-navigates. Confirm the v1 caveat:
-  `on_load`/`on_error`/`on_message` callbacks are a **no-op** (verify navigation
-  still works and nothing crashes).
 - [x] **Windows** — `tests/windows_webview.rs` (a host window framed by layout; a missing loader reaches `on_error`) on a Windows 11 VM, and by hand in `examples/sdk-gallery`: example.com loads (`on_load`), the inline page's `postMessage` reaches `on_message`, `post_message` reaches the page, `reload` works.
-- [ ] **macOS / other** — no handler registered; verify the framework's `External`
+- [ ] **Android, macOS / other** — no handler registered; verify the framework's `External`
   "not supported" placeholder renders cleanly (no layout artifact or crash).

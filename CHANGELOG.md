@@ -1710,6 +1710,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`WebView` on iOS** (`webview` minor). The `webview` SDK mounts a `WKWebView` on iOS where it
+  showed the "not supported" placeholder (#993). A `url` loads the page; markup in `url` is shown
+  as a document; `on_load`, `on_error` and `on_message` fire; `post_message` reaches the page as a
+  `message` event on `window`, and the page's `window.postMessage(text)` reaches `on_message`, as
+  on web; `reload` reloads a page, or shows the markup again. `execute_js` returns its
+  unsupported error on iOS: WebKit only runs scripts asynchronously. The WebKit code is shared in
+  `src/apple.rs`, so a macOS leaf hosts the same view. Android still shows the placeholder.
+
 - **A rich text editor can carry an accessible name** (`rich-text` minor, `host-mock` patch).
   `rich_text_editor(value, on_change).a11y_label("Notes")` names the editor for screen readers
   and robot lookups: `aria-label` on web, the text view's accessibility label on iOS, Android,
