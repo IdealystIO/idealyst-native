@@ -231,6 +231,16 @@ subject?
   If the plan must republish a skipped crate (a dependency of it goes major),
   it fails rather than leave it on the old major. Name the skip in the
   release commit; it ends once the other clone pushes.
+  **A skip is decided fresh every release, never carried over.** Run `plan`
+  without it first; add it only if that plan dies on the missing commit. A
+  skipped crate's new API never ships, so a dependent that calls it compiles
+  in this workspace and fails for every consumer. On 2026-12-10 web-glue was
+  skipped three releases running after its commit had arrived, and
+  backend-web 15.2.0 shipped calling `History::set_scroll_restoration`, which
+  only the unpublished web-glue had: every web app's wasm build broke (#2893).
+  For a release that touches a crate the skipped one depends on, also build
+  the dependent from the registry in a scratch crate (`cargo check --target
+  wasm32-unknown-unknown` for the web stack) before calling it done.
 - **`--force <CRATE>`** releases a crate at a patch bump although its directory
   is unchanged. Reach for it only when the *published manifest* is wrong and
   the source is right — an under-declared internal requirement is the case it
