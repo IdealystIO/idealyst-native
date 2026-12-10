@@ -307,6 +307,11 @@ impl LayoutGlyph {
 #[derive(Clone, Debug, Default)]
 struct Line {
     para: usize,
+    /// The text the line holds, as byte offsets into the whole buffer.
+    /// A paragraph's lines tile it: each starts where the one before
+    /// ended, and the last ends before the paragraph's line break.
+    start: usize,
+    end: usize,
     glyphs: Vec<LayoutGlyph>,
     w: f32,
     top: f32,
@@ -532,9 +537,23 @@ impl Buffer {
         self.lines.clear();
         let mut top = 0.0;
         for (pi, para) in self.paragraphs.iter().enumerate() {
-            for range in break_lines(para, self.width, self.wrap) {
+            let ranges = break_lines(para, self.width, self.wrap);
+            let count = ranges.len();
+            let mut line_start = para.range.start;
+            for (li, range) in ranges.into_iter().enumerate() {
+                let line_end = if li + 1 == count {
+                    para.range.end
+                } else {
+                    // The next line starts at its first cluster.
+                    para.glyphs
+                        .get(range.end)
+                        .map_or(para.range.end, |g| para.range.start + g.start)
+                };
                 let mut line = place_line(para, range.clone(), &self.spans, self.metrics);
                 line.para = pi;
+                line.start = line_start;
+                line.end = line_end;
+                line_start = line_end;
                 line.top = top;
                 top += line.height;
                 line.y += line.top;
@@ -1036,10 +1055,184 @@ fn place_line(para: &Paragraph, range: Range<usize>, spans: &[Span], metrics: Me
     let height = span_line_height.unwrap_or(metrics.line_height);
     Line {
         para: 0,
+        start: 0,
+        end: 0,
         glyphs: placed,
         w: x - hanging,
         top: 0.0,
         y: (height - (ascent + descent)) / 2.0 + ascent,
         height,
+    }
+}
+
+/// Where a caret stands in a [`Buffer`]: its x on its line, and the
+/// line's top and height, px from the buffer's top-left before any
+/// offset the caller draws the buffer at.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CaretPos {
+    pub x: f32,
+    pub top: f32,
+    pub height: f32,
+    /// The line, as [`LayoutRun::line_i`] numbers them.
+    pub line: usize,
+}
+
+/// How wide a selected line break draws, in ems: about a space, as a
+/// browser shows the break inside a selection.
+const LINE_BREAK_SELECTION_EM: f32 = 0.3;
+
+/// Caret and selection geometry, for text editing. Indices are byte
+/// offsets into [`Buffer::text`] at character boundaries.
+impl Buffer {
+    /// How many lines the text is laid out on.
+    pub fn line_count(&self) -> usize {
+        self.lines.len()
+    }
+
+    /// The text line `line` holds, as byte offsets into the buffer. A
+    /// paragraph's last line ends before its line break.
+    pub fn line_range(&self, line: usize) -> Range<usize> {
+        self.lines.get(line).map_or(0..0, |l| l.start..l.end)
+    }
+
+    /// The line a caret at `index` stands on. At a soft wrap, where one
+    /// line ends and the next starts at the same index, it is the next
+    /// line, as browsers place it.
+    pub fn line_at(&self, index: usize) -> usize {
+        self.lines
+            .iter()
+            .rposition(|l| l.start <= index)
+            .unwrap_or(0)
+    }
+
+    /// Where a caret at `index` is drawn.
+    pub fn caret_at(&self, index: usize) -> CaretPos {
+        if self.lines.is_empty() {
+            return CaretPos { x: 0.0, top: 0.0, height: self.metrics.line_height, line: 0 };
+        }
+        let line = self.line_at(index);
+        let l = &self.lines[line];
+        CaretPos { x: self.caret_x(l, index.clamp(l.start, l.end)), top: l.top, height: l.height, line }
+    }
+
+    /// The caret index nearest `(x, y)`: the line under `y` (the first or
+    /// last line beyond the text), then the nearest cluster edge on it.
+    pub fn hit(&self, x: f32, y: f32) -> usize {
+        if self.lines.is_empty() {
+            return 0;
+        }
+        let line = self
+            .lines
+            .iter()
+            .position(|l| y < l.top + l.height)
+            .unwrap_or(self.lines.len() - 1);
+        self.hit_line(line, x)
+    }
+
+    /// The caret index on `line` nearest `x`: what moving the caret up or
+    /// down a line lands on.
+    pub fn hit_line(&self, line: usize, x: f32) -> usize {
+        let Some(l) = self.lines.get(line) else {
+            return self.text.len();
+        };
+        let base = self.paragraphs[l.para].range.start;
+        let mut best = (f32::INFINITY, l.start);
+        for g in &l.glyphs {
+            let (left, right) = if g.level % 2 == 1 {
+                (base + g.end, base + g.start)
+            } else {
+                (base + g.start, base + g.end)
+            };
+            for (edge, index) in [(g.x, left), (g.x + g.w, right)] {
+                let d = (x - edge).abs();
+                if d < best.0 {
+                    best = (d, index);
+                }
+            }
+        }
+        // A soft-wrapped line's end is the next line's start, where the
+        // caret would draw on the next line: stop before the trailing
+        // cluster (the space the line broke after) instead.
+        let soft_wrapped = self.lines.get(line + 1).is_some_and(|n| n.para == l.para);
+        if soft_wrapped && best.1 >= l.end {
+            let last = l.glyphs.iter().map(|g| base + g.start).max().unwrap_or(l.start);
+            return last.max(l.start);
+        }
+        best.1.clamp(l.start, l.end)
+    }
+
+    /// The rectangles `range` covers, one per contiguous run on each
+    /// line, as `[x, top, width, height]`. A selected line break draws
+    /// as a narrow box at the end of its line, so a selection across
+    /// an empty line still shows.
+    pub fn selection_rects(&self, range: Range<usize>) -> Vec<[f32; 4]> {
+        let mut out = Vec::new();
+        if range.start >= range.end {
+            return out;
+        }
+        for (i, l) in self.lines.iter().enumerate() {
+            if l.start > range.end || l.end < range.start {
+                continue;
+            }
+            let base = self.paragraphs[l.para].range.start;
+            let mut spans: Vec<(f32, f32)> = l
+                .glyphs
+                .iter()
+                .filter(|g| base + g.start < range.end && base + g.end > range.start)
+                .map(|g| (g.x, g.x + g.w))
+                .collect();
+            spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut merged: Vec<(f32, f32)> = Vec::new();
+            for (a, b) in spans {
+                match merged.last_mut() {
+                    Some(m) if a <= m.1 + 0.5 => m.1 = m.1.max(b),
+                    _ => merged.push((a, b)),
+                }
+            }
+            // The line break after a paragraph's last line is selected
+            // when the range runs past it into the next paragraph.
+            let ends_para = self.lines.get(i + 1).is_none_or(|n| n.para != l.para);
+            let has_break = i + 1 < self.lines.len();
+            if ends_para && has_break && range.start <= l.end && range.end > l.end {
+                let x = self.caret_x(l, l.end);
+                merged.push((x, x + self.metrics.font_size * LINE_BREAK_SELECTION_EM));
+            }
+            out.extend(merged.into_iter().map(|(a, b)| [a, l.top, b - a, l.height]));
+        }
+        out
+    }
+
+    /// `index`'s x on line `l` (`index` within the line).
+    fn caret_x(&self, l: &Line, index: usize) -> f32 {
+        let base = self.paragraphs[l.para].range.start;
+        let Some(last) = l.glyphs.iter().max_by_key(|g| g.start) else {
+            return self.empty_line_x(l);
+        };
+        let local = index.saturating_sub(base);
+        // The cluster holding `index`: its leading edge, or a share of the
+        // way across for an index inside a ligature.
+        if let Some(g) = l.glyphs.iter().find(|g| g.start <= local && local < g.end) {
+            let frac = (local - g.start) as f32 / (g.end - g.start) as f32;
+            return if g.level % 2 == 1 { g.x + g.w * (1.0 - frac) } else { g.x + g.w * frac };
+        }
+        // Past the line's last cluster: its trailing edge.
+        if last.level % 2 == 1 {
+            last.x
+        } else {
+            last.x + last.w
+        }
+    }
+
+    /// Where a caret on a line with no glyphs stands: at the line's start
+    /// edge for its alignment.
+    fn empty_line_x(&self, l: &Line) -> f32 {
+        let max_w = self.lines.iter().fold(0.0f32, |m, l| m.max(l.w));
+        let room = self.width.unwrap_or(max_w);
+        let rtl = self.paragraphs[l.para].rtl;
+        match (self.align, rtl) {
+            (Some(Align::Center), _) => room / 2.0,
+            (Some(Align::Right), _) | (Some(Align::End), false) | (None | Some(Align::Justified), true) => room,
+            _ => 0.0,
+        }
     }
 }

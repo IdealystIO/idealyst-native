@@ -182,3 +182,84 @@ fn regression_overflowing_line_stays_at_its_start() {
         );
     }
 }
+
+// Caret and selection geometry: what text editing places its caret and
+// highlight with.
+
+#[test]
+fn caret_walks_left_to_right_and_hit_finds_it_again() {
+    let mut fs = inter();
+    let b = buffer(&mut fs, "Hello world", 16.0);
+    let xs: Vec<f32> = (0..=11).map(|i| b.caret_at(i).x).collect();
+    assert_eq!(xs[0], 0.0, "the start sits at the line's left edge");
+    assert!(xs.windows(2).all(|w| w[1] > w[0]), "each character moves the caret right: {xs:?}");
+    let w = b.layout_runs().next().unwrap().line_w;
+    assert!((xs[11] - w).abs() < 0.01, "the end sits at the line's width");
+    for (i, x) in xs.iter().enumerate() {
+        assert_eq!(b.hit(*x + 0.2, 5.0), i, "a point just past caret {i} hits it back");
+    }
+    assert_eq!(b.hit(-50.0, 5.0), 0, "left of the line is its start");
+    assert_eq!(b.hit(w + 50.0, 5.0), 11, "right of the line is its end");
+}
+
+#[test]
+fn caret_lines_follow_line_breaks() {
+    let mut fs = inter();
+    let b = buffer(&mut fs, "ab\n\ncd", 16.0);
+    assert_eq!(b.line_count(), 3);
+    assert_eq!(b.line_range(0), 0..2);
+    assert_eq!(b.line_range(1), 3..3, "the empty middle paragraph");
+    assert_eq!(b.line_range(2), 4..6);
+    assert_eq!(b.caret_at(2).line, 0, "before the break is the first line's end");
+    assert_eq!(b.caret_at(3).line, 1);
+    assert_eq!(b.caret_at(3).x, 0.0, "an empty line's caret sits at its start");
+    let third = b.caret_at(4);
+    assert_eq!(third.line, 2);
+    assert!(third.top > b.caret_at(3).top, "each line sits below the one before");
+    assert_eq!(b.hit(0.0, third.top + 1.0), 4, "a point on the third line lands on it");
+    assert_eq!(b.hit(0.0, 10_000.0), 4, "below the text is the last line");
+}
+
+#[test]
+fn a_soft_wrap_puts_the_shared_index_on_the_next_line() {
+    let mut fs = inter();
+    let mut b = buffer(&mut fs, "Hello wide world", 16.0);
+    let w = b.layout_runs().next().unwrap().line_w;
+    b.set_size(&mut fs, Some(w * 0.75), None);
+    assert_eq!(b.line_count(), 2);
+    let second = b.line_range(1);
+    assert_eq!(b.line_range(0).end, second.start, "wrapped lines tile their paragraph");
+    assert_eq!(b.caret_at(second.start).line, 1);
+    assert_eq!(b.caret_at(second.start).x, 0.0);
+    // Clicking past the first line's end stays on it, before the space
+    // it broke after.
+    let end = b.hit_line(0, 10_000.0);
+    assert!(end < second.start, "{end} stays on line 0");
+    assert_eq!(b.caret_at(end).line, 0);
+}
+
+#[test]
+fn selection_rects_cover_the_selected_glyphs_per_line() {
+    let mut fs = inter();
+    let b = buffer(&mut fs, "Hello\nworld", 16.0);
+    let one = b.selection_rects(1..4);
+    assert_eq!(one.len(), 1);
+    let [x, top, w, h] = one[0];
+    assert!((x - b.caret_at(1).x).abs() < 0.01 && (x + w - b.caret_at(4).x).abs() < 0.01);
+    assert_eq!((top, h), (0.0, b.caret_at(1).height));
+    let both = b.selection_rects(3..8);
+    assert_eq!(both.len(), 3, "the tail of line 1, its line break, the head of line 2: {both:?}");
+    assert!(both[2][1] > both[0][1], "the last rect is on the second line");
+    assert!(b.selection_rects(2..2).is_empty(), "a caret selects nothing");
+}
+
+#[test]
+fn a_selected_empty_line_still_shows() {
+    let mut fs = inter();
+    let b = buffer(&mut fs, "a\n\nb", 16.0);
+    let rects = b.selection_rects(0..4);
+    assert!(
+        rects.iter().any(|r| r[1] == b.caret_at(2).top && r[2] > 0.0),
+        "the empty line's break draws: {rects:?}"
+    );
+}

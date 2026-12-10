@@ -14,7 +14,7 @@ mod raster;
 
 pub use font::{prefers_emoji_font, FaceData, Font, FontKey, FontSystem};
 pub use layout::{
-    subpixel_bin, Align, Attrs, Buffer, Color, GlyphKey, LayoutGlyph, LayoutRun, Metrics,
+    subpixel_bin, Align, Attrs, Buffer, CaretPos, Color, GlyphKey, LayoutGlyph, LayoutRun, Metrics,
     PhysicalGlyph, Wrap,
 };
 pub use raster::{render_glyph, Content, GlyphImage};
