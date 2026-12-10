@@ -300,6 +300,88 @@ fn only_a_content_page_mounts_a_page_scroller() {
     }
 }
 
+/// The opacity of each header rule as it is styled: the 1 px, absolutely
+/// placed strip a scrolling page lays along its header block's foot.
+fn rule_line(h: &Harness) {
+    h.set_style_line(|node, rules| {
+        let one_px = matches!(rules.height, Some(runtime_core::Tokenized::Literal(runtime_core::Length::Px(px))) if px == 1.0);
+        if one_px && rules.position == Some(runtime_core::Position::Absolute) {
+            let opacity = rules.opacity.as_ref().map(|o| o.resolve());
+            format!("header_rule n{node} opacity={opacity:?}")
+        } else {
+            format!("apply_style n{node}")
+        }
+    });
+}
+
+/// CrewForge #436: a Content page's header and the content scrolling
+/// under it ran together; a Table page has its head row's rule. The rule
+/// shows only once the page has left the top, and the screen's own
+/// `on_scroll` still hears every offset.
+#[test]
+fn regression_436_a_content_page_rules_its_header_only_while_scrolled() {
+    host_mock::pump::install_scheduler();
+    let h = Harness::new();
+    rule_line(&h);
+    let heard = Rc::new(Cell::new(0.0_f32));
+    let tree = h.world.enter(|| {
+        install_idea_theme(light_theme());
+        viewport_size().set(ViewportSize::new(PHONE, 800.0));
+        let heard = heard.clone();
+        ui! {
+            Page(
+                header = ui! { PageHeader(title = "Shift".to_string()) },
+                body = ui! { Typography(content = "BODY".to_string()) },
+                on_scroll = Some(Rc::new(move |_x: f32, y: f32| heard.set(y)) as Rc<dyn Fn(f32, f32)>),
+            )
+        }
+    });
+    h.flush();
+    let _realized = h.mount(tree);
+    h.flush();
+    let rule = |log: &str| log.lines().filter(|l| l.starts_with("header_rule")).last().map(str::to_string);
+    let top = h.take_log().join("\n");
+    assert!(rule(&top).is_some_and(|l| l.ends_with("opacity=Some(0.0)")), "no rule at the top:\n{top}");
+
+    let scroll = h.scroll_handler(0).expect("a Content page listens to its scroller");
+    scroll(0.0, 24.0);
+    h.flush();
+    let down = h.take_log().join("\n");
+    assert!(rule(&down).is_some_and(|l| l.ends_with("opacity=Some(1.0)")), "the rule shows once scrolled:\n{down}");
+    assert_eq!(heard.get(), 24.0, "the screen's on_scroll still hears the offset");
+
+    scroll(0.0, 48.0);
+    h.flush();
+    let further = h.take_log().join("\n");
+    assert!(rule(&further).is_none(), "scrolling on does not restyle the rule:\n{further}");
+
+    scroll(0.0, -12.0);
+    h.flush();
+    let bounce = h.take_log().join("\n");
+    assert!(rule(&bounce).is_some_and(|l| l.ends_with("opacity=Some(0.0)")), "a bounce above the top is the top:\n{bounce}");
+}
+
+/// The rule is a Content page's: a bounded page has no page scroller,
+/// and its table draws its own head rule.
+#[test]
+fn a_bounded_page_draws_no_header_rule() {
+    for variant in [PageVariant::Table, PageVariant::Blank] {
+        host_mock::pump::install_scheduler();
+        let h = Harness::new();
+        rule_line(&h);
+        let tree = h.world.enter(|| {
+            install_idea_theme(light_theme());
+            viewport_size().set(ViewportSize::new(DESKTOP, 800.0));
+            page(variant)
+        });
+        h.flush();
+        let _realized = h.mount(tree);
+        h.flush();
+        let log = h.take_log().join("\n");
+        assert!(!log.contains("header_rule"), "{variant:?}:\n{log}");
+    }
+}
+
 #[test]
 fn a_page_draws_its_header_toolbar_body_and_overlays() {
     let m = mount_at(DESKTOP, || {
@@ -1759,10 +1841,11 @@ fn a_pinned_pane_and_its_page_hand_out_their_scrollers() {
     assert_ne!(node(&moved[0]), node(&moved[1]), "the pane's handle moves the pane, not the page: {moved:?}");
 }
 
-/// No `on_scroll`, no handler: a scroller without one stays silent
-/// rather than carrying a no-op.
+/// No `on_scroll`, no handler: a pane's scroller without one stays
+/// silent rather than carrying a no-op. A Content page's own scroller
+/// always listens: its header rule follows the offset.
 #[test]
-fn a_page_or_pane_without_on_scroll_installs_no_handler() {
+fn a_pane_without_on_scroll_installs_no_handler() {
     let m = mount_at(DESKTOP, || {
         let frame = PageFrame::new();
         ui! {
@@ -1774,7 +1857,8 @@ fn a_page_or_pane_without_on_scroll_installs_no_handler() {
         }
     });
     assert_eq!(m.h.scroll_view_count(), 2);
-    assert!(m.h.scroll_handler(0).is_none() && m.h.scroll_handler(1).is_none());
+    assert!(m.h.scroll_handler(0).is_some(), "the page's scroller drives its header rule");
+    assert!(m.h.scroll_handler(1).is_none());
 }
 
 /// The same reach for a split's self-scrolling region, in every mode:

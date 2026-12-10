@@ -135,7 +135,9 @@ so a navigator's push carries the header with the screen.
 ## A Content page
 
 The page scrolls as one column under a pinned header. The body is a
-`Stack` of `Section`s, `lg` apart.
+`Stack` of `Section`s, `lg` apart. Once the body has scrolled, a soft rule
+fades in along the header's foot (the rule a table's head row draws), and
+fades out back at the top; the page draws it, so there is nothing to wire.
 
 ```rust
 use idea_ui_layout::{Action, FieldGrid, FieldGridRow, LabelValue, Page, PageHeader, Section, SidebarToggle, StatGrid};

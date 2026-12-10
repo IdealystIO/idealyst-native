@@ -11,6 +11,14 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **A Content page rules its header once the body has scrolled** (`idea-ui-layout` minor).
+  Content scrolled under a `Content` page's header with no edge between them. While the page
+  scroller is off the top, a 1 px rule in `color.border` (a table head row's) now fades in along
+  the foot of the header block (header and toolbar) over 250 ms, and fades out back at the
+  top. A body that fits never shows it, nor does an overscroll bounce; it lies over the
+  block's last pixel, so nothing shifts. `Table` and `Blank` pages are unchanged. Upgrading:
+  drop a screen's own scrolled-header border.
+
 - **The kit's way back is a back arrow at phone width on every platform** (`idea-ui-layout`
   minor). `HeaderWayBack` with `WayBack::Auto` drew the trail on the web and the desktop at
   every width, folded into "…" on a phone, so going back took two presses (open the sheet,

@@ -220,6 +220,12 @@ column; its blocks (`FieldGrid`, `LabelValue`, `StatGrid`) do their own
 stacking. A table inside it is a section: it grows to its rows and has
 no scroller of its own.
 
+Once the body has scrolled, a rule fades in along the header block's
+foot, the one a table's head row draws (`color.border`, 1 px, 250 ms),
+so the header and the content passing under it do not run together. At
+the top it fades out; a body that fits never shows it. The page draws it
+from its own scroller; a screen wires nothing.
+
 ### page-table
 **A Table page is a table that is the page: its toolbar is pinned and
 only its rows scroll.**

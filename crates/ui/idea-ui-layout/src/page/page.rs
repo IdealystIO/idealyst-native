@@ -5,8 +5,8 @@ use std::rc::Rc;
 
 use runtime_core::Tokens as _;
 use runtime_core::{
-    component, stylesheet, ui, ChildList, Element, FlexDirection, IdealystSchema, Length, Position, Ref,
-    SafeAreaSides, ViewHandle,
+    component, derived, signal, stylesheet, ui, ChildList, Element, FlexDirection, IdealystSchema, Length,
+    PointerEvents, Position, Ref, SafeAreaSides, ViewHandle,
 };
 
 use super::{watch_height, PageFrame};
@@ -25,7 +25,11 @@ use crate::LayoutTheme;
 pub enum PageVariant {
     /// Rule `page-content`. The body scrolls as one column under the
     /// header, in the page gutter. What a screen is unless it is one of
-    /// the others: a record's detail, a form, a settings section.
+    /// the others: a record's detail, a form, a settings section. Once
+    /// the body has scrolled, a rule fades in along the header block's
+    /// foot, as a table's head row draws one, so the header and the
+    /// content passing under it do not run together; back at the top it
+    /// fades out. A body that fits never scrolls, so never shows it.
     #[default]
     Content,
     /// Rule `page-table`. No page scroller: the body is bounded to what
@@ -148,9 +152,10 @@ pub fn Page(props: PageProps) -> Element {
     }
 }
 
-/// The header block: the header, then the toolbar's seat. Its height is
-/// what a pinned pane rests under.
-fn header_block(header: Element, toolbar: Option<Element>, bind: Ref<ViewHandle>) -> Element {
+/// The header block: the header, then the toolbar's seat, and on a
+/// scrolling page the rule along its foot. Its height is what a pinned
+/// pane rests under.
+fn header_block(header: Element, toolbar: Option<Element>, rule: Option<Element>, bind: Ref<ViewHandle>) -> Element {
     ui! {
         view(
             style = PageHeaderBlock(),
@@ -160,6 +165,9 @@ fn header_block(header: Element, toolbar: Option<Element>, bind: Ref<ViewHandle>
             header
             if let Some(toolbar) = toolbar {
                 view(style = PageToolbarSeat()) { toolbar }
+            }
+            if let Some(rule) = rule {
+                rule
             }
         }
     }
@@ -183,7 +191,7 @@ fn bounded_page(
     watch_height(header_ref, frame.header_height);
     watch_height(port_ref, frame.port_height);
     let kind = gutter_kind(variant);
-    let head = header_block(header, toolbar, header_ref);
+    let head = header_block(header, toolbar, None, header_ref);
     ui! {
         view(style = PageColumn(), bind = port_ref) {
             head
@@ -210,7 +218,17 @@ fn scrolling_page(
     let port_ref: Ref<ViewHandle> = Ref::new();
     watch_height(header_ref, frame.header_height);
     watch_height(port_ref, frame.port_height);
-    let head = header_block(header, toolbar, header_ref);
+    // Whether the body has left the top: the rule's one input. Written
+    // on every scroll event, but a signal set to the value it holds
+    // notifies nothing, so the rule restyles only as it flips. An
+    // overscroll bounce above the top (y < 0) is still the top.
+    let scrolled = signal(false);
+    let rule = ui! {
+        view(style = PageHeaderRule().at(derived(move || {
+            if scrolled.get() { PageHeaderRuleAt::Scrolled } else { PageHeaderRuleAt::Top }
+        }))) {}
+    };
+    let head = header_block(header, toolbar, Some(rule), header_ref);
     let content = ui! {
         view(style = PageScrollBody(), safe_area = SafeAreaSides::BOTTOM | SafeAreaSides::HORIZONTAL) {
             view(style = PageGutter().kind(PageGutterKind::Content).edge(edge)) { body }
@@ -230,33 +248,24 @@ fn scrolling_page(
     //
     // `always_bounce = false` drops the spring for content that fits and
     // keeps it for content that overflows.
-    let scroller = match on_scroll {
-        Some(on_scroll) => ui! {
-            scroll_view(
-                style = PageScroll(),
-                bind = frame.scroller,
-                safe_area = SafeAreaSides::NONE,
-                always_bounce = false,
-                on_scroll = move |x, y| on_scroll(x, y),
-            ) {
-                content
-            }
-        },
-        None => ui! {
-            scroll_view(
-                style = PageScroll(),
-                bind = frame.scroller,
-                safe_area = SafeAreaSides::NONE,
-                always_bounce = false,
-            ) {
-                content
-            }
-        },
+    let report = move |x: f32, y: f32| {
+        scrolled.set(y > 0.0);
+        if let Some(on_scroll) = &on_scroll {
+            on_scroll(x, y);
+        }
     };
     ui! {
         view(style = PageColumn(), bind = port_ref) {
             head
-            scroller
+            scroll_view(
+                style = PageScroll(),
+                bind = frame.scroller,
+                safe_area = SafeAreaSides::NONE,
+                always_bounce = false,
+                on_scroll = report,
+            ) {
+                content
+            }
         }
     }
 }
@@ -298,6 +307,33 @@ stylesheet! {
             z_index: 10,
             background: t.color.surface(),
         }
+    }
+}
+
+stylesheet! {
+    // The rule along the header block's foot on a scrolling page: the
+    // table head row's rule (`color.border`, 1 px) and its 250 ms
+    // fade, so a Content page and a Table page meet the header alike.
+    // Laid over the block's last pixel rather than added under it, so
+    // the block's height, and the body under it, never move as it
+    // shows; deaf, so it takes no press from the toolbar.
+    PageHeaderRule<idea_ui::IdeaThemeRef> {
+        base(t) {
+            position: Position::Absolute,
+            left: Length::Px(0.0),
+            right: Length::Px(0.0),
+            bottom: Length::Px(0.0),
+            height: Length::Px(1.0),
+            background: t.color.border(),
+            pointer_events: PointerEvents::None,
+            opacity: 0.0,
+        }
+        variant at {
+            #[default]
+            top(_t) {}
+            scrolled(_t) { opacity: 1.0 }
+        }
+        transitions { opacity: 250ms EaseInOut }
     }
 }
 
