@@ -18,7 +18,7 @@ is idea-ui's components and the `idea-ui-layout` kit (`AppFrame`,
 `Page`, `PageHeader`, `SplitView`, `Flow`, the blocks and the adaptive
 overlays), with their real props. A screen built that way stays inside
 the theme by construction: tokens, `idea-theme`, the app's own restyles,
-and nothing styled one-off. Raw primitives and custom components are
+and no style value that isn't a token. Raw primitives and custom components are
 still there for something very custom, behind an escape hatch that
 keeps them on the theme too (§2.2). That makes the model good for fast
 prototypes that already look like the product, and it keeps agents in a
@@ -63,7 +63,7 @@ exists.
 | children pushed into a `Vec<Element>` outside `ui!`, unkeyed reactive `for` | §9.3, §9.4 | children are tree nodes; a `for` over state needs a `key` to validate |
 | an `Option` handler wired to a no-op closure | §9.6 | an unset handler prop is absent from the generated call |
 | `Signal<T>` prop where `ReadSignal<T>` is enough; a two-way prop given a plain value | §9.6a | bindings are checked against the prop's capability |
-| hex colours and px gaps in screens, a per-instance `styles = …` override, a `Color` token on a `Length` prop | "tokens only" and `theme-owns-look` are prose | the model has no raw style values and no per-instance restyles; token refs are typed |
+| hex colours and px gaps in screens, a one-off `styles = …` override with literal values, a `Color` token on a `Length` prop | "tokens only" and `theme-owns-look` are prose | the model has no raw style values; a one-instance restyle takes tokens only; token refs are typed |
 | breakpoint read once at build time, so the phone layout sticks | `.get()` outside a reactive closure | the kit layouts own their breakpoints; a responsive value is a node kind with a reactive spelling |
 | a data screen with no loading, empty or error state | the `states` skill is prose | a collection bound to a `resource` goes through `ListStates`, or the check warns |
 
@@ -214,7 +214,10 @@ The parts:
 - **Handlers.** Either a short list of closed **actions** (`set`,
   `toggle`, `navigate`, `toast`, and in phase 2 `call` for a `#[server]`
   function) or a slot. The action list is what lets a no-code builder
-  wire simple behaviour later; anything more is a slot.
+  wire simple behaviour later; anything more is a slot. This closed set
+  is a first pass. A builder will need a fuller low-code action system
+  (sequences, conditions, results of a call feeding state), designed as
+  its own piece of work on top of the same handler entries.
 - **Slots** are the boundary with hand-written Rust. A slot has a name
   and a type the generator derives from where it is used (`Fn()` for a
   handler, `Option<String>` for `name_error`, `Element` for a `code`
@@ -227,7 +230,7 @@ the first tier alone.
 
 | Tier | What | In the default palette | Styling input |
 |---|---|---|---|
-| `kit` | idea-ui components and `idea-ui-layout` (layouts, header, toolbar, blocks, adaptive overlays) | yes | choice props only (tone, variant, size, gap token keys); no per-instance restyle |
+| `kit` | idea-ui components and `idea-ui-layout` (layouts, header, toolbar, blocks, adaptive overlays) | yes | choice props (tone, variant, size, gap keys), and a token-only `restyle` per instance |
 | `project` | the app's own `#[component]`s from the catalog | opt in | whatever its props are; its insides are code and get the theme lint |
 | `primitives` | `view`, `text`, `image`, `icon`, `scroll_view`, … | opt in | only `{"sheet": path}`: a reference to a `stylesheet!` written in code over the theme's token vocabulary |
 | `code` | a slot function returning `Element` | opt in | none in the model; its code gets the theme lint |
@@ -236,14 +239,19 @@ the first tier alone.
 `design_new` builds every new screen on a kit layout. Two things keep it
 clean:
 
-- **The look is app-wide, never per instance.** Props that exist to
-  restyle one instance (`styles = ButtonSlotStyles…`, a raw `style`,
-  slot overrides) are not part of the model's vocabulary for kit
-  components. Changing how every `Button` looks is the app's `brand.rs`
-  job (theme tokens, `set_default`, `restyle`), which is code, owned by
-  the app, and run by the preview host, so previews show the real brand.
-  This is the `brand` skill's rule and `RULES.md` rule `theme-owns-look`,
-  made structural.
+- **The look is app-wide first.** Changing how every `Button` looks is
+  the app's `brand.rs` job (theme tokens, `set_default`, `restyle`),
+  which is code, owned by the app, and run by the preview host, so
+  previews show the real brand. This is the `brand` skill's rule and
+  `RULES.md` rule `theme-owns-look`.
+- **One instance can still be restyled, in theme terms.** For more
+  control over one component on one screen (this card's padding, that
+  button's radius), a kit node takes a `restyle` entry: per slot, a
+  property and a **token** (`{"root": {"radius": {"token": "radius.lg"}}}`).
+  Codegen writes it as the component's slot override (`styles =
+  ButtonSlotStyles::default().root(…)`). It can only name tokens, so it
+  can't leave the theme, and `design_check` lists every restyled node so
+  a pattern that repeats can be moved into `brand.rs`.
 - **The layout is picked, not drawn.** `design_new` asks for a layout
   kind and scaffolds it by `RULES.md` "Choosing a layout": a `Content`,
   `Table` or `Blank` page, `SplitView` in `Nav`, `Detail` or
@@ -367,9 +375,9 @@ These are the phase 0 gaps (§8):
 6. **Stylesheets in the catalog.** List each `stylesheet!` with its
    token vocabulary, so a primitive's `{"sheet": …}` can be checked
    (§2.2).
-7. **Which props are restyles.** Mark per-instance styling props
-   (`styles`, `style`, slot overrides) so the model's vocabulary can
-   leave them out of the kit tier without a hand-kept list.
+7. **Restyle slots as data.** Record each component's style slots and
+   which properties they take, so a node's `restyle` entry can be
+   checked and spelled without a hand-kept list.
 
 Everything else (tokens, icons, server functions, recipes) is already
 in the catalog as data.
@@ -428,8 +436,8 @@ and later for more than one editor.
    (codegen reads inside `rx!` for the latter); a `for` over a list
    state has a `key`; a handler slot's type matches the prop.
 3. *Theme*: tokens exist and their `value_type` fits the prop; a
-   primitive's sheet is over the theme vocabulary; no restyle props on
-   kit nodes. These three are structural and make `design_generate`
+   primitive's sheet is over the theme vocabulary; a `restyle` entry
+   names real slots and properties and gives them tokens only. These three are structural and make `design_generate`
    refuse.
 4. *Kit rules*, from `idea-ui-layout/RULES.md`, each reported under the
    rule's own name: `header-per-screen` (a screen has one `Page` with a
@@ -494,8 +502,12 @@ The host lives under `target/idealyst/<project>/design/host`, like the
 docs crate. A rebuild is triggered when the project's sources change
 and is reported, not hidden: a preview made with a stale host says so.
 
-Web is the only preview platform in phases 1 and 2. Native previews
-would need the wgpu simulator or a device; see §9.
+Web is the only preview platform in phases 1 and 2. The long-term
+preview renders through idealyst's GPU backend instead: it draws the
+same tree on every platform without a webview, so one host gives a
+native-faithful preview and the builder's canvas the same pixels on a
+Mac, a tablet or the web. The host's protocol (model in; image, outline
+and node map out) doesn't change when the renderer does.
 
 ### 4.2 What the generator writes
 
@@ -752,7 +764,7 @@ phase 1:
   op log.
 - **The kit as the builder's palette.** Layouts as page templates
   (`design_new`'s layout kinds), kit components in the insert panel,
-  regions as drop targets. Because the palette has no style inputs, a
+  regions as drop targets. Because nothing in the palette takes a raw style value, a
   person dragging things around can't leave the design system either.
 - **`design-model` builds for wasm32.** The builder validates in the
   browser with the same code the MCP runs.
@@ -784,7 +796,7 @@ than one editor, hosting.
 **Phase 0: preview-layer gaps (framework).** The seven items in §2.4:
 `Control`s and defaults in the catalog document, region props, lists
 and the kit's value records, overlays in previews, shared-signal render
-input, stylesheets in the catalog, restyle props marked. Each is a
+input, stylesheets in the catalog, restyle slots as data. Each is a
 framework-core change with its own tests, and each also improves
 `idealyst docs`, whose live previews can't show most of the layout kit
 today.
@@ -834,36 +846,39 @@ and property panel, and the one-way import from existing `ui!` code.
 
 ---
 
-## 9. Open questions for Nicho
+## 9. Decisions and open questions
 
-1. **Do generated modules get committed?** Recommend yes: the app then
-   builds without `design-mcp` installed, CI needs nothing new, and
-   review shows the real code. The `@generated` header and a
-   `design_check` in CI catch hand edits.
-2. **Replace `idealyst mcp design` or keep both?** Recommend replace,
-   with one release where the old command points to the new binary
-   (§6.3).
-3. **Turn on `previews` for the host build.** `previews` is
-   docs-only today, and `PropControl` must never compile into dev or
-   release builds. The host is a third kind of build, like `idealyst
-   docs`, so this keeps that rule. Recommend yes; confirm it fits what
-   you meant by the rule.
-4. **How strict the escape hatch is.** Recommend: the kit alone by
-   default; `project`, `primitives` and `code` opt in per file;
-   `theme-only` warns unless the file sets `strict_theme`. The
-   alternative is strict by default, which is safer for prototypes and
-   more annoying for a real chart. Your call on the default.
-5. **No per-instance restyles in the model at all.** Recommend none:
-   one-off looks go through `brand.rs` (app-wide) or an escape node.
-   Saying no now is easy to relax later; the reverse is not.
-6. **How far the closed action set goes.** Recommend `set`, `toggle`,
-   `navigate`, `toast` in phase 1 and `call` in phase 2, then stop. A
-   builder that needs more is asking for an expression language, which
-   should be its own decision.
-7. **Web-only previews until the builder.** Recommend yes. Native
-   previews (wgpu simulator build or a device) are the same open
-   question the Course's fiddle left open; the model doesn't depend on
-   the answer.
-8. **Model file format.** Recommend JSON: agents write it reliably, the
-   builder reads it natively, and it diffs well enough with stable ids
-   and one node per line from the formatter.
+Nicho answered the first round on 2026-12-10.
+
+**Decided:**
+
+1. **Generated modules are committed**, with the `@generated` header,
+   and `design_check` in CI catches hand edits.
+2. **`design-mcp` replaces `idealyst mcp design`**, with one release
+   where the old command points to the new binary (§6.3).
+3. **The host build turns on `previews`**, like `idealyst docs`. Dev
+   and release builds still never compile `PropControl`.
+4. **One instance can be restyled**, for more control on one screen, but
+   only with tokens, through a node's `restyle` entry (§2.2). The theme
+   stays in charge; a restyle that repeats belongs in `brand.rs`.
+5. **The closed action set is the first pass**: `set`, `toggle`,
+   `navigate`, `toast`, then `call` in phase 2. A low-code action system
+   for the builder is its own later design (§2.1).
+6. **Previews are web-only until the builder.** Long term they render
+   through the GPU backend, which is cross-platform with no webview
+   (§4.1).
+7. **Model files are JSON.**
+
+**Open:**
+
+8. **The escape hatch's default.** When a screen needs something the kit
+   doesn't have (a chart, a canvas), the model can use the app's own
+   components, raw primitives or a hand-written code node (§2.2). Two
+   choices:
+   - Should a new model file allow those from the start, or must the
+     agent switch each on for that file? Recommend switched on per file:
+     a prototype stays all-kit unless someone decides otherwise, and the
+     file says so.
+   - When escape code hard-codes a colour or size, should the check warn
+     or refuse to generate? Recommend warn, with a per-file `strict_theme`
+     switch that makes it refuse.
