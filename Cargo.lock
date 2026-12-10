@@ -8320,6 +8320,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nav-scroll"
+version = "1.5.2"
+dependencies = [
+ "idealyst",
+ "runtime-core",
+ "runtime-scene",
+ "runtime-vocabulary",
+]
+
+[[package]]
 name = "nav-showcase"
 version = "1.5.2"
 dependencies = [

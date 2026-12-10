@@ -1,0 +1,24 @@
+[package]
+name = "nav-scroll"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Navigators moving the scroll view around their outlet: a new screen starts at its top, Back and a kept tab return to their offset, and scroll_restoration(false) leaves it alone."
+# Not published to the idealyst registry: this crate is workspace-internal
+# (tooling, demo, smoke test, or benchmark). Consumers never name it.
+publish = false
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+idealyst = { workspace = true }
+runtime-core = { workspace = true }
+runtime-vocabulary = { workspace = true }
+runtime-scene = { workspace = true }
+
+[package.metadata.idealyst.app]
+name      = "Nav Scroll"
+bundle_id = "io.idealyst.navscroll"
+version   = "0.0.1"
+targets   = ["web", "macos", "ios", "android"]
