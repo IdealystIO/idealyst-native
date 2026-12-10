@@ -1,8 +1,12 @@
 # Proposal: desktop chrome SDKs
 
 > **Status:** proposal, 2026-12-10 (LumiTask #2813). Nothing is built.
-> Nicho answered questions 1, 2, 4 and 5 on 2026-12-10, each as
-> recommended; 3, 6 and 7 are still open. Building waits for approval.
+> Nicho answered every open question on 2026-12-10, each as recommended,
+> and approved phase 1, which is built: the `app-icon` crate (badge and
+> runtime icon on macOS, Windows, web, and the iOS count) and the
+> main-window seam, installed by the AppKit, Win32 and GTK hosts. host-winit
+> installs it in phase 2, the first phase that needs it (phase 1's macOS legs
+> go through `NSApp` on every macOS host).
 
 Nicho, 2026-12-10: "I want desktop controls for things like menu bars, app
 icon updates, window frame styles, badges and such, and other things that
@@ -214,7 +218,7 @@ pub fn use_badge(badge: impl Into<Reactive<Option<Badge>>>); // clears when the 
 pub fn set_progress(fraction: Option<f32>);                  // 0.0..=1.0, None hides
 pub fn use_progress(fraction: impl Into<Reactive<Option<f32>>>);
 
-pub struct Icon { pub width: u32, pub height: u32, pub rgba: Vec<u8> }
+pub struct Icon { /* width, height, rgba */ }               // Icon::from_rgba(w, h, rgba)
 pub fn set_icon(icon: Option<Icon>);                         // None restores the built icon
 
 pub enum Attention { Once, UntilFocused }
@@ -304,8 +308,8 @@ What a page can honestly do, and nothing it would have to fake:
 
 - **Title:** `document.title` (`Document::set_title` is already bound in
   `runtime/web-glue/src/dom_api.rs` and unused).
-- **Icon:** replace the `<link rel="icon">` href with a blob URL of a PNG
-  encoded from the `Icon`'s pixels; `None` restores the href the build
+- **Icon:** point every `<link rel="icon">` at a PNG data URL drawn from
+  the `Icon`'s pixels in a canvas; `None` restores the href the build
   wrote (`tools/build/web` emits it).
 - **Badge:** `navigator.setAppBadge(n)` / `setAppBadge()` / `clearAppBadge()`.
   It shows only for an installed PWA (Chromium on desktop and Android
@@ -404,7 +408,7 @@ Per CLAUDE.md §1 and §8, every capability lands with tests:
    overlay image? *Recommendation: draw a default (a red disk with
    white digits, like the dock's), and add a `set_badge_image` override.* The
    alternative leaves `Badge::Count` a no-op on Windows.
-3. **Dot badge on macOS.** The dock has no dot; the closest is a one-space
+3. **Answered: use it.** **Dot badge on macOS.** The dock has no dot; the closest is a one-space
    `badgeLabel`, which shows a small empty red badge. Use it, or make
    `BadgeDot` unsupported on macOS? *Recommendation: use it; it reads as a
    dot.*
@@ -416,11 +420,11 @@ Per CLAUDE.md §1 and §8, every capability lands with tests:
    backend?** *Recommendation: `window` owns the live title;
    `PageMetadata` stays the server-render head.* The other way puts window
    chrome in the core vocabulary.
-6. **Windows-only and macOS-only extras:** corner style (Windows),
+6. **Answered: leave both out.** **Windows-only and macOS-only extras:** corner style (Windows),
    traffic-light position (macOS). Include them as one-platform
    capabilities, or leave them out until asked? *Recommendation: leave
    both out;* the hidden title bar plus insets covers the common need.
-7. **Icon input type.** `Icon { width, height, rgba }` keeps the crate free
+7. **Answered: RGBA only.** **Icon input type.** `Icon { width, height, rgba }` keeps the crate free
    of image decoders. Accept the framework's `ImageSource` too (decoding
    on the SDK side)? *Recommendation: RGBA only for now;* an app that has a
    PNG decodes it with the crate it already uses.

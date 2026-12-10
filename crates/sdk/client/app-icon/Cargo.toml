@@ -1,0 +1,61 @@
+[package]
+name = "app-icon"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+# The app's icon where the system shows it, changed at run time: a badge on
+# it and a replacement image.
+#
+#   - macOS:   NSApp.dockTile.badgeLabel, NSApp.applicationIconImage (any
+#              macOS host: AppKit or the GPU host).
+#   - Windows: ITaskbarList3::SetOverlayIcon for the badge (an overlay the
+#              crate draws), WM_SETICON for the icon, on the main window.
+#   - iOS:     UNUserNotificationCenter.setBadgeCount (a count only).
+#   - web:     navigator.setAppBadge (installed web apps), the favicon.
+#   - others:  nothing; `is_supported` says so.
+#
+# Design: docs/proposals/desktop-chrome-sdk.md.
+
+[dependencies]
+# `thread_local!` that costs Android one pthread key per process
+# instead of one per static (bionic allows 128).
+runtime-tls = { workspace = true }
+# The main window (`host::main_window`), the platform identity, logging.
+runtime-shared = { workspace = true }
+# The reactive, scope-owned form. `runtime-vocabulary` is direct because
+# `effect!` and `ui!` spell absolute `::runtime_vocabulary::…` paths.
+runtime-core = { workspace = true }
+runtime-vocabulary = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+# The scope-owned form, mounted and torn down through a real registry.
+host-mock = { path = "../../../dev/host-mock" }
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+objc2 = "0.5"
+objc2-foundation = { version = "0.2", features = ["NSString", "NSGeometry"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Com",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-glue = { workspace = true }
+
+# Browser tests (`tests/web_badge.rs`): run with
+# `cargo test -p app-icon --target wasm32-unknown-unknown` (the workspace
+# runner supplies web-glue's JS; `wasm-pack test` cannot load it).
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "0.3"
+
+# Reads the dock back from AppKit on the main thread, so no test harness.
+[[test]]
+name = "macos_dock"
+harness = false

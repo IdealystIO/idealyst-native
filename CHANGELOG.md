@@ -1710,6 +1710,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **A badge and a new icon for the app at run time** (`app-icon` new, `runtime-shared` minor,
+  `host-appkit` minor, `host-win32` minor, `host-gtk` minor). `app_icon::set_badge(Some(Badge::Count(3)))`,
+  or `use_badge(signal)` for a badge a component's scope owns, shows a badge on the app's icon:
+  the dock badge on macOS (the AppKit host and the GPU host), a taskbar overlay the crate draws on
+  Windows (`set_badge_image` replaces it), the home-screen count on iOS, and
+  `navigator.setAppBadge` for an installed web app. `set_icon(Some(Icon::from_rgba(w, h, rgba)))`
+  replaces the dock icon on macOS, the window and taskbar icon on Windows, and the favicon on
+  the web. Every call does nothing where the platform can't, and `is_supported(Capability)` says
+  so. Hosts now record the window they make, `runtime_shared::host::main_window()`, for chrome
+  SDKs to reach. Design and later phases: `docs/proposals/desktop-chrome-sdk.md`.
+
 - **`WebView` on iOS** (`webview` minor). The `webview` SDK mounts a `WKWebView` on iOS where it
   showed the "not supported" placeholder (#993). A `url` loads the page; markup in `url` is shown
   as a document; `on_load`, `on_error` and `on_message` fire; `post_message` reaches the page as a

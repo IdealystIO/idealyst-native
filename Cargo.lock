@@ -352,6 +352,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d301b3b94cb4b2f23d7917810addbbaff90738e0ca2be692bd027e70d7e0330c"
 
 [[package]]
+name = "app-icon"
+version = "0.1.0"
+dependencies = [
+ "host-mock",
+ "objc2 0.5.2",
+ "objc2-foundation 0.2.2",
+ "runtime-core",
+ "runtime-shared",
+ "runtime-tls",
+ "runtime-vocabulary",
+ "wasm-bindgen-test",
+ "web-glue",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "ar_archive_writer"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

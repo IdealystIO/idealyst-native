@@ -278,6 +278,7 @@ most apps need, with more specialized SDKs maintained separately.
 - `camera`, `microphone`, `screen-recorder`: live capture
 - `clipboard`, `share`, `haptics`, `deep-link`, `connectivity`
 - `keep-awake`: keep the display on while a screen needs it
+- `app-icon`: a badge on the app's icon (dock, taskbar, home screen, installed web app) and a new icon at run time
 - `datetime`: current time and local time zone on every target
 - `random`: secure randomness and a seeded generator that matches across platforms
 - `auto-update`: self-update for directly distributed desktop apps
