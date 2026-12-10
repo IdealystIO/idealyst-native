@@ -53,7 +53,7 @@ directly.",
     Idea {
         num: "03",
         title: "One way to work",
-        body: "The same CLI, hot reload, inspector and tests on every target. Learn the loop on \
+        body: "The CLI, hot reload, inspector and tests work on every target. Learn the loop on \
 one platform and it carries to the rest.",
     },
     Idea {
