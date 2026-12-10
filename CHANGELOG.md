@@ -4765,6 +4765,11 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A selected IconButton tells assistive tech it is on** (`idea-ui` patch). `selected`
+  drew the accent fill but the button reported no state, so a screen reader could not hear
+  that a toggle glyph (a toolbar tool, a PageHeader toggle action) was on. It now reports
+  the selected state, and a live `selected` updates it in place.
+
 - **A phone Autocomplete's sheet opens with an empty search and marks one row**
   (`idea-ui` patch). With a value set, the sheet's search box held the committed label while
   every row was listed under it, which read as a search that hadn't filtered. It opens

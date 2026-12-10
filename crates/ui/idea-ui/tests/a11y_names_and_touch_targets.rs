@@ -520,3 +520,40 @@ fn indeterminate_checkbox_reports_neither_checked_nor_unchecked() {
     assert!(!now.contains(runtime_core::accessibility::AccessibilityTraits::MIXED));
     assert!(now.contains(runtime_core::accessibility::AccessibilityTraits::CHECKED));
 }
+
+/// IconButton's `selected` drew the accent fill but told assistive tech
+/// nothing, so a screen reader could not hear that a toggle glyph (a
+/// toolbar tool, a PageHeader toggle action) was on. The state is live: it
+/// follows the signal without rebuilding the button.
+#[test]
+fn regression_icon_button_selected_reaches_assistive_tech() {
+    use idea_ui::IconButton;
+    use runtime_core::accessibility::AccessibilityTraits as T;
+
+    let slot: Rc<RefCell<Option<Signal<bool>>>> = Rc::default();
+    let out = slot.clone();
+    let (h, _r) = mount(move || {
+        let on = signal(true);
+        *out.borrow_mut() = Some(on);
+        ui! {
+            view {
+                IconButton(icon = Some(GLYPH), label = Some("Pen".to_string()), selected = on)
+                IconButton(icon = Some(GLYPH), label = Some("Eraser".to_string()))
+                IconButton(icon = Some(GLYPH), label = Some("Lock".to_string()), selected = true, disabled = true)
+            }
+        }
+    });
+    let traits = |h: &host_mock::Harness, name: &str| h.a11y_by_label(name).expect("named").traits;
+    assert!(traits(&h, "Pen").contains(T::SELECTED), "a selected toggle says so");
+    assert!(!traits(&h, "Eraser").contains(T::SELECTED), "an unselected button doesn't");
+    // Disabled reaches the host through its own `set_disabled`, not the bag;
+    // it must not cost the selected state.
+    assert!(traits(&h, "Lock").contains(T::SELECTED), "a disabled toggle still says it is on");
+
+    slot.borrow().unwrap().set(false);
+    h.flush();
+    assert!(!traits(&h, "Pen").contains(T::SELECTED), "deselecting clears it");
+    slot.borrow().unwrap().set(true);
+    h.flush();
+    assert!(traits(&h, "Pen").contains(T::SELECTED), "and reselecting sets it again");
+}
