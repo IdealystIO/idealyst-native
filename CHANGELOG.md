@@ -1710,6 +1710,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **A virtualized Table draws its rows as cards on a phone by itself** (`idea-ui` minor).
+  `Table(cards_below = Some(Breakpoint::Sm), virtualized = Some(rows))` draws `TableCards`
+  under that width and the grid from there up, from the same columns (placed by their
+  `card` slot) and the same `VirtualRows`, and switches as the viewport crosses it.
+  `card_presentation` picks framed cards or hairline lines; the card-only knobs are
+  `VirtualRows::card_max_cells`, `cell_empty` and `cell_caption`. The table's `selection`,
+  `scroller` and text `empty` carry over. An app no longer branches on the breakpoint itself.
+  It needs `virtualized` (built `TableRow`s mount once), and an element prop
+  (`header_slot`, `footer_slot`, an element `empty`) belongs beside the table, since a switch
+  rebuilds the form: both are debug-build panics.
+
 - **A plain-table row can highlight on hover without being clickable** (`idea-ui` minor).
   `TableRow(highlight_on_hover = true)` tints the row under the pointer as a clickable row is
   tinted, with no pointer cursor and no press: the plain-table twin of

@@ -205,12 +205,18 @@
 //! while its rows overflow (it scrolls on demand); reserving a gutter is
 //! a page-level choice, not the table's.
 //!
-//! Below `Sm` a table becomes [`TableCards`]: a virtualized list of
+//! On a phone a table becomes [`TableCards`]: a virtualized list of
 //! cards laid out from the same column specs (title, opposite, labelled
 //! cells up to a cap, the rest behind "+N more"), with measured heights
 //! and load-on-scroll, or `CardPresentation::Hairline` for one line per
-//! record. See its module docs for the switch. One [`TableScroller`], handed
-//! to both forms, scrolls whichever is on screen to a row.
+//! record. A virtualized table switches by itself:
+//! `Table(cards_below = Some(Breakpoint::Sm), virtualized = Some(rows))`
+//! draws the cards under `Sm` and the grid from there up, from the same
+//! columns and `VirtualRows` (`card_presentation` picks the look; the
+//! card-only knobs are `VirtualRows::card_max_cells` / `cell_empty` /
+//! `cell_caption`). A table of built `TableRow`s switches in the app — see
+//! the `TableCards` module docs. One [`TableScroller`], handed to both
+//! forms, scrolls whichever is on screen to a row.
 //!
 //! # Per-cell columns: width, alignment, truncation
 //!
@@ -1189,6 +1195,22 @@ pub struct TableProps {
     // STRUCTURAL — wires each body cell's press and cursor layer at build.
     #[prop(static)]
     pub cells: Option<TableCells>,
+    /// Below this width, draw the rows as [`TableCards`] instead of the
+    /// grid: the same `columns` (placed on the card by their `card` slot)
+    /// and the same [`VirtualRows`] (count, id, cell, `on_row_click`,
+    /// `on_row_menu`, `on_end_reached`), with the table's `selection`,
+    /// `select_row_label`, `scroller` and text `empty`. Read from the
+    /// viewport, so a resize across it switches form. Needs `virtualized`:
+    /// built `TableRow`s mount once and can't be redrawn as cards.
+    /// `None` (the default) is always the grid.
+    // STRUCTURAL — picks the form per breakpoint, rebuilding on a switch.
+    #[prop(static)]
+    pub cards_below: Option<runtime_core::Breakpoint>,
+    /// How the phone form draws a record, when `cards_below` applies: a
+    /// framed card or one hairline line. Default
+    /// [`CardPresentation::Cards`].
+    #[prop(static)]
+    pub card_presentation: CardPresentation,
 }
 
 /// What a row is to its table, by position.
@@ -1226,6 +1248,17 @@ impl Builtin {
 /// the same way on every platform. Pass `TableRow`s as children.
 #[component(children)]
 pub fn Table(mut props: TableProps) -> Element {
+    if let Some(below) = props.cards_below {
+        match props.virtualized.take() {
+            Some(rows) => return cards::grid_or_cards(props, rows, below),
+            // A debug panic, as with other wrong pairings: a release build
+            // keeps the grid rather than blank the screen.
+            None => debug_assert!(
+                false,
+                "Table(cards_below = …) needs `virtualized = Some(VirtualRows…)`: built TableRows mount once and can't be redrawn as cards"
+            ),
+        }
+    }
     if let Some(rows) = props.virtualized.take() {
         return virtual_table::virtual_table(props, rows);
     }

@@ -87,6 +87,8 @@ use std::rc::Rc;
 
 use dnd::Activation;
 use runtime_core::primitives::virtual_grid::{virtual_grid_recycled, FrozenPanes, Scrollport, VirtualGridHandle};
+use crate::components::typography::Typography;
+use crate::typography_kind;
 use runtime_core::{
     effect, memo, signal, tap, ui, Element, Length, Memo, Reactive, Ref, Signal, StyleApplication, StyleRules,
     TapRecognizer, Tokenized, TouchHandler, TouchPoint, VariantEnum, ViewHandle,
@@ -146,6 +148,9 @@ pub struct VirtualRows {
     pub(super) header_cell: Option<Rc<dyn Fn(&ColumnId) -> Option<Element>>>,
     pub(super) hidden: Option<Rc<dyn Fn(usize) -> bool>>,
     pub(super) version: Option<Rc<dyn Fn(usize) -> u64>>,
+    pub(super) card_max_cells: Option<usize>,
+    pub(super) cell_empty: Option<Rc<dyn Fn(usize, &ColumnId) -> bool>>,
+    pub(super) cell_caption: Option<Rc<dyn Fn(usize, &ColumnId) -> Option<String>>>,
 }
 
 impl VirtualRows {
@@ -240,6 +245,53 @@ impl VirtualRows {
             header_cell: None,
             hidden: None,
             version: None,
+            card_max_cells: None,
+            cell_empty: None,
+            cell_caption: None,
+        }
+    }
+
+    /// Labelled cells a phone card shows before "+N more", when the table
+    /// draws its rows as cards (`Table(cards_below = …)`): `TableCards`'
+    /// `max_cells`. The grid ignores it.
+    pub fn card_max_cells(mut self, cells: usize) -> Self {
+        self.card_max_cells = Some(cells);
+        self
+    }
+
+    /// Is row `i`'s value empty for this column? On a phone card the cell is
+    /// then not drawn, rather than a label over a dash: `TableCards`'
+    /// `cell_empty`. The grid ignores it.
+    pub fn cell_empty(mut self, f: impl Fn(usize, &ColumnId) -> bool + 'static) -> Self {
+        self.cell_empty = Some(Rc::new(f));
+        self
+    }
+
+    /// Row `i`'s caption for a phone card's labelled cell, when it differs per
+    /// row (`None` uses the column's label): `TableCards`' `cell_caption`. The
+    /// grid ignores it.
+    pub fn cell_caption(mut self, f: impl Fn(usize, &ColumnId) -> Option<String> + 'static) -> Self {
+        self.cell_caption = Some(Rc::new(f));
+        self
+    }
+
+    /// Row `i`'s content for one column as a phone card draws it: the same
+    /// source the grid builds its cells from. A reusable cell gets a fixed
+    /// row (a card is built for one row); a text cell is body text.
+    pub(super) fn card_cell(&self) -> Rc<dyn Fn(usize, &ColumnId) -> Element> {
+        match &self.cell {
+            CellSource::Fixed(f) => f.clone(),
+            CellSource::Reusable(f) => {
+                let f = f.clone();
+                Rc::new(move |i, col| f(memo(move || i), col))
+            }
+            CellSource::Text(f) => {
+                let f = f.clone();
+                Rc::new(move |i, col| {
+                    let content = f(i, col);
+                    ui! { Typography(content = content, kind = typography_kind::Body) }
+                })
+            }
         }
     }
 

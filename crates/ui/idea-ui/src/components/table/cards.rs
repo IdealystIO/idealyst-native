@@ -38,10 +38,14 @@
 //! short list inside a page that scrolls as a whole (a form, a day view),
 //! `content_sized = true` draws every card in a plain column instead.
 //!
-//! The wide and narrow forms are two components because a table's rows
-//! are built before the table runs and cannot be rebuilt as cards — so
-//! the app switches on the breakpoint and hands both forms the same
-//! column specs and the same per-cell renderer:
+//! A virtualized `Table` switches to this form by itself:
+//! `Table(cards_below = Some(Breakpoint::Sm), virtualized = Some(rows))`
+//! builds it under `Sm` from the table's columns and `VirtualRows`.
+//!
+//! A table of built `TableRow`s can't: its rows are built before the table
+//! runs and cannot be rebuilt as cards — so the app switches on the
+//! breakpoint and hands both forms the same column specs and the same
+//! per-cell renderer:
 //!
 //! ```ignore
 //! let cell = Rc::new(move |i: usize, col: &ColumnId| cell_for(&rows.get()[i], col));
@@ -920,5 +924,108 @@ mod tests {
     fn row_keys_follow_the_id_not_the_index() {
         assert_eq!(row_key(&RowId::from("a")), row_key(&RowId::from("a")));
         assert_ne!(row_key(&RowId::from("a")), row_key(&RowId::from("b")));
+    }
+}
+
+/// `Table(cards_below = …)`: the grid at or above `below`, [`TableCards`]
+/// under it, from the same columns and rows. A switch rebuilds the form
+/// it goes to, so the table's props are kept as a template and every field
+/// is cloned per build. An element prop (`header_slot`, `footer_slot`, an
+/// element `empty`) mounts once and can't be: those belong beside the table.
+pub(super) fn grid_or_cards(
+    props: super::TableProps,
+    rows: super::VirtualRows,
+    below: runtime_core::Breakpoint,
+) -> Element {
+    debug_assert!(
+        props.header_slot.is_none()
+            && props.footer_slot.is_none()
+            && !matches!(props.empty, Some(super::TableEmpty::Content(_))),
+        "Table(cards_below = …) can't redraw an element prop (header_slot, footer_slot, an element `empty`) \
+         on a switch of form: put it beside the table, or use a text `empty`"
+    );
+    let template = Rc::new(props);
+    let grid = {
+        let (t, rows) = (template.clone(), rows.clone());
+        move || super::virtual_table::virtual_table(grid_props(&t), rows.clone())
+    };
+    let cards = {
+        let t = template.clone();
+        move || TableCards(&cards_props(&t, &rows))
+    };
+    let breakpoint = runtime_core::current_breakpoint();
+    ui! {
+        if breakpoint.get().is_at_least(below) {
+            { grid() }
+        } else {
+            { cards() }
+        }
+    }
+}
+
+/// The phone form's props, from the table's.
+fn cards_props(t: &super::TableProps, rows: &super::VirtualRows) -> TableCardsProps {
+    let count = rows.count.clone();
+    TableCardsProps {
+        columns: t.columns.clone(),
+        row_count: Reactive::derive(move || count()),
+        row_id: rows.id.clone(),
+        cell: rows.card_cell(),
+        presentation: t.card_presentation,
+        max_cells: rows.card_max_cells.unwrap_or(CARD_CELL_CAP),
+        cell_empty: rows.cell_empty.clone(),
+        cell_caption: rows.cell_caption.clone(),
+        on_row_click: rows.on_row_click.clone(),
+        on_row_menu: rows.on_row_menu.clone(),
+        on_end_reached: rows.on_end_reached.clone(),
+        selection: t.selection,
+        select_row_label: t.select_row_label.clone(),
+        empty: match &t.empty {
+            Some(super::TableEmpty::Text(s)) => Some(s.clone()),
+            _ => None,
+        },
+        scroller: t.scroller.clone(),
+        styles: t.styles.clone(),
+        ..Default::default()
+    }
+}
+
+/// The grid form's props: every field of the template, cloned, with no
+/// rows of its own (they come from `VirtualRows`) and no element props.
+fn grid_props(t: &super::TableProps) -> super::TableProps {
+    super::TableProps {
+        children: Vec::new(),
+        scroll_x: t.scroll_x.clone(),
+        scroller: t.scroller.clone(),
+        scroll_y: t.scroll_y.clone(),
+        max_height: t.max_height.clone(),
+        inset_x: t.inset_x.clone(),
+        inset_left: t.inset_left.clone(),
+        inset_right: t.inset_right.clone(),
+        density: t.density.clone(),
+        variant: t.variant.clone(),
+        header_slot: None,
+        footer_slot: None,
+        columns: t.columns.clone(),
+        column_widths: t.column_widths.clone(),
+        on_column_resize: t.on_column_resize.clone(),
+        on_column_reorder: t.on_column_reorder.clone(),
+        selection: t.selection.clone(),
+        select_row_label: t.select_row_label.clone(),
+        on_reorder: t.on_reorder.clone(),
+        on_group_reorder: t.on_group_reorder.clone(),
+        row_drag: t.row_drag.clone(),
+        grip_on_hover: t.grip_on_hover.clone(),
+        drag_from_row: t.drag_from_row.clone(),
+        on_row_drag_start: t.on_row_drag_start.clone(),
+        empty: match &t.empty {
+            Some(super::TableEmpty::Text(s)) => Some(super::TableEmpty::Text(s.clone())),
+            _ => None,
+        },
+        virtualized: None,
+        cells: t.cells.clone(),
+        cards_below: None,
+        card_presentation: t.card_presentation,
+        styles: t.styles.clone(),
     }
 }
