@@ -101,70 +101,88 @@ is the model for provisioning the docs domain.
 
 ## 2. The philosophy
 
-Draft 2, after Nicho's correction on 2026-12-10: the core of idealyst is a
-cross-platform framework built on fine-grained reactivity, with abstractions
-that make development the same on every platform. Being AI forward is a
-second, supporting idea. The home page opens with the headline and the
-core statement, and `/philosophy` holds the whole text. The philosophy board
-on the design canvas lays this text out as a page, with three headline options
-to choose between (§10 Q1).
+Draft 3, after Nicho's notes on 2026-12-10:
+- Lead with building once for every platform.
+- Fine-grained reactivity is what sits underneath, not the headline.
+- Working with AI is a supporting idea.
+- The tone is an open-source project explaining itself, not a product being
+  sold.
 
-> **Fine-grained reactivity, on every platform.**
+The home page opens with the headline and the first paragraph, and
+`/philosophy` holds the whole text. The philosophy board on the design canvas
+lays it out as a page, with three headline options (§10 Q1).
+
+> **Write your app once. Run it everywhere.**
 >
-> Idealyst is a cross-platform framework built on fine-grained reactivity. It
-> gives you one set of abstractions that behave the same on every platform it
-> reaches, so the way you build an app does not change with where it runs.
+> Idealyst exists so that an app can be written once and run on every
+> platform people use: phones, desktops, the web, and places without a browser
+> or a window system. It is open source, and it is built around a few ideas.
 >
-> **Reactivity is the engine.** A component runs once, to build its tree.
-> From then on, signals carry change. Each piece of state knows exactly which
-> text, style, list or child reads it, and a change is a direct write to those
-> and nothing else. Everything else in idealyst, from animation to navigation
-> to the server, is built on that one mechanism.
+> **Write it once.** An idealyst app is one tree of components in Rust. There
+> is no iOS version and Android version to keep in step, and no web port. The
+> same code builds for iOS, Android, macOS, Windows, Linux, the web, the GPU
+> and the terminal.
 >
 > **One set of abstractions.** Views, text, input, gestures, style, layout,
 > animation and navigation each mean one thing. A backend maps them onto its
-> platform: UIKit, Android, AppKit, the DOM, GTK, Win32, the GPU, a terminal.
-> Where platforms differ, the backend absorbs it, so an app reads the same on
-> all of them.
+> platform: UIKit, Android views, AppKit, the DOM, GTK, Win32, the GPU, a
+> terminal. Where platforms differ, the backend absorbs the difference, so the
+> app reads the same on all of them and the result is native on each.
 >
 > **One way to work.** The same CLI builds and runs every target. Hot reload
-> keeps the app's state while you edit it. The inspector, the test runner and
-> the Robot work the same on a phone, a desktop and a browser. What you learn
-> on one platform carries to the rest.
+> keeps the app's state while you edit. The inspector, the test runner and the
+> Robot work the same on a phone, a desktop and a browser, so what you learn
+> on one platform carries to the others.
 >
-> **And: AI forward.** A framework is easier to use when it can explain
-> itself. Every idealyst app carries a catalog of its components and their
-> props. The Robot can see and drive any running app on any platform. Phase
-> timers measure where an update spends its time. The idealyst MCP servers
-> hand all of it to an agent, so it can learn the framework, build with it,
-> test what it built, benchmark it and make it faster: the same loop a person
-> uses.
+> **Reactive underneath.** State lives in signals. A component runs once to
+> build its part of the tree, and when state changes, only the text, style or
+> list that reads it is updated. That is what lets one model of an app sit
+> comfortably on very different toolkits.
+>
+> **Also: working with AI.** We build tools for coding agents as well as
+> people. Every idealyst app carries a catalog of its components and their
+> props. The Robot can see and drive a running app on any platform. Phase
+> timers show where an update spends its time. The idealyst MCP servers expose
+> all of this, so an agent can learn the framework, build with it, test what
+> it built, benchmark it and improve it.
 
 What the text leaves out on purpose:
 - idea-ui. idealyst does not depend on it.
 - Performance numbers (the benchmark embargo still stands, §10 Q6).
-  "Benchmark" appears only as something an agent can do.
 - Claims stated as another framework's weakness.
 - The Rust question. "Why Rust" becomes one FAQ answer on the docs site.
+
+### 2.1 Tone
+
+idealyst.io is an open-source project's home page, not a product page:
+- **No sales calls to action.** No "Get started" pills, no urgency, no
+  superlatives. The two links that matter on every page are the docs and the
+  source.
+- **The project's status is said plainly on the home page:** the license (MIT
+  or Apache-2.0), the repository, that it is young and changes quickly, and
+  where the changelog and migration guides are.
+- **Headings describe what the section shows** ("How an update travels",
+  "What a primitive becomes on each backend"). They are not slogans.
+- **Graphics explain how the framework works.** They do not dramatise it.
 
 ---
 
 ## 3. idealyst.io: the site map and the story each page tells
 
-A marketing layout, not a docs layout: a top bar (Philosophy, Reactivity,
-Platforms, AI, Docs ↗, Changelog, **Get started**), long scrolling pages,
-and a footer. On a phone the top bar folds into a menu sheet. Every page ends
-with the same two actions: **Get started** and **Read the docs**.
+A project home page, not a docs layout: a short top bar (Philosophy, Docs ↗,
+Changelog, GitHub ↗), long scrolling pages, and a footer. On a phone the top
+bar folds into a menu sheet. Every page ends with the same two links: the docs
+and the source.
 
 | Route | Page | The story it tells |
 |---|---|---|
-| `/` | Home | 1. The headline and the hero (A1): one counter tree, one signal, four toolkits. 2. The three core ideas. 3. Reactivity, with the live tree diagram (A2). 4. Platforms, with the primitive picker (A5). 5. AI forward: understand, build, test, benchmark, optimize, beside an agent transcript (A4). 6. Four commands to a running app. 7. A footer whose "Built with idealyst" column names idea-ui (ui.idealyst.io), the crate registry and the apps (§10 Q5). |
+| `/` | Home | 1. The headline, the license line and the hero (A1): one component rendered by four toolkits from one signal. 2. The three ideas (one set of abstractions, one way to work, reactive underneath). 3. Platforms, with the primitive picker (A5). 4. How an update travels (A2). 5. Working with AI, beside an agent transcript (A4). 6. "Try it" (four commands) beside "Open source" (license, repository, changelog, issues). 7. A footer whose "Built with idealyst" column names idea-ui (ui.idealyst.io), the crate registry and the apps (§10 Q5). |
 | `/philosophy` | Philosophy | The full text from §2, with one graphic per idea. The page a reader shares. |
 | `/platforms` | Every platform | The backend map (A5): each target, the toolkit it drives, what ships today. Absorbs `/targets` and `/features/cross-platform`. |
 | `/features/reactivity` | Reactivity | Signals, derived values, async resources and animation, shown with A2. What a reader can build, with the real syntax. |
 | `/features/styling` | Styling | Stylesheets, style tokens, themes, variants and states, breakpoints and container queries, transitions (A6, A8): the framework's own styling, with plain primitives. |
 | `/features/tools` | Tools | The CLI, hot reload (A3), `idealyst test`, the inspector. |
-| `/ai` | AI forward | The second idea in full: the catalog, the Robot, the MCP servers (`idealyst`, `idealyst-design`), benchmarks and phase timers, with the agent loop (A4). |
+| `/ai` | Working with AI | The second idea in full: the catalog, the Robot, the MCP servers (`idealyst`, `idealyst-design`), benchmarks and phase timers, with the agent loop (A4). |
 | `/features/full-stack` | Full stack | `#[server]` functions (A7), SSR and static export, serverless deploy, OTA updates. Absorbs `/server-functions`, `/features/ssr`, `/code-splitting`. |
 | `/features/extend` | Extend it | SDKs (camera, maps, video, payments, …), the scene `Registry`, writing a backend. The SDK gallery as a grid. |
 | `/get-started` | Get started | Install, `idealyst new`, `idealyst dev` on web, iOS and Android. Then three doors into docs.idealyst.io: the Course, the Guides, the Reference. Absorbs `/install` and `/quickstart`. |
@@ -202,7 +220,7 @@ Rules for all of them:
 
 | # | Graphic | What it explains | How it is built | Framework pieces | Gaps |
 |---|---|---|---|---|---|
-| A1 | **One tree, every screen** (home hero) | The core promise: one component tree becomes a phone app, a desktop window, a web page and a terminal UI. | A short `ui!` snippet in a code panel. Its lines highlight in turn while connector lines (drawn with `graphics`) run to four device frames around it. Each frame runs the same small app (a counter or a to-do row); tapping one updates all four, because they share one signal. | `codeblock`, `graphics`, `AnimatedValue` + `stagger`, the website's `Simulator` (`host-wgpu`, `ios-sim`, `android-sim`) | **W1**: no desktop-window or terminal skin for the Simulator (only `ios-sim` and `android-sim` exist). **W2**: several wgpu canvases on one page; each `Simulator` sets up its own GPU surface today, and four at once must be measured before we commit to it. Fallback: one live frame plus three DOM-rendered frames of the same tree. |
+| A1 | **One tree, every screen** (home hero) | The core idea: one component tree becomes a phone app, a desktop window, a web page and a terminal UI. | A short `ui!` snippet in a code panel. Its lines highlight in turn while connector lines (drawn with `graphics`) run to four device frames around it. Each frame runs the same small app (a counter or a to-do row); tapping one updates all four, because they share one signal. | `codeblock`, `graphics`, `AnimatedValue` + `stagger`, the website's `Simulator` (`host-wgpu`, `ios-sim`, `android-sim`) | **W1**: no desktop-window or terminal skin for the Simulator (only `ios-sim` and `android-sim` exist). **W2**: several wgpu canvases on one page; each `Simulator` sets up its own GPU surface today, and four at once must be measured before we commit to it. Fallback: one live frame plus three DOM-rendered frames of the same tree. |
 | A2 | **Change only what changed** | Fine-grained reactivity: a signal write reaches only the nodes that read it. | A small app beside its own tree diagram. Each diagram node is a component whose own effect pulses it when it re-runs, so the diagram is driven by the real reactive graph, not by a script. Pressing the button pulses the signal, then the one text node that reads it. | `signal`, `effect!`, `memo`, style `Transition`s, `graphics` for edges | None required. **W3** (optional): a kernel flush observer would let the diagram show bindings that ran inside the framework, not only author effects. The course wants the same channel; one design serves both. |
 | A3 | **Save, and it's there** | The hot-reload loop: edit, save, the running app changes and keeps its state. | A scripted replay: an editor panel types a change, a "saved" mark appears, the app beside it changes while a counter it holds keeps its value. Captioned as a replay, with a link to the Course's first lesson. | `codeblock`, timers (`scoped` timers), `presence` for the swap | None. Shows no timings (benchmark embargo). |
 | A4 | **The Robot** | Any running app can be seen and driven by a test or an agent, on any platform. | Left: an agent transcript ("find the Save button", "tap it", "read the toast"). Right: a live app. Each step highlights the found element, shows its snapshot node, and performs the action on the real app in the page. | `idealyst::robot` in-process (`crates/runtime/vocabulary/src/robot.rs`), `anchored_overlay` for the highlight | **W4**: check that the in-process Robot API can find and act on elements of an app mounted inside the page. If it only speaks over the relay, the graphic needs an in-page entry point. |
@@ -492,12 +510,11 @@ have a home.
 
 Each has a recommendation; the answer decides the work.
 
-1. **The philosophy text (§2, draft 2).** Does draft 2 say it, and which
-   headline: "Fine-grained reactivity, on every platform.", "Build once.
-   Reactive everywhere." or "Every platform, one way to build."? (The
-   philosophy board has a Tweaks switch for the three.) *Recommendation:* the
-   first. It names the core idea and the reach in one line. Then you edit the
-   body until it sounds like you.
+1. **The philosophy text (§2, draft 3).** Does draft 3 say it? Which
+   headline: "Write your app once. Run it everywhere.", "One app, every
+   platform." or "Build once, for everywhere."? (The philosophy board has a
+   Tweaks switch for the three.) *Recommendation:* the first: it is plain and
+   says the whole idea. Then you edit the body until it sounds like you.
 
 2. **The brand.** Today's site uses the lightbulb logo, Inter, and a yellow
    (`#EFDD74`) on the app icon. Is that the brand? If so: what are the primary
