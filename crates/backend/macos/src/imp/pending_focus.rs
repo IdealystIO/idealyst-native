@@ -51,7 +51,34 @@ fn make_first_responder_now(view: &NSView) {
     }
     let window = window_of(view);
     if !window.is_null() {
-        let _: bool = unsafe { msg_send![window, makeFirstResponder: view] };
+        let focused: bool = unsafe { msg_send![window, makeFirstResponder: view] };
+        if focused {
+            caret_to_end(view);
+        }
+    }
+}
+
+/// A focused `NSTextField` starts its field-editor session with the whole
+/// text selected (AppKit's default, which Tab also gets). A programmatic
+/// `focus()` or `autofocus` puts the caret at the end of the text instead,
+/// as web, iOS and Android do, so an autofocused editor appends to its value
+/// on the first key rather than replacing it. Only on the focus that starts
+/// the session: an app's `select_all()` after it still selects everything.
+/// A text area's `NSTextView` is its own editor and keeps its selection.
+fn caret_to_end(view: &NSView) {
+    unsafe {
+        let is_field: bool = msg_send![view, isKindOfClass: objc2::class!(NSTextField)];
+        if !is_field {
+            return;
+        }
+        let editor: *mut AnyObject = msg_send![view, currentEditor];
+        if editor.is_null() {
+            return;
+        }
+        let string: *mut AnyObject = msg_send![editor, string];
+        let length: usize = if string.is_null() { 0 } else { msg_send![string, length] };
+        let end = objc2_foundation::NSRange { location: length, length: 0 };
+        let _: () = msg_send![editor, setSelectedRange: end];
     }
 }
 

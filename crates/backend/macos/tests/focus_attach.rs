@@ -165,6 +165,45 @@ mod imp {
         window.close();
     }
 
+    /// REGRESSION (#2814): a focused `NSTextField` selected its whole text
+    /// (AppKit's field-editor default), so an autofocused inline editor
+    /// replaced its value on the first key instead of appending. `focus()`,
+    /// before or after the field has a window, puts the caret at the end, as
+    /// on web, iOS and Android. A real window and field editor are the only
+    /// place the selection exists, hence this AppKit test.
+    fn regression_focus_puts_the_caret_at_the_end(mtm: MainThreadMarker, backend: &mut MacosBackend) {
+        for (what, secure, attach_first) in [
+            ("text_input", false, true),
+            ("secure text_input", true, true),
+            ("text_input focused before attach", false, false),
+        ] {
+            let node = backend.create_text_input("hello", None, Rc::new(|_| {}), None, None, secure, &AccessibilityProps::default());
+            let view = view_of(&node);
+            let (window, content) = window(mtm);
+            if attach_first {
+                unsafe { content.addSubview(&view) };
+                backend.make_text_input_handle(&node).focus();
+            } else {
+                backend.make_text_input_handle(&node).focus();
+                unsafe { content.addSubview(&view) };
+            }
+            assert!(pump_until(|| focused_in(&window, &view)), "{what}: focused");
+            let editor = editor_of(&window, &view);
+            assert!(!editor.is_null(), "{what}: precondition — an editor");
+            let range: NSRange = unsafe { msg_send![editor, selectedRange] };
+            assert_eq!(
+                (range.location, range.length),
+                (5, 0),
+                "{what}: focus() puts the caret after \"hello\", not a selection of it"
+            );
+            backend.make_text_input_handle(&node).select_all();
+            let range: NSRange = unsafe { msg_send![editor, selectedRange] };
+            assert_eq!((range.location, range.length), (0, 5), "{what}: select_all() after focus still selects all");
+            unsafe { view.removeFromSuperview() };
+            window.close();
+        }
+    }
+
     /// The editor whose selection is the field's caret: an `NSTextField`'s
     /// field editor while it edits, a text area's own `NSTextView`.
     fn editor_of(window: &NSWindow, view: &NSView) -> *mut AnyObject {
@@ -440,10 +479,11 @@ mod imp {
         // The main-queue microtask the pending focus is applied on.
         backend_macos::install_scheduler();
         let mut backend = MacosBackend::new(mtm);
-        let tests: [(&str, fn(MainThreadMarker, &mut MacosBackend)); 10] = [
+        let tests: [(&str, fn(MainThreadMarker, &mut MacosBackend)); 11] = [
             ("regression_focus_before_window_lands_once_attached", focus_before_window_lands_once_attached),
             ("blur_before_window_cancels", blur_before_window_cancels),
             ("focus_when_attached_is_immediate", focus_when_attached_is_immediate),
+            ("regression_focus_puts_the_caret_at_the_end", regression_focus_puts_the_caret_at_the_end),
             ("regression_focus_on_a_focused_field_keeps_the_caret", regression_focus_on_a_focused_field_keeps_the_caret),
             ("regression_select_all_on_a_text_field", regression_select_all_on_a_text_field),
             ("regression_disabled_text_controls_refuse_focus", regression_disabled_text_controls_refuse_focus),

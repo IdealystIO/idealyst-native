@@ -591,7 +591,7 @@ fn resign_first_responder(node: &dyn Any) {
 /// `selectAll:` itself. An `NSTextField` does not respond to it (sending it
 /// aborts): its selection belongs to the field editor, which exists only
 /// while the field is editing. A field that isn't editing has no selection
-/// to set, and gets the whole text selected by AppKit when it is focused.
+/// to set; a `focus()` puts its caret at the end (`pending_focus`).
 fn select_all_text(node: &dyn Any) {
     let Some(n) = node.downcast_ref::<MacosNode>() else { return };
     let target = crate::imp::editable_text_target(n.as_view());
