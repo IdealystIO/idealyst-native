@@ -1,8 +1,8 @@
 # Proposal: building idealyst apps without the CLI
 
-> **Status:** proposed on 2026-12-10 (LumiTask #2865). Nothing here is
-> approved or built. This is an audit plus a plan; the slices wait on the
-> open questions at the end.
+> **Status:** proposed on 2026-12-10 (LumiTask #2865). Nicho answered
+> questions 1, 2, 5 and 6 on 2026-12-10 (recorded under "Decisions");
+> 3 and 4 are still open. Nothing is built.
 
 Nicho, 2026-12-10: "to some extent I want to be able to build idealyst
 apps without 100% needing the CLI". This document maps, for each target,
@@ -281,8 +281,10 @@ build --ios` produces only the `.a`, and hard-codes `gpu: false`.
 - `idealyst::ios_entry!(my_app)` emitting the four exports, with
   `boot::ios` holding the boot sequence (UIKit, or GPU under the `gpu`
   feature). It cannot be `entry!`: iOS needs a `staticlib` with C
-  exports, not `main`, and a crate type cannot vary by target, so it
-  lives in a small author-owned crate (Q3).
+  exports, not `main`, and a crate type cannot vary by target. The
+  packaging tool's `xcode` step generates the small crate that holds it
+  under `target/`, as the CLI does today, so the app stays one crate
+  (Q3).
 - A documented Xcode project template: the Swift host with its
   `applyFullscreen:` / `applyPointerLock:` contract, a Run Script phase
   that runs `cargo build --target …`, the weak-link flags.
@@ -478,7 +480,7 @@ onto the same code path.
    **Proof:** the tool's `.app` matches the CLI's for an example
    (plist, resources, signature verifies).
 6. **iOS.** `ios_entry!`, `boot::ios`, the Xcode template, the `xcode`
-   step. **Proof:** an example built from the template with `xcodebuild`
+   step (which generates the shim crate under `target/`). **Proof:** an example built from the template with `xcodebuild`
    for the simulator and launched; a unit test that the generated
    `.xcconfig` carries an SDK's frameworks.
 7. **Android.** Fixed-package bridge, `IdealystActivity`, `run_in_root`,
@@ -486,38 +488,60 @@ onto the same code path.
    with `./gradlew assembleDebug` and launched on an emulator; the CLI's
    APK path still passing its own tests.
 
+## Decisions
+
+Nicho's answers of 2026-12-10, in his words, relayed by the Idealyst
+manager session:
+
+1. **Packaging tool:** "I'm open to breaking the packaging tools out of
+   the cli so people can build their own tools on top, while keeping the
+   cli option available." So: the packaging code becomes a published
+   library (and binary) others can build on, and the CLI stays a full
+   option that calls the same code.
+2. **CLI drops its native wrappers as the facade covers each target:**
+   "If this is feasible, great." Feasibility is checked per target as
+   each slice lands; iOS and Android keep a generated shim (see Q3).
+5. **Order:** "Ok." Slices 1–4, then 5, then iOS, then Android.
+6. **Out of scope for now:** "Sure for now, once we have a paradigm all
+   platforms should conform though." Linux packaging, remote component
+   bundles and the sim preview stay out of the first slices, and join
+   once the paradigm is set: each gets the same shape (an `idealyst::boot`
+   entry, a packaging-tool step, the CLI calling that step).
+
 ## Open questions for Nicho
 
-1. **One packaging tool, or each piece as a library only?** A small
-   published binary (steps as above) gives authors commands to run from
-   Xcode, Gradle or a cargo `runner`; libraries alone leave them writing
-   an `xtask`. *Recommendation:* one crate with a library and a binary,
-   which the CLI also calls. Name it without the `idealyst-` prefix
-   (`app-pack`, say); the binary needs a name distinctive enough to sit
-   on `PATH`.
-2. **Should the CLI drop its native wrappers once the facade covers a
-   target?** The facade path builds the app crate directly, which is what
-   the web build already does and why: one dependency graph, no "expected
-   `Element`, found `Element`", errors in code the author wrote.
-   *Recommendation:* yes, target by target as each slice lands; the dev
-   features (`dev`, Robot, catalog) become `idealyst` facade features, as
-   `dev` and `robot` already are for web.
-3. **iOS entry: an author-owned crate, or a `staticlib` on the app
-   crate?** A crate type cannot vary by target, so `crate-type =
-   ["lib", "staticlib"]` on the app crate archives a staticlib on every
-   build. *Recommendation:* a three-line `ios/` crate in the app's
-   workspace holding `idealyst::ios_entry!(my_app)`, which the Xcode
-   template's Run Script builds.
+3. **iOS entry: where do the C exports live?** Nicho asked whether the
+   shim crate is a replacement for the CLI or required even with it, and
+   said "I like that I can have one crate that runs everywhere."
+
+   With the CLI nothing changes: it already generates the shim under
+   `target/idealyst/<app>/ios/` and the author never sees it. The shim
+   question is only about the hand-built Xcode path.
+
+   *Recommendation (revised):* the packaging tool's `xcode` step
+   generates the shim under `target/`, the way the CLI does, so the
+   author owns one crate on every path. This is feasible with code that
+   exists: `build_ios::generate_wrapper` writes the same crate today, and
+   `build_ios::wrapper_lock` seeds its `Cargo.lock` from the app's, so the
+   shim resolves the framework exactly as the app locked it (the
+   "Generated wrappers" contract in `docs/registry.md`). The Xcode
+   template's Run Script phase calls the step, which regenerates the shim
+   only when its content changes and runs `cargo build` on it. The `xcode`
+   step can also write the Xcode project itself (the CLI already renders
+   one from `project.pbxproj.tmpl` for device and publish builds), so the
+   author owns neither the shim nor the project unless they choose to.
+
+   The cost is the one every generated wrapper carries: a second
+   dependency graph, kept identical by lock seeding. A shim-free
+   alternative exists if that ever matters: `cargo rustc --lib
+   --crate-type staticlib` builds the app's own library as a staticlib
+   (`build-remote` already uses `cargo rustc --crate-type cdylib` this
+   way), with the four exports coming from one cfg-gated
+   `idealyst::ios_entry!` line in the app's `lib.rs`. That still keeps one
+   crate and one graph, but puts a platform line in `lib.rs`. Android's
+   `cdylib` has the same choice and takes the same answer.
 4. **SSR in production: add an axum adapter?** `backend_ssr::serve` is
    tiny_http and documented as preview-only, so a production SSR app that
    also serves server functions hand-glues the two today, CLI or not.
    *Recommendation:* yes, as part of slice 2; it closes a gap that exists
    regardless of the CLI.
-5. **Order.** *Recommendation:* slices 1–4 first (desktop, server-side,
-   web; all S or M, and 4 fixes a live bug), then 5, then iOS, then
-   Android (the largest, and the one whose first half also simplifies the
-   CLI).
-6. **Out of scope, unless wanted:** Linux packaging (`.desktop`,
-   AppImage, deb), which the CLI does not do either; remote component
-   bundles as a tool step; the sim preview outside this repository.
-   *Recommendation:* leave all three out of this proposal.
