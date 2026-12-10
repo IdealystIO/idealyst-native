@@ -77,9 +77,10 @@ use runtime_world::World;
 
 use crate::WireRecordingBackend;
 
-/// Re-exports for generated sidecar wrappers and app-side registration
-/// seams (`register_scene_extensions_recorder(&mut SceneRegistry)`), so
-/// user crates don't need their own `runtime-scene` dep.
+/// Re-exports for generated sidecar wrappers, so they name the recorder's
+/// element and registry types without their own `runtime-scene` dep. An
+/// app's one `register_scene_extensions<H: AllCaps>` hook is called with
+/// a [`SceneRegistry`] here.
 pub use runtime_scene::Element as SceneElement;
 /// See [`SceneElement`].
 pub type SceneRegistry = Registry<WireRecordingBackend>;
@@ -339,6 +340,9 @@ impl Host for WireRecordingBackend {
 // ===========================================================================
 
 impl caps::AppEnvOps for WireRecordingBackend {
+    /// Replayed on the dev client, which mounts the real native views.
+    const OUTPUT: caps::HostOutput = caps::HostOutput::Recorded;
+
     fn color_scheme(&self) -> ColorScheme {
         WireRecordingBackend::color_scheme(self)
     }
@@ -1092,6 +1096,23 @@ pub fn clear_robot_env() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The generated sidecar hands `run_newcore` the app's ONE hook,
+    /// `register_scene_extensions<H: AllCaps>`; that only compiles if the
+    /// generic hook coerces to the recorder's `fn(&mut SceneRegistry)`.
+    /// The recorder also reports `HostOutput::Recorded`, which is what an
+    /// SDK reads to know the device mounts the real view.
+    #[test]
+    fn the_one_hook_coerces_to_the_recorder_seam() {
+        fn register_scene_extensions<H: runtime_vocabulary::AllCaps + 'static>(_r: &mut Registry<H>) {}
+        let seam: fn(&mut SceneRegistry) = register_scene_extensions;
+        let mut registry = SceneRegistry::new();
+        seam(&mut registry);
+        assert_eq!(
+            <WireRecordingBackend as caps::AppEnvOps>::OUTPUT,
+            caps::HostOutput::Recorded
+        );
+    }
 
     /// REGRESSION: the recorder's `Host::supports_splice` must be
     /// `false` — the wire protocol has no `RemoveChild` / positional-insert ops,

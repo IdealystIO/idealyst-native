@@ -926,7 +926,7 @@ pub fn is_eof(e: &std::io::Error) -> bool {
 // links the user's crate and runs N independent author runtimes
 // (one per dev-host session) on dedicated threads. The generated sidecar
 // wrapper is a one-liner —
-// `fn main() { run_newcore(my_crate::app, my_crate::register_scene_extensions_recorder) }` —
+// `fn main() { run_newcore(my_crate::app, my_crate::register_scene_extensions) }` —
 // so changes to the `SidecarIn`/`SidecarOut` shape stop at this crate's
 // boundary instead of breaking projects whose generated wrapper predates them.
 
@@ -1061,10 +1061,11 @@ mod runtime {
     /// pointer so it is `Send + Sync + Copy + 'static` without any
     /// user-side adaptation.
     ///
-    /// `register` is the scene-registry seam (the recorder twin of the
-    /// web wrapper's `register_scene_extensions`); the generated
-    /// sidecar wrapper passes the user crate's
-    /// `register_scene_extensions_recorder`.
+    /// `register` is the scene-registry seam: the app's one hook,
+    /// `register_scene_extensions`, instantiated at the recorder's
+    /// registry by the fn-pointer coercion. The generated sidecar wrapper
+    /// passes a legacy `register_scene_extensions_recorder` instead while
+    /// an app still exports one.
     ///
     /// Hot-patch note: the sidecar wrapper is built with
     /// `runtime-core/hot-reload`, so every `#[component]` in the graph

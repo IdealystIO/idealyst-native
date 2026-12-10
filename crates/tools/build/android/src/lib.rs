@@ -817,8 +817,8 @@ pub extern "system" fn Java_{jni}_NativeBridge_attachRuntimeServerUrl<'local>(
         // primitive is a scene payload whose handler installs on a
         // `runtime_scene::Registry<H>`, and in runtime-server mode the
         // scene is realized on the HOST against
-        // `Registry<WireRecordingBackend>` (the dev-server sidecar's
-        // `register_scene_extensions_recorder` seam). So the handler
+        // `Registry<WireRecordingBackend>` (the dev-server sidecar calls
+        // the app's `register_scene_extensions` with it). So the handler
         // already ran server-side and what arrives here is ordinary
         // primitive commands — there is nothing for the client to
         // register. (Delta, hot-reload only: an SDK that type-dispatches to a

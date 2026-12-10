@@ -15,8 +15,8 @@
 //! An SDK primitive is a scene payload
 //! with a handler installed on a `runtime_scene::Registry<H>`, and in
 //! runtime-server mode the scene is realized on the **host**, against
-//! `Registry<WireRecordingBackend>` — the dev-server sidecar's
-//! `register_scene_extensions_recorder` seam (see
+//! `Registry<WireRecordingBackend>` — the dev-server sidecar calls the
+//! app's `register_scene_extensions` with it (see
 //! `dev_server::sidecar::run_newcore`). The handler therefore runs
 //! server-side and what crosses the wire is already ordinary primitive
 //! commands. There is nothing for the client to register, so the

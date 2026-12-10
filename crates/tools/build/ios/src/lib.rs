@@ -41,6 +41,9 @@ use std::process::Command;
 use anyhow::{Context, Result};
 use serde::Deserialize;
 
+/// Which registration hooks an app exports — the SSR and sidecar wrappers'
+/// fallback to an app's pre-one-hook seams. See the module docs.
+pub mod app_hooks;
 /// Copying the app crate's `assets/` into each platform's output (`asset!`).
 pub mod android_app;
 /// The machine-wide list of target dirs the CLI builds into, and the

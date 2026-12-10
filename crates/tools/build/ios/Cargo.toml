@@ -10,6 +10,8 @@ anyhow = "1"
 serde = { workspace = true }
 serde_json = { workspace = true }
 toml = "0.8"
+# `app_hooks`: reads which registration hooks an app's lib root exports.
+syn = { workspace = true }
 # Merging the app workspace's profile settings into a generated wrapper
 # manifest without losing its comments (`wrapper_profile`).
 toml_edit = "0.22"

@@ -985,7 +985,7 @@ impl WireHarness {
     /// Like [`mount`](Self::mount) but runs `register` against the
     /// session's `runtime_scene::Registry` before realize — the seam an
     /// app/SDK uses to add its own scene handlers, exactly as the
-    /// sidecar's `register_scene_extensions_recorder` does.
+    /// sidecar does with the app's `register_scene_extensions`.
     pub fn mount_with<S, F>(register: S, app: F) -> Self
     where
         S: FnOnce(&mut dev_server::newcore::SceneRegistry),

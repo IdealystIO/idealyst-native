@@ -4,8 +4,8 @@
 # you run `idealyst dev --ios` (default = runtime-server).
 #
 # It depends on no SDK crates: SDK scene handlers install on the HOST's
-# `Registry<WireRecordingBackend>` (the dev-server sidecar's
-# `register_scene_extensions_recorder` seam), so what crosses the wire is
+# `Registry<WireRecordingBackend>` (the dev-server sidecar calls the app's
+# `register_scene_extensions` with it), so what crosses the wire is
 # ordinary primitive commands. See src/lib.rs module docs for the one
 # behavior difference this implies.
 #

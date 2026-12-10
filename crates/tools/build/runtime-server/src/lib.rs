@@ -250,12 +250,29 @@ fn sidecar_binary_name(project_name: &str) -> String {
 
 /// The sidecar's dependency on the app crate: its `sidecar` feature plus
 /// the app features the developer asked for.
+/// The sidecar's dependency on the app: the asked-for features, plus
+/// `sidecar` when the app declares it (it gates a legacy recorder hook and
+/// its `dev-server` dep). A one-hook app needs no `sidecar` feature, and
+/// naming a feature the app lacks is a hard cargo error.
 fn sidecar_user_dep(project_dir: &Path, app_features: &[String]) -> String {
-    let features: Vec<String> = std::iter::once("sidecar")
+    let sidecar = build_ios::app_hooks::declares_feature(project_dir, "sidecar").then_some("sidecar");
+    let features: Vec<String> = sidecar
+        .into_iter()
         .chain(app_features.iter().map(String::as_str))
         .map(|f| format!("{f:?}"))
         .collect();
     format!("{{ path = \"{}\", features = [{}] }}", project_dir.display(), features.join(", "))
+}
+
+/// The registration fn the sidecar hands `run_newcore`: the app's one hook,
+/// `register_scene_extensions` (instantiated at the recorder's registry by
+/// the fn-pointer coercion), unless the app still exports the legacy
+/// `register_scene_extensions_recorder` — detected in its lib root by
+/// `build_ios::app_hooks::exports_hook` — which wins for one release.
+fn recorder_registration(project_dir: &Path, lib: &str) -> String {
+    use build_ios::app_hooks::{exports_hook, LEGACY_RECORDER_HOOK, ONE_HOOK};
+    let hook = if exports_hook(project_dir, LEGACY_RECORDER_HOOK) { LEGACY_RECORDER_HOOK } else { ONE_HOOK };
+    format!("{lib}::{hook}")
 }
 
 fn generate_sidecar_wrapper(
@@ -358,11 +375,11 @@ edition = "2021"
 runtime-core = {runtime_core_dep}
 runtime-shared = {shared_dep}
 dev-server = {dev_server_dep}
-# `sidecar` feature: pulls the user crate's recorder-side extension
-# registration (navigator recording handlers) + its `dev-server` dep, so
-# the generated register fn resolves. Distinct from the web wrapper's
-# `runtime-server` feature (which must NOT pull dev-server — it'd break
-# the wasm client build).
+# The user crate, with its `sidecar` feature when it declares one (that
+# gates a legacy `register_scene_extensions_recorder` hook and its
+# `dev-server` dep). Distinct from the web wrapper's `runtime-server`
+# feature (which must NOT pull dev-server — it'd break the wasm client
+# build).
 {user_name} = {user_dep}
 
 # Sidecar is short-lived dev infra — strip everything that costs
@@ -392,10 +409,11 @@ strip = "debuginfo"
 //! the user crate's `app()` belongs in that library function, not here.
 
 fn main() -> std::io::Result<()> {{
-    dev_server::sidecar::run_newcore({lib}::app, {lib}::register_scene_extensions_recorder)
+    dev_server::sidecar::run_newcore({lib}::app, {register})
 }}
 "#,
         lib = manifest.lib_name,
+        register = recorder_registration(project_dir, &manifest.lib_name),
     );
 
     write_shared_target_config(sidecar_dir, cargo_target)?;
@@ -770,14 +788,33 @@ mod regression_tests {
         generate_both_with(&[])
     }
 
+    /// The app these tests generate for: a pre-one-hook app, with a
+    /// `sidecar` feature and a legacy recorder hook.
+    const LEGACY_APP_TOML: &str = "[package]\nname = \"demo\"\nversion = \"0.0.1\"\n[features]\nsidecar = []\n";
+    const LEGACY_APP_LIB: &str = "pub fn register_scene_extensions<H>(_r: &mut R<H>) {}\n\
+         #[cfg(feature = \"sidecar\")]\n\
+         pub fn register_scene_extensions_recorder(r: &mut dev_server::newcore::SceneRegistry) {\n\
+             register_scene_extensions(r);\n\
+         }\n";
+
     fn generate_both_with(app_features: &[String]) -> (PathBuf, PathBuf, tempfile::TempDir) {
+        generate_both_for(app_features, LEGACY_APP_TOML, LEGACY_APP_LIB)
+    }
+
+    fn generate_both_for(
+        app_features: &[String],
+        app_toml: &str,
+        app_lib: &str,
+    ) -> (PathBuf, PathBuf, tempfile::TempDir) {
         let tmp = tempfile::tempdir().expect("tempdir");
         let project_dir = tmp.path().join("project");
         let sidecar_dir = tmp.path().join("sidecar");
         let host_dir = tmp.path().join("host");
         let cargo_target = tmp.path().join("target");
         let workspace_root = tmp.path().join("framework_workspace");
-        std::fs::create_dir_all(&project_dir).unwrap();
+        std::fs::create_dir_all(project_dir.join("src")).unwrap();
+        std::fs::write(project_dir.join("Cargo.toml"), app_toml).unwrap();
+        std::fs::write(project_dir.join("src/lib.rs"), app_lib).unwrap();
         std::fs::create_dir_all(&workspace_root).unwrap();
         let manifest = fake_manifest();
         let source = fake_source(&workspace_root);
@@ -925,13 +962,36 @@ mod regression_tests {
         assert_eq!(dep_features(deps, "demo"), vec!["sidecar".to_string(), "vello".to_string()], "{cargo_toml}");
     }
 
-    /// The sidecar boots through `dev_server::sidecar::run_newcore` with
-    /// the `register_scene_extensions_recorder` seam, enables
-    /// dev-server's scene feature, and takes a plain
-    /// `features = ["sidecar"]` dep on the user crate (no core pin —
-    /// there is one core).
+    /// An app with only the one hook and no `sidecar` feature: the
+    /// sidecar hands `run_newcore` the app's `register_scene_extensions`
+    /// (the fn-pointer coercion instantiates it at the recorder registry)
+    /// and asks the app for no feature it doesn't declare.
     #[test]
-    fn sidecar_wrapper_boots_run_newcore_with_recorder_seam() {
+    fn sidecar_wrapper_calls_the_one_hook() {
+        let (sidecar_dir, _host_dir, _tmp) = generate_both_for(
+            &[],
+            "[package]\nname = \"demo\"\nversion = \"0.0.1\"\n",
+            "pub fn register_scene_extensions<H>(_r: &mut R<H>) {}\n",
+        );
+        let main_rs = std::fs::read_to_string(sidecar_dir.join("src/main.rs")).unwrap();
+        assert!(
+            main_rs.contains("run_newcore(demo::app, demo::register_scene_extensions)"),
+            "{main_rs}",
+        );
+        assert!(!main_rs.contains("register_scene_extensions_recorder"), "{main_rs}");
+        let cargo_toml = std::fs::read_to_string(sidecar_dir.join("Cargo.toml")).unwrap();
+        let parsed: toml::Value = toml::from_str(&cargo_toml).expect("valid TOML");
+        let deps = parsed.get("dependencies").expect("deps table");
+        assert!(dep_features(deps, "demo").is_empty(), "{cargo_toml}");
+    }
+
+    /// The fallback: an app that still exports the legacy
+    /// `register_scene_extensions_recorder` (behind `sidecar`) boots
+    /// through `dev_server::sidecar::run_newcore` with that hook, and takes
+    /// a plain `features = ["sidecar"]` dep (no core pin — there is one
+    /// core).
+    #[test]
+    fn sidecar_wrapper_falls_back_to_a_legacy_recorder_hook() {
         let (sidecar_dir, _host_dir, _tmp) = generate_both();
 
         let cargo_toml = std::fs::read_to_string(sidecar_dir.join("Cargo.toml")).unwrap();

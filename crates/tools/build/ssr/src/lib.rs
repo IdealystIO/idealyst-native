@@ -2,11 +2,19 @@
 //!
 //! Mirror of `crates/tools/build/web`, `ios`, `android`, `macos`: the
 //! user's app crate stays platform-agnostic — it exposes
-//! `pub fn app() -> Element` plus a feature-gated
-//! `pub fn register_ssr_scene_handlers(&mut runtime_scene::Registry<backend_ssr::SsrBackend>)`
-//! that the wrapper invokes per request to install SDK payload handlers
-//! (drawer navigator, code-block external, …). Everything else lives
-//! in this generated wrapper.
+//! `pub fn app() -> Element` plus the one registration hook every target
+//! calls, `pub fn register_scene_extensions<H: AllCaps + 'static>(&mut
+//! Registry<H>)`, which the wrapper invokes per request with the fresh
+//! `Registry<SsrBackend>` to install SDK payload handlers. Each SDK's
+//! `register` picks its served-document handler itself (it reads
+//! `HostOutput::Document` off the SSR backend), so the app writes no SSR
+//! variant. Everything else lives in this generated wrapper.
+//!
+//! An app that still exports the older `register_ssr_scene_handlers`
+//! keeps it for one release: the wrapper calls it instead when
+//! `build_ios::app_hooks::exports_hook` finds it in the app's lib root
+//! (a top-level `pub fn` or `pub use … as` of that name; see that module).
+//! The app's `ssr` feature is enabled only when the app declares one.
 //!
 //! `build()` generates an ephemeral `bin` crate at:
 //!
@@ -26,7 +34,7 @@
 //!
 //! The wrapper renders through `backend_ssr::newcore::{render_all,
 //! serve}` — a fresh `World` per request — with the user's
-//! `register_ssr_scene_handlers` as the registration seam.
+//! `register_scene_extensions` as the registration seam.
 //!
 //! **Premint builds** (`BuildOptions::premint`): the wrapper compiles
 //! with the same `--cfg idealyst_premint*` posture as the wasm bundle
@@ -119,12 +127,25 @@ fn binary_name(project_name: &str) -> String {
     format!("{project_name}-ssr")
 }
 
+/// The registration closure the wrapper passes to `render_all` / `serve`:
+/// the app's one hook, `register_scene_extensions`, unless the app still
+/// exports the legacy `register_ssr_scene_handlers` (detected in its lib
+/// root by `build_ios::app_hooks::exports_hook`), which wins for one
+/// release so an app mid-migration keeps rendering exactly as before.
+pub fn registration_call(project_dir: &Path, lib: &str) -> String {
+    use build_ios::app_hooks::{exports_hook, LEGACY_SSR_HOOK, ONE_HOOK};
+    let hook = if exports_hook(project_dir, LEGACY_SSR_HOOK) { LEGACY_SSR_HOOK } else { ONE_HOOK };
+    format!("|r| {lib}::{hook}(r)")
+}
+
 /// Materialize the wrapper crate at `wrapper_dir`. Idempotent —
 /// overwrites whatever was there.
 ///
 /// The generated binary renders through
 /// `backend_ssr::newcore::{render_all, serve}` with the user's
-/// `register_ssr_scene_handlers` as the scene-registry seam.
+/// `register_scene_extensions` as the scene-registry seam (or its legacy
+/// `register_ssr_scene_handlers`, when it still exports one — see
+/// [`registration_call`]).
 pub fn generate_wrapper(
     wrapper_dir: &Path,
     project_dir: &Path,
@@ -151,10 +172,17 @@ pub fn generate_wrapper(
     };
     let extra_head_literal = format!("{extra_head_snippet:?}");
 
-    // User-crate dep line: the app's own defaults plus `ssr` (which is
-    // what exposes the registration seam).
+    // User-crate dep line: the app's own defaults, plus `ssr` when the app
+    // declares it (it gates a legacy hook, or the app's own SSR-only code).
+    // A one-hook app needs no `ssr` feature, and naming a feature the app
+    // lacks is a hard cargo error.
+    let user_features = if build_ios::app_hooks::declares_feature(project_dir, "ssr") {
+        ", features = [\"ssr\"]"
+    } else {
+        ""
+    };
     let user_dep = format!(
-        "{user_name} = {{ path = \"{user_path}\", features = [\"ssr\"] }}",
+        "{user_name} = {{ path = \"{user_path}\"{user_features} }}",
         user_name = manifest.name,
         user_path = project_dir.display(),
     );
@@ -179,10 +207,8 @@ path = "src/main.rs"
 # `serve` feature pulls in the `tiny_http` runtime. The CLI is the
 # only caller of build-ssr today; this dep is always wanted.
 backend-ssr = {bssr_dep}
-# User crate compiled with the `ssr` feature flipped on, which is
-# what exposes the wrapper's registration seam
-# (`register_ssr_scene_handlers`) and enables the `backend-ssr` dep on
-# the user side.
+# User crate, with its `ssr` feature when it declares one. The wrapper
+# calls its `register_scene_extensions` hook with the SSR registry.
 {user_dep}
 {patch_block}
 "#,
@@ -195,8 +221,7 @@ backend-ssr = {bssr_dep}
     // Render entries + registration seam.
     let entry_imports = "use backend_ssr::newcore::{render_all, serve};\n\
                          use backend_ssr::{render_document, ServeConfig};";
-    let register_arg =
-        format!("|r| {lib}::register_ssr_scene_handlers(r)", lib = manifest.lib_name);
+    let register_arg = registration_call(project_dir, &manifest.lib_name);
 
     let main_rs = format!(
         r##"//! GENERATED by `idealyst dev --ssr` / `--static` / `idealyst build --ssg`.
@@ -505,15 +530,21 @@ mod wrapper_template_tests {
     use super::*;
 
     fn generated_wrapper_with(premint: bool) -> (String, String, String) {
+        generated_wrapper_for(
+            premint,
+            "[package]\nname = \"demo-app\"\nversion = \"0.0.1\"\n",
+            "pub fn register_scene_extensions<H>(_r: &mut R<H>) {}\n",
+        )
+    }
+
+    /// Generate the wrapper for an app with this manifest and lib root.
+    fn generated_wrapper_for(premint: bool, cargo_toml: &str, lib_rs: &str) -> (String, String, String) {
         let tmp = tempfile::tempdir().expect("tempdir");
         let project_dir = tmp.path().join("project");
         let wrapper_dir = tmp.path().join("wrapper");
-        fs::create_dir_all(&project_dir).unwrap();
-        fs::write(
-            project_dir.join("Cargo.toml"),
-            "[package]\nname = \"demo-app\"\nversion = \"0.0.1\"\n",
-        )
-        .unwrap();
+        fs::create_dir_all(project_dir.join("src")).unwrap();
+        fs::write(project_dir.join("Cargo.toml"), cargo_toml).unwrap();
+        fs::write(project_dir.join("src/lib.rs"), lib_rs).unwrap();
         let manifest = parse_manifest(&project_dir).expect("parse manifest");
         let source = FrameworkSource::Workspace {
             root: tmp.path().join("workspace"),
@@ -622,26 +653,26 @@ mod wrapper_template_tests {
     }
 
     /// The wrapper renders through `backend_ssr::newcore::{render_all,
-    /// serve}` with the scene-registry seam, and takes a plain
-    /// `features = ["ssr"]` dep on the user crate — no core pin.
+    /// serve}` with the app's ONE hook, and an app that declares no `ssr`
+    /// feature gets a plain path dep — no core pin, no feature it lacks.
     #[test]
-    fn wrapper_uses_newcore_entries_and_scene_seam() {
+    fn wrapper_uses_newcore_entries_and_the_one_hook() {
         let (main_rs, cargo_toml) = generated_wrapper();
         assert!(
             main_rs.contains("use backend_ssr::newcore::{render_all, serve};"),
             "wrapper imports the newcore entries:\n{main_rs}",
         );
         assert!(
-            main_rs.contains("|r| demo_app::register_ssr_scene_handlers(r)"),
-            "wrapper registers through the scene-registry seam:\n{main_rs}",
+            main_rs.contains("|r| demo_app::register_scene_extensions(r)"),
+            "wrapper registers through the one hook:\n{main_rs}",
         );
         assert!(
-            !main_rs.contains("register_ssr_extensions"),
-            "wrapper must not reference the deleted old registration seam:\n{main_rs}",
+            !main_rs.contains("register_ssr_scene_handlers") && !main_rs.contains("register_ssr_extensions"),
+            "a one-hook app's wrapper names no SSR-only hook:\n{main_rs}",
         );
         assert!(
-            cargo_toml.contains("features = [\"ssr\"] }"),
-            "user crate keeps its own defaults plus `ssr`:\n{cargo_toml}",
+            !cargo_toml.contains("features = [\"ssr\"]"),
+            "an app without an `ssr` feature must not be asked for one:\n{cargo_toml}",
         );
         assert!(
             !cargo_toml.contains("default-features = false"),
@@ -651,6 +682,42 @@ mod wrapper_template_tests {
             !cargo_toml.contains("old-core"),
             "wrapper must not mention old-core anywhere:\n{cargo_toml}",
         );
+    }
+
+    /// Fallback for an app that predates the one hook: it still exports
+    /// `register_ssr_scene_handlers` behind its `ssr` feature, so the
+    /// wrapper enables `ssr` and calls that hook, exactly as before.
+    #[test]
+    fn wrapper_falls_back_to_a_legacy_ssr_hook() {
+        let (main_rs, cargo_toml, _) = generated_wrapper_for(
+            false,
+            "[package]\nname = \"demo-app\"\nversion = \"0.0.1\"\n[features]\nssr = []\n",
+            "pub fn register_scene_extensions<H>(_r: &mut R<H>) {}\n\
+             #[cfg(feature = \"ssr\")]\n\
+             pub use codeblock::register as register_ssr_scene_handlers;\n",
+        );
+        assert!(
+            main_rs.contains("|r| demo_app::register_ssr_scene_handlers(r)"),
+            "a legacy SSR hook wins while it exists:\n{main_rs}",
+        );
+        assert!(
+            cargo_toml.contains("features = [\"ssr\"] }"),
+            "the feature gating the legacy hook is enabled:\n{cargo_toml}",
+        );
+    }
+
+    /// An app with an `ssr` feature but only the one hook: the feature is
+    /// still enabled (it may gate the app's own SSR code), and the call is
+    /// the one hook.
+    #[test]
+    fn wrapper_calls_the_one_hook_when_the_ssr_feature_has_no_legacy_hook() {
+        let (main_rs, cargo_toml, _) = generated_wrapper_for(
+            false,
+            "[package]\nname = \"demo-app\"\nversion = \"0.0.1\"\n[features]\nssr = []\n",
+            "pub fn register_scene_extensions<H>(_r: &mut R<H>) {}\n",
+        );
+        assert!(main_rs.contains("|r| demo_app::register_scene_extensions(r)"), "{main_rs}");
+        assert!(cargo_toml.contains("features = [\"ssr\"] }"), "{cargo_toml}");
     }
 
     /// WIRING half of the premint×SSR contract (the mechanism half —
