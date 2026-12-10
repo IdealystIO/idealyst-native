@@ -4828,6 +4828,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **Pagination and IconButton text take their size on iOS and Android** (`idea-ui` minor).
+  A page number, a ‹ › stepper and an `IconButton` glyph were text inside a styled pressable,
+  and native text inherits nothing from its parent, so they drew at the platform default size
+  and weight, and the active page's number lost its on-fill color (#2836). Pagination has a new
+  `label` slot (color, size, Medium weight, the `active` arm's on-fill color) that styles those
+  texts, and the IconButton `glyph` slot now carries the size step's font size and the SemiBold
+  weight. Upgrading: restyle a page number's text through `label`, not `button`.
+
 - **Markdown text takes the theme's size on iOS and Android** (`markdown` patch). Paragraph,
   list, quote and code text drew at the platform default size (~17pt on iOS) whatever
   `MdTheme.base_size` said (#2833). The size was set on the root and the block elements, and

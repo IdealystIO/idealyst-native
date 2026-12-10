@@ -74,6 +74,25 @@ component_styles! {
             transitions { background: 120ms EaseOut, color: 120ms EaseOut }
         }
 
+        /// The text of a page button or a ‹ › stepper: its color, size and
+        /// weight, on the text itself. Native text inherits nothing from
+        /// the pressable around it, so the `button` / `nav` slots' font
+        /// facets reach only web's cascade (and the ellipsis, which is a
+        /// `button`-styled text).
+        slot label {
+            base(t) {
+                color: t.color.text(),
+                font_size: t.typography.body_sm_size(),
+                font_weight: FontWeight::Medium,
+            }
+            variant active {
+                #[default]
+                off(_t) {}
+                on(t) { color: t.intent.primary.solid_text() }
+            }
+            transitions { color: 120ms EaseOut }
+        }
+
         /// The ‹ › steppers: the page button's look, floored at the phone
         /// tap target (`crate::touch::touch_target`) — 44 square through
         /// the `Sm` band, the page button's 32 from `Md` up. Its own slot,
@@ -204,7 +223,9 @@ fn nav_button(
     styles: &PaginationSlotStyles,
 ) -> Element {
     let disabled = target.is_none();
-    let glyph = runtime_core::text(glyph.to_string()).into_element();
+    let glyph = runtime_core::text(glyph.to_string())
+        .with_style(PaginationStyles::label().overridden(styles.label.as_ref()))
+        .into_element();
     let b = runtime_core::pressable(vec![glyph], move || {
         if let Some(t) = target {
             (on_change)(t);
@@ -221,12 +242,13 @@ fn nav_button(
 fn page_cell(cell: Option<usize>, current: usize, on_change: Rc<dyn Fn(usize)>, styles: &PaginationSlotStyles) -> Element {
     match cell {
         Some(n) => {
-            let label = runtime_core::text(n.to_string()).into_element();
             // `active` is baked from `current` (this row is rebuilt per
             // page change), not read reactively — no per-cell closure.
-            let style = PaginationStyles::button()
-                .set(PaginationActive::from(current == n))
-                .overridden(styles.button.as_ref());
+            let active = PaginationActive::from(current == n);
+            let label = runtime_core::text(n.to_string())
+                .with_style(PaginationStyles::label().set(active).overridden(styles.label.as_ref()))
+                .into_element();
+            let style = PaginationStyles::button().set(active).overridden(styles.button.as_ref());
             runtime_core::pressable(vec![label], move || (on_change)(n)).with_style(style).into_element()
         }
         None => runtime_core::text("\u{2026}".to_string())
@@ -332,6 +354,41 @@ mod tests {
                 "Pagination must rebuild reactively via switch (else the arrows freeze)",
             );
     });
+    }
+
+    /// The resolved style of the one text inside a pressable cell.
+    fn cell_text_style(el: Element) -> Rc<runtime_core::StyleRules> {
+        let P::Pressable { mut children, .. } = classify(el) else { panic!("a cell is a pressable") };
+        assert_eq!(children.len(), 1, "a cell holds one text");
+        match classify(children.remove(0)) {
+            P::Text { style: Some(crate::test_support::TStyle::App(app)), .. } => runtime_core::resolve_style(&app),
+            _ => panic!("the cell's text must carry its own style"),
+        }
+    }
+
+    /// REGRESSION (#2836): a page number and a ‹ › glyph were bare `text`
+    /// inside a styled pressable. Only web's cascade carries the
+    /// pressable's color, size and weight to its text, so on iOS and
+    /// Android the numbers drew at the platform default size and the
+    /// active page lost its on-fill color on the primary fill. The text
+    /// must carry its own style.
+    #[test]
+    fn regression_page_and_stepper_text_carry_their_own_style() {
+        with_test_world(|| {
+            crate::theme::install_idea_theme(crate::theme::light_theme());
+            let styles = PaginationSlotStyles::default();
+            let on_change: Rc<dyn Fn(usize)> = Rc::new(|_| {});
+            let idle = cell_text_style(page_cell(Some(2), 3, on_change.clone(), &styles));
+            let active = cell_text_style(page_cell(Some(3), 3, on_change.clone(), &styles));
+            let nav = cell_text_style(nav_button("\u{203A}", "Next", Some(4), on_change, &styles));
+            for (what, s) in [("page", &idle), ("active page", &active), ("stepper", &nav)] {
+                assert!(s.font_size.is_some(), "the {what} text carries its own size");
+                assert_eq!(s.font_weight, Some(FontWeight::Medium), "the {what} text carries its own weight");
+                assert!(s.color.is_some(), "the {what} text carries its own color");
+            }
+            let ink = |s: &runtime_core::StyleRules| s.color.clone().map(|c| c.resolve().0.to_ascii_lowercase());
+            assert_ne!(ink(&idle), ink(&active), "the active page's text takes the on-fill color");
+        });
     }
 
     #[test]

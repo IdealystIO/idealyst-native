@@ -112,11 +112,19 @@ component_styles! {
             }
         }
 
-        /// The text glyph, in the fill's foreground (native text inherits no
-        /// color from its container).
+        /// The text glyph: the fill's foreground, the step's size and the
+        /// root's weight, on the text itself. Native text inherits nothing
+        /// from its container, so the root's own font facets reach only
+        /// web's cascade.
         slot glyph {
             extend(glyph_foregrounds)
-            base(_t) {}
+            base(_t) { font_weight: FontWeight::SemiBold }
+            variant size {
+                sm(t) { font_size: t.typography.body_sm_size() }
+                #[default]
+                md(t) { font_size: t.typography.body_size() }
+                lg(t) { font_size: t.typography.body_lg_size() }
+            }
             variant selected {
                 #[default]
                 off(_t) {}
@@ -823,6 +831,41 @@ mod tests {
                 _ => panic!("expected a Text child"),
             }
     });
+    }
+
+    // REGRESSION (#2836): the glyph's size and weight sat only on the
+    // root pressable, which only web's cascade carries to its text. On iOS
+    // and Android a `glyph = "×"` drew at the platform's default size and
+    // weight whatever the button's size step. The glyph's own style must
+    // carry the step's font size and the SemiBold weight.
+    #[test]
+    fn regression_icon_button_glyph_carries_its_size_and_weight() {
+        with_test_world(|| {
+            theme();
+            let glyph_font = |size: IconButtonSize| {
+                let props = IconButtonProps {
+                    glyph: Reactive::Static("×".into()),
+                    size: Reactive::Static(size),
+                    ..Default::default()
+                };
+                match classify(only_child(IconButton(&props))) {
+                    P::Text { style: Some(TStyle::App(app)), .. } => {
+                        let r = runtime_core::resolve_style(&app);
+                        let px = match r.font_size.clone().map(|t| t.resolve()) {
+                            Some(runtime_core::Length::Px(px)) => px,
+                            other => panic!("the {size:?} glyph must carry its own px font size, got {other:?}"),
+                        };
+                        (px, r.font_weight)
+                    }
+                    _ => panic!("expected a styled Text child"),
+                }
+            };
+            let (sm, sm_weight) = glyph_font(IconButtonSize::Sm);
+            let (md, _) = glyph_font(IconButtonSize::Md);
+            let (lg, _) = glyph_font(IconButtonSize::Lg);
+            assert!(sm < md && md < lg, "the glyph follows the size step: sm={sm} md={md} lg={lg}");
+            assert_eq!(sm_weight, Some(runtime_core::FontWeight::SemiBold), "the glyph carries the root's weight");
+        });
     }
 
     // The author's `color` needs no special case in the icon path: it is
