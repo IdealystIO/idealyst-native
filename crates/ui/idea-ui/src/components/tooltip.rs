@@ -36,6 +36,11 @@
 //!   lets the row open on a tap. Once the hold fires the long-press takes
 //!   the press over, and the row hears `Cancelled` instead of its tap.
 //!
+//! - **Trigger gone** — no pointer leave reports a trigger that went away,
+//!   so the Tooltip closes itself when it is removed and when a navigator
+//!   puts its screen behind another (a kept screen). The bubble never comes
+//!   back on its own when the screen returns.
+//!
 //! The bubble itself is a styled `view` box holding the label text, rendered
 //! through the framework's `anchored_overlay` and anchored to the wrapper —
 //! non-interactive, no backdrop, no focus trap. The box (not the text node)
@@ -49,8 +54,8 @@ use std::rc::Rc;
 use runtime_core::primitives::overlay::BackdropMode;
 use runtime_core::primitives::portal::{AnchorTarget, ElementAlign, ElementSide};
 use runtime_core::{
-    after_ms_detached, component, long_press, on_owned_drop, signal, ui, world_local, ChildList,
-    Element, IdealystSchema, IntoElement, LongPressRecognizer, Reactive, Ref, ScopeAlive, Signal,
+    after_ms_detached, component, inject, long_press, on_owned_drop, signal, ui, untrack, world_local, ChildList,
+    Element, IdealystSchema, IntoElement, LongPressRecognizer, Reactive, Ref, ScopeAlive, ScreenNav, Signal,
     ViewHandle, component_styles, Color, FlexDirection, TextAlign,
 };
 
@@ -294,7 +299,30 @@ impl TooltipIntent {
                 on_drop.window.cool_after(on_drop.skip_ms.get());
             }
         });
+        // A navigator that keeps this screen behind another hides the
+        // trigger, and no pointer leave reports that: the portal hides with
+        // the screen, but `open` stayed true, so the bubble came back with
+        // the screen and nothing would take it down (LumiTask #907). Close
+        // it as the screen goes behind. The `is_alive` probe is the one the
+        // portal handler makes before trusting an injected `ScreenNav`.
+        if let Some(nav) = inject::<ScreenNav>().filter(|n| n.active_route.is_alive()) {
+            let me = me.clone();
+            runtime_core::effect!({
+                if !nav.is_shown() {
+                    untrack(|| me.screen_hidden());
+                }
+            });
+        }
         me
+    }
+
+    /// The trigger's screen went behind another: drop a pending show and
+    /// close a shown bubble.
+    fn screen_hidden(&self) {
+        self.bump();
+        if self.shown.get() {
+            self.hide();
+        }
     }
 
     fn bump(&self) -> u64 {

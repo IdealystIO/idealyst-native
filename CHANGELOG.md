@@ -4723,6 +4723,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A Tooltip whose screen goes behind another closes** (`idea-ui` patch). A navigator that
+  keeps a screen (a swap navigator, a stack's covered screens) hid the bubble with it, but
+  the Tooltip still counted itself open, so the bubble came back with the screen and nothing
+  took it down: no pointer leave reports a trigger that went away. It now closes as its
+  screen goes behind, and a pending show is dropped. A Tooltip removed with its screen
+  already took its bubble with it.
+
 - **`idealyst build --robot` with no web target is refused, pointing at `idealyst run`**
   (`idealyst-cli` patch). The flag only builds the Robot bridge into a web bundle; on
   `build --macos --robot` it did nothing, silently. It now fails and names `idealyst run
