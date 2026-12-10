@@ -22,6 +22,6 @@ fn email_and_live_fields() -> Element {
 #[test]
 fn keyboard_kind_is_nameable_from_runtime_core() {
     assert_eq!(KeyboardKind::default(), KeyboardKind::Default);
-    assert_eq!(KeyboardKind::ALL.len(), 6);
+    assert_eq!(KeyboardKind::ALL.len(), 7);
     let _ = email_and_live_fields as fn() -> Element;
 }
