@@ -1,4 +1,4 @@
-# Proposal: idealyst.io as a promotional site, docs.idealyst.io, and finished idea-ui docs
+# Proposal: idealyst.io as a promotional site, docs.idealyst.io, and ui.idealyst.io
 
 LumiTask #2846. Nicho, 2026-12-10:
 
@@ -9,8 +9,7 @@ LumiTask #2846. Nicho, 2026-12-10:
 > should come as a separate docs.idealyst.io site, and in the same pass we
 > should try to release idea-ui docs in a similarly completed state.
 
-This proposal splits the work into three sites' worth of content on two
-domains:
+This proposal splits the work into three sites on three domains:
 
 - **idealyst.io** sells the framework. It states what idealyst is for, shows
   it working with animations that are themselves idealyst apps, and sends
@@ -18,11 +17,21 @@ domains:
 - **docs.idealyst.io** teaches and documents it. It is generated from the
   sources that already exist (the course, the MCP guides, the catalog, the
   architecture docs), so the docs and the agents' docs stay one text.
-- **idea-ui's reference** moves under docs.idealyst.io and is brought to
-  "finished": every exported component has a page, every page has the same
-  parts, and the props come from the catalog.
+- **ui.idealyst.io** is idea-ui's own site, brought to "finished": every
+  exported component has a page, every page has the same parts, and the props
+  come from the catalog. It is a separate site because idealyst does not
+  depend on idea-ui, and neither of the other two sites may suggest that it
+  does. idealyst.io names idea-ui only under "Built with idealyst".
 
 All three stay idealyst apps. That is the strongest promotional fact we have.
+
+**The visual design** is a canvas with five boards: the idealyst.io home at
+desktop and phone widths, the philosophy page, the docs.idealyst.io home and
+the ui.idealyst.io home:
+<https://claude.ai/artifact/Jxo7vVV2L6hfJcEu8Qk1Si>. The home page's
+counter, reactivity diagram and primitive picker work. It uses the current
+brand assets (the lightbulb mark, Inter, the app icon's `#EFDD74`) and
+invents nothing; the palette is still §10 Q2.
 
 > **Status: proposal.** Nothing here is built. It was written after reading
 > `websites/website`, `websites/docs`, `websites/tutorial`,
@@ -92,64 +101,76 @@ is the model for provisioning the docs domain.
 
 ## 2. The philosophy
 
-This is the text the home page opens with and `/philosophy` expands. It says
-what idealyst is for. It does not compare, and it does not defend. It is a
-draft for Nicho to rewrite in his own voice (§10, Q1).
+Draft 2, after Nicho's correction on 2026-12-10: the core of idealyst is a
+cross-platform framework built on fine-grained reactivity, with abstractions
+that make development the same on every platform. Being AI forward is a
+second, supporting idea. The home page opens with the headline and the
+core statement, and `/philosophy` holds the whole text. The philosophy board
+on the design canvas lays this text out as a page, with three headline options
+to choose between (§10 Q1).
 
-> **Idealyst is for building an app once and shipping it everywhere people
-> use software.**
+> **Fine-grained reactivity, on every platform.**
 >
-> You write one tree of components in Rust. Idealyst renders it with each
-> platform's own toolkit: UIKit on iPhone, Android views, AppKit on the Mac,
-> the DOM in a browser, GTK, Win32, a terminal, or straight to the GPU. The
-> app looks and behaves the same everywhere, and it is native everywhere.
+> Idealyst is a cross-platform framework built on fine-grained reactivity. It
+> gives you one set of abstractions that behave the same on every platform it
+> reaches, so the way you build an app does not change with where it runs.
 >
-> Five ideas hold it together:
+> **Reactivity is the engine.** A component runs once, to build its tree.
+> From then on, signals carry change. Each piece of state knows exactly which
+> text, style, list or child reads it, and a change is a direct write to those
+> and nothing else. Everything else in idealyst, from animation to navigation
+> to the server, is built on that one mechanism.
 >
-> 1. **One tree, every screen.** The platform is a backend. Your app does not
->    branch on it.
-> 2. **Change only what changed.** State lives in signals. When one changes,
->    the text, style or list that reads it updates, and nothing else runs.
-> 3. **See it, drive it, test it.** Every running app can be inspected and
->    driven by the Robot: by you, by your tests, and by AI agents, on every
->    platform, the same way.
-> 4. **A short loop.** Save a file and the running app changes in place,
->    keeping its state.
-> 5. **A small core you can extend.** The framework ships the lowest
->    primitives. Maps, video, payments, your own widgets: each is an
->    extension that registers itself, the same way ours do.
+> **One set of abstractions.** Views, text, input, gestures, style, layout,
+> animation and navigation each mean one thing. A backend maps them onto its
+> platform: UIKit, Android, AppKit, the DOM, GTK, Win32, the GPU, a terminal.
+> Where platforms differ, the backend absorbs it, so an app reads the same on
+> all of them.
 >
-> On top sits **idea-ui**, a design system that is yours to restyle: tokens,
-> themes and component styles you change once, for the whole app.
+> **One way to work.** The same CLI builds and runs every target. Hot reload
+> keeps the app's state while you edit it. The inspector, the test runner and
+> the Robot work the same on a phone, a desktop and a browser. What you learn
+> on one platform carries to the rest.
+>
+> **And: AI forward.** A framework is easier to use when it can explain
+> itself. Every idealyst app carries a catalog of its components and their
+> props. The Robot can see and drive any running app on any platform. Phase
+> timers measure where an update spends its time. The idealyst MCP servers
+> hand all of it to an agent, so it can learn the framework, build with it,
+> test what it built, benchmark it and make it faster: the same loop a person
+> uses.
 
-What the text leaves out on purpose: performance numbers (the benchmark
-embargo still stands, §10 Q6), "no virtual DOM" and every other claim stated
-as another framework's weakness, and the Rust question. "Why Rust" becomes one
-FAQ answer on the docs site.
+What the text leaves out on purpose:
+- idea-ui. idealyst does not depend on it.
+- Performance numbers (the benchmark embargo still stands, §10 Q6).
+  "Benchmark" appears only as something an agent can do.
+- Claims stated as another framework's weakness.
+- The Rust question. "Why Rust" becomes one FAQ answer on the docs site.
 
 ---
 
 ## 3. idealyst.io: the site map and the story each page tells
 
-A marketing layout, not a docs layout: a top bar (Philosophy, Platforms,
-Features, idea-ui, Docs ↗, GitHub ↗, **Get started**), long scrolling pages,
+A marketing layout, not a docs layout: a top bar (Philosophy, Reactivity,
+Platforms, AI, Docs ↗, Changelog, **Get started**), long scrolling pages,
 and a footer. On a phone the top bar folds into a menu sheet. Every page ends
 with the same two actions: **Get started** and **Read the docs**.
 
 | Route | Page | The story it tells |
 |---|---|---|
-| `/` | Home | 1. The one-line promise and the hero animation (A1): one tree becoming six apps. 2. The five ideas, each a short block with its own graphic (A2–A5, A7). 3. "Try it": the live welcome app in the Simulator, switchable between phone skins. 4. idea-ui in one screen, with a live theme swap (A6). 5. "Built with idealyst": the apps (§10 Q5). 6. Five commands to a running app on three platforms. |
+| `/` | Home | 1. The headline and the hero (A1): one counter tree, one signal, four toolkits. 2. The three core ideas. 3. Reactivity, with the live tree diagram (A2). 4. Platforms, with the primitive picker (A5). 5. AI forward: understand, build, test, benchmark, optimize, beside an agent transcript (A4). 6. Four commands to a running app. 7. A footer whose "Built with idealyst" column names idea-ui (ui.idealyst.io), the crate registry and the apps (§10 Q5). |
 | `/philosophy` | Philosophy | The full text from §2, with one graphic per idea. The page a reader shares. |
 | `/platforms` | Every platform | The backend map (A5): each target, the toolkit it drives, what ships today. Absorbs `/targets` and `/features/cross-platform`. |
 | `/features/reactivity` | Reactivity | Signals, derived values, async resources and animation, shown with A2. What a reader can build, with the real syntax. |
-| `/features/design` | Design and idea-ui | Tokens, themes, restyles, the layout kit, adaptive screens (A6, A8). Links to the idea-ui reference. |
-| `/features/tools` | Tools | The CLI, hot reload (A3), the Robot and the MCP servers (A4), `idealyst test`, the inspector. The agent story lives here. |
+| `/features/styling` | Styling | Stylesheets, style tokens, themes, variants and states, breakpoints and container queries, transitions (A6, A8): the framework's own styling, with plain primitives. |
+| `/features/tools` | Tools | The CLI, hot reload (A3), `idealyst test`, the inspector. |
+| `/ai` | AI forward | The second idea in full: the catalog, the Robot, the MCP servers (`idealyst`, `idealyst-design`), benchmarks and phase timers, with the agent loop (A4). |
 | `/features/full-stack` | Full stack | `#[server]` functions (A7), SSR and static export, serverless deploy, OTA updates. Absorbs `/server-functions`, `/features/ssr`, `/code-splitting`. |
 | `/features/extend` | Extend it | SDKs (camera, maps, video, payments, …), the scene `Registry`, writing a backend. The SDK gallery as a grid. |
 | `/get-started` | Get started | Install, `idealyst new`, `idealyst dev` on web, iOS and Android. Then three doors into docs.idealyst.io: the Course, the Guides, the Reference. Absorbs `/install` and `/quickstart`. |
 | `/changelog` | What's new | One entry per release, generated from `CHANGELOG.md` at build time. Shows that the project is alive, which the six-month-old site currently does not. |
 
-Ten pages, against 33 today. Teaching content (`/concepts`, `/reactivity` as
+Eleven pages, against 33 today. Teaching content (`/concepts`, `/reactivity` as
 a tutorial, `/styling`, `/navigation`, `/cli`, `/primitives`,
 `/architecture`, `/backends`) moves to docs.idealyst.io. The redirect table is
 §7.
@@ -185,10 +206,10 @@ Rules for all of them:
 | A2 | **Change only what changed** | Fine-grained reactivity: a signal write reaches only the nodes that read it. | A small app beside its own tree diagram. Each diagram node is a component whose own effect pulses it when it re-runs, so the diagram is driven by the real reactive graph, not by a script. Pressing the button pulses the signal, then the one text node that reads it. | `signal`, `effect!`, `memo`, style `Transition`s, `graphics` for edges | None required. **W3** (optional): a kernel flush observer would let the diagram show bindings that ran inside the framework, not only author effects. The course wants the same channel; one design serves both. |
 | A3 | **Save, and it's there** | The hot-reload loop: edit, save, the running app changes and keeps its state. | A scripted replay: an editor panel types a change, a "saved" mark appears, the app beside it changes while a counter it holds keeps its value. Captioned as a replay, with a link to the Course's first lesson. | `codeblock`, timers (`scoped` timers), `presence` for the swap | None. Shows no timings (benchmark embargo). |
 | A4 | **The Robot** | Any running app can be seen and driven by a test or an agent, on any platform. | Left: an agent transcript ("find the Save button", "tap it", "read the toast"). Right: a live app. Each step highlights the found element, shows its snapshot node, and performs the action on the real app in the page. | `idealyst::robot` in-process (`crates/runtime/vocabulary/src/robot.rs`), `anchored_overlay` for the highlight | **W4**: check that the in-process Robot API can find and act on elements of an app mounted inside the page. If it only speaks over the relay, the graphic needs an in-page entry point. |
-| A5 | **The backend map** (`/platforms`) | How the layers fit: author tree → reactive world → scene → the `Host` seam → each backend and the toolkit it drives. | A layered diagram. Choosing a backend shows what one `view`, `text` and `button` become there (`UIView`/`UILabel`/`UIButton`, `<div>`, `NSView`, GTK widgets, wgpu draw calls, terminal cells). On a phone the diagram becomes a vertical list with the same choices. | `graphics` or the `svg` SDK, idea-ui `SegmentedControl`/`Tabs`, `HoverCard` | None. |
-| A6 | **Your design system** | idea-ui is restyled once for the whole app. | One idea-ui screen (a settings form and a card) next to a small control panel: theme (light, dark, and the Ink brand from `idea-ui-docs-branded`), corner radius, density. The screen re-themes live. | `idea-theme`, `idea-theme-editor`, `install_theme`, the Ink `brand.rs` | None. |
+| A5 | **The backend map** (`/platforms`) | How the layers fit: author tree → reactive world → scene → the `Host` seam → each backend and the toolkit it drives. | A layered diagram. Choosing a primitive shows what it becomes on each backend (`UIView`, `<div>`, `NSView`, GTK widgets, wgpu draw calls, terminal cells). On a phone the diagram becomes a vertical list with the same choices. The design canvas has the picker; its per-backend names are placeholders to check against each backend before build. | `graphics` or the `svg` SDK, primitives only | None. |
+| A6 | **Style tokens** | A stylesheet reads tokens, so one theme change restyles the whole app. | A small screen built from primitives and a `stylesheet!`, next to a control panel: light and dark, an accent, a corner radius, a spacing scale. The screen re-themes live. | `stylesheet!`, style tokens, `install_theme`, transitions | None. |
 | A7 | **One function, both sides** | `#[server]` functions: one typed Rust function, called from the client, run on the server. | A client panel and a server panel joined by a wire. Pressing "Save" sends a typed packet along the wire (position driven by an `AnimatedValue` over a curve), the server panel runs the body, and the typed result travels back. | `graphics`, `AnimatedValue`, `codeblock` | None. The page runs a local stand-in for the server and says so. |
-| A8 | **Adaptive screens** | One route table, and patterns that change kind with width: push/pop becomes a split view, a sheet becomes a dialog, a drawer becomes a sidebar. | A framed idea-ui-layout app with a drag handle on its right edge. Dragging narrows the frame and the layout changes kind as it crosses each breakpoint. | idea-ui-layout (`AppFrame`, `SplitView`, adaptive overlays), container queries, `press_drag` | **W5**: the layout kit chooses its pattern from the window's breakpoints. A framed demo needs those breakpoints to come from the frame. Needed: a scoped viewport (a subtree whose breakpoint signal follows its own size). |
+| A8 | **Responsive and adaptive** | Breakpoints and container queries: a layout that reflows, and navigation that changes kind with width (a stack becomes a split view). | A framed app built from primitives and the swap and stack navigators, with a drag handle on its right edge. Dragging narrows the frame and the layout changes as it crosses each breakpoint. | breakpoints, container queries, navigators, `press_drag` | **W5**: breakpoints come from the window. A framed demo needs them to come from the frame: a scoped viewport (a subtree whose breakpoint signal follows its own size). ui.idealyst.io needs the same thing to show idea-ui-layout adapting. |
 | A9 | **Reveal on scroll** (all long pages) | Not an explainer: sections and graphics start when they come into view, and stop when they leave. | Each graphic starts its loop when visible and pauses when off-screen (also saves battery). | `on_scroll` + `on_layout` can approximate it per page | **W6**: no "this element is in view" signal. Every backend has the mechanism (IntersectionObserver, `UIScrollView` visible rect, …). A `visible` signal on a view would serve this site and every feed or analytics use. |
 
 Two more needs that are not graphics:
@@ -200,7 +221,7 @@ Two more needs that are not graphics:
 - **W8: site search.** docs.idealyst.io needs a search box. No framework
   change: a build step writes a JSON index of headings and paragraphs, and
   the site searches it in wasm. Listed so it gets built once, as a reusable
-  piece (an SDK or an idea-ui-layout block), not twice.
+  piece (an SDK), not twice.
 
 Each W item is filed as an idealyst Feature Request when Nicho approves this
 proposal, and the site work that needs it waits on it or takes the named
@@ -214,12 +235,11 @@ fallback.
 
 | Section | Route | Content | Source (single source of truth) |
 |---|---|---|---|
-| Home | `/` | Search, then four doors: Learn, Guides, Reference, idea-ui. "New in this release" from the changelog. | — |
+| Home | `/` | Search, then four doors: Learn, Guides, Reference, How it works. "New in this release" from the changelog, and one line pointing to ui.idealyst.io for people who want a component kit. | — |
 | Learn | `/learn/…` | The Course: 13 chapters, numbered lessons, prev/next, "builds on". | `websites/tutorial` (moves in as a section, §5.2) |
 | Guides | `/guides/…` | Task-oriented guides: getting started, concepts, components, reactivity (and in depth), styling, theming, design systems, layouts, navigation, media, i18n, lazy loading, server functions, SDKs, charts, testing, backends, external export. | `crates/mcp/catalog/guides/*.md`: the same files the `idealyst` MCP serves through `get_docs` |
-| Reference | `/reference/…` | Every primitive, `#[component]`, utility, SDK and recipe in the framework: signature, props with types and defaults, the doc comment, a live preview with one control per prop. | The catalog, rendered by `crates/tools/docs-app` |
+| Reference | `/reference/…` | Every primitive, `#[component]`, utility, SDK and recipe in the framework: signature, props with types and defaults, the doc comment, a live preview with one control per prop. idea-ui's components are left out here; they are on ui.idealyst.io. | The catalog, rendered by `crates/tools/docs-app` (its catalog build today includes idea-ui; the docs build filters it out by crate) |
 | CLI | `/reference/cli/…` | One page per `idealyst` subcommand with its flags. | Generated from the CLI's clap definitions (`idealyst help` output, or clap's own markdown) |
-| idea-ui | `/ui/…` | The idea-ui reference (§6). | `websites/idea-ui-docs` |
 | How it works | `/internals/…` | Architecture for people extending the framework: the UI layer, primitives, reactivity, the backend seam, the registry, the Robot, hot reload, remote components, OTA. | The architecture files in `docs/*.md` |
 | Migrations | `/migrations/…` | One page per release step. | `crates/mcp/catalog/guides/migration-*.md` |
 | FAQ | `/faq` | Short answers, including "Why Rust?" and "Is idealyst right for my app?" (what the comparison pages tried to say, without the comparisons). | New, short |
@@ -246,6 +266,9 @@ below) that pulls each section from its source at build time:
   catalog extraction on the host, which survives wasm dead-code elimination).
   The site's frame wraps its pages; docs-app keeps its own sidebar inside the
   section.
+- **The Course** has a chapter titled "The idea-ui kit". It becomes "Using a
+  component kit", with idea-ui as the worked example, so the Course does not
+  present idea-ui as part of idealyst.
 - **Learn** brings the Course's `course.rs` chapter table, lessons and shell
   in as a module of the docs app, or keeps `websites/tutorial` as a crate the
   docs app depends on (as `idea-ui-docs-branded` depends on `idea-ui-docs`).
@@ -275,7 +298,7 @@ migration guides (§10 Q9).
 
 ---
 
-## 6. idea-ui docs: what "finished" means
+## 6. ui.idealyst.io: what "finished" means for idea-ui's docs
 
 ### 6.1 The definition
 
@@ -360,8 +383,11 @@ undocumented (§10 Q12).
 
 ### 6.3 How it is built
 
-idea-ui-docs keeps its `CATALOG` table, shell and pages, and is mounted under
-`docs.idealyst.io/ui` (§10 Q3). The playground and props table come from the
+idea-ui-docs keeps its `CATALOG` table, shell and pages, and is deployed on
+its own at ui.idealyst.io, with its own wordmark and header. Its home links
+back to idealyst.io as "a design system built with idealyst", the way any
+library built on a framework would. It keeps its own search and its own
+deploy. The playground and props table come from the
 catalog previews, so the page frame grows a `Playground` and a `Props`
 region fed by the component's catalog entry instead of hand-built controls.
 The Ink variant becomes a theme choice in the header (Light, Dark, Ink)
@@ -379,7 +405,7 @@ add any route the table lacks.
 | Current route | Goes to |
 |---|---|
 | `/` | `/` |
-| `/features` | `/` (the five ideas section) |
+| `/features` | `/` (the core ideas section) |
 | `/features/cross-platform`, `/targets` | `/platforms` |
 | `/features/performance` | `/philosophy` |
 | `/features/type-safety` | `/philosophy` |
@@ -389,14 +415,14 @@ add any route the table lacks.
 | `/cli` | `docs.idealyst.io/reference/cli` |
 | `/concepts` | `docs.idealyst.io/guides/concepts` |
 | `/reactivity` | `/features/reactivity` |
-| `/styling` | `docs.idealyst.io/guides/styling` |
+| `/styling` | `/features/styling` |
 | `/navigation` | `docs.idealyst.io/guides/navigation` |
 | `/why-rust` | `docs.idealyst.io/faq` |
-| `/demo` | `/` (the "Try it" section) |
+| `/demo` | `/` (the hero's live counter) |
 | `/primitives` | `docs.idealyst.io/reference` |
-| `/idea-ui` | `/features/design` |
+| `/idea-ui` | `ui.idealyst.io` |
 | `/architecture`, `/backends` | `docs.idealyst.io/internals` |
-| `/agentic` | `/features/tools` |
+| `/agentic` | `/ai` |
 | `/roadmap` | `/changelog` (§10 Q10) |
 | `/further-reading` | `docs.idealyst.io` |
 | `/comparisons`, `/comparisons/*` | `docs.idealyst.io/faq` (§10 Q4) |
@@ -419,23 +445,25 @@ with `for` inside `ui!`), and the `websites/docs` crate (§5.2).
 |---|---|---|---|
 | `idealyst.io` | the promotional site | `idealyst-static` (existing) | `E30GPUC7HLX309` (existing), with the new viewer function |
 | `www.idealyst.io` | `301` to `idealyst.io` | — | an alias on the same distribution, plus a DNS record |
-| `docs.idealyst.io` | docs, including `/ui` | new, private, Origin Access Control | new; certificate in us-east-1 |
+| `docs.idealyst.io` | the docs | new, private, Origin Access Control | new; certificate in us-east-1 |
+| `ui.idealyst.io` | idea-ui's site | new, private, Origin Access Control | new; certificate in us-east-1 |
 
 **Build.** Each site: `idealyst build --web --release --ssg --gzip`. Output
 is content-hashed (long cache) except the HTML (revalidated). The upload
 logic in `export-static.sh` moves to one `scripts/deploy-sites.sh` that
 builds and uploads either site. A `scripts/provision-docs-site.sh`, modelled
 on `provision-registry.sh` (idempotent: cert, bucket, distribution, DNS),
-creates docs.idealyst.io.
+takes the domain as an argument and creates docs.idealyst.io and
+ui.idealyst.io.
 
 **When it deploys.** After each framework release, because the docs document
 the release (§5.3). Phase 1 deploys by hand with the script. Phase 4 moves it
 to a GitHub Actions job that runs on release tags, with an OIDC role scoped
-to the two buckets and invalidations (§10 Q8).
+to the three buckets and invalidations (§10 Q8).
 
 **Checks before a deploy.** The SSG golden test for the promotional site
 (regenerated once for the new pages, then frozen again); the idea-ui parity
-test; a link check over both sites' SSG output (every internal link resolves,
+test; a link check over all three sites' SSG output (every internal link resolves,
 every redirect target exists); and a Robot screenshot pass of each page at a
 phone and a desktop width.
 
@@ -454,8 +482,8 @@ have a home.
 |---|---|---|
 | 0. Decisions | Nicho's answers to §10; the brand intake (§10 Q2); the W items filed as Feature Requests. | This proposal is approved or amended. |
 | 1. docs.idealyst.io | The docs app with Guides, Reference, CLI, Internals, Migrations, FAQ, Learn (static fiddles) and search; the provision and deploy scripts; first manual deploy. `websites/docs` retired. | The site is live at docs.idealyst.io, SSG'd, link-checked, screenshot-checked at phone and desktop widths. |
-| 2. idea-ui docs | Every page to the §6.1 definition; the layout-kit and nav groups; the icon browser; the Brand and Adaptive guides; mounted at `/ui`. | No Preview badges; parity tests pass on every route; deployed with the docs. |
-| 3. idealyst.io | The ten pages; graphics A1–A9 (each taking its fallback where its W item has not landed); the changelog page. | Deployed to a preview path and reviewed by Nicho before cutover. |
+| 2. ui.idealyst.io | Every page to the §6.1 definition; the layout-kit and nav groups; the icon browser; the Brand and Adaptive guides. | No Preview badges; parity tests pass on every route; live at ui.idealyst.io. |
+| 3. idealyst.io | The eleven pages, from the design canvas; graphics A1–A9 (each taking its fallback where its W item has not landed); the changelog page. | Deployed to a preview path and reviewed by Nicho before cutover. |
 | 4. Cutover | New viewer function with the redirect table; `www`; CI deploy on release tags. | Old URLs redirect (checked from a crawl of the live site); the deploy runs from a tag. |
 
 ---
@@ -464,21 +492,27 @@ have a home.
 
 Each has a recommendation; the answer decides the work.
 
-1. **The philosophy text (§2).** Use the draft as the base, or write it
-   yourself? *Recommendation:* you edit the draft. It is the one piece of the
-   site that has to sound like you.
+1. **The philosophy text (§2, draft 2).** Does draft 2 say it, and which
+   headline: "Fine-grained reactivity, on every platform.", "Build once.
+   Reactive everywhere." or "Every platform, one way to build."? (The
+   philosophy board has a Tweaks switch for the three.) *Recommendation:* the
+   first. It names the core idea and the reach in one line. Then you edit the
+   body until it sounds like you.
 
 2. **The brand.** Today's site uses the lightbulb logo, Inter, and a yellow
    (`#EFDD74`) on the app icon. Is that the brand? If so: what are the primary
    colour's darker shades (that yellow fails 4.5:1 contrast as text, so it can
    be a fill but not text), the neutrals, the dark-mode colours, and the
    corner style? *Recommendation:* keep the logo and Inter, give us the
-   palette, and keep idea-ui's defaults wherever the brand is silent. We will
+   palette, and keep the canvas's neutrals wherever the brand is silent. We will
    not invent colours, gradients or an illustration style.
 
-3. **Where idea-ui's docs live.** `docs.idealyst.io/ui` or `ui.idealyst.io`?
-   *Recommendation:* `/ui` on the docs site: one search, one deploy, one
-   header, and idea-ui reads as part of idealyst.
+3. **ui.idealyst.io's look.** Decided 2026-12-10: idea-ui gets its own
+   site at ui.idealyst.io, separate because idealyst does not depend on it.
+   Still open: does it share idealyst's mark and palette, or carry its own
+   wordmark (as on the canvas) in idea-ui's stock theme? *Recommendation:*
+   its own wordmark, in idea-ui's stock Light and Dark themes with Ink as the
+   third choice. Its look is then also a demo of idea-ui.
 
 4. **The comparison pages.** Drop them, or move them to the docs?
    *Recommendation:* drop all seven; keep one FAQ answer, "Is idealyst right
