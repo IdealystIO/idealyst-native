@@ -4723,6 +4723,11 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **`idealyst build --robot` with no web target is refused, pointing at `idealyst run`**
+  (`idealyst-cli` patch). The flag only builds the Robot bridge into a web bundle; on
+  `build --macos --robot` it did nothing, silently. It now fails and names `idealyst run
+  <macos|linux|windows|terminal> --robot` (which takes `--release`), and `build --help` says so.
+
 - **A scaled `<image>` inside an `Svg` draws at its size on iOS and Android** (`svg` patch).
   An embedded bitmap shown at any size other than its own drew that many times too large: a 4×4
   PNG in a 120×60 `<image>` covered 3600×900, because usvg's `abs_bounding_box` for an image

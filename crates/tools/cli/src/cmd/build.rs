@@ -280,8 +280,10 @@ pub struct Args {
     /// the bridge itself, so it dials a `robot-relay` whose URL it reads from
     /// `window.IDEALYST_ROBOT_RELAY_URL`; the relay exposes the ordinary TCP
     /// bridge to the MCP server / an evaluator. Off by default; the MCP Arena
-    /// and `idealyst dev --web --local --robot` pass it. No effect on non-web
-    /// targets.
+    /// and `idealyst dev --web --local --robot` pass it. A build with no web
+    /// target refuses it: for a native app with the Robot, use
+    /// `idealyst run <macos|linux|windows|terminal> --robot`, which also
+    /// takes `--release`.
     #[arg(long)]
     pub robot: bool,
 
@@ -412,6 +414,7 @@ pub fn run(args: Args) -> Result<()> {
              `[package.metadata.idealyst.app]`"
         );
     }
+    check_robot_targets(args.robot, &targets)?;
     // De-dup while preserving the order the user (or manifest) gave.
     let mut seen: std::collections::HashSet<Target> = std::collections::HashSet::new();
     targets.retain(|t| seen.insert(*t));
@@ -513,6 +516,22 @@ fn build_remote_bundles(dir: &Path, args: &Args) -> Result<()> {
             m.size as f64 / 1024.0,
             &m.sha256[..16],
             m.signed_by.as_ref().map_or("unsigned".to_string(), |k| format!("signed by {k}")),
+        );
+    }
+    Ok(())
+}
+
+/// `--robot` only builds the bridge into a web bundle. On a build with no
+/// web target it would do nothing, and a reader who meant a native app
+/// with the Robot needs `idealyst run` instead, so say so rather than
+/// building without it.
+fn check_robot_targets(robot: bool, targets: &[Target]) -> Result<()> {
+    if robot && !targets.contains(&Target::Web) {
+        anyhow::bail!(
+            "`idealyst build --robot` only applies to the web bundle, and this build has no web \
+             target. For a native app with the Robot, use `idealyst run \
+             <macos|linux|windows|terminal> --robot` (it also takes `--release`); for a phone, \
+             use `idealyst dev`."
         );
     }
     Ok(())
@@ -1012,7 +1031,18 @@ fn build_runtime_server_host(dir: &std::path::Path, args: &Args) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_reporter, resolve_prune_data_min};
+    use super::{build_reporter, check_robot_targets, resolve_prune_data_min};
+    use build_ios::Target;
+
+    /// Regression (#465): `build --macos --robot` built a macOS app without
+    /// the Robot and said nothing; it must point at `idealyst run --robot`.
+    #[test]
+    fn regression_build_robot_without_web_points_to_run() {
+        let err = check_robot_targets(true, &[Target::Macos]).unwrap_err().to_string();
+        assert!(err.contains("idealyst run"), "{err}");
+        assert!(check_robot_targets(true, &[Target::Web, Target::Macos]).is_ok());
+        assert!(check_robot_targets(false, &[Target::Macos]).is_ok());
+    }
 
     /// `--events-file` receives every event the web pipeline reports, one
     /// JSON envelope per line, including a diagnostic's location fields —
