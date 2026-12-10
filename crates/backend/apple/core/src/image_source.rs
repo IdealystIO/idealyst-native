@@ -295,11 +295,15 @@ pub fn bundle_resource_dir() -> Option<std::path::PathBuf> {
     Some(std::path::PathBuf::from(path?.to_string()))
 }
 
-/// Read an `asset!` file from the app bundle: `<resources>/assets/<path>`
-/// (see [`bundled_asset_path`](crate::image_load_policy::bundled_asset_path)).
-/// `None` when the path is unsafe or the build didn't ship the file.
+/// Read an `asset!` file: from the app bundle's `<resources>/assets/<path>`,
+/// else from `<exe dir>/assets` or `<cwd>/assets` for an unbundled
+/// `cargo run` (see
+/// [`asset_candidates`](crate::image_load_policy::asset_candidates)).
+/// `None` when the path is unsafe or no candidate holds the file.
 #[cfg(any(target_os = "ios", target_os = "tvos", target_os = "macos"))]
 pub fn read_bundled_asset(path: &str) -> Option<Vec<u8>> {
-    let file = crate::image_load_policy::bundled_asset_path(&bundle_resource_dir()?, path)?;
-    std::fs::read(file).ok()
+    let resource_dir = bundle_resource_dir();
+    crate::image_load_policy::asset_candidates(resource_dir.as_deref(), path)?
+        .iter()
+        .find_map(|file| std::fs::read(file).ok())
 }

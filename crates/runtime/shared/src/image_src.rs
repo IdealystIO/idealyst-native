@@ -236,9 +236,11 @@ fn truncate(src: &str) -> &str {
 /// the build tool ships next to the binary), then `<cwd>/assets/<path>` (a
 /// `cargo run` from the project root). Linux, Windows, the wgpu renderer and
 /// the email/SSR renderers all resolve through this, so a bundled image is
-/// found the same way everywhere a filesystem exists. Mobile bundles have
-/// their own lookup (iOS/macOS `NSBundle` resources, Android `AssetManager`),
-/// at the same `assets/<path>` location inside the bundle.
+/// found the same way everywhere a filesystem exists. Bundles have their own
+/// lookup at the same `assets/<path>` location inside the bundle (iOS/macOS
+/// `NSBundle` resources, Android `AssetManager`); the Apple backends search
+/// the bundle first and then these candidates, so an unbundled `cargo run`
+/// on macOS finds the file too.
 ///
 /// `None` for a path that could escape the assets directory (absolute, or
 /// with a `..` component): an asset path names a file the build shipped,

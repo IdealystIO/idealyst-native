@@ -7,9 +7,10 @@
 //! - [`plan_src`](crate::image_load_policy::plan_src): what a `src` turns into. A cached asset, a decoded
 //!   `data:` URI, a URL to fetch, or a failure. It routes through
 //!   `runtime_shared::image_src::classify`, the parser every backend uses.
-//! - [`asset_plan`](crate::image_load_policy::asset_plan) / [`bundled_asset_path`](crate::image_load_policy::bundled_asset_path): where an `image_asset(..)`
+//! - [`asset_plan`](crate::image_load_policy::asset_plan) / [`asset_candidates`](crate::image_load_policy::asset_candidates): where an `image_asset(..)`
 //!   gets its bytes. `asset!` files are read from `assets/<path>` in the
-//!   app bundle's resources.
+//!   app bundle's resources, else from `<exe dir>/assets` or
+//!   `<cwd>/assets` (an unbundled `cargo run`).
 //! - [`fetch_verdict`](crate::image_load_policy::fetch_verdict): what a finished `NSURLSession` data task means.
 //!   A transport error, a missing response or a non-2xx status is a load
 //!   error even when the body holds bytes. Without this check an HTTP error
@@ -153,6 +154,33 @@ pub fn bundled_asset_path(resource_dir: &Path, path: &str) -> Option<PathBuf> {
         return None;
     }
     Some(resource_dir.join("assets").join(rel))
+}
+
+/// Every place an `asset!` file is looked for, in order: the bundle's
+/// `<resource_dir>/assets/<path>` ([`bundled_asset_path`]), then the
+/// desktop candidates every other native backend reads,
+/// `<exe dir>/assets/<path>` and `<cwd>/assets/<path>`
+/// (`runtime_shared::image_src::bundled_asset_candidates`).
+///
+/// The desktop candidates are what make `cargo run` work: an unbundled
+/// binary's resource path is `target/<profile>/`, which holds no
+/// `assets/`, while the working directory is the project root that does.
+/// A shipped `.app` finds its file in the bundle first, so the fallback
+/// never shadows it.
+///
+/// `None` for a path that could leave the assets directory.
+pub fn asset_candidates(resource_dir: Option<&Path>, path: &str) -> Option<Vec<PathBuf>> {
+    let desktop = runtime_shared::image_src::bundled_asset_candidates(path)?;
+    let mut out = Vec::with_capacity(desktop.len() + 1);
+    if let Some(dir) = resource_dir {
+        out.extend(bundled_asset_path(dir, path));
+    }
+    for candidate in desktop {
+        if !out.contains(&candidate) {
+            out.push(candidate);
+        }
+    }
+    Some(out)
 }
 
 /// What a finished data task handed back.
@@ -443,6 +471,32 @@ mod tests {
         assert_eq!(state.outcome(), LoadOutcome::Pending, "the next src's failure is a new outcome");
         state.failed();
         assert_eq!(state.outcome(), LoadOutcome::Failed);
+    }
+
+    /// Regression: an unbundled macOS binary (`cargo run`) resolved
+    /// `asset!` files only against `NSBundle.mainBundle.resourcePath`,
+    /// which is `target/<profile>/` there, so every bundled image fired
+    /// `on_error` while Linux, Windows and the GPU renderer found the same
+    /// file under `<cwd>/assets`.
+    #[test]
+    fn regression_unbundled_apple_binary_falls_back_to_cwd_assets() {
+        let res = Path::new("/App.app/Contents/Resources");
+        let candidates = asset_candidates(Some(res), "images/logo.png").unwrap();
+        assert_eq!(
+            candidates.first(),
+            Some(&PathBuf::from("/App.app/Contents/Resources/assets/images/logo.png")),
+            "the bundle's own copy wins: {candidates:?}"
+        );
+        let cwd = std::env::current_dir().unwrap().join("assets/images/logo.png");
+        assert!(candidates.contains(&cwd), "<cwd>/assets must be searched: {candidates:?}");
+        let exe_dir = std::env::current_exe().unwrap().parent().unwrap().join("assets/images/logo.png");
+        assert!(candidates.contains(&exe_dir), "<exe dir>/assets must be searched: {candidates:?}");
+
+        // No bundle at all still resolves through the desktop candidates.
+        assert!(asset_candidates(None, "images/logo.png").unwrap().contains(&cwd));
+        for bad in ["", "../secret.png", "/etc/passwd"] {
+            assert_eq!(asset_candidates(Some(res), bad), None, "{bad:?} must not resolve");
+        }
     }
 
     #[test]
