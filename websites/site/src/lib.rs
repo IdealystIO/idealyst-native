@@ -23,13 +23,25 @@ mod styles;
 
 use idealyst::builders::{navigator_outlet, swap_navigator};
 use idealyst::prims::{MountPolicy, SwapNav};
-use idealyst::{inject, on_defer, ui, Element, Ref, ScrollViewHandle};
+use idealyst::{
+    inject, on_defer, set_scrollbar_theme, ui, Color, Element, Ref, ScrollViewHandle, Tokenized,
+};
+
+/// Neutral gray at about 40% opacity.
+const SCROLLBAR_THUMB: &str = "#8C8C9466";
 
 use routes::{HOME, PHILOSOPHY, PLATFORMS};
 use shell::{Footer, TopBar};
 
 /// The whole site: one swap navigator, a top bar, the page, the footer.
 pub fn app() -> Element {
+    // A see-through track and a half-clear gray thumb, so the one
+    // scrollbar style sits well on the light page and the dark code
+    // panels alike.
+    set_scrollbar_theme(
+        Tokenized::Literal(Color(SCROLLBAR_THUMB.into())),
+        Tokenized::Literal(Color("transparent".into())),
+    );
     swap_navigator(&HOME)
         .screen(HOME, |()| pages::home::page())
         .screen(PHILOSOPHY, |()| pages::philosophy::page())
