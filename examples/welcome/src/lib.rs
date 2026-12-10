@@ -24,27 +24,19 @@ mod typeface;
 
 pub use app::app;
 
-// Recorder-side registration seam for the runtime-server sidecar
-// (`dev_server::sidecar::run_newcore`) — the recorder's scene-registry
-// twin of `register_scene_extensions`. Gated by `sidecar` (set only by
-// the generated sidecar wrapper) so device/web builds never pull
-// `dev-server`. This app registers no third-party scene handlers.
-#[cfg(feature = "sidecar")]
-pub fn register_scene_extensions_recorder(_registry: &mut dev_server::newcore::SceneRegistry) {}
-
-// SDK-handler registration seam, invoked by the CLI-generated wrappers
-// (web `start_in`/`hydrate_in`, macOS `run_with`, iOS `run_in_view`,
-// terminal `run`) after `runtime_vocabulary::register_builtins`.
-// Registry-generic over the scene `Host` so ONE seam serves every
-// backend (each wrapper's call site pins `H` to its concrete backend);
-// a project that adds an SDK with a caps-generic handler (codeblock,
-// table, markdown, …) calls its `register` here, and one with a
-// backend-CONCRETE handler specializes `H` to that backend instead.
+// The one registration hook. Every boot path calls it after
+// `runtime_vocabulary::register_builtins`: `src/main.rs`'s `entry!`, the
+// CLI-generated native wrappers, the SSR/SSG wrapper and `idealyst dev`'s
+// recorder. A project that adds an SDK rendering its own element
+// (codeblock, table, canvas, …) calls that SDK's `register` here, once;
+// the SDK picks what each host can show, and `AllCaps` covers whatever
+// capability it asks for. `idealyst lint` names an SDK you depend on but
+// left out.
 //
 // Registration is mandatory for anything the tree renders: an
 // unregistered payload panics at realize.
-pub fn register_scene_extensions<H: idealyst::scene::Host>(
-    _registry: &mut idealyst::scene::Registry<H>,
+pub fn register_scene_extensions<H: idealyst::AllCaps + 'static>(
+    _registry: &mut idealyst::Registry<H>,
 ) {
 }
 

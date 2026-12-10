@@ -271,8 +271,6 @@ fn project_cargo_toml(
     // author surface both. Mirrors `examples/welcome/Cargo.toml`, the
     // scaffold's source of truth.
     let idealyst_dep = source.dep("crates/idealyst", &[]);
-    let dev_server_dep = source.dep("crates/dev/server", &[]);
-
     format!(
         r##"[package]
 name = "{name}"
@@ -299,10 +297,6 @@ crate-type = ["rlib"]
 # …) surface. See the `catalog_wrapper` module in the CLI.
 
 [features]
-# `sidecar`: enabled ONLY by the CLI-generated runtime-server sidecar
-# wrapper (`idealyst dev`). Pulls `dev-server` so the recorder-side
-# registration seams compile.
-sidecar = ["dep:dev-server"]
 # `dev-session`: enabled by nothing. It lists the framework features
 # `idealyst dev --web` turns on — in both modes, local (the default) and
 # `--runtime-server` — which is what makes Cargo.lock record the packages
@@ -319,17 +313,12 @@ dev-session = ["idealyst/dev", "idealyst/hot-reload", "idealyst/hydrate", "ideal
 # `src/`). The framework macros see that this crate depends on `idealyst`
 # alone and root their output at `::idealyst::__private`.
 idealyst = {idealyst_dep}
-# Recorder backend for the runtime-server sidecar wrapper. Optional —
-# pulled in only by the `sidecar` feature (host-side sidecar build);
-# never compiled for device/web targets.
-dev-server = {dev_server_dep_opt}
 
-# No backend deps: `register_scene_extensions` is generic over the scene
-# `Host` (this scaffold registers no third-party SDKs), so the app crate
-# is fully platform-agnostic — the CLI-generated wrappers bring their own
-# concrete backend. A project that adds an SDK with a backend-CONCRETE
-# scene handler specializes `register_scene_extensions` to that backend's
-# registry type and adds the matching backend dep then.
+# No backend deps: `register_scene_extensions` is generic over the host
+# (`H: AllCaps`), and each SDK's `register` picks its own platform leaf,
+# so the app crate is fully platform-agnostic — the wrappers and
+# `src/main.rs` bring the concrete backend, and the same hook serves SSR
+# and the dev recorder.
 
 # Idealyst project config. The CLI reads this on `idealyst build`,
 # `idealyst run`, `idealyst dev`, etc.
@@ -350,15 +339,7 @@ version   = "0.0.1"
 targets   = ["web"]
 "##,
         idealyst_dep = idealyst_dep,
-        dev_server_dep_opt = optional_dep(&dev_server_dep),
     )
-}
-
-/// Splice `optional = true` into a `source.dep(..)`-produced dep spec
-/// (`{ path = "…" }` / `{ git = "…", rev = "…" }`).
-fn optional_dep(dep: &str) -> String {
-    let inner = dep.trim().trim_start_matches('{').trim_end_matches('}').trim();
-    format!("{{ {inner}, optional = true }}")
 }
 
 fn project_index_html(title: &str, lib_name: &str) -> String {
@@ -508,9 +489,14 @@ fn library_lib_rs(lib_name: &str, pascal: &str, props_type: &str) -> String {
 //! ## Usage from an app crate
 //!
 //! ```ignore
-//! // Bootstrap: compose your registration into the boot entry's
-//! // `register` seam (one line per third-party SDK).
-//! backend_web::newcore::start_in("#app", {lib_name}::register, app);
+//! // Bootstrap: one line in the app's `register_scene_extensions`, the
+//! // one registration hook every target calls (web, native, SSR, the dev
+//! // recorder). `register` picks this platform's leaf itself.
+//! pub fn register_scene_extensions<H: runtime_core::AllCaps + 'static>(
+//!     registry: &mut runtime_core::Registry<H>,
+//! ) {{
+//!     {lib_name}::register(registry);
+//! }}
 //!
 //! // In a `ui!` block. Third-party primitives interpolate as
 //! // expressions:
@@ -606,38 +592,57 @@ where
 }}
 
 // =============================================================================
-// Platform-routed `register`.
+// `register` — one generic fn, every host.
 //
-// Exactly one of the cfg-gated re-exports is active per build. Each
-// per-platform leaf takes that backend's concrete `Registry` and
-// installs a handler that builds a real native node. The fallback
-// `register<H>` is generic over the capability traits, so a host without
-// a leaf still mounts (as the backend's "not supported" placeholder)
-// instead of panicking.
+// An app calls it from its one generic `register_scene_extensions<H>`
+// hook, which every target runs — web, iOS, Android, SSR, the dev
+// recorder — so `register` must accept any host. It picks the native leaf
+// by REGISTRY TYPE: each per-platform leaf takes that backend's concrete
+// `Registry`, reached by downcasting. A `cfg` alone can't make that
+// choice (a macOS SSR render is `target_os = "macos"` too). Every other
+// host gets the "not supported" placeholder, so it still mounts instead
+// of panicking. A host whose output is a served document
+// (`HostOutput::Document`, read as `H::OUTPUT`) is where a
+// server-renderable handler would go.
 // =============================================================================
 
 #[cfg(target_arch = "wasm32")] mod web;
-#[cfg(target_arch = "wasm32")] pub use web::register;
-
 #[cfg(target_os = "ios")] mod ios;
-#[cfg(target_os = "ios")] pub use ios::register;
-
 #[cfg(target_os = "android")] mod android;
-#[cfg(target_os = "android")] pub use android::register;
 
-/// Fallback registration for targets without a native leaf: installs the
-/// framework's "primitive not supported on this backend" degradation
-/// path, so the app still mounts and the app's bootstrap call site is
-/// uniform across every target.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+/// Install this primitive's handler on `registry`. Call it from the app's
+/// `register_scene_extensions`.
 pub fn register<H>(registry: &mut Registry<H>)
 where
     H: ExternalOps + StyleServices + 'static,
 {{
+    #[cfg(target_arch = "wasm32")]
+    {{
+        let any: &mut dyn Any = registry;
+        if let Some(reg) = any.downcast_mut::<Registry<backend_web::WebBackend>>() {{
+            web::register(reg);
+            return;
+        }}
+    }}
+    #[cfg(target_os = "ios")]
+    {{
+        let any: &mut dyn Any = registry;
+        if let Some(reg) = any.downcast_mut::<Registry<backend_ios::IosBackend>>() {{
+            ios::register(reg);
+            return;
+        }}
+    }}
+    #[cfg(target_os = "android")]
+    {{
+        let any: &mut dyn Any = registry;
+        if let Some(reg) = any.downcast_mut::<Registry<backend_android::AndroidBackend>>() {{
+            android::register(reg);
+            return;
+        }}
+    }}
     registry.register::<{pascal}Prim, _>(mount_placeholder::<H>);
 }}
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn mount_placeholder<H>(
     cx: &mut MountCx<'_, H>,
     prim: &Rc<{pascal}Prim>,
@@ -679,12 +684,9 @@ use runtime_scene::{{Element, MountCx, Registry}};
 
 use crate::{{finish_mount, {pascal}Prim, {props_type}}};
 
-/// Install the handler. Compose it into the boot entry's register seam:
-///
-/// ```ignore
-/// backend_web::newcore::start_in("#app", crate_name::register, app);
-/// ```
-pub fn register(registry: &mut Registry<WebBackend>) {{
+/// Install the handler — called by the crate's generic `register` when
+/// the registry is the web backend's.
+pub(crate) fn register(registry: &mut Registry<WebBackend>) {{
     registry.register::<{pascal}Prim, _>(mount);
 }}
 
@@ -731,8 +733,9 @@ use runtime_vocabulary::caps::ExternalOps;
 
 use crate::{{finish_mount, {pascal}Prim, {props_type}}};
 
-/// Install the handler.
-pub fn register(registry: &mut Registry<IosBackend>) {{
+/// Install the handler — called by the crate's generic `register` when
+/// the registry is the iOS backend's.
+pub(crate) fn register(registry: &mut Registry<IosBackend>) {{
     registry.register::<{pascal}Prim, _>(mount);
 }}
 
@@ -773,8 +776,9 @@ use runtime_vocabulary::caps::ExternalOps;
 
 use crate::{{finish_mount, {pascal}Prim, {props_type}}};
 
-/// Install the handler.
-pub fn register(registry: &mut Registry<AndroidBackend>) {{
+/// Install the handler — called by the crate's generic `register` when
+/// the registry is the Android backend's.
+pub(crate) fn register(registry: &mut Registry<AndroidBackend>) {{
     registry.register::<{pascal}Prim, _>(mount);
 }}
 
