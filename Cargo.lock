@@ -1636,7 +1636,7 @@ dependencies = [
 
 [[package]]
 name = "backend-web"
-version = "15.2.0"
+version = "15.2.1"
 dependencies = [
  "css",
  "dev-client",
@@ -15146,7 +15146,7 @@ dependencies = [
 
 [[package]]
 name = "web-glue"
-version = "2.7.0"
+version = "2.8.0"
 dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-test",
