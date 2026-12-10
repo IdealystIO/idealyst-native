@@ -5836,6 +5836,57 @@ async fn regression_graphics_window_handle_names_the_canvas_by_its_raw_handle_id
     assert_eq!(ids.len(), 3, "page-unique across canvases and backends: {ids:?}");
 }
 
+// ---- virtual_grid: what the scrollbar tests need from the browser -----------
+
+/// The thickness of a scrollbar on an element carrying `attr`, after the
+/// test's `[attr]::-webkit-scrollbar{width:15px;height:15px}` sheet is in.
+/// 15 where the browser draws scrollbars and honours the forced size; 0
+/// where it draws none at all, which `::-webkit-scrollbar` cannot change.
+fn forced_scrollbar_thickness(attr: &str) -> f64 {
+    let doc = web_glue::dom::window().unwrap().document().unwrap();
+    let probe = doc.create_element("div").unwrap();
+    probe.set_attribute(attr, "").unwrap();
+    probe.set_attribute("style", "width:50px;height:50px;overflow:scroll").unwrap();
+    doc.body().unwrap().append_child(&probe).unwrap();
+    let px = |prop: &str| web_glue::js::Reflect::get(&probe, &web_glue::JsValue::from_str(prop)).unwrap().as_f64().unwrap();
+    let thick = px("offsetHeight") - px("clientHeight");
+    probe.remove();
+    thick
+}
+
+/// Fail up front, naming the cause, when the browser draws no scrollbars.
+/// Headless Chrome under Playwright runs with `--hide-scrollbars`: every
+/// bar is 0 thick, styled or not, and a bar-measuring test would fail on
+/// a number that says nothing about the grid (LumiTask #365). Run these
+/// with real scrollbars: the repo runner's chromedriver, or Playwright
+/// launched with `ignoreDefaultArgs: ["--hide-scrollbars"]`.
+fn require_forced_scrollbars(attr: &str) {
+    let thick = forced_scrollbar_thickness(attr);
+    assert_eq!(
+        thick, 15.0,
+        "this browser draws no 15px scrollbar ({thick}px): it hides scrollbars \
+         (headless Chrome's --hide-scrollbars), so this test cannot measure one"
+    );
+}
+
+/// Fail up front, naming the cause, when the page is not being rendered.
+/// A hidden page (a background tab, a hidden browser pane) runs no
+/// rendering steps, so `ResizeObserver`, which the grid and its
+/// `on_scrollport` follow, never delivers, and the test would fail on a
+/// stale width that says nothing about the grid (LumiTask #365).
+fn require_rendering() {
+    let doc = web_glue::dom::window().unwrap().document().unwrap();
+    let state = web_glue::js::Reflect::get(&doc, &web_glue::JsValue::from_str("visibilityState"))
+        .unwrap()
+        .as_string()
+        .unwrap_or_default();
+    assert_eq!(
+        state, "visible",
+        "the page is {state}: a hidden page runs no rendering steps, so ResizeObserver \
+         never fires; show the browser running the tests"
+    );
+}
+
 // ---- virtual_grid: fit-to-content height includes the scrollbar -------------
 
 /// PARITY PIN for the CrewForge report "a grid cannot fit its content"
@@ -5871,6 +5922,7 @@ async fn virtual_grid_fit_content_height_reserves_the_horizontal_scrollbar() {
         "[data-fit-grid]::-webkit-scrollbar{width:15px;height:15px;background:#ccc}",
     ));
     doc.body().unwrap().append_child(&sheet).unwrap();
+    require_forced_scrollbars("data-fit-grid");
 
     let num = |el: &web_glue::dom::Element, prop: &str| -> f64 {
         web_glue::js::Reflect::get(el, &web_glue::JsValue::from_str(prop))
@@ -5954,6 +6006,7 @@ async fn regression_virtual_grid_shows_no_sideways_bar_while_its_columns_trail_a
         "[data-trail-grid]::-webkit-scrollbar{width:15px;height:15px;background:#ccc}",
     ));
     doc.body().unwrap().append_child(&sheet).unwrap();
+    require_rendering();
     let num = |el: &web_glue::dom::Element, prop: &str| -> f32 {
         web_glue::js::Reflect::get(el, &web_glue::JsValue::from_str(prop))
             .unwrap()
@@ -6015,15 +6068,7 @@ async fn regression_virtual_grid_shows_no_sideways_bar_while_its_columns_trail_a
     // The bar's presence is read off `clientHeight`, which only a host
     // that honours the forced 15px bar can show; `overflow-x` is asserted
     // everywhere.
-    let classic_bars = {
-        let probe = doc.create_element("div").unwrap();
-        probe.set_attribute("data-trail-grid", "").unwrap();
-        probe.set_attribute("style", "width:50px;height:50px;overflow:scroll").unwrap();
-        doc.body().unwrap().append_child(&probe).unwrap();
-        let thick = num(&probe, "offsetHeight") - num(&probe, "clientHeight");
-        probe.remove();
-        thick == 15.0
-    };
+    let classic_bars = forced_scrollbar_thickness("data-trail-grid") == 15.0;
     let height = |want: f32, why: &str| {
         if classic_bars {
             assert_eq!(num(&grid, "clientHeight"), want, "{why}");
@@ -6095,6 +6140,8 @@ async fn regression_virtual_grid_handle_reports_scrollport_and_scrollbar_thickne
         "[data-port-grid]::-webkit-scrollbar{width:15px;height:15px;background:#ccc}",
     ));
     doc.body().unwrap().append_child(&sheet).unwrap();
+    require_rendering();
+    require_forced_scrollbars("data-port-grid");
     let num = |el: &web_glue::dom::Element, prop: &str| -> f32 {
         web_glue::js::Reflect::get(el, &web_glue::JsValue::from_str(prop))
             .unwrap()
