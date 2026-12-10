@@ -92,6 +92,9 @@ pub struct TextInputPrim {
     /// builder setter compiles in every build; read only by the
     /// `robot`-feature registration in the mount handler.
     pub test_id: Option<&'static str>,
+    /// The controlled text. A value the app writes (the first one, or a
+    /// later one) leaves the caret at the END of it on every backend, as
+    /// the web's `value` setter does; the person's own edits keep theirs.
     pub value: Value<String>,
     pub on_change: Rc<dyn Fn(String)>,
     pub on_key_down: Option<KeyDownHandler>,
@@ -125,7 +128,8 @@ pub struct TextInputPrim {
     /// same `focus()` a `Ref` handle calls, which is attach-safe — a node
     /// not yet in a window/document focuses when it gets there. When
     /// several autofocus fields mount in one pass, the last one mounted
-    /// wins (each `focus()` moves focus).
+    /// wins (each `focus()` moves focus). The caret is at the end of the
+    /// field's text, as after any value the app writes (see `value`).
     pub autofocus: bool,
     /// Make the field inert: `None` (the default) attaches nothing.
     /// `Some` binds the field's disabled state — static or live — the way
@@ -152,6 +156,9 @@ pub struct TextAreaPrim {
     /// builder setter compiles in every build; read only by the
     /// `robot`-feature registration in the mount handler.
     pub test_id: Option<&'static str>,
+    /// The controlled text. A value the app writes (the first one, or a
+    /// later one) leaves the caret at the END of it on every backend, as
+    /// the web's `value` setter does; the person's own edits keep theirs.
     pub value: Value<String>,
     pub on_change: Rc<dyn Fn(String)>,
     pub on_key_down: Option<KeyDownHandler>,

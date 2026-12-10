@@ -183,6 +183,9 @@ fn create_inner(
                 );
             }
         }
+        // Last, after every setting: `setInputType` re-applies single-line
+        // mode, which sets the text again and puts the caret back at 0.
+        caret_to_end(env, &local, initial_value);
         apply_default_layout_params(env, &local);
         env.new_global_ref(local).unwrap()
     })
@@ -327,6 +330,23 @@ pub(crate) fn apply_input_type(
     });
 }
 
+/// Put the caret after the last character of `value`, the text the
+/// backend just wrote. A value the app writes (the field's first value, or
+/// a later programmatic one) leaves the caret at the END on every backend:
+/// the web's `value` setter does this, and so does a `UITextField`'s
+/// `text`. `EditText.setText` leaves it at 0 instead, so an autofocused
+/// inline editor opened on existing text typed in front of it (#467).
+/// Only programmatic writes move it: the person's own edits never pass
+/// through here.
+fn caret_to_end(env: &mut jni::JNIEnv, field: &JObject, value: &str) {
+    let _ = env.call_method(
+        field,
+        "setSelection",
+        "(I)V",
+        &[JValue::Int(crate::text_caret_policy::caret_after_write(value))],
+    );
+}
+
 /// Apply a programmatic text value to the EditText. Suppresses
 /// `RustTextWatcher` during the `setText` call so runtime-server-driven wire
 /// replays don't echo back to the server as an `EventOccurred` and
@@ -372,6 +392,7 @@ pub(crate) fn update_value(node: &GlobalRef, value: &str) {
             }
         }
         set_text(env, &node.as_obj(), value);
+        caret_to_end(env, &node.as_obj(), value);
         if let Some(ref watcher) = tag {
             if !watcher.is_null() {
                 let _ = env.set_field(watcher, "suppress", "Z", JValue::Bool(0));

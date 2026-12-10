@@ -211,6 +211,12 @@ mod native_key_policy;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod text_focus_policy;
 
+/// Where a text field's caret goes after the app writes its value: the
+/// end, as on web and iOS. Un-gated for host tests; the JNI call is in
+/// `imp/primitives/text_input.rs`.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod text_caret_policy;
+
 /// Which Taffy roots are stack-presenter screens and in what order the
 /// pass computes them against their outlet. Un-gated like
 /// `sticky_compute` so the ordering tests run on the host; the registry

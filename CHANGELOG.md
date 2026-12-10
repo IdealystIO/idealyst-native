@@ -4794,6 +4794,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **An Android text field's caret starts at the end of its text** (`backend-android-mobile`
+  patch). `EditText.setText` leaves the caret at 0, so a field mounted on existing text, or one
+  the app wrote a new value into, typed in front of the text: an autofocused inline editor
+  opened on "team-payments" turned "billing" into "billingteam-payments" (#467). A value the app
+  writes now leaves the caret after it on Android as on web and iOS, `text_input` and
+  `text_area` both. On-device check: `crates/backend/android/mobile/tests/text-caret/run.sh`.
+
 - **The sidebar clears the status bar and home indicator** (`idea-ui-nav` patch; reaches
   `idea-ui-layout`'s `AppFrame`). `AppShell`'s panel runs the full height of the leading edge,
   but its content took no safe area, so on a phone or iPad the drawer's (and a docked
