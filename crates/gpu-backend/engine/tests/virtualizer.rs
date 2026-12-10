@@ -14,7 +14,7 @@ use render_wgpu::{NativeSkin, NodeKind, WgpuBackend, WgpuNode};
 use runtime_shared::primitives::virtualizer::{ItemSize, VirtualizerHandle};
 use runtime_shared::primitives::virtualizer_anchor::ListAnchor;
 use runtime_shared::scheduling::{install_scheduler, ScheduleHandle, Scheduler};
-use runtime_shared::{ColorScheme, Length, Platform, StyleRules, Tokenized};
+use runtime_shared::{ColorScheme, FlexDirection, Length, Platform, StyleRules, Tokenized};
 use runtime_vocabulary::{text, view};
 use runtime_world::{signal, Signal};
 
@@ -104,11 +104,15 @@ struct Spec {
     count: usize,
     measured: bool,
     anchor: ListAnchor,
+    /// A fixed-height sibling below the list (a chat's reply box). With
+    /// one, the list has no height of its own: it is `flex_grow: 1,
+    /// min_height: 0` in a column, so only its flex parent bounds it.
+    reply_box: Option<f32>,
 }
 
 impl Default for Spec {
     fn default() -> Self {
-        Spec { count: 100, measured: false, anchor: ListAnchor::Start }
+        Spec { count: 100, measured: false, anchor: ListAnchor::Start, reply_box: None }
     }
 }
 
@@ -156,10 +160,27 @@ fn list(spec: Spec) -> List {
             .on_scroll(move |x, y| s2.scrolls.borrow_mut().push((x, y)))
             .on_end_reached(move || s3.end_reached.set(s3.end_reached.get() + 1))
             .on_start_reached(move || s4.start_reached.set(s4.start_reached.get() + 1))
-            .on_at_end(move |at| s5.at_end.borrow_mut().push(at))
-            .style(fill())
-            .build();
-            view().style(fill()).child(list).build()
+            .on_at_end(move |at| s5.at_end.borrow_mut().push(at));
+            match spec.reply_box {
+                None => view().style(fill()).child(list.style(fill()).build()).build(),
+                Some(h) => {
+                    let grow = StyleRules {
+                        flex_grow: Some(Tokenized::Literal(1.0)),
+                        min_height: px(0.0),
+                        ..Default::default()
+                    };
+                    let column = StyleRules {
+                        flex_direction: Some(FlexDirection::Column),
+                        ..fill()
+                    };
+                    let reply = StyleRules { height: px(h), ..Default::default() };
+                    view()
+                        .style(column)
+                        .child(list.style(grow).build())
+                        .child(view().style(reply).child(text().content("reply-box").build()).build())
+                        .build()
+                }
+            }
         })
     };
     drain();
@@ -253,6 +274,34 @@ fn regression_gpu_virtualizer_mounted_every_row_and_could_not_scroll() {
     assert!(mounted.contains(&50) && mounted.contains(&59), "rows 50-59 are in view: {mounted:?}");
     assert!(!mounted.contains(&0), "row 0 left the window: {mounted:?}");
     assert_eq!(l.offset(), 1000.0);
+}
+
+/// #929: a list with no height of its own, grown into a column above a
+/// fixed sibling, is bounded by that column: it stops at the sibling,
+/// windows its rows, and an `End` list opens at its last row. It was laid
+/// out at its whole content height, drawing over the sibling and never
+/// scrolling.
+#[test]
+fn regression_gpu_flat_list_in_a_flex_column_took_its_content_height() {
+    const REPLY: f32 = 50.0;
+    let l = list(Spec {
+        measured: true,
+        anchor: ListAnchor::End,
+        reply_box: Some(REPLY),
+        ..Default::default()
+    });
+    let scroller = l.backend.borrow().layout_frame(&l.scroller());
+    assert_eq!(scroller.height, VIEWPORT - REPLY, "the list stops at the reply box");
+
+    // The root is the column: the list's scroller, then the reply box.
+    let column = l.backend.borrow().root().expect("mounted");
+    let reply = column.borrow().children[1].clone();
+    let reply_frame = l.backend.borrow().layout_frame(&reply);
+    assert_eq!((reply_frame.y, reply_frame.height), (VIEWPORT - REPLY, REPLY), "the reply box keeps its place");
+
+    assert!(l.mounted().len() <= 22, "only the window is mounted, got {:?}", l.mounted());
+    assert_eq!(l.offset(), 100.0 * ROW - (VIEWPORT - REPLY), "opens at its last row");
+    assert!(l.mounted().contains(&99));
 }
 
 /// The content is as long as every row, so the list scrolls to its last
