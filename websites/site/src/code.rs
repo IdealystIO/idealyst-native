@@ -87,10 +87,61 @@ pub fn highlight(src: &str) -> Vec<(String, Color)> {
     runs.into_iter().map(|(text, color)| (text, Color(color.into()))).collect()
 }
 
-/// A highlighted, read-only Rust sample. Long lines scroll sideways.
+/// The language a sample is highlighted as.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub enum Lang {
+    #[default]
+    Rust,
+    /// Shell commands: `#` comments, the command word, `-` flags.
+    Shell,
+}
+
+/// Split shell commands into `(text, color)` runs: a line starting with
+/// `#` is a comment, a line's first word is the command, and words
+/// starting with `-` are flags.
+pub fn highlight_shell(src: &str) -> Vec<(String, Color)> {
+    let mut runs: Vec<(String, &'static str)> = Vec::new();
+    let mut push = |text: &str, color: &'static str| match runs.last_mut() {
+        Some((last, c)) if *c == color => last.push_str(text),
+        _ => runs.push((text.to_string(), color)),
+    };
+    for (n, line) in src.split('\n').enumerate() {
+        if n > 0 {
+            push("\n", palette::INK);
+        }
+        if line.trim_start().starts_with('#') {
+            push(line, palette::COMMENT);
+            continue;
+        }
+        let mut first = true;
+        for (i, word) in line.split(' ').enumerate() {
+            if i > 0 {
+                push(" ", palette::INK);
+            }
+            let color = if word.is_empty() {
+                palette::INK
+            } else if first {
+                first = false;
+                palette::KEYWORD
+            } else if word.starts_with('-') {
+                palette::TYPE
+            } else {
+                palette::INK
+            };
+            push(word, color);
+        }
+    }
+    runs.into_iter().map(|(text, color)| (text, Color(color.into()))).collect()
+}
+
+/// A highlighted, read-only code sample. Long lines scroll sideways.
 #[component]
-pub fn CodeSample(#[prop(static)] source: &'static str) -> Element {
-    let block = codeblock::code_block(highlight(source)).with_style(CodeText());
+pub fn CodeSample(#[prop(static)] source: &'static str, #[prop(static)] lang: Lang) -> Element {
+    let runs = match lang {
+        Lang::Rust => highlight(source),
+        Lang::Shell => highlight_shell(source),
+    };
+    let block = codeblock::code_block(runs).with_style(CodeText());
     ui! { { block } }
 }
 
@@ -118,6 +169,26 @@ mod tests {
         assert_eq!(color_of("\"hi\""), palette::STRING);
         assert_eq!(color_of("1"), palette::NUMBER);
         assert_eq!(color_of("// done"), palette::COMMENT);
+    }
+
+    #[test]
+    fn shell_colors_comments_commands_and_flags() {
+        let src = "# Install\ncargo install idealyst-cli --locked\n\nidealyst dev --web";
+        let runs: Vec<(String, String)> =
+            highlight_shell(src).into_iter().map(|(t, c)| (t, c.0.to_string())).collect();
+        let color_of = |needle: &str| {
+            runs.iter()
+                .find(|(t, _)| t == needle)
+                .map(|(_, c)| c.clone())
+                .unwrap_or_else(|| panic!("{needle} in {runs:?}"))
+        };
+        assert_eq!(color_of("# Install"), palette::COMMENT);
+        assert_eq!(color_of("cargo"), palette::KEYWORD);
+        assert_eq!(color_of("idealyst"), palette::KEYWORD);
+        assert_eq!(color_of("--locked"), palette::TYPE);
+        assert_eq!(color_of("--web"), palette::TYPE);
+        let joined: String = highlight_shell(src).into_iter().map(|(t, _)| t).collect();
+        assert_eq!(joined, src);
     }
 
     #[test]

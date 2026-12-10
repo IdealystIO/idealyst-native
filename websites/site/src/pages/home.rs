@@ -3,10 +3,10 @@
 
 use idealyst::{component, derived, signal, ui, Element, Signal};
 
-use crate::code::CodeSample;
+use crate::code::{CodeSample, Lang};
 use crate::routes::{GITHUB_URL, ISSUES_URL, PHILOSOPHY, PLATFORMS, RELEASES_URL};
 use crate::styles::{
-    Body, BodyOn, Card, CardNum, Cards, CodeFrame, CodeLine, CodePanel, Command, CountText, DarkButton,
+    Body, BodyOn, Card, CardNum, Cards, CodeFrame, CodeLine, CodePanel, CountText, DarkButton,
     Eyebrow, EyebrowOn, H1, H1On, H2, H3, Inner, Label, LinkRow, LinkText, LinkTextOn, Pill,
     PillActive, Pills, Rendered, Section, SectionTone, Small, Split, SplitAlign, SplitCol, Strong,
 };
@@ -18,11 +18,22 @@ fn Counter() -> Element {
     ui! {
         view {
             text { "Count: {count}" }
-            button(label = "+1",
-                   on_click = move || count.update(|n| n + 1))
+            button(
+                label = "+1",
+                on_click = move || count.update(|n| n + 1),
+            )
         }
     }
 }"#;
+
+/// The Try it commands: install the CLI, make an app, run it.
+const TRY_IT: &str = "# Install the CLI
+cargo install idealyst-cli --index sparse+https://crates.idealyst.io/index/ --locked
+
+# Make an app and run it in the browser
+idealyst new my-app
+cd my-app
+idealyst dev --web";
 
 struct Idea {
     num: &'static str,
@@ -313,14 +324,11 @@ fn TryIt() -> Element {
                     view(style = SplitCol()) {
                         text(style = H2()) { "Try it" }
                         text(style = Body()) {
-                            "Install the CLI, make an app and run it. The same project builds \
-                             for every platform you add."
+                            "Install the CLI, then make an app and run it in the browser. The \
+                             same project builds for every platform you add."
                         }
-                        view(style = Command()) {
-                            text(style = CodeLine()) { "idealyst new my-app" }
-                        }
-                        view(style = Command()) {
-                            text(style = CodeLine()) { "idealyst dev --web" }
+                        view(style = CodeFrame()) {
+                            CodeSample(source = TRY_IT, lang = Lang::Shell)
                         }
                     }
                     view(style = SplitCol()) {
