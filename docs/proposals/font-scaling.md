@@ -1,7 +1,9 @@
 # Proposal: follow the OS text-size setting
 
 > **Status:** proposed on 2026-12-10 (LumiTask #2835). Nothing here is
-> built. The open questions at the end need Nicho's answer before phase 1.
+> built. Nicho answered the open questions on 2026-12-10 and took every
+> recommendation: on by default, `max: 2.0` with no floor, the iOS curve
+> per text style, and questions 3–5 left for later.
 
 Phones, Windows and browsers let the user ask for bigger (or smaller)
 text: Dynamic Type on iOS, Font size on Android, Text size on Windows, the
@@ -495,6 +497,8 @@ now follows the OS setting and how to opt out
 (`set_text_scaling(TextScaling::fixed())`).
 
 ## 10. Open questions for Nicho
+
+Answered on 2026-12-10: the recommendation on each.
 
 1. **On by default, or opt-in?** *Recommended: on.* It is what the
    platforms and WCAG ask for, Android already does it for unstyled text,
