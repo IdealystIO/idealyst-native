@@ -120,10 +120,12 @@ pub struct SplitViewProps {
     /// Static: a screen does not change layout.
     #[prop(static)]
     pub phone: InspectorPhone,
-    /// The second region's width beside the first, for Detail and
-    /// Inspector. `None` is [`SPLIT_PANE_WIDTH`].
-    #[prop(static)]
-    pub width: Option<f32>,
+    /// The second region's width beside the first, and an Inspector's
+    /// tablet overlay's, for Detail and Inspector. `None` is
+    /// [`SPLIT_PANE_WIDTH`]. Reactive: a pane whose content changes
+    /// (details at 320, a preview at 600) restyles to the new width and
+    /// remounts neither region. The width snaps; it does not animate.
+    pub width: Reactive<Option<f32>>,
     /// The page the split sits in, when that page scrolls (a `Content`
     /// page): beside the other region, the list or the panel pins under
     /// the page's header and scrolls itself only when it is taller than
@@ -141,6 +143,16 @@ pub struct SplitViewProps {
     /// round it.
     #[prop(static)]
     pub bare: bool,
+    /// Whether the side region (Nav: the list; Detail: the panel;
+    /// Inspector: the pane) scrolls itself. `false`: it is a plain
+    /// column that fills the region's height, and its content brings its
+    /// own scroller, or fills it (a `webview`, a chat log that pins to
+    /// its foot). Then `scroller` and `on_scroll` have nothing to name
+    /// and are left unset. A phone's Inspector dock is its content's
+    /// height, up to [`SPLIT_DOCK_MAX_PCT`]. Static: a screen does not
+    /// change layout.
+    #[prop(static)]
+    pub side_scrolls: bool,
     /// In a page (`frame`): the split fills the height the page leaves
     /// when its content is shorter, so a Nav list's rule runs to the
     /// foot of the window.
@@ -169,10 +181,11 @@ impl Default for SplitViewProps {
             full: Reactive::Static(false),
             on_close: None,
             phone: InspectorPhone::Dock,
-            width: None,
+            width: Reactive::Static(None),
             frame: None,
             card: false,
             bare: false,
+            side_scrolls: true,
             grow: false,
             scroller: None,
             on_scroll: None,
@@ -184,7 +197,8 @@ impl Default for SplitViewProps {
 /// mode's narrow form below it. Crossing the width RESTYLES both regions
 /// and never remounts either, so a half-typed field, an open menu and a
 /// scroll offset all survive a rotation. The list (Nav), the panel
-/// (Detail) and the pane (Inspector) scroll themselves; the other
+/// (Detail) and the pane (Inspector) scroll themselves, unless
+/// `side_scrolls = false` hands that to their content; the other
 /// region's content brings its own scroller, or grows in the page
 /// around it.
 ///
@@ -226,11 +240,15 @@ pub fn SplitView(props: SplitViewProps) -> Element {
         frame,
         card,
         bare,
+        side_scrolls,
         grow,
         scroller,
         on_scroll,
     } = props;
-    let pane_width = width.unwrap_or(SPLIT_PANE_WIDTH);
+    debug_assert!(
+        side_scrolls || (scroller.is_none() && on_scroll.is_none()),
+        "SplitView: `scroller` and `on_scroll` name the side region's scroller; with `side_scrolls = false` there is none",
+    );
     let state = {
         let open = open.clone();
         let full = full.clone();
@@ -251,6 +269,7 @@ pub fn SplitView(props: SplitViewProps) -> Element {
         let state = state.clone();
         move || {
             let form = second_form(mode, state());
+            let pane_width = width.get().unwrap_or(SPLIT_PANE_WIDTH);
             let mut rules = region_rules(form, pane_width);
             if card && mode == SplitMode::Inspector && form == RegionForm::Side {
                 rules = carded(rules);
@@ -282,21 +301,31 @@ pub fn SplitView(props: SplitViewProps) -> Element {
     // In a scrolling page the page pads for it.
     let side_inset = if frame.is_none() { SafeAreaSides::BOTTOM } else { SafeAreaSides::NONE };
     // Which region is the side one is the mode's, so a static branch:
-    // the side region scrolls itself, the main one is its content's.
+    // the side region scrolls itself (unless `side_scrolls` is off), the
+    // main one is its content's.
     let (side, main) = match mode {
         SplitMode::Nav => (first, second),
         SplitMode::Detail | SplitMode::Inspector => (second, first),
     };
+    let seat = if side_scrolls { SplitSideBodySeat::Scroller } else { SplitSideBodySeat::Fixed };
     let side = ui! {
-        view(style = SplitSideBody().inset(inset), safe_area = side_inset) { side }
+        view(style = SplitSideBody().inset(inset).seat(seat), safe_area = side_inset) { side }
     };
-    let scroller = scroller.unwrap_or_else(Ref::new);
-    let side_scroll = match on_scroll {
-        Some(on_scroll) => ui! {
-            scroll_view(style = SplitSideScroll(), bind = scroller, on_scroll = move |x, y| on_scroll(x, y)) { side }
+    let side_scroll = match (side_scrolls, on_scroll) {
+        (false, _) => ui! {
+            view(style = SplitSideFixed()) { side }
         },
-        None => ui! {
-            scroll_view(style = SplitSideScroll(), bind = scroller) { side }
+        (true, Some(on_scroll)) => ui! {
+            scroll_view(
+                style = SplitSideScroll(),
+                bind = scroller.unwrap_or_else(Ref::new),
+                on_scroll = move |x, y| on_scroll(x, y),
+            ) {
+                side
+            }
+        },
+        (true, None) => ui! {
+            scroll_view(style = SplitSideScroll(), bind = scroller.unwrap_or_else(Ref::new)) { side }
         },
     };
     match mode {
@@ -639,12 +668,35 @@ stylesheet! {
 }
 
 stylesheet! {
+    // A side region that does not scroll itself (`side_scrolls = false`):
+    // the scroller's sizing without the scroller. It takes the height
+    // the region hands out and may be clamped to it, so content that
+    // fills (a web view at `flex_grow: 1`) gets the region's height, and
+    // content with its own scroller is bounded by it. `flex_basis: auto`
+    // for the phone's dock, which is its content's height.
+    SplitSideFixed<idea_ui::IdeaThemeRef> {
+        base(_t) {
+            flex_direction: FlexDirection::Column,
+            flex_grow: 1.0,
+            flex_shrink: 1.0,
+            flex_basis: Length::Auto,
+            min_height: Length::Px(0.0),
+            min_width: Length::Px(0.0),
+        }
+    }
+}
+
+stylesheet! {
     // What a side region scrolls: its content at its own height
     // (`flex_shrink: 0`, or the scroller would squeeze it instead of
     // scrolling it). An inspector's pane carries its padding here, under
     // the scroller, so the last row clears the foot rather than being
     // cut off by padding that never scrolled. A bare pane's panel pads
     // itself, and is at least the pane's height.
+    //
+    // In a region that does not scroll (`seat: fixed`) it is the
+    // region's height instead, so its content fills it or scrolls in it;
+    // the seat sorts after the inset, so it wins over `fill`'s floor.
     SplitSideBody<idea_ui::IdeaThemeRef> {
         base(_t) {
             flex_direction: FlexDirection::Column,
@@ -655,6 +707,16 @@ stylesheet! {
             none(_t) {}
             pane(t) { padding: t.spacing.lg() }
             fill(_t) { min_height: Length::pct(100.0) }
+        }
+        variant seat {
+            #[default]
+            scroller(_t) {}
+            fixed(_t) {
+                flex_grow: 1.0,
+                flex_shrink: 1.0,
+                flex_basis: Length::Auto,
+                min_height: Length::Px(0.0),
+            }
         }
     }
 }

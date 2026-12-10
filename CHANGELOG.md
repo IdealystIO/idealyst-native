@@ -1703,6 +1703,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **A split's side region can leave scrolling to its content, and its width can change**
+  (`idea-ui-layout` minor). `SplitView(side_scrolls = false)` makes the side region (Nav's
+  list, Detail's panel, an Inspector's pane) a plain column that its content fills, at every
+  width, instead of a scroller: a `webview` or a chat log with its own scroller gets the pane's
+  height. `scroller` and `on_scroll` are then left unset. `width` is now
+  `Reactive<Option<f32>>`: a new width restyles the pane, beside the canvas and as a tablet's
+  overlay, and remounts neither region. A `ui!` call passing `width = Some(…)` is unchanged; a
+  hand-built `SplitViewProps` writes `width: Some(…).into()`.
+
 - **An uncontrolled `text_input` keeps what is typed on the GPU backend** (`render-wgpu` patch).
   A field with no `value` kept only the last key ("abc" read back "c") and went on drawing its
   placeholder: typed keys and `TextInputHandle::insert_text` reported the edit to `on_change` but

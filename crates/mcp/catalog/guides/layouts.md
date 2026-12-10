@@ -303,6 +303,14 @@ while `open` is false and the pane fills it while `open` is true, with ✕
 for `on_close`. Drive `open` from the screen's own control (a Page |
 Fields toggle); never from the width.
 
+The side region (Nav's list, Detail's panel, an Inspector's pane)
+scrolls itself. A pane whose content fills its height or brings its own
+scroller (a `webview`, a chat log) passes `side_scrolls = false`: the
+region is then a plain column its content fills, at every width. `width`
+is reactive, so one split can hold details at 320 and a preview at 600
+(`width = rx!(if previewing.get() { Some(600.0) } else { None })`); a new
+width restyles the pane and remounts nothing.
+
 Settings, in a scrolling page:
 
 ```rust

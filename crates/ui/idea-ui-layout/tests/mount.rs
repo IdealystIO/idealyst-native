@@ -500,6 +500,58 @@ fn a_split_view_restyles_across_its_width_and_remounts_nothing() {
     assert!(crossed.contains("apply_style"), "the regions restyle:\n{crossed}");
 }
 
+/// `side_scrolls = false` mounts no scroller for the side region, in
+/// every mode; the default mounts one.
+#[test]
+fn a_side_region_that_does_not_scroll_mounts_no_scroller() {
+    for mode in [SplitMode::Nav, SplitMode::Detail, SplitMode::Inspector] {
+        for (scrolls, count) in [(true, 1), (false, 0)] {
+            let m = mount_at(DESKTOP, || {
+                ui! {
+                    SplitView(
+                        mode = mode,
+                        side_scrolls = scrolls,
+                        first = ui! { Typography(content = "A".to_string()) },
+                        second = ui! { Typography(content = "B".to_string()) },
+                    )
+                }
+            });
+            assert_eq!(m.h.scroll_view_count(), count, "{mode:?} side_scrolls = {scrolls}");
+        }
+    }
+}
+
+/// ade #979: one split's pane is 320 for details and 600 for a preview.
+/// A new `width` restyles the pane and remounts neither region.
+#[test]
+fn regression_979_a_new_pane_width_restyles_and_remounts_nothing() {
+    host_mock::pump::install_scheduler();
+    let h = Harness::new();
+    let width: Signal<Option<f32>> = h.world.enter(|| signal(None));
+    let tree = h.world.enter(|| {
+        install_idea_theme(light_theme());
+        viewport_size().set(ViewportSize::new(DESKTOP, 800.0));
+        ui! {
+            SplitView(
+                mode = SplitMode::Inspector,
+                width = width,
+                first = ui! { Typography(content = "CANVAS".to_string()) },
+                second = ui! { Typography(content = "PANE".to_string()) },
+            )
+        }
+    });
+    h.flush();
+    let _realized = h.mount(tree);
+    h.flush();
+    let mounted = h.take_log().join("\n");
+    assert!(mounted.contains("Px(320.0)"), "the default width:\n{mounted}");
+    h.world.enter(|| width.set(Some(600.0)));
+    h.flush();
+    let widened = h.take_log().join("\n");
+    assert!(!widened.contains("create "), "nothing is remounted:\n{widened}");
+    assert!(widened.contains("Px(600.0)"), "the pane restyles to the new width:\n{widened}");
+}
+
 mod flow {
     use super::*;
     use idea_ui_layout::{ActionBar, Dialog, Flow, FlowStep};
