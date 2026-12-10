@@ -56,13 +56,6 @@ pub fn register_scene_extensions<H: runtime_scene::Host>(
 ) {
 }
 
-/// Recorder-side seam for the runtime-server sidecar
-/// (`dev_server::sidecar::run_newcore`). Gated by `sidecar` (set only by
-/// the generated sidecar wrapper) so device/web builds never pull
-/// `dev-server`.
-#[cfg(feature = "sidecar")]
-pub fn register_scene_extensions_recorder(_registry: &mut dev_server::newcore::SceneRegistry) {}
-
 /// The app the web client mounts (and the SSG example renders per locale).
 pub fn app() -> Element {
     install_idea_theme(light_theme());

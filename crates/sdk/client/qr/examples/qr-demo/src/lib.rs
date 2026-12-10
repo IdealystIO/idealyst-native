@@ -46,12 +46,6 @@ where
     canvas_vello::register(registry);
 }
 
-/// Runtime-server (sidecar) recorder seam.
-#[cfg(feature = "sidecar")]
-pub fn register_scene_extensions_recorder(registry: &mut dev_server::newcore::SceneRegistry) {
-    canvas_native::register(registry);
-}
-
 /// Android entry.
 pub fn scene_app() -> Element {
     app()

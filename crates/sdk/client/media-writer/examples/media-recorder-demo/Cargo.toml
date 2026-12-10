@@ -11,10 +11,6 @@ publish = false
 [lib]
 crate-type = ["rlib"]
 
-[features]
-# `sidecar`: enabled ONLY by the CLI-generated native sidecar wrapper.
-sidecar = ["dep:dev-server"]
-
 [dependencies]
 # The platform surface, used by `src/main.rs` only — it carries whatever
 # the target needs. An idealyst app IS its binary; there is no generated
@@ -36,7 +32,6 @@ microphone = { workspace = true }
 media-writer = { workspace = true }
 files = { workspace = true }
 file-export = { workspace = true }
-dev-server = { workspace = true, optional = true }
 
 # The app declares the capabilities it needs by depending on `camera` +
 # `microphone` (which declare `camera` / `microphone`); the CLI injects the

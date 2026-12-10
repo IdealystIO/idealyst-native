@@ -11,9 +11,6 @@ publish = false
 [lib]
 crate-type = ["rlib"]
 
-[features]
-sidecar = ["dep:dev-server"]
-
 [dependencies]
 # The platform surface, used by `src/main.rs` only — it carries whatever
 # the target needs. An idealyst app IS its binary; there is no generated
@@ -33,7 +30,6 @@ idea-ui = { workspace = true }
 camera = { workspace = true }
 video = { workspace = true }
 media-stream = { workspace = true }
-dev-server = { workspace = true, optional = true }
 
 # Web: the `getDisplayMedia` surface for the inline screen-share producer,
 # through web-glue (the framework-owned JS boundary); its stream is a

@@ -45,7 +45,7 @@ fn main() {
             // built-ins — nothing to register).
             let page = render_path_with(
                 &path,
-                website::register_ssr_scene_handlers,
+                website::register_scene_extensions,
                 website::app,
             );
             // Pure rendered screen (no bundle script, no extra head) —

@@ -234,7 +234,7 @@ fn ephemeral_addr() -> String {
 fn ssg_crawl_and_ssr_serve_full_site_byte_parity() {
     // ---- 1) Full-site crawl through the production SSG driver. ----
     let result =
-        backend_ssr::newcore::render_all(website::register_ssr_scene_handlers, website::app);
+        backend_ssr::newcore::render_all(website::register_scene_extensions, website::app);
 
     assert!(
         result.skipped_parameterized.is_empty(),
@@ -265,7 +265,7 @@ fn ssg_crawl_and_ssr_serve_full_site_byte_parity() {
             backend_ssr::newcore::serve(
                 &addr,
                 config,
-                website::register_ssr_scene_handlers,
+                website::register_scene_extensions,
                 website::app,
             )
             .expect("serve");

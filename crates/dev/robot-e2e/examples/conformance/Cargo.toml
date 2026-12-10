@@ -35,10 +35,6 @@ robot = [
     "backend-macos/robot",
 ]
 
-# `sidecar`: enabled ONLY by the CLI-generated native sidecar wrapper
-# (build-runtime-server). Pulls `dev-server` so the recorder-side
-# registration seam compiles.
-sidecar = ["dep:dev-server"]
 
 [dependencies]
 # The platform surface `src/main.rs` boots through.
@@ -52,7 +48,6 @@ runtime-shared = { workspace = true }
 idea-ui = { workspace = true }
 icons-lucide = { workspace = true }
 robot-e2e = { workspace = true, optional = true }
-dev-server = { workspace = true, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 backend-web = { workspace = true }

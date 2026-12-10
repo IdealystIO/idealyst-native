@@ -17,18 +17,6 @@ pub fn app() -> Element {
     idea_ui_docs::app_with(brand::install)
 }
 
-// The platform registration seams are idea-ui-docs's own: the branded
-// build registers exactly the same scene extensions and backend hooks.
+// The registration hook is idea-ui-docs's own: the branded build
+// registers exactly the same scene extensions on every target.
 pub use idea_ui_docs::{register_scene_extensions, route_ids};
-
-#[cfg(any(
-    target_arch = "wasm32",
-    all(target_os = "ios", not(target_arch = "wasm32")),
-    all(target_os = "android", not(target_arch = "wasm32")),
-    all(target_os = "macos", not(target_arch = "wasm32"), not(feature = "terminal")),
-    feature = "terminal",
-))]
-pub use idea_ui_docs::register_extensions;
-
-#[cfg(feature = "sidecar")]
-pub use idea_ui_docs::register_scene_extensions_recorder;

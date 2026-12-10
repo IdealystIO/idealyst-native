@@ -31,13 +31,6 @@ where
     video::register(registry);
 }
 
-/// Runtime-server (sidecar) recorder seam: the wire recorder's registry gets
-/// the External placeholder arm of `video::register`.
-#[cfg(feature = "sidecar")]
-pub fn register_scene_extensions_recorder(registry: &mut dev_server::newcore::SceneRegistry) {
-    video::register(registry);
-}
-
 /// Android entry: the generated wrapper's `attach` mounts `scene_app()`
 /// through `backend_android::newcore::start`.
 pub fn scene_app() -> Element {

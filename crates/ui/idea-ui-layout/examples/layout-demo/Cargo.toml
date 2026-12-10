@@ -10,17 +10,12 @@ publish = false
 [lib]
 crate-type = ["rlib"]
 
-[features]
-# Enabled only by the CLI-generated native sidecar wrapper.
-sidecar = ["dep:dev-server"]
-
 [dependencies]
 # The platform surface, used by `src/main.rs` only.
 idealyst = { workspace = true }
 runtime-core = { workspace = true }
 runtime-vocabulary = { workspace = true }
 runtime-scene = { workspace = true }
-dev-server = { workspace = true, optional = true }
 idea-ui = { workspace = true }
 idea-ui-layout = { workspace = true }
 icons-lucide = { workspace = true }

@@ -11,10 +11,6 @@ publish = false
 [lib]
 crate-type = ["rlib"]
 
-[features]
-# `sidecar`: enabled ONLY by the CLI-generated native sidecar wrapper.
-sidecar = ["dep:dev-server"]
-
 [dependencies]
 # The platform surface, used by `src/main.rs` only — it carries whatever
 # the target needs. An idealyst app IS its binary; there is no generated
@@ -32,7 +28,6 @@ runtime-vocabulary = { workspace = true }
 runtime-scene = { workspace = true }
 idea-ui = { workspace = true }
 file-picker = { workspace = true }
-dev-server = { workspace = true, optional = true }
 
 # OS file drag-and-drop is a desktop/web affordance; iOS/Android have no OS
 # file-drag concept, so this demo targets web + macOS (the mature drop backends).

@@ -78,7 +78,7 @@ fn main() {
         // real `<pre>`/span DOM and the bundle hydrates by adoption
         // (navigators are vocabulary built-ins — nothing to register).
         // Identical to `idealyst dev --ssr`.
-        website::register_ssr_scene_handlers,
+        website::register_scene_extensions,
         website::app,
     )
     .expect("SSR server failed to start");

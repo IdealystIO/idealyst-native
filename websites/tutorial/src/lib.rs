@@ -238,10 +238,13 @@ pub fn app() -> Element {
 // missing line fails loudly instead of silently drawing a placeholder.
 // =============================================================================
 
-/// Web / macOS / iOS / terminal wrappers: `start_in`, `hydrate_in`,
-/// `newcore::run_with`, `newcore::run_in_view`, `newcore::run` all take
-/// this as their `register` argument (invoked after
-/// `runtime_vocabulary::register_builtins`).
+/// The one registration hook: every boot path takes it as its `register`
+/// argument (invoked after `runtime_vocabulary::register_builtins`) — web
+/// `start_in` / `hydrate_in`, the native `newcore::run_with` /
+/// `run_in_view` / `run`, the SSR/SSG wrapper (code panels render the same
+/// `<pre>`/span DOM server-side as in the browser; the preview frame takes
+/// webview's placeholder until the client mounts), and the `idealyst dev`
+/// sidecar's wire recorder.
 pub fn register_scene_extensions<H>(registry: &mut runtime_scene::Registry<H>)
 where
     H: runtime_scene::Host
@@ -252,21 +255,6 @@ where
 {
     codeblock::register(registry);
     webview::register(registry);
-}
-
-/// SSR / SSG wrappers (`backend_ssr::newcore::render_path_with`,
-/// `render_all`). The same seam: the code panels render the same
-/// `<pre>`/span DOM server-side as in the browser, and the preview frame
-/// takes webview's placeholder until the client mounts.
-pub use register_scene_extensions as register_ssr_scene_handlers;
-
-/// The `idealyst dev` sidecar's wire recorder
-/// (`dev_server::sidecar::run_newcore`). Same seam again, specialised to
-/// the recording backend, so a dev session serializes real code panels
-/// over the wire.
-#[cfg(feature = "sidecar")]
-pub fn register_scene_extensions_recorder(registry: &mut dev_server::newcore::SceneRegistry) {
-    register_scene_extensions(registry);
 }
 
 /// Android: the generated wrapper's attach branch mounts `scene_app()`

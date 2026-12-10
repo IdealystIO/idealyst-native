@@ -11,9 +11,6 @@ publish = false
 [lib]
 crate-type = ["rlib"]
 
-[features]
-sidecar = ["dep:dev-server"]
-
 [dependencies]
 # The platform surface, used by `src/main.rs` only — it carries whatever
 # the target needs. An idealyst app IS its binary; there is no generated
@@ -31,7 +28,6 @@ runtime-scene = { workspace = true }
 idea-ui = { workspace = true }
 camera = { workspace = true }
 video = { workspace = true }
-dev-server = { workspace = true, optional = true }
 
 [package.metadata.idealyst.app]
 name      = "Camera Preview"

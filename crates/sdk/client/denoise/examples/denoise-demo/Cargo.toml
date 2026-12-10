@@ -14,10 +14,6 @@ publish = false
 [lib]
 crate-type = ["rlib"]
 
-[features]
-# `sidecar`: enabled ONLY by the CLI-generated native sidecar wrapper.
-sidecar = ["dep:dev-server"]
-
 [dependencies]
 # The platform surface, used by `src/main.rs` only — it carries whatever
 # the target needs. An idealyst app IS its binary; there is no generated
@@ -50,7 +46,6 @@ video = { workspace = true }
 # (no WebGPU in the browser, Vulkan without f16 on the Android emulator).
 canvas = { workspace = true }
 canvas-native = { workspace = true }
-dev-server = { workspace = true, optional = true }
 
 [target.'cfg(any(target_arch = "wasm32", all(not(target_arch = "wasm32"), any(target_os = "macos", target_os = "ios", target_os = "android"))))'.dependencies]
 # GPU canvas: vello over WebGPU (web) / Metal (macOS, iOS) / Vulkan

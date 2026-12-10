@@ -122,14 +122,6 @@ where
     table::register(registry);
 }
 
-/// Recorder-side registration for the runtime-server sidecar
-/// (`dev_server::sidecar::run_newcore`) — the recorder's scene-registry
-/// twin of [`register_scene_extensions`].
-#[cfg(feature = "sidecar")]
-pub fn register_scene_extensions_recorder(registry: &mut dev_server::newcore::SceneRegistry) {
-    register_scene_extensions(registry);
-}
-
 /// Android entry: the generated Android wrapper's `attach` mounts
 /// `scene_app()` through `backend_android::newcore::start` (see
 /// crates/tools/build/android). `app()` already returns the scene

@@ -11,14 +11,6 @@ publish = false
 [lib]
 crate-type = ["rlib"]
 
-[features]
-# `sidecar`: enabled ONLY by the CLI-generated native sidecar wrapper
-# (build-runtime-server), which calls `register_scene_extensions_recorder`.
-# The swap navigator's runtime is a vocabulary BUILT-IN — `register_builtins`
-# installs it on every host including the wire recorder — so the seam has
-# nothing to register and no SDK feature to forward.
-sidecar = ["dep:dev-server"]
-
 [dependencies]
 # The platform surface, used by `src/main.rs` only — it carries whatever
 # the target needs. An idealyst app IS its binary; there is no generated
@@ -35,7 +27,6 @@ runtime-scene = { workspace = true }
 swap-navigator = { workspace = true }
 idea-ui = { workspace = true }
 idea-ui-nav = { workspace = true }
-dev-server = { workspace = true, optional = true }
 
 # No backend deps: `register_scene_extensions` is registry-generic (this
 # demo registers no third-party scene handlers), so the crate stays fully

@@ -234,116 +234,15 @@ fn sync_body_background_to_theme() {
 }
 
 // =============================================================================
-// Per-target SDK-handler registration. Called by the CLI-generated
-// wrapper before mount.
+// SDK-handler registration: the one hook every target calls — the web,
+// native and GPU wrappers, the SSR/SSG wrapper (and `tests/ssg_parity.rs`,
+// `examples/serve.rs`), and the runtime-server sidecar.
+//
+// Navigators are vocabulary built-ins. `codeblock` is the site's one
+// third-party scene primitive, and its `register` picks each host's handler
+// itself: the portable `<pre>`/span DOM on web and SSR — which is why SSG
+// output and the hydrating client share one byte-identical DOM shape — and a
+// styled native label on the desktop backends.
 // =============================================================================
 
-#[cfg(target_arch = "wasm32")]
-pub fn register_extensions(_backend: &mut backend_web::WebBackend) {
-    // Push the initial window size + wire a resize listener into the
-    // framework's reactive viewport signal. The CLI-generated wrapper
-    // installs scheduler/time-source/render-loop here too, but the
-    // shipped version of the CLI pre-dates `install_viewport_observer`.
-    // Calling it from the user crate keeps the responsive layout
-    // working without re-installing the CLI; once the CLI is bumped,
-    // this line is harmless (the install is idempotent).
-    backend_web::install_viewport_observer();
-}
-
-#[cfg(all(target_os = "ios", not(target_arch = "wasm32")))]
-pub fn register_extensions(_backend: &mut backend_ios::IosBackend) {
-    // Install the iOS render-loop driver so the embedded `Simulator`
-    // component's wgpu host gets per-frame ticks. The driver is the
-    // NSTimer at ~60 Hz from `backend-ios-core::render_loop`; the
-    // `backend-ios-mobile` re-export is gated on the `async-driver`
-    // feature (enabled in this crate's `Cargo.toml`). Same role as
-    // `backend_web::install_async_executor` + `install_render_loop`
-    // in the wasm32 register_extensions above.
-    backend_ios::install_render_loop();
-}
-
-#[cfg(all(target_os = "android", not(target_arch = "wasm32")))]
-pub fn register_extensions(_backend: &mut backend_android::AndroidBackend) {}
-
-// macOS native — but NOT when the `terminal` feature is on. The terminal
-// target builds for the macOS host triple, so without `not(feature =
-// "terminal")` this and the terminal arm below would both compile on a
-// macOS host and collide as duplicate definitions.
-#[cfg(all(target_os = "macos", not(target_arch = "wasm32"), not(feature = "terminal")))]
-pub fn register_extensions(_backend: &mut backend_macos::MacosBackend) {}
-
-// Native Linux (GTK4). Same `not(feature = "terminal")` guard as macOS:
-// the terminal target builds for the Linux host triple, so without it
-// this arm and the terminal arm would both compile on a Linux host and
-// collide.
-#[cfg(all(target_os = "linux", not(target_arch = "wasm32"), not(feature = "terminal")))]
-pub fn register_extensions(
-    registry: &mut runtime_scene::Registry<backend_linux::LinuxBackend>,
-) {
-    // Navigators are builtin vocabulary, so there is nothing to install
-    // for them.
-    //
-    // Docs pages render fenced code through the `codeblock` SDK; its GTK
-    // leaf lowers to a Pango-styled label (see codeblock's linux arm).
-    codeblock::register(registry);
-}
-
-// Native Windows (Win32). Same `not(feature = "terminal")` guard as
-// macOS / Linux (the terminal target builds for the host triple).
-// Registers the swap navigator's backend-neutral handler — the Windows
-// backend implements `RegisterNavigator`, and the handler's chrome is
-// built from primitives the GDI+ scene painter draws natively.
-// `codeblock::register` resolves to the SDK's generic fallback on
-// Windows (no Win32 leaf yet), so fenced code renders the standard
-// external-not-registered placeholder rather than styled tokens.
-#[cfg(all(target_os = "windows", not(target_arch = "wasm32"), not(feature = "terminal")))]
-pub fn register_extensions(backend: &mut backend_windows::WindowsBackend) {
-    swap_navigator::register_generic(backend);
-    codeblock::register(backend);
-}
-
-// Terminal — selected by the `terminal` feature (the CLI's terminal
-// wrapper enables it), not a `target_os` cfg, because the terminal target
-// builds for the host triple and would otherwise be shadowed by the host's
-// native backend (macOS). Still excluded under `ssr` (SSR uses the separate
-// `register_ssr_extensions` symbol below).
-#[cfg(all(not(feature = "ssr"), feature = "terminal"))]
-pub fn register_extensions(_backend: &mut backend_terminal::TerminalBackend) {}
-
-// Recorder-side registration for the runtime-server sidecar
-// (`dev_server::sidecar::run_newcore`). Distinct fn name (not an
-// overload of `register_extensions`) so it never collides with the host
-// target's per-backend overload when both compile in the sidecar build.
-// Gated by `sidecar` (set only by the generated sidecar wrapper) so
-// device/web builds never pull `dev-server`.
-//
-// Navigators need no registration here — they are vocabulary built-ins
-// installed by `register_builtins`. `codeblock` is the website's one
-// third-party scene primitive, and an unregistered payload panics at
-// realize, so the recorder gets the same handler the web/SSR seams do.
-#[cfg(feature = "sidecar")]
-pub fn register_scene_extensions_recorder(registry: &mut dev_server::newcore::SceneRegistry) {
-    codeblock::register(registry);
-}
-
-/// SSR/SSG registration seam for the CLI wrapper (`idealyst build
-/// --ssr` / `--ssg`): the scene-registry counterpart of
-/// [`register_extensions`], invoked per request / per crawled page with
-/// the fresh registry. Navigators are vocabulary built-ins; the
-/// codeblock payload handler is the website's one third-party scene
-/// primitive, so code panels server-render their real `<pre>`/span DOM
-/// — the same handler the web boot wires below, which is why SSG
-/// output and the hydrating client share one byte-identical DOM shape
-/// (pinned by `tests/ssg_parity.rs` against the frozen corpus).
-///
-/// Gated by the `ssr` cargo feature only so the symbol's existence
-/// tracks the `backend-ssr` dep; the handler itself is registry-generic.
-#[cfg(feature = "ssr")]
-pub use codeblock::register as register_ssr_scene_handlers;
-
-/// WEB registration seam for the CLI wrapper (`idealyst build --web`):
-/// the scene-registry counterpart of [`register_extensions`], invoked
-/// once at boot with the fresh `Registry<WebBackend>` (generic —
-/// `codeblock::register` is registry-type-agnostic, same seam the SSR
-/// alias above uses).
 pub use codeblock::register as register_scene_extensions;

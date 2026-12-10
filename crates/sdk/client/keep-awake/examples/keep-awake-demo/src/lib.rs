@@ -16,10 +16,6 @@ pub fn register_scene_extensions<H: runtime_scene::Host>(
 ) {
 }
 
-/// Recorder-side seam for the runtime-server sidecar.
-#[cfg(feature = "sidecar")]
-pub fn register_scene_extensions_recorder(_registry: &mut dev_server::newcore::SceneRegistry) {}
-
 /// Android entry: the generated wrapper mounts `scene_app()`.
 pub fn scene_app() -> Element {
     app()

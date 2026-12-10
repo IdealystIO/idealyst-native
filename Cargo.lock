@@ -2291,7 +2291,6 @@ name = "camera-demo"
 version = "1.5.2"
 dependencies = [
  "camera",
- "dev-server",
  "idea-ui",
  "idealyst",
  "runtime-core",
@@ -2304,7 +2303,6 @@ name = "camera-preview-demo"
 version = "1.5.2"
 dependencies = [
  "camera",
- "dev-server",
  "idea-ui",
  "idealyst",
  "runtime-core",
@@ -2360,6 +2358,7 @@ dependencies = [
  "backend-ios-mobile",
  "backend-linux",
  "backend-macos",
+ "backend-ssr",
  "backend-web",
  "backend-windows",
  "canvas-core",
@@ -2387,6 +2386,7 @@ name = "canvas-vello"
 version = "17.0.0"
 dependencies = [
  "backend-linux",
+ "backend-ssr",
  "canvas-core",
  "canvas-native",
  "glow",
@@ -2457,6 +2457,7 @@ dependencies = [
 name = "canvas3d-wgpu"
 version = "15.0.0"
 dependencies = [
+ "backend-ssr",
  "bytemuck",
  "canvas-core",
  "canvas-vello",
@@ -2727,6 +2728,7 @@ dependencies = [
  "backend-ios-mobile",
  "backend-linux",
  "backend-macos",
+ "backend-ssr",
  "backend-web",
  "backend-windows",
  "gtk4",
@@ -2824,7 +2826,6 @@ dependencies = [
  "backend-macos",
  "backend-terminal",
  "backend-web",
- "dev-server",
  "icons-lucide",
  "idea-ui",
  "idealyst",
@@ -3484,7 +3485,6 @@ dependencies = [
  "canvas-native",
  "canvas-vello",
  "denoise",
- "dev-server",
  "files",
  "idea-ui",
  "idealyst",
@@ -3818,7 +3818,6 @@ dependencies = [
 name = "dnd-demo"
 version = "1.5.2"
 dependencies = [
- "dev-server",
  "dnd",
  "idea-ui",
  "idealyst",
@@ -3842,7 +3841,6 @@ dependencies = [
  "backend-macos",
  "backend-terminal",
  "backend-web",
- "dev-server",
  "docs-macro",
  "host-web",
  "idea-ui",
@@ -3864,7 +3862,6 @@ version = "1.5.2"
 dependencies = [
  "clipboard",
  "codeblock",
- "dev-server",
  "icons-lucide",
  "idea-ui",
  "idea-ui-nav",
@@ -4334,7 +4331,6 @@ dependencies = [
 name = "file-drop-demo"
 version = "1.5.2"
 dependencies = [
- "dev-server",
  "file-picker",
  "idea-ui",
  "idealyst",
@@ -4393,7 +4389,6 @@ dependencies = [
 name = "file-picker-demo"
 version = "1.5.2"
 dependencies = [
- "dev-server",
  "file-picker",
  "idea-ui",
  "idealyst",
@@ -5181,7 +5176,6 @@ dependencies = [
  "async-graphql",
  "axum",
  "deep-link",
- "dev-server",
  "graphql",
  "graphql_client",
  "idea-ui",
@@ -6318,7 +6312,6 @@ name = "i18n-demo"
 version = "1.5.2"
 dependencies = [
  "backend-ssr",
- "dev-server",
  "i18n",
  "idea-ui",
  "idealyst",
@@ -6385,7 +6378,6 @@ dependencies = [
 name = "icon-gallery"
 version = "1.5.2"
 dependencies = [
- "dev-server",
  "icons-lucide",
  "idea-ui",
  "idealyst",
@@ -6562,7 +6554,6 @@ dependencies = [
  "backend-terminal",
  "backend-web",
  "codeblock",
- "dev-server",
  "dnd",
  "icons-lucide",
  "idea-theme",
@@ -7184,7 +7175,6 @@ dependencies = [
 name = "kanban-demo"
 version = "1.5.2"
 dependencies = [
- "dev-server",
  "dnd",
  "idea-theme",
  "idealyst",
@@ -7216,7 +7206,6 @@ dependencies = [
 name = "keep-awake-demo"
 version = "0.1.0"
 dependencies = [
- "dev-server",
  "idea-ui",
  "idealyst",
  "keep-awake",
@@ -7424,7 +7413,6 @@ dependencies = [
 name = "layout-demo"
 version = "1.5.2"
 dependencies = [
- "dev-server",
  "icons-lucide",
  "idea-ui",
  "idea-ui-layout",
@@ -7726,7 +7714,6 @@ dependencies = [
  "cache",
  "credentials",
  "deep-link",
- "dev-server",
  "idea-ui",
  "idealyst",
  "net",
@@ -7992,7 +7979,6 @@ name = "media-recorder-demo"
 version = "1.5.2"
 dependencies = [
  "camera",
- "dev-server",
  "file-export",
  "files",
  "idea-ui",
@@ -8009,7 +7995,6 @@ name = "media-sources-demo"
 version = "1.5.2"
 dependencies = [
  "camera",
- "dev-server",
  "idea-ui",
  "idealyst",
  "media-stream",
@@ -8130,7 +8115,6 @@ dependencies = [
 name = "mic-demo"
 version = "1.5.2"
 dependencies = [
- "dev-server",
  "idea-ui",
  "idealyst",
  "microphone",
@@ -8325,7 +8309,6 @@ dependencies = [
 name = "nav-showcase"
 version = "1.5.2"
 dependencies = [
- "dev-server",
  "idea-ui",
  "idea-ui-nav",
  "idealyst",
@@ -8407,7 +8390,6 @@ dependencies = [
 name = "nested-nav-demo"
 version = "1.5.2"
 dependencies = [
- "dev-server",
  "idealyst",
  "runtime-core",
  "runtime-scene",
@@ -8550,7 +8532,6 @@ dependencies = [
 name = "nfc-demo"
 version = "0.1.0"
 dependencies = [
- "dev-server",
  "idea-ui",
  "idealyst",
  "nfc",
@@ -9535,7 +9516,6 @@ dependencies = [
  "canvas",
  "canvas-native",
  "canvas-vello",
- "dev-server",
  "file-picker",
  "idea-ui",
  "idealyst",
@@ -10242,7 +10222,6 @@ dependencies = [
  "canvas",
  "canvas-native",
  "canvas-vello",
- "dev-server",
  "host-mock",
  "idea-ui",
  "idealyst",
@@ -10995,7 +10974,6 @@ dependencies = [
 name = "robot-e2e-demo"
 version = "1.5.2"
 dependencies = [
- "dev-server",
  "idea-ui",
  "idealyst",
  "robot-test",
@@ -11612,7 +11590,6 @@ dependencies = [
 name = "screen-recorder-demo"
 version = "1.5.2"
 dependencies = [
- "dev-server",
  "idea-ui",
  "idealyst",
  "runtime-core",
@@ -11934,7 +11911,6 @@ version = "1.5.2"
 dependencies = [
  "axum",
  "deep-link",
- "dev-server",
  "futures-util",
  "idea-ui",
  "idealyst",
@@ -12319,7 +12295,6 @@ dependencies = [
 name = "sortable-demo"
 version = "1.5.2"
 dependencies = [
- "dev-server",
  "dnd",
  "idea-theme",
  "idealyst",
@@ -12585,7 +12560,6 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 name = "stack-demo"
 version = "1.5.2"
 dependencies = [
- "dev-server",
  "idea-ui",
  "idea-ui-nav",
  "idealyst",
@@ -12890,7 +12864,6 @@ dependencies = [
 name = "swap-demo"
 version = "1.5.2"
 dependencies = [
- "dev-server",
  "idea-ui",
  "idea-ui-nav",
  "idealyst",
@@ -13517,7 +13490,6 @@ dependencies = [
  "axum",
  "datetime",
  "deep-link",
- "dev-server",
  "idea-ui",
  "idealyst",
  "random",
@@ -14151,7 +14123,6 @@ version = "1.5.2"
 dependencies = [
  "clipboard",
  "codeblock",
- "dev-server",
  "idea-ui",
  "idea-ui-nav",
  "idealyst",
@@ -15237,7 +15208,6 @@ dependencies = [
  "backend-web",
  "backend-windows",
  "codeblock",
- "dev-server",
  "host-web",
  "host-wgpu",
  "idea-ui",
@@ -15328,7 +15298,6 @@ checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
 name = "welcome"
 version = "1.5.2"
 dependencies = [
- "dev-server",
  "idealyst",
 ]
 

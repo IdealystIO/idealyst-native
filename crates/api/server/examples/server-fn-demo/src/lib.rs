@@ -254,17 +254,6 @@ pub fn register_scene_extensions<H: runtime_scene::Host>(
 ) {
 }
 
-// ============================================================================
-// Recorder-side registration for the runtime-server sidecar. Gated by
-// `sidecar` (set only by the generated sidecar wrapper) so device/web
-// builds never pull `dev-server`.
-// ============================================================================
-
-#[cfg(feature = "sidecar")]
-pub fn register_scene_extensions_recorder(_registry: &mut dev_server::newcore::SceneRegistry) {
-    // No SDK payload handler needs recorder-side registration in this app.
-}
-
 /// Android entry: the generated wrapper's `attach` mounts `scene_app()`
 /// through `backend_android::newcore::start`.
 pub fn scene_app() -> Element {

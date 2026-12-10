@@ -23,10 +23,6 @@ crate-type = ["rlib"]
 
 [features]
 default = []
-# Enabled only by the CLI-generated runtime-server sidecar wrapper. Pulls
-# `dev-server` so `register_extensions_recorder` compiles against the
-# recorder backend. Never compiled for device/web targets.
-sidecar = ["dep:dev-server"]
 
 [dependencies]
 # The platform surface, used by `src/main.rs` only — it carries whatever
@@ -45,9 +41,6 @@ idea-ui = { workspace = true }
 runtime-core = { workspace = true }
 runtime-vocabulary = { workspace = true }
 runtime-scene = { workspace = true }
-# Recorder backend for the runtime-server sidecar wrapper. Optional —
-# pulled in only by the `sidecar` feature (host-side build).
-dev-server = { workspace = true, optional = true }
 
 [dev-dependencies]
 # `tests/opt_in.rs` builds the app inside an explicit `World` (signal()

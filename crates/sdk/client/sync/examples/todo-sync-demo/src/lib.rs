@@ -505,11 +505,6 @@ pub fn register_scene_extensions<H: runtime_scene::Host>(
 ) {
 }
 
-/// Recorder-side registration for the native dev-server sidecar — the
-/// recorder's scene registry (`Registry<WireRecordingBackend>`).
-#[cfg(feature = "sidecar")]
-pub fn register_scene_extensions_recorder(_registry: &mut dev_server::newcore::SceneRegistry) {}
-
 /// Android entry: the generated wrapper's `attach` mounts `scene_app()`
 /// through `backend_android::newcore::start`.
 pub fn scene_app() -> Element {

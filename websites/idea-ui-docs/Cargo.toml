@@ -18,15 +18,6 @@ crate-type = ["cdylib", "rlib"]
 # this crate needs to define it (even though there's nothing here
 # that gates on it). See `cli::cmd::dev` comments.
 runtime-server = []
-# `sidecar`: enabled ONLY by the CLI-generated native sidecar wrapper
-# (build-runtime-server). Pulls `dev-server` so
-# `register_scene_extensions_recorder` can register the codeblock +
-# table scene handlers on the runtime-server recorder registry
-# (navigators are vocabulary built-ins — no recording handler to wire).
-# Kept separate from `runtime-server` (the web *client* wrapper's
-# feature, which is enabled on wasm builds where dev-server can't
-# compile).
-sidecar = ["dep:dev-server"]
 # `terminal`: forces the terminal backend on the host. The terminal target
 # builds for the host triple, so on a macOS host it collides with
 # `backend-macos` and `cfg(target_os)` can't disambiguate — the CLI's
@@ -84,10 +75,6 @@ idea-ui-layout = { workspace = true }
 # (not an idea-ui feature), so only apps that want a control panel —
 # like this one — carry it.
 idea-theme-editor = { workspace = true }
-# Recorder backend for the runtime-server sidecar wrapper. Optional —
-# pulled in only by the `sidecar` feature (host-side sidecar build);
-# never compiled for device/web targets.
-dev-server = { workspace = true, optional = true }
 # Theme-aware syntax-highlighted code panels for the snippet blocks in
 # every component page. `codeblock::register` at boot is the
 # scene-registry seam (see `register_scene_extensions`).

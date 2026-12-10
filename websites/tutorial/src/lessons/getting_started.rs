@@ -501,24 +501,18 @@ logo       = "assets/logo.svg"    # until the app's first frame"##.to_string(),
 codeblock = { version = "5.0", registry = "idealyst" }
 
 // src/lib.rs
-pub fn register_scene_extensions<H>(
-    registry: &mut idealyst::scene::Registry<H>,
-)
-where
-    H: idealyst::scene::Host
-        + runtime_vocabulary::caps::TextOps
-        + runtime_vocabulary::style_attach::StyleServices
-        + 'static,
-{
+pub fn register_scene_extensions<H: idealyst::AllCaps + 'static>(
+    registry: &mut idealyst::Registry<H>,
+) {
     codeblock::register(registry);
 }"##.to_string())
             Typography(
-                content = "The where clause grows with what the SDKs need from the platform; each \
-                    SDK's README names it. Forgetting the register line isn't silent: the first \
-                    time one of its elements renders, the app stops with a panic. Two smaller \
-                    functions sit beside it: register_scene_extensions_recorder, the same \
-                    registration for idealyst dev's default mode, and scene_app, the Android \
-                    entry.".to_string()
+                content = "This one function serves every target: the web and native builds, \
+                    server-side rendering, and idealyst dev's default mode. Each SDK's register \
+                    picks what that host can show. Forgetting the register line isn't silent: \
+                    idealyst lint names the SDK you left out, and the first time one of its \
+                    elements renders, the app stops with a panic that names it too. One smaller \
+                    function sits beside it: scene_app, the Android entry.".to_string()
             )
 
             Typography(content = "src/app.rs and components/".to_string(), kind = typography_kind::H2)

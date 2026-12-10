@@ -11,12 +11,6 @@ publish = false
 [lib]
 crate-type = ["rlib"]
 
-[features]
-# `sidecar`: enabled ONLY by the CLI-generated runtime-server sidecar
-# wrapper (build-runtime-server), which calls
-# `register_scene_extensions_recorder`.
-sidecar = ["dep:dev-server"]
-
 [dependencies]
 # The platform surface, used by `src/main.rs` only — it carries whatever
 # the target needs so this manifest names no backend directly.
@@ -32,7 +26,6 @@ swap-navigator = { workspace = true }
 stack-navigator = { workspace = true }
 idea-ui = { workspace = true }
 idea-ui-nav = { workspace = true }
-dev-server = { workspace = true, optional = true }
 
 [package.metadata.idealyst.app]
 name      = "Nav Showcase"

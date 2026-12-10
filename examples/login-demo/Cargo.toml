@@ -14,8 +14,6 @@ crate-type = ["rlib"]
 [features]
 default = []
 server = ["server/server", "server-kit/server", "dep:cache", "dep:axum", "dep:tokio", "dep:tower-http"]
-# Enabled only by the CLI-generated native sidecar wrapper.
-sidecar = ["dep:dev-server"]
 
 [dependencies]
 # The platform surface, used by `src/main.rs` only — it carries whatever
@@ -27,7 +25,6 @@ server = { workspace = true }
 server-kit = { workspace = true }
 # Session store provider (kit Sessions ride the Cache abstraction).
 cache = { workspace = true, optional = true }
-dev-server = { workspace = true, optional = true }
 net = { workspace = true }
 # The author surface: `runtime-core` is aliased to `runtime_core` at the
 # crate root (see src/lib.rs); `async-driver` gives it `driver::spawn_async`

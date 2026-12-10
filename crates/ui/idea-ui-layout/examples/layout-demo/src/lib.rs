@@ -37,9 +37,6 @@ use screens::{
     SplitNavScreen, TableScreen, WorkbenchScreen,
 };
 
-#[cfg(feature = "sidecar")]
-pub fn register_scene_extensions_recorder(_registry: &mut dev_server::newcore::SceneRegistry) {}
-
 /// The SDK-handler seam the generated wrappers call. This app adds none.
 pub fn register_scene_extensions<H: runtime_scene::Host>(_registry: &mut runtime_scene::Registry<H>) {}
 

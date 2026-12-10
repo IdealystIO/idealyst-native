@@ -44,20 +44,13 @@ mod themes;
 use routes::{CATALOG, DEFAULT_ROUTE};
 
 // =============================================================================
-// Per-target SDK-handler registration. Called by the CLI-generated
-// wrapper before mount.
+// SDK-handler registration. Called before mount by every boot path.
 // =============================================================================
 
-#[cfg(target_arch = "wasm32")]
-pub fn register_extensions(_backend: &mut backend_web::WebBackend) {
-    // Push the initial window size + wire a resize listener into the
-    // framework's reactive viewport signal, so the AppShell's
-    // pin/drawer split follows a live resize.
-    backend_web::install_viewport_observer();
-}
-
-/// Boot-time scene-registry seam — the CLI-generated wrapper calls this
-/// with the fresh registry after `runtime_vocabulary::register_builtins`.
+/// The one registration hook every target calls — `idealyst::entry!`,
+/// the CLI-generated per-platform wrappers, the SSR/SSG wrapper and the
+/// runtime-server sidecar — with the fresh registry after
+/// `runtime_vocabulary::register_builtins`.
 ///
 /// `codeblock::register` so `shell::CodePanel` renders the SDK's
 /// `<pre>`/span handler, and `table::register` so PropsTable /
@@ -66,8 +59,8 @@ pub fn register_extensions(_backend: &mut backend_web::WebBackend) {
 /// realization panics (the scene contract fails loud).
 ///
 /// Registry-generic: the same fn serves the web boot, the native hosts'
-/// `newcore::run_with`, and the GPU desktop host
-/// (`websites/idea-ui-docs-gpu`).
+/// `newcore::run_with`, the GPU desktop host (`websites/idea-ui-docs-gpu`),
+/// SSR, and the dev recorder.
 pub fn register_scene_extensions<H>(registry: &mut runtime_scene::Registry<H>)
 where
     H: runtime_vocabulary::style_attach::StyleServices
@@ -79,25 +72,6 @@ where
 {
     codeblock::register(registry);
     table::register(registry);
-}
-
-#[cfg(all(target_os = "ios", not(target_arch = "wasm32")))]
-pub fn register_extensions(_backend: &mut backend_ios::IosBackend) {}
-
-#[cfg(all(target_os = "android", not(target_arch = "wasm32")))]
-pub fn register_extensions(_backend: &mut backend_android::AndroidBackend) {}
-
-#[cfg(all(target_os = "macos", not(target_arch = "wasm32"), not(feature = "terminal")))]
-pub fn register_extensions(_backend: &mut backend_macos::MacosBackend) {}
-
-#[cfg(feature = "terminal")]
-pub fn register_extensions(_backend: &mut backend_terminal::TerminalBackend) {}
-
-/// Recorder-side registration for the runtime-server sidecar
-/// (`dev_server::sidecar::run_newcore`).
-#[cfg(feature = "sidecar")]
-pub fn register_scene_extensions_recorder(registry: &mut dev_server::newcore::SceneRegistry) {
-    register_scene_extensions(registry);
 }
 
 // =============================================================================

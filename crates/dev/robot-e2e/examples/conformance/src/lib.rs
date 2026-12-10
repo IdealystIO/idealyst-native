@@ -49,13 +49,6 @@ mod suites;
 pub fn register_scene_extensions<H: runtime_scene::Host>(_registry: &mut runtime_scene::Registry<H>) {
 }
 
-#[cfg(feature = "sidecar")]
-pub fn register_scene_extensions_recorder(
-    registry: &mut runtime_scene::Registry<dev_server::WireRecordingBackend>,
-) {
-    register_scene_extensions(registry);
-}
-
 // ---------------------------------------------------------------------------
 // Routes. The root is the primitives torture screen (always mounted at the
 // bottom of the stack); `DETAIL` is a pushed screen used to exercise

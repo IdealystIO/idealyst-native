@@ -15,10 +15,6 @@ publish = false
 [lib]
 crate-type = ["rlib"]
 
-[features]
-# `sidecar`: enabled ONLY by the CLI-generated native sidecar wrapper.
-sidecar = ["dep:dev-server"]
-
 [dependencies]
 # The platform surface, used by `src/main.rs` only — it carries whatever
 # the target needs. An idealyst app IS its binary; there is no generated
@@ -36,8 +32,6 @@ runtime-vocabulary = { workspace = true }
 runtime-scene = { workspace = true }
 idea-ui = { workspace = true }
 microphone = { workspace = true }
-# Recorder backend for the runtime-server sidecar wrapper (host-side only).
-dev-server = { workspace = true, optional = true }
 
 # The app declares the *capability* it needs via its dependency on the
 # `microphone` SDK (which declares `capabilities = ["microphone"]`), and

@@ -67,17 +67,11 @@ android-sim = { workspace = true }
 
 # SSR build target. Optional dep so wasm/native builds don't pull the
 # tiny_http machinery into their dep graph; the `ssr` feature flips it
-# on and `register_ssr_scene_handlers` (gated by the same feature in
-# `lib.rs`) becomes visible to the CLI-generated SSR wrapper binary
-# and to the examples (see `[[example]]` below — examples do NOT
-# compile with optional features active, so they declare
-# `required-features` and are skipped when `ssr` is off).
+# on for the SSR examples (see `[[example]]` below — they declare
+# `required-features` and are skipped when `ssr` is off). The CLI's SSR
+# wrapper brings its own `backend-ssr` and calls the same
+# `register_scene_extensions` every target does.
 backend-ssr = { workspace = true, features = ["serve"], optional = true }
-
-# Recorder backend for the runtime-server sidecar wrapper. Optional —
-# pulled in only by the `sidecar` feature (host-side sidecar build);
-# never compiled for device/web targets.
-dev-server = { workspace = true, optional = true }
 
 [features]
 # Default to perf instrumentation ON during this investigation. The
@@ -94,17 +88,11 @@ default = ["debug-stats"]
 debug-stats = [
     "runtime-vocabulary/debug-stats",
 ]
-# Turn on the SSR build path. Activates the optional `backend-ssr` dep
-# + the matching `register_ssr_scene_handlers` alias in `lib.rs`. The
-# CLI's `idealyst dev --ssr` / `--static` SSR wrapper sets this
-# (`features = ["ssr"]` on its path-dep on the user crate).
+# Turn on the SSR build path: the optional `backend-ssr` dep the SSR
+# examples and `tests/ssg_parity.rs` render through. The CLI's
+# `idealyst dev --ssr` / `--static` wrapper sets it too, since the app
+# declares it.
 ssr = ["dep:backend-ssr"]
-# `sidecar`: enabled ONLY by the CLI-generated native sidecar wrapper
-# (build-runtime-server). Pulls `dev-server` so
-# `register_scene_extensions_recorder` can register the codeblock scene
-# handler on the runtime-server recorder registry (navigators are
-# vocabulary built-ins — no recording handler to wire).
-sidecar = ["dep:dev-server"]
 # Turn on the terminal build path. Like `ssr` above, this forces a
 # host-triple backend that `cfg(target_os)` can't select: the terminal
 # target builds for the host triple, so on a macOS host it collides with
@@ -154,20 +142,15 @@ backend-android-mobile = { workspace = true }
 
 # macOS desktop — AppKit backend. The CLI-generated macOS wrapper mounts
 # through `host_appkit::newcore::run_with` and passes
-# `register_scene_extensions`, so this dep only supplies the backend
-# type named by `register_extensions`.
+# `register_scene_extensions`; the app names no backend type itself.
 [target.'cfg(all(target_os = "macos", not(target_arch = "wasm32")))'.dependencies]
 backend-macos = { workspace = true }
 
-# Native Linux (GTK4) backend — same shape as the macOS dep. The Linux
-# target builds for the host triple; the `terminal` feature (which also
-# builds for the host triple) excludes this crate's Linux
-# `register_extensions` arm so the two don't collide on a Linux host.
+# Native Linux (GTK4) backend — same shape as the macOS dep.
 [target.'cfg(all(target_os = "linux", not(target_arch = "wasm32")))'.dependencies]
 backend-linux = { workspace = true }
 
-# Native Windows (Win32) backend — same shape as the Linux dep, same
-# `terminal`-feature exclusion rationale on a Windows host.
+# Native Windows (Win32) backend — same shape as the Linux dep.
 [target.'cfg(all(target_os = "windows", not(target_arch = "wasm32")))'.dependencies]
 backend-windows = { workspace = true }
 

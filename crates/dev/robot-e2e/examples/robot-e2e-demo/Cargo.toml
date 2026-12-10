@@ -22,10 +22,6 @@ crate-type = ["rlib"]
 default = ["robot"]
 robot = ["runtime-core/robot", "runtime-shared/robot", "idealyst/robot"]
 
-# `sidecar`: enabled ONLY by the CLI-generated native sidecar wrapper
-# (build-runtime-server). Pulls `dev-server` so the recorder backend is
-# available.
-sidecar = ["dep:dev-server"]
 
 [dependencies]
 # The platform surface, used by `src/main.rs` only — it carries whatever
@@ -43,7 +39,6 @@ runtime-scene = { workspace = true }
 # which is what gives the bridge transport the Robot assertions ride on.
 runtime-shared = { workspace = true }
 idea-ui = { workspace = true }
-dev-server = { workspace = true, optional = true }
 
 # `demo.page_cookies` reads `document.cookie` on web.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
