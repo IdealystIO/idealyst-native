@@ -8,22 +8,31 @@ happen in that translation, not in the design.
 
 This proposal adds a second kind of design tool: a **design model**. A
 screen or component is first written as typed data in the framework's
-own vocabulary (idea-ui components with their real props, style tokens,
-breakpoints, state, handlers, routes). An MCP edits that data, checks it
-against the project's catalog and the house design rules, renders it at
-phone and desktop width, and generates the `#[component]` + `ui!` code
-mechanically. The same model is what a visual app builder would edit
-later.
+own vocabulary. An MCP edits that data, checks it against the project's
+catalog and the house design rules, renders it at phone and desktop
+width, and generates the `#[component]` + `ui!` code mechanically. The
+same model is what a visual app builder would edit later.
+
+**The model builds from the design system first.** Its default palette
+is idea-ui's components and the `idea-ui-layout` kit (`AppFrame`,
+`Page`, `PageHeader`, `SplitView`, `Flow`, the blocks and the adaptive
+overlays), with their real props. A screen built that way stays inside
+the theme by construction: tokens, `idea-theme`, the app's own restyles,
+and nothing styled one-off. Raw primitives and custom components are
+still there for something very custom, behind an escape hatch that
+keeps them on the theme too (§2.2). That makes the model good for fast
+prototypes that already look like the product, and it keeps agents in a
+clean design and theme system without asking them to remember to.
 
 > **Status: proposal.** Nothing here is built. It was written after
 > reading `crates/mcp/design-server`, `crates/mcp/catalog`,
 > `crates/runtime/macros-parse`, `crates/runtime/template`,
-> `crates/runtime/vocabulary/src/previews.rs`, the SSR backend and the
-> idea-ui surface. The direction it was asked to test is mostly sound;
-> §2.3 and §4.1 change it in one important way (previews and code
-> spelling come from a compiled **preview host**, not from the catalog
-> alone), and §5 recommends a narrower round-trip than "model as source
-> of truth for everything".
+> `crates/runtime/vocabulary/src/previews.rs`, the SSR backend, idea-ui,
+> and `idea-ui-layout` with its `RULES.md`. The direction it was asked to
+> test is mostly sound; §2.4 and §4.1 change it in one important way
+> (previews and code spelling come from a compiled **preview host**, not
+> from the catalog alone), and §5 recommends a narrower round-trip than
+> "model as source of truth for everything".
 
 ---
 
@@ -43,21 +52,24 @@ exists.
 
 | Mistake | Why it happens | What the model does |
 |---|---|---|
-| `subtitle = "…"` where the prop is `Option<String>`, or the reverse; `label = rx!(Some(label.get()))` to pass an inline prop on | prop spelling depends on `#[props]` wrapping rules the agent has to remember | the value is data (`{"text": "…"}`); codegen spells it from the prop's real type |
+| `title = "…"` where the prop wants `"…".to_string()`; `label = "…"` where `Field` wants `Some("…".to_string())`; `columns = 2` where `FieldGrid` wants `2_usize` | prop spelling depends on each prop's exact type and the `#[props]` wrapping rules | the value is data (`{"text": "…"}`); codegen spells it from the prop's real type |
+| `header = PageHeader(…)` instead of `header = ui! { PageHeader(…) }`; `leading = ui! {…}` where the prop is `Option<Element>`; `body = ui! {…}` where `Dialog.body` is a `Slot` closure | layout regions are `Element`, `Option<Element>`, `Slot` or `OptionalSlot`, each spelled differently | regions are named subtrees; codegen wraps each the way its type needs |
+| `actions = vec![Action::new("Edit", h).primary().icon(PENCIL)]` with two primaries, or a verb built as a loose `Button` in the header | header verbs are a builder value type with rules (`header-actions`) | actions are a list of records; the check allows one primary |
+| a `scroll_view` inside a `Content` page body; a second `Page` inside a tab; dialogs placed in `body` where a rebuild tears them down | layout rules (`one-scroller`, `header-per-screen`) live in `RULES.md` prose | kit rules are checks, cited by their `RULES.md` names |
 | `ButtonVariant::Outlined` vs `variant::Outlined`, `tone::Danger` vs `Tone::Danger` | open-set markers and enums are spelled differently per component | the value is a choice key from the catalog; codegen writes the path and its `use` |
 | `Rc::new(closure)` in a prop position that won't coerce (the `settings_form` recipe carries a comment explaining the workaround) | handler types are trait objects | handlers are named entries; codegen binds them with `handle(…)` |
 | `View(...)`, `Image(...)` PascalCase primitives, routed to component dispatch | §9.2 casing rule | node kinds come from the catalog; the generator writes the canonical name |
 | `.into_element()` after `ui!` (811 of them in one app) | copied from an old example | the generator never writes it |
 | children pushed into a `Vec<Element>` outside `ui!`, unkeyed reactive `for` | §9.3, §9.4 | children are tree nodes; a `for` over state needs a `key` to validate |
-| an `Option` handler wired to a no-op closure | §9.6 | an unset handler prop is simply absent from the generated call |
+| an `Option` handler wired to a no-op closure | §9.6 | an unset handler prop is absent from the generated call |
 | `Signal<T>` prop where `ReadSignal<T>` is enough; a two-way prop given a plain value | §9.6a | bindings are checked against the prop's capability |
-| hex colours and px gaps in screens; a `Color` token on a `Length` prop | the house "tokens only" rule is prose | the model has no raw style values; token refs are typed by `value_type` |
-| breakpoint read once at build time, so the phone layout sticks | `.get()` outside a reactive closure | responsive values are a node kind; codegen always emits the reactive form |
-| a data screen with no loading, empty or error state | the `states` skill is prose | a `resource` binding requires its states, or the check warns |
+| hex colours and px gaps in screens, a per-instance `styles = …` override, a `Color` token on a `Length` prop | "tokens only" and `theme-owns-look` are prose | the model has no raw style values and no per-instance restyles; token refs are typed |
+| breakpoint read once at build time, so the phone layout sticks | `.get()` outside a reactive closure | the kit layouts own their breakpoints; a responsive value is a node kind with a reactive spelling |
+| a data screen with no loading, empty or error state | the `states` skill is prose | a collection bound to a `resource` goes through `ListStates`, or the check warns |
 
 None of these are design errors. The agent knew what screen it wanted.
-They are translation errors, and they are the ones agents repeat across
-sessions because each session re-learns the spelling rules.
+They are translation errors, and agents repeat them across sessions
+because each session re-learns the spelling rules.
 
 ---
 
@@ -67,87 +79,127 @@ sessions because each session re-learns the spelling rules.
 
 A model file describes one **component** (a reusable piece with props)
 or one **screen** (a component that a route mounts). An **app** file,
-added in phase 2, holds navigators and routes and points at screen
-files.
+added in phase 2, holds the `AppFrame`, navigators and routes, and
+points at screen files.
+
+The example is a settings screen built only from the kit and idea-ui,
+plus one project component to show the escape hatch:
 
 ```jsonc
 {
-  "format": 1,                          // schema version (§2.4)
+  "format": 1,                          // schema version (§2.5)
   "kind": "screen",                      // component | screen
   "name": "SettingsScreen",              // becomes the #[component] fn name
   "doc": "Profile, notifications and the danger zone.",
-  "catalog": { "idea-ui": "13.2", "my-app": "0.4.0" }, // what it was checked against
-
-  "props": [                             // only for kind = component
-    { "name": "workspace", "type": "String", "doc": "Workspace display name." }
-  ],
+  "palette": ["kit", "project"],         // §2.2; "kit" alone is the default
+  "catalog": { "idea-ui": "13.2", "idea-ui-layout": "4.1", "my-app": "0.4.0" },
 
   "state": [                             // becomes signal(...) locals
-    { "id": "display_name",   "type": "String", "init": { "text": "" } },
-    { "id": "updates",        "type": "bool",   "init": { "bool": true } },
-    { "id": "confirm_delete", "type": "bool",   "init": { "bool": false } }
+    { "id": "display_name",    "type": "String", "init": { "text": "" } },
+    { "id": "email",           "type": "String", "init": { "text": "" } },
+    { "id": "product_updates", "type": "bool",   "init": { "bool": true } },
+    { "id": "confirm_delete",  "type": "bool",   "init": { "bool": false } }
   ],
 
-  "derived": [                           // memo/rx!; the expression is code
+  "derived": [                           // rx!/memo; the expression is code
     { "id": "name_error", "type": "Option<String>", "slot": "name_error" }
   ],
 
   "handlers": [
-    { "id": "ask_delete", "do": [{ "set": "confirm_delete", "to": { "bool": true } }] },
-    { "id": "save",       "slot": "save_profile" },          // hand-written
-    { "id": "delete",     "slot": "delete_workspace" }
+    { "id": "ask_delete",   "do": [{ "set": "confirm_delete", "to": { "bool": true } }] },
+    { "id": "close_delete", "do": [{ "set": "confirm_delete", "to": { "bool": false } }] },
+    { "id": "save",         "slot": "save_profile" },            // hand-written
+    { "id": "delete",       "slot": "delete_workspace" }
   ],
 
   "tree": {
-    "id": "n1", "c": "crate::page_layout::Page",
-    "props": { "title": { "text": "Settings" }, "width": { "choice": "Narrow" } },
-    "children": [
-      { "id": "n2", "c": "crate::page_layout::Section",
-        "props": { "title": { "text": "Profile" } },
-        "children": [
-          { "id": "n3", "c": "idea_ui::Field",
-            "props": {
-              "label": { "text": "Display name" },
-              "value": { "bind": "display_name" },          // two-way prop: needs state
-              "error": { "read": "name_error" }
-            } },
-          { "id": "n4", "c": "idea_ui::Button",
-            "props": { "label": { "text": "Save profile" }, "on_click": { "handler": "save" } } }
-        ] },
-      { "id": "n5", "c": "idea_ui::Stack",
+    "id": "page", "c": "idea_ui_layout::Page",
+    "props": { "variant": { "choice": "Content" } },
+    "regions": {
+      "header": { "id": "hdr", "c": "idea_ui_layout::PageHeader",
         "props": {
-          "axis": { "responsive": { "base": { "choice": "Column" }, "md": { "choice": "Row" } } },
-          "gap":  { "token": "spacing.md" }
-        },
-        "children": [ { "id": "n6", "code": "usage_chart" } ] }   // an Element slot
+          "title": { "text": "Settings" },
+          "actions": { "list": [
+            { "record": "idea_ui_layout::Action",
+              "label": { "text": "Save" }, "on_press": { "handler": "save" }, "primary": { "bool": true } }
+          ] }
+        } },
+      "body": { "id": "body", "c": "idea_ui::Stack", "props": { "gap": { "choice": "Lg" } },
+        "children": [
+          { "id": "s1", "c": "idea_ui_layout::Section", "props": { "title": { "text": "Profile" } },
+            "children": [
+              { "id": "fg", "c": "idea_ui_layout::FieldGrid", "props": { "columns": { "number": 2 } },
+                "children": [
+                  { "id": "f1", "c": "idea_ui::Field", "props": {
+                      "label": { "text": "Display name" },
+                      "value": { "bind": "display_name" },        // two-way prop: needs state
+                      "error": { "read": "name_error" } } },
+                  { "id": "f2", "c": "idea_ui::Field", "props": {
+                      "label": { "text": "Email" }, "value": { "bind": "email" } } }
+                ] }
+            ] },
+          { "id": "s2", "c": "idea_ui_layout::Section",
+            "props": { "title": { "text": "Notifications" }, "subtitle": { "text": "Changes apply immediately." } },
+            "children": [
+              { "id": "sw", "c": "idea_ui::Switch",
+                "props": { "label": { "text": "Product updates" }, "value": { "bind": "product_updates" } } }
+            ] },
+          { "id": "s3", "c": "idea_ui_layout::Section", "props": { "title": { "text": "Usage" } },
+            "children": [
+              { "id": "u1", "c": "crate::charts::UsageChart",            // project component (§2.2)
+                "props": { "range": { "choice": "Week" } } }
+            ] },
+          { "id": "s4", "c": "idea_ui_layout::Section", "props": { "title": { "text": "Danger zone" } },
+            "children": [
+              { "id": "del", "c": "idea_ui::Button", "props": {
+                  "label": { "text": "Delete workspace" }, "tone": { "choice": "Danger" },
+                  "variant": { "choice": "Outlined" }, "on_click": { "handler": "ask_delete" } } }
+            ] }
+        ] }
+    },
+    "children": [                          // a Page's children are its dialogs
+      { "id": "dlg", "c": "idea_ui_layout::Dialog",
+        "props": { "open": { "read": "confirm_delete" }, "title": { "text": "Delete this workspace?" },
+                   "on_close": { "handler": "close_delete" } },
+        "regions": {
+          "body":   { "id": "dlg-b", "c": "idea_ui::Typography",
+                      "props": { "content": { "text": "Every project and member is removed." } } },
+          "footer": { "id": "dlg-f", "c": "idea_ui::Button",
+                      "props": { "label": { "text": "Delete workspace" }, "tone": { "choice": "Danger" },
+                                 "on_click": { "handler": "delete" } } }
+        } }
     ]
   }
 }
 ```
 
-`Page` and `Section` here are the app's own components (the `page_layout`
-recipe's), which is the point: a model uses whatever the project's
-catalog has, not only idea-ui.
-
 The parts:
 
 - **Nodes.** Every node has a stable `id` (never reused in a file) and
   one of:
-  - `c`: a catalog component or primitive, by path. Primitives use their
-    lowercase name (`view`, `text`).
+  - `c`: a catalog component, by path. What paths are allowed depends on
+    the file's palette (§2.2).
   - `if` / `match` / `for`: control flow, as the `ui!` macro has it.
     `if` and `match` take a state or derived ref as the condition; `for`
     takes a list state, an `as` name and a required `key` field.
-  - `code`: an element slot. A named hand-written function returning
-    `Element` goes here (a chart, a canvas, anything the model doesn't
-    cover).
+  - `code`: an element slot, a named hand-written function returning
+    `Element` (§2.2).
+- **Regions.** Layouts take most of their content through named props,
+  not children: `Page.header` and `Page.body`, `SplitView.first` and
+  `second`, `PageHeader.leading` and `status`, `Dialog.body` and
+  `footer`, `ListStates.rows` and `loading`. In the model these are
+  `regions`, each a subtree. Whether the prop is `Element`,
+  `Option<Element>`, `Slot` or `OptionalSlot` is the generator's
+  problem, not the model's. `children` stays for what the component
+  takes as children (a `Section`'s content, a `Page`'s dialogs).
 - **Prop values.** One small closed set:
 
   | Value | Meaning |
   |---|---|
-  | `{"text": …}`, `{"bool": …}`, `{"number": …}`, `{"choice": key}`, `{"some": v}`, `{"none": true}`, `{"group": […]}` | literal data. Exactly the preview `ControlValue` shapes (§2.3). |
+  | `{"text": …}`, `{"bool": …}`, `{"number": …}`, `{"choice": key}`, `{"some": v}`, `{"none": true}`, `{"group": […]}` | literal data. Exactly the preview `ControlValue` shapes (§2.4). |
+  | `{"list": […]}`, `{"record": type, field: value, …}` | a list prop and a value-type record, for props like `PageHeader.actions: Vec<Action>`, breadcrumb trails, `SidebarItem`s |
   | `{"token": "spacing.md"}` | a style token by path, from the catalog's token slice |
-  | `{"icon": "lucide::check"}` | an icon from a registered icon set |
+  | `{"icon": "lucide::pencil"}` | an icon from a registered icon set |
   | `{"read": id}` | read-only binding to state or derived |
   | `{"bind": id}` | two-way binding: the prop must be a `Signal<T>` of the state's type |
   | `{"handler": id}` | a handler entry |
@@ -155,10 +207,7 @@ The parts:
   | `{"prop": name}` | pass one of the component's own props through |
   | `{"slot": name}` | a hand-written expression of the prop's type |
 
-  There is deliberately no raw colour or length value. Spacing, colour,
-  radius and type come from tokens. A screen that needs styling idea-ui
-  doesn't offer goes through an element slot that owns its own
-  `stylesheet!`, which is what the `stylesheets` skill already says.
+  There is no raw colour, length or style value of any kind (§2.2).
 - **State.** `state` entries become `signal(init)` locals. `derived`
   entries become `rx!`/`memo` and their expression is always a slot: the
   model does not grow an expression language.
@@ -169,22 +218,86 @@ The parts:
 - **Slots** are the boundary with hand-written Rust. A slot has a name
   and a type the generator derives from where it is used (`Fn()` for a
   handler, `Option<String>` for `name_error`, `Element` for a `code`
-  node). §4.3 shows the code they become.
+  node). §4.2 shows the code they become.
 
-### 2.2 What it deliberately leaves out
+### 2.2 The palette: design system first, with a themed escape hatch
+
+A model file names which **palette tiers** it may use. The default is
+the first tier alone.
+
+| Tier | What | In the default palette | Styling input |
+|---|---|---|---|
+| `kit` | idea-ui components and `idea-ui-layout` (layouts, header, toolbar, blocks, adaptive overlays) | yes | choice props only (tone, variant, size, gap token keys); no per-instance restyle |
+| `project` | the app's own `#[component]`s from the catalog | opt in | whatever its props are; its insides are code and get the theme lint |
+| `primitives` | `view`, `text`, `image`, `icon`, `scroll_view`, … | opt in | only `{"sheet": path}`: a reference to a `stylesheet!` written in code over the theme's token vocabulary |
+| `code` | a slot function returning `Element` | opt in | none in the model; its code gets the theme lint |
+
+**The kit tier is the design system.** `vocabulary` lists it first, and
+`design_new` builds every new screen on a kit layout. Two things keep it
+clean:
+
+- **The look is app-wide, never per instance.** Props that exist to
+  restyle one instance (`styles = ButtonSlotStyles…`, a raw `style`,
+  slot overrides) are not part of the model's vocabulary for kit
+  components. Changing how every `Button` looks is the app's `brand.rs`
+  job (theme tokens, `set_default`, `restyle`), which is code, owned by
+  the app, and run by the preview host, so previews show the real brand.
+  This is the `brand` skill's rule and `RULES.md` rule `theme-owns-look`,
+  made structural.
+- **The layout is picked, not drawn.** `design_new` asks for a layout
+  kind and scaffolds it by `RULES.md` "Choosing a layout": a `Content`,
+  `Table` or `Blank` page, `SplitView` in `Nav`, `Detail` or
+  `Inspector` mode, or a `Flow`. The kit's layouts own every breakpoint
+  decision (the ladder: phone drawer vs pinned sidebar, sheet vs
+  anchored menu), so a kit-only screen never reads the breakpoint and is
+  adaptive without trying.
+
+**The escape hatch** is for something the kit can't draw: a chart, a
+canvas, a board. It works at three levels, and none of them lets a
+prototype drift off the theme quietly:
+
+1. **Nothing in the model can carry a raw value.** Not in any tier.
+   Colours, lengths, radii and fonts come from tokens or from code. A
+   primitive's only style input is a reference to a named `stylesheet!`,
+   and the check confirms that sheet is written over the app's theme
+   vocabulary (`IdeaThemeRef`, or whatever token vocabulary the theme
+   registers). That needs the catalog to list sheets with their
+   vocabulary (phase 0).
+2. **Escape code gets a theme lint.** A new `idealyst lint` rule,
+   `theme-only`, flags literal colours (`Color::rgb`, hex strings),
+   literal lengths in style blocks, and stylesheets over another
+   vocabulary. `design_check` runs it over exactly the code a model
+   reaches through its escape nodes: the project components it uses, its
+   slot module, the sheets it references. `brand.rs` is exempt, since
+   that is where the theme is made. It warns by default and is an error
+   when the file sets `"strict_theme": true`.
+3. **Drift is visible and measurable.** `design_check` lists every node
+   outside the kit tier ("3 of 41 nodes are outside the kit: …"), so a
+   reviewer sees it. And `design_preview` can render with a **probe
+   theme**, a deliberately different palette and scale. A kit node
+   always changes under it. An escape node whose colours and sizes come
+   out identical under both themes is using fixed values, whatever the
+   lint saw. That turns "stays on the theme" into a mechanical check.
+
+So the default path is fenced into the design system by construction,
+and the custom path is allowed but has to show its work.
+
+### 2.3 What the model deliberately leaves out
 
 - An expression language. Every expression that isn't a literal, a
   binding or one of the closed actions is a slot. The hot-reload study
   of CrewForge history found 61% of `ui!` edits add or change a dynamic
   expression; trying to model those as data would turn the model into a
   worse Rust.
-- Raw styles, `stylesheet!` bodies and `component_styles!` axes. Those
-  stay code. The model picks values from axes the catalog lists.
+- Raw styles, `stylesheet!` bodies, `component_styles!` axes and theme
+  values. Those stay code (`brand.rs`, app sheets). The model picks
+  values from axes and tokens the catalog lists.
 - Async plumbing. `resource` and `mutation` appear in phase 2 as a
-  binding kind (`{"resource": id}` with required loading/empty/error
-  children); the fetch itself is a slot or a `#[server]` call.
+  binding kind (`{"resource": id}`), drawn through `ListStates` with its
+  loading, empty and failed regions; the fetch itself is a slot or a
+  `#[server]` call.
 
-### 2.3 Types come from the catalog, plus one thing the catalog lacks
+### 2.4 Types come from the catalog, plus one thing the catalog lacks
 
 The model validator must know, for every component, its props, each
 prop's kind, its default, which values a choice allows and whether it
@@ -199,8 +312,7 @@ What the catalog has today:
   validator: `"Reactive < String >"` and `"ToneRef"` say nothing about
   what values are legal.
 - `StyleTokenEntry`: every token with its `path`, `namespace` and
-  `value_type` (`Color` or `Length`). This is already typed and usable
-  as is.
+  `value_type` (`Color` or `Length`). Already typed and usable as is.
 - Icon sets, recipes, scopes, SDKs, `#[server]` functions as utilities.
 
 What already exists **outside** the catalog and fits exactly: the
@@ -220,36 +332,49 @@ which gives per prop:
   `ui!` prop code with the `use` paths it needs.
 
 That is a typed prop schema, a data-to-element renderer and a code
-speller, all derived from the component's own types. The model should
-use it rather than build a second one. So the catalog grows one thing:
+speller, all derived from the component's own types. The model uses it
+rather than building a second one. So the catalog grows one thing:
 **the catalog document records each prop's `Control` and default as
 data** when extracted from a build with `previews` on. The model's
 literal value shapes are `ControlValue` on purpose, so a value in a
 model file is exactly what the docs page's controls already produce.
 
-Gaps the model needs closed in the preview layer (phase 0, §8):
+The layout kit leans on prop kinds the preview layer doesn't cover yet.
+These are the phase 0 gaps (§8):
 
-1. **Element-typed props.** `Control` covers `children` but not a prop
-   of type `Element` or `Fn() -> Element` (`Modal.content`, a header's
-   `actions`). Add a `Control::Element` that the renderer fills from a
-   subtree.
-2. **Overlay components.** Components that reach `Modal`, `Menu`,
+1. **Region props.** `Control` covers `children` but not a prop of type
+   `Element`, `Option<Element>`, `Slot` or `OptionalSlot`. Nearly every
+   layout takes its content that way. Add `Control::Element` (with an
+   optional flag and a "built lazily" flag) that the renderer fills
+   from a subtree.
+2. **Lists and records.** `PageHeader.actions: Vec<Action>`, crumbs and
+   sidebar items are lists of a value type built with a builder
+   (`Action::new(label, h).icon(…).primary()`). Add `Control::List` and
+   `#[prop_control]` impls for the kit's value types, whose `code`
+   spells the builder chain.
+3. **Overlay components.** Components that reach `Modal`, `Menu`,
    `Popover`, `Tooltip`, `HoverCard` or `ToastHost` get no live preview
-   today. A model that can't contain a `Modal` can't do the
-   `settings_form` screen. The preview renderer needs to mount them
-   (closed, or open when a state forces them open).
-3. **Shared state.** `Preview::render` creates each controlled signal
+   today, and the kit's `Dialog`, `ActionMenu`, `AdaptivePopover` and
+   `DrillSheet` are all overlays. The preview renderer needs to mount
+   them, closed or held open by state.
+4. **Shared state.** `Preview::render` creates each controlled signal
    itself. A model binds two nodes to one state, so the renderer needs a
    way to pass an existing signal in (`ControlValue::Bound(handle)`, or
    a render hook).
-4. **Defaults as data.** Record the `Default` value of each prop next to
-   its example, so the validator can tell "unset" from "set to the
-   default" and codegen can omit default values.
+5. **Defaults as data.** Record each prop's `Default` value next to its
+   example, so the validator can tell "unset" from "set to the default"
+   and codegen can leave defaults out.
+6. **Stylesheets in the catalog.** List each `stylesheet!` with its
+   token vocabulary, so a primitive's `{"sheet": …}` can be checked
+   (§2.2).
+7. **Which props are restyles.** Mark per-instance styling props
+   (`styles`, `style`, slot overrides) so the model's vocabulary can
+   leave them out of the kit tier without a hand-kept list.
 
 Everything else (tokens, icons, server functions, recipes) is already
 in the catalog as data.
 
-### 2.4 Versioning
+### 2.5 Versioning
 
 - `format` is an integer for the schema itself. The `design-model`
   crate holds one migration function per step (`1 → 2`), run on load.
@@ -268,49 +393,59 @@ in the catalog as data.
 ## 3. The MCP tool surface
 
 The main MCP went from 87 tools to 44 because each tool's description
-costs context in every session that loads it. This server should stay
-under ten and use one tool with an enum argument where the main MCP
-does.
+costs context in every session that loads it. This server stays under
+ten and uses one tool with an enum argument where the main MCP does.
 
 | Tool | Input | Output |
 |---|---|---|
-| `vocabulary` | `kind`: `component` \| `token` \| `icon` \| `server_fn` \| `recipe`; `name?`; `filter?` | What the model can use, as model types: a component's props with kind, choices, default, binding capability and doc. Never Rust type strings. |
-| `design_new` | `kind`, `name`, `from?` (a recipe name or another model file) | the new file's path and its model |
+| `vocabulary` | `kind`: `component` \| `layout` \| `token` \| `icon` \| `server_fn` \| `recipe`; `name?`; `filter?`; `palette?` (default `kit`) | What the model can use, as model types: a component's props with kind, choices, default, binding capability and doc; a layout's regions and which `RULES.md` case it is for. Never Rust type strings. |
+| `design_new` | `kind`, `name`, `layout` (`content` \| `table` \| `blank` \| `split_nav` \| `split_detail` \| `inspector` \| `flow`), `from?` (a recipe or another model) | the new file, scaffolded on that kit layout with its header in place |
 | `design_get` | `path`, `node?` | the model or one subtree, with ids |
 | `design_edit` | `path`, `ops[]` | the new model revision and the check result for the changed nodes; all ops apply or none do |
-| `design_check` | `path` | diagnostics: errors (won't generate), warnings (house rules) |
-| `design_preview` | `path`, `widths?` (default phone 390, desktop 1280), `state?` (values to force, e.g. `confirm_delete: true`) | per width: a PNG, a text outline of what rendered, and any render error mapped to a node id |
+| `design_check` | `path` | diagnostics: errors (won't generate), warnings (house and kit rules), and the list of nodes outside the kit |
+| `design_preview` | `path`, `widths?` (default phone 390, desktop 1280), `theme?` (`light` \| `dark` \| `probe`), `state?` (values to force, e.g. `confirm_delete: true`) | per width: a PNG, a text outline of what rendered, any render error mapped to a node id; with `probe`, the escape nodes that didn't change |
 | `design_generate` | `path`, `write` (default false), `check` (run `cargo check` on the crate) | the generated module, the slot stubs it needs, and where they go |
-| `design_guide` | `kind`: `skill` \| `recipe` \| `search`; `name?` / `query?` | the existing advice content (§6.3) |
+| `design_guide` | `kind`: `skill` \| `recipe` \| `rule` \| `search`; `name?` / `query?` | the existing advice content and the kit's `RULES.md` by rule name (§6.3) |
 
 Eight tools. Two choices in it are worth explaining.
 
 **Edits are operations, not whole-file rewrites.** `ops` is a short
-list: `insert {parent, index, node}`, `remove {id}`, `move {id, parent,
-index}`, `wrap {ids, node}`, `set {id, prop, value}`, `unset {id,
-prop}`, `add_state`, `add_handler`, `rename`. An agent changing one
-label sends one op, not the whole tree. Each op is validated as it
-applies, so an error points at the op that caused it. And an op log is
-what a builder needs for undo, and later for more than one editor.
+list: `insert {parent, region?, index, node}`, `remove {id}`, `move {id,
+parent, region?, index}`, `wrap {ids, node}`, `set {id, prop, value}`,
+`unset {id, prop}`, `add_state`, `add_handler`, `rename`,
+`set_layout {kind}`. An agent changing one label sends one op, not the
+whole tree. Each op is validated as it applies, so an error points at
+the op that caused it. An op log is also what a builder needs for undo,
+and later for more than one editor.
 
 **Validation runs on every edit and is layered.**
 
-1. *Schema*: unknown component or prop, wrong value kind, a choice key
-   not in the list, missing required prop, duplicate id.
+1. *Schema*: unknown component or prop, a component outside the file's
+   palette, wrong value kind, a choice key not in the list, a region the
+   component doesn't have, missing required prop, duplicate id.
 2. *Bindings*: `bind` only to a two-way prop and a state of the same
    type; `read` only where the prop takes a read signal or a plain value
-   (codegen passes `.get()` inside `rx!` for the latter); a `for` over a
-   list state has a `key`; a handler slot's type matches the prop.
-3. *Tokens*: the token exists and its `value_type` fits the prop.
-4. *House rules* (warnings, from the design skills): one filled primary
-   button per view; a `resource` binding designs loading, empty and
-   error; an `Optional` handler prop isn't bound to an empty action
-   list; a phone-width preview has no horizontal overflow; text inputs
-   have labels.
+   (codegen reads inside `rx!` for the latter); a `for` over a list
+   state has a `key`; a handler slot's type matches the prop.
+3. *Theme*: tokens exist and their `value_type` fits the prop; a
+   primitive's sheet is over the theme vocabulary; no restyle props on
+   kit nodes. These three are structural and make `design_generate`
+   refuse.
+4. *Kit rules*, from `idea-ui-layout/RULES.md`, each reported under the
+   rule's own name: `header-per-screen` (a screen has one `Page` with a
+   `PageHeader`), `one-scroller` (nothing scrolls inside a `Content`
+   page's body), `header-actions` (at most one primary verb), the page's
+   dialogs mounted as its children, `blank-state` / `empty-state` /
+   `loading-state` / `failed-state` for a collection bound to data.
+5. *House rules*, from the design skills: one filled primary button per
+   view, labelled inputs, no horizontal overflow at phone width.
+6. *Escape code*: the `theme-only` lint over code the escape nodes
+   reach (§2.2).
 
-Layers 1–3 are facts about the framework and make `design_generate`
-refuse. Layer 4 is opinion and only warns. That keeps the catalog a
-mirror: the opinions live in this server, as they already do in the
+Layers 1–3 are facts about the framework and the theme, and block
+generation. Layers 4–6 are opinion and warn (layer 6 blocks under
+`strict_theme`). That keeps the catalog a mirror: the opinions live in
+this server and in the kit's own rules file, as they already do in the
 design skills, and nothing in the catalog or the main MCP grows them.
 
 ---
@@ -327,10 +462,11 @@ it isn't a preview. Two ways to get there:
   app; a real app is much slower, and cold is minutes.
 - **Compile once, render data.** Build a small host binary per project
   that links the project's component crates with `previews` and
-  `catalog` on. The host reads a model, walks its tree and builds each
-  node with `Preview::render`, children and element props filled from
-  the subtree, state as real signals. Model edits then cost
-  milliseconds; only a change to the project's Rust rebuilds the host.
+  `catalog` on, and runs the app's `brand.rs` install. The host reads a
+  model, walks its tree and builds each node with `Preview::render`,
+  regions and children filled from the subtree, state as real signals.
+  Model edits then cost milliseconds; only a change to the project's
+  Rust rebuilds the host.
 
 Recommend the second. The parts already exist: `idealyst docs` builds
 exactly this kind of host (`catalog_wrapper::generate_for_docs`, links
@@ -340,20 +476,22 @@ viewport size. The host is a native process speaking JSON on stdin and
 stdout:
 
 ```text
-design-mcp ──stdin──▶ preview host (native, links project + idea-ui, previews on)
-            render {model, width}   → html + outline + node map
-            catalog                 → catalog JSON with Controls (§2.3)
-            spell {component, prop, value} → ui! code + imports
+design-mcp ──stdin──▶ preview host (native, links project + idea-ui + idea-ui-layout, previews on)
+            render {model, width, theme}    → html + outline + node map
+            catalog                         → catalog JSON with Controls (§2.4)
+            spell {component, prop, value}  → ui! code + imports
 ```
 
 So one build gives the catalog, the renderer and the code speller, from
 the same types. Pixels come from the SSR HTML rasterised by the
 headless Chromium that `idealyst dev --headless-client` already
 drives. The text outline (what rendered, in order, with node ids) is
-what an agent reads first; the PNG is for when layout matters.
+what an agent reads first; the PNG is for when layout matters. The
+probe theme (§2.2) is a second theme the host installs instead of the
+app's, built by perturbing every token the app registers.
 
 The host lives under `target/idealyst/<project>/design/host`, like the
-docs crate. A `rebuild` is triggered when the project's sources change
+docs crate. A rebuild is triggered when the project's sources change
 and is reported, not hidden: a preview made with a stale host says so.
 
 Web is the only preview platform in phases 1 and 2. Native previews
@@ -361,14 +499,15 @@ would need the wgpu simulator or a device; see §9.
 
 ### 4.2 What the generator writes
 
-One model file becomes one Rust module. The model above produces this
-(abbreviated):
+One model file becomes one Rust module. The model in §2.1 produces
+this (the Notifications and Danger zone sections are left out):
 
 ```rust
 // @generated by design-mcp from design/settings.screen.json — edit the model, not this file.
-use idea_ui::{Button, Field, Stack, StackAxis, StackGap};
-use crate::page_layout::{Page, PageWidth, Section};
-use runtime_core::{component, current_breakpoint, handle, rx, signal, ui, Breakpoint, Element};
+use crate::charts::{UsageChart, UsageRange};
+use idea_ui::{tone, Button, Field, Stack, StackGap, Typography};
+use idea_ui_layout::{Action, Dialog, FieldGrid, Page, PageHeader, PageVariant, Section};
+use runtime_core::{component, handle, rx, signal, ui, Element};
 
 use super::settings_logic as logic;
 
@@ -376,50 +515,74 @@ use super::settings_logic as logic;
 #[component]
 pub fn SettingsScreen() -> Element {
     let display_name = signal(String::new());
-    let updates = signal(true);
+    let email = signal(String::new());
+    let product_updates = signal(true);
     let confirm_delete = signal(false);
-    let state = logic::State { display_name, updates, confirm_delete };
+    let state = logic::State { display_name, email, product_updates, confirm_delete };
 
     let name_error = rx!(logic::name_error(&state));
-    let ask_delete = handle(move || confirm_delete.set(true));
     let save = handle(move || logic::save_profile(&state));
+    let ask_delete = handle(move || confirm_delete.set(true));
+    let close_delete = handle(move || confirm_delete.set(false));
+    let delete = handle(move || logic::delete_workspace(&state));
 
     ui! {
-        Page(title = "Settings", width = PageWidth::Narrow) {
-            Section(title = "Profile") {
-                Field(label = "Display name", value = display_name, error = name_error)
-                Button(label = "Save profile", on_click = save)
-            }
-            Stack(
-                axis = rx!(if current_breakpoint().get().is_at_least(Breakpoint::Md) {
-                    StackAxis::Row
-                } else {
-                    StackAxis::Column
-                }),
-                gap = StackGap::Md,
-            ) {
-                logic::usage_chart(&state)
-            }
+        Page(
+            variant = PageVariant::Content,
+            header = ui! {
+                PageHeader(
+                    title = "Settings".to_string(),
+                    actions = vec![Action::new("Save", save.clone()).primary()],
+                )
+            },
+            body = ui! {
+                Stack(gap = StackGap::Lg) {
+                    Section(title = "Profile".to_string()) {
+                        FieldGrid(columns = 2_usize) {
+                            Field(label = Some("Display name".to_string()), value = display_name, error = name_error)
+                            Field(label = Some("Email".to_string()), value = email)
+                        }
+                    }
+                    Section(title = "Usage".to_string()) {
+                        UsageChart(range = UsageRange::Week)
+                    }
+                }
+            },
+        ) {
+            Dialog(
+                open = confirm_delete,
+                title = "Delete this workspace?".to_string(),
+                on_close = close_delete,
+                body = move || ui! { Typography(content = "Every project and member is removed.") },
+                footer = Some(move || ui! { Button(label = "Delete workspace", tone = tone::Danger, on_click = delete.clone()) }),
+            )
         }
     }
 }
 ```
 
+The exact spelling of each region and value (`Some(…)`, `.to_string()`,
+`2_usize`, a `Slot` closure) is whatever the prop's type needs, which
+is the point: the generator asks the host, and the agent never has to
+know.
+
 And, once, a stub the developer owns:
 
 ```rust
 // design/settings.screen.json slots. Written once by design-mcp; yours from now on.
-use runtime_core::{Element, Signal};
+use runtime_core::Signal;
 
+#[derive(Clone, Copy)]
 pub struct State {
     pub display_name: Signal<String>,
-    pub updates: Signal<bool>,
+    pub email: Signal<String>,
+    pub product_updates: Signal<bool>,
     pub confirm_delete: Signal<bool>,
 }
 
 pub fn name_error(s: &State) -> Option<String> { todo!("name_error") }
 pub fn save_profile(s: &State) { todo!("save_profile") }
-pub fn usage_chart(s: &State) -> Element { todo!("usage_chart") }
+pub fn delete_workspace(s: &State) { todo!("delete_workspace") }
 ```
 
 Rules the generator follows, and how each is checked:
@@ -428,21 +591,21 @@ Rules the generator follows, and how each is checked:
   `#[props]` struct only when the model asks for extra derives); one
   `ui!` per component; children written inline; `if`/`match`/`for`
   inside `ui!` with `key =` on reactive loops; an unset optional handler
-  is left out; signal props take the narrowest capability the binding
-  allows; lowercase primitives, PascalCase components; no
+  or region is left out; signal props take the narrowest capability the
+  binding allows; lowercase primitives, PascalCase components; no
   `.into_element()`.
 - **Prop spelling comes from the host**, not from a table in the
   generator: `spell` calls the prop type's own `PropControl::value_code`
   and `imports`. A new component library is supported the day it
   compiles.
-- **Default values are omitted.** A prop set to its default doesn't
+- **Default values are left out.** A prop set to its default doesn't
   appear in the call.
 - **Output is rustfmt'd and must pass `idealyst lint`** (the `lint`
-  crate, the same engine `recipes-check` runs over recipes). The
-  generator's own tests keep a set of model fixtures, compile their
-  output in a check crate and SSR-render it against declared text, the
-  way `recipes-check` does for recipes. A generator change that emits
-  non-idiomatic code fails there.
+  crate, the same engine `recipes-check` runs over recipes), including
+  the new `theme-only` rule. The generator's own tests keep a set of
+  model fixtures, compile their output in a check crate and SSR-render
+  it against declared text, the way `recipes-check` does for recipes. A
+  generator change that emits non-idiomatic code fails there.
 - **Slots are typed by the compiler.** If a slot function is missing or
   has the wrong signature, rustc points at the `logic::` call in the
   generated file. `design_generate` with `check: true` runs that build
@@ -498,16 +661,15 @@ available as "eject", and B limited to a one-way import later.**
 
 - New screens start as models. `design_generate` writes the module and
   the slot stub.
-- `design_eject` (an op of `design_generate`) removes the `@generated`
-  header and deletes the model file. The screen is plain code from then
-  on, and nothing tracks it.
+- `design_generate` with `eject: true` removes the `@generated` header
+  and deletes the model file. The screen is plain code from then on, and
+  nothing tracks it. This is also the answer for a screen that outgrows
+  the kit: eject it rather than filling the model with escape nodes.
 - Later, a one-way import (`design_new` with `from` pointing at a `.rs`
   file) uses `macros-parse` to turn an existing `ui!` tree into a model,
   with every dynamic expression becoming a slot whose body is the
   original expression. It doesn't write the source file back; it
   produces a new model-owned screen the developer then switches to.
-  That keeps B's useful part (start from what exists) without the
-  two-way merge.
 
 The mixed case, a hand-written screen containing a model-owned
 component, works without special support: a model-owned component is a
@@ -524,14 +686,15 @@ All new, none in `crates/tools/cli`:
 | Crate | What | Depends on |
 |---|---|---|
 | `crates/design/model` → `design-model` | schema types, ops, migrations, validation layers 1–3 against a catalog JSON | serde only. Must build for wasm32 (§7). |
-| `crates/design/rules` → `design-rules` | validation layer 4, the house rules | `design-model` |
+| `crates/design/rules` → `design-rules` | layers 4–5: the kit rules (named after `RULES.md`) and the house rules | `design-model` |
 | `crates/design/codegen` → `design-codegen` | model → Rust module + slot stub | `design-model`, `prettyplease` |
-| `crates/design/host` → `design-host` | the preview host's library: model walker over `Preview`, the stdio protocol, SSR render | `runtime-vocabulary` (`previews`), `backend-ssr`, `mcp-catalog` |
+| `crates/design/host` → `design-host` | the preview host's library: model walker over `Preview`, the stdio protocol, SSR render, probe theme | `runtime-vocabulary` (`previews`), `backend-ssr`, `mcp-catalog`, `idea-theme` |
 | `crates/design/mcp` → `design-mcp` (binary) | the MCP server: tools, host lifecycle, files | the above, `rmcp`, `mcp-design-server` (as a content library, §6.3) |
 
-No `idealyst-` prefixes, per the repo's naming rule. The binary is
-published to the `idealyst` registry and installed with
-`cargo install design-mcp`.
+The `theme-only` lint rule goes in the existing `lint` crate, so
+`idealyst lint` enforces it on hand-written code too. No `idealyst-`
+prefixes, per the repo's naming rule. The binary is published to the
+`idealyst` registry and installed with `cargo install design-mcp`.
 
 ### 6.2 Finding a project and its catalog
 
@@ -543,6 +706,9 @@ published to the `idealyst` registry and installed with
   `[patch]` block carried over (the same problem `idealyst docs` already
   solves in `catalog_wrapper`), and builds it with `cargo`. It does not
   call the `idealyst` CLI.
+- It finds the app's theme install (`brand::install` by the `setup`
+  skill's convention, or named in the app file) so previews use the
+  real brand.
 - The catalog comes from the host (`catalog` request), so it always
   matches the components the previews run. Model files live in each
   crate's `design/` folder; generated modules go where the model says
@@ -555,15 +721,15 @@ published to the `idealyst` registry and installed with
 
 Options: sit beside it, merge into it, or replace it.
 
-**Recommendation: replace it, keeping its content.** The skills and
-recipes are what an agent needs while designing a model; two servers
-means two sets of instructions and an agent that reads advice in one and
-edits in the other. `mcp-design-server` already keeps its content as a
-library (`content.rs`), so `design-mcp` depends on it and serves it
-through `design_guide`. The recipes become starting models too:
-`design_new from: "settings_form"`, once each recipe has a model twin
-(checked by generating it and comparing the SSR text with the recipe's
-`//! render:` lines).
+**Recommendation: replace it, keeping its content.** The skills,
+recipes and the kit's `RULES.md` are what an agent needs while designing
+a model; two servers means two sets of instructions and an agent that
+reads advice in one and edits in the other. `mcp-design-server` already
+keeps its content as a library (`content.rs`), so `design-mcp` depends
+on it and serves it through `design_guide`. The recipes become starting
+models too: `design_new from: "settings_form"`, once each recipe has a
+model twin (checked by generating it and comparing the SSR text with the
+recipe's `//! render:` lines).
 
 For one release, `idealyst mcp design` keeps working and prints that it
 has moved; `idealyst mcp install --design` registers `design-mcp`
@@ -584,6 +750,10 @@ phase 1:
 - **Ops as the only way to change a model.** The builder sends the same
   `ops` the MCP accepts. Undo is the inverse op; two editors later is an
   op log.
+- **The kit as the builder's palette.** Layouts as page templates
+  (`design_new`'s layout kinds), kit components in the insert panel,
+  regions as drop targets. Because the palette has no style inputs, a
+  person dragging things around can't leave the design system either.
 - **`design-model` builds for wasm32.** The builder validates in the
   browser with the same code the MCP runs.
 - **A web build of the host.** `idealyst docs` already links a
@@ -596,13 +766,13 @@ phase 1:
   a click on the canvas selects a node and the Robot can find it.
 - **Property panels from `Control`.** `docs-app` already draws an
   editor for each `Control` kind. A builder's property panel is that,
-  plus token and binding pickers.
+  plus token, icon and binding pickers.
 - **Closed actions for no-code behaviour.** `set`, `toggle`,
   `navigate`, `toast`, `call` cover forms, settings, simple CRUD and
   navigation without code. Anything else stays a slot, which a
   developer fills.
-- **App files with routes.** Phase 2 adds them for agents; the builder
-  needs them to show more than one screen.
+- **App files with routes and the `AppFrame`.** Phase 2 adds them for
+  agents; the builder needs them to show more than one screen.
 
 What can wait for the builder itself: the canvas, drag and drop, more
 than one editor, hosting.
@@ -611,38 +781,53 @@ than one editor, hosting.
 
 ## 8. Phases
 
-**Phase 0: preview-layer gaps (framework).** The four items in §2.3:
-`Control`s and defaults in the catalog document, `Control::Element`,
-overlay components in previews, and shared-signal render input. Each is
-a framework-core change with its own tests, and each also improves
-`idealyst docs`.
+**Phase 0: preview-layer gaps (framework).** The seven items in §2.4:
+`Control`s and defaults in the catalog document, region props, lists
+and the kit's value records, overlays in previews, shared-signal render
+input, stylesheets in the catalog, restyle props marked. Each is a
+framework-core change with its own tests, and each also improves
+`idealyst docs`, whose live previews can't show most of the layout kit
+today.
 
-**Phase 1: one screen, end to end.** Smallest slice that proves the
-idea:
+**Phase 1: one whole screen, end to end, on the kit.** The smallest
+slice that proves the idea:
 
-- `design-model` with nodes, literal/token/icon/choice values,
-  `read`/`bind`, `state`, `derived` slots, `set`/`toggle` actions and
-  handler slots, `if`/`for`, `code` nodes. No routes, no resources.
-- `design-host` rendering at phone and desktop over SSR, text outline
-  and PNG.
+- `design-model` with nodes, regions, literal/list/record/token/icon/
+  choice values, `read`/`bind`, `state`, `derived` slots, `set`/`toggle`
+  actions and handler slots, `if`/`for`, the `kit` and `project`
+  palette tiers. No primitives tier, no routes, no resources.
+- `design-rules` with the kit rules for pages and headers.
+- `design-host` rendering at phone and desktop over SSR with the app's
+  theme and the probe theme; text outline and PNG.
 - `design-codegen` writing the module and the slot stub.
 - `design-mcp` with `vocabulary`, `design_new`, `design_get`,
   `design_edit`, `design_check`, `design_preview`, `design_generate`.
+- The `theme-only` lint rule.
 
-The proof is the `settings_form` recipe rebuilt as a model:
+The proof is the settings screen of §2.1, built by an agent through the
+MCP on a `Content` page: `Page`, `PageHeader` with a primary action,
+`Section`s, a `FieldGrid` of `Field`s, `Switch`es, a danger `Button`
+and a `Dialog`, plus one project component.
 
-1. The model validates against idea-ui's catalog.
-2. Its preview shows the recipe's `//! render:` text at both widths.
-3. The generated module and the filled-in slots compile, pass
+1. The model validates against the catalog, with no kit-rule warnings.
+2. Its preview at phone and desktop shows the kit's two forms (header
+   verbs folding on the phone, the dialog as a bottom sheet when held
+   open) and the expected text.
+3. Under the probe theme every kit node changes; a deliberately
+   hard-coded colour inside the project component is caught both by
+   `theme-only` and by the probe comparison.
+4. The generated module and the filled-in slots compile, pass
    `idealyst lint`, and SSR-render the same text.
-4. An MCP Arena scenario (the `arena-bench` setup) run with and without
-   `design-mcp` shows fewer compile cycles and fewer §9 lint findings.
-   If it doesn't, we learn that before building more.
+5. An MCP Arena scenario (the `arena-bench` setup) for the same screen,
+   run with and without `design-mcp`, shows fewer compile cycles, fewer
+   §9 lint findings and no off-theme values. If it doesn't, we learn
+   that before building more.
 
-**Phase 2: apps and data.** App files with swap and stack navigators and
-the shells from the `app_shell_*` recipes; `resource` bindings with
-required states; `call` actions for `#[server]` functions; recipes as
-starting models; `design_guide`; `idealyst mcp design` moved over.
+**Phase 2: apps and data.** App files with `AppFrame`, swap and stack
+navigators and routes; `SplitView` and `Flow` screens; the primitives
+tier with sheet references; `resource` bindings through `ListStates`;
+`call` actions for `#[server]` functions; recipes as starting models;
+`design_guide`; `idealyst mcp design` moved over.
 
 **Phase 3: builder.** `design-model` in wasm, the web host, the canvas
 and property panel, and the one-way import from existing `ui!` code.
@@ -663,22 +848,22 @@ and property panel, and the one-way import from existing `ui!` code.
    release builds. The host is a third kind of build, like `idealyst
    docs`, so this keeps that rule. Recommend yes; confirm it fits what
    you meant by the rule.
-4. **No raw style values in the model.** Recommend none in phase 1:
-   tokens only, and anything else through a `code` node with its own
-   stylesheet. Saying no now is easy to relax later; the reverse is not.
-5. **How far the closed action set goes.** Recommend `set`, `toggle`,
+4. **How strict the escape hatch is.** Recommend: the kit alone by
+   default; `project`, `primitives` and `code` opt in per file;
+   `theme-only` warns unless the file sets `strict_theme`. The
+   alternative is strict by default, which is safer for prototypes and
+   more annoying for a real chart. Your call on the default.
+5. **No per-instance restyles in the model at all.** Recommend none:
+   one-off looks go through `brand.rs` (app-wide) or an escape node.
+   Saying no now is easy to relax later; the reverse is not.
+6. **How far the closed action set goes.** Recommend `set`, `toggle`,
    `navigate`, `toast` in phase 1 and `call` in phase 2, then stop. A
    builder that needs more is asking for an expression language, which
    should be its own decision.
-6. **Web-only previews until the builder.** Recommend yes. Native
+7. **Web-only previews until the builder.** Recommend yes. Native
    previews (wgpu simulator build or a device) are the same open
    question the Course's fiddle left open; the model doesn't depend on
    the answer.
-7. **Which components a model may use.** Recommend any catalog
-   component that has a `Preview` (idea-ui, idea-ui-layout, the
-   project's own), with house rules applied only to idea-ui ones. A
-   project's custom component without previews shows in the model as
-   opaque and can only appear through a `code` node.
 8. **Model file format.** Recommend JSON: agents write it reliably, the
    builder reads it natively, and it diffs well enough with stable ids
    and one node per line from the formatter.
