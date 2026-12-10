@@ -6,25 +6,19 @@ use idealyst::{component, derived, signal, ui, Element, Signal};
 use crate::code::{CodeSample, Lang};
 use crate::routes::{GITHUB_URL, ISSUES_URL, PHILOSOPHY, PLATFORMS, RELEASES_URL};
 use crate::styles::{
-    Body, BodyOn, Card, CardNum, Cards, CodeFrame, CodeLine, CodePanel, CountText, DarkButton,
+    Body, BodyOn, Card, CardNum, Cards, CodeFrame, CodeLine, CodePanel, 
     Eyebrow, EyebrowOn, H1, H1On, H2, H3, Inner, Label, LinkRow, LinkText, LinkTextOn, Pill,
-    PillActive, Pills, Rendered, Section, SectionTone, Small, Split, SplitAlign, SplitCol, Strong,
+    PillActive, Pills, Section, SectionTone, Small, Split, SplitAlign, SplitCol, Strong,
 };
 
-/// The counter, as an author writes it. Shown beside its live render.
-const COUNTER_SOURCE: &str = r#"#[component]
-fn Counter() -> Element {
-    let count = signal(0);
-    ui! {
-        view {
-            text { "Count: {count}" }
-            button(
-                label = "+1",
-                on_click = move || count.update(|n| n + 1),
-            )
-        }
-    }
-}"#;
+/// The counter's source as shown in the hero: `counter.rs` from its
+/// `#[component]` line down, the same code that renders beside it.
+fn counter_source() -> &'static str {
+    let file = include_str!("counter.rs");
+    // At the start of a line, so the module doc's mention doesn't match.
+    let start = file.find("\n#[component]").expect("counter.rs declares a component") + 1;
+    file[start..].trim_end()
+}
 
 /// The Try it commands: install the CLI, make an app, run it.
 const TRY_IT: &str = "# Install the CLI
@@ -168,31 +162,12 @@ fn Hero() -> Element {
                     }
                     view(style = SplitCol()) {
                         view(style = CodeFrame()) {
-                            CodeSample(source = COUNTER_SOURCE)
+                            CodeSample(source = counter_source())
                         }
-                        Counter()
+                        super::counter::Counter()
                     }
                 }
             }
-        }
-    }
-}
-
-/// The live render of the code beside it.
-#[component]
-fn Counter() -> Element {
-    let count: Signal<i32> = signal(0);
-    ui! {
-        view(style = Rendered()) {
-            view {
-                text(style = Label()) { "Rendered" }
-                text(style = CountText()) { move || format!("Count: {}", count.get()) }
-            }
-            button(
-                label = "+1",
-                on_click = move || count.update(|n| n + 1),
-                style = DarkButton(),
-            )
         }
     }
 }

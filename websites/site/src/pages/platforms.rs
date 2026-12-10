@@ -9,7 +9,7 @@
 use idealyst::{component, derived, signal, ui, Element, Signal};
 
 use crate::styles::{
-    BarFill, BarFillSize, Body, ChunkCard, ChunkHead, ChunkName, ChunkState, Card, Cards, ChunkRow, CodeLine, Command, DarkButton, Eyebrow, H1,
+    BarFill, BarFillSize, Body, ChunkCard, ChunkHead, ChunkName, ChunkState, Card, Cards, ChunkRow, CodeLine, Command, PrimaryButton, Eyebrow, H1,
     H2, H3, Inner, Label, Note, Pill, PillActive, Pills, Section, SectionTone, Small, Split,
     SplitCol, Step, StepPlace, Strong, Bar,
 };
@@ -481,7 +481,7 @@ fn CodeSplitting() -> Element {
                                 "Open the editor screen".to_string()
                             },
                             on_click = move || open.update(|o| !o),
-                            style = DarkButton(),
+                            style = PrimaryButton(),
                         )
                     }
                     view(style = SplitCol()) {

@@ -1,5 +1,6 @@
 //! One module per page. Each page declares its own `<head>` metadata.
 
+pub mod counter;
 pub mod home;
 pub mod philosophy;
 pub mod platforms;

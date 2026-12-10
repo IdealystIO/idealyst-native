@@ -557,7 +557,7 @@ stylesheet! {
 }
 
 stylesheet! {
-    pub Rendered<()> {
+    pub CounterCard<()> {
         base(_t) {
             flex_direction: FlexDirection::Row,
             flex_wrap: FlexWrap::Wrap,
@@ -582,7 +582,7 @@ stylesheet! {
 }
 
 stylesheet! {
-    pub DarkButton<()> {
+    pub PrimaryButton<()> {
         base(_t) {
             padding_vertical: 10.0,
             padding_horizontal: 20.0,
