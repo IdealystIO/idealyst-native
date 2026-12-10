@@ -1710,6 +1710,18 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **A plain-table row can highlight on hover without being clickable** (`idea-ui` minor).
+  `TableRow(highlight_on_hover = true)` tints the row under the pointer as a clickable row is
+  tinted, with no pointer cursor and no press: the plain-table twin of
+  `VirtualRows::highlight_on_hover()`. A read-only table no longer has to pick the
+  `row_hovered` axis by string through `table::map_cell_style`.
+
+- **Pick an axis on a built style by its typed value** (`runtime-shared` minor, `idea-ui`
+  patch). `StyleApplication::set_axis(TableRowHovered::On)` takes any `component_styles!`
+  axis value and writes the same pair as `with("row_hovered", "on")`, so a renamed axis or
+  arm fails to compile instead of silently matching nothing. idea-ui's table picks its own
+  axes this way now.
+
 - **A header verb can be a glyph at every width and show it is on** (`idea-ui-layout` minor).
   `Action::glyph()` draws a verb as its glyph alone (a ghost icon button named by its label) at
   every width: before the labelled verbs from 640 up, and first among the glyphs a phone keeps.

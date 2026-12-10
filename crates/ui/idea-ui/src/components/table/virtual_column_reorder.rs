@@ -48,7 +48,7 @@ use runtime_core::{effect, signal, RafLoop, Ref, Signal, StyleApplication, Touch
 use super::column_reorder::is_movable;
 use super::reorder::slide_offset;
 use super::virtual_reorder::autoscroll_step;
-use super::{ColumnId, TableColumn};
+use super::{ColumnId, TableColumn, TableDrag};
 
 /// The springs the columns slide on: the row drag's.
 const SLIDE_STIFFNESS: f32 = 460.0;
@@ -201,8 +201,8 @@ impl VirtualColumnReorder {
     pub(super) fn drag_arm(&self, col: usize, app: StyleApplication) -> StyleApplication {
         match self.from.get() {
             None => app,
-            Some(f) if f == col => app.with("drag", "lifted"),
-            Some(_) => app.with("drag", "behind"),
+            Some(f) if f == col => app.set_axis(TableDrag::Lifted),
+            Some(_) => app.set_axis(TableDrag::Behind),
         }
     }
 

@@ -34,7 +34,7 @@ use runtime_core::animation::{AnimProp, AnimatedValue};
 use runtime_core::{signal, Element, Ref, Signal, TouchHandler, ViewHandle};
 
 use super::reorder::{slide_offset, slide_spring};
-use super::{CellPadding, ColumnId, TableColumn};
+use super::{CellPadding, ColumnId, TableColumn, TableDrag};
 
 /// One movable column's half of the gesture.
 struct DragColumn {
@@ -160,8 +160,8 @@ impl ColumnReorder {
             cell,
             Rc::new(move |app| match drag_from.get() {
                 None => app,
-                Some(f) if f == k => app.with("drag", "lifted"),
-                Some(_) => app.with("drag", "behind"),
+                Some(f) if f == k => app.set_axis(TableDrag::Lifted),
+                Some(_) => app.set_axis(TableDrag::Behind),
             }),
         );
         let Some(column) = self.columns[k].as_ref() else { return };

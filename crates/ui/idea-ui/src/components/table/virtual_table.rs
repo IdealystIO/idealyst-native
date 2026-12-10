@@ -97,7 +97,7 @@ use super::reorder::GRIP_COLUMN_WIDTH_PX;
 use super::row_press::{row_drag_touch, row_press, RowMenu};
 use super::scroller::detach_on_cleanup;
 use super::select::{select_all_line, select_row_box_live};
-use super::styles::{TableSlotStyles, TableStyles};
+use super::styles::{TableDivider, TableDrag, TableInteractive, TableRowHovered, TableSlotStyles, TableStyles};
 use super::virtual_column_reorder::VirtualColumnReorder;
 use super::virtual_reorder::VirtualReorder;
 use super::cursor::{cursor_layer, reveal_span, CellGrid, CellRef, Cursor};
@@ -1173,7 +1173,7 @@ pub(super) fn virtual_table(mut props: TableProps, rows: VirtualRows) -> Element
             .overridden(props.styles.body_cell.as_ref())
             .into_style_application()
             .with("density", density)
-            .with("divider", "off");
+            .set_axis(TableDivider::Off);
         // Shown while there are no rows, collapsed to nothing otherwise —
         // not rebuilt, since an element empty state can only be mounted
         // once and the rows can come and go (a filter, a page still loading).
@@ -1311,7 +1311,7 @@ fn head_cell(shared: &Rc<Shared>, col: usize) -> Element {
         move || {
             let app = shared.inset(col, shared.frozen_axes(col, base.clone()));
             let app = super::head_edge(app, shared.head_scrolled.get());
-            let app = if sortable { app.with("interactive", "on") } else { app };
+            let app = if sortable { app.set_axis(TableInteractive::On) } else { app };
             let app = if anchor { app.with("anchor", "on") } else { app };
             match col_reorder.as_ref() {
                 Some(r) => r.drag_arm(col, app),
@@ -1478,14 +1478,14 @@ fn body_cell(shared: &Rc<Shared>, col: usize, row: Memo<usize>) -> Element {
         move || {
             let app = shared.inset(col, shared.frozen_axes(col, base.clone()));
             let app = match tone.as_ref().map(|f| f(row.get())) {
-                Some(t) if t != RowTone::None => app.with("tone", t.as_variant_str()),
+                Some(t) if t != RowTone::None => app.set_axis(t),
                 _ => app,
             };
             let app = match lit {
                 None => app,
                 Some(lit) => {
-                    let app = if clickable { app.with("interactive", "on") } else { app };
-                    app.with("row_hovered", if lit.get() { "on" } else { "off" })
+                    let app = if clickable { app.set_axis(TableInteractive::On) } else { app };
+                    app.set_axis(TableRowHovered::from(lit.get()))
                 }
             };
             // A folded row (`VirtualRows::hidden`): its grid row has no
@@ -1514,7 +1514,7 @@ fn body_cell(shared: &Rc<Shared>, col: usize, row: Memo<usize>) -> Element {
             };
             let Some(reorder) = shared.reorder.as_ref() else { return app };
             let app = match reorder.drag_arm(row.get()) {
-                Some("lifted") => app.with("drag", "lifted").with("row_hovered", "on"),
+                Some("lifted") => app.set_axis(TableDrag::Lifted).set_axis(TableRowHovered::On),
                 Some(arm) => app.with("drag", arm),
                 None => app,
             };
@@ -1738,7 +1738,7 @@ fn preview_cell(shared: &Rc<Shared>, row: usize, col: usize, width: f32, height:
             }
         },
     };
-    let cell = shared.inset(col, cell_app(shared, false, col)).with("row_hovered", "on").with("divider", "off");
+    let cell = shared.inset(col, cell_app(shared, false, col)).set_axis(TableRowHovered::On).set_axis(TableDivider::Off);
     let seat = StyleRules {
         width: px(width),
         height: px(height),

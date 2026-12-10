@@ -83,6 +83,17 @@ the chosen variants (discrete selections) and any per-instance
 overrides (continuous values that don't fit the variant model — say,
 a user-controlled font scale).
 
+To pick an axis on a built application — a style reached through a
+hook such as `table::map_cell_style` — use the axis's typed value:
+
+```rust
+app.set_axis(TableRowHovered::On)   // any `component_styles!` axis
+app.with("tone", key)               // an open axis with no typed value
+```
+
+`set_axis` writes the same `(axis, value)` pair as `with`, but a
+renamed axis or arm fails to compile instead of matching nothing.
+
 ### Resolution
 
 ```rust

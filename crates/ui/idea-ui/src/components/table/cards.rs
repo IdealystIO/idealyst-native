@@ -60,7 +60,7 @@
 //! }
 //! ```
 
-use super::styles::{TableSlotStyles, TableSpan, TableStyles};
+use super::styles::{TableInteractive, TableSlotStyles, TableSpan, TableStyles};
 use std::collections::BTreeSet;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
@@ -647,7 +647,7 @@ fn TableCardItem(props: &TableCardItemProps) -> Element {
     let card_style = TableStyles::card()
         .overridden(styles.card.as_ref())
         .into_style_application()
-        .with("interactive", if clickable { "on" } else { "off" });
+        .set_axis(TableInteractive::from(clickable));
     let card = ui! {
         view(style = card_style) {
             view(style = title_line_style) {
@@ -744,7 +744,7 @@ fn TableCardRow(props: &TableCardRowProps) -> Element {
     let row_style = TableStyles::card_row()
         .overridden(styles.card_row.as_ref())
         .into_style_application()
-        .with("interactive", if press.is_some() { "on" } else { "off" });
+        .set_axis(TableInteractive::from(press.is_some()));
     let row = ui! {
         view(style = row_style) {
             select

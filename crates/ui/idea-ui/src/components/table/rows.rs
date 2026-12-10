@@ -11,9 +11,9 @@
 use std::fmt;
 use std::rc::Rc;
 
-use runtime_core::{Element, IdealystSchema, Reactive, Signal, TouchHandler, VariantEnum};
+use runtime_core::{Element, IdealystSchema, Reactive, Signal, TouchHandler};
 
-use super::{RowTone, TableDensity};
+use super::{RowTone, TableDensity, TableRowHovered};
 
 /// A row's identity — what a selection holds and a reorder reports.
 /// Cheap to clone; built from strings and integers.
@@ -73,12 +73,14 @@ macro_rules! row_id_from_int {
 }
 row_id_from_int!(u8, u16, u32, u64, usize, i8, i16, i32, i64, isize);
 
-/// A clickable row's wiring, shared by every cell of the row.
+/// A clickable or hover-highlighted row's wiring, shared by every cell
+/// of the row. `on_click` is `None` on a `highlight_on_hover` row: the
+/// hover tint without the cursor or the press.
 #[derive(Clone)]
 pub(super) struct RowInteraction {
     pub hovered: Signal<bool>,
     pub pressed: Signal<bool>,
-    pub on_click: Rc<dyn Fn()>,
+    pub on_click: Option<Rc<dyn Fn()>>,
 }
 
 /// What a row tells its table — see the module docs.
@@ -196,12 +198,12 @@ pub(super) fn apply_row_tone(cell: &Element, tone: &Reactive<RowTone>) {
     match tone {
         Reactive::Static(RowTone::None) => {}
         Reactive::Static(tone) => {
-            let arm = tone.as_variant_str();
-            table::map_cell_application(cell, Rc::new(move |app| app.with("tone", arm)));
+            let tone = *tone;
+            table::map_cell_application(cell, Rc::new(move |app| app.set_axis(tone)));
         }
         Reactive::Dynamic(f) => {
             let f = f.clone();
-            table::map_cell_style(cell, Rc::new(move |app| app.with("tone", f().as_variant_str())));
+            table::map_cell_style(cell, Rc::new(move |app| app.set_axis(f())));
         }
     }
 }
@@ -221,7 +223,7 @@ pub(super) fn decorate_added_cell(cell: Element, meta: &RowMeta, touch: Option<T
             table::map_cell_style(
                 &cell,
                 Rc::new(move |app| {
-                    app.with("row_hovered", if hovered.get() || pressed.get() { "on" } else { "off" })
+                    app.set_axis(TableRowHovered::from(hovered.get() || pressed.get()))
                 }),
             );
             table::set_cell_interaction(&cell, touch, Rc::new(move |entering| hovered.set(entering)));

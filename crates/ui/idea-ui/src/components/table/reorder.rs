@@ -33,7 +33,7 @@ use dnd::{Activation, DragContext, Draggable, Droppable, ScrollAxis};
 use runtime_core::animation::{AnimProp, AnimatedValue, SpringTo};
 use runtime_core::{effect, signal, Element, FillRule, IconData, Ref, Signal, TouchHandler, ViewHandle};
 
-use super::RowId;
+use super::{RowId, TableDrag, TableRowHovered};
 
 /// The grip column's width, px: the grip glyph and the compact icon
 /// padding either side.
@@ -273,8 +273,8 @@ impl Reorder {
                 cell,
                 Rc::new(move |app| match drag_from.get() {
                     None => app,
-                    Some(f) if Some(f) == ordinal => app.with("drag", "lifted").with("row_hovered", "on"),
-                    Some(_) => app.with("drag", "behind"),
+                    Some(f) if Some(f) == ordinal => app.set_axis(TableDrag::Lifted).set_axis(TableRowHovered::On),
+                    Some(_) => app.set_axis(TableDrag::Behind),
                 }),
             );
             if !offsets.is_empty() {
@@ -381,8 +381,8 @@ impl GroupReorder {
                 cell,
                 Rc::new(move |app| match drag_from.get() {
                     None => app,
-                    Some(f) if f == g => app.with("drag", "lifted").with("row_hovered", "on"),
-                    Some(_) => app.with("drag", "behind"),
+                    Some(f) if f == g => app.set_axis(TableDrag::Lifted).set_axis(TableRowHovered::On),
+                    Some(_) => app.set_axis(TableDrag::Behind),
                 }),
             );
             let cell_ref: Ref<ViewHandle> = Ref::new();
@@ -403,7 +403,7 @@ impl GroupReorder {
                 cell,
                 Rc::new(move |app| match drag_from.get() {
                     None => app,
-                    Some(_) => app.with("drag", "behind"),
+                    Some(_) => app.set_axis(TableDrag::Behind),
                 }),
             );
         });

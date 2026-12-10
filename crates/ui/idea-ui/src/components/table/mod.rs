@@ -1728,7 +1728,7 @@ pub fn Table(mut props: TableProps) -> Element {
     if props.footer_slot.is_none() {
         table::visit_last_rendered_row(&children, |row| {
             table::visit_row_cells(row, |cell| {
-                table::map_cell_application(cell, Rc::new(|app| app.with("divider", "off")));
+                table::map_cell_application(cell, Rc::new(|app| app.set_axis(TableDivider::Off)));
             });
         });
     }
@@ -2686,6 +2686,13 @@ pub struct TableRowProps {
     /// clickable row" pattern). Taps on plain content or empty cell space
     /// fall through to the row callback.
     pub on_row_click: Option<Rc<dyn Fn()>>,
+    /// Tint the row under the pointer, as a clickable row is tinted, without
+    /// making it clickable: no pointer cursor, no press. For a read-only
+    /// table whose rows are easier to follow across with a hover tint (the
+    /// plain-table twin of `VirtualRows::highlight_on_hover`). Ignored when
+    /// `on_row_click` is set, which tints already. Default `false`.
+    #[prop(static)]
+    pub highlight_on_hover: bool,
     /// Whole-row tint — `Highlight`, `Warning` or `Danger`, or an app tone
     /// styled with [`TableRestyle::row_tone`]. Reactive: a
     /// row can change tone in place. Composes with the clickable-row
@@ -2729,6 +2736,7 @@ impl Default for TableRowProps {
         Self {
             children: Vec::new(),
             on_row_click: None,
+            highlight_on_hover: false,
             tone: Reactive::Static(RowTone::None),
             bind_to: None,
             test_id: None,
@@ -2763,14 +2771,15 @@ pub fn TableRow(props: TableRowProps) -> Element {
         rows::apply_row_tone(cell, &props.tone);
     }
 
-    // A clickable row shares ONE hover flag across all its cells so
-    // hovering any cell highlights the whole row. The cells arrive here
+    // A clickable (or `highlight_on_hover`) row shares ONE hover flag
+    // across all its cells so hovering any cell highlights the whole row. The cells arrive here
     // already built (the `ui!` children block builds them before the row
     // runs), so we post-process each: layer the reactive hover background
     // + pointer cursor onto its themed style and attach the tap/hover
     // handlers. The signal is created in this row's scope, so it lives as
     // long as the cells that subscribe to it.
-    let interaction = props.on_row_click.map(|on_click| RowInteraction {
+    let on_click = props.on_row_click;
+    let interaction = (on_click.is_some() || props.highlight_on_hover).then(|| RowInteraction {
         // TWO flags, not one. A pointer backend drives both — hover on
         // enter/leave, press on down/up — and folding them into a single
         // bool means whichever fires last wins: releasing a click would
@@ -2854,9 +2863,21 @@ fn make_row_cell_interactive(
     cell: Element,
     hovered: Signal<bool>,
     pressed: Signal<bool>,
-    cb: Rc<dyn Fn()>,
+    cb: Option<Rc<dyn Fn()>>,
 ) -> Element {
     use runtime_core::{tap_with_press, TapRecognizer};
+
+    // A `highlight_on_hover` row: the shared hover tint and nothing else —
+    // no `interactive` arm (pointer cursor) and no tap, so the cell's own
+    // content keeps every press.
+    let Some(cb) = cb else {
+        table::map_cell_style(
+            &cell,
+            Rc::new(move |app: runtime_core::StyleApplication| app.set_axis(TableRowHovered::from(hovered.get()))),
+        );
+        table::set_cell_hover(&cell, Rc::new(move |entering| hovered.set(entering)));
+        return cell;
+    };
 
     // Reactive whole-row hover style: select the cell sheet's
     // `interactive`/`row_hovered` AXES instead of layering runtime
@@ -2878,17 +2899,14 @@ fn make_row_cell_interactive(
     table::map_cell_style(
         &cell,
         Rc::new(move |app: runtime_core::StyleApplication| {
-            app.with("interactive", "on")
+            app.set_axis(TableInteractive::On)
                 // The AXIS is still called `row_hovered`; what drives it
                 // is "hovered OR pressed", because a touch device has no
                 // hover and press is its equivalent. The arm name is part
                 // of the sheet's premint identity, so renaming it would
                 // churn every table's CSS class for a comment's worth of
                 // accuracy.
-                .with(
-                    "row_hovered",
-                    if hovered.get() || pressed.get() { "on" } else { "off" },
-                )
+                .set_axis(TableRowHovered::from(hovered.get() || pressed.get()))
         }),
     );
     // Press drives the tint as well as hover, because a touch device has
@@ -3217,7 +3235,7 @@ pub fn TableCell(props: TableCellProps) -> Element {
             .into_style_application()
             .with("sticky_header", "off");
         let app = select_cell_axes(app, pin_arm, align, truncate, padding);
-        if sortable { app.with("interactive", "on") } else { app }
+        if sortable { app.set_axis(TableInteractive::On) } else { app }
     } else {
         let app = TableStyles::body_cell().overridden(props.styles.body_cell.as_ref()).into_style_application();
         let app = select_cell_axes(app, pin_arm, align, truncate, padding);

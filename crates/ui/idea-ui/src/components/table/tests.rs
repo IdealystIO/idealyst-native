@@ -3855,3 +3855,34 @@ fn regression_a_framed_table_fills_from_its_own_token_under_the_row_tones() {
         assert_eq!(behind(plain()).as_deref(), Some("color-surface"));
     });
 }
+
+/// CrewForge: a read-only `ScreenTable` wanted the hover tint without
+/// clickable rows, and could only get it by picking `row_hovered` by
+/// string through `map_cell_style`. `highlight_on_hover` gives each cell
+/// the shared hover reporter and the tint, with no tap and no pointer.
+#[test]
+fn highlight_on_hover_row_tints_without_becoming_clickable() {
+    with_test_world(|| {
+        let row = TableRow(TableRowProps {
+            children: vec![body_cell("a"), body_cell("b")],
+            highlight_on_hover: true,
+            ..Default::default()
+        });
+        for cell in row_cells(row) {
+            let P::View { on_hover, on_touch, style, .. } = classify(cell) else {
+                panic!("native cell must classify as a View");
+            };
+            assert!(on_hover, "each cell reports hover into the shared row flag");
+            assert!(!on_touch, "no tap: the row is not clickable");
+            let style = style.expect("the cell keeps a style");
+            assert!(style.is_reactive(), "the tint follows the hover flag");
+            let rules = runtime_core::resolve_style(&style.application());
+            assert_ne!(rules.cursor, Some(Cursor::Pointer), "no pointer cursor");
+        }
+        let plain = TableRow(TableRowProps { children: vec![body_cell("a")], ..Default::default() });
+        for cell in row_cells(plain) {
+            let P::View { on_hover, .. } = classify(cell) else { panic!("a View") };
+            assert!(!on_hover, "a plain row reports no hover");
+        }
+    });
+}

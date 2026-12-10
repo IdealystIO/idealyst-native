@@ -4259,6 +4259,17 @@ impl StyleApplication {
         self.computed.as_ref()
     }
 
+    /// Pick a `component_styles!` axis by its typed value:
+    /// `app.set_axis(TableRowHovered::On)`. Writes the same
+    /// `(A::AXIS, value)` pair as [`with`](Self::with), but a renamed axis
+    /// or arm fails to compile instead of silently matching nothing.
+    pub fn set_axis<A: crate::component_styles::AxisKey>(self, value: A) -> Self {
+        self.with(A::AXIS, value.as_variant_str())
+    }
+
+    /// Pick an axis by name. Prefer [`set_axis`](Self::set_axis) for a
+    /// `component_styles!` axis; this is for open axes and generated
+    /// names that have no typed value (`__state_hovered`, a `tone` key).
     pub fn with(
         mut self,
         axis: impl Into<VariantAxis>,

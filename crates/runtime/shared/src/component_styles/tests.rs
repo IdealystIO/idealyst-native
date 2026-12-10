@@ -413,3 +413,17 @@ fn a_compound_only_axis_takes_the_components_declared_default() {
     let title = slot_sheet::<CardStyles>(1);
     assert_eq!(title.axis_default("tone").map(String::as_str), Some("plain"), "the declared `#[default]` reaches the slot");
 }
+
+/// Picking an axis on a built style took a string pair, so a renamed axis
+/// or arm compiled and silently matched nothing. `set_axis` takes the
+/// axis's typed value and writes the same pair `with` does.
+#[test]
+fn set_axis_picks_an_axis_by_its_typed_value() {
+    let sheet = Rc::new(card_root());
+    let typed = StyleApplication::new(sheet.clone()).set_axis(CardTone::Loud);
+    let named = StyleApplication::new(sheet.clone()).with("tone", "loud");
+    assert_eq!(typed.variants, named.variants);
+    assert_eq!(bg_of(&resolve(&sheet, typed.variants.clone())), "red", "the loud arm applies");
+    let back = typed.set_axis(CardTone::Plain);
+    assert_eq!(bg_of(&resolve(&sheet, back.variants)), "white", "a later pick replaces the earlier one");
+}
