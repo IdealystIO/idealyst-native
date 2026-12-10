@@ -10,11 +10,6 @@ publish = false
 [lib]
 crate-type = ["rlib"]
 
-[features]
-sidecar = ["dep:dev-server"]
-# Turned on by the CLI's SSR/SSG wrapper (`idealyst build --ssg`).
-ssr = []
-
 [dependencies]
 idealyst = { workspace = true }
 # Highlighted code samples: one colored-runs node per block.
@@ -23,7 +18,6 @@ codeblock = { workspace = true }
 clipboard = { workspace = true }
 # The copy and check glyphs on that button.
 icons-lucide = { workspace = true }
-dev-server = { workspace = true, optional = true }
 
 [dev-dependencies]
 # Compiles the Server tab's code sample (src/pages/server_sample.rs).
