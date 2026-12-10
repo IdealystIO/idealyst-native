@@ -20,13 +20,13 @@ pub fn page() -> Element {
                 cmd = "cargo build --release --bin server --features server",
             )
             ServerFunctions()
-            Topics(title = "Extractors and typed errors", intro = ASK_INTRO, items = ASK, panel = true)
-            Topics(title = "Middleware, guards, rate limits and sessions", intro = RULES_INTRO, items = RULES, panel = false)
-            Topics(title = "Credentials, batching, cancelling, mocks and versions", intro = "", items = CLIENT, panel = true)
-            Topics(title = "WebSockets and server-sent events", intro = STREAMS_INTRO, items = STREAMS, panel = false)
-            Topics(title = "Running the server under idealyst dev", intro = "", items = DEV, panel = true)
-            Topics(title = "Jobs, pubsub, email, push and cache", intro = "", items = SDKS, panel = false)
-            NotYet(title = "Not yet supported on the server", items = GAPS, panel = true)
+            Topics(title = "Extractors", intro = ASK_INTRO, items = ASK, panel = true)
+            Topics(title = "Policy", intro = RULES_INTRO, items = RULES, panel = false)
+            Topics(title = "Client", intro = "", items = CLIENT, panel = true)
+            Topics(title = "Streaming", intro = STREAMS_INTRO, items = STREAMS, panel = false)
+            Topics(title = "Development", intro = "", items = DEV, panel = true)
+            Topics(title = "Server SDKs", intro = "", items = SDKS, panel = false)
+            NotYet(title = "Limitations", items = GAPS, panel = true)
         }
     }
 }
@@ -71,7 +71,7 @@ fn ServerFunctions() -> Element {
                      stops compiling, on every platform."
                 }
                 CodeSample(source = SERVER_SAMPLE)
-                text(style = H3()) { "Hosting: your own server or AWS Lambda" }
+                text(style = H3()) { "Hosting" }
                 view(style = TopicList()) {
                     for h in HOSTS.iter() {
                         view(style = TopicRow()) {

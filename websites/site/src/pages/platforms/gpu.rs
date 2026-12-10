@@ -83,10 +83,10 @@ pub fn page() -> Element {
                         views. It is newer than the native backends and still rough in places.",
                 cmd = "idealyst dev --gpu",
             )
-            Topics(title = "Drawing, text and the renderer's layers", intro = "", items = HOW, panel = true)
-            Topics(title = "Mac, iPhone, Android and embedded previews", intro = "", items = WHERE, panel = false)
-            Topics(title = "Headless screenshots, the Robot and rebuilds", intro = "", items = USES, panel = true)
-            NotYet(title = "Not yet supported on the GPU renderer", items = GAPS, panel = false)
+            Topics(title = "Architecture", intro = "", items = HOW, panel = true)
+            Topics(title = "Targets", intro = "", items = WHERE, panel = false)
+            Topics(title = "Development", intro = "", items = USES, panel = true)
+            NotYet(title = "Limitations", items = GAPS, panel = false)
         }
     }
 }

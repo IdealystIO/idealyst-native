@@ -26,10 +26,10 @@ pub fn page() -> Element {
             )
             WebDelivery()
             CodeSplitting()
-            Topics(title = "Premint, page metadata, service worker and server functions", intro = "", items = WEB_EXTRAS, panel = false)
-            Topics(title = "URLs, accessibility, fonts, phones and caching", intro = "", items = BROWSER, panel = true)
-            Topics(title = "Hot reload and browser tests", intro = "", items = DEV, panel = false)
-            NotYet(title = "Not yet supported on the web", items = GAPS, panel = true)
+            Topics(title = "Build features", intro = "", items = WEB_EXTRAS, panel = false)
+            Topics(title = "Browser integration", intro = "", items = BROWSER, panel = true)
+            Topics(title = "Development", intro = "", items = DEV, panel = false)
+            NotYet(title = "Limitations", items = GAPS, panel = true)
         }
     }
 }
@@ -152,7 +152,7 @@ fn WebDelivery() -> Element {
     ui! {
         view(style = Section()) {
             view(style = Inner()) {
-                text(style = H2()) { "Four ways to deliver the web app" }
+                text(style = H2()) { "Delivery modes" }
                 text(style = Body()) {
                     "The same app can reach the browser as a client app, rendered on a server \
                      per request, or exported as static pages at build time. Pick a mode to see \

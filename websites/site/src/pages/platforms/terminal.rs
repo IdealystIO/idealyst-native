@@ -67,14 +67,14 @@ pub fn page() -> Element {
                 cmd = "idealyst run terminal",
             )
             PipelineSteps(
-                title = "From the tree to the terminal",
+                title = "Rendering",
                 intro = "Built for the machine you're on. Only the cells that change are sent \
                          to the terminal.",
                 steps = PIPELINE,
             )
-            Topics(title = "Character grid, styles, mouse and keys", intro = "", items = HOW, panel = true)
-            Topics(title = "Hot reload, logs and grid tests", intro = "", items = DEV, panel = false)
-            NotYet(title = "Not yet supported in the terminal", items = GAPS, panel = true)
+            Topics(title = "Capabilities", intro = "", items = HOW, panel = true)
+            Topics(title = "Development", intro = "", items = DEV, panel = false)
+            NotYet(title = "Limitations", items = GAPS, panel = true)
         }
     }
 }

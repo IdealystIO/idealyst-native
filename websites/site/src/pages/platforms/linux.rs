@@ -88,20 +88,20 @@ pub fn page() -> Element {
                 cmd = "idealyst build --linux",
             )
             PipelineSteps(
-                title = "How the binary is built",
+                title = "Build",
                 intro = "There is no cross-compiling: build on a Linux machine or in a container.",
                 steps = PIPELINE,
             )
             Topics(title = "Requirements", intro = "", items = BUILD, panel = true)
             ViewMap(
-                title = "Each primitive as a GTK widget",
+                title = "Native views",
                 intro = "The framework computes layout and sets each widget's size and position.",
                 rows = VIEWS,
                 panel = false,
             )
-            Topics(title = "X11, Wayland and desktop integration", intro = "", items = HANDLED, panel = true)
-            Topics(title = "Rebuilds and Robot screenshots", intro = "", items = DEV, panel = false)
-            NotYet(title = "Not yet supported on Linux", items = GAPS, panel = true)
+            Topics(title = "Desktop integration", intro = "", items = HANDLED, panel = true)
+            Topics(title = "Development", intro = "", items = DEV, panel = false)
+            NotYet(title = "Limitations", items = GAPS, panel = true)
         }
     }
 }

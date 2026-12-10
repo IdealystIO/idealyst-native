@@ -118,23 +118,23 @@ pub fn page() -> Element {
                 cmd = "idealyst build --android --release",
             )
             PipelineSteps(
-                title = "How the APK is built",
+                title = "Build",
                 intro = "No Gradle and no Android Studio project. The CLI runs the Android SDK \
                          tools itself, and a generated Java activity loads your library.",
                 steps = PIPELINE,
             )
-            Topics(title = "Settings in Cargo.toml, and signing", intro = "", items = BUILD, panel = true)
+            Topics(title = "Configuration", intro = "", items = BUILD, panel = true)
             ViewMap(
-                title = "Each primitive as an Android view",
+                title = "Native views",
                 intro = "The framework computes layout itself and positions each view.",
                 rows = VIEWS,
                 panel = false,
             )
-            Topics(title = "Back button, insets, keyboard and TalkBack", intro = "", items = HANDLED, panel = true)
-            Topics(title = "Kiosk mode, device owner and background work", intro = "", items = ANDROID_ONLY, panel = false)
-            Commands(title = "CLI commands for Android", items = COMMANDS, panel = true)
-            Topics(title = "Driving the app with the Robot", intro = "", items = ROBOT, panel = false)
-            NotYet(title = "Not yet supported on Android", items = GAPS, panel = true)
+            Topics(title = "Platform behavior", intro = "", items = HANDLED, panel = true)
+            Topics(title = "Kiosk mode", intro = "", items = ANDROID_ONLY, panel = false)
+            Commands(title = "Commands", items = COMMANDS, panel = true)
+            Topics(title = "Testing", intro = "", items = ROBOT, panel = false)
+            NotYet(title = "Limitations", items = GAPS, panel = true)
         }
     }
 }

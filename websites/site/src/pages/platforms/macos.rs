@@ -95,22 +95,22 @@ pub fn page() -> Element {
                 cmd = "idealyst publish macos --notarize",
             )
             PipelineSteps(
-                title = "How the .app is built",
+                title = "Build",
                 intro = "No Xcode at any step. cargo builds a plain binary and the CLI wraps it \
                          in a .app with its Info.plist, icon and any bundles your SDKs ship.",
                 steps = PIPELINE,
             )
-            Topics(title = "Supported Macs", intro = "", items = BUILD, panel = true)
+            Topics(title = "Compatibility", intro = "", items = BUILD, panel = true)
             ViewMap(
-                title = "Each primitive as an AppKit view",
+                title = "Native views",
                 intro = "The framework computes layout itself and sets each view's frame.",
                 rows = VIEWS,
                 panel = false,
             )
-            Topics(title = "Window, menus, toolbar and input", intro = "", items = DESKTOP, panel = true)
-            Commands(title = "Publishing to the App Store or as a .dmg", items = SHIP, panel = false)
-            Topics(title = "Hot patching and the Robot", intro = "", items = DEV, panel = true)
-            NotYet(title = "Not yet supported on macOS", items = GAPS, panel = false)
+            Topics(title = "Desktop integration", intro = "", items = DESKTOP, panel = true)
+            Commands(title = "Publishing", items = SHIP, panel = false)
+            Topics(title = "Development", intro = "", items = DEV, panel = true)
+            NotYet(title = "Limitations", items = GAPS, panel = false)
         }
     }
 }

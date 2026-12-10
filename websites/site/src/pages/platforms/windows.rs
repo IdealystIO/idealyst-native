@@ -86,23 +86,23 @@ pub fn page() -> Element {
                 cmd = "idealyst build --windows --arch arm64",
             )
             PipelineSteps(
-                title = "How the .exe is built",
+                title = "Build",
                 intro = "Build it from a Mac: the CLI cross-compiles with MinGW, so you don't \
                          need a Windows machine. On Windows, it builds natively.",
                 steps = PIPELINE,
             )
-            Topics(title = "The .exe and its architectures", intro = "", items = BUILD, panel = true)
+            Topics(title = "Output", intro = "", items = BUILD, panel = true)
             ViewMap(
-                title = "Native controls and drawn views",
+                title = "Native controls",
                 intro = "Six primitives are Win32 controls. Views, text, images and icons are \
                          drawn into the window.",
                 rows = VIEWS,
                 panel = false,
             )
-            Topics(title = "GDI+ and Direct2D", intro = "", items = RENDER, panel = true)
-            Topics(title = "DPI, input, dark mode and menus", intro = "", items = HANDLED, panel = false)
-            Commands(title = "Running it from a Mac, under Wine or over SSH", items = COMMANDS, panel = true)
-            NotYet(title = "Not yet supported on Windows", items = GAPS, panel = false)
+            Topics(title = "Renderers", intro = "", items = RENDER, panel = true)
+            Topics(title = "Platform behavior", intro = "", items = HANDLED, panel = false)
+            Commands(title = "Testing", items = COMMANDS, panel = true)
+            NotYet(title = "Limitations", items = GAPS, panel = false)
         }
     }
 }

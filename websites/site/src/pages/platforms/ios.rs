@@ -90,23 +90,23 @@ pub fn page() -> Element {
                 cmd = "idealyst publish ios --upload",
             )
             PipelineSteps(
-                title = "How the .app is built",
+                title = "Build",
                 intro = "For the Simulator there is no Xcode project: the CLI compiles a small \
                          Swift shell around your library and assembles the .app itself. For a \
                          phone or the App Store, it writes the project xcodebuild needs.",
                 steps = PIPELINE,
             )
-            Topics(title = "Signing, permissions and devices", intro = "", items = BUILD, panel = true)
+            Topics(title = "Signing", intro = "", items = BUILD, panel = true)
             ViewMap(
-                title = "Each primitive as a UIKit view",
+                title = "Native views",
                 intro = "The framework computes layout itself and sets each view's frame.",
                 rows = VIEWS,
                 panel = false,
             )
-            Topics(title = "Safe areas, keyboard, VoiceOver and links", intro = "", items = HANDLED, panel = true)
-            Commands(title = "CLI commands for iOS", items = COMMANDS, panel = false)
-            Topics(title = "Updates between releases, and the Robot", intro = "", items = AFTER, panel = true)
-            NotYet(title = "Not yet supported on iOS", items = GAPS, panel = false)
+            Topics(title = "Platform behavior", intro = "", items = HANDLED, panel = true)
+            Commands(title = "Commands", items = COMMANDS, panel = false)
+            Topics(title = "Updates & testing", intro = "", items = AFTER, panel = true)
+            NotYet(title = "Limitations", items = GAPS, panel = false)
         }
     }
 }
