@@ -114,6 +114,12 @@ where
         )
     };
     window.setTitle(&NSString::from_str(&opts.title));
+    // Chrome SDKs reach the window through this. `window` lives until the
+    // process exits (`nsapp.run()` never returns), so the borrowed pointer
+    // stays valid for as long as it is installed.
+    runtime_shared::backend::install_main_window(Some(runtime_shared::backend::NativeWindow::AppKit(
+        std::ptr::NonNull::from(&*window).cast(),
+    )));
 
     // ── Content view handoff — the root-attachment mechanism ──────────
     // Backend-created FlippedView as contentView + explicit pre-realize

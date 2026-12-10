@@ -75,6 +75,10 @@ pub use crate::host::{
     install_fullscreen_setter, install_url_in_place_opener, install_url_opener,
 };
 
+/// Hosts record the window they make, for chrome SDKs to reach (see
+/// [`crate::host::main_window`]).
+pub use crate::host::{install_main_window, NativeWindow};
+
 /// The live half of `color_scheme()`: call from the platform's appearance
 /// callback with the new preference, then schedule the backend's flush.
 /// The boot value still comes from `AppEnvOps::color_scheme` through

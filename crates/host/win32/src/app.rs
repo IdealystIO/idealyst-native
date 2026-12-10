@@ -198,6 +198,11 @@ where
 
     register_host_class(hinstance)?;
     let hwnd = create_host_window(hinstance, &opts)?;
+    // Chrome SDKs (`app-icon`, `menu`) reach the window through this.
+    // Cleared in `WM_DESTROY`.
+    runtime_shared::backend::install_main_window(Some(runtime_shared::backend::NativeWindow::Win32(
+        hwnd.0 as isize,
+    )));
 
     // Build the backend rooted at the window and share it behind an
     // Rc<RefCell<>> — the WndProc, the scheduler drains, and the reactive
@@ -870,6 +875,7 @@ unsafe extern "system" fn wnd_proc(
             if let Some(state) = host_state(hwnd) {
                 state.pointer.shutdown();
             }
+            runtime_shared::backend::install_main_window(None);
             // The window is going away — end the process here rather
             // than unwinding the message loop and dropping the reactive
             // tree. Disposing an app that owns `AnimatedValue`s tears

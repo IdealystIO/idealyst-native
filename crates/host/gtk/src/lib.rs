@@ -207,6 +207,13 @@ where
             height: h as f32,
         });
 
+        // Chrome SDKs (`app-icon`, `menu`) reach the window through this.
+        // GTK keeps an open `ApplicationWindow` alive, and closing the
+        // last window ends the app.
+        runtime_shared::backend::install_main_window(
+            std::ptr::NonNull::new(window.upcast_ref::<gtk4::Window>().as_ptr().cast())
+                .map(runtime_shared::backend::NativeWindow::Gtk),
+        );
         let backend = LinuxBackend::new(window.clone().upcast());
         let backend_rc = Rc::new(RefCell::new(backend));
         // Give the backend a weak handle to itself so node handles

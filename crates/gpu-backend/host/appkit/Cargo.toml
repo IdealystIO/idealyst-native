@@ -45,6 +45,9 @@ runtime-scene = { workspace = true }
 # `async-driver` feature note in `backend-macos/Cargo.toml`.
 backend-macos = { workspace = true, features = ["async-driver"] }
 backend-apple-core = { workspace = true }
+# `install_main_window`: chrome SDKs (`app-icon`, `menu`) reach the window
+# through it.
+runtime-shared = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Parent/launcher liveness probe (`kill(pid, 0)`) for the dev-mode

@@ -633,6 +633,49 @@ pub fn install_fullscreen_setter(setter: Option<Rc<dyn Fn(bool)>>) {
 }
 
 // ---------------------------------------------------------------------------
+// The main window
+// ---------------------------------------------------------------------------
+
+/// The toolkit object behind the app's main window, for SDKs that change
+/// window chrome (the icon, the taskbar badge, the title, the menu bar).
+///
+/// Raw pointers rather than typed objects: this crate takes no objc2,
+/// `windows` or gtk dependency, and an SDK need not match a host's crate
+/// versions to use the window. The SDK's platform leg wraps the pointer
+/// itself (`Retained::retain`, `HWND(p)`, `from_glib_none`). The pointer is
+/// borrowed: the host keeps the window alive for as long as it is installed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeWindow {
+    /// An `NSWindow *` (the AppKit host, and host-winit on macOS).
+    AppKit(std::ptr::NonNull<std::ffi::c_void>),
+    /// An `HWND` (the Win32 host).
+    Win32(isize),
+    /// A `GtkWindow *` (the GTK host).
+    Gtk(std::ptr::NonNull<std::ffi::c_void>),
+}
+
+runtime_tls::thread_local! {
+    static MAIN_WINDOW: std::cell::Cell<Option<NativeWindow>> = const { std::cell::Cell::new(None) };
+}
+
+/// The app's main window, on the UI thread of a host that has one: `None`
+/// before the host has made it, after it is gone, on a host without
+/// windows (web, phones, terminal), and on any other thread.
+pub fn main_window() -> Option<NativeWindow> {
+    MAIN_WINDOW.with(std::cell::Cell::get)
+}
+
+/// Record the app's main window, or clear it with `None` before the window
+/// is released. Call on the UI thread, before the app mounts, so the root
+/// component already finds it.
+///
+/// Part of the **backend-author surface** — see [`crate::backend`]. Hosts
+/// call it (they make the window); backends don't.
+pub fn install_main_window(window: Option<NativeWindow>) {
+    MAIN_WINDOW.with(|cell| cell.set(window));
+}
+
+// ---------------------------------------------------------------------------
 // Accessibility announcements
 // ---------------------------------------------------------------------------
 
@@ -1029,5 +1072,22 @@ mod tests {
     fn announce_without_announcer_is_noop() {
         install_announcer(None);
         announce("nobody is listening", crate::accessibility::LiveRegionPriority::Polite);
+    }
+
+    /// The main window is per UI thread: installed, read back, cleared, and
+    /// never seen from another thread (a worker must not touch a window).
+    #[test]
+    fn the_main_window_is_installed_read_and_cleared_on_its_own_thread() {
+        install_main_window(None);
+        assert_eq!(main_window(), None, "no host has made a window");
+        let win = NativeWindow::Win32(0x1234);
+        install_main_window(Some(win));
+        assert_eq!(main_window(), Some(win));
+        assert!(
+            std::thread::spawn(|| main_window().is_none()).join().unwrap(),
+            "another thread sees no window"
+        );
+        install_main_window(None);
+        assert_eq!(main_window(), None, "cleared before the window is released");
     }
 }
