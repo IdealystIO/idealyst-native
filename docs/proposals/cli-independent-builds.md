@@ -1,8 +1,10 @@
 # Proposal: building idealyst apps without the CLI
 
 > **Status:** approved on 2026-12-10 (LumiTask #2865). Nicho answered
-> every question that day (recorded under "Decisions"); the slices are
-> ready to start. Nothing is built.
+> every question that day (recorded under "Decisions"). Slices 1 (desktop
+> facade shells) and 4 (premint published) are built; 2, 3 and 5–7 are
+> not. The per-target notes below describe the code as audited, before
+> those two slices.
 
 Nicho, 2026-12-10: "to some extent I want to be able to build idealyst
 apps without 100% needing the CLI". This document maps, for each target,
@@ -433,12 +435,12 @@ the CLI keeps only what is dev-only. Nicho chose this shape (decision 1).
 Filed or fixed separately; none of them waits on this proposal.
 
 - **`--premint` panics on a registry-pinned app** (`premint-dump` is
-  `publish = false`). Filed in Internal Bugs (#2864).
+  `publish = false`). Filed in Internal Bugs (#2864); fixed in slice 4.
 - `crates/idealyst/Cargo.toml` says `boot::run` rejects two selected
-  shells with `compile_error!`; no such arm exists. Slice 1 adds it
-  before adding three more shell features.
+  shells with `compile_error!`; no such arm exists. Added in slice 1.
 - `crates/idealyst/src/lib.rs` says "`cargo build` produces the artifact
-  for every platform"; true only for web and terminal today.
+  for every platform"; true only for web and terminal today. Corrected
+  in slice 1.
 - The Android views wrapper mounts `<lib>::scene_app`; iOS and both GPU
   wrappers mount `<lib>::app`. One name.
 - `build-android`'s module docs say APK assembly is still to do;
@@ -455,7 +457,7 @@ Filed or fixed separately; none of them waits on this proposal.
 Each slice lands with its regression test, its docs, and the CLI moved
 onto the same code path.
 
-1. **Facade shells for the desktop.** `boot::{appkit, winit, gtk, win32}`
+1. **Facade shells for the desktop.** *(Built.)* `boot::{appkit, winit, gtk, win32}`
    behind `appkit` / `gpu` / `gtk` / `win32` features, lifted from the
    wrapper templates; the missing two-shell `compile_error!`; the Apple
    `<cwd>/assets` fallback; one terminal `cell_size` default.
@@ -474,7 +476,9 @@ onto the same code path.
    `.wasm`, the binary, the `runner` recipe. **Proof:** an example built
    with `cargo build` + the tool and loaded in the headless browser,
    asserting the app mounted.
-4. **Premint published.** `premint-dump` published, `premint_dump::run`,
+4. **Premint published.** *(Built, except the tool's `premint` step,
+   which lands with the packaging tool in slice 3 on top of
+   `premint_dump::run`.)* `premint-dump` published, `premint_dump::run`,
    the tool's `premint` step. Fixes the registry bug. **Proof:** a
    registry-mode premint build in the release checks.
 5. **macOS and Windows packaging steps.** The `run-macos` assembly and

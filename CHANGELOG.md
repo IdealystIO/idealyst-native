@@ -1837,6 +1837,28 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Desktop shells on the `idealyst` facade: `cargo run` without the CLI** (`idealyst` minor,
+  `idealyst-macros` patch, `backend-apple-core` minor; #2865 slice 1). `idealyst::boot` gains
+  `appkit`, `winit`, `gtk` and `win32`, selected by the facade's new `appkit` / `gpu` (macOS),
+  `gtk` (Linux) and `win32` (Windows) features beside `terminal`. A shell counts only on the OS it
+  runs on, so one manifest can select a shell per OS with `[target.'cfg(target_os = …)']`
+  dependency blocks; `src/main.rs` stays `idealyst::entry!(my_app)`. Each opens a 1024×768 window
+  titled with the manifest's app name (the Win32 shell also sets the app identity toasts need).
+  Two shells active on one target now fail with a `compile_error!` naming the cause (the facade's
+  manifest claimed this check before it existed). The CLI's generated macOS (AppKit and `--gpu`),
+  Linux, Windows and terminal wrappers boot through the same functions, keeping only their dev
+  wiring. On macOS an `asset!` file is read from the `.app` bundle, then from `<exe dir>/assets`
+  and `<cwd>/assets` (`image_load_policy::asset_candidates`), the order Linux, Windows and the GPU
+  renderer already used, so an unbundled `cargo run` shows its images. `examples/desktop-shells`
+  runs every shell this way. See `docs/registration.md`.
+
+- **`premint-dump` is published, with the whole dump as `premint_dump::run`** (`premint-dump`
+  1.0.0, first release; #2865 slice 4). `run(register, app, out)` mounts the app at every literal
+  route on `host-mock`, resolves lazy boundaries, writes the preminted CSS and exits;
+  `crawl(register, app)` returns the CSS and the route counts instead. The CLI's generated dump
+  crate is now that one call, and an app can premint without the CLI from its own
+  `src/bin/premint-dump.rs` (`docs/styling.md`, "Preminted styles").
+
 - **Text editing and selection in GPU text fields** (`render-wgpu` minor, `render-api` minor,
   `render-text` minor, `host-winit` minor, `ios-sim` / `android-sim` patch; #2861 phases 1 and
   2). A `text_input` or `text_area` on the GPU host had its caret pinned to the end and took only
@@ -4993,6 +5015,20 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   nested expressions stay rust-analyzer's.
 
 ### Fixed
+
+- **`--premint` works for an app that takes the framework from the registry** (`premint-dump`
+  1.0.0, `build-web` patch, `build-ios` minor, CLI patch; #2864). `premint-dump` was unpublished,
+  so generating the dump crate for any app outside this repository panicked ("is not a published
+  framework crate"). The dump also aborted after writing its CSS on macOS, where `exit()` runs
+  the exiting thread's thread-local destructors and the crawl's leaked trees panic in them, so
+  the CLI saw a failed dump; the crawl now runs on a thread that never exits. `build_ios` gains
+  `FrameworkVersions::from_workspace_manifest`, the CLI's published-crate table, now shared.
+
+- **One terminal `cell_size` default** (`idealyst-macros` patch, `build-terminal` patch). Absent
+  from the manifest, `cell_size` is 8×16 px when `targets` names any platform besides `terminal`
+  and 1px = 1 cell otherwise, in both `idealyst::entry!` and `idealyst dev --terminal`. `entry!`
+  ignored `targets`, and the CLI ignored the manifest's own `cell_size`, so the same app laid
+  out differently depending on which built it.
 
 - **Scrolling a long list on the GPU host shapes each new text once** (`render-wgpu` minor; #2830).
   Profiled with the new `scroll_profile` example (a `flat_list` of 400 markdown rows, scrolled
