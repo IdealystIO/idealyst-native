@@ -1960,9 +1960,6 @@ fn walk<'a>(
                     clip: ([clip.0, clip.1, clip.2, clip.3], clip_radii),
                 });
             }
-            NodeKind::Graphics { .. } => {
-                // Same shape as Image: just record. The
-                // renderer's pre-pass ensures the offscreen
             NodeKind::NativeView { .. } => {
                 // Paints nothing: the platform view sits over the
                 // surface. Record where it landed for placement after
@@ -1971,6 +1968,9 @@ fn walk<'a>(
                     backend.native_views.borrow_mut().sight(data.layout, (x, y, w, h), clip);
                 }
             }
+            NodeKind::Graphics { .. } => {
+                // Same shape as Image: just record. The
+                // renderer's pre-pass ensures the offscreen
                 // texture, invokes the user's drawer to encode
                 // their commands into it, and the main pass
                 // composites the resulting texture via the

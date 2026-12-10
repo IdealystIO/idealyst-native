@@ -570,11 +570,6 @@ pub enum NodeKind {
         /// remounts the node (each remount gets its own zero).
         created_at: crate::time::Instant,
     },
-    /// Renders a "not supported in this simulator" panel for
-    /// primitives we don't implement (Graphics).
-    /// Keeps an app that uses them visibly intact instead of
-    /// rendering a 0×0 invisible node.
-    Unsupported {
     /// A platform view (a web view) an SDK placed over the GPU surface
     /// through [`render_api::native_view`]. Paints nothing itself: the
     /// walk records where it lands and the renderer places the view
@@ -582,6 +577,11 @@ pub enum NodeKind {
     NativeView {
         view: Rc<dyn render_api::native_view::NativeView>,
     },
+    /// Renders a "not supported in this simulator" panel for
+    /// primitives we don't implement (Graphics).
+    /// Keeps an app that uses them visibly intact instead of
+    /// rendering a 0×0 invisible node.
+    Unsupported {
         label: &'static str,
     },
 }
@@ -685,12 +685,12 @@ impl std::fmt::Debug for NodeKind {
                     "unset"
                 },
             ),
+            NodeKind::NativeView { .. } => write!(f, "NativeView"),
             NodeKind::Unsupported { label } => write!(f, "Unsupported({label})"),
         }
     }
 }
 
-            NodeKind::NativeView { .. } => write!(f, "NativeView"),
 impl std::fmt::Debug for NodeData {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("NodeData")
