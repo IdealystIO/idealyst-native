@@ -19,7 +19,7 @@ use std::rc::Rc;
 
 use runtime_core::{
     component, component_styles, ui, AlignItems, ChildList, Color, Cursor, Element, FlexDirection,
-    IdealystSchema, IntoElement, Reactive, TextAlign,
+    IdealystSchema, IntoElement, Reactive, SlotRestyle, StateBits, StyleRules, TextAlign,
 };
 
 use crate::components::divider::DividerStyles;
@@ -105,6 +105,7 @@ component_styles! {
     /// The styled sections of [`ListItem`].
     pub ListItem<IdeaThemeRef> {
         slot root {
+            extend(interactive_wash)
             base(t) {
                 flex_direction: FlexDirection::Row,
                 align_items: AlignItems::Center,
@@ -130,9 +131,8 @@ component_styles! {
                 off(_t) {}
                 on(_t) { cursor: Cursor::Pointer }
             }
-            state hovered(t) { background: t.color.surface_alt() }
-            // Focus mirrors hover (row wash) — replaces the native macOS ring.
-            state focused(t) { background: t.color.surface_alt() }
+            // The hover and focus wash live in `interactive_wash`: only a
+            // row with an `on_press` shows them.
             transitions { background: 120ms EaseOut }
         }
         /// The row's label. Its own ink and type: native text takes none
@@ -143,6 +143,20 @@ component_styles! {
                 font_size: t.typography.body_size(),
             }
         }
+    }
+}
+
+/// The row wash on hover and on focus, for a pressable row only: a plain
+/// row is a `view`, and a hover state on it would wash a row that does
+/// nothing when clicked. Compounds on `interactive: on` rather than
+/// `state` blocks, which would apply to every row. Focus mirrors hover,
+/// replacing the native macOS ring.
+fn interactive_wash(s: &mut SlotRestyle<'_, ListItemStyles>) {
+    for state in [StateBits::HOVERED, StateBits::FOCUSED] {
+        s.compound((ListItemInteractive::On, state), |t| StyleRules {
+            background: Some(t.color.surface_alt()),
+            ..Default::default()
+        });
     }
 }
 
@@ -272,6 +286,43 @@ mod tests {
                 _ => panic!("a row with on_press builds a pressable"),
             };
             assert_eq!(style.resolve().cursor, Some(Cursor::Pointer));
+        });
+    }
+
+    /// The row's resolved style with `state` on.
+    fn with_state(el: Element, state: &str) -> runtime_core::StyleRules {
+        let style = match classify(el) {
+            P::Pressable { style, .. } | P::View { style, .. } => style.expect("row carries a style"),
+            _ => panic!("a row builds a pressable or a view"),
+        };
+        let app = match style {
+            crate::test_support::TStyle::App(app) => app,
+            crate::test_support::TStyle::AppFn(f) => f(),
+            _ => panic!("the row is styled by its sheet"),
+        };
+        (*runtime_core::resolve_style(&app.with(format!("__state_{state}"), "on"))).clone()
+    }
+
+    fn row(pressable: bool) -> Element {
+        ListItem(ListItemProps {
+            label: Reactive::Static("Row".to_string()),
+            on_press: pressable.then(|| std::rc::Rc::new(|| {}) as std::rc::Rc<dyn Fn()>),
+            ..Default::default()
+        })
+    }
+
+    /// Regression (CrewForge, idealyst #477): a row with no `on_press`
+    /// washed on hover and on focus like a clickable one, so a static row
+    /// looked pressable. Only a pressable row shows the wash.
+    #[test]
+    fn regression_list_item_without_on_press_has_no_hover_wash() {
+        with_test_world(|| {
+            install();
+            let rest = with_state(row(false), "none").background;
+            for state in ["hovered", "focused"] {
+                assert_eq!(with_state(row(false), state).background, rest, "a plain row ignores {state}");
+                assert_ne!(with_state(row(true), state).background, rest, "a pressable row washes on {state}");
+            }
         });
     }
 
