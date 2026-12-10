@@ -74,3 +74,13 @@ pub fn register_scene_extensions<H: idealyst::scene::Host>(
 /// The runtime-server sidecar's twin of [`register_scene_extensions`].
 #[cfg(feature = "sidecar")]
 pub fn register_scene_extensions_recorder(_registry: &mut dev_server::newcore::SceneRegistry) {}
+
+/// The SSR and SSG wrapper's registration seam (`idealyst build --ssr` /
+/// `--ssg`). Generic over the host, like [`register_scene_extensions`],
+/// so the site needs no direct `backend-ssr` dependency.
+#[cfg(feature = "ssr")]
+pub fn register_ssr_scene_handlers<H: idealyst::scene::Host>(
+    registry: &mut idealyst::scene::Registry<H>,
+) {
+    register_scene_extensions(registry);
+}
