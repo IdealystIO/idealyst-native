@@ -212,7 +212,7 @@ fn regression_a_wasm_patch_reads_the_running_modules_statics() {
     assert!(status.success(), "the base build failed (is the wasm32-unknown-unknown target installed?)");
     let captures = dir.join("captures");
     std::fs::create_dir_all(&captures).unwrap();
-    let capture = CapturedInvocation { rustc, args, cwd: dir.display().to_string(), env: Vec::new() };
+    let capture = CapturedInvocation { rustc, args, cwd: dir.display().to_string(), env: Vec::new(), env_deps: Vec::new() };
     std::fs::write(captures.join("probe.cdylib.json"), serde_json::to_vec(&capture).unwrap()).unwrap();
 
     // ── 2. Prepare and index the base, as an own-mode dev build does ──

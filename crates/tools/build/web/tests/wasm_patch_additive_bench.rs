@@ -219,6 +219,7 @@ fn bench_an_additive_save_against_the_rebuild_it_replaces() {
                 .into_iter()
                 .filter_map(|kv| kv.split_once('=').map(|(k, v)| (k.to_string(), v.to_string())))
                 .collect(),
+            env_deps: Vec::new(),
         };
         std::fs::write(captures.join(format!("{name}.{kind}.json")), serde_json::to_string(&capture).unwrap())
             .unwrap();

@@ -734,6 +734,7 @@ mod tests {
                 ],
                 cwd: tmp.path().display().to_string(),
                 env: vec![("PATH".into(), std::env::var("PATH").unwrap_or_default())],
+                env_deps: Vec::new(),
             },
         };
         let exe = std::env::current_exe().unwrap();
@@ -768,6 +769,7 @@ mod tests {
                 args: vec!["--crate-name".into(), "app".into(), "--out-dir".into(), tmp.path().join("deps").display().to_string()],
                 cwd: tmp.path().display().to_string(),
                 env: vec![("PATH".into(), std::env::var("PATH").unwrap_or_default())],
+                env_deps: Vec::new(),
             },
         };
         let exe = std::env::current_exe().unwrap();

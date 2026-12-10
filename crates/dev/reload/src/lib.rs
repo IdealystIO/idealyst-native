@@ -1244,6 +1244,13 @@ fn try_resume(
     if let Some(why) = resume::refusal(&state, &now) {
         return refuse(why);
     }
+    // The base's own record of the variables its crates read at compile
+    // time (`option_env!`): another value now makes it another program,
+    // and resuming it would serve, and hot-patch, the old one.
+    let captures = build_web::captures_dir(&web_target_dir(dir, opts));
+    if let Some(name) = build_web::hotpatch_build::moved_env_dep(&captures, |k| std::env::var(k).ok()) {
+        return refuse(format!("`{name}`, which the app reads at compile time, changed since the base was built"));
+    }
     let mut artifact = match build_web::restage(dir, to_build_web_options(opts)) {
         Ok(a) => a,
         Err(e) => return refuse(format!("{e:#}")),

@@ -32,6 +32,41 @@ pub struct CapturedInvocation {
     pub args: Vec<String>,
     pub cwd: String,
     pub env: Vec<(String, String)>,
+    /// The variables the crate reads at compile time (`env!`,
+    /// `option_env!`), from rustc's dep-info; those that were set are in
+    /// `env`. Defaulted: a capture written before they were recorded has
+    /// none.
+    #[serde(default)]
+    pub env_deps: Vec<String>,
+}
+
+/// The first variable a crate in `captures_dir` reads at compile time
+/// whose value now (`lookup`) differs from the one its captured build ran
+/// with, as `NAME`. A base built with other values is not this
+/// environment's program: its hot patches replay the captured values, so
+/// resuming it would keep the old ones until a full build.
+pub fn moved_env_dep(captures_dir: &Path, lookup: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(captures_dir)
+        .ok()?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .collect();
+    files.sort();
+    for file in files {
+        let Some(captured) = std::fs::read_to_string(&file)
+            .ok()
+            .and_then(|t| serde_json::from_str::<CapturedInvocation>(&t).ok())
+        else {
+            continue;
+        };
+        for name in &captured.env_deps {
+            let then = captured.env.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone());
+            if lookup(name) != then {
+                return Some(name.clone());
+            }
+        }
+    }
+    None
 }
 
 /// Find the capture file for `crate_name`. Cargo invokes rustc
@@ -637,6 +672,46 @@ fn arg_value(args: &[String], key: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    /// Regression (#997): a session restarted with another `ADE_API`
+    /// resumed the base built with the old one. A base whose captured
+    /// compile-time variables differ from the environment now must not be
+    /// resumed; one whose match, or whose crate read none, may.
+    #[test]
+    fn regression_a_changed_compile_time_variable_moves_the_base() {
+        let tmp = tempfile::tempdir().unwrap();
+        let write = |name: &str, env: &[(&str, &str)], deps: &[&str]| {
+            let c = CapturedInvocation {
+                rustc: "rustc".into(),
+                args: vec![],
+                cwd: "/w".into(),
+                env: env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+                env_deps: deps.iter().map(|d| d.to_string()).collect(),
+            };
+            std::fs::write(tmp.path().join(name), serde_json::to_string(&c).unwrap()).unwrap();
+        };
+        write("app.lib.json", &[("ADE_API", "http://127.0.0.1:4047")], &["ADE_API", "ADE_TOKEN"]);
+        write("kit.lib.json", &[], &[]);
+        // An old capture, with no `env_deps`, reads as none.
+        std::fs::write(tmp.path().join("old.lib.json"), r#"{"rustc":"r","args":[],"cwd":"/","env":[]}"#).unwrap();
+
+        let env = |api: Option<&str>, token: Option<&str>| {
+            let (api, token) = (api.map(str::to_string), token.map(str::to_string));
+            move |k: &str| match k {
+                "ADE_API" => api.clone(),
+                "ADE_TOKEN" => token.clone(),
+                _ => None,
+            }
+        };
+        assert_eq!(moved_env_dep(tmp.path(), env(Some("http://127.0.0.1:4047"), None)), None);
+        assert_eq!(moved_env_dep(tmp.path(), env(Some("http://127.0.0.1:4010"), None)).as_deref(), Some("ADE_API"));
+        assert_eq!(moved_env_dep(tmp.path(), env(None, None)).as_deref(), Some("ADE_API"), "unset since");
+        assert_eq!(
+            moved_env_dep(tmp.path(), env(Some("http://127.0.0.1:4047"), Some("t"))).as_deref(),
+            Some("ADE_TOKEN"),
+            "set since: it was unset when the base was built"
+        );
+    }
+
     /// A seed replays at the lowest priority, set before exec so every
     /// thread rustc starts inherits it; a save's replay runs at normal
     /// priority, or at the increment its caller asks for.
@@ -658,6 +733,7 @@ mod tests {
             args: vec!["--crate-name".into(), "app".into(), "--out-dir".into(), tmp.path().join("deps").display().to_string()],
             cwd: tmp.path().display().to_string(),
             env: vec![("PATH".into(), std::env::var("PATH").unwrap_or_default())],
+            env_deps: Vec::new(),
         };
         let read = || std::fs::read_to_string(&report).unwrap().trim().parse::<i32>().unwrap();
         let cancellable = || {
@@ -801,6 +877,7 @@ mod tests {
             args,
             cwd: root.display().to_string(),
             env: Vec::new(),
+            env_deps: Vec::new(),
         }
     }
 
@@ -992,6 +1069,7 @@ mod tests {
             args: vec!["--out-dir".into(), "/nonexistent/deps".into()],
             cwd: "/".into(),
             env: Vec::new(),
+            env_deps: Vec::new(),
         };
         let err = run_rustc_emit_obj_cancellable(&captured, &[], &|| true).unwrap_err();
         assert!(err.is::<Cancelled>(), "{err:#}");
@@ -1003,6 +1081,7 @@ mod tests {
             args: vec!["--crate-name".into(), "app".into()],
             cwd: "/tmp".into(),
             env: Vec::new(),
+            env_deps: Vec::new(),
         };
         std::fs::write(
             dir.join(name),

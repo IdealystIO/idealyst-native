@@ -590,6 +590,7 @@ fn a_library_crates_patch_carries_its_dependents() {
                 .into_iter()
                 .filter_map(|kv| kv.split_once('=').map(|(k, v)| (k.to_string(), v.to_string())))
                 .collect(),
+            env_deps: Vec::new(),
         };
         std::fs::write(
             captures.join(format!("{name}.{kind}.json")),

@@ -4723,6 +4723,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A web hot patch compiles with the app's compile-time variables** (`idealyst-cli` patch,
+  `build-runtime-server` minor, `build-web` minor, `dev-reload` patch). The rustc capture kept
+  only `CARGO*`/`RUST*`/`IDEALYST*` variables and the replay clears the rest, so an
+  `option_env!("API")` read as unset in every patch. The capture now records the variables
+  rustc's dep-info says the crate reads (`env_deps`), and a restarted session no longer
+  resumes a base built with other values for them.
+
 - **`idealyst dev` rebuilds when a `Cargo.toml` changes beside an unchanged `.rs` file**
   (`dev-reload` patch). The decision only read `.rs` files, so a batch of a manifest edit and a
   re-saved file with identical bytes was "no UI or code change": a `--no-watch` rebuild request

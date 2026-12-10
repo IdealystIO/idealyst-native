@@ -197,6 +197,7 @@ fn regression_a_patched_function_reads_the_running_binarys_statics() {
         args,
         cwd: dir.display().to_string(),
         env: Vec::new(),
+        env_deps: Vec::new(),
     };
     std::fs::write(captures.join("probe.bin.json"), serde_json::to_vec(&capture).unwrap()).unwrap();
 

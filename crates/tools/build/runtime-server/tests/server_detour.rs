@@ -278,7 +278,7 @@ fn a_running_server_runs_the_patched_body_through_every_kind_of_call() {
     let pid = server.child.id();
 
     assert_eq!(server.check(), "direct=1 stored=1 dynamic=10 calls_grew=true bad=0");
-    let capture = CapturedInvocation { rustc: rustc.clone(), args: shared_args(&dir), cwd: dir.display().to_string(), env: vec![] };
+    let capture = CapturedInvocation { rustc: rustc.clone(), args: shared_args(&dir), cwd: dir.display().to_string(), env: vec![], env_deps: Vec::new() };
     let builder = ServerPatchBuilder::new(&exe, dir.join("patches")).unwrap();
     let slide = session.hello.slide;
     let patch_shared = |body: &str| {
@@ -419,7 +419,7 @@ fn regression_a_generic_shared_from_upstream_does_not_refuse_a_patch() {
     };
     assert_eq!(check(&mut server), "live=1");
 
-    let capture = CapturedInvocation { rustc: rustc.clone(), args: shared_args, cwd: dir.display().to_string(), env: vec![] };
+    let capture = CapturedInvocation { rustc: rustc.clone(), args: shared_args, cwd: dir.display().to_string(), env: vec![], env_deps: Vec::new() };
     let builder = ServerPatchBuilder::new(&exe, dir.join("patches")).unwrap();
     let slide = session.hello.slide;
     let patch = |body: &str| {
@@ -475,5 +475,5 @@ fn regression_a_generic_shared_from_upstream_does_not_refuse_a_patch() {
 }
 
 fn clone(c: &CapturedInvocation) -> CapturedInvocation {
-    CapturedInvocation { rustc: c.rustc.clone(), args: c.args.clone(), cwd: c.cwd.clone(), env: c.env.clone() }
+    CapturedInvocation { rustc: c.rustc.clone(), args: c.args.clone(), cwd: c.cwd.clone(), env: c.env.clone(), env_deps: c.env_deps.clone() }
 }

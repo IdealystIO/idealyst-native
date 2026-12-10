@@ -69,6 +69,9 @@ use build_runtime_server::hotpatch::replay;
 /// What [`WasmPatchBuilder::build_crates_cancellable`] fails with when it
 /// was cancelled rather than broken.
 pub use build_runtime_server::hotpatch::replay::Cancelled;
+/// Whether a compile-time variable a captured crate reads has moved since
+/// its base was built; a resumed dev session refuses such a base.
+pub use build_runtime_server::hotpatch::replay::moved_env_dep;
 
 use crate::hotpatch_fndiff::{CrateFns, RedirectPlan};
 use crate::hotpatch_patch::BaseIndex;

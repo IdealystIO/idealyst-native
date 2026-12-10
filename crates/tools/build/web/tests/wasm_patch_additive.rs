@@ -272,7 +272,7 @@ impl Base {
             let status = Command::new(&rustc).args(args).current_dir(&dir).status().expect("run rustc");
             assert!(status.success(), "the base build failed (is the wasm32-unknown-unknown target installed?)");
             let capture =
-                CapturedInvocation { rustc: rustc.clone(), args: args.clone(), cwd: dir.display().to_string(), env: Vec::new() };
+                CapturedInvocation { rustc: rustc.clone(), args: args.clone(), cwd: dir.display().to_string(), env: Vec::new(), env_deps: Vec::new() };
             std::fs::write(dir.join("captures").join(file), serde_json::to_vec(&capture).unwrap()).unwrap();
         }
 
