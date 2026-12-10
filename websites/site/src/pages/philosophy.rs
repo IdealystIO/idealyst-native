@@ -17,8 +17,8 @@ platform people use: phones, desktops, the web and the terminal. It is open sour
 const IDEAS: &[Idea] = &[
     Idea {
         title: "Write it once",
-        body: "An idealyst app is one tree of components in Rust. There is no iOS version and \
-Android version to keep in step, and no web port. The same code builds for iOS, Android, \
+        body: "An idealyst app is one tree of components in Rust. A backend for each platform \
+renders it and handles that platform's differences, and a new platform is a new backend. The same code builds for iOS, Android, \
 macOS, Windows, Linux, the web, the GPU and the terminal.",
     },
     Idea {
