@@ -4723,6 +4723,11 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **`idealyst dev --gpu` relaunches when the GPU shell changes, from a framework checkout**
+  (`idealyst-cli` patch). The watch covered only the app's crates; the shell
+  (`host-ios-gpu`, `host-android-gpu`, `host-winit`) is a dependency of the generated
+  wrapper, so a save to it, or to the renderer, did nothing.
+
 - **Robot `set_scroll` and `get_state`'s `scroll` work on a `virtual_grid`** (`runtime-vocabulary`
   patch). The grid (an endless idea-ui `Table`) registered with the Robot with no actions, so a
   test could not scroll it sideways to mount a far column; it now scrolls through its handle on

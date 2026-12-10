@@ -5807,6 +5807,42 @@ fn phone_gpu_tag(target: &str) -> String {
     format!("dev {target}")
 }
 
+/// The GPU shell crate a `--<target> --gpu` wrapper depends on, under the
+/// framework root.
+fn gpu_shell_crate(target: &str) -> Option<&'static str> {
+    match target {
+        "ios" => Some("crates/gpu-backend/host/ios-gpu"),
+        "android" => Some("crates/gpu-backend/host/android-gpu"),
+        "macos" => Some("crates/gpu-backend/host/winit"),
+        _ => None,
+    }
+}
+
+/// The framework checkout the app builds against, when it is one (a
+/// `path` source); `None` for a git or registry framework.
+fn local_framework_root(dir: &Path) -> Option<PathBuf> {
+    crate::framework_source::resolve(dir).ok()?.workspace_root().map(Path::to_path_buf)
+}
+
+/// What a `--gpu` session watches: the app's local crates, and, when the
+/// framework is a local checkout, the GPU shell crate's. The shell is a
+/// dependency of the generated wrapper, not of the app, so the app's
+/// closure never reaches it, and a save to the shell or the GPU renderer
+/// under it never relaunched the app. From a registry or git the shell
+/// is not editable and nothing is added.
+fn gpu_watch_roots(dir: &Path, target: &str, framework_root: Option<&Path>) -> Vec<PathBuf> {
+    let mut roots = dev_reload::watch_roots(&dir.join("Cargo.toml"));
+    if let (Some(root), Some(shell)) = (framework_root, gpu_shell_crate(target)) {
+        for r in dev_reload::watch_roots(&root.join(shell).join("Cargo.toml")) {
+            if !roots.contains(&r) {
+                roots.push(r);
+            }
+        }
+        roots.sort();
+    }
+    roots
+}
+
 fn launch_phone_gpu(
     target: &'static str,
     dir: &Path,
@@ -5823,7 +5859,7 @@ fn launch_phone_gpu(
     let started = std::time::SystemTime::now();
     launch(dir, args, None)?;
 
-    let roots = dev_reload::watch_roots(&dir.join("Cargo.toml"));
+    let roots = gpu_watch_roots(dir, target, local_framework_root(dir).as_deref());
     let (dir_owned, args_owned) = (dir.to_path_buf(), args.shallow_clone());
     let (handle, control) = dev_reload::start_watch_with(
         roots.clone(),
@@ -6059,7 +6095,7 @@ fn launch_macos_gpu(
     build_and_swap_macos_gpu(dir, args, &children, &app_pid)?;
     track_project_root(dir);
 
-    let roots = dev_reload::watch_roots(&dir.join("Cargo.toml"));
+    let roots = gpu_watch_roots(dir, "macos", local_framework_root(dir).as_deref());
     let (dir_owned, args_owned) = (dir.to_path_buf(), args.shallow_clone());
     let (handle, control) = dev_reload::start_watch_with(
         roots.clone(),
@@ -6538,6 +6574,30 @@ mod tests {
     use super::*;
     use std::process::Command;
     use std::time::{Duration, Instant};
+
+    /// Regression (#2767): `dev --android --gpu` from the framework
+    /// checkout watched only the app's crates, so a save to the GPU shell
+    /// (a dependency of the generated wrapper, not of the app) neither
+    /// rebuilt nor relaunched the app. Runs `cargo metadata` over this
+    /// checkout.
+    #[test]
+    fn regression_gpu_dev_watches_the_shell_crate_from_a_checkout() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(3).unwrap().to_path_buf();
+        let app = root.join("examples/keyboard-avoid");
+        for (target, shell) in [
+            ("android", "crates/gpu-backend/host/android-gpu"),
+            ("ios", "crates/gpu-backend/host/ios-gpu"),
+            ("macos", "crates/gpu-backend/host/winit"),
+        ] {
+            let roots = gpu_watch_roots(&app, target, Some(&root));
+            assert!(roots.contains(&root.join(shell).join("src")), "{target}: {roots:?}");
+            assert!(roots.contains(&root.join("crates/gpu-backend/engine/src")), "{target}: the renderer too");
+            assert!(roots.contains(&app.join("src")), "{target}: and the app");
+        }
+        // A registry framework's shell is not editable: the app alone.
+        let alone = gpu_watch_roots(&app, "android", None);
+        assert!(!alone.iter().any(|r| r.starts_with(root.join("crates/gpu-backend"))), "{alone:?}");
+    }
 
     /// Bug (#940): `dev --ios --gpu` logged a literal `[dev {target}]`:
     /// the tag went to `dlog!` as a string literal, which it never formats.
