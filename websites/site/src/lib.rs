@@ -24,7 +24,8 @@ mod styles;
 use idealyst::builders::{navigator_outlet, swap_navigator};
 use idealyst::prims::{MountPolicy, SwapNav};
 use idealyst::{
-    inject, on_defer, set_scrollbar_theme, ui, Color, Element, Ref, ScrollViewHandle, Tokenized,
+    inject, on_defer, set_scrollbar_theme, ui, AllCaps, Color, Element, Ref, Registry,
+    ScrollViewHandle, Tokenized,
 };
 
 /// Neutral gray at about 40% opacity.
@@ -81,17 +82,9 @@ pub fn app() -> Element {
         .build()
 }
 
-/// SDK-handler registration seam the CLI-generated wrappers call after the
-/// built-ins: the site's one third-party primitive is the code block.
-pub use codeblock::register as register_scene_extensions;
-
-/// The SSR and SSG wrapper's registration seam (`idealyst build --ssr` /
-/// `--ssg`), the same registration.
-#[cfg(feature = "ssr")]
-pub use codeblock::register as register_ssr_scene_handlers;
-
-/// The runtime-server sidecar's twin of [`register_scene_extensions`].
-#[cfg(feature = "sidecar")]
-pub fn register_scene_extensions_recorder(registry: &mut dev_server::newcore::SceneRegistry) {
+/// Installs the site's SDK handlers. Every boot path calls this one hook:
+/// the web boot, the SSR/SSG renderer and the dev recorder. The site's
+/// one SDK element is the code block.
+pub fn register_scene_extensions<H: AllCaps + 'static>(registry: &mut Registry<H>) {
     codeblock::register(registry);
 }
