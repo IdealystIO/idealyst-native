@@ -45,7 +45,19 @@
 //! `cargo build` now produces a web app; drop the file and it produces
 //! a native one. The shells that *share* a triple (a terminal app and a
 //! desktop-window app are both `target_os = "macos"`) are picked by a
-//! feature on this crate — `features = ["terminal"]`.
+//! feature on this crate: `terminal` (any desktop OS), `appkit` or `gpu`
+//! (macOS), `gtk` (Linux), `win32` (Windows). A shell counts only on the OS
+//! it runs on, so an app selects one per OS:
+//!
+//! ```toml
+//! [target.'cfg(target_os = "macos")'.dependencies]
+//! idealyst = { version = "14", features = ["appkit"] }
+//! [target.'cfg(target_os = "linux")'.dependencies]
+//! idealyst = { version = "14", features = ["gtk"] }
+//! ```
+//!
+//! Two shells active on one target fail the build (`boot`'s
+//! `compile_error!`).
 //!
 //! # Choosing an allocator
 //!
@@ -63,8 +75,9 @@
 //!
 //! # What still needs a tool
 //!
-//! `cargo build` produces the artifact for every platform. It does not
-//! *package* one: a web app needs its JS written from the `.wasm` (the
+//! `cargo build` produces a runnable app for the web, the terminal and the
+//! desktop shells. iOS and Android still boot from a wrapper the CLI
+//! generates. And it does not *package* one: a web app needs its JS written from the `.wasm` (the
 //! web-glue pass; the `wasm-bindgen` CLI too, only for an app that still
 //! links wasm-bindgen), plus `index.html` and asset staging (and
 //! `wasm-split` + `wasm-opt` for release); iOS and Android need their bundles

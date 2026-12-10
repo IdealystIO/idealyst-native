@@ -23,8 +23,25 @@
 use runtime_scene::Registry;
 // Only the "no shell selected" arm below names `Element` directly —
 // every real platform's `run` lives in its own module.
-#[cfg(all(not(target_arch = "wasm32"), not(feature = "terminal")))]
+#[cfg(not(any(
+    target_arch = "wasm32",
+    feature = "terminal",
+    all(target_os = "macos", feature = "appkit"),
+    all(target_os = "macos", feature = "gpu"),
+    all(target_os = "linux", feature = "gtk"),
+    all(target_os = "windows", feature = "win32"),
+)))]
 use runtime_scene::Element;
+
+// ---------------------------------------------------------------------
+// Shell selection.
+//
+// A shell is ACTIVE when its feature is on and the target is the OS it
+// runs on (terminal: any native target). Exactly one active shell
+// provides `run`; each `pub use` below also excludes the shells listed
+// before it, so two active shells produce only the `compile_error!`, not
+// a second "`run` is defined multiple times" error on top of it.
+// ---------------------------------------------------------------------
 
 #[cfg(target_arch = "wasm32")]
 mod web;
@@ -32,9 +49,76 @@ mod web;
 pub use web::run;
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "terminal"))]
-mod terminal;
+pub mod terminal;
 #[cfg(all(not(target_arch = "wasm32"), feature = "terminal"))]
 pub use terminal::run;
+
+#[cfg(all(target_os = "macos", feature = "appkit"))]
+pub mod appkit;
+#[cfg(all(target_os = "macos", feature = "appkit", not(feature = "terminal")))]
+pub use appkit::run;
+
+#[cfg(all(target_os = "macos", feature = "gpu"))]
+pub mod winit;
+#[cfg(all(
+    target_os = "macos",
+    feature = "gpu",
+    not(feature = "terminal"),
+    not(feature = "appkit"),
+))]
+pub use winit::run;
+
+#[cfg(all(target_os = "linux", feature = "gtk"))]
+pub mod gtk;
+#[cfg(all(target_os = "linux", feature = "gtk", not(feature = "terminal")))]
+pub use gtk::run;
+
+#[cfg(all(target_os = "windows", feature = "win32"))]
+pub mod win32;
+#[cfg(all(target_os = "windows", feature = "win32", not(feature = "terminal")))]
+pub use win32::run;
+
+// Two shells active on one target. Cargo features unify across a
+// workspace, so this is how two apps asking for different shells meet:
+// failing here names the cause, where booting either shell would
+// silently run the wrong one for the other app.
+#[cfg(any(
+    all(
+        not(target_arch = "wasm32"),
+        feature = "terminal",
+        any(
+            all(target_os = "macos", feature = "appkit"),
+            all(target_os = "macos", feature = "gpu"),
+            all(target_os = "linux", feature = "gtk"),
+            all(target_os = "windows", feature = "win32"),
+        ),
+    ),
+    all(target_os = "macos", feature = "appkit", feature = "gpu"),
+))]
+compile_error!(
+    "more than one idealyst shell is selected for this target. Enable one of \
+     the `idealyst` features `terminal`, `appkit`, `gpu`, `gtk`, `win32` per \
+     target. Features unify across a workspace: if two apps in it ask for \
+     different shells, give them separate workspaces or select the shell \
+     with `cargo build --features idealyst/<shell>`."
+);
+
+/// `E::register` against host `H`, as a plain `fn` pointer.
+///
+/// The windowed hosts keep the registration closure until their event loop
+/// starts, so they ask for `'static`. A closure or fn item named inside a
+/// shell's `run` carries `E` in its type and would need `E: 'static`; a
+/// `fn` pointer's type names only `H`, so the shells' signatures stay the
+/// same as every other platform's.
+#[allow(dead_code)]
+pub(crate) fn registration<E: SceneExtensions, H: SceneHost>() -> fn(&mut Registry<H>) {
+    E::register::<H>
+}
+
+/// The window a desktop shell opens at, in logical px: the size the CLI's
+/// desktop builds open at too, so an app looks the same built either way.
+#[allow(dead_code)]
+pub(crate) const WINDOW_SIZE: (u32, u32) = (1024, 768);
 
 /// What a scene backend must provide for an app to boot on it.
 ///
@@ -106,7 +190,9 @@ pub struct AppConfig {
     pub mount_selector: &'static str,
     /// Terminal only: px per character cell, for translating the layout
     /// engine's pixel geometry to a character grid. `None` leaves the
-    /// natural 1px = 1 cell.
+    /// natural 1px = 1 cell. `entry!` reads `cell_size` from the manifest;
+    /// absent, it is `(8, 16)` when `targets` names any platform besides
+    /// `terminal` (the app is authored in px) and `None` otherwise.
     pub cell_size: Option<(f32, f32)>,
 }
 
@@ -124,7 +210,7 @@ impl Default for AppConfig {
 // ---------------------------------------------------------------------
 // No shell selected.
 //
-// A native target with no shell feature has no `run` to offer. This
+// A native target with no active shell has no `run` to offer. This
 // arm still COMPILES and fails at run time, deliberately.
 //
 // The compile-time version (an unsatisfiable trait bound with
@@ -134,10 +220,18 @@ impl Default for AppConfig {
 // a hard error there breaks the app's own test suite and reddens the
 // IDE for a web app that is configured perfectly correctly. Failing at
 // run time costs nothing (a native binary of a web app was never going
-// to do anything useful) and the message is just as actionable.
+// to do anything useful) and the message is just as actionable. A shell
+// feature selected for another OS (`appkit` on Linux) lands here too.
 // ---------------------------------------------------------------------
 
-#[cfg(all(not(target_arch = "wasm32"), not(feature = "terminal")))]
+#[cfg(not(any(
+    target_arch = "wasm32",
+    feature = "terminal",
+    all(target_os = "macos", feature = "appkit"),
+    all(target_os = "macos", feature = "gpu"),
+    all(target_os = "linux", feature = "gtk"),
+    all(target_os = "windows", feature = "win32"),
+)))]
 pub fn run<E: SceneExtensions, S: runtime_vocabulary::BuiltinSet>(
     _app: impl FnOnce() -> Element,
     _config: AppConfig,
@@ -148,7 +242,10 @@ pub fn run<E: SceneExtensions, S: runtime_vocabulary::BuiltinSet>(
          display anything.\n\n\
          For a web app, set the target in .cargo/config.toml:\n    \
          [build]\n    target = \"wasm32-unknown-unknown\"\n\n\
-         For a terminal app, enable the shell feature in Cargo.toml:\n    \
-         idealyst = {{ version = \"1.2\", features = [\"terminal\"] }}"
+         For a desktop or terminal app, enable the shell feature for the \
+         OS it runs on in Cargo.toml: `terminal` (any desktop OS), \
+         `appkit` or `gpu` (macOS), `gtk` (Linux), `win32` (Windows):\n    \
+         [target.'cfg(target_os = \"macos\")'.dependencies]\n    \
+         idealyst = {{ version = \"14\", features = [\"appkit\"] }}"
     )
 }

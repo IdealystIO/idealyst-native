@@ -1,0 +1,36 @@
+[package]
+name = "desktop-shells"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "One app run on each desktop shell with plain `cargo run` and no CLI: `--features appkit`, `gpu`, `gtk`, `win32` or `terminal`."
+# Not published to the idealyst registry: this crate is workspace-internal
+# (tooling, demo, smoke test, or benchmark). Consumers never name it.
+publish = false
+
+[dependencies]
+idealyst = { workspace = true }
+
+# Each feature picks one `idealyst` shell; pick exactly one per run:
+#
+#     cargo run -p desktop-shells --features appkit    # macOS, AppKit
+#     cargo run -p desktop-shells --features gpu       # macOS, GPU renderer
+#     cargo run -p desktop-shells --features gtk       # Linux, GTK4
+#     cargo run -p desktop-shells --features win32     # Windows, Win32
+#     cargo run -p desktop-shells --features terminal  # any desktop OS
+#
+# An app that ships on several desktops selects its shell per OS instead,
+# with `[target.'cfg(target_os = "macos")'.dependencies] idealyst =
+# { …, features = ["appkit"] }` and one block per OS.
+[features]
+appkit = ["idealyst/appkit"]
+gpu = ["idealyst/gpu"]
+gtk = ["idealyst/gtk"]
+win32 = ["idealyst/win32"]
+terminal = ["idealyst/terminal"]
+
+[package.metadata.idealyst.app]
+name      = "Desktop Shells"
+bundle_id = "io.idealyst.desktop-shells"
+version   = "0.0.1"
+targets   = ["macos", "linux", "windows", "terminal"]

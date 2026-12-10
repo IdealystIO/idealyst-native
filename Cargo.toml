@@ -451,6 +451,7 @@ members = [
     "crates/host/gtk/examples/idea-ui-docs-gtk",
     "examples/fiddle",
     "examples/baseline",
+    "examples/desktop-shells",
     "examples/inspector",
     "examples/login-demo",
     "examples/keyboard-avoid",

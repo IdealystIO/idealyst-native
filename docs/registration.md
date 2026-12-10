@@ -83,7 +83,8 @@ is the *entry point*. Packaging (turning a `.wasm` into a loadable
 [`proposals/cli-independent-builds.md`](proposals/cli-independent-builds.md)
 for what each target still needs from a tool.
 
-**Web, terminal (the facade).** `src/main.rs` is one line:
+**Web, terminal and the desktop shells (the facade).** `src/main.rs` is
+one line:
 
 ```rust
 idealyst::entry!(my_app);
@@ -93,6 +94,40 @@ idealyst::entry!(my_app);
 `SceneExtensions` impl `idealyst::boot::run` takes (bounded on
 `SceneHost`, which is `AllCaps`). A hand-written equivalent on web is
 `backend_web::newcore::start_in("#app", my_app::register_scene_extensions, my_app::app)`.
+
+The target triple picks web. A native target needs one shell feature on
+`idealyst`, and a shell counts only on the OS it runs on: `terminal` (any
+desktop OS), `appkit` or `gpu` (macOS), `gtk` (Linux), `win32` (Windows).
+An app that ships on several desktops selects one per OS:
+
+```toml
+[target.'cfg(target_os = "macos")'.dependencies]
+idealyst = { version = "14", features = ["appkit"] }
+[target.'cfg(target_os = "linux")'.dependencies]
+idealyst = { version = "14", features = ["gtk"] }
+[target.'cfg(target_os = "windows")'.dependencies]
+idealyst = { version = "14", features = ["win32"] }
+```
+
+Two shells active on one target fail the build with a `compile_error!`;
+features unify across a workspace, so that is how two apps asking for
+different shells meet. Then `cargo run` opens the app in a 1024×768
+window titled with `[package.metadata.idealyst.app] name`, and `asset!`
+files resolve from `<exe dir>/assets` or `<cwd>/assets` (on macOS, from
+the `.app` bundle first). `examples/desktop-shells` runs every shell this
+way. The CLI's generated desktop and terminal wrappers boot through these
+same `idealyst::boot::<shell>::run` functions, adding only dev wiring.
+
+A debug AppKit build is faster with objc2's own debug assertions off,
+which the CLI's wrapper sets and an app's workspace can set too:
+
+```toml
+[profile.dev.package.objc2]
+debug-assertions = false
+```
+
+Each shell's boot is a public host function, so an app can also skip the
+facade:
 
 **SSR server and SSG export** (`backend-ssr` with `serve`):
 
@@ -120,7 +155,7 @@ let site = backend_ssr::newcore::render_all(my_app::register_scene_extensions, m
 The generic hook coerces to the `Fn(&mut Registry<SsrBackend>)` these
 take. Build the client bundle with `idealyst/hydrate`.
 
-**macOS (AppKit)**:
+macOS (AppKit):
 
 ```rust
 fn main() {
@@ -130,17 +165,18 @@ fn main() {
 }
 ```
 
-**Linux (GTK) and Windows (Win32)**:
+Linux (GTK) and Windows (Win32):
 
 ```rust
 fn main() {
     let opts = host_gtk::RunOptions { title: "My App".into(), ..Default::default() };
     std::process::exit(host_gtk::run_with(opts, my_app::register_scene_extensions, my_app::app));
 }
-// Windows: the same with `host_win32::{run_with, RunOptions}`.
+// Windows: the same with `host_win32::{run_with, RunOptions}`, after
+// `host_win32::set_app_identity(bundle_id, name)` (toasts need it).
 ```
 
-**GPU desktop** (`--gpu`): `host_winit::run_with(profile, skin,
+GPU desktop (`--gpu`): `host_winit::run_with(profile, skin,
 my_app::register_scene_extensions, my_app::app)`.
 
 **iOS and Android** boot from a platform host the app does not own (a

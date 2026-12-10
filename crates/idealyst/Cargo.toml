@@ -26,11 +26,28 @@ default = []
 # a Mac are both `target_os = "macos"`, so something has to choose. That
 # something is a feature.
 #
+# One feature per shell. A shell only counts on the OS it runs on, so a
+# cross-platform desktop app selects all three from per-target dependency
+# blocks (`[target.'cfg(target_os = "macos")'.dependencies] idealyst =
+# { …, features = ["appkit"] }`), and cargo's resolver drops the blocks
+# for other targets.
+#
+#   terminal  crossterm grid in the current TTY (any desktop OS)
+#   appkit    native AppKit window (macOS)
+#   gpu       the GPU renderer in a winit window, macOS native skin (macOS)
+#   gtk       native GTK4 window (Linux)
+#   win32     native Win32 window (Windows)
+#
 # HAZARD: cargo features are additive and unify across a workspace. Two
 # apps in one workspace asking for different shells will both get both.
-# `boot::run` rejects that at compile time rather than silently booting
-# the wrong one — see `boot::run`'s `compile_error!` arms.
+# `boot` rejects two shells active on one target at compile time rather
+# than silently booting one of them — see the `compile_error!` arms in
+# `src/boot/mod.rs`.
 terminal = ["dep:host-terminal"]
+appkit = ["dep:host-appkit"]
+gpu = ["dep:host-winit", "dep:render-wgpu", "dep:runtime-shared"]
+gtk = ["dep:host-gtk"]
+win32 = ["dep:host-win32"]
 
 # --- Dev / tooling ----------------------------------------------------
 
@@ -148,3 +165,18 @@ dev-client = { path = "../dev/client", optional = true, version = "14.0.0", regi
 # --- Native -----------------------------------------------------------
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 host-terminal = { path = "../gpu-backend/host/terminal", optional = true, version = "14.0.0", registry = "idealyst" }
+
+# Each desktop shell's host, only on the OS it runs on: a shell feature
+# selected for another OS pulls nothing in (see `boot`'s "no shell" arm).
+[target.'cfg(target_os = "macos")'.dependencies]
+host-appkit = { path = "../gpu-backend/host/appkit", optional = true, version = "15.0.0", registry = "idealyst" }
+host-winit = { path = "../gpu-backend/host/winit", optional = true, version = "16.2.0", registry = "idealyst" }
+render-wgpu = { path = "../gpu-backend/engine", optional = true, version = "16.1.0", registry = "idealyst" }
+# The GPU shell names `Platform` / `ColorScheme` for the skin and profile.
+runtime-shared = { path = "../runtime/shared", optional = true, version = "8.4.0", registry = "idealyst" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+host-gtk = { path = "../host/gtk", optional = true, version = "12.1.0", registry = "idealyst" }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+host-win32 = { path = "../host/win32", optional = true, version = "14.1.0", registry = "idealyst" }

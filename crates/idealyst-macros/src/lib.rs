@@ -241,9 +241,16 @@ fn parse_app_config(raw: &str) -> Result<AppConfigTokens, String> {
     let mount_selector = string_field("mount_selector").unwrap_or_else(|| "#app".to_string());
 
     // Terminal cell size, in px per character cell — used to translate
-    // the layout engine's pixel geometry into a character grid. Absent
-    // means "1px = 1 cell", which is what terminal-only apps want.
+    // the layout engine's pixel geometry into a character grid. Absent,
+    // it follows the declared `targets`: an app that also targets a pixel
+    // platform is authored in px, and at 1px = 1 cell a 200px box is 200
+    // columns, so it gets 8×16 px cells; a terminal-only app (or one that
+    // declares no targets) is authored in cells and keeps 1px = 1 cell.
+    // `idealyst dev --terminal` applies the same rule
+    // (`build_terminal::default_cell_size`), so the app lays out the same
+    // whichever way it was built.
     let cell_size = match app.and_then(|a| a.get("cell_size")) {
+        None if targets_a_pixel_platform(app) => quote! { Some((8.0f32, 16.0f32)) },
         None => quote! { None },
         Some(value) => {
             let pair = value
@@ -303,6 +310,18 @@ fn parse_app_config(raw: &str) -> Result<AppConfigTokens, String> {
         primitives,
         allocator,
     })
+}
+
+/// Whether `targets = [...]` names any platform other than `terminal`.
+fn targets_a_pixel_platform(app: Option<&toml::Value>) -> bool {
+    app.and_then(|a| a.get("targets"))
+        .and_then(|t| t.as_array())
+        .is_some_and(|targets| {
+            targets
+                .iter()
+                .filter_map(|t| t.as_str())
+                .any(|t| !t.eq_ignore_ascii_case("terminal"))
+        })
 }
 
 /// `allocator = "small"` — the app's wasm global allocator.
@@ -452,5 +471,19 @@ mod tests {
         assert_eq!(cfg.mount_selector.to_string(), "\"#app\"");
         assert_eq!(cfg.cell_size.to_string(), "None");
         assert!(cfg.primitives.is_none());
+    }
+
+    /// Regression: `entry!` left `cell_size` at 1px = 1 cell for every app,
+    /// while `idealyst dev --terminal` gave an app that also targets a
+    /// pixel platform 8×16 px cells. The same app laid out 8× wider in one
+    /// build than in the other.
+    #[test]
+    fn regression_cell_size_default_follows_declared_targets() {
+        let multi = config(r#"targets = ["web", "terminal"]"#);
+        assert_eq!(multi.cell_size.to_string(), "Some ((8.0f32 , 16.0f32))");
+        let terminal_only = config(r#"targets = ["terminal"]"#);
+        assert_eq!(terminal_only.cell_size.to_string(), "None");
+        let explicit = config("targets = [\"web\"]\ncell_size = [10, 20]");
+        assert_eq!(explicit.cell_size.to_string(), "Some ((10f32 , 20f32))");
     }
 }
