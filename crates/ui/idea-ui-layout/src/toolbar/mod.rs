@@ -13,8 +13,10 @@ pub use button::{ToolbarButton, ToolbarButtonProps};
 pub use search::{ToolbarSearch, ToolbarSearchProps, SEARCH_FIELD_MAX_WIDTH, SEARCH_POPOVER_WIDTH};
 pub use tabs::{ToolbarTabs, ToolbarTabsProps};
 
-/// The least room the `start` slot keeps before the `end` slot wraps
-/// under it: one tab and the "N more" button.
+/// The least room [`ToolbarTabs`] keeps in a toolbar's `start` slot
+/// before the `end` slot wraps under it: one tab and the "N more" button.
+/// Other `start` content keeps only its own minimum (a count's longest
+/// word, a search field's least width).
 pub const TOOLBAR_START_MIN: f32 = 200.0;
 
 #[runtime_core::props]
@@ -38,9 +40,11 @@ pub struct ToolbarProps {
 /// `Page(toolbar = …)`, which pins it under the header in the page
 /// gutter.
 ///
-/// One line while both ends fit. When the controls would leave `start`
-/// less than [`TOOLBAR_START_MIN`], they wrap to a line of their own
-/// under it, still at the right. The row decides that from the widths
+/// One line while both ends fit. `start` takes the room the controls
+/// leave; when that is less than what `start` needs at least
+/// ([`TOOLBAR_START_MIN`] for [`ToolbarTabs`], the content's own minimum
+/// for anything else, so a short count never pushes the controls off),
+/// the controls wrap to a line of their own under it, still at the right. The row decides that from the widths
 /// by itself, so it holds on a phone, in a narrow pane, and in a wide
 /// window with many controls alike, and nothing is rebuilt when it
 /// happens.
@@ -88,8 +92,9 @@ stylesheet! {
 }
 
 stylesheet! {
-    // A wrapping row of two items. `start` asks for its minimum and
-    // grows; when the row cannot give it that beside `end`, `end` wraps.
+    // A wrapping row of two items. `start` asks for its content's
+    // minimum and grows; when the row cannot give it that beside `end`,
+    // `end` wraps.
     ToolbarRow<idea_ui::IdeaThemeRef> {
         base(t) {
             flex_direction: FlexDirection::Row,
@@ -105,14 +110,18 @@ stylesheet! {
 stylesheet! {
     // A row, so what is in it is sized by its own content and a
     // `ToolbarTabs` inside can measure the room it has.
+    //
+    // Basis 0 and the automatic minimum width (no `min_width`): the line
+    // breaks on the content's minimum, not on a fixed reservation, so a
+    // short count leaves the controls on its line. `ToolbarTabs` carries
+    // `TOOLBAR_START_MIN` as its own minimum.
     ToolbarStart<idea_ui::IdeaThemeRef> {
         base(_t) {
             flex_direction: FlexDirection::Row,
             align_items: AlignItems::Center,
             flex_grow: 1.0,
             flex_shrink: 1.0,
-            flex_basis: Length::Px(TOOLBAR_START_MIN),
-            min_width: Length::Px(0.0),
+            flex_basis: Length::Px(0.0),
         }
     }
 }

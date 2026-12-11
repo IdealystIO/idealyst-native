@@ -398,13 +398,17 @@ stylesheet! {
     // From the top, as the pills' own line is: centring here would set
     // "N more" against the row's full height while the pills centre in
     // the first of two wrapped lines.
+    //
+    // Never narrower than one pill and "N more": this floor is the
+    // `Toolbar` start seat's minimum while it holds tabs, so controls
+    // that would leave less wrap under the row instead.
     TabsRow<idea_ui::IdeaThemeRef> {
         base(_t) {
             flex_direction: FlexDirection::Row,
             align_items: AlignItems::FlexStart,
             gap: Length::Px(TAB_GAP),
             flex_grow: 1.0,
-            min_width: Length::Px(0.0),
+            min_width: Length::Px(super::TOOLBAR_START_MIN),
         }
     }
 }
