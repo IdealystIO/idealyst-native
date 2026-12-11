@@ -59,7 +59,9 @@ matches:
 
 - `test_id` — exact; `kind` — the `ElementKind` name (an unknown kind is an
   error); `label` — exact; `label_contains` — a substring, or an array of
-  substrings that must all appear.
+  substrings that must all appear; `role` — the `Role` name (`"Header"`,
+  `"ListItem"`, `"Cell"`), matching elements whose mount gave one (an
+  unknown role is an error).
 - `within` — only descendants of a container, never the container itself:
   an element id, or a nested query object whose own optional `nth` picks
   one of the containers it matches (document order). `{"kind": "TextInput",
@@ -80,6 +82,16 @@ of elements in document order, and `find_element` the first (a lone
 `visible` and `in_viewport` are on every element, `visible_frame` on every
 element whose frame is known; `state` on elements that have any (below).
 `get_snapshot` nodes carry the same fields.
+
+An element an SDK registers itself (`robot_ext::ExtensionElement`) can
+carry a `"role"` (the `Role` name). The markdown SDK registers its whole
+document this way: each block by its role (`Header`, `Text` for a
+paragraph, `List`/`ListItem`, `Table`/`ColumnHeader`/`Cell`,
+`Separator`, `Group` for a quote or code block), each block's text as a
+`Text` element labelled with its words, and each link as a `Link` inside
+its text element, labelled with the link's words, which `click` opens
+through the document's `on_link`. A link is a run inside its text node,
+so its frame is that text node's.
 
 ### Visibility
 

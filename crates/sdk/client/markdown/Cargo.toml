@@ -95,3 +95,6 @@ host-mock = { path = "../../../dev/host-mock" }
 # tests/list_layout.rs lays the mounted tree out with the Taffy wrapper the
 # native backends use.
 runtime-layout = { path = "../../../runtime/layout" }
+# `robot`: tests/robot.rs finds and presses markdown's text and links
+# through the robot registry.
+runtime-vocabulary = { path = "../../../runtime/vocabulary", features = ["robot"] }

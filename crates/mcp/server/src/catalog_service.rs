@@ -279,6 +279,10 @@ pub struct RobotFindArgs {
     /// Element kind (`Button`, `Text`, `TextInput`, …).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
+    /// Role (`Header`, `ListItem`, `Cell`, `Link`, …), set by elements an
+    /// SDK registers itself (markdown).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
     /// Descendants of an element_id or find object (+`nth`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub within: Option<serde_json::Value>,
@@ -7389,6 +7393,7 @@ mod tests {
                 label: Some("Email".into()),
                 label_contains: None,
                 kind: Some("TextInput".into()),
+                role: None,
                 within: Some(json!({ "test_id": "dialog" })),
                 mode,
             }))

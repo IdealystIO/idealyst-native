@@ -85,6 +85,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use runtime_shared::accessibility::Role;
 use runtime_shared::primitives::portal::ViewportRect;
 
 use crate::caps::{
@@ -479,6 +480,11 @@ pub(crate) struct RegistryEntry {
     /// closure reads UNTRACKED so a
     /// robot query never subscribes anything.
     pub label_fn: Option<Rc<dyn Fn() -> Option<String>>>,
+    /// What the element is to a reader, beyond its kind: a heading, a
+    /// list item, a table cell. Set by scene-`Registry` extensions that
+    /// mount their own nodes (`robot_ext::ExtensionElement::role`); the
+    /// builtin primitives leave it `None`, their kind already says it.
+    pub role: Option<Role>,
     pub actions: ElementActions,
     pub parent: Option<ElementId>,
     /// Kept sorted by [`order`](Self::order), so a pre-order walk is
@@ -1010,6 +1016,7 @@ pub(crate) fn register_mount<H: IntrospectionOps>(
             test_id,
             label,
             label_fn,
+            role: None,
             actions: ElementActions {
                 click,
                 set_text,
@@ -1084,6 +1091,19 @@ pub(crate) fn attach_touch_action(prim: &RegisteredPrim, handler: runtime_shared
     REGISTRY.with(|r| {
         if let Some(Some(entry)) = r.borrow_mut().entries.get_mut(prim.id.0 as usize) {
             entry.actions.touch = Some(handler);
+        }
+    });
+}
+
+/// Give a registered element its [`RegistryEntry::role`] — an extension
+/// node registered through `robot_ext` (the builtin handlers set none).
+pub(crate) fn set_role(prim: &RegisteredPrim, role: Role) {
+    if !prim.live {
+        return;
+    }
+    REGISTRY.with(|r| {
+        if let Some(Some(entry)) = r.borrow_mut().entries.get_mut(prim.id.0 as usize) {
+            entry.role = Some(role);
         }
     });
 }
@@ -1373,6 +1393,9 @@ pub struct Element {
     pub kind: ElementKind,
     pub test_id: Option<&'static str>,
     pub label: Option<String>,
+    /// What it is to a reader beyond its kind (a heading, a table cell),
+    /// when the mount that registered it said ([`RegistryEntry::role`]).
+    pub role: Option<Role>,
 }
 
 impl Element {
@@ -1382,6 +1405,7 @@ impl Element {
             kind: entry.kind,
             test_id: entry.test_id,
             label: entry.current_label(),
+            role: entry.role,
         }
     }
 }
@@ -1402,6 +1426,9 @@ pub enum Query {
     LabelContains(String),
     /// Match by primitive kind.
     Kind(ElementKind),
+    /// Match by role ([`Element::role`]): a markdown heading is
+    /// `Role::Header`, a table cell `Role::Cell`.
+    Role(Role),
     /// Match the element with this id (an [`Element::id`] from an earlier
     /// query) while it stays mounted.
     Id(ElementId),
@@ -1456,6 +1483,10 @@ impl Query {
 
     pub fn kind(kind: ElementKind) -> Self {
         Self::Kind(kind)
+    }
+
+    pub fn role(role: Role) -> Self {
+        Self::Role(role)
     }
 }
 
@@ -1918,6 +1949,8 @@ pub struct TreeNode {
     pub kind: ElementKind,
     pub test_id: Option<&'static str>,
     pub label: Option<String>,
+    /// See [`Element::role`].
+    pub role: Option<Role>,
     pub children: Vec<TreeNode>,
 }
 
@@ -1955,6 +1988,7 @@ impl<'q> Matcher<'q> {
                     .current_label()
                     .is_some_and(|l| l.contains(text.as_str())),
                 Query::Kind(kind) => entry.kind == *kind,
+                Query::Role(role) => entry.role == Some(*role),
                 Query::Id(want) => id == *want,
                 Query::All => true,
                 // Compiled into the other arms.
@@ -2958,6 +2992,7 @@ impl Robot {
             kind: entry.kind,
             test_id: entry.test_id,
             label: entry.current_label(),
+            role: entry.role,
             children,
         })
     }
@@ -4097,6 +4132,8 @@ pub mod bridge {
     ///
     /// - `test_id`: exact test id;
     /// - `kind`: the `ElementKind` name (`"TextInput"`);
+    /// - `role`: the `Role` name (`"Header"`, `"ListItem"`, `"Cell"`), for
+    ///   elements whose mount gave one (`Element::role`);
     /// - `label`: exact label;
     /// - `label_contains`: a substring of the label, or an array of
     ///   substrings that must all appear;
@@ -4116,6 +4153,12 @@ pub mod bridge {
         }
         if let Some(id) = args["test_id"].as_str() {
             parts.push(Query::TestId(id.to_string()));
+        }
+        if let Some(role_str) = args["role"].as_str() {
+            match parse_role(role_str) {
+                Some(r) => parts.push(Query::Role(r)),
+                None => return Err(format!("unknown role: {role_str}")),
+            }
         }
         if let Some(label) = args["label"].as_str() {
             parts.push(Query::Label(label.to_string()));
@@ -4187,6 +4230,29 @@ pub mod bridge {
         }
     }
 
+    /// Every [`Role`], so the wire's role name (its `Debug` spelling, as the
+    /// element JSON writes it) parses back.
+    const ROLES: &[Role] = &[
+        Role::Button, Role::Link, Role::Image, Role::Text, Role::Header, Role::List,
+        Role::ListItem, Role::Group, Role::Separator, Role::Table, Role::Row, Role::Cell,
+        Role::ColumnHeader, Role::TextField, Role::TextArea, Role::Switch, Role::Slider,
+        Role::Checkbox, Role::RadioButton, Role::RadioGroup, Role::ComboBox, Role::SearchField,
+        Role::Tab, Role::TabList, Role::TabPanel, Role::NavigationLink, Role::MenuItem,
+        Role::Menu, Role::MenuBar, Role::Toolbar, Role::Alert, Role::Status, Role::ProgressBar,
+        Role::Spinner, Role::Dialog, Role::AlertDialog, Role::Drawer, Role::Popover,
+        Role::Tooltip, Role::Region,
+    ];
+
+    fn parse_role(s: &str) -> Option<Role> {
+        ROLES.iter().copied().find(|r| format!("{r:?}") == s)
+    }
+
+    /// `,"role":"Header"` for an element with a role; nothing otherwise,
+    /// so an element without one keeps the plain shape.
+    fn role_field(role: Option<Role>) -> String {
+        role.map(|r| format!(",\"role\":\"{r:?}\"")).unwrap_or_default()
+    }
+
     fn resolve_element(args: &serde_json::Value) -> Result<Element, String> {
         let id = args["element_id"]
             .as_u64()
@@ -4196,6 +4262,7 @@ pub mod bridge {
             kind: ElementKind::View,
             test_id: None,
             label: None,
+            role: None,
         })
     }
 
@@ -4231,7 +4298,7 @@ pub mod bridge {
 
     fn element_json(el: &Element) -> String {
         format!(
-            "{{\"id\":{},\"kind\":\"{:?}\",\"test_id\":{},\"label\":{}{}}}",
+            "{{\"id\":{},\"kind\":\"{:?}\",\"test_id\":{},\"label\":{}{}{}}}",
             el.id.0,
             el.kind,
             el.test_id
@@ -4241,6 +4308,7 @@ pub mod bridge {
                 .as_deref()
                 .map(|l| serde_json::to_string(l).unwrap_or_else(|_| "null".into()))
                 .unwrap_or_else(|| "null".into()),
+            role_field(el.role),
             state_field(el.id),
         )
     }
@@ -4272,7 +4340,7 @@ pub mod bridge {
             _ => String::new(),
         };
         format!(
-            "{{\"id\":{},\"kind\":\"{:?}\",\"test_id\":{},\"label\":{}{}{},\"children\":[{}]}}",
+            "{{\"id\":{},\"kind\":\"{:?}\",\"test_id\":{},\"label\":{}{}{}{},\"children\":[{}]}}",
             node.id.0,
             node.kind,
             node.test_id
@@ -4282,6 +4350,7 @@ pub mod bridge {
                 .as_deref()
                 .map(|l| serde_json::to_string(l).unwrap_or_else(|_| "null".into()))
                 .unwrap_or_else(|| "null".into()),
+            role_field(node.role),
             state_field(node.id),
             components,
             children.join(","),
@@ -4300,6 +4369,7 @@ mod tests {
             test_id: Some(test_id),
             label: None,
             label_fn: None,
+            role: None,
             actions: ElementActions::default(),
             parent: None,
             children: Vec::new(),
@@ -4809,6 +4879,7 @@ impl Default for RegistryEntry {
             test_id: None,
             label: None,
             label_fn: None,
+            role: None,
             actions: ElementActions::default(),
             parent: None,
             children: Vec::new(),

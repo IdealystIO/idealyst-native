@@ -145,6 +145,24 @@ ui! {
 
 The low-level builder takes it too: `markdown(src, theme).on_link(handler)`.
 
+## The Robot sees the document
+
+The handler registers what it builds with the Robot
+(`robot_ext::ExtensionElement`), the same on every host, so an E2E test
+finds markdown's words and presses its links:
+
+- each block by its role: `Header` (h1–h6), `Text` (a paragraph),
+  `List` with a `ListItem` per row, `Table` with `ColumnHeader` and `Cell`
+  per cell, `Separator` (a rule), `Group` (a quote, a code block);
+- each block's text node as a `Text` element labelled with its words;
+- each link as a `Link` element inside its text node, labelled with the
+  link's words. `click` on it activates the link through `on_link` (or
+  opens it), as a reader's press does. A link is a run, not a node, so its
+  frame is its text node's.
+
+`find_element({ "label": "the docs" })` is the link; `{ "label": "Title",
+"within": { "role": "Header" } }` the heading's words.
+
 ## Non-trivial decisions & limitations (v1)
 
 These were the judgment calls; they're logged here so the next person hits
@@ -177,7 +195,8 @@ the constraint, not the workaround.
 
 **Automated**
 - [ ] `cargo test -p markdown` — parser unit tests (`src/parse.rs`) plus
-  the `tests/markdown.rs` op-log fence over the mounted DOM shape
+  the `tests/markdown.rs` op-log fence over the mounted DOM shape, and
+  `tests/robot.rs` (Robot finds blocks by role and clicks a link)
 - [ ] `cargo check -p markdown --target wasm32-unknown-unknown` — web target
 
 **Rendering / behavior**

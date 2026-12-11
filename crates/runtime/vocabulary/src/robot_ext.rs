@@ -22,9 +22,22 @@
 //! }
 //! drop(robot); // end of the mount handler
 //! ```
+//!
+//! An extension that draws text, or a link inside text, registers those
+//! nodes with what they are, so `find_element` finds them by their words
+//! and `click` presses a link ([`ExtensionElement`]):
+//!
+//! ```ignore
+//! let heading = ExtensionElement::view().role(Role::Header).register(&backend, &h1);
+//! let text = ExtensionElement::text(plain).register(&backend, &text_node);
+//! let link = ExtensionElement::link("the docs", open_it).register(&backend, &text_node);
+//! drop(link); drop(text); drop(heading); // innermost first
+//! ```
 
 use std::cell::RefCell;
 use std::rc::Rc;
+
+use runtime_shared::accessibility::Role;
 
 use crate::caps::IntrospectionOps;
 
@@ -39,24 +52,107 @@ pub struct ExtensionNode {
 
 /// Register an extension-mounted node as a robot `View`. Call right after
 /// the node exists and BEFORE realizing its children, exactly like the
-/// builtin handlers.
-#[allow(unused_variables)]
+/// builtin handlers. Shorthand for
+/// `ExtensionElement::view().test_id(..).register(..)`.
 pub fn register_extension_node<H: IntrospectionOps>(
     backend: &Rc<RefCell<H>>,
     node: &H::Node,
     test_id: Option<&'static str>,
 ) -> ExtensionNode {
-    ExtensionNode {
+    let element = ExtensionElement::view();
+    match test_id {
+        Some(id) => element.test_id(id),
+        None => element,
+    }
+    .register(backend, node)
+}
+
+/// What the robot registers an extension node as: its kind, its words,
+/// what a reader takes it for, and what a press does.
+///
+/// Elements register in the order they're created and parent to the
+/// innermost live [`ExtensionNode`], so register a container before the
+/// nodes inside it and drop the guards innermost first. Several elements
+/// may name the same host node — a link run inside a text node has no
+/// node of its own, so it registers on its text node and shares its
+/// frame.
+#[must_use = "an ExtensionElement does nothing until `register`ed"]
+pub struct ExtensionElement {
+    kind: ExtensionKind,
+    label: Option<String>,
+    role: Option<Role>,
+    test_id: Option<&'static str>,
+    on_click: Option<Rc<dyn Fn()>>,
+}
+
+#[derive(Clone, Copy)]
+enum ExtensionKind {
+    View,
+    Text,
+    Link,
+}
+
+impl ExtensionElement {
+    fn new(kind: ExtensionKind, label: Option<String>, on_click: Option<Rc<dyn Fn()>>) -> Self {
+        Self { kind, label, role: None, test_id: None, on_click }
+    }
+
+    /// A container (kind `View`).
+    pub fn view() -> Self {
+        Self::new(ExtensionKind::View, None, None)
+    }
+
+    /// A text node (kind `Text`) reading `text` — what `find_element`'s
+    /// `label` matches.
+    pub fn text(text: impl Into<String>) -> Self {
+        Self::new(ExtensionKind::Text, Some(text.into()), None)
+    }
+
+    /// A link (kind `Link`) reading `text`. The robot's `click` runs
+    /// `on_click`: pass what the link's own activation runs, so a robot
+    /// press opens it exactly as a reader's does.
+    pub fn link(text: impl Into<String>, on_click: Rc<dyn Fn()>) -> Self {
+        Self::new(ExtensionKind::Link, Some(text.into()), Some(on_click))
+    }
+
+    /// What a reader takes it for beyond its kind (`Role::Header`,
+    /// `Role::ListItem`, `Role::Cell`): the element JSON's `role`, and
+    /// what `find_element`'s `role` matches.
+    pub fn role(mut self, role: Role) -> Self {
+        self.role = Some(role);
+        self
+    }
+
+    /// A stable id for `find_element`'s `test_id`.
+    pub fn test_id(mut self, id: &'static str) -> Self {
+        self.test_id = Some(id);
+        self
+    }
+
+    /// Register it on `node`. Call right after the node exists and BEFORE
+    /// realizing or registering anything inside it.
+    #[allow(unused_variables)]
+    pub fn register<H: IntrospectionOps>(self, backend: &Rc<RefCell<H>>, node: &H::Node) -> ExtensionNode {
         #[cfg(feature = "robot")]
-        prim: crate::robot::register_mount(
-            backend,
-            node,
-            crate::robot::ElementKind::View,
-            test_id,
-            None,
-            None,
-            crate::robot::MountActions::default(),
-        ),
+        {
+            use crate::robot::ElementKind;
+            let kind = match self.kind {
+                ExtensionKind::View => ElementKind::View,
+                ExtensionKind::Text => ElementKind::Text,
+                ExtensionKind::Link => ElementKind::Link,
+            };
+            let actions = crate::robot::MountActions { click: self.on_click, ..Default::default() };
+            let prim = crate::robot::register_mount(backend, node, kind, self.test_id, self.label, None, actions);
+            if let Some(role) = self.role {
+                crate::robot::set_role(&prim, role);
+            }
+            ExtensionNode { prim }
+        }
+        #[cfg(not(feature = "robot"))]
+        {
+            let _ = (self.kind, self.label, self.role, self.test_id, self.on_click);
+            ExtensionNode {}
+        }
     }
 }
 

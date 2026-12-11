@@ -1896,6 +1896,18 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **The Robot sees inside markdown** (`runtime-vocabulary` minor, `mcp-server` minor, `markdown`
+  minor; #2919). Markdown's handler builds host nodes directly, so `find_element` and
+  `get_snapshot` saw none of a document's words and an E2E couldn't press a link in it. The handler
+  now registers its tree: each block by its role (`Header`, `Text` for a paragraph,
+  `List`/`ListItem`, `Table`/`ColumnHeader`/`Cell`, `Separator`, `Group`), each text node as a
+  `Text` labelled with its words, and each link as a `Link` inside its text that `click` opens
+  through `on_link`. The Robot gains an optional element `role` (in element and snapshot JSON
+  when set, `Query::role`, `find_element`'s `role`), and `robot_ext::ExtensionElement`
+  (`view()` / `text(..)` / `link(.., on_click)`, `.role(..)`, `.test_id(..)`, `.register(..)`)
+  lets any scene-`Registry` extension register its nodes the same way. `markdown::register`,
+  `defer` and `register_from_chunk` now also need `IntrospectionOps`, which every backend has.
+
 - **The clipboard SDK reads pasted images and files** (`clipboard` minor; `host-winit`,
   `backend-ios-mobile` patch; #2992). `clipboard::files()` returns the clipboard's images and
   files as `DroppedFile`s (a copied file as its path, a copied image as its bytes; copied files

@@ -14,6 +14,7 @@ Find criteria. Every criterion given must match (they combine with AND); with no
 - `label`: exact accessible label / visible text.
 - `label_contains`: label substring.
 - `kind`: framework element kind (`View`, `Text`, `Button`, `Pressable`, `TextInput`, `Toggle`, `Slider`, …). An unknown kind is an error.
+- `role`: what an element is to a reader beyond its kind (`Header`, `Text`, `List`, `ListItem`, `Table`, `Cell`, `ColumnHeader`, `Link`, `Separator`, `Group`, …). Only elements an SDK registers itself carry one: a markdown heading is a `View` with role `Header` holding a `Text` with its words, and a markdown link is a `Link` (role `Link`) inside its paragraph's `Text` that `click` opens. An unknown role is an error.
 - `within`: only descendants of a container (never the container itself). Either an `element_id`, or a find object with the same criteria plus an optional `nth` (0-based, document order) that picks one of the containers it matches: `{ "kind": "TextInput", "label": "Email", "within": { "test_id": "login" } }` is the Email field inside the login form, not its caption and not a field elsewhere.
 
 Apps built before criteria combined honored only the first present (test_id, label, label_contains, kind) and ignored `within`.
@@ -22,7 +23,7 @@ Apps built before criteria combined honored only the first present (test_id, lab
 
 Finds by the criteria under `elements`. `mode` picks what comes back:
 
-- `first` (default): the first match as `{ id, kind, test_id, label, visible, in_viewport, state? }`. `visible` means the toolkit shows it with a non-empty box. `state` is the object `inspect_element` returns for `what: "state"`.
+- `first` (default): the first match as `{ id, kind, test_id, label, role?, visible, in_viewport, state? }` (`role` only when the element has one). `visible` means the toolkit shows it with a non-empty box. `state` is the object `inspect_element` returns for `what: "state"`.
 - `all`: every match, in the same shape.
 - `count`: only how many match.
 

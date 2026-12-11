@@ -259,7 +259,7 @@ fn box_rules(rect: Option<ViewportRect>) -> StyleRules {
 }
 
 fn element(id: ElementId) -> crate::robot::Element {
-    crate::robot::Element { id, kind: crate::robot::ElementKind::View, test_id: None, label: None }
+    crate::robot::Element { id, kind: crate::robot::ElementKind::View, test_id: None, label: None, role: None }
 }
 
 /// The element's current frame, or `None` once it's gone (or has no

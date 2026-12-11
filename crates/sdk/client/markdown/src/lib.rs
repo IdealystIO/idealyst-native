@@ -70,7 +70,7 @@ use std::any::Any;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use runtime_shared::accessibility::AccessibilityProps;
+use runtime_shared::accessibility::{AccessibilityProps, Role};
 use runtime_shared::{
     AlignItems, AlignSelf, Color, DisplayKind, FlexDirection, FontFamily, FontStyle, FontWeight, Length, Ref,
     RunUnderline, ScrollAxis, StyleRules, TextAlign, TextRun, TextRunStyle, Tokenized, TrackSize,
@@ -78,8 +78,9 @@ use runtime_shared::{
 use runtime_shared::styled_text::{has_links, LinkHandler};
 pub use runtime_shared::LinkAction;
 use runtime_scene::{item, Element, Host, MountCx, Registry};
-use runtime_vocabulary::caps::{ScrollOps, TextOps};
+use runtime_vocabulary::caps::{IntrospectionOps, ScrollOps, TextOps};
 use runtime_vocabulary::glue::{switch, BuildElement, IntoElement, Reactive};
+use runtime_vocabulary::robot_ext::ExtensionElement;
 use runtime_vocabulary::style_attach::{attach_style, IntoStyleProp, StyleProp, StyleServices};
 
 
@@ -290,7 +291,7 @@ const CELL_PAD_X: f32 = 10.0;
 /// the caps traits (semantic DOM, no `web_sys`).
 pub fn register<H>(registry: &mut Registry<H>)
 where
-    H: StyleServices + TextOps + ScrollOps + 'static,
+    H: StyleServices + TextOps + ScrollOps + IntrospectionOps + 'static,
 {
     registry.register::<MarkdownPrim, _>(mount_markdown::<H>);
 }
@@ -307,7 +308,7 @@ where
 /// it splits where splitting exists and is a plain `register` elsewhere.
 pub fn defer<H>(registry: &mut Registry<H>)
 where
-    H: Host + StyleServices + TextOps + ScrollOps + 'static,
+    H: Host + StyleServices + TextOps + ScrollOps + IntrospectionOps + 'static,
 {
     #[cfg(target_arch = "wasm32")]
     {
@@ -328,7 +329,7 @@ where
 /// non-web targets, where [`defer`] already registered eagerly.
 pub fn register_from_chunk<H>()
 where
-    H: Host + StyleServices + TextOps + ScrollOps + 'static,
+    H: Host + StyleServices + TextOps + ScrollOps + IntrospectionOps + 'static,
 {
     #[cfg(target_arch = "wasm32")]
     {
@@ -351,7 +352,7 @@ fn mount_markdown<H>(
     _children: Vec<Element>,
 ) -> H::Node
 where
-    H: StyleServices + TextOps + ScrollOps,
+    H: StyleServices + TextOps + ScrollOps + IntrospectionOps,
 {
     let backend = cx.backend().clone();
     let a11y = AccessibilityProps::default();
@@ -359,6 +360,10 @@ where
     let theme = &doc.theme;
 
     let root = backend.borrow_mut().create_element("div");
+    // Robot registration: the document, each block by its role, each text
+    // node by its words and each link, so `find_element` reaches them and
+    // `click` opens a link. Every guard below drops innermost first.
+    let _robot = ExtensionElement::view().register(&backend, &root);
     let mut rs = StyleRules::default();
     rs.flex_direction = Some(FlexDirection::Column);
     rs.gap = Some(Tokenized::Literal(Length::Px(BLOCK_GAP)));
@@ -394,12 +399,13 @@ fn build_block<H>(
     on_link: &Option<LinkHandler>,
 ) -> H::Node
 where
-    H: StyleServices + TextOps + ScrollOps,
+    H: StyleServices + TextOps + ScrollOps + IntrospectionOps,
 {
     match block {
         MdBlock::Heading { level, runs } => {
             let tag = format!("h{}", level.clamp(&1, &6));
             let node = backend.borrow_mut().create_element(&tag);
+            let _robot = ExtensionElement::view().role(Role::Header).register(backend, &node);
             let mut rs = StyleRules::default();
             rs.color = Some(Tokenized::Literal(Color(theme.heading.clone())));
             rs.font_size = Some(Tokenized::Literal(Length::Px(theme.heading_size(*level))));
@@ -416,6 +422,7 @@ where
         }
         MdBlock::Paragraph { runs } => {
             let node = backend.borrow_mut().create_element("p");
+            let _robot = ExtensionElement::view().role(Role::Text).register(backend, &node);
             let mut rs = StyleRules::default();
             zero_margins(&mut rs);
             backend.borrow_mut().apply_style(&node, &Rc::new(rs));
@@ -440,6 +447,7 @@ where
                 backend
                     .borrow_mut()
                     .create_scroll_view(ScrollAxis::Horizontal, None, a11y);
+            let _robot = ExtensionElement::view().role(Role::Group).register(backend, &scroller);
             let mut panel = StyleRules::default();
             panel.background = Some(Tokenized::Literal(Color(theme.code_bg.clone())));
             panel.border_top_left_radius = Some(Tokenized::Literal(Length::Px(6.0)));
@@ -460,6 +468,7 @@ where
             backend.borrow_mut().apply_style(&pre, &Rc::new(rs));
             let mut pre = pre;
             let txt = backend.borrow_mut().create_text(text, a11y);
+            drop(ExtensionElement::text(text.clone()).register(backend, &txt));
             let look = TextLook {
                 family: Some(mono_family(theme)),
                 ..TextLook::new(&theme.code_fg, theme.base_size * CODE_SCALE)
@@ -472,6 +481,7 @@ where
         }
         MdBlock::Quote { runs } => {
             let node = backend.borrow_mut().create_element("blockquote");
+            let _robot = ExtensionElement::view().role(Role::Group).register(backend, &node);
             let mut rs = StyleRules::default();
             rs.color = Some(Tokenized::Literal(Color(theme.quote_fg.clone())));
             rs.font_style = Some(FontStyle::Italic);
@@ -489,6 +499,7 @@ where
         }
         MdBlock::List { ordered: _, items } => {
             let root = backend.borrow_mut().create_element("div");
+            let _robot = ExtensionElement::view().role(Role::List).register(backend, &root);
             let mut rs = StyleRules::default();
             rs.flex_direction = Some(FlexDirection::Column);
             rs.gap = Some(Tokenized::Literal(Length::Px(2.0)));
@@ -496,6 +507,7 @@ where
             let mut root = root;
             for item in items {
                 let row = backend.borrow_mut().create_element("div");
+                let _robot_row = ExtensionElement::view().role(Role::ListItem).register(backend, &row);
                 let mut row_rs = StyleRules::default();
                 row_rs.flex_direction = Some(FlexDirection::Row);
                 row_rs.gap = Some(Tokenized::Literal(Length::Px(theme.base_size * MARKER_GAP)));
@@ -507,6 +519,7 @@ where
                 // The gap is the row's, not trailing spaces in the marker:
                 // HTML collapses those, and the marker touched its text.
                 let marker = backend.borrow_mut().create_text(&item.marker, a11y);
+                drop(ExtensionElement::text(item.marker.clone()).register(backend, &marker));
                 let m_rs = TextLook::new(&theme.muted, theme.base_size).rules();
                 backend.borrow_mut().apply_style(&marker, &Rc::new(m_rs));
                 backend.borrow_mut().insert(&mut row, marker);
@@ -527,6 +540,7 @@ where
             // cells never run together. `Auto` tracks size to content and
             // wrap a cell's text once the table meets its parent's width.
             let grid = backend.borrow_mut().create_element("div");
+            let _robot = ExtensionElement::view().role(Role::Table).register(backend, &grid);
             let mut rs = StyleRules::default();
             rs.display = Some(DisplayKind::Grid);
             rs.grid_template_columns = Some(vec![TrackSize::Auto; align.len()]);
@@ -541,6 +555,8 @@ where
                     // `div`, not `th`/`td`: a browser's own `th` centering
                     // and bolding would make web differ from native.
                     let cell = backend.borrow_mut().create_element("div");
+                    let role = if is_head { Role::ColumnHeader } else { Role::Cell };
+                    let _robot_cell = ExtensionElement::view().role(role).register(backend, &cell);
                     let mut cell_rs = StyleRules::default();
                     cell_rs.padding_top = Some(Tokenized::Literal(Length::Px(CELL_PAD_Y)));
                     cell_rs.padding_bottom = Some(Tokenized::Literal(Length::Px(CELL_PAD_Y)));
@@ -567,6 +583,7 @@ where
         }
         MdBlock::Rule => {
             let node = backend.borrow_mut().create_element("hr");
+            drop(ExtensionElement::view().role(Role::Separator).register(backend, &node));
             let mut rs = StyleRules::default();
             rs.border_top_width = Some(Tokenized::Literal(1.0));
             rs.border_top_color = Some(Tokenized::Literal(Color(theme.muted.clone())));
@@ -661,25 +678,53 @@ fn append_runs<H>(
     a11y: &AccessibilityProps,
     on_link: &Option<LinkHandler>,
 ) where
-    H: StyleServices + TextOps,
+    H: StyleServices + TextOps + IntrospectionOps,
 {
     let text_runs: Vec<TextRun> = runs.iter().map(|run| text_run(run, theme)).collect();
     let node = backend.borrow_mut().create_styled_text(&text_runs, a11y);
+    let plain: String = runs.iter().map(|run| run.text.as_str()).collect();
+    let _robot = ExtensionElement::text(plain).register(backend, &node);
     if has_links(&text_runs) {
         // The app's handler first, then the platform default unless it
         // handled the link — the same callback the `text` handler gives
         // a styled node.
         let on_link = on_link.clone();
-        backend.borrow_mut().set_text_link_handler(
-            &node,
-            Rc::new(move |target: &str| {
-                runtime_shared::styled_text::activate_link(target, on_link.as_ref())
-            }),
-        );
+        let activate: Rc<dyn Fn(&str)> = Rc::new(move |target: &str| {
+            runtime_shared::styled_text::activate_link(target, on_link.as_ref())
+        });
+        // Each link is a robot `Link` inside its text node, read by its
+        // words; a robot press activates it exactly as a reader's does.
+        // It has no host node of its own (it is a run), so it shares the
+        // text node's frame.
+        for (label, target) in link_spans(runs) {
+            let activate = activate.clone();
+            let press: Rc<dyn Fn()> = Rc::new(move || activate(&target));
+            drop(ExtensionElement::link(label, press).role(Role::Link).register(backend, &node));
+        }
+        backend.borrow_mut().set_text_link_handler(&node, activate);
     }
     backend.borrow_mut().apply_style(&node, &Rc::new(look.rules()));
     let mut parent = parent.clone();
     backend.borrow_mut().insert(&mut parent, node);
+}
+
+/// A block's links in reading order, each as its words and its target:
+/// consecutive runs with the same target are one link
+/// (`[**bold** words](url)` is two runs and one link).
+fn link_spans(runs: &[MdRun]) -> Vec<(String, String)> {
+    let mut spans: Vec<(String, String)> = Vec::new();
+    let mut prev_linked = false;
+    for run in runs {
+        match &run.link {
+            Some(target) => match spans.last_mut() {
+                Some((label, t)) if prev_linked && t == target => label.push_str(&run.text),
+                _ => spans.push((run.text.clone(), target.clone())),
+            },
+            None => {}
+        }
+        prev_linked = run.link.is_some();
+    }
+    spans
 }
 
 /// One markdown run as a styled-text run: `None` style for plain text,
