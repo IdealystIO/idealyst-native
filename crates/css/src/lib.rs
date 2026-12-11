@@ -208,10 +208,24 @@ pub const TOUCH_ACTION_RESET: &str = ":where(*) { touch-action: manipulation; }"
 /// elements. Web and SSR only (a native backend has no document).
 pub const ROOT_VIEWPORT_RESET: &str = "html, body { height: 100%; height: 100dvh; }";
 
+/// A word wider than its line (a path, a URL, an id) breaks inside the
+/// line instead of running past its box, as every native label breaks it
+/// (UIKit/AppKit word wrapping, Android's `TextView`, Pango on GTK).
+/// Without it a long unbroken value overflowed its column on web only and
+/// an ancestor's clip cut it off (idea-ui-layout's `LabelValue`, LumiTask
+/// #2872). `break-word`, not `anywhere`: it breaks only a word that cannot
+/// fit a line of its own, so it never changes a text's min-content width
+/// and a flex row sizes its items as before.
+///
+/// `overflow-wrap` inherits, so one zero-specificity rule on `html` reaches
+/// every text node, and an author's own `overflow-wrap` wins. Text that
+/// does not wrap (`white-space: pre`, a one-line `max_lines`) is untouched.
+pub const TEXT_WRAP_RESET: &str = ":where(html) { overflow-wrap: break-word; }";
+
 /// The full base reset stylesheet ([`BOX_SIZING_RESET`] + [`BUTTON_RESET`]
 /// + [`FORM_FONT_RESET`] + [`IMG_FIT_RESET`] +
 /// [`DEFAULT_TEXT_COLOR_RESET`] + [`VIEW_FLEX_RESET`] + [`PRE_MARGIN_RESET`] +
-/// [`HSCROLL_CONTENT_RESET`] + [`TOUCH_ACTION_RESET`]).
+/// [`HSCROLL_CONTENT_RESET`] + [`TOUCH_ACTION_RESET`] + [`TEXT_WRAP_RESET`]).
 /// The SSR backend emits this
 /// once in `<head>`; the web backend inserts the rules at low sheet indices.
 ///
@@ -226,7 +240,7 @@ pub const ROOT_VIEWPORT_RESET: &str = "html, body { height: 100%; height: 100dvh
 /// default text color, names the token every backend already defaults to
 /// and falls back to a concrete color when that token isn't installed.
 pub fn base_reset_css() -> String {
-    format!("{BOX_SIZING_RESET}{BUTTON_RESET}{FORM_FONT_RESET}{IMG_FIT_RESET}{DEFAULT_TEXT_COLOR_RESET}{VIEW_FLEX_RESET}{PRE_MARGIN_RESET}{HSCROLL_CONTENT_RESET}{TOUCH_ACTION_RESET}")
+    format!("{BOX_SIZING_RESET}{BUTTON_RESET}{FORM_FONT_RESET}{IMG_FIT_RESET}{DEFAULT_TEXT_COLOR_RESET}{VIEW_FLEX_RESET}{PRE_MARGIN_RESET}{HSCROLL_CONTENT_RESET}{TOUCH_ACTION_RESET}{TEXT_WRAP_RESET}")
 }
 
 /// Default inline style for a `Link` primitive's `<a>`: strip the
@@ -2453,6 +2467,13 @@ mod tests {
             )
         );
         assert!(base_reset_css().contains(DEFAULT_TEXT_COLOR_RESET));
+    }
+
+    /// LumiTask #2872: SSR pages get the long-word break too (the live web
+    /// backend seeds it into its sheet; `label_value_wrap_tests` measures it).
+    #[test]
+    fn the_long_word_break_is_in_the_ssr_reset() {
+        assert!(base_reset_css().contains(TEXT_WRAP_RESET));
     }
 
     /// Regression: a `<pre>` (every `code_block`) kept the UA `1em` margin

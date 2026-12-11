@@ -168,3 +168,10 @@ manipulation; }`), appended right after `HSCROLL_CONTENT_RESET`. iOS Safari
 zoomed the page on a quick double press of any pressable (LumiTask #1983);
 zero specificity keeps a touch handler's inline `touch-action: none` in
 charge. No `.html` byte moved, so hydration adoption is untouched.
+
+**Amended 2026-12-10** (long words break inside their line): every
+`.head.css` gained exactly one rule, `css::TEXT_WRAP_RESET` (`:where(html)
+{ overflow-wrap: break-word; }`), appended right after
+`TOUCH_ACTION_RESET`. A path or id wider than its column ran past it on the
+web only, where native labels break it (LumiTask #2872). No `.html` byte
+moved, so hydration adoption is untouched.
