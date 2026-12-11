@@ -160,9 +160,15 @@ the constraint, not the workaround.
   renders as its plain words and can't be opened.
 - **No syntax highlighting** of code-block bodies — they render monospace in
   one color. Compose with the `codeblock` SDK if you need highlighting.
-- **Not yet supported:** images, tables, task-list checkboxes, footnotes.
-  These parse to nothing (or, for tables, are ignored) rather than
-  panicking.
+- **Tables are one grid.** A GFM table becomes `MdBlock::Table` and mounts
+  as one `display: Grid` node with an `Auto` track per column and one
+  styled-text node per cell (header bold, `:-:` / `--:` aligning the
+  column's text). The grid gives every row the same column widths on every
+  host, and a long cell wraps once the table meets its parent's width. A
+  short row is padded with empty cells and a long one cut to the columns,
+  so a half-streamed table keeps its shape.
+- **Not yet supported:** images, task-list checkboxes, footnotes. These
+  parse to nothing rather than panicking.
 - **`line_height` is absolute px** in this framework's `StyleRules`, not a
   unitless multiplier — the handler leaves it unset so multi-size text
   (headings vs. body) keeps the host's proportional `normal` line height.

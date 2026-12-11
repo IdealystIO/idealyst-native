@@ -511,3 +511,108 @@ fn markdown_block_without_links_gets_no_link_handler() {
     let _realized: Realized<u32> = h.mount(markdown("plain **words**", MdTheme::light()).into_element());
     assert!(h.shared.text_link_handlers.borrow().is_empty());
 }
+
+/// REGRESSION (#2905): a table mounts as one grid with one text node per
+/// cell, header cells bold, so cells never share a text node and every
+/// host lays them out in columns.
+#[test]
+fn regression_table_mounts_one_grid_with_a_text_node_per_cell() {
+    use runtime_shared::{DisplayKind, TrackSize};
+    let h = Harness::with_registry(|r| markdown::register(r));
+    let styles: std::rc::Rc<std::cell::RefCell<Vec<(u32, StyleRules)>>> = Default::default();
+    {
+        let styles = styles.clone();
+        h.set_style_line(move |n, rules| {
+            styles.borrow_mut().push((n, rules.clone()));
+            format!("style n{n}")
+        });
+    }
+    let source = "| Kind | Opened by |\n|---|--:|\n| `ask` | The agent calls **ade** |\n| said | ade |";
+    let _realized: Realized<u32> = h.mount(markdown(source, MdTheme::light()).into_element());
+
+    let roots = h.live_roots();
+    let grid = h.children_of(roots[0])[0];
+    let styles = styles.borrow();
+    let style_of = |n: u32| styles.iter().rev().find(|(m, _)| *m == n).map(|(_, s)| s.clone()).unwrap_or_default();
+    let grid_style = style_of(grid);
+    assert_eq!(grid_style.display, Some(DisplayKind::Grid));
+    assert_eq!(grid_style.grid_template_columns, Some(vec![TrackSize::Auto; 2]));
+
+    let cells = h.children_of(grid);
+    assert_eq!(cells.len(), 6, "header + 2 rows, 2 columns, row-major");
+    let texts: Vec<String> = cells
+        .iter()
+        .map(|c| {
+            let kids = h.children_of(*c);
+            assert_eq!(kids.len(), 1, "one text node per cell");
+            h.kind_of(kids[0]).unwrap_or_default()
+        })
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            "styled_text [\"Kind\"]",
+            "styled_text [\"Opened by\"]",
+            "styled_text [\"ask\"]",
+            "styled_text [\"The agent calls \", \"ade\"]",
+            "styled_text [\"said\"]",
+            "styled_text [\"ade\"]",
+        ]
+    );
+    let text_style = |cell: u32| style_of(h.children_of(cell)[0]);
+    assert_eq!(text_style(cells[0]).font_weight, Some(FontWeight::Bold), "header is bold");
+    assert_eq!(text_style(cells[2]).font_weight, None, "body is not");
+    assert_eq!(text_style(cells[3]).text_align, Some(runtime_shared::TextAlign::Right), "`--:` aligns right");
+    assert_eq!(text_style(cells[2]).text_align, None);
+    // The text node is only as wide as its words: the cell places it.
+    assert_eq!(style_of(cells[3]).align_items, Some(runtime_shared::AlignItems::FlexEnd));
+    assert_eq!(style_of(cells[2]).align_items, Some(runtime_shared::AlignItems::FlexStart));
+}
+
+/// REGRESSION (#2905, "words start touching"): a list marker was its glyph
+/// plus two trailing spaces, which HTML collapses, so on web the bullet
+/// touched its item ("•First bullet"). The space is now the row's gap,
+/// which every host lays out the same.
+#[test]
+fn regression_list_marker_is_spaced_by_the_row_gap() {
+    let h = Harness::with_registry(|r| markdown::register(r));
+    let styles: std::rc::Rc<std::cell::RefCell<Vec<(u32, StyleRules)>>> = Default::default();
+    {
+        let styles = styles.clone();
+        h.set_style_line(move |n, rules| {
+            styles.borrow_mut().push((n, rules.clone()));
+            format!("style n{n}")
+        });
+    }
+    let _realized: Realized<u32> = h.mount(markdown("- one", MdTheme::light()).into_element());
+    let list = h.children_of(h.live_roots()[0])[0];
+    let row = h.children_of(list)[0];
+    let marker = h.children_of(row)[0];
+    assert_eq!(h.kind_of(marker), Some("text \"•\"".to_string()), "no trailing spaces in the marker");
+    let row_gap = styles.borrow().iter().rev().find(|(n, _)| *n == row).and_then(|(_, s)| s.gap.clone());
+    assert_eq!(row_gap, Some(Tokenized::Literal(Length::Px(8.0))), "half the 16px base size");
+}
+
+/// REGRESSION: a thematic break drew as a dot on web. A browser's `hr` has
+/// `auto` side margins, which centre it at zero width in the document's
+/// flex column; the handler set only the top and bottom margins.
+#[test]
+fn regression_rule_has_no_auto_side_margins() {
+    let h = Harness::with_registry(|r| markdown::register(r));
+    let styles: std::rc::Rc<std::cell::RefCell<Vec<(u32, StyleRules)>>> = Default::default();
+    {
+        let styles = styles.clone();
+        h.set_style_line(move |n, rules| {
+            styles.borrow_mut().push((n, rules.clone()));
+            format!("style n{n}")
+        });
+    }
+    let _realized: Realized<u32> = h.mount(markdown("a\n\n---", MdTheme::light()).into_element());
+    let rule = h.children_of(h.live_roots()[0])[1];
+    assert_eq!(h.kind_of(rule), Some("element \"hr\"".to_string()));
+    let styles = styles.borrow();
+    let rs = &styles.iter().rev().find(|(n, _)| *n == rule).expect("hr styled").1;
+    let zero = Some(Tokenized::Literal(Length::Px(0.0)));
+    assert_eq!(rs.margin_left, zero);
+    assert_eq!(rs.margin_right, zero);
+}

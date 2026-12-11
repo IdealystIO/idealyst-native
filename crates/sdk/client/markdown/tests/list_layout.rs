@@ -1,4 +1,6 @@
-//! A list item's text wraps inside the box the document is given (#2831).
+//! Markdown's tree laid out as the native backends lay it out: a list
+//! item's text wraps inside the box the document is given (#2831), and a
+//! table's cells sit in rows and aligned columns (#2905).
 //!
 //! ade put markdown in a padded chat bubble; on iOS the items of a numbered
 //! list ran past the bubble's right edge by about the marker's width, while
@@ -173,4 +175,47 @@ fn ordered_list_item_text_wraps_inside_a_padded_box() {
     // The long items actually wrapped rather than fitting by luck.
     let first = texts.iter().find(|(t, _)| t.starts_with("The first item")).expect("first item");
     assert!(first.1.height > LINE_HEIGHT, "the first item wraps: {:?}", first.1);
+}
+
+/// REGRESSION (#2905): a table's cells ran together into one paragraph
+/// ("KindOpened byExampleaskThe agent calls…"). Laid out, every cell is
+/// its own box: a header row's cells side by side left to right, each
+/// body row below the one before, and every row's cells starting at the
+/// header's column edges. The table stays inside the box, wrapping its
+/// long cell instead.
+#[test]
+fn regression_table_lays_out_in_rows_and_aligned_columns() {
+    let source = "### Where a question comes from\n\n\
+                  | Kind | Opened by | Example |\n\
+                  |---|---|---|\n\
+                  | `ask` | The agent calls ade's `ask` tool, with optional preset answers | \"Restart now?\" with **Yes** / **Not yet** |\n\
+                  | `said` | ade reads it itself when a turn ends | \"Shall I commit?\" |\n";
+    let (texts, content_edge) = lay_out(source, 420.0, 12.0);
+    let frame = |start: &str| {
+        texts
+            .iter()
+            .find(|(t, _)| t.trim_start_matches(['\\', '"']).starts_with(start))
+            .unwrap_or_else(|| panic!("no text node starting {start:?}: {texts:?}"))
+            .1
+    };
+    let rows = [
+        [frame("Kind"), frame("Opened by"), frame("Example")],
+        [frame("ask"), frame("The agent calls"), frame("Restart now?")],
+        [frame("said"), frame("ade reads it"), frame("Shall I commit?")],
+    ];
+    for row in &rows {
+        assert!(row[0].x + row[0].width <= row[1].x && row[1].x + row[1].width <= row[2].x, "a row's cells sit side by side: {row:?}");
+    }
+    for pair in rows.windows(2) {
+        let above = pair[0].iter().map(|f| f.y + f.height).fold(0.0, f32::max);
+        assert!(pair[1].iter().all(|f| f.y >= above), "each row sits below the one before: {pair:?}");
+    }
+    for col in 0..3 {
+        let x = rows[0][col].x;
+        assert!(rows.iter().all(|r| (r[col].x - x).abs() < 0.5), "column {col} starts at one x in every row: {rows:?}");
+    }
+    for (text, f) in &texts {
+        assert!(f.x + f.width <= content_edge + 0.5, "`{text}` ends past the box: {f:?}");
+    }
+    assert!(rows[1][1].height > LINE_HEIGHT, "the long cell wraps: {:?}", rows[1][1]);
 }

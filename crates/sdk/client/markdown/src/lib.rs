@@ -17,7 +17,8 @@
 //! [`register`] installs ONE caps-generic handler (`StyleServices +
 //! TextOps + ScrollOps`), so **every caps-complete host mounts the
 //! identical semantic DOM** (`<h1>`, `<p>`, `<pre>`, `<blockquote>`,
-//! `<hr>`, list rows) with per-run inline styling — web and SSR alike.
+//! `<hr>`, list rows, a table's grid of cells) with per-run inline
+//! styling — web and SSR alike.
 //! A code block's `<pre>` sits in a horizontal `scroll_view`, so a long
 //! line scrolls inside the block rather than widening it past its
 //! parent.
@@ -63,7 +64,7 @@ mod ir;
 mod parse;
 
 // The resolved IR + parser are pure data (serde, no core types).
-pub use ir::{MarkdownDoc, MdBlock, MdListItem, MdRun, MdTheme};
+pub use ir::{MarkdownDoc, MdAlign, MdBlock, MdListItem, MdRun, MdTheme};
 
 use std::any::Any;
 use std::cell::RefCell;
@@ -71,8 +72,8 @@ use std::rc::Rc;
 
 use runtime_shared::accessibility::AccessibilityProps;
 use runtime_shared::{
-    Color, FlexDirection, FontFamily, FontStyle, FontWeight, Length, Ref, RunUnderline, ScrollAxis,
-    StyleRules, TextRun, TextRunStyle, Tokenized,
+    AlignItems, AlignSelf, Color, DisplayKind, FlexDirection, FontFamily, FontStyle, FontWeight, Length, Ref,
+    RunUnderline, ScrollAxis, StyleRules, TextAlign, TextRun, TextRunStyle, Tokenized, TrackSize,
 };
 use runtime_shared::styled_text::{has_links, LinkHandler};
 pub use runtime_shared::LinkAction;
@@ -275,6 +276,11 @@ const BLOCK_GAP: f32 = 12.0;
 const LIST_INDENT: f32 = 20.0;
 /// A code block's text size, relative to the theme's base size.
 const CODE_SCALE: f32 = 0.9;
+/// The space between a list marker and its item, relative to the base size.
+const MARKER_GAP: f32 = 0.5;
+/// A table cell's padding: above and below its text, and beside it (px).
+const CELL_PAD_Y: f32 = 6.0;
+const CELL_PAD_X: f32 = 10.0;
 
 /// Register the markdown payload handler on a scene registry. Pass this
 /// as the boot registration seam (the `register` argument of
@@ -492,14 +498,15 @@ where
                 let row = backend.borrow_mut().create_element("div");
                 let mut row_rs = StyleRules::default();
                 row_rs.flex_direction = Some(FlexDirection::Row);
+                row_rs.gap = Some(Tokenized::Literal(Length::Px(theme.base_size * MARKER_GAP)));
                 row_rs.margin_left =
                     Some(Tokenized::Literal(Length::Px(item.depth as f32 * LIST_INDENT)));
                 backend.borrow_mut().apply_style(&row, &Rc::new(row_rs));
                 let mut row = row;
 
-                let marker = backend
-                    .borrow_mut()
-                    .create_text(&format!("{}  ", item.marker), a11y);
+                // The gap is the row's, not trailing spaces in the marker:
+                // HTML collapses those, and the marker touched its text.
+                let marker = backend.borrow_mut().create_text(&item.marker, a11y);
                 let m_rs = TextLook::new(&theme.muted, theme.base_size).rules();
                 backend.borrow_mut().apply_style(&marker, &Rc::new(m_rs));
                 backend.borrow_mut().insert(&mut row, marker);
@@ -513,12 +520,61 @@ where
             }
             root
         }
+        MdBlock::Table { align, head, rows } => {
+            // One grid, one item per cell in row-major order: the grid
+            // gives every row the same column widths on every host (the
+            // `table` SDK's path), and each cell is its own text node, so
+            // cells never run together. `Auto` tracks size to content and
+            // wrap a cell's text once the table meets its parent's width.
+            let grid = backend.borrow_mut().create_element("div");
+            let mut rs = StyleRules::default();
+            rs.display = Some(DisplayKind::Grid);
+            rs.grid_template_columns = Some(vec![TrackSize::Auto; align.len()]);
+            // As wide as its content, up to the column's width.
+            rs.align_self = Some(AlignSelf::FlexStart);
+            rs.max_width = Some(Tokenized::Literal(Length::Percent(100.0)));
+            backend.borrow_mut().apply_style(&grid, &Rc::new(rs));
+            let mut grid = grid;
+            let rows = std::iter::once((true, head)).chain(rows.iter().map(|r| (false, r)));
+            for (is_head, row) in rows {
+                for (cell_runs, col_align) in row.iter().zip(align) {
+                    // `div`, not `th`/`td`: a browser's own `th` centering
+                    // and bolding would make web differ from native.
+                    let cell = backend.borrow_mut().create_element("div");
+                    let mut cell_rs = StyleRules::default();
+                    cell_rs.padding_top = Some(Tokenized::Literal(Length::Px(CELL_PAD_Y)));
+                    cell_rs.padding_bottom = Some(Tokenized::Literal(Length::Px(CELL_PAD_Y)));
+                    cell_rs.padding_left = Some(Tokenized::Literal(Length::Px(CELL_PAD_X)));
+                    cell_rs.padding_right = Some(Tokenized::Literal(Length::Px(CELL_PAD_X)));
+                    cell_rs.border_bottom_width = Some(Tokenized::Literal(1.0));
+                    cell_rs.border_bottom_color =
+                        Some(Tokenized::Literal(Color(theme.muted.clone())));
+                    // The text node is as wide as its words, so the cell
+                    // places it (the column's alignment) and `text_align`
+                    // aligns its wrapped lines.
+                    cell_rs.align_items = cell_align(*col_align);
+                    backend.borrow_mut().apply_style(&cell, &Rc::new(cell_rs));
+                    let look = TextLook {
+                        bold: is_head,
+                        align: text_align(*col_align),
+                        ..TextLook::new(&theme.text, theme.base_size)
+                    };
+                    append_runs(backend, &cell, cell_runs, theme, &look, a11y, on_link);
+                    backend.borrow_mut().insert(&mut grid, cell);
+                }
+            }
+            grid
+        }
         MdBlock::Rule => {
             let node = backend.borrow_mut().create_element("hr");
             let mut rs = StyleRules::default();
             rs.border_top_width = Some(Tokenized::Literal(1.0));
             rs.border_top_color = Some(Tokenized::Literal(Color(theme.muted.clone())));
             zero_margins(&mut rs);
+            // A browser's `hr` has `auto` side margins, which centre it at
+            // zero width in a flex column: a dot, not a rule.
+            rs.margin_left = Some(Tokenized::Literal(Length::Px(0.0)));
+            rs.margin_right = Some(Tokenized::Literal(Length::Px(0.0)));
             backend.borrow_mut().apply_style(&node, &Rc::new(rs));
             node
         }
@@ -540,11 +596,12 @@ struct TextLook<'a> {
     bold: bool,
     italic: bool,
     family: Option<FontFamily>,
+    align: Option<TextAlign>,
 }
 
 impl<'a> TextLook<'a> {
     fn new(color: &'a str, size: f32) -> Self {
-        Self { color, size, bold: false, italic: false, family: None }
+        Self { color, size, bold: false, italic: false, family: None, align: None }
     }
 
     fn rules(&self) -> StyleRules {
@@ -558,7 +615,29 @@ impl<'a> TextLook<'a> {
             rs.font_style = Some(FontStyle::Italic);
         }
         rs.font_family = self.family.clone();
+        rs.text_align = self.align;
         rs
+    }
+}
+
+/// Where a table cell places its text node: a column's alignment as the
+/// cell's cross-axis alignment; `None` keeps the leading edge.
+fn cell_align(align: MdAlign) -> Option<AlignItems> {
+    match align {
+        MdAlign::Center => Some(AlignItems::Center),
+        MdAlign::Right => Some(AlignItems::FlexEnd),
+        _ => Some(AlignItems::FlexStart),
+    }
+}
+
+/// A table column's alignment as a text alignment; `None` keeps the
+/// host's natural alignment.
+fn text_align(align: MdAlign) -> Option<TextAlign> {
+    match align {
+        MdAlign::Left => Some(TextAlign::Left),
+        MdAlign::Center => Some(TextAlign::Center),
+        MdAlign::Right => Some(TextAlign::Right),
+        _ => None,
     }
 }
 

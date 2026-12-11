@@ -11,6 +11,18 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **Breaking: markdown tables render as tables** (`markdown` major; #2905). The parser ignored
+  GFM tables, so every cell's text ran together into one paragraph on every host
+  ("KindOpened byExampleaskThe agent calls…"), joined to the text after the table. A table is now
+  `MdBlock::Table { align, head, rows }` (with `MdAlign { None, Left, Center, Right }`) and mounts
+  as one grid with a text node per cell: header bold, columns aligned across rows on every host,
+  `:-:` / `--:` aligning a column's text, a long cell wrapping. A short row is padded and a long one
+  cut to the columns, so a half-streamed table keeps its shape. `MdBlock` and `MdAlign` are now
+  `#[non_exhaustive]`. **Migration:** a `match` on `MdBlock` adds a `_` arm. Also on web: a list
+  marker no longer touches its item ("•First"; the space is the row's gap, not trailing spaces
+  HTML collapsed), and `---` draws a full-width rule instead of a dot (the browser's `auto` side
+  margins on `hr`).
+
 - **Breaking: `KeyEvent` says whether an IME is composing and where the key came from**
   (`runtime-shared` major, and a major for each crate that re-exports `KeyEvent`:
   `runtime-vocabulary`, `runtime-core`, the backends; #2832). A field's `on_key_down` couldn't tell

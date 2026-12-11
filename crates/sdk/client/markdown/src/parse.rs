@@ -7,16 +7,18 @@
 //! `depth`; block quotes and list items flatten their inner paragraphs
 //! into a single line of runs.
 //!
+//! GFM tables become an [`MdBlock::Table`], one run list per cell.
+//!
 //! Deliberately out of scope for v1 (documented in the README): images,
-//! tables, task-list checkboxes, footnotes, and syntax highlighting of
+//! task-list checkboxes, footnotes, and syntax highlighting of
 //! code-block bodies. These either parse to nothing or degrade to plain
 //! text rather than panicking.
 
 use pulldown_cmark::{
-    CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd,
+    Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd,
 };
 
-use crate::ir::{MarkdownDoc, MdBlock, MdListItem, MdRun, MdTheme};
+use crate::ir::{MarkdownDoc, MdAlign, MdBlock, MdListItem, MdRun, MdTheme};
 
 /// Parse `source` into a resolved [`MarkdownDoc`] painted with `theme`.
 pub fn parse(source: &str, theme: MdTheme) -> MarkdownDoc {
@@ -75,6 +77,19 @@ struct Builder {
     // Code block accumulation.
     in_code: bool,
     code_text: String,
+
+    // The table being built, while one is open.
+    table: Option<TableState>,
+}
+
+/// An open GFM table: its alignments, the rows finished so far, and the
+/// cells of the row being built. A cell's runs accumulate in
+/// `Builder::runs` and move here at `End(TableCell)`.
+struct TableState {
+    align: Vec<MdAlign>,
+    head: Vec<Vec<MdRun>>,
+    rows: Vec<Vec<Vec<MdRun>>>,
+    row: Vec<Vec<MdRun>>,
 }
 
 impl Builder {
@@ -148,7 +163,19 @@ impl Builder {
             Tag::Strong => self.bold += 1,
             Tag::Strikethrough => self.strike += 1,
             Tag::Link { dest_url, .. } => self.link = Some(dest_url.to_string()),
-            // Image / Table / others: no inline contribution in v1.
+            Tag::Table(aligns) => {
+                // Anything still in the run buffer belongs to the text
+                // before the table, never to its first cell.
+                self.flush_paragraph();
+                self.table = Some(TableState {
+                    align: aligns.iter().map(md_align).collect(),
+                    head: Vec::new(),
+                    rows: Vec::new(),
+                    row: Vec::new(),
+                });
+            }
+            Tag::TableCell => self.runs.clear(),
+            // Image / others: no inline contribution in v1.
             _ => {}
         }
     }
@@ -206,6 +233,37 @@ impl Builder {
             TagEnd::Strong => self.bold = self.bold.saturating_sub(1),
             TagEnd::Strikethrough => self.strike = self.strike.saturating_sub(1),
             TagEnd::Link => self.link = None,
+            TagEnd::TableCell => {
+                let runs = trim_runs(std::mem::take(&mut self.runs));
+                if let Some(t) = self.table.as_mut() {
+                    t.row.push(runs);
+                }
+            }
+            TagEnd::TableHead => {
+                if let Some(t) = self.table.as_mut() {
+                    t.head = std::mem::take(&mut t.row);
+                }
+            }
+            TagEnd::TableRow => {
+                if let Some(t) = self.table.as_mut() {
+                    let row = std::mem::take(&mut t.row);
+                    t.rows.push(row);
+                }
+            }
+            TagEnd::Table => {
+                if let Some(t) = self.table.take() {
+                    let cols = t.align.len();
+                    let fit = |mut row: Vec<Vec<MdRun>>| {
+                        row.resize_with(cols, Vec::new);
+                        row
+                    };
+                    self.blocks.push(MdBlock::Table {
+                        align: t.align,
+                        head: fit(t.head),
+                        rows: t.rows.into_iter().map(fit).collect(),
+                    });
+                }
+            }
             _ => {}
         }
     }
@@ -236,7 +294,7 @@ impl Builder {
 
     /// Route a run to whichever block is currently open.
     fn push_run(&mut self, run: MdRun) {
-        if self.item_open {
+        if self.item_open && self.table.is_none() {
             self.item_runs.push(run);
         } else {
             self.runs.push(run);
@@ -275,6 +333,15 @@ impl Builder {
                 self.blocks.push(MdBlock::Paragraph { runs });
             }
         }
+    }
+}
+
+fn md_align(a: &Alignment) -> MdAlign {
+    match a {
+        Alignment::None => MdAlign::None,
+        Alignment::Left => MdAlign::Left,
+        Alignment::Center => MdAlign::Center,
+        Alignment::Right => MdAlign::Right,
     }
 }
 
@@ -386,5 +453,87 @@ mod tests {
     fn thematic_break() {
         let b = doc("a\n\n---\n\nb");
         assert!(b.iter().any(|x| matches!(x, MdBlock::Rule)));
+    }
+
+    /// The table from ade's chat (#2905), straight after a heading, with
+    /// inline code, bold and quotes in its cells.
+    pub(crate) const ADE_TABLE: &str = "### 1. Where a question comes from (five kinds)\n\
+\n\
+| Kind | Opened by | Example |\n\
+|---|---|---|\n\
+| `ask` | The agent calls ade's `ask` tool, with optional preset answers | \"Restart now?\" with **Yes** / **Not yet** |\n\
+| `said` | ade reads it itself when a turn ends | \"Shall I commit?\" |\n\
+\n\
+After the table.";
+
+    fn cell_text(runs: &[MdRun]) -> String {
+        runs.iter().map(|r| r.text.as_str()).collect()
+    }
+
+    /// REGRESSION (#2905): the parser ignored GFM table events, so every
+    /// cell's text landed in one run buffer with no separator and came
+    /// out as one paragraph: "KindOpened byExampleaskThe agent calls…",
+    /// joined to the paragraph after the table.
+    #[test]
+    fn regression_table_cells_and_rows_stay_separate() {
+        let b = doc(ADE_TABLE);
+        assert_eq!(b.len(), 3, "heading, table, paragraph: {b:#?}");
+        assert!(matches!(b[0], MdBlock::Heading { level: 3, .. }));
+        let MdBlock::Table { align, head, rows } = &b[1] else { panic!("not a table: {:#?}", b[1]) };
+        assert_eq!(align, &[MdAlign::None; 3]);
+        let head: Vec<String> = head.iter().map(|c| cell_text(c)).collect();
+        assert_eq!(head, ["Kind", "Opened by", "Example"]);
+        assert_eq!(rows.len(), 2);
+        let row0: Vec<String> = rows[0].iter().map(|c| cell_text(c)).collect();
+        assert_eq!(
+            row0,
+            [
+                "ask",
+                "The agent calls ade's ask tool, with optional preset answers",
+                "\"Restart now?\" with Yes / Not yet",
+            ]
+        );
+        // Inline styling survives inside a cell.
+        assert!(rows[0][0][0].code);
+        assert!(rows[0][1].iter().any(|r| r.code && r.text == "ask"));
+        assert!(rows[0][2].iter().any(|r| r.bold && r.text == "Yes"));
+        let MdBlock::Paragraph { runs } = &b[2] else { panic!("not a paragraph") };
+        assert_eq!(cell_text(runs), "After the table.", "the text after the table is its own paragraph");
+    }
+
+    /// A message still arriving: a table cut mid-row keeps its finished
+    /// rows, pads the cut row, and never leaks into a paragraph.
+    #[test]
+    fn half_streamed_table_keeps_its_shape() {
+        let b = doc("| a | b | c |\n|:--|:-:|--:|\n| 1 | 2 | 3 |\n| 4 | 5");
+        assert_eq!(b.len(), 1, "{b:#?}");
+        let MdBlock::Table { align, head, rows } = &b[0] else { panic!("not a table") };
+        assert_eq!(align, &[MdAlign::Left, MdAlign::Center, MdAlign::Right]);
+        assert_eq!(head.len(), 3);
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|r| r.len() == 3), "every row has every column: {rows:#?}");
+        assert_eq!(cell_text(&rows[1][1]), "5");
+        assert!(rows[1][2].is_empty());
+    }
+
+    /// A long row's extra cells are dropped, so it can't shift the grid.
+    #[test]
+    fn long_table_row_is_cut_to_the_columns() {
+        let b = doc("| a | b |\n|---|---|\n| 1 | 2 | 3 |");
+        let MdBlock::Table { rows, .. } = &b[0] else { panic!("not a table") };
+        assert_eq!(rows[0].len(), 2);
+    }
+
+    /// A table inside a list item keeps its cells out of the item's text.
+    #[test]
+    fn table_in_a_list_item_keeps_cells_out_of_the_item() {
+        let b = doc("- item\n\n  | a | b |\n  |---|---|\n  | 1 | 2 |\n");
+        let table = b.iter().find(|x| matches!(x, MdBlock::Table { .. })).expect("a table");
+        let MdBlock::Table { rows, .. } = table else { unreachable!() };
+        assert_eq!(cell_text(&rows[0][1]), "2");
+        let MdBlock::List { items, .. } = b.iter().find(|x| matches!(x, MdBlock::List { .. })).unwrap() else {
+            unreachable!()
+        };
+        assert_eq!(cell_text(&items[0].runs), "item");
     }
 }

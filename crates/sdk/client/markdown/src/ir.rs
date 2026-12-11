@@ -53,7 +53,11 @@ impl MdRun {
 /// A single document-level block. The renderer emits exactly one logical
 /// "paragraph" of native text per block (separated by blank lines on the
 /// single-node native backends; a semantic element on web).
+///
+/// Non-exhaustive: a `match` on it needs a `_` arm, so a new block kind
+/// is not a breaking change.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum MdBlock {
     /// `# ..` through `###### ..`.
     Heading {
@@ -90,6 +94,32 @@ pub enum MdBlock {
     },
     /// A thematic break (`---`).
     Rule,
+    /// A GFM pipe table. Every row (the header included) has exactly
+    /// `align.len()` cells: the parser pads a short row with empty cells
+    /// and drops the extra cells of a long one, so the columns line up.
+    Table {
+        /// Each column's alignment, from the delimiter row.
+        align: Vec<MdAlign>,
+        /// The header row: one cell's runs per column.
+        head: Vec<Vec<MdRun>>,
+        /// The body rows, each one cell's runs per column.
+        rows: Vec<Vec<Vec<MdRun>>>,
+    },
+}
+
+/// A table column's alignment, from its delimiter cell: `---` is
+/// `None`, `:--` is `Left`, `:-:` is `Center`, `--:` is `Right`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum MdAlign {
+    /// No alignment given: the host's natural (leading) alignment.
+    None,
+    /// `:--`
+    Left,
+    /// `:-:`
+    Center,
+    /// `--:`
+    Right,
 }
 
 /// One list item: a flattened line of runs, its nesting depth, and the
