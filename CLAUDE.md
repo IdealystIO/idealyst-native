@@ -122,6 +122,15 @@ Concretely:
 
 When reviewing PRs / audits: a per-platform hack inside a backend (e.g., "subtract 2px on iOS only" to fix alignment) is a smell. The cause is almost always upstream — wrong default in the trait surface, wrong style translation, wrong intrinsic measurement. Fix the upstream cause so every backend benefits.
 
+### 7a. One platform, one implementation of each platform service
+
+Several backends can run on the same OS: on macOS the native AppKit backend and the GPU host (`host-winit` + `render-wgpu`); on iOS and Android the native backends and their GPU shells. A platform service (recording, notifications, the clipboard and pasteboard, file picking, permissions, keep-awake, location, …) is the same OS API under all of them, so it is written once:
+
+- **It lives in the SDK crate and is picked by target OS** (`#[cfg(target_os = "macos")]`, a per-target `apple.rs`/`android.rs`), never by which backend or renderer is running. Every backend on that OS calls the same function.
+- **A backend or host does not carry its own copy** of an OS service (its own `NSPasteboard`, `UNUserNotificationCenter`, `ScreenCaptureKit` code). If a backend needs a service the SDK doesn't offer yet, add it to the SDK and call it from there, even when only one backend needs it today; the next backend on that OS will.
+- **What a backend legitimately owns** is its own plumbing: windows, the event loop, input, layout, drawing, and the native view a hook attaches to (a text field's `paste:` override). The hook is the backend's; the data it reads goes through the SDK.
+- A `gpu` feature on an SDK is fine when it is about *drawing* (the GPU backend paints the thing itself, as `svg` and `codeblock` do), not about reaching the OS.
+
 ## 8. Every bug fix lands with a regression test
 
 When you fix a bug or regression, add a test that fails before the fix and passes after. No exceptions for "small" or "obvious" fixes — those are exactly the ones that come back. The test belongs in the same change as the fix, not a follow-up.
