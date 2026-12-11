@@ -5144,6 +5144,11 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A GPU scroll view scrolls on command** (`render-wgpu` patch; #2923). The engine had no
+  scroll-view handle, so `scroll_ref.scroll_to`, a navigator's scroll restore and the Robot's
+  `set_scroll` did nothing on a plain `scroll_view`, and the Robot read its offset as `(0, 0)`. The
+  handle now moves the content, clamped to the scroller's range, and `on_scroll` hears it.
+
 - **A GPU app rooted in a reactive region draws** (`render-wgpu` patch; #2920). An app whose root
   is a `switch`, `if` or `for` region, or several nodes, laid out at 0×0 on the GPU host: every
   frame was empty, its text clipped away and the window stayed blank (only code-chip fills and
