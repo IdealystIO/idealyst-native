@@ -11,7 +11,9 @@
 #   4. scrolling to the top fires on_start_reached; scroll_to_end pins again;
 #   5. three rows sit at the bottom of the list with no scroll range;
 #   6. with rows of mixed sizes, scroll_to(1200) reads back 1200;
-#   7. the list is the 400dp its style gives it.
+#   7. the list is the 400dp its style gives it;
+#   8. in an end-anchored list of measured rows (labels sized by their
+#      content), scroll_to_index(100) puts row 100 at the list's top (#2930).
 #
 # Checks read where rows are on screen, not `scroll_offset`: RecyclerView
 # reports an offset estimated from the average laid-out row, which drifts
@@ -117,5 +119,17 @@ check "short content sits at the bottom of the list" \
 # the average laid-out row times the first row's index, does not.
 tap Mixed; tap Up; s=$(status)
 expect "with mixed row sizes, scroll_to reads back its offset" 'offset: 1200,' "$s"
+
+# A measured row is laid out by its label's layout leaf, not the label's own
+# text height; measured the second way when bound and grown to the first a
+# pass later, each row in view moved the end-anchored list (#2930).
+tap Chat; sleep 1
+set -- $(dump | grep -E 'class="androidx.recyclerview.widget.RecyclerView"' | sed -n 2p \
+    | sed -E 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/')
+chat_top=${2:-}
+tap Jump; sleep 1
+set -- $(bounds "chat 100"); row_top=${2:-}
+check "scroll_to_index puts a measured row at the top of an end-anchored list" \
+    "$(near "$row_top" "$chat_top" && echo true || echo false)" "chat 100 top ${row_top:-none}, list top ${chat_top:-none}"
 
 [[ $failures == 0 ]] && echo "all checks passed" || { echo "$failures check(s) failed"; exit 1; }

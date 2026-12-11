@@ -95,6 +95,8 @@ class RustListAdapter(private val nativePtr: Long) :
         val mount = nativeMountItem(nativePtr, position, horizontal)
         holder.scopeId = mount.scopeId
         holder.container.itemKey = getItemId(position)
+        holder.container.listPtr = nativePtr
+        holder.container.scopeId = mount.scopeId
         holder.container.addView(mount.view)
         // The item root's Z was written while it was realized, before
         // it had this parent; copy it up so the row orders against its
@@ -132,6 +134,7 @@ class RustListAdapter(private val nativePtr: Long) :
             nativeReleaseItem(nativePtr, holder.scopeId)
             holder.scopeId = 0L
         }
+        holder.container.scopeId = 0L
         holder.layoutListener?.let { holder.container.removeOnLayoutChangeListener(it) }
         holder.layoutListener = null
         holder.container.removeAllViews()
@@ -219,6 +222,13 @@ class RustListAdapter(private val nativePtr: Long) :
  * itself (`clipChildren = true` there), and touches in that overflow go
  * to the neighbour whose container bounds hold the point — unlike web,
  * where rows are unclipped absolutely-positioned siblings.
+ *
+ * Size: [onMeasure] asks Rust for the row's Taffy frame, the size the next
+ * layout pass gives the row, rather than measuring the row's views. Their
+ * own size differs (a label's text height is not rounded to whole dp the
+ * way the label's layout leaf is), and RecyclerView places rows by what it
+ * measures: the pass would then resize rows already placed, which an
+ * end-anchored list turns into a scroll.
  */
 class RustRowContainer(context: Context) : FrameLayout(context) {
     init {
@@ -227,6 +237,37 @@ class RustRowContainer(context: Context) : FrameLayout(context) {
 
     /** The item key of the row this container hosts, for [RustEndAnchor]. */
     var itemKey: Long = 0L
+
+    /** The list's callbacks pointer and the hosted row's scope id, which
+     *  name the row to Rust; `scopeId` is 0 while no row is bound. */
+    var listPtr: Long = 0L
+    var scopeId: Long = 0L
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val row = if (scopeId != 0L && childCount == 1) getChildAt(0) else null
+        val packed = if (row == null) -1L else nativeMeasureRow(
+            listPtr,
+            scopeId,
+            exactSize(widthMeasureSpec),
+            exactSize(heightMeasureSpec),
+        )
+        if (row == null || packed < 0L) {
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            return
+        }
+        val width = (packed ushr 32).toInt()
+        val height = (packed and 0xffffffffL).toInt()
+        row.measure(
+            MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY),
+        )
+        setMeasuredDimension(width, height)
+    }
+
+    private fun exactSize(spec: Int): Int =
+        if (MeasureSpec.getMode(spec) == MeasureSpec.EXACTLY) MeasureSpec.getSize(spec) else -1
+
+    private external fun nativeMeasureRow(listPtr: Long, scopeId: Long, widthPx: Int, heightPx: Int): Long
 
     companion object {
         /**

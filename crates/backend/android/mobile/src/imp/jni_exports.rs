@@ -1160,6 +1160,49 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustListAdapter_nativeSet
     });
 }
 
+/// `RustRowContainer.onMeasure`: the size, in px, of the row `scope_id` of
+/// list `ptr` as the layout pass will frame it, packed `width << 32 |
+/// height`. `width_px` / `height_px` are the container's exact measure specs,
+/// `-1` where the spec is not exact; the row's cross axis must be exact.
+/// `-1` when Rust cannot answer (row not realized, the cross extent not
+/// exact, the backend busy): the container then measures natively and the
+/// next layout pass corrects it.
+#[no_mangle]
+pub unsafe extern "system" fn Java_io_idealyst_runtime_RustRowContainer_nativeMeasureRow(
+    mut env: JNIEnv,
+    this: JObject,
+    ptr: jlong,
+    scope_id: jlong,
+    width_px: jint,
+    height_px: jint,
+) -> jlong {
+    let Some((key, row)) = crate::imp::primitives::virtualizer::row_by_scope(ptr, scope_id as u64) else {
+        return -1;
+    };
+    let cross_px = if row.horizontal { height_px } else { width_px };
+    if cross_px < 0 {
+        return -1;
+    }
+    let density = crate::imp::density_of(&mut env, &this).unwrap_or(1.0);
+    let mut frame = None;
+    crate::imp::with_backend_mut(|b| frame = b.measure_list_row(key, &row, cross_px as f32 / density));
+    let Some(frame) = frame else { return -1 };
+    let (w, h) = crate::layout_policy::list_row_measure(row.horizontal, cross_px, (frame.width, frame.height), density);
+    // Record the size now, in the px the container takes (the layout
+    // listener reports the same value once the row is laid out). A
+    // `scroll_to` that `scrollBy`s through rows reads the offset straight
+    // after: rows it bound must already count at their size, not their
+    // estimate, or it overshoots and swings between the list's ends.
+    let main_px = if row.horizontal { w } else { h };
+    let _ = with_callbacks(ptr, |cbs| {
+        if cbs.measure_sizes {
+            (cbs.set_measured_size)(scope_id as u64, main_px as f32 / density);
+            crate::imp::primitives::virtualizer::invalidate_offsets(ptr);
+        }
+    });
+    ((w as i64) << 32) | (h as i64 & 0xffff_ffff)
+}
+
 // ---------------------------------------------------------------------------
 // RustVirtualGrid (two-axis virtual_grid)
 // ---------------------------------------------------------------------------

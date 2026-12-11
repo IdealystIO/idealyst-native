@@ -240,6 +240,34 @@ pub(crate) fn list_row_box(
     if horizontal { (main, cross) } else { (cross, main) }
 }
 
+/// A frame edge or extent in dp as the px the layout pass writes to a view's
+/// `LayoutParams`. One rounding for every writer, so a size measured ahead of
+/// the pass is the size the pass applies.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn frame_px(dp: f32, density: f32) -> i32 {
+    (dp * density).round() as i32
+}
+
+/// The `(width, height)` px a row container measures to: the cross extent
+/// the list gave it (`cross_px`, exact), and on the main axis the row
+/// root's Taffy frame (`frame`, `(width, height)` in dp) as the layout pass
+/// will apply it. Measuring the container any other way (its views' own
+/// sizes) gives a size the pass then changes, and an end-anchored list
+/// turns that change into a scroll.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn list_row_measure(
+    horizontal: bool,
+    cross_px: i32,
+    frame: (f32, f32),
+    density: f32,
+) -> (i32, i32) {
+    if horizontal {
+        (frame_px(frame.0, density), cross_px)
+    } else {
+        (cross_px, frame_px(frame.1, density))
+    }
+}
+
 /// Does a virtualizer need the `RustGridSpacingDecoration` that applies its
 /// main/cross gaps?
 ///
@@ -522,6 +550,38 @@ mod list_row_box_tests {
         assert_eq!(list_row_box(false, 411.0, None, || 57.0), (411.0, 57.0));
         assert_eq!(list_row_box(true, 200.0, Some(80.0), || 0.0), (80.0, 200.0));
         assert_eq!(list_row_box(true, 200.0, None, || 96.0), (96.0, 200.0));
+    }
+
+    /// #2930: a measured row's container took its views' own size when
+    /// `RecyclerView` first measured it (a label 43 px tall at 3x), and the
+    /// layout pass then grew it to the Taffy frame (15 dp = 45 px). An
+    /// end-anchored list turned each row's growth into a scroll, so
+    /// `scroll_to_index` landed about two rows off. The container now
+    /// measures to the row's Taffy frame, in the px the pass writes.
+    #[test]
+    fn regression_android_measured_row_measures_to_the_frame_the_pass_applies() {
+        let mut layout = runtime_layout::LayoutTree::new();
+        let row = layout.new_node();
+        let label = layout.new_node();
+        layout.set_measure_fn(
+            label,
+            std::rc::Rc::new(|_, _| runtime_layout::Size { width: 60.0, height: 15.0 }),
+        );
+        layout.add_child(row, label);
+
+        let cross_px = 1233;
+        let density = 3.0;
+        let cross = cross_px as f32 / density;
+        let (w, h) = list_row_box(false, cross, None, || layout.measure_main(row, false, cross));
+        layout.compute(row, w, h);
+        let frame = layout.frame_of(row);
+
+        let measured = list_row_measure(false, cross_px, (frame.width, frame.height), density);
+        assert_eq!(measured, (cross_px, 45));
+        // The pass writes the row root's height with the same rounding.
+        assert_eq!(measured.1, frame_px(frame.height, density));
+        // A horizontal row measures its width from the frame instead.
+        assert_eq!(list_row_measure(true, 600, (40.4, 200.0), density), (121, 600));
     }
 }
 

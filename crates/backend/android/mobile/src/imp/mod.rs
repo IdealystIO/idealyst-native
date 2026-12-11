@@ -1842,14 +1842,7 @@ impl AndroidBackend {
         for (key, root_node) in &roots {
             if let Some(row) = primitives::virtualizer::row(*key) {
                 if let Some(cross) = primitives::virtualizer::row_cross(&row) {
-                    let layout = &mut self.layout;
-                    let (w, h) = crate::layout_policy::list_row_box(
-                        row.horizontal,
-                        cross,
-                        row.known_main,
-                        || layout.measure_main(*root_node, row.horizontal, cross),
-                    );
-                    self.layout.compute(*root_node, w, h);
+                    self.compute_list_row(*root_node, &row, cross);
                 }
                 continue;
             }
@@ -1878,6 +1871,51 @@ impl AndroidBackend {
             let host_frame = self.layout.frame_of(host);
             self.layout.compute(root_node, host_frame.width, host_frame.height);
         }
+    }
+
+    /// Lay the virtualizer row rooted at `root_node` out in its slot,
+    /// `cross` dp across: the one computation both the layout pass and the
+    /// row's measure ([`Self::measure_list_row`]) run, so the two agree.
+    fn compute_list_row(
+        &mut self,
+        root_node: runtime_layout::LayoutNode,
+        row: &primitives::virtualizer::Row,
+        cross: f32,
+    ) {
+        let layout = &mut self.layout;
+        let (w, h) = crate::layout_policy::list_row_box(
+            row.horizontal,
+            cross,
+            row.known_main,
+            || layout.measure_main(root_node, row.horizontal, cross),
+        );
+        self.layout.compute(root_node, w, h);
+    }
+
+    /// The frame of the bound row with root view `key` laid out `cross` dp
+    /// across, for `RustRowContainer.onMeasure`. `None` when the row's
+    /// root is not a layout root (not realized yet).
+    ///
+    /// `RecyclerView` places a row by the size it measures, before the
+    /// layout pass has applied the row's Taffy frame. Measured natively
+    /// the row takes its views' own size (a label's text height, 43 px),
+    /// and the pass then grows it to Taffy's (whole dp, 45 px). An
+    /// end-anchored list keeps the last row in view where it was across
+    /// that growth, so every row on screen that grew moved what was
+    /// placed — `scroll_to_index` landed rows away from its row.
+    pub(crate) fn measure_list_row(
+        &mut self,
+        key: usize,
+        row: &primitives::virtualizer::Row,
+        cross: f32,
+    ) -> Option<runtime_layout::Frame> {
+        let root_node = self.view_to_layout.get(&key).map(|(_, n)| *n)?;
+        if !self.layout.is_root(root_node) {
+            return None;
+        }
+        let _measure_pass = MeasurePass::begin();
+        self.compute_list_row(root_node, row, cross);
+        Some(self.layout.frame_of(root_node))
     }
 
     /// Public wrapper around [`Self::run_layout_pass`]. Used by the
@@ -2038,10 +2076,10 @@ impl AndroidBackend {
                     packed.extend_from_slice(px);
                     continue;
                 }
-                packed.push((frame.x * density).round() as i32);
-                packed.push((frame.y * density).round() as i32);
-                packed.push((frame.width * density).round() as i32);
-                packed.push((frame.height * density).round() as i32);
+                packed.push(crate::layout_policy::frame_px(frame.x, density));
+                packed.push(crate::layout_policy::frame_px(frame.y, density));
+                packed.push(crate::layout_policy::frame_px(frame.width, density));
+                packed.push(crate::layout_policy::frame_px(frame.height, density));
             }
             // One Rust→JVM call applies every frame (vs ~9 crossings/view).
             apply_frames_batch(env, &batch_views, &packed);

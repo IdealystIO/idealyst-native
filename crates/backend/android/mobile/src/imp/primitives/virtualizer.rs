@@ -325,6 +325,18 @@ pub(crate) fn row(key: usize) -> Option<Row> {
     ROWS.with(|r| r.borrow().get(&key).cloned())
 }
 
+/// The bound row `scope_id` of `list`, with its root view's key. A row's
+/// container only knows these two: a JNI local reference to the root view
+/// does not carry the key, which is the global reference's address.
+pub(crate) fn row_by_scope(list: jlong, scope_id: u64) -> Option<(usize, Row)> {
+    ROWS.with(|r| {
+        r.borrow()
+            .iter()
+            .find(|(_, row)| row.list == list && row.scope_id == scope_id)
+            .map(|(key, row)| (*key, row.clone()))
+    })
+}
+
 /// The cross extent of `row`'s slot in dp: what the list gave its container.
 /// `None` until the list has laid that container out.
 pub(crate) fn row_cross(row: &Row) -> Option<f32> {

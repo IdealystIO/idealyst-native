@@ -5212,6 +5212,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   scrolls to the row's leading edge, just past the start inset, as they do; near the end the list
   stops at its end.
 
+- **`scroll_to_index` lands on its row in a measured list on Android** (`backend-android-mobile`
+  patch; #2930). A row was measured by its views' own size when bound (a label's text height)
+  and grown to its layout size a pass later, and its size only reached the list after it was laid
+  out. An end-anchored list moved by each row's growth, and a jump through rows not measured yet
+  counted them at their estimate: with rows a third of their estimate it swung between the list's
+  ends and never reached the row. A row now measures to its layout size when the list first
+  measures it, and counts at that size at once.
+
 - **A list or scroll view with a shadow clips its content on iOS** (`backend-ios-mobile`,
   `backend-ios-core` and `backend-macos` patch, `backend-apple-core` major; #2898). A box shadow
   on a `flat_list` or `scroll_view` with no `overflow` cleared the `UIScrollView`'s clip so the

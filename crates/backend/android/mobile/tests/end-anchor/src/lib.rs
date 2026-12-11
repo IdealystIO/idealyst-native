@@ -11,6 +11,13 @@
 //! Bug it guards: an end-anchored list that opens at index 0, loses its pin
 //! when rows arrive or the last row grows, moves a scrolled-up reader when a
 //! page is prepended, or leaves short content at the top.
+//!
+//! "Chat" adds a second end-anchored list whose rows are MEASURED (a label,
+//! `chat <n>`, sized by its content), and "Jump" scrolls it to row 100 of 300 with
+//! `scroll_to_index`. Guards #2930: such a row was measured by its label's
+//! own height when bound and grown to its layout frame a pass later, and the
+//! end anchor turned the growth of every row in view into a scroll, so the
+//! jump landed rows away from row 30.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -32,6 +39,14 @@ stylesheet! {
     pub List<()> {
         base(_t) {
             height: 400.0,
+        }
+    }
+}
+
+stylesheet! {
+    pub ChatList<()> {
+        base(_t) {
+            height: 250.0,
         }
     }
 }
@@ -59,6 +74,10 @@ pub fn app() -> Element {
     };
     let (h1, h2, h3) = (handle.clone(), handle.clone(), handle.clone());
     let keep = handle.clone();
+    let chat = signal(false);
+    let chat_rows = signal((0..300u64).collect::<Vec<u64>>());
+    let chat_handle: Rc<RefCell<Option<VirtualizerHandle>>> = Rc::default();
+    let (jump, chat_keep) = (chat_handle.clone(), chat_handle.clone());
     ui! {
         view {
             text { "offset: {offset}, at_end: {at_end}, events: {events}, starts: {starts}" }
@@ -100,6 +119,12 @@ pub fn app() -> Element {
                     data.set((0..60).map(|k| (k, 30.0 + (k % 7) as f32 * 20.0)).collect())
                 })
             }
+            view(style = Bar()) {
+                button(label = "Chat".to_string(), on_click = move || chat.set(true))
+                button(label = "Jump".to_string(), on_click = move || {
+                    if let Some(h) = jump.borrow().as_ref() { h.scroll_to_index(100) }
+                })
+            }
             flat_list(
                 data = data,
                 key = |_, r: &Item| r.0,
@@ -112,6 +137,20 @@ pub fn app() -> Element {
                 start_reached_threshold = 100.0,
             )
             .on_handle(move |h| *keep.borrow_mut() = Some(h))
+            if chat.get() {
+                flat_list(
+                    data = chat_rows,
+                    key = |_, k: &u64| *k,
+                    size = FlatListItemSize::Measured(Rc::new(|_, _| 48.0)),
+                    render = |_, k: &u64| ui! { view { text { format!("chat {k}") } } },
+                    style = ChatList(),
+                    anchor = ListAnchor::End,
+                )
+                .on_handle({
+                    let chat_keep = chat_keep.clone();
+                    move |h| *chat_keep.borrow_mut() = Some(h)
+                })
+            }
         }
     }
 }
