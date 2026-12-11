@@ -104,10 +104,80 @@ pub fn deliver(handler: &dyn Fn(&PasteEvent), files: Vec<DroppedFile>, has_text:
     !event.text_skipped()
 }
 
+/// What a native clipboard paste hands `on_paste`, the one rule the native
+/// backends share. Copied files win (a file copied in Finder also puts its
+/// icon on the pasteboard as an image, which isn't what was copied); else
+/// the clipboard's image, read only then (`image` gives its MIME type and
+/// bytes), as one in-memory file named `image.<ext>` — the name a browser
+/// gives a pasted screenshot, so an app sees one name on every backend.
+pub fn clipboard_files(
+    paths: Vec<std::path::PathBuf>,
+    image: impl FnOnce() -> Option<(&'static str, Vec<u8>)>,
+) -> Vec<DroppedFile> {
+    if !paths.is_empty() {
+        return paths.into_iter().map(crate::file_drop::dropped_file_at).collect();
+    }
+    match image() {
+        Some((mime, bytes)) => vec![image_file(mime, bytes)],
+        None => Vec::new(),
+    }
+}
+
+/// Whether a native field offers its Paste command (the edit menu's Paste,
+/// a hardware Cmd/Ctrl+V). A toolkit field offers it only for text, so a
+/// clipboard holding only a screenshot would leave Paste greyed out. A
+/// field with `on_paste` also offers it while the clipboard holds an image
+/// or a file.
+pub fn offers_paste(native_offers: bool, has_handler: bool, clipboard_has_files: bool) -> bool {
+    native_offers || (has_handler && clipboard_has_files)
+}
+
+/// A pasted image held as `bytes`, named `image.<ext>` after its `mime`.
+pub fn image_file(mime: &str, bytes: Vec<u8>) -> DroppedFile {
+    let ext = match mime {
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "image/gif" => "gif",
+        "image/tiff" => "tiff",
+        "image/heic" => "heic",
+        "image/webp" => "webp",
+        _ => "bin",
+    };
+    DroppedFile {
+        name: format!("image.{ext}"),
+        mime: mime.to_string(),
+        size: Some(bytes.len() as u64),
+        path: None,
+        source: Some(std::rc::Rc::new(FileBytes(Arc::new(bytes)))),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::rc::Rc;
+
+    #[test]
+    fn paste_is_offered_for_an_image_only_with_a_handler() {
+        assert!(offers_paste(true, false, false), "text: as the toolkit says");
+        assert!(!offers_paste(false, false, true), "no handler: an image alone stays greyed out");
+        assert!(offers_paste(false, true, true), "on_paste: an image alone can be pasted");
+        assert!(!offers_paste(false, true, false));
+    }
+
+    #[test]
+    fn copied_files_win_and_the_image_is_not_read() {
+        let files = clipboard_files(vec!["/tmp/report.pdf".into()], || panic!("the image isn't read"));
+        assert_eq!((files[0].name.as_str(), files[0].mime.as_str()), ("report.pdf", "application/pdf"));
+    }
+
+    #[test]
+    fn an_image_alone_is_an_in_memory_file_named_like_a_browsers() {
+        let files = clipboard_files(Vec::new(), || Some(("image/png", vec![1, 2])));
+        assert_eq!((files[0].name.as_str(), files[0].mime.as_str(), files[0].size), ("image.png", "image/png", Some(2)));
+        assert!(files[0].path.is_none());
+        assert!(clipboard_files(Vec::new(), || None).is_empty());
+    }
 
     fn file(name: &str) -> DroppedFile {
         DroppedFile {

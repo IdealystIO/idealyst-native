@@ -1917,6 +1917,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   `image.png` as a browser names it. `runtime_shared::file_drop` gains `dropped_file_at` and
   `mime_for_path` (the extension table the native macOS drop now shares).
 
+- **A pasted image reaches `on_paste` on iOS** (`backend-ios-mobile`, `runtime-shared` minor;
+  #2890). `text_input` and `text_area` override `paste:` and read `UIPasteboard`: file URLs as
+  paths, else the image's PNG or JPEG data, else the `UIImage` as PNG, then UIKit pastes the text
+  unless the handler skipped it. A field with `on_paste` also offers Paste in the edit menu while
+  the pasteboard holds only an image (a stock field greys it out). `runtime_shared::paste` gains the
+  rules the native backends share: `clipboard_files` (copied files win over the image) and
+  `offers_paste`.
+
 - **Read-only text can be selected and copied on the GPU host** (`render-wgpu` minor; #2876). A
   `text(selectable = true)`, or text under a `user_select: Text` / `All` style, takes a mouse drag,
   a double-click (word) and a triple-click (paragraph); the selection draws under the glyphs, and

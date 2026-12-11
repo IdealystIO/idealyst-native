@@ -623,6 +623,8 @@ pub(crate) struct TextFieldIvars {
     /// text change must rebuild it with the ink (`apply_placeholder`).
     placeholder: RefCell<Option<String>>,
     placeholder_color: RefCell<Option<Retained<UIColor>>>,
+    /// The field's `on_paste` (`set_paste_handler`, `imp::paste`).
+    paste_handler: RefCell<Option<runtime_shared::PasteHandler>>,
 }
 
 declare_class!(
@@ -749,6 +751,25 @@ declare_class!(
             }
         }
 
+        /// Paste is offered for an image or file too when the field has
+        /// `on_paste` (`imp::paste`).
+        #[method(canPerformAction:withSender:)]
+        fn can_perform_action(&self, action: objc2::runtime::Sel, sender: *mut NSObject) -> bool {
+            let native: bool = unsafe { msg_send![super(self), canPerformAction: action, withSender: sender] };
+            crate::imp::paste::offers(native, action, self.ivars().paste_handler.borrow().is_some())
+        }
+
+        /// A paste hands its images and files to `on_paste` first, then
+        /// UIKit inserts the text unless the handler skipped it.
+        #[method(paste:)]
+        fn paste(&self, sender: *mut NSObject) {
+            let handler = self.ivars().paste_handler.borrow().clone();
+            let insert = crate::imp::ffi_guard::guard_ffi("IdealystTextField::paste", || crate::imp::paste::deliver(handler.as_ref()));
+            if insert {
+                let _: () = unsafe { msg_send![super(self), paste: sender] };
+            }
+        }
+
         /// Obj-c setter for the inset ivar — `apply_text_insets_if_label`
         /// sends `setTextInsets:` exactly as it does for `IdealystLabel`.
         #[method(setTextInsets:)]
@@ -768,6 +789,7 @@ impl IdealystTextField {
             focus_handler: RefCell::new(None),
             placeholder: RefCell::new(None),
             placeholder_color: RefCell::new(None),
+            paste_handler: RefCell::new(None),
         });
         unsafe { msg_send_id![super(this), init] }
     }
@@ -894,6 +916,21 @@ pub(crate) fn set_text_field_focus_handler(view: &UIView, handler: Rc<dyn Fn(boo
     field.set_focus_handler(handler);
 }
 
+/// Install `on_paste` on a `text_input`'s or `text_area`'s view.
+pub(crate) fn set_paste_handler(view: &UIView, handler: runtime_shared::PasteHandler) {
+    unsafe {
+        if msg_send![view, isKindOfClass: IdealystTextField::class()] {
+            // SAFETY: just confirmed the dynamic class.
+            let field = &*(view as *const UIView as *const IdealystTextField);
+            *field.ivars().paste_handler.borrow_mut() = Some(handler);
+        } else if msg_send![view, isKindOfClass: IdealystTextView::class()] {
+            // SAFETY: just confirmed the dynamic class.
+            let area = &*(view as *const UIView as *const IdealystTextView);
+            *area.ivars().paste_handler.borrow_mut() = Some(handler);
+        }
+    }
+}
+
 declare_class!(
     /// The `text_area` view: a `UITextView` plus `didMoveToWindow` — the
     /// attach hook of the attach-safe `focus()` (`pending_focus`) — the
@@ -921,6 +958,25 @@ declare_class!(
     }
 
     unsafe impl IdealystTextView {
+        /// Paste is offered for an image or file too when the field has
+        /// `on_paste` (`imp::paste`).
+        #[method(canPerformAction:withSender:)]
+        fn can_perform_action(&self, action: objc2::runtime::Sel, sender: *mut NSObject) -> bool {
+            let native: bool = unsafe { msg_send![super(self), canPerformAction: action, withSender: sender] };
+            crate::imp::paste::offers(native, action, self.ivars().paste_handler.borrow().is_some())
+        }
+
+        /// A paste hands its images and files to `on_paste` first, then
+        /// UIKit inserts the text unless the handler skipped it.
+        #[method(paste:)]
+        fn paste(&self, sender: *mut NSObject) {
+            let handler = self.ivars().paste_handler.borrow().clone();
+            let insert = crate::imp::ffi_guard::guard_ffi("IdealystTextView::paste", || crate::imp::paste::deliver(handler.as_ref()));
+            if insert {
+                let _: () = unsafe { msg_send![super(self), paste: sender] };
+            }
+        }
+
         /// The author's padding, as the text container's inset.
         #[method(setTextInsets:)]
         fn set_text_insets(&self, insets: TextInsets) {
@@ -1018,12 +1074,14 @@ declare_class!(
 /// over the first line, created when a placeholder is set.
 pub(crate) struct TextViewIvars {
     placeholder: RefCell<Option<Retained<UILabel>>>,
+    /// The area's `on_paste` (`set_paste_handler`, `imp::paste`).
+    paste_handler: RefCell<Option<runtime_shared::PasteHandler>>,
 }
 
 impl IdealystTextView {
     /// A new text view, typed as the `UITextView` the backend speaks.
     pub(crate) fn new(mtm: MainThreadMarker) -> Retained<UITextView> {
-        let this = mtm.alloc::<Self>().set_ivars(TextViewIvars { placeholder: RefCell::new(None) });
+        let this = mtm.alloc::<Self>().set_ivars(TextViewIvars { placeholder: RefCell::new(None), paste_handler: RefCell::new(None) });
         let this: Retained<Self> = unsafe { msg_send_id![super(this), init] };
         let view: Retained<UITextView> = Retained::into_super(this);
         unsafe {

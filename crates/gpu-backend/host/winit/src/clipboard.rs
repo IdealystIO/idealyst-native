@@ -51,38 +51,22 @@ pub(crate) trait Pasteboard {
     fn tiff_to_png(&self, tiff: &[u8]) -> Option<Vec<u8>>;
 }
 
-/// The name a pasted image with no file behind it gets: what a browser
-/// gives a pasted screenshot, so an app sees one name on every backend.
-#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
-const PASTED_IMAGE_NAME: &str = "image.png";
-
-/// What a paste hands `on_paste`. Copied files win (Finder puts a file's
-/// icon on the pasteboard as an image too, which isn't what was copied);
-/// else a PNG image; else a TIFF image as PNG (a copy from Preview or an
-/// older app is often TIFF only), kept as TIFF when it can't be converted.
+/// What a paste hands `on_paste` ([`runtime_shared::paste::clipboard_files`]:
+/// copied files win), the image being `public.png`, else `public.tiff`
+/// re-encoded as PNG (a copy from Preview or an older app is often TIFF
+/// only), kept as TIFF when it can't be converted.
 #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 pub(crate) fn pasted_items(pb: &dyn Pasteboard) -> Vec<runtime_shared::DroppedFile> {
-    let paths = pb.file_paths();
-    if !paths.is_empty() {
-        return paths.into_iter().map(runtime_shared::file_drop::dropped_file_at).collect();
-    }
-    let image = |name: &str, mime: &str, bytes: Vec<u8>| runtime_shared::DroppedFile {
-        name: name.to_string(),
-        mime: mime.to_string(),
-        size: Some(bytes.len() as u64),
-        path: None,
-        source: Some(std::rc::Rc::new(runtime_shared::FileBytes(std::sync::Arc::new(bytes)))),
-    };
-    if let Some(png) = pb.data("public.png") {
-        return vec![image(PASTED_IMAGE_NAME, "image/png", png)];
-    }
-    if let Some(tiff) = pb.data("public.tiff") {
-        return vec![match pb.tiff_to_png(&tiff) {
-            Some(png) => image(PASTED_IMAGE_NAME, "image/png", png),
-            None => image("image.tiff", "image/tiff", tiff),
-        }];
-    }
-    Vec::new()
+    runtime_shared::paste::clipboard_files(pb.file_paths(), || {
+        if let Some(png) = pb.data("public.png") {
+            return Some(("image/png", png));
+        }
+        let tiff = pb.data("public.tiff")?;
+        Some(match pb.tiff_to_png(&tiff) {
+            Some(png) => ("image/png", png),
+            None => ("image/tiff", tiff),
+        })
+    })
 }
 
 /// `NSPasteboard` through the Obj-C runtime (`msg_send`), as the

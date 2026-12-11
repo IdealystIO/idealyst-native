@@ -1144,6 +1144,14 @@ mod ios_impl {
             crate::imp::text_inset::set_text_field_focus_handler(node.as_view(), flushing1(handler))
         }
 
+        fn set_text_input_paste_handler(&mut self, node: &Self::Node, handler: runtime_shared::PasteHandler) {
+            let handler: runtime_shared::PasteHandler = Rc::new(move |e| {
+                handler(e);
+                schedule_flush();
+            });
+            crate::imp::text_inset::set_paste_handler(node.as_view(), handler)
+        }
+
         fn update_text_input_keyboard(
             &mut self,
             node: &Self::Node,
