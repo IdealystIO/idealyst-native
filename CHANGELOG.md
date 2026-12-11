@@ -5124,6 +5124,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A timer set after a signal write sees the write on the GPU host** (`host-winit` patch;
+  #2870). The winit scheduler kept microtasks, the flush among them, as 0 ms timers in the same
+  map as `after_ms` timers and ran a drain in the map's order. An app that wrote a signal and
+  then set `after_ms(0, f)` often got `f` before the flush, so `f` read the old value: ade's
+  notifications each lagged one event behind. Microtasks now wait in their own queue and run
+  before any timer and again after each, as in a browser; timers due together run in the order
+  they were set, a timer cancelled earlier in the same drain doesn't run, and one set during a
+  drain waits for the next wake, so a self-renewing 0 ms timer can't hold the main thread.
+
 - **A text area's handle works on the GPU host** (`render-wgpu` patch; #2903). The engine had
   no text-area handle, so an app's `field_ref` `focus`, `blur` and `insert_text`, and the Robot's
   focus and blur, did nothing on a `text_area` (inputs worked). The handle now does all of them,
