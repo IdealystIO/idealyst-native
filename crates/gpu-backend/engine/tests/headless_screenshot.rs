@@ -1425,6 +1425,34 @@ fn regression_gpu_reactive_region_root_laid_out_at_zero_size() {
     assert!(center[0] > 200 && center[1] > 200, "the region's white page fills the window, got {center:?}");
 }
 
+/// The same root after the region swaps its child (the markdown demo's
+/// theme toggle rebuilds its page through the root `switch`): the new
+/// child is laid out in the window's box too.
+#[test]
+fn regression_gpu_reactive_region_root_swapped_child_laid_out_at_zero_size() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    let (w, h) = (320u32, 64u32);
+    let Some(mut shot) = try_screenshotter(w, h) else {
+        return;
+    };
+    let slot: Rc<Cell<Option<runtime_world::Signal<u8>>>> = Rc::default();
+    let fill = slot.clone();
+    let _app = render_wgpu::newcore::start(shot.backend(), |_| {}, move || {
+        let which = runtime_world::signal(0u8);
+        fill.set(Some(which));
+        runtime_vocabulary::glue::switch(move || which.get(), |n| {
+            black_label(if *n == 0 { "Hamburgefonstiv" } else { "Swapped page" })
+        })
+    });
+    shot.capture_rgba();
+    slot.get().expect("signal").set(1);
+    render_wgpu::newcore::flush_sync();
+    let rgba = shot.capture_rgba();
+    let inked = rgba.chunks_exact(4).filter(|p| p[1] < 128).count();
+    assert!(inked > 50, "the swapped-in page drew no text ({inked} dark pixels)");
+}
+
 // ---------------------------------------------------------------------------
 // A scroll view's handle
 // ---------------------------------------------------------------------------
