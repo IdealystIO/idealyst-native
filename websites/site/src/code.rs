@@ -170,15 +170,12 @@ pub fn CodeSample(
         Lang::Rust => highlight(source),
         Lang::Shell => highlight_shell(source),
     };
+    // The code block scrolls a long line sideways by itself, on every
+    // platform.
     let block: Element = codeblock::code_block(runs).with_style(CodeText()).into_element();
-    // The web code block is a plain `<pre>` that does not scroll by itself
-    // (the native code blocks do), so the sample sits in a horizontal
-    // scroll view. Tracked as an SDK fix in LumiTask #2869.
     ui! {
         view(style = CodeFrame()) {
-            scroll_view(horizontal = true) {
-                { block }
-            }
+            block
             if copyable {
                 CopyButton(source = source)
             }
