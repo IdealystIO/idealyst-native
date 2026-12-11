@@ -299,6 +299,117 @@ fn build_attrs(tp: &TextPaint) -> pango::AttrList {
     attrs
 }
 
+// ---------------------------------------------------------------------------
+// Styled runs (`TextOps::create_styled_text`) — one `GtkLabel`, one Pango
+// attribute range per styled run, layered over the node's own paint in the
+// same `AttrList` `apply` rebuilds.
+// ---------------------------------------------------------------------------
+
+/// The key the run list is stored under on its label (GObject data), so
+/// every `apply` — a restyle, an inherited-font refresh, an animated colour
+/// frame — lays the runs back over the new base paint. On the widget rather
+/// than in the backend's node table so it lives and dies with the label.
+const RUNS_KEY: &str = "idealyst-text-runs";
+
+/// Show `runs` in `label` over the paint `tp`: the concatenated text, then
+/// the paint with the run deltas on top.
+pub fn set_runs(label: &gtk4::Label, runs: &[runtime_shared::TextRun], tp: &TextPaint) {
+    label.set_text(&runtime_shared::styled_text::plain_text_of(runs));
+    // SAFETY: RUNS_KEY is private to this module, and every write and read
+    // of it uses the type `Vec<TextRun>`.
+    unsafe { gtk4::prelude::ObjectExt::set_data(label, RUNS_KEY, runs.to_vec()) };
+    apply(label, tp);
+}
+
+/// The label's stored runs, when they are still what it shows: a plain
+/// `set_text` (`update_text`, the robot's typing) replaces the runs on every
+/// host, so stale run ranges must not style the new words.
+fn current_runs(label: &gtk4::Label) -> Option<Vec<runtime_shared::TextRun>> {
+    // SAFETY: as in `set_runs`.
+    let runs = unsafe { gtk4::prelude::ObjectExt::data::<Vec<runtime_shared::TextRun>>(label, RUNS_KEY) }?;
+    let runs = unsafe { runs.as_ref() }.clone();
+    (label.text().as_str() == runtime_shared::styled_text::plain_text_of(&runs)).then_some(runs)
+}
+
+/// Add each styled run's deltas to `attrs` over its byte range. Inserted
+/// after the base paint, so where both set a property the run's wins.
+fn append_run_attrs(label: &gtk4::Label, attrs: &pango::AttrList, _tp: &TextPaint) {
+    let Some(runs) = current_runs(label) else { return };
+    let mut start = 0u32;
+    for run in &runs {
+        let end = start + run.text.len() as u32;
+        let empty = runtime_shared::TextRunStyle::default();
+        let style = run.style.as_ref().unwrap_or(&empty);
+        let mut add = |mut a: pango::Attribute| {
+            a.set_start_index(start);
+            a.set_end_index(end);
+            attrs.insert(a);
+        };
+        let mut fd = pango::FontDescription::new();
+        let mut any_font = false;
+        if let Some(fam) = style.font_family.as_ref().and_then(family_name) {
+            fd.set_family(&fam);
+            any_font = true;
+        }
+        if let Some(w) = style.font_weight {
+            fd.set_weight(map_weight(w));
+            any_font = true;
+        }
+        if style.font_style == Some(FontStyle::Italic) {
+            fd.set_style(pango::Style::Italic);
+            any_font = true;
+        }
+        if let Some(Length::Px(px)) = style.font_size.as_ref().map(|s| s.resolve()) {
+            fd.set_absolute_size(px as f64 * pango::SCALE as f64);
+            any_font = true;
+        }
+        if any_font {
+            add(pango::AttrFontDesc::new(&fd).into());
+        }
+        let fg = style.color.as_ref().map(|c| color::to_srgb(&c.resolve()));
+        if let Some([r, g, b, a]) = fg {
+            add(pango::AttrColor::new_foreground(
+                color::channel_to_u16(r),
+                color::channel_to_u16(g),
+                color::channel_to_u16(b),
+            )
+            .into());
+            add(pango::AttrInt::new_foreground_alpha(color::channel_to_u16(a)).into());
+        }
+        if let Some(bg) = &style.background {
+            let [r, g, b, a] = color::to_srgb(&bg.resolve());
+            add(pango::AttrColor::new_background(
+                color::channel_to_u16(r),
+                color::channel_to_u16(g),
+                color::channel_to_u16(b),
+            )
+            .into());
+            add(pango::AttrInt::new_background_alpha(color::channel_to_u16(a)).into());
+        }
+        match &style.underline {
+            Some(u) => {
+                // Pango draws dotted and dashed lines only as its error
+                // squiggle, so every pattern is a single line here.
+                add(pango::AttrInt::new_underline(pango::Underline::Single).into());
+                if let Some(c) = &u.color {
+                    let [r, g, b, _] = color::to_srgb(&c.resolve());
+                    add(pango::AttrColor::new_underline_color(
+                        color::channel_to_u16(r),
+                        color::channel_to_u16(g),
+                        color::channel_to_u16(b),
+                    )
+                    .into());
+                }
+            }
+            None => {}
+        }
+        if style.strikes() {
+            add(pango::AttrInt::new_strikethrough(true).into());
+        }
+        start = end;
+    }
+}
+
 /// Taffy measure function for a `GtkLabel`: report the label's intrinsic
 /// size (from its current Pango attributes) under Taffy's width
 /// constraint. Registered per text node so flex layout can size + center
@@ -417,7 +528,9 @@ pub fn measure(
 /// Apply the resolved paint to a `GtkLabel`: attributes (font, color,
 /// spacing) + alignment.
 pub fn apply(label: &gtk4::Label, tp: &TextPaint) {
-    label.set_attributes(Some(&build_attrs(tp)));
+    let attrs = build_attrs(tp);
+    append_run_attrs(label, &attrs, tp);
+    label.set_attributes(Some(&attrs));
     let (xalign, justify) = match tp.align {
         TextAlign::Left => (0.0, gtk4::Justification::Left),
         TextAlign::Right => (1.0, gtk4::Justification::Right),

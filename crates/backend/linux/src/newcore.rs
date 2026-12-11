@@ -858,6 +858,33 @@ impl caps::TextOps for LinuxBackend {
     fn update_text(&mut self, node: &Self::Node, content: &str) {
         LinuxBackend::update_text(self, node, content)
     }
+
+    /// The plain text node (wrap, default paint, measure fn), then the
+    /// runs as Pango attribute ranges over its paint (`text::set_runs`).
+    /// `apply_style` re-lays the runs over each new paint.
+    fn create_styled_text(&mut self, runs: &[runtime_shared::TextRun], a11y: &AccessibilityProps) -> Self::Node {
+        let node = LinuxBackend::create_text(self, "", a11y);
+        self.set_label_runs(&node, runs);
+        node
+    }
+
+    fn update_styled_text(&mut self, node: &Self::Node, runs: &[runtime_shared::TextRun]) {
+        self.set_label_runs(node, runs);
+        // New runs can wrap to a different height; Taffy re-measures only a
+        // dirty node.
+        if let Some(layout) = self.nodes.get(&node.id).map(|s| s.layout) {
+            self.layout.mark_dirty(layout);
+        }
+    }
+}
+
+impl LinuxBackend {
+    /// Show `runs` in a text node's label over the node's current paint.
+    fn set_label_runs(&mut self, node: &LinuxNode, runs: &[runtime_shared::TextRun]) {
+        let Some(label) = node.widget.downcast_ref::<gtk4::Label>() else { return };
+        let paint = self.nodes.get(&node.id).map(|s| s.text.clone()).unwrap_or_default();
+        crate::text::set_runs(label, runs, &paint);
+    }
 }
 
 impl caps::ButtonOps for LinuxBackend {
