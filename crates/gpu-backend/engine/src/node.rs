@@ -829,6 +829,10 @@ pub struct NodeData {
     /// Which run is under the pointer comes from the text layout
     /// (`TextStore::link_at`).
     pub link_handler: Option<Rc<dyn Fn(&str)>>,
+    /// A text the reader may select and copy (`text(selectable = true)`,
+    /// `TextOps::create_selectable_text`). A `user_select` style on it or
+    /// an ancestor overrides it either way (see `crate::text_select`).
+    pub selectable: bool,
 }
 
 impl NodeData {
@@ -885,6 +889,7 @@ pub fn new_node(kind: NodeKind, layout: LayoutNode) -> WgpuNode {
         accessibility: AccessibilityProps::default(),
         inferred_role: None,
         link_handler: None,
+        selectable: false,
     }))
 }
 

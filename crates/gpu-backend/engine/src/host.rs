@@ -1794,6 +1794,28 @@ impl Host {
             (h, chain)
         };
 
+        // A mouse press on text the reader may select, with nothing
+        // interactive under it, starts a selection there; any other press
+        // clears the one there was, as a click elsewhere on a page does.
+        if hit.is_none() && ev.id == PointerId::MOUSE {
+            let target = {
+                let backend = self.backend.borrow();
+                backend.root().and_then(|root| {
+                    let path: Vec<WgpuNode> = pointer_path_at(&backend, &root, ev.position)
+                        .into_iter()
+                        .filter(|e| e.pointer_events != PointerEvents::None)
+                        .map(|e| e.node)
+                        .collect();
+                    crate::text_select::selectable_text(&path)
+                })
+            };
+            if let Some((text, how)) = target {
+                self.press_read_only_text(&text, how, &ev);
+                return;
+            }
+        }
+        self.backend.borrow_mut().set_text_selection(None);
+
         // Note: we don't eagerly clear `focused_input` on
         // press-down. The keyboard should stay up while the
         // user is panning or pressing buttons; only a
@@ -1886,19 +1908,7 @@ impl Host {
     /// A mouse press then selects as it drags; a finger only places the
     /// caret.
     fn press_text_field(&mut self, node: &WgpuNode, ev: &PointerEvent, was_focused: bool) {
-        let now = Instant::now();
-        let layout = node.borrow().layout;
-        let clicks = match self.last_field_click {
-            Some(c)
-                if c.layout == layout
-                    && now.saturating_duration_since(c.at) <= MULTI_CLICK_INTERVAL
-                    && distance(c.position, ev.position) <= MULTI_CLICK_SLOP =>
-            {
-                c.clicks % 3 + 1
-            }
-            _ => 1,
-        };
-        self.last_field_click = Some(FieldClick { at: now, position: ev.position, layout, clicks });
+        let clicks = self.count_click(node, ev.position);
         let extend = clicks == 1 && was_focused && self.modifiers.shift;
         let mut origin = 0..0;
         {
@@ -1919,10 +1929,113 @@ impl Host {
         }
     }
 
+    /// Which click of a run this press on `node` is: 1, or 2 / 3 for a
+    /// double- / triple-click close enough in time and place to the last
+    /// press on the same text.
+    fn count_click(&mut self, node: &WgpuNode, position: (f32, f32)) -> u8 {
+        let now = Instant::now();
+        let layout = node.borrow().layout;
+        let clicks = match self.last_field_click {
+            Some(c)
+                if c.layout == layout
+                    && now.saturating_duration_since(c.at) <= MULTI_CLICK_INTERVAL
+                    && distance(c.position, position) <= MULTI_CLICK_SLOP =>
+            {
+                c.clicks % 3 + 1
+            }
+            _ => 1,
+        };
+        self.last_field_click = Some(FieldClick { at: now, position, layout, clicks });
+        clicks
+    }
+
+    /// A mouse press on a read-only text the reader may select
+    /// (`crate::text_select`): select from the character under it, or the
+    /// word (double-click) or paragraph (triple-click) there, or the whole
+    /// text for `user_select: All`. Dragging then extends it.
+    fn press_read_only_text(&mut self, node: &WgpuNode, how: crate::text_select::Selectable, ev: &PointerEvent) {
+        let clicks = self.count_click(node, ev.position);
+        let (index, text) = {
+            let backend = self.backend.borrow();
+            (backend.text_index_at(node, ev.position), backend.drawn_text(node))
+        };
+        // `All` drags as a triple-click from the whole text, which keeps
+        // the whole text selected.
+        let (clicks, origin) = match how {
+            crate::text_select::Selectable::All => (3, 0..text.len()),
+            crate::text_select::Selectable::Text => (clicks, click_range(&text, index, clicks, false)),
+        };
+        let (anchor, caret) = if clicks == 1 { (index, index) } else { (origin.start, origin.end) };
+        self.backend.borrow_mut().set_text_selection(Some(crate::text_select::TextSelection {
+            node: node.clone(),
+            anchor,
+            caret,
+        }));
+        self.active_press = Some(ActivePress::TextSelect { node: node.clone(), clicks, origin });
+    }
+
+    /// [`Self::drag_text_selection`] in a read-only text.
+    fn drag_read_only_text(&mut self, node: &WgpuNode, clicks: u8, origin: &std::ops::Range<usize>, at: (f32, f32)) {
+        let mut backend = self.backend.borrow_mut();
+        let index = backend.text_index_at(node, at);
+        let (anchor, caret) = if clicks == 1 {
+            let anchor = backend
+                .text_selection
+                .as_ref()
+                .filter(|s| Rc::ptr_eq(&s.node, node))
+                .map_or(index, |s| s.anchor);
+            (anchor, index)
+        } else {
+            let text = backend.drawn_text(node);
+            let under = click_range(&text, index, clicks, false);
+            if index < origin.start {
+                (origin.end, under.start)
+            } else {
+                (origin.start, under.end.max(origin.end))
+            }
+        };
+        backend.set_text_selection(Some(crate::text_select::TextSelection { node: node.clone(), anchor, caret }));
+    }
+
+    /// The copy and select-all shortcuts with no field focused: they act
+    /// on the read-only text selection, if there is one. Whether the key
+    /// was one of them and was used.
+    fn read_only_text_key(&mut self, event: &KeyEvent) -> bool {
+        let m = event.modifiers;
+        let mac = self.backend.borrow().platform_impl().is_apple();
+        let shortcut = if mac { m.meta } else { m.ctrl };
+        if !shortcut || m.alt || m.shift {
+            return false;
+        }
+        let mut backend = self.backend.borrow_mut();
+        if backend.text_selection.is_none() {
+            return false;
+        }
+        match web_key_name(event).to_ascii_lowercase().as_str() {
+            "c" => {
+                if let Some(text) = backend.selected_text() {
+                    backend.clipboard.write_text(&text);
+                }
+                true
+            }
+            "a" => {
+                let Some(node) = backend.text_selection.as_ref().map(|s| s.node.clone()) else { return false };
+                let len = backend.drawn_text(&node).len();
+                backend.set_text_selection(Some(crate::text_select::TextSelection { node, anchor: 0, caret: len }));
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// A mouse drag in a text field: the selection's moving end follows
     /// the pointer, by character, or by word or line from `origin` after
     /// a double- or triple-click.
     fn drag_text_selection(&mut self, node: &WgpuNode, clicks: u8, origin: &std::ops::Range<usize>, at: (f32, f32)) {
+        if matches!(node.borrow().kind, NodeKind::Text { .. }) {
+            self.drag_read_only_text(node, clicks, origin, at);
+            return;
+        }
         let backend = self.backend.borrow();
         let secure = backend.edit_field_of(node).is_some_and(|f| f.secure);
         let index = backend.field_index_at(node, at);
@@ -2519,7 +2632,7 @@ impl Host {
             return true;
         }
         let Some(node) = self.focused_input() else {
-            return false;
+            return self.read_only_text_key(event);
         };
         if event.key == Key::Escape {
             self.set_focused_input(None);
@@ -3076,6 +3189,15 @@ fn cursor_for(path: &[WgpuNode], over_link: bool) -> runtime_shared::Cursor {
         let deepest = i + 1 == path.len();
         if deepest && matches!(n.kind, NodeKind::TextInput { .. } | NodeKind::TextArea { .. }) {
             return Cursor::Text;
+        }
+        // Text the reader may select shows the I-beam, as a browser's
+        // text does (`crate::text_select`).
+        if deepest && !over_link && matches!(n.kind, NodeKind::Text { .. }) {
+            drop(n);
+            if crate::text_select::selectable_text(path).is_some() {
+                return Cursor::Text;
+            }
+            continue;
         }
         if deepest && over_link {
             return Cursor::Pointer;

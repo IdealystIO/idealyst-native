@@ -169,6 +169,9 @@ pub struct WgpuBackend {
     /// `is_focused` query reach it; the host reads and writes it through
     /// `Host::focused_input` / `Host::set_focused_input`.
     pub(crate) focused_input: Option<WgpuNode>,
+    /// The selection in a read-only text, if the reader made one
+    /// (`crate::text_select`). Cleared by the next press elsewhere.
+    pub(crate) text_selection: Option<crate::text_select::TextSelection>,
     /// Pointer input the Robot asked for (`IntrospectionOps::native_pointer`),
     /// waiting for the host. The backend cannot reach the `Host` that owns
     /// it, so the injection queues here and requests a frame; `Host::tick`
@@ -273,6 +276,7 @@ impl WgpuBackend {
             skin,
             self_weak: std::cell::OnceCell::new(),
             focused_input: None,
+            text_selection: None,
             injected_pointer: Vec::new(),
             injected_keys: Vec::new(),
             clipboard: Rc::new(crate::text_edit::LocalClipboard::default()),

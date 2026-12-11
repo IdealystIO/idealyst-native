@@ -936,6 +936,18 @@ impl caps::TextOps for WgpuBackend {
         WgpuBackend::update_styled_text_impl(self, node, runs)
     }
 
+    fn create_selectable_text(&mut self, content: &str, a11y: &AccessibilityProps) -> Self::Node {
+        let node = WgpuBackend::create_text_impl(self, content, a11y);
+        node.borrow_mut().selectable = true;
+        node
+    }
+
+    fn create_selectable_styled_text(&mut self, runs: &[TextRun], a11y: &AccessibilityProps) -> Self::Node {
+        let node = WgpuBackend::create_styled_text_impl(self, runs, a11y);
+        node.borrow_mut().selectable = true;
+        node
+    }
+
     // The host hit-tests link runs itself (`host::link_click_at`); the
     // node only keeps the callback.
     fn set_text_link_handler(&mut self, node: &Self::Node, on_activate: Rc<dyn Fn(&str)>) {

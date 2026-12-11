@@ -1166,7 +1166,12 @@ pub enum Cursor {
 /// - macOS (AppKit): toggles `NSTextField`/`NSTextView` `isSelectable`
 ///   on text nodes; ignored on non-text views.
 /// - iOS / Android: no-op (their labels aren't selectable by default).
+/// - GPU (render-wgpu): inherited as in CSS. The nearest `Text` / `All`
+///   lets a mouse drag, double- or triple-click select a text, `None`
+///   stops it, and the platform's copy shortcut copies the selection. A
+///   text is unselectable when nothing up the tree says otherwise.
 ///
+
 /// To make a `text` selectable for the reader, including on Android and
 /// iOS, use the primitive's `selectable` prop (`text(selectable = true)`):
 /// those backends realize a selectable text as a different widget, which

@@ -1828,6 +1828,28 @@ fn walk<'a>(
                             }
                         }
                     }
+                    // A selection in this read-only text, beneath its
+                    // glyphs as a browser draws one (`crate::text_select`).
+                    if let Some(sel) = backend.text_selection.as_ref().filter(|s| Rc::ptr_eq(&s.node, node)) {
+                        let range = crate::text_select::clamp_to_chars(entry.buffer.text(), sel.range());
+                        if !range.is_empty() {
+                            let mut tint = skin.text_selection_color();
+                            tint[3] *= node_opacity;
+                            for [sx, top, sw, sh] in entry.buffer.selection_rects(range) {
+                                rects.push(crate::widgets::rect_inst_rotated(
+                                    text_x + sx,
+                                    text_y + top,
+                                    sw,
+                                    sh,
+                                    tint,
+                                    [0.0; 4],
+                                    [0.0; 4],
+                                    0.0,
+                                    local_rot,
+                                ));
+                            }
+                        }
+                    }
                     // Record the rect count BEFORE this text — the
                     // renderer uses this to draw rects[0..barrier]
                     // beneath the text and rects[barrier..] above.

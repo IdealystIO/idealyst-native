@@ -61,6 +61,7 @@ pub mod text;
 pub mod text_draw;
 mod text_edit;
 mod text_field;
+mod text_select;
 pub mod time;
 mod virtualizer;
 pub mod widgets;
