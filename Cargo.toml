@@ -588,7 +588,7 @@ dev-overlay = { path = "crates/dev/overlay", version = "4.0.0", registry = "idea
 dev-events = { path = "crates/dev/events", version = "2.6.0", registry = "idealyst" }
 dev-reload = { path = "crates/dev/reload", version = "12.0.0", registry = "idealyst" }
 web-dev-host = { path = "crates/dev/web-host" }
-build-ios = { path = "crates/tools/build/ios", version = "5.2.0", registry = "idealyst" }
+build-ios = { path = "crates/tools/build/ios", version = "5.3.0", registry = "idealyst" }
 run-ios = { path = "crates/tools/run/ios", version = "6.0.0", registry = "idealyst" }
 build-runtime-server = { path = "crates/tools/build/runtime-server", version = "9.1.0", registry = "idealyst" }
 build-android = { path = "crates/tools/build/android", version = "6.1.0", registry = "idealyst" }
@@ -601,7 +601,7 @@ build-macos = { path = "crates/tools/build/macos", version = "5.0.1", registry =
 build-ssr = { path = "crates/tools/build/ssr", version = "5.1.0", registry = "idealyst" }
 build-remote = { path = "crates/tools/build/remote", version = "1.5.2", registry = "idealyst" }
 build-serverless-lambda = { path = "crates/tools/build/serverless-lambda", version = "5.0.0", registry = "idealyst" }
-run-macos = { path = "crates/tools/run/macos", version = "5.0.0", registry = "idealyst" }
+run-macos = { path = "crates/tools/run/macos", version = "5.0.1", registry = "idealyst" }
 build-terminal = { path = "crates/tools/build/terminal", version = "5.0.1", registry = "idealyst" }
 run-terminal = { path = "crates/tools/run/terminal", version = "5.0.0", registry = "idealyst" }
 build-linux = { path = "crates/tools/build/linux", version = "5.0.1", registry = "idealyst" }
@@ -726,8 +726,8 @@ i18n-macros = { path = "crates/sdk/client/i18n/macros", version = "1.5.2", regis
 # the shared runtime-grant substrate; capability SDKs that prompt the user
 # (notifications, location, camera, microphone, …) depend on it rather than
 # re-implementing an OS grant flow.
-permissions = { path = "crates/sdk/client/permissions", version = "14.0.0", registry = "idealyst" }
-notifications = { path = "crates/sdk/client/notifications", version = "15.0.0", registry = "idealyst" }
+permissions = { path = "crates/sdk/client/permissions", version = "14.0.1", registry = "idealyst" }
+notifications = { path = "crates/sdk/client/notifications", version = "15.0.1", registry = "idealyst" }
 notifications-fcm = { path = "crates/sdk/client/notifications-fcm", version = "6.0.0", registry = "idealyst" }
 nfc = { path = "crates/sdk/client/nfc", version = "10.0.0", registry = "idealyst" }
 clipboard = { path = "crates/sdk/client/clipboard", version = "13.0.0", registry = "idealyst" }
@@ -832,7 +832,7 @@ swap-demo = { path = "crates/sdk/client/navigators/swap/examples/swap-demo", ver
 todo-sync-demo = { path = "crates/sdk/client/sync/examples/todo-sync-demo", version = "1.5.2", registry = "idealyst" }
 toolbar-demo = { path = "crates/sdk/client/toolbar/examples/toolbar-demo", version = "1.5.2", registry = "idealyst" }
 video-compose-demo = { path = "crates/sdk/client/video-compose/examples/video-compose-demo", version = "1.5.2", registry = "idealyst" }
-idealyst-cli = { path = "crates/tools/cli", version = "3.6.3", registry = "idealyst" }
+idealyst-cli = { path = "crates/tools/cli", version = "3.6.4", registry = "idealyst" }
 ota-publish = { path = "crates/ota/publish", version = "0.1.0", registry = "idealyst" }
 
 # Dev profile: `opt-level = "z"` works around a wasm OOB seen at

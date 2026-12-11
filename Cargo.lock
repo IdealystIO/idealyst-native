@@ -1978,7 +1978,7 @@ dependencies = [
 
 [[package]]
 name = "build-ios"
-version = "5.2.0"
+version = "5.3.0"
 dependencies = [
  "anyhow",
  "semver",
@@ -6699,7 +6699,7 @@ dependencies = [
 
 [[package]]
 name = "idealyst-cli"
-version = "3.6.3"
+version = "3.6.4"
 dependencies = [
  "anyhow",
  "backend-roku-transpile",
@@ -8624,7 +8624,7 @@ dependencies = [
 
 [[package]]
 name = "notifications"
-version = "15.0.0"
+version = "15.0.1"
 dependencies = [
  "async-channel",
  "backend-windows",
@@ -9602,7 +9602,7 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "permissions"
-version = "14.0.0"
+version = "14.0.1"
 dependencies = [
  "backend-android-mobile",
  "backend-windows",
@@ -11138,7 +11138,7 @@ dependencies = [
 
 [[package]]
 name = "run-macos"
-version = "5.0.0"
+version = "5.0.1"
 dependencies = [
  "anyhow",
  "build-ios",
