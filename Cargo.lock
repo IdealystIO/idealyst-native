@@ -2592,6 +2592,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "chat-list"
+version = "1.5.2"
+dependencies = [
+ "idealyst",
+ "runtime-core",
+ "runtime-scene",
+ "runtime-vocabulary",
+]
+
+[[package]]
 name = "chrono"
 version = "0.4.44"
 source = "registry+https://github.com/rust-lang/crates.io-index"

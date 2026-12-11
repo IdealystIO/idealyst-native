@@ -52,4 +52,5 @@ on the registry internally, so one generic seam serves every target;
 | `press-down-demo` | `PressActivation`: two Buttons open the same `Menu`, one on release and one as the pointer goes down. | web, macos, ios, android |
 | `virtual-table-demo` | `Table(virtualized = …)`: 100,000 rows on the two-axis grid, header and edge columns frozen while the rest scrolls both ways. | web, macos, ios, android |
 | `virtual-table-reorder-demo` | `Table(virtualized = …, on_reorder = …)`: drag rows of a 5,000-task backlog by their grips, autoscrolling near the edges. | web, macos, ios, android |
+| `chat-list` | A chat: an end-anchored `flat_list` of 300 measured rows whose 48 pt estimate is twice their real size. Fling toward the top: it must coast through the offset corrections as rows are measured. | web, macos, ios, android |
 | `fiddle` | The online playground's compile server (not an idealyst app itself; `template/` is the project it compiles user snippets into). | — |
