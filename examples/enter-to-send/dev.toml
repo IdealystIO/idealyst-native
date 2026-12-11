@@ -1,0 +1,2 @@
+# Inside idealyst-native's port block (8000-8099).
+port = 8050

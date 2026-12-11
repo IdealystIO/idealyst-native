@@ -457,6 +457,7 @@ members = [
     "examples/keyboard-avoid",
     "examples/nav-scroll",
     "examples/chat-list",
+    "examples/enter-to-send",
     "examples/svg-filters",
     "examples/pull-refresh-demo",
     "examples/user-activity",
