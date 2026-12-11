@@ -239,6 +239,9 @@ pub struct ImageRequest {
     /// The rounded clip in force where the image sits:
     /// `([x, y, w, h], [tl, tr, br, bl])`.
     pub clip: ([f32; 4], [f32; 4]),
+    /// Radians clockwise around `rect`'s centre: the turn of the rotated
+    /// ancestors it sits in (`rotate_staged`).
+    pub rotation: f32,
 }
 
 /// One Graphics node recorded during the tree walk. Resolved
@@ -264,6 +267,9 @@ pub struct GraphicsRequest {
     /// The rounded clip in force where the node sits, as on
     /// [`ImageRequest::clip`].
     pub clip: ([f32; 4], [f32; 4]),
+    /// Radians clockwise around `rect`'s centre, as
+    /// [`ImageRequest::rotation`].
+    pub rotation: f32,
 }
 
 /// Where a text field's line goes, relative to the field: `(x, y, w, h)`.
@@ -853,7 +859,7 @@ impl Renderer {
                                 rect,
                                 uv_rect,
                                 tint: [1.0, 1.0, 1.0, 1.0],
-                                rotation: 0.0,
+                                rotation: req.rotation,
                                 opacity: req.opacity,
                                 _pad: [0.0; 2],
                                 clip_rect: req.clip.0,
@@ -1018,7 +1024,7 @@ impl Renderer {
                             rect: [req.rect.0, req.rect.1, req.rect.2, req.rect.3],
                             uv_rect: [0.0, 0.0, 1.0, 1.0],
                             tint: [1.0, 1.0, 1.0, 1.0],
-                            rotation: 0.0,
+                            rotation: req.rotation,
                             opacity: req.opacity,
                             _pad: [0.0; 2],
                             clip_rect: req.clip.0,
@@ -1424,6 +1430,12 @@ fn walk<'a>(
         }
         return;
     }
+    // A rotation (static `Transform::Rotate` plus an animated `RotateZ`)
+    // turns everything this node and its subtree stage, around this
+    // node's centre, once the subtree is walked (`rotate_staged`).
+    let turn = (r.static_rotate + local_rot).to_radians();
+    let staged_from = (rects.len(), image_requests.len(), graphics_requests.len());
+    let pivot = (x + w * 0.5, y + h * 0.5);
     // Cull entirely-out-of-clip rects. Doesn't handle partial
     // overlap (a half-visible row will still draw past the
     // scrollview's edge). Real per-fragment clipping is shader work.
@@ -1488,7 +1500,7 @@ fn walk<'a>(
                     corner_radius: r.corner_radius,
                     border_color: [0.0; 4],
                     border_width: 0.0,
-                    rotation: local_rot,
+                    rotation: 0.0,
                     shadow_blur: bw,
                     ..no_gradient_fields()
                 });
@@ -1558,7 +1570,7 @@ fn walk<'a>(
                 corner_radius: r.corner_radius,
                 border_color: bc_lin,
                 border_width: bw,
-                rotation: local_rot,
+                rotation: 0.0,
                 shadow_blur: 0.0,
                 _pad: 0.0,
                 gradient_kind: sg.kind,
@@ -1607,7 +1619,7 @@ fn walk<'a>(
                         r.corner_radius,
                         r.border_style,
                     );
-                    rects.extend(crate::border_marks::mark_instances(&marks, [x, y, w, h], local_rot, lin));
+                    rects.extend(crate::border_marks::mark_instances(&marks, [x, y, w, h], 0.0, lin));
                 } else {
                     // Solid sides that differ. Each side is a straight
                     // rect; clipping them to the node's rounded box
@@ -1619,7 +1631,7 @@ fn walk<'a>(
                     } else {
                         (clip, clip_radii)
                     };
-                    let mut sides = crate::border_marks::mark_instances(&marks, [x, y, w, h], local_rot, lin);
+                    let mut sides = crate::border_marks::mark_instances(&marks, [x, y, w, h], 0.0, lin);
                     if (side_clip, side_radii) != (clip, clip_radii) {
                         for inst in &mut sides {
                             inst.clip_rect = [side_clip.0, side_clip.1, side_clip.2, side_clip.3];
@@ -1730,7 +1742,7 @@ fn walk<'a>(
                                             corner_radius: [0.0; 4],
                                             border_color: [0.0; 4],
                                             border_width: 0.0,
-                                            rotation: local_rot,
+                                            rotation: 0.0,
                                             shadow_blur: 0.0,
                                             ..no_gradient_fields()
                                         });
@@ -1772,7 +1784,7 @@ fn walk<'a>(
                                             corner_radius: [0.0; 4],
                                             border_color: [0.0; 4],
                                             border_width: 0.0,
-                                            rotation: local_rot,
+                                            rotation: 0.0,
                                             shadow_blur: 0.0,
                                             ..no_gradient_fields()
                                         });
@@ -1814,7 +1826,7 @@ fn walk<'a>(
                                                 corner_radius: [0.0; 4],
                                                 border_color: [0.0; 4],
                                                 border_width: 0.0,
-                                                rotation: local_rot,
+                                                rotation: 0.0,
                                                 shadow_blur: 0.0,
                                                 ..no_gradient_fields()
                                             });
@@ -1853,7 +1865,7 @@ fn walk<'a>(
                                     [0.0; 4],
                                     [0.0; 4],
                                     0.0,
-                                    local_rot,
+                                    0.0,
                                 ));
                             }
                         }
@@ -1996,6 +2008,7 @@ fn walk<'a>(
                     opacity: node_opacity,
                     fit: r.object_fit,
                     clip: ([clip.0, clip.1, clip.2, clip.3], clip_radii),
+                    rotation: 0.0,
                 });
             }
             NodeKind::NativeView { .. } => {
@@ -2018,6 +2031,7 @@ fn walk<'a>(
                     rect: (x, y, w, h),
                     opacity: node_opacity,
                     clip: ([clip.0, clip.1, clip.2, clip.3], clip_radii),
+                    rotation: 0.0,
                 });
             }
             NodeKind::Icon {
@@ -2369,6 +2383,78 @@ fn walk<'a>(
     if paint_header_after_children {
         let data = node.borrow();
         paint_screen_header(skin, &data, x, y, w, rects, texts, text_store, header_hits);
+    }
+
+    if turn != 0.0 {
+        rotate_staged(
+            turn,
+            pivot,
+            &mut rects[staged_from.0..],
+            &mut image_requests[staged_from.1..],
+            &mut graphics_requests[staged_from.2..],
+        );
+    }
+}
+
+/// Turn what a rotated node and its subtree staged by `turn` radians
+/// clockwise around `pivot` (the node's centre), as a CSS `rotate` turns
+/// the element's whole painting: each rect, stroke segment, image and
+/// graphics quad has its centre carried round the pivot and its own
+/// rotation increased by `turn`, which is exact for a rigid rotation. A
+/// rotated node inside another is turned first by its own pass, then
+/// carried by its ancestor's, so the turns compose.
+///
+/// Text is not turned: glyphon draws axis-aligned text areas. Clips
+/// stay axis-aligned in screen space: one inherited from outside the
+/// rotated node is right as it is; one an `overflow: hidden` view
+/// inside it sets is not turned with it.
+fn rotate_staged(
+    turn: f32,
+    pivot: (f32, f32),
+    rects: &mut [RectInstance],
+    images: &mut [ImageRequest],
+    graphics: &mut [GraphicsRequest],
+) {
+    let (sin, cos) = turn.sin_cos();
+    let carry = |x: f32, y: f32| -> (f32, f32) {
+        let (dx, dy) = (x - pivot.0, y - pivot.1);
+        (pivot.0 + dx * cos - dy * sin, pivot.1 + dx * sin + dy * cos)
+    };
+    let carry_box = |[x, y, w, h]: [f32; 4]| -> [f32; 4] {
+        let (cx, cy) = carry(x + w * 0.5, y + h * 0.5);
+        [cx - w * 0.5, cy - h * 0.5, w, h]
+    };
+    for inst in rects.iter_mut() {
+        inst.rect = carry_box(inst.rect);
+        inst.rotation += turn;
+        if inst.gradient_kind == STROKE_SEGMENT {
+            // The segment's window of path vertices rides in these
+            // fields as screen points, two per field (`stroke_polyline`).
+            for pair in [
+                &mut inst.border_color,
+                &mut inst.gradient_params,
+                &mut inst.gradient_offsets,
+                &mut inst.gradient_stop0,
+                &mut inst.gradient_stop1,
+                &mut inst.gradient_stop2,
+                &mut inst.gradient_stop3,
+                &mut inst.gradient_stop4,
+            ] {
+                let (ax, ay) = carry(pair[0], pair[1]);
+                let (bx, by) = carry(pair[2], pair[3]);
+                *pair = [ax, ay, bx, by];
+            }
+        }
+    }
+    for req in images.iter_mut() {
+        let [x, y, w, h] = carry_box([req.rect.0, req.rect.1, req.rect.2, req.rect.3]);
+        req.rect = (x, y, w, h);
+        req.rotation += turn;
+    }
+    for req in graphics.iter_mut() {
+        let [x, y, w, h] = carry_box([req.rect.0, req.rect.1, req.rect.2, req.rect.3]);
+        req.rect = (x, y, w, h);
+        req.rotation += turn;
     }
 }
 

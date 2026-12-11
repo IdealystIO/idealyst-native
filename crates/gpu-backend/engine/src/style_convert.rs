@@ -53,22 +53,21 @@ pub struct RenderStyle {
     pub gradient: Option<ResolvedGradient>,
 
     /// Static transform from the stylesheet's `transform: [...]`
-    /// list. Resolved into a single (translate, scale) pair —
+    /// list. Resolved into a (translate, scale, rotation) triple —
     /// `TranslateX` / `TranslateY` accumulate in `translate`,
-    /// `Scale` / `ScaleXY` multiply into `scale`. The renderer resolves
-    /// the translate's percents against the box's actual size at stage
-    /// time. Rotation, skew, and other
-    /// transform list entries are dropped — adding them is a
-    /// straightforward extension when an example needs them
-    /// (welcome only uses percent translates).
+    /// `Scale` / `ScaleXY` multiply into `scale`, `Rotate` degrees add
+    /// into `rotate`. The renderer resolves the translate's percents
+    /// against the box's actual size at stage time. Skew is dropped.
     ///
-    /// Composes multiplicatively with the framework's animation
-    /// system: the renderer reads `static_translate` + `static_scale`
-    /// from here AND `AnimatedOverrides.translate_* / scale_*` per
-    /// frame, then combines (static first, then animation on top —
-    /// matching iOS's `CGAffineTransform` baking order).
+    /// Composes with the framework's animation system: the renderer
+    /// reads these AND `AnimatedOverrides.translate_* / scale_* /
+    /// rotate_z` per frame, then combines (static first, then animation
+    /// on top — matching iOS's `CGAffineTransform` baking order).
     pub static_translate: runtime_shared::StaticTranslate,
     pub static_scale: [f32; 2],
+    /// Clockwise degrees; the renderer turns the node's whole subtree
+    /// by it around the node's centre.
+    pub static_rotate: f32,
 
     /// Resolved font family name. `None` keeps the renderer's
     /// fallback (the generic `Family::SansSerif`). `Some(name)`
@@ -165,6 +164,7 @@ impl Default for RenderStyle {
             gradient: None,
             static_translate: Default::default(),
             static_scale: [1.0, 1.0],
+            static_rotate: 0.0,
             font_family: None,
             font_weight: FontWeight::Normal,
             font_style: FontStyle::Normal,
@@ -285,8 +285,7 @@ impl RenderStyle {
         // stylesheet. Translates add up, percents resolved against the
         // box's pixel size at stage time (the box hasn't been laid out
         // yet here); `Scale` / `ScaleXY` multiply into
-        // the per-axis scale. Rotate / Skew are dropped — adding
-        // those is a small extension when a real design needs them.
+        // the per-axis scale; `Rotate` degrees add up. Skew is dropped.
         if let Some(transforms) = rules.transform.as_ref() {
             self.static_translate = runtime_shared::StaticTranslate::of(Some(transforms));
             for t in transforms {
@@ -301,11 +300,8 @@ impl RenderStyle {
                         self.static_scale[0] *= x;
                         self.static_scale[1] *= y;
                     }
-                    // Rotation + skew not supported by the wgpu
-                    // backend's static path yet — author code can
-                    // still drive rotation through the animation
-                    // system (`AnimProp::RotateZ`), which IS wired.
-                    Transform::Rotate(_) | Transform::SkewX(_) | Transform::SkewY(_) => {}
+                    Transform::Rotate(deg) => self.static_rotate += deg,
+                    Transform::SkewX(_) | Transform::SkewY(_) => {}
                 }
             }
         }

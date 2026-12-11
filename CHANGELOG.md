@@ -5217,6 +5217,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **GPU: a rotated view turns its children** (`render-wgpu` patch; #2984). An animated `RotateZ`
+  landed only on the view's own rect, and in radians where it was given in degrees, so idea-ui's
+  `Select` chevron and any icon wrapped in a turning view stayed still. A static
+  `Transform::Rotate` was dropped. Both now turn the view's whole subtree around its centre, as a
+  CSS `rotate` does on web: boxes, borders, shadows, icon strokes, images and `graphics`, with
+  nested rotations composing. Text inside a rotated view still draws unturned, and an
+  `overflow: hidden` clip set inside one stays axis-aligned.
+
 - **GPU: `ViewHandle::on_layout` reports a view's size** (`render-wgpu` patch; #2980, #2895). The
   GPU engine had no `subscribe_layout`, so the trait's no-op ran and an `on_layout` callback never
   fired: not at mount, not on a resize. Anything sized from a measured box kept its first guess. In

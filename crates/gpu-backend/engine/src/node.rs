@@ -212,11 +212,10 @@ pub struct AnimatedOverrides {
     /// element's layout center.
     pub scale_x: Option<f32>,
     pub scale_y: Option<f32>,
-    /// Z-rotation in degrees, clockwise. Lands on the
-    /// `RectInstance.rotation` field for the node's own rect; child
-    /// rect inheritance of rotation is not threaded yet (matches
-    /// the welcome example's needs — no rotated parents with rect
-    /// descendants).
+    /// Z-rotation in degrees, clockwise. Added to the static
+    /// `Transform::Rotate`, it turns the node's whole subtree around
+    /// the node's centre (the renderer's `rotate_staged`); text inside
+    /// stays unturned.
     pub rotate_z: Option<f32>,
     /// Background fill color (sRGB `[r, g, b, a]`), overriding the
     /// stylesheet's `background`. Pre-empts any `BackgroundColor`
