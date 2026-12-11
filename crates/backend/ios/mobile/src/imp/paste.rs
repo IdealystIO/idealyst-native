@@ -25,8 +25,29 @@ extern "C" {
     fn UIImagePNGRepresentation(image: *mut AnyObject) -> *mut AnyObject;
 }
 
+thread_local! {
+    /// The pasteboard a test reads instead of the general one
+    /// ([`use_pasteboard_for_tests`]).
+    static TEST_PASTEBOARD: std::cell::Cell<*mut AnyObject> = const { std::cell::Cell::new(std::ptr::null_mut()) };
+}
+
+/// The pasteboard a paste reads: the general one, or a test's.
 unsafe fn general() -> *mut AnyObject {
+    let test = TEST_PASTEBOARD.with(|p| p.get());
+    if !test.is_null() {
+        return test;
+    }
     msg_send![class!(UIPasteboard), generalPasteboard]
+}
+
+/// Make pastes read `pasteboard` (a `UIPasteboard`, retained by the
+/// caller for as long as it is set; null restores the general one). For
+/// the simulator tests only: a read of the general pasteboard that isn't a
+/// user's Paste asks "Allow Paste", which a headless test process can't
+/// answer, so the read never returns. A named pasteboard never asks.
+#[doc(hidden)]
+pub fn use_pasteboard_for_tests(pasteboard: *mut AnyObject) {
+    TEST_PASTEBOARD.with(|p| p.set(pasteboard));
 }
 
 /// Whether the field offers `action` (`canPerformAction:withSender:`):

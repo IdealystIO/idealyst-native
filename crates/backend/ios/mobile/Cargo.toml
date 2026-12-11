@@ -171,6 +171,12 @@ harness = false
 name = "placeholder_color"
 harness = false
 
+# Real UIKit: a PNG on the pasteboard reaches a field's `on_paste` through
+# its `paste:` override (#2890). Run on a booted simulator (file header).
+[[test]]
+name = "text_input_paste"
+harness = false
+
 [[test]]
 name = "fullscreen_overlay"
 harness = false

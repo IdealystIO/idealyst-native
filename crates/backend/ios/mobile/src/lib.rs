@@ -112,6 +112,10 @@ pub use imp::{
 #[cfg(target_os = "ios")]
 pub use imp::callbacks::CallbackTarget;
 
+#[cfg(target_os = "ios")]
+#[doc(hidden)]
+pub use imp::paste::use_pasteboard_for_tests;
+
 #[cfg(all(target_os = "ios", feature = "async-driver"))]
 pub use backend_ios_core::render_loop::install_render_loop;
 
