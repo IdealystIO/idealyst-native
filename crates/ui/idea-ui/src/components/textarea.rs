@@ -42,6 +42,26 @@
 //! dictation mic or send button stays beside the last line as the box
 //! grows, and the text wraps clear of both.
 //!
+//! `on_submit` makes it a chat box's: Enter sends instead of starting a
+//! new line, and Shift+Enter or Alt/Option+Enter starts the line.
+//! Ctrl/Cmd+Enter sends too, and an Enter confirming an input method's
+//! composition doesn't. A phone's soft keyboard keeps its newline key
+//! unless `return_key` labels it; set it (`ReturnKey::Send`) where the
+//! soft keyboard's key should send as well:
+//!
+//! ```ignore
+//! ui! {
+//!     Textarea(
+//!         value = draft,
+//!         on_change = move |v: String| draft.set(v),
+//!         rows = 1,
+//!         max_rows = 10,
+//!         on_submit = Some(handle(move || send(draft.get()))),
+//!         return_key = ReturnKey::Send,
+//!     )
+//! }
+//! ```
+//!
 //! `field_ref` binds the underlying `text_area`'s handle, for inserting at
 //! the caret with `insert_text` or moving focus from code. `on_focus_change`
 //! reports focus arriving and leaving, for saving on blur:
@@ -65,7 +85,11 @@
 
 use std::rc::Rc;
 
-use runtime_core::{component, ui, Element, IdealystSchema, IntoElement, Length, Reactive, Signal, StyleRules, Tokenized};
+use runtime_core::primitives::key::{KeyEvent, KeyOutcome, KeySource};
+use runtime_core::primitives::text_input::ReturnKey;
+use runtime_core::{
+    component, ui, Element, Handler, IdealystSchema, IntoElement, Length, Reactive, Signal, StyleRules, Tokenized,
+};
 
 use idea_theme::extensible::ToneRef;
 
@@ -155,6 +179,20 @@ pub struct TextareaProps {
     /// [`Field`](crate::components::field::Field)'s. `None` (the default)
     /// observes nothing.
     pub on_focus_change: Option<Rc<dyn Fn(bool)>>,
+    /// Send on Enter, as a chat box does. When set, Enter (and
+    /// Ctrl/Cmd+Enter) calls it and types no line break; Shift+Enter and
+    /// Alt/Option+Enter still start a new line, and an Enter that confirms
+    /// an input method's composition (Japanese, Chinese) goes to the input
+    /// method. On a phone's soft keyboard the return key stays a newline
+    /// unless `return_key` labels it (`ReturnKey::Send`). `None` (the
+    /// default) leaves Enter starting a new line.
+    #[prop(static)]
+    pub on_submit: Option<Handler>,
+    /// What the soft keyboard's return key says (`ReturnKey::Send` on a
+    /// chat box). `Default` keeps the keyboard's own newline key; any other
+    /// value labels the key and makes it report Enter, so with `on_submit`
+    /// set it sends. Desktop platforms ignore it. Reactive.
+    pub return_key: ReturnKey,
     /// Make the text area read-only and inert. While `true` it is not
     /// editable and not keyboard-focusable (it drops focus if it held it),
     /// `on_change` never fires, `autofocus` is skipped, and it dims (the
@@ -210,6 +248,8 @@ impl Default for TextareaProps {
             autofocus: false,
             field_ref: None,
             on_focus_change: None,
+            on_submit: None,
+            return_key: Reactive::Static(ReturnKey::Default),
             disabled: Reactive::Static(false),
             leading: Adornment::None,
             trailing: Adornment::None,
@@ -234,6 +274,19 @@ fn row_bounds(rows: u32, max_rows: u32, has_min_height_override: bool) -> (Optio
     let min_rows = if has_min_height_override { None } else { Some(rows) };
     let max_rows = if max_rows == 0 { None } else { Some(max_rows.max(rows)) };
     (min_rows, max_rows)
+}
+
+/// Whether `Textarea`'s `on_submit` takes this key. Enter (or
+/// Ctrl/Cmd+Enter) sends; with Shift or Alt/Option it starts a new line.
+/// An Enter that confirms an IME composition belongs to the IME. The soft
+/// keyboard's return key sends only when `return_key` labels it as an
+/// action; the default newline key types a line break.
+fn submits(e: &KeyEvent, return_key: ReturnKey) -> bool {
+    e.key == "Enter"
+        && !e.shift
+        && !e.alt
+        && !e.composing
+        && (e.source != KeySource::SoftKeyboard || return_key != ReturnKey::Default)
 }
 
 /// Renders a controlled multi-line text input with optional label,
@@ -329,6 +382,20 @@ pub fn Textarea(props: &TextareaProps) -> Element {
     input = with_test_id!(input, props.test_id);
     if let Some(field_ref) = props.field_ref {
         input = input.bind(field_ref);
+    }
+    if let Some(on_submit) = props.on_submit.clone() {
+        let return_key = props.return_key.clone();
+        input = input.on_key_down(move |e: &KeyEvent| {
+            if submits(e, return_key.get()) {
+                on_submit();
+                KeyOutcome::PreventDefault
+            } else {
+                KeyOutcome::Default
+            }
+        });
+    }
+    if !matches!(props.return_key, Reactive::Static(ReturnKey::Default)) {
+        input = input.return_key(props.return_key.clone());
     }
     // `disabled` rides the primitive (native inert + out of keyboard focus,
     // the `on_change` gate, the DISABLED state bit that resolves the sheet's
