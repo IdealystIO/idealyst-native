@@ -288,6 +288,25 @@ impl runtime_shared::primitives::virtualizer::VirtualizerOps for MacosVirtualize
         let _: () = unsafe {
             msg_send![doc_view, scrollToItemsAtIndexPaths: set, scrollPosition: 1usize]
         };
+        // AppKit puts the item at the clip's leading edge; the row lands
+        // just past the list's start inset instead, clear of whatever the
+        // inset makes room for, as on every backend.
+        let clip: *mut objc2_app_kit::NSView = unsafe { msg_send![&**scroll, contentView] };
+        if let (Some((start, horizontal)), false) =
+            (super::virtualizer::start_inset(unsafe { &*doc_view }), clip.is_null())
+        {
+            if start <= 0.0 {
+                return;
+            }
+            let b: objc2_foundation::CGRect = unsafe { msg_send![clip, bounds] };
+            let to = if horizontal {
+                objc2_foundation::CGPoint { x: (b.origin.x - start).max(0.0), y: b.origin.y }
+            } else {
+                objc2_foundation::CGPoint { x: b.origin.x, y: (b.origin.y - start).max(0.0) }
+            };
+            let _: () = unsafe { msg_send![clip, scrollToPoint: to] };
+            let _: () = unsafe { msg_send![&**scroll, reflectScrolledClipView: clip] };
+        }
     }
 
     fn scroll_offset(&self, node: &dyn Any) -> (f32, f32) {

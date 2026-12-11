@@ -15,6 +15,9 @@
 //! it, so row `r` (`r ≥ 1`) starts at `Σ size(q < r) + (r − 1) · gap` and the
 //! reported offset is where the viewport's leading edge falls in that
 //! content. A row is as tall as its tallest item, as in a `GridLayoutManager`.
+//! `RustContentInsetDecoration` puts the list's start inset
+//! (`ContentInset::start`) above the first row's items, so row 0's decorated
+//! box is that much taller and every later row starts that much further on.
 
 /// What a list's rows are made of.
 pub(crate) struct Rows<'a> {
@@ -24,6 +27,8 @@ pub(crate) struct Rows<'a> {
     pub lanes: usize,
     /// The gap between rows along the scroll axis, in dp.
     pub gap: f32,
+    /// The list's start inset, in dp: decoration above the first row.
+    pub start_inset: f32,
     /// The main-axis size of item `i`, in dp.
     pub size: &'a dyn Fn(usize) -> f32,
 }
@@ -77,7 +82,7 @@ impl RowStarts {
             if stop(self.starts[prev]) {
                 break;
             }
-            let gap = if prev == 0 { 0.0 } else { rows.gap };
+            let gap = if prev == 0 { rows.start_inset } else { rows.gap };
             self.starts.push(self.starts[prev] + rows.row_size(prev) + gap);
         }
         (self.starts.len() - 1).min(row)
@@ -114,7 +119,7 @@ mod tests {
     use super::*;
 
     fn rows<'a>(sizes: &'a [f32], lanes: usize, gap: f32, size: &'a dyn Fn(usize) -> f32) -> Rows<'a> {
-        Rows { count: sizes.len(), lanes, gap, size }
+        Rows { count: sizes.len(), lanes, gap, start_inset: 0.0, size }
     }
 
     /// REGRESSION (#902): with rows of mixed sizes, the offset is the sum of
@@ -166,11 +171,11 @@ mod tests {
         let sizes = std::cell::RefCell::new(vec![50.0; 6]);
         let size = |i: usize| sizes.borrow()[i];
         let mut s = RowStarts::default();
-        assert_eq!(s.offset(&Rows { count: 6, lanes: 1, gap: 0.0, size: &size }, 4, 0.0), 200.0);
-        assert_eq!(s.offset(&Rows { count: 6, lanes: 2, gap: 0.0, size: &size }, 4, 0.0), 100.0, "span change");
+        assert_eq!(s.offset(&Rows { count: 6, lanes: 1, gap: 0.0, start_inset: 0.0, size: &size }, 4, 0.0), 200.0);
+        assert_eq!(s.offset(&Rows { count: 6, lanes: 2, gap: 0.0, start_inset: 0.0, size: &size }, 4, 0.0), 100.0, "span change");
         sizes.borrow_mut()[0] = 90.0;
         s.invalidate();
-        assert_eq!(s.offset(&Rows { count: 6, lanes: 2, gap: 0.0, size: &size }, 4, 0.0), 140.0);
+        assert_eq!(s.offset(&Rows { count: 6, lanes: 2, gap: 0.0, start_inset: 0.0, size: &size }, 4, 0.0), 140.0);
     }
 
     #[test]
@@ -182,7 +187,24 @@ mod tests {
         assert_eq!(s.offset(&r, 0, 300.0), 0.0, "rows padded down read 0, not −300");
         assert_eq!(s.locate(&r, 10_000.0), (1, 50.0 - 10_000.0), "the last row; the toolkit clamps");
         assert_eq!(s.locate(&r, -5.0), (0, 0.0));
-        let empty = Rows { count: 0, lanes: 1, gap: 0.0, size: &size };
+        let empty = Rows { count: 0, lanes: 1, gap: 0.0, start_inset: 0.0, size: &size };
         assert_eq!(s.locate(&empty, 30.0), (0, 0.0));
+    }
+
+    /// #2866: the start inset is decoration on row 0, so rows after it
+    /// start that much further on, and offsets still read back.
+    #[test]
+    fn the_start_inset_is_part_of_row_zero() {
+        let sizes = [50.0, 50.0, 50.0];
+        let size = |i: usize| sizes[i];
+        let r = Rows { count: 3, lanes: 1, gap: 4.0, start_inset: 30.0, size: &size };
+        let mut s = RowStarts::default();
+        assert_eq!(s.offset(&r, 0, 0.0), 0.0, "the top of the inset is offset 0");
+        assert_eq!(s.offset(&r, 1, 0.0), 30.0 + 50.0, "row 1 starts past the inset and row 0");
+        assert_eq!(s.offset(&r, 2, -10.0), 30.0 + 50.0 + 4.0 + 50.0 + 10.0);
+        for y in [0.0, 29.0, 80.0, 100.0] {
+            let (first, leading) = s.locate(&r, y);
+            assert!((s.offset(&r, first, leading) - y).abs() < 1e-3, "y {y}");
+        }
     }
 }

@@ -88,6 +88,8 @@ pub(crate) struct VirtState {
     pub reload: bool,
     /// End anchoring and the edge observers, when configured.
     pub anchor: Option<Rc<PassAnchor>>,
+    /// The author's `ContentInset`, counted by [`offsets_of`].
+    pub inset: runtime_shared::primitives::virtualizer::ContentInset,
 }
 
 
@@ -105,6 +107,7 @@ impl VirtState {
             pending: Rc::new(std::cell::Cell::new(false)),
             reload: false,
             anchor: None,
+            inset: Default::default(),
         }
     }
 }
@@ -139,7 +142,7 @@ pub(crate) fn schedule(b: &mut WindowsBackend, id: u64) {
 pub(crate) fn resync(weak: &Weak<RefCell<WindowsBackend>>, id: u64) {
     let Some(rc) = weak.upgrade() else { return };
     // Phase 1 (short borrow): what to read and what is mounted.
-    let (callbacks, overscan, gap, horizontal, viewport, scroll, recycled, anchor) = {
+    let (callbacks, overscan, gap, horizontal, viewport, scroll, recycled, anchor, inset) = {
         // Busy: a re-entrant message, or a scheduler-less host where the
         // "next turn" ran inline inside the borrow that scheduled it.
         // Rescheduling here could recurse forever in the latter; the
@@ -163,14 +166,14 @@ pub(crate) fn resync(weak: &Weak<RefCell<WindowsBackend>>, id: u64) {
             mount_item: c.mount_item.clone(),
             release_item: c.release_item.clone(),
         };
-        (callbacks, st.overscan, st.layout.main_spacing, st.horizontal, viewport, scroll, recycled, st.anchor.clone())
+        (callbacks, st.overscan, st.layout.main_spacing, st.horizontal, viewport, scroll, recycled, st.anchor.clone(), st.inset)
     };
 
     let count = (callbacks.item_count)();
     let sizes: Vec<f32> = (0..count).map(|i| (callbacks.item_size)(i)).collect();
     let (main_scroll, main_view) = if horizontal { (scroll.0, viewport.0) } else { (scroll.1, viewport.1) };
     let end = anchor.as_ref().is_some_and(|a| a.is_end());
-    let (offsets, total) = offsets_of(&sizes, gap, end, main_view);
+    let (offsets, total) = offsets_of(&sizes, gap, inset, end, main_view);
 
     // The anchor, before windowing: a restore changes what is in view.
     // No backend borrow is held, so the observers it delivers may run.
@@ -337,7 +340,7 @@ impl WindowsBackend {
             }
             let end = st.anchor.as_ref().is_some_and(|a| a.is_end());
             let main_view = if horizontal { viewport.0 } else { viewport.1 };
-            let (offsets, total) = offsets_of(&st.sizes, st.layout.main_spacing, end, main_view);
+            let (offsets, total) = offsets_of(&st.sizes, st.layout.main_spacing, st.inset, end, main_view);
             st.offsets = offsets;
             if let Some(NodeKind::View(v)) = self.nodes.get_mut(&id).map(|m| &mut m.kind) {
                 if let Some(s) = &mut v.scroll {
@@ -590,6 +593,22 @@ mod tests {
         let (cell, list, _, _) = mount(3);
         assert_eq!(cell.borrow().virtualizers[&list.id].offsets[0], VIEW - 3.0 * ROW, "rows sit at the bottom");
         assert_eq!(crate::scene::max_scroll_offsets(&cell.borrow(), list.id), (0.0, 0.0), "no scroll range");
+
+        // #2866: an end inset is scroll range after the last row; the list
+        // stays pinned past it, and short content sits against it.
+        use runtime_shared::primitives::virtualizer::ContentInset;
+        let (cell, list, _, _) = mount(60);
+        cell.borrow_mut().set_virtualizer_content_inset(&list, ContentInset::new(0.0, 80.0));
+        resync(&Rc::downgrade(&cell), list.id);
+        assert_eq!(offset(&cell, &list), 60.0 * ROW + 80.0 - VIEW, "pinned with the last row 80 above the edge");
+        cell.borrow_mut().set_virtualizer_content_inset(&list, ContentInset::new(20.0, 80.0));
+        resync(&Rc::downgrade(&cell), list.id);
+        assert_eq!(offset(&cell, &list), 60.0 * ROW + 100.0 - VIEW, "still pinned as the start inset grew");
+        let (cell, list, _, _) = mount(3);
+        cell.borrow_mut().set_virtualizer_content_inset(&list, ContentInset::new(0.0, 50.0));
+        resync(&Rc::downgrade(&cell), list.id);
+        let first = cell.borrow().virtualizers[&list.id].offsets[0];
+        assert_eq!(first + 3.0 * ROW, VIEW - 50.0, "short content sits against the end inset");
     }
 
     /// Rows are plain siblings of the list node, so a `z_index` on an item

@@ -709,6 +709,8 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                     on_end_reached: on_end_reached.map(|id| fire(conn, id)),
                     end_reached_threshold,
                     safe_area: safe_area.map(SafeAreaSides),
+                    content_inset_start: None,
+                    content_inset_end: None,
                     anchor: runtime_shared::primitives::virtualizer_anchor::VirtualizerAnchor {
                         anchor,
                         on_start_reached: on_start_reached.map(|id| fire(conn, id)),

@@ -3828,6 +3828,15 @@ impl AndroidBackend {
         primitives::virtualizer::configure_anchor(node, anchor);
     }
 
+    /// The list's content inset; see the virtualizer's `set_content_inset`.
+    pub(crate) fn set_virtualizer_content_inset_impl(
+        &mut self,
+        node: &GlobalRef,
+        inset: runtime_shared::primitives::virtualizer::ContentInset,
+    ) {
+        primitives::virtualizer::set_content_inset(node, inset);
+    }
+
     pub(crate) fn virtualizer_data_changed_impl(&mut self, node: &GlobalRef) {
         primitives::virtualizer::data_changed(node)
     }

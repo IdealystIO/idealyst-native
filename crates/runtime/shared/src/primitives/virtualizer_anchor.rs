@@ -1045,4 +1045,69 @@ mod tests {
         let took = q.pass(g, 100.0, 100.0, 250.0, |t| t, || true);
         assert_eq!(took, 150.0, "restored once the range caught up");
     }
+
+    /// A list with a `ContentInset` reports geometry with it folded in:
+    /// rows start after `start`, and the content runs `end` past the last
+    /// row. The rules then hold the inset with no change of their own.
+    fn inset_rows(sizes: &[(ItemKey, f32)], inset: crate::primitives::virtualizer::ContentInset) -> (Vec<RowSpan>, f32) {
+        let rows: Vec<RowSpan> = rows(sizes)
+            .into_iter()
+            .map(|r| RowSpan { start: r.start + inset.start, end: r.end + inset.start, ..r })
+            .collect();
+        let content = total(&rows) + inset.end;
+        (rows, content)
+    }
+
+    #[test]
+    fn an_end_inset_keeps_a_pinned_lists_last_row_clear_of_the_trailing_edge() {
+        use crate::primitives::virtualizer::ContentInset;
+        let sizes = [(1, 100.0), (2, 100.0), (3, 100.0), (4, 100.0)];
+        let (rows, content) = inset_rows(&sizes, ContentInset::new(0.0, 60.0));
+        let offset = EndAnchor::pinned().restore(250.0, content, |k| end_of(&rows, k)).unwrap();
+        // Opens with the last row's bottom 60 above the viewport's.
+        assert_eq!(end_of(&rows, 4).unwrap(), offset + 250.0 - 60.0);
+        assert!(is_at_end(offset, 250.0, content));
+
+        // The reply box grows to 140 while the reader is pinned: still
+        // pinned, the last row rides up with it.
+        let a = EndAnchor::capture(offset, 250.0, content, rows.clone());
+        assert!(a.is_pinned());
+        let (grown, content) = inset_rows(&sizes, ContentInset::new(0.0, 140.0));
+        let offset = a.restore(250.0, content, |k| end_of(&grown, k)).unwrap();
+        assert_eq!(end_of(&grown, 4).unwrap(), offset + 250.0 - 140.0);
+    }
+
+    #[test]
+    fn an_inset_change_leaves_a_scrolled_up_readers_rows_where_they_are() {
+        use crate::primitives::virtualizer::ContentInset;
+        let sizes = [(1, 100.0), (2, 100.0), (3, 100.0), (4, 100.0), (5, 100.0), (6, 100.0)];
+        let (rows, content) = inset_rows(&sizes, ContentInset::new(30.0, 60.0));
+        // 200..400: rows 2 and 3 in view (130..230, 230..330), 4 partly.
+        let a = EndAnchor::capture(200.0, 200.0, content, rows.clone());
+        assert!(!a.is_pinned());
+        let before = end_of(&rows, 4).unwrap() - 400.0;
+        // Both edges change: the start inset moves every row down 20.
+        let (moved, content) = inset_rows(&sizes, ContentInset::new(50.0, 10.0));
+        let offset = a.restore(200.0, content, |k| end_of(&moved, k)).unwrap();
+        assert_eq!(offset, 220.0, "followed the rows the start inset moved");
+        assert_eq!(end_of(&moved, 4).unwrap() - (offset + 200.0), before);
+    }
+
+    #[test]
+    fn short_content_sits_against_the_end_inset() {
+        use crate::primitives::virtualizer::ContentInset;
+        let inset = ContentInset::new(10.0, 60.0);
+        let (rows, content) = inset_rows(&[(1, 50.0), (2, 50.0)], inset);
+        let pad = end_leading_pad(400.0, content);
+        // The last row ends 60 above the viewport's end, with no scroll range.
+        assert_eq!(pad + end_of(&rows, 2).unwrap(), 400.0 - 60.0);
+        assert_eq!(max_offset(400.0, pad + content), 0.0);
+    }
+
+    #[test]
+    fn content_inset_is_never_negative() {
+        use crate::primitives::virtualizer::ContentInset;
+        assert_eq!(ContentInset::new(-5.0, 12.0), ContentInset { start: 0.0, end: 12.0 });
+        assert_eq!(ContentInset::new(4.0, 6.0).total(), 10.0);
+    }
 }

@@ -2904,6 +2904,22 @@ pub mod primitives {
                 self
             }
 
+            /// Empty scroll range after the last row (logical px along the
+            /// scroll axis), constant or reactive: room for a reply box
+            /// floating over the list's end — see
+            /// `builders::VirtualizerBuilder::content_inset_end`.
+            pub fn content_inset_end(mut self, px: impl IntoValue<f32>) -> Self {
+                self.b = self.b.content_inset_end(px);
+                self
+            }
+
+            /// Empty scroll range before the first row — see
+            /// `builders::VirtualizerBuilder::content_inset_start`.
+            pub fn content_inset_start(mut self, px: impl IntoValue<f32>) -> Self {
+                self.b = self.b.content_inset_start(px);
+                self
+            }
+
             /// Receive the mounted node's handle.
             pub fn on_handle(mut self, fill: impl FnOnce(VirtualizerHandle) + 'static) -> Self {
                 self.b = self.b.on_handle(fill);

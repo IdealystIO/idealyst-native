@@ -8,12 +8,12 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use runtime_shared::primitives::virtualizer::ItemKey;
+use runtime_shared::primitives::virtualizer::{ContentInset, ItemKey};
 use runtime_shared::VirtualizerCallbacks;
 use runtime_scene::{realize, single_root, Element, MountCx, Realized, Registry};
 
 use crate::glue::IntoElement as _;
-use runtime_world::{collect_owned, effect, untrack, Owned};
+use runtime_world::{collect_owned, effect, untrack, Owned, Value};
 
 use crate::caps::{IntrospectionOps, ScrollOps, VirtualizerOps};
 use crate::prims::{PrimCell, VirtualizerPrim};
@@ -392,6 +392,24 @@ where
             prim.end_reached_threshold,
             on_end,
         );
+    }
+
+    // Content inset: before the data effect's first fire, so the first
+    // fill already counts it (an end-anchored list opens with its last
+    // row clear of the inset). Reactive edges re-send both on change;
+    // silence never reaches the backend.
+    if prim.content_inset_start.is_some() || prim.content_inset_end.is_some() {
+        let (backend, node) = (backend.clone(), node.clone());
+        let (start, end) = (prim.content_inset_start, prim.content_inset_end);
+        let read = |v: &Option<Value<f32>>| match v {
+            None => 0.0,
+            Some(Value::Const(px)) => *px,
+            Some(Value::Dyn(f)) => f(),
+        };
+        let _inset = effect(move || {
+            let inset = ContentInset::new(read(&start), read(&end));
+            backend.borrow_mut().set_virtualizer_content_inset(&node, inset);
+        });
     }
 
     // Anchor settings: before the data effect's first fire, so the first

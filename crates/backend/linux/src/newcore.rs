@@ -1246,6 +1246,14 @@ impl caps::VirtualizerOps for LinuxBackend {
         LinuxBackend::configure_virtualizer_anchor(self, node, anchor)
     }
 
+    fn set_virtualizer_content_inset(
+        &mut self,
+        node: &Self::Node,
+        inset: primitives::virtualizer::ContentInset,
+    ) {
+        crate::virtualizer::set_content_inset(node.id, inset)
+    }
+
     fn make_virtualizer_handle(&self, node: &Self::Node) -> primitives::virtualizer::VirtualizerHandle {
         LinuxBackend::make_virtualizer_handle(self, node)
     }

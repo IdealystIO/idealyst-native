@@ -113,7 +113,7 @@ use std::rc::{Rc, Weak};
 use gtk4::glib;
 use gtk4::prelude::*;
 
-use runtime_shared::primitives::virtualizer::ItemKey;
+use runtime_shared::primitives::virtualizer::{ContentInset, ItemKey};
 use runtime_shared::primitives::virtualizer_anchor::{
     end_leading_pad, OffsetsGeometry, PassAnchor, VirtualizerAnchor,
 };
@@ -179,6 +179,9 @@ struct State {
     /// The anchor is moving the adjustment: the `value-changed` it fires is
     /// not a scroll.
     restoring: bool,
+    /// The author's `ContentInset`: empty scroll range before the first
+    /// row and after the last (see [`place`]).
+    inset: ContentInset,
 }
 
 thread_local! {
@@ -205,6 +208,26 @@ pub(crate) fn cumulative(sizes: &[f32], main_gap: f32) -> (Vec<f32>, f32) {
         acc += s.max(0.0);
     }
     (offsets, acc)
+}
+
+/// Where the rows sit in the scroll range and how long it is: the rows'
+/// [`cumulative`] offsets moved past the start inset, with the end inset
+/// after the last row, and for an end-anchored list (`end_pad_viewport`
+/// set) short content pushed to the end (rule 4). Both insets are scroll
+/// range, so the anchor rules, the windowing and the handle all count them
+/// through these offsets and this total.
+pub(crate) fn place(sizes: &[f32], main_gap: f32, inset: ContentInset, end_pad_viewport: Option<f32>) -> (Vec<f32>, f32) {
+    let (mut offsets, rows) = cumulative(sizes, main_gap);
+    offsets.iter_mut().for_each(|o| *o += inset.start);
+    let mut total = rows + inset.total();
+    if let Some(viewport) = end_pad_viewport.filter(|v| *v > 0.0) {
+        let pad = end_leading_pad(viewport, total);
+        if pad > 0.0 {
+            offsets.iter_mut().for_each(|o| *o += pad);
+            total += pad;
+        }
+    }
+    (offsets, total)
 }
 
 /// The half-open index range `[first, last)` whose items intersect the
@@ -283,6 +306,7 @@ pub(crate) fn create(
         pending_reports: Vec::new(),
         anchor: None,
         restoring: false,
+        inset: ContentInset::default(),
     }));
 
     // Re-window on scroll (value-changed) and on viewport/content resize
@@ -392,6 +416,27 @@ pub(crate) fn configure_anchor(node_id: u64, mut anchor: VirtualizerAnchor) {
     state.borrow_mut().anchor = Some(Rc::new(PassAnchor::new(anchor)));
 }
 
+/// `set_virtualizer_content_inset`: store the inset for [`place`] and
+/// re-run the windowing pass on an idle, as [`data_changed`] does. The
+/// pass sees a new content extent, so an end-anchored list's `PassAnchor`
+/// restores through it: pinned stays pinned, a scrolled-up reader's rows
+/// stay put.
+pub(crate) fn set_content_inset(node_id: u64, inset: ContentInset) {
+    let state = STATES.with(|m| m.borrow().get(&node_id).cloned());
+    let Some(state) = state else { return };
+    {
+        let mut s = state.borrow_mut();
+        if !s.alive || s.inset == inset {
+            return;
+        }
+        s.inset = inset;
+    }
+    glib::idle_add_local_full(glib::Priority::HIGH_IDLE, move || {
+        resync(&state);
+        glib::ControlFlow::Break
+    });
+}
+
 /// `VirtualizerOps` for the handle: the node is the list's node id.
 pub(crate) struct LinuxVirtualizerOps;
 
@@ -402,27 +447,26 @@ fn state_of(node: &dyn std::any::Any) -> Option<Rc<RefCell<State>>> {
     STATES.with(|m| m.borrow().get(id).cloned())
 }
 
-/// The main-axis adjustment and the row offsets (end pad included) of the
-/// list, read with no borrow held afterwards.
-fn adjustment_and_offsets(state: &Rc<RefCell<State>>) -> (gtk4::Adjustment, Vec<f32>) {
+/// The main-axis adjustment, the row offsets ([`place`]: insets and end
+/// pad included) and the start inset of the list, read with no borrow held
+/// afterwards.
+fn adjustment_and_offsets(state: &Rc<RefCell<State>>) -> (gtk4::Adjustment, Vec<f32>, f32) {
     let s = state.borrow();
     let adj = if s.horizontal { s.scrolled.hadjustment() } else { s.scrolled.vadjustment() };
     let sizes: Vec<f32> = (0..(s.callbacks.item_count)()).map(|i| (s.callbacks.item_size)(i)).collect();
-    let (mut offsets, total) = cumulative(&sizes, s.layout.main_spacing);
-    let is_end = s.anchor.as_ref().is_some_and(|a| a.is_end());
-    if is_end {
-        let pad = end_leading_pad(adj.page_size() as f32, total);
-        offsets.iter_mut().for_each(|o| *o += pad);
-    }
-    (adj, offsets)
+    let end_pad = s.anchor.as_ref().is_some_and(|a| a.is_end()).then_some(adj.page_size() as f32);
+    let (offsets, _) = place(&sizes, s.layout.main_spacing, s.inset, end_pad);
+    (adj, offsets, s.inset.start)
 }
 
 impl runtime_shared::primitives::virtualizer::VirtualizerOps for LinuxVirtualizerOps {
     fn scroll_to_index(&self, node: &dyn std::any::Any, index: usize) {
         let Some(state) = state_of(node) else { return };
-        let (adj, offsets) = adjustment_and_offsets(&state);
+        let (adj, offsets, start_inset) = adjustment_and_offsets(&state);
+        // The row lands just past the start inset, clear of whatever the
+        // inset makes room for, as on every backend.
         if let Some(&at) = offsets.get(index) {
-            adj.set_value(at as f64);
+            adj.set_value((at - start_inset).max(0.0) as f64);
         }
     }
 
@@ -448,13 +492,13 @@ impl runtime_shared::primitives::virtualizer::VirtualizerOps for LinuxVirtualize
             // Restored by the next pass even if the adjustment is behind.
             anchor.pin();
         }
-        let (adj, _) = adjustment_and_offsets(&state);
+        let (adj, _, _) = adjustment_and_offsets(&state);
         adj.set_value(adj.upper() - adj.page_size());
     }
 
     fn is_at_end(&self, node: &dyn std::any::Any) -> bool {
         let Some(state) = state_of(node) else { return true };
-        let (adj, _) = adjustment_and_offsets(&state);
+        let (adj, _, _) = adjustment_and_offsets(&state);
         runtime_shared::primitives::virtualizer_anchor::is_at_end(
             adj.value() as f32,
             adj.page_size() as f32,
@@ -658,7 +702,7 @@ fn resync_pass(state: &Rc<RefCell<State>>) -> bool {
         let s = state.borrow();
         (0..count).map(|i| (s.callbacks.item_size)(i)).collect()
     };
-    let (mut offsets, mut total) = cumulative(&sizes, main_gap);
+    let inset = state.borrow().inset;
 
     // Viewport + scroll from the main-axis adjustment; cross extent from
     // the allocated widget size.
@@ -666,15 +710,9 @@ fn resync_pass(state: &Rc<RefCell<State>>) -> bool {
     let (mut scroll, viewport) = (adj.value() as f32, adj.page_size() as f32);
     let cross = if horizontal { scrolled.height() as f32 } else { scrolled.width() as f32 };
 
-    // Rule 4: an end-anchored list's short content sits at its end.
     let anchor = state.borrow().anchor.clone();
-    if anchor.as_ref().is_some_and(|a| a.is_end()) && viewport > 0.0 {
-        let pad = end_leading_pad(viewport, total);
-        if pad > 0.0 {
-            offsets.iter_mut().for_each(|o| *o += pad);
-            total += pad;
-        }
-    }
+    let end_pad = anchor.as_ref().is_some_and(|a| a.is_end()).then_some(viewport);
+    let (offsets, total) = place(&sizes, main_gap, inset, end_pad);
 
     // Size the document so the scrollbar reflects the full content extent.
     if horizontal {
@@ -1052,6 +1090,24 @@ mod tests {
         let (offs, total) = cumulative(&[40.0, 40.0, 40.0], 0.0);
         assert_eq!(offs, vec![0.0, 40.0, 80.0]);
         assert_eq!(total, 120.0);
+    }
+
+    /// #2866: the insets are scroll range around the rows, and an
+    /// end-anchored list's short content sits against the end inset.
+    #[test]
+    fn place_counts_the_content_inset_and_pads_against_it() {
+        let inset = ContentInset::new(10.0, 60.0);
+        let (offs, total) = place(&[40.0, 40.0], 4.0, inset, None);
+        assert_eq!(offs, vec![10.0, 54.0]);
+        assert_eq!(total, 10.0 + 84.0 + 60.0);
+        // End-anchored in a 400 viewport: the last row ends 60 above it.
+        let (offs, total) = place(&[40.0, 40.0], 4.0, inset, Some(400.0));
+        assert_eq!(offs[1] + 40.0, 400.0 - 60.0);
+        assert_eq!(total, 400.0, "the pad adds no scroll range");
+        // Content longer than the viewport: no pad.
+        let (offs, total) = place(&[300.0, 300.0], 0.0, inset, Some(400.0));
+        assert_eq!(offs, vec![10.0, 310.0]);
+        assert_eq!(total, 670.0);
     }
 
     #[test]

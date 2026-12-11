@@ -1636,6 +1636,14 @@ mod native {
             AndroidBackend::configure_virtualizer_anchor_impl(self, node, anchor);
         }
 
+        fn set_virtualizer_content_inset(
+            &mut self,
+            node: &Self::Node,
+            inset: primitives::virtualizer::ContentInset,
+        ) {
+            AndroidBackend::set_virtualizer_content_inset_impl(self, node, inset)
+        }
+
         fn release_virtualizer(&mut self, node: &Self::Node) {
             AndroidBackend::release_virtualizer_impl(self, node)
         }

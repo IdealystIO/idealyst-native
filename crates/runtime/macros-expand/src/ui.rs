@@ -1768,6 +1768,8 @@ const FLAT_LIST_BUILDER_PROPS: &[&str] = &[
     // well emitted `.gap(v).gap(v)` — the author's expression evaluated
     // twice. Idempotent for a literal, not for a call.
     "safe_area",
+    "content_inset_start",
+    "content_inset_end",
     "on_scroll",
     "on_end_reached",
     "end_reached_threshold",

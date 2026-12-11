@@ -3501,6 +3501,24 @@ impl WindowsBackend {
         virtualizer::schedule(self, node.id);
     }
 
+    /// The list's content inset (`ContentInset`), counted by
+    /// `virtual_rows::offsets_of`. The resync it schedules sees a new
+    /// content extent, so an end-anchored list's `PassAnchor` restores
+    /// through it.
+    pub(crate) fn set_virtualizer_content_inset(
+        &mut self,
+        node: &WindowsNode,
+        inset: runtime_shared::primitives::virtualizer::ContentInset,
+    ) {
+        if let Some(st) = self.virtualizers.get_mut(&node.id) {
+            if st.inset == inset {
+                return;
+            }
+            st.inset = inset;
+        }
+        virtualizer::schedule(self, node.id);
+    }
+
     /// After any change to scroll view `id`'s offset (wheel, robot, code):
     /// re-pin its sticky descendants, re-window a virtualized list, and
     /// queue `on_end_reached` if the offset arrived at the end. The

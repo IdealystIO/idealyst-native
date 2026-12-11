@@ -8,6 +8,7 @@ use runtime_shared::primitives::virtualizer::{
 };
 use runtime_shared::primitives::virtualizer_anchor::{ListAnchor, VirtualizerAnchor};
 use runtime_scene::{item, Element};
+use runtime_world::IntoValue;
 
 use crate::prims::{PrimCell, VirtualizerPrim};
 use crate::style_attach::IntoStyleProp;
@@ -39,6 +40,8 @@ pub fn virtualizer(
             on_end_reached: None,
             end_reached_threshold: 0.0,
             safe_area: None,
+            content_inset_start: None,
+            content_inset_end: None,
             anchor: VirtualizerAnchor::default(),
         },
     }
@@ -160,6 +163,27 @@ impl VirtualizerBuilder {
     /// indicator without the last one hiding behind it.
     pub fn safe_area(mut self, sides: runtime_shared::SafeAreaSides) -> Self {
         self.prim.safe_area = Some(sides);
+        self
+    }
+
+    /// Empty scroll range after the last row, in logical px along the
+    /// scroll axis: the room a chat leaves under a reply box that floats
+    /// over its bottom edge. Rows still scroll under it, and an
+    /// end-anchored list rests its last row this far from the edge, stays
+    /// pinned as it changes, and keeps a scrolled-up reader's rows where
+    /// they are. Constant or reactive (a `Signal`, `ReadSignal` or memo
+    /// following the overlay's height). Added to `safe_area`'s inset. See
+    /// `runtime_shared::primitives::virtualizer::ContentInset`.
+    pub fn content_inset_end(mut self, px: impl IntoValue<f32>) -> Self {
+        self.prim.content_inset_end = Some(px.into_value());
+        self
+    }
+
+    /// Empty scroll range before the first row, as
+    /// [`content_inset_end`](Self::content_inset_end) is after the last.
+    /// Scroll offsets count from the top of this inset.
+    pub fn content_inset_start(mut self, px: impl IntoValue<f32>) -> Self {
+        self.prim.content_inset_start = Some(px.into_value());
         self
     }
 

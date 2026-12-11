@@ -165,6 +165,11 @@
             this.endMode = false;
             this._endAnchor = null;
             this._endPad = 0;
+            // `setContentInset` (`ContentInset`): empty scroll range
+            // before row 0 (in the spacer's leading margin, with the end
+            // pad) and after the last row (in the spacer's own extent).
+            this._insetStart = 0;
+            this._insetEnd = 0;
             this._onStartReached = null;
             this._startThreshold = 0;
             this._startArmed = true;
@@ -317,8 +322,8 @@
             for (const [idx, entry] of this.mountedByIdx) {
                 const row = (idx / L) | 0;
                 if (row >= this.rowCount) continue;
-                const start = this.prefixRow[row];
-                if (this.prefixRow[row + 1] <= scroll || start >= scroll + viewport) continue;
+                const start = this.prefixRow[row] + this._lead();
+                if (this.prefixRow[row + 1] + this._lead() <= scroll || start >= scroll + viewport) continue;
                 inView.push({ idx, key: entry.key, offset: start - scroll });
             }
             if (inView.length === 0) return null;
@@ -335,7 +340,7 @@
                 const idx = this.keyToIdx.get(a.key);
                 if (idx === undefined) continue;
                 const row = (idx / this.lanes) | 0;
-                const target = (this.prefixRow[row] || 0) - a.offset;
+                const target = (this.prefixRow[row] || 0) + this._lead() - a.offset;
                 if (Math.abs(target - this._scrollMain()) >= 0.5) this._setScrollMain(target);
                 return;
             }
@@ -364,11 +369,7 @@
             this.totalSize = this.rowCount > 0
                 ? this.prefixRow[this.rowCount] - this.mainSpacing
                 : 0;
-            if (this.horizontal) {
-                this.spacer.style.width = this.totalSize + 'px';
-            } else {
-                this.spacer.style.height = this.totalSize + 'px';
-            }
+            this._sizeSpacer();
             if (this.endMode) this._applyEndPad();
 
             // Rebuild keyToIdx from current data.
@@ -481,20 +482,43 @@
             const padBefore = parseFloat(this.horizontal ? cs.paddingLeft : cs.paddingTop) || 0;
             const padAfter = parseFloat(this.horizontal ? cs.paddingRight : cs.paddingBottom) || 0;
             const inner = this._viewportMain() - padBefore - padAfter;
-            const pad = inner > 0 ? Math.max(0, inner - this.totalSize) : 0;
+            const rows = this.totalSize + this._insetStart + this._insetEnd;
+            const pad = inner > 0 ? Math.max(0, inner - rows) : 0;
             if (Math.abs(pad - this._endPad) < 0.5) return;
             this._endPad = pad;
+            this._placeSpacer();
+        }
+
+        /** Where row 0 starts, in the frame of `_scrollMain()`: past the
+         *  end pad and the start inset. */
+        _lead() {
+            return this._endPad + this._insetStart;
+        }
+
+        /** The spacer's leading margin: the end pad and the start inset. */
+        _placeSpacer() {
+            const lead = this._lead() + 'px';
             if (this.horizontal) {
-                this.spacer.style.marginLeft = pad + 'px';
+                this.spacer.style.marginLeft = lead;
             } else {
-                this.spacer.style.marginTop = pad + 'px';
+                this.spacer.style.marginTop = lead;
+            }
+        }
+
+        /** The spacer's extent: the rows and the end inset after them. */
+        _sizeSpacer() {
+            const extent = (this.totalSize + this._insetEnd) + 'px';
+            if (this.horizontal) {
+                this.spacer.style.width = extent;
+            } else {
+                this.spacer.style.height = extent;
             }
         }
 
         /** Trailing edge of grid-row `row`, in the same frame as
          *  `_scrollMain()` (container padding left out; it cancels). */
         _rowEnd(row) {
-            return (this.prefixRow[row + 1] || 0) - this.mainSpacing + this._endPad;
+            return (this.prefixRow[row + 1] || 0) - this.mainSpacing + this._lead();
         }
 
         /** `EndAnchor::capture`: pinned, or the rows in view (last
@@ -510,7 +534,7 @@
             for (const [idx, entry] of this.mountedByIdx) {
                 const row = (idx / L) | 0;
                 if (row >= this.rowCount) continue;
-                const start = (this.prefixRow[row] || 0) + this._endPad;
+                const start = (this.prefixRow[row] || 0) + this._lead();
                 const end = this._rowEnd(row);
                 if (end <= scroll || start >= bottom) continue;
                 rows.push({ key: entry.key, end, gap: bottom - end });
@@ -613,6 +637,48 @@
             }
         }
 
+        /**
+         * Called by Rust from `set_virtualizer_content_inset`, before the
+         * first fill and on each change. A change keeps the reader's
+         * place as any geometry change does: an end-anchored list
+         * captures before and restores after (pinned stays pinned), a
+         * start-anchored one keeps its first row in view where it was (at
+         * the top of its range, it stays there).
+         * Applied in a microtask, as `dataChanged` is: the window it
+         * re-runs mounts rows, and the caller holds the backend borrow
+         * `mountItem` needs.
+         */
+        setContentInset(start, end) {
+            if (this._released) return;
+            queueMicrotask(() => {
+                if (this._released) return;
+                start = Math.max(0, +start || 0);
+                end = Math.max(0, +end || 0);
+                if (start === this._insetStart && end === this._insetEnd) return;
+                // A start-anchored list at the top of its range stays there,
+                // showing the new start inset; otherwise its first row in
+                // view holds.
+                const anchor = this.endMode || this._scrollMain() <= 0.5 ? null : this._captureAnchor();
+                if (this.endMode) this._freshenEndAnchor();
+                this._insetStart = start;
+                this._insetEnd = end;
+                this._sizeSpacer();
+                if (this.endMode) this._applyEndPad();
+                this._placeSpacer();
+                for (const [idx, entry] of this.mountedByIdx) this._positionEntry(idx, entry);
+                if (this.endMode) {
+                    this._restoreEndAnchor(this._endAnchor);
+                } else {
+                    this._restoreAnchor(anchor);
+                }
+                this.lastStart = -1;
+                this.lastEnd = -1;
+                this.update();
+                if (this.endMode) this._endAnchor = this._captureEndAnchor();
+                this._sampleEdges();
+            });
+        }
+
         /** `VirtualizerHandle::scroll_to_end`: scroll to the end; an
          *  end-anchored list is pinned again from here. */
         scrollToEnd() {
@@ -636,7 +702,9 @@
         update() {
             if (this._released) return;
             const L = this.lanes;
-            const scroll = this.horizontal ? this.container.scrollLeft : this.container.scrollTop;
+            // In the rows' own frame: `prefixRow` starts at row 0, which
+            // sits `_lead()` into the scroll range.
+            const scroll = this._scrollMain() - this._lead();
             const viewport = this.horizontal ? this.container.clientWidth : this.container.clientHeight;
             const buffer = viewport * (this.cb.overscan || 1.0);
 
@@ -810,7 +878,7 @@
             const crossOff = lane * (this.laneCross + this.crossSpacing);
             const node = entry.node;
             if (!this.cb.measureSizes) {
-                const after = (this.totalSize - main - entry.size) + 'px';
+                const after = (this.totalSize + this._insetEnd - main - entry.size) + 'px';
                 if (this.horizontal) {
                     node.style.right = after;
                 } else {

@@ -67,7 +67,7 @@ use objc2_app_kit::{
 use objc2_foundation::{
     CGFloat, CGRect, CGSize, MainThreadMarker, NSEdgeInsets, NSInteger, NSObject, NSString,
 };
-use runtime_shared::primitives::virtualizer::ItemKey;
+use runtime_shared::primitives::virtualizer::{ContentInset, ItemKey};
 use runtime_shared::primitives::virtualizer_anchor::{
     self as anchor_rules, AnchorDriver, AnchorGeometry, RowSpan, VirtualizerAnchor,
 };
@@ -344,6 +344,12 @@ pub(crate) struct VirtualizerDataSourceIvars {
     /// The end pad currently added to the flow layout's leading
     /// `sectionInset` (rule 4; 0 unless end-anchored with short content).
     end_pad: Cell<f64>,
+    /// The author's `ContentInset`, added to the flow layout's
+    /// `sectionInset` along the main axis (leading with the end pad,
+    /// trailing on its own), which the layout counts in
+    /// `collectionViewContentSize` and every item frame: the anchor
+    /// geometry sees it with no change of its own.
+    content_inset: Cell<ContentInset>,
     /// Set from [`VirtualizerDataSource::anchor_before`] to the end of
     /// the settle: the change's own scrolls must not recapture over the
     /// anchor taken before it.
@@ -637,6 +643,7 @@ impl VirtualizerDataSource {
             mounted_while_pending: Cell::new(false),
             anchor: RefCell::new(None),
             end_pad: Cell::new(0.0),
+            content_inset: Cell::new(ContentInset::default()),
             anchor_settling: Cell::new(false),
             resize_queued: Cell::new(false),
         });
@@ -1601,12 +1608,17 @@ pub(crate) fn sync_padding(
         return;
     };
     let mut next = padding_insets(style);
-    // An end-anchored list's short-content pad rides on the leading side.
+    // An end-anchored list's short-content pad rides on the leading side,
+    // and the content inset on both main-axis sides.
     let pad = instance.data_source.ivars().end_pad.get();
+    let inset = instance.data_source.ivars().content_inset.get();
+    let (lead, trail) = (pad + inset.start as f64, inset.end as f64);
     if instance.data_source.ivars().layout.axis.is_horizontal() {
-        next.left += pad;
+        next.left += lead;
+        next.right += trail;
     } else {
-        next.top += pad;
+        next.top += lead;
+        next.bottom += trail;
     }
     let current: NSEdgeInsets = unsafe { msg_send![&instance.layout, sectionInset] };
     if current == next {
@@ -1783,6 +1795,65 @@ impl AnchorGeometry for ListGeometry<'_> {
 /// The observers are delivered on a later turn: AppKit scrolls the clip
 /// synchronously inside whatever author code scrolled, and inside the
 /// data-change apply.
+/// `set_virtualizer_content_inset`: add `inset` to the flow layout's
+/// main-axis `sectionInset`. An end-anchored list treats the change as a
+/// geometry change (captured before, restored after), so a pinned list
+/// stays pinned and a scrolled-up reader's rows stay put.
+///
+/// Applied on a later turn, as [`data_changed`] is: the relayout mounts
+/// rows, and mounting re-borrows the backend this is called under.
+pub(crate) fn set_content_inset(
+    instances: &HashMap<usize, VirtualizerInstance>,
+    scroll_view: &NSView,
+    inset: ContentInset,
+) {
+    let Some(instance) = instances.get(&(scroll_view as *const NSView as usize)) else {
+        return;
+    };
+    let (ds, flow, cv) =
+        (instance.data_source.clone(), instance.layout.clone(), instance.collection_view.clone());
+    runtime_shared::schedule_microtask(move || {
+        if !*ds.ivars().alive.borrow() {
+            return;
+        }
+        let old = ds.ivars().content_inset.get();
+        if old == inset {
+            return;
+        }
+        ds.anchor_before(&cv);
+        ds.ivars().content_inset.set(inset);
+        let mut section: NSEdgeInsets = unsafe { msg_send![&flow, sectionInset] };
+        let (lead, trail) = ((inset.start - old.start) as f64, (inset.end - old.end) as f64);
+        if ds.ivars().layout.axis.is_horizontal() {
+            section.left += lead;
+            section.right += trail;
+        } else {
+            section.top += lead;
+            section.bottom += trail;
+        }
+        let _: () = unsafe { msg_send![&flow, setSectionInset: section] };
+        let _: () = unsafe { msg_send![&flow, invalidateLayout] };
+        if ds.anchor_driver().is_some() {
+            ds.anchor_settle(&cv);
+        } else if let Some(g) = ListGeometry::of(&cv, &ds) {
+            g.layout();
+        }
+    });
+}
+
+/// The start inset of the list whose collection view is `doc_view`, and
+/// whether it scrolls horizontally, for the handle's `scroll_to_index`:
+/// `None` for any other view.
+pub(crate) fn start_inset(doc_view: &NSView) -> Option<(f64, bool)> {
+    let ds: *mut AnyObject = unsafe { msg_send![doc_view, dataSource] };
+    if ds.is_null() || unsafe { (*ds).class() } != VirtualizerDataSource::class() {
+        return None;
+    }
+    // SAFETY: the class check above.
+    let ds: &VirtualizerDataSource = unsafe { &*(ds as *const VirtualizerDataSource) };
+    Some((ds.ivars().content_inset.get().start as f64, ds.ivars().layout.axis.is_horizontal()))
+}
+
 pub(crate) fn configure_anchor(
     instances: &HashMap<usize, VirtualizerInstance>,
     scroll_view: &NSView,

@@ -1164,6 +1164,14 @@ impl caps::VirtualizerOps for WindowsBackend {
         WindowsBackend::configure_virtualizer_anchor(self, node, anchor)
     }
 
+    fn set_virtualizer_content_inset(
+        &mut self,
+        node: &Self::Node,
+        inset: primitives::virtualizer::ContentInset,
+    ) {
+        WindowsBackend::set_virtualizer_content_inset(self, node, inset)
+    }
+
     fn make_virtualizer_handle(&self, node: &Self::Node) -> primitives::virtualizer::VirtualizerHandle {
         crate::handles::make_virtualizer_handle(self, node)
     }

@@ -1445,6 +1445,14 @@ impl caps::VirtualizerOps for MacosBackend {
         MacosBackend::configure_virtualizer_anchor_impl(self, node, anchor)
     }
 
+    fn set_virtualizer_content_inset(
+        &mut self,
+        node: &Self::Node,
+        inset: primitives::virtualizer::ContentInset,
+    ) {
+        MacosBackend::set_virtualizer_content_inset_impl(self, node, inset)
+    }
+
     fn make_virtualizer_handle(
         &self,
         node: &Self::Node,

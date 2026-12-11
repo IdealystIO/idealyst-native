@@ -35,7 +35,7 @@ mod imp {
     use objc2_foundation::{CGPoint, CGRect, CGSize, MainThreadMarker};
     use runtime_scene::Host;
     use runtime_shared::accessibility::AccessibilityProps;
-    use runtime_shared::primitives::virtualizer::{VirtualLayout, VirtualizerHandle};
+    use runtime_shared::primitives::virtualizer::{ContentInset, VirtualLayout, VirtualizerHandle};
     use runtime_shared::{Length, ListAnchor, StyleRules, VirtualizerAnchor, VirtualizerCallbacks};
     use runtime_vocabulary::caps::{LifecycleOps, StyleOps, ViewOps, VirtualizerOps};
 
@@ -303,6 +303,33 @@ mod imp {
         m.close();
     }
 
+    /// #2866: a content inset is scroll range around the rows. Pinned, the
+    /// list rests its last row `end` above the edge and stays pinned as the
+    /// inset grows; a scrolled-up reader's rows stay put as the start inset
+    /// moves them; short content sits against the end inset.
+    fn counts_its_content_inset(mtm: MainThreadMarker) {
+        let set = |m: &Mounted, start: f32, end: f32| {
+            m.backend.borrow_mut().set_virtualizer_content_inset(&m.list, ContentInset::new(start, end));
+            m.settle();
+        };
+        let m = mount(mtm, 60);
+        set(&m, 0.0, 80.0);
+        assert_eq!(m.content(), 60.0 * ROW as f64 + 80.0);
+        assert_eq!(m.offset(), 60.0 * ROW as f64 + 80.0 - LIST_H, "pinned past the end inset");
+        set(&m, 0.0, 140.0);
+        assert_eq!(m.offset(), 60.0 * ROW as f64 + 140.0 - LIST_H, "still pinned as it grew");
+        m.scroll(1200.0);
+        set(&m, 30.0, 140.0);
+        assert_eq!(m.offset(), 1230.0, "the rows in view moved down 30, and so did the offset");
+        m.close();
+
+        let m = mount(mtm, 3);
+        set(&m, 10.0, 50.0);
+        assert_eq!(m.slot_y(2) + ROW as f64, LIST_H - 50.0, "the last row ends 50 above the edge");
+        assert_eq!(m.content(), LIST_H, "no scroll range");
+        m.close();
+    }
+
     pub fn run() {
         extern "C" {
             fn pthread_main_np() -> std::os::raw::c_int;
@@ -311,7 +338,7 @@ mod imp {
         // SAFETY: checked just above — this is the main thread.
         let mtm = unsafe { MainThreadMarker::new_unchecked() };
         backend_macos::install_scheduler();
-        let tests: [(&str, fn(MainThreadMarker)); 7] = [
+        let tests: [(&str, fn(MainThreadMarker)); 8] = [
             ("opens_at_its_end", opens_at_its_end),
             ("stays_pinned_while_items_arrive", stays_pinned_while_items_arrive),
             ("keeps_the_readers_place_when_scrolled_up", keeps_the_readers_place_when_scrolled_up),
@@ -319,6 +346,7 @@ mod imp {
             ("lays_short_content_at_its_end", lays_short_content_at_its_end),
             ("reports_its_edges", reports_its_edges),
             ("handle_scrolls_to_the_end", handle_scrolls_to_the_end),
+            ("counts_its_content_inset", counts_its_content_inset),
         ];
         for (name, test) in tests {
             test(mtm);

@@ -1880,6 +1880,22 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   labelled key shows and reports Enter (it types the line break when `on_key_down` lets it through).
   The remote codec's `TextArea` carries it (`CODEC_VERSION` 23).
 
+- **Room for a reply box at the end of a `flat_list`** (`runtime-shared` minor,
+  `runtime-vocabulary` minor, `runtime-macros-expand` minor, `mcp-catalog` minor, and a minor for
+  each backend with a virtualizer: `backend-web`, `backend-ios-mobile`, `backend-android-mobile`,
+  `backend-macos`, `backend-linux`, `backend-windows`, `render-wgpu`; #2866). An end-anchored chat
+  whose reply box floats over its bottom edge had no way to keep its last message clear of the
+  box. `flat_list` gains `content_inset_end` and `content_inset_start` (`impl IntoValue<f32>`, so a
+  `Signal` can follow the box's height): empty scroll range after the last row and before the
+  first. Rows scroll under it and the scrollbar runs the whole list. The anchor counts it, so an
+  end-anchored list opens with its last row that far from the edge, stays pinned while the inset
+  grows, and leaves a scrolled-up reader's rows where they are. Offsets count from the top of the
+  start inset. New: `ContentInset` (`runtime_shared::primitives::virtualizer`) and
+  `VirtualizerOps::set_virtualizer_content_inset` (default no-op). The `ui!` props and the catalog
+  entry are `content_inset_start` / `content_inset_end`. Android draws it as a `RecyclerView` item
+  decoration, iOS as `contentInset`, macOS as the flow layout's `sectionInset`, and the web shim
+  in its spacer.
+
 - **A dialog that fills its height, for panes** (`idea-ui` minor, `idea-ui-layout` minor; #2889).
   `Dialog` gains `height: DialogHeight { Content, Fill }` (non-exhaustive) and `max_height:
   Option<f32>`. A `Fill` dialog's card is as tall as the window allows, up to `max_height`, and

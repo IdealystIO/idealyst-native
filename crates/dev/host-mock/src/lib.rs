@@ -1662,6 +1662,17 @@ impl caps::VirtualizerOps for HostMock {
         self.s.virtualizer_anchors.borrow_mut().push((*node, anchor));
     }
 
+    fn set_virtualizer_content_inset(
+        &mut self,
+        node: &Node,
+        inset: primitives::virtualizer::ContentInset,
+    ) {
+        self.s.rec(
+            "virtualizer_content_inset",
+            format!("virtualizer_content_inset n{node} start={} end={}", inset.start, inset.end),
+        );
+    }
+
     fn virtualizer_data_changed(&mut self, node: &Node) {
         self.s.rec(
             "virtualizer_data_changed",

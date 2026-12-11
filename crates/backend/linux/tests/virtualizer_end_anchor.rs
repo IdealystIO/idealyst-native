@@ -19,7 +19,7 @@ use backend_linux::{gtk4, LinuxBackend, LinuxNode};
 use gtk4::prelude::*;
 use runtime_scene::Host;
 use runtime_shared::accessibility::AccessibilityProps;
-use runtime_shared::primitives::virtualizer::{VirtualLayout, VirtualizerHandle};
+use runtime_shared::primitives::virtualizer::{ContentInset, VirtualLayout, VirtualizerHandle};
 use runtime_shared::{Length, ListAnchor, StyleRules, Tokenized, VirtualizerAnchor, VirtualizerCallbacks};
 use runtime_vocabulary::caps::{LifecycleOps, StyleOps, ViewOps, VirtualizerOps};
 
@@ -243,5 +243,24 @@ fn end_anchored_list_follows_the_five_rules() {
     assert_eq!(m.offset(), m.content() - LIST_H);
     m.change((0..62).collect());
     assert_eq!(m.offset(), 62.0 * ROW - LIST_H, "pinned again");
+    m.close();
+
+    // #2866: a content inset is scroll range around the rows. Pinned, the
+    // list rests its last row `end` above the edge and stays pinned as the
+    // inset grows; a scrolled-up reader's rows stay put as the start inset
+    // moves them.
+    let m = mount(60).unwrap();
+    let set = |m: &Mounted, start: f32, end: f32| {
+        m.backend.borrow_mut().set_virtualizer_content_inset(&m.list, ContentInset::new(start, end));
+        settle();
+    };
+    set(&m, 0.0, 80.0);
+    assert_eq!(m.content(), 60.0 * ROW + 80.0);
+    assert_eq!(m.offset(), 60.0 * ROW + 80.0 - LIST_H, "pinned past the end inset");
+    set(&m, 0.0, 140.0);
+    assert_eq!(m.offset(), 60.0 * ROW + 140.0 - LIST_H, "still pinned as it grew");
+    m.scroll(1200.0);
+    set(&m, 30.0, 140.0);
+    assert_eq!(m.offset(), 1230.0, "the rows in view moved down 30, and so did the offset");
     m.close();
 }

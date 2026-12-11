@@ -231,6 +231,9 @@ impl runtime_shared::primitives::virtualizer::VirtualizerOps for Win32Virtualize
             state.with_backend_mut(|b, n| {
                 let Some(st) = b.virtualizers.get(&n.id) else { return };
                 let Some(&offset) = st.offsets.get(index) else { return };
+                // The row lands just past the start inset, clear of whatever
+                // the inset makes room for, as on every backend.
+                let offset = (offset - st.inset.start).max(0.0);
                 let horizontal = st.horizontal;
                 let (x, y) = if horizontal { (offset, 0.0) } else { (0.0, offset) };
                 b.set_node_scroll(n, x, y);

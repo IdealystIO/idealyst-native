@@ -97,6 +97,8 @@ struct List {
     count: Signal<usize>,
     /// Per-index height of a `Measured` row's content.
     heights: Signal<Vec<f32>>,
+    /// The list's end inset (`content_inset_end`), when the spec set one.
+    end_inset: Option<Signal<f32>>,
 }
 
 /// How a test's list is built.
@@ -108,11 +110,13 @@ struct Spec {
     /// one, the list has no height of its own: it is `flex_grow: 1,
     /// min_height: 0` in a column, so only its flex parent bounds it.
     reply_box: Option<f32>,
+    /// `content_inset_end`, reactive, starting at this.
+    end_inset: Option<f32>,
 }
 
 impl Default for Spec {
     fn default() -> Self {
-        Spec { count: 100, measured: false, anchor: ListAnchor::Start, reply_box: None }
+        Spec { count: 100, measured: false, anchor: ListAnchor::Start, reply_box: None, end_inset: None }
     }
 }
 
@@ -123,14 +127,15 @@ fn list(spec: Spec) -> List {
     host.set_viewport(VIEWPORT, VIEWPORT);
     let backend = host.backend().clone();
     let seen = Rc::new(Seen::default());
-    let slot: Rc<Cell<Option<(Signal<usize>, Signal<Vec<f32>>)>>> = Rc::default();
+    let slot: Rc<Cell<Option<(Signal<usize>, Signal<Vec<f32>>, Option<Signal<f32>>)>>> = Rc::default();
     let app = {
         let seen = seen.clone();
         let slot = slot.clone();
         newcore::start(backend.clone(), |_| {}, move || {
             let count = signal(spec.count);
             let heights = signal(vec![ROW; 1000]);
-            slot.set(Some((count, heights)));
+            let end_inset = spec.end_inset.map(signal);
+            slot.set(Some((count, heights, end_inset)));
             let size = if spec.measured {
                 ItemSize::Measured(Rc::new(|_| ROW))
             } else {
@@ -161,6 +166,10 @@ fn list(spec: Spec) -> List {
             .on_end_reached(move || s3.end_reached.set(s3.end_reached.get() + 1))
             .on_start_reached(move || s4.start_reached.set(s4.start_reached.get() + 1))
             .on_at_end(move |at| s5.at_end.borrow_mut().push(at));
+            let list = match end_inset {
+                Some(inset) => list.content_inset_end(inset),
+                None => list,
+            };
             match spec.reply_box {
                 None => view().style(fill()).child(list.style(fill()).build()).build(),
                 Some(h) => {
@@ -184,8 +193,8 @@ fn list(spec: Spec) -> List {
         })
     };
     drain();
-    let (count, heights) = slot.get().expect("build ran");
-    let l = List { app, host: RefCell::new(host), backend, seen, count, heights };
+    let (count, heights, end_inset) = slot.get().expect("build ran");
+    let l = List { app, host: RefCell::new(host), backend, seen, count, heights, end_inset };
     l.frame();
     l
 }
@@ -488,6 +497,34 @@ fn virtualizer_end_mode_unpinned_holds_the_reader() {
     l.count.set(105);
     l.frame();
     assert_eq!(l.offset(), 400.0, "rows added below the reader");
+}
+
+/// #2866: an end inset is scroll range after the last row (room for a
+/// reply box floating over the list). The list opens with its last row
+/// that far above the bottom and stays pinned while the inset grows.
+#[test]
+fn virtualizer_end_mode_rests_its_last_row_clear_of_the_end_inset() {
+    let l = list(Spec { anchor: ListAnchor::End, end_inset: Some(60.0), ..Default::default() });
+    l.frame();
+    assert_eq!(l.offset(), 100.0 * ROW + 60.0 - VIEWPORT, "opens 60 past the last row");
+    assert!(l.handle().is_at_end());
+    l.end_inset.unwrap().set(120.0);
+    l.frame();
+    l.frame();
+    assert_eq!(l.offset(), 100.0 * ROW + 120.0 - VIEWPORT, "pinned through the inset growing");
+    assert!(l.handle().is_at_end());
+}
+
+/// A scrolled-up reader's rows stay put when the end inset changes.
+#[test]
+fn virtualizer_end_mode_unpinned_ignores_the_end_inset_changing() {
+    let l = list(Spec { anchor: ListAnchor::End, end_inset: Some(60.0), ..Default::default() });
+    l.frame();
+    l.reader_scrolls_to(400.0);
+    l.end_inset.unwrap().set(120.0);
+    l.frame();
+    l.frame();
+    assert_eq!(l.offset(), 400.0);
 }
 
 /// Short content sits at the end of an `End` list's viewport.

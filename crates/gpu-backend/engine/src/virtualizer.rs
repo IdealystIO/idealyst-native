@@ -55,7 +55,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::{Rc, Weak};
 
-use runtime_shared::primitives::virtualizer::{ItemKey, VirtualLayout};
+use runtime_shared::primitives::virtualizer::{ContentInset, ItemKey, VirtualLayout};
 use runtime_shared::primitives::virtualizer_anchor::{
     self as anchor_policy, AnchorDriver, AnchorGeometry, EdgeCallbacks, EdgeEvents, RowSpan,
     VirtualizerAnchor,
@@ -146,6 +146,13 @@ pub struct VirtState {
     /// Leading pad of an `End` list whose content is shorter than its
     /// viewport (rule 4).
     end_pad: f32,
+    /// The author's `ContentInset`: scroll range before the first line
+    /// (with the end pad, in the content's leading padding) and after the
+    /// last (in its extent).
+    inset: ContentInset,
+    /// An inset set since the last layout, applied by [`after_layout`]
+    /// after it captures the reader's place under the old one.
+    pending_inset: Option<ContentInset>,
     /// Offset at the last edge sample, to tell the reader's scrolling
     /// from a still frame.
     sampled_offset: f32,
@@ -187,9 +194,15 @@ impl VirtState {
 
     /// The scroll content's extent in the scroller's own frame: what the
     /// host clamps against (padding before the content counts, as in
-    /// `scroll_content_extent`).
+    /// `scroll_content_extent`), the insets included.
     fn content_extent(&self) -> f32 {
-        self.lead + self.end_pad + self.total()
+        self.base() + self.total() + self.inset.end
+    }
+
+    /// Where line 0 starts in the scroller's frame: past the padding, the
+    /// end pad and the start inset.
+    fn base(&self) -> f32 {
+        self.lead + self.end_pad + self.inset.start
     }
 
     fn line_of(&self, index: usize) -> usize {
@@ -216,7 +229,13 @@ impl VirtState {
 
     /// Where `index`'s row starts, in the scroller's frame.
     fn row_start(&self, index: usize) -> f32 {
-        self.lead + self.end_pad + self.starts[self.line_of(index)]
+        self.base() + self.starts[self.line_of(index)]
+    }
+
+    /// Where `scroll_to_index` scrolls: the row just past the start inset,
+    /// clear of whatever the inset makes room for, as on every backend.
+    fn index_offset(&self, index: usize) -> f32 {
+        self.row_start(index) - self.inset.start
     }
 
     fn max_offset(&self) -> f32 {
@@ -233,7 +252,7 @@ impl VirtState {
         {
             return Some(StartAnchor::AtEnd);
         }
-        let top = offset - self.lead - self.end_pad;
+        let top = offset - self.base();
         // The last line starting at or before the viewport's top.
         let line = self.starts[..self.lines()].partition_point(|s| *s <= top).max(1) - 1;
         let index = line * self.lanes.max(1);
@@ -259,7 +278,7 @@ impl VirtState {
             return (0, 0);
         }
         let extra = self.viewport * self.overscan.max(0.0);
-        let base = self.lead + self.end_pad;
+        let base = self.base();
         let lo = offset - base - extra;
         let hi = offset - base + self.viewport + extra;
         let first = self.starts[..n].partition_point(|s| *s <= lo).max(1) - 1;
@@ -396,6 +415,8 @@ pub(crate) fn create(
         lead: 0.0,
         laid_out: false,
         end_pad: 0.0,
+        inset: ContentInset::default(),
+        pending_inset: None,
         sampled_offset: 0.0,
         pending: None,
         driver: None,
@@ -412,6 +433,16 @@ pub(crate) fn create(
 pub(crate) fn data_changed(scroller: &WgpuNode) {
     if let Some(s) = state_of(scroller) {
         s.borrow_mut().data_dirty = true;
+        crate::scheduler::request_redraw();
+    }
+}
+
+/// `set_virtualizer_content_inset`: applied by the next frame's layout
+/// step, which treats it as a geometry change (captured under the old
+/// inset, restored under the new one).
+pub(crate) fn set_content_inset(scroller: &WgpuNode, inset: ContentInset) {
+    if let Some(s) = state_of(scroller) {
+        s.borrow_mut().pending_inset = Some(inset);
         crate::scheduler::request_redraw();
     }
 }
@@ -513,7 +544,7 @@ fn sync(rc: &Rc<RefCell<WgpuBackend>>, content: &WgpuNode) -> bool {
             let max = s.max_offset();
             match p {
                 Pending::Offset(o) => o.clamp(0.0, max),
-                Pending::Index(i) if s.count > 0 => s.row_start(i.min(s.count - 1)).clamp(0.0, max),
+                Pending::Index(i) if s.count > 0 => s.index_offset(i.min(s.count - 1)).clamp(0.0, max),
                 Pending::Index(_) => 0.0,
                 Pending::End => max,
             }
@@ -632,10 +663,10 @@ fn write_grid(rc: &Rc<RefCell<WgpuBackend>>, content: &WgpuNode, state: &Rc<RefC
     } else {
         s.starts[first_line] - s.spacing()
     };
-    let extent = s.total() + s.end_pad;
+    let extent = s.total() + s.end_pad + s.inset.total();
     let gap_main = px(s.layout.main_spacing);
     let gap_cross = px(s.layout.cross_spacing);
-    let pad = px(s.end_pad);
+    let pad = px(s.end_pad + s.inset.start);
 
     // Children: vertical in index order; horizontal transposed, lane by
     // lane, so the grid's row-major placement puts each item at
@@ -791,6 +822,10 @@ fn read_back(rc: &Rc<RefCell<WgpuBackend>>, content: &WgpuNode) -> bool {
         s.cross = cross;
         s.lead = lead;
         s.laid_out = true;
+        if let Some(inset) = s.pending_inset.take().filter(|i| *i != s.inset) {
+            s.inset = inset;
+            changed = true;
+        }
         let lanes = s.layout.lanes.resolve(cross, s.layout.cross_spacing);
         if lanes != s.lanes {
             s.lanes = lanes;
@@ -809,7 +844,7 @@ fn read_back(rc: &Rc<RefCell<WgpuBackend>>, content: &WgpuNode) -> bool {
             s.relay_lines();
             let end = s.driver.as_ref().is_some_and(|d| d.is_end());
             s.end_pad = if end {
-                anchor_policy::end_leading_pad(s.viewport - s.lead, s.total())
+                anchor_policy::end_leading_pad(s.viewport - s.lead, s.total() + s.inset.total())
             } else {
                 0.0
             };
@@ -879,7 +914,7 @@ fn request(node: &dyn std::any::Any, p: Pending) {
             let max = s.max_offset();
             Some(match p {
                 Pending::Offset(o) => o.clamp(0.0, max),
-                Pending::Index(i) if s.count > 0 => s.row_start(i.min(s.count - 1)).clamp(0.0, max),
+                Pending::Index(i) if s.count > 0 => s.index_offset(i.min(s.count - 1)).clamp(0.0, max),
                 Pending::Index(_) => 0.0,
                 Pending::End => max,
             })

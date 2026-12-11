@@ -73,7 +73,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use runtime_shared::primitives::virtualizer::ItemKey;
+use runtime_shared::primitives::virtualizer::{ContentInset, ItemKey};
 use runtime_shared::primitives::virtualizer_anchor::{
     self as anchor_rules, AnchorDriver, AnchorGeometry, RowSpan, VirtualizerAnchor,
 };
@@ -331,10 +331,13 @@ impl ListGeometry<'_> {
         let size: CGSize = unsafe { msg_send![self.cv, contentSize] };
         let own: UIEdgeInsets = unsafe { msg_send![self.cv, contentInset] };
         let adj = self.insets();
+        // The leading `contentInset` is the author's start inset plus the
+        // pad; everything else around the rows counts as content.
+        let start = self.ds.ivars().content_inset.get().start as f64;
         let (viewport, content, others, current) = if self.horizontal {
-            (bounds.size.width, size.width, adj.left - own.left + adj.right, own.left)
+            (bounds.size.width, size.width, adj.left - own.left + start + adj.right, own.left - start)
         } else {
-            (bounds.size.height, size.height, adj.top - own.top + adj.bottom, own.top)
+            (bounds.size.height, size.height, adj.top - own.top + start + adj.bottom, own.top - start)
         };
         let pad = anchor_rules::end_leading_pad(viewport as f32, (content + others) as f32) as f64;
         if (pad - current).abs() < 0.5 {
@@ -342,9 +345,9 @@ impl ListGeometry<'_> {
         }
         let mut next = own;
         if self.horizontal {
-            next.left = pad;
+            next.left = start + pad;
         } else {
-            next.top = pad;
+            next.top = start + pad;
         }
         let _: () = unsafe { msg_send![self.cv, setContentInset: next] };
     }
@@ -408,12 +411,77 @@ impl AnchorGeometry for ListGeometry<'_> {
     }
 }
 
-/// `scroll_offset` / `on_scroll` / `scroll_to` leave out the end pad: the
-/// leading `contentInset` the list sets itself (0 unless end-anchored
-/// with short content).
+/// `scroll_offset` / `on_scroll` / `scroll_to` leave out the leading
+/// `contentInset` the list sets itself: the end pad (0 unless end-anchored
+/// with short content) and the author's start inset. Leaving the start
+/// inset out puts offset 0 at its top, as on every backend: the rows begin
+/// at offset `start`.
 pub(crate) fn end_pad(cv: &UIView, horizontal: bool) -> f64 {
     let own: UIEdgeInsets = unsafe { msg_send![cv, contentInset] };
     if horizontal { own.left } else { own.top }
+}
+
+/// `set_virtualizer_content_inset`: hold `inset` in the collection view's
+/// `contentInset` (the trailing edge whole, the leading edge on top of the
+/// end pad), which UIKit counts in the scroll range, so the anchor
+/// geometry ([`ListGeometry`]) and `is_at_end` see it with no change of
+/// their own. An end-anchored list treats the change as a geometry
+/// change: captured before, restored after, so a pinned list stays
+/// pinned and a scrolled-up reader's rows stay put. A start-anchored list
+/// at the top of its range stays there.
+///
+/// Applied on a later turn, as [`data_changed`] is: the relayout mounts
+/// rows, and mounting re-borrows the backend this is called under. Queued
+/// before the first data change, so the first fill already counts it.
+pub(crate) fn set_content_inset(
+    instances: &HashMap<usize, VirtualizerInstance>,
+    view: &UIView,
+    inset: ContentInset,
+) {
+    let Some(instance) = instances.get(&(view as *const UIView as usize)) else {
+        return;
+    };
+    let ds = instance.data_source.clone();
+    let view: Retained<UIView> =
+        unsafe { Retained::retain(view as *const UIView as *mut UIView) }.expect("retain UIView");
+    runtime_shared::scheduling::schedule_microtask(move || apply_content_inset(&ds, &view, inset));
+}
+
+fn apply_content_inset(ds: &VirtualizerDataSource, cv: &UIView, inset: ContentInset) {
+    if !*ds.ivars().alive.borrow() {
+        return;
+    }
+    let old = ds.ivars().content_inset.get();
+    if old == inset {
+        return;
+    }
+    let horizontal = ds.ivars().layout.axis.is_horizontal();
+    let at_top = {
+        let o: CGPoint = unsafe { msg_send![cv, contentOffset] };
+        let adj: UIEdgeInsets = unsafe { msg_send![cv, adjustedContentInset] };
+        (if horizontal { o.x + adj.left } else { o.y + adj.top }) <= 0.5
+    };
+    ds.anchor_before(cv);
+    ds.ivars().content_inset.set(inset);
+    let mut own: UIEdgeInsets = unsafe { msg_send![cv, contentInset] };
+    let (start_delta, end) = ((inset.start - old.start) as f64, inset.end as f64);
+    if horizontal {
+        own.left += start_delta;
+        own.right = end;
+    } else {
+        own.top += start_delta;
+        own.bottom = end;
+    }
+    let _: () = unsafe { msg_send![cv, setContentInset: own] };
+    let _: () = unsafe { msg_send![cv, layoutIfNeeded] };
+    if ds.anchor_driver().is_some() {
+        ds.anchor_settle(cv);
+    } else if at_top {
+        let adj: UIEdgeInsets = unsafe { msg_send![cv, adjustedContentInset] };
+        let o: CGPoint = unsafe { msg_send![cv, contentOffset] };
+        let top = if horizontal { CGPoint::new(-adj.left, o.y) } else { CGPoint::new(o.x, -adj.top) };
+        let _: () = unsafe { msg_send![cv, setContentOffset: top, animated: false] };
+    }
 }
 
 /// The end pad as an `(x, y)` offset shift, for the handle's
@@ -661,6 +729,10 @@ pub(crate) struct VirtualizerDataSourceIvars {
     /// (clearing the pad as short content grows reads "not at the end"
     /// and drops the pin).
     anchor_settling: Cell<bool>,
+    /// The author's `ContentInset`, held in the collection view's own
+    /// `contentInset`: the trailing edge whole, the leading edge on top of
+    /// the end pad (see "End anchoring").
+    content_inset: Cell<ContentInset>,
 }
 
 declare_class!(
@@ -1161,6 +1233,7 @@ impl VirtualizerDataSource {
             mounted_while_pending: Cell::new(false),
             anchor: RefCell::new(None),
             anchor_settling: Cell::new(false),
+            content_inset: Cell::new(ContentInset::default()),
         });
         unsafe { msg_send_id![super(this), init] }
     }

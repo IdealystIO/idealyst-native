@@ -453,6 +453,24 @@ pub(crate) fn configure_anchor(
     }
 }
 
+/// `set_virtualizer_content_inset`: hand the inset to the JS instance
+/// (`setContentInset`), which counts it in the spacer and the anchor
+/// geometry and re-settles on a microtask.
+pub(crate) fn set_content_inset(
+    b: &mut WebBackend,
+    node: &Node,
+    inset: runtime_shared::primitives::virtualizer::ContentInset,
+) {
+    let Some(id) = virtualizer_id_of(node) else { return };
+    let Some(instance) = b.virtualizer_instances.get(&id) else { return };
+    if let Some(f) = web_glue::js::Reflect::get(&instance.js, &JsValue::from_str("setContentInset"))
+        .ok()
+        .and_then(|f| f.dyn_into::<web_glue::js::Function>().ok())
+    {
+        let _ = f.call2(&instance.js, &JsValue::from_f64(inset.start as f64), &JsValue::from_f64(inset.end as f64));
+    }
+}
+
 pub(crate) fn data_changed(b: &mut WebBackend, node: &Node) {
     let Some(id) = virtualizer_id_of(node) else { return };
     let Some(instance) = b.virtualizer_instances.get(&id) else { return };

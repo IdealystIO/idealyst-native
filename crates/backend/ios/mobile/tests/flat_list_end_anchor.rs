@@ -37,7 +37,7 @@ mod imp {
     use objc2_ui_kit::{UIView, UIWindow};
     use runtime_scene::Host;
     use runtime_shared::accessibility::AccessibilityProps;
-    use runtime_shared::primitives::virtualizer::VirtualizerHandle;
+    use runtime_shared::primitives::virtualizer::{ContentInset, VirtualizerHandle};
     use runtime_shared::{
         Length, ListAnchor, StyleRules, VirtualLayout, VirtualizerAnchor, VirtualizerCallbacks,
     };
@@ -133,6 +133,12 @@ mod imp {
     }
 
     fn mount(mtm: MainThreadMarker, count: u64) -> Mounted {
+        mount_with(mtm, count, None)
+    }
+
+    /// `mount`, with a content inset set before the first fill (as the
+    /// vocabulary's handler sets it).
+    fn mount_with(mtm: MainThreadMarker, count: u64, inset: Option<ContentInset>) -> Mounted {
         let backend = Rc::new(RefCell::new(IosBackend::new(mtm)));
         backend_ios::install_global_self(Rc::downgrade(&backend));
         let frame = CGRect {
@@ -204,6 +210,9 @@ mod imp {
             let list = b.create_virtualizer(callbacks, 0.0, VirtualLayout::default(), &a11y);
             // As the vocabulary does: before the first data change.
             b.configure_virtualizer_anchor(&list, anchor);
+            if let Some(inset) = inset {
+                b.set_virtualizer_content_inset(&list, inset);
+            }
             b.apply_style(&list, &Rc::new(full));
             let cv = view_of(&list);
             let handle = b.make_virtualizer_handle(&list);
@@ -414,6 +423,56 @@ mod imp {
         }
     }
 
+    impl Mounted {
+        fn set_inset(&self, start: f32, end: f32) {
+            self.backend.borrow_mut().set_virtualizer_content_inset(&self.list, ContentInset::new(start, end));
+            self.settle();
+        }
+
+        fn own_insets(&self) -> UIEdgeInsets {
+            unsafe { msg_send![&self.cv, contentInset] }
+        }
+    }
+
+    /// #2866: an end inset (room for a reply box) is scroll range after
+    /// the last row. The list opens with its last row that far above the
+    /// viewport's bottom and stays pinned while the inset grows.
+    fn opens_with_its_last_row_clear_of_an_end_inset(mtm: MainThreadMarker) {
+        let m = mount_with(mtm, 60, Some(ContentInset::new(0.0, 80.0)));
+        let content = 60.0 * ROW as f64;
+        assert_eq!(m.offset(), content + 80.0 - WIN_H, "the last row rests 80 above the edge");
+        assert!(m.handle.is_at_end());
+        // The reply box grows: still pinned, the last row rides up with it.
+        m.set_inset(0.0, 140.0);
+        assert_eq!(m.offset(), content + 140.0 - WIN_H);
+        assert!(m.handle.is_at_end());
+        // And shrinks back.
+        m.set_inset(0.0, 80.0);
+        assert_eq!(m.offset(), content + 80.0 - WIN_H);
+    }
+
+    /// A start inset moves every row down by itself; a reader scrolled up
+    /// keeps the same rows in view. Offsets count from the inset's top.
+    fn a_start_inset_keeps_a_scrolled_up_readers_rows(mtm: MainThreadMarker) {
+        let m = mount(mtm, 60);
+        m.scroll(1200.0);
+        m.set_inset(30.0, 0.0);
+        assert_eq!(m.offset(), 1230.0, "the rows in view moved down 30 with the inset, and so did the offset");
+        assert!(!m.handle.is_at_end());
+    }
+
+    /// Short content sits against the end inset, with no scroll range.
+    fn short_content_sits_against_the_end_inset(mtm: MainThreadMarker) {
+        let m = mount_with(mtm, 3, Some(ContentInset::new(10.0, 100.0)));
+        let own = m.own_insets();
+        assert_eq!(own.bottom, 100.0, "the end inset");
+        // Leading: the start inset plus the pad that sits the rows at the
+        // end, which leaves out the system's own top inset (the safe area).
+        let pad = WIN_H - m.system_top() - 10.0 - 3.0 * ROW as f64 - 100.0;
+        assert_eq!(own.top, 10.0 + pad);
+        assert!(m.handle.is_at_end());
+    }
+
     pub fn run() {
         // SAFETY: `harness = false` — `main` IS the main thread.
         let mtm = unsafe { MainThreadMarker::new_unchecked() };
@@ -426,6 +485,9 @@ mod imp {
         reports_its_edges(mtm);
         handle_scrolls_to_the_end(mtm);
         regression_an_anchor_correction_never_stops_a_fling(mtm);
-        println!("flat_list_end_anchor: 8 passed");
+        opens_with_its_last_row_clear_of_an_end_inset(mtm);
+        a_start_inset_keeps_a_scrolled_up_readers_rows(mtm);
+        short_content_sits_against_the_end_inset(mtm);
+        println!("flat_list_end_anchor: 11 passed");
     }
 }

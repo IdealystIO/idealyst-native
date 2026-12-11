@@ -54,6 +54,8 @@ thread_local! {
 /// What `exact_offset` needs about a list beyond its callbacks.
 struct ListOffsets {
     gap: f32,
+    /// The start inset (`ContentInset::start`), in dp.
+    start_inset: f32,
     starts: RowStarts,
 }
 
@@ -105,7 +107,7 @@ fn exact_offset(env: &mut jni::JNIEnv, rv: &jni::objects::JObject, ptr: jlong) -
         // not subscribe to the list's data.
         Some(runtime_world::untrack(|| {
             let size = |i: usize| (cbs.item_size)(i);
-            let rows = Rows { count: (cbs.item_count)(), lanes, gap: list.gap, size: &size };
+            let rows = Rows { count: (cbs.item_count)(), lanes, gap: list.gap, start_inset: list.start_inset, size: &size };
             list.starts.offset(&rows, first, leading)
         }))
     })
@@ -126,7 +128,7 @@ fn locate(ptr: jlong, lanes: usize, y: f32) -> Option<(usize, f32)> {
         let list = o.get_mut(&ptr)?;
         Some(runtime_world::untrack(|| {
             let size = |i: usize| (cbs.item_size)(i);
-            let rows = Rows { count: (cbs.item_count)(), lanes, gap: list.gap, size: &size };
+            let rows = Rows { count: (cbs.item_count)(), lanes, gap: list.gap, start_inset: list.start_inset, size: &size };
             list.starts.locate(&rows, y)
         }))
     })
@@ -191,6 +193,39 @@ pub(crate) fn configure_anchor(node: &GlobalRef, mut config: runtime_shared::Vir
         // Lay out again under the anchor: the list may have had its first
         // pass already.
         let _ = env.call_method(node.as_obj(), "requestLayout", "()V", &[]);
+    });
+}
+
+/// `set_virtualizer_content_inset`: decorate the first row's items with the
+/// start inset and the last row's with the end inset
+/// (`RustContentInsetDecoration`). `RecyclerView` lays out and scrolls
+/// decorated boxes, and the anchor snapshot (`RustEndAnchor`) and the
+/// offset sums (`list_offset_policy`) read them, so the inset is scroll
+/// range at both ends and the anchor rules count it with no change of
+/// their own. The decoration change requests a layout, and that pass's
+/// anchor correction keeps a pinned list pinned and a scrolled-up
+/// reader's rows where they were.
+pub(crate) fn set_content_inset(node: &GlobalRef, inset: runtime_shared::primitives::virtualizer::ContentInset) {
+    let key = AndroidBackend::node_key_of(node);
+    if let Some(ptr) = LIST_CALLBACKS.with(|l| l.borrow().get(&key).copied()) {
+        OFFSETS.with(|o| {
+            if let Some(list) = o.borrow_mut().get_mut(&ptr) {
+                list.start_inset = inset.start;
+                list.starts.invalidate();
+            }
+        });
+    }
+    with_env(|env| {
+        let class = env
+            .find_class("io/idealyst/runtime/RustContentInsetDecoration")
+            .expect("RustContentInsetDecoration class — staged with the Kotlin runtime");
+        env.call_static_method(
+            class,
+            "set",
+            "(Landroidx/recyclerview/widget/RecyclerView;FF)V",
+            &[JValue::Object(node.as_obj()), JValue::Float(inset.start), JValue::Float(inset.end)],
+        )
+        .expect("RustContentInsetDecoration.set");
     });
 }
 
@@ -484,7 +519,10 @@ pub(crate) fn create(
         let node = env.new_global_ref(rv).unwrap();
         LIST_CALLBACKS.with(|l| l.borrow_mut().insert(AndroidBackend::node_key_of(&node), ptr));
         OFFSETS.with(|o| {
-            o.borrow_mut().insert(ptr, ListOffsets { gap: layout.main_spacing, starts: RowStarts::default() })
+            o.borrow_mut().insert(
+                ptr,
+                ListOffsets { gap: layout.main_spacing, start_inset: 0.0, starts: RowStarts::default() },
+            )
         });
         node
     })

@@ -941,6 +941,24 @@ how code finds and reaches the end. Every backend with a virtualizer
 applies it. The rules
 are in `runtime_shared::primitives::virtualizer` ("`ListAnchor::End`").
 
+A reply box that floats over the list's bottom edge needs room at the end
+of the content, not a shorter list: `content_inset_end` (and
+`content_inset_start` for a header) is empty scroll range after the last
+row, constant or reactive.
+
+```rust
+    .content_inset_end(reply_box_height) // a Signal<f32> following the box's on_layout
+```
+
+Rows still scroll under the box and the scrollbar runs the whole list. The
+end of the list is the end of the inset: it opens with the last message
+that far above the edge, stays pinned while the box grows a line, and a
+reader who scrolled up is not moved. Short content sits against the
+inset. Offsets count from the top of the start inset, so the first row
+sits at offset `content_inset_start`. Both add to `safe_area`'s inset. Every backend with a
+virtualizer applies it (`ContentInset` in
+`runtime_shared::primitives::virtualizer`).
+
 This is one of the few primitives that *can't* be composed: every
 backend has a fundamentally different way of doing recycling
 (DOM removal + insertion on web; `UICollectionView.prepareForReuse`

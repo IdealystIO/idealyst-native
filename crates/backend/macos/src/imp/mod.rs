@@ -6452,6 +6452,15 @@ impl MacosBackend {
         virtualizer::configure_anchor(&self.virtualizer_instances, node.as_view(), anchor);
     }
 
+    /// The list's content inset; see the virtualizer's `set_content_inset`.
+    pub(crate) fn set_virtualizer_content_inset_impl(
+        &mut self,
+        node: &MacosNode,
+        inset: runtime_shared::primitives::virtualizer::ContentInset,
+    ) {
+        virtualizer::set_content_inset(&self.virtualizer_instances, node.as_view(), inset);
+    }
+
     pub(crate) fn virtualizer_data_changed_impl(&mut self, node: &MacosNode) {
         // Schedules the keyed batch update (or a reload when the diff
         // is unusable) for a later run-loop turn; see

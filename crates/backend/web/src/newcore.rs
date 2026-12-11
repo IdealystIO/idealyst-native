@@ -1737,6 +1737,14 @@ impl caps::VirtualizerOps for WebBackend {
         crate::primitives::virtualizer::configure_anchor(self, node, anchor)
     }
 
+    fn set_virtualizer_content_inset(
+        &mut self,
+        node: &Self::Node,
+        inset: primitives::virtualizer::ContentInset,
+    ) {
+        crate::primitives::virtualizer::set_content_inset(self, node, inset)
+    }
+
     fn virtualizer_data_changed(&mut self, node: &Self::Node) {
         WebBackend::virtualizer_data_changed_impl(self, node)
     }

@@ -295,6 +295,38 @@ impl VirtualLayout {
     }
 }
 
+/// Empty scroll range a list keeps before its first row (`start`) and
+/// after its last (`end`), in logical px along its scroll axis: the room a
+/// chat leaves under a reply box floating over its bottom edge.
+///
+/// It is content, not viewport: the scroller still spans its whole box,
+/// so rows scroll under whatever covers the inset and the scrollbar runs
+/// the full length. A backend counts it everywhere it counts the rows'
+/// extent, the anchor rules included (`virtualizer_anchor`): "at the end"
+/// means at the end of `end`, so an end-anchored list rests its last row
+/// `end` px from the viewport's trailing edge, and the rule-4 pad sits
+/// short content there. Scroll offsets count from the start of `start`,
+/// so offset `0` is still the top of the scroll range. Added to the
+/// safe-area inset, not instead of it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ContentInset {
+    pub start: f32,
+    pub end: f32,
+}
+
+impl ContentInset {
+    /// Both edges, never negative: a negative inset would hide rows
+    /// outside the scroll range.
+    pub fn new(start: f32, end: f32) -> Self {
+        Self { start: start.max(0.0), end: end.max(0.0) }
+    }
+
+    /// The scroll range the inset adds.
+    pub fn total(self) -> f32 {
+        self.start + self.end
+    }
+}
+
 /// Handle for `Ref<VirtualizerHandle>` — the imperative surface on a
 /// mounted virtualizer.
 ///

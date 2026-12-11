@@ -4242,6 +4242,91 @@ async fn an_end_anchored_flat_list_lays_short_content_at_its_end() {
     list.remove();
 }
 
+fn set_inset(backend: &mut WebBackend, list: &web_glue::dom::HtmlElement, start: f32, end: f32) {
+    let node: web_glue::dom::Node = list.clone().unchecked_into();
+    crate::primitives::virtualizer::set_content_inset(
+        backend,
+        &node,
+        runtime_shared::primitives::virtualizer::ContentInset::new(start, end),
+    );
+}
+
+/// #2866: an end inset is scroll range after the last row (room for a
+/// reply box over the list's bottom). Set before the first fill, the list
+/// opens with its last row that far above the bottom; growing it while
+/// pinned keeps the list pinned, the last row riding up with it.
+#[wasm_bindgen_test]
+async fn an_end_anchored_flat_list_rests_its_last_row_clear_of_an_end_inset() {
+    install_mount();
+    let mut backend = WebBackend::new("#app");
+    let rows = (0..40).map(|k| (k, 40.0)).collect();
+    let (list, _) = keyed_measured_list_anchored(&mut backend, rows, 40.0, Some(end_anchor())).await;
+    set_inset(&mut backend, &list, 0.0, 60.0);
+    sleep_ms(50).await;
+    assert!(list_at_end(&list), "pinned: {} of {}", list.scroll_top(), list.scroll_height());
+    assert_eq!(keyed_row_top(&list, 39), 100.0, "the last row ends 60 above the bottom");
+    assert_eq!(list.scroll_height(), 40 * 40 + 60, "the inset is scroll range");
+
+    set_inset(&mut backend, &list, 0.0, 100.0);
+    sleep_ms(50).await;
+    assert!(list_at_end(&list), "still pinned as the inset grew");
+    assert_eq!(keyed_row_top(&list, 39), 60.0);
+    list.remove();
+}
+
+/// A start inset moves the rows down by itself; a scrolled-up reader keeps
+/// the rows in view where they are, and offsets count from the inset's top.
+#[wasm_bindgen_test]
+async fn a_flat_lists_start_inset_keeps_a_scrolled_up_readers_rows() {
+    install_mount();
+    let mut backend = WebBackend::new("#app");
+    let rows = (0..40).map(|k| (k, 40.0)).collect();
+    let (list, _) = keyed_measured_list_anchored(&mut backend, rows, 40.0, Some(end_anchor())).await;
+    sleep_ms(30).await;
+    scroll_list_to(&list, 600);
+    sleep_ms(30).await;
+    assert_eq!(keyed_row_top(&list, 19), 160.0);
+    set_inset(&mut backend, &list, 30.0, 0.0);
+    sleep_ms(50).await;
+    assert_eq!(keyed_row_top(&list, 19), 160.0, "the rows in view hold");
+    assert_eq!(list.scroll_top(), 630, "the offset moved with them");
+    list.remove();
+}
+
+/// Short content sits against the end inset, with nothing to scroll.
+#[wasm_bindgen_test]
+async fn an_end_anchored_flat_list_sits_short_content_against_its_end_inset() {
+    install_mount();
+    let mut backend = WebBackend::new("#app");
+    let (list, _) =
+        keyed_measured_list_anchored(&mut backend, vec![(0, 40.0), (1, 40.0)], 40.0, Some(end_anchor())).await;
+    set_inset(&mut backend, &list, 10.0, 50.0);
+    sleep_ms(50).await;
+    assert_eq!(keyed_row_top(&list, 1), 110.0, "the last row ends 50 above the bottom");
+    assert_eq!(keyed_row_top(&list, 0), 70.0);
+    assert_eq!(list.scroll_height(), 200, "no scroll range");
+    list.remove();
+}
+
+/// A start-anchored list counts the inset too: its first row opens below
+/// the start inset, and the end inset is reachable past its last row.
+#[wasm_bindgen_test]
+async fn a_start_anchored_flat_list_counts_its_content_inset() {
+    install_mount();
+    let mut backend = WebBackend::new("#app");
+    let rows = (0..40).map(|k| (k, 40.0)).collect();
+    let (list, _) = keyed_measured_list_anchored(&mut backend, rows, 40.0, None).await;
+    set_inset(&mut backend, &list, 24.0, 60.0);
+    sleep_ms(50).await;
+    assert_eq!(list.scroll_top(), 0);
+    assert_eq!(keyed_row_top(&list, 0), 24.0, "row 0 sits below the start inset");
+    assert_eq!(list.scroll_height(), 24 + 40 * 40 + 60);
+    scroll_list_to(&list, list.scroll_height() - 200);
+    sleep_ms(50).await;
+    assert_eq!(keyed_row_top(&list, 39), 100.0, "the end inset follows the last row");
+    list.remove();
+}
+
 /// `on_start_reached` fires on arriving near index 0 (once, re-armed on
 /// leaving); `on_at_end` reports the opening state, then each change.
 #[wasm_bindgen_test]

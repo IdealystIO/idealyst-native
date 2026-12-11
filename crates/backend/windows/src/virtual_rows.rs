@@ -83,12 +83,21 @@ pub(crate) fn cumulative(sizes: &[f32], gap: f32) -> (Vec<f32>, f32) {
     (offsets, acc)
 }
 
-/// [`cumulative`], with an end-anchored list's (`ListAnchor::End`) short
-/// content pushed to its end: the gap between the content and the
-/// `viewport` goes before row 0, and the extent becomes the viewport, so
-/// the pad adds no scroll range.
-pub(crate) fn offsets_of(sizes: &[f32], gap: f32, end: bool, viewport: f32) -> (Vec<f32>, f32) {
-    let (mut offsets, total) = cumulative(sizes, gap);
+/// [`cumulative`], moved past the list's start inset with its end inset
+/// after the last row (`ContentInset`: both are scroll range), and an
+/// end-anchored list's (`ListAnchor::End`) short content pushed to its
+/// end: the gap between the content and the `viewport` goes before row 0,
+/// and the extent becomes the viewport, so the pad adds no scroll range.
+pub(crate) fn offsets_of(
+    sizes: &[f32],
+    gap: f32,
+    inset: runtime_shared::primitives::virtualizer::ContentInset,
+    end: bool,
+    viewport: f32,
+) -> (Vec<f32>, f32) {
+    let (mut offsets, rows) = cumulative(sizes, gap);
+    offsets.iter_mut().for_each(|o| *o += inset.start);
+    let total = rows + inset.total();
     let pad = if end && viewport > 0.0 {
         runtime_shared::primitives::virtualizer_anchor::end_leading_pad(viewport, total)
     } else {

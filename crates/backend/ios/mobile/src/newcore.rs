@@ -1564,6 +1564,14 @@ mod ios_impl {
             IosBackend::configure_virtualizer_anchor_impl(self, node, anchor)
         }
 
+        fn set_virtualizer_content_inset(
+            &mut self,
+            node: &Self::Node,
+            inset: primitives::virtualizer::ContentInset,
+        ) {
+            IosBackend::set_virtualizer_content_inset_impl(self, node, inset)
+        }
+
         fn release_virtualizer(&mut self, node: &Self::Node) {
             IosBackend::release_virtualizer_impl(self, node)
         }

@@ -656,3 +656,71 @@ class RustGridSpacingDecoration(
         }
     }
 }
+
+/**
+ * A list's content inset (`ContentInset`): empty scroll range before its
+ * first row and after its last, as decoration on the first and last rows'
+ * items. `RecyclerView` lays out and scrolls decorated boxes, and
+ * [RustEndAnchor]'s snapshot and [RustListPosition] read them, so the
+ * inset is part of the scroll range and of the anchor geometry. Values are
+ * in dp and scaled here.
+ *
+ * `RecyclerView` caches each item's decoration offsets and does not ask
+ * again when items are added or removed, so the row that stops being the
+ * last would keep the end inset. An adapter observer invalidates the
+ * offsets on every data change.
+ */
+class RustContentInsetDecoration private constructor() : RecyclerView.ItemDecoration() {
+    private var startDp = 0f
+    private var endDp = 0f
+
+    override fun getItemOffsets(outRect: Rect, view: View, parent: RecyclerView, state: RecyclerView.State) {
+        val pos = parent.getChildAdapterPosition(view)
+        if (pos < 0) return
+        val density = parent.context.resources.displayMetrics.density
+        val lanes = (parent.layoutManager as? GridLayoutManager)?.spanCount ?: 1
+        val count = state.itemCount
+        val vertical = (parent.layoutManager as? LinearLayoutManager)?.orientation != RecyclerView.HORIZONTAL
+        if (pos < lanes) {
+            val px = (startDp * density).roundToInt()
+            if (vertical) outRect.top += px else outRect.left += px
+        }
+        if (count > 0 && pos / lanes == (count - 1) / lanes) {
+            val px = (endDp * density).roundToInt()
+            if (vertical) outRect.bottom += px else outRect.right += px
+        }
+    }
+
+    companion object {
+        /** Called from Rust (`set_virtualizer_content_inset`). */
+        @JvmStatic
+        fun set(rv: RecyclerView, startDp: Float, endDp: Float) {
+            var decoration: RustContentInsetDecoration? = null
+            for (i in 0 until rv.itemDecorationCount) {
+                decoration = rv.getItemDecorationAt(i) as? RustContentInsetDecoration ?: continue
+                break
+            }
+            if (decoration == null) {
+                val added = RustContentInsetDecoration()
+                rv.addItemDecoration(added)
+                rv.adapter?.registerAdapterDataObserver(object : RecyclerView.AdapterDataObserver() {
+                    override fun onChanged() = invalidate(rv)
+                    override fun onItemRangeInserted(positionStart: Int, itemCount: Int) = invalidate(rv)
+                    override fun onItemRangeRemoved(positionStart: Int, itemCount: Int) = invalidate(rv)
+                    override fun onItemRangeMoved(fromPosition: Int, toPosition: Int, itemCount: Int) = invalidate(rv)
+                })
+                decoration = added
+            }
+            if (decoration.startDp == startDp && decoration.endDp == endDp) return
+            decoration.startDp = startDp
+            decoration.endDp = endDp
+            invalidate(rv)
+        }
+
+        /** `invalidateItemDecorations` refuses to run inside a layout or
+         *  scroll; one reported from there goes on the next frame. */
+        private fun invalidate(rv: RecyclerView) {
+            if (rv.isComputingLayout) rv.post { rv.invalidateItemDecorations() } else rv.invalidateItemDecorations()
+        }
+    }
+}

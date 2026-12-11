@@ -1364,6 +1364,14 @@ impl caps::VirtualizerOps for WgpuBackend {
         crate::virtualizer::configure_anchor(node, anchor);
     }
 
+    fn set_virtualizer_content_inset(
+        &mut self,
+        node: &Self::Node,
+        inset: primitives::virtualizer::ContentInset,
+    ) {
+        crate::virtualizer::set_content_inset(node, inset);
+    }
+
     fn release_virtualizer(&mut self, node: &Self::Node) {
         crate::virtualizer::release(node);
     }

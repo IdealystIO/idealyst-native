@@ -22,6 +22,8 @@ use runtime_shared::{Length, StyleRules};
 use virtual_rows::*;
 
 const ESTIMATE: f32 = 132.0;
+const NONE: runtime_shared::primitives::virtualizer::ContentInset =
+    runtime_shared::primitives::virtualizer::ContentInset { start: 0.0, end: 0.0 };
 
 fn px(v: f32) -> Option<runtime_shared::Tokenized<Length>> {
     Some(Length::Px(v).into())
@@ -172,13 +174,28 @@ fn visible_range_selects_intersecting_items_with_overscan() {
 /// start-anchored list never has one.
 #[test]
 fn end_anchored_short_content_is_padded_to_the_end_only_while_short() {
-    let (offs, extent) = offsets_of(&[50.0, 50.0, 50.0], 0.0, true, 300.0);
+    let (offs, extent) = offsets_of(&[50.0, 50.0, 50.0], 0.0, NONE, true, 300.0);
     assert_eq!(offs, vec![150.0, 200.0, 250.0], "rows sit at the bottom");
     assert_eq!(extent, 300.0, "the pad adds no range");
-    let (offs, extent) = offsets_of(&[50.0; 8], 0.0, true, 300.0);
+    let (offs, extent) = offsets_of(&[50.0; 8], 0.0, NONE, true, 300.0);
     assert_eq!((offs[0], extent), (0.0, 400.0), "long content is not padded");
-    let (offs, extent) = offsets_of(&[50.0, 50.0], 0.0, false, 300.0);
+    let (offs, extent) = offsets_of(&[50.0, 50.0], 0.0, NONE, false, 300.0);
     assert_eq!((offs[0], extent), (0.0, 100.0), "a start-anchored list is not padded");
-    let (offs, _) = offsets_of(&[50.0, 50.0], 0.0, true, 0.0);
+    let (offs, _) = offsets_of(&[50.0, 50.0], 0.0, NONE, true, 0.0);
     assert_eq!(offs[0], 0.0, "no viewport yet, no pad");
+}
+
+/// #2866: a content inset is scroll range around the rows: the start
+/// before row 0, the end after the last. Short end-anchored content sits
+/// against the end inset.
+#[test]
+fn the_content_inset_is_scroll_range_around_the_rows() {
+    use runtime_shared::primitives::virtualizer::ContentInset;
+    let inset = ContentInset::new(20.0, 60.0);
+    let (offs, extent) = offsets_of(&[50.0; 8], 0.0, inset, false, 300.0);
+    assert_eq!(offs[0], 20.0, "row 0 starts past the start inset");
+    assert_eq!(extent, 20.0 + 400.0 + 60.0);
+    let (offs, extent) = offsets_of(&[50.0, 50.0], 0.0, inset, true, 300.0);
+    assert_eq!(offs[1] + 50.0, 300.0 - 60.0, "the last row ends 60 above the edge");
+    assert_eq!(extent, 300.0, "the pad adds no range");
 }

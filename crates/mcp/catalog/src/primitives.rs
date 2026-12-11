@@ -810,6 +810,18 @@ inventory::submit! {
                 constraint: "",
             },
             PropFieldSpec {
+                name: "content_inset_end",
+                type_str: "impl IntoValue<f32>",
+                doc: "Empty scroll range after the last row, in logical px along the scroll axis: room for a reply box or toolbar floating over the list's end. Rows still scroll under it and the scrollbar runs the whole list. An end-anchored list rests its last row this far from the edge, stays pinned while it changes (a reply box growing a line), and keeps a scrolled-up reader's rows where they are. Constant or reactive (a `Signal` following the overlay's height). Added to `safe_area`'s inset.",
+                constraint: "inline prop or builder method `.content_inset_end(..)`; backends: web, ios, android, macos, linux, windows, gpu",
+            },
+            PropFieldSpec {
+                name: "content_inset_start",
+                type_str: "impl IntoValue<f32>",
+                doc: "Empty scroll range before the first row, as `content_inset_end` is after the last: room for a header floating over the list's start. Scroll offsets count from the top of the inset, so the first row sits at offset `content_inset_start`.",
+                constraint: "inline prop or builder method `.content_inset_start(..)`; backends: web, ios, android, macos, linux, windows, gpu",
+            },
+            PropFieldSpec {
                 name: "anchor",
                 type_str: "ListAnchor",
                 doc: "Which edge of its content the list keeps still. `ListAnchor::Start` (default) opens at index 0. `ListAnchor::End` is a chat: index 0 is still the oldest item, but the list opens at its last one, stays pinned there while items arrive and rows grow, keeps the last row in view where it is while the reader has scrolled up (pages prepended, rows above measured), and lays short content against its end. Scroll coordinates still count from index 0.",

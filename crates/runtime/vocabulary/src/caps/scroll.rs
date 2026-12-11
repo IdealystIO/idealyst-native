@@ -193,6 +193,25 @@ pub trait VirtualizerOps: ExternalOps {
     ) {
     }
 
+    /// The list's content inset (`primitives::virtualizer::ContentInset`):
+    /// empty scroll range before its first row and after its last. Called
+    /// before the first `virtualizer_data_changed` and again on each
+    /// change, only for a list that sets one.
+    ///
+    /// Count it wherever the rows' extent is counted, the anchor geometry
+    /// included, so an end-anchored list rests its last row `end` from the
+    /// trailing edge and a change keeps the reader's place like any other
+    /// geometry change (pinned stays pinned). Leave the safe-area inset
+    /// alone: the two add. The default is a no-op so a backend without a
+    /// virtualizer compiles.
+    #[allow(unused_variables)]
+    fn set_virtualizer_content_inset(
+        &mut self,
+        node: &Self::Node,
+        inset: primitives::virtualizer::ContentInset,
+    ) {
+    }
+
     /// Tear down backend-side state (listeners, closure handles) so
     /// queued platform events can't call into freed per-item scopes.
     #[allow(unused_variables)]
