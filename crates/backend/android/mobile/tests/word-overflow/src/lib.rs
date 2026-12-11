@@ -14,30 +14,21 @@
 use runtime_core::{stylesheet, ui, Element};
 
 stylesheet! {
-    /// A box narrower than "NOTIFICATIONS" and wider than "ACTIVE". Its
-    /// overflow, and its parent's, is visible: an Android parent clips each
-    /// child to the child's own box unless it says so, for any overhang, so
-    /// the chain above the label declares it (`clip_children_for_overflow`).
+    /// A box narrower than "NOTIFICATIONS" and wider than "ACTIVE". Nothing
+    /// in the chain states `overflow`: a child draws past its parent unless
+    /// that parent says `overflow: hidden`, on Android as on iOS and web
+    /// (#2842).
     pub Narrow<()> {
         base(_t) {
             width: 60.0,
             margin_bottom: 8.0,
-            overflow: runtime_core::Overflow::Visible,
-        }
-    }
-}
-
-stylesheet! {
-    pub Page<()> {
-        base(_t) {
-            overflow: runtime_core::Overflow::Visible,
         }
     }
 }
 
 pub fn app() -> Element {
     ui! {
-        view(style = Page()) {
+        view {
             view(style = Narrow()) { text { "NOTIFICATIONS" } }
             view(style = Narrow()) { text { "ACTIVE now" } }
             text { "这是一个没有空格的中文句子用来检查换行" }

@@ -1,7 +1,6 @@
-//! Pure decisions for how a portal overlay reaches the whole window and how
-//! `overflow` maps to `clipChildren`, kept un-gated so the regression
-//! coverage runs from any host. The JNI half lives in
-//! `imp::primitives::overlay` and `imp::style`.
+//! Pure decisions for how a portal overlay reaches the whole window, kept
+//! un-gated so the regression coverage runs from any host. The JNI half
+//! lives in `imp::primitives::overlay`.
 //!
 //! # Why a portal needs this on Android
 //!
@@ -59,32 +58,9 @@ pub(crate) fn window_fill_frame_px(bleed: [i32; 4], parent_size: (i32, i32)) -> 
     [-bleed[0], -bleed[1], parent_size.0, parent_size.1]
 }
 
-/// The `clipChildren` an explicit `overflow` asks for: `Some(false)` for
-/// `Visible`, `Some(true)` for `Hidden`. With no `overflow` stated, a view
-/// that had it overridden returns to Android's default of clipping, and any
-/// other view is left alone.
-///
-/// Android's clip is off by one level from `overflow`: a parent's
-/// `clipChildren` clips each CHILD to that child's own bounds, so a view's
-/// content is only free to overhang it when the view's PARENT turns the clip
-/// off. An author chain that must not clip declares `Visible` on every
-/// wrapper above the moving view.
-pub(crate) fn clip_children_for_overflow(
-    overflow: Option<runtime_shared::Overflow>,
-    overridden: bool,
-) -> Option<bool> {
-    use runtime_shared::Overflow;
-    match overflow {
-        Some(Overflow::Visible) => Some(false),
-        Some(Overflow::Hidden) => Some(true),
-        None => overridden.then_some(true),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use runtime_shared::Overflow;
 
     /// Pixel 6 Pro: 1440x3120, a 145px status bar and an 84px navigation
     /// bar. The scrim stopped at both.
@@ -121,26 +97,5 @@ mod tests {
         assert!(!covers_viewport((16.0, 300.0), (379.0, 126.0), vp));
         assert!(!covers_viewport((0.0, 0.0), (411.0, 400.0), vp));
         assert!(!covers_viewport((0.0, 40.0), (411.0, 826.0), vp));
-    }
-
-    /// `overflow: visible` on a Modal's wrappers is what lets the card slide
-    /// as a whole. Android ignored it, so the wrappers' default clip held the
-    /// card's bottom edge still and the contents appeared to move inside it.
-    #[test]
-    fn regression_modal_card_slide_clip_overflow_visible_turns_the_clip_off() {
-        assert_eq!(clip_children_for_overflow(Some(Overflow::Visible), false), Some(false));
-    }
-
-    #[test]
-    fn overflow_hidden_clips_and_an_unstated_overflow_leaves_the_default() {
-        assert_eq!(clip_children_for_overflow(Some(Overflow::Hidden), false), Some(true));
-        assert_eq!(clip_children_for_overflow(None, false), None);
-    }
-
-    /// A reactive style that drops `overflow: visible` must not leave the
-    /// view unclipped.
-    #[test]
-    fn dropping_a_stated_overflow_restores_the_default_clip() {
-        assert_eq!(clip_children_for_overflow(None, true), Some(true));
     }
 }

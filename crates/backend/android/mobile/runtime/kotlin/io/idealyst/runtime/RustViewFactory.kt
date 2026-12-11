@@ -12,10 +12,13 @@ import android.widget.TextView
  * a mounted list creates a view and a label per cell.
  */
 object RustViewFactory {
-    /** A `view`: a `FrameLayout` the layout pass positions by its margins. */
+    /** A `view`: a `FrameLayout` the layout pass positions by its margins.
+     *  Its children draw past its edges unless it states `overflow: hidden`
+     *  ([RustViewStyle.unclipped]), as on iOS and web. */
     @JvmStatic
     fun view(context: Context): FrameLayout {
         val v = FrameLayout(context)
+        RustViewStyle.unclipped(v)
         v.layoutParams = defaultLayoutParams()
         return v
     }

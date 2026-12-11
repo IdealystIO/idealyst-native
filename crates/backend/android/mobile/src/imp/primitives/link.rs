@@ -36,6 +36,14 @@ pub(crate) fn create_as(b: &AndroidBackend, class: &str, on_activate: std::rc::R
         // Without `setClickable(true)`, FrameLayout swallows the touch
         // event before any OnClickListener fires.
         let _ = env.call_method(&local, "setClickable", "(Z)V", &[JValue::Bool(1)]);
+        // A container for author children: they overhang it unless it
+        // states `overflow: hidden` (`crate::overflow_clip_policy`).
+        let _ = env.call_static_method(
+            "io/idealyst/runtime/RustViewStyle",
+            "unclipped",
+            "(Landroid/view/ViewGroup;)V",
+            &[JValue::Object(&local)],
+        );
 
         let ptr: jlong = leak(ClickCallback(on_activate));
         let listener_class = env

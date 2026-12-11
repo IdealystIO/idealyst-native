@@ -488,6 +488,23 @@ pub(crate) fn create(
             .unwrap();
         }
 
+        // The list cuts its rows at its own viewport (its parent doesn't
+        // clip it) and leaves each row container unclipped, so a row moved
+        // past its slot by a transform overhangs its neighbours as web's
+        // absolutely-positioned rows do (`crate::overflow_clip_policy`).
+        let _ = env.call_static_method(
+            "io/idealyst/runtime/RustViewStyle",
+            "unclipped",
+            "(Landroid/view/ViewGroup;)V",
+            &[JValue::Object(&rv)],
+        );
+        let _ = env.call_static_method(
+            "io/idealyst/runtime/RustViewStyle",
+            "contentClip",
+            "(Landroid/view/View;I)V",
+            &[JValue::Object(&rv), JValue::Int(crate::overflow_clip_policy::ContentClip::Default as i32)],
+        );
+
         // RustListAdapter(nativePtr).
         let adapter_class = env
             .find_class("io/idealyst/runtime/RustListAdapter")

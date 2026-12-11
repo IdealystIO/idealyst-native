@@ -54,6 +54,9 @@ class RustNavigator(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,
         )
+        // Fragment transitions stay inside the navigator: the author view
+        // around it does not clip.
+        RustViewStyle.contentClip(this, RustViewStyle.CLIP_ON)
     }
 
     /** Resolved at construction time. The Activity hosting our

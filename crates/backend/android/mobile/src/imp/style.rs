@@ -660,25 +660,22 @@ fn apply_box_shadow(env: &mut JNIEnv, view: &JObject, state: &mut NodeAnim, rule
     state.z_shadow_suppressed = !state.box_shadow;
 }
 
-/// `overflow` → `ViewGroup.setClipChildren`. See
-/// `window_fill_policy::clip_children_for_overflow` for how Android's clip
-/// differs from CSS. Views with no `ViewGroup` surface have no children to
-/// clip, and calling the setter on one would leave a pending exception.
+/// `overflow` → the view's own `clipToOutline`, through
+/// `RustViewStyle.contentClip`. See `crate::overflow_clip_policy` for why
+/// Android clips on the view itself rather than with its parent's
+/// `clipChildren`.
 fn apply_overflow(env: &mut JNIEnv, view: &JObject, state: &mut NodeAnim, rules: &StyleRules) {
-    let Some(clip) = crate::window_fill_policy::clip_children_for_overflow(
-        rules.overflow,
-        state.clip_children_overridden,
-    ) else {
+    let Some(clip) = crate::overflow_clip_policy::content_clip(rules.overflow, state.overflow_overridden) else {
         return;
     };
-    let is_group = env.is_instance_of(view, "android/view/ViewGroup").unwrap_or(false);
+    state.overflow_overridden = rules.overflow.is_some();
+    let _ = env.call_static_method(
+        "io/idealyst/runtime/RustViewStyle",
+        "contentClip",
+        "(Landroid/view/View;I)V",
+        &[JValue::Object(view), JValue::Int(clip as i32)],
+    );
     clear_pending_exception(env);
-    if !is_group {
-        return;
-    }
-    state.clip_children_overridden = rules.overflow.is_some();
-    let _ = env.call_method(view, "setClipChildren", "(Z)V", &[JValue::Bool(clip as u8)]);
-    let _ = jcall!(env, view, "android/view/View", "invalidate", "()V", []);
 }
 
 fn apply_transform(
@@ -1371,27 +1368,9 @@ fn apply_drawable_path(
             set_corner_radii(env, &drawable_obj, want_radii);
         }
     }
-    // --- Outline clipping so children honor the rounded background.
-    //
-    // Android renders the GradientDrawable's rounded corners
-    // correctly on the background, but by default the View does NOT
-    // clip its children to that outline — a Card with rounded
-    // corners would still paint its child views as square rectangles
-    // overhanging the rounded edges. The fix is `setClipToOutline(true)`
-    // combined with the default `ViewOutlineProvider` (already
-    // installed by `setBackground(GradientDrawable)`), which derives
-    // a rounded-rect outline from the background drawable.
-    //
-    // Only enable when there's a corner radius — `clipToOutline` on
-    // a 0-radius view is harmless but the extra outline-pass cost
-    // isn't free, and we'd lose the ability to render shadows /
-    // overflow content on unrounded views.
-    let has_any_radius = want_radii.iter().any(|r| *r > 0.0);
-    if has_any_radius {
-        let _ = jcall!(env, &view, "android/view/View", "setClipToOutline", "(Z)V", [JValue::Bool(1)]);
-    } else if radii_changed {
-        let _ = jcall!(env, &view, "android/view/View", "setClipToOutline", "(Z)V", [JValue::Bool(0)]);
-    }
+    // The radius rounds the background only: children are clipped to the
+    // rounded outline when the style states `overflow: hidden`
+    // (`apply_overflow`), never because of a radius, as on iOS and web.
     // Mirror corner radii onto the per-side border drawable (if
     // installed) so its `drawRoundRect`/edge-clipping path respects
     // the same curves the GradientDrawable background paints with.
@@ -1558,7 +1537,6 @@ fn drop_background_drawable(env: &mut JNIEnv, node: &GlobalRef, state: &mut Node
     state.gradient_stops = Default::default();
     state.gradient_radial_extent = None;
     state.gradient_radial_radius_factor = None;
-    let _ = jcall!(env, node.as_obj(), "android/view/View", "setClipToOutline", "(Z)V", [JValue::Bool(0)]);
     for anim in std::mem::take(&mut state.anim_radii) {
         cancel_animator(env, anim);
     }

@@ -154,12 +154,19 @@ mod image_policy;
 /// `imp/primitives/overlay.rs`.
 mod anchored_portal_policy;
 
-/// How a portal overlay reaches the whole window past the system bars, and
-/// `overflow` → `clipChildren`. Un-gated like `sticky_compute` so the
-/// regression tests run on the host; the JNI half lives in
-/// `imp/primitives/overlay.rs` and `imp/style.rs`.
+/// How a portal overlay reaches the whole window past the system bars.
+/// Un-gated like `sticky_compute` so the regression tests run on the host;
+/// the JNI half lives in `imp/primitives/overlay.rs`.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod window_fill_policy;
+
+/// `overflow` → a view's own `clipToOutline`, with every container built
+/// unclipped, so a child overhangs its parent unless that parent states
+/// `overflow: hidden`, as on iOS and web. Un-gated like `sticky_compute`
+/// so the regression tests run on the host; the JNI half lives in
+/// `imp/style.rs`.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod overflow_clip_policy;
 
 /// Which registered views a discarded subtree frees (`Host::release_subtree`,
 /// a portal's release). Un-gated like `sticky_compute` so the regression

@@ -148,9 +148,8 @@ pub(crate) fn view_is_shown(node: &jni::objects::GlobalRef) -> Option<bool> {
     })
 }
 
-/// `IntrospectionOps::content_clip`: whether the view can scroll now and,
-/// for a `ViewGroup`, `getClipChildren()`, decided by
-/// `crate::content_clip_policy`.
+/// `IntrospectionOps::content_clip`: whether the view can scroll now and
+/// whether it clips to its outline, decided by `crate::content_clip_policy`.
 pub(crate) fn content_clip(node: &jni::objects::GlobalRef) -> Option<runtime_vocabulary::caps::ContentClip> {
     super::with_env(|env| {
         let mut can_scroll = false;
@@ -160,13 +159,8 @@ pub(crate) fn content_clip(node: &jni::objects::GlobalRef) -> Option<runtime_voc
                 break;
             }
         }
-        let group = env.find_class("android/view/ViewGroup").ok()?;
-        let clip_children = if env.is_instance_of(node.as_obj(), &group).ok()? {
-            Some(env.call_method(node.as_obj(), "getClipChildren", "()Z", &[]).and_then(|v| v.z()).ok()?)
-        } else {
-            None
-        };
-        Some(crate::content_clip_policy::content_clip(can_scroll, clip_children))
+        let clips = env.call_method(node.as_obj(), "getClipToOutline", "()Z", &[]).and_then(|v| v.z()).ok()?;
+        Some(crate::content_clip_policy::content_clip(can_scroll, clips))
     })
 }
 

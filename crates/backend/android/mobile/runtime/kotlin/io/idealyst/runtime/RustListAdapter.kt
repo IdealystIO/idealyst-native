@@ -217,11 +217,11 @@ class RustListAdapter(private val nativePtr: Long) :
  * outline and casts no elevation shadow.
  *
  * Overflow: `clipChildren = false` stops the container clipping its own
- * row, so rows whose SLOTS overlap (a negative gap) paint by Z. A row
- * moved past its slot by a transform is still clipped by RecyclerView
- * itself (`clipChildren = true` there), and touches in that overflow go
- * to the neighbour whose container bounds hold the point — unlike web,
- * where rows are unclipped absolutely-positioned siblings.
+ * row, so rows whose SLOTS overlap (a negative gap) paint by Z. The
+ * RecyclerView leaves its row containers unclipped too and cuts only at its
+ * viewport, so a row moved past its slot by a transform draws there as on
+ * web; touches in that overflow still go to the neighbour whose container
+ * bounds hold the point.
  *
  * Size: [onMeasure] asks Rust for the row's Taffy frame, the size the next
  * layout pass gives the row, rather than measuring the row's views. Their

@@ -6,8 +6,7 @@
 #   1. "NOTIFICATIONS" in a box narrower than the word stays one line, so
 #      its label is shorter than "ACTIVE now", which breaks between words;
 #   2. that label is wider than its box: the word overflows it whole.
-#      (The boxes and the page declare `overflow: visible`: an Android
-#      parent clips each child to the child's box otherwise, for any overhang.)
+#      Nothing states `overflow`, so the overhang is the default (#2842).
 #
 # Needs: ANDROID_HOME with an NDK and build-tools, and the
 # aarch64-linux-android rust target.

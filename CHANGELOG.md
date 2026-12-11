@@ -11,6 +11,19 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **Android draws a child past its parent unless that parent states `overflow: hidden`**
+  (`backend-android-mobile` minor; #2842). Android clipped each child to the child's own bounds
+  unless every wrapper above it declared `overflow: visible`, so a word wider than its label, a
+  badge, a shadow or a transformed child was cut where iOS and web draw it, and a rounded corner
+  clipped children even with no `overflow` stated. Every container the backend builds is now
+  unclipped, and a view that states `overflow: hidden` clips its own content to its outline
+  (rounded when it has a radius); a radius alone clips nothing. Scrollers and lists still cut at
+  their viewport, an image still crops its picture to its box, and a stack navigator keeps its
+  transitions inside itself. `content_clip` (the Robot's clip read) reports `Hidden` only for a
+  view that clips. **Migration:** a view that relied on Android's clip to hide an overhang states
+  `overflow: hidden`, as it already had to on iOS and web; `overflow: visible` written only for
+  Android can go.
+
 - **A link in a selectable styled text opens on iOS and Android** (`backend-ios-mobile`,
   `backend-android-mobile` minor; #2900). A `selectable` styled text kept its links inert on both:
   only a label hit-tested its link runs. iOS adds a tap recognizer beside the `UITextView`'s

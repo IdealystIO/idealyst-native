@@ -179,6 +179,11 @@ pub(crate) fn create(b: &mut AndroidBackend, src: &str, _alt: Option<&str>) -> G
         // it explicitly so the value is known and a later `apply_style`
         // reset to `None` restores a consistent baseline.
         apply_object_fit(env, &local, ObjectFit::Contain);
+        // The picture never draws outside the image's box: `cover`
+        // (`CENTER_CROP`) scales past it, and no parent clips it
+        // (`crate::overflow_clip_policy`). Same as web's `<img>` and the
+        // iOS image view's `clipsToBounds`.
+        let _ = env.call_method(&local, "setCropToPadding", "(Z)V", &[JValue::Bool(1)]);
         env.new_global_ref(local).unwrap()
     });
     let state = Rc::new(ImageState {

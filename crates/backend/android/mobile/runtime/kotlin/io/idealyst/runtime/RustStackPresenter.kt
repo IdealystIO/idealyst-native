@@ -60,12 +60,16 @@ class RustStackPresenter(private val outlet: ViewGroup) {
     private val context = outlet.context
     private val density = context.resources.displayMetrics.density
 
-    /** Seated in the outlet; holds the wrappers, top-of-stack last. */
+    /** Seated in the outlet; holds the wrappers, top-of-stack last. It
+     *  clips them, so a screen sliding through a transition stays inside
+     *  the navigator as a `UINavigationController`'s does: the outlet
+     *  around it does not clip. */
     val container: FrameLayout = FrameLayout(context).apply {
         layoutParams = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT,
         )
+        RustViewStyle.contentClip(this, RustViewStyle.CLIP_ON)
     }
 
     private val hosts = mutableListOf<FrameLayout>()

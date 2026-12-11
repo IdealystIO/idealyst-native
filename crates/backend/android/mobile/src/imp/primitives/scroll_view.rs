@@ -64,6 +64,23 @@ pub(crate) fn create(b: &mut AndroidBackend, axis: ScrollAxis) -> GlobalRef {
         // downcast.
         apply_default_layout_params(env, &outer);
         apply_default_layout_params(env, &inner);
+        // The scroller cuts its content at its own viewport (its parent
+        // doesn't clip it), and neither it nor the inner clips a child to
+        // that child's bounds (`crate::overflow_clip_policy`).
+        for group in [&outer, &inner] {
+            let _ = env.call_static_method(
+                "io/idealyst/runtime/RustViewStyle",
+                "unclipped",
+                "(Landroid/view/ViewGroup;)V",
+                &[JValue::Object(group)],
+            );
+        }
+        let _ = env.call_static_method(
+            "io/idealyst/runtime/RustViewStyle",
+            "contentClip",
+            "(Landroid/view/View;I)V",
+            &[JValue::Object(&outer), JValue::Int(crate::overflow_clip_policy::ContentClip::Default as i32)],
+        );
         let _ = env.call_method(
             &outer,
             "addView",

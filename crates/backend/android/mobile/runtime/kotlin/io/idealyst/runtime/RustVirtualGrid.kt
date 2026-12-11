@@ -71,9 +71,12 @@ class RustVirtualGrid(context: Context, private val nativePtr: Long) : ViewGroup
 
     init {
         // Children are absolutely positioned across the full content
-        // extent, so the default child-clipping is what keeps the
-        // off-window cells from painting outside the viewport.
-        clipToPadding = false
+        // extent, so the grid's own viewport clip is what keeps the
+        // off-window cells from painting outside it: its parent does not
+        // clip it. A cell is not cut to its own bounds, as no other
+        // container's child is.
+        RustViewStyle.unclipped(this)
+        RustViewStyle.contentClip(this, RustViewStyle.CLIP_DEFAULT)
         isChildrenDrawingOrderEnabled = false
     }
 

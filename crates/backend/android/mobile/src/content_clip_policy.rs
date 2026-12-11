@@ -1,25 +1,23 @@
 //! `IntrospectionOps::content_clip` on Android, as a decision over what the
 //! JNI read collects: whether the view can scroll now
 //! (`canScrollVertically` / `canScrollHorizontally`, either direction) and
-//! `ViewGroup.getClipChildren()`.
+//! `View.getClipToOutline()`.
 //!
 //! A view that can scroll cuts its children at its viewport, but scrolling
-//! brings them in ([`ContentClip::Scroll`]). Any other `ViewGroup` clips
-//! its children to its bounds unless `clipChildren` was turned off —
-//! Android's default is ON, so on this backend a container's overhanging
-//! child really is cut ([`ContentClip::Hidden`]). A scroller whose content
-//! fits is the same: nothing outside it can be scrolled to. A plain `View`
-//! has no children to clip.
+//! brings them in ([`ContentClip::Scroll`]). Any other view clips its
+//! content only when it clips to its outline, which is how this backend
+//! spells `overflow: hidden` (`crate::overflow_clip_policy`); its parent's
+//! `clipChildren` is off on every container the backend builds. A scroller
+//! whose content fits is the same: nothing outside it can be scrolled to.
 
 use runtime_vocabulary::caps::ContentClip;
 
 /// `can_scroll`: the view can scroll on some axis in some direction.
-/// `clip_children`: `getClipChildren()`, `None` for a view that is not a
-/// `ViewGroup`.
-pub(crate) fn content_clip(can_scroll: bool, clip_children: Option<bool>) -> ContentClip {
+/// `clips_to_outline`: `getClipToOutline()`.
+pub(crate) fn content_clip(can_scroll: bool, clips_to_outline: bool) -> ContentClip {
     if can_scroll {
         ContentClip::Scroll
-    } else if clip_children == Some(true) {
+    } else if clips_to_outline {
         ContentClip::Hidden
     } else {
         ContentClip::Visible
@@ -32,13 +30,14 @@ mod tests {
 
     #[test]
     fn a_scroller_with_somewhere_to_scroll_scrolls() {
-        assert_eq!(content_clip(true, Some(true)), ContentClip::Scroll);
+        assert_eq!(content_clip(true, true), ContentClip::Scroll);
     }
 
+    /// #2842: a container no longer clips by default; only one that clips
+    /// to its outline (`overflow: hidden`) reports `Hidden`.
     #[test]
-    fn a_view_group_clips_unless_told_not_to_and_a_leaf_never_does() {
-        assert_eq!(content_clip(false, Some(true)), ContentClip::Hidden);
-        assert_eq!(content_clip(false, Some(false)), ContentClip::Visible);
-        assert_eq!(content_clip(false, None), ContentClip::Visible);
+    fn a_view_clips_only_when_it_clips_to_its_outline() {
+        assert_eq!(content_clip(false, true), ContentClip::Hidden);
+        assert_eq!(content_clip(false, false), ContentClip::Visible);
     }
 }

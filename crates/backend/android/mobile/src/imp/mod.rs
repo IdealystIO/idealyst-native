@@ -298,10 +298,10 @@ pub(crate) struct NodeAnim {
     /// `true` while the TextView carries a `text_shadow` shadow layer, so
     /// a style without one clears it once instead of on every apply.
     pub(crate) text_shadow: bool,
-    /// `true` while a stated `overflow` has `clipChildren` overridden, so a
-    /// style that drops it restores the default clip. Set by
+    /// `true` while a stated `overflow` has the view's clip overridden, so
+    /// a style that drops it restores the view's default. Set by
     /// `style::apply_overflow`.
-    pub(crate) clip_children_overridden: bool,
+    pub(crate) overflow_overridden: bool,
     pub(crate) last_padding: [Option<i32>; 4], // L, T, R, B
     /// The view was created with zero padding (`note_zero_padding`), so
     /// a first apply that wants zero has nothing to write.
@@ -3001,18 +3001,13 @@ impl AndroidBackend {
     /// contents node, whose children link into the real ancestor and
     /// whose own frame is that ancestor's box at the origin, so the
     /// children's margin frames stay correct under this view unchanged.
-    /// It clips nothing of its own (a `ViewGroup` clips children to its
-    /// bounds by default; a node with no box has no bounds to clip to).
+    /// It clips nothing, as every `view` the factory builds
+    /// (`RustViewStyle.unclipped`).
     /// Touch needs nothing: a non-clickable `ViewGroup` that no child
     /// consumes for returns `false` from `dispatchTouchEvent`, and the
     /// parent goes on to the sibling behind it.
     pub(crate) fn create_anchor_impl(&mut self) -> GlobalRef {
         let node = primitives::view::create(self);
-        with_env(|env| {
-            let obj = node.as_obj();
-            let _ = env.call_method(&obj, "setClipChildren", "(Z)V", &[jni::objects::JValue::Bool(0)]);
-            let _ = env.call_method(&obj, "setClipToPadding", "(Z)V", &[jni::objects::JValue::Bool(0)]);
-        });
         let _ = self.layout_for_view_with(&node, |layout| layout.new_contents_node());
         node
     }

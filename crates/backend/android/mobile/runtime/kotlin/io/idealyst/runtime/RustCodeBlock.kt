@@ -64,8 +64,10 @@ class RustCodeBlock(context: Context) : HorizontalScrollView(context) {
         }
         // Let content scroll under our padding and clip at the view edge
         // (the `<pre>` overflow model). Padding itself arrives from the
-        // framework style via setPadding.
+        // framework style via setPadding. The edge clip is the block's own:
+        // its parent no longer clips it.
         clipToPadding = false
+        RustViewStyle.contentClip(this, RustViewStyle.CLIP_DEFAULT)
         // Fill our scroll viewport horizontally so the scroll view
         // gives the TextView unbounded width on the main axis; the
         // TextView's intrinsic size (sum of glyph widths per line)
