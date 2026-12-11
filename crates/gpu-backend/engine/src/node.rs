@@ -763,6 +763,14 @@ pub struct NodeData {
     /// descendant, `false` when it leaves. Driven by the host's hover
     /// tracking (`Host::refresh_hover`).
     pub hover_handler: Option<runtime_shared::HoverHandler>,
+    /// A text field's focus notifier (`TextInputOps::set_text_input_focus_handler`):
+    /// `true` when it takes keyboard focus, `false` when it loses it. Every
+    /// focus change goes through `backend_impl::move_focus`, which calls it.
+    pub focus_handler: Option<Rc<dyn Fn(bool)>>,
+    /// A press inside this subtree leaves the focused field focused
+    /// (`InputOps::mark_preserves_focus`): a combobox's option menu and its
+    /// chevron, whose presses must not close-on-blur the menu they belong to.
+    pub preserves_focus: bool,
     /// Set when this node is the root of a screen mounted into a
     /// `Navigator`. Forces the node to fill its navigator's rect
     /// regardless of what styles the screen author set on the
@@ -892,6 +900,8 @@ pub fn new_node(kind: NodeKind, layout: LayoutNode) -> WgpuNode {
         touch_handler: None,
         wheel_handler: None,
         hover_handler: None,
+        focus_handler: None,
+        preserves_focus: false,
         animated: None,
         keyboard_lift: 0.0,
         accessibility: AccessibilityProps::default(),

@@ -1,5 +1,5 @@
 //! Anchored popovers on the GPU engine, rendered headless: where a popover
-//! lands against its anchor, and what it paints.
+//! lands against its anchor, what it paints, and what closes it.
 //!
 //! The trees are built from the vocabulary's own `anchored_overlay`, the
 //! primitive idea-ui's `Menu` / `SubMenu` / `Autocomplete` lower to, so the
@@ -11,12 +11,17 @@
 
 #![cfg(feature = "headless")]
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use render_wgpu::api::{Key, KeyEvent, KeyModifiers, PointerButton, PointerEvent, PointerId};
 use render_wgpu::headless::Screenshotter;
 use runtime_scene::Element;
 use runtime_shared::primitives::overlay::BackdropMode;
 use runtime_shared::primitives::portal::{AnchorTarget, ElementAlign, ElementSide};
 use runtime_shared::{Color, Length, Position, Shadow, StyleRules, Tokenized};
-use runtime_vocabulary::glue::{anchored_overlay, button, pressable, view, ButtonHandle, IntoElement, PressableHandle, Ref};
+use runtime_vocabulary::glue::primitives::text_input::text_input;
+use runtime_vocabulary::glue::{anchored_overlay, button, pressable, view, ButtonHandle, IntoElement, PressableHandle, Ref, ViewHandle};
 
 const W: u32 = 300;
 const H: u32 = 200;
@@ -189,4 +194,147 @@ fn regression_gpu_menu_anchored_to_a_button_painted_top_left() {
     let b = backend.borrow();
     let button = b.layout_frame(&find(&b.root().expect("root")).expect("the button"));
     assert_red_box_with_shadow(&rgba, (TRIGGER.0, TRIGGER.1 + button.height));
+}
+
+// ---------------------------------------------------------------------------
+// Outside-press dismissal
+// ---------------------------------------------------------------------------
+
+const FIELD: (f32, f32, f32, f32) = (20.0, 20.0, 120.0, 24.0);
+
+/// What the combobox fixture reports back to the test.
+#[derive(Default)]
+struct Combobox {
+    open: std::cell::Cell<Option<runtime_world::Signal<bool>>>,
+    picks: std::cell::Cell<u32>,
+    value: RefCell<String>,
+}
+
+/// idea-ui's `Autocomplete` in primitives: its field's focus opens the
+/// suggestions popover and its blur closes it; the popover's panel is
+/// focus-preserving and holds a pressable row.
+fn combobox(state: Rc<Combobox>) -> Element {
+    let open = runtime_world::signal(false);
+    state.open.set(Some(open));
+    let wrapper: Ref<ViewHandle> = Ref::new();
+    let field = {
+        let state = state.clone();
+        // Controlled, as the combobox's query is.
+        let query = runtime_world::signal(String::new());
+        text_input(query, move |v: String| {
+            query.set(v.clone());
+            *state.value.borrow_mut() = v;
+        })
+            .on_focus(move |focused| open.set(focused))
+            .with_style(StyleRules {
+                width: px(FIELD.2),
+                height: px(FIELD.3),
+                color: color("#000000"),
+                ..Default::default()
+            })
+            .into_element()
+    };
+    let suggestions = runtime_scene::dyn_keyed(
+        move || open.get(),
+        move |&shown| {
+            if !shown {
+                return view(vec![]).into_element();
+            }
+            let state = state.clone();
+            let row = pressable(vec![], move || state.picks.set(state.picks.get() + 1))
+                .with_style(sized_box(FIELD.2, ROW_H, "#dddddd"))
+                .into_element();
+            let panel = view(vec![row])
+                .preserves_focus(true)
+                .with_style(sized_box(FIELD.2, 60.0, "#eeeeee"))
+                .into_element();
+            popover(AnchorTarget::from(wrapper), ElementSide::Below, panel)
+        },
+    );
+    page(view(vec![field]).bind(wrapper).into_element(), suggestions)
+}
+
+struct ComboboxFixture {
+    shot: Screenshotter,
+    state: Rc<Combobox>,
+    _app: render_wgpu::newcore::NewCoreApp,
+}
+
+impl ComboboxFixture {
+    fn frame(&mut self) {
+        runtime_shared::scheduling::drain_buffered_microtasks();
+        self.shot.capture_rgba();
+        runtime_shared::scheduling::drain_buffered_microtasks();
+        self.shot.capture_rgba();
+    }
+
+    fn click(&mut self, at: (f32, f32)) {
+        let ev = PointerEvent { id: PointerId::MOUSE, button: PointerButton::Primary, position: at };
+        self.shot.host_mut().pointer_down(ev);
+        self.shot.host_mut().pointer_up(ev);
+        self.frame();
+    }
+
+    fn typ(&mut self, s: &str) {
+        for c in s.chars() {
+            let down = KeyEvent {
+                key: Key::Character,
+                text: Some(c.to_string()),
+                modifiers: KeyModifiers::default(),
+                pressed: true,
+                code: String::new(),
+                repeat: false,
+            };
+            self.shot.host_mut().key(&down);
+            self.shot.host_mut().key(&KeyEvent { pressed: false, text: None, ..down });
+        }
+        self.frame();
+    }
+
+    fn open(&self) -> bool {
+        let open = self.state.open.take().expect("mounted");
+        self.state.open.set(Some(open));
+        open.get()
+    }
+}
+
+/// LumiTask #2990: an Autocomplete's popover never closed on a click
+/// outside it on the GPU engine. The engine never told a text field it
+/// gained or lost focus (`set_text_input_focus_handler` was the no-op
+/// default), so the combobox, which closes on its field's blur, never
+/// heard one; and a press on plain page did not blur the field at all.
+/// A press outside must close it, a press on its focus-preserving panel
+/// must not, and the field must keep working after.
+#[test]
+fn regression_gpu_autocomplete_popover_ignored_a_press_outside() {
+    let Some(shot) = try_screenshotter() else { return };
+    let state = Rc::new(Combobox::default());
+    let app = {
+        let state = state.clone();
+        render_wgpu::newcore::start(shot.backend(), |_| {}, move || combobox(state))
+    };
+    let mut f = ComboboxFixture { shot, state, _app: app };
+    f.frame();
+    assert!(!f.open(), "closed until the field is focused");
+
+    let field = (FIELD.0 + FIELD.2 / 2.0, FIELD.1 + FIELD.3 / 2.0);
+    f.click(field);
+    assert!(f.open(), "focusing the field opens the popover");
+    f.typ("ab");
+    assert_eq!(*f.state.value.borrow(), "ab");
+
+    // The popover opens below the field; its row is its first 20 px.
+    f.click((FIELD.0 + 10.0, FIELD.1 + FIELD.3 + ROW_H / 2.0));
+    assert_eq!(f.state.picks.get(), 1, "the row took the press");
+    assert!(f.open(), "a press inside the focus-preserving popover keeps it open");
+
+    f.click((250.0, 170.0));
+    assert!(!f.open(), "a press outside closes the popover");
+
+    // Away from the first click, which a quick second one there would
+    // make a double-click selecting the word.
+    f.click((field.0 + 40.0, field.1));
+    assert!(f.open(), "the field still opens it");
+    f.typ("c");
+    assert_eq!(*f.state.value.borrow(), "abc", "and still takes typing");
 }

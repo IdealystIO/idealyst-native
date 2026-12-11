@@ -127,6 +127,14 @@ pub struct Host {
     press_chain: Vec<WgpuNode>,
     /// Where the press that set `press_chain` went down.
     press_start: (f32, f32),
+    /// The current press went down inside a focus-preserving subtree
+    /// (`InputOps::mark_preserves_focus`), so it never blurs the focused
+    /// field, as on web and AppKit: a combobox's option row or chevron.
+    press_keeps_focus: bool,
+    /// The current press hit nothing that acts on it and no scroll view:
+    /// plain page. Released where it went down, it is a tap outside the
+    /// focused field and blurs it, as a tap on a pressable does.
+    plain_press: bool,
     /// Logical viewport size in CSS pixels. Set by the shell via
     /// [`Host::set_viewport`] on startup and on resize; used to
     /// position the on-screen keyboard against the bottom edge.
@@ -541,6 +549,8 @@ impl Host {
             cursor: std::cell::Cell::new(runtime_shared::Cursor::Default),
             press_chain: Vec::new(),
             press_start: (0.0, 0.0),
+            press_keeps_focus: false,
+            plain_press: false,
             viewport: (0.0, 0.0),
             keyboard_glyphs,
             chrome_glyphs: std::cell::RefCell::new(chrome_glyphs),
@@ -948,8 +958,10 @@ impl Host {
         self.backend.borrow().focused_input.clone()
     }
 
+    /// Move keyboard focus, notifying the fields involved
+    /// ([`crate::backend_impl::move_focus`]).
     pub(crate) fn set_focused_input(&mut self, node: Option<WgpuNode>) {
-        self.backend.borrow_mut().focused_input = node;
+        crate::backend_impl::move_focus(&self.backend, node);
     }
 
     pub fn focused_input_layout(&self) -> Option<LayoutNode> {
@@ -1668,6 +1680,8 @@ impl Host {
         // halting deceleration on touch-down.
         self.momentum = None;
         self.set_press_chain(ev.position);
+        self.press_keeps_focus = self.keeps_focus_at(ev.position);
+        self.plain_press = false;
 
         // Raw-touch responder chain runs first. A consumed `Began`
         // captures the interaction; the widget-action and
@@ -1832,6 +1846,8 @@ impl Host {
             // the empty-area-grabs-the-scroll iOS behavior.
             if !scroll_chain.is_empty() {
                 self.active_press = Some(ActivePress::Pan(PanGesture::new(scroll_chain, ev.position)));
+            } else {
+                self.plain_press = true;
             }
             return;
         };
@@ -1896,6 +1912,8 @@ impl Host {
                 // here, allow pan from this position.
                 if !scroll_chain.is_empty() {
                     self.active_press = Some(ActivePress::Pan(PanGesture::new(scroll_chain, ev.position)));
+                } else {
+                    self.plain_press = true;
                 }
             }
         }
@@ -2072,6 +2090,12 @@ impl Host {
             return;
         }
         let Some(press) = self.active_press.take() else {
+            // A press on plain page, released where it went down: a tap
+            // outside the focused field.
+            let (dx, dy) = (ev.position.0 - self.press_start.0, ev.position.1 - self.press_start.1);
+            if std::mem::take(&mut self.plain_press) && (dx * dx + dy * dy).sqrt() < PAN_THRESHOLD {
+                self.blur_on_tap_outside();
+            }
             return;
         };
         // Decide whether *this* release should dismiss the
@@ -2166,10 +2190,27 @@ impl Host {
                 // they didn't commit.
             }
         }
-        if is_tap_outside && self.focused_input().is_some() {
-            self.set_focused_input(None);
-            self.sync_keyboard();
+        if is_tap_outside {
+            self.blur_on_tap_outside();
         }
+    }
+
+    /// A confirmed tap outside the focused field blurs it (and the
+    /// on-screen keyboard goes), unless the press went down in a
+    /// focus-preserving subtree.
+    fn blur_on_tap_outside(&mut self) {
+        if self.press_keeps_focus || self.focused_input().is_none() {
+            return;
+        }
+        self.set_focused_input(None);
+        self.sync_keyboard();
+    }
+
+    /// Whether a press at `point` lands in a focus-preserving subtree.
+    fn keeps_focus_at(&self, point: (f32, f32)) -> bool {
+        let backend = self.backend.borrow();
+        let Some(root) = backend.root() else { return false };
+        pointer_path_at(&backend, &root, point).iter().any(|e| e.node.borrow().preserves_focus)
     }
 
     /// Scroll event (wheel / two-finger pan). A new gesture goes to
@@ -5356,6 +5397,40 @@ mod tests {
 
         handle.blur();
         assert!(host.focused_input().is_none(), "blur releases focus");
+    }
+
+    /// LumiTask #2990: the engine never called a text field's focus
+    /// handler, so an `on_focus` never ran and a combobox that closes on
+    /// its field's blur stayed open. Every way focus moves notifies: a
+    /// press on the field, Escape, and the handle's `focus()` / `blur()`.
+    #[test]
+    fn regression_text_field_focus_handler_never_called() {
+        use runtime_shared::primitives::text_input::TextInputOps;
+        let (mut host, input, _edits) = host_with_text_input();
+        crate::backend_impl::install_global_self(Rc::downgrade(host.backend()));
+        let seen: Rc<RefCell<Vec<bool>>> = Rc::default();
+        let s = seen.clone();
+        input.borrow_mut().focus_handler = Some(Rc::new(move |f| s.borrow_mut().push(f)));
+
+        host.pointer_down(primary_press((50.0, 50.0)));
+        host.pointer_up(primary_press((50.0, 50.0)));
+        assert_eq!(*seen.borrow(), [true], "a press focuses");
+        host.pointer_down(primary_press((52.0, 50.0)));
+        assert_eq!(*seen.borrow(), [true], "a press on the focused field is no change");
+        let escape = KeyEvent {
+            key: Key::Escape,
+            text: None,
+            modifiers: Default::default(),
+            pressed: true,
+            code: "Escape".into(),
+            repeat: false,
+        };
+        host.key(&escape);
+        assert_eq!(*seen.borrow(), [true, false], "Escape blurs");
+
+        crate::handles::WGPU_TEXT_FIELD_OPS.focus(&input);
+        crate::handles::WGPU_TEXT_FIELD_OPS.blur(&input);
+        assert_eq!(*seen.borrow(), [true, false, true, false], "the handle's focus and blur");
     }
 
     /// Regression for #2840: a focused text field kept `tick` reporting

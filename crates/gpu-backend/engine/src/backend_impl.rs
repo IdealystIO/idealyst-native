@@ -2501,6 +2501,37 @@ pub(crate) fn global_self() -> Option<std::rc::Weak<RefCell<WgpuBackend>>> {
     WGPU_BACKEND_SELF.with(|s| s.borrow().clone())
 }
 
+/// Give keyboard focus to `next` (or to nothing) and tell the fields that
+/// lost and gained it, through their `focus_handler`s: the one way focus
+/// changes, whatever moved it (a press, Escape, a field going inert, a
+/// handle's `focus()` / `blur()`). Without the notification an author's
+/// `on_focus` never ran on this engine, so a combobox that closes on its
+/// field's blur stayed open (LumiTask #2990).
+///
+/// The handlers run with the backend unborrowed: they are author code and
+/// may move focus again (a combobox opening as a sheet blurs its field),
+/// which comes back through here. Returns `false`, changing nothing, when
+/// the backend is already mutably borrowed.
+pub(crate) fn move_focus(backend: &RefCell<WgpuBackend>, next: Option<WgpuNode>) -> bool {
+    let Ok(mut b) = backend.try_borrow_mut() else { return false };
+    if b.focused_input.as_ref().map(Rc::as_ptr) == next.as_ref().map(Rc::as_ptr) {
+        return true;
+    }
+    let previous = std::mem::replace(&mut b.focused_input, next.clone());
+    drop(b);
+    let handler = |n: &WgpuNode| n.borrow().focus_handler.clone();
+    if let Some(blur) = previous.as_ref().and_then(handler) {
+        blur(false);
+    }
+    // Unless the blur handler already moved focus on.
+    let still = backend.try_borrow().is_ok_and(|b| b.focused_input.as_ref().map(Rc::as_ptr) == next.as_ref().map(Rc::as_ptr));
+    if let Some(focus) = next.as_ref().filter(|_| still).and_then(handler) {
+        focus(true);
+    }
+    crate::scheduler::request_redraw();
+    true
+}
+
 /// Push a scalar animation property update to `node` through the
 /// installed global backend. Cross-platform animation subscribers
 /// call this when they detect a wgpu node handle. Same shape as

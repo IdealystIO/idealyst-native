@@ -5212,6 +5212,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   left, pressed against its edges. Their handles now measure the node's absolute frame as a view's
   does, and `click()` runs the node's press, as on macOS and web.
 
+- **GPU: a text field reports focus and blur, so an Autocomplete closes on a click outside**
+  (`render-wgpu` patch; #2990). The GPU engine never called a field's focus handler, so a
+  `text_input`'s `on_focus` never ran there and `text_entry_focused()` stayed `false`: idea-ui's
+  `Autocomplete`, which opens on its field's focus and closes on its blur, never closed on a click
+  outside. Every focus change (a press, Escape, a field going inert, a handle's `focus()` /
+  `blur()`) now notifies the field that lost focus and the one that gained it. A tap on plain page
+  (nothing pressable, no scroll view) now blurs the focused field, as a tap on a pressable already
+  did, and `mark_preserves_focus` is honored: a press inside a combobox's option menu or on its
+  chevron keeps the field focused, as on web and macOS.
+
 - **GPU and CPU gradients from `transparent` no longer draw darker than the web** (`render-wgpu`,
   `backend-cpu` patch; #2986). Both mixed gradient stops in straight alpha, so a `transparent`
   (rgba 0,0,0,0) stop pulled the colours beside it toward black, and a fade to the page colour (a

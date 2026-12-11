@@ -178,18 +178,18 @@ fn focus_field(node: &dyn Any) {
     if n.borrow().disabled {
         return;
     }
-    with_backend(|b| b.focused_input = Some(n.clone()));
-    crate::scheduler::request_redraw();
+    if let Some(rc) = crate::backend_impl::global_self().and_then(|w| w.upgrade()) {
+        crate::backend_impl::move_focus(&rc, Some(n.clone()));
+    }
 }
 
 fn blur_field(node: &dyn Any) {
     let Some(n) = node.downcast_ref::<WgpuNode>() else { return };
-    with_backend(|b| {
-        if b.focused_input.as_ref().is_some_and(|f| std::rc::Rc::ptr_eq(f, n)) {
-            b.focused_input = None;
-        }
-    });
-    crate::scheduler::request_redraw();
+    let Some(rc) = crate::backend_impl::global_self().and_then(|w| w.upgrade()) else { return };
+    let focused = rc.try_borrow().is_ok_and(|b| b.focused_input.as_ref().is_some_and(|f| std::rc::Rc::ptr_eq(f, n)));
+    if focused {
+        crate::backend_impl::move_focus(&rc, None);
+    }
 }
 
 fn select_all_field(node: &dyn Any) {

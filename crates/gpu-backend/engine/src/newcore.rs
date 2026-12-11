@@ -870,6 +870,12 @@ impl caps::ViewOps for WgpuBackend {
 }
 
 impl caps::InputOps for WgpuBackend {
+    /// Read by the host when a tap would blur the focused field
+    /// (`Host::pointer_up`): a press inside the subtree leaves focus alone.
+    fn mark_preserves_focus(&mut self, node: &Self::Node) {
+        node.borrow_mut().preserves_focus = true;
+    }
+
     fn install_touch_handler(&mut self, node: &Self::Node, handler: TouchHandler) {
         // Dispatch-site glue (module docs): flush after author code.
         let handler: TouchHandler = {
@@ -1145,6 +1151,15 @@ impl caps::TextInputOps for WgpuBackend {
 
     fn update_text_input_value(&mut self, node: &Self::Node, value: &str) {
         WgpuBackend::update_text_input_value_impl(self, node, value)
+    }
+
+    /// Stored on the node; `backend_impl::move_focus` calls it on every
+    /// focus change. Dispatch-site glue: flush after author code.
+    fn set_text_input_focus_handler(&mut self, node: &Self::Node, handler: Rc<dyn Fn(bool)>) {
+        node.borrow_mut().focus_handler = Some(Rc::new(move |focused| {
+            handler(focused);
+            schedule_flush();
+        }));
     }
 
     fn make_text_input_handle(&self, node: &Self::Node) -> primitives::text_input::TextInputHandle {
