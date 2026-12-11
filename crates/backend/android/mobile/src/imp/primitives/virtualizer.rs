@@ -528,19 +528,48 @@ pub(crate) fn create(
     })
 }
 
-/// Scroll the list so `index` is on screen. `scrollToPosition` hands
-/// the work to the layout manager, which knows the live item extents —
-/// recomputing an offset in Rust would drift once measured sizes
-/// refine.
+/// Scroll the list so item `index`'s row sits at its leading edge, just past
+/// the start inset, as on every backend (`RowStarts::index_offset`).
+/// `scrollToPosition` only brings a row into view, which leaves a row below
+/// the viewport at the trailing edge.
+///
+/// The target comes from the rows' sizes, and a measured list's rows can turn
+/// out another size than their estimate as `scroll_to` brings them in, which
+/// moves the row. So the target is worked out again after each scroll, until
+/// it holds still.
 pub(crate) fn scroll_to_index(node: &GlobalRef, index: usize) {
-    with_env(|env| {
-        let _ = env.call_method(
-            node.as_obj(),
-            "scrollToPosition",
-            "(I)V",
-            &[JValue::Int(index as i32)],
-        );
-    });
+    let Some(ptr) = list_ptr(node) else { return };
+    let horizontal = is_horizontal(node);
+    let target = || with_env(|env| index_offset(ptr, first_lanes(env, node.as_obj()), index));
+    let Some(mut t) = target() else { return };
+    for _ in 0..MAX_SCROLL_STEPS {
+        if horizontal {
+            scroll_to(node, t, 0.0);
+        } else {
+            scroll_to(node, 0.0, t);
+        }
+        let Some(next) = target() else { return };
+        if (next - t).abs() < 0.5 {
+            break;
+        }
+        t = next;
+    }
+}
+
+/// The offset, in dp, that puts item `index`'s row of list `ptr` at its
+/// leading edge.
+fn index_offset(ptr: jlong, lanes: usize, index: usize) -> Option<f32> {
+    // SAFETY: as in `exact_offset`.
+    let cbs = unsafe { &*(ptr as *const crate::imp::jni_exports::AndroidVirtCallbacks) };
+    OFFSETS.with(|o| {
+        let mut o = o.borrow_mut();
+        let list = o.get_mut(&ptr)?;
+        Some(runtime_world::untrack(|| {
+            let size = |i: usize| (cbs.item_size)(i);
+            let rows = Rows { count: (cbs.item_count)(), lanes, gap: list.gap, start_inset: list.start_inset, size: &size };
+            list.starts.index_offset(&rows, index)
+        }))
+    })
 }
 
 /// Current scroll offset in density-independent units: the same space

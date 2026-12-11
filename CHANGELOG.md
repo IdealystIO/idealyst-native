@@ -5124,6 +5124,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **`scroll_to_index` aligns the row to the leading edge on Android** (`backend-android-mobile`
+  patch; #2902). It used `scrollToPosition`, which only brings a row into view, so a row below
+  the viewport landed at the bottom edge where web, iOS and macOS put it at the top. It now
+  scrolls to the row's leading edge, just past the start inset, as they do; near the end the list
+  stops at its end.
+
 - **A list or scroll view with a shadow clips its content on iOS** (`backend-ios-mobile`,
   `backend-ios-core` and `backend-macos` patch, `backend-apple-core` major; #2898). A box shadow
   on a `flat_list` or `scroll_view` with no `overflow` cleared the `UIScrollView`'s clip so the

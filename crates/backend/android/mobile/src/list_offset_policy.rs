@@ -99,6 +99,25 @@ impl RowStarts {
         (self.starts.get(row).copied().unwrap_or(0.0) - leading).max(0.0)
     }
 
+    /// The offset that puts item `index`'s row at the viewport's leading
+    /// edge, just past the start inset, as `scroll_to_index` does on every
+    /// backend (web's `scrollToIndex`, UIKit and AppKit's
+    /// `ScrollPositionTop`). Row 0's decorated box holds the inset, so it
+    /// reads 0; a later row's decorated start already counts the inset, which
+    /// is taken back off so the row clears whatever the inset makes room for.
+    /// The list clamps an offset past its end when it scrolls.
+    pub fn index_offset(&mut self, rows: &Rows, index: usize) -> f32 {
+        if rows.count == 0 {
+            return 0.0;
+        }
+        let row = index.min(rows.count - 1) / rows.lanes();
+        let row = self.extend(rows, row, |_| false);
+        if row == 0 {
+            return 0.0;
+        }
+        (self.starts[row] - rows.start_inset).max(0.0)
+    }
+
     /// Where offset `y` falls: the first item of the row it lands in, and
     /// that row's decorated leading edge relative to the viewport's (0 or
     /// negative), for `scrollToPositionWithOffset`.
@@ -206,5 +225,37 @@ mod tests {
             let (first, leading) = s.locate(&r, y);
             assert!((s.offset(&r, first, leading) - y).abs() < 1e-3, "y {y}");
         }
+    }
+
+    /// REGRESSION (#2902): `scroll_to_index` scrolled with `scrollToPosition`,
+    /// which only brings the row into view, so a row below the viewport landed
+    /// at the trailing edge. The target is the row's leading edge.
+    #[test]
+    fn regression_scroll_to_index_targets_the_rows_leading_edge() {
+        let sizes = [50.0, 120.0, 50.0, 30.0, 200.0];
+        let size = |i: usize| sizes[i];
+        let r = rows(&sizes, 1, 0.0, &size);
+        let mut s = RowStarts::default();
+        assert_eq!(s.index_offset(&r, 0), 0.0);
+        assert_eq!(s.index_offset(&r, 3), 220.0, "row 3 starts at 50 + 120 + 50");
+        assert_eq!(s.index_offset(&r, 99), 250.0, "past the end: the last row");
+    }
+
+    /// With gaps, a start inset and lanes: the row lands just past the start
+    /// inset (as on web, iOS and macOS), and an item resolves to its row.
+    #[test]
+    fn scroll_to_index_lands_past_the_start_inset_in_a_grid() {
+        let sizes = [40.0; 6];
+        let size = |i: usize| sizes[i];
+        let r = Rows { count: 6, lanes: 2, gap: 8.0, start_inset: 30.0, size: &size };
+        let mut s = RowStarts::default();
+        assert_eq!(s.index_offset(&r, 1), 0.0, "row 0 sits at the inset already");
+        // Row 1's decorated start: 40 + 30 (inset); less the inset → 40.
+        assert_eq!(s.index_offset(&r, 2), 40.0);
+        assert_eq!(s.index_offset(&r, 3), 40.0, "item 3 shares row 1");
+        // Row 2: 40 + 30 + 40 + 8 = 118, less the inset → 88.
+        assert_eq!(s.index_offset(&r, 5), 88.0);
+        let empty = Rows { count: 0, lanes: 1, gap: 0.0, start_inset: 0.0, size: &size };
+        assert_eq!(s.index_offset(&empty, 3), 0.0);
     }
 }

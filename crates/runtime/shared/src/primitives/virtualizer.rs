@@ -353,7 +353,9 @@ impl VirtualizerHandle {
         Self { node, ops }
     }
 
-    /// Scroll the list so the item at `index` is in view.
+    /// Scroll the list so the item at `index` starts its viewport: its row
+    /// at the leading edge, just past the start inset (`ContentInset`).
+    /// Near the end the list stops at its end instead.
     pub fn scroll_to_index(&self, index: usize) {
         self.ops.scroll_to_index(&*self.node, index);
     }
