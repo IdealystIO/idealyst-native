@@ -62,6 +62,11 @@
 //! }
 //! ```
 //!
+//! `on_key_down` sees every other key first, with the caret in the event:
+//! Up in an empty box can take back the last message sent. Return
+//! `KeyOutcome::PreventDefault` to keep the key; `on_submit` then never
+//! sees it.
+//!
 //! `field_ref` binds the underlying `text_area`'s handle, for inserting at
 //! the caret with `insert_text` or moving focus from code. `on_focus_change`
 //! reports focus arriving and leaving, for saving on blur:
@@ -188,6 +193,18 @@ pub struct TextareaProps {
     /// default) leaves Enter starting a new line.
     #[prop(static)]
     pub on_submit: Option<Handler>,
+    /// See every key pressed in the text area before it types, as
+    /// [`Field`](crate::components::field::Field)'s `on_key_down` does:
+    /// Up in an empty chat box recalling the last message, Escape
+    /// cancelling an edit. The event carries the caret
+    /// (`selection_start` / `selection_end`, UTF-16), so a handler can
+    /// act on Up only from the first line. Return
+    /// [`KeyOutcome::PreventDefault`] to swallow the key. It runs before
+    /// `on_submit`'s Enter check, which runs only if this returned
+    /// [`KeyOutcome::Default`]. `None` (the default) attaches nothing of
+    /// its own.
+    #[prop(static)]
+    pub on_key_down: Option<Rc<dyn Fn(&KeyEvent) -> KeyOutcome>>,
     /// Images and files pasted into the text area (a screenshot, a copied
     /// file), as the same `DroppedFile`s a file drop delivers —
     /// `file_picker::pasted_files(e)` turns them into `PickedFile`s for
@@ -261,6 +278,7 @@ impl Default for TextareaProps {
             field_ref: None,
             on_focus_change: None,
             on_submit: None,
+            on_key_down: None,
             on_paste: None,
             return_key: Reactive::Static(ReturnKey::Default),
             disabled: Reactive::Static(false),
@@ -397,16 +415,27 @@ pub fn Textarea(props: &TextareaProps) -> Element {
     if let Some(field_ref) = props.field_ref {
         input = input.bind(field_ref);
     }
-    if let Some(on_submit) = props.on_submit.clone() {
-        let return_key = props.return_key.clone();
-        input = input.on_key_down(move |e: &KeyEvent| {
-            if submits(e, return_key.get()) {
-                on_submit();
-                KeyOutcome::PreventDefault
-            } else {
-                KeyOutcome::Default
-            }
-        });
+    // The app's handler first; `on_submit` takes Enter only from a key it
+    // left alone.
+    match (props.on_key_down.clone(), props.on_submit.clone()) {
+        (None, None) => {}
+        (Some(on_key), None) => input = input.on_key_down(move |e: &KeyEvent| on_key(e)),
+        (on_key, Some(on_submit)) => {
+            let return_key = props.return_key.clone();
+            input = input.on_key_down(move |e: &KeyEvent| {
+                if let Some(on_key) = &on_key {
+                    if on_key(e) == KeyOutcome::PreventDefault {
+                        return KeyOutcome::PreventDefault;
+                    }
+                }
+                if submits(e, return_key.get()) {
+                    on_submit();
+                    KeyOutcome::PreventDefault
+                } else {
+                    KeyOutcome::Default
+                }
+            });
+        }
     }
     if let Some(on_paste) = props.on_paste.clone() {
         input = input.on_paste(move |e| on_paste(e));

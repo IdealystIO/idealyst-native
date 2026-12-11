@@ -1909,6 +1909,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`Textarea` takes `on_key_down`** (`idea-ui` minor; #2922). The same prop as `Field`'s: it sees
+  every key before the text area types it, with the caret in the event (`selection_start` /
+  `selection_end`), so Up in an empty chat box can take back the last message. It runs before
+  `on_submit`'s Enter check, which runs only for a key the handler returned `KeyOutcome::Default`
+  for. The `text_area` primitive already delivered every key on each backend; only the component
+  kept them to itself.
+
 - **A small, solid sidebar count** (`idea-ui`, `idea-ui-layout` minor; #2981). `Tag` takes a
   `size` (`TagSize::Sm` / `Md`, default `Md`): `Sm` is a count's pill, caption type on a 16px line
   with no vertical inset, never narrower than it is tall, so one digit sits in a circle.

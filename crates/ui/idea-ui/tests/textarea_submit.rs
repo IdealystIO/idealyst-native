@@ -1,5 +1,6 @@
-//! `Textarea`'s `on_submit` (Enter sends, Shift/Alt+Enter starts a line) and
-//! `return_key`, mounted on the recording host. ade's reply box (#2832).
+//! `Textarea`'s `on_submit` (Enter sends, Shift/Alt+Enter starts a line),
+//! `return_key` and `on_key_down`, mounted on the recording host. ade's
+//! reply box (#2832, #2922).
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -148,4 +149,80 @@ fn return_key_reaches_the_text_area_and_default_makes_no_call() {
         h.take_log().into_iter().filter(|l| l.starts_with("update_text_input_return_key")).collect();
     assert_eq!(ops.len(), 1, "{ops:?}");
     assert!(ops[0].ends_with(" Send"), "{ops:?}");
+}
+
+/// `on_key_down` sees keys other than Enter, with the caret (#2922): Up in
+/// an empty box is the app's, and other keys type as usual.
+#[test]
+fn on_key_down_sees_arrow_keys_with_the_caret() {
+    let h = Harness::new();
+    let recalled = Rc::new(Cell::new(0));
+    let _realized = {
+        let recalled = recalled.clone();
+        mount(&h, move || {
+            let draft = signal(String::new());
+            let on_key = move |e: &KeyEvent| {
+                if e.key == "ArrowUp" && e.selection_start == 0 && e.selection_end == 0 {
+                    recalled.set(recalled.get() + 1);
+                    return KeyOutcome::PreventDefault;
+                }
+                KeyOutcome::Default
+            };
+            ui! {
+                Textarea(
+                    value = draft,
+                    on_change = setter(draft),
+                    on_key_down = Some(Rc::new(on_key) as Rc<dyn Fn(&KeyEvent) -> KeyOutcome>),
+                )
+            }
+        })
+    };
+    let press = h.key_down_handler(0).expect("on_key_down wires the text area's on_key_down");
+    assert_eq!(press(&KeyEvent::new("ArrowUp")), KeyOutcome::PreventDefault);
+    assert_eq!(recalled.get(), 1);
+    // Up from a later line moves the caret as usual.
+    let lower = KeyEvent { selection_start: 4, selection_end: 4, ..KeyEvent::new("ArrowUp") };
+    assert_eq!(press(&lower), KeyOutcome::Default);
+    assert_eq!(press(&KeyEvent::new("Enter")), KeyOutcome::Default, "without on_submit Enter types");
+    assert_eq!(recalled.get(), 1);
+}
+
+/// With both set, the app's handler runs first; `on_submit` takes Enter
+/// only when the handler left it alone (#2922).
+#[test]
+fn on_key_down_runs_before_on_submit() {
+    let h = Harness::new();
+    let sent = Rc::new(Cell::new(0));
+    let seen = Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+    let keep_enter = Rc::new(Cell::new(false));
+    let _realized = {
+        let (sent, seen, keep_enter) = (sent.clone(), seen.clone(), keep_enter.clone());
+        mount(&h, move || {
+            let draft = signal(String::new());
+            let on_key = move |e: &KeyEvent| {
+                seen.borrow_mut().push(e.key.clone());
+                if e.key == "Enter" && keep_enter.get() {
+                    KeyOutcome::PreventDefault
+                } else {
+                    KeyOutcome::Default
+                }
+            };
+            ui! {
+                Textarea(
+                    value = draft,
+                    on_change = setter(draft),
+                    on_key_down = Some(Rc::new(on_key) as Rc<dyn Fn(&KeyEvent) -> KeyOutcome>),
+                    on_submit = Some(handle(move || sent.set(sent.get() + 1))),
+                )
+            }
+        })
+    };
+    let press = h.key_down_handler(0).expect("on_key_down");
+    assert_eq!(press(&KeyEvent::new("ArrowDown")), KeyOutcome::Default);
+    assert_eq!(press(&KeyEvent::new("Enter")), KeyOutcome::PreventDefault);
+    assert_eq!(sent.get(), 1, "an Enter the handler left alone sends");
+    keep_enter.set(true);
+    assert_eq!(press(&KeyEvent::new("Enter")), KeyOutcome::PreventDefault);
+    assert_eq!(sent.get(), 1, "an Enter the handler kept does not send");
+    assert_eq!(*seen.borrow(), ["ArrowDown", "Enter", "Enter"]);
 }
