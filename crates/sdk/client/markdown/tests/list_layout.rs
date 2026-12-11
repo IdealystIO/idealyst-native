@@ -21,7 +21,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use host_mock::Harness;
-use markdown::{markdown, MdTheme};
+use markdown::{markdown, MarkdownSlotStyles};
 use runtime_layout::{AvailableSpace, Frame, LayoutNode, LayoutTree, Size};
 use runtime_scene::Realized;
 use runtime_shared::{Length, StyleRules, Tokenized};
@@ -86,8 +86,9 @@ fn lay_out(source: &str, width: f32, pad: f32) -> (Vec<(String, Frame)>, f32) {
             format!("style n{n}")
         });
     }
-    let theme = MdTheme { base_size: 13.0, ..MdTheme::light() };
-    let _realized: Realized<u32> = h.mount(markdown(source, theme).into_element());
+    let root = StyleRules { font_size: Some(Tokenized::Literal(Length::Px(13.0))), ..StyleRules::default() };
+    let _realized: Realized<u32> =
+        h.mount(markdown(source).styles(MarkdownSlotStyles::default().root(root)).into_element());
     let roots = h.live_roots();
     assert_eq!(roots.len(), 1, "one mounted root");
 

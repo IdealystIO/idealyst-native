@@ -19,9 +19,8 @@ fn px(v: f32) -> Option<Tokenized<Length>> {
 /// `max_width: 85%`, horizontal padding.
 fn bubble(content: &'static str, font_size: f32, line_height: Option<f32>, md: bool) -> Element {
     let leaf = if md {
-        let mut theme = markdown::MdTheme::default();
-        theme.base_size = font_size;
-        markdown::markdown(content, theme).into_element()
+        let root = StyleRules { font_size: px(font_size), ..StyleRules::default() };
+        markdown::markdown(content).styles(markdown::MarkdownSlotStyles::default().root(root)).into_element()
     } else {
         runtime_vocabulary::builders::text()
             .content(content)

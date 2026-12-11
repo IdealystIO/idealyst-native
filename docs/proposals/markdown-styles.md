@@ -1,6 +1,6 @@
 # Proposal: markdown styles from `component_styles!` and theme tokens
 
-Status: proposed (#2875, folds in #2935). Not built.
+Status: accepted and built (#2875, folds in #2935). Nicho chose to remove `MdTheme` and the markdown-level line-height multiple. The crate README describes the API as built; this file keeps the reasoning.
 
 ## Problem
 

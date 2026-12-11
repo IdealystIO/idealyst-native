@@ -72,7 +72,7 @@ fn main() {
                     data,
                     |i, _| i as u64,
                     FlatListItemSize::Measured(std::rc::Rc::new(|_, _| 120.0)),
-                    |_, src| markdown::markdown(src.clone(), markdown::MdTheme::default()).into_element(),
+                    |_, src| markdown::markdown(src.clone()).into_element(),
                 )
                 .with_style(fill)
                 .into_element(),

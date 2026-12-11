@@ -14,7 +14,7 @@ use idea_ui::{
     size, tone, typography_kind, variant, AnchorTarget, Breadcrumbs, Button, Card, ControlSize, Crumb, Divider, Field, Icon,
     Modal, Popover, SegmentOption, SegmentedControl, Spacer, Stack, StackGap, Table, TableCell, TableRow, Tag, Typography,
 };
-use markdown::{Markdown, MdTheme};
+use markdown::Markdown;
 // `fixed_size` / `flat_list` are only exposed at
 // `primitives::flat_list::…` on the author surface; everything else is a
 // root name.
@@ -1681,15 +1681,8 @@ fn recipe_card(recipe: crate::catalog::Recipe) -> Element {
 // =============================================================================
 
 fn render_markdown(src: &str) -> Element {
-    // `MdTheme` styles text only; the surrounding page background is owned
-    // by the docs chrome. `rx!` keeps the theme live: when the sidebar
-    // toggle flips `dark_mode`, the SDK rebuilds the single native node
-    // with the matching colors.
-    let dark = crate::theme::dark_mode();
-    let theme = rx!(if dark.get() {
-        MdTheme::dark()
-    } else {
-        MdTheme::light()
-    });
-    ui! { Markdown(source = src.to_string(), theme = theme) }
+    // Markdown's slots are written in the idea theme's tokens, and the
+    // docs app installs the idea theme reactively (`theme.rs`), so the
+    // sidebar's dark-mode toggle re-tints the document with no prop.
+    ui! { Markdown(source = src.to_string()) }
 }

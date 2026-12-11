@@ -18,10 +18,10 @@ use pulldown_cmark::{
     Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd,
 };
 
-use crate::ir::{MarkdownDoc, MdAlign, MdBlock, MdListItem, MdRun, MdTheme};
+use crate::ir::{MarkdownDoc, MdAlign, MdBlock, MdListItem, MdRun};
 
-/// Parse `source` into a resolved [`MarkdownDoc`] painted with `theme`.
-pub fn parse(source: &str, theme: MdTheme) -> MarkdownDoc {
+/// Parse `source` into a [`MarkdownDoc`].
+pub fn parse(source: &str) -> MarkdownDoc {
     let mut opts = Options::empty();
     opts.insert(Options::ENABLE_STRIKETHROUGH);
     opts.insert(Options::ENABLE_TABLES);
@@ -32,7 +32,7 @@ pub fn parse(source: &str, theme: MdTheme) -> MarkdownDoc {
         st.event(ev);
     }
     st.finish();
-    MarkdownDoc { blocks: st.blocks, theme }
+    MarkdownDoc { blocks: st.blocks }
 }
 
 /// One open list level: whether it's ordered and the next number to emit.
@@ -379,7 +379,7 @@ mod tests {
     use super::*;
 
     fn doc(src: &str) -> Vec<MdBlock> {
-        parse(src, MdTheme::light()).blocks
+        parse(src).blocks
     }
 
     #[test]

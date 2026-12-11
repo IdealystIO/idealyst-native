@@ -346,7 +346,7 @@ sdk!(
     "markdown",
     SdkCategory::Ui,
     SdkKind::External,
-    "CommonMark/GFM document primitive. WEB REGISTRATION REQUIRED: call `markdown::register(&mut backend)` from your wasm32 `register_extensions` or it renders an unsupported-`External` placeholder (runtime, not compile-time); native self-registers. See the `sdks` guide's \"Registering External UI SDKs\" section."
+    "CommonMark/GFM document primitive: `Markdown(source = text)`, headings, paragraphs, lists, quotes, code blocks, GFM tables, links (`on_link`). STYLED LIKE A COMPONENT: every element is a slot of `MarkdownStyles` (`component_styles!`, written in idea theme tokens, so it follows the app's theme and light/dark switch with no props): root (gap between blocks, body text), paragraph, heading (`level` axis h1..h6), list (gap between items), list_item (marker gap, `margin_left` = indent per level), list_marker, code_block, quote, table, table_header_cell, table_cell, rule, and inline strong, emphasis, strikethrough, code_inline, link. App-wide: `MarkdownStyles::restyle(|s| { s.heading().base(|_| StyleRules { font_weight: Some(FontWeight::SemiBold), .. }); })` at boot; per instance: `styles = MarkdownSlotStyles::default().heading(rules)`. A block's margins add to the root gap. `line_height = Some(1.5)` is a multiple of each element's font size. REGISTRATION REQUIRED: pass `markdown::register` at the boot seam (`register_scene_extensions`); an unregistered payload panics at realize."
 );
 sdk!(
     "codeblock",

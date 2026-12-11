@@ -1,23 +1,22 @@
-//! The resolved, render-ready markdown intermediate representation.
+//! The parsed, render-ready markdown intermediate representation.
 //!
 //! Parsing (`parse.rs`) lowers a CommonMark source string into a flat
 //! list of [`MdBlock`]s, each carrying a sequence of styled inline
-//! [`MdRun`]s. Theme resolution is carried separately as an [`MdTheme`]:
-//! concrete colors + sizes the per-backend handler maps onto native
-//! attribute spans. Keeping the theme separate (rather than baking a
-//! color into every run) keeps the serialized payload small and makes a
-//! theme toggle a one-field diff.
+//! [`MdRun`]s. The document carries no colors or sizes: how each element
+//! looks is the `MarkdownStyles` slots, resolved by the mount handler, so
+//! a restyle or a theme switch never re-parses.
 //!
 //! Everything here is `Clone + PartialEq + Serialize + Deserialize` so
 //! that (a) the `Markdown` component can key a reactive `switch` on
-//! `(source, theme)` and rebuild on change, and (b) the doc crosses the
+//! its source and rebuild on change, and (b) the doc crosses the
 //! runtime-server wire as JSON.
 
 use serde::{Deserialize, Serialize};
 
-/// One inline run of text with its (boolean) inline styles. The concrete
-/// color/size/font is resolved at render time from the run's flags + the
-/// owning block's kind + the [`MdTheme`] — not stored per run.
+/// One inline run of text with its (boolean) inline styles. How it looks
+/// comes at render time from its flags (the `strong`, `emphasis`,
+/// `strikethrough`, `code_inline` and `link` slots) and its block's slot —
+/// not stored per run.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MdRun {
     /// The literal text of this run (already entity-decoded by the parser).
@@ -26,13 +25,13 @@ pub struct MdRun {
     pub bold: bool,
     /// Rendered italic (`*x*` / `_x_`).
     pub italic: bool,
-    /// Inline code span (`` `x` ``): monospace family + code colors.
+    /// Inline code span (`` `x` ``): the `code_inline` slot.
     pub code: bool,
     /// Struck through (GFM `~~x~~`).
     pub strike: bool,
-    /// Part of a link (`[x](url)`): the destination. Rendered in the
-    /// theme's link color with an underline, as a real link every host
-    /// can open (see `MarkdownProps::on_link`).
+    /// Part of a link (`[x](url)`): the destination. Rendered with the
+    /// `link` slot, as a real link every host can open (see
+    /// `MarkdownProps::on_link`).
     pub link: Option<String>,
 }
 
@@ -135,90 +134,10 @@ pub struct MdListItem {
     pub marker: String,
 }
 
-/// A fully-parsed, render-ready document: blocks + the theme to paint
-/// them with. This is the scene payload the mount handler dispatches on.
+/// A parsed, render-ready document: its blocks, in order. This is the
+/// scene payload the mount handler dispatches on.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MarkdownDoc {
     /// The document's blocks, in order.
     pub blocks: Vec<MdBlock>,
-    /// The resolved theme to paint them with.
-    pub theme: MdTheme,
-}
-
-/// Per-element-type resolved styling. This is the SDK's full styling
-/// surface: every color/size the renderer needs, already resolved to
-/// concrete values by the author (typically derived from the app theme
-/// so a light/dark toggle flows straight through — see the demo).
-///
-/// `PartialEq` lets the `Markdown` component detect a theme change and
-/// rebuild the one native node; `f32` fields compare structurally.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct MdTheme {
-    /// Body text color (CSS-style string: `#rrggbb`, `rgba(...)`, …).
-    pub text: String,
-    /// Secondary color: list markers, thematic rules.
-    pub muted: String,
-    /// Heading text color.
-    pub heading: String,
-    /// Link text color.
-    pub link: String,
-    /// Inline-code / code-block foreground.
-    pub code_fg: String,
-    /// Inline-code / code-block background tint.
-    pub code_bg: String,
-    /// Block-quote foreground.
-    pub quote_fg: String,
-    /// Base body font size, in points/px.
-    pub base_size: f32,
-    /// Per-level heading size multipliers (`h1 = base * scale[0]`, …).
-    pub heading_scale: [f32; 6],
-    /// Optional monospace family override for code. `None` → the
-    /// platform default monospace face.
-    pub mono_family: Option<String>,
-}
-
-impl MdTheme {
-    /// A sensible light-mode default. Authors override per app theme.
-    pub fn light() -> Self {
-        MdTheme {
-            text: "#1f2328".into(),
-            muted: "#8a8f98".into(),
-            heading: "#0b0c0e".into(),
-            link: "#2563eb".into(),
-            code_fg: "#9a3412".into(),
-            code_bg: "#f3f4f6".into(),
-            quote_fg: "#57606a".into(),
-            base_size: 16.0,
-            heading_scale: [2.0, 1.6, 1.3, 1.12, 1.0, 0.9],
-            mono_family: None,
-        }
-    }
-
-    /// A sensible dark-mode default.
-    pub fn dark() -> Self {
-        MdTheme {
-            text: "#e6edf3".into(),
-            muted: "#8b949e".into(),
-            heading: "#f0f6fc".into(),
-            link: "#58a6ff".into(),
-            code_fg: "#ffa657".into(),
-            code_bg: "#161b22".into(),
-            quote_fg: "#9da7b3".into(),
-            base_size: 16.0,
-            heading_scale: [2.0, 1.6, 1.3, 1.12, 1.0, 0.9],
-            mono_family: None,
-        }
-    }
-
-    /// Resolved heading size for a 1-based level (clamped to 1..=6).
-    pub fn heading_size(&self, level: u8) -> f32 {
-        let idx = (level.clamp(1, 6) - 1) as usize;
-        self.base_size * self.heading_scale[idx]
-    }
-}
-
-impl Default for MdTheme {
-    fn default() -> Self {
-        MdTheme::light()
-    }
 }

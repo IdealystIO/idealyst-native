@@ -11,6 +11,30 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **Breaking: markdown is styled from theme-token slots, and `MdTheme` is gone** (`markdown`
+  major; #2875, #2935). Markdown took a struct of literal hex colors and sizes, so an app
+  restated its theme by hand, a theme switch didn't reach it, and spacing, line height and the
+  heading and bold weights were fixed. Every element is now a slot of `MarkdownStyles`
+  (`component_styles!`, written in the idea theme's tokens): `root` (its `gap` is the space
+  between blocks), `paragraph`, `heading` (a `level` axis, h1–h6), `list` (gap between items),
+  `list_item` (marker gap; `margin_left` is the indent per level), `list_marker`, `code_block`,
+  `quote`, `table`, `table_header_cell`, `table_cell`, `rule`, and inline `strong`, `emphasis`,
+  `strikethrough`, `code_inline`, `link`. Markdown follows the app's idea theme and re-tints in
+  place on a theme switch on every host. A block's margins add to the gap around it.
+  `MarkdownStyles::restyle(|s| …)` restyles a slot app-wide; `styles =
+  MarkdownSlotStyles::default().heading(…)` per instance. The heading weight is the `heading`
+  slot's `font_weight`, the bold weight the `strong` slot's. `line_height = Some(1.5)` sets the
+  line height as a multiple of each element's font size. The defaults use the idea theme's sizes
+  (body 14, h1 32), not markdown's old 16 base. **Migration:** drop `theme = …` (and
+  `MdTheme::light()` / `dark()`); markdown follows the installed idea theme. `markdown(src, theme)`
+  is `markdown(src)`, and `.with_style(rules)` is `.styles(MarkdownSlotStyles::default().root(rules))`.
+  `MdTheme` fields map to slots: `text` → `root` color, `muted` → `list_marker` / `rule` /
+  `table_*_cell` border colors, `heading` → `heading` color, `link` → `link` color,
+  `code_fg`/`code_bg` → `code_inline` and `code_block` color/background, `quote_fg` → `quote`
+  color, `base_size` → `root` font size, `heading_scale` → `heading` font sizes per `level` arm,
+  `mono_family` → `code_inline` / `code_block` font family. `markdown::register` (and `defer`,
+  `register_from_chunk`) also needs `IntrospectionOps`, which every backend has.
+
 - **Android draws a child past its parent unless that parent states `overflow: hidden`**
   (`backend-android-mobile` minor; #2842). Android clipped each child to the child's own bounds
   unless every wrapper above it declared `overflow: visible`, so a word wider than its label, a

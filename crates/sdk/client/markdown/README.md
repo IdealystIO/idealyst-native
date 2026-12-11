@@ -1,22 +1,22 @@
 # `markdown`
 
-Render a CommonMark/GFM document from a **resolved document payload** —
-parsed and themed author-side, then mounted by ONE scene handler. Same
-third-party-primitive mechanism as [`codeblock`](../codeblock), and for
-the same reason: performance.
+Render a CommonMark/GFM document from a **parsed document payload** —
+parsed author-side, then mounted by ONE scene handler and styled from
+theme-token slots. Same third-party-primitive mechanism as
+[`codeblock`](../codeblock), and for the same reason: performance.
 
 ```rust
-use markdown::{Markdown, MdTheme};
+use markdown::{Markdown, MarkdownSlotStyles};
 
 // At app bootstrap — the boot entry's `register` argument IS the
 // registration seam:
 backend_web::newcore::start_in("#app", markdown::register, app);
 
 // In a component tree:
-ui! { Markdown(source = "# Hello\n\nWorld **bold**".to_string()) }
+ui! { Markdown(source = "# Hello\n\nWorld **bold**".to_string(), line_height = Some(1.5)) }
 
-// Or the low-level builder (mirrors `code_block`):
-markdown::markdown("# Hi", MdTheme::dark()).with_style(my_panel_style())
+// Or the low-level builder:
+markdown::markdown("# Hi").styles(MarkdownSlotStyles::default().root(my_root_rules()))
 ```
 
 An UNREGISTERED payload panics at realize (the scene contract), so a
@@ -25,7 +25,7 @@ missed `register` fails loud rather than rendering a silent placeholder.
 ## One handler, every host
 
 `markdown::register` is **caps-generic** (`StyleServices + TextOps +
-ScrollOps`):
+ScrollOps + IntrospectionOps`):
 one registration covers every caps-complete host, and web, SSR and
 native all mount the identical semantic element tree. The IR (`ir.rs`)
 and parser (`parse.rs`) are pure data — no core types.
@@ -47,20 +47,21 @@ measured 100–300× more backend ops per render). A paragraph with twenty
 emphasis spans would be twenty-plus framework nodes, each with its own
 reactive scope and layout entry.
 
-Instead the whole document is resolved to a serializable `MarkdownDoc`
+Instead the whole document is parsed to a serializable `MarkdownDoc`
 author-side and handed to the registry as ONE payload. The handler
 builds raw host nodes directly — real elements, but **not** framework
 reactive `Element`s, so there is no per-node reactive overhead.
 
 | Element | Host node |
 | --- | --- |
-| Heading | `<h1>`…`<h6>`, UA margins zeroed (the column `gap` owns spacing) |
+| Heading | `<h1>`…`<h6>`, UA margins zeroed (the column `gap` owns spacing; the `heading` slot's margins add to it) |
 | Paragraph | `<p>` |
-| Code block | a horizontal `scroll_view` (the theme's code background, 6px radii) holding a `<pre>` (code foreground, mono family, padding). A long line scrolls sideways inside the block instead of widening it past its parent |
-| Quote | `<blockquote>` with a 3px left rule + italic |
+| Code block | a horizontal `scroll_view` (the `code_block` slot's panel: background, radius) holding a `<pre>` (its padding and text). A long line scrolls sideways inside the block instead of widening it past its parent |
+| Quote | `<blockquote>` (the `quote` slot: a left rule, muted italic) |
 | List | a column `<div>` of row `<div>`s: marker text + content, indented per nesting depth |
-| Rule | `<hr>` with a 1px top border |
-| Inline runs | ONE styled text node per block, its runs carrying the inline styling (color, bold, italic, strikethrough, underline for links, mono + tinted background for code), so a paragraph wraps as one unit on every host |
+| Table | one grid `<div>`, a `<div>` per cell |
+| Rule | `<hr>` with the `rule` slot's top border |
+| Inline runs | ONE styled text node per block, its runs carrying the inline slots (strong, emphasis, strikethrough, link, code), so a paragraph wraps as one unit on every host |
 
 A code block keeps to its parent's width when that parent has one: a
 fixed or stretched width, or a `max_width`. It is a scroller, so a
@@ -70,42 +71,70 @@ a `max_width`.
 
 ## Styling + theming
 
-Parsing and theme resolution happen **author-side**, inside the
-`Markdown` tag's reactive region, producing a fully-resolved,
-serializable `MarkdownDoc` (blocks + a concrete `MdTheme`). `MdTheme` is
-the SDK's complete styling surface — a color or size per element type:
+Markdown is styled like any idealyst component. Each element is a slot
+of `MarkdownStyles`, declared with `component_styles!` in the idea
+theme's tokens (`t.color.text()`, `t.typography.h1_size()`,
+`t.spacing.md()` …). With no styling given it follows the app's idea
+theme, and a theme switch (light/dark included) re-tints it in place: no
+prop, no rebuild.
+
+| Slot | Styles |
+| --- | --- |
+| `root` | the document: `gap` between blocks, and the text look every text starts from |
+| `paragraph` | a paragraph |
+| `heading` | a heading; its `level` axis is `h1` … `h6` (`MarkdownLevel`) |
+| `list` | a list: `gap` between items |
+| `list_item` | a row: `gap` between marker and text, `margin_left` the indent per nesting level |
+| `list_marker` | a bullet or number |
+| `code_block` | the panel (background, border, radius) and, inside the scroller, its padding and code text |
+| `quote` | a block quote |
+| `table`, `table_header_cell`, `table_cell` | a table's grid and cells |
+| `rule` | a thematic break |
+| `strong`, `emphasis`, `strikethrough`, `code_inline`, `link` | inline runs: their text fields and `background` |
+
+Restyle for the whole app once at boot:
 
 ```rust
-pub struct MdTheme {
-    pub text: String,        // body
-    pub muted: String,       // list markers, rules
-    pub heading: String,
-    pub link: String,
-    pub code_fg: String,
-    pub code_bg: String,
-    pub quote_fg: String,
-    pub base_size: f32,
-    pub heading_scale: [f32; 6],   // h1 = base * scale[0], …
-    pub mono_family: Option<String>,
+MarkdownStyles::restyle(|s| {
+    s.heading().base(|_| StyleRules {
+        margin_top: Some(Tokenized::Literal(Length::Px(14.0))),
+        margin_bottom: Some(Tokenized::Literal(Length::Px(4.0))),
+        font_weight: Some(FontWeight::SemiBold),
+        ..Default::default()
+    });
+    s.list().base(|_| StyleRules { gap: Some(Tokenized::Literal(Length::Px(4.0))), ..Default::default() });
+});
+```
+
+or for one instance, layered last:
+
+```rust
+ui! {
+    Markdown(
+        source = text,
+        styles = MarkdownSlotStyles::default().root(StyleRules { gap: Some(Tokenized::Literal(Length::Px(10.0))), ..Default::default() }),
+        line_height = Some(1.55),
+    )
 }
 ```
 
-`MdTheme::light()` and `MdTheme::dark()` ship as defaults; override any
-field to restyle. Both props are `Reactive`, so a theme toggle
-re-resolves the doc and the node is rebuilt with the new colors — the
-`switch` region dedupes on an equal `(source, theme)` tuple, so static
-props build exactly once. The `markdown-demo` example wires a light/dark
-toggle to a reactive `theme` prop and the page re-paints live.
+**Spacing.** Blocks sit in a flex column, so the root's `gap` is the space
+between blocks and a list's `gap` the space between its items. A block's
+own `margin_top` / `margin_bottom` adds to the gap around it: more room
+above a heading than below, or a list that hugs the paragraph before it.
 
-### Why a struct, not framework stylesheets
+**Line height.** `line_height` on `Markdown` is a multiple of each
+element's own font size (`StyleRules::line_height` is absolute px), so a
+heading and a paragraph each get theirs. A slot that sets its own px
+`line_height` keeps it.
 
-The handler builds raw host nodes *below* the framework's
-`StyleRules`/token layer, so the stylesheet/token system can't flow into
-them automatically. Resolving a plain `MdTheme` author-side — and
-re-resolving it reactively — is what makes the styling both fully
-controllable and theme-reactive without per-platform code. Drive
-`MdTheme`'s fields from your app theme (tokens, `color_scheme()`, a
-`Signal`) and a theme switch propagates.
+**How a slot reaches the nodes.** A block node takes its slot whole. The
+text node inside it takes the text fields of `root` and then of its own
+slot, because only CSS cascades text style: a native text node takes none
+from its parent. Inline slots become the runs' styles. Token values stay
+tokens down to the backend, and ONE effect per document applies every
+node's style and reads its tokens, so a theme switch re-runs it and
+every host resolves the new values.
 
 ## Supported syntax (v1)
 
@@ -188,15 +217,19 @@ the constraint, not the workaround.
 - **Not yet supported:** images, task-list checkboxes, footnotes. These
   parse to nothing rather than panicking.
 - **`line_height` is absolute px** in this framework's `StyleRules`, not a
-  unitless multiplier — the handler leaves it unset so multi-size text
-  (headings vs. body) keeps the host's proportional `normal` line height.
+  unitless multiplier, so `Markdown`'s `line_height` multiplies each
+  element's resolved font size itself. Unset, every element keeps the
+  host's proportional `normal` line height.
+- **No hover on a link.** Styled-text runs have no hover state on any host.
 
 ## Testing checklist
 
 **Automated**
 - [ ] `cargo test -p markdown` — parser unit tests (`src/parse.rs`) plus
-  the `tests/markdown.rs` op-log fence over the mounted DOM shape, and
-  `tests/robot.rs` (Robot finds blocks by role and clicks a link)
+  the `tests/markdown.rs` op-log fence over the mounted DOM shape,
+  `tests/styles.rs` (slot overrides, restyles, line height, list indent,
+  theme switch) and `tests/robot.rs` (Robot finds blocks by role and
+  clicks a link)
 - [ ] `cargo check -p markdown --target wasm32-unknown-unknown` — web target
 
 **Rendering / behavior**

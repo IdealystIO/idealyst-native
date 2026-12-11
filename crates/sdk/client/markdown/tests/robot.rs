@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use host_mock::Harness;
-use markdown::{markdown, LinkAction, MdTheme};
+use markdown::{markdown, LinkAction};
 use runtime_shared::accessibility::Role;
 use runtime_vocabulary::glue::IntoElement;
 use runtime_vocabulary::robot::{ElementKind, Query, Robot};
@@ -23,7 +23,7 @@ fn regression_robot_finds_and_clicks_a_markdown_link() {
     let h = Harness::with_registry(|r| markdown::register(r));
     let opened: Rc<RefCell<Vec<String>>> = Rc::default();
     let sink = opened.clone();
-    let element = markdown(DOC, MdTheme::light())
+    let element = markdown(DOC)
         .on_link(Rc::new(move |target: String| {
             sink.borrow_mut().push(target);
             LinkAction::Handled
@@ -67,7 +67,7 @@ fn bridge_find_element_takes_a_role_and_reports_it() {
     let robot = Robot::new();
     robot.reset();
     let h = Harness::with_registry(|r| markdown::register(r));
-    let _realized = h.mount(markdown("## Sub\n\ntext", MdTheme::light()).into_element());
+    let _realized = h.mount(markdown("## Sub\n\ntext").into_element());
 
     let found = runtime_vocabulary::robot::bridge::invoke_command("find_element", &json!({ "role": "Header" }))
         .expect("find by role");

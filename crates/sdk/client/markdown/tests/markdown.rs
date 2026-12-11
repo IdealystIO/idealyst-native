@@ -1,17 +1,17 @@
 //! `Markdown(source = …)` (struct-literal `BuildElement` dispatch) and
-//! `markdown(src, theme).with_style(…).bind(r)` mounted through the
-//! scene registry on the shared `host-mock` recording substrate.
+//! `markdown(src).styles(…).bind(r)` mounted through the scene registry
+//! on the shared `host-mock` recording substrate.
 //!
-//! The op-log assertion pins the semantic-DOM shape: outer `<div>`
-//! (theme base color/size), per block a semantic element styled then
-//! filled with ONE styled-text node holding its runs, block inserted
-//! into the root AFTER its text. This is the regression fence — if the handler's emission
-//! order or per-run styling drifts, this fails before any live parity
-//! diff does.
+//! The op-log assertion pins the semantic-DOM shape: outer `<div>`, per
+//! block a semantic element filled with ONE styled-text node holding its
+//! runs, block inserted into the root AFTER its text, then every node
+//! styled from its `MarkdownStyles` slot. This is the regression fence —
+//! if the handler's emission order or per-node styling drifts, this fails
+//! before any live parity diff does.
 
 use host_mock::Harness;
-use markdown::{markdown, Markdown, MarkdownHandle, MdTheme};
-use runtime_shared::{FontStyle, FontWeight, Length, Ref, StyleRules, Tokenized};
+use markdown::{markdown, Markdown, MarkdownHandle, MarkdownSlotStyles};
+use runtime_shared::{Color, FontStyle, FontWeight, Length, Ref, StyleRules, Tokenized};
 use runtime_scene::Realized;
 use runtime_vocabulary::glue::{self, BuildElement, IntoElement, Reactive};
 
@@ -25,15 +25,15 @@ fn harness() -> Harness {
     // there, so exact-log expectations predate those families.
     h.mute(&["update_text", "on_node_unstyled", "mark_container"]);
     // Digest the style facets the markdown handler actually drives
-    // (literal color / font-size / weight / style) so the log stays
-    // byte-stable while still pinning the per-node styling.
+    // (color / font-size / weight / style; a token as `@name`) so the log
+    // stays byte-stable while still pinning the per-node styling.
     h.set_style_line(|n, s| {
         let mut line = format!("style n{n}");
-        if let Some(Tokenized::Literal(c)) = &s.color {
-            line.push_str(&format!(" color={}", c.0));
+        if let Some(c) = &s.color {
+            line.push_str(&format!(" color={}", color(c)));
         }
-        if let Some(Tokenized::Literal(Length::Px(px))) = &s.font_size {
-            line.push_str(&format!(" size={px}"));
+        if let Some(size) = &s.font_size {
+            line.push_str(&format!(" size={}", length(size)));
         }
         if matches!(s.font_weight, Some(FontWeight::Bold)) {
             line.push_str(" bold");
@@ -46,59 +46,71 @@ fn harness() -> Harness {
     h
 }
 
+/// A color as the digest prints it: a literal's value, a token's `@name`.
+fn color(c: &Tokenized<Color>) -> String {
+    match c {
+        Tokenized::Literal(c) => c.0.clone(),
+        Tokenized::Token { name, .. } => format!("@{name}"),
+    }
+}
+
+/// A length as the digest prints it.
+fn length(l: &Tokenized<Length>) -> String {
+    match l {
+        Tokenized::Literal(Length::Px(px)) => format!("{px}"),
+        Tokenized::Literal(other) => format!("{other:?}"),
+        Tokenized::Token { name, .. } => format!("@{name}"),
+    }
+}
+
 /// The op-log fence: exact op-log for a small doc, in the handler's call
-/// sequence (create root div + root style →
-/// per block: create element, style it, create one styled text holding
-/// the block's runs + style + insert, then insert the block into the
-/// root). Light theme: text=#1f2328, heading=#0b0c0e, base 16px, h1 =
-/// 16 × 2.0 = 32px. Each text node carries its block's whole look (the
-/// heading's color, size and weight; the paragraph's color and size), not
-/// only its block element: native nodes don't inherit text style.
+/// sequence (create root div → per block: create element, create one
+/// styled text holding the block's runs + insert, then insert the block
+/// into the root → the style effect styles every node in creation order).
+/// The default slots are theme tokens: the root's text color and body
+/// size, the heading's h1 size and bold. Each text node carries its
+/// block's whole text look, not only its block element: native nodes
+/// don't inherit text style.
 #[test]
 fn mounts_the_old_web_handler_dom_shape() {
     let h = harness();
-    let element = markdown("# Hello\n\nWorld **bold**", MdTheme::light()).into_element();
+    let element = markdown("# Hello\n\nWorld **bold**").into_element();
     let _realized: Realized<u32> = h.mount(element);
 
     let log = h.ops().join("\n");
     assert_eq!(
         log,
         "create n0 element \"div\"\n\
-         style n0 color=#1f2328 size=16\n\
          create n1 element \"h1\"\n\
-         style n1 color=#0b0c0e size=32 bold\n\
          create n2 styled_text [\"Hello\"]\n\
-         style n2 color=#0b0c0e size=32 bold\n\
          insert n1 <- n2\n\
          insert n0 <- n1\n\
          create n3 element \"p\"\n\
-         style n3\n\
          create n4 styled_text [\"World \", \"bold\"]\n\
-         style n4 color=#1f2328 size=16\n\
          insert n3 <- n4\n\
-         insert n0 <- n3",
+         insert n0 <- n3\n\
+         style n0 color=@color-text size=@typography-body-size\n\
+         style n1 color=@color-text size=@typography-h1-size bold\n\
+         style n2 color=@color-text size=@typography-h1-size bold\n\
+         style n3\n\
+         style n4 color=@color-text size=@typography-body-size",
         "markdown semantic-DOM shape drifted"
     );
 }
 
-/// Author style attaches to the OUTER node, AFTER the DOM builds (the
-/// standard payload mount tail's style-attach order).
+/// An instance's `styles.root` override lands on the OUTER node over the
+/// root slot, and its text fields reach the text inside (native text
+/// inherits nothing).
 #[test]
-fn author_style_lands_on_the_outer_div_last() {
+fn instance_root_override_styles_the_outer_div_and_its_text() {
     let h = harness();
-    let mut author = StyleRules::default();
-    author.color = Some(Tokenized::Literal(runtime_shared::Color("#123456".into())));
-    let element = markdown("# Hi", MdTheme::light())
-        .with_style(author)
-        .into_element();
+    let root = StyleRules { color: Some(Tokenized::Literal(Color("#123456".into()))), ..StyleRules::default() };
+    let element = markdown("Hi").styles(MarkdownSlotStyles::default().root(root)).into_element();
     let _realized: Realized<u32> = h.mount(element);
 
     let log = h.ops();
-    assert_eq!(
-        log.last().map(String::as_str),
-        Some("style n0 color=#123456"),
-        "author style must attach to the outer <div> after the doc DOM: {log:?}"
-    );
+    assert!(log.contains(&"style n0 color=#123456 size=@typography-body-size".to_string()), "{log:?}");
+    assert!(log.contains(&"style n2 color=#123456 size=@typography-body-size".to_string()), "{log:?}");
 }
 
 /// `.bind` fills the `Ref<MarkdownHandle>` at mount with the outer node.
@@ -106,7 +118,7 @@ fn author_style_lands_on_the_outer_div_last() {
 fn bind_fills_the_ref_at_mount() {
     let h = harness();
     let r: Ref<MarkdownHandle> = Ref::new();
-    let element = markdown("# Hi", MdTheme::light())
+    let element = markdown("# Hi")
         .bind(r.clone())
         .into_element();
     let _realized: Realized<u32> = h.mount(element);
@@ -132,7 +144,6 @@ fn markdown_tag_switch_rebuilds_on_source_change() {
     let src = h.world.enter(|| glue::signal("# One".to_string()));
     let element = Markdown {
         source: Reactive::derive(move || src.get()),
-        theme: Reactive::Static(MdTheme::light()),
         ..Markdown::defaults()
     }
     .build();
@@ -176,8 +187,8 @@ fn markdown_handles_compare_by_mounted_node_identity() {
 
     let ra: Ref<MarkdownHandle> = Ref::new();
     let rb: Ref<MarkdownHandle> = Ref::new();
-    let _a: Realized<u32> = h.mount(markdown("# Hi", MdTheme::light()).bind(ra.clone()).into_element());
-    let _b: Realized<u32> = h.mount(markdown("# Hi", MdTheme::light()).bind(rb.clone()).into_element());
+    let _a: Realized<u32> = h.mount(markdown("# Hi").bind(ra.clone()).into_element());
+    let _b: Realized<u32> = h.mount(markdown("# Hi").bind(rb.clone()).into_element());
 
     let ha = ra.with(|handle| handle.clone()).expect("a mounted");
     let hb = rb.with(|handle| handle.clone()).expect("b mounted");
@@ -205,7 +216,7 @@ fn markdown_handles_compare_by_mounted_node_identity() {
 #[test]
 fn defer_registers_eagerly_off_web() {
     let h = Harness::with_registry(|r| markdown::defer(r));
-    let _realized: Realized<_> = h.mount(markdown("# Heading\n\nBody **bold**", MdTheme::light()).into_element());
+    let _realized: Realized<_> = h.mount(markdown("# Heading\n\nBody **bold**").into_element());
     let log = h.ops().join("\n");
     assert!(
         log.contains("element \"div\""),
@@ -230,7 +241,7 @@ fn register_from_chunk_is_inert_off_web() {
 
     let h = Harness::with_registry(|r| markdown::register(r));
     let _realized: Realized<_> =
-        h.mount(markdown("plain", MdTheme::light()).into_element());
+        h.mount(markdown("plain").into_element());
     assert!(
         h.ops().join("\n").contains("element \"div\""),
         "realize after the inert stub is unaffected: {}",
@@ -273,7 +284,7 @@ fn regression_code_block_long_line_scrolls_not_overflows() {
     });
     let long_line = "x".repeat(400);
     let source = format!("```\n{long_line}\n```");
-    let _realized: Realized<u32> = h.mount(markdown(&source, MdTheme::light()).into_element());
+    let _realized: Realized<u32> = h.mount(markdown(&source).into_element());
 
     let root = 0;
     let blocks = h.children_of(root);
@@ -323,12 +334,7 @@ fn regression_code_block_long_line_scrolls_not_overflows() {
 fn regression_inline_code_and_links_stay_in_one_paragraph_node() {
     use runtime_shared::{FontFamily, RunUnderline};
     let h = harness();
-    let theme = MdTheme::light();
-    let element = markdown(
-        "In `mod.rs`: a [link](https://x.dev), **b**, *i*, ~~s~~ end",
-        theme.clone(),
-    )
-    .into_element();
+    let element = markdown("In `mod.rs`: a [link](https://x.dev), **b**, *i*, ~~s~~ end").into_element();
     let _realized: Realized<u32> = h.mount(element);
 
     let log = h.ops();
@@ -345,18 +351,17 @@ fn regression_inline_code_and_links_stay_in_one_paragraph_node() {
     assert!(runs[0].style.is_none(), "plain text takes the block's style");
     let code = runs[1].style.as_ref().expect("code is styled");
     assert!(matches!(code.font_family, Some(FontFamily::System(_))));
-    assert_eq!(code.background, Some(Tokenized::Literal(runtime_shared::Color(theme.code_bg.clone()))));
-    assert_eq!(code.color, Some(Tokenized::Literal(runtime_shared::Color(theme.code_fg.clone()))));
+    assert_eq!(code.background.as_ref().and_then(|c| c.name()), Some("color-surface-alt"));
     let link = runs[3].style.as_ref().expect("link is styled");
-    assert_eq!(link.color, Some(Tokenized::Literal(runtime_shared::Color(theme.link.clone()))));
+    assert_eq!(link.color.as_ref().and_then(|c| c.name()), Some("intent-primary-solid-bg"));
     assert_eq!(link.underline, Some(RunUnderline::solid()));
     assert_eq!(runs[5].style.as_ref().and_then(|s| s.font_weight), Some(FontWeight::Bold));
     assert_eq!(runs[7].style.as_ref().and_then(|s| s.font_style), Some(FontStyle::Italic));
     assert!(runs[9].style.as_ref().is_some_and(|s| s.strikes()));
 }
 
-/// REGRESSION (#2833, ade's chat on iOS): body text ignored
-/// `MdTheme.base_size` on iOS and Android. The size sat only on the root
+/// REGRESSION (#2833, ade's chat on iOS): body text ignored the
+/// document's base size on iOS and Android. The size sat only on the root
 /// `<div>` and the headings, and native nodes don't inherit text style
 /// from their parents (only CSS cascades), so paragraph, list, quote and
 /// code text fell back to the platform default (~17pt on iOS) under a
@@ -364,17 +369,19 @@ fn regression_inline_code_and_links_stay_in_one_paragraph_node() {
 ///
 /// Every text node the handler creates must carry its own size, color
 /// and, for code, its face: a parent's style reaches nothing on native.
+/// The root's size here is an instance override; code keeps the code
+/// block slot's own (token) size.
 #[test]
 fn regression_every_text_node_carries_the_theme_size_natively() {
     let h = harness();
     // Record the facets per node: size, color, family, italic.
     h.set_style_line(|n, s| {
         let mut line = format!("style n{n}");
-        if let Some(Tokenized::Literal(Length::Px(px))) = &s.font_size {
-            line.push_str(&format!(" size={px}"));
+        if let Some(size) = &s.font_size {
+            line.push_str(&format!(" size={}", length(size)));
         }
-        if let Some(Tokenized::Literal(c)) = &s.color {
-            line.push_str(&format!(" color={}", c.0));
+        if let Some(c) = &s.color {
+            line.push_str(&format!(" color={}", color(c)));
         }
         if s.font_family.is_some() {
             line.push_str(" mono");
@@ -384,9 +391,9 @@ fn regression_every_text_node_carries_the_theme_size_natively() {
         }
         line
     });
-    let theme = MdTheme { base_size: 13.0, ..MdTheme::light() };
+    let root = StyleRules { font_size: Some(Tokenized::Literal(Length::Px(13.0))), ..StyleRules::default() };
     let source = "Body text.\n\n1. first\n2. second\n\n- bullet\n\n> quoted\n\n```\nlet x = 1;\n```\n";
-    let element = markdown(source, theme.clone()).into_element();
+    let element = markdown(source).styles(MarkdownSlotStyles::default().root(root)).into_element();
     let _realized: Realized<u32> = h.mount(element);
     let ops = h.ops();
 
@@ -413,7 +420,7 @@ fn regression_every_text_node_carries_the_theme_size_natively() {
     for (n, kind) in &text_nodes {
         let style = style_of(n);
         let code = kind.contains("let x = 1;");
-        let want = if code { "size=11.7" } else { "size=13 " };
+        let want = if code { "size=@typography-body-sm-size " } else { "size=13 " };
         assert!(
             format!("{style} ").contains(want),
             "{kind} must carry its own size ({want}), got `{style}`:\n{}",
@@ -448,7 +455,7 @@ fn link_node(h: &Harness) -> u32 {
 #[test]
 fn regression_markdown_link_carries_its_target_and_opens_by_default() {
     let h = harness();
-    let element = markdown("see [the docs](https://example.com/docs) now", MdTheme::light()).into_element();
+    let element = markdown("see [the docs](https://example.com/docs) now").into_element();
     let _realized: Realized<u32> = h.mount(element);
 
     let node = link_node(&h);
@@ -508,7 +515,7 @@ fn markdown_on_link_handles_or_passes_on() {
 #[test]
 fn markdown_block_without_links_gets_no_link_handler() {
     let h = harness();
-    let _realized: Realized<u32> = h.mount(markdown("plain **words**", MdTheme::light()).into_element());
+    let _realized: Realized<u32> = h.mount(markdown("plain **words**").into_element());
     assert!(h.shared.text_link_handlers.borrow().is_empty());
 }
 
@@ -528,7 +535,7 @@ fn regression_table_mounts_one_grid_with_a_text_node_per_cell() {
         });
     }
     let source = "| Kind | Opened by |\n|---|--:|\n| `ask` | The agent calls **ade** |\n| said | ade |";
-    let _realized: Realized<u32> = h.mount(markdown(source, MdTheme::light()).into_element());
+    let _realized: Realized<u32> = h.mount(markdown(source).into_element());
 
     let roots = h.live_roots();
     let grid = h.children_of(roots[0])[0];
@@ -584,13 +591,17 @@ fn regression_list_marker_is_spaced_by_the_row_gap() {
             format!("style n{n}")
         });
     }
-    let _realized: Realized<u32> = h.mount(markdown("- one", MdTheme::light()).into_element());
+    let _realized: Realized<u32> = h.mount(markdown("- one").into_element());
     let list = h.children_of(h.live_roots()[0])[0];
     let row = h.children_of(list)[0];
     let marker = h.children_of(row)[0];
     assert_eq!(h.kind_of(marker), Some("text \"•\"".to_string()), "no trailing spaces in the marker");
     let row_gap = styles.borrow().iter().rev().find(|(n, _)| *n == row).and_then(|(_, s)| s.gap.clone());
-    assert_eq!(row_gap, Some(Tokenized::Literal(Length::Px(8.0))), "half the 16px base size");
+    assert_eq!(
+        row_gap.as_ref().and_then(|g| g.name()),
+        Some("spacing-sm"),
+        "the list_item slot's gap spaces the marker"
+    );
 }
 
 /// REGRESSION: a thematic break drew as a dot on web. A browser's `hr` has
@@ -607,7 +618,7 @@ fn regression_rule_has_no_auto_side_margins() {
             format!("style n{n}")
         });
     }
-    let _realized: Realized<u32> = h.mount(markdown("a\n\n---", MdTheme::light()).into_element());
+    let _realized: Realized<u32> = h.mount(markdown("a\n\n---").into_element());
     let rule = h.children_of(h.live_roots()[0])[1];
     assert_eq!(h.kind_of(rule), Some("element \"hr\"".to_string()));
     let styles = styles.borrow();

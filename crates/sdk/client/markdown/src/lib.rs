@@ -1,59 +1,52 @@
 //! `markdown` — a CommonMark/GFM document primitive rendered as
 //! semantic DOM through one caps-generic scene handler.
 //!
-//! ## Why a resolved document, not a primitive tree
+//! ## Why a parsed document, not a primitive tree
 //!
 //! A markdown document is a deep tree: blocks (headings, paragraphs,
 //! lists, quotes, code) containing inline runs (bold, italic, code,
 //! links). Lowering that tree to framework primitives would emit one
 //! styled `text`/`view` node *per inline run* — the exact per-token
 //! explosion the `codeblock` SDK was carved out to avoid (a measured
-//! 100–300× more backend ops per render). Instead the SDK parses and
-//! resolves the document author-side and hands ONE payload to the scene
-//! registry, whose handler builds the host DOM directly.
+//! 100–300× more backend ops per render). Instead the SDK parses the
+//! document author-side and hands ONE payload to the scene registry,
+//! whose handler builds the host DOM directly.
 //!
 //! ## What each host renders
 //!
 //! [`register`] installs ONE caps-generic handler (`StyleServices +
-//! TextOps + ScrollOps`), so **every caps-complete host mounts the
-//! identical semantic DOM** (`<h1>`, `<p>`, `<pre>`, `<blockquote>`,
-//! `<hr>`, list rows, a table's grid of cells) with per-run inline
-//! styling — web and SSR alike.
+//! TextOps + ScrollOps + IntrospectionOps`), so **every caps-complete host
+//! mounts the identical semantic DOM** (`<h1>`, `<p>`, `<pre>`,
+//! `<blockquote>`, `<hr>`, list rows, a table's grid of cells) with
+//! per-run inline styling — web, SSR, native and GPU alike.
 //! A code block's `<pre>` sits in a horizontal `scroll_view`, so a long
 //! line scrolls inside the block rather than widening it past its
 //! parent.
 //!
-//! There is no dedicated native single-node renderer (an iOS `UILabel` +
-//! `NSAttributedString`, an Android `TextView` +
-//! `SpannableStringBuilder`). Native hosts realize the same semantic
-//! element tree through their own caps impls; a single-node native
-//! handler would be a separate `Registry<IosBackend>` /
-//! `Registry<AndroidBackend>` registration, and is not implemented.
+//! ## Styling
 //!
-//! ## Styling + theming
-//!
-//! Parsing and theme *resolution* happen author-side, inside the
-//! [`Markdown`] tag's reactive region, producing a fully-resolved,
-//! serializable [`MarkdownDoc`] (blocks + a concrete [`MdTheme`]). The
-//! [`MdTheme`] is the SDK's complete styling surface — a color/size per
-//! element type. Because the props are [`Reactive`], a theme toggle
-//! re-resolves the doc → the node is rebuilt with the new colors. See
-//! the `markdown-demo` example for a light/dark toggle.
+//! Every element is a slot of [`MarkdownStyles`], declared with
+//! `component_styles!` in the idea theme's tokens, so markdown follows the
+//! app's theme (and its light/dark switch) with no code. Restyle a slot for
+//! the whole app at boot with `MarkdownStyles::restyle(|s| …)`, or for one
+//! instance with [`MarkdownProps::styles`]. [`MarkdownProps::line_height`]
+//! sets the line height as a multiple of each element's font size. The
+//! `styles` module says how a slot reaches block and text nodes.
 //!
 //! ## Usage
 //!
 //! ```ignore
-//! use markdown::{Markdown, MdTheme};
+//! use markdown::{Markdown, MarkdownSlotStyles};
 //!
 //! // At app bootstrap: the boot entry's `register` argument IS the
 //! // registration seam.
 //! backend_web::newcore::start_in("#app", markdown::register, app);
 //!
 //! // In a component tree:
-//! ui! { Markdown(source = "# Hello\n\nWorld **bold**".to_string()) }
+//! ui! { Markdown(source = "# Hello\n\nWorld **bold**".to_string(), line_height = Some(1.5)) }
 //!
-//! // Or the low-level builder (matches `code_block`):
-//! markdown::markdown("# Hi", MdTheme::dark()).with_style(my_panel_style())
+//! // Or the low-level builder:
+//! markdown::markdown("# Hi").styles(MarkdownSlotStyles::default().root(my_root_rules()))
 //! ```
 //!
 //! An UNREGISTERED payload panics at realize (the scene contract), so a
@@ -62,27 +55,30 @@
 
 mod ir;
 mod parse;
+mod styles;
 
-// The resolved IR + parser are pure data (serde, no core types).
-pub use ir::{MarkdownDoc, MdAlign, MdBlock, MdListItem, MdRun, MdTheme};
+// The parsed IR is pure data (serde, no core types).
+pub use ir::{MarkdownDoc, MdAlign, MdBlock, MdListItem, MdRun};
+pub use styles::{MarkdownLevel, MarkdownRestyle, MarkdownSlotStyles, MarkdownStyles};
 
 use std::any::Any;
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use runtime_shared::accessibility::{AccessibilityProps, Role};
-use runtime_shared::{
-    AlignItems, AlignSelf, Color, DisplayKind, FlexDirection, FontFamily, FontStyle, FontWeight, Length, Ref,
-    RunUnderline, ScrollAxis, StyleRules, TextAlign, TextRun, TextRunStyle, Tokenized, TrackSize,
-};
 use runtime_shared::styled_text::{has_links, LinkHandler};
 pub use runtime_shared::LinkAction;
+use runtime_shared::{
+    AlignItems, AlignSelf, DisplayKind, FlexDirection, Length, Ref, ScrollAxis, StyleRules, TextAlign, TextRun,
+    TextRunStyle, Tokenized, TrackSize,
+};
 use runtime_scene::{item, Element, Host, MountCx, Registry};
 use runtime_vocabulary::caps::{IntrospectionOps, ScrollOps, TextOps};
-use runtime_vocabulary::glue::{switch, BuildElement, IntoElement, Reactive};
+use runtime_vocabulary::glue::{effect, switch, BuildElement, IntoElement, Reactive};
 use runtime_vocabulary::robot_ext::ExtensionElement;
-use runtime_vocabulary::style_attach::{attach_style, IntoStyleProp, StyleProp, StyleServices};
+use runtime_vocabulary::style_attach::StyleServices;
 
+use styles::{overlay, track_rule_tokens, track_run_tokens, InlineLooks, Look, Part, SharedStyles, Slot};
 
 // ============================================================================
 // Public API surface
@@ -121,16 +117,20 @@ impl MarkdownHandle {
 }
 
 /// Props for the [`Markdown`] component.
-///
-/// Both props are [`Reactive`], so passing a live `Signal`/`rx!` (for
-/// either the source text or the theme) makes the rendered document
-/// update — the node is rebuilt on change.
 pub struct MarkdownProps {
-    /// The CommonMark/GFM source to render. Static or reactive.
+    /// The CommonMark/GFM source to render. Static or reactive: a live
+    /// `Signal`/`rx!` rebuilds the document when it changes.
     pub source: Reactive<String>,
-    /// Per-element-type resolved styling. Default is [`MdTheme::light`];
-    /// pass a reactive theme to follow an app theme toggle.
-    pub theme: Reactive<MdTheme>,
+    /// This instance's per-slot overrides, layered over the
+    /// [`MarkdownStyles`] slots (any field set wins). The root is
+    /// `styles.root`.
+    pub styles: MarkdownSlotStyles,
+    /// Line height as a multiple of each element's font size (`1.5`).
+    /// `StyleRules::line_height` is absolute px, so markdown multiplies
+    /// per element: a heading and a paragraph each get their own. A slot
+    /// that sets its own `line_height` keeps it. `None`, the default,
+    /// leaves the host's normal line height.
+    pub line_height: Option<f32>,
     /// Handle a link (`[x](url)`, an autolink) yourself: called with the
     /// link's target when the reader activates it. Return
     /// [`LinkAction::Handled`] to stop there, or [`LinkAction::Open`] to
@@ -143,7 +143,8 @@ impl Default for MarkdownProps {
     fn default() -> Self {
         Self {
             source: Reactive::Static(String::new()),
-            theme: Reactive::Static(MdTheme::light()),
+            styles: MarkdownSlotStyles::default(),
+            line_height: None,
             on_link: None,
         }
     }
@@ -156,74 +157,78 @@ impl Default for MarkdownProps {
 pub type Markdown = MarkdownProps;
 
 impl BuildElement for MarkdownProps {
-    /// A reactive region keyed on the `(source, theme)` tuple. `switch`
-    /// re-runs the branch only when the tuple's `PartialEq` value
-    /// actually differs (dedupe-on-equal-scrutinee), so static props
-    /// build exactly once.
+    /// A reactive region keyed on the source. `switch` re-runs the branch
+    /// only when the source actually differs (dedupe-on-equal-scrutinee),
+    /// so a static source builds exactly once. Styles need no rebuild: a
+    /// theme switch re-applies them in place.
     fn build(self) -> Element {
-        let source = self.source;
-        let theme = self.theme;
-        let on_link = self.on_link;
-        // idealyst-lint-disable-next-line prefer-ui-control-flow -- keyed rebuild of one shape: the rendered document per (source, theme)
+        let MarkdownProps { source, styles, line_height, on_link } = self;
+        // idealyst-lint-disable-next-line prefer-ui-control-flow -- keyed rebuild of one shape: the rendered document per source
         switch(
-            move || (source.get(), theme.get()),
-            move |key| {
-                let (src, th) = key;
-                let md = markdown(src.clone(), th.clone());
-                match &on_link {
-                    Some(handler) => md.on_link(handler.clone()).into_element(),
-                    None => md.into_element(),
+            move || source.get(),
+            move |src| {
+                let mut md = markdown(src.clone()).styles(styles.clone());
+                if let Some(multiple) = line_height {
+                    md = md.line_height(multiple);
                 }
+                if let Some(handler) = &on_link {
+                    md = md.on_link(handler.clone());
+                }
+                md.into_element()
             },
         )
     }
 }
 
 // ============================================================================
-// Payload + builder — the `.with_style(…)` / `.bind(…)` chain then
-// element coercion.
+// Payload + builder
 // ============================================================================
 
-/// Scene payload for the markdown item. Single-take slots (the
-/// vocabulary `PrimCell` discipline, inlined): the scene hands the
-/// handler a shared `&Rc<Self>`, but the style/ref-fill must move at
-/// mount.
+/// Scene payload for the markdown item. The ref-fill is a single-take
+/// slot (the vocabulary `PrimCell` discipline, inlined): the scene hands
+/// the handler a shared `&Rc<Self>`, but the fill must move at mount.
 struct MarkdownPrim {
     doc: MarkdownDoc,
+    styles: SharedStyles,
+    line_height: Option<f32>,
     on_link: Option<LinkHandler>,
-    style: RefCell<Option<StyleProp>>,
     ref_fill: RefCell<Option<Box<dyn FnOnce(Rc<dyn Any>)>>>,
 }
 
 /// Author-side builder returned by [`markdown`].
 pub struct MarkdownBound {
     doc: MarkdownDoc,
+    styles: MarkdownSlotStyles,
+    line_height: Option<f32>,
     on_link: Option<LinkHandler>,
-    style: Option<StyleProp>,
     ref_fill: Option<Box<dyn FnOnce(Rc<dyn Any>)>>,
 }
 
-/// Low-level builder: construct a markdown scene item from a source
-/// string + resolved theme. Mirrors `codeblock::code_block` —
-/// `.with_style(...)` lands on the outer node (the semantic-DOM
-/// container `<div>`).
+/// Low-level builder: a markdown scene item from a source string.
 ///
-/// Prefer the [`Markdown`] tag for reactive source/theme; this is the
-/// escape hatch for one-shot rendering or custom plumbing.
-pub fn markdown(source: impl Into<String>, theme: MdTheme) -> MarkdownBound {
-    let doc = crate::parse::parse(&source.into(), theme);
+/// Prefer the [`Markdown`] tag for a reactive source; this is the escape
+/// hatch for one-shot rendering or custom plumbing.
+pub fn markdown(source: impl Into<String>) -> MarkdownBound {
     MarkdownBound {
-        doc,
+        doc: crate::parse::parse(&source.into()),
+        styles: MarkdownSlotStyles::default(),
+        line_height: None,
         on_link: None,
-        style: None,
         ref_fill: None,
     }
 }
 
 impl MarkdownBound {
-    /// Attach the author style — lands on the outer node.
-    pub fn with_style(mut self, style: impl IntoStyleProp) -> Self {
-        self.style = Some(style.into_style_prop());
+    /// This instance's slot overrides — see [`MarkdownProps::styles`].
+    pub fn styles(mut self, styles: MarkdownSlotStyles) -> Self {
+        self.styles = styles;
+        self
+    }
+
+    /// Line height as a multiple of each element's font size — see
+    /// [`MarkdownProps::line_height`].
+    pub fn line_height(mut self, multiple: f32) -> Self {
+        self.line_height = Some(multiple);
         self
     }
 
@@ -250,8 +255,9 @@ impl IntoElement for MarkdownBound {
         item(
             MarkdownPrim {
                 doc: self.doc,
+                styles: Rc::new(self.styles),
+                line_height: self.line_height,
                 on_link: self.on_link,
-                style: RefCell::new(self.style),
                 ref_fill: RefCell::new(self.ref_fill),
             },
             Vec::new(),
@@ -267,28 +273,15 @@ impl From<MarkdownBound> for Element {
 }
 
 // ============================================================================
-// Handler + registration seam — the semantic-DOM builder, over the caps
-// traits.
+// Handler + registration seam
 // ============================================================================
-
-/// Vertical gap between blocks (px).
-const BLOCK_GAP: f32 = 12.0;
-/// Indent per list nesting level (px).
-const LIST_INDENT: f32 = 20.0;
-/// A code block's text size, relative to the theme's base size.
-const CODE_SCALE: f32 = 0.9;
-/// The space between a list marker and its item, relative to the base size.
-const MARKER_GAP: f32 = 0.5;
-/// A table cell's padding: above and below its text, and beside it (px).
-const CELL_PAD_Y: f32 = 6.0;
-const CELL_PAD_X: f32 = 10.0;
 
 /// Register the markdown payload handler on a scene registry. Pass this
 /// as the boot registration seam (the `register` argument of
 /// `backend_web::newcore::start_in` / `backend_ssr::newcore::
 /// render_path_with`) — ONE generic registration for every
-/// caps-complete host, because the ported handler needs nothing beyond
-/// the caps traits (semantic DOM, no `web_sys`).
+/// caps-complete host, because the handler needs nothing beyond the caps
+/// traits (semantic DOM, no `web_sys`).
 pub fn register<H>(registry: &mut Registry<H>)
 where
     H: StyleServices + TextOps + ScrollOps + IntrospectionOps + 'static,
@@ -339,51 +332,56 @@ where
     }
 }
 
-/// Mount handler: outer `<div>` column with the theme's base
-/// color/size, one semantic element per block, per-run styled text
-/// children, then the author style attached to the outer node (style
-/// AFTER the DOM builds) and the ref filled. No `release_external`
-/// teardown — the root comes from `create_element`, not
-/// `create_external`, so teardown is the ordinary node removal (the
-/// codeblock posture for the caps-generic class).
-fn mount_markdown<H>(
-    cx: &mut MountCx<'_, H>,
-    prim: &Rc<MarkdownPrim>,
-    _children: Vec<Element>,
-) -> H::Node
+/// What the build pass collects for the document's style effect.
+struct Build<'a, H: Host> {
+    backend: &'a Rc<RefCell<H>>,
+    a11y: AccessibilityProps,
+    on_link: &'a Option<LinkHandler>,
+    inline: InlineLooks,
+    /// Every styled node and its look, in creation order.
+    looks: Vec<(H::Node, Look)>,
+    /// Every styled-text node with styled runs, re-realized on a theme
+    /// switch.
+    texts: Vec<(H::Node, Vec<TextRun>)>,
+}
+
+/// Mount handler: the outer `<div>` column, one semantic element per
+/// block with ONE styled-text child per text, then one effect that styles
+/// every node from its slot, then the ref filled. No `release_external`
+/// teardown — the root comes from `create_element`, so teardown is the
+/// ordinary node removal (the codeblock posture for the caps-generic
+/// class).
+fn mount_markdown<H>(cx: &mut MountCx<'_, H>, prim: &Rc<MarkdownPrim>, _children: Vec<Element>) -> H::Node
 where
-    H: StyleServices + TextOps + ScrollOps + IntrospectionOps,
+    H: StyleServices + TextOps + ScrollOps + IntrospectionOps + 'static,
 {
     let backend = cx.backend().clone();
-    let a11y = AccessibilityProps::default();
-    let doc = &prim.doc;
-    let theme = &doc.theme;
+    let mut b = Build {
+        backend: &backend,
+        a11y: AccessibilityProps::default(),
+        on_link: &prim.on_link,
+        inline: InlineLooks::resolve(&prim.styles),
+        looks: Vec::new(),
+        texts: Vec::new(),
+    };
 
     let root = backend.borrow_mut().create_element("div");
     // Robot registration: the document, each block by its role, each text
     // node by its words and each link, so `find_element` reaches them and
     // `click` opens a link. Every guard below drops innermost first.
     let _robot = ExtensionElement::view().register(&backend, &root);
-    let mut rs = StyleRules::default();
-    rs.flex_direction = Some(FlexDirection::Column);
-    rs.gap = Some(Tokenized::Literal(Length::Px(BLOCK_GAP)));
-    rs.color = Some(Tokenized::Literal(Color(theme.text.clone())));
-    rs.font_size = Some(Tokenized::Literal(Length::Px(theme.base_size)));
-    // NB: `line_height` here is absolute px in this framework, not a
-    // unitless multiplier — leave it unset so each element gets the
-    // browser's proportional `normal` line height (a fixed px value
-    // would collapse multi-size text: too tight for headings).
-    backend.borrow_mut().apply_style(&root, &Rc::new(rs));
+    let column = StyleRules { flex_direction: Some(FlexDirection::Column), ..StyleRules::default() };
+    b.looks.push((root.clone(), Look::new(column, vec![(Slot::Root, Part::Whole)])));
 
     let mut root = root;
-    for block in &doc.blocks {
-        let node = build_block(&backend, block, theme, &a11y, &prim.on_link);
+    for block in &prim.doc.blocks {
+        let node = build_block(&mut b, block);
         backend.borrow_mut().insert(&mut root, node);
     }
 
-    if let Some(style) = prim.style.borrow_mut().take() {
-        attach_style(&backend, &root, style);
-    }
+    let Build { looks, texts, .. } = b;
+    apply_styles(&backend, prim.styles.clone(), prim.line_height, looks, texts);
+
     if let Some(fill) = prim.ref_fill.borrow_mut().take() {
         let any_node: Rc<dyn Any> = Rc::new(root.clone());
         fill(any_node);
@@ -391,42 +389,64 @@ where
     root
 }
 
-fn build_block<H>(
+/// Style every node from its look, from ONE effect for the document. Its
+/// first run is the mount's styling. It reads the tokens it applies (a
+/// token read inside a world effect subscribes it to the theme's
+/// version), so a theme switch re-runs it: every look is re-applied and
+/// every styled run re-realized, and the backend resolves the new token
+/// values on every host. One effect, not one per node: a chat holds many
+/// documents of many nodes.
+fn apply_styles<H>(
     backend: &Rc<RefCell<H>>,
-    block: &MdBlock,
-    theme: &MdTheme,
-    a11y: &AccessibilityProps,
-    on_link: &Option<LinkHandler>,
-) -> H::Node
+    styles: SharedStyles,
+    line_height: Option<f32>,
+    looks: Vec<(H::Node, Look)>,
+    texts: Vec<(H::Node, Vec<TextRun>)>,
+) where
+    H: StyleServices + TextOps + 'static,
+{
+    let backend = backend.clone();
+    let mut first = true;
+    let _styling = effect(move || {
+        for (node, look) in &looks {
+            let rules = Rc::new(look.rules(&styles, line_height));
+            track_rule_tokens(&rules);
+            backend.borrow_mut().apply_style(node, &rules);
+        }
+        for (node, runs) in &texts {
+            for run in runs {
+                if let Some(style) = &run.style {
+                    track_run_tokens(style);
+                }
+            }
+            // The runs were realized at create; only a later run changes them.
+            if !first {
+                backend.borrow_mut().update_styled_text(node, runs);
+            }
+        }
+        first = false;
+    });
+}
+
+fn build_block<H>(b: &mut Build<'_, H>, block: &MdBlock) -> H::Node
 where
     H: StyleServices + TextOps + ScrollOps + IntrospectionOps,
 {
+    let backend = b.backend;
     match block {
         MdBlock::Heading { level, runs } => {
-            let tag = format!("h{}", level.clamp(&1, &6));
-            let node = backend.borrow_mut().create_element(&tag);
+            let level = (*level).clamp(1, 6);
+            let node = backend.borrow_mut().create_element(&format!("h{level}"));
             let _robot = ExtensionElement::view().role(Role::Header).register(backend, &node);
-            let mut rs = StyleRules::default();
-            rs.color = Some(Tokenized::Literal(Color(theme.heading.clone())));
-            rs.font_size = Some(Tokenized::Literal(Length::Px(theme.heading_size(*level))));
-            rs.font_weight = Some(FontWeight::Bold);
-            // Zero the UA heading margins; the column `gap` owns spacing.
-            zero_margins(&mut rs);
-            backend.borrow_mut().apply_style(&node, &Rc::new(rs));
-            let look = TextLook {
-                bold: true,
-                ..TextLook::new(&theme.heading, theme.heading_size(*level))
-            };
-            append_runs(backend, &node, runs, theme, &look, a11y, on_link);
+            b.looks.push((node.clone(), Look::new(no_margins(), vec![(Slot::Heading(level), Part::Whole)])));
+            append_runs(b, &node, runs, &[Slot::Root, Slot::Heading(level)], StyleRules::default());
             node
         }
         MdBlock::Paragraph { runs } => {
             let node = backend.borrow_mut().create_element("p");
             let _robot = ExtensionElement::view().role(Role::Text).register(backend, &node);
-            let mut rs = StyleRules::default();
-            zero_margins(&mut rs);
-            backend.borrow_mut().apply_style(&node, &Rc::new(rs));
-            append_runs(backend, &node, runs, theme, &TextLook::new(&theme.text, theme.base_size), a11y, on_link);
+            b.looks.push((node.clone(), Look::new(no_margins(), vec![(Slot::Paragraph, Part::Whole)])));
+            append_runs(b, &node, runs, &[Slot::Root, Slot::Paragraph], StyleRules::default());
             node
         }
         MdBlock::CodeBlock { text } => {
@@ -443,37 +463,23 @@ where
             // its own clipping rounds); the `<pre>` carries the padding,
             // so the padding scrolls WITH the text and a scrolled line
             // reaches the panel's edge, like the `codeblock` SDK.
-            let scroller =
-                backend
-                    .borrow_mut()
-                    .create_scroll_view(ScrollAxis::Horizontal, None, a11y);
+            let scroller = backend.borrow_mut().create_scroll_view(ScrollAxis::Horizontal, None, &b.a11y);
             let _robot = ExtensionElement::view().role(Role::Group).register(backend, &scroller);
-            let mut panel = StyleRules::default();
-            panel.background = Some(Tokenized::Literal(Color(theme.code_bg.clone())));
-            panel.border_top_left_radius = Some(Tokenized::Literal(Length::Px(6.0)));
-            panel.border_top_right_radius = Some(Tokenized::Literal(Length::Px(6.0)));
-            panel.border_bottom_left_radius = Some(Tokenized::Literal(Length::Px(6.0)));
-            panel.border_bottom_right_radius = Some(Tokenized::Literal(Length::Px(6.0)));
-            backend.borrow_mut().apply_style(&scroller, &Rc::new(panel));
+            b.looks.push((scroller.clone(), Look::new(StyleRules::default(), vec![(Slot::CodeBlock, Part::NoPadding)])));
 
-            let pre = backend.borrow_mut().create_element("pre");
-            let mut rs = StyleRules::default();
-            rs.color = Some(Tokenized::Literal(Color(theme.code_fg.clone())));
-            rs.font_family = Some(mono_family(theme));
-            rs.font_size = Some(Tokenized::Literal(Length::Px(theme.base_size * CODE_SCALE)));
-            pad_all(&mut rs, 12.0);
+            let mut pre = backend.borrow_mut().create_element("pre");
             // Short code still fills the panel's width.
-            rs.min_width = Some(Tokenized::Literal(Length::Percent(100.0)));
-            zero_margins(&mut rs);
-            backend.borrow_mut().apply_style(&pre, &Rc::new(rs));
-            let mut pre = pre;
-            let txt = backend.borrow_mut().create_text(text, a11y);
+            let pre_rules = StyleRules { min_width: Some(Tokenized::Literal(Length::Percent(100.0))), ..no_margins() };
+            b.looks.push((
+                pre.clone(),
+                Look::new(pre_rules, vec![(Slot::Root, Part::Text), (Slot::CodeBlock, Part::PaddingAndText)]),
+            ));
+            let txt = backend.borrow_mut().create_text(text, &b.a11y);
             drop(ExtensionElement::text(text.clone()).register(backend, &txt));
-            let look = TextLook {
-                family: Some(mono_family(theme)),
-                ..TextLook::new(&theme.code_fg, theme.base_size * CODE_SCALE)
-            };
-            backend.borrow_mut().apply_style(&txt, &Rc::new(look.rules()));
+            b.looks.push((
+                txt.clone(),
+                Look::new(StyleRules::default(), vec![(Slot::Root, Part::Text), (Slot::CodeBlock, Part::Text)]),
+            ));
             backend.borrow_mut().insert(&mut pre, txt);
             let mut scroller = scroller;
             backend.borrow_mut().insert(&mut scroller, pre);
@@ -482,56 +488,43 @@ where
         MdBlock::Quote { runs } => {
             let node = backend.borrow_mut().create_element("blockquote");
             let _robot = ExtensionElement::view().role(Role::Group).register(backend, &node);
-            let mut rs = StyleRules::default();
-            rs.color = Some(Tokenized::Literal(Color(theme.quote_fg.clone())));
-            rs.font_style = Some(FontStyle::Italic);
-            rs.border_left_width = Some(Tokenized::Literal(3.0));
-            rs.border_left_color = Some(Tokenized::Literal(Color(theme.muted.clone())));
-            rs.padding_left = Some(Tokenized::Literal(Length::Px(12.0)));
-            zero_margins(&mut rs);
-            backend.borrow_mut().apply_style(&node, &Rc::new(rs));
-            let look = TextLook {
-                italic: true,
-                ..TextLook::new(&theme.quote_fg, theme.base_size)
-            };
-            append_runs(backend, &node, runs, theme, &look, a11y, on_link);
+            b.looks.push((node.clone(), Look::new(no_margins(), vec![(Slot::Quote, Part::Whole)])));
+            append_runs(b, &node, runs, &[Slot::Root, Slot::Quote], StyleRules::default());
             node
         }
         MdBlock::List { ordered: _, items } => {
-            let root = backend.borrow_mut().create_element("div");
-            let _robot = ExtensionElement::view().role(Role::List).register(backend, &root);
-            let mut rs = StyleRules::default();
-            rs.flex_direction = Some(FlexDirection::Column);
-            rs.gap = Some(Tokenized::Literal(Length::Px(2.0)));
-            backend.borrow_mut().apply_style(&root, &Rc::new(rs));
-            let mut root = root;
+            let mut list = backend.borrow_mut().create_element("div");
+            let _robot = ExtensionElement::view().role(Role::List).register(backend, &list);
+            let column = StyleRules { flex_direction: Some(FlexDirection::Column), ..StyleRules::default() };
+            b.looks.push((list.clone(), Look::new(column, vec![(Slot::List, Part::Whole)])));
             for item in items {
-                let row = backend.borrow_mut().create_element("div");
+                let mut row = backend.borrow_mut().create_element("div");
                 let _robot_row = ExtensionElement::view().role(Role::ListItem).register(backend, &row);
-                let mut row_rs = StyleRules::default();
-                row_rs.flex_direction = Some(FlexDirection::Row);
-                row_rs.gap = Some(Tokenized::Literal(Length::Px(theme.base_size * MARKER_GAP)));
-                row_rs.margin_left =
-                    Some(Tokenized::Literal(Length::Px(item.depth as f32 * LIST_INDENT)));
-                backend.borrow_mut().apply_style(&row, &Rc::new(row_rs));
-                let mut row = row;
+                let flex_row = StyleRules { flex_direction: Some(FlexDirection::Row), ..StyleRules::default() };
+                let mut look = Look::new(flex_row, vec![(Slot::ListItem, Part::Whole)]);
+                look.indent_depth = Some(item.depth);
+                b.looks.push((row.clone(), look));
 
                 // The gap is the row's, not trailing spaces in the marker:
                 // HTML collapses those, and the marker touched its text.
-                let marker = backend.borrow_mut().create_text(&item.marker, a11y);
+                let marker = backend.borrow_mut().create_text(&item.marker, &b.a11y);
                 drop(ExtensionElement::text(item.marker.clone()).register(backend, &marker));
-                let m_rs = TextLook::new(&theme.muted, theme.base_size).rules();
-                backend.borrow_mut().apply_style(&marker, &Rc::new(m_rs));
+                b.looks.push((
+                    marker.clone(),
+                    Look::new(
+                        StyleRules::default(),
+                        vec![(Slot::Root, Part::Text), (Slot::ListItem, Part::Text), (Slot::ListMarker, Part::Text)],
+                    ),
+                ));
                 backend.borrow_mut().insert(&mut row, marker);
 
                 let content = backend.borrow_mut().create_element("div");
-                let look = TextLook::new(&theme.text, theme.base_size);
-                append_runs(backend, &content, &item.runs, theme, &look, a11y, on_link);
+                append_runs(b, &content, &item.runs, &[Slot::Root, Slot::ListItem], StyleRules::default());
                 backend.borrow_mut().insert(&mut row, content);
 
-                backend.borrow_mut().insert(&mut root, row);
+                backend.borrow_mut().insert(&mut list, row);
             }
-            root
+            list
         }
         MdBlock::Table { align, head, rows } => {
             // One grid, one item per cell in row-major order: the grid
@@ -539,43 +532,35 @@ where
             // `table` SDK's path), and each cell is its own text node, so
             // cells never run together. `Auto` tracks size to content and
             // wrap a cell's text once the table meets its parent's width.
-            let grid = backend.borrow_mut().create_element("div");
+            let mut grid = backend.borrow_mut().create_element("div");
             let _robot = ExtensionElement::view().role(Role::Table).register(backend, &grid);
-            let mut rs = StyleRules::default();
-            rs.display = Some(DisplayKind::Grid);
-            rs.grid_template_columns = Some(vec![TrackSize::Auto; align.len()]);
-            // As wide as its content, up to the column's width.
-            rs.align_self = Some(AlignSelf::FlexStart);
-            rs.max_width = Some(Tokenized::Literal(Length::Percent(100.0)));
-            backend.borrow_mut().apply_style(&grid, &Rc::new(rs));
-            let mut grid = grid;
+            let grid_rules = StyleRules {
+                display: Some(DisplayKind::Grid),
+                grid_template_columns: Some(vec![TrackSize::Auto; align.len()]),
+                // As wide as its content, up to the column's width.
+                align_self: Some(AlignSelf::FlexStart),
+                max_width: Some(Tokenized::Literal(Length::Percent(100.0))),
+                ..StyleRules::default()
+            };
+            b.looks.push((grid.clone(), Look::new(grid_rules, vec![(Slot::Table, Part::Whole)])));
             let rows = std::iter::once((true, head)).chain(rows.iter().map(|r| (false, r)));
             for (is_head, row) in rows {
                 for (cell_runs, col_align) in row.iter().zip(align) {
                     // `div`, not `th`/`td`: a browser's own `th` centering
                     // and bolding would make web differ from native.
                     let cell = backend.borrow_mut().create_element("div");
-                    let role = if is_head { Role::ColumnHeader } else { Role::Cell };
+                    let (role, slot) =
+                        if is_head { (Role::ColumnHeader, Slot::TableHeaderCell) } else { (Role::Cell, Slot::TableCell) };
                     let _robot_cell = ExtensionElement::view().role(role).register(backend, &cell);
-                    let mut cell_rs = StyleRules::default();
-                    cell_rs.padding_top = Some(Tokenized::Literal(Length::Px(CELL_PAD_Y)));
-                    cell_rs.padding_bottom = Some(Tokenized::Literal(Length::Px(CELL_PAD_Y)));
-                    cell_rs.padding_left = Some(Tokenized::Literal(Length::Px(CELL_PAD_X)));
-                    cell_rs.padding_right = Some(Tokenized::Literal(Length::Px(CELL_PAD_X)));
-                    cell_rs.border_bottom_width = Some(Tokenized::Literal(1.0));
-                    cell_rs.border_bottom_color =
-                        Some(Tokenized::Literal(Color(theme.muted.clone())));
                     // The text node is as wide as its words, so the cell
                     // places it (the column's alignment) and `text_align`
-                    // aligns its wrapped lines.
-                    cell_rs.align_items = cell_align(*col_align);
-                    backend.borrow_mut().apply_style(&cell, &Rc::new(cell_rs));
-                    let look = TextLook {
-                        bold: is_head,
-                        align: text_align(*col_align),
-                        ..TextLook::new(&theme.text, theme.base_size)
-                    };
-                    append_runs(backend, &cell, cell_runs, theme, &look, a11y, on_link);
+                    // aligns its wrapped lines. The column's alignment is
+                    // the document's, so it goes over the slot.
+                    let mut look = Look::new(StyleRules::default(), vec![(slot, Part::Whole)]);
+                    look.over.align_items = cell_align(*col_align);
+                    b.looks.push((cell.clone(), look));
+                    let over = StyleRules { text_align: text_align(*col_align), ..StyleRules::default() };
+                    append_runs(b, &cell, cell_runs, &[Slot::Root, slot], over);
                     backend.borrow_mut().insert(&mut grid, cell);
                 }
             }
@@ -584,61 +569,21 @@ where
         MdBlock::Rule => {
             let node = backend.borrow_mut().create_element("hr");
             drop(ExtensionElement::view().role(Role::Separator).register(backend, &node));
-            let mut rs = StyleRules::default();
-            rs.border_top_width = Some(Tokenized::Literal(1.0));
-            rs.border_top_color = Some(Tokenized::Literal(Color(theme.muted.clone())));
-            zero_margins(&mut rs);
             // A browser's `hr` has `auto` side margins, which centre it at
             // zero width in a flex column: a dot, not a rule.
-            rs.margin_left = Some(Tokenized::Literal(Length::Px(0.0)));
-            rs.margin_right = Some(Tokenized::Literal(Length::Px(0.0)));
-            backend.borrow_mut().apply_style(&node, &Rc::new(rs));
+            let rules = StyleRules {
+                margin_left: Some(Tokenized::Literal(Length::Px(0.0))),
+                margin_right: Some(Tokenized::Literal(Length::Px(0.0))),
+                ..no_margins()
+            };
+            b.looks.push((node.clone(), Look::new(rules, vec![(Slot::Rule, Part::Whole)])));
             node
         }
     }
 }
 
-/// The complete text style of one text node: its block's color, size,
-/// weight, slant and face.
-///
-/// Every text node carries all of it, because a native node does not
-/// inherit text style from its parent: only CSS cascades. A block element
-/// (`<p>`, `<h1>`, the root `<div>`) styled with a size leaves the text
-/// inside it at the platform default (~17pt on iOS) everywhere but web and
-/// SSR. The block nodes keep their own size as well, so a browser's line
-/// box (its strut) matches the text.
-struct TextLook<'a> {
-    color: &'a str,
-    size: f32,
-    bold: bool,
-    italic: bool,
-    family: Option<FontFamily>,
-    align: Option<TextAlign>,
-}
-
-impl<'a> TextLook<'a> {
-    fn new(color: &'a str, size: f32) -> Self {
-        Self { color, size, bold: false, italic: false, family: None, align: None }
-    }
-
-    fn rules(&self) -> StyleRules {
-        let mut rs = StyleRules::default();
-        rs.color = Some(Tokenized::Literal(Color(self.color.to_string())));
-        rs.font_size = Some(Tokenized::Literal(Length::Px(self.size)));
-        if self.bold {
-            rs.font_weight = Some(FontWeight::Bold);
-        }
-        if self.italic {
-            rs.font_style = Some(FontStyle::Italic);
-        }
-        rs.font_family = self.family.clone();
-        rs.text_align = self.align;
-        rs
-    }
-}
-
 /// Where a table cell places its text node: a column's alignment as the
-/// cell's cross-axis alignment; `None` keeps the leading edge.
+/// cell's cross-axis alignment; the leading edge otherwise.
 fn cell_align(align: MdAlign) -> Option<AlignItems> {
     match align {
         MdAlign::Center => Some(AlignItems::Center),
@@ -648,7 +593,7 @@ fn cell_align(align: MdAlign) -> Option<AlignItems> {
 }
 
 /// A table column's alignment as a text alignment; `None` keeps the
-/// host's natural alignment.
+/// slot's (or the host's natural) alignment.
 fn text_align(align: MdAlign) -> Option<TextAlign> {
     match align {
         MdAlign::Left => Some(TextAlign::Left),
@@ -658,37 +603,31 @@ fn text_align(align: MdAlign) -> Option<TextAlign> {
     }
 }
 
-/// Append a block's inline runs as ONE styled-text child.
+/// Append a block's inline runs as ONE styled-text child, styled from the
+/// text fields of `slots` (in order) with `over` on top.
 ///
 /// One node per block, not one per run: a paragraph wraps as a single
 /// unit only inside one text engine (the DOM's inline flow, Core Text,
 /// a `SpannableString`, cosmic-text). Sibling text nodes are separate
 /// layout boxes, which a flex column stacks one per line on every host
 /// without an inline formatting context, the GPU and native ones. The
-/// runs carry the inline deltas (code face and chip, link color and
-/// underline, bold, italic, strike) and each link's target, which the
-/// host renders as a real link that opens through the document's
-/// `on_link`; the node itself takes the block's whole [`TextLook`].
-fn append_runs<H>(
-    backend: &Rc<RefCell<H>>,
-    parent: &H::Node,
-    runs: &[MdRun],
-    theme: &MdTheme,
-    look: &TextLook<'_>,
-    a11y: &AccessibilityProps,
-    on_link: &Option<LinkHandler>,
-) where
+/// runs carry the inline slots (code, link, strong, emphasis,
+/// strikethrough) and each link's target, which the host renders as a
+/// real link that opens through the document's `on_link`.
+fn append_runs<H>(b: &mut Build<'_, H>, parent: &H::Node, runs: &[MdRun], slots: &[Slot], over: StyleRules)
+where
     H: StyleServices + TextOps + IntrospectionOps,
 {
-    let text_runs: Vec<TextRun> = runs.iter().map(|run| text_run(run, theme)).collect();
-    let node = backend.borrow_mut().create_styled_text(&text_runs, a11y);
+    let backend = b.backend;
+    let text_runs: Vec<TextRun> = runs.iter().map(|run| text_run(run, &b.inline)).collect();
+    let node = backend.borrow_mut().create_styled_text(&text_runs, &b.a11y);
     let plain: String = runs.iter().map(|run| run.text.as_str()).collect();
     let _robot = ExtensionElement::text(plain).register(backend, &node);
     if has_links(&text_runs) {
         // The app's handler first, then the platform default unless it
         // handled the link — the same callback the `text` handler gives
         // a styled node.
-        let on_link = on_link.clone();
+        let on_link = b.on_link.clone();
         let activate: Rc<dyn Fn(&str)> = Rc::new(move |target: &str| {
             runtime_shared::styled_text::activate_link(target, on_link.as_ref())
         });
@@ -703,7 +642,12 @@ fn append_runs<H>(
         }
         backend.borrow_mut().set_text_link_handler(&node, activate);
     }
-    backend.borrow_mut().apply_style(&node, &Rc::new(look.rules()));
+    let mut look = Look::new(StyleRules::default(), slots.iter().map(|s| (*s, Part::Text)).collect());
+    look.over = over;
+    b.looks.push((node.clone(), look));
+    if text_runs.iter().any(|r| r.style.is_some()) {
+        b.texts.push((node.clone(), text_runs));
+    }
     let mut parent = parent.clone();
     backend.borrow_mut().insert(&mut parent, node);
 }
@@ -715,40 +659,36 @@ fn link_spans(runs: &[MdRun]) -> Vec<(String, String)> {
     let mut spans: Vec<(String, String)> = Vec::new();
     let mut prev_linked = false;
     for run in runs {
-        match &run.link {
-            Some(target) => match spans.last_mut() {
+        if let Some(target) = &run.link {
+            match spans.last_mut() {
                 Some((label, t)) if prev_linked && t == target => label.push_str(&run.text),
                 _ => spans.push((run.text.clone(), target.clone())),
-            },
-            None => {}
+            }
         }
         prev_linked = run.link.is_some();
     }
     spans
 }
 
-/// One markdown run as a styled-text run: `None` style for plain text,
-/// so it takes its text node's own color, size and weight.
-fn text_run(run: &MdRun, theme: &MdTheme) -> TextRun {
+/// One markdown run as a styled-text run: its inline slots layered (code,
+/// then link, strong, emphasis, strikethrough), or a plain run, which
+/// takes its text node's own look.
+fn text_run(run: &MdRun, inline: &InlineLooks) -> TextRun {
     let mut style = TextRunStyle::default();
-    if run.link.is_some() {
-        style.color = Some(Tokenized::Literal(Color(theme.link.clone())));
-        style.underline = Some(RunUnderline::solid());
-    } else if run.code {
-        style.color = Some(Tokenized::Literal(Color(theme.code_fg.clone())));
-    }
     if run.code {
-        style.font_family = Some(mono_family(theme));
-        style.background = Some(Tokenized::Literal(Color(theme.code_bg.clone())));
+        overlay(&mut style, &inline.code);
+    }
+    if run.link.is_some() {
+        overlay(&mut style, &inline.link);
     }
     if run.bold {
-        style.font_weight = Some(FontWeight::Bold);
+        overlay(&mut style, &inline.strong);
     }
     if run.italic {
-        style.font_style = Some(FontStyle::Italic);
+        overlay(&mut style, &inline.emphasis);
     }
     if run.strike {
-        style.strikethrough = Some(true);
+        overlay(&mut style, &inline.strikethrough);
     }
     let text_run = if style.is_empty() {
         TextRun::plain(run.text.clone())
@@ -761,23 +701,13 @@ fn text_run(run: &MdRun, theme: &MdTheme) -> TextRun {
     }
 }
 
-fn mono_family(theme: &MdTheme) -> FontFamily {
-    FontFamily::System(
-        theme
-            .mono_family
-            .clone()
-            .unwrap_or_else(|| "ui-monospace, SFMono-Regular, Menlo, monospace".to_string()),
-    )
-}
-
-fn zero_margins(rs: &mut StyleRules) {
-    rs.margin_top = Some(Tokenized::Literal(Length::Px(0.0)));
-    rs.margin_bottom = Some(Tokenized::Literal(Length::Px(0.0)));
-}
-
-fn pad_all(rs: &mut StyleRules, px: f32) {
-    rs.padding_top = Some(Tokenized::Literal(Length::Px(px)));
-    rs.padding_right = Some(Tokenized::Literal(Length::Px(px)));
-    rs.padding_bottom = Some(Tokenized::Literal(Length::Px(px)));
-    rs.padding_left = Some(Tokenized::Literal(Length::Px(px)));
+/// Zeroed block margins: a browser's own `h1`/`p`/`pre`/`blockquote`
+/// margins would otherwise add to the column's gap on web alone. A
+/// slot's own margins go over this.
+fn no_margins() -> StyleRules {
+    StyleRules {
+        margin_top: Some(Tokenized::Literal(Length::Px(0.0))),
+        margin_bottom: Some(Tokenized::Literal(Length::Px(0.0))),
+        ..StyleRules::default()
+    }
 }

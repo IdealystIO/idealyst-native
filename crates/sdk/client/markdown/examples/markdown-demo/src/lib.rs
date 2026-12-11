@@ -4,24 +4,22 @@
 //! component. The SDK resolves the document author-side and hands ONE
 //! payload to the scene registry; a single caps-generic mount handler
 //! lowers it into semantic host DOM, so every backend (web, SSR, native)
-//! mounts the identical tree. A light/dark toggle swaps the `MdTheme` —
-//! proving the styles re-apply on theme change.
+//! mounts the identical tree.
 //!
-//! The page is wrapped in a top-level reactive `switch` keyed on the
-//! `dark` signal: toggling rebuilds the themed container (so the page
-//! background follows the theme too) and the `Markdown` inside it with
-//! the matching `MdTheme`. This is the same reactive-rebuild mechanism
-//! the `Markdown` component uses internally for a live `theme` prop —
-//! here it also paints the surrounding background, which `MdTheme`
-//! (a per-element text style) intentionally does not own.
+//! Markdown's slots (`MarkdownStyles`) are written in the idea theme's
+//! tokens, so the light/dark toggle — which swaps the idea theme — re-tints
+//! the document in place with no prop and no rebuild. The demo also
+//! restyles a few slots at boot (more room around headings, a lighter
+//! heading weight, a looser list) and sets a 1.5× line height, the way an
+//! app tunes markdown to its own type.
 
 use std::rc::Rc;
 
-use idea_ui::{install_idea_theme, light_theme, Stack, StackGap, StackPadding};
-use markdown::{Markdown, MdTheme};
+use idea_ui::{dark_theme, install_idea_theme_reactive, light_theme, tokens, Stack, StackGap, StackPadding};
+use markdown::{Markdown, MarkdownStyles};
 use runtime_core::{
-    component, handle, signal, styled_text, switch, ui, Color, Element, Length, LinkAction,
-    StyleRules, StyleSheet, TextRun, TextRunStyle, Tokenized,
+    handle, signal, styled_text, ui, Element, FontWeight, Length, LinkAction, StyleRules, StyleSheet, TextRun,
+    TextRunStyle, Tokenized,
 };
 
 /// SDK-handler registration seam, invoked by the CLI-generated wrappers
@@ -39,6 +37,7 @@ where
     H: runtime_vocabulary::style_attach::StyleServices
         + runtime_vocabulary::caps::TextOps
         + runtime_vocabulary::caps::ScrollOps
+        + runtime_vocabulary::caps::IntrospectionOps
         + 'static,
 {
     markdown::register(registry);
@@ -54,9 +53,9 @@ pub fn scene_app() -> Element {
 /// supports.
 const SAMPLE: &str = r#"# Markdown SDK
 
-A whole document rendered as **one native styled-text node** per backend
-— `NSAttributedString` on iOS, `SpannableString` on Android, semantic DOM
-on web. Inline styles are *attribute ranges*, not per-token widgets.
+A whole document rendered through **one scene payload**: a semantic
+element per block and one styled-text node per block's text, on every
+backend. Inline styles are *attribute ranges*, not per-token widgets.
 
 ## Inline formatting
 
@@ -107,37 +106,31 @@ fn main() {
 
 ---
 
-Toggle the theme above to watch every color update live.
+Toggle the theme above to watch every color update in place.
 "#;
 
 pub fn app() -> Element {
-    install_idea_theme(light_theme());
-
-    // Single source of truth for the demo's light/dark state.
+    // Single source of truth for the demo's light/dark state. The idea
+    // theme follows it, and markdown follows the idea theme.
     let dark = signal(false);
+    install_idea_theme_reactive(move || if dark.get() { dark_theme() } else { light_theme() });
 
-    // Reactive region: re-evaluated whenever `dark` flips. Rebuilds the
-    // themed page container + the Markdown with the matching MdTheme.
-    // idealyst-lint-disable-next-line prefer-ui-control-flow -- keyed rebuild of one shape: the themed page per light/dark
-    switch(move || dark.get(), move |&is_dark| ui! { Page(is_dark = is_dark, dark = dark) })
-}
-
-/// The themed page for a given light/dark state; `dark` is what the
-/// toggle flips.
-#[component]
-fn Page(#[prop(static)] is_dark: bool, dark: runtime_core::Signal<bool>) -> Element {
-    let theme = if is_dark { MdTheme::dark() } else { MdTheme::light() };
-    let page_bg = if is_dark { "#0d1117" } else { "#ffffff" };
-
-    let label = if is_dark { "Switch to light" } else { "Switch to dark" };
+    // App-wide markdown tuning, once at boot: headings get more room above
+    // than below and a lighter weight, list items breathe.
+    MarkdownStyles::restyle(|s| {
+        s.heading().base(|_| StyleRules {
+            margin_top: Some(Tokenized::Literal(Length::Px(8.0))),
+            margin_bottom: Some(Tokenized::Literal(Length::Px(2.0))),
+            font_weight: Some(FontWeight::SemiBold),
+            ..Default::default()
+        });
+        s.list().base(|_| StyleRules { gap: Some(Tokenized::Literal(Length::Px(4.0))), ..Default::default() });
+    });
 
     // A selectable styled text with a link: a tap opens the link (here
     // the app takes it and shows its target), a long press selects.
     let last_link = signal(String::from("none"));
-    let link_style = TextRunStyle {
-        color: Some(Tokenized::Literal(Color(theme.link.clone()))),
-        ..Default::default()
-    };
+    let link_style = TextRunStyle { color: Some(tokens().intent.primary.solid_bg()), ..Default::default() };
     let selectable_with_link = styled_text(vec![
         TextRun::plain("Selectable text: long-press to select, or tap "),
         TextRun::styled("this link", link_style).with_link("demo://selectable-link"),
@@ -149,21 +142,21 @@ fn Page(#[prop(static)] is_dark: bool, dark: runtime_core::Signal<bool>) -> Elem
         LinkAction::Handled
     }));
 
-    // Full-size container painting the page background — `MdTheme` styles
-    // text, not the surrounding surface, so the demo owns the backdrop.
+    // Full-size container painting the page background from the theme.
     let bg_style = Rc::new(StyleSheet::r#static(StyleRules {
-        background: Some(Tokenized::Literal(Color(page_bg.to_string()))),
+        background: Some(tokens().color.background()),
         width: Some(Length::pct(100.0).into()),
         height: Some(Length::pct(100.0).into()),
         ..Default::default()
     }));
+    let label = runtime_core::memo(move || if dark.get() { "Switch to light" } else { "Switch to dark" }.to_string());
 
     ui! {
         view(style = bg_style) {
             scroll_view {
                 Stack(gap = StackGap::Lg, padding = StackPadding::Lg) {
-                    button(label = label.to_string(), on_click = move || dark.set(!dark.get()))
-                    Markdown(source = SAMPLE.to_string(), theme = theme)
+                    button(label = label, on_click = move || dark.set(!dark.get()))
+                    Markdown(source = SAMPLE.to_string(), line_height = Some(1.5))
                     selectable_with_link
                     text { "Last link: {last_link}" }
                 }

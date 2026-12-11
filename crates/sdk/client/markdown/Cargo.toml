@@ -16,11 +16,10 @@ license.workspace = true
 # author-side and hands ONE payload to the scene registry, whose handler
 # builds the host element tree directly.
 #
-# Parsing + theme resolution happen author-side (in the `Markdown` tag's
-# reactive region) and produce a fully-resolved, serializable
-# `MarkdownDoc`. The handler is "dumb": it lowers concrete runs into
-# styled host nodes. Theme toggles re-resolve the doc → the node is
-# rebuilt.
+# Parsing happens author-side (in the `Markdown` tag's reactive region)
+# and produces a serializable `MarkdownDoc` of blocks. The handler styles
+# each element from its `MarkdownStyles` slot (theme tokens), and one
+# effect per document re-applies those styles when the theme changes.
 
 [dependencies]
 # The scene registry (`item` + `MountCx`/`Registry`) + the vocabulary
@@ -32,6 +31,12 @@ license.workspace = true
 runtime-scene = { workspace = true }
 runtime-shared = { workspace = true }
 runtime-vocabulary = { workspace = true }
+# `component_styles!` (the `MarkdownStyles` slots) expands to
+# `runtime_core::…` paths; idea-theme supplies the typed token vocabulary
+# (`IdeaThemeRef`) the default slots are written in, so markdown follows
+# the app's idea theme.
+runtime-core = { workspace = true }
+idea-theme = { workspace = true }
 
 # CommonMark + GFM (strikethrough, task lists) pull parser. Pure Rust,
 # compiles on every target incl. wasm32. `default-features = false`
