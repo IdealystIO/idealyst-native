@@ -1896,6 +1896,18 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **The clipboard SDK reads pasted images and files** (`clipboard` minor; `host-winit`,
+  `backend-ios-mobile` patch; #2992). `clipboard::files()` returns the clipboard's images and
+  files as `DroppedFile`s (a copied file as its path, a copied image as its bytes; copied files
+  win), and `has_files()` / `has_text()` tell what it holds without reading it (no "Allow Paste"
+  prompt on iOS). They are synchronous, for a text field's paste hook. On macOS it reads
+  `NSPasteboard` (file URLs, else `public.png`, else `public.tiff` re-encoded as PNG), on iOS
+  `UIPasteboard` (file URLs, else PNG or JPEG data, else the `UIImage` as PNG); elsewhere it reads
+  nothing. The GPU host's `on_paste` on macOS (`host-winit`) and the iOS fields' `paste:` now read
+  through it instead of carrying their own pasteboard code, so every backend on an OS shares one
+  implementation; what they deliver is unchanged. The crate now links AppKit on macOS, so its
+  `NSPasteboard` reads run under `cargo test`.
+
 - **`on_wheel` on the GPU host, with trackpad pinch and ctrl+wheel as zoom** (`render-api`,
   `render-wgpu`, `host-winit`, `host-web`, `runtime-shared` minor; `backend-web`, `backend-windows`,
   `runtime-vocabulary`, `zoom` patch; #2968). The GPU engine never installed a view's `on_wheel`,

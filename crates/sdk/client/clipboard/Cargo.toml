@@ -4,7 +4,8 @@ version = "13.0.0"
 edition.workspace = true
 license.workspace = true
 
-# Cross-platform system clipboard (copy / paste) SDK — plain text only.
+# Cross-platform system clipboard (copy / paste) SDK: plain text, plus
+# reading pasted images and files (`files()`, macOS and iOS).
 #
 # Two small async free functions:
 #   - set_text(text).await -> Result<(), ClipboardError>     (copy)
@@ -22,8 +23,8 @@ license.workspace = true
 #   - Windows / other native:    NotSupported fallback (a desktop clipboard
 #                                crate for these is out of scope — see README)
 #
-# Plain text only by design. Images / rich content / multiple
-# representations are deliberately left to a later SDK (see ## Scope).
+# Writes are plain text only; writing images / rich content / multiple
+# representations is left to a later SDK (see ## Scope).
 #
 # This SDK declares NO platform capability: clipboard access needs no OS
 # manifest permission on any target. (Web `readText` needs a runtime user
@@ -38,6 +39,9 @@ license.workspace = true
 # paths.
 runtime-core = { workspace = true }
 runtime-vocabulary = { workspace = true }
+# `files()` hands pasted images and files over as the `DroppedFile` an OS
+# file drop delivers, with `paste::clipboard_files` choosing between them.
+runtime-shared = { workspace = true }
 
 # Web (wasm): navigator.clipboard through web-glue bindings (`src/web.rs`);
 # `web_glue::JsFuture` bridges the Promises.

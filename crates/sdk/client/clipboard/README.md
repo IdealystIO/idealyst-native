@@ -1,9 +1,9 @@
 # `clipboard`
 
 Cross-platform access to the **system clipboard** — copy and paste plain
-text. Two small async free functions that map to each platform's native
-clipboard API; the surface is identical everywhere, the platforms diverge
-only in mechanism.
+text, and read pasted images and files. Small free functions that map to
+each platform's native clipboard API; the surface is identical everywhere,
+the platforms diverge only in mechanism.
 
 ```rust
 use clipboard::{set_text, text};
@@ -33,7 +33,34 @@ Failures surface as `ClipboardError`:
   none of web, Apple, Android, Linux, Windows). The real backends report
   live failures as `Backend`.
 
-The functions are `async` for a uniform surface: the web backend
+### Pasted images and files
+
+Three synchronous functions, for a text field's paste hook (it reads them
+before its text lands):
+
+- `files() -> Vec<DroppedFile>` — the clipboard's images and files, as the
+  same `runtime_shared::DroppedFile` an OS file drop delivers: a copied
+  file as its `path`, a copied image as its bytes (`FileBytes` in
+  `source`, named `image.png` and the like). Copied files win over the
+  icon image a copy in Finder also carries. Empty when it holds only text.
+- `has_files() -> bool` / `has_text() -> bool` — what the clipboard holds,
+  without reading it (no "Allow Paste" prompt on iOS). A field offers its
+  Paste command for an image-only clipboard by `has_files`.
+
+| Target | `files()` |
+| --- | --- |
+| macOS | `NSPasteboard` file URLs, else `public.png`, else `public.tiff` re-encoded as PNG (`NSBitmapImageRep`; kept as TIFF when it can't be) |
+| iOS | `UIPasteboard` file URLs, else the image's PNG or JPEG data, else its `UIImage` re-encoded as PNG. A read outside the user's own Paste asks "Allow Paste" |
+| web, Android | empty: their fields read a paste's files from the paste event itself |
+| Linux, Windows, other | empty |
+
+Every backend on an OS calls these rather than reading the pasteboard
+itself, so a platform's pasteboard code exists once: on macOS the GPU host
+(`host-winit`) reads through `files()`, on iOS the native fields' `paste:`
+override does. Apps don't call them directly: pasted files reach a field's
+`on_paste`, and `file_picker::pasted_files` turns them into `PickedFile`s.
+
+The text functions are `async` for a uniform surface: the web backend
 (`navigator.clipboard`) is genuinely Promise-based, while the native
 backends do their work synchronously inside the returned future. Every
 backend delivers the **same shape** — the platforms diverge in mechanism,
@@ -53,10 +80,12 @@ not in the functions you call.
 
 The **web** path is the genuinely-runnable backend. The Apple (iOS / tvOS
 / macOS) and Android backends are **compile-checked only** — not yet
-verified on a device/emulator. Note the Apple backend's `NSPasteboard` /
-`UIPasteboard` classes live in AppKit / UIKit, which a bare `cargo test`
-binary doesn't link, so the round-trip can't run there; it runs in a real
-app build where the framework links those.
+verified on a device/emulator. The crate links AppKit on macOS, so
+`cargo test` runs the real `NSPasteboard` reads and the TIFF→PNG
+conversion (reads only; no test writes the clipboard of the person running
+it). On iOS the `files()` path runs in `backend-ios-mobile`'s simulator
+test `text_input_paste`, through a named pasteboard
+(`use_pasteboard_for_tests`).
 
 The **Linux** backend (`arboard`) is runnable under a real desktop session
 (X11 or a Wayland compositor). A headless process — no `DISPLAY` /
@@ -93,10 +122,10 @@ concern, not a build-time manifest entry.
 
 ## Scope
 
-Plain text only. Images, rich text, and multiple simultaneous
-representations are deliberately left to a later, higher-level SDK rather
-than baked in here. The extension seam is clean: "more representations
-alongside text", not a different shape.
+Writes are plain text only, and `text()` reads plain text. Reading pasted
+images and files is `files()` (macOS and iOS). Writing images, rich text,
+and multiple simultaneous representations are left to a later,
+higher-level SDK rather than baked in here.
 
 **Desktop is in scope**: copy / paste is fundamental there, so Linux
 (X11 and Wayland) and Windows share one `arboard` backend.
@@ -108,7 +137,8 @@ compiles for that target but isn't confirmed on real hardware yet (see the
 verification note above). Tick each item as you exercise it.
 
 **Automated**
-- [ ] `cargo test -p clipboard` — portable logic (error `Display`)
+- [x] `cargo test -p clipboard` — portable logic (error `Display`), the macOS pasted-file flavour order, and on macOS the real `NSPasteboard` reads and TIFF→PNG
+- [x] iOS `files()` — `backend-ios-mobile`'s `text_input_paste` simulator test (a pasted PNG reaches `on_paste`, `has_text` sees the caption)
 - [ ] `cargo build -p clipboard --features catalog` — recipes/docs compile
 - [ ] `cargo build -p clipboard --target wasm32-unknown-unknown` — web target
 

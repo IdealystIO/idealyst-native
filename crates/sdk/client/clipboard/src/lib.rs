@@ -12,12 +12,21 @@
 //! (`navigator.clipboard`) is genuinely Promise-based, while the native
 //! backends do their work synchronously inside the returned future.
 //!
-//! # Plain text only
+//! # Pasted images and files
 //!
-//! This SDK is deliberately scoped to plain text. Images, rich text, and
-//! multiple simultaneous representations are left to a later, higher-level
-//! SDK — see the crate README's *Scope* section. The clean extension seam
-//! is "more representations alongside text", not a different shape.
+//! [`files`] reads the clipboard's images and files as the same
+//! [`DroppedFile`](runtime_shared::DroppedFile)s an OS file drop delivers
+//! (a copied file as its path, a copied image as its bytes), and
+//! [`has_files`] / [`has_text`] tell what it holds without reading it.
+//! They are synchronous because a text field's paste hook reads them
+//! before its text lands. Every backend on an OS calls these (the native
+//! field's `paste:` on iOS, the GPU host's paste command on macOS), so a
+//! platform's pasteboard code exists once. They read on macOS and iOS;
+//! on the web and Android a field's paste event carries its own files, so
+//! there they report nothing, as do Linux and Windows.
+//!
+//! Writing images, rich text, and multiple simultaneous representations
+//! is left to a later SDK — see the crate README's *Scope* section.
 //!
 //! # Permissions
 //!
@@ -42,6 +51,11 @@
 
 // Compile-checked usage recipes (catalog feature only).
 pub mod recipes;
+
+// The macOS pasteboard's flavour order, apart from the Obj-C so it is
+// tested on every host.
+#[cfg(any(target_os = "macos", test))]
+mod pasted;
 
 // Platform-native backends. Exactly one of `web`/`apple`/`android`/`desktop`
 // is compiled per target (`desktop` = arboard, for Linux and Windows);
@@ -140,4 +154,56 @@ pub async fn set_text(text: &str) -> Result<(), ClipboardError> {
 /// on a target with no backend.
 pub async fn text() -> Result<Option<String>, ClipboardError> {
     backend::text().await
+}
+
+/// The clipboard's images and files, for a text field's paste: a copied
+/// file as its path, a copied image as its bytes
+/// ([`FileBytes`](runtime_shared::FileBytes) in `source`, named
+/// `image.png` and the like). Copied files win over the icon image a copy
+/// in Finder also carries. Empty when the clipboard holds only text.
+///
+/// - **macOS**: `NSPasteboard` file URLs, else `public.png`, else
+///   `public.tiff` re-encoded as PNG (kept as TIFF when it can't be).
+/// - **iOS**: `UIPasteboard` file URLs, else the image's PNG or JPEG data,
+///   else its `UIImage` re-encoded as PNG. iOS asks "Allow Paste" for a
+///   read that isn't inside the user's own Paste.
+/// - **Web, Android, Linux, Windows, other**: empty. The web and Android
+///   fields read a paste's files from their own paste event.
+pub fn files() -> Vec<runtime_shared::DroppedFile> {
+    #[cfg(all(not(target_arch = "wasm32"), any(target_os = "ios", target_os = "macos", target_os = "tvos")))]
+    return apple::files();
+    #[cfg(not(all(not(target_arch = "wasm32"), any(target_os = "ios", target_os = "macos", target_os = "tvos"))))]
+    return Vec::new();
+}
+
+/// Whether the clipboard holds an image or a file, without reading it (so
+/// iOS shows no "Allow Paste" prompt). A field offers its Paste command for
+/// an image-only clipboard by this. `false` where [`files`] reads nothing.
+pub fn has_files() -> bool {
+    #[cfg(all(not(target_arch = "wasm32"), any(target_os = "ios", target_os = "macos", target_os = "tvos")))]
+    return apple::has_files();
+    #[cfg(not(all(not(target_arch = "wasm32"), any(target_os = "ios", target_os = "macos", target_os = "tvos"))))]
+    return false;
+}
+
+/// Whether the clipboard holds text, without reading it (no "Allow Paste"
+/// prompt on iOS). macOS and iOS only; `false` elsewhere, where [`text`]
+/// is the way to find out.
+pub fn has_text() -> bool {
+    #[cfg(all(not(target_arch = "wasm32"), any(target_os = "ios", target_os = "macos", target_os = "tvos")))]
+    return apple::has_text();
+    #[cfg(not(all(not(target_arch = "wasm32"), any(target_os = "ios", target_os = "macos", target_os = "tvos"))))]
+    return false;
+}
+
+/// Make the iOS reads ([`files`], [`has_files`], [`has_text`]) go to
+/// `pasteboard` (a `UIPasteboard*`, retained by the caller for as long as
+/// it is set; null restores the general one), on this thread. For the
+/// simulator tests only: a read of the general pasteboard that isn't a
+/// user's Paste asks "Allow Paste", which a headless test process can't
+/// answer, so the read never returns. A named pasteboard never asks.
+#[cfg(all(not(target_arch = "wasm32"), any(target_os = "ios", target_os = "tvos")))]
+#[doc(hidden)]
+pub fn use_pasteboard_for_tests(pasteboard: *mut std::ffi::c_void) {
+    apple::use_pasteboard_for_tests(pasteboard.cast());
 }

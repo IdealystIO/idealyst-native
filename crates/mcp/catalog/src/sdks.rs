@@ -523,7 +523,7 @@ sdk!(
     "clipboard",
     SdkCategory::Device,
     SdkKind::Api,
-    "System copy/paste of plain text — `clipboard::set_text` / `text`. UIPasteboard / NSPasteboard / ClipboardManager / `navigator.clipboard`."
+    "System copy/paste of plain text — `clipboard::set_text` / `text` (async). UIPasteboard / NSPasteboard / ClipboardManager / `navigator.clipboard`. Also reads pasted images and files: `clipboard::files()` (sync) returns `Vec<DroppedFile>`, a copied file as its path, a copied image as its bytes (copied files win; macOS `public.png`, else `public.tiff` as PNG; iOS PNG/JPEG, else `UIImage` as PNG); `has_files()` / `has_text()` detect without reading (no iOS \"Allow Paste\" prompt). macOS and iOS only; empty / false elsewhere. Every backend on an OS reads through these; apps take pasted files from a field's `on_paste` (`file_picker::pasted_files`)."
 );
 sdk!(
     "random",
