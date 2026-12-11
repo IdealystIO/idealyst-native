@@ -297,7 +297,30 @@ impl ListGeometry<'_> {
         let current: CGPoint = unsafe { msg_send![self.cv, contentOffset] };
         let raw = t as f64 - self.lead();
         let next = if self.horizontal { CGPoint::new(raw, current.y) } else { CGPoint::new(current.x, raw) };
-        let _: () = unsafe { msg_send![self.cv, setContentOffset: next, animated: false] };
+        // `setContentOffset:animated:` (even with NO) stops every scroll
+        // animation, a fling's deceleration included, and this runs mid-fling
+        // each time a row scrolling in is measured. So while the reader is
+        // touching or a fling decelerates, the `contentOffset` property
+        // setter moves the content and the fling runs on from there.
+        //
+        // Otherwise the stop is wanted: when measured rows shrink the content,
+        // UIKit starts its own animated offset adjustment
+        // (`-[UIScrollView _adjustContentOffsetIfNecessary]`, which it skips
+        // during a drag or deceleration), and left running it drags the
+        // offset back from the restore: a list opens at its top, not its end.
+        if self.reader_in_motion() {
+            let _: () = unsafe { msg_send![self.cv, setContentOffset: next] };
+        } else {
+            let _: () = unsafe { msg_send![self.cv, setContentOffset: next, animated: false] };
+        }
+    }
+
+    /// Whether the reader is touching the list or a fling is decelerating.
+    fn reader_in_motion(&self) -> bool {
+        let tracking: bool = unsafe { msg_send![self.cv, isTracking] };
+        let dragging: bool = unsafe { msg_send![self.cv, isDragging] };
+        let decelerating: bool = unsafe { msg_send![self.cv, isDecelerating] };
+        tracking || dragging || decelerating
     }
 
     /// Rule 4: pad short content to the end with the leading

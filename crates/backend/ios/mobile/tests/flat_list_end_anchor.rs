@@ -1,8 +1,9 @@
 //! An end-anchored (`ListAnchor::End`) `flat_list` on real UIKit: it opens
 //! at its end, stays pinned while items arrive, keeps the reader's place
-//! when rows above them change, pads short content to its end, and reports
-//! its edges. The same cases as backend-web's `an_end_anchored_flat_list_*`
-//! browser tests; the rules are `runtime_shared::primitives::virtualizer_anchor`'s.
+//! when rows above them change, pads short content to its end, reports its
+//! edges, and keeps the reader's place without stopping a fling. The same
+//! cases as backend-web's `an_end_anchored_flat_list_*` browser tests; the
+//! rules are `runtime_shared::primitives::virtualizer_anchor`'s.
 //!
 //! `harness = false`: UIKit is main-thread only. Build for the simulator and
 //! run the binary there:
@@ -25,6 +26,7 @@ fn main() {
 mod imp {
     use std::cell::{Cell, RefCell};
     use std::collections::HashMap;
+    use std::ffi::{c_char, c_void};
     use std::rc::Rc;
 
     use backend_ios::{IosBackend, IosNode};
@@ -308,6 +310,110 @@ mod imp {
         assert_eq!(m.offset(), 62.0 * ROW as f64 - WIN_H);
     }
 
+    /// The anchor corrects `contentOffset` after rows change size, and rows
+    /// are measured as they scroll in, so corrections land mid-fling.
+    /// `setContentOffset:animated:` (even NO) stops a fling's deceleration,
+    /// so a correction made that way ended every fling (#2874). A test
+    /// process has no `UIApplication`, so no fling runs in it to watch
+    /// stop; instead the list's class reports a deceleration in flight and
+    /// records every `setContentOffset:animated:` the backend sends it.
+    ///
+    /// With no fling, the correction must still go through
+    /// `setContentOffset:animated:NO`: that is what stops UIKit's own
+    /// animated offset adjustment after measured rows shrink the content,
+    /// which otherwise drags the list back from its end as it opens. That
+    /// animation does not run here either, so this half checks the call.
+    fn regression_an_anchor_correction_never_stops_a_fling(mtm: MainThreadMarker) {
+        install_list_overrides();
+        for (decelerating, stops) in [(true, 0), (false, 1)] {
+            let m = mount(mtm, 60);
+            m.scroll(1200.0);
+            DECELERATING.with(|d| d.set(decelerating));
+            STOPPING_SETS.with(|n| n.set(0));
+            // A row above the viewport grows: the anchor shifts the offset
+            // by its growth to keep the rows in view still.
+            m.sizes.borrow_mut().insert(0, ROW + 40.0);
+            m.change((0..60).collect());
+            DECELERATING.with(|d| d.set(false));
+            assert_eq!(m.offset(), 1240.0, "the anchor corrected (decelerating: {decelerating})");
+            assert_eq!(
+                STOPPING_SETS.with(|n| n.get()),
+                stops,
+                "setContentOffset:animated: calls by the correction (decelerating: {decelerating})",
+            );
+        }
+    }
+
+    thread_local! {
+        static STOPPING_SETS: Cell<u32> = const { Cell::new(0) };
+        static SUPER_SET: Cell<Option<SetOffsetAnimated>> = const { Cell::new(None) };
+        static DECELERATING: Cell<bool> = const { Cell::new(false) };
+    }
+
+    unsafe extern "C" fn reported_decelerating(_this: *mut c_void, _sel: *const c_void) -> bool {
+        DECELERATING.with(|d| d.get())
+    }
+
+    type SetOffsetAnimated = unsafe extern "C" fn(*mut c_void, *const c_void, CGPoint, bool);
+
+    unsafe extern "C" fn counting_set_offset(this: *mut c_void, sel: *const c_void, to: CGPoint, animated: bool) {
+        if sent_by_rust() {
+            STOPPING_SETS.with(|n| n.set(n.get() + 1));
+        }
+        let inherited = SUPER_SET.with(|s| s.get()).expect("installed");
+        inherited(this, sel, to, animated);
+    }
+
+    /// Whether the nearest caller past objc2's send glue is Rust (the
+    /// backend) rather than an Objective-C method. UIKit sends
+    /// `setContentOffset:animated:` itself when the content size changes
+    /// (`-[UIScrollView _adjustContentOffsetIfNecessary]`), and skips that
+    /// while the reader drags or a fling decelerates, so only the
+    /// backend's own calls count.
+    fn sent_by_rust() -> bool {
+        let trace = std::backtrace::Backtrace::force_capture().to_string();
+        let frames: Vec<&str> = trace
+            .lines()
+            .map(str::trim)
+            .filter(|l| l.split_once(": ").is_some_and(|(n, _)| n.chars().all(|c| c.is_ascii_digit())))
+            .map(|l| l.split_once(": ").map_or(l, |(_, f)| f))
+            .collect();
+        let me = frames.iter().position(|f| f.contains("counting_set_offset")).expect("own frame");
+        frames[me + 1..]
+            .iter()
+            .find(|f| !f.contains("objc2"))
+            .is_some_and(|f| !f.starts_with("-[") && !f.starts_with("+["))
+    }
+
+    /// Override two inherited methods on `IdealystCollectionView`:
+    /// `setContentOffset:animated:` counts the backend's calls, then calls
+    /// UIKit's; `isDecelerating` reports [`DECELERATING`].
+    fn install_list_overrides() {
+        extern "C" {
+            fn objc_getClass(name: *const c_char) -> *mut c_void;
+            fn sel_registerName(name: *const c_char) -> *const c_void;
+            fn class_getMethodImplementation(cls: *mut c_void, sel: *const c_void) -> *const c_void;
+            fn class_addMethod(cls: *mut c_void, sel: *const c_void, imp: *const c_void, types: *const c_char) -> bool;
+        }
+        if SUPER_SET.with(|s| s.get()).is_some() {
+            return;
+        }
+        unsafe {
+            let ours = objc_getClass(c"IdealystCollectionView".as_ptr());
+            let uikit = objc_getClass(c"UICollectionView".as_ptr());
+            assert!(!ours.is_null() && !uikit.is_null());
+            let set = sel_registerName(c"setContentOffset:animated:".as_ptr());
+            let inherited: SetOffsetAnimated = std::mem::transmute(class_getMethodImplementation(uikit, set));
+            SUPER_SET.with(|s| s.set(Some(inherited)));
+            let types = format!("v@:{}B\0", CGPoint::ENCODING);
+            let added = class_addMethod(ours, set, counting_set_offset as *const c_void, types.as_ptr().cast());
+            assert!(added, "IdealystCollectionView overrides setContentOffset:animated: itself");
+            let decel = sel_registerName(c"isDecelerating".as_ptr());
+            let added = class_addMethod(ours, decel, reported_decelerating as *const c_void, c"B@:".as_ptr());
+            assert!(added, "IdealystCollectionView overrides isDecelerating itself");
+        }
+    }
+
     pub fn run() {
         // SAFETY: `harness = false` — `main` IS the main thread.
         let mtm = unsafe { MainThreadMarker::new_unchecked() };
@@ -319,6 +425,7 @@ mod imp {
         lays_short_content_at_its_end(mtm);
         reports_its_edges(mtm);
         handle_scrolls_to_the_end(mtm);
-        println!("flat_list_end_anchor: 7 passed");
+        regression_an_anchor_correction_never_stops_a_fling(mtm);
+        println!("flat_list_end_anchor: 8 passed");
     }
 }
