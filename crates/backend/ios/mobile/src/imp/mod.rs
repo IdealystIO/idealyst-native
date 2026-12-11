@@ -2293,9 +2293,13 @@ impl IosBackend {
         node: &IosNode,
         key: runtime_shared::primitives::text_input::ReturnKey,
     ) {
-        // Single-line fields only: a text area's return inserts a newline.
-        if let IosNode::TextField(field) = node {
-            keyboard_kind::apply_return_key(field, key);
+        // A text view's return key reports Enter through
+        // `shouldChangeTextInRange:` whatever its label, so the label is
+        // all a text area needs.
+        match node {
+            IosNode::TextField(field) => keyboard_kind::apply_return_key(field, key),
+            IosNode::TextView(view) => keyboard_kind::apply_return_key(view, key),
+            _ => {}
         }
     }
 

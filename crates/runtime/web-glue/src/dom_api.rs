@@ -1436,6 +1436,7 @@ init_dict!(KeyboardEventInit {
     set_key: &str = "key", set_code: &str = "code",
     set_ctrl_key: bool = "ctrlKey", set_shift_key: bool = "shiftKey",
     set_alt_key: bool = "altKey", set_meta_key: bool = "metaKey", set_repeat: bool = "repeat",
+    set_is_composing: bool = "isComposing",
 });
 
 impl Event {

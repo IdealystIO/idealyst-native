@@ -15,19 +15,27 @@
 //!   `<input>`. `KeyEvent::key` is the browser's `KeyboardEvent.key`
 //!   value — that string vocabulary is the source of truth all
 //!   backends conform to.
-//! - **iOS**: a paired `UIKeyCommand` + `UITextViewDelegate.shouldChangeTextInRange:`
-//!   (or `UITextFieldDelegate.shouldChangeCharactersInRange:`) bridge.
-//!   UIKeyCommand handles named keys (Tab, Escape, Arrows, Enter);
-//!   the delegate path covers printable input and emits one event per
-//!   character. The backend normalises both sides to the same
-//!   `KeyEvent::key` string vocabulary as web.
+//! - **iOS**: a hardware keyboard's press is reported from the field's
+//!   `pressesBegan:`, with its real modifiers, before UIKit types it
+//!   (`PreventDefault` keeps it from the field). Everything else (the
+//!   soft keyboard, dictation) is reported from
+//!   `UITextViewDelegate.shouldChangeTextInRange:` (or
+//!   `UITextFieldDelegate.shouldChangeCharactersInRange:`), one event per
+//!   edit with no modifiers and [`KeySource::SoftKeyboard`]. The backend
+//!   normalises both sides to the same `KeyEvent::key` string vocabulary
+//!   as web.
 //! - **macOS**: an `NSEvent` local key-down monitor that hands the event
 //!   to the field whose editor is the window's first responder, before
 //!   the field editor types it (`PreventDefault` swallows the event).
 //! - **Android**: maps to `View.OnKeyListener` with the action filter
-//!   `KeyEvent.ACTION_DOWN`. Android `KeyEvent` keycodes are
+//!   `KeyEvent.ACTION_DOWN`, plus the soft keyboard's action key (an
+//!   editor action) reported as Enter. Android `KeyEvent` keycodes are
 //!   normalised to the web string vocabulary in
 //!   `crates/backend/android/.../RustKeyListener.kt`.
+//!
+//! Every backend also fills [`KeyEvent::composing`] (an input method's
+//! composition is open) and [`KeyEvent::source`] (a physical keyboard or a
+//! soft one) — see each field for how.
 //!
 //! ## What goes in `key`
 //!
@@ -47,6 +55,21 @@
 //!
 //! [mdn]: https://developer.mozilla.org/en-US/docs/Web/API/UI_Events/Keyboard_event_key_values
 
+/// Where a [`KeyEvent`] came from.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "remote-serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub enum KeySource {
+    /// A physical keyboard: a desktop's, or one attached to a phone or
+    /// tablet. Also every key on web, where a browser can't tell a soft
+    /// keyboard's keys apart.
+    #[default]
+    Keyboard,
+    /// An on-screen keyboard (iOS, Android): what it typed, including its
+    /// return key.
+    SoftKeyboard,
+}
+
 /// One keyboard event delivered to a text-input primitive's
 /// `on_key_down` handler.
 ///
@@ -57,7 +80,11 @@
 /// for non-BMP characters (emoji) one code point may occupy two code
 /// units. Documented here so handlers that index into UTF-8 Rust
 /// strings know to convert.
-#[derive(Clone, Debug)]
+///
+/// Build one with [`KeyEvent::new`] and struct update
+/// (`KeyEvent { shift: true, ..KeyEvent::new("Enter") }`), so a field added
+/// later doesn't break the construction.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "remote-serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct KeyEvent {
     /// Spec-compliant key name. See module docs for the vocabulary.
@@ -72,6 +99,27 @@ pub struct KeyEvent {
     /// Cursor end (UTF-16 code units). When the user has a range
     /// selected, `selection_end > selection_start`.
     pub selection_end: usize,
+    /// An input method's composition is open (marked text: a Japanese or
+    /// Chinese conversion, a dead key): the key belongs to the IME, and
+    /// Enter confirms the conversion rather than ending a line or
+    /// submitting. A handler acting on Enter should leave it alone while
+    /// this is `true`. Web: `isComposing`, or `keyCode` 229; macOS: the
+    /// field editor's `hasMarkedText`; iOS: `markedTextRange`; Android: a
+    /// composing span on the text; GTK: an open preedit; Windows:
+    /// `VK_PROCESSKEY`. The GPU host has no IME and reports `false`.
+    pub composing: bool,
+    /// Where the key came from: a physical keyboard or a soft one. A
+    /// chat box sends on a physical Enter and lets the soft keyboard's
+    /// return key start a line.
+    pub source: KeySource,
+}
+
+impl KeyEvent {
+    /// A press of `key` with no modifiers, no selection, not composing,
+    /// from a physical keyboard. The base for struct update.
+    pub fn new(key: impl Into<String>) -> Self {
+        KeyEvent { key: key.into(), ..Default::default() }
+    }
 }
 
 /// What the backend should do after the handler returns.
@@ -174,13 +222,11 @@ impl AppKeyEvent {
     /// key-up delivery.
     pub fn to_key_event(&self) -> KeyEvent {
         KeyEvent {
-            key: self.key.clone(),
             shift: self.shift,
             ctrl: self.ctrl,
             alt: self.alt,
             meta: self.meta,
-            selection_start: 0,
-            selection_end: 0,
+            ..KeyEvent::new(self.key.clone())
         }
     }
 }

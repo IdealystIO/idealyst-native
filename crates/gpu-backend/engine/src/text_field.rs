@@ -177,6 +177,7 @@ pub(crate) fn field_key_event(
         meta: event.modifiers.meta,
         selection_start: crate::text_edit::utf16_offset(value, range.start),
         selection_end: crate::text_edit::utf16_offset(value, range.end),
+        ..Default::default()
     };
     Some((handler, ev))
 }

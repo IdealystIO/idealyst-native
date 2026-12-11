@@ -1043,6 +1043,7 @@ mod tests {
             meta: true,
             selection_start: 0,
             selection_end: 0,
+            ..Default::default()
         }
     }
 

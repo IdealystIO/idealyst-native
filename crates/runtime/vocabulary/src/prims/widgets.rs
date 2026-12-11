@@ -172,6 +172,11 @@ pub struct TextAreaPrim {
     pub wrap: bool,
     pub min_rows: Option<u32>,
     pub max_rows: Option<u32>,
+    /// What the soft keyboard's return key says ([`ReturnKey`]), through
+    /// `update_text_input_return_key` like [`TextInputPrim::return_key`].
+    /// `Default` keeps the keyboard's newline key; any other value makes
+    /// it an action key that reports `Enter` to `on_key_down`.
+    pub return_key: Value<ReturnKey>,
     /// Focus once, right after mount — same contract as
     /// [`TextInputPrim::autofocus`].
     pub autofocus: bool,

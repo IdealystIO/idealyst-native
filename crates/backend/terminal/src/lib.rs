@@ -1047,6 +1047,7 @@ fn make_key_event(
         // difference. Inputs > BMP are rare in terminal use.
         selection_start: cursor,
         selection_end: cursor,
+        ..Default::default()
     };
     (key.key.clone(), ev)
 }

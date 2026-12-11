@@ -1276,6 +1276,12 @@ pub(crate) struct TextKeyDelegateIvars {
     /// `on_selection_change`), UTF-16 `(start, end)`. Set after create by
     /// `set_text_area_selection_listener`.
     pub(crate) selection: RefCell<Option<Rc<dyn Fn(usize, usize)>>>,
+    /// The hardware press a text view's `pressesBegan:` last reported, so
+    /// the edit it types isn't reported again ([`crate::field_key_policy`]).
+    pub(crate) held: RefCell<crate::field_key_policy::HeldPress>,
+    /// Which presses `pressesBegan:` swallowed, so their ends are routed
+    /// the same way.
+    pub(crate) ledger: RefCell<crate::key_input_policy::PressLedger>,
 }
 
 declare_class!(
@@ -1299,11 +1305,11 @@ declare_class!(
         #[method(textField:shouldChangeCharactersInRange:replacementString:)]
         fn text_field_should_change(
             &self,
-            _text_field: &UITextField,
+            text_field: &UITextField,
             range: NSRange,
             string: &NSString,
         ) -> bool {
-            self.dispatch_key(range, string)
+            self.dispatch_key(has_marked_text(text_field), range, string)
         }
 
         /// `UITextViewDelegate.textView:shouldChangeTextInRange:replacementText:`
@@ -1311,11 +1317,11 @@ declare_class!(
         #[method(textView:shouldChangeTextInRange:replacementText:)]
         fn text_view_should_change(
             &self,
-            _text_view: &UITextView,
+            text_view: &UITextView,
             range: NSRange,
             text: &NSString,
         ) -> bool {
-            self.dispatch_key(range, text)
+            self.dispatch_key(has_marked_text(text_view), range, text)
         }
 
         /// `UITextViewDelegate.textViewDidChange:` — fires after the
@@ -1372,6 +1378,8 @@ impl TextKeyDelegate {
             on_change: RefCell::new(on_change),
             on_blur: RefCell::new(on_blur),
             selection: RefCell::new(None),
+            held: RefCell::new(Default::default()),
+            ledger: RefCell::new(Default::default()),
         });
         unsafe { msg_send_id![super(this), init] }
     }
@@ -1388,7 +1396,13 @@ impl TextKeyDelegate {
 
     /// The `TextKeyDelegate` every `text_area` view is created with.
     pub(crate) fn of_text_view(text_view: &UITextView) -> Option<Retained<Self>> {
-        let d: Option<Retained<NSObject>> = unsafe { msg_send_id![text_view, delegate] };
+        Self::of_field(text_view)
+    }
+
+    /// The `TextKeyDelegate` of a `UITextView` or `UITextField` (a field
+    /// has one only when it was given `on_key_down` or `on_blur`).
+    pub(crate) fn of_field(field: &NSObject) -> Option<Retained<Self>> {
+        let d: Option<Retained<NSObject>> = unsafe { msg_send_id![field, delegate] };
         let d = d?;
         if !objc2_foundation::NSObjectProtocol::is_kind_of::<Self>(&*d) {
             return None;
@@ -1407,6 +1421,32 @@ impl TextKeyDelegate {
         }
     }
 
+    /// A hardware press reached the text view's `pressesBegan:` as
+    /// `event`, with its real modifiers. Runs `on_key_down` and returns
+    /// whether to forward the press to `super` (`false`: the handler
+    /// prevented it, so UIKit types nothing). A forwarded press is held so
+    /// the edit it types isn't reported again from `shouldChangeText`.
+    pub(crate) fn press_began(&self, press: usize, event: KeyEvent) -> bool {
+        let ivars = self.ivars();
+        let handler = ivars.key.borrow().clone();
+        let swallow = match handler {
+            Some(h) => h(&event) == KeyOutcome::PreventDefault,
+            None => false,
+        };
+        if !swallow {
+            ivars.held.borrow_mut().began(press, event);
+        }
+        ivars.ledger.borrow_mut().began(press, swallow)
+    }
+
+    /// The press ended or was cancelled. Returns whether to forward that to
+    /// `super`: exactly when its `began` was forwarded.
+    pub(crate) fn press_ended(&self, press: usize) -> bool {
+        let ivars = self.ivars();
+        ivars.held.borrow_mut().ended(press);
+        ivars.ledger.borrow_mut().ended(press)
+    }
+
     /// Map the (range, replacement) tuple UIKit hands us into our
     /// canonical [`KeyEvent`] shape, invoke the user handler, and
     /// translate [`KeyOutcome`] into the BOOL UIKit expects.
@@ -1423,7 +1463,15 @@ impl TextKeyDelegate {
     /// - single character → the character itself ("a", "A", " ").
     /// - longer string → first char, mirroring browser keydown
     ///   semantics for IME composition / paste-as-single-key.
-    fn dispatch_key(&self, range: NSRange, replacement: &NSString) -> bool {
+    ///
+    /// On a text view, an edit typed by a hardware press that
+    /// `pressesBegan:` already reported is allowed without reporting it
+    /// again; while the press is held, its auto-repeat reports with the
+    /// press's modifiers ([`crate::field_key_policy`]). Any other edit (the
+    /// soft keyboard, dictation) is the soft keyboard's and carries no
+    /// modifiers: shouldChangeText doesn't surface them. `composing` is
+    /// whether marked text (an IME composition) is open.
+    fn dispatch_key(&self, composing: bool, range: NSRange, replacement: &NSString) -> bool {
         let ivars = self.ivars();
         let handler = match ivars.key.borrow().as_ref() {
             Some(h) => h.clone(),
@@ -1441,25 +1489,25 @@ impl TextKeyDelegate {
         } else {
             String::new()
         };
-        let event = KeyEvent {
-            key,
-            // UIKit doesn't surface modifier state through
-            // shouldChangeText. For text-editor use cases (Tab to
-            // indent, etc.) the modifier doesn't matter; richer
-            // modifier reads would need UIPress / pressesBegan
-            // tracking layered on top.
-            shift: false,
-            ctrl: false,
-            alt: false,
-            meta: false,
-            selection_start: range.location,
-            selection_end: range.location + range.length,
+        let change =
+            ivars.held.borrow_mut().text_change(key, range.location, range.location + range.length, composing);
+        let event = match change {
+            crate::field_key_policy::TextChange::AlreadyReported => return true,
+            crate::field_key_policy::TextChange::Report(event) => event,
         };
         match handler(&event) {
             KeyOutcome::PreventDefault => false,
             KeyOutcome::Default => true,
         }
     }
+}
+
+/// Whether `field` (a `UITextView` / `UITextField`, both `UITextInput`) has
+/// marked text: an input method's composition is open, and Enter confirms
+/// it.
+pub(crate) fn has_marked_text(field: &NSObject) -> bool {
+    let marked: *mut NSObject = unsafe { msg_send![field, markedTextRange] };
+    !marked.is_null()
 }
 
 // =========================================================================

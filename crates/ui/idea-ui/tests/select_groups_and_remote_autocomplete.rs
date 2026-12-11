@@ -35,6 +35,7 @@ fn press_key(h: &Harness, key: &str) {
         meta: false,
         selection_start: 0,
         selection_end: 0,
+        ..Default::default()
     });
     h.flush();
 }

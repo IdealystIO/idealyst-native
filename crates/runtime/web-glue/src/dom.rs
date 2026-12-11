@@ -524,6 +524,12 @@ impl KeyboardEvent {
     pub fn is_composing(&self) -> bool {
         flag(&self.0, "isComposing")
     }
+    /// The legacy `keyCode`. `229` marks a key an input method took, which
+    /// Safari sends for the Enter that ends a composition with
+    /// `isComposing` already `false`.
+    pub fn key_code(&self) -> u32 {
+        num(&self.0, "keyCode") as u32
+    }
 }
 
 impl DataTransfer {

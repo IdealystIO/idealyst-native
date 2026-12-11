@@ -430,6 +430,7 @@ pub fn text_area() -> TextAreaBuilder {
             wrap: true,
             min_rows: None,
             max_rows: None,
+            return_key: Value::Const(ReturnKey::Default),
             autofocus: false,
             disabled: None,
             style: None,
@@ -496,6 +497,20 @@ impl TextAreaBuilder {
 
     pub fn max_rows(mut self, rows: u32) -> Self {
         self.prim.max_rows = Some(rows);
+        self
+    }
+
+    /// What the soft keyboard's return key says ([`ReturnKey`]):
+    /// `Default` keeps the newline key; any other value labels it and
+    /// makes it report `Enter` to `on_key_down`, so a chat box can send.
+    pub fn return_key(mut self, key: ReturnKey) -> Self {
+        self.prim.return_key = Value::Const(key);
+        self
+    }
+
+    /// Live [`Self::return_key`], re-applied in place.
+    pub fn return_key_dyn(mut self, f: impl Fn() -> ReturnKey + 'static) -> Self {
+        self.prim.return_key = Value::Dyn(Box::new(f));
         self
     }
 

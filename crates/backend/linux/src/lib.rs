@@ -3428,7 +3428,7 @@ impl LinuxBackend {
         secure: bool,
         _a11y: &AccessibilityProps,
     ) -> LinuxNode {
-        use runtime_shared::primitives::key::{KeyEvent, KeyOutcome};
+        use runtime_shared::primitives::key::{KeyEvent, KeyOutcome, KeySource};
         use runtime_shared::primitives::text_input::BlurOutcome;
 
         let entry = gtk4::Entry::new();
@@ -3467,6 +3467,7 @@ impl LinuxBackend {
             // also what lets `PreventDefault` stop the key.
             keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
             let entry_for_keys = entry.clone();
+            let composing = text_area::track_preedit_of_entry(&entry);
             keys.connect_key_pressed(move |_, keyval, _code, state| {
                 let (start, end) = entry_for_keys
                     .selection_bounds()
@@ -3483,6 +3484,8 @@ impl LinuxBackend {
                     meta: state.contains(gtk4::gdk::ModifierType::SUPER_MASK),
                     selection_start: start,
                     selection_end: end,
+                    composing: composing.get(),
+                    source: KeySource::Keyboard,
                 };
                 match (handler)(&ev) {
                     KeyOutcome::PreventDefault => gtk4::glib::Propagation::Stop,
@@ -3663,7 +3666,7 @@ impl LinuxBackend {
         on_key_down: Option<runtime_shared::primitives::key::KeyDownHandler>,
         _a11y: &AccessibilityProps,
     ) -> LinuxNode {
-        use runtime_shared::primitives::key::{KeyEvent, KeyOutcome};
+        use runtime_shared::primitives::key::{KeyEvent, KeyOutcome, KeySource};
 
         let view = gtk4::TextView::new();
         let buffer = view.buffer();
@@ -3701,6 +3704,7 @@ impl LinuxBackend {
             // inserts Enter's newline before this controller runs.
             keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
             let buffer_for_keys = buffer.clone();
+            let composing = text_area::track_preedit_of_view(&view);
             keys.connect_key_pressed(move |_, keyval, _code, state| {
                 // Character offsets, like the entry's `selection_bounds`.
                 let (start, end) = buffer_for_keys
@@ -3718,6 +3722,8 @@ impl LinuxBackend {
                     meta: state.contains(gtk4::gdk::ModifierType::SUPER_MASK),
                     selection_start: start,
                     selection_end: end,
+                    composing: composing.get(),
+                    source: KeySource::Keyboard,
                 };
                 // `PreventDefault` stops the key before the text view's own
                 // handling (this controller runs in capture) — an Enter that

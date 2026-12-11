@@ -519,7 +519,10 @@ mod controls {
                         .value(move || typed.get())
                         .on_change(move |v| typed.set(v))
                         .on_key_down(move |e: &KeyEvent| {
-                            note(format!("key {}", e.key));
+                            // `composing` and `source` cross with the key
+                            // (CODEC_VERSION 23): a crossed handler logs them
+                            // as the native one does.
+                            note(format!("key {} composing {} {:?}", e.key, e.composing, e.source));
                             if e.key == "Tab" { KeyOutcome::PreventDefault } else { KeyOutcome::Default }
                         })
                         .on_blur(move || BlurOutcome::Keep)
@@ -538,7 +541,7 @@ mod controls {
     }
 
     fn key(k: &str) -> KeyEvent {
-        KeyEvent { key: k.into(), shift: false, ctrl: false, alt: false, meta: false, selection_start: 0, selection_end: 0 }
+        KeyEvent::new(k)
     }
 
     /// Mount, fire every handler, and return the backend log per step plus
@@ -590,6 +593,14 @@ mod controls {
         let keys = h.key_down_handler(0).expect("text_input key handler");
         replies.push(format!("tab {:?}", keys(&key("Tab"))));
         replies.push(format!("a {:?}", keys(&key("a"))));
+        let confirming = KeyEvent {
+            composing: true,
+            source: runtime_shared::primitives::key::KeySource::SoftKeyboard,
+            ..key("Enter")
+        };
+        replies.push(format!("ime enter {:?}", keys(&confirming)));
+        h.flush();
+        steps.push(h.take_log());
         replies.push(format!("blur {:?}", h.blur_handler(0).expect("blur handler")()));
         (h.shared.focus_handlers.borrow()[0].1.clone())(true);
         h.flush();
@@ -616,7 +627,14 @@ mod controls {
             assert_eq!(r, n, "step {step}: remote and native diverge");
         }
         assert_eq!(remote_replies, native_replies);
-        assert_eq!(native_replies, ["touch consumed true", "drop consumed true", "tab PreventDefault", "a Default", "blur Keep"]);
+        assert_eq!(
+            native_replies,
+            ["touch consumed true", "drop consumed true", "tab PreventDefault", "a Default", "ime enter Default", "blur Keep"]
+        );
+        assert!(
+            native.iter().flatten().any(|l| l.contains("key Enter composing true SoftKeyboard")),
+            "the handler saw the IME Enter's fields: {native:?}"
+        );
     }
 }
 
@@ -1474,6 +1492,42 @@ fn a_crossed_return_key_reaches_the_backend_exactly_like_the_native_one() {
         };
         let mut steps = vec![ops(h.take_log())];
         h.world.enter(|| live.set(K::Send));
+        h.flush();
+        steps.push(ops(h.take_log()));
+        drop(realized);
+        steps
+    };
+    let native = script(false);
+    assert_eq!(script(true), native);
+    assert_eq!((native[0].len(), native[1].len()), (2, 1), "{native:?}");
+}
+
+/// `text_area`'s return key crosses (CODEC_VERSION 23), static and live,
+/// exactly as the native area drives the backend.
+#[test]
+fn a_crossed_text_area_return_key_reaches_the_backend_exactly_like_the_native_one() {
+    use runtime_shared::primitives::text_input::ReturnKey as K;
+    use runtime_vocabulary::builders::text_area;
+    let script = |remote: bool| {
+        let h = Harness::new();
+        h.record_all();
+        let (tree, live) = h.world.enter(|| {
+            let live = signal(K::Next);
+            let tree = view()
+                .child(text_area().return_key(K::Send))
+                .child(text_area().return_key_dyn(move || live.get()))
+                .child(text_area())
+                .build();
+            (tree, live)
+        });
+        let tree = if remote { cross(tree) } else { tree };
+        let realized = h.mount(tree);
+        h.flush();
+        let ops = |log: Vec<String>| -> Vec<String> {
+            log.into_iter().filter(|l| l.starts_with("update_text_input_return_key")).collect()
+        };
+        let mut steps = vec![ops(h.take_log())];
+        h.world.enter(|| live.set(K::Go));
         h.flush();
         steps.push(ops(h.take_log()));
         drop(realized);

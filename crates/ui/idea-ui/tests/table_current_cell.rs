@@ -496,6 +496,7 @@ fn field_key(t: &Virtual, key: &str) {
         meta: false,
         selection_start: 0,
         selection_end: 0,
+        ..Default::default()
     };
     t.h.world.enter(|| {
         handler(&ev);

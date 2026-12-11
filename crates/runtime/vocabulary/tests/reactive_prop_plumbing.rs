@@ -715,6 +715,49 @@ fn text_input_content_sensitivity_reaches_the_backend() {
     assert!(ops_named(&h.take_log(), OP).is_empty(), "gone with the scope");
 }
 
+/// A text area's return key goes through the same backend seam as a text
+/// input's: a static one right after the create, `Default` no call, a live
+/// one re-applied in place and gone with its scope.
+#[test]
+fn text_area_return_key_reaches_the_backend() {
+    use runtime_shared::primitives::text_input::ReturnKey as K;
+    use runtime_vocabulary::glue::primitives::text_area::text_area as glue_text_area;
+    use runtime_vocabulary::glue::IntoElement;
+    const OP: &str = "update_text_input_return_key";
+    let h = harness();
+    let world = h.world.clone();
+    let (realized, live) = world.enter(|| {
+        let live = signal(K::Default);
+        let tree = view()
+            .child(text_area().return_key(K::Send).build())
+            .child(text_area().build())
+            .child(text_area().return_key_dyn(move || live.get()).build())
+            // The `ui!` path: `text_area(return_key = …)` is the glue setter.
+            .child(glue_text_area(String::new(), |_| {}).return_key(K::Go).into_element())
+            .build();
+        (realize(&h.backend, &h.registry, tree), live)
+    });
+    let log = h.take_log();
+    let ops = ops_named(&log, OP);
+    assert_eq!(ops.len(), 3, "Send, the live Default, and Go: {log:?}");
+    assert!(ops[0].ends_with(" Send") && ops[1].ends_with(" Default") && ops[2].ends_with(" Go"), "{ops:?}");
+    let create = log.iter().position(|l| l.contains(" text_area wrap=")).expect("created");
+    let applied = log.iter().position(|l| l.starts_with(OP)).unwrap();
+    assert_eq!(applied, create + 1, "right after the create: {log:?}");
+
+    live.set(K::Send);
+    world.flush();
+    let log = h.take_log();
+    let ops = ops_named(&log, OP);
+    assert!(ops.len() == 1 && ops[0].ends_with(" Send"), "{ops:?}");
+    assert!(ops_named(&log, "create").is_empty(), "no rebuild: {log:?}");
+
+    drop(realized);
+    live.set(K::Done);
+    world.flush();
+    assert!(ops_named(&h.take_log(), OP).is_empty(), "gone with the scope");
+}
+
 /// A static return key reaches the backend once, right after the create
 /// (before anything can focus the field); `Default` makes no call; a live
 /// one re-applies in place and goes with its scope.
@@ -1024,6 +1067,7 @@ fn regression_glue_text_area_on_key_down_threads_to_backend() {
         meta: false,
         selection_start: 0,
         selection_end: 0,
+        ..Default::default()
     };
     assert_eq!(handler(&tab), KeyOutcome::PreventDefault);
     drop(realized);

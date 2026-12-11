@@ -599,6 +599,7 @@ fn encode_item(data: Box<dyn Any>, children: Vec<Element>) -> Node {
             wrap: p.wrap,
             min_rows: p.min_rows,
             max_rows: p.max_rows,
+            return_key: val(p.return_key),
             disabled: p.disabled.map(val),
         };
     }

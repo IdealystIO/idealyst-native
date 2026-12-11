@@ -152,6 +152,7 @@ fn dispatch_key(target: Option<ElementId>, window: Option<ElementId>, press: &Ke
                 meta: press.meta,
                 selection_start: caret,
                 selection_end: caret,
+                ..Default::default()
             };
             prevented |= on_key_down(&event) == KeyOutcome::PreventDefault;
         }

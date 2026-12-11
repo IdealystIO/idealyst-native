@@ -1,7 +1,9 @@
 package io.idealyst.runtime
 
+import android.text.InputType
 import android.view.KeyEvent
 import android.view.View
+import android.view.inputmethod.BaseInputConnection
 import android.widget.EditText
 import android.widget.TextView
 
@@ -18,12 +20,20 @@ import android.widget.TextView
  * documented on `KeyOutcome` / `KeyEvent` in `runtime_core`: one
  * call per logical keydown, before the platform default runs.
  *
- * Also the `TextView.OnEditorActionListener` of a single-line
- * `text_input`: there the soft keyboard's Enter arrives as an editor
- * action (no `KeyEvent`), and is reported as Enter so `on_key_down` sees
- * Return on Android as it does on iOS. An action that DOES carry a
- * `KeyEvent` is a hardware Enter, already reported through `onKey` —
- * forwarding it again would deliver Enter twice.
+ * Also the `TextView.OnEditorActionListener`: the soft keyboard's
+ * action key (a single-line `text_input`'s Enter, or a `text_area`'s
+ * labelled return key, see [RustEditText.enterAction]) arrives as an
+ * editor action (no `KeyEvent`), and is reported as Enter so
+ * `on_key_down` sees Return on Android as it does on iOS. An action that
+ * DOES carry a `KeyEvent` is a hardware Enter, already reported through
+ * `onKey` — forwarding it again would deliver Enter twice. On a text area
+ * an action the handler lets through types the line break the key stands
+ * for, as the newline key would have.
+ *
+ * Each report says whether the key came from the soft keyboard (an IME's
+ * key events carry `FLAG_SOFT_KEYBOARD`; an editor action is always the
+ * soft keyboard's) and whether the IME has a composition open (a
+ * composing span in the text), for `KeyEvent.source` / `.composing`.
  *
  * Return value semantics (both entry points):
  * - `true`  → consume the event, suppressing the EditText's default
@@ -57,15 +67,32 @@ class RustKeyListener(private val nativePtr: Long) :
             selEnd = -1
         }
         val unicode = event.unicodeChar
-        return nativeKey(nativePtr, keyCode, event.metaState, unicode, selStart, selEnd)
+        val soft = (event.flags and KeyEvent.FLAG_SOFT_KEYBOARD) != 0
+        return nativeKey(nativePtr, keyCode, event.metaState, unicode, selStart, selEnd, composing(v), soft)
     }
 
     override fun onEditorAction(v: TextView?, actionId: Int, event: KeyEvent?): Boolean {
         if (event != null) return false
         val selStart = v?.selectionStart ?: -1
         val selEnd = v?.selectionEnd ?: -1
-        return nativeKey(nativePtr, KeyEvent.KEYCODE_ENTER, 0, '\n'.code, selStart, selEnd)
+        val prevented = nativeKey(nativePtr, KeyEvent.KEYCODE_ENTER, 0, '\n'.code, selStart, selEnd, composing(v), true)
+        if (!prevented && v is EditText && isMultiLine(v)) {
+            val text = v.text
+            val a = minOf(selStart, selEnd)
+            val b = maxOf(selStart, selEnd)
+            if (text != null && a >= 0) text.replace(a, b, "\n")
+            return true
+        }
+        return prevented
     }
+
+    private fun composing(v: View?): Boolean {
+        val text = (v as? EditText)?.text ?: return false
+        return BaseInputConnection.getComposingSpanStart(text) >= 0
+    }
+
+    private fun isMultiLine(v: EditText): Boolean =
+        (v.inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0
 
     private external fun nativeKey(
         ptr: Long,
@@ -74,5 +101,7 @@ class RustKeyListener(private val nativePtr: Long) :
         unicodeChar: Int,
         selStart: Int,
         selEnd: Int,
+        composing: Boolean,
+        soft: Boolean,
     ): Boolean
 }

@@ -40,6 +40,7 @@ fn key(name: &str) -> KeyEvent {
         meta: false,
         selection_start: 0,
         selection_end: 0,
+        ..Default::default()
     }
 }
 

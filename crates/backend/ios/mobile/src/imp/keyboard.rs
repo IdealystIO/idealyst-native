@@ -100,7 +100,7 @@ fn defer_focus_lost(slot: &SinkSlot) {
 
 /// Translate a `UIPress` (raw object) for `phase`. `None` when the press
 /// carries no `key` (e.g. a game-controller / remote button).
-unsafe fn app_key_event_from_press(
+pub(crate) unsafe fn app_key_event_from_press(
     press: *mut NSObject,
     phase: KeyPhase,
 ) -> Option<runtime_shared::primitives::key::AppKeyEvent> {
@@ -116,7 +116,7 @@ unsafe fn app_key_event_from_press(
 }
 
 /// The presses in an `NSSet<UIPress>`.
-unsafe fn presses_of(set: *mut NSObject) -> Vec<*mut NSObject> {
+pub(crate) unsafe fn presses_of(set: *mut NSObject) -> Vec<*mut NSObject> {
     let arr: *mut NSObject = msg_send![set, allObjects];
     if arr.is_null() {
         return Vec::new();
@@ -128,7 +128,7 @@ unsafe fn presses_of(set: *mut NSObject) -> Vec<*mut NSObject> {
 /// The set to hand `super` for the presses to forward: the original set when
 /// all of them are forwarded, a fresh set of just those when some are, `None`
 /// when none are (don't call `super` at all).
-unsafe fn forward_set(original: *mut NSObject, all: &[*mut NSObject], keep: &[*mut NSObject]) -> Option<Retained<NSObject>> {
+pub(crate) unsafe fn forward_set(original: *mut NSObject, all: &[*mut NSObject], keep: &[*mut NSObject]) -> Option<Retained<NSObject>> {
     if keep.is_empty() {
         return None;
     }

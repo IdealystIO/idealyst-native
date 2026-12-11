@@ -2992,7 +2992,7 @@ pub mod primitives {
 
     /// Keyboard event data (`runtime_shared::primitives::key`).
     pub mod key {
-        pub use runtime_shared::primitives::key::{KeyEvent, KeyOutcome};
+        pub use runtime_shared::primitives::key::{KeyEvent, KeyOutcome, KeySource};
     }
 
     /// `runtime_shared::primitives::navigator`'s DATA types (routes +
@@ -3074,6 +3074,19 @@ pub mod primitives {
 
             pub fn max_rows(mut self, rows: u32) -> Self {
                 self.b = self.b.max_rows(rows);
+                self
+            }
+
+            /// What the soft keyboard's return key says ([`ReturnKey`]).
+            /// `Default` keeps the keyboard's newline key; any other value
+            /// (`Send` on a chat box) labels it and makes it report `Enter`
+            /// to `on_key_down`, where the app sends. A plain value or a
+            /// live source; platforms without a soft keyboard ignore it.
+            pub fn return_key(mut self, key: impl Into<super::super::Reactive<ReturnKey>>) -> Self {
+                self.b = match key.into() {
+                    super::super::Reactive::Static(k) => self.b.return_key(k),
+                    live => self.b.return_key_dyn(move || live.get()),
+                };
                 self
             }
 

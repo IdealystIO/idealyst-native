@@ -2057,6 +2057,7 @@ mod tests {
             meta: false,
             selection_start: 0,
             selection_end: 0,
+            ..Default::default()
         };
         let outcome = wrapped(&ev);
         assert!(matches!(

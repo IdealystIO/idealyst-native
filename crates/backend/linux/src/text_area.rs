@@ -284,3 +284,26 @@ mod tests {
         );
     }
 }
+
+/// Follow `view`'s input-method preedit: the cell is `true` while a
+/// composition is open (a non-empty preedit), so a key controller can
+/// report `KeyEvent::composing`. The capture-phase key controller runs
+/// before the view hands the key to its IM context, so a key pressed with
+/// a preedit open (Enter confirming a conversion) still sees it open.
+pub(crate) fn track_preedit_of_view(view: &gtk4::TextView) -> Rc<Cell<bool>> {
+    let open = Rc::new(Cell::new(false));
+    let cell = open.clone();
+    view.connect_preedit_changed(move |_, preedit| cell.set(!preedit.is_empty()));
+    open
+}
+
+/// [`track_preedit_of_view`] for a `GtkEntry`, whose text widget is its
+/// editable delegate (`GtkText`).
+pub(crate) fn track_preedit_of_entry(entry: &gtk4::Entry) -> Rc<Cell<bool>> {
+    let open = Rc::new(Cell::new(false));
+    if let Some(text) = entry.delegate().and_then(|d| d.downcast::<gtk4::Text>().ok()) {
+        let cell = open.clone();
+        text.connect_preedit_changed(move |_, preedit| cell.set(!preedit.is_empty()));
+    }
+    open
+}

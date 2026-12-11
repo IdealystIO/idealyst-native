@@ -303,6 +303,7 @@ mod tests {
             meta: false,
             selection_start: end,
             selection_end: end,
+            ..Default::default()
         })
     }
 

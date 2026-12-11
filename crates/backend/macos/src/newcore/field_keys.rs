@@ -35,7 +35,7 @@ use objc2::runtime::AnyObject;
 use objc2::{class, msg_send};
 use objc2_app_kit::NSView;
 use objc2_foundation::NSObject;
-use runtime_shared::primitives::key::{AppKeyEvent, KeyDownHandler, KeyEvent, KeyOutcome};
+use runtime_shared::primitives::key::{AppKeyEvent, KeyDownHandler, KeyEvent, KeyOutcome, KeySource};
 
 use crate::imp::keyboard::ensure_key_monitor;
 use crate::imp::MacosNode;
@@ -93,6 +93,9 @@ pub(crate) unsafe fn field_prevents(window: *mut AnyObject, ev: &AppKeyEvent) ->
     let responder: *mut AnyObject = msg_send![window, firstResponder];
     let Some((handler, editor)) = field_handler(responder) else { return false };
     let range: objc2_foundation::NSRange = msg_send![editor, selectedRange];
+    // The monitor runs before the input context sees the key, so marked
+    // text open now means this key goes to the IME (Enter confirms it).
+    let composing: bool = msg_send![editor, hasMarkedText];
     let key_event = KeyEvent {
         key: ev.key.clone(),
         shift: ev.shift,
@@ -101,6 +104,8 @@ pub(crate) unsafe fn field_prevents(window: *mut AnyObject, ev: &AppKeyEvent) ->
         meta: ev.meta,
         selection_start: range.location,
         selection_end: range.location + range.length,
+        composing,
+        source: KeySource::Keyboard,
     };
     handler(&key_event) == KeyOutcome::PreventDefault
 }

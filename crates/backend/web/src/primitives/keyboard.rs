@@ -4,12 +4,18 @@
 //! text-input primitive.
 
 use crate::WebBackend;
-use runtime_shared::primitives::key::{AppKeyEvent, KeyEvent, KeyOutcome, KeyPhase, KeyboardSink};
+use runtime_shared::primitives::key::{AppKeyEvent, KeyEvent, KeyOutcome, KeyPhase, KeySource, KeyboardSink};
 
 /// Convert a browser `KeyboardEvent` into the framework's `KeyEvent`. Shared
 /// by the per-input listener (`text_input`, gated) and the app-level document
 /// listener below; the global path has no input, so it passes `0`/`0` for the
 /// selection range.
+///
+/// `composing` is `isComposing`, or `keyCode` 229: Safari ends a
+/// composition with `compositionend` BEFORE the Enter's `keydown`, so that
+/// Enter has `isComposing == false` and only its 229 says the IME took it.
+/// A browser can't tell a soft keyboard's keys from a physical one's, so
+/// the source is always [`KeySource::Keyboard`].
 pub(crate) fn key_event_from(ke: &web_glue::dom::KeyboardEvent, sel_start: usize, sel_end: usize) -> KeyEvent {
     KeyEvent {
         key: ke.key(),
@@ -19,7 +25,17 @@ pub(crate) fn key_event_from(ke: &web_glue::dom::KeyboardEvent, sel_start: usize
         meta: ke.meta_key(),
         selection_start: sel_start,
         selection_end: sel_end,
+        composing: is_composing(ke.is_composing(), ke.key_code()),
+        source: KeySource::Keyboard,
     }
+}
+
+/// Whether a `keydown` belongs to an open IME composition: its
+/// `isComposing`, or the `keyCode` 229 an IME-processed key carries.
+pub(crate) fn is_composing(is_composing: bool, key_code: u32) -> bool {
+    /// `keyCode` for a key an input method processed.
+    const IME_PROCESSED: u32 = 229;
+    is_composing || key_code == IME_PROCESSED
 }
 
 /// Build the framework's [`AppKeyEvent`] from a browser `KeyboardEvent`. The

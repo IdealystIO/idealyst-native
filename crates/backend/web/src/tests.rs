@@ -4832,6 +4832,50 @@ async fn regression_virtual_grid_reuse_classes_near_u64_max_stay_apart() {
     grid_el.remove();
 }
 
+/// REGRESSION TEST.
+///
+/// An Enter-to-send text area sent the message when Enter confirmed an IME
+/// composition (a Japanese conversion): the key event didn't say one was
+/// open. `KeyEvent::composing` is the keydown's `isComposing`, or its
+/// `keyCode` 229 (Safari's composition-ending Enter has `isComposing`
+/// false; a constructed event can't carry a keyCode, so that half is the
+/// pure check below).
+#[wasm_bindgen_test]
+fn regression_text_area_key_down_reports_ime_composition() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    install_mount();
+    let mut backend = WebBackend::new("#app");
+    let seen: Rc<RefCell<Vec<(String, bool)>>> = Rc::default();
+    let s = seen.clone();
+    let area = backend.create_text_area_impl(
+        "",
+        None,
+        true,
+        None,
+        None,
+        Rc::new(|_: String| {}),
+        Some(Rc::new(move |e: &runtime_shared::primitives::key::KeyEvent| {
+            s.borrow_mut().push((e.key.clone(), e.composing));
+            runtime_shared::primitives::key::KeyOutcome::Default
+        })),
+        &Default::default(),
+    );
+    let el: web_glue::dom::Element = area.unchecked_into();
+    for composing in [true, false] {
+        let init = web_glue::dom::KeyboardEventInit::new();
+        init.set_key("Enter");
+        init.set_is_composing(composing);
+        init.set_cancelable(true);
+        let ev = web_glue::dom::KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &init).unwrap();
+        el.dispatch_event(&ev).unwrap();
+    }
+    assert_eq!(*seen.borrow(), [("Enter".to_string(), true), ("Enter".to_string(), false)]);
+    assert!(crate::primitives::keyboard::is_composing(false, 229), "Safari's IME-processed Enter");
+    assert!(!crate::primitives::keyboard::is_composing(false, 13));
+}
+
 /// Build a `keydown` for `key` that bubbles and is cancelable, dispatch it on
 /// `target`, and return whether its default action ended up prevented.
 fn dispatch_bubbling_keydown(target: &web_glue::dom::Element, key: &str) -> bool {

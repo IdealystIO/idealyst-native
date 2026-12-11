@@ -109,7 +109,10 @@ pub mod wasm;
 ///   `start_reached_threshold` and `on_at_end`.
 /// - 22: [`Node::SwapNavigator`] and [`Node::StackNavigator`] carry
 ///   `scroll_restoration`.
-pub const CODEC_VERSION: u32 = 22;
+/// - 23: [`Node::TextArea`] carries `return_key`; a key handler's
+///   [`KeyEvent`](runtime_shared::primitives::key::KeyEvent) carries
+///   `composing` and `source`.
+pub const CODEC_VERSION: u32 = 23;
 
 /// A bundle-side callback id. Local to one bundle: a host serving several
 /// bundles holds one [`host::Link`] per bundle.
@@ -283,6 +286,8 @@ pub enum Node {
         wrap: bool,
         min_rows: Option<u32>,
         max_rows: Option<u32>,
+        /// The soft keyboard's return key (CODEC_VERSION 23).
+        return_key: Val<runtime_shared::primitives::text_input::ReturnKey>,
         /// `Some` when the author bound `disabled` (CODEC_VERSION 4).
         disabled: Option<Val<bool>>,
     },

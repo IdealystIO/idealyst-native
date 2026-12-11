@@ -62,6 +62,12 @@ mod keyboard_frame_policy;
 // `UIResponder` that feeds them is ios-only (`imp/keyboard.rs`).
 #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
 mod key_input_policy;
+
+// A text area's hardware-press bookkeeping: a press reported from
+// `pressesBegan:` is not reported again from the edit it types. Un-gated
+// so the tests run from any host.
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+mod field_key_policy;
 // Pure halves of the app-level pointer source + app-situation reporting
 // (GameController translation, scroll-pan wheel, pointer-lock state
 // machine, UIApplicationState mapping). Un-gated so the tests run on any

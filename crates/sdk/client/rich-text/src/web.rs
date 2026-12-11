@@ -577,6 +577,11 @@ pub(crate) fn mount(
                 meta: ke.meta_key(),
                 selection_start: n(1),
                 selection_end: n(2),
+                // `keyCode` 229: an IME-processed key, which Safari sends
+                // for the Enter that ends a composition with
+                // `isComposing` already false.
+                composing: ke.is_composing() || ke.key_code() == 229,
+                source: runtime_shared::primitives::key::KeySource::Keyboard,
             };
             JsValue::from_bool(handler(&ev) == KeyOutcome::PreventDefault)
         })

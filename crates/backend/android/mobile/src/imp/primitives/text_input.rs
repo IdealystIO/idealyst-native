@@ -171,17 +171,18 @@ fn create_inner(
                 "(Landroid/view/View$OnKeyListener;)V",
                 &[JValue::Object(&listener)],
             );
-            if !multiline {
-                // A single-line field's soft-keyboard Enter is an editor
-                // action, not a key event; the same listener reports it as
-                // "Enter" so `on_key_down` sees Return on Android as on iOS.
-                let _ = env.call_method(
-                    &local,
-                    "setOnEditorActionListener",
-                    "(Landroid/widget/TextView$OnEditorActionListener;)V",
-                    &[JValue::Object(&listener)],
-                );
-            }
+            // The soft keyboard's action key is an editor action, not a
+            // key event: a single-line field's Enter, and a text area's
+            // labelled return key (`apply_return_key`). The same listener
+            // reports it as "Enter" so `on_key_down` sees Return on Android
+            // as on iOS. A text area with the default newline key never
+            // gets one.
+            let _ = env.call_method(
+                &local,
+                "setOnEditorActionListener",
+                "(Landroid/widget/TextView$OnEditorActionListener;)V",
+                &[JValue::Object(&listener)],
+            );
         }
         // Last, after every setting: `setInputType` re-applies single-line
         // mode, which sets the text again and puts the caret back at 0.
@@ -270,10 +271,18 @@ pub(crate) fn read_keyboard_kind(node: &GlobalRef) -> Option<runtime_shared::pri
 /// Label `node`'s soft-keyboard action key ([`crate::return_key_policy`]).
 /// The IME reads `imeOptions` when it starts on the field, so a field it is
 /// already up for is restarted to pick the change up.
+///
+/// On a text area (a multi-line field) a key other than `Default` also sets
+/// `RustEditText.enterAction`, so the keyboard shows the labelled action key
+/// in place of its newline key ([`crate::return_key_policy::text_area_action`]).
 pub(crate) fn apply_return_key(node: &GlobalRef, key: runtime_shared::primitives::text_input::ReturnKey) {
     with_env(|env| {
         let current = env.call_method(node.as_obj(), "getImeOptions", "()I", &[]).ok().and_then(|v| v.i().ok());
         let Some(current) = current else { return };
+        let input_type = env.call_method(node.as_obj(), "getInputType", "()I", &[]).ok().and_then(|v| v.i().ok());
+        if let Some(enter_action) = input_type.and_then(|t| crate::return_key_policy::text_area_action(t, key)) {
+            let _ = env.set_field(node.as_obj(), "enterAction", "Z", JValue::Bool(enter_action as u8));
+        }
         let next = crate::return_key_policy::with_action(current, key);
         if next == current {
             return;

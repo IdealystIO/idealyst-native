@@ -378,8 +378,9 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustEditText_nativeSelect
     run_void_callback("selection-change", std::panic::AssertUnwindSafe(|| (cb.0)(a, b)));
 }
 
-/// `RustKeyListener.onKey` dispatch. Maps the Android keycode +
-/// metaState + unicodeChar into the canonical `KeyEvent` shape
+/// `RustKeyListener.onKey` / `onEditorAction` dispatch. Maps the Android
+/// keycode + metaState + unicodeChar, the composing span and the soft
+/// keyboard flag into the canonical `KeyEvent` shape
 /// documented on `runtime_shared::primitives::key`, invokes the
 /// user's handler, and returns `true` for `KeyOutcome::PreventDefault`
 /// so the EditText's default action is suppressed.
@@ -401,6 +402,8 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustKeyListener_nativeKey
     unicode_char: jint,
     sel_start: jint,
     sel_end: jint,
+    composing: jboolean,
+    soft: jboolean,
 ) -> jboolean {
     if ptr == 0 {
         return 0;
@@ -416,6 +419,12 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustKeyListener_nativeKey
         meta: m.meta,
         selection_start: sel_start.max(0) as usize,
         selection_end: sel_end.max(0) as usize,
+        composing: composing != 0,
+        source: if soft != 0 {
+            runtime_shared::primitives::key::KeySource::SoftKeyboard
+        } else {
+            runtime_shared::primitives::key::KeySource::Keyboard
+        },
     };
     let outcome = run_returning_callback(
         "key-down",

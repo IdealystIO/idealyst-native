@@ -74,11 +74,15 @@ pub trait TextInputOps: ExternalOps {
     ) {
     }
 
-    /// Set what a single-line text input's soft-keyboard return key says
-    /// ([`ReturnKey`]). Called right after `create_text_input` (before
-    /// anything can focus it: iOS reads `returnKeyType` as the keyboard
-    /// comes up) for a static value other than `Default`, and per change of
-    /// a live one. A label only; the key's press still reports `Enter`.
+    /// Set what a text input's or text area's soft-keyboard return key
+    /// says ([`ReturnKey`]). Called right after `create_text_input` /
+    /// `create_text_area` (before anything can focus it: iOS reads
+    /// `returnKeyType` as the keyboard comes up) for a static value other
+    /// than `Default`, and per change of a live one. On a text input it is
+    /// a label only; the key's press still reports `Enter`. On a text area
+    /// `Default` keeps the keyboard's newline key, and any other value
+    /// makes the key an action key that reports `Enter` to `on_key_down`
+    /// (Android has to drop the IME's multi-line flag for that).
     /// Default: no-op, for every backend without a soft keyboard.
     ///
     /// [`ReturnKey`]: runtime_shared::primitives::text_input::ReturnKey

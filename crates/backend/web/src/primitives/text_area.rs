@@ -9,7 +9,7 @@ use crate::WebBackend;
 // `css_num`, not `f64: Display` — a bare `{}` on a float reinstates core's
 // ~12-15 KB flt2dec float formatter in every bundle (see css::css_num).
 use css::css_num;
-use runtime_shared::primitives::key::{KeyDownHandler, KeyEvent, KeyOutcome};
+use runtime_shared::primitives::key::{KeyDownHandler, KeyOutcome};
 use runtime_shared::primitives::portal::ViewportRect;
 use runtime_shared::primitives::text_area::{TextAreaHandle, TextAreaOps};
 use std::any::Any;
@@ -394,23 +394,11 @@ fn attach_key_listener_textarea(
     let textarea_clone = textarea.clone();
     b.track_listener(id, textarea, "keydown", false, move |e: web_glue::dom::Event| {
         if let Ok(ke) = web_glue::JsCast::dyn_into::<web_glue::dom::KeyboardEvent>(e) {
-            let event = KeyEvent {
-                key: ke.key(),
-                shift: ke.shift_key(),
-                ctrl: ke.ctrl_key(),
-                alt: ke.alt_key(),
-                meta: ke.meta_key(),
-                selection_start: textarea_clone
-                    .selection_start()
-                    .ok()
-                    .flatten()
-                    .unwrap_or(0) as usize,
-                selection_end: textarea_clone
-                    .selection_end()
-                    .ok()
-                    .flatten()
-                    .unwrap_or(0) as usize,
-            };
+            let event = crate::primitives::keyboard::key_event_from(
+                &ke,
+                textarea_clone.selection_start().ok().flatten().unwrap_or(0) as usize,
+                textarea_clone.selection_end().ok().flatten().unwrap_or(0) as usize,
+            );
             if handler(&event) == KeyOutcome::PreventDefault {
                 ke.prevent_default();
             }

@@ -541,7 +541,7 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                 Vec::new(),
             )
         }
-        Node::TextArea { common, value: v, on_change, on_key_down, on_selection_change, placeholder, placeholder_color, wrap, min_rows, max_rows, disabled } => {
+        Node::TextArea { common, value: v, on_change, on_key_down, on_selection_change, placeholder, placeholder_color, wrap, min_rows, max_rows, return_key, disabled } => {
             let (test_id, style, a11y, fill) = self::common(conn, common);
             let change = handler::<String, ()>(conn, on_change, || ());
             runtime_scene::item(
@@ -559,6 +559,7 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                     wrap,
                     min_rows,
                     max_rows,
+                    return_key: value(conn, return_key),
                     autofocus: false,
                     disabled: disabled.map(|d| value(conn, d)),
                     style,

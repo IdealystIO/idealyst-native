@@ -5,6 +5,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 
@@ -38,8 +40,25 @@ import android.widget.EditText
  *
  * And it takes the soft keyboard with it when it leaves the window while the
  * keyboard serves it (see [onDetachedFromWindow]).
+ *
+ * A `text_area` with a return key other than `Default` sets [enterAction]:
+ * `TextView` gives every multi-line field `IME_FLAG_NO_ENTER_ACTION`, which
+ * makes the soft keyboard show a newline key whatever `imeOptions` says.
+ * Clearing the flag shows the labelled action key (Send) instead, and its
+ * press arrives as an editor action (`RustKeyListener.onEditorAction`).
  */
 class RustEditText(context: Context) : EditText(context) {
+    @JvmField
+    var enterAction: Boolean = false
+
+    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
+        val connection = super.onCreateInputConnection(outAttrs)
+        if (enterAction) {
+            outAttrs.imeOptions = outAttrs.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION.inv()
+        }
+        return connection
+    }
+
     @JvmField
     var selectionPtr: Long = 0
 

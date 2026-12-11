@@ -408,6 +408,38 @@ declare_class!(
             });
         }
 
+        /// A hardware keyboard's press, before UIKit types it — see
+        /// [`field_presses_began`].
+        #[method(pressesBegan:withEvent:)]
+        fn presses_began(&self, presses: *mut NSObject, event: *mut NSObject) {
+            let forward = crate::imp::ffi_guard::guard_ffi("IdealystTextField::pressesBegan", || unsafe {
+                field_presses_began(self, presses)
+            });
+            if let Some(set) = forward {
+                let _: () = unsafe { msg_send![super(self), pressesBegan: &*set, withEvent: event] };
+            }
+        }
+
+        #[method(pressesEnded:withEvent:)]
+        fn presses_ended(&self, presses: *mut NSObject, event: *mut NSObject) {
+            let forward = crate::imp::ffi_guard::guard_ffi("IdealystTextField::pressesEnded", || unsafe {
+                field_presses_ended(self, presses)
+            });
+            if let Some(set) = forward {
+                let _: () = unsafe { msg_send![super(self), pressesEnded: &*set, withEvent: event] };
+            }
+        }
+
+        #[method(pressesCancelled:withEvent:)]
+        fn presses_cancelled(&self, presses: *mut NSObject, event: *mut NSObject) {
+            let forward = crate::imp::ffi_guard::guard_ffi("IdealystTextField::pressesCancelled", || unsafe {
+                field_presses_ended(self, presses)
+            });
+            if let Some(set) = forward {
+                let _: () = unsafe { msg_send![super(self), pressesCancelled: &*set, withEvent: event] };
+            }
+        }
+
         /// Obj-c setter for the inset ivar — `apply_text_insets_if_label`
         /// sends `setTextInsets:` exactly as it does for `IdealystLabel`.
         #[method(setTextInsets:)]
@@ -637,6 +669,38 @@ declare_class!(
             crate::imp::ffi_guard::guard_ffi("IdealystTextView::escapeDismiss", || {
                 crate::imp::keyboard::escape_dismiss();
             });
+        }
+
+        /// A hardware keyboard's press, before UIKit types it — see
+        /// [`field_presses_began`].
+        #[method(pressesBegan:withEvent:)]
+        fn presses_began(&self, presses: *mut NSObject, event: *mut NSObject) {
+            let forward = crate::imp::ffi_guard::guard_ffi("IdealystTextView::pressesBegan", || unsafe {
+                field_presses_began(self, presses)
+            });
+            if let Some(set) = forward {
+                let _: () = unsafe { msg_send![super(self), pressesBegan: &*set, withEvent: event] };
+            }
+        }
+
+        #[method(pressesEnded:withEvent:)]
+        fn presses_ended(&self, presses: *mut NSObject, event: *mut NSObject) {
+            let forward = crate::imp::ffi_guard::guard_ffi("IdealystTextView::pressesEnded", || unsafe {
+                field_presses_ended(self, presses)
+            });
+            if let Some(set) = forward {
+                let _: () = unsafe { msg_send![super(self), pressesEnded: &*set, withEvent: event] };
+            }
+        }
+
+        #[method(pressesCancelled:withEvent:)]
+        fn presses_cancelled(&self, presses: *mut NSObject, event: *mut NSObject) {
+            let forward = crate::imp::ffi_guard::guard_ffi("IdealystTextView::pressesCancelled", || unsafe {
+                field_presses_ended(self, presses)
+            });
+            if let Some(set) = forward {
+                let _: () = unsafe { msg_send![super(self), pressesCancelled: &*set, withEvent: event] };
+            }
         }
     }
 );
@@ -916,4 +980,69 @@ pub(crate) fn selectable_text_fit(view: &UITextView, avail_w: f32) -> CGSize {
         rect.size
     };
     CGSize { width: used.width.min(bound) + pad_w, height: used.height + pad_h }
+}
+
+/// `pressesBegan:` of a text field or text view (`IdealystTextField`,
+/// `IdealystTextView`): a hardware keyboard's press, before UIKit types it.
+/// That is the one place its modifiers are known, so the field's
+/// `on_key_down` hears it from here (Shift+Enter apart from Enter). Returns
+/// the presses to forward to `super`: a prevented press isn't, so nothing is
+/// typed; a forwarded one's edit isn't reported again
+/// ([`crate::field_key_policy`]). With no `TextKeyDelegate` (no key
+/// handler) all of them go.
+pub(crate) unsafe fn field_presses_began(field: &NSObject, presses: *mut NSObject) -> Option<Retained<NSObject>> {
+    route_field_presses(field, presses, |delegate, press| {
+        let Some(ev) =
+            crate::imp::keyboard::app_key_event_from_press(press, runtime_shared::primitives::key::KeyPhase::Down)
+        else {
+            return true;
+        };
+        let r: objc2_foundation::NSRange = selected_range(field);
+        let event = runtime_shared::primitives::key::KeyEvent {
+            selection_start: r.location,
+            selection_end: r.location + r.length,
+            composing: crate::imp::callbacks::has_marked_text(field),
+            ..ev.to_key_event()
+        };
+        delegate.press_began(press as usize, event)
+    })
+}
+
+/// `pressesEnded:` / `pressesCancelled:` of a field: the presses to forward,
+/// exactly those whose `began` was.
+pub(crate) unsafe fn field_presses_ended(field: &NSObject, presses: *mut NSObject) -> Option<Retained<NSObject>> {
+    route_field_presses(field, presses, |delegate, press| delegate.press_ended(press as usize))
+}
+
+unsafe fn route_field_presses(
+    field: &NSObject,
+    presses: *mut NSObject,
+    decide: impl Fn(&crate::imp::callbacks::TextKeyDelegate, *mut NSObject) -> bool,
+) -> Option<Retained<NSObject>> {
+    let all = crate::imp::keyboard::presses_of(presses);
+    let keep: Vec<*mut NSObject> = match crate::imp::callbacks::TextKeyDelegate::of_field(field).as_deref() {
+        Some(d) => all.iter().copied().filter(|&p| decide(d, p)).collect(),
+        None => all.clone(),
+    };
+    crate::imp::keyboard::forward_set(presses, &all, &keep)
+}
+
+/// A `UITextInput`'s selection as a UTF-16 range. `UITextView` has
+/// `selectedRange`; `UITextField` only the `UITextRange` API, measured from
+/// the start of its document.
+unsafe fn selected_range(field: &NSObject) -> objc2_foundation::NSRange {
+    let responds: bool = msg_send![field, respondsToSelector: objc2::sel!(selectedRange)];
+    if responds {
+        return msg_send![field, selectedRange];
+    }
+    let range: *mut NSObject = msg_send![field, selectedTextRange];
+    if range.is_null() {
+        return objc2_foundation::NSRange::new(0, 0);
+    }
+    let begin: *mut NSObject = msg_send![field, beginningOfDocument];
+    let start: *mut NSObject = msg_send![range, start];
+    let end: *mut NSObject = msg_send![range, end];
+    let from: isize = msg_send![field, offsetFromPosition: begin, toPosition: start];
+    let len: isize = msg_send![field, offsetFromPosition: start, toPosition: end];
+    objc2_foundation::NSRange::new(from.max(0) as usize, len.max(0) as usize)
 }

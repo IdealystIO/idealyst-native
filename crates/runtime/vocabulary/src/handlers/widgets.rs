@@ -780,6 +780,16 @@ where
     if let Some(on_selection) = prim.on_selection_change {
         install_selection_listener(&backend, &node, alive.wrap1(on_selection));
     }
+    // The return key, as for `text_input`: before anything can focus it.
+    match prim.return_key {
+        Value::Const(runtime_shared::primitives::text_input::ReturnKey::Default) => {}
+        Value::Const(k) => backend.borrow_mut().update_text_input_return_key(&node, k),
+        live @ Value::Dyn(_) => {
+            let b = backend.clone();
+            let n = node.clone();
+            bind_dyn(live, move |&k| b.borrow_mut().update_text_input_return_key(&n, k));
+        }
+    }
     {
         let b = backend.clone();
         let n = node.clone();

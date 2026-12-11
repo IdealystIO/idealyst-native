@@ -22,7 +22,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use runtime_shared::primitives::key::{KeyEvent, KeyOutcome};
+use runtime_shared::primitives::key::{KeyEvent, KeyOutcome, KeySource};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, MSG, WM_KEYDOWN, WM_SYSKEYDOWN};
 
@@ -50,8 +50,18 @@ pub fn pre_dispatch(cell: &RefCell<WindowsBackend>, msg: &MSG) -> bool {
         meta: key.meta,
         selection_start: start,
         selection_end: end,
+        composing: is_composing(msg.wParam.0 as u32),
+        source: KeySource::Keyboard,
     };
     matches!(handler(&ev), KeyOutcome::PreventDefault)
+}
+
+/// Whether a `WM_KEYDOWN`'s virtual key says an IME took the key: an open
+/// IME hands the pump `VK_PROCESSKEY` in place of the real key.
+fn is_composing(vk: u32) -> bool {
+    /// `VK_PROCESSKEY`.
+    const VK_PROCESSKEY: u32 = 0xE5;
+    vk == VK_PROCESSKEY
 }
 
 /// The edit's selection `(start, end)` in UTF-16 units (`EM_GETSEL`).
