@@ -1395,7 +1395,7 @@ dependencies = [
 
 [[package]]
 name = "backend-android-mobile"
-version = "15.0.1"
+version = "15.0.2"
 dependencies = [
  "android_logger",
  "backend-android-core",
@@ -10804,7 +10804,7 @@ dependencies = [
 
 [[package]]
 name = "render-text"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "fontdb 0.23.0",
  "harfrust",
@@ -10816,7 +10816,7 @@ dependencies = [
 
 [[package]]
 name = "render-wgpu"
-version = "17.1.0"
+version = "17.1.1"
 dependencies = [
  "backend-image-source",
  "bytemuck",
@@ -11243,7 +11243,7 @@ dependencies = [
 
 [[package]]
 name = "runtime-shared"
-version = "9.1.0"
+version = "9.1.1"
 dependencies = [
  "base64",
  "bitflags 2.11.1",
