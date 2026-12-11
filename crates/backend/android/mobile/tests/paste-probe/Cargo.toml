@@ -1,0 +1,35 @@
+[package]
+name = "paste-probe"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# On-device regression app for `on_paste` on Android (#2890), built and
+# driven by `run.sh` (an `idealyst build --android` APK on an emulator or
+# device). The paste reads the clipboard through `RustEditText` and a
+# content resolver, which no host test reaches. Its own workspace; `run.sh`
+# builds a copy under target/ so no lockfile or dist/ lands in the source
+# tree.
+[workspace]
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+idealyst = { path = "../../../../../idealyst" }
+runtime-core = { path = "../../../../../runtime/core" }
+runtime-vocabulary = { path = "../../../../../runtime/vocabulary" }
+runtime-scene = { path = "../../../../../runtime/scene" }
+runtime-shared = { path = "../../../../../runtime/shared" }
+
+# The "Copy image" buttons put a PNG on the clipboard through the Android
+# APIs, as another app copying an image does.
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+ndk-context = "0.1"
+
+[package.metadata.idealyst.app]
+name      = "Paste Probe"
+bundle_id = "io.idealyst.pasteprobe"
+version   = "0.0.1"
+targets   = ["android"]
