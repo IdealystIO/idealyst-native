@@ -5229,6 +5229,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **Rich text (Safari): Enter at the end of the text puts the caret on the new line** (`rich-text`
+  patch; #2921). The editor set the caret after the new break before the trailing `<br>` that
+  holds the empty last line existed, and WebKit moved it back to the line above, so "after",
+  Enter, "paused" gave `afterpaused`. The caret is now placed once the `<br>` is there, and a point
+  just after a break that ends a text node goes before the next node, which every engine puts on
+  the new line.
+
 - **Web: a scroll view keeps its offset while its screen is hidden** (`backend-web` patch; #2933).
   A browser drops an element's scroll position when it leaves the document, and a swap navigator
   detaches a kept screen while another is shown, so a `scroll_view` inside a kept screen came back

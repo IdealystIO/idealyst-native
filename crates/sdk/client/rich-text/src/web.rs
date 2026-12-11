@@ -124,6 +124,12 @@ web_glue::import! {
                 for (let i = 0; i < n.childNodes.length; i++) {
                     const c = n.childNodes[i];
                     if (c.nodeType === 3) {
+                        // Just after a break that ends the text node, the
+                        // caret goes before the next node (the tail <br>
+                        // at the end): the end of the text node is also
+                        // the end of the line above, and WebKit takes it
+                        // as that.
+                        if (left === c.data.length && left && c.data.endsWith('\\n') && c.nextSibling) return [n, i + 1];
                         if (left <= c.data.length) return [c, left];
                         left -= c.data.length;
                         continue;
@@ -182,21 +188,26 @@ web_glue::import! {
         };
         const changed = () => { tail(); empty(); cb.change(serialize()); };
         // Replace the selection with `text` in the DOM and report it.
+        //
+        // The caret is placed only once the tail exists. WebKit moves a
+        // caret it is given to the nearest place a line shows, and after a
+        // break at the end of the text no line shows until the tail <br>
+        // is there: Safari put the caret back before the break, and the
+        // next words joined the line above.
         const insert = (text) => {
             const s = window.getSelection();
             if (!s || !s.rangeCount) return;
             const r = s.getRangeAt(0);
-            if (!e.contains(r.startContainer)) return;
+            const sel = selection();
+            if (!sel) return;
             r.deleteContents();
-            if (text.length) {
-                const t = document.createTextNode(text);
-                r.insertNode(t);
-                r.setStartAfter(t);
-            }
-            r.collapse(true);
-            s.removeAllRanges(); s.addRange(r);
+            if (text.length) r.insertNode(document.createTextNode(text));
             e.normalize();
-            changed();
+            tail();
+            const at = sel[0] + text.length;
+            select(at, at);
+            empty();
+            cb.change(serialize());
         };
         let last = '';
         const reportSelection = () => {
@@ -706,11 +717,45 @@ mod tests {
         // places it.
         fn js_test_type(p: usize, l: usize) = "(p, l) => { document.execCommand('insertText', false, G.str(p, l)); }";
         fn js_test_backspace() = "() => { document.execCommand('delete', false); }";
+        fn js_test_select_after_break() = "() => { document.querySelector('[data-rte]').__rte.select(6, 6); }";
+        // 1 when the caret sits right before the editor's tail <br>.
+        fn js_test_caret_before_tail() -> u32 = "() => { const e = document.querySelector('[data-rte]'); \
+            const s = getSelection(); if (!s.rangeCount) return 0; const r = s.getRangeAt(0); \
+            const n = r.startContainer === e ? e.childNodes[r.startOffset] : null; \
+            return r.collapsed && n && n.nodeName === 'BR' && n.dataset.rteTail !== undefined ? 1 : 0; }";
     }
 
     fn type_text(s: &str) {
         let (p, l) = str_abi(s);
         unsafe { js_test_type(p, l) };
+    }
+
+    /// #2921: in Safari, Enter at the end of the text left the caret before
+    /// the new break ("after", Enter, "paused" gave `afterpaused\n`). The
+    /// editor set the caret after the break before the tail `<br>` existed,
+    /// and at the end of the text with no line after it, WebKit moved the
+    /// caret back to the line above. The caret is now set once the tail is
+    /// there, before the `<br>`: the one point that is on the new line in
+    /// every engine. (wasm-bindgen-test drives Safari through safaridriver,
+    /// which this check does not need: it fails in any browser when the
+    /// caret is left at the end of the text node instead.)
+    #[wasm_bindgen_test]
+    fn regression_safari_enter_at_the_end_sets_the_caret_on_the_tail_line() {
+        unsafe { js_test_mount_point() };
+        backend_web::newcore::start_in("#app", crate::register, move || {
+            let src = runtime_world::signal(String::new());
+            crate::rich_text_editor(src, move |v| src.set(v)).markdown().into_element()
+        });
+        unsafe { js_test_caret_at_end() };
+        type_text("after");
+        unsafe { js_test_enter() };
+        assert_eq!(unsafe { js_test_caret_before_tail() }, 1, "the caret is on the line the tail <br> holds");
+        // The point the editor computes for "just after the break" (what
+        // `insert` and every redraw place): Chrome's live selection lands
+        // before the tail by itself, so this is what tells the two apart
+        // outside WebKit.
+        unsafe { js_test_select_after_break() };
+        assert_eq!(unsafe { js_test_caret_before_tail() }, 1, "the editor places offset 6 on the tail line");
     }
 
     /// LumiTask #429: Enter at the end of the text inserted the line break,
