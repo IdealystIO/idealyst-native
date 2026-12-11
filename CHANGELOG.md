@@ -5083,6 +5083,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A fling keeps going through an end-anchored list on iOS** (`backend-ios-mobile` patch;
+  #2874). An end-anchored `flat_list` (a chat) restores the reader's place after each measured
+  row, and rows are measured as they scroll in, so those corrections land mid-fling. They went
+  through `setContentOffset:animated:NO`, which stops a deceleration, so a flick toward older
+  messages stopped within a frame or two. While the reader touches the list or a fling
+  decelerates, the correction now moves `contentOffset` directly and the fling coasts on; at
+  other times it still cancels UIKit's own animated offset adjustment, which would otherwise pull
+  a measured chat away from its end as it opens. `examples/chat-list` reproduces it.
+
 - **A toolbar's `start` keeps only what its content needs** (`idea-ui-layout` patch; #2873). The
   start seat reserved a fixed 200 px, so a short start (a list's count) pushed the controls at the
   right onto a line of their own on a phone. The line now breaks on start's own minimum;
