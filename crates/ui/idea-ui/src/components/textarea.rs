@@ -37,6 +37,11 @@
 //! from keyboard focus, `on_change` never fires, and the shared input
 //! sheet's `state disabled` overlay dims it.
 //!
+//! `variant = FieldAppearance::Inline` is Field's inline look: no box, the
+//! text's own line, and the control fill behind the text while focused
+//! (heard from the group's focus-within, since an inline box has no border
+//! for a ring).
+//!
 //! `leading` / `trailing` take Field's [`Adornment`]s and draw them inside
 //! the border: `leading` at the top edge, `trailing` at the bottom, so a
 //! dictation mic or send button stays beside the last line as the box
@@ -100,7 +105,7 @@ use idea_theme::extensible::ToneRef;
 
 pub use crate::components::field::{FieldAppearance, FieldSize, FieldSlotStyles, FieldStyles};
 use crate::components::field::{
-    field_tone_key, render_adornment, Adornment, FieldAdorned, FieldDimmed, FieldEdge, FieldPlacement, FieldRing,
+    field_tone_key, inner_input_appearance, render_adornment, Adornment, FieldAdorned, FieldDimmed, FieldEdge, FieldPlacement, FieldRing,
 };
 
 // Reactive-by-default: `#[props]` rewrites each scalar-DATA field `T` →
@@ -457,7 +462,18 @@ pub fn Textarea(props: &TextareaProps) -> Element {
     // INVARIANT (D9): see Field. A live-error-derived (or any live
     // style-driving) border is a reactive slot style, so it re-resolves in
     // place; with every style prop fixed it stays a static application.
+    // An inline text area has no border for a focus ring: it shows focus
+    // as the `ring` arm's fill, fed from the group's focus-within (a plain
+    // text area otherwise relies on the input's own `focused` state). Only
+    // wired where the appearance can be inline, so every other text area
+    // keeps its static, preminted input style.
+    let inline_focus = !matches!(&props.variant, Reactive::Static(a) if *a != FieldAppearance::Inline);
+    let group_focused = runtime_core::signal(false);
     let input_node = if leading.is_empty() && trailing.is_empty() {
+        let input_style = match inline_focus {
+            true => input_style.set(runtime_core::derived(move || FieldRing::from(group_focused.get()))),
+            false => input_style,
+        };
         input.with_style(input_style).into_element()
     } else {
         // ADORNED, as Field: the chrome (border, tone, dims) moves to a row
@@ -471,9 +487,13 @@ pub fn Textarea(props: &TextareaProps) -> Element {
             .set(FieldAdorned::On)
             .set(runtime_core::derived(move || FieldRing::from(focused.get())))
             .set(runtime_core::derived(move || FieldDimmed::from(disabled.get())));
+        let inner_appearance = match props.variant.clone() {
+            Reactive::Static(a) => Reactive::Static(inner_input_appearance(a)),
+            live => Reactive::Dynamic(Rc::new(move || inner_input_appearance(live.get()))),
+        };
         let bare_style = FieldStyles::input()
             .values(&values)
-            .set(FieldAppearance::Bare)
+            .set(inner_appearance)
             .set(FieldPlacement::Shell)
             .overridden(styles.input.as_ref());
         let input_node = input.with_style(bare_style).into_element();
@@ -501,15 +521,24 @@ pub fn Textarea(props: &TextareaProps) -> Element {
     // `label_node` / `help_node` are `Option<Element>` — an absent one
     // splats to nothing. Focus is heard on the group, whose only focus target
     // is the input: `view`'s focus-within already reports it on every backend.
-    match props.on_focus_change.clone() {
-        Some(on_focus) => ui! {
-            view(style = group_style, on_focus = move |focused: bool| on_focus(focused)) {
+    let on_focus_change = props.on_focus_change.clone();
+    let hears_focus = on_focus_change.is_some() || inline_focus;
+    match hears_focus {
+        true => ui! {
+            view(style = group_style, on_focus = move |focused: bool| {
+                if inline_focus {
+                    group_focused.set(focused);
+                }
+                if let Some(on_focus) = &on_focus_change {
+                    on_focus(focused);
+                }
+            }) {
                 label_node
                 input_node
                 help_node
             }
         },
-        None => ui! {
+        false => ui! {
             view(style = group_style) {
                 label_node
                 input_node

@@ -20,6 +20,28 @@
 //! values are associated consts, and an app adds its own with
 //! `FieldAppearance::define("pill")` plus a restyle arm.
 //!
+//! `FieldAppearance::Inline` is text that can be typed into, for renaming
+//! a title in place: no padding, border or focus ring, Typography's line
+//! for the size's font (`Md` is `body`'s), and the control fill behind the
+//! text while focused, so swapping the text for the field moves nothing.
+//! A title in another type matches through `styles`:
+//!
+//! ```ignore
+//! ui! {
+//!     Field(
+//!         value = name,
+//!         on_change = move |v: String| name.set(v),
+//!         variant = FieldAppearance::Inline,
+//!         styles = FieldSlotStyles::default().input(StyleRules {
+//!             font_weight: Some(FontWeight::SemiBold),
+//!             ..Default::default()
+//!         }),
+//!         on_key_down = Some(Rc::new(save_on_enter_cancel_on_escape)),
+//!         on_focus_change = Some(Rc::new(save_on_blur)),
+//!     )
+//! }
+//! ```
+//!
 //! ## Styling
 //! Every styled section is a slot of [`FieldStyles`] — `group` (the
 //! column), `label` / `label_row` / `label_hint` (the label line, shared
@@ -70,6 +92,23 @@ const FIELD_DISABLED_OPACITY: f32 = 0.55;
 /// text flush). The row gap is reduced by this so the icon↔text spacing stays
 /// visually equal to the edge↔icon padding.
 const FIELD_BARE_H_PAD: f32 = 2.0;
+
+/// The appearance of an adorned field's inner input: flat (`bare`) inside
+/// the row that draws the box, except an inline field's, which stays
+/// inline so it is as unpadded as its row.
+pub(crate) fn inner_input_appearance(outer: FieldAppearance) -> FieldAppearance {
+    match outer == FieldAppearance::Inline {
+        true => FieldAppearance::Inline,
+        false => FieldAppearance::Bare,
+    }
+}
+
+/// An inline field's line height at each size: Typography's `body_sm`,
+/// `body` and `body_lg` lines, the kinds whose font sizes the field sizes
+/// use.
+const INLINE_LINE_SM_PX: f32 = 21.0;
+const INLINE_LINE_MD_PX: f32 = 22.0;
+const INLINE_LINE_LG_PX: f32 = 25.0;
 
 use idea_theme::extensible::{semantic_tones, tone as tones, tone_arms, Tone, ToneRef};
 use idea_theme::theme::IdeaThemeRef;
@@ -282,8 +321,10 @@ component_styles! {
         /// Input density — padding and font size.
         axis size { sm, #[default] md, lg }
         /// The input shell: `outline` (bordered), `contained` (filled,
-        /// borderless) or `bare` (no chrome). Every one keeps a focus ring.
-        axis appearance { #[default] outline, contained, bare }
+        /// borderless), `bare` (no chrome) or `inline` (no box at all).
+        /// The first three keep a focus ring; `inline` shows focus as a
+        /// fill behind the text instead.
+        axis appearance { #[default] outline, contained, bare, inline }
 
         /// The field's column: label line, input box, help line.
         slot group {
@@ -379,6 +420,15 @@ component_styles! {
                     background: Color("transparent".into()),
                     border_color: Color("transparent".into()),
                 }
+                // Text that can be typed into, standing where the text was:
+                // no border, so no ring (focus shows as the `ring` fill
+                // below), and the padding and line height come from the
+                // (appearance: inline, size) compounds.
+                inline(t) {
+                    background: Color("transparent".into()),
+                    border_width: 0.0,
+                    border_radius: t.radius.sm(),
+                }
             }
             variant tone {
                 #[default]
@@ -462,6 +512,18 @@ component_styles! {
             compound (placement: shell, size: sm)(_t) { padding_horizontal: FIELD_BARE_H_PAD }
             compound (placement: shell, size: md)(_t) { padding_horizontal: FIELD_BARE_H_PAD }
             compound (placement: shell, size: lg)(_t) { padding_horizontal: FIELD_BARE_H_PAD }
+            // An inline field has no box to pad, and sets the line of the
+            // Typography kind its size's font belongs to (body_sm, body,
+            // body_lg), so swapping that text for the field moves nothing.
+            // Compounds, because `size` merges over `appearance`. Declared
+            // after the shell compounds so an adorned inline field's inner
+            // input is unpadded too.
+            compound (appearance: inline, size: sm)(_t) { padding: Length::Px(0.0), line_height: INLINE_LINE_SM_PX }
+            compound (appearance: inline, size: md)(_t) { padding: Length::Px(0.0), line_height: INLINE_LINE_MD_PX }
+            compound (appearance: inline, size: lg)(_t) { padding: Length::Px(0.0), line_height: INLINE_LINE_LG_PX }
+            // Focus on an inline field: the control fill behind the text,
+            // which changes no size (it has no border for the ring).
+            compound (appearance: inline, ring: on)(t) { background: t.color.control() }
             state focused(t) { border_color: t.color.focus_ring() }
             state disabled(_t) { opacity: FIELD_DISABLED_OPACITY }
             transitions {
@@ -643,8 +705,13 @@ pub struct FieldProps {
     /// drives padding + font size. Default `Md`.
     pub size: FieldSize,
     /// Visual shell: `Outline` (bordered, default), `Contained` (filled),
-    /// `Bare` (no chrome), or an app-defined [`FieldAppearance`]. All three
-    /// built-ins keep a focus ring.
+    /// `Bare` (no chrome), `Inline`, or an app-defined [`FieldAppearance`].
+    /// `Inline` is text that can be typed into, for renaming in place: no
+    /// padding, border or ring, Typography's line for the size's font
+    /// (`Md` = `body`), and a quiet fill behind the text while focused, so
+    /// swapping text for it moves nothing. Match a title's type through
+    /// `styles` (`input`: font size, weight, line height). The others keep
+    /// a focus ring.
     pub variant: FieldAppearance,
     /// Mask the entered text (password entry). Forwarded to the underlying
     /// `text_input` primitive's `secure` flag. `Reactive<bool>` — a static
@@ -983,9 +1050,15 @@ pub fn Field(props: &FieldProps) -> Element {
         // what draws a box: the shell is the field's box, and a shadow or
         // fill given to both drew a second one inside it.
         let inner_override = styles.input.as_ref().map(|o| o.map_rules(without_box_paint));
+        // An inline field's inner input stays inline, so it is unpadded
+        // like the row around it.
+        let inner_appearance = match props.variant.clone() {
+            Reactive::Static(a) => Reactive::Static(inner_input_appearance(a)),
+            live => Reactive::Dynamic(Rc::new(move || inner_input_appearance(live.get()))),
+        };
         let bare_style = FieldStyles::input()
             .values(&values)
-            .set(FieldAppearance::Bare)
+            .set(inner_appearance)
             .set(FieldPlacement::Shell)
             .set(props.text_align.clone())
             .overridden(inner_override.as_ref());
@@ -1231,6 +1304,81 @@ mod tests {
 
     fn theme() {
         install_idea_theme(light_theme());
+    }
+
+    fn px_of(l: &Option<runtime_core::Tokenized<Length>>) -> Option<Length> {
+        l.as_ref().map(|t| t.resolve())
+    }
+
+    /// `Inline` is text that can be typed into (#2879): no padding, no
+    /// border (so no ring), a transparent ground, and Typography's line for
+    /// the size's font, so a title swapped for it keeps its height.
+    #[test]
+    fn an_inline_field_has_no_box_and_keeps_the_texts_line() {
+        with_test_world(|| {
+            theme();
+            for (size, line) in
+                [(FieldSize::Sm, INLINE_LINE_SM_PX), (FieldSize::Md, INLINE_LINE_MD_PX), (FieldSize::Lg, INLINE_LINE_LG_PX)]
+            {
+                let rules = resolve_input_style(Field(&FieldProps {
+                    variant: Reactive::Static(FieldAppearance::Inline),
+                    size: Reactive::Static(size),
+                    ..Default::default()
+                }));
+                for pad in [&rules.padding_top, &rules.padding_bottom, &rules.padding_left, &rules.padding_right] {
+                    assert_eq!(px_of(pad), Some(Length::Px(0.0)), "{size:?}");
+                }
+                for w in [&rules.border_top_width, &rules.border_right_width, &rules.border_bottom_width, &rules.border_left_width] {
+                    assert_eq!(w.as_ref().map(|w| w.resolve()), Some(0.0), "{size:?}");
+                }
+                assert_eq!(rules.line_height.as_ref().map(|l| l.resolve()), Some(line), "{size:?}");
+                assert_eq!(rules.background.as_ref().map(|c| c.resolve().0), Some("transparent".to_string()));
+            }
+            // Md is Typography body's line: the same box a body text has.
+            assert_eq!(INLINE_LINE_MD_PX, 22.0);
+        });
+    }
+
+    /// Focus on an inline field is the control fill behind the text, not
+    /// a ring (it has no border to draw one on).
+    #[test]
+    fn a_focused_inline_field_shows_the_control_fill() {
+        with_test_world(|| {
+            theme();
+            let at = |ring: FieldRing| {
+                let app = FieldStyles::input().set(FieldAppearance::Inline).set(ring).into_style_application();
+                runtime_core::resolve_style(&app).background.clone().and_then(|c| c.name().map(str::to_string))
+            };
+            assert_eq!(at(FieldRing::On).as_deref(), Some("color-control"));
+            assert_eq!(at(FieldRing::Off), None, "transparent at rest");
+        });
+    }
+
+    /// An adorned inline field (a ✓ after the name): the row and the input
+    /// inside it are both unpadded, so the row is the text's height too.
+    #[test]
+    fn an_adorned_inline_field_is_unpadded_inside_and_out() {
+        with_test_world(|| {
+            theme();
+            assert_eq!(inner_input_appearance(FieldAppearance::Inline), FieldAppearance::Inline);
+            assert_eq!(inner_input_appearance(FieldAppearance::Outline), FieldAppearance::Bare);
+            let inner = FieldStyles::input()
+                .set(FieldAppearance::Inline)
+                .set(FieldPlacement::Shell)
+                .set(FieldSize::Md)
+                .into_style_application();
+            let inner = runtime_core::resolve_style(&inner);
+            assert_eq!(px_of(&inner.padding_left), Some(Length::Px(0.0)));
+            assert_eq!(px_of(&inner.padding_top), Some(Length::Px(0.0)));
+            let shell = FieldStyles::input()
+                .set(FieldAppearance::Inline)
+                .set(FieldAdorned::On)
+                .set(FieldSize::Md)
+                .into_style_application();
+            let shell = runtime_core::resolve_style(&shell);
+            assert_eq!(px_of(&shell.padding_left), Some(Length::Px(0.0)));
+            assert_eq!(px_of(&shell.padding_top), Some(Length::Px(0.0)));
+        });
     }
 
     /// A field's box is the theme's control fill, not the surface it

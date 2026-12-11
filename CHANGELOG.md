@@ -1933,6 +1933,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **An inline field for renaming in place** (`idea-ui` minor; #2879). `FieldAppearance::Inline`, on
+  `Field` and `Textarea`: no padding, border or focus ring, Typography's line for the size's font
+  (`Md` is `body`'s 22px), and the theme's control fill behind the text while focused, so swapping
+  a title for the field moves nothing. A title in other type matches it through `styles` (`input`:
+  font size, weight, line height). An adorned inline field (a ✓ after the name) is unpadded inside
+  and out.
+
 - **`Textarea` takes `on_key_down`** (`idea-ui` minor; #2922). The same prop as `Field`'s: it sees
   every key before the text area types it, with the caret in the event (`selection_start` /
   `selection_end`), so Up in an empty chat box can take back the last message. It runs before

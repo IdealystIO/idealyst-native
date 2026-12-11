@@ -226,3 +226,28 @@ fn on_key_down_runs_before_on_submit() {
     assert_eq!(sent.get(), 1, "an Enter the handler kept does not send");
     assert_eq!(*seen.borrow(), ["ArrowDown", "Enter", "Enter"]);
 }
+
+/// An inline text area (#2879) has no border for a ring, so focus shows as
+/// the control fill behind the text: the group's focus-within drives it.
+#[test]
+fn an_inline_text_area_fills_while_focused() {
+    use idea_ui::FieldAppearance;
+    let h = Harness::new();
+    h.record_all();
+    h.set_style_line(|node, rules| {
+        format!("apply_style n{node} background={:?}", rules.background.as_ref().and_then(|c| c.name().map(str::to_string)))
+    });
+    let _realized = mount(&h, move || {
+        let draft = signal(String::new());
+        ui! { Textarea(value = draft, on_change = setter(draft), rows = 1, variant = FieldAppearance::Inline) }
+    });
+    let at_rest = h.take_log().join("\n");
+    assert!(!at_rest.contains("background=Some(\"color-control\")"), "transparent at rest:\n{at_rest}");
+    // The text area installs its own focus handler first; the group's
+    // focus-within is the second.
+    let (_node, focus) = h.focus_within_handler(1);
+    h.world.enter(|| focus(true));
+    h.flush();
+    let focused = h.take_log().join("\n");
+    assert!(focused.contains("background=Some(\"color-control\")"), "the control fill while focused:\n{focused}");
+}
