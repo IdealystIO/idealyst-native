@@ -1,10 +1,9 @@
 //! iOS / macOS / tvOS local notifications and responses via
 //! `UNUserNotificationCenter` (objc2).
 //!
-//! **Compile-checked only ⚠️** — this messages real UserNotifications APIs
-//! through the Obj-C runtime; it has not been exercised on a device from
-//! this crate. Selectors and constants are the iOS 26 SDK's
-//! `UserNotifications` headers.
+//! Selectors and constants are the iOS 26 SDK's `UserNotifications`
+//! headers. Run on macOS (the GPU host's `notify_probe`: delegate,
+//! authorization, posting); not yet exercised on an iOS device.
 //!
 //! ## Posting
 //!
@@ -61,6 +60,13 @@
 //! in a process without a bundle identifier — a `cargo test` binary, a CLI
 //! tool. Every entry point checks for one first and reports
 //! [`NotifyError::Backend`] (or does nothing) instead.
+//!
+//! A bundle id is not enough on macOS: usernoted never registers a bundle
+//! whose code signature doesn't seal its Info.plist (a binary with only the
+//! Rust linker's ad-hoc signature, in a hand-made `.app`). Authorization
+//! then fails at once with no prompt, and posts are refused
+//! ([`NotifyError::NotAuthorized`]). Signing the bundle, ad hoc or not,
+//! fixes it; `idealyst run --macos` does.
 //!
 //! ## Remote push (APNs)
 //!
@@ -402,13 +408,31 @@ async unsafe fn add_request(
         let outcome = if error.is_null() {
             Ok(())
         } else {
-            let reason = unsafe { ns_to_string(msg_send![error, localizedDescription]) };
-            Err(NotifyError::Backend(reason.unwrap_or_else(|| "request rejected".into())))
+            let (domain, code, reason) = unsafe {
+                let domain = ns_to_string(msg_send![error, domain]).unwrap_or_default();
+                let code: isize = msg_send![error, code];
+                (domain, code, ns_to_string(msg_send![error, localizedDescription]))
+            };
+            Err(request_error(&domain, code, reason))
         };
         let _ = tx.try_send(outcome);
     });
     let _: () = msg_send![center(), addNotificationRequest: request, withCompletionHandler: &*done];
     rx.recv().await.unwrap_or(Err(NotifyError::Backend("request completion dropped".into())))
+}
+
+/// `UNErrorCodeNotificationsNotAllowed` in `UNErrorDomain`.
+const UN_ERROR_NOT_ALLOWED: isize = 1;
+
+/// The [`NotifyError`] for a request the center refused. A post the user
+/// hasn't allowed is [`NotifyError::NotAuthorized`], as on every other
+/// platform; anything else carries the system's message.
+fn request_error(domain: &str, code: isize, reason: Option<String>) -> NotifyError {
+    if domain == "UNErrorDomain" && code == UN_ERROR_NOT_ALLOWED {
+        NotifyError::NotAuthorized
+    } else {
+        NotifyError::Backend(reason.unwrap_or_else(|| "request rejected".into()))
+    }
 }
 
 pub(super) async fn notify(n: Notification) -> Result<NotificationId, NotifyError> {
@@ -836,6 +860,19 @@ mod tests {
     fn push_token_without_a_bundle_reports_instead_of_aborting() {
         assert!(matches!(pollster::block_on(push_token()), Err(NotifyError::Backend(_))));
         pollster::block_on(register_push_actions(&[Action::new("a", "A")]));
+    }
+
+    /// Regression for lumitask #2983: a post the user never allowed came
+    /// back as `Backend("… (UNErrorDomain error 1.)")` on Apple, where web,
+    /// Android and Windows say `NotAuthorized`.
+    #[test]
+    fn regression_not_allowed_post_is_not_authorized() {
+        assert_eq!(request_error("UNErrorDomain", UN_ERROR_NOT_ALLOWED, Some("x".into())), NotifyError::NotAuthorized);
+        assert_eq!(
+            request_error("UNErrorDomain", 2, Some("attachment invalid".into())),
+            NotifyError::Backend("attachment invalid".into())
+        );
+        assert_eq!(request_error("NSCocoaErrorDomain", 1, None), NotifyError::Backend("request rejected".into()));
     }
 
     /// The bug: in a process without a bundle identifier (this test binary)

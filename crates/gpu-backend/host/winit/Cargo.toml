@@ -101,7 +101,7 @@ objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
 runtime-vocabulary = { workspace = true }
 
 # `examples/notify_probe.rs` posts through the notifications SDK under this
-# host (run bundled by `scripts/probe-gpu-notifications.sh`).
+# host (run bundled by `examples/notify_probe.sh`).
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 notifications = { workspace = true }
 permissions = { workspace = true }

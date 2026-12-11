@@ -260,8 +260,20 @@ async fn request_notifications() -> PermissionStatus {
     let (tx, rx) = oneshot::channel::<bool>(false);
     let tx_cell = Cell::new(Some(tx));
 
-    let block = RcBlock::new(move |granted: Bool, _error: *mut AnyObject| {
-        let result = std::panic::catch_unwind(|| granted.as_bool());
+    let block = RcBlock::new(move |granted: Bool, error: *mut AnyObject| {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            // The status alone can't say why a request failed: a refused
+            // request reads as `Undetermined` with no prompt shown (e.g.
+            // "Notifications are not allowed for this application" for an
+            // app macOS won't register). Log the system's reason.
+            if !error.is_null() {
+                let reason: Option<Retained<NSString>> = unsafe { msg_send_id![error, localizedDescription] };
+                if let Some(reason) = reason {
+                    eprintln!("permissions: notification authorization failed: {reason}");
+                }
+            }
+            granted.as_bool()
+        }));
         match result {
             Ok(g) => {
                 if let Some(tx) = tx_cell.take() {

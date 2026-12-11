@@ -48,6 +48,11 @@ pub struct Capability {
     pub ios_plist_key: Option<&'static str>,
     /// macOS `Info.plist` usage-description key.
     pub macos_plist_key: Option<&'static str>,
+    /// The macOS service runs only for an app bundle, though it has no
+    /// usage-description key to say so: UserNotifications refuses a
+    /// process without a bundle identifier. A capability with a
+    /// `macos_plist_key` needs a bundle anyway; this covers the rest.
+    pub macos_needs_bundle: bool,
     /// macOS hardened-runtime entitlement, consumed when the `.app` is
     /// codesigned. Carried here so a future signing step is correct by
     /// construction; unsigned dev builds rely on the plist key alone.
@@ -79,6 +84,7 @@ pub const REGISTRY: &[Capability] = &[
         name: "microphone",
         ios_plist_key: Some("NSMicrophoneUsageDescription"),
         macos_plist_key: Some("NSMicrophoneUsageDescription"),
+        macos_needs_bundle: false,
         macos_entitlement: Some("com.apple.security.device.audio-input"),
         ios_entitlements: &[],
         ios_string_entitlements: &[],
@@ -90,6 +96,7 @@ pub const REGISTRY: &[Capability] = &[
         name: "camera",
         ios_plist_key: Some("NSCameraUsageDescription"),
         macos_plist_key: Some("NSCameraUsageDescription"),
+        macos_needs_bundle: false,
         macos_entitlement: Some("com.apple.security.device.camera"),
         ios_entitlements: &[],
         ios_string_entitlements: &[],
@@ -108,6 +115,7 @@ pub const REGISTRY: &[Capability] = &[
         name: "screen_capture",
         ios_plist_key: None,
         macos_plist_key: None,
+        macos_needs_bundle: false,
         macos_entitlement: None,
         ios_entitlements: &[],
         ios_string_entitlements: &[],
@@ -126,6 +134,7 @@ pub const REGISTRY: &[Capability] = &[
         name: "internet",
         ios_plist_key: None,
         macos_plist_key: None,
+        macos_needs_bundle: false,
         macos_entitlement: None,
         ios_entitlements: &[],
         ios_string_entitlements: &[],
@@ -144,6 +153,7 @@ pub const REGISTRY: &[Capability] = &[
         name: "notifications",
         ios_plist_key: None,
         macos_plist_key: None,
+        macos_needs_bundle: true,
         macos_entitlement: None,
         ios_entitlements: &[],
         ios_string_entitlements: &[],
@@ -162,6 +172,7 @@ pub const REGISTRY: &[Capability] = &[
         name: "push",
         ios_plist_key: None,
         macos_plist_key: None,
+        macos_needs_bundle: true,
         macos_entitlement: None,
         ios_entitlements: &[],
         ios_string_entitlements: &[("aps-environment", "development")],
@@ -177,6 +188,7 @@ pub const REGISTRY: &[Capability] = &[
         name: "location",
         ios_plist_key: Some("NSLocationWhenInUseUsageDescription"),
         macos_plist_key: Some("NSLocationUsageDescription"),
+        macos_needs_bundle: false,
         macos_entitlement: Some("com.apple.security.personal-information.location"),
         ios_entitlements: &[],
         ios_string_entitlements: &[],
@@ -196,6 +208,7 @@ pub const REGISTRY: &[Capability] = &[
         name: "location_background",
         ios_plist_key: Some("NSLocationAlwaysAndWhenInUseUsageDescription"),
         macos_plist_key: None,
+        macos_needs_bundle: false,
         macos_entitlement: None,
         ios_entitlements: &[],
         ios_string_entitlements: &[],
@@ -213,6 +226,7 @@ pub const REGISTRY: &[Capability] = &[
         name: "haptics",
         ios_plist_key: None,
         macos_plist_key: None,
+        macos_needs_bundle: false,
         macos_entitlement: None,
         ios_entitlements: &[],
         ios_string_entitlements: &[],
@@ -229,6 +243,7 @@ pub const REGISTRY: &[Capability] = &[
         name: "network_state",
         ios_plist_key: None,
         macos_plist_key: None,
+        macos_needs_bundle: false,
         macos_entitlement: None,
         ios_entitlements: &[],
         ios_string_entitlements: &[],
@@ -246,6 +261,7 @@ pub const REGISTRY: &[Capability] = &[
         name: "nfc",
         ios_plist_key: Some("NFCReaderUsageDescription"),
         macos_plist_key: None,
+        macos_needs_bundle: false,
         macos_entitlement: Some("com.apple.security.smartcard"),
         ios_entitlements: &[("com.apple.developer.nfc.readersession.formats", &["TAG"])],
         ios_string_entitlements: &[],
@@ -336,6 +352,9 @@ pub struct Resolved {
     pub ios_plist: Vec<(String, String)>,
     /// macOS `Info.plist` `(key, value)` pairs.
     pub macos_plist: Vec<(String, String)>,
+    /// A declared capability needs the macOS app to run as a `.app`
+    /// bundle (see [`Capability::macos_needs_bundle`]).
+    pub macos_needs_bundle: bool,
     /// macOS boolean-`true` entitlement keys (for a future signing step).
     pub macos_entitlements: Vec<String>,
     /// iOS array-valued entitlements, `(key, values)`, merged across
@@ -412,6 +431,7 @@ pub fn resolve(
         if let Some(k) = cap.macos_plist_key {
             out.macos_plist.push((k.to_string(), reason.clone()));
         }
+        out.macos_needs_bundle |= cap.macos_needs_bundle;
         if let Some(e) = cap.macos_entitlement {
             out.macos_entitlements.push(e.to_string());
         }
@@ -717,5 +737,22 @@ mod tests {
         }];
         let r = resolve(&discovered, &reasons(&[("microphone", "x")]));
         assert_eq!(r.android_permissions.len(), 1);
+    }
+
+    /// Regression for lumitask #2983: `notifications` has no macOS plist
+    /// key, so nothing forced the AppKit run into a `.app` and the app ran
+    /// bare, with no bundle identifier, which UserNotifications refuses.
+    #[test]
+    fn regression_notifications_need_a_macos_bundle() {
+        let notifications = vec![DiscoveredCapability {
+            name: "notifications".into(),
+            requested_by: vec!["notifications".into()],
+        }];
+        let r = resolve(&notifications, &reasons(&[]));
+        assert!(r.macos_plist.is_empty(), "no usage key to force a bundle");
+        assert!(r.macos_needs_bundle);
+
+        let internet = vec![DiscoveredCapability { name: "internet".into(), requested_by: vec!["net".into()] }];
+        assert!(!resolve(&internet, &reasons(&[])).macos_needs_bundle);
     }
 }

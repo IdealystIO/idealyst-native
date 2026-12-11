@@ -5205,6 +5205,19 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **macOS notifications work from a bundle that isn't certificate-signed** (`notifications`,
+  `permissions`, `build-ios`, `run-macos` minor; #2983). macOS's notification service never
+  registers an app whose bundle signature doesn't seal its Info.plist, as with a binary carrying only
+  the Rust linker's signature in a hand-made `.app` (a GPU-host app). `authorize()` then came back
+  `Undetermined` with no prompt, and every post failed, with no reason given. Now the permission
+  request logs the system's reason to stderr, and a post the user hasn't allowed returns
+  `NotifyError::NotAuthorized` on Apple too (it was `Backend("… UNErrorDomain error 1")`).
+  `idealyst run --macos` signs the dev bundle ad hoc when no Apple Development certificate is
+  installed (it kept the linker signature), and an app using `notifications` or `push` now always
+  runs as a `.app` (`Capability::macos_needs_bundle`, `Resolved::macos_needs_bundle`), because the
+  capability has no plist key to force one. A GPU-host app bundled by hand needs
+  `codesign --force --sign - <App>.app`. `host-winit`'s `examples/notify_probe.sh` runs the check.
+
 - **Icons and images fade with their parent on the GPU host** (`render-wgpu` patch; #2934). An
   icon drew its tint at full strength, and an image or `graphics` node took only its own static
   opacity, so neither followed a parent's opacity or an opacity animation: dismissing an idea-ui

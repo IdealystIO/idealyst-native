@@ -110,8 +110,10 @@ pub fn run(project_dir: &Path, opts: RunOptions) -> Result<RunArtifact> {
     // NSMicrophoneUsageDescription). Discovered from the wrapper's
     // dependency graph; their presence also forces a `.app` bundle even
     // when the project declares no icon, because a bare binary has no
-    // Info.plist for the OS to read the usage string from.
-    let permission_pairs = macos_permission_pairs(
+    // Info.plist for the OS to read the usage string from. A capability
+    // whose service keys the app by its bundle id (notifications) forces
+    // the bundle the same way.
+    let (permission_pairs, capability_needs_bundle) = macos_permission_pairs(
         &built.wrapper_dir.join("Cargo.toml"),
         &parse_manifest(project_dir)?.app.permissions,
     );
@@ -129,6 +131,7 @@ pub fn run(project_dir: &Path, opts: RunOptions) -> Result<RunArtifact> {
         project_dir,
         &built.binary,
         &permission_pairs,
+        capability_needs_bundle,
         &links,
         &built.sdk,
         team_id.as_deref(),
@@ -147,7 +150,8 @@ pub fn run(project_dir: &Path, opts: RunOptions) -> Result<RunArtifact> {
     // Signing with the developer's cert pins a stable code identity (cert +
     // bundle id), exactly like the iOS path. Honors
     // `IDEALYST_DEVELOPMENT_TEAM` / `DEVELOPMENT_TEAM` to pick a team; otherwise
-    // uses the first Apple Development cert. No-op (ad-hoc) if none is found.
+    // uses the first Apple Development cert. With none installed the bundle is
+    // signed ad hoc (see `dev_sign_identity`).
     if let Some(app) = &wrapped {
         match &identity {
             Some(identity) => {
@@ -193,14 +197,22 @@ pub fn run(project_dir: &Path, opts: RunOptions) -> Result<RunArtifact> {
                 );
                 run_codesign("run-macos", &plan)?;
             }
-            None => eprintln!(
-                "[run-macos] no Apple Development signing identity found — \
-                 leaving the linker ad-hoc signature{}. macOS will re-prompt for \
-                 Screen Recording / Camera permission on every rebuild. Install \
-                 an Apple Development certificate (or set DEVELOPMENT_TEAM) to \
-                 make grants stick.",
-                if app.nested.is_empty() { "" } else { " (SDK bundles stay unsigned, and the OS will refuse to load them)" },
-            ),
+            None => {
+                eprintln!(
+                    "[run-macos] no Apple Development signing identity found — signing the bundle \
+                     ad hoc. macOS will re-prompt for Screen Recording / Camera permission on every \
+                     rebuild. Install an Apple Development certificate (or set DEVELOPMENT_TEAM) to \
+                     make grants stick."
+                );
+                let plan = codesign_plan(
+                    &app.app_dir,
+                    dev_sign_identity(None),
+                    None,
+                    &app.nested,
+                    SignFlags { timestamp: false, hardened_runtime: false },
+                );
+                run_codesign("run-macos", &plan)?;
+            }
         }
     }
 
@@ -483,6 +495,15 @@ pub(crate) struct SignFlags {
     pub hardened_runtime: bool,
 }
 
+/// The identity a dev bundle is signed with: the developer's certificate,
+/// else ad hoc (`-`). Never the linker's signature alone: it signs only the
+/// executable, so the bundle's Info.plist is not sealed, and macOS's
+/// notification service then never registers the app — its permission
+/// request fails at once with no prompt (lumitask #2983).
+pub(crate) fn dev_sign_identity(found: Option<&str>) -> &str {
+    found.unwrap_or("-")
+}
+
 /// The `codesign` invocations (arguments after `codesign`) that sign `app`,
 /// in order. Nested SDK bundles come first, each with its own entitlements
 /// and the hardened runtime; the app's signature then seals them.
@@ -570,6 +591,7 @@ fn maybe_wrap_in_app_bundle(
     project_dir: &Path,
     binary: &Path,
     permissions: &[(String, String)],
+    capability_needs_bundle: bool,
     links: &build_ios::links::LinksMetadata,
     sdk: &build_macos::sdk_bundles::SdkBundles,
     team_id: Option<&str>,
@@ -583,6 +605,7 @@ fn maybe_wrap_in_app_bundle(
     // are applied by signing the bundle.
     if config.is_none()
         && permissions.is_empty()
+        && !capability_needs_bundle
         && links.schemes.is_empty()
         && build_ios::app_assets::app_assets_dir(project_dir).is_none()
         && sdk.is_empty()
@@ -735,22 +758,23 @@ fn xml_escape(s: &str) -> String {
 }
 
 /// Discover the app's declared capabilities and resolve them to macOS
-/// `Info.plist` usage-description `(key, reason)` pairs. Prints warnings +
+/// `Info.plist` usage-description `(key, reason)` pairs, and whether one of
+/// them needs the app bundled with no plist key to say so. Prints warnings +
 /// a per-permission report; a discovery error degrades to no entries with
 /// a warning rather than failing the run.
 fn macos_permission_pairs(
     wrapper_manifest: &Path,
     app_reasons: &std::collections::BTreeMap<String, String>,
-) -> Vec<(String, String)> {
+) -> (Vec<(String, String)>, bool) {
     let discovered = match capabilities::discover(wrapper_manifest) {
         Ok(d) => d,
         Err(e) => {
             eprintln!("warning: could not discover app capabilities: {e}");
-            return Vec::new();
+            return (Vec::new(), false);
         }
     };
     if discovered.is_empty() {
-        return Vec::new();
+        return (Vec::new(), false);
     }
     let resolved = capabilities::resolve(&discovered, app_reasons);
     for w in &resolved.warnings {
@@ -759,7 +783,7 @@ fn macos_permission_pairs(
     for r in &resolved.report {
         println!("  macOS permission: {r}");
     }
-    resolved.macos_plist
+    (resolved.macos_plist, resolved.macos_needs_bundle)
 }
 
 fn render_info_plist(
@@ -950,7 +974,7 @@ mod tests {
         fs::write(&binary, b"bin").unwrap();
 
         let no_links = build_ios::links::LinksMetadata::default();
-        let inner = maybe_wrap_in_app_bundle(&project, &binary, &[], &no_links, &Default::default(), None)
+        let inner = maybe_wrap_in_app_bundle(&project, &binary, &[], false, &no_links, &Default::default(), None)
             .unwrap()
             .expect("an assets/ dir must force the .app bundle")
             .inner_binary;
@@ -1072,7 +1096,7 @@ mod tests {
         fs::write(&binary, b"bin").unwrap();
         let no_links = build_ios::links::LinksMetadata::default();
         assert!(
-            maybe_wrap_in_app_bundle(&project, &binary, &[], &no_links, &Default::default(), None).unwrap().is_none(),
+            maybe_wrap_in_app_bundle(&project, &binary, &[], false, &no_links, &Default::default(), None).unwrap().is_none(),
             "nothing else here forces a bundle"
         );
 
@@ -1102,7 +1126,7 @@ mod tests {
                 executable: built_lib,
             }],
         };
-        let app = maybe_wrap_in_app_bundle(&project, &binary, &[], &no_links, &sdk, None)
+        let app = maybe_wrap_in_app_bundle(&project, &binary, &[], false, &no_links, &sdk, None)
             .unwrap()
             .expect("an SDK bundle must force the .app bundle");
         let driver = app.app_dir.join("Contents/Resources/Demo Audio.driver");
@@ -1122,7 +1146,32 @@ mod tests {
             app_entitlements: vec!["com.apple.developer.system-extension.install".into()],
             bundles: Vec::new(),
         };
-        assert!(maybe_wrap_in_app_bundle(&project, &binary, &[], &no_links, &entitlements_only, None).unwrap().is_some());
+        assert!(maybe_wrap_in_app_bundle(&project, &binary, &[], false, &no_links, &entitlements_only, None).unwrap().is_some());
+
+        // A capability with no plist key whose service needs a bundle id
+        // (notifications) forces it too (lumitask #2983).
+        assert!(maybe_wrap_in_app_bundle(&project, &binary, &[], true, &no_links, &Default::default(), None).unwrap().is_some());
+    }
+
+    /// Regression for lumitask #2983: with no Apple Development certificate
+    /// the dev bundle kept only the linker's signature, which seals the
+    /// executable but not the bundle's Info.plist. macOS's notification
+    /// service never registered such an app: `requestAuthorization` failed
+    /// at once with no prompt, and every post was refused. The bundle is
+    /// now always signed, ad hoc when there is no certificate.
+    #[test]
+    fn regression_uncertified_dev_bundle_is_signed_ad_hoc() {
+        assert_eq!(dev_sign_identity(None), "-");
+        assert_eq!(dev_sign_identity(Some("ABC123")), "ABC123");
+        let plan = codesign_plan(
+            Path::new("/b/Demo.app"),
+            dev_sign_identity(None),
+            None,
+            &[],
+            SignFlags { timestamp: false, hardened_runtime: false },
+        );
+        let last = plan.last().expect("the app is signed");
+        assert_eq!(&last[last.len() - 3..], [OsString::from("--sign"), "-".into(), "/b/Demo.app".into()]);
     }
 
     /// A dev run of an app using an SDK that declares
