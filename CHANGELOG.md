@@ -17,7 +17,9 @@ releases.
   selection gestures that takes only a touch starting on a link; Android's selectable text is now a
   `RustSelectableText` (a `TextView`) that watches the touch after `TextView` has it. On both, a
   tap on a link opens it through `on_link`, and a long press still selects. TalkBack's links menu
-  reaches a selectable text's links too.
+  reaches a selectable text's links too. On Android a write from any text's `on_link` now commits
+  right away; it waited for the next unrelated event, because the link handler was the one
+  author callback not wrapped to flush.
 
 - **Breaking: markdown tables render as tables** (`markdown` major; #2905). The parser ignored
   GFM tables, so every cell's text ran together into one paragraph on every host

@@ -425,6 +425,17 @@ fn flushing1<A: 'static>(f: Rc<dyn Fn(A)>) -> Rc<dyn Fn(A)> {
     })
 }
 
+/// Wrap a styled text's link handler (`TextOps::set_text_link_handler`):
+/// its `on_link` runs from a raw JNI callback, so without the flush a
+/// write it stages shows only at the next unrelated event.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn flushing_link(f: Rc<dyn Fn(&str)>) -> Rc<dyn Fn(&str)> {
+    Rc::new(move |target: &str| {
+        f(target);
+        schedule_flush();
+    })
+}
+
 /// Wrap a key handler (`&KeyEvent -> KeyOutcome`; outcome passes
 /// through so the backend's consume/pass-through decision is
 /// unchanged).
@@ -519,7 +530,7 @@ mod native {
     use runtime_world::World;
 
     use super::{
-        flushing0, flushing1, flushing2, flushing_key, flushing_pointer_sink, flushing_sink, schedule_flush, set_flush_world, set_viewport_sink,
+        flushing0, flushing1, flushing2, flushing_key, flushing_link, flushing_pointer_sink, flushing_sink, schedule_flush, set_flush_world, set_viewport_sink,
     };
     use crate::imp::{self, AndroidBackend};
 
@@ -1057,7 +1068,7 @@ mod native {
         }
 
         fn set_text_link_handler(&mut self, node: &Self::Node, on_activate: Rc<dyn Fn(&str)>) {
-            AndroidBackend::set_text_link_handler_impl(self, node, on_activate)
+            AndroidBackend::set_text_link_handler_impl(self, node, flushing_link(on_activate))
         }
 
         fn update_text(&mut self, node: &Self::Node, content: &str) {
@@ -2230,6 +2241,14 @@ mod tests {
         on_change("hi".to_string());
         pump();
         assert_eq!(seen.borrow().last().unwrap(), "true:hi");
+
+        // REGRESSION (#2900): a link's `on_link` write showed only at the
+        // next unrelated event; the link handler wasn't wrapped.
+        let on_link = flushing_link(Rc::new(move |target: &str| typed.set(target.to_string())));
+        on_link("demo://link");
+        assert_eq!(seen.borrow().last().unwrap(), "true:hi", "staged during dispatch, not committed");
+        pump();
+        assert_eq!(seen.borrow().last().unwrap(), "true:demo://link", "committed on the turn");
 
         set_flush_world(None);
     }
