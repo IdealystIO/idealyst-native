@@ -5144,6 +5144,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A GPU app rooted in a reactive region draws** (`render-wgpu` patch; #2920). An app whose root
+  is a `switch`, `if` or `for` region, or several nodes, laid out at 0×0 on the GPU host: every
+  frame was empty, its text clipped away and the window stayed blank (only code-chip fills and
+  underlines showed). The engine now gives that root the window's box, as every native backend
+  does (`LayoutTree::blockify_root`).
+
 - **A timer set after a signal write sees the write on the GPU host** (`host-winit` patch;
   #2870). The winit scheduler kept microtasks, the flush among them, as 0 ms timers in the same
   map as `after_ms` timers and ran a drain in the map's order. An app that wrote a signal and
