@@ -1115,7 +1115,7 @@ impl caps::TextInputOps for WgpuBackend {
     }
 
     fn make_text_input_handle(&self, node: &Self::Node) -> primitives::text_input::TextInputHandle {
-        primitives::text_input::TextInputHandle::new(Rc::new(node.clone()), &crate::handles::WGPU_TEXT_INPUT_OPS)
+        primitives::text_input::TextInputHandle::new(Rc::new(node.clone()), &crate::handles::WGPU_TEXT_FIELD_OPS)
     }
 
     fn update_text_input_secure(&mut self, node: &Self::Node, secure: bool) {
@@ -1148,6 +1148,10 @@ impl caps::TextInputOps for WgpuBackend {
 
     fn update_text_area_value(&mut self, node: &Self::Node, value: &str) {
         WgpuBackend::update_text_area_value_impl(self, node, value)
+    }
+
+    fn make_text_area_handle(&self, node: &Self::Node) -> primitives::text_area::TextAreaHandle {
+        primitives::text_area::TextAreaHandle::new(Rc::new(node.clone()), &crate::handles::WGPU_TEXT_FIELD_OPS)
     }
 }
 

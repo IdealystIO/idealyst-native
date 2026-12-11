@@ -107,6 +107,24 @@ impl WgpuBackend {
         }
     }
 
+    /// The caret's viewport rect in the field `node`, where the renderer
+    /// last drew its text. `None` before the field's first frame, or for
+    /// a node that isn't a field.
+    pub(crate) fn field_caret_rect(&self, node: &WgpuNode) -> Option<runtime_shared::primitives::portal::ViewportRect> {
+        let data = node.borrow();
+        let (value, edit, secure) = match &data.kind {
+            NodeKind::TextInput { value, edit, secure, .. } => (value, edit, *secure),
+            NodeKind::TextArea { value, edit, .. } => (value, edit, false),
+            _ => return None,
+        };
+        let origin = edit.drawn_origin.get()?;
+        let mut text = self.text.borrow_mut();
+        text.ensure_shaped(&mut self.font_system.borrow_mut(), data.layout);
+        let entry = text.buffers.get(&data.layout)?;
+        let ([x, top, height], _) = caret_and_selection(&entry.buffer, value, edit, secure);
+        Some(runtime_shared::primitives::portal::ViewportRect { x: origin.0 + x, y: origin.1 + top, width: 0.0, height })
+    }
+
     /// Change `node`'s caret and selection with `f` (a pointer press or
     /// drag, a handle's `select_all`), redrawing when they moved.
     pub(crate) fn update_selection(&self, node: &WgpuNode, f: impl FnOnce(&str, &mut EditState)) {

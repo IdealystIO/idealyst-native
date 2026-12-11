@@ -111,14 +111,14 @@ impl TextOps for WgpuTextOps {
     }
 }
 
-/// A text input's imperative handle. Focus lives on the backend
-/// (`WgpuBackend::focused_input`), so `focus` / `blur` take effect at
-/// once; the host reconciles the keyboard for it on its next frame. A
-/// GPU node is reachable as soon as it exists, so the attach-safe
-/// contract needs no pending state here.
-pub(crate) struct WgpuTextInputOps;
+/// A text field's imperative handle, for a text input and a text area
+/// alike. Focus lives on the backend (`WgpuBackend::focused_input`), so
+/// `focus` / `blur` take effect at once; the host reconciles the keyboard
+/// for it on its next frame. A GPU node is reachable as soon as it exists,
+/// so the attach-safe contract needs no pending state here.
+pub(crate) struct WgpuTextFieldOps;
 
-pub(crate) static WGPU_TEXT_INPUT_OPS: WgpuTextInputOps = WgpuTextInputOps;
+pub(crate) static WGPU_TEXT_FIELD_OPS: WgpuTextFieldOps = WgpuTextFieldOps;
 
 fn with_backend(f: impl FnOnce(&mut crate::backend_impl::WgpuBackend)) {
     let Some(rc) = crate::backend_impl::global_self().and_then(|w| w.upgrade()) else { return };
@@ -126,43 +126,123 @@ fn with_backend(f: impl FnOnce(&mut crate::backend_impl::WgpuBackend)) {
     f(&mut b);
 }
 
-impl runtime_shared::primitives::text_input::TextInputOps for WgpuTextInputOps {
-    fn focus(&self, node: &dyn Any) {
-        let Some(n) = node.downcast_ref::<WgpuNode>() else { return };
-        if n.borrow().disabled {
-            return;
+fn focus_field(node: &dyn Any) {
+    let Some(n) = node.downcast_ref::<WgpuNode>() else { return };
+    if n.borrow().disabled {
+        return;
+    }
+    with_backend(|b| b.focused_input = Some(n.clone()));
+    crate::scheduler::request_redraw();
+}
+
+fn blur_field(node: &dyn Any) {
+    let Some(n) = node.downcast_ref::<WgpuNode>() else { return };
+    with_backend(|b| {
+        if b.focused_input.as_ref().is_some_and(|f| std::rc::Rc::ptr_eq(f, n)) {
+            b.focused_input = None;
         }
-        with_backend(|b| b.focused_input = Some(n.clone()));
-        crate::scheduler::request_redraw();
+    });
+    crate::scheduler::request_redraw();
+}
+
+fn select_all_field(node: &dyn Any) {
+    let Some(n) = node.downcast_ref::<WgpuNode>() else { return };
+    with_backend(|b| b.update_selection(n, |value, edit| edit.select(0..value.len())));
+}
+
+/// Replaces the selection (or inserts at the caret) and fires `on_change`,
+/// as typing does.
+fn insert_into_field(node: &dyn Any, text: &str) {
+    let Some(n) = node.downcast_ref::<WgpuNode>() else { return };
+    let mut changed = None;
+    with_backend(|b| {
+        changed = b.apply_edit(n, crate::text_edit::Command::Insert(text.to_string())).changed;
+    });
+    // Reported with the backend released: a controlled field's
+    // `on_change` pushes the value straight back.
+    if let Some((value, on_change)) = changed {
+        on_change(value);
+    }
+}
+
+impl runtime_shared::primitives::text_input::TextInputOps for WgpuTextFieldOps {
+    fn focus(&self, node: &dyn Any) {
+        focus_field(node)
     }
 
     fn blur(&self, node: &dyn Any) {
-        let Some(n) = node.downcast_ref::<WgpuNode>() else { return };
-        with_backend(|b| {
-            if b.focused_input.as_ref().is_some_and(|f| std::rc::Rc::ptr_eq(f, n)) {
-                b.focused_input = None;
-            }
-        });
-        crate::scheduler::request_redraw();
+        blur_field(node)
     }
 
     fn select_all(&self, node: &dyn Any) {
-        let Some(n) = node.downcast_ref::<WgpuNode>() else { return };
-        with_backend(|b| b.update_selection(n, |value, edit| edit.select(0..value.len())));
+        select_all_field(node)
     }
 
-    /// Replaces the selection (or inserts at the caret) and fires
-    /// `on_change`, as typing does.
     fn insert_text(&self, node: &dyn Any, text: &str) {
-        let Some(n) = node.downcast_ref::<WgpuNode>() else { return };
-        let mut changed = None;
-        with_backend(|b| {
-            changed = b.apply_edit(n, crate::text_edit::Command::Insert(text.to_string())).changed;
-        });
-        // Reported with the backend released: a controlled field's
-        // `on_change` pushes the value straight back.
-        if let Some((value, on_change)) = changed {
-            on_change(value);
+        insert_into_field(node, text)
+    }
+}
+
+impl runtime_shared::primitives::text_area::TextAreaOps for WgpuTextFieldOps {
+    fn focus(&self, node: &dyn Any) {
+        focus_field(node)
+    }
+
+    fn blur(&self, node: &dyn Any) {
+        blur_field(node)
+    }
+
+    fn select_all(&self, node: &dyn Any) {
+        select_all_field(node)
+    }
+
+    fn insert_text(&self, node: &dyn Any, text: &str) {
+        insert_into_field(node, text)
+    }
+
+    fn value(&self, node: &dyn Any) -> String {
+        let Some(n) = node.downcast_ref::<WgpuNode>() else { return String::new() };
+        match &n.borrow().kind {
+            crate::node::NodeKind::TextArea { value, .. } => value.clone(),
+            _ => String::new(),
         }
+    }
+
+    fn selection_utf16(&self, node: &dyn Any) -> Option<(usize, usize)> {
+        let n = node.downcast_ref::<WgpuNode>()?;
+        match &n.borrow().kind {
+            crate::node::NodeKind::TextArea { value, edit, .. } => {
+                let range = edit.selection();
+                Some((
+                    crate::text_edit::utf16_offset(value, range.start),
+                    crate::text_edit::utf16_offset(value, range.end),
+                ))
+            }
+            _ => None,
+        }
+    }
+
+    /// Moves the selection without focusing the field, as on every other
+    /// backend.
+    fn set_selection_utf16(&self, node: &dyn Any, start: usize, end: usize) {
+        let Some(n) = node.downcast_ref::<WgpuNode>() else { return };
+        with_backend(|b| {
+            b.update_selection(n, |value, edit| {
+                let (s, e) = (
+                    runtime_shared::primitives::text_area::utf16_to_byte(value, start),
+                    runtime_shared::primitives::text_area::utf16_to_byte(value, end),
+                );
+                edit.select(s..e);
+            })
+        });
+    }
+
+    /// Where the renderer last drew the caret: `None` before the field's
+    /// first frame.
+    fn caret_rect(&self, node: &dyn Any) -> Option<ViewportRect> {
+        let n = node.downcast_ref::<WgpuNode>()?;
+        let rc = crate::backend_impl::global_self()?.upgrade()?;
+        let backend = rc.try_borrow().ok()?;
+        backend.field_caret_rect(n)
     }
 }

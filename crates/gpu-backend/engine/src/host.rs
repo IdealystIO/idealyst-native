@@ -5017,9 +5017,62 @@ mod tests {
         use runtime_shared::primitives::text_input::TextInputOps;
         let (host, input, _edits) = host_with_text_input();
         crate::backend_impl::install_global_self(Rc::downgrade(host.backend()));
-        crate::handles::WGPU_TEXT_INPUT_OPS.insert_text(&input, "ab");
-        crate::handles::WGPU_TEXT_INPUT_OPS.insert_text(&input, "c");
+        crate::handles::WGPU_TEXT_FIELD_OPS.insert_text(&input, "ab");
+        crate::handles::WGPU_TEXT_FIELD_OPS.insert_text(&input, "c");
         assert_eq!(drawn_text(&host, &input), "abc", "both inserts stay in the field");
+    }
+
+    /// Regression for #2903: the GPU engine had no `make_text_area_handle`,
+    /// so a text area's handle was the trait's no-op and an app's
+    /// `field_ref` focus / blur / insert_text (and the Robot's focus and
+    /// blur) did nothing on it.
+    #[test]
+    fn regression_text_area_handle_was_a_no_op() {
+        use runtime_vocabulary::caps::TextInputOps as _;
+        let mut host = Host::new(Rc::new(TestPainter), ColorScheme::Light);
+        let edits: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+        let e = edits.clone();
+        let area = {
+            let backend = host.backend().clone();
+            let mut b = backend.borrow_mut();
+            let area = b.create_text_area_impl(
+                "",
+                None,
+                true,
+                None,
+                None,
+                Rc::new(move |v: String| e.borrow_mut().push(v)),
+                None,
+                &Default::default(),
+            );
+            b.finish_impl(area.clone());
+            area
+        };
+        force_layout(host.backend(), &area, 200.0, 100.0);
+        host.set_viewport(400.0, 800.0);
+        crate::backend_impl::install_global_self(Rc::downgrade(host.backend()));
+        // The handle's ops borrow the backend, so it is made and then
+        // released before any call.
+        let handle = host.backend().borrow().make_text_area_handle(&area);
+
+        handle.focus();
+        assert!(host.focused_input().is_some_and(|f| Rc::ptr_eq(&f, &area)), "focus takes effect");
+
+        handle.insert_text("hi\nthere");
+        assert_eq!(edits.borrow().last().map(String::as_str), Some("hi\nthere"), "on_change hears the insert");
+        assert_eq!(handle.value(), "hi\nthere");
+        assert_eq!(handle.selection(), Some(8..8), "the caret ends after the insert");
+
+        handle.set_selection(0..2);
+        assert_eq!(handle.selection(), Some(0..2));
+        handle.insert_text("yo");
+        assert_eq!(handle.value(), "yo\nthere", "an insert replaces the selection");
+
+        handle.select_all();
+        assert_eq!(handle.selection(), Some(0..8));
+
+        handle.blur();
+        assert!(host.focused_input().is_none(), "blur releases focus");
     }
 
     /// Regression for #2840: a focused text field kept `tick` reporting

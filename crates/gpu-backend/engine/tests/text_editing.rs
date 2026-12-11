@@ -128,6 +128,8 @@ struct Fixture {
     shot: Screenshotter,
     drawn: Rc<RefCell<Drawn>>,
     changes: Rc<RefCell<Vec<String>>>,
+    /// A text area's handle, filled at mount.
+    area: Rc<RefCell<Option<runtime_shared::TextAreaHandle>>>,
     _app: Box<dyn std::any::Any>,
 }
 
@@ -162,6 +164,8 @@ fn mount(o: Opts) -> Option<Fixture> {
     };
     let changes = Rc::new(RefCell::new(Vec::new()));
     let c = changes.clone();
+    let area: Rc<RefCell<Option<runtime_shared::TextAreaHandle>>> = Rc::default();
+    let fill = area.clone();
     let (kind, value, width, claim, secure) = (o.kind, o.value, o.width, o.claim, o.secure);
     let app = render_wgpu::newcore::start(shot.backend(), |_| {}, move || {
         // A controlled field: the value lives in a signal its `on_change`
@@ -196,12 +200,16 @@ fn mount(o: Opts) -> Option<Fixture> {
                 .value(v)
                 .on_change(on_change)
                 .on_key_down(on_key)
+                .on_handle({
+                    let fill = fill.clone();
+                    move |h| *fill.borrow_mut() = Some(h)
+                })
                 .style(style)
                 .build(),
         }
     });
     shot.capture_rgba();
-    Some(Fixture { shot, drawn, changes, _app: Box::new(app) })
+    Some(Fixture { shot, drawn, changes, area, _app: Box::new(app) })
 }
 
 fn mods(spec: &str) -> KeyModifiers {
@@ -312,6 +320,36 @@ impl Fixture {
         }
         best.1
     }
+}
+
+// ---- the text area's handle --------------------------------------------
+
+/// Regression for #2903: a text area's `field_ref` did nothing on the GPU
+/// host. Focusing it through the handle now takes the keyboard (typed keys
+/// land in it without a click), `insert_text` edits it, and `caret_rect`
+/// reports where the caret draws.
+#[test]
+fn regression_text_area_handle_focuses_and_edits() {
+    let Some(mut f) = mount(Opts { kind: Kind::Area, value: "ab", ..MAC_INPUT }) else { return };
+    let handle = f.area.borrow().clone().expect("the handle is filled at mount");
+    assert!(handle.caret_rect().is_some(), "the caret has a rect once the field is drawn");
+    handle.focus();
+    handle.set_selection(2..2);
+    f.typ("c");
+    assert_eq!(f.value(), "abc", "keys reach the area the handle focused");
+    handle.insert_text("\nd");
+    assert_eq!(f.value(), "abc\nd");
+    f.frame();
+    let caret = handle.caret_rect().expect("caret rect");
+    let first = {
+        handle.set_selection(0..0);
+        f.frame();
+        handle.caret_rect().expect("caret rect")
+    };
+    assert!(caret.y > first.y, "the caret on the second line draws below the first ({caret:?} vs {first:?})");
+    handle.blur();
+    f.typ("x");
+    assert_eq!(f.value(), "abc\nd", "a blurred area takes no keys");
 }
 
 // ---- phase 1: editing keys ----------------------------------------------

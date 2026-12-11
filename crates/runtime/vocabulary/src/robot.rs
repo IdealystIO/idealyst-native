@@ -21,7 +21,8 @@
 //!   [`IntrospectionOps`](crate::caps::IntrospectionOps)
 //!   (`frame`/`absolute_frame`/`device_frame`/`introspect_native`,
 //!   plus `note_introspection_root` at registration);
-//! - `focus`/`blur` go through `make_text_input_handle(..).focus()`,
+//! - `focus`/`blur` go through the field's handle
+//!   (`make_text_input_handle` / `make_text_area_handle`, then `.focus()`),
 //!   `set_scroll` through `make_scroll_view_handle(..).scroll_to(..)`
 //!   — the handle routes (see the borrow-safety note on the scroll
 //!   action below);
