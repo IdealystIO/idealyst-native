@@ -695,6 +695,41 @@ fn linear_gradient_interpolates_across_axis() {
     );
 }
 
+/// #2986: CSS mixes gradient stops premultiplied, so a `transparent`
+/// end adds coverage and no black. `transparent → rgb(51,102,204)` over
+/// white is rgb(152, 178, 229) at x=50 in Chrome; mixing straight alpha
+/// drew about rgb(139, 152, 178).
+#[test]
+fn regression_2986_gradient_from_transparent_is_not_darkened() {
+    let mut backend = CpuBackend::new(100, 10);
+    backend.set_clear_color([255, 255, 255, 255]);
+    let a11y = AccessibilityProps::default();
+    let root = backend.create_view(&a11y);
+    backend.apply_style(
+        &root,
+        &style_with(|s| {
+            s.width = Some(Tokenized::Literal(Length::Px(100.0)));
+            s.height = Some(Tokenized::Literal(Length::Px(10.0)));
+            s.background_gradient = Some(Gradient {
+                kind: GradientKind::Linear { angle_deg: 90.0 },
+                stops: vec![
+                    GradientStop { offset: 0.0, color: runtime_shared::Color("transparent".into()).into() },
+                    GradientStop { offset: 1.0, color: runtime_shared::Color("rgb(51, 102, 204)".into()).into() },
+                ],
+            });
+        }),
+    );
+    backend.finish(root);
+
+    let mut surface = MemSurface::new(100, 10);
+    backend.render(&mut surface);
+
+    let mid = surface.get_pixel(50, 5);
+    let want = [152, 178, 229];
+    let off = (0..3).map(|k| (mid[k] as i32 - want[k]).abs()).max().unwrap();
+    assert!(off <= 3, "midpoint drew {mid:?}, the browser draws {want:?}");
+}
+
 #[test]
 fn radial_gradient_interpolates_with_distance_from_center() {
     let mut backend = CpuBackend::new(40, 40);

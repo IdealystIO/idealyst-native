@@ -691,12 +691,21 @@ fn sample_stops(stops: &[(f32, Rgba)], t: f32) -> Rgba {
     last.1
 }
 
+/// Mix two straight-alpha stops PREMULTIPLIED, as CSS Images 4 does:
+/// each stop's colour counts in proportion to its alpha, so a
+/// `transparent` (rgba 0,0,0,0) end adds coverage and no black. Mixing
+/// the straight channels drags a fade toward the transparent stop's rgb.
 fn lerp_rgba(a: Rgba, b: Rgba, t: f32) -> Rgba {
+    let (aa, ba) = (a.a as f32 / 255.0, b.a as f32 / 255.0);
+    let alpha = aa + (ba - aa) * t;
+    if alpha <= 0.0 {
+        return Rgba::TRANSPARENT;
+    }
     let mix = |u: u8, v: u8| -> u8 {
-        let f = u as f32 + (v as f32 - u as f32) * t;
+        let f = (u as f32 * aa + (v as f32 * ba - u as f32 * aa) * t) / alpha;
         f.round().clamp(0.0, 255.0) as u8
     };
-    Rgba::new(mix(a.r, b.r), mix(a.g, b.g), mix(a.b, b.b), mix(a.a, b.a))
+    Rgba::new(mix(a.r, b.r), mix(a.g, b.g), mix(a.b, b.b), (alpha * 255.0).round() as u8)
 }
 
 /// One line of a text with a line limit, fit into `max_glyphs` cells of

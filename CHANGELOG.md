@@ -5205,6 +5205,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **GPU and CPU gradients from `transparent` no longer draw darker than the web** (`render-wgpu`,
+  `backend-cpu` patch; #2986). Both mixed gradient stops in straight alpha, so a `transparent`
+  (rgba 0,0,0,0) stop pulled the colours beside it toward black, and a fade to the page colour (a
+  chat's bottom fade) looked darker and heavier than in a browser. They now mix stops premultiplied,
+  as CSS does: a stop's colour counts in proportion to its alpha. Linear and radial gradients both
+  match headless Chrome to within two 8-bit steps. Opaque stops are unchanged; they already mixed in
+  sRGB like CSS. iOS, macOS (`CAGradientLayer`) and probably Android still mix straight alpha (#2987).
+
 - **macOS notifications work from a bundle that isn't certificate-signed** (`notifications`,
   `permissions`, `build-ios`, `run-macos` minor; #2983). macOS's notification service never
   registers an app whose bundle signature doesn't seal its Info.plist, as with a binary carrying only

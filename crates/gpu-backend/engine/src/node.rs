@@ -225,12 +225,9 @@ pub struct AnimatedOverrides {
     /// Text / icon color, overriding the stylesheet's `color`.
     pub foreground_color: Option<[f32; 4]>,
     /// Per-stop overrides for `background_gradient`. Each entry is
-    /// `(stop_index, rgba)`. The gradient itself isn't rendered by
-    /// the wgpu backend yet (gradient pipeline TODO), so these
-    /// writes are stored for future use; the field exists today so
-    /// the welcome page's sun-pulse + vignette-pulse driver doesn't
-    /// crash and the data is available the moment the gradient
-    /// pipeline lands.
+    /// `(stop_index, rgba)`, straight-alpha sRGB. `stage_gradient`
+    /// swaps each override in for the resolved stop before the
+    /// shader samples the gradient.
     pub gradient_stops: Vec<(u8, [f32; 4])>,
     /// Animated sibling stacking value (`AnimProp::ZIndex`). When
     /// `Some`, wins over the style's static `stacking_z()` — see

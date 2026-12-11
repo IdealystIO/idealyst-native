@@ -162,6 +162,14 @@ fn vs_main(
 /// bracket mix; the cascade picks the active bracket by ascending
 /// offset and falls through to the last bracket once `t` passes
 /// every offset.
+///
+/// Stops arrive in straight alpha and are mixed PREMULTIPLIED, as CSS
+/// Images 4 interpolates: a stop's colour counts in proportion to its
+/// alpha, so a `transparent` (rgba 0,0,0,0) end adds coverage and no
+/// black. Mixing straight alpha drags every fade toward the
+/// transparent stop's rgb and draws it darker than the browser does.
+/// The result is unpremultiplied again because the rest of `fs_main`
+/// and the pipeline's `ALPHA_BLENDING` work in straight alpha.
 fn sample_gradient(
     t: f32,
     offsets: vec4<f32>,
@@ -169,23 +177,32 @@ fn sample_gradient(
     s0: vec4<f32>, s1: vec4<f32>, s2: vec4<f32>, s3: vec4<f32>, s4: vec4<f32>,
 ) -> vec4<f32> {
     let tc = clamp(t, 0.0, 1.0);
+    let p0 = premultiply(s0);
+    let p1 = premultiply(s1);
+    let p2 = premultiply(s2);
+    let p3 = premultiply(s3);
+    let p4 = premultiply(s4);
     // [s0, s1]
     let denom01 = max(offsets.y - offsets.x, 1e-6);
-    let c01 = mix(s0, s1, clamp((tc - offsets.x) / denom01, 0.0, 1.0));
+    let c01 = mix(p0, p1, clamp((tc - offsets.x) / denom01, 0.0, 1.0));
     // [s1, s2]
     let denom12 = max(offsets.z - offsets.y, 1e-6);
-    let c12 = mix(s1, s2, clamp((tc - offsets.y) / denom12, 0.0, 1.0));
+    let c12 = mix(p1, p2, clamp((tc - offsets.y) / denom12, 0.0, 1.0));
     // [s2, s3]
     let denom23 = max(offsets.w - offsets.z, 1e-6);
-    let c23 = mix(s2, s3, clamp((tc - offsets.z) / denom23, 0.0, 1.0));
+    let c23 = mix(p2, p3, clamp((tc - offsets.z) / denom23, 0.0, 1.0));
     // [s3, s4]
     let denom34 = max(offset_4 - offsets.w, 1e-6);
-    let c34 = mix(s3, s4, clamp((tc - offsets.w) / denom34, 0.0, 1.0));
+    let c34 = mix(p3, p4, clamp((tc - offsets.w) / denom34, 0.0, 1.0));
     var out = c01;
     if (tc > offsets.y) { out = c12; }
     if (tc > offsets.z) { out = c23; }
     if (tc > offsets.w) { out = c34; }
-    return out;
+    return vec4<f32>(out.rgb / max(out.a, 1e-6), out.a);
+}
+
+fn premultiply(c: vec4<f32>) -> vec4<f32> {
+    return vec4<f32>(c.rgb * c.a, c.a);
 }
 
 // Signed distance from `p` to a rounded rectangle centered at the
