@@ -1395,7 +1395,7 @@ dependencies = [
 
 [[package]]
 name = "backend-android-mobile"
-version = "15.0.0"
+version = "15.0.1"
 dependencies = [
  "android_logger",
  "backend-android-core",
@@ -1431,7 +1431,7 @@ dependencies = [
 
 [[package]]
 name = "backend-apple-core"
-version = "10.0.0"
+version = "10.0.1"
 dependencies = [
  "backend-image-source",
  "block2 0.5.1",
@@ -1477,7 +1477,7 @@ dependencies = [
 
 [[package]]
 name = "backend-ios-core"
-version = "11.0.0"
+version = "11.0.1"
 dependencies = [
  "backend-apple-core",
  "block2 0.5.1",
@@ -1491,7 +1491,7 @@ dependencies = [
 
 [[package]]
 name = "backend-ios-mobile"
-version = "16.0.0"
+version = "16.0.1"
 dependencies = [
  "backend-apple-core",
  "backend-image-source",
@@ -1558,7 +1558,7 @@ dependencies = [
 
 [[package]]
 name = "backend-macos"
-version = "16.0.0"
+version = "16.0.1"
 dependencies = [
  "backend-apple-core",
  "backend-image-source",
@@ -1636,7 +1636,7 @@ dependencies = [
 
 [[package]]
 name = "backend-web"
-version = "16.0.0"
+version = "16.0.1"
 dependencies = [
  "css",
  "dev-client",
@@ -6092,7 +6092,7 @@ dependencies = [
 
 [[package]]
 name = "host-winit"
-version = "17.0.0"
+version = "17.0.1"
 dependencies = [
  "clipboard",
  "host-wgpu-accesskit",
@@ -6697,7 +6697,7 @@ dependencies = [
 
 [[package]]
 name = "idealyst-cli"
-version = "3.6.2"
+version = "3.6.3"
 dependencies = [
  "anyhow",
  "backend-roku-transpile",
@@ -7857,7 +7857,7 @@ dependencies = [
 
 [[package]]
 name = "markdown"
-version = "17.0.0"
+version = "18.0.0"
 dependencies = [
  "backend-android-mobile",
  "backend-ios-core",
@@ -10816,7 +10816,7 @@ dependencies = [
 
 [[package]]
 name = "render-wgpu"
-version = "17.0.0"
+version = "17.1.0"
 dependencies = [
  "backend-image-source",
  "bytemuck",
@@ -11243,7 +11243,7 @@ dependencies = [
 
 [[package]]
 name = "runtime-shared"
-version = "9.0.0"
+version = "9.1.0"
 dependencies = [
  "base64",
  "bitflags 2.11.1",
@@ -11279,7 +11279,7 @@ version = "0.1.1"
 
 [[package]]
 name = "runtime-vocabulary"
-version = "14.0.0"
+version = "14.0.1"
 dependencies = [
  "dev-hot",
  "host-mock",
@@ -14887,7 +14887,7 @@ checksum = "f37b4f992cebe528ef34964ae69681ac0fe7080071e7298e46008f9d380302af"
 
 [[package]]
 name = "wasm-carve"
-version = "1.6.0"
+version = "1.6.1"
 dependencies = [
  "anyhow",
  "js-min",
@@ -15167,7 +15167,7 @@ dependencies = [
 
 [[package]]
 name = "web-glue"
-version = "2.9.0"
+version = "2.9.1"
 dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-test",
