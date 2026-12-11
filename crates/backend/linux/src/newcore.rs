@@ -876,6 +876,12 @@ impl caps::TextOps for LinuxBackend {
             self.layout.mark_dirty(layout);
         }
     }
+
+    fn set_text_link_handler(&mut self, node: &Self::Node, on_activate: Rc<dyn Fn(&str)>) {
+        if let Some(label) = node.widget.downcast_ref::<gtk4::Label>() {
+            crate::text::connect_links(label, on_activate);
+        }
+    }
 }
 
 impl LinuxBackend {

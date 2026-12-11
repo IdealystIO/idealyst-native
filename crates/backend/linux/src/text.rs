@@ -302,7 +302,10 @@ fn build_attrs(tp: &TextPaint) -> pango::AttrList {
 // ---------------------------------------------------------------------------
 // Styled runs (`TextOps::create_styled_text`) — one `GtkLabel`, one Pango
 // attribute range per styled run, layered over the node's own paint in the
-// same `AttrList` `apply` rebuilds.
+// same `AttrList` `apply` rebuilds. A link run is a `<a href>` in the
+// label's markup: GTK then gives it the pointing-hand cursor, Tab focus, the
+// accessible link role and a "Copy Link Address" menu itself, and reports an
+// activation through `activate-link`.
 // ---------------------------------------------------------------------------
 
 /// The key the run list is stored under on its label (GObject data), so
@@ -311,10 +314,14 @@ fn build_attrs(tp: &TextPaint) -> pango::AttrList {
 /// than in the backend's node table so it lives and dies with the label.
 const RUNS_KEY: &str = "idealyst-text-runs";
 
-/// Show `runs` in `label` over the paint `tp`: the concatenated text, then
-/// the paint with the run deltas on top.
+/// Show `runs` in `label` over the paint `tp`: the concatenated text (as
+/// markup when a run is a link), then the paint with the run deltas on top.
 pub fn set_runs(label: &gtk4::Label, runs: &[runtime_shared::TextRun], tp: &TextPaint) {
-    label.set_text(&runtime_shared::styled_text::plain_text_of(runs));
+    if runtime_shared::styled_text::has_links(runs) {
+        label.set_markup(&runs_markup(runs));
+    } else {
+        label.set_text(&runtime_shared::styled_text::plain_text_of(runs));
+    }
     // SAFETY: RUNS_KEY is private to this module, and every write and read
     // of it uses the type `Vec<TextRun>`.
     unsafe { gtk4::prelude::ObjectExt::set_data(label, RUNS_KEY, runs.to_vec()) };
@@ -331,9 +338,35 @@ fn current_runs(label: &gtk4::Label) -> Option<Vec<runtime_shared::TextRun>> {
     (label.text().as_str() == runtime_shared::styled_text::plain_text_of(&runs)).then_some(runs)
 }
 
+/// Pango markup for `runs`: each link run an `<a href>`, all text escaped.
+/// Markup only adds the anchors, so the label's text — and every byte
+/// range `append_run_attrs` sets — is the plain concatenation of the runs.
+fn runs_markup(runs: &[runtime_shared::TextRun]) -> String {
+    let mut out = String::new();
+    for run in runs {
+        let text = gtk4::glib::markup_escape_text(&run.text);
+        match &run.link {
+            Some(target) => {
+                out.push_str("<a href=\"");
+                out.push_str(&gtk4::glib::markup_escape_text(target));
+                out.push_str("\">");
+                out.push_str(&text);
+                out.push_str("</a>");
+            }
+            None => out.push_str(&text),
+        }
+    }
+    out
+}
+
 /// Add each styled run's deltas to `attrs` over its byte range. Inserted
 /// after the base paint, so where both set a property the run's wins.
-fn append_run_attrs(label: &gtk4::Label, attrs: &pango::AttrList, _tp: &TextPaint) {
+///
+/// A link run also gets the base colour and no underline unless it sets its
+/// own: GTK paints links from its theme's `link` CSS node (blue,
+/// underlined) under the label's attributes, and a run's look is its own
+/// style alone, as on every other host.
+fn append_run_attrs(label: &gtk4::Label, attrs: &pango::AttrList, tp: &TextPaint) {
     let Some(runs) = current_runs(label) else { return };
     let mut start = 0u32;
     for run in &runs {
@@ -366,7 +399,11 @@ fn append_run_attrs(label: &gtk4::Label, attrs: &pango::AttrList, _tp: &TextPain
         if any_font {
             add(pango::AttrFontDesc::new(&fd).into());
         }
-        let fg = style.color.as_ref().map(|c| color::to_srgb(&c.resolve()));
+        let fg = match &style.color {
+            Some(c) => Some(color::to_srgb(&c.resolve())),
+            None if run.link.is_some() => Some(tp.color),
+            None => None,
+        };
         if let Some([r, g, b, a]) = fg {
             add(pango::AttrColor::new_foreground(
                 color::channel_to_u16(r),
@@ -401,6 +438,7 @@ fn append_run_attrs(label: &gtk4::Label, attrs: &pango::AttrList, _tp: &TextPain
                     .into());
                 }
             }
+            None if run.link.is_some() => add(pango::AttrInt::new_underline(pango::Underline::None).into()),
             None => {}
         }
         if style.strikes() {
@@ -408,6 +446,17 @@ fn append_run_attrs(label: &gtk4::Label, attrs: &pango::AttrList, _tp: &TextPain
         }
         start = end;
     }
+}
+
+/// Route `label`'s link activations (a click, Enter on a focused link,
+/// the accessible "activate" action) to `on_activate` with the run's
+/// target, and stop GTK opening the URI itself: whether it opens is the
+/// app's `on_link` and the framework's default (`activate_link`).
+pub fn connect_links(label: &gtk4::Label, on_activate: std::rc::Rc<dyn Fn(&str)>) {
+    label.connect_activate_link(move |_, uri| {
+        on_activate(uri);
+        gtk4::glib::Propagation::Stop
+    });
 }
 
 /// Taffy measure function for a `GtkLabel`: report the label's intrinsic
