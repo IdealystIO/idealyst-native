@@ -1847,6 +1847,20 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **A dialog that fills its height, for panes** (`idea-ui` minor, `idea-ui-layout` minor; #2889).
+  `Dialog` gains `height: DialogHeight { Content, Fill }` (non-exhaustive) and `max_height:
+  Option<f32>`. A `Fill` dialog's card is as tall as the window allows, up to `max_height`, and
+  the whole screen on a phone; its body is not scrolled by the dialog and fills the height between
+  head and foot, so a `SplitView` can sit in it with each pane scrolling itself. Underneath, idea-ui
+  `Modal` gains `fill: bool` (the surface is its height cap tall) and `max_height: Option<f32>`
+  (lowers a card's cap; sheets and the full screen ignore it).
+
+- **Icon chevron and a plain appearance for `Collapsible`** (`idea-ui` minor; #2881). The chevron
+  is lucide's chevron-right, turning 90° to point down while open (it was the text `›` / `⌄`).
+  `appearance: CollapsibleAppearance { Card, Plain }` (non-exhaustive) on `Collapsible` and
+  `Accordion`: `Plain` draws no surface, border or rule, with the header and body flush with the
+  column. Tests that found the chevron as a text node find an `icon` now.
+
 - **Disabled menu rows, and grouped action menus** (`idea-ui` minor, `idea-ui-layout` minor;
   #2880). `MenuItem` gains `disabled: Reactive<bool>`: the row dims, doesn't light under hover,
   focus or a dragged press, isn't picked by a press, drag-release or the keyboard, and reads as
