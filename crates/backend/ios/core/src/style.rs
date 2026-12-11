@@ -858,7 +858,7 @@ pub fn apply_style_to_view(view: &UIView, style: &StyleRules) {
     // `backend_apple_core::shadow` decision, and every layer-level step is the
     // shared `shadow_layer` implementation, so iOS and macOS cannot drift
     // (Rule #7).
-    match shadow_placement(style) {
+    match shadow_placement(style, backend_apple_core::style_reset::natural_clip(&layer)) {
         ShadowPlacement::None => {
             // Clear anything a previous apply left, including its cached path.
             // Without this a reactively-removed shadow keeps painting AND keeps
@@ -876,11 +876,10 @@ pub fn apply_style_to_view(view: &UIView, style: &StyleRules) {
             with_shadow(style, |shadow| {
                 shadow_layer::apply_own_shadow(&layer, shadow, style.shadow_transition.as_ref())
             });
-            // `OwnLayer` means this view is NOT `overflow: hidden`, so an
-            // inherited `clipsToBounds` from an earlier apply would clip the
-            // shadow away for no reason. The overflow branch below only writes
-            // when `overflow` is set, so clear it here.
-            unsafe { view.setClipsToBounds(false) };
+            // `OwnLayer` means the view ends up unmasked: no `overflow:
+            // hidden`, and no clip of its own (a scroll view's goes to
+            // `Sibling`). The overflow branch below drops a clip an earlier
+            // style installed.
             shadow_layer::sync_own_shadow_path(&layer);
         }
         ShadowPlacement::Sibling => {

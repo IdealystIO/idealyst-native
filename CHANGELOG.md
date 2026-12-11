@@ -5124,14 +5124,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
-- **A timer set after a signal write sees the write on the GPU host** (`host-winit` patch;
-  #2870). The winit scheduler kept microtasks, the flush among them, as 0 ms timers in the same
-  map as `after_ms` timers and ran a drain in the map's order. An app that wrote a signal and
-  then set `after_ms(0, f)` often got `f` before the flush, so `f` read the old value: ade's
-  notifications each lagged one event behind. Microtasks now wait in their own queue and run
-  before any timer and again after each, as in a browser; timers due together run in the order
-  they were set, a timer cancelled earlier in the same drain doesn't run, and one set during a
-  drain waits for the next wake, so a self-renewing 0 ms timer can't hold the main thread.
+- **A list or scroll view with a shadow clips its content on iOS** (`backend-ios-mobile`,
+  `backend-ios-core` and `backend-macos` patch, `backend-apple-core` major; #2898). A box shadow
+  on a `flat_list` or `scroll_view` with no `overflow` cleared the `UIScrollView`'s clip so the
+  shadow could show, and the rows then drew over the views around the list. A view that clips
+  with no style keeps clipping, and its shadow is painted on a sibling layer, as for
+  `overflow: hidden`. `backend_apple_core::shadow::shadow_placement` takes whether the view
+  clips on its own (`style_reset::natural_clip`).
 
 - **A text area's handle works on the GPU host** (`render-wgpu` patch; #2903). The engine had
   no text-area handle, so an app's `field_ref` `focus`, `blur` and `insert_text`, and the Robot's

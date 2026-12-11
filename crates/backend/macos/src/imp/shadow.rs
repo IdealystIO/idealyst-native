@@ -64,7 +64,7 @@ fn layer_of(view: &NSView) -> Option<&NSObject> {
 pub(crate) fn apply_box_shadow(view: &NSView, style: &StyleRules) {
     let Some(layer) = layer_of(view) else { return };
 
-    match shadow_placement(style) {
+    match shadow_placement(style, backend_apple_core::style_reset::natural_clip(layer)) {
         ShadowPlacement::None => {
             // Clear whatever a previous apply left, so a reactively removed
             // shadow actually stops painting (fading out under a declared

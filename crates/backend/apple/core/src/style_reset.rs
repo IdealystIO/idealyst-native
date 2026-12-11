@@ -122,6 +122,19 @@ mod natural {
         }
     }
 
+    /// Whether `layer` masks to its bounds with no style: what
+    /// [`remember_natural_clip`] kept, or its current `masksToBounds` when no
+    /// style has touched the clip yet.
+    pub fn natural_clip(layer: &NSObject) -> bool {
+        let key = NSString::from_str(NATURAL_CLIP_KEY);
+        let kept: *mut NSObject = unsafe { msg_send![layer, valueForKey: &*key] };
+        if kept.is_null() {
+            unsafe { msg_send![layer, masksToBounds] }
+        } else {
+            unsafe { msg_send![kept, boolValue] }
+        }
+    }
+
     /// Apply `clip` (`backend_apple_core::clip::clips_to_bounds`) to `layer`'s
     /// `masksToBounds`, which is also `UIView.clipsToBounds`. With no `overflow` it
     /// goes back to what [`remember_natural_clip`] kept, not to a flat `false`: a

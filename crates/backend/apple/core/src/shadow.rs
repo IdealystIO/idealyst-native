@@ -50,16 +50,24 @@ pub enum ShadowPlacement {
 
 /// Decide where this style's shadow gets painted.
 ///
+/// `clips_naturally` is whether the view masks its layer with no style at all
+/// (`style_reset::natural_clip`): a `UIScrollView`, and so a `scroll_view` or a
+/// `flat_list` on iOS, does. A style that says nothing about `overflow` leaves
+/// that clip in place, so such a view's shadow needs the sibling too. Painting
+/// it on the view's own layer would mean dropping the clip, and then the
+/// list's rows draw over the views around it.
+///
 /// The `Sibling` branch is deliberately narrow — it costs a second layer, and
 /// layers are the dominant per-frame cost when compositing a long scrolling
 /// page. Only a view that asks for a shadow *and* clips its children pays it.
-pub fn shadow_placement(style: &StyleRules) -> ShadowPlacement {
+pub fn shadow_placement(style: &StyleRules, clips_naturally: bool) -> ShadowPlacement {
     if style.shadow.is_none() {
         return ShadowPlacement::None;
     }
-    // `Some(false)` (an explicit `overflow: visible`) and `None` (unset) both
-    // leave the layer unmasked, so the shadow is safe on the view's own layer.
-    if crate::clip::clips_to_bounds(style) == Some(true) {
+    // `Some(false)` (an explicit `overflow: visible`) leaves the layer
+    // unmasked, and so does `None` (unset) on a view that doesn't clip on its
+    // own: the shadow is safe on the view's own layer.
+    if crate::clip::clips_to_bounds(style).unwrap_or(clips_naturally) {
         ShadowPlacement::Sibling
     } else {
         ShadowPlacement::OwnLayer
@@ -119,12 +127,12 @@ mod tests {
 
     #[test]
     fn no_shadow_is_none_whatever_overflow_says() {
-        assert_eq!(shadow_placement(&StyleRules::default()), ShadowPlacement::None);
+        assert_eq!(shadow_placement(&StyleRules::default(), false), ShadowPlacement::None);
         assert_eq!(
             shadow_placement(&StyleRules {
                 overflow: Some(Overflow::Hidden),
                 ..Default::default()
-            }),
+            }, false),
             ShadowPlacement::None,
             "a clipped view with no shadow must not grow a sibling layer",
         );
@@ -136,7 +144,7 @@ mod tests {
     #[test]
     fn shadow_without_clipping_stays_on_the_views_own_layer() {
         assert_eq!(
-            shadow_placement(&StyleRules { shadow: shadow(), ..Default::default() }),
+            shadow_placement(&StyleRules { shadow: shadow(), ..Default::default() }, false),
             ShadowPlacement::OwnLayer,
         );
         assert_eq!(
@@ -144,7 +152,7 @@ mod tests {
                 shadow: shadow(),
                 overflow: Some(Overflow::Visible),
                 ..Default::default()
-            }),
+            }, false),
             ShadowPlacement::OwnLayer,
             "an explicit `overflow: visible` leaves the layer unmasked, so the \
              shadow survives on it",
@@ -162,11 +170,37 @@ mod tests {
                 shadow: shadow(),
                 overflow: Some(Overflow::Hidden),
                 ..Default::default()
-            }),
+            }, false),
             ShadowPlacement::Sibling,
             "masksToBounds clips an outer drop shadow away, so the shadow has \
              to move off the masked layer entirely",
         );
+    }
+
+    /// Regression (#2898): on iOS a `flat_list` or `scroll_view` with a shadow
+    /// and no `overflow` went to the own-layer branch, which cleared the
+    /// `UIScrollView`'s natural `clipsToBounds` so the shadow could show, and
+    /// the list's rows then drew over the views above and below it. A view
+    /// that clips on its own keeps clipping, and its shadow moves to the
+    /// sibling, as for `overflow: hidden`.
+    #[test]
+    fn regression_a_naturally_clipping_view_keeps_its_clip_under_a_shadow() {
+        let shadowed = StyleRules { shadow: shadow(), ..Default::default() };
+        assert_eq!(
+            shadow_placement(&shadowed, true),
+            ShadowPlacement::Sibling,
+            "a scroll viewport clips with no style; its shadow must not cost it \
+             the clip",
+        );
+        assert_eq!(
+            shadow_placement(
+                &StyleRules { overflow: Some(Overflow::Visible), ..shadowed.clone() },
+                true,
+            ),
+            ShadowPlacement::OwnLayer,
+            "an explicit `overflow: visible` still unmasks it",
+        );
+        assert_eq!(shadow_placement(&StyleRules::default(), true), ShadowPlacement::None);
     }
 
     /// A rounded card that says nothing about `overflow` is NOT clipped (see
@@ -183,7 +217,7 @@ mod tests {
                 border_bottom_left_radius: r(),
                 border_bottom_right_radius: r(),
                 ..Default::default()
-            }),
+            }, false),
             ShadowPlacement::OwnLayer,
         );
     }

@@ -202,6 +202,12 @@ harness = false
 name = "flat_list_end_anchor"
 harness = false
 
+# Real UIKit: a flat_list or scroll_view with a box shadow keeps clipping its
+# content, the shadow on a sibling layer.
+[[test]]
+name = "scroll_clip_under_shadow"
+harness = false
+
 [[test]]
 name = "percent_translate"
 harness = false
