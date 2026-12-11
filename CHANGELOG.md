@@ -5124,6 +5124,11 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A text area's handle works on the GPU host** (`render-wgpu` patch; #2903). The engine had
+  no text-area handle, so an app's `field_ref` `focus`, `blur` and `insert_text`, and the Robot's
+  focus and blur, did nothing on a `text_area` (inputs worked). The handle now does all of them,
+  and answers `value`, `selection`, `set_selection` and `caret_rect`.
+
 - **A fling keeps going through an end-anchored list on iOS** (`backend-ios-mobile` patch;
   #2874). An end-anchored `flat_list` (a chat) restores the reader's place after each measured
   row, and rows are measured as they scroll in, so those corrections land mid-fling. They went
