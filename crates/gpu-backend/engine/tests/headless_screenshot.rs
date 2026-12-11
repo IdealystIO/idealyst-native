@@ -1582,3 +1582,101 @@ fn regression_gpu_max_lines_ignored_text_wrapped() {
     assert!(one_bottom < 25 && free_bottom > 40, "ink stays on one line ({one_bottom} vs {free_bottom})");
     assert!(shown.ends_with('…'), "the line ends in an ellipsis ({shown})");
 }
+
+// ---------------------------------------------------------------------------
+// Opacity reaches icons, images and graphics
+// ---------------------------------------------------------------------------
+
+/// A filled square glyph: its fill covers the whole icon box.
+const SQUARE_GLYPH: runtime_shared::IconData = runtime_shared::IconData {
+    view_box: (24, 24),
+    paths: &["M0 0L24 0L24 24L0 24Z"],
+    fill_rule: runtime_shared::FillRule::NonZero,
+    filled: true,
+};
+
+/// A black 96×48 root holding a full-size wrapper (at `opacity`, when
+/// given) whose two 48×48 children are a white filled icon (left) and
+/// a red PNG image (right).
+fn icon_and_image_in_wrapper(opacity: Option<f32>) -> Element {
+    let square = |w: f32| StyleRules {
+        width: Some(Tokenized::Literal(Length::Px(w))),
+        height: Some(Tokenized::Literal(Length::Px(48.0))),
+        ..Default::default()
+    };
+    runtime_vocabulary::view()
+        .style(StyleRules {
+            width: Some(Tokenized::Literal(Length::Percent(100.0))),
+            height: Some(Tokenized::Literal(Length::Percent(100.0))),
+            background: Some(Tokenized::Literal(Color("#000000".to_string()))),
+            ..Default::default()
+        })
+        .child(
+            runtime_vocabulary::view()
+                .style(StyleRules {
+                    width: Some(Tokenized::Literal(Length::Percent(100.0))),
+                    height: Some(Tokenized::Literal(Length::Percent(100.0))),
+                    flex_direction: Some(runtime_shared::FlexDirection::Row),
+                    opacity: opacity.map(Tokenized::Literal),
+                    ..Default::default()
+                })
+                .child(
+                    runtime_vocabulary::icon()
+                        .data(SQUARE_GLYPH)
+                        .color(Color("#ffffff".to_string()))
+                        .style(square(48.0))
+                        .build(),
+                )
+                .child(
+                    runtime_vocabulary::image()
+                        .src(runtime_shared::image_src::vectors::PNG_1X1_BASE64)
+                        .style(StyleRules {
+                            object_fit: Some(runtime_shared::ObjectFit::Fill),
+                            ..square(48.0)
+                        })
+                        .build(),
+                )
+                .build(),
+        )
+        .build()
+}
+
+/// `(icon red channel, image red channel)` at the centre of each box.
+fn icon_and_image_red(shot: &mut Screenshotter) -> (u8, u8) {
+    let w = shot.size().0;
+    let rgba = shot.capture_rgba();
+    (pixel(&rgba, w, 24, 24)[0], pixel(&rgba, w, 72, 24)[0])
+}
+
+/// Bug (#2934): the GPU walk folded ancestor and animated opacity into
+/// fills, borders and text but not icons (tint painted as is) or images
+/// and graphics (the node's own static opacity only), so an idea-ui
+/// modal's dismiss fade left its icons fully opaque. Under a wrapper at
+/// opacity 0.5, statically and as an in-flight animated value, a white
+/// icon and a red image over black come out half bright.
+#[test]
+fn regression_gpu_icon_and_image_ignore_parent_opacity() {
+    let (w, h) = (96u32, 48u32);
+    let half = 60..=200u8;
+
+    // Opaque baseline: both paint at full strength.
+    let Some(mut shot) = try_screenshotter(w, h) else { return };
+    let app = render_wgpu::newcore::start(shot.backend(), |_| {}, || icon_and_image_in_wrapper(None));
+    let (icon, image) = icon_and_image_red(&mut shot);
+    assert!(icon > 230 && image > 230, "opaque baseline, got icon {icon} image {image}");
+
+    // Mid-fade: the animator writes the wrapper's opacity.
+    let wrapper = shot.backend().borrow().root().expect("mounted").borrow().children[0].clone();
+    render_wgpu::set_animated_f32(&wrapper, runtime_shared::animation::AnimProp::Opacity, 0.5);
+    let (icon, image) = icon_and_image_red(&mut shot);
+    assert!(half.contains(&icon), "icon fades with an animated parent, got {icon}");
+    assert!(half.contains(&image), "image fades with an animated parent, got {image}");
+    drop(app);
+
+    // Static style opacity on the wrapper.
+    let Some(mut shot) = try_screenshotter(w, h) else { return };
+    let _app = render_wgpu::newcore::start(shot.backend(), |_| {}, || icon_and_image_in_wrapper(Some(0.5)));
+    let (icon, image) = icon_and_image_red(&mut shot);
+    assert!(half.contains(&icon), "icon fades with a translucent parent, got {icon}");
+    assert!(half.contains(&image), "image fades with a translucent parent, got {image}");
+}

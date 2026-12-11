@@ -5153,6 +5153,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **Icons and images fade with their parent on the GPU host** (`render-wgpu` patch; #2934). An
+  icon drew its tint at full strength, and an image or `graphics` node took only its own static
+  opacity, so neither followed a parent's opacity or an opacity animation: dismissing an idea-ui
+  modal slid its icons away fully opaque instead of fading them. All three now paint at the
+  ancestors' opacity times their own (animated or static), as fills and text already did; so does
+  a failed image's placeholder, and a native view under an animated fade-out to 0 is hidden.
+
 - **A GPU text area wraps long lines** (`render-wgpu` patch; #2925). A long line in a text area ran
   off its right edge on the GPU host. It now wraps at the field's width unless the area is
   `wrap(false)`, the area grows a row per wrapped line up to `max_rows`, and the caret, selection

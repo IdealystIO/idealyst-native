@@ -228,6 +228,9 @@ pub struct ImageRequest {
     pub state: ImageDrawState,
     /// Screen-space rect in logical px: `(x, y, w, h)`.
     pub rect: (f32, f32, f32, f32),
+    /// The node's effective opacity: its ancestors' times its own
+    /// (an animated value over the static style one), as the walk's
+    /// `node_opacity`. The image shader applies it once.
     pub opacity: f32,
     /// How the bitmap fits `rect` — applied in `resolve_draws` against the
     /// loaded texture's natural size (adjusts the quad rect for Contain, the
@@ -255,7 +258,8 @@ pub struct GraphicsRequest {
     /// texture is sized to `(w, h)` in physical px (rounded
     /// up to at least 1).
     pub rect: (f32, f32, f32, f32),
-    /// Composited alpha multiplier (from the node's style).
+    /// Composited alpha multiplier: the walk's `node_opacity`, so
+    /// the node fades with its ancestors and its animated opacity.
     pub opacity: f32,
     /// The rounded clip in force where the node sits, as on
     /// [`ImageRequest::clip`].
@@ -867,6 +871,7 @@ impl Renderer {
                             req.rect.3,
                             &req.src,
                             req.alt.as_deref(),
+                            req.opacity,
                             rects,
                         );
                     }
@@ -1985,7 +1990,7 @@ fn walk<'a>(
                         None => ImageDrawState::Pending,
                     },
                     rect: (x, y, w, h),
-                    opacity: r.opacity,
+                    opacity: node_opacity,
                     fit: r.object_fit,
                     clip: ([clip.0, clip.1, clip.2, clip.3], clip_radii),
                 });
@@ -1994,7 +1999,7 @@ fn walk<'a>(
                 // Paints nothing: the platform view sits over the
                 // surface. Record where it landed for placement after
                 // the frame; a transparent one is not shown.
-                if r.opacity * acc_opacity > 0.0 {
+                if node_opacity > 0.0 {
                     backend.native_views.borrow_mut().sight(data.layout, (x, y, w, h), clip);
                 }
             }
@@ -2008,7 +2013,7 @@ fn walk<'a>(
                 graphics_requests.push(GraphicsRequest {
                     node: node.clone(),
                     rect: (x, y, w, h),
-                    opacity: r.opacity,
+                    opacity: node_opacity,
                     clip: ([clip.0, clip.1, clip.2, clip.3], clip_radii),
                 });
             }
@@ -2019,7 +2024,8 @@ fn walk<'a>(
                 stroke_progress,
                 filled,
             } => {
-                let tint = color.unwrap_or(r.color);
+                let mut tint = color.unwrap_or(r.color);
+                tint[3] *= node_opacity;
                 // Sample the animator first — `animate_icon_stroke`
                 // drives the IconStroke property; falls back to the
                 // node's stored progress if no tween is in flight.
@@ -3089,13 +3095,15 @@ fn paint_image_placeholder(
     h: f32,
     _src: &str,
     _alt: Option<&str>,
+    opacity: f32,
     rects: &mut Vec<RectInstance>,
 ) {
+    let fade = |[r, g, b, a]: [f32; 4]| srgb_rgba_to_linear([r, g, b, a * opacity]);
     rects.push(RectInstance {
         rect: [x, y, w, h],
-        bg: srgb_rgba_to_linear(PLACEHOLDER_BG),
+        bg: fade(PLACEHOLDER_BG),
         corner_radius: [4.0; 4],
-        border_color: srgb_rgba_to_linear(PLACEHOLDER_BORDER),
+        border_color: fade(PLACEHOLDER_BORDER),
         border_width: 1.0,
         rotation: 0.0,
         shadow_blur: 0.0,
@@ -3108,7 +3116,7 @@ fn paint_image_placeholder(
     let cy = y + h * 0.5;
     rects.push(RectInstance {
         rect: [cx - stripe_w * 0.5, cy - stripe_h * 0.5, stripe_w, stripe_h],
-        bg: srgb_rgba_to_linear(PLACEHOLDER_ACCENT),
+        bg: fade(PLACEHOLDER_ACCENT),
         corner_radius: [0.0; 4],
         border_color: [0.0; 4],
         border_width: 0.0,
