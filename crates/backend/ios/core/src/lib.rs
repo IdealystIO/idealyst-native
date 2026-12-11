@@ -41,6 +41,10 @@ pub mod style_diff;
 // above all — is host-tested.
 pub mod uiview_animation;
 
+// The colour-only gradient pair's stop rebuild — see `legacy_gradient.rs`.
+// Cross-target so it is host-tested against the `GradientStops` path.
+mod legacy_gradient;
+
 #[cfg(any(target_os = "ios", target_os = "tvos"))]
 pub mod style;
 

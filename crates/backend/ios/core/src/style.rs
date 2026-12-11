@@ -111,18 +111,16 @@ pub fn animate(transition: &runtime_shared::Transition, changes: Rc<dyn Fn()>) {
     }
 }
 
-/// Add (or replace) a `CAGradientLayer` sublayer that fills the
-/// view's bounds with the requested gradient. The sublayer is tagged
-/// with `name = "idealyst_gradient"` so a subsequent apply removes
-/// the prior layer cleanly. Passing `None` removes any existing
-/// gradient layer — the view falls back to its solid `backgroundColor`.
-/// Install (or refresh) a `CAGradientLayer` sublayer on `view`.
+/// Install (or refresh) a `CAGradientLayer` sublayer that fills `view`'s
+/// bounds with `gradient`. The sublayer is named `idealyst_gradient`, so
+/// the next apply replaces it instead of stacking another.
 /// Returns `(layer, stops)` so the caller can stash the layer
 /// reference and the stops on its per-node state. Per-frame
 /// `GradientStopColor` writes (in the mobile crate's
-/// `set_animated_color` handler) then overwrite authored stop `idx`
-/// and rewrite the layer's `colors` and `locations` without rebuilding
-/// the sublayer or walking the view's sublayer list.
+/// `set_animated_color` handler) then go through
+/// [`update_gradient_stop`], which overwrites authored stop `idx` and
+/// rewrites the layer's `colors` and `locations` without rebuilding the
+/// sublayer or walking the view's sublayer list.
 ///
 /// CAGradientLayer mixes straight alpha, so the layer is handed the
 /// CSS-premultiplied rewrite of the stops (`runtime_shared::gradient`):
@@ -130,7 +128,7 @@ pub fn animate(transition: &runtime_shared::Transition, changes: Rc<dyn Fn()>) {
 ///
 /// Returns `None` if the input gradient is `None` — callers can
 /// use that to clear stored state.
-pub fn install_gradient(
+pub fn install_gradient_stops(
     view: &UIView,
     gradient: Option<&runtime_shared::Gradient>,
 ) -> Option<(Retained<NSObject>, GradientStops)> {
@@ -142,9 +140,46 @@ pub fn install_gradient(
     if is_metal_view {
         return None;
     }
-    let (gradient_layer, stops) = build_gradient_layer(view, &layer, g)?;
-    Some((gradient_layer, stops))
+    build_gradient_layer(view, &layer, g)
 }
+
+/// [`install_gradient_stops`] for callers that hold the stops as one
+/// sRGB colour per authored stop, paired with
+/// [`set_animated_gradient_stop`].
+///
+/// The layer is painted from the CSS rewrite all the same, so these
+/// callers get the premultiplied mix too. The rewrite can paint more
+/// stops than were authored, and the colour list alone cannot rebuild it,
+/// so the authored offsets are kept on the layer (CALayer accepts any
+/// key-value-coding key) and [`set_animated_gradient_stop`] rebuilds the
+/// rewrite from them and the caller's colours, writing `colors` and
+/// `locations` together. Building this layer from the straight stops
+/// instead would keep the two consistent too, but would keep the grey
+/// fade for every app still on this pair.
+#[deprecated(note = "use `install_gradient_stops` with `update_gradient_stop`")]
+pub fn install_gradient(
+    view: &UIView,
+    gradient: Option<&runtime_shared::Gradient>,
+) -> Option<(Retained<NSObject>, Vec<[f32; 4]>)> {
+    let (gradient_layer, stops) = install_gradient_stops(view, gradient)?;
+    unsafe {
+        let offsets: Retained<NSObject> =
+            msg_send_id![objc2::class!(NSMutableArray), array];
+        for &(offset, _) in stops.authored() {
+            let n: Retained<NSObject> =
+                msg_send_id![objc2::class!(NSNumber), numberWithDouble: offset as f64];
+            let _: () = msg_send![&offsets, addObject: &*n];
+        }
+        let key = objc2_foundation::NSString::from_str(AUTHORED_OFFSETS_KEY);
+        let _: () = msg_send![&gradient_layer, setValue: &*offsets, forKey: &*key];
+    }
+    let colors = stops.authored().iter().map(|&(_, c)| c).collect();
+    Some((gradient_layer, colors))
+}
+
+/// Where [`install_gradient`] keeps a layer's authored stop offsets
+/// (an NSArray of NSNumber) for [`set_animated_gradient_stop`].
+const AUTHORED_OFFSETS_KEY: &str = "idealystAuthoredLocations";
 
 /// Remove the gradient sublayer a style has dropped.
 pub fn remove_gradient(view: &UIView) {
@@ -161,7 +196,7 @@ pub fn remove_gradient(view: &UIView) {
 /// Quietly no-ops if `idx` is out of range. Out-of-range writes
 /// happen when authors animate a stop that doesn't exist (typo or
 /// mid-build state); the AV system can't catch this statically.
-pub fn set_animated_gradient_stop(
+pub fn update_gradient_stop(
     layer: &NSObject,
     stops: &mut GradientStops,
     idx: usize,
@@ -169,6 +204,52 @@ pub fn set_animated_gradient_stop(
 ) {
     if stops.set_color(idx, value) {
         write_stops_on_layer(layer, stops);
+    }
+}
+
+/// [`update_gradient_stop`] for a layer from [`install_gradient`]:
+/// `stops` is the colour list that install returned. Rebuilds the CSS
+/// rewrite from those colours and the offsets install kept on the layer
+/// (see [`install_gradient`]), so `colors` and `locations` stay the same
+/// length.
+///
+/// Quietly no-ops if `idx` is out of range, and leaves the layer alone
+/// if `stops` is not the list install returned for it (its length does
+/// not match the kept offsets).
+#[deprecated(note = "use `install_gradient_stops` with `update_gradient_stop`")]
+pub fn set_animated_gradient_stop(
+    layer: &NSObject,
+    stops: &mut Vec<[f32; 4]>,
+    idx: usize,
+    value: [f32; 4],
+) {
+    if idx >= stops.len() {
+        return;
+    }
+    stops[idx] = value;
+    let offsets = authored_offsets(layer);
+    if let Some(rebuilt) = crate::legacy_gradient::rebuild(&offsets, stops) {
+        write_stops_on_layer(layer, &rebuilt);
+    }
+}
+
+/// The offsets [`install_gradient`] kept on `layer`; empty when it kept
+/// none.
+fn authored_offsets(layer: &NSObject) -> Vec<f32> {
+    unsafe {
+        let key = objc2_foundation::NSString::from_str(AUTHORED_OFFSETS_KEY);
+        let arr: Option<Retained<NSObject>> = msg_send_id![layer, valueForKey: &*key];
+        let Some(arr) = arr else {
+            return Vec::new();
+        };
+        let count: usize = msg_send![&arr, count];
+        (0..count)
+            .map(|i| {
+                let n: Retained<NSObject> = msg_send_id![&arr, objectAtIndex: i];
+                let v: f64 = msg_send![&n, doubleValue];
+                v as f32
+            })
+            .collect()
     }
 }
 
@@ -296,11 +377,6 @@ fn build_gradient_layer(
     Some((gradient_layer, stops))
 }
 
-/// Write `stops` onto the gradient layer's `colors` property. The
-/// caller owns the stops Vec — this just builds an NSArray of
-/// `CGColor`s and hands it to the layer. Called from
-/// `build_gradient_layer` (initial apply) AND
-/// `set_animated_gradient_stop` (per-frame writes).
 /// Write the painted (CSS-rewritten) stops onto the layer: `colors`
 /// (NSArray of CGColorRef) and `locations` (NSArray of NSNumber).
 fn write_stops_on_layer(layer: &NSObject, stops: &GradientStops) {
@@ -341,7 +417,7 @@ fn color_to_srgb(color: &Color) -> [f32; 4] {
 }
 
 /// Inverse of `color_to_srgb`: build a `UIColor` from sRGB floats.
-/// Used per-frame in `set_animated_gradient_stop` to convert the
+/// Used by `write_stops_on_layer` on every write to convert the
 /// stored stop color back into a CGColor for the layer.
 fn srgb_to_uicolor(c: [f32; 4]) -> Retained<UIColor> {
     unsafe {
@@ -652,7 +728,7 @@ pub fn apply_style_to_view(view: &UIView, style: &StyleRules) {
     // Gradient is handled outside this function — the mobile (and TV)
     // crates orchestrate it because they own the per-node state map
     // that the per-frame `set_animated_color(GradientStopColor)` path
-    // needs to reach. See `install_gradient` below.
+    // needs to reach. See `install_gradient_stops` above.
 
     // Flex direction, gap, justify_content, align_items, etc. are
     // ALL handled by Taffy now. They flow through

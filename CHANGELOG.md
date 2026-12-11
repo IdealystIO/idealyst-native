@@ -5215,8 +5215,10 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 - **Native gradients from `transparent` no longer draw darker than the web** (`runtime-shared`
   minor; `backend-macos`, `backend-ios-mobile`, `backend-android-mobile`, `backend-linux`,
-  `backend-windows` patch; `backend-ios-core` major, since `install_gradient` and
-  `set_animated_gradient_stop` now take and return `runtime_shared::gradient::GradientStops`; #2987).
+  `backend-windows` patch; `backend-ios-core` minor: new `install_gradient_stops` and
+  `update_gradient_stop` take and return `runtime_shared::gradient::GradientStops`, and
+  `install_gradient` / `set_animated_gradient_stop` keep their colour-list signatures, deprecated,
+  painting the same CSS mix; #2987).
   `CAGradientLayer` (iOS, macOS), Android's `GradientDrawable` and GDI+ mix gradient stops in
   straight alpha, so a fade from `transparent` greyed toward black where CSS keeps the colour (macOS
   drew the middle of `transparent → #3366cc` as rgb(141,156,185); a browser draws about

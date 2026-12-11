@@ -4198,7 +4198,7 @@ impl IosBackend {
         // this node's animation state. The per-frame
         // `set_animated_color(GradientStopColor)` path reads those
         // back and calls `setColors:` without rebuilding the sublayer.
-        if let Some(installed) = backend_ios_core::style::install_gradient(
+        if let Some(installed) = backend_ios_core::style::install_gradient_stops(
             view,
             style.background_gradient.as_ref(),
         ) {
