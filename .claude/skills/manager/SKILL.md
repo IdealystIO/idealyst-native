@@ -119,6 +119,14 @@ manager:
   `idealyst-reactivity`, `release`), and what "done" means: tests that
   exercise the change (CLAUDE.md §1), docs updated in the same change
   (§2), a path-scoped commit, the item set done.
+- **Start every ade worker with auto-archive** (`ade start --auto-archive`,
+  or `auto_archive: true` on `start_session`; Nicho's go, 2026-12-11). ade
+  archives it at the end of a turn that leaves nothing pending: no open
+  question, nothing queued, no running task. A worker that asks Nicho
+  something stays until he answers. Bring one back with `lumi continue <id>`.
+  Say in the brief that it runs with auto-archive. Report a worker archived
+  too early (or one that should have been and wasn't) to the ade manager
+  with its session id.
 - **House rules in every shared-tree brief:** never `git stash` (§0);
   commit with `git commit -- <paths>`; no AI attribution; name the other
   active workers and the files they own, so two never write one file.
@@ -161,7 +169,8 @@ a LumiTask item in your workspace, often with a message.
 
 ## Closing out
 
-- **Archive finished workers** on Nicho's go. Keep a session that still
-  has uncommitted work or an open question.
+- **Finished workers archive themselves** (auto-archive, above). Archive
+  any other finished session on Nicho's go. Keep a session that still has
+  uncommitted work or an open question.
 - **Keep memory current:** what's dispatched, what's held, and
   decisions not yet built.
