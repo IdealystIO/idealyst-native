@@ -21,7 +21,8 @@ pub fn run<E: SceneExtensions, S: runtime_vocabulary::BuiltinSet>(
         logical_size: WINDOW_SIZE,
         position: None,
         title: config.name.to_string(),
-        color_scheme: runtime_shared::ColorScheme::Light,
+        // Follow the OS appearance, as the AppKit backend does.
+        color_scheme: runtime_shared::ColorScheme::Auto,
     };
     // The skin names the platform the window runs on, so
     // `runtime_shared::platform()` branches as it would under AppKit.

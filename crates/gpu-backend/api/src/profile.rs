@@ -29,6 +29,9 @@ pub struct DeviceProfile {
     /// shells; ignored by full-screen shells like browsers in
     /// iframe).
     pub title: String,
-    /// Initial color scheme reported to the app on init.
+    /// The color scheme reported to the app. `Light` or `Dark` pins it;
+    /// `Auto` follows the OS appearance where the shell can see it
+    /// (host-winit: the window's theme at launch and each
+    /// `ThemeChanged`), and stays `Auto` where it can't.
     pub color_scheme: ColorScheme,
 }

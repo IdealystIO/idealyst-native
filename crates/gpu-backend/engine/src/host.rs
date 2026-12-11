@@ -2858,6 +2858,22 @@ impl Host {
         report_app_state(runtime_shared::app_state::AppStateChange::Visible(visible));
     }
 
+    /// The platform's light/dark appearance: the first reading once the
+    /// shell can see it, and each change while the app runs. It becomes
+    /// the backend's `color_scheme` (what the app reads when it mounts)
+    /// and is reported through `runtime_shared::backend::report_color_scheme`,
+    /// so `color_scheme()`, `system_color_scheme()` and a theme that
+    /// follows the system move with it, as on web
+    /// (`prefers-color-scheme`); then the usual flush commits what its
+    /// observers wrote. Safe before the app mounts: the mount reads the
+    /// stored value, and the flush is a no-op until then.
+    pub fn color_scheme_changed(&mut self, scheme: ColorScheme) {
+        self.backend.borrow_mut().color_scheme = scheme;
+        runtime_shared::backend::report_color_scheme(scheme);
+        crate::newcore::schedule_flush();
+        crate::scheduler::request_redraw();
+    }
+
     /// Latest modifier state from a shell that reports it separately.
     pub fn modifiers_changed(&mut self, modifiers: render_api::KeyModifiers) {
         self.modifiers = modifiers;
@@ -5499,6 +5515,20 @@ mod tests {
         let booked = host.booked_frame().expect("the fade's next step is booked");
         let wait = booked.saturating_duration_since(now);
         assert!(wait >= Duration::from_millis(25), "booked {wait:?} ahead: a display-rate loop");
+    }
+
+    /// #2931: the GPU host took its colour scheme from the boot profile
+    /// only, so `color_scheme()` and themes following the system never
+    /// moved when the OS appearance changed. A reported change is stored
+    /// for the app's mount and published to the shared accessor.
+    #[test]
+    fn regression_os_appearance_change_never_reached_the_app() {
+        let mut host = Host::new(Rc::new(TestPainter), ColorScheme::Light);
+        host.color_scheme_changed(ColorScheme::Dark);
+        assert_eq!(host.backend().borrow().color_scheme_impl(), ColorScheme::Dark, "what the mount reads");
+        assert_eq!(runtime_shared::color_scheme(), ColorScheme::Dark, "what the app reads");
+        host.color_scheme_changed(ColorScheme::Light);
+        assert_eq!(runtime_shared::color_scheme(), ColorScheme::Light, "a change back follows too");
     }
 
     /// #3006: a keystroke into a focused field whose subtree the scene

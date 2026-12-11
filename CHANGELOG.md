@@ -5317,6 +5317,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   records the offset of each scroller (`scroll_view`, `flat_list`, virtual grid) in a subtree
   that leaves the document and writes it back when the subtree returns.
 
+- **GPU desktop apps follow the OS light/dark appearance live** (`host-winit` minor,
+  `render-wgpu` minor, `idealyst` patch; #2931). host-winit took its colour scheme from the boot
+  profile only, so `color_scheme()`, `system_color_scheme()` and a theme that follows the system
+  never moved when the OS appearance changed, and an app had to read the appearance itself at
+  launch. With a profile of `ColorScheme::Auto`, host-winit now reports the window's theme before
+  the app mounts and each `ThemeChanged` while it runs; `Light` or `Dark` still pins the scheme.
+  **Behaviour change:** idealyst's GPU boot (the `gpu` feature) now boots with `Auto`, so an app
+  follows the OS as it does under the AppKit backend; it used to be pinned to `Light`. Adds
+  `render_wgpu::Host::color_scheme_changed`, which any GPU shell calls to report the appearance.
+
 - **GPU: a key press after its focused field was removed no longer aborts the app**
   (`render-wgpu` patch; #3006). Removing a text field or text area that had the keyboard focus (a
   reply box rebuilt while focused, a session switch) left it the key target. The next key press

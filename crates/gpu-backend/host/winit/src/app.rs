@@ -1219,6 +1219,22 @@ fn wheel_delta(delta: MouseScrollDelta, logical_per_phys: (f32, f32)) -> (f32, f
 /// counter-clockwise positive, and the framework's is radians,
 /// clockwise positive. `None` for any other event, and for a non-finite
 /// delta (winit documents that a pinch's may be NaN).
+/// The scheme to report for the window's OS appearance `theme`, when the
+/// profile follows the system (`ColorScheme::Auto`). A profile that pins
+/// `Light` or `Dark` (a simulator skin, an app's own choice) keeps it
+/// whatever the OS says. `None` too when the platform can't tell
+/// (`Window::theme` is `None` on some Linux desktops).
+fn followed_scheme(profile: runtime_shared::ColorScheme, theme: Option<winit::window::Theme>) -> Option<runtime_shared::ColorScheme> {
+    use runtime_shared::ColorScheme;
+    if profile != ColorScheme::Auto {
+        return None;
+    }
+    theme.map(|t| match t {
+        winit::window::Theme::Light => ColorScheme::Light,
+        winit::window::Theme::Dark => ColorScheme::Dark,
+    })
+}
+
 fn trackpad_gesture(event: &WindowEvent, position: (f32, f32)) -> Option<GestureEvent> {
     let kind = match *event {
         WindowEvent::PinchGesture { delta, .. } if delta.is_finite() => {
@@ -1506,6 +1522,11 @@ impl ApplicationHandler<AppEvent> for App {
         }
         // Text fields copy to and paste from the system clipboard.
         self.host.set_clipboard(std::rc::Rc::new(crate::clipboard::SystemClipboard));
+        // The OS appearance, read before the mount so the app's first
+        // theme is right; `ThemeChanged` follows it from here.
+        if let Some(scheme) = followed_scheme(self.profile.color_scheme, window.theme()) {
+            self.host.color_scheme_changed(scheme);
+        }
         if let Some(mount) = self.mount.take() {
             mount(&mut self.host);
         }
@@ -1854,6 +1875,11 @@ impl ApplicationHandler<AppEvent> for App {
                 // keyboard dispatcher synthesizes them.
                 self.host.focus_lost();
             }
+            WindowEvent::ThemeChanged(theme) => {
+                if let Some(scheme) = followed_scheme(self.profile.color_scheme, Some(theme)) {
+                    self.host.color_scheme_changed(scheme);
+                }
+            }
             WindowEvent::RedrawRequested => self.redraw(),
             _ => {}
         }
@@ -2082,6 +2108,25 @@ mod pointer_translation_tests {
 /// When the window asks for frames: the decisions `App` makes on its
 /// events, tested without a window (a windowless `App` records the
 /// requests in its pacer and has nothing to redraw).
+#[cfg(test)]
+mod appearance_tests {
+    use super::followed_scheme;
+    use runtime_shared::ColorScheme;
+    use winit::window::Theme;
+
+    /// #2931: the window's OS appearance never reached the app. A profile
+    /// that follows the system reports each theme the window sees; one
+    /// that pins a scheme ignores them; an unknown theme reports nothing.
+    #[test]
+    fn regression_os_appearance_was_never_followed() {
+        assert_eq!(followed_scheme(ColorScheme::Auto, Some(Theme::Dark)), Some(ColorScheme::Dark));
+        assert_eq!(followed_scheme(ColorScheme::Auto, Some(Theme::Light)), Some(ColorScheme::Light));
+        assert_eq!(followed_scheme(ColorScheme::Auto, None), None, "the platform can't tell");
+        assert_eq!(followed_scheme(ColorScheme::Light, Some(Theme::Dark)), None, "a pinned scheme stays");
+        assert_eq!(followed_scheme(ColorScheme::Dark, Some(Theme::Light)), None);
+    }
+}
+
 #[cfg(test)]
 mod frame_request_tests {
     use super::*;
