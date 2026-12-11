@@ -214,8 +214,8 @@ pub struct AnimatedOverrides {
     pub scale_y: Option<f32>,
     /// Z-rotation in degrees, clockwise. Added to the static
     /// `Transform::Rotate`, it turns the node's whole subtree around
-    /// the node's centre (the renderer's `rotate_staged`); text inside
-    /// stays unturned.
+    /// the node's centre (the renderer's `rotate_staged`, and
+    /// `turn_texts` for its text).
     pub rotate_z: Option<f32>,
     /// Background fill color (sRGB `[r, g, b, a]`), overriding the
     /// stylesheet's `background`. Pre-empts any `BackgroundColor`

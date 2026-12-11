@@ -189,13 +189,71 @@ struct GlyphInstance {
     uv: [u32; 2],
     color: u32,
     content: u32,
+    /// The text's turn as `[cos, sin, dx, dy]` in logical px (see
+    /// [`TextTurn`]); `[1, 0, 0, 0]` for upright text.
+    turn: [f32; 4],
+    /// A turned glyph's clip in physical px, `[x0, y0, x1, y1]`, tested
+    /// per fragment after the turn; all zero for none. An upright glyph
+    /// is trimmed to its clip on the CPU instead (`clip_quad`).
+    clip: [f32; 4],
 }
+
+const UPRIGHT: [f32; 4] = [1.0, 0.0, 0.0, 0.0];
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Params {
     screen: [f32; 2],
-    _pad: [f32; 2],
+    /// Physical px per logical px on each axis: a turn is applied in
+    /// logical px.
+    scale: [f32; 2],
+}
+
+/// How a text inside a rotated view is turned: a point `p` of its
+/// upright layout, in logical px, draws at `R(angle) p + offset`, `R`
+/// turning clockwise in y-down screen space. The renderer's
+/// `rotate_staged` builds one per text a rotated subtree staged, and
+/// [`prepare_text_turned`] applies it to each glyph quad in the vertex
+/// shader.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextTurn {
+    pub angle: f32,
+    pub offset: (f32, f32),
+    /// The clip in force outside the outermost rotated view, `(x, y, w,
+    /// h)` in logical px: tested after the turn, in screen space.
+    pub clip: (f32, f32, f32, f32),
+}
+
+impl TextTurn {
+    /// Upright: no turn, nothing clipped.
+    pub const NONE: TextTurn = TextTurn { angle: 0.0, offset: (0.0, 0.0), clip: (0.0, 0.0, 0.0, 0.0) };
+
+    /// This turn followed by one of `angle` radians around `pivot`, with
+    /// `clip` (the outer view's) taking over.
+    pub fn then_around(self, angle: f32, pivot: (f32, f32), clip: (f32, f32, f32, f32)) -> TextTurn {
+        let (sin, cos) = angle.sin_cos();
+        let (dx, dy) = (self.offset.0 - pivot.0, self.offset.1 - pivot.1);
+        TextTurn {
+            angle: self.angle + angle,
+            offset: (pivot.0 + dx * cos - dy * sin, pivot.1 + dx * sin + dy * cos),
+            clip,
+        }
+    }
+
+    /// Where the upright point `p` draws.
+    pub fn apply(&self, p: (f32, f32)) -> (f32, f32) {
+        let (sin, cos) = self.angle.sin_cos();
+        (p.0 * cos - p.1 * sin + self.offset.0, p.0 * sin + p.1 * cos + self.offset.1)
+    }
+}
+
+/// The turns of a frame's texts, keyed by the address of the text's
+/// `Buffer` (each text node has its own).
+pub type TextTurns = HashMap<usize, TextTurn>;
+
+/// The key [`TextTurns`] files `buffer`'s turn under.
+pub fn turn_key(buffer: &render_text::Buffer) -> usize {
+    buffer as *const render_text::Buffer as usize
 }
 
 /// The text pipeline, its atlases and the glyphs packed in them.
@@ -265,7 +323,8 @@ impl TextCtx {
                     array_stride: STRIDE,
                     step_mode: wgpu::VertexStepMode::Instance,
                     attributes: &wgpu::vertex_attr_array![
-                        0 => Sint32x2, 1 => Uint32x2, 2 => Uint32x2, 3 => Uint32, 4 => Uint32
+                        0 => Sint32x2, 1 => Uint32x2, 2 => Uint32x2, 3 => Uint32, 4 => Uint32,
+                        5 => Float32x4, 6 => Float32x4
                     ],
                 }],
                 compilation_options: Default::default(),
@@ -401,6 +460,7 @@ impl TextCtx {
         queue: &wgpu::Queue,
         target: &TextTarget,
         batches: &[&[StagedText<'_>]],
+        turns: &TextTurns,
         starts: &mut Vec<u32>,
         rebind: &mut bool,
     ) -> Result<(), AtlasFull> {
@@ -409,17 +469,36 @@ impl TextCtx {
         for item in batches.iter().flat_map(|b| b.iter()) {
             starts.push(self.scratch.len() as u32);
             let (left, top, scale, b) = physical_area(item, target);
-            let b = TextBounds {
-                left: b.left.max(0),
-                top: b.top.max(0),
-                right: b.right.min(target.size[0] as i32),
-                bottom: b.bottom.min(target.size[1] as i32),
+            let turn = turns.get(&turn_key(item.buffer)).filter(|t| t.angle != 0.0);
+            // A turned text is trimmed after its turn, per fragment, against
+            // the outer clip; its own bounds would trim it upright.
+            let (b, turn_fields, clip_fields) = match turn {
+                Some(t) => {
+                    let (sx, sy) = target.scale;
+                    let (cx, cy, cw, ch) = t.clip;
+                    let (sin, cos) = t.angle.sin_cos();
+                    (
+                        TextBounds { left: 0, top: 0, right: target.size[0] as i32, bottom: target.size[1] as i32 },
+                        [cos, sin, t.offset.0, t.offset.1],
+                        [cx * sx, cy * sy, (cx + cw) * sx, (cy + ch) * sy],
+                    )
+                }
+                None => (
+                    TextBounds {
+                        left: b.left.max(0),
+                        top: b.top.max(0),
+                        right: b.right.min(target.size[0] as i32),
+                        bottom: b.bottom.min(target.size[1] as i32),
+                    },
+                    UPRIGHT,
+                    [0.0; 4],
+                ),
             };
             let default_color = pack(item.color);
             for run in item.buffer.layout_runs() {
                 let run_top = (top + run.line_top * scale) as i32;
                 let run_bottom = run_top + (run.line_height * scale) as i32;
-                if run_top > b.bottom || run_bottom < b.top {
+                if turn.is_none() && (run_top > b.bottom || run_bottom < b.top) {
                     continue;
                 }
                 for glyph in run.glyphs {
@@ -429,9 +508,11 @@ impl TextCtx {
                     let Some(cell) = self.cell(fs, device, queue, phys.key, rebind)? else {
                         continue;
                     };
-                    if let Some(inst) =
+                    if let Some(mut inst) =
                         clip_quad(phys.x + cell.left, phys.y - cell.top, &cell, &b, color)
                     {
+                        inst.turn = turn_fields;
+                        inst.clip = clip_fields;
                         self.scratch.push(inst);
                     }
                 }
@@ -474,6 +555,8 @@ fn clip_quad(x: i32, y: i32, cell: &Cell, b: &TextBounds, color: u32) -> Option<
         uv: [cell.x + (x0 - x) as u32, cell.y + (y0 - y) as u32],
         color,
         content: cell.color as u32,
+        turn: UPRIGHT,
+        clip: [0.0; 4],
     })
 }
 
@@ -509,10 +592,24 @@ pub fn prepare_text(
     target: TextTarget,
     batches: &[&[StagedText<'_>]],
 ) -> Vec<u32> {
+    prepare_text_turned(ctx, font_system, device, queue, target, batches, &TextTurns::new())
+}
+
+/// [`prepare_text`] with the turns of the texts inside rotated views: a
+/// text filed in `turns` draws its glyphs turned (see [`TextTurn`]).
+pub fn prepare_text_turned(
+    ctx: &mut TextCtx,
+    font_system: &mut FontSystem,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    target: TextTarget,
+    batches: &[&[StagedText<'_>]],
+    turns: &TextTurns,
+) -> Vec<u32> {
     let mut starts = Vec::new();
     let mut rebind = false;
     if ctx
-        .prepare(font_system, device, queue, &target, batches, &mut starts, &mut rebind)
+        .prepare(font_system, device, queue, &target, batches, turns, &mut starts, &mut rebind)
         .is_err()
     {
         // Full at the limit: start both atlases over and pack only what
@@ -523,7 +620,7 @@ pub fn prepare_text(
         ctx.cells.clear();
         rebind = true;
         if ctx
-            .prepare(font_system, device, queue, &target, batches, &mut starts, &mut rebind)
+            .prepare(font_system, device, queue, &target, batches, turns, &mut starts, &mut rebind)
             .is_err()
         {
             // `prepare` stopped at the glyph that did not fit: pad the
@@ -555,7 +652,7 @@ pub fn prepare_text(
         0,
         bytemuck::bytes_of(&Params {
             screen: [target.size[0] as f32, target.size[1] as f32],
-            _pad: [0.0; 2],
+            scale: [target.scale.0, target.scale.1],
         }),
     );
     queue.write_buffer(&ctx.instances, 0, bytemuck::cast_slice(&ctx.scratch));

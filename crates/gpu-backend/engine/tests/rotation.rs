@@ -133,3 +133,54 @@ fn static_rotate_turns_a_views_children() {
     let [r, g, b] = pixel(30, 12);
     assert!(r > 200 && g > 200 && b > 200, "…not along the top: ({r},{g},{b})");
 }
+
+/// Dark pixels (red channel under 128) inside `[x0, x1) × [y0, y1)`.
+fn ink(rgba: &[u8], (x0, x1): (u32, u32), (y0, y1): (u32, u32)) -> usize {
+    (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))).filter(|&(x, y)| inked(rgba, x, y)).count()
+}
+
+/// #3005: text inside a rotated view drew upright on the GPU host while
+/// the boxes and icons around it turned. A quarter turn now carries a
+/// line of text from the view's top down its right side.
+#[test]
+fn regression_gpu_text_in_a_rotated_view_drew_upright() {
+    let Some(mut shot) = try_screenshotter() else { return };
+    let label = runtime_vocabulary::builders::text()
+        .content("MMMM")
+        .style(StyleRules {
+            color: color("#000000"),
+            font_size: Some(Tokenized::Literal(Length::Px(10.0))),
+            ..Default::default()
+        })
+        .build();
+    let turned = StyleRules { transform: Some(vec![Transform::Rotate(90.0)]), ..Default::default() };
+    let _app = render_wgpu::newcore::start(shot.backend(), |_| {}, move || page(turned, label, Rc::default()));
+    let rgba = shot.capture_rgba();
+    // The view spans (10..50, 10..50). Upright, the line sits along its
+    // top; turned a quarter clockwise, down its right side. The two
+    // regions leave out the top-right corner both pass through.
+    let top = ink(&rgba, (14, 34), (10, 24));
+    let right = ink(&rgba, (36, 50), (26, 46));
+    assert!(right > 20, "the turned text inks the view's right side: {right} px");
+    assert!(top < right / 4, "…and not its top: {top} px against {right}");
+}
+
+/// The same text unturned inks the top, so the test above measures the turn.
+#[test]
+fn upright_text_inks_the_views_top() {
+    let Some(mut shot) = try_screenshotter() else { return };
+    let label = runtime_vocabulary::builders::text()
+        .content("MMMM")
+        .style(StyleRules {
+            color: color("#000000"),
+            font_size: Some(Tokenized::Literal(Length::Px(10.0))),
+            ..Default::default()
+        })
+        .build();
+    let _app = render_wgpu::newcore::start(shot.backend(), |_| {}, move || page(StyleRules::default(), label, Rc::default()));
+    let rgba = shot.capture_rgba();
+    let top = ink(&rgba, (14, 34), (10, 24));
+    let right = ink(&rgba, (36, 50), (26, 46));
+    assert!(top > 20, "upright, the text inks the top: {top} px");
+    assert!(right < top / 4, "{right} px down the right against {top} on top");
+}

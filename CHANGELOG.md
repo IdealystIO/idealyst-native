@@ -5301,6 +5301,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   records the offset of each scroller (`scroll_view`, `flat_list`, virtual grid) in a subtree
   that leaves the document and writes it back when the subtree returns.
 
+- **GPU: text inside a rotated view turns with it** (`render-wgpu` minor; #3005). A rotated view
+  turned its boxes, icons and images, but its text still drew upright. Each glyph quad of a text
+  inside a rotated view now turns around the view's centre in the vertex shader (a turned glyph is
+  sampled bilinearly, since its texels no longer line up with the screen's pixels), and is clipped
+  after the turn against the clip outside the rotated view. Nested rotations compose. Adds
+  `text_draw::prepare_text_turned`, `TextTurn`, `TextTurns` and `turn_key`; `prepare_text` is
+  unchanged.
+
 - **A shrink-to-fit view grows when its percentage-width child wraps** (`runtime-layout` patch;
   #2970). On every Taffy-laid-out host (GPU, macOS, iOS, Android, Linux, Windows), a view that
   takes its width from its content (no width, `align_self: FlexEnd`), holding a child with a

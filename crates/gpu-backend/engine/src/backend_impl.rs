@@ -212,6 +212,10 @@ pub struct WgpuBackend {
     /// walks saw them. A `RefCell` because the walks hold the backend
     /// by shared reference.
     pub(crate) native_views: RefCell<crate::native_views::NativeViews>,
+    /// This frame's turns for the texts inside rotated views, filled by
+    /// the renderer's walk (`rotate_staged`) and read when the glyphs are
+    /// prepared. Cleared at the start of each frame.
+    pub(crate) text_turns: RefCell<crate::text_draw::TextTurns>,
     /// Lock state the shell reported through
     /// `EventSink::pointer_lock_changed`.
     pub(crate) pointer_locked: bool,
@@ -305,6 +309,7 @@ impl WgpuBackend {
             pointer_locked: false,
             cursor_hidden: false,
             native_views: RefCell::new(Default::default()),
+            text_turns: RefCell::new(Default::default()),
         }
     }
 

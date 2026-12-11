@@ -40,7 +40,7 @@ use crate::node::{
 use crate::pipeline::{Instance as RectInstance, RectPipeline, STROKE_NEIGHBOURS, STROKE_SEGMENT, STROKE_WINDOW};
 use crate::style_convert::{srgb_rgba_to_linear, ResolvedGradient, ResolvedGradientKind};
 use crate::text::{StagedText, TextStore};
-use crate::text_draw::{draw_text, prepare_text, TextCtx};
+use crate::text_draw::{draw_text, prepare_text_turned, turn_key, TextCtx, TextTurn, TextTurns};
 
 /// Zeroed `RectInstance` for the spread-syntax base in struct
 /// literals that don't paint a gradient. Lets call sites omit
@@ -509,6 +509,7 @@ impl Renderer {
         // buffer refs stay valid across the encode.
         let backend = host.backend().borrow();
         backend.native_views.borrow_mut().begin_frame();
+        backend.text_turns.borrow_mut().clear();
         // Ahead of the read borrow: text areas align their lines inside a width
         // that only exists now layout has run.
         let skin_frames = host.skin().draws_widget_frames();
@@ -1098,13 +1099,15 @@ impl Renderer {
         // nav-top, then overlay) begins.
         let text_starts = {
             let mut fs = host.font_system().borrow_mut();
-            prepare_text(
+            let turns = backend.text_turns.borrow();
+            prepare_text_turned(
                 &mut self.text,
                 &mut fs,
                 device,
                 queue,
                 viewport_px,
                 &[&texts, &nav_top_texts, &overlay_texts],
+                &turns,
             )
         };
         let text_range = |lo: usize, hi: usize| text_starts[lo]..text_starts[hi];
@@ -1434,7 +1437,7 @@ fn walk<'a>(
     // turns everything this node and its subtree stage, around this
     // node's centre, once the subtree is walked (`rotate_staged`).
     let turn = (r.static_rotate + local_rot).to_radians();
-    let staged_from = (rects.len(), image_requests.len(), graphics_requests.len());
+    let staged_from = (rects.len(), image_requests.len(), graphics_requests.len(), texts.len());
     let pivot = (x + w * 0.5, y + h * 0.5);
     // Cull entirely-out-of-clip rects. Doesn't handle partial
     // overlap (a half-visible row will still draw past the
@@ -2393,6 +2396,26 @@ fn walk<'a>(
             &mut image_requests[staged_from.1..],
             &mut graphics_requests[staged_from.2..],
         );
+        turn_texts(turn, pivot, clip, &texts[staged_from.3..], &mut backend.text_turns.borrow_mut());
+    }
+}
+
+/// File the turn of each text a rotated node and its subtree staged:
+/// `turn` radians clockwise around `pivot`, composed after any turn an
+/// inner rotated node gave it (see [`TextTurn`]). The glyph pass turns
+/// each glyph quad by it and clips it, after the turn, to `clip`: the
+/// clip in force outside this node. A text's own bounds were taken
+/// upright, so a turned text is not trimmed to them.
+fn turn_texts(
+    turn: f32,
+    pivot: (f32, f32),
+    clip: (f32, f32, f32, f32),
+    texts: &[StagedText<'_>],
+    turns: &mut TextTurns,
+) {
+    for text in texts {
+        let entry = turns.entry(turn_key(text.buffer)).or_insert(TextTurn::NONE);
+        *entry = entry.then_around(turn, pivot, clip);
     }
 }
 
@@ -2404,10 +2427,9 @@ fn walk<'a>(
 /// rotated node inside another is turned first by its own pass, then
 /// carried by its ancestor's, so the turns compose.
 ///
-/// Text is not turned: glyphon draws axis-aligned text areas. Clips
-/// stay axis-aligned in screen space: one inherited from outside the
-/// rotated node is right as it is; one an `overflow: hidden` view
-/// inside it sets is not turned with it.
+/// Text is turned by [`turn_texts`]. Clips stay axis-aligned in screen
+/// space: one inherited from outside the rotated node is right as it is;
+/// one an `overflow: hidden` view inside it sets is not turned with it.
 fn rotate_staged(
     turn: f32,
     pivot: (f32, f32),
