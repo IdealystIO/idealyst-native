@@ -16,6 +16,8 @@
 //! ```
 //!
 //! With no `on_remove` it is a static status label (a count, a state).
+//! `size = TagSize::Sm` draws it as a count's pill: caption type, round
+//! around a single digit.
 //! `leading` puts an
 //! [`Adornment`] before the label: `Adornment::Icon(MAP)`, or
 //! `Adornment::element(|| ui! { view(style = StatusDot()) })` for a status dot.
@@ -44,6 +46,9 @@ use crate::theme::IdeaThemeRef;
 /// Line height of the label — the pill's height is this plus its 1px
 /// border and vertical inset.
 const LABEL_LINE_PX: f32 = 18.0;
+/// Line height of a `size = Sm` label: the count pill's height, less
+/// its 1px border.
+const SM_LABEL_LINE_PX: f32 = 16.0;
 /// Size of the close button's ✕ glyph.
 const CLOSE_GLYPH_PX: f32 = 12.0;
 
@@ -67,25 +72,43 @@ component_styles! {
                 flex_direction: FlexDirection::Row,
                 align_items: AlignItems::Center,
                 gap: t.spacing.xs(),
-                // Below the theme's smallest spacing step: the label's line
-                // box sets the pill's height.
-                padding_vertical: Length::Px(1.0),
-                padding_horizontal: t.spacing.sm(),
                 border_radius: t.radius.pill(),
-                font_size: t.typography.body_sm_size(),
                 font_weight: FontWeight::SemiBold,
                 text_align: TextAlign::Center,
+                justify_content: JustifyContent::Center,
+            }
+            /// The pill's inset and type. The vertical padding is below
+            /// the theme's smallest spacing step: the label's line box
+            /// sets the pill's height. `sm` is a count's pill: no
+            /// vertical inset, and never narrower than it is tall, so a
+            /// one-digit number sits in a circle.
+            variant size {
+                sm(t) {
+                    padding_vertical: Length::Px(0.0),
+                    padding_horizontal: t.spacing.xs(),
+                    min_width: Length::Px(SM_LABEL_LINE_PX + 2.0),
+                    font_size: t.typography.caption_size(),
+                }
+                #[default]
+                md(t) {
+                    padding_vertical: Length::Px(1.0),
+                    padding_horizontal: t.spacing.sm(),
+                    font_size: t.typography.body_sm_size(),
+                }
             }
         }
 
         /// The label text, in the fill's foreground.
         slot label {
             extend(text_foregrounds)
-            base(t) {
-                font_size: t.typography.body_sm_size(),
+            base(_t) {
                 font_weight: FontWeight::SemiBold,
-                line_height: LABEL_LINE_PX,
                 letter_spacing: 0.1,
+            }
+            variant size {
+                sm(t) { font_size: t.typography.caption_size(), line_height: SM_LABEL_LINE_PX }
+                #[default]
+                md(t) { font_size: t.typography.body_sm_size(), line_height: LABEL_LINE_PX }
             }
         }
 
@@ -162,6 +185,10 @@ pub struct TagProps {
     /// Surface treatment (Soft, Filled, Outlined, Ghost, or an app value).
     /// Default Soft.
     pub variant: TagVariant,
+    /// Size scale (Sm, Md). Default Md. `Sm` is a count's pill: caption
+    /// type, no vertical inset, and at least as wide as it is tall, so a
+    /// one-digit number is round.
+    pub size: TagSize,
     /// Drawn before the label: a status dot (`Adornment::element(|| ui! { … })`)
     /// or an icon (`Adornment::Icon(MAP)`, in the fill's foreground). Default
     /// [`Adornment::None`]. An element-builder, so it stays bare: reactivity
@@ -183,6 +210,7 @@ impl Default for TagProps {
             label: Reactive::Static(String::new()),
             tone: tone::Neutral.into(),
             variant: Reactive::Static(TagVariant::default()),
+            size: Reactive::Static(TagSize::default()),
             leading: Adornment::None,
             on_remove: None,
             test_id: None,
@@ -197,7 +225,7 @@ impl Default for TagProps {
 pub fn Tag(props: &TagProps) -> Element {
     let label = props.label.clone();
     let styles = props.styles.clone();
-    let values = with_tone(TagStyles::values().set(props.variant.clone()), &props.tone);
+    let values = with_tone(TagStyles::values().set(props.variant.clone()).set(props.size.clone()), &props.tone);
 
     let label_style = TagStyles::label().values(&values).overridden(styles.label.as_ref());
     let label_el: Element = ui! { text(style = label_style) { label } };
@@ -264,6 +292,63 @@ mod tests {
             let fill = resolve_style(&app).background.clone().expect("the variant states its fill");
             assert_eq!(fill.name(), None, "not a theme token");
             assert_eq!(fill.resolve().0, "transparent");
+        });
+    }
+
+    /// `(root min-width, root padding-top, label font-size, label line
+    /// height)` of a built tag of `size`.
+    fn tag_metrics(size: TagSize) -> (Option<Length>, Option<Length>, Option<Length>, Option<f32>) {
+        let el = Tag(&TagProps {
+            label: Reactive::Static("3".to_string()),
+            variant: TagVariant::Filled.into(),
+            size: size.into(),
+            ..Default::default()
+        });
+        let (children, style) = match classify(el) {
+            P::View { children, style, .. } => (children, style),
+            _ => panic!("Tag renders a View"),
+        };
+        let root = style.expect("the pill carries a style").resolve();
+        let label = match classify(children.into_iter().next().expect("a label")) {
+            P::Text { style, .. } => style.expect("the label carries a style").resolve(),
+            _ => panic!("the pill's first child is its label"),
+        };
+        (
+            root.min_width.as_ref().map(|t| t.resolve()),
+            root.padding_top.as_ref().map(|t| t.resolve()),
+            label.font_size.as_ref().map(|t| t.resolve()),
+            label.line_height.as_ref().map(|t| t.resolve()),
+        )
+    }
+
+    /// `size = Sm` is a count's pill (#2981): caption type on a 16px line,
+    /// no vertical inset, and at least as wide as it is tall.
+    #[test]
+    fn a_small_tag_is_a_round_count_pill() {
+        with_test_world(|| {
+            theme();
+            let caption = light_theme().typography.caption_size;
+            let (min_w, pad_top, font, line) = tag_metrics(TagSize::Sm);
+            assert_eq!(min_w, Some(Length::Px(SM_LABEL_LINE_PX + 2.0)));
+            assert_eq!(pad_top, Some(Length::Px(0.0)));
+            assert_eq!(font, Some(Length::Px(caption)));
+            assert_eq!(line, Some(SM_LABEL_LINE_PX));
+        });
+    }
+
+    /// The default size keeps the tag's body-sm type, 18px line and 1px
+    /// vertical inset.
+    #[test]
+    fn a_default_tag_keeps_body_sm_type() {
+        with_test_world(|| {
+            theme();
+            assert_eq!(TagProps::default().size.get(), TagSize::Md);
+            let body_sm = light_theme().typography.body_sm_size;
+            let (min_w, pad_top, font, line) = tag_metrics(TagSize::Md);
+            assert_eq!(min_w, None);
+            assert_eq!(pad_top, Some(Length::Px(1.0)));
+            assert_eq!(font, Some(Length::Px(body_sm)));
+            assert_eq!(line, Some(LABEL_LINE_PX));
         });
     }
 

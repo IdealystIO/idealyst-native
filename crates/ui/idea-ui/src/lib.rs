@@ -306,7 +306,7 @@ pub use components::table::{
     SELECT_ROW_NAME, SELECT_ROW_TEST_ID,
 };
 pub use components::tabs::{Tab, TabIndicator, Tabs, TabsActive, TabsPad, TabsProps, TabsSlotStyles, TabsStyles};
-pub use components::tag::{Tag, TagProps, TagRestyle, TagSlotStyles, TagStyles, TagVariant};
+pub use components::tag::{Tag, TagProps, TagRestyle, TagSize, TagSlotStyles, TagStyles, TagVariant};
 pub use components::textarea::{Textarea, TextareaProps};
 pub use components::toast::{
     dismiss_toast, push_standard_toast, push_toast, push_toast_node, push_toast_with, Toast, ToastCard, ToastCardProps,

@@ -107,7 +107,9 @@ the sidebar's content by `sm` (`StackPadding::Sm`, `SIDEBAR_INSET`) so the
 glyphs stand in the middle of the rail. Give it a `count` for a destination
 with something waiting: `count = Some(SidebarCount::new(open_tasks,
 tone::Neutral))` (a signal, an `rx!` or a plain number) draws the number
-at the row's end and a dot on the glyph in the rail, and nothing at zero. Sidebar content of your own (a logo, a
+at the row's end and a dot on the glyph in the rail, and nothing at zero.
+The number is a soft `Tag`; `.variant(variant::Solid).size(TagSize::Sm)` on
+the count makes it a small filled notification count. Sidebar content of your own (a logo, a
 footer) can read `sidebar.is_rail()` to adapt.
 
 The frame does not avoid the soft keyboard; the app viewport never shrinks

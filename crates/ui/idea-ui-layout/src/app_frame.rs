@@ -8,7 +8,7 @@ use icons_lucide::{MENU, PANEL_LEFT_CLOSE, PANEL_LEFT_OPEN};
 use idea_theme::extensible::with_idea_theme;
 use idea_ui::{
     tone, typography_kind, variant, ElementSide, Icon, IconButton, ListItemActive, ListItemInteractive, ListItemStyles,
-    Tag, ToneRef, Tooltip, Typography,
+    Tag, TagSize, TagVariant, ToneRef, Tooltip, Typography,
 };
 use idea_ui_nav::{AppShell, SIDEBAR_SLIDE_MS};
 use runtime_core::{
@@ -383,16 +383,38 @@ enum ToggleForm {
 /// How many of something wait at a [`SidebarItem`]'s destination, and how
 /// loudly to say so: open tasks in `tone::Neutral`, expired
 /// certifications in `tone::Danger`.
+///
+/// An open row draws it as a [`Tag`], soft and body-sized unless
+/// [`variant`](Self::variant) and [`size`](Self::size) say otherwise: a
+/// solid notification count is
+/// `SidebarCount::new(waiting, tone::Info).variant(variant::Solid).size(TagSize::Sm)`.
+/// The icon rail's dot takes only the tone.
 #[derive(Clone)]
 pub struct SidebarCount {
     value: Reactive<i64>,
     tone: ToneRef,
+    variant: TagVariant,
+    size: TagSize,
 }
 
 impl SidebarCount {
     /// `value` of them, drawn in `tone`. A signal or `rx!` keeps it live.
     pub fn new(value: impl Into<Reactive<i64>>, tone: impl Into<ToneRef>) -> Self {
-        Self { value: value.into(), tone: tone.into() }
+        Self { value: value.into(), tone: tone.into(), variant: TagVariant::default(), size: TagSize::default() }
+    }
+
+    /// The row's tag draws in `variant` (`variant::Solid` for a filled
+    /// count). Default Soft.
+    pub fn variant(mut self, variant: impl Into<TagVariant>) -> Self {
+        self.variant = variant.into();
+        self
+    }
+
+    /// The row's tag draws at `size` (`TagSize::Sm` for a count's small
+    /// round pill). Default Md.
+    pub fn size(mut self, size: impl Into<TagSize>) -> Self {
+        self.size = size.into();
+        self
     }
 
     /// There is something to show. TRACKED.
@@ -549,10 +571,10 @@ pub fn SidebarItem(props: &SidebarItemProps) -> Element {
 /// The count at an open row's end.
 #[component]
 fn RowCount(#[prop(static)] count: SidebarCount) -> Element {
-    let (value, tone) = (count.value.clone(), count.tone.clone());
+    let (value, tone, variant, size) = (count.value.clone(), count.tone.clone(), count.variant.clone(), count.size.clone());
     ui! {
         if count.shows() {
-            Tag(label = number(value.clone()), tone = tone.clone())
+            Tag(label = number(value.clone()), tone = tone.clone(), variant = variant.clone(), size = size.clone())
         }
     }
 }

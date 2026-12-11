@@ -1269,6 +1269,60 @@ mod app_frame {
         assert!(!rail.contains("create "), "the rail restyles the count, it does not rebuild it:\n{rail}");
     }
 
+    /// `.variant()` and `.size()` reach the open row's tag (#2981): a
+    /// solid small count draws the round caption pill in the tone's
+    /// fill, the default the soft body-sized tag.
+    #[test]
+    fn a_sidebar_count_takes_a_variant_and_a_size() {
+        use idea_ui::{tone, variant, TagSize, ToneRef};
+        use idea_ui_layout::SidebarCount;
+        let mount = |count: SidebarCount| {
+            host_mock::pump::install_scheduler();
+            let h = Harness::new();
+            h.record_all();
+            h.set_style_line(|node, rules| {
+                format!(
+                    "apply_style n{node} min_width={:?} line_height={:?} background={:?}",
+                    rules.min_width.as_ref().map(|t| t.resolve()),
+                    rules.line_height.as_ref().map(|t| t.resolve()),
+                    rules.background.as_ref().map(|c| c.resolve().0)
+                )
+            });
+            let tree = h.world.enter(|| {
+                install_idea_theme(light_theme());
+                viewport_size().set(ViewportSize::new(DESKTOP, 800.0));
+                ui! {
+                    SidebarItem(
+                        sidebar = SidebarState::new(SidebarCollapse::Icons),
+                        icon = Some(GLYPH),
+                        label = "Overview".to_string(),
+                        count = Some(count),
+                        on_press = noop(),
+                    )
+                }
+            });
+            h.flush();
+            let _realized = h.mount(tree);
+            h.flush();
+            let fill = h.world.enter(|| {
+                idea_theme::extensible::with_idea_theme(|t| ToneRef::from(tone::Info).fill_bg(t)).resolve().0
+            });
+            (h.take_log().join("\n"), format!("background=Some({fill:?})"))
+        };
+
+        // The rail's dot is always in the tone's fill; a solid tag is a
+        // second node in it.
+        let (small, fill) = mount(SidebarCount::new(2, tone::Info).variant(variant::Solid).size(TagSize::Sm));
+        assert!(small.contains("min_width=Some(Px(18.0))"), "the small count is a round pill:\n{small}");
+        assert!(small.contains("line_height=Some(16.0)"), "on the caption's 16px line:\n{small}");
+        assert!(small.matches(&fill).count() >= 2, "the tag is filled in the tone, as the dot is:\n{small}");
+
+        let (plain, fill) = mount(SidebarCount::new(2, tone::Info));
+        assert!(!plain.contains("min_width=Some(Px(18.0))"), "the default is the plain tag:\n{plain}");
+        assert!(plain.contains("line_height=Some(18.0)"), "on the tag's 18px line:\n{plain}");
+        assert_eq!(plain.matches(&fill).count(), 1, "only the dot takes the fill; the tag is soft:\n{plain}");
+    }
+
     #[test]
     fn a_sidebar_item_closes_the_drawer_and_goes() {
         let went = Rc::new(Cell::new(false));

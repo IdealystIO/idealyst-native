@@ -1896,6 +1896,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **A small, solid sidebar count** (`idea-ui`, `idea-ui-layout` minor; #2981). `Tag` takes a
+  `size` (`TagSize::Sm` / `Md`, default `Md`): `Sm` is a count's pill, caption type on a 16px line
+  with no vertical inset, never narrower than it is tall, so one digit sits in a circle.
+  `SidebarCount` gains `.variant(..)` and `.size(..)` for the tag at an open row's end:
+  `SidebarCount::new(waiting, tone::Info).variant(variant::Solid).size(TagSize::Sm)`. Defaults are
+  unchanged (Soft, Md); the icon rail's dot still takes only the tone.
+
 - **`clipboard::html()` reads pasted HTML** (`clipboard` minor, `rich-text` patch; #2995). A
   synchronous read of the clipboard's `public.html`, for a rich-text field's paste: macOS
   `NSPasteboard`, iOS `UIPasteboard` (a string or UTF-8 data), `None` elsewhere (web and Android
