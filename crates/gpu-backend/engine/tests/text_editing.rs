@@ -613,6 +613,37 @@ fn regression_text_area_long_line_ran_off_the_edge() {
     assert!((end_top - up_top - line).abs() < 0.5, "ArrowUp moves one visual line up ({end_top} -> {up_top})");
 }
 
+/// Bug (#3004): typing into a GPU text area, the caret dropped onto the
+/// wrapped second line a few characters before the field grew; until then
+/// the second line drew clipped below the field. It grows on the keystroke
+/// that wraps.
+#[test]
+fn regression_text_area_grew_a_few_characters_after_it_wrapped() {
+    let height = |f: &Fixture| {
+        let backend = f.shot.backend();
+        let b = backend.borrow();
+        let field = b.root().expect("mounted").borrow().children[0].clone();
+        b.layout_frame(&field).height
+    };
+    let Some(mut f) = mount(Opts { kind: Kind::Area, width: 200.0, boxed: true, ..MAC_INPUT }) else { return };
+    f.focus_end();
+    let one_row = height(&f);
+    for (typed, c) in "For your question testing purposes you can dispatch a small box".chars().enumerate() {
+        f.typ(&c.to_string());
+        let caret_top = f.drawn.borrow().caret[1];
+        if caret_top > 0.0 {
+            assert!(
+                height(&f) > one_row + 10.0,
+                "the caret wrapped onto line 2 after {} characters, and the field grew with it ({} vs {one_row})",
+                typed + 1,
+                height(&f)
+            );
+            return;
+        }
+    }
+    panic!("the text never wrapped");
+}
+
 #[test]
 fn up_and_down_move_between_a_text_areas_lines() {
     let Some(mut f) = mount(Opts { kind: Kind::Area, value: "abc\nd", ..MAC_INPUT }) else { return };

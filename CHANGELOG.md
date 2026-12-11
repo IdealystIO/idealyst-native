@@ -5229,6 +5229,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **GPU: a text area grows on the keystroke that wraps** (`render-wgpu` patch; #3004). Typing into
+  a wrapping text area, the caret dropped onto the second line a couple of characters before the
+  field grew, and until then the second line drew clipped below the field. The area's measure laid
+  its text out at the field's border box (Taffy's `known` width) while the draw used the content
+  box, so a padded field measured its lines wider than they drew. It now measures at the content
+  box. The `runtime-layout` `MeasureFn` docs now say which box each argument is.
+
 - **GPU: a rotated view turns its children** (`render-wgpu` patch; #2984). An animated `RotateZ`
   landed only on the view's own rect, and in radians where it was given in degrees, so idea-ui's
   `Select` chevron and any icon wrapped in a turning view stayed still. A static

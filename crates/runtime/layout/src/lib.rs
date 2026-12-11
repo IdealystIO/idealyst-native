@@ -89,9 +89,13 @@ use runtime_shared::{
 ///
 /// Arguments:
 /// - `known_dimensions`: dimensions already pinned by ancestor layout.
-///   `Some(w)` for width means "you must be exactly this wide".
+///   `Some(w)` for width means "you must be exactly this wide". It is the
+///   node's border box, padding and border included.
 /// - `available_space`: the space the parent is offering. Definite,
-///   MinContent, or MaxContent.
+///   MinContent, or MaxContent. It is the content box: when a dimension
+///   is known it is `Definite` with that size less padding and border, so
+///   content that lays itself out at a width (wrapping text) reads it
+///   from here, not from `known_dimensions`.
 ///
 /// Returns the size the node would like to be.
 pub type MeasureFn =

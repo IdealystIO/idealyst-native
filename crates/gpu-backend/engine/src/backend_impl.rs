@@ -451,10 +451,17 @@ impl WgpuBackend {
                 // skin's own padding when it draws the frame) before reading
                 // them. The same width `sync_text_area_widths` sets at draw
                 // time, so the measured lines are the drawn ones.
-                let width = known.width.or(match available.width {
+                //
+                // Not `known.width`: Taffy passes that as the border box,
+                // and gives `available.width` as the content box (the
+                // known width less padding and border) whenever the width
+                // is known. Wrapping at the border box measured the lines
+                // as wider than they draw, so the area grew a few
+                // characters after its text wrapped.
+                let width = match available.width {
                     runtime_layout::AvailableSpace::Definite(w) => Some(w),
                     _ => None,
-                });
+                };
                 let h_pad = if skin_frames { crate::widgets::TEXT_INPUT_HPAD } else { 0.0 };
                 let (line, content) = text_weak
                     .upgrade()
