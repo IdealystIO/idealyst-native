@@ -55,7 +55,7 @@ use std::rc::Rc;
 
 use runtime_core::primitives::key::{KeyEvent, KeyOutcome};
 use runtime_core::{
-    component, component_styles, derived, pressable, recipe, ui, AlignItems, AlignSelf, Color, Cursor, Element, FlexDirection,
+    component, component_styles, derived, pressable, recipe, ui, AlignItems, AlignSelf, Color, Cursor, Element, FlexDirection, Handler,
     FontWeight, IconData, IdealystSchema, IntoElement, JustifyContent, Length, Reactive, Signal, SlotRestyle, StyleRules, TextAlign, Tokenized, VariantEnum,
 };
 
@@ -733,6 +733,18 @@ pub struct FieldProps {
     /// `DateInput` turns Tab into "complete the current date segment".
     /// `None` (default) attaches no handler.
     pub on_key_down: Option<Rc<dyn Fn(&KeyEvent) -> KeyOutcome>>,
+    /// Images and files pasted into the field (a screenshot, a copied
+    /// file), as the same `DroppedFile`s a file drop delivers —
+    /// `file_picker::pasted_files(e)` turns them into `PickedFile`s for
+    /// the upload path picking and dropping already use. Runs only for a
+    /// paste that carries at least one image or file, before its text
+    /// lands; that text still inserts unless the handler calls
+    /// `e.skip_text()` (a Finder file copy carries its name as text). A
+    /// text-only paste never calls it. `None` (the default) attaches
+    /// nothing and pastes text exactly as before. Set it with
+    /// `Some(Rc::new(move |e: &PasteEvent| …))`.
+    #[prop(static)]
+    pub on_paste: Option<Handler<dyn Fn(&runtime_core::PasteEvent)>>,
     /// Focus the input once, right after the Field mounts (HTML
     /// `autofocus`) — e.g. a command palette's search box. Mount-time only
     /// (a plain `bool`, not reactive); when several autofocus fields mount
@@ -798,6 +810,7 @@ impl Default for FieldProps {
             field_ref: None,
             on_focus_change: None,
             on_key_down: None,
+            on_paste: None,
             autofocus: false,
             disabled: Reactive::Static(false),
             text_align: Reactive::Static(FieldAlign::default()),
@@ -930,6 +943,9 @@ pub fn Field(props: &FieldProps) -> Element {
     // claim every key press on some backends).
     if let Some(on_key) = props.on_key_down.clone() {
         input = input.on_key_down(move |e| (on_key)(e));
+    }
+    if let Some(on_paste) = props.on_paste.clone() {
+        input = input.on_paste(move |e| on_paste(e));
     }
     // `disabled` rides the primitive: native inert + out of keyboard focus,
     // the `on_change` gate, and the DISABLED state bit (the slot's `state
@@ -1358,6 +1374,27 @@ mod tests {
             };
             assert_eq!(input_autofocus(Field(&adorned)), Some(true), "adorned layout");
             assert_eq!(input_autofocus(Field(&FieldProps::default())), Some(false));
+        });
+    }
+
+    /// Whether the Field's `text_input` carries an `on_paste` handler,
+    /// found anywhere in the view tree.
+    fn input_has_on_paste(el: Element) -> Option<bool> {
+        match classify(el) {
+            P::TextInput { on_paste, .. } => Some(on_paste.is_some()),
+            P::View { children, .. } => children.into_iter().find_map(input_has_on_paste),
+            _ => None,
+        }
+    }
+
+    /// `on_paste` reaches the primitive, and nothing is attached without it.
+    #[test]
+    fn on_paste_forwards_to_the_text_input() {
+        with_test_world(|| {
+            theme();
+            let on = FieldProps { on_paste: Some(Rc::new(|_: &runtime_core::PasteEvent| {})), ..Default::default() };
+            assert_eq!(input_has_on_paste(Field(&on)), Some(true));
+            assert_eq!(input_has_on_paste(Field(&FieldProps::default())), Some(false));
         });
     }
 

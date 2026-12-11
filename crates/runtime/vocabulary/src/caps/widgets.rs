@@ -89,6 +89,18 @@ pub trait TextInputOps: ExternalOps {
     #[allow(unused_variables)]
     fn update_text_input_return_key(&mut self, node: &Self::Node, key: primitives::text_input::ReturnKey) {}
 
+    /// Hand pasted images and files on a text input or text area to
+    /// `handler` ([`PasteEvent`](runtime_shared::PasteEvent)). Called once
+    /// after `create_text_input` / `create_text_area`, only when the author
+    /// set `on_paste`. The backend calls the handler synchronously for each
+    /// paste that carries at least one image or file, BEFORE the paste's
+    /// text lands, and inserts that text unless the handler skipped it
+    /// (`runtime_shared::paste::deliver` keeps the rule). A text-only paste
+    /// never reaches it. Default: no-op, for a backend whose field can't
+    /// see a paste's non-text items.
+    #[allow(unused_variables)]
+    fn set_text_input_paste_handler(&mut self, node: &Self::Node, handler: runtime_shared::PasteHandler) {}
+
     /// Install a focus-change notifier (`handler(true)` on focus gain).
     #[allow(unused_variables)]
     fn set_text_input_focus_handler(&mut self, node: &Self::Node, handler: Rc<dyn Fn(bool)>) {}

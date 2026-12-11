@@ -614,6 +614,52 @@ Over a remote bundle the handle calls need handle-call level 4 (an
 older app answers the defaults: an empty value, no selection, no rect)
 and `on_selection_change` crosses in `CODEC_VERSION` 19.
 
+**Pasted images and files.** `on_paste` on a `text_input` or a
+`text_area` receives what a paste carried besides text: a screenshot, a
+copied file, an image copied from a page. It gets a `PasteEvent` whose
+`files` are the same `DroppedFile`s a file drop delivers, so
+`file_picker::pasted_files(e)` turns them into the `PickedFile`s the
+picker and `FileDropZone` give, and one upload path serves all three:
+
+```rust
+ui! {
+    text_input(
+        value = draft,
+        on_change = move |s| draft.set(s),
+        on_paste = move |e: &PasteEvent| {
+            for f in file_picker::pasted_files(e) {
+                attach(f);
+            }
+            e.skip_text(); // a copied Finder file carries its name as text too
+        },
+    )
+}
+```
+
+The contract on every backend:
+
+- It runs **only for a paste that carries at least one image or file**.
+  A text-only paste never calls it, and a field without `on_paste`
+  pastes exactly as before.
+- Text in the same paste still inserts, and `e.has_text()` says it was
+  there. `e.skip_text()` keeps it out.
+- It runs synchronously, before the text lands, so `skip_text` works.
+- A disabled field takes no paste.
+
+A pasted item with no file behind it arrives as bytes
+(`DroppedFile { path: None, source: Some(FileBytes) }`), and
+`pasted_files` makes it an in-memory `PickedFile` (no `path`; read it
+with `open` / `read_all`).
+
+| Backend | How the paste is seen |
+| --- | --- |
+| web | a `paste` listener on the `<input>` / `<textarea>` reads `ClipboardEvent.clipboardData.files`, the one place a browser hands pasted files over without a permission prompt; each arrives as the browser's `File`, as on a drop. `skip_text` is `preventDefault()` |
+
+Over a remote bundle it crosses in `CODEC_VERSION` 26: a file with a
+path carries the path, one held in memory carries its bytes, and the
+reply says whether the handler skipped the text. A web `File` doesn't
+cross.
+
 **`keyboard`** tells a phone or tablet which on-screen keyboard to
 show. It takes a `KeyboardKind` (`idealyst::KeyboardKind`), either
 plain or as a live source (`Signal`, `rx!`), which changes the keyboard

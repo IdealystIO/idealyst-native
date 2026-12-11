@@ -244,6 +244,7 @@ pub fn text_input() -> TextInputBuilder {
             on_key_down: None,
             on_blur: None,
             on_focus: None,
+            on_paste: None,
             placeholder: Value::Const(None),
             secure: Value::Const(false),
             keyboard: Value::Const(KeyboardKind::Default),
@@ -293,6 +294,14 @@ impl TextInputBuilder {
     /// Focus-change notifier (`true` on focus gain).
     pub fn on_focus(mut self, f: impl Fn(bool) + 'static) -> Self {
         self.prim.on_focus = Some(Rc::new(f));
+        self
+    }
+
+    /// Images and files pasted into the field. Runs only for a paste that
+    /// carries at least one; its text still inserts unless the handler
+    /// calls [`PasteEvent::skip_text`](runtime_shared::PasteEvent::skip_text).
+    pub fn on_paste(mut self, f: impl Fn(&runtime_shared::PasteEvent) + 'static) -> Self {
+        self.prim.on_paste = Some(Rc::new(f));
         self
     }
 
@@ -425,6 +434,7 @@ pub fn text_area() -> TextAreaBuilder {
             on_change: Rc::new(|_| {}),
             on_key_down: None,
             on_selection_change: None,
+            on_paste: None,
             placeholder: None,
             placeholder_color: Value::Const(None),
             wrap: true,
@@ -465,6 +475,13 @@ impl TextAreaBuilder {
     /// change no text (arrow keys, a click).
     pub fn on_selection_change(mut self, f: impl Fn(std::ops::Range<usize>) + 'static) -> Self {
         self.prim.on_selection_change = Some(Rc::new(f));
+        self
+    }
+
+    /// Images and files pasted into the area — same contract as
+    /// [`TextInputBuilder::on_paste`].
+    pub fn on_paste(mut self, f: impl Fn(&runtime_shared::PasteEvent) + 'static) -> Self {
+        self.prim.on_paste = Some(Rc::new(f));
         self
     }
 

@@ -188,6 +188,18 @@ pub struct TextareaProps {
     /// default) leaves Enter starting a new line.
     #[prop(static)]
     pub on_submit: Option<Handler>,
+    /// Images and files pasted into the text area (a screenshot, a copied
+    /// file), as the same `DroppedFile`s a file drop delivers —
+    /// `file_picker::pasted_files(e)` turns them into `PickedFile`s for
+    /// the upload path picking and dropping already use. Runs only for a
+    /// paste that carries at least one image or file, before its text
+    /// lands; that text still inserts unless the handler calls
+    /// `e.skip_text()` (a Finder file copy carries its name as text). A
+    /// text-only paste never calls it. `None` (the default) attaches
+    /// nothing and pastes text exactly as before. Set it with
+    /// `Some(Rc::new(move |e: &PasteEvent| …))`.
+    #[prop(static)]
+    pub on_paste: Option<Handler<dyn Fn(&runtime_core::PasteEvent)>>,
     /// What the soft keyboard's return key says (`ReturnKey::Send` on a
     /// chat box). `Default` keeps the keyboard's own newline key; any other
     /// value labels the key and makes it report Enter, so with `on_submit`
@@ -249,6 +261,7 @@ impl Default for TextareaProps {
             field_ref: None,
             on_focus_change: None,
             on_submit: None,
+            on_paste: None,
             return_key: Reactive::Static(ReturnKey::Default),
             disabled: Reactive::Static(false),
             leading: Adornment::None,
@@ -394,6 +407,9 @@ pub fn Textarea(props: &TextareaProps) -> Element {
                 KeyOutcome::Default
             }
         });
+    }
+    if let Some(on_paste) = props.on_paste.clone() {
+        input = input.on_paste(move |e| on_paste(e));
     }
     if !matches!(props.return_key, Reactive::Static(ReturnKey::Default)) {
         input = input.return_key(props.return_key.clone());
@@ -575,6 +591,44 @@ mod tests {
             };
             assert_eq!(shape(Textarea(&wired)), (true, true));
             assert_eq!(shape(Textarea(&TextareaProps::default())), (false, false), "bound only when given");
+        });
+    }
+
+    /// `on_paste` reaches the `text_area` primitive (ade's reply box takes
+    /// a pasted screenshot through it), and nothing is attached without it.
+    #[test]
+    fn on_paste_forwards_to_the_text_area() {
+        with_test_world(|| {
+            install_idea_theme(light_theme());
+            let handler = |ta: Element| {
+                let P::View { children, .. } = classify(ta) else { panic!("a view wrapper") };
+                children
+                    .into_iter()
+                    .find_map(|c| match classify(c) {
+                        P::TextArea { on_paste, .. } => Some(on_paste),
+                        _ => None,
+                    })
+                    .expect("a text_area node")
+            };
+            let seen = Rc::new(std::cell::Cell::new(0usize));
+            let s = seen.clone();
+            let props = TextareaProps {
+                on_paste: Some(Rc::new(move |e: &runtime_core::PasteEvent| s.set(e.files.len()))),
+                ..Default::default()
+            };
+            let attached = handler(Textarea(&props)).expect("attached when set");
+            attached(&runtime_core::PasteEvent::new(
+                vec![runtime_core::DroppedFile {
+                    name: "shot.png".into(),
+                    mime: "image/png".into(),
+                    size: None,
+                    path: None,
+                    source: None,
+                }],
+                false,
+            ));
+            assert_eq!(seen.get(), 1, "the author's handler ran");
+            assert!(handler(Textarea(&TextareaProps::default())).is_none(), "nothing attached without on_paste");
         });
     }
 

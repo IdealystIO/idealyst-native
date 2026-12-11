@@ -116,7 +116,9 @@ pub mod wasm;
 ///   [`TextRun`](runtime_shared::TextRun) carries `link`.
 /// - 25: [`Node::Virtualizer`] carries `content_inset_start` and
 ///   `content_inset_end`.
-pub const CODEC_VERSION: u32 = 25;
+/// - 26: [`Node::TextInput`] and [`Node::TextArea`] carry `on_paste`
+///   (a [`WirePaste`]).
+pub const CODEC_VERSION: u32 = 26;
 
 /// A bundle-side callback id. Local to one bundle: a host serving several
 /// bundles holds one [`host::Link`] per bundle.
@@ -268,6 +270,9 @@ pub enum Node {
         on_blur: Option<Cb>,
         /// Takes a `bool`.
         on_focus: Option<Cb>,
+        /// Takes a [`WirePaste`], replies whether the handler skipped the
+        /// paste's text (CODEC_VERSION 26).
+        on_paste: Option<Cb>,
         placeholder: Val<Option<String>>,
         secure: Val<bool>,
         /// The soft-keyboard hint (CODEC_VERSION 5).
@@ -288,6 +293,8 @@ pub enum Node {
         on_key_down: Option<Cb>,
         /// Takes a `Range<usize>` (CODEC_VERSION 19).
         on_selection_change: Option<Cb>,
+        /// As [`Node::TextInput`]'s (CODEC_VERSION 26).
+        on_paste: Option<Cb>,
         placeholder: Option<String>,
         /// The placeholder's ink (CODEC_VERSION 15).
         placeholder_color: Val<Option<runtime_shared::Color>>,
@@ -654,6 +661,24 @@ pub struct WireDroppedFile {
     pub mime: String,
     pub size: Option<u64>,
     pub path: Option<std::path::PathBuf>,
+}
+
+/// A `PasteEvent` as it crosses. A pasted item with a path carries the
+/// path; one held in memory (`FileBytes`) carries its bytes. A web `File`
+/// (opaque, in-page) does not cross: a bundle runs on a native target.
+#[derive(Serialize, Deserialize, Debug)]
+pub struct WirePaste {
+    pub files: Vec<WirePastedFile>,
+    pub has_text: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+pub struct WirePastedFile {
+    pub name: String,
+    pub mime: String,
+    pub size: Option<u64>,
+    pub path: Option<std::path::PathBuf>,
+    pub bytes: Option<Vec<u8>>,
 }
 
 /// A navigator's screens. Each screen's typed params live in the bundle:

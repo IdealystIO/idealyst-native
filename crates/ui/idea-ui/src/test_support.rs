@@ -126,6 +126,8 @@ pub enum P {
         value: String,
         on_change: Rc<dyn Fn(String)>,
         on_focus: bool,
+        /// The `on_paste` handler, when one is attached.
+        on_paste: Option<Rc<dyn Fn(&runtime_core::PasteEvent)>>,
         /// Evaluated current value.
         secure: bool,
         /// Evaluated current soft-keyboard hint.
@@ -141,6 +143,8 @@ pub enum P {
         style: Option<TStyle>,
     },
     TextArea {
+        /// The `on_paste` handler, when one is attached.
+        on_paste: Option<Rc<dyn Fn(&runtime_core::PasteEvent)>>,
         min_rows: Option<u32>,
         max_rows: Option<u32>,
         /// Evaluated current placeholder ink.
@@ -386,6 +390,7 @@ mod imp {
                 value: eval(p.value),
                 on_change: p.on_change,
                 on_focus: p.on_focus.is_some(),
+                on_paste: p.on_paste,
                 secure: eval(p.secure),
                 keyboard: eval(p.keyboard),
                 return_key: eval(p.return_key),
@@ -398,6 +403,7 @@ mod imp {
         if let Some(cell) = data.downcast_ref::<PrimCell<prims::TextAreaPrim>>() {
             let p = cell.take();
             return P::TextArea {
+                on_paste: p.on_paste,
                 min_rows: p.min_rows,
                 max_rows: p.max_rows,
                 placeholder_color: eval(p.placeholder_color),

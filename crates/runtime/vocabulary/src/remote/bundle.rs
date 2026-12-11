@@ -576,6 +576,7 @@ fn encode_item(data: Box<dyn Any>, children: Vec<Element>) -> Node {
             on_key_down: p.on_key_down.map(|f| handler(move |e| f(e))),
             on_blur: p.on_blur.map(|f| handler(move |_: &()| f())),
             on_focus: p.on_focus.map(|f| handler(move |v: &bool| f(*v))),
+            on_paste: p.on_paste.map(paste_handler),
             placeholder: val(p.placeholder),
             secure: val(p.secure),
             keyboard: val(p.keyboard),
@@ -595,6 +596,7 @@ fn encode_item(data: Box<dyn Any>, children: Vec<Element>) -> Node {
             on_change: handler(move |v: &String| f(v.clone())),
             on_key_down: p.on_key_down.map(|f| handler(move |e| f(e))),
             on_selection_change: p.on_selection_change.map(|f| handler(move |r: &std::ops::Range<usize>| f(r.clone()))),
+            on_paste: p.on_paste.map(paste_handler),
             placeholder: p.placeholder,
             placeholder_color: val(p.placeholder_color),
             wrap: p.wrap,
@@ -853,6 +855,30 @@ fn val_map<T: 'static, W: Serialize + 'static>(v: Value<T>, map: fn(T) -> W) -> 
 
 /// A file drop as the bundle's handler sees it. Native files carry a
 /// path; the web-only opaque `source` never crosses.
+/// The bundle side of `on_paste`: rebuild the event (a pasted item's bytes
+/// as [`FileBytes`](runtime_shared::FileBytes)), run the author's handler,
+/// and reply whether it skipped the text.
+fn paste_handler(f: runtime_shared::PasteHandler) -> Cb {
+    handler(move |w: &WirePaste| {
+        let files = w
+            .files
+            .iter()
+            .map(|p| runtime_shared::DroppedFile {
+                name: p.name.clone(),
+                mime: p.mime.clone(),
+                size: p.size,
+                path: p.path.clone(),
+                source: p.bytes.clone().map(|b| {
+                    Rc::new(runtime_shared::FileBytes(std::sync::Arc::new(b))) as Rc<dyn std::any::Any>
+                }),
+            })
+            .collect();
+        let ev = runtime_shared::PasteEvent::new(files, w.has_text);
+        f(&ev);
+        ev.text_skipped()
+    })
+}
+
 fn file_drop(e: &WireFileDrop) -> runtime_shared::file_drop::FileDropEvent {
     use runtime_shared::file_drop::{DroppedFile, FileDropEvent, FileDropPhase};
     let phase = match &e.phase {

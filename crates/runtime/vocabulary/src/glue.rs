@@ -89,7 +89,7 @@ pub use runtime_shared::PressActivation;
 // `*Handler` type aliases left SDKs unable to name their own handler's
 // argument — `Rc<dyn Fn(&FileDropEvent) -> bool>` is unspellable without
 // `FileDropEvent`.
-pub use runtime_shared::{DroppedFile, FileDropEvent, FileDropPhase, WheelEvent, WheelKind};
+pub use runtime_shared::{DroppedFile, FileBytes, FileDropEvent, FileDropPhase, PasteEvent, WheelEvent, WheelKind};
 // The gesture-recognizer contract (`crates/sdk/client/{pan,zoom,dnd}`
 // implement `Recognizer` against it). Shared substrate — the touch
 // pipeline is backend-fed, not core-fed.
@@ -2153,6 +2153,19 @@ pub mod primitives {
                 self
             }
 
+            /// Images and files pasted into the field, as the same
+            /// [`DroppedFile`](runtime_shared::DroppedFile)s a file drop
+            /// delivers (`file_picker::pasted_files` turns them into
+            /// `PickedFile`s). Runs only for a paste that carries at least
+            /// one image or file, before its text lands; the text still
+            /// inserts unless the handler calls
+            /// [`skip_text`](runtime_shared::PasteEvent::skip_text). A
+            /// text-only paste never calls it.
+            pub fn on_paste(mut self, f: impl Fn(&runtime_shared::PasteEvent) + 'static) -> Self {
+                self.b = self.b.on_paste(f);
+                self
+            }
+
             /// Reactive placeholder.
             pub fn placeholder_reactive(
                 mut self,
@@ -3065,6 +3078,19 @@ pub mod primitives {
             /// Enter) out of the text.
             pub fn on_key_down(mut self, f: impl Fn(&KeyEvent) -> KeyOutcome + 'static) -> Self {
                 self.b = self.b.on_key_down(f);
+                self
+            }
+
+            /// Images and files pasted into the field, as the same
+            /// [`DroppedFile`](runtime_shared::DroppedFile)s a file drop
+            /// delivers (`file_picker::pasted_files` turns them into
+            /// `PickedFile`s). Runs only for a paste that carries at least
+            /// one image or file, before its text lands; the text still
+            /// inserts unless the handler calls
+            /// [`skip_text`](runtime_shared::PasteEvent::skip_text). A
+            /// text-only paste never calls it.
+            pub fn on_paste(mut self, f: impl Fn(&runtime_shared::PasteEvent) + 'static) -> Self {
+                self.b = self.b.on_paste(f);
                 self
             }
 

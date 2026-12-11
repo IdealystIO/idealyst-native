@@ -38,6 +38,7 @@ pub(crate) mod focus;
 pub(crate) mod keyboard;
 pub(crate) mod app_pointer;
 pub(crate) mod file_drop;
+pub(crate) mod paste;
 pub(crate) mod text_input;
 pub(crate) mod touch;
 pub(crate) mod toggle;

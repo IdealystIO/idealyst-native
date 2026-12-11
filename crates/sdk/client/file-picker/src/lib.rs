@@ -36,6 +36,12 @@
 //! file arrived. Delivered on web, macOS, and Linux (GTK4); a no-op where the
 //! platform has no OS file-drag. See the [`FileDropZone`] docs.
 //!
+//! # Paste
+//!
+//! The third way: the user **pastes** a screenshot or a copied file into a
+//! text field. `text_input` / `text_area` take an `on_paste` handler, and
+//! [`pasted_files`] turns what it receives into the same [`PickedFile`]s.
+//!
 //! # No permission required
 //!
 //! Every backend is **user-initiated UI** — the act of picking a file is what
@@ -152,6 +158,10 @@ mod imp;
 // `picked_from_dropped(&DroppedFile) -> Option<PickedFile>` the zone calls.
 #[cfg(feature = "drop")]
 mod drop;
+// `pasted_files`: a text field's `on_paste` files as `PickedFile`s. Same
+// gate as the drop surface (it names the framework's `PasteEvent`).
+#[cfg(feature = "drop")]
+mod paste;
 
 #[cfg(feature = "robot-controls")]
 mod robot_controls;
@@ -166,6 +176,8 @@ pub fn register_robot_controls() {
 }
 #[cfg(feature = "drop")]
 pub use drop::FileDropZone;
+#[cfg(feature = "drop")]
+pub use paste::pasted_files;
 
 /// How much to read per [`FileStream::chunk`] — 1 MiB. Big enough that the
 /// per-chunk overhead (an FFI hop on Android, a promise on web) is amortized,
@@ -272,7 +284,8 @@ enum Inner {
 }
 
 /// A file whose bytes are already in memory: what a robot test hands the
-/// app instead of a picker it can't drive.
+/// app instead of a picker it can't drive, and a pasted image that has no
+/// file behind it (`pasted_files`).
 pub(crate) struct GivenFile {
     pub(crate) name: String,
     pub(crate) mime: String,
@@ -288,7 +301,7 @@ impl PickedFile {
     }
 
     /// A file a robot test handed the app (`file_picker.queue`).
-    #[cfg_attr(not(feature = "robot-controls"), allow(dead_code))]
+    #[cfg_attr(not(any(feature = "robot-controls", feature = "drop")), allow(dead_code))]
     pub(crate) fn given(file: GivenFile) -> Self {
         Self { inner: Inner::Given(file) }
     }

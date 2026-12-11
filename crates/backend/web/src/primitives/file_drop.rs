@@ -108,9 +108,15 @@ fn is_file_drag(ev: &DragEvent) -> bool {
 /// Pull the dropped `File`s out of the event into neutral [`DroppedFile`]s.
 /// The raw file rides along in `source` for the SDK to stream.
 pub(crate) fn collect_files(ev: &DragEvent) -> Vec<DroppedFile> {
-    let Some(dt) = ev.data_transfer() else {
-        return Vec::new();
-    };
+    match ev.data_transfer() {
+        Some(dt) => files_of(&dt),
+        None => Vec::new(),
+    }
+}
+
+/// The `File`s a `DataTransfer` carries as neutral [`DroppedFile`]s — a
+/// drop's, or a paste's `clipboardData` (`primitives::paste`).
+pub(crate) fn files_of(dt: &web_glue::dom::DataTransfer) -> Vec<DroppedFile> {
     let Some(list) = dt.files() else {
         return Vec::new();
     };

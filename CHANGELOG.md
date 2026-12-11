@@ -1896,6 +1896,19 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Pasted images and files reach a text field's `on_paste`** (`runtime-shared`,
+  `runtime-vocabulary`, `runtime-core`, `backend-web`, `web-glue`, `file-picker`, `idea-ui` minor;
+  #2890). `text_input` and `text_area` (and idea-ui's `Field` and `Textarea`) take `on_paste`, which
+  gets a `PasteEvent` whose `files` are the same `DroppedFile`s a file drop delivers;
+  `file_picker::pasted_files(e)` turns them into `PickedFile`s, so a pasted screenshot uploads
+  through the same path as a picked or dropped file. It runs only for a paste that carries an image
+  or a file: a text-only paste never calls it, and a field without it pastes as before. Text in the
+  same paste still inserts (`e.has_text()` says so) unless the handler calls `e.skip_text()`. An
+  item with no file behind it arrives as `FileBytes` and becomes an in-memory `PickedFile`. Web reads
+  `ClipboardEvent.clipboardData.files` in the field's `paste` event (`web-glue` gains
+  `ClipboardEvent`). Backends gain `TextInputOps::set_text_input_paste_handler` (no-op default), and
+  the remote codec carries it (`CODEC_VERSION` 26). See `docs/primitives.md`.
+
 - **Read-only text can be selected and copied on the GPU host** (`render-wgpu` minor; #2876). A
   `text(selectable = true)`, or text under a `user_select: Text` / `All` style, takes a mouse drag,
   a double-click (word) and a triple-click (paragraph); the selection draws under the glyphs, and

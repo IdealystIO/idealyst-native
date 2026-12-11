@@ -118,7 +118,7 @@ sdk!(
     "file-picker",
     SdkCategory::Data,
     SdkKind::Api,
-    "Inverse of file-export: let the user pick local file(s) via the native picker. Yields a lazily-streamed `PickedFile` (path / open-chunk / copy_to) — never reads the whole file into RAM. Documents vs Media (dedicated mobile photo picker)."
+    "Inverse of file-export: let the user pick local file(s) via the native picker. Yields a lazily-streamed `PickedFile` (path / open-chunk / copy_to) — never reads the whole file into RAM. Documents vs Media (dedicated mobile photo picker). The same `PickedFile` comes from a drop (`FileDropZone` + `view().on_file_drop(dz.handler())`) and a paste (`pasted_files(e)` inside a text field's `on_paste`)."
 );
 sdk!(
     "i18n",

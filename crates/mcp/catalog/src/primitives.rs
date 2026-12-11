@@ -420,6 +420,12 @@ inventory::submit! {
                 constraint: "inline prop or builder method `.on_blur(..)`",
             },
             PropFieldSpec {
+                name: "on_paste",
+                type_str: "Fn(&PasteEvent)",
+                doc: "Images and files pasted into the field (a screenshot, a copied file), as the same DroppedFiles a file drop gives: `file_picker::pasted_files(e)` makes them PickedFiles. Runs only for a paste carrying at least one; its text still inserts unless the handler calls `e.skip_text()`. A text-only paste never calls it.",
+                constraint: "inline prop or builder method `.on_paste(..)`",
+            },
+            PropFieldSpec {
                 name: "on_focus",
                 type_str: "Fn(bool)",
                 doc: "Focus-change notification: true on gain, false on loss. No veto — for driving focus-dependent chrome (e.g. a parent's focus ring).",
@@ -488,6 +494,12 @@ inventory::submit! {
                 type_str: "Fn(Range<usize>)",
                 doc: "The caret or selection moved: a byte range into the value (start == end for a bare caret). Fires for moves that change no text too (arrow keys, a click), so a typeahead can follow the caret.",
                 constraint: "builder method `.on_selection_change(..)`",
+            },
+            PropFieldSpec {
+                name: "on_paste",
+                type_str: "Fn(&PasteEvent)",
+                doc: "Images and files pasted into the area — same contract as text_input's `on_paste`.",
+                constraint: "builder method `.on_paste(..)`",
             },
             PropFieldSpec {
                 name: "placeholder",

@@ -993,7 +993,7 @@ fn emit_text_input(props: &[Prop], _children: Option<&[UiNode]>) -> TokenStream2
     } else {
         quote! {}
     };
-    // `secure`, `keyboard`, `on_focus`, `on_blur`, `on_key_down`, `placeholder_reactive`,
+    // `secure`, `keyboard`, `on_focus`, `on_blur`, `on_key_down`, `on_paste`, `placeholder_reactive`,
     // `bind`, `autofocus`, `disabled`.
     let setters = builder_calls(props, TEXT_INPUT_BUILDER_PROPS);
     quote! {
@@ -1145,6 +1145,7 @@ const TEXT_INPUT_BUILDER_PROPS: &[&str] = &[
     "on_focus",
     "on_blur",
     "on_key_down",
+    "on_paste",
     "placeholder_reactive",
     "placeholder_color",
     "bind",

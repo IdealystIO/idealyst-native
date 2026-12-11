@@ -1048,6 +1048,56 @@ mod refs {
         assert_eq!(run(true), native);
     }
 
+    /// A text area's `on_paste` (CODEC_VERSION 26) from a bundle does what
+    /// it does natively: the same files (a path, and in-memory bytes) and
+    /// `has_text` reach the handler, and its `skip_text` comes back.
+    #[test]
+    fn a_paste_crosses_exactly_like_the_native_one() {
+        use runtime_shared::{DroppedFile, FileBytes, PasteEvent};
+        use runtime_vocabulary::builders::text_area;
+        type Seen = Vec<(String, Option<std::path::PathBuf>, Option<Vec<u8>>, bool)>;
+        let run = |remote: bool| {
+            let h = Harness::new();
+            let seen: Rc<RefCell<Seen>> = Rc::default();
+            let s = seen.clone();
+            let tree = h.world.enter(|| {
+                component_scope(move || {
+                    text_area()
+                        .on_paste(move |e: &PasteEvent| {
+                            for f in &e.files {
+                                let bytes = f.source.as_ref().and_then(|s| s.downcast_ref::<FileBytes>()).map(|b| b.0.as_ref().clone());
+                                s.borrow_mut().push((f.name.clone(), f.path.clone(), bytes, e.has_text()));
+                            }
+                            e.skip_text();
+                        })
+                        .build()
+                })
+            });
+            let tree = if remote { cross(tree) } else { tree };
+            let realized = h.mount(tree);
+            h.flush();
+            let files = vec![
+                DroppedFile { name: "shot.png".into(), mime: "image/png".into(), size: Some(2), path: None, source: Some(Rc::new(FileBytes(std::sync::Arc::new(vec![7, 9])))) },
+                DroppedFile { name: "a.pdf".into(), mime: "application/pdf".into(), size: None, path: Some("/tmp/a.pdf".into()), source: None },
+            ];
+            let insert = host_mock::paste_into(0, files, true);
+            drop(realized);
+            h.flush();
+            let seen = seen.borrow().clone();
+            (insert, seen)
+        };
+        let native = run(false);
+        assert!(!native.0, "skip_text keeps the text out");
+        assert_eq!(
+            native.1,
+            vec![
+                ("shot.png".to_string(), None, Some(vec![7, 9]), true),
+                ("a.pdf".to_string(), Some("/tmp/a.pdf".into()), None, true),
+            ]
+        );
+        assert_eq!(run(true), native);
+    }
+
     /// The bundle's grid handle and the native grid behind it, filled the
     /// way an app from before handle-call levels fills a ref: the id
     /// alone. Returns the bundle's handle and the native grid's node.

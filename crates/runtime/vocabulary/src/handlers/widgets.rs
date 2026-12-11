@@ -355,6 +355,22 @@ fn observe_text(cell: &Rc<std::cell::RefCell<String>>, on_change: Rc<dyn Fn(Stri
     })
 }
 
+/// `on_paste` behind the `disabled` gate: a disabled field takes no paste,
+/// even on a backend whose native field has no inert state of its own.
+fn gate_paste(gate: &Option<Rc<Cell<bool>>>, f: runtime_shared::PasteHandler) -> runtime_shared::PasteHandler {
+    match gate {
+        None => f,
+        Some(g) => {
+            let g = g.clone();
+            Rc::new(move |ev| {
+                if !g.get() {
+                    f(ev);
+                }
+            })
+        }
+    }
+}
+
 /// The `disabled` wiring a form control (`text_input`, `text_area`,
 /// `toggle`, `slider`) shares with `pressable`'s
 /// press-block (see `mount_pressable`): wrap `on_change` so it is dropped
@@ -639,6 +655,10 @@ where
     // signals.
     let on_focus = text_entry_focus(on_focus.map(|f| alive.wrap1(f)));
     backend.borrow_mut().set_text_input_focus_handler(&node, on_focus);
+    if let Some(on_paste) = prim.on_paste {
+        let handler = gate_paste(&disabled_gate, alive.wrap_paste(on_paste));
+        backend.borrow_mut().set_text_input_paste_handler(&node, handler);
+    }
     {
         let b = backend.clone();
         let n = node.clone();
@@ -779,6 +799,10 @@ where
     );
     if let Some(on_selection) = prim.on_selection_change {
         install_selection_listener(&backend, &node, alive.wrap1(on_selection));
+    }
+    if let Some(on_paste) = prim.on_paste {
+        let handler = gate_paste(&disabled_gate, alive.wrap_paste(on_paste));
+        backend.borrow_mut().set_text_input_paste_handler(&node, handler);
     }
     // The return key, as for `text_input`: before anything can focus it.
     match prim.return_key {

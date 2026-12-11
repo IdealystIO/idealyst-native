@@ -100,6 +100,10 @@ pub struct TextInputPrim {
     pub on_key_down: Option<KeyDownHandler>,
     pub on_blur: Option<BlurHandler>,
     pub on_focus: Option<FocusHandler>,
+    /// Images and files pasted into the field — see
+    /// [`PasteEvent`](runtime_shared::PasteEvent). `None` (the default)
+    /// makes no backend call, and the field pastes text exactly as before.
+    pub on_paste: Option<runtime_shared::PasteHandler>,
     pub placeholder: Value<Option<String>>,
     pub secure: Value<bool>,
     /// Soft-keyboard hint ([`KeyboardKind`]): which on-screen keyboard
@@ -165,6 +169,9 @@ pub struct TextAreaPrim {
     /// Caret and selection moves, as byte ranges into the value — see
     /// [`SelectionChangeHandler`](runtime_shared::SelectionChangeHandler).
     pub on_selection_change: Option<runtime_shared::SelectionChangeHandler>,
+    /// Images and files pasted into the area — same contract as
+    /// [`TextInputPrim::on_paste`].
+    pub on_paste: Option<runtime_shared::PasteHandler>,
     pub placeholder: Option<String>,
     /// The placeholder's ink — same contract as
     /// [`TextInputPrim::placeholder_color`].

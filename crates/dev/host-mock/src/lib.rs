@@ -580,6 +580,22 @@ thread_local! {
     static TEXT_AREAS: RefCell<HashMap<Node, TextAreaModel>> = RefCell::new(HashMap::new());
 }
 
+thread_local! {
+    /// Each field's `on_paste`, by node (`set_text_input_paste_handler`).
+    static PASTE_HANDLERS: RefCell<HashMap<Node, runtime_shared::PasteHandler>> = RefCell::new(HashMap::new());
+}
+
+/// Play the user pasting `files` (with or without text beside them) into
+/// field `node`, the way every backend delivers it
+/// (`runtime_shared::paste::deliver`). Returns whether the field would
+/// insert the paste's text; `true` for a field with no `on_paste`.
+pub fn paste_into(node: Node, files: Vec<runtime_shared::DroppedFile>, has_text: bool) -> bool {
+    match PASTE_HANDLERS.with(|m| m.borrow().get(&node).cloned()) {
+        Some(handler) => runtime_shared::paste::deliver(&*handler, files, has_text),
+        None => true,
+    }
+}
+
 fn text_area_node(node: &dyn Any) -> Node {
     node.downcast_ref::<Node>().copied().unwrap_or(Node::MAX)
 }
@@ -1355,6 +1371,11 @@ impl caps::TextInputOps for HostMock {
             format!("set_text_input_focus_handler n{node}"),
         );
         self.s.focus_handlers.borrow_mut().push((*node, handler));
+    }
+
+    fn set_text_input_paste_handler(&mut self, node: &Node, handler: runtime_shared::PasteHandler) {
+        self.s.rec_v("set_text_input_paste_handler", format!("set_text_input_paste_handler n{node}"));
+        PASTE_HANDLERS.with(|m| m.borrow_mut().insert(*node, handler));
     }
 
     fn update_text_input_placeholder(&mut self, node: &Node, placeholder: Option<&str>) {

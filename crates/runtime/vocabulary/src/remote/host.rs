@@ -512,7 +512,7 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                 Vec::new(),
             )
         }
-        Node::TextInput { common, value: v, on_change, on_key_down, on_blur, on_focus, placeholder, secure, keyboard, content_sensitivity, return_key, placeholder_color, disabled } => {
+        Node::TextInput { common, value: v, on_change, on_key_down, on_blur, on_focus, on_paste, placeholder, secure, keyboard, content_sensitivity, return_key, placeholder_color, disabled } => {
             let (test_id, style, a11y, fill) = self::common(conn, common);
             let change = handler::<String, ()>(conn, on_change, || ());
             runtime_scene::item(
@@ -529,6 +529,7 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                         let h = handler::<bool, ()>(conn, id, || ());
                         Rc::new(move |f: bool| h(&f)) as _
                     }),
+                    on_paste: on_paste.map(|id| paste_handler(conn, id)),
                     placeholder: value(conn, placeholder),
                     secure: value(conn, secure),
                     keyboard: value(conn, keyboard),
@@ -547,7 +548,7 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                 Vec::new(),
             )
         }
-        Node::TextArea { common, value: v, on_change, on_key_down, on_selection_change, placeholder, placeholder_color, wrap, min_rows, max_rows, return_key, disabled } => {
+        Node::TextArea { common, value: v, on_change, on_key_down, on_selection_change, on_paste, placeholder, placeholder_color, wrap, min_rows, max_rows, return_key, disabled } => {
             let (test_id, style, a11y, fill) = self::common(conn, common);
             let change = handler::<String, ()>(conn, on_change, || ());
             runtime_scene::item(
@@ -560,6 +561,7 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                         let f = handler::<std::ops::Range<usize>, ()>(conn, id, || ());
                         Rc::new(move |r: std::ops::Range<usize>| f(&r)) as runtime_shared::SelectionChangeHandler
                     }),
+                    on_paste: on_paste.map(|id| paste_handler(conn, id)),
                     placeholder,
                     placeholder_color: value(conn, placeholder_color),
                     wrap,
@@ -951,6 +953,36 @@ fn handler<A: Serialize + 'static, R: DeserializeOwned + 'static>(
 ) -> impl Fn(&A) -> R {
     let r = cb(conn, id);
     move |event: &A| r.get::<R>(&to_bytes(event)).unwrap_or_else(fallback)
+}
+
+/// `on_paste` run in the bundle: the event crosses as a [`WirePaste`],
+/// the reply says whether the handler skipped the text (a stopped bundle
+/// skips nothing).
+fn paste_handler(conn: &Rc<Conn>, id: Cb) -> runtime_shared::PasteHandler {
+    let h = handler::<WirePaste, bool>(conn, id, || false);
+    Rc::new(move |e: &runtime_shared::PasteEvent| {
+        let wire = WirePaste {
+            files: e
+                .files
+                .iter()
+                .map(|f| WirePastedFile {
+                    name: f.name.clone(),
+                    mime: f.mime.clone(),
+                    size: f.size,
+                    path: f.path.clone(),
+                    bytes: f
+                        .source
+                        .as_ref()
+                        .and_then(|s| s.downcast_ref::<runtime_shared::FileBytes>())
+                        .map(|b| b.0.as_ref().clone()),
+                })
+                .collect(),
+            has_text: e.has_text(),
+        };
+        if h(&wire) {
+            e.skip_text();
+        }
+    })
 }
 
 fn wire_file_drop(e: &runtime_shared::file_drop::FileDropEvent) -> WireFileDrop {

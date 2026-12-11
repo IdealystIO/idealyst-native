@@ -534,6 +534,18 @@ impl ScopeAlive {
         })
     }
 
+    /// `on_paste`. Dead scope → nothing runs, so the paste's text inserts
+    /// as it would with no handler.
+    pub fn wrap_paste(&self, f: runtime_shared::PasteHandler) -> runtime_shared::PasteHandler {
+        let anchor = self.0.clone();
+        Rc::new(move |ev| {
+            if anchor.alive() {
+                let _g = push_active(&anchor);
+                f(ev)
+            }
+        })
+    }
+
     /// File-drop handler. Same reasoning as [`wrap_touch`](Self::wrap_touch).
     pub fn wrap_file_drop(
         &self,

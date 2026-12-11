@@ -1404,6 +1404,14 @@ impl caps::TextInputOps for WebBackend {
         WebBackend::update_text_area_value_impl(self, node, value)
     }
 
+    fn set_text_input_paste_handler(&mut self, node: &Self::Node, handler: runtime_shared::PasteHandler) {
+        let handler: runtime_shared::PasteHandler = Rc::new(move |e| {
+            handler(e);
+            schedule_flush();
+        });
+        crate::primitives::paste::install(self, node, handler);
+    }
+
     fn set_text_area_selection_listener(&mut self, node: &Self::Node, listener: Rc<dyn Fn(usize, usize)>) {
         let listener: Rc<dyn Fn(usize, usize)> = Rc::new(move |a, b| {
             listener(a, b);

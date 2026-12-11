@@ -123,6 +123,8 @@ crate::js_class! {
     pub struct WheelEvent: MouseEvent, UiEvent, Event = "WheelEvent";
     /// `DragEvent`.
     pub struct DragEvent: MouseEvent, UiEvent, Event = "DragEvent";
+    /// `ClipboardEvent` (`copy` / `cut` / `paste`).
+    pub struct ClipboardEvent: Event = "ClipboardEvent";
     /// `KeyboardEvent`.
     pub struct KeyboardEvent: UiEvent, Event = "KeyboardEvent";
     /// `FocusEvent`.
@@ -496,6 +498,13 @@ impl WheelEvent {
 impl DragEvent {
     pub fn data_transfer(&self) -> Option<DataTransfer> {
         obj(&self.0, "dataTransfer")
+    }
+}
+
+impl ClipboardEvent {
+    /// `clipboardData` — what is being pasted (`files`, `types`).
+    pub fn clipboard_data(&self) -> Option<DataTransfer> {
+        obj(&self.0, "clipboardData")
     }
 }
 
