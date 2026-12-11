@@ -1497,8 +1497,13 @@ pub(crate) mod tests {
         );
         assert!(!cache.join("s-aaa2-r2.lock").exists());
 
+        // Once the compile lets go, the session goes. Through `eventually`:
+        // a sibling test spawning `rustc` or `cargo` at the moment of the
+        // drop gives its child a copy of `held`, and the lock lasts until
+        // that child's exec closes it (#2988).
         drop(held);
-        assert_eq!(prune_superseded_sessions(tmp.path(), false).sessions_removed, 1);
+        eventually(|| (prune_superseded_sessions(tmp.path(), false).sessions_removed == 1).then_some(()));
+        assert_eq!(sessions(&tmp.path().join("incremental-hotpatch")), ["s-aaa3-r3-hash", "s-aaa4-r4-working"]);
     }
 
     /// Timestamps compare as numbers: rustc writes them in base 36, and a
