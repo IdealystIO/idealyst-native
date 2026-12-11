@@ -384,6 +384,12 @@ pub fn menu() -> Element {
                                 on_select = close.clone(),
                                 leading = Some(menu_icon(SHARE_2)),
                             )
+                            MenuItem(
+                                label = "Publish (nothing to publish)",
+                                on_select = close.clone(),
+                                disabled = true,
+                                test_id = Some("menu-publish"),
+                            )
                             MenuSeparator()
                             MenuItem(
                                 label = "Delete",
@@ -428,6 +434,7 @@ ui! {
                     Prop { name: "on_select",  ty: "Rc<dyn Fn()>",         desc: "MenuItem: fires when the row is chosen. Typically also closes the menu." },
                     Prop { name: "leading",    ty: "Option<Element>",      desc: "MenuItem: optional leading element (icon, avatar)." },
                     Prop { name: "trailing",   ty: "Option<Element>",      desc: "MenuItem: optional trailing element (shortcut hint, badge), pushed right." },
+                    Prop { name: "disabled",   ty: "Reactive<bool>",       desc: "MenuItem: dimmed, not lit by hover or a dragged press, not picked by a press, drag-release or the keyboard, and read as disabled. It keeps its place, so the menu doesn't shift." },
                     Prop { name: "header",     ty: "Option<Element>",      desc: "Menu: element pinned ABOVE the scrolling rows (a search field, a heading) — it stays put while the rows scroll." },
                     Prop { name: "footer",     ty: "Option<Element>",      desc: "Menu: element pinned BELOW the scrolling rows (a \"Clear\" / \"Add ‹query›\" action)." },
                     Prop { name: "items",      ty: "Reactive<Vec<MenuEntry>>", desc: "SubMenu: flyout contents as reconstructable data. A bare Vec is snapshotted per open; pass rx!(…) to filter the rows live." },

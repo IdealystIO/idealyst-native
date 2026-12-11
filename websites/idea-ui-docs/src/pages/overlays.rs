@@ -12,7 +12,7 @@ use runtime_core::primitives::portal::{AnchorTarget, ElementAlign, ElementSide};
 use runtime_core::{memo, rx, signal, ui, Element, PressableHandle, Ref};
 use idea_ui::{
     push_toast, push_toast_with, tone, typography_kind, variant, Alert, AlertClose, Button,
-    Collapsible, CollapsibleChevronSide, CollapsibleTransition, Field, HoverCard, Icon, IconButton, Modal, ModalPresentation, Popover, Stack, StackAxis, StackGap, StackJustify,
+    Collapsible, CollapsibleAppearance, CollapsibleChevronSide, CollapsibleTransition, Field, HoverCard, Icon, IconButton, Modal, ModalPresentation, Popover, Stack, StackAxis, StackGap, StackJustify,
     Progress, ToastHost, ToastPlacement, Tooltip, Typography,
 };
 
@@ -748,12 +748,20 @@ pub fn collapsible() -> Element {
                 collapsible_demo_snap()
             }
 
+            Section(title = "Plain sections".to_string()) {
+                P(content = "appearance = Plain draws no card: no surface, border or rule, and \
+                    the header and body sit flush with the column. For an inspector or a \
+                    sidebar of folding sections.".to_string())
+                collapsible_demo_plain()
+            }
+
             Section(title = "Props".to_string()) {
                 PropsTable(rows = vec![
                     Prop { name: "title",       ty: "Reactive<String>",      desc: "Header text. Static literal, Signal<String>, or rx!(...)." },
                     Prop { name: "header",      ty: "Option<Element>",       desc: "Custom header content in place of title (an icon, a name over a count). Inside the toggle." },
                     Prop { name: "trailing",    ty: "Option<Element>",       desc: "Element at the end of the header row, outside the toggle — its presses don't open or close the body (an IconButton)." },
                     Prop { name: "chevron_side", ty: "CollapsibleChevronSide", desc: "End (default) — chevron pushed to the end. Start — chevron first, the tree convention." },
+                    Prop { name: "appearance",  ty: "CollapsibleAppearance", desc: "Card (default) — a bordered surface, header and body inset. Plain — a section flush with its column, no box." },
                     Prop { name: "value",       ty: "Signal<bool>",          desc: "Controlled open state. The host owns this — pass signal(false) for default-closed." },
                     Prop { name: "on_change",   ty: "Rc<dyn Fn(bool)>",      desc: "Fires on header click with the requested new state. Wire Rc::new(move |v| value.set(v)) for standard toggle." },
                     Prop { name: "transition",  ty: "CollapsibleTransition", desc: "Measured (default) — animates MaxHeight 0↔measured-content-height. Snap — instant." },
@@ -860,6 +868,36 @@ fn collapsible_demo_header() -> Element {
                     content = rx!(format!("Open-in-new-tab pressed {} times", opened.get())),
                     muted = true,
                 )
+            }
+        }
+    }
+}
+
+fn collapsible_demo_plain() -> Element {
+    let details = signal(true);
+    let history = signal(false);
+    let on_details: Rc<dyn Fn(bool)> = Rc::new(move |v| details.set(v));
+    let on_history: Rc<dyn Fn(bool)> = Rc::new(move |v| history.set(v));
+    ui! {
+        DemoSurface {
+            Stack(gap = StackGap::Sm) {
+                Collapsible(
+                    title = "Details".to_string(),
+                    value = details,
+                    on_change = on_details,
+                    appearance = CollapsibleAppearance::Plain,
+                    test_id = Some("plain-details"),
+                ) {
+                    Typography(content = "Folder: /Users/nicho/Development/idealyst-native".to_string())
+                }
+                Collapsible(
+                    title = "History".to_string(),
+                    value = history,
+                    on_change = on_history,
+                    appearance = CollapsibleAppearance::Plain,
+                ) {
+                    Typography(content = "Started 2 hours ago".to_string())
+                }
             }
         }
     }
