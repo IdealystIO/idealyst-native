@@ -1894,6 +1894,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Read-only text can be selected and copied on the GPU host** (`render-wgpu` minor; #2876). A
+  `text(selectable = true)`, or text under a `user_select: Text` / `All` style, takes a mouse drag,
+  a double-click (word) and a triple-click (paragraph); the selection draws under the glyphs, and
+  Cmd+C (Ctrl+C off Apple) copies it, Cmd+A widening it to the whole text. `user_select` inherits
+  as in CSS, and the prop counts as the text's own `user-select: text`, as on web. One selection
+  at a time, within one text.
+
 - **Links in styled text and markdown open** (`runtime-shared`, `runtime-vocabulary`, `css`,
   `markdown`, `backend-web`, `backend-ssr`, `backend-macos`, `backend-ios-mobile`,
   `backend-android-mobile`, `backend-linux`, `backend-apple-core`, `render-wgpu`, `host-mock`
