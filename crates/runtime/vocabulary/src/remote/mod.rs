@@ -114,7 +114,9 @@ pub mod wasm;
 ///   `composing` and `source`.
 /// - 24: [`Node::Text`] carries `on_link`, and a
 ///   [`TextRun`](runtime_shared::TextRun) carries `link`.
-pub const CODEC_VERSION: u32 = 24;
+/// - 25: [`Node::Virtualizer`] carries `content_inset_start` and
+///   `content_inset_end`.
+pub const CODEC_VERSION: u32 = 25;
 
 /// A bundle-side callback id. Local to one bundle: a host serving several
 /// bundles holds one [`host::Link`] per bundle.
@@ -360,6 +362,8 @@ pub enum Node {
         start_reached_threshold: f32,
         /// Takes a `bool`.
         on_at_end: Option<Cb>,
+        content_inset_start: Option<Val<f32>>,
+        content_inset_end: Option<Val<f32>>,
     },
     VirtualGrid {
         common: Common,

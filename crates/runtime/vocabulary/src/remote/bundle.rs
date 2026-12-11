@@ -694,6 +694,8 @@ fn encode_item(data: Box<dyn Any>, children: Vec<Element>) -> Node {
             on_start_reached: p.anchor.on_start_reached.map(|f| register(Entry::Fire(f))),
             start_reached_threshold: p.anchor.start_reached_threshold,
             on_at_end: p.anchor.on_at_end.map(|f| handler(move |v: &bool| f(*v))),
+            content_inset_start: p.content_inset_start.map(val),
+            content_inset_end: p.content_inset_end.map(val),
         };
     }
     if let Some(cell) = data.downcast_ref::<PrimCell<VirtualGridPrim>>() {

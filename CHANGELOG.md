@@ -1919,7 +1919,7 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   `VirtualizerOps::set_virtualizer_content_inset` (default no-op). The `ui!` props and the catalog
   entry are `content_inset_start` / `content_inset_end`. Android draws it as a `RecyclerView` item
   decoration, iOS as `contentInset`, macOS as the flow layout's `sectionInset`, and the web shim
-  in its spacer.
+  in its spacer. The remote codec carries it (`CODEC_VERSION` 25).
 
 - **A dialog that fills its height, for panes** (`idea-ui` minor, `idea-ui-layout` minor; #2889).
   `Dialog` gains `height: DialogHeight { Content, Fill }` (non-exhaustive) and `max_height:

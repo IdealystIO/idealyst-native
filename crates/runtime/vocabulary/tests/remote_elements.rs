@@ -653,10 +653,12 @@ mod structural {
         /// `(key, label)`: a label can change under a surviving key.
         items: Signal<Vec<(u64, String)>>,
         dismissed: Signal<u32>,
+        /// The list's end inset: a reactive value that crosses as a getter.
+        inset: Signal<f32>,
     }
 
     fn app(i: &In) -> Element {
-        let (shown, items, dismissed) = (i.shown, i.items, i.dismissed);
+        let (shown, items, dismissed, inset) = (i.shown, i.items, i.dismissed, i.inset);
         component_scope(move || {
             view()
                 .children(runtime_vocabulary::glue::__static_repeat(3, |i| text().content(format!("rep {i}")).build()))
@@ -681,7 +683,9 @@ mod structural {
                     .item_diff(ItemDiff {
                         capture: Rc::new(move |i| items.get().get(i).map(|v| Box::new(v.1.clone()) as Box<dyn std::any::Any>)),
                         differs: Rc::new(move |snap, i| snap.downcast_ref::<String>() != items.get().get(i).map(|v| &v.1)),
-                    }),
+                    })
+                    .content_inset_start(12.0)
+                    .content_inset_end(inset),
                 )
                 .child(virtual_grid(
                     || 2,
@@ -709,6 +713,7 @@ mod structural {
             shown: signal(true),
             items: signal(vec![(1, "a".into()), (2, "b".into()), (3, "c".into())]),
             dismissed: signal(0),
+            inset: signal(48.0),
         });
         let tree = h.world.enter(|| app(&i));
         let tree = if remote { cross(tree) } else { tree };
@@ -736,6 +741,11 @@ mod structural {
         steps.push(h.take_log());
 
         i.shown.set(false);
+        h.flush();
+        steps.push(h.take_log());
+
+        // The end inset changes: both logs carry the new `ContentInset`.
+        i.inset.set(68.0);
         h.flush();
         steps.push(h.take_log());
 

@@ -672,6 +672,8 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
             on_start_reached,
             start_reached_threshold,
             on_at_end,
+            content_inset_start,
+            content_inset_end,
         } => {
             use runtime_shared::primitives::virtualizer::{ItemDiff, ItemSize};
             let (test_id, style, a11y, fill) = self::common(conn, common);
@@ -715,8 +717,8 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                     on_end_reached: on_end_reached.map(|id| fire(conn, id)),
                     end_reached_threshold,
                     safe_area: safe_area.map(SafeAreaSides),
-                    content_inset_start: None,
-                    content_inset_end: None,
+                    content_inset_start: content_inset_start.map(|v| value(conn, v)),
+                    content_inset_end: content_inset_end.map(|v| value(conn, v)),
                     anchor: runtime_shared::primitives::virtualizer_anchor::VirtualizerAnchor {
                         anchor,
                         on_start_reached: on_start_reached.map(|id| fire(conn, id)),
