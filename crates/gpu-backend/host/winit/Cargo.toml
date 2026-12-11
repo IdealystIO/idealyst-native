@@ -1,6 +1,6 @@
 [package]
 name = "host-winit"
-version = "17.1.0"
+version = "17.2.0"
 edition.workspace = true
 license.workspace = true
 
@@ -99,6 +99,12 @@ objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
 [dev-dependencies]
 # `examples/idle_frames.rs` builds its scene with the vocabulary builders.
 runtime-vocabulary = { workspace = true }
+
+# `examples/notify_probe.rs` posts through the notifications SDK under this
+# host (run bundled by `scripts/probe-gpu-notifications.sh`).
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+notifications = { workspace = true }
+permissions = { workspace = true }
 
 # `examples/text_editing.rs` starts the Robot bridge.
 [[example]]

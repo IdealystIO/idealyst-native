@@ -1636,7 +1636,7 @@ dependencies = [
 
 [[package]]
 name = "backend-web"
-version = "16.1.0"
+version = "16.2.0"
 dependencies = [
  "css",
  "dev-client",
@@ -1663,7 +1663,7 @@ dependencies = [
 
 [[package]]
 name = "backend-windows"
-version = "14.0.1"
+version = "14.1.0"
 dependencies = [
  "backend-image-source",
  "image-webp",
@@ -6018,7 +6018,7 @@ dependencies = [
 
 [[package]]
 name = "host-web"
-version = "17.0.0"
+version = "17.1.0"
 dependencies = [
  "backend-web",
  "js-sys",
@@ -6092,15 +6092,17 @@ dependencies = [
 
 [[package]]
 name = "host-winit"
-version = "17.1.0"
+version = "17.2.0"
 dependencies = [
  "clipboard",
  "host-wgpu-accesskit",
  "log",
+ "notifications",
  "objc2 0.5.2",
  "objc2-app-kit 0.2.2",
  "objc2-foundation 0.2.2",
  "objc2-quartz-core 0.3.2",
+ "permissions",
  "pollster 0.4.0",
  "raw-window-handle",
  "render-api",
@@ -10796,7 +10798,7 @@ dependencies = [
 
 [[package]]
 name = "render-api"
-version = "11.1.0"
+version = "11.2.0"
 dependencies = [
  "runtime-shared",
  "runtime-tls",
@@ -10816,7 +10818,7 @@ dependencies = [
 
 [[package]]
 name = "render-wgpu"
-version = "17.2.0"
+version = "17.3.0"
 dependencies = [
  "backend-image-source",
  "bytemuck",
@@ -11243,7 +11245,7 @@ dependencies = [
 
 [[package]]
 name = "runtime-shared"
-version = "9.2.0"
+version = "9.3.0"
 dependencies = [
  "base64",
  "bitflags 2.11.1",
@@ -11279,7 +11281,7 @@ version = "0.1.1"
 
 [[package]]
 name = "runtime-vocabulary"
-version = "14.1.0"
+version = "14.2.0"
 dependencies = [
  "dev-hot",
  "host-mock",
@@ -16547,7 +16549,7 @@ dependencies = [
 
 [[package]]
 name = "zoom"
-version = "13.0.0"
+version = "13.1.0"
 dependencies = [
  "runtime-core",
  "runtime-shared",
