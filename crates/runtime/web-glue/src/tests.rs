@@ -429,3 +429,29 @@ fn glue_realloc_grows_and_shrinks_a_buffer_string_can_adopt() {
         assert_eq!(s, "abé");
     }
 }
+
+// ---- import! keys -----------------------------------------------------------
+
+/// rich-text 7's `js_rte_mount` takes 15 scalars. Stringified as one token
+/// stream its signature wrapped onto a second line, and the build pass read
+/// the wrapped tail as a glue flag ("unknown flag \"u32)\"", #2917). The key
+/// [`import!`](crate::import) names its import with must stay on one line.
+#[test]
+fn regression_import_key_for_15_args_has_no_line_break() {
+    const KEY: &str = crate::__import_key!(js_rte_mount(
+        u32, u32, u32, u32, u32, u32, u32, u32, u32, usize, usize, usize, usize, u32, u32
+    ));
+    assert_eq!(
+        KEY,
+        "web_glue::tests::js_rte_mount(u32, u32, u32, u32, u32, u32, u32, u32, u32, usize, usize, usize, usize, u32, u32)"
+    );
+
+    const WITH_RET: &str = crate::__import_key!(wide(
+        u32, u32, u32, u32, u32, u32, u32, u32, u32, usize, usize, usize, usize, u32, u32, f64, f64, f64, f64, f64
+    ) -> u32);
+    assert!(!WITH_RET.contains('\n'), "{WITH_RET:?}");
+    assert!(WITH_RET.ends_with(", f64) -> u32"), "{WITH_RET:?}");
+
+    assert_eq!(crate::__import_key!(none()), "web_glue::tests::none()");
+    assert_eq!(crate::__import_key!(none() -> f64), "web_glue::tests::none() -> f64");
+}

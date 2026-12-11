@@ -5153,6 +5153,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   they were set, a timer cancelled earlier in the same drain doesn't run, and one set during a
   drain waits for the next wake, so a self-renewing 0 ms timer can't hold the main thread.
 
+- **A web build with rich-text 7 extracts its glue again** (`wasm-carve` and `idealyst-cli`
+  patch, `web-glue` patch; #2917). `web_glue::import!` named each import
+  `<key>\n<flags>\n<js>`, with the key stringified in one piece, and rustc wraps a long token
+  stream at about 80 columns: rich-text 7's 15-argument `js_rte_mount` got a line break inside its
+  key, and every web build that rendered rich text failed with `unknown flag "u32)"`. The build
+  pass (and the page's hot-patch `compileImport`) now reads a key until its parentheses balance,
+  across a wrapped `->`, so apps on rich-text 7 + web-glue 2.9 build with only a CLI update.
+  `import!` now builds the key one `stringify!` per type, so it stays on one line.
+
 - **`scroll_to_index` aligns the row to the leading edge on Android** (`backend-android-mobile`
   patch; #2902). It used `scrollToPosition`, which only brings a row into view, so a row below
   the viewport landed at the bottom edge where web, iOS and macOS put it at the top. It now

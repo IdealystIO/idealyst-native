@@ -130,7 +130,7 @@ fn snippet_entries(glue: &Glue, prefix: &str, sep: &str, suffix: &str, layout: J
     for imp in &glue.imports {
         let body = match layout {
             JsLayout::Readable => {
-                let _ = writeln!(js, "// {}", imp.key.replace('\n', " "));
+                let _ = writeln!(js, "// {}", imp.key);
                 if imp.catch {
                     format!("G.catching((\n{}\n))", imp.js.trim())
                 } else {
@@ -364,10 +364,25 @@ globalThis.__idealystGlue = {
   get: (h) => G.get(h),
   // Hot patch: a patch module's glue import, compiled from the JS its
   // import name carries (`<key>\n<flags>\n<js>`). Dev only — the page's
-  // hot-patch loader is the one caller.
+  // hot-patch loader is the one caller. The key may wrap onto more lines
+  // (web-glue <= 2.9 stringified a long signature in one piece); it ends
+  // where `wasm_carve::glue::parse_import_name` ends it: at the first line
+  // break with its parentheses balanced that splits no `->`.
   compileImport(name) {
-    const a = name.indexOf("\n");
-    const b = name.indexOf("\n", a + 1);
+    let a = -1;
+    for (let i = 0, depth = 0, line = 0; i < name.length; i++) {
+      const c = name[i];
+      if (c === "(") depth++;
+      else if (c === ")") depth--;
+      else if (c === "\n") {
+        let j = i + 1;
+        while (name[j] === " " || name[j] === "\t") j++;
+        const cont = name.slice(line, i).trimEnd().endsWith("->") || name.startsWith("->", j);
+        if (depth <= 0 && !cont) { a = i; break; }
+        line = i + 1;
+      }
+    }
+    const b = a < 0 ? -1 : name.indexOf("\n", a + 1);
     if (a < 0 || b < 0) throw new Error(`web-glue: malformed glue import ${JSON.stringify(name)}`);
     const flags = name.slice(a + 1, b).split(",").filter((f) => f !== "");
     for (const f of flags) if (f !== "catch") throw new Error(`web-glue: unknown glue flag ${f}`);
@@ -601,4 +616,42 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The page's `compileImport` (hot patches) parses a wrapped key the way
+    /// `parse_import_name` does: rich-text 7's 15-argument import, as
+    /// web-glue 2.9 named it, used to throw "unknown glue flag u32)" (#2917).
+    #[test]
+    fn regression_compile_import_reads_a_wrapped_key() {
+        let Ok(out) = std::process::Command::new("node").arg("--version").output() else { return };
+        if !out.status.success() {
+            return;
+        }
+        const ARGS: &str = "(u32, u32, u32, u32, u32, u32, u32, u32, u32, usize, usize, usize, usize, u32,\nu32)";
+        let cases = [
+            (format!("m::f{ARGS}\n\n(a, b) => {{\n  return a + b;\n}}"), "3"),
+            (format!("m::f{ARGS}\ncatch\n(a, b) => a * b"), "caught:2"),
+            (format!("m::f{ARGS}\n-> u32\n\n(a, b) => a - b"), "-1"),
+            (format!("m::f{ARGS} ->\nu32\ncatch\n(a, b) => a"), "caught:1"),
+            ("m::g(u32) -> u32\n\n(a) => a + 10".to_string(), "11"),
+        ];
+        let calls: String = cases
+            .iter()
+            .map(|(name, _)| format!("out.push(String(__idealystGlue.compileImport({})(1, 2)));\n", json_string(name)))
+            .collect();
+        let want: Vec<&str> = cases.iter().map(|(_, w)| *w).collect();
+        for layout in [JsLayout::Readable, JsLayout::Minified] {
+            let mut glue = glue();
+            glue.modules.clear();
+            let probe = format!(
+                "const G = {{ catching: (f) => (...a) => 'caught:' + f(...a) }};\n{}\nconst out = [];\n{calls}\
+                 let bad = 'no throw';\n\
+                 try {{ __idealystGlue.compileImport('k\\nwat\\nx'); }} catch (e) {{ bad = e.message; }}\n\
+                 out.push(bad);\nconsole.log(out.join('|'));",
+                global_js(&glue, layout)
+            );
+            let out = std::process::Command::new("node").args(["-e", &probe]).output().unwrap();
+            assert!(out.status.success(), "{layout:?}: {}", String::from_utf8_lossy(&out.stderr));
+            let got = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            assert_eq!(got, format!("{}|web-glue: unknown glue flag wat", want.join("|")), "{layout:?}");
+        }
+    }
 }

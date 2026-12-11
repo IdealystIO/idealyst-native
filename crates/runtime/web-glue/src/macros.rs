@@ -39,7 +39,9 @@
 /// The key is `module_path::name(arg types) -> ret`. It makes the name
 /// unique per declaration: LLD merges same-named imports, and two
 /// declarations with the same JS but different Rust signatures would
-/// otherwise collide into one import with a mismatched type.
+/// otherwise collide into one import with a mismatched type. It is built
+/// by [`__import_key!`](crate::__import_key), one `stringify!` per type,
+/// so it never holds a line break.
 #[macro_export]
 macro_rules! import {
     () => {};
@@ -58,8 +60,7 @@ macro_rules! import {
                 #[link(wasm_import_module = "./__idealyst_glue.js")]
                 unsafe extern "C" {
                     #[link_name = concat!(
-                        module_path!(), "::", stringify!($name),
-                        stringify!(( $($ty),* ) $(-> $ret)?),
+                        $crate::__import_key!($name ( $($ty),* ) $(-> $ret)?),
                         "\ncatch\n", $js
                     )]
                     fn __glue( $($arg : $ty),* ) $(-> $ret)?;
@@ -92,8 +93,7 @@ macro_rules! import {
                 #[link(wasm_import_module = "./__idealyst_glue.js")]
                 unsafe extern "C" {
                     #[link_name = concat!(
-                        module_path!(), "::", stringify!($name),
-                        stringify!(( $($ty),* ) $(-> $ret)?),
+                        $crate::__import_key!($name ( $($ty),* ) $(-> $ret)?),
                         "\n\n", $js
                     )]
                     fn __glue( $($arg : $ty),* ) $(-> $ret)?;
@@ -107,6 +107,28 @@ macro_rules! import {
             }
         }
         $crate::import! { $($rest)* }
+    };
+}
+
+/// An [`import!`] key: `module_path::name(T1, T2) -> R`, on one line.
+///
+/// Not `stringify!(( $($ty),* ) -> $ret)`: rustc's pretty printer wraps a
+/// stringified token stream at about 80 columns, so a long parameter list
+/// (15 scalars) put a `\n` inside the key, and the build pass, which reads
+/// the import name as `<key>\n<flags>\n<js>`, took the wrapped tail for a
+/// flag. One `stringify!` per type is far too short to wrap.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __import_key {
+    ($name:ident ( ) $(-> $ret:ty)?) => {
+        concat!(module_path!(), "::", stringify!($name), "()" $(, " -> ", stringify!($ret))?)
+    };
+    ($name:ident ( $first:ty $(, $ty:ty)* ) $(-> $ret:ty)?) => {
+        concat!(
+            module_path!(), "::", stringify!($name),
+            "(", stringify!($first) $(, ", ", stringify!($ty))*, ")"
+            $(, " -> ", stringify!($ret))?
+        )
     };
 }
 

@@ -4,9 +4,10 @@
 //! linked wasm, in two carriers:
 //!
 //! * **Import names.** Every import from [`IMPORT_MODULE`] is named
-//!   `<key>\n<flags>\n<js>`: a unique key (`module_path::fn(types) -> ret`),
-//!   comma-separated flags (only `catch` today), and a JS expression that
-//!   evaluates to the import's function.
+//!   `<key>\n<flags>\n<js>`: a unique key (`module_path::fn(types) -> ret`,
+//!   which web-glue up to 2.9 could wrap across lines — see
+//!   [`parse_import_name`]), comma-separated flags (only `catch` today), and
+//!   a JS expression that evaluates to the import's function.
 //! * **The [`SECTION`] custom section.** A concatenation — in LLD's link
 //!   order, which is arbitrary — of self-delimiting records (see
 //!   `web_glue::record`): the JS runtime (`kind 0`, exactly one) and any
@@ -139,10 +140,21 @@ pub fn is_wasm_bindgen_import_module(module: &str) -> bool {
 }
 
 /// Parse `<key>\n<flags>\n<js>`.
+///
+/// The key may span lines. web-glue up to 2.9 built it with one
+/// `stringify!` over the whole signature, and rustc's pretty printer wraps
+/// a token stream at about 80 columns, so a long parameter list (rich-text
+/// 7's 15-argument `js_rte_mount`) arrives as `…(u32, …,\nu32)`. So the key
+/// runs until its parentheses balance, and on across any line break that
+/// splits a return type (a line ending in `->`, or one starting with it).
+/// The flags line never starts with `->`, and the JS — which may hold
+/// newlines of its own — starts only after the flags line, so the name
+/// can't be split from its end.
 pub fn parse_import_name(name: &str) -> Result<(String, bool, String)> {
-    let (key, rest) = name
-        .split_once('\n')
+    let key_end = key_len(name)
         .ok_or_else(|| anyhow!("glue import {name:?} has no key line — not declared with web_glue::import!"))?;
+    let key = name[..key_end].split('\n').map(str::trim).collect::<Vec<_>>().join(" ");
+    let rest = &name[key_end + 1..];
     let (flags, js) = rest
         .split_once('\n')
         .ok_or_else(|| anyhow!("glue import `{key}` has no flags line"))?;
@@ -154,7 +166,30 @@ pub fn parse_import_name(name: &str) -> Result<(String, bool, String)> {
         }
     }
     ensure!(!js.trim().is_empty(), "glue import `{key}` has an empty JS snippet");
-    Ok((key.to_string(), catch, js.to_string()))
+    Ok((key, catch, js.to_string()))
+}
+
+/// The byte offset of the `\n` that ends an import name's key, or `None`
+/// when the name has no line break at all.
+fn key_len(name: &str) -> Option<usize> {
+    let mut depth = 0i32;
+    let mut line_start = 0;
+    for (i, c) in name.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            '\n' => {
+                let line = name[line_start..i].trim_end();
+                let next_continues = name[i + 1..].trim_start_matches([' ', '\t']).starts_with("->");
+                if depth <= 0 && !line.ends_with("->") && !next_continues {
+                    return Some(i);
+                }
+                line_start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// Split concatenated glue-section bytes into records.
@@ -403,6 +438,56 @@ mod tests {
     fn an_import_not_declared_with_the_macro_is_named_in_the_error() {
         assert!(parse_import_name("bare").unwrap_err().to_string().contains("\"bare\""));
         assert!(parse_import_name("k\nwat\nx").unwrap_err().to_string().contains("unknown flag"));
+    }
+
+    /// rich-text 7's `js_rte_mount`, as web-glue 2.9 named it: rustc wrapped
+    /// the stringified 15-argument signature before its last `u32`, and the
+    /// parser read that `u32)` as a flag (#2917).
+    #[test]
+    fn regression_wrapped_15_arg_key_is_not_read_as_flags() {
+        const ARGS: &str = "(u32, u32, u32, u32, u32, u32, u32, u32, u32, usize, usize, usize, usize, u32,\nu32)";
+        let js = "(a, b) => {\n  const x = (a);\n  return b;\n}";
+        let flat = |k: &str| k.replace(",\n", ", ");
+
+        // Plain, no return type.
+        let name = format!("rich_text::web::js_rte_mount{ARGS}\n\n{js}");
+        let (key, catch, got) = parse_import_name(&name).unwrap();
+        assert_eq!(key, flat(&format!("rich_text::web::js_rte_mount{ARGS}")));
+        assert!(!catch);
+        assert_eq!(got, js, "the snippet's own newlines are kept");
+
+        // With `catch`.
+        let name = format!("m::f{ARGS}\ncatch\n{js}");
+        let (key, catch, got) = parse_import_name(&name).unwrap();
+        assert_eq!(key, flat(&format!("m::f{ARGS}")));
+        assert!(catch);
+        assert_eq!(got, js);
+
+        // With a return type, on the closing line, wrapped before the
+        // arrow, and wrapped after it.
+        for (ret, want) in [(" -> u32", " -> u32"), ("\n-> u32", " -> u32"), (" ->\nu32", " -> u32")] {
+            let name = format!("m::f{ARGS}{ret}\ncatch\n{js}");
+            let (key, catch, got) = parse_import_name(&name).unwrap_or_else(|e| panic!("{ret:?}: {e:#}"));
+            assert_eq!(key, flat(&format!("m::f{ARGS}{want}")), "{ret:?}");
+            assert!(catch, "{ret:?}");
+            assert_eq!(got, js, "{ret:?}");
+        }
+
+        // A tuple return that wraps inside its own parentheses.
+        let name = format!("m::f{ARGS} -> (u32,\nu32)\n\n{js}");
+        let (key, _, got) = parse_import_name(&name).unwrap();
+        assert!(key.ends_with("-> (u32, u32)"), "{key}");
+        assert_eq!(got, js);
+    }
+
+    /// web-glue's own key format (one `stringify!` per type, never wrapped)
+    /// parses the same way.
+    #[test]
+    fn single_line_keys_still_parse() {
+        let (key, catch, js) = parse_import_name("m::f(u32, usize) -> u32\n\n(a, b) => a").unwrap();
+        assert_eq!((key.as_str(), catch, js.as_str()), ("m::f(u32, usize) -> u32", false, "(a, b) => a"));
+        let (key, catch, _) = parse_import_name("m::g()\ncatch\n() => 1").unwrap();
+        assert_eq!((key.as_str(), catch), ("m::g()", true));
     }
 
     /// The build's own-vs-hybrid decision. A web-glue-only module carries
