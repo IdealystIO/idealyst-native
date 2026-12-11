@@ -95,6 +95,7 @@ pub mod drop_deferral;
 pub mod logger;
 mod page_meta;
 mod pending_focus;
+mod scroll_keep;
 mod phase_timer;
 mod primitives;
 #[cfg(feature = "async-driver")]

@@ -2516,6 +2516,86 @@ mod tests {
         stop();
     }
 
+    /// #2933: a kept swap screen holding its OWN `scroll_view` (inside the
+    /// screen, not around the outlet). The navigator detaches the kept
+    /// screen when another is selected, and a browser drops the scroll
+    /// position of every element that leaves the document, so the screen
+    /// came back at the top on web while native kept it. Both ways back
+    /// (browser Back and selecting the screen again) must land where the
+    /// user left it.
+    #[wasm_bindgen_test]
+    fn regression_kept_swap_screen_keeps_its_own_scroll_view_offset() {
+        use runtime_shared::{Length, StyleRules, Tokenized};
+
+        fn scrolling(label: &'static str) -> runtime_scene::Element {
+            runtime_vocabulary::builders::scroll_view()
+                .style(StyleRules {
+                    height: Some(Tokenized::Literal(Length::Px(40.0))),
+                    ..Default::default()
+                })
+                .child(
+                    runtime_vocabulary::view()
+                        .style(StyleRules {
+                            height: Some(Tokenized::Literal(Length::Px(600.0))),
+                            flex_shrink: Some(Tokenized::Literal(0.0)),
+                            ..Default::default()
+                        })
+                        .child(runtime_vocabulary::text().content(label))
+                        .build(),
+                )
+                .build()
+        }
+
+        let (mount, sim) = setup_sim("/");
+        let handle: Rc<RefCell<Option<NavHandle>>> = Rc::new(RefCell::new(None));
+        let fill = handle.clone();
+        start(move || {
+            runtime_vocabulary::builders::swap_navigator(&ROOT)
+                .screen(ROOT, |_| scrolling("KEPT-ROOT"))
+                .screen(DETAIL, |_| scrolling("KEPT-DETAIL"))
+                .mount_policy(runtime_vocabulary::prims::MountPolicy::LazyPersistent)
+                .layout(|| navigator_outlet().build())
+                .on_handle({
+                    let fill = fill.clone();
+                    move |h| *fill.borrow_mut() = Some(h)
+                })
+                .build()
+        });
+        let nav = { let h = handle.borrow_mut().take(); h.expect("handle") };
+        // The screen's own scroller: the only scroll view in the page.
+        let scroller = || {
+            mount
+                .query_selector(&format!("[{}]", crate::scroll_keep::SCROLLER_ATTR))
+                .unwrap()
+                .expect("the shown screen's scroll view")
+        };
+        assert!(text_of(&mount).contains("KEPT-ROOT"));
+        let root_scroller = scroller();
+        assert!(root_scroller.scroll_height() > root_scroller.client_height(), "the screen's content overflows its scroller");
+        root_scroller.set_scroll_top(120);
+        assert_eq!(root_scroller.scroll_top(), 120, "browser accepted the scroll");
+
+        nav.select(&DETAIL, ());
+        crate::newcore::flush_sync();
+        assert!(text_of(&mount).contains("KEPT-DETAIL"));
+        assert!(!root_scroller.is_connected(), "the kept screen is out of the document while hidden");
+        assert_eq!(scroller().scroll_top(), 0, "the other screen starts at its top");
+
+        browser_back(&sim);
+        assert!(text_of(&mount).contains("KEPT-ROOT"));
+        assert!(root_scroller.is_connected(), "Back shows the SAME kept screen");
+        assert_eq!(root_scroller.scroll_top(), 120, "Back lands where the kept screen's scroller was left");
+
+        nav.select(&DETAIL, ());
+        crate::newcore::flush_sync();
+        nav.select(&ROOT, ());
+        crate::newcore::flush_sync();
+        assert!(root_scroller.is_connected());
+        assert_eq!(root_scroller.scroll_top(), 120, "selecting the kept screen again lands where it was left");
+        stop();
+        assert_eq!(crate::scroll_keep::recorded_len(), 0, "a torn-down screen leaves no recorded scroller behind");
+    }
+
     /// The outlet element: the mount's nav root's first element child
     /// (the layout here is a bare `navigator_outlet`).
     fn outlet_element(mount: &web_glue::dom::Element) -> web_glue::dom::Element {

@@ -118,6 +118,11 @@
 //! when the scroller has the new screen's content size. A stack with a
 //! native presenter leaves scroll alone (each screen has its own view), as
 //! does a navigator built with `scroll_restoration(false)`.
+//!
+//! A scroller INSIDE a kept screen is the backend's: the screen's node is
+//! detached and re-inserted, and every backend keeps a detached scroll
+//! view's offset (native views do by themselves; backend-web records it
+//! before the detach, since a browser drops it, see its `scroll_keep`).
 
 use std::any::Any;
 use std::cell::RefCell;

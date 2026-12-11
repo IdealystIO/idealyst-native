@@ -817,7 +817,11 @@ impl Host for WebBackend {
 
     fn insert(&mut self, parent: &mut Self::Node, child: Self::Node) {
         let _t = crate::phase_timer::PhaseTimer::start("nc_insert");
+        // An insert of a node already in the document moves it, which
+        // drops its scrollers' offsets (`scroll_keep`).
+        crate::scroll_keep::before_detach(&child);
         WebBackend::insert_impl(self, parent, child);
+        crate::scroll_keep::after_attach();
         // A field whose `focus()` arrived before it was in the document
         // focuses once this attach lands (`pending_focus`).
         crate::pending_focus::node_attached();
@@ -825,12 +829,18 @@ impl Host for WebBackend {
 
     fn insert_many(&mut self, parent: &mut Self::Node, children: Vec<Self::Node>) {
         let _t = crate::phase_timer::PhaseTimer::start("nc_insert_many");
+        for child in &children {
+            crate::scroll_keep::before_detach(child);
+        }
         WebBackend::insert_many_impl(self, parent, children);
+        crate::scroll_keep::after_attach();
         crate::pending_focus::node_attached();
     }
 
     fn insert_at(&mut self, parent: &mut Self::Node, child: Self::Node, index: usize) {
+        crate::scroll_keep::before_detach(&child);
         WebBackend::insert_at_impl(self, parent, child, index);
+        crate::scroll_keep::after_attach();
         crate::pending_focus::node_attached();
     }
 
@@ -849,15 +859,18 @@ impl Host for WebBackend {
     fn release_subtree(&mut self, node: &Self::Node) {
         crate::drop_deferral::drop_released(web_glue::release_owned(node.as_ref()));
         self.release_tracked_listeners_under(node);
+        crate::scroll_keep::released(node);
     }
 
     fn remove_child(&mut self, parent: &Self::Node, child: &Self::Node) {
         let _t = crate::phase_timer::PhaseTimer::start("nc_remove_child");
+        crate::scroll_keep::before_detach(child);
         WebBackend::remove_child_impl(self, parent, child)
     }
 
     fn clear_children(&mut self, node: &Self::Node) {
         let _t = crate::phase_timer::PhaseTimer::start("nc_clear_children");
+        crate::scroll_keep::before_detach_children(node);
         WebBackend::clear_children_impl(self, node)
     }
 

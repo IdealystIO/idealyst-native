@@ -5229,6 +5229,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **Web: a scroll view keeps its offset while its screen is hidden** (`backend-web` patch; #2933).
+  A browser drops an element's scroll position when it leaves the document, and a swap navigator
+  detaches a kept screen while another is shown, so a `scroll_view` inside a kept screen came back
+  at the top on web (through Back and through selecting the screen again) while native kept it. A
+  keyed row moved with `insertBefore` lost its scrollers' offsets the same way. The backend now
+  records the offset of each scroller (`scroll_view`, `flat_list`, virtual grid) in a subtree
+  that leaves the document and writes it back when the subtree returns.
+
 - **GPU: a text area grows on the keystroke that wraps** (`render-wgpu` patch; #3004). Typing into
   a wrapping text area, the caret dropped onto the second line a couple of characters before the
   field grew, and until then the second line drew clipped below the field. The area's measure laid

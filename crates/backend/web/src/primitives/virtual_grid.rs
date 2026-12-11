@@ -111,6 +111,7 @@ pub(crate) fn create(
     let grid_id = b.next_virtual_grid_id;
     b.next_virtual_grid_id += 1;
     let _ = container.set_attribute("data-virtual-grid-id", &grid_id.to_string());
+    crate::scroll_keep::mark(&container);
     let container_node: Node = container.clone().unchecked_into();
 
     let sizing = Rc::new(Sizing {

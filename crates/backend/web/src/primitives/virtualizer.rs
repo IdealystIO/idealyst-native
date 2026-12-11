@@ -69,6 +69,7 @@ pub(crate) fn create(
     let virt_id = b.next_virtualizer_id;
     b.next_virtualizer_id += 1;
     let _ = container.set_attribute("data-virtualizer-id", &virt_id.to_string());
+    crate::scroll_keep::mark(&container);
     // The scroll axis, for the handle's `is_at_end`, which reads plain
     // element properties so it keeps working after `release`.
     let _ = container.set_attribute(

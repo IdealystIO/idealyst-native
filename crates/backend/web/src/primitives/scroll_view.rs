@@ -39,6 +39,9 @@ pub(crate) fn create(
     // styling. The inline rules win over class rules for the overflow
     // properties; the class still governs flex direction etc.
     let _ = div.set_attribute("style", overflow_declaration(axis));
+    // Its offset survives a detach (a kept screen hidden, a keyed row
+    // moved), as a native scroll view's does.
+    crate::scroll_keep::mark(&div);
     // Size the content of an X-scrolling scroller to what it holds
     // (`css::HSCROLL_CONTENT_RESET`). Set on an adopted SSR node too: the
     // SSR backend stamps it, and setting it again is a no-op.
