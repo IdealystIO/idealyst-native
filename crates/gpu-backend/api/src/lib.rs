@@ -54,7 +54,8 @@ pub mod native_view;
 pub mod profile;
 
 pub use input::{
-    Key, KeyEvent, KeyModifiers, PointerButton, PointerEvent, PointerId, ScrollEvent, ScrollPhase,
+    GestureEvent, GestureKind, Key, KeyEvent, KeyModifiers, PointerButton, PointerEvent, PointerId,
+    ScrollEvent, ScrollPhase,
 };
 pub use clipboard::Clipboard;
 pub use profile::DeviceProfile;
@@ -167,4 +168,10 @@ pub trait EventSink {
     /// nothing is hovered. A shell whose platform reports the cursor
     /// leaving calls this; touch-only shells never do.
     fn pointer_left(&mut self) {}
+
+    /// A trackpad pinch or rotation ([`GestureEvent`]). A shell whose
+    /// platform reports these (winit on macOS) calls this; the render
+    /// side delivers it to the views' `on_wheel` as a zoom / rotate.
+    #[allow(unused_variables)]
+    fn gesture(&mut self, ev: GestureEvent) {}
 }

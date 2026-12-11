@@ -11,7 +11,7 @@ use std::rc::{Rc, Weak};
 
 use runtime_layout::LayoutNode;
 use runtime_shared::accessibility::{AccessibilityProps, Role};
-use runtime_shared::{StateBits, StyleRules, TouchHandler};
+use runtime_shared::{StateBits, StyleRules, TouchHandler, WheelHandler};
 
 use crate::style_convert::RenderStyle;
 use crate::text_edit::EditState;
@@ -757,6 +757,11 @@ pub struct NodeData {
     /// `touch_handler` is `Some` and invoking them deepest-first
     /// until one returns `consumed: true`.
     pub touch_handler: Option<TouchHandler>,
+    /// Author `on_wheel`, installed by `InputOps::install_wheel_handler`.
+    /// The host hands every wheel, ctrl+wheel zoom and trackpad
+    /// pinch / rotation under the pointer to the handlers on the path,
+    /// deepest first, until one consumes it (`Host::deliver_wheel`).
+    pub wheel_handler: Option<WheelHandler>,
     /// Author `on_hover`: `true` when the mouse enters this node or a
     /// descendant, `false` when it leaves. Driven by the host's hover
     /// tracking (`Host::refresh_hover`).
@@ -888,6 +893,7 @@ pub fn new_node(kind: NodeKind, layout: LayoutNode) -> WgpuNode {
         state_setter: None,
         disabled: false,
         touch_handler: None,
+        wheel_handler: None,
         hover_handler: None,
         animated: None,
         keyboard_lift: 0.0,

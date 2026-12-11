@@ -8,7 +8,7 @@
 //! `ctrlKey`:
 //! - **`ctrlKey == true`** — a trackpad pinch (the browser synthesizes a
 //!   ctrl+wheel) or ctrl+scroll. This is a *zoom* intent. We map `deltaY`
-//!   through [`ZOOM_PER_WHEEL_UNIT`] into a normalized incremental
+//!   through [`runtime_shared::wheel::zoom_scale_from_wheel`] into a normalized incremental
 //!   [`WheelEvent::scale`], chosen so a trackpad pinch feels like macOS's
 //!   native `magnify:`.
 //! - **`ctrlKey == false`** — a plain scroll (two-finger trackpad or mouse
@@ -21,25 +21,6 @@ use runtime_shared::{TouchPoint, WheelEvent as FwWheelEvent, WheelHandler, Wheel
 use web_glue::JsCast;
 use web_glue::dom::WheelEvent as GlueWheelEvent;
 use web_glue::dom::{Element, Node};
-
-/// Maps one unit of `WheelEvent.deltaY` (under `ctrlKey`) to a fraction of
-/// zoom. `scale = exp(-deltaY * k)`: negative deltaY (pinch open / scroll up)
-/// zooms in, positive zooms out. The exponential form makes the gesture
-/// symmetric and frame-rate independent — composing N events multiplies to
-/// the same result as one event of the summed delta. `0.01` lands a typical
-/// trackpad-pinch `deltaY` (single-digit per frame) near macOS's per-event
-/// magnification magnitude.
-const ZOOM_PER_WHEEL_UNIT: f32 = 0.01;
-
-/// Per-event `deltaY` clamp (magnitude) for the zoom path. A trackpad pinch
-/// fires many `ctrlKey` wheel events with a small `deltaY` (single digits), so
-/// it stays well under this and is unaffected. A **mouse wheel with Ctrl held**
-/// fires ONE event per notch with a large `deltaY` (≈100–120px on Windows,
-/// often deltaMode=line elsewhere) — which through the exponential above would
-/// jump the zoom ~3× per notch. Clamping caps a single notch at
-/// `exp(12 * 0.01) ≈ 1.13` (a smooth ~13% step) while leaving the pinch gesture
-/// untouched, so zooming feels continuous on both input devices.
-const MAX_ZOOM_WHEEL_DELTA: f32 = 12.0;
 
 /// Install the `wheel` listener on `node`. The element owns the listener, so
 /// its closure is released with the element
@@ -56,16 +37,10 @@ pub(crate) fn install(node: &Node, handler: WheelHandler) {
         let local = local_position(&el_for_rect, &ev);
         let zoom = ev.ctrl_key();
         let (kind, delta_x, delta_y, scale) = if zoom {
-            // Pinch / ctrl+scroll → zoom. deltaY drives the factor; deltaX is
-            // not meaningful for zoom. Clamp the per-event magnitude so a large
-            // mouse-wheel notch (vs. a fine trackpad pinch) steps smoothly
-            // instead of jumping several multiples per notch.
-            let dy = runtime_shared::num::clamp_f32(
-                ev.delta_y() as f32,
-                -MAX_ZOOM_WHEEL_DELTA,
-                MAX_ZOOM_WHEEL_DELTA,
-            );
-            let s = (-dy * ZOOM_PER_WHEEL_UNIT).exp();
+            // Pinch / ctrl+scroll → zoom. deltaY drives the factor (clamped
+            // per event so a mouse notch steps smoothly); deltaX is not
+            // meaningful for zoom.
+            let s = runtime_shared::wheel::zoom_scale_from_wheel(ev.delta_y() as f32);
             (WheelKind::Zoom, 0.0, 0.0, s)
         } else {
             (

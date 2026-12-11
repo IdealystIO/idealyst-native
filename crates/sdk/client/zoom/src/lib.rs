@@ -9,7 +9,8 @@
 //!   touch stream, so it works on every backend (iOS, Android, web-touch,
 //!   macOS-touch) with no per-platform code.
 //! - **Trackpad pinch + scroll-wheel** — desktop. Rides the framework's wheel
-//!   channel (web `wheel`+`ctrlKey`, macOS `magnify:`), which each backend
+//!   channel (web `wheel`+`ctrlKey`, macOS `magnify:`, Windows Ctrl+wheel, the
+//!   GPU host's trackpad pinch and ctrl+wheel), which each backend
 //!   normalizes into a uniform incremental [`WheelEvent::scale`](runtime_core::WheelEvent).
 //!
 //! You install the pinch side with `view(..).on_touch(zoom.pinch_handler())`

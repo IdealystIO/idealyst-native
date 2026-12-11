@@ -1896,6 +1896,22 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`on_wheel` on the GPU host, with trackpad pinch and ctrl+wheel as zoom** (`render-api`,
+  `render-wgpu`, `host-winit`, `host-web`, `runtime-shared` minor; `backend-web`, `backend-windows`,
+  `runtime-vocabulary`, `zoom` patch; #2968). The GPU engine never installed a view's `on_wheel`,
+  so the zoom SDK's `wheel_handler()` (and any wheel-driven canvas) heard nothing there, and a
+  macOS trackpad pinch was dropped. A view's `on_wheel` now gets every wheel under the pointer as
+  `WheelKind::Scroll`, deepest view first until one answers `consumed` (or `claim`), and a consumed
+  wheel no longer scrolls the scroll view under it, as web's `preventDefault` stops the page. A
+  trackpad pinch (winit `PinchGesture`) arrives as `WheelKind::Zoom` with `scale = 1 + delta`, and
+  a rotation (`RotationGesture`) as `WheelKind::Rotate` in radians, clockwise positive: the same
+  values the AppKit backend sends for `magnify:` / `rotateWithEvent:`. Ctrl+wheel is a
+  `WheelKind::Zoom` and never scrolls, as in a browser; the browser GPU host (`host-web`) sends a
+  browser's pinch, which reaches it as ctrl+wheel, the same way. `render-api` gains `GestureEvent`
+  / `GestureKind` and `EventSink::gesture` (no-op default). `runtime-shared` gains
+  `wheel::zoom_scale_from_wheel` with `ZOOM_PER_WHEEL_PX` / `MAX_ZOOM_WHEEL_PX`, the ctrl+wheel
+  conversion web and Windows now share with the GPU engine (values unchanged).
+
 - **Pasted images and files reach a text field's `on_paste`** (`runtime-shared`,
   `runtime-vocabulary`, `runtime-core`, `backend-web`, `web-glue`, `file-picker`, `idea-ui` minor;
   #2890). `text_input` and `text_area` (and idea-ui's `Field` and `Textarea`) take `on_paste`, which

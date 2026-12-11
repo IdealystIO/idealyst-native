@@ -883,6 +883,19 @@ impl caps::InputOps for WgpuBackend {
         WgpuBackend::install_touch_handler_impl(self, node, handler)
     }
 
+    fn install_wheel_handler(&mut self, node: &Self::Node, handler: runtime_shared::WheelHandler) {
+        // Dispatch-site glue (module docs): flush after author code.
+        let handler: runtime_shared::WheelHandler = {
+            let f = handler;
+            Rc::new(move |ev| {
+                let response = f(ev);
+                schedule_flush();
+                response
+            })
+        };
+        node.borrow_mut().wheel_handler = Some(handler);
+    }
+
     fn install_hover_handler(&mut self, node: &Self::Node, handler: runtime_shared::HoverHandler) {
         // Dispatch-site glue (module docs): flush after author code.
         let handler: runtime_shared::HoverHandler = {

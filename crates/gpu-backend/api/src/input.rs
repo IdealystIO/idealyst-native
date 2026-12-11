@@ -76,6 +76,30 @@ pub struct ScrollEvent {
     pub phase: ScrollPhase,
 }
 
+/// A trackpad pinch or two-finger rotation — the desktop zoom and
+/// rotate intents that are not scrolls (winit `PinchGesture` /
+/// `RotationGesture`, AppKit `magnify:` / `rotateWithEvent:`). The
+/// render side hands it to the `on_wheel` handlers under `position` as
+/// `WheelKind::Zoom` / `WheelKind::Rotate`; it never scrolls anything.
+/// `position` is in logical px, like [`ScrollEvent::position`].
+#[derive(Clone, Copy, Debug)]
+pub struct GestureEvent {
+    pub position: (f32, f32),
+    pub kind: GestureKind,
+}
+
+/// What a [`GestureEvent`] carries, already in the framework's
+/// `WheelEvent` units so every shell converts the same way.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum GestureKind {
+    /// Incremental zoom multiplier for this event: `1.0` = no change,
+    /// `> 1.0` = zoom in. A platform magnification `m` (macOS reports
+    /// the fraction to add) is `scale = 1.0 + m`.
+    Zoom { scale: f32 },
+    /// Incremental rotation in radians, positive = clockwise on screen.
+    Rotate { radians: f32 },
+}
+
 /// Where a scroll event sits in its trackpad gesture. The render side
 /// uses it to decide when a new gesture starts, so a scroll begun
 /// while the last one is still coasting goes to the scroll view under

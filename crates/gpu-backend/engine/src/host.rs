@@ -52,7 +52,10 @@ use crate::node::{
 use crate::painter::Painter;
 use crate::text::TextStore;
 use render_api::EventSink;
-use render_api::{Key, KeyEvent, PointerButton, PointerEvent, PointerId, ScrollEvent, ScrollPhase};
+use render_api::{
+    GestureEvent, GestureKind, Key, KeyEvent, PointerButton, PointerEvent, PointerId, ScrollEvent,
+    ScrollPhase,
+};
 use runtime_shared::pointer_input::{PointerOutcome, PointerPhase};
 
 use crate::app_pointer::{self, PointerControl};
@@ -2215,13 +2218,28 @@ impl Host {
         }
     }
 
-    /// The scrolling half of [`Self::scroll`]: the app's `Wheel`, then
-    /// the latched (or newly picked) scroll view.
+    /// The scrolling half of [`Self::scroll`]: the views' `on_wheel`,
+    /// the app's `Wheel`, then the latched (or newly picked) scroll view.
     fn scroll_to_target(&mut self, ev: &ScrollEvent, now: Instant) {
-        // App-level `Wheel` first; `PreventDefault` suppresses the
-        // engine's scrollview scrolling (the page-scroll default).
+        // Views' `on_wheel` first, as a browser's element listeners run
+        // before the window's. With Ctrl held the wheel is a zoom (a
+        // browser's trackpad pinch arrives this way too), converted as
+        // web and Windows convert it, and never scrolls: a browser
+        // zooms the page instead, and the engine has no page zoom.
+        let zoom = self.modifiers.ctrl;
+        let view_consumed = if zoom {
+            let scale = runtime_shared::wheel::zoom_scale_from_wheel(ev.delta.1);
+            self.deliver_wheel(ev.position, runtime_shared::WheelKind::Zoom, (0.0, 0.0), scale, 0.0)
+        } else {
+            self.deliver_wheel(ev.position, runtime_shared::WheelKind::Scroll, ev.delta, 1.0, 0.0)
+        };
+        // App-level `Wheel` next, whether or not a view consumed it (a
+        // consumed browser wheel still bubbles to the window).
+        // `PreventDefault` suppresses the engine's scrollview scrolling
+        // (the page-scroll default), as a consuming `on_wheel` does.
         let wheel = app_pointer::wheel_event(ev.position, ev.delta, self.modifiers);
-        if self.deliver_app_pointer(&wheel) == PointerOutcome::PreventDefault {
+        let prevented = self.deliver_app_pointer(&wheel) == PointerOutcome::PreventDefault;
+        if prevented || view_consumed || zoom {
             return;
         }
         // Shift turns a vertical-only wheel horizontal, as browsers do
@@ -2261,6 +2279,64 @@ impl Host {
         // event to spring back from, and trackpad inertia
         // already mimics a fling visually.
         self.apply_scroll(&node, dx, dy, false);
+    }
+
+    /// A trackpad pinch or rotation: delivered to the `on_wheel`
+    /// handlers under the pointer as `WheelKind::Zoom` / `Rotate`, the
+    /// way AppKit's `magnify:` / `rotateWithEvent:` reach them on the
+    /// native macOS backend. Nothing scrolls, whether or not a handler
+    /// takes it.
+    pub fn gesture(&mut self, ev: GestureEvent) {
+        report_user_activity();
+        let (kind, scale, rotation) = match ev.kind {
+            GestureKind::Zoom { scale } => (runtime_shared::WheelKind::Zoom, scale, 0.0),
+            GestureKind::Rotate { radians } => (runtime_shared::WheelKind::Rotate, 1.0, radians),
+        };
+        self.deliver_wheel(ev.position, kind, (0.0, 0.0), scale, rotation);
+    }
+
+    /// Hand one wheel event to the `on_wheel` handlers on the path under
+    /// `position` (window logical px), deepest first, until one consumes
+    /// or claims it, as AppKit stops at the view that handles
+    /// `scrollWheel:` / `magnify:`. Each handler gets the position in its
+    /// own view's coordinates. Returns whether one did: the caller then
+    /// skips the default (scrolling), as web's `preventDefault` does.
+    fn deliver_wheel(
+        &mut self,
+        position: (f32, f32),
+        kind: runtime_shared::WheelKind,
+        delta: (f32, f32),
+        scale: f32,
+        rotation: f32,
+    ) -> bool {
+        let mut path: Vec<WheelPathEntry> = Vec::new();
+        {
+            let backend = self.backend.borrow();
+            let Some(root) = backend.root() else {
+                return false;
+            };
+            wheel_path_at(&backend, &root, position, &mut path);
+        }
+        // The backend borrow is released: handlers write signals, and the
+        // flush their dispatch glue schedules may re-enter the backend.
+        let timestamp_ns = monotonic_ns();
+        for entry in path.iter().rev() {
+            let ev = runtime_shared::WheelEvent {
+                kind,
+                delta_x: delta.0,
+                delta_y: delta.1,
+                scale,
+                rotation,
+                position: TouchPoint::new(position.0 - entry.origin.0, position.1 - entry.origin.1),
+                window_position: TouchPoint::new(position.0, position.1),
+                timestamp_ns,
+            };
+            let r = (entry.handler)(&ev);
+            if r.consumed || r.claim {
+                return true;
+            }
+        }
+        false
     }
 
     /// Move a drag-pan: pick its scroll view once the drag passes
@@ -3188,15 +3264,36 @@ pub(crate) fn touch_path_at(
     point: (f32, f32),
     out: &mut Vec<TouchPathEntry>,
 ) {
+    path_at(backend, root, point, out, pick_touch)
+}
+
+/// The `on_wheel` responder path at `point`, overlays first, resolved
+/// exactly as [`touch_path_at`] resolves a touch's.
+pub(crate) fn wheel_path_at(
+    backend: &WgpuBackend,
+    root: &WgpuNode,
+    point: (f32, f32),
+    out: &mut Vec<WheelPathEntry>,
+) {
+    path_at(backend, root, point, out, pick_wheel)
+}
+
+fn path_at<H: Clone>(
+    backend: &WgpuBackend,
+    root: &WgpuNode,
+    point: (f32, f32),
+    out: &mut Vec<ResponderEntry<H>>,
+    pick: PickHandler<H>,
+) {
     for layer in overlay_layers(root) {
         let (ox, oy) = portal_origin(&layer).unwrap_or_default();
         for child in in_flow_children(&layer).iter().rev() {
-            if collect_touch_path_inherited(backend, child, ox, oy, point, out, PointerEvents::Auto) {
+            if collect_path_inherited(backend, child, ox, oy, point, out, PointerEvents::Auto, pick) {
                 return;
             }
         }
     }
-    collect_touch_path(backend, root, 0.0, 0.0, point, out);
+    collect_path_inherited(backend, root, 0.0, 0.0, point, out, PointerEvents::Auto, pick);
 }
 
 /// One node on the path under a point ([`pointer_path_at`]).
@@ -3608,14 +3705,33 @@ fn hit_test_inherited(
     }
 }
 
-/// One entry on the touch-responder path. Records the node carrying a
-/// `touch_handler` and its absolute origin (top-left, window-relative)
-/// at the moment of hit-test. The dispatcher subtracts `origin` from
-/// the window pointer position to produce node-local coordinates.
-pub(crate) struct TouchPathEntry {
+/// One entry on a responder path. Records the node carrying a handler
+/// (`touch_handler` for [`TouchPathEntry`], `wheel_handler` for
+/// [`WheelPathEntry`]) and its absolute origin (top-left,
+/// window-relative) at the moment of hit-test. The dispatcher subtracts
+/// `origin` from the window pointer position to produce node-local
+/// coordinates.
+pub(crate) struct ResponderEntry<H> {
     pub node: WgpuNode,
-    pub handler: TouchHandler,
+    pub handler: H,
     pub origin: (f32, f32),
+}
+
+/// A touch-responder path entry.
+pub(crate) type TouchPathEntry = ResponderEntry<TouchHandler>;
+
+/// A wheel-responder path entry (author `on_wheel`).
+pub(crate) type WheelPathEntry = ResponderEntry<runtime_shared::WheelHandler>;
+
+/// Which handler a responder path collects.
+type PickHandler<H> = fn(&crate::node::NodeData) -> Option<&H>;
+
+fn pick_touch(n: &crate::node::NodeData) -> Option<&TouchHandler> {
+    n.touch_handler.as_ref()
+}
+
+fn pick_wheel(n: &crate::node::NodeData) -> Option<&runtime_shared::WheelHandler> {
+    n.wheel_handler.as_ref()
 }
 
 /// Walks from `root` down to the leaf at `point`, collecting every
@@ -3650,6 +3766,23 @@ fn collect_touch_path_inherited(
     out: &mut Vec<TouchPathEntry>,
     inherited: PointerEvents,
 ) -> bool {
+    collect_path_inherited(backend, node, parent_x, parent_y, point, out, inherited, pick_touch)
+}
+
+/// The responder path at `point` for whichever handler `pick` reads:
+/// the walk [`collect_touch_path_inherited`] documents, shared by the
+/// touch and wheel paths so both resolve the same nodes.
+#[allow(clippy::too_many_arguments)]
+fn collect_path_inherited<H: Clone>(
+    backend: &WgpuBackend,
+    node: &WgpuNode,
+    parent_x: f32,
+    parent_y: f32,
+    point: (f32, f32),
+    out: &mut Vec<ResponderEntry<H>>,
+    inherited: PointerEvents,
+    pick: PickHandler<H>,
+) -> bool {
     let pointer_events = effective_pointer_events(node, inherited);
     let frame = backend.layout.frame_of(node.borrow().layout);
     let x = parent_x + frame.x;
@@ -3664,12 +3797,9 @@ fn collect_touch_path_inherited(
     // Record self before recursing so the returned vec is root-first.
     // The handler clone is the only allocation per path step — fine on
     // touch-down which happens at human cadence.
-    let self_entry = node
-        .borrow()
-        .touch_handler
-        .as_ref()
+    let self_entry = pick(&node.borrow())
         .filter(|_| pointer_events != PointerEvents::None)
-        .map(|h| TouchPathEntry {
+        .map(|h| ResponderEntry {
             node: node.clone(),
             handler: h.clone(),
             origin: (x, y),
@@ -3688,7 +3818,7 @@ fn collect_touch_path_inherited(
     };
     let children = in_flow_children(node);
     for child in children.iter().rev() {
-        if collect_touch_path_inherited(
+        if collect_path_inherited(
             backend,
             child,
             child_origin_x,
@@ -3696,6 +3826,7 @@ fn collect_touch_path_inherited(
             point,
             out,
             pointer_events,
+            pick,
         ) {
             return true;
         }
@@ -3899,6 +4030,9 @@ impl EventSink for Host {
     }
     fn scroll(&mut self, ev: ScrollEvent) {
         Host::scroll(self, ev)
+    }
+    fn gesture(&mut self, ev: GestureEvent) {
+        Host::gesture(self, ev)
     }
     fn key(&mut self, ev: &KeyEvent) -> bool {
         Host::key(self, ev)
@@ -6219,6 +6353,125 @@ mod tests {
         host.modifiers_changed(render_api::KeyModifiers { shift: true, ..Default::default() });
         wheel(&mut host, (0.0, 40.0));
         assert_eq!(offsets(&sv), (40.0, 0.0));
+    }
+
+    /// The `on_wheel` log of [`wheel_logger`]: each event's kind,
+    /// deltas, scale, rotation and view-local position.
+    type WheelLog = Rc<RefCell<Vec<(runtime_shared::WheelKind, f32, f32, f32, f32, (f32, f32))>>>;
+
+    /// Install an `on_wheel` on `node` through the real
+    /// `InputOps::install_wheel_handler`, logging into `log` and
+    /// answering `consumed`.
+    fn wheel_logger(host: &Host, node: &WgpuNode, log: &WheelLog, consumed: bool) {
+        use runtime_vocabulary::caps::InputOps;
+        let l = log.clone();
+        host.backend().borrow_mut().install_wheel_handler(
+            node,
+            Rc::new(move |ev: &runtime_shared::WheelEvent| {
+                l.borrow_mut().push((
+                    ev.kind,
+                    ev.delta_x,
+                    ev.delta_y,
+                    ev.scale,
+                    ev.rotation,
+                    (ev.position.x, ev.position.y),
+                ));
+                TouchResponse { consumed, ..Default::default() }
+            }),
+        );
+    }
+
+    /// Regression for #2968: a macOS trackpad pinch on the GPU host was
+    /// dropped, so a view zooming through `on_wheel` (the zoom SDK's
+    /// `wheel_handler`) never heard it. It now arrives as
+    /// `WheelKind::Zoom` with the shell's incremental scale, as AppKit's
+    /// `magnify:` does, and scrolls nothing even when unconsumed.
+    #[test]
+    fn regression_trackpad_pinch_reaches_on_wheel_as_zoom() {
+        use runtime_shared::WheelKind;
+        let (mut host, sv, _) = host_with_scroller(runtime_shared::ScrollAxis::Vertical);
+        let log: WheelLog = Default::default();
+        wheel_logger(&host, &sv, &log, false);
+        host.gesture(GestureEvent { position: (30.0, 40.0), kind: GestureKind::Zoom { scale: 1.25 } });
+        host.gesture(GestureEvent {
+            position: (30.0, 40.0),
+            kind: GestureKind::Rotate { radians: 0.5 },
+        });
+        assert_eq!(
+            log.borrow().as_slice(),
+            &[
+                (WheelKind::Zoom, 0.0, 0.0, 1.25, 0.0, (30.0, 40.0)),
+                (WheelKind::Rotate, 0.0, 0.0, 1.0, 0.5, (30.0, 40.0)),
+            ],
+        );
+        assert_eq!(offsets(&sv), (0.0, 0.0), "a pinch never scrolls");
+    }
+
+    /// Regression for #2968: ctrl+wheel (a mouse user's zoom, and how a
+    /// browser reports a trackpad pinch) scrolled the scroll view under
+    /// the cursor. It is a `WheelKind::Zoom` with web's conversion
+    /// (`zoom_scale_from_wheel`), and scrolls nothing.
+    #[test]
+    fn regression_ctrl_wheel_is_a_zoom_not_a_scroll() {
+        use runtime_shared::WheelKind;
+        let (mut host, sv, _) = host_with_scroller(runtime_shared::ScrollAxis::Vertical);
+        let log: WheelLog = Default::default();
+        wheel_logger(&host, &sv, &log, false);
+        host.modifiers_changed(render_api::KeyModifiers { ctrl: true, ..Default::default() });
+        wheel(&mut host, (0.0, -5.0));
+        wheel(&mut host, (0.0, 120.0));
+        let want_in = runtime_shared::wheel::zoom_scale_from_wheel(-5.0);
+        let want_out = runtime_shared::wheel::zoom_scale_from_wheel(120.0);
+        assert!(want_in > 1.0 && want_out < 1.0);
+        assert_eq!(
+            log.borrow().as_slice(),
+            &[
+                (WheelKind::Zoom, 0.0, 0.0, want_in, 0.0, (50.0, 50.0)),
+                (WheelKind::Zoom, 0.0, 0.0, want_out, 0.0, (50.0, 50.0)),
+            ],
+        );
+        assert_eq!(offsets(&sv), (0.0, 0.0), "ctrl+wheel never scrolls");
+    }
+
+    /// A plain wheel reaches `on_wheel` as `WheelKind::Scroll` with its
+    /// deltas; the scroll view under it still scrolls unless a handler
+    /// consumes the wheel, as web's `preventDefault` stops the page.
+    #[test]
+    fn wheel_reaches_on_wheel_and_a_consuming_handler_stops_the_scroll() {
+        use runtime_shared::WheelKind;
+        let (mut host, sv, _) = host_with_scroller(runtime_shared::ScrollAxis::Vertical);
+        let log: WheelLog = Default::default();
+        wheel_logger(&host, &sv, &log, false);
+        wheel(&mut host, (0.0, 40.0));
+        assert_eq!(log.borrow().as_slice(), &[(WheelKind::Scroll, 0.0, 40.0, 1.0, 0.0, (50.0, 50.0))]);
+        assert_eq!(offsets(&sv), (0.0, 40.0), "unconsumed: the scroll view scrolls");
+
+        wheel_logger(&host, &sv, &log, true);
+        wheel(&mut host, (0.0, 40.0));
+        assert_eq!(log.borrow().len(), 2);
+        assert_eq!(offsets(&sv), (0.0, 40.0), "consumed: nothing scrolls");
+    }
+
+    /// `on_wheel` bubbles deepest first and stops at the first handler
+    /// that consumes it, as AppKit stops at the view that handles
+    /// `magnify:`; each handler reads the pointer in its own view's
+    /// coordinates.
+    #[test]
+    fn on_wheel_bubbles_deepest_first_until_consumed() {
+        let (mut host, sv, _) = host_with_scroller(runtime_shared::ScrollAxis::Vertical);
+        let root = host.backend().borrow().root().expect("root");
+        let (outer, inner): (WheelLog, WheelLog) = Default::default();
+        wheel_logger(&host, &root, &outer, false);
+        wheel_logger(&host, &sv, &inner, false);
+        let pinch = |host: &mut Host| {
+            host.gesture(GestureEvent { position: (10.0, 20.0), kind: GestureKind::Zoom { scale: 2.0 } })
+        };
+        pinch(&mut host);
+        assert_eq!((inner.borrow().len(), outer.borrow().len()), (1, 1), "unconsumed: both hear it");
+
+        wheel_logger(&host, &sv, &inner, true);
+        pinch(&mut host);
+        assert_eq!((inner.borrow().len(), outer.borrow().len()), (2, 1), "consumed: the root doesn't");
     }
 
     /// A drag pan on a two-axis scroller moves the content with the

@@ -13,7 +13,8 @@ license.workspace = true
 #     framework's two-finger `pinch` recognizer, which rides the existing
 #     touch stream — no per-backend code.
 #   - Trackpad pinch + scroll-wheel (desktop) via the framework's wheel /
-#     magnify channel (web `wheel`+ctrlKey, macOS `magnify:`), which the
+#     magnify channel (web `wheel`+ctrlKey, macOS `magnify:`, Windows
+#     Ctrl+wheel, the GPU host's trackpad pinch and ctrl+wheel), which the
 #     backend normalizes into a uniform incremental scale.
 #
 # Both feed the same `AnimatedValue<f32>` you bind to a view's `Scale`.

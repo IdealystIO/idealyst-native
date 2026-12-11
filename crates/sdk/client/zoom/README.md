@@ -8,7 +8,8 @@ factor + focal point**, and binds straight to a view's scale:
   macOS-touch), via the framework's `pinch` recognizer. Rides the existing
   touch stream, so no per-platform code.
 - **Trackpad pinch + scroll-wheel** — desktop, via the framework's wheel
-  channel (web `wheel`+`ctrlKey`, macOS `magnify:`). Each backend normalizes
+  channel (web `wheel`+`ctrlKey`, macOS `magnify:`, Windows Ctrl+wheel, the
+  GPU host's trackpad pinch and ctrl+wheel). Each backend normalizes
   its native zoom signal into a uniform incremental scale, so app code carries
   no per-platform constant.
 
@@ -109,3 +110,7 @@ verification note above). Tick each item as you exercise it.
   yet device-confirmed.
 - [ ] **macOS** — trackpad magnify (`magnify:`) zooms via the wheel channel;
   touch pinch also works; scale handle reactive. ⚠️ not yet device-confirmed.
+- [ ] **GPU host (winit)** — trackpad pinch (`PinchGesture`, `scale = 1 +
+  delta`) and ctrl+wheel zoom via the wheel channel; a pinch never scrolls.
+  Covered by render-wgpu and host-winit tests; ⚠️ not yet confirmed with a
+  real trackpad.

@@ -24,8 +24,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use render_api::{
-    DeviceProfile, Key, KeyEvent, KeyModifiers, PointerButton, PointerEvent, PointerId,
-    ScrollEvent, ScrollPhase,
+    DeviceProfile, GestureEvent, GestureKind, Key, KeyEvent, KeyModifiers, PointerButton,
+    PointerEvent, PointerId, ScrollEvent, ScrollPhase,
 };
 use render_wgpu::newcore::SceneElement;
 use render_wgpu::{install_redraw_hook, Host, Painter, Renderer};
@@ -1211,6 +1211,27 @@ fn wheel_delta(delta: MouseScrollDelta, logical_per_phys: (f32, f32)) -> (f32, f
     }
 }
 
+/// A winit trackpad pinch / rotation → the render side's gesture, in
+/// the framework's `WheelEvent` units, converted exactly as the native
+/// AppKit backend converts `magnify:` / `rotateWithEvent:` (winit hands
+/// over the same `NSEvent` values): `magnification` is the fraction to
+/// add, so `scale = 1 + delta`; `rotation` is degrees,
+/// counter-clockwise positive, and the framework's is radians,
+/// clockwise positive. `None` for any other event, and for a non-finite
+/// delta (winit documents that a pinch's may be NaN).
+fn trackpad_gesture(event: &WindowEvent, position: (f32, f32)) -> Option<GestureEvent> {
+    let kind = match *event {
+        WindowEvent::PinchGesture { delta, .. } if delta.is_finite() => {
+            GestureKind::Zoom { scale: 1.0 + delta as f32 }
+        }
+        WindowEvent::RotationGesture { delta, .. } if delta.is_finite() => {
+            GestureKind::Rotate { radians: -delta.to_radians() }
+        }
+        _ => return None,
+    };
+    Some(GestureEvent { position, kind })
+}
+
 fn winit_button_to_pointer(b: MouseButton) -> Option<PointerButton> {
     match b {
         MouseButton::Left => Some(PointerButton::Primary),
@@ -1623,6 +1644,8 @@ impl ApplicationHandler<AppEvent> for App {
             WindowEvent::CursorMoved { .. }
                 | WindowEvent::MouseInput { .. }
                 | WindowEvent::MouseWheel { .. }
+                | WindowEvent::PinchGesture { .. }
+                | WindowEvent::RotationGesture { .. }
                 | WindowEvent::KeyboardInput { .. }
                 | WindowEvent::Touch(_)
         ) {
@@ -1785,6 +1808,16 @@ impl ApplicationHandler<AppEvent> for App {
                     delta: (dx, dy),
                     phase,
                 });
+            }
+            WindowEvent::PinchGesture { .. } | WindowEvent::RotationGesture { .. } => {
+                // A trackpad pinch / rotation (macOS) reaches the views'
+                // `on_wheel` under the cursor as a zoom / rotate; it
+                // never scrolls. winit moves the cursor to the gesture's
+                // location first (`mouse_motion`), so `last_pointer` is
+                // where the fingers are.
+                if let Some(g) = trackpad_gesture(&event, self.last_pointer) {
+                    self.host.gesture(g);
+                }
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 let ke = winit_key(&event, self.modifiers);
@@ -1964,6 +1997,32 @@ mod key_translation_tests {
 mod pointer_translation_tests {
     use super::*;
     use winit::dpi::PhysicalPosition;
+
+    /// Regression for #2968: winit's macOS trackpad pinch and rotation
+    /// were dropped. They become the render side's gesture in the
+    /// framework's units, converted as the AppKit backend converts
+    /// `magnify:` (`scale = 1 + magnification`) and `rotateWithEvent:`
+    /// (degrees counter-clockwise → radians clockwise), at the pointer.
+    #[test]
+    fn regression_trackpad_pinch_and_rotation_become_gestures() {
+        // SAFETY: a placeholder id for a synthetic event; never compared
+        // with a real device.
+        let device_id = unsafe { winit::event::DeviceId::dummy() };
+        let at = (12.0, 34.0);
+        let pinch = |delta: f64| WindowEvent::PinchGesture { device_id, delta, phase: TouchPhase::Moved };
+        let g = trackpad_gesture(&pinch(0.25), at).expect("a pinch is a gesture");
+        assert_eq!(g.position, at);
+        assert_eq!(g.kind, GestureKind::Zoom { scale: 1.25 });
+        assert_eq!(trackpad_gesture(&pinch(-0.5), at).unwrap().kind, GestureKind::Zoom { scale: 0.5 });
+        assert!(trackpad_gesture(&pinch(f64::NAN), at).is_none(), "a NaN pinch is dropped");
+
+        let rotate = WindowEvent::RotationGesture { device_id, delta: 90.0, phase: TouchPhase::Moved };
+        assert_eq!(
+            trackpad_gesture(&rotate, at).unwrap().kind,
+            GestureKind::Rotate { radians: -std::f32::consts::FRAC_PI_2 },
+        );
+        assert!(trackpad_gesture(&WindowEvent::Focused(true), at).is_none());
+    }
 
     #[test]
     fn mouse_buttons_map_to_render_api_buttons() {

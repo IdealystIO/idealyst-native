@@ -8,7 +8,10 @@ use std::rc::Rc;
 use runtime_shared::driver::{render_loop, RenderLoop};
 use runtime_shared::primitives::graphics::GraphicsSurface;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use render_api::{DeviceProfile, PointerButton, PointerEvent, PointerId, ScrollEvent, ScrollPhase};
+use render_api::{
+    DeviceProfile, GestureEvent, GestureKind, PointerButton, PointerEvent, PointerId, ScrollEvent,
+    ScrollPhase,
+};
 use render_wgpu::{Host, Renderer, Painter};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
@@ -703,6 +706,15 @@ fn wheel_listener(
         ev.prevent_default();
         let Ok(mut inner) = inner.try_borrow_mut() else { return };
         let pos = canvas_to_logical(&inner, ev.client_x() as f64, ev.client_y() as f64);
+        // A trackpad pinch reaches the page as a ctrl+wheel (so does a
+        // mouse wheel with Ctrl held): a zoom for the views' `on_wheel`,
+        // converted from the raw `deltaY` as the DOM backend converts it.
+        // It never scrolls.
+        if ev.ctrl_key() {
+            let scale = runtime_shared::wheel::zoom_scale_from_wheel(ev.delta_y() as f32);
+            inner.host.gesture(GestureEvent { position: pos, kind: GestureKind::Zoom { scale } });
+            return;
+        }
         // `WheelEvent.delta{X,Y}` are in CSS px when `deltaMode == 0`
         // (the common case). The other modes are lines (1) and
         // pages (2); treating them as px is wrong but harmless —

@@ -1736,7 +1736,13 @@ impl GlueView {
         self
     }
 
-    /// Wheel / trackpad scroll handler.
+    /// Wheel / trackpad handler: a scroll ([`WheelKind::Scroll`]), a
+    /// trackpad pinch or ctrl+wheel ([`WheelKind::Zoom`], incremental
+    /// `scale`) and a trackpad rotation ([`WheelKind::Rotate`], macOS),
+    /// for the view under the pointer and then its ancestors. Answer
+    /// `consumed` to stop the scroll view under it from also scrolling.
+    /// Sourced on the desktop backends (web, macOS, Windows, the GPU
+    /// host); a no-op on touch-only platforms, where `pinch` covers zoom.
     pub fn on_wheel(
         mut self,
         handler: impl Fn(&runtime_shared::WheelEvent) -> TouchResponse + 'static,

@@ -86,14 +86,6 @@ pub const MOUSE_TOUCH: TouchId = TouchId(0);
 /// scroll view would have moved.
 pub const WHEEL_PX_PER_UNIT: f32 = 40.0 / 120.0;
 
-/// Zoom per pixel of Ctrl+wheel, `scale = exp(-dy * k)`, and the
-/// per-event clamp that keeps one mouse notch to a ~13% step while a
-/// touchpad pinch (many small deltas) is unaffected. The same values as
-/// `backend_web::primitives::wheel`, so a pinch zooms alike in the browser
-/// and the native app.
-const ZOOM_PER_WHEEL_PX: f32 = 0.01;
-const MAX_ZOOM_WHEEL_PX: f32 = 12.0;
-
 /// Handler tables + gesture state, owned by the backend.
 #[derive(Default)]
 pub(crate) struct ViewInput {
@@ -654,8 +646,7 @@ pub(crate) fn wheel_values(units: f32, horizontal: bool, ctrl: bool) -> (WheelKi
     }
     let dy = -units * WHEEL_PX_PER_UNIT;
     if ctrl {
-        let dy = dy.clamp(-MAX_ZOOM_WHEEL_PX, MAX_ZOOM_WHEEL_PX);
-        (WheelKind::Zoom, 0.0, 0.0, (-dy * ZOOM_PER_WHEEL_PX).exp())
+        (WheelKind::Zoom, 0.0, 0.0, runtime_shared::wheel::zoom_scale_from_wheel(dy))
     } else {
         (WheelKind::Scroll, 0.0, dy, 1.0)
     }
