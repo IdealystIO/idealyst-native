@@ -147,10 +147,20 @@ struct Opts {
     /// The field's `on_key_down` claims these keys.
     claim: &'static [&'static str],
     secure: bool,
+    /// Mount the field inside a column instead of as the root, so it takes
+    /// its own height rather than the window's.
+    boxed: bool,
 }
 
-const MAC_INPUT: Opts =
-    Opts { kind: Kind::Input, platform: Platform::MacOs, value: "", width: 300.0, claim: &[], secure: false };
+const MAC_INPUT: Opts = Opts {
+    kind: Kind::Input,
+    platform: Platform::MacOs,
+    value: "",
+    width: 300.0,
+    claim: &[],
+    secure: false,
+    boxed: false,
+};
 
 fn mount(o: Opts) -> Option<Fixture> {
     let drawn = Rc::new(RefCell::new(Drawn::default()));
@@ -166,7 +176,7 @@ fn mount(o: Opts) -> Option<Fixture> {
     let c = changes.clone();
     let area: Rc<RefCell<Option<runtime_shared::TextAreaHandle>>> = Rc::default();
     let fill = area.clone();
-    let (kind, value, width, claim, secure) = (o.kind, o.value, o.width, o.claim, o.secure);
+    let (kind, value, width, claim, secure, boxed) = (o.kind, o.value, o.width, o.claim, o.secure, o.boxed);
     let app = render_wgpu::newcore::start(shot.backend(), |_| {}, move || {
         // A controlled field: the value lives in a signal its `on_change`
         // writes, and the framework pushes it back.
@@ -188,7 +198,7 @@ fn mount(o: Opts) -> Option<Fixture> {
             color: Some(Tokenized::Literal(Color("#000000".into()))),
             ..Default::default()
         };
-        match kind {
+        let field = match kind {
             Kind::Input => runtime_vocabulary::builders::text_input()
                 .value(v)
                 .on_change(on_change)
@@ -206,6 +216,11 @@ fn mount(o: Opts) -> Option<Fixture> {
                 })
                 .style(style)
                 .build(),
+        };
+        if boxed {
+            runtime_vocabulary::view().child(field).build()
+        } else {
+            field
         }
     });
     shot.capture_rgba();
@@ -487,6 +502,39 @@ fn regression_enter_types_a_line_in_a_text_area() {
     assert_eq!(f.value(), "ab\nc");
     let d = f.drawn.borrow().clone();
     assert!(d.caret[1] > 0.0, "the caret draws on the second line, not the first: {:?}", d.caret);
+}
+
+/// Bug (#2925): a GPU text area didn't soft-wrap, so a long line ran off
+/// its right edge. It wraps at the field's width, grows a row per wrapped
+/// line, and the caret moves between the wrapped (visual) lines.
+#[test]
+fn regression_text_area_long_line_ran_off_the_edge() {
+    const LONG: &str = "For your question testing purposes you can dispatch a small box";
+    // The field inside its column.
+    let height = |f: &Fixture| {
+        let backend = f.shot.backend();
+        let b = backend.borrow();
+        let field = b.root().expect("mounted").borrow().children[0].clone();
+        b.layout_frame(&field).height
+    };
+    let area = |value| Opts { kind: Kind::Area, value, width: 200.0, boxed: true, ..MAC_INPUT };
+    let Some(short) = mount(area("ab")) else { return };
+    let one_row = height(&short);
+    let Some(mut f) = mount(area(LONG)) else { return };
+    {
+        let d = f.drawn.borrow();
+        let tops: std::collections::BTreeSet<i32> = d.carets.values().map(|(_, top)| *top as i32).collect();
+        assert!(tops.len() >= 2, "the line wraps onto a second visual line: tops {tops:?}");
+        let max_x = d.carets.values().map(|(x, _)| *x).fold(0.0f32, f32::max);
+        assert!(max_x <= 200.0, "no caret position runs past the field: {max_x}");
+    }
+    assert!(height(&f) > one_row + 10.0, "the area grows with the wrapped line ({} vs {one_row})", height(&f));
+    f.focus_end();
+    let [_, end_top, line] = f.drawn.borrow().caret;
+    assert!(end_top > 0.0, "the end of the text is on a lower visual line");
+    f.key(Key::ArrowUp, "");
+    let up_top = f.drawn.borrow().caret[1];
+    assert!((end_top - up_top - line).abs() < 0.5, "ArrowUp moves one visual line up ({end_top} -> {up_top})");
 }
 
 #[test]

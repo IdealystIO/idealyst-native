@@ -312,8 +312,8 @@ pub fn text_align_to_buffer(a: TextAlign) -> Option<GAlign> {
 /// `Rc<RefCell<TextStore>>` to this.
 pub struct TextStore {
     pub buffers: HashMap<LayoutNode, BufferEntry>,
-    /// Nodes whose buffer is a text area's: unwrapped, but as wide as the field,
-    /// which is what each line aligns within. See
+    /// Nodes whose buffer is a text area's: as wide as the field, which is what
+    /// each line wraps (or not) and aligns within. See
     /// [`TextStore::sync_text_area_widths`].
     text_areas: HashSet<LayoutNode>,
     /// Nodes whose size comes from a text measure (text, button labels).
@@ -333,12 +333,14 @@ impl TextStore {
         }
     }
 
-    /// Make `id`'s buffer a text area's. A line runs on past the field rather than
-    /// wrapping (soft wrap and its caret aren't part of the GPU text area) and each
-    /// line aligns inside the width [`Self::sync_text_area_widths`] gives it.
-    pub fn mark_text_area(&mut self, font_system: &mut FontSystem, id: LayoutNode) {
+    /// Make `id`'s buffer a text area's. With `wrap` its lines wrap at the
+    /// width [`Self::sync_text_area_widths`] (and the area's measure) gives it,
+    /// at word boundaries and inside a word too long for a line, as a browser's
+    /// `<textarea>` does; without, each hard line runs on past the field (code).
+    /// Either way each line aligns inside that width.
+    pub fn mark_text_area(&mut self, font_system: &mut FontSystem, id: LayoutNode, wrap: bool) {
         if let Some(entry) = self.buffers.get_mut(&id) {
-            entry.buffer.set_wrap(font_system, Wrap::None);
+            entry.buffer.set_wrap(font_system, if wrap { Wrap::WordOrGlyph } else { Wrap::None });
             self.text_areas.insert(id);
         }
     }

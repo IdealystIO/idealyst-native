@@ -296,8 +296,8 @@ fn regression_gpu_text_area_ignored_text_align() {
     );
 }
 
-/// A line wider than the field starts at the padding instead of spilling left, and
-/// the field doesn't wrap it: soft wrap isn't part of the GPU text area.
+/// In a text area that doesn't wrap (`wrap(false)`, code), a line wider than the
+/// field stays one line and starts at the padding instead of spilling left.
 #[test]
 fn text_area_line_wider_than_the_field_starts_at_the_padding() {
     let painted = Rc::new(RefCell::new(Vec::new()));
@@ -308,13 +308,14 @@ fn text_area_line_wider_than_the_field_starts_at_the_padding() {
         |style| {
             runtime_vocabulary::builders::text_area()
                 .value("a line of text far too long to fit inside the width of this text area field".to_string())
+                .wrap(false)
                 .style(move || style())
                 .build()
         },
         |_| {
             let recorded = seen.borrow();
             let area = recorded.last().expect("the text area was painted");
-            assert_eq!(area.lines.len(), 1, "no soft wrap: {:?}", area.lines);
+            assert_eq!(area.lines.len(), 1, "wrap(false) keeps one line: {:?}", area.lines);
             assert!(area.lines[0].0.abs() < 1.0, "starts at the padding: {:?}", area.lines);
         },
     );

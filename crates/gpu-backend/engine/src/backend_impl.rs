@@ -437,16 +437,31 @@ impl WgpuBackend {
         let skin_frames = self.skin.draws_widget_frames();
         self.layout.set_measure_fn(
             id,
-            Rc::new(move |known, _available| {
-                // Lines don't wrap (`mark_text_area`), so the shaped runs
-                // are the hard lines at any width: read them as shaped,
-                // without re-sizing the buffer `sync_text_area_widths`
-                // gave its laid-out width.
+            Rc::new(move |known, available| {
+                // A soft-wrapping area's lines depend on its width: lay the
+                // buffer out at the room the field gives its text (the
+                // renderer's `text_field_room`: the content box, less the
+                // skin's own padding when it draws the frame) before reading
+                // them. The same width `sync_text_area_widths` sets at draw
+                // time, so the measured lines are the drawn ones.
+                let width = known.width.or(match available.width {
+                    runtime_layout::AvailableSpace::Definite(w) => Some(w),
+                    _ => None,
+                });
+                let h_pad = if skin_frames { crate::widgets::TEXT_INPUT_HPAD } else { 0.0 };
                 let (line, content) = text_weak
                     .upgrade()
                     .and_then(|text| {
                         if let Some(fs) = fs_weak.upgrade() {
-                            text.borrow_mut().ensure_shaped(&mut fs.borrow_mut(), id);
+                            let mut fs = fs.borrow_mut();
+                            let mut text = text.borrow_mut();
+                            text.ensure_shaped(&mut fs, id);
+                            if let (Some(w), Some(entry)) = (width, text.buffers.get_mut(&id)) {
+                                let room = Some((w - h_pad * 2.0).max(0.0));
+                                if entry.buffer.size().0 != room {
+                                    entry.buffer.set_size(&mut fs, room, None);
+                                }
+                            }
                         }
                         let text = text.borrow();
                         let buffer = &text.buffers.get(&id)?.buffer;
@@ -817,11 +832,10 @@ impl WgpuBackend {
         &mut self,
         initial_value: &str,
         placeholder: Option<&str>,
-        // No-wrap (code) vs. soft-wrap. The wgpu text path doesn't wrap a
-        // text area, so `wrap` is accepted and not yet honoured. The box
-        // grows with its hard lines between the row bounds
-        // (`install_text_area_measure`).
-        _wrap: bool,
+        // Soft-wrap at the field's width (prose), or keep each hard line
+        // whole (code). The box grows with its laid-out lines between the
+        // row bounds (`install_text_area_measure`).
+        wrap: bool,
         min_rows: Option<u32>,
         max_rows: Option<u32>,
         on_change: Rc<dyn Fn(String)>,
@@ -841,7 +855,7 @@ impl WgpuBackend {
             let mut text = self.text.borrow_mut();
             let mut fs = self.font_system.borrow_mut();
             text.create(&mut fs, layout, visible, 17.0);
-            text.mark_text_area(&mut fs, layout);
+            text.mark_text_area(&mut fs, layout, wrap);
         }
         self.install_text_area_measure(layout, min_rows, max_rows);
         let node = new_node(
