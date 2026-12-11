@@ -1,6 +1,6 @@
 [package]
 name = "render-wgpu"
-version = "17.3.2"
+version = "17.3.3"
 edition.workspace = true
 license.workspace = true
 # Retained stub — see `build.rs`. No custom cfgs surfaced today.
