@@ -49,6 +49,25 @@ pub trait TextOps: Host {
         self.update_text(node, &plain_text_of(runs));
     }
 
+    /// Give a styled text node the callback its link runs
+    /// ([`TextRun::link`](runtime_shared::TextRun::link)) activate. The
+    /// backend keeps it for the node's life (it survives
+    /// [`update_styled_text`](Self::update_styled_text)) and calls it with
+    /// the run's target when a link is activated: a primary click or tap
+    /// on the run, Enter on a focused link, or the accessibility
+    /// "activate" action. A backend that renders link runs also shows a
+    /// pointer cursor over them and exposes them with the link role.
+    ///
+    /// The text handler (and the markdown SDK) installs it right after
+    /// creation, on every node built from a run list that has, or may
+    /// later get, a link; the callback already applies the app's
+    /// `on_link` and the open-by-default rule
+    /// ([`activate_link`](runtime_shared::styled_text::activate_link)), so
+    /// the backend only reports which target was hit. Default: no-op — a
+    /// backend without link runs renders them as their styled words, inert.
+    #[allow(unused_variables)]
+    fn set_text_link_handler(&mut self, node: &Self::Node, on_activate: Rc<dyn Fn(&str)>) {}
+
     /// Replace a text node's content.
     fn update_text(&mut self, node: &Self::Node, content: &str);
 

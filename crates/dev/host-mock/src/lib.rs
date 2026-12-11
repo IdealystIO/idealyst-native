@@ -150,6 +150,9 @@ pub struct Shared {
     /// `create_styled_text` / `update_styled_text` — what the node would
     /// be rendering, styles included (the op log carries texts only).
     pub live_runs: RefCell<BTreeMap<Node, Vec<TextRun>>>,
+    /// `set_text_link_handler` callbacks, by styled-text node — what a
+    /// host calls with a link run's target when the run is activated.
+    pub text_link_handlers: RefCell<BTreeMap<Node, Rc<dyn Fn(&str)>>>,
 
     // --- captured platform callbacks, in creation order ---
     /// `attach_states` setters (flip interaction states like a native
@@ -329,6 +332,7 @@ impl Default for Shared {
             released: RefCell::new(HashSet::new()),
             live_text: RefCell::new(BTreeMap::new()),
             live_runs: RefCell::new(BTreeMap::new()),
+            text_link_handlers: RefCell::new(BTreeMap::new()),
             state_setters: RefCell::new(Vec::new()),
             press_handlers: RefCell::new(Vec::new()),
             button_presses: RefCell::new(Vec::new()),
@@ -1116,6 +1120,11 @@ impl caps::TextOps for HostMock {
         self.s
             .rec("update_styled_text", format!("update_styled_text n{node} {texts:?}"));
         self.s.live_runs.borrow_mut().insert(*node, runs.to_vec());
+    }
+
+    fn set_text_link_handler(&mut self, node: &Node, on_activate: Rc<dyn Fn(&str)>) {
+        self.s.rec("set_text_link_handler", format!("set_text_link_handler n{node}"));
+        self.s.text_link_handlers.borrow_mut().insert(*node, on_activate);
     }
 
     fn update_text(&mut self, node: &Node, content: &str) {
@@ -2455,6 +2464,29 @@ impl Harness {
 
     pub fn press_handler(&self, i: usize) -> Rc<dyn Fn()> {
         self.shared.press_handlers.borrow()[i].clone()
+    }
+
+    /// Activate the link run with `target` on styled-text node `node`, as
+    /// a host does on a click or tap of the run. Panics when the node got
+    /// no link handler or has no live run linking to `target` — a host
+    /// can only activate a link it is rendering.
+    pub fn activate_text_link(&self, node: Node, target: &str) {
+        let has_run = self
+            .shared
+            .live_runs
+            .borrow()
+            .get(&node)
+            .is_some_and(|runs| runs.iter().any(|r| r.link.as_deref() == Some(target)));
+        assert!(has_run, "n{node} renders no link run to {target:?}");
+        let handler = self
+            .shared
+            .text_link_handlers
+            .borrow()
+            .get(&node)
+            .cloned()
+            .unwrap_or_else(|| panic!("n{node} got no set_text_link_handler"));
+        handler(target);
+        self.flush();
     }
 
     pub fn link_activation(&self, i: usize) -> Rc<dyn Fn()> {

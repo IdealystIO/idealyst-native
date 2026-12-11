@@ -530,25 +530,21 @@ impl caps::TextOps for SsrBackend {
         _a11y: &AccessibilityProps,
     ) -> Self::Node {
         // Same structure the web backend builds live (outer <span>,
-        // one child <span> per run, inline style from the shared css
-        // emitter) so hydration adopts it as-is. Run colors emit as
+        // one child per run — a `<span>`, or an `<a href>` for a link —
+        // from the shared `css::text_run_markup`) so hydration adopts it
+        // as-is. Run colors emit as
         // `var(--token, fallback)` and resolve against the `:root`
         // token block this backend emits — the SSR first paint is
         // theme-correct without any JS.
         let mut outer = HtmlNode::new("span");
         outer.is_text = true;
         for run in runs {
-            let mut child = HtmlNode::new("span");
+            let markup = css::text_run_markup(run);
+            let mut child = HtmlNode::new(markup.tag);
             child.text = Some(run.text.clone());
             child.is_text = true;
-            if let Some(style) = &run.style {
-                if !style.is_empty() {
-                    let decl = css::text_run_style_css(style);
-                    if !decl.is_empty() {
-                        child.style = Some(decl);
-                    }
-                }
-            }
+            child.attrs = markup.attrs;
+            child.style = markup.style;
             outer.children.push(nref(child));
         }
         nref(outer)

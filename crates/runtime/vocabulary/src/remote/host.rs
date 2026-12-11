@@ -366,7 +366,7 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                 build_all(conn, children)?,
             )
         }
-        Node::Text { common, content, selectable } => {
+        Node::Text { common, content, selectable, on_link } => {
             let (test_id, style, a11y, fill) = self::common(conn, common);
             runtime_scene::item(
                 PrimCell::new(TextPrim {
@@ -379,6 +379,12 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
                     a11y,
                     ref_fill: fill_handle(conn, fill, Held::Text),
                     selectable,
+                    // A link the bundle can't answer for (the connection
+                    // dropped) opens, as with no handler.
+                    on_link: on_link.map(|id| {
+                        let call = handler(conn, id, || runtime_shared::LinkAction::Open);
+                        Rc::new(move |target: String| call(&target)) as runtime_shared::LinkHandler
+                    }),
                 }),
                 Vec::new(),
             )

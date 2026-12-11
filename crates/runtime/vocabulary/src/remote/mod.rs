@@ -112,7 +112,9 @@ pub mod wasm;
 /// - 23: [`Node::TextArea`] carries `return_key`; a key handler's
 ///   [`KeyEvent`](runtime_shared::primitives::key::KeyEvent) carries
 ///   `composing` and `source`.
-pub const CODEC_VERSION: u32 = 23;
+/// - 24: [`Node::Text`] carries `on_link`, and a
+///   [`TextRun`](runtime_shared::TextRun) carries `link`.
+pub const CODEC_VERSION: u32 = 24;
 
 /// A bundle-side callback id. Local to one bundle: a host serving several
 /// bundles holds one [`host::Link`] per bundle.
@@ -192,6 +194,10 @@ pub enum Node {
         content: TextContent,
         /// `text(selectable = true)` (CODEC_VERSION 12).
         selectable: bool,
+        /// The text's link handler: called with an activated link run's
+        /// target, answering a
+        /// [`LinkAction`](runtime_shared::LinkAction) (CODEC_VERSION 24).
+        on_link: Option<Cb>,
     },
     Button {
         common: Common,

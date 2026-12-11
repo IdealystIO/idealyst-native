@@ -3964,6 +3964,7 @@ impl MacosBackend {
         let node = self.create_text_impl(&plain, a11y);
         if let MacosNode::Label(label) = &node {
             styled_text::realize(label, runs, None, &self.font_registry);
+            crate::imp::view::IdealystLabel::set_link_runs(label, runs);
             let key = &**label as *const NSTextField as *const NSView as usize;
             self.styled_texts.insert(
                 key,
@@ -3971,6 +3972,15 @@ impl MacosBackend {
             );
         }
         node
+    }
+
+    /// `TextOps::set_text_link_handler`: the label takes the mouse over
+    /// its link runs from now on (`IdealystLabel`'s hit test, press,
+    /// cursor rects and link accessibility elements).
+    pub(crate) fn set_text_link_handler_impl(&mut self, node: &MacosNode, on_activate: Rc<dyn Fn(&str)>) {
+        if let MacosNode::Label(label) = node {
+            crate::imp::view::IdealystLabel::set_link_handler(label, on_activate);
+        }
     }
 
     pub(crate) fn update_styled_text_impl(&mut self, node: &MacosNode, runs: &[runtime_shared::TextRun]) {
@@ -3988,6 +3998,7 @@ impl MacosBackend {
             None => None,
         };
         styled_text::realize(label, runs, para.as_deref(), &self.font_registry);
+        crate::imp::view::IdealystLabel::set_link_runs(label, runs);
         // New runs can wrap to a different height (more text, a run font
         // delta): Taffy only re-invokes the label's measure_fn for a dirty
         // node, so without this the previous content's size keeps

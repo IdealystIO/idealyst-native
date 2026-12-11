@@ -92,6 +92,9 @@ pub struct RichSpan {
     /// A line through the run in its own foreground, painted like the
     /// underline: a rect per line the run wraps onto.
     pub strike: bool,
+    /// The run is a link to this target (`TextRun::link`). The host
+    /// hit-tests it through the glyphs' span index ([`TextStore::link_at`]).
+    pub link: Option<String>,
 }
 
 /// Family choice for one rich span: a generic role, or a font stack
@@ -440,6 +443,57 @@ impl TextStore {
         }
     }
 
+    /// The link target of the glyph under `(x, y)`, in the coordinates of
+    /// `id`'s text layout (its content box's top-left is the origin). Only
+    /// a glyph counts: the space past a line's end or between lines is not
+    /// the link. Reads the shaped layout, so `None` before the text has
+    /// been laid out once — nothing can be pointed at before it is drawn.
+    pub fn link_at(&self, id: LayoutNode, x: f32, y: f32) -> Option<&str> {
+        let entry = self.buffers.get(&id)?;
+        let rich = entry.rich.as_ref()?;
+        if !rich.iter().any(|sp| sp.link.is_some()) {
+            return None;
+        }
+        for run in entry.buffer.layout_runs() {
+            if y < run.line_top || y >= run.line_top + run.line_height {
+                continue;
+            }
+            let glyph = run.glyphs.iter().find(|g| x >= g.x && x < g.x + g.w)?;
+            return rich.get(glyph.metadata)?.link.as_deref();
+        }
+        None
+    }
+
+    /// Each link run's target, text and the rects its glyphs cover (one
+    /// per line it wraps onto), in `id`'s text-layout coordinates — what
+    /// the accessibility tree exposes as link elements.
+    pub fn link_rects(&self, id: LayoutNode) -> Vec<(usize, [f32; 4])> {
+        let Some(entry) = self.buffers.get(&id) else { return Vec::new() };
+        let Some(rich) = entry.rich.as_ref() else { return Vec::new() };
+        let mut out: Vec<(usize, [f32; 4])> = Vec::new();
+        for run in entry.buffer.layout_runs() {
+            for g in run.glyphs.iter() {
+                if rich.get(g.metadata).is_none_or(|sp| sp.link.is_none()) {
+                    continue;
+                }
+                match out.last_mut() {
+                    // The same span continuing on the same line widens
+                    // its rect.
+                    Some((span, r)) if *span == g.metadata && r[1] == run.line_top => {
+                        r[2] = (g.x + g.w) - r[0];
+                    }
+                    _ => out.push((g.metadata, [g.x, run.line_top, g.w, run.line_height])),
+                }
+            }
+        }
+        out
+    }
+
+    /// The text of rich span `span` of `id`'s buffer.
+    pub fn span_text(&self, id: LayoutNode, span: usize) -> Option<&str> {
+        Some(self.buffers.get(&id)?.rich.as_ref()?.get(span)?.text.as_str())
+    }
+
     /// Replace the text of `id`'s buffer. No-op if `id` isn't in
     /// the store (the node was dropped before this update fired).
     pub fn set_text(&mut self, font_system: &mut FontSystem, id: LayoutNode, content: &str) {
@@ -694,6 +748,7 @@ pub fn resolve_rich_spans(runs: &[runtime_shared::TextRun]) -> Vec<RichSpan> {
                 style: style.and_then(|s| s.font_style),
                 underline,
                 strike: style.is_some_and(|s| s.strikes()),
+                link: run.link.clone(),
             }
         })
         .collect()

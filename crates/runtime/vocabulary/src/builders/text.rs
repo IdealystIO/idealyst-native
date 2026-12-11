@@ -54,6 +54,7 @@ pub fn text() -> TextBuilder {
             a11y: AccessibilityProps::default(),
             ref_fill: None,
             selectable: false,
+            on_link: None,
         },
     }
 }
@@ -115,6 +116,16 @@ impl TextBuilder {
     /// selection (`create_selectable_text`). Read when the text mounts.
     pub fn selectable(mut self, selectable: bool) -> Self {
         self.prim.selectable = selectable;
+        self
+    }
+
+    /// Handle this text's link runs ([`TextRun::link`]) yourself: the
+    /// handler gets the activated run's target and returns
+    /// [`LinkAction::Handled`](runtime_shared::LinkAction::Handled) to stop
+    /// there, or [`LinkAction::Open`](runtime_shared::LinkAction::Open) to
+    /// let the platform default open it. Without one, every link opens.
+    pub fn on_link(mut self, on_link: runtime_shared::styled_text::LinkHandler) -> Self {
+        self.prim.on_link = Some(on_link);
         self
     }
 

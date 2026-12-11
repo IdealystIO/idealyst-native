@@ -1801,7 +1801,7 @@ impl Host {
         // dismiss it. That decision happens at `pointer_up`,
         // when we know whether the press resolved as a tap or
         // a drag.
-        let Some((node, frame_x, _frame_y, frame_w, _frame_h)) = hit else {
+        let Some((node, frame_x, frame_y, frame_w, _frame_h)) = hit else {
             // No interactive hit. If there's a scrollview under
             // the pointer, drag-to-scroll starts immediately —
             // the empty-area-grabs-the-scroll iOS behavior.
@@ -1811,7 +1811,15 @@ impl Host {
             return;
         };
 
-        let action = pick_action(&node);
+        // A link run of a styled text activates like a release-mode
+        // pressable, with the target under the press.
+        let link_click = link_target_at(&self.backend.borrow(), &node, (frame_x, frame_y), ev.position)
+            .zip(node.borrow().link_handler.clone())
+            .map(|(target, handler)| -> Rc<dyn Fn()> { Rc::new(move || handler(&target)) });
+        let action = match link_click {
+            Some(cb) => HitAction::Click(cb),
+            None => pick_action(&node),
+        };
         match action {
             HitAction::FireOnDown(cb) => {
                 // Fire at the down, then hold the press so the move /
@@ -2308,7 +2316,15 @@ impl Host {
             }
             None => Vec::new(),
         };
-        self.cursor.set(cursor_for(&path));
+        let over_link = match (self.mouse.get(), path.last()) {
+            (Some(point), Some(deepest)) => {
+                let backend = self.backend.borrow();
+                let origin = absolute_origin(&backend, deepest);
+                link_target_at(&backend, deepest, origin, point).is_some()
+            }
+            _ => false,
+        };
+        self.cursor.set(cursor_for(&path, over_link));
         let now: Vec<WgpuNode> = path
             .into_iter()
             .filter(|n| {
@@ -3046,9 +3062,10 @@ pub(crate) fn touch_path_at(
 /// One node on the path under a point ([`pointer_path_at`]).
 /// The cursor for a pointer path (root first): the deepest node with a
 /// `cursor` other than `Auto` wins. `Auto` over a text field is the
-/// I-beam, as a browser's is over `<input>` and `<textarea>`; anywhere
-/// else it is the arrow.
-fn cursor_for(path: &[WgpuNode]) -> runtime_shared::Cursor {
+/// I-beam, as a browser's is over `<input>` and `<textarea>`; over a link
+/// run of a styled text (`over_link`) it is the hand, as over an `<a>`;
+/// anywhere else it is the arrow.
+fn cursor_for(path: &[WgpuNode], over_link: bool) -> runtime_shared::Cursor {
     use runtime_shared::Cursor;
     for (i, node) in path.iter().enumerate().rev() {
         let n = node.borrow();
@@ -3060,8 +3077,26 @@ fn cursor_for(path: &[WgpuNode]) -> runtime_shared::Cursor {
         if deepest && matches!(n.kind, NodeKind::TextInput { .. } | NodeKind::TextArea { .. }) {
             return Cursor::Text;
         }
+        if deepest && over_link {
+            return Cursor::Pointer;
+        }
     }
     Cursor::Default
+}
+
+/// The link target under `point` when `node` is a styled text with a link
+/// handler (`TextOps::set_text_link_handler`) and the point is over one of
+/// its link runs' glyphs. `origin` is the node's absolute top-left; the
+/// text draws at its content box inside it (the renderer's rule).
+fn link_target_at(backend: &WgpuBackend, node: &WgpuNode, origin: (f32, f32), point: (f32, f32)) -> Option<String> {
+    let data = node.borrow();
+    if data.link_handler.is_none() || !matches!(data.kind, NodeKind::Text { .. }) {
+        return None;
+    }
+    let content = backend.layout.content_box_of(data.layout);
+    let text = backend.text.borrow();
+    text.link_at(data.layout, point.0 - origin.0 - content.x, point.1 - origin.1 - content.y)
+        .map(str::to_string)
 }
 
 pub(crate) struct PathEntry {
@@ -3375,6 +3410,9 @@ fn hit_test_inherited(
     if !inside {
         return None;
     }
+    // A styled text is interactive only over one of its link runs: the
+    // rest of it lets the press reach what is beneath, as on web.
+    let kind_matches = kind_matches || link_target_at(backend, node, (x, y), point).is_some();
 
     // When entering a ScrollView, descend with the scroll offset
     // applied so children's hit rects line up with what the user
@@ -4813,6 +4851,75 @@ mod tests {
         assert_eq!(host.cursor(), Cursor::Pointer, "a row's hand shows over its child");
         host.pointer_move(primary_press((300.0, 300.0)));
         assert_eq!(host.cursor(), Cursor::Default, "and the arrow off it");
+    }
+
+    /// A host whose root is one styled text, "go here now", whose "here"
+    /// links to `https://example.com`, plus the targets its link handler
+    /// saw and the link's centre (absolute).
+    fn host_with_link_text() -> (Host, Rc<RefCell<Vec<String>>>, (f32, f32), (f32, f32)) {
+        use runtime_shared::TextRun;
+        let mut host = Host::new(Rc::new(TestPainter), ColorScheme::Light);
+        let seen: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+        let s = seen.clone();
+        let text = {
+            let backend = host.backend().clone();
+            let mut b = backend.borrow_mut();
+            let text = b.create_styled_text_impl(
+                &[TextRun::plain("go "), TextRun::new("here").with_link("https://example.com"), TextRun::plain(" now")],
+                &Default::default(),
+            );
+            text.borrow_mut().link_handler = Some(Rc::new(move |t: &str| s.borrow_mut().push(t.to_string())));
+            b.finish_impl(text.clone());
+            text
+        };
+        force_layout(host.backend(), &text, 300.0, 40.0);
+        let (link_centre, plain_point) = {
+            let b = host.backend().borrow();
+            let layout = text.borrow().layout;
+            b.text.borrow_mut().ensure_shaped(&mut b.font_system.borrow_mut(), layout);
+            let rects = b.text.borrow().link_rects(layout);
+            assert_eq!(rects.len(), 1, "one link, on one line: {rects:?}");
+            let (span, [x, y, w, h]) = rects[0];
+            assert_eq!(span, 1, "the link is the second run");
+            // "go " sits left of the link, on the same line.
+            ((x + w / 2.0, y + h / 2.0), (x / 3.0, y + h / 2.0))
+        };
+        host.set_viewport(400.0, 800.0);
+        (host, seen, link_centre, plain_point)
+    }
+
+    /// A click on a link run of a styled text calls the text's link
+    /// handler with the run's target; a click on its plain words does
+    /// nothing. The hand shows over the link only.
+    #[test]
+    fn text_link_run_click_and_cursor() {
+        use runtime_shared::Cursor;
+        let (mut host, seen, link, plain) = host_with_link_text();
+
+        host.pointer_move(primary_press(link));
+        assert_eq!(host.cursor(), Cursor::Pointer, "the hand over a link run");
+        host.pointer_move(primary_press(plain));
+        assert_eq!(host.cursor(), Cursor::Default, "the arrow over plain words");
+
+        host.pointer_down(primary_press(plain));
+        host.pointer_up(primary_press(plain));
+        assert!(seen.borrow().is_empty(), "a click on plain words is not a link activation");
+
+        host.pointer_down(primary_press(link));
+        host.pointer_up(primary_press(link));
+        assert_eq!(*seen.borrow(), vec!["https://example.com".to_string()]);
+    }
+
+    /// Each link run is a `Link` element in the accessibility tree,
+    /// labelled with its words.
+    #[test]
+    fn text_link_run_is_a_link_in_the_accessibility_tree() {
+        let (host, _seen, _link, _plain) = host_with_link_text();
+        let tree = host.backend().borrow().dump_accessibility_tree_impl().expect("a mounted tree");
+        let links: Vec<_> = tree.root.children.iter().filter(|c| c.role == runtime_shared::accessibility::Role::Link).collect();
+        assert_eq!(links.len(), 1, "{:?}", tree.root.children);
+        assert_eq!(links[0].props.label.as_deref(), Some("here"));
+        assert!(links[0].bounds.width > 0.0);
     }
 
     /// Regression: on the GPU backend `set_disabled` only flipped the

@@ -1056,6 +1056,10 @@ mod native {
             AndroidBackend::update_styled_text_impl(self, node, runs)
         }
 
+        fn set_text_link_handler(&mut self, node: &Self::Node, on_activate: Rc<dyn Fn(&str)>) {
+            AndroidBackend::set_text_link_handler_impl(self, node, on_activate)
+        }
+
         fn update_text(&mut self, node: &Self::Node, content: &str) {
             AndroidBackend::update_text_impl(self, node, content)
         }

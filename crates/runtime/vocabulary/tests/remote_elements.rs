@@ -1898,3 +1898,40 @@ mod pressable_activation {
         assert_eq!((native_fired, remote_fired), (1, 1), "the press fires the handler once on both paths");
     }
 }
+
+/// A styled text's link runs and its `on_link` cross the wire
+/// (CODEC_VERSION 24): the crossed text gets a link handler, the run keeps
+/// its target, and the bundle's handler answers whether the link opens.
+#[test]
+fn a_crossed_text_link_reaches_the_bundles_on_link() {
+    use runtime_shared::{LinkAction, TextRun};
+    fn tree(seen: Rc<std::cell::RefCell<Vec<String>>>) -> Element {
+        text()
+            .runs(vec![
+                TextRun::plain("see "),
+                TextRun::new("session").with_link("app://s/1"),
+                TextRun::plain(" or "),
+                TextRun::new("site").with_link("https://example.com"),
+            ])
+            .on_link(Rc::new(move |t: String| {
+                let handled = t.starts_with("app:");
+                seen.borrow_mut().push(t);
+                if handled { LinkAction::Handled } else { LinkAction::Open }
+            }))
+            .build()
+    }
+    for remote in [false, true] {
+        let h = Harness::new();
+        let seen: Rc<std::cell::RefCell<Vec<String>>> = Default::default();
+        let element = h.world.enter(|| tree(seen.clone()));
+        let element = if remote { cross(element) } else { element };
+        let _realized = h.mount(element);
+        h.flush();
+        runtime_shared::host::capture_url_opens(true);
+        h.activate_text_link(0, "app://s/1");
+        h.activate_text_link(0, "https://example.com");
+        assert_eq!(*seen.borrow(), vec!["app://s/1".to_string(), "https://example.com".to_string()], "remote {remote}");
+        assert_eq!(runtime_shared::host::captured_url_opens(), vec!["https://example.com".to_string()], "remote {remote}");
+        runtime_shared::host::capture_url_opens(false);
+    }
+}

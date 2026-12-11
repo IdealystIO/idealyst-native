@@ -2042,6 +2042,7 @@ impl IosBackend {
         let node = self.create_text_impl(&plain, a11y, selectable);
         if let Some(label) = node.as_display_text() {
             styled_text::realize(label, runs, None, &self.font_registry);
+            text_inset::IdealystLabel::set_link_runs(label, runs);
             let key = label as *const UIView as usize;
             self.styled_texts.insert(
                 key,
@@ -2049,6 +2050,15 @@ impl IosBackend {
             );
         }
         node
+    }
+
+    /// `TextOps::set_text_link_handler`: the label takes touches over its
+    /// link runs from now on (`IdealystLabel`'s `pointInside:`, touch
+    /// tracking and link accessibility elements).
+    pub(crate) fn set_text_link_handler_impl(&mut self, node: &IosNode, on_activate: Rc<dyn Fn(&str)>) {
+        if let Some(label) = node.as_display_text() {
+            text_inset::IdealystLabel::set_link_handler(label, on_activate);
+        }
     }
 
     pub(crate) fn update_styled_text_impl(&mut self, node: &IosNode, runs: &[runtime_shared::TextRun]) {
@@ -2066,6 +2076,7 @@ impl IosBackend {
             None => None,
         };
         styled_text::realize(label, runs, para.as_deref(), &self.font_registry);
+        text_inset::IdealystLabel::set_link_runs(label, runs);
         // New runs can wrap to a different height: Taffy re-measures only
         // a dirty node, and setting `attributedText` tells it nothing —
         // same reason as `update_text_impl`.

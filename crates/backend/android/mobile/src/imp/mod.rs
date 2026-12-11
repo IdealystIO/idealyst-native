@@ -3125,6 +3125,11 @@ impl AndroidBackend {
         node
     }
 
+    /// `TextOps::set_text_link_handler` (see `primitives::text::set_link_handler`).
+    pub(crate) fn set_text_link_handler_impl(&mut self, node: &GlobalRef, on_activate: Rc<dyn Fn(&str)>) {
+        primitives::text::set_link_handler(node, on_activate);
+    }
+
     pub(crate) fn update_styled_text_impl(&mut self, node: &GlobalRef, runs: &[runtime_shared::TextRun]) {
         // A reactive run list's change, or the theme-cohort
         // re-realization: rebuild the SpannableString so run token

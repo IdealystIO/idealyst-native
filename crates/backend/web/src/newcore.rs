@@ -1105,6 +1105,10 @@ impl caps::TextOps for WebBackend {
         WebBackend::update_styled_text_impl(self, node, runs)
     }
 
+    fn set_text_link_handler(&mut self, node: &Self::Node, on_activate: Rc<dyn Fn(&str)>) {
+        crate::primitives::text::set_link_handler(node, on_activate)
+    }
+
     fn update_text(&mut self, node: &Self::Node, content: &str) {
         WebBackend::update_text_impl(self, node, content)
     }

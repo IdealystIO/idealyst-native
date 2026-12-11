@@ -390,6 +390,40 @@ renderer. Wavy is deliberately absent — Apple's public underline enum
 has no wavy pattern, and a style that silently flattens to a straight
 line on one platform is the divergence CLAUDE.md §7 rules out.
 
+**Links.** A run can be a link: `TextRun::new("docs").with_link(url)`.
+Each host renders it as a real link — an `<a href target=_blank
+rel=noopener>` on web and SSR (middle-click, "copy link address" and Tab
+focus are the browser's own), a pressable range with the pointing-hand
+cursor and the accessible link role on macOS, iOS, Android, GTK and the
+GPU host. The look is the run's `style` alone: a link with no style
+looks like the words around it, so give it a colour and an underline.
+
+Activating a link (a click or tap, Enter on a focused link, the screen
+reader's activate) opens its target with the platform default
+(`open_url`: a new tab on web, the system's URL handler elsewhere). To
+handle links yourself, give the text an `on_link` handler; return
+`LinkAction::Handled` to stop there or `LinkAction::Open` to let the
+default run:
+
+```rust
+styled_text(vec![
+    TextRun::plain("open "),
+    TextRun::styled("session 7", link_style).with_link("app://session/7"),
+])
+.on_link(handle(move |target: String| {
+    if let Some(id) = target.strip_prefix("app://session/") {
+        open_session(id);
+        LinkAction::Handled
+    } else {
+        LinkAction::Open
+    }
+}))
+```
+
+On web only a plain primary click goes to the handler; a modified or
+middle click is left to the browser. A host without styled text
+(Windows) renders a link as its plain words, and it can't be opened.
+
 For an EDITABLE surface with the same per-range styling, see
 `codeblock::code_editor` — a scene-registry primitive built on this
 one.

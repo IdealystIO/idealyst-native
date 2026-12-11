@@ -55,6 +55,10 @@ pub(crate) struct StateCallback {
     pub(crate) inner: RefCell<Option<Rc<dyn Fn(runtime_shared::StateBits, bool)>>>,
 }
 
+/// A styled text's link handler (`TextOps::set_text_link_handler`).
+/// JVM-side `RustLinkListener.activate` calls `nativeActivate(ptr, target)`.
+pub(crate) struct LinkCallback(pub(crate) Rc<dyn Fn(&str)>);
+
 /// `TextInput.on_change`. JVM-side `RustTextWatcher.afterTextChanged`
 /// calls `nativeChanged(ptr, text)`.
 pub(crate) struct TextChangeCallback(pub(crate) Rc<dyn Fn(String)>);

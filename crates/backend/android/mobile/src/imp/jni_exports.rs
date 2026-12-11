@@ -338,6 +338,27 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustTouchListener_nativeD
 // TextInput / Toggle / Slider change listeners
 // ---------------------------------------------------------------------------
 
+/// `RustLinkListener.activate` dispatch: a link run of a styled text was
+/// activated; hands its target to the text's link handler.
+#[no_mangle]
+pub unsafe extern "system" fn Java_io_idealyst_runtime_RustLinkListener_nativeActivate<'l>(
+    mut env: JNIEnv<'l>,
+    _this: JObject<'l>,
+    ptr: jlong,
+    target: jni::objects::JString<'l>,
+) {
+    if ptr == 0 {
+        return;
+    }
+    let target = env
+        .get_string(&target)
+        .ok()
+        .map(|js| js.to_str().unwrap_or("").to_string())
+        .unwrap_or_default();
+    let cb = &*(ptr as *const crate::imp::callbacks::LinkCallback);
+    run_void_callback("text-link", std::panic::AssertUnwindSafe(|| (cb.0)(&target)));
+}
+
 /// `RustTextWatcher.afterTextChanged` dispatch. Hands the new string
 /// content to the Rust `on_change` closure.
 #[no_mangle]

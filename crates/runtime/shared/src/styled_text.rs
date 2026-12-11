@@ -25,6 +25,13 @@
 //! re-realized through the theme cohort (see the vocabulary's
 //! `handlers::text`).
 //!
+//! A run can be a link ([`TextRun::link`]): the host renders the range as
+//! a real link (an `<a href>` on web; a pressable range with a pointer
+//! cursor and the accessibility link role elsewhere) and, when it is
+//! activated, calls the handler the text node was given — by default
+//! [`activate_link`], which opens the target unless the app's
+//! [`LinkHandler`] handled it.
+//!
 //! Reactive content is out of scope for styled runs: the run list is
 //! static per node. Reactive text rides the `Bound`/`JsBinding`
 //! machinery, which is orthogonal to per-range styling — a component
@@ -36,24 +43,137 @@ use crate::style::{Color, FontFamily, FontStyle, FontWeight, Length, Tokenized};
 /// One run of a styled text node: a string plus an optional style
 /// delta. `style: None` renders with the node's own (paragraph)
 /// style, exactly as if the run were part of a plain text node.
-#[derive(Clone, Debug)]
+///
+/// Build one with [`TextRun::new`] / [`plain`](Self::plain) /
+/// [`styled`](Self::styled) (and struct update, `TextRun { link: …,
+/// ..TextRun::new("docs") }`), so a field added later doesn't break the
+/// construction.
+#[derive(Clone, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "remote-serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TextRun {
     pub text: String,
     pub style: Option<TextRunStyle>,
+    /// The run is a link to this target (a URL, or anything the app's
+    /// `on_link` handler understands). Each host renders it as a real
+    /// link: an `<a href>` on web, a pressable range with a pointer
+    /// cursor and the accessibility link role on native and GPU hosts.
+    /// Activating it calls the text's link handler, which by default
+    /// opens the target with [`open_url`](crate::host::open_url) — see
+    /// [`activate_link`]. The look is the run's [`style`](Self::style)
+    /// alone: a link with no style looks like the text around it.
+    #[cfg_attr(feature = "remote-serde", serde(default))]
+    pub link: Option<String>,
 }
 
 impl TextRun {
+    /// A run of `text` rendered with the paragraph's style. The base for
+    /// struct update.
+    pub fn new(text: impl Into<String>) -> Self {
+        Self { text: text.into(), ..Default::default() }
+    }
+
     /// A run rendered entirely with the paragraph's style.
     pub fn plain(text: impl Into<String>) -> Self {
-        Self { text: text.into(), style: None }
+        Self::new(text)
     }
 
     /// A run with per-range style deltas layered over the paragraph
     /// style.
     pub fn styled(text: impl Into<String>, style: TextRunStyle) -> Self {
-        Self { text: text.into(), style: Some(style) }
+        Self { style: Some(style), ..Self::new(text) }
     }
+
+    /// Builder: make this run a link to `target`. See [`TextRun::link`].
+    pub fn with_link(mut self, target: impl Into<String>) -> Self {
+        self.link = Some(target.into());
+        self
+    }
+}
+
+/// Whether any run in `runs` is a link — the hosts and the text handler
+/// install link handling only for a node that has one.
+pub fn has_links(runs: &[TextRun]) -> bool {
+    runs.iter().any(|r| r.link.is_some())
+}
+
+/// What an app's link handler decided about an activated link.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "remote-serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub enum LinkAction {
+    /// Run the default: open the target with
+    /// [`open_url`](crate::host::open_url) (a new browser tab on web, the
+    /// platform's URL handler on native).
+    Open,
+    /// The app handled it; do nothing more.
+    Handled,
+}
+
+/// An app's link handler: given the activated run's target, handle it or
+/// hand it back to the default ([`LinkAction::Open`]).
+pub type LinkHandler = std::rc::Rc<dyn Fn(String) -> LinkAction>;
+
+/// Activate a link run's `target`: ask `on_link` first, then open it with
+/// [`open_url`](crate::host::open_url) unless the handler returned
+/// [`LinkAction::Handled`]. With no handler the link just opens. This is
+/// the one place the "open by default" rule lives; every host calls it
+/// (through the handler the text node was given), never `open_url`
+/// directly.
+pub fn activate_link(target: &str, on_link: Option<&LinkHandler>) {
+    let action = match on_link {
+        Some(handler) => handler(target.to_string()),
+        None => LinkAction::Open,
+    };
+    if action == LinkAction::Open {
+        crate::host::open_url(target);
+    }
+}
+
+/// The link target under a character offset: `offset` counts UTF-16 code
+/// units from the start of the concatenated run text (what AppKit, UIKit
+/// and Android's text engines hit-test in). `None` when the offset falls
+/// in a run that isn't a link, or past the end.
+pub fn link_at_utf16(runs: &[TextRun], offset: usize) -> Option<&str> {
+    let mut start = 0usize;
+    for run in runs {
+        let end = start + run.text.encode_utf16().count();
+        if offset >= start && offset < end {
+            return run.link.as_deref();
+        }
+        start = end;
+    }
+    None
+}
+
+/// The link target under a byte offset into the concatenated run text
+/// (what the GPU host's text layout hit-tests in). `None` as for
+/// [`link_at_utf16`].
+pub fn link_at_byte(runs: &[TextRun], offset: usize) -> Option<&str> {
+    let mut start = 0usize;
+    for run in runs {
+        let end = start + run.text.len();
+        if offset >= start && offset < end {
+            return run.link.as_deref();
+        }
+        start = end;
+    }
+    None
+}
+
+/// Each link run's `(start, end, target)` in UTF-16 code units of the
+/// concatenated text — the ranges a native host marks as links (cursor
+/// rects, accessibility elements, spans).
+pub fn link_ranges_utf16(runs: &[TextRun]) -> Vec<(usize, usize, &str)> {
+    let mut out = Vec::new();
+    let mut start = 0usize;
+    for run in runs {
+        let end = start + run.text.encode_utf16().count();
+        if let Some(target) = run.link.as_deref() {
+            out.push((start, end, target));
+        }
+        start = end;
+    }
+    out
 }
 
 /// Per-run style deltas. Every field is optional; `None` inherits the
@@ -237,6 +357,66 @@ mod tests {
         for (i, style) in cases.iter().enumerate() {
             assert!(!style.is_empty(), "field {i} does not defeat is_empty: {style:?}");
         }
+    }
+
+    #[test]
+    fn link_run_constructors() {
+        let run = TextRun::new("docs").with_link("https://example.com");
+        assert_eq!(run.text, "docs");
+        assert!(run.style.is_none());
+        assert_eq!(run.link.as_deref(), Some("https://example.com"));
+        assert!(TextRun::plain("x").link.is_none());
+        assert!(has_links(&[TextRun::plain("a "), run]));
+        assert!(!has_links(&[TextRun::plain("a")]));
+    }
+
+    #[test]
+    fn link_hit_tests_count_utf16_and_bytes() {
+        // "é" is 1 UTF-16 unit and 2 bytes; "😀" is 2 units and 4 bytes.
+        let runs = vec![
+            TextRun::plain("é😀 "),
+            TextRun::new("link").with_link("u"),
+            TextRun::plain(" tail"),
+        ];
+        // UTF-16: "é😀 " = 4 units → link covers [4, 8).
+        assert_eq!(link_at_utf16(&runs, 3), None);
+        assert_eq!(link_at_utf16(&runs, 4), Some("u"));
+        assert_eq!(link_at_utf16(&runs, 7), Some("u"));
+        assert_eq!(link_at_utf16(&runs, 8), None);
+        assert_eq!(link_at_utf16(&runs, 99), None);
+        // Bytes: "é😀 " = 7 bytes → link covers [7, 11).
+        assert_eq!(link_at_byte(&runs, 6), None);
+        assert_eq!(link_at_byte(&runs, 7), Some("u"));
+        assert_eq!(link_at_byte(&runs, 10), Some("u"));
+        assert_eq!(link_at_byte(&runs, 11), None);
+        assert_eq!(link_ranges_utf16(&runs), vec![(4, 8, "u")]);
+    }
+
+    #[test]
+    fn activate_link_opens_by_default_and_respects_handled() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        crate::host::capture_url_opens(true);
+
+        activate_link("https://a.example", None);
+        assert_eq!(crate::host::captured_url_opens(), vec!["https://a.example"]);
+        crate::host::clear_captured_url_opens();
+
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let s = seen.clone();
+        let handled: LinkHandler = Rc::new(move |t| {
+            s.borrow_mut().push(t);
+            LinkAction::Handled
+        });
+        activate_link("app://session/1", Some(&handled));
+        assert_eq!(*seen.borrow(), vec!["app://session/1".to_string()]);
+        assert!(crate::host::captured_url_opens().is_empty(), "Handled must not open");
+
+        let open: LinkHandler = Rc::new(|_| LinkAction::Open);
+        activate_link("https://b.example", Some(&open));
+        assert_eq!(crate::host::captured_url_opens(), vec!["https://b.example"]);
+
+        crate::host::capture_url_opens(false);
     }
 
     #[test]

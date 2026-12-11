@@ -225,6 +225,10 @@ where
                         robot_label = Some(runtime_shared::styled_text::plain_text_of(&runs));
                     }
                     let node = create_styled(&mut *backend.borrow_mut(), &runs, &prim.a11y, prim.selectable);
+                    // A static list without links never gets one.
+                    if runtime_shared::styled_text::has_links(&runs) {
+                        install_link_handler(&mut *backend.borrow_mut(), &node, prim.on_link.clone());
+                    }
                     (node, Rc::new(RefCell::new(Rc::new(runs))))
                 }
                 Value::Dyn(compute) => {
@@ -246,6 +250,10 @@ where
                         robot_label = Some(runtime_shared::styled_text::plain_text_of(&initial));
                     }
                     let node = create_styled(&mut *backend.borrow_mut(), &initial, &prim.a11y, prim.selectable);
+                    // A live list can gain a link on any change, so it
+                    // always gets the handler; the backend wires native
+                    // link handling only while the runs carry one.
+                    install_link_handler(&mut *backend.borrow_mut(), &node, prim.on_link.clone());
                     let current = Rc::new(RefCell::new(Rc::new(initial)));
                     let b = backend.clone();
                     let n = node.clone();
@@ -303,6 +311,20 @@ where
         fill(handle);
     }
     node
+}
+
+/// Give a styled node the callback its link runs activate: the app's
+/// `on_link` first, then the platform default unless it handled the link
+/// ([`activate_link`](runtime_shared::styled_text::activate_link)).
+pub(crate) fn install_link_handler<H: TextOps>(
+    backend: &mut H,
+    node: &H::Node,
+    on_link: Option<runtime_shared::styled_text::LinkHandler>,
+) {
+    backend.set_text_link_handler(
+        node,
+        Rc::new(move |target: &str| runtime_shared::styled_text::activate_link(target, on_link.as_ref())),
+    );
 }
 
 /// A plain text node, selectable or not (`TextPrim::selectable`).

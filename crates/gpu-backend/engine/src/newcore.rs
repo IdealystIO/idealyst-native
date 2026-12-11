@@ -936,6 +936,12 @@ impl caps::TextOps for WgpuBackend {
         WgpuBackend::update_styled_text_impl(self, node, runs)
     }
 
+    // The host hit-tests link runs itself (`host::link_click_at`); the
+    // node only keeps the callback.
+    fn set_text_link_handler(&mut self, node: &Self::Node, on_activate: Rc<dyn Fn(&str)>) {
+        node.borrow_mut().link_handler = Some(on_activate);
+    }
+
     fn update_text(&mut self, node: &Self::Node, content: &str) {
         WgpuBackend::update_text_impl(self, node, content)
     }

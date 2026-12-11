@@ -6,12 +6,15 @@ import android.graphics.Typeface
 import android.os.Build
 import android.text.BoringLayout
 import android.text.Layout
+import android.text.Spanned
 import android.text.StaticLayout
 import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.PointerIcon
 import android.view.View
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
@@ -62,6 +65,12 @@ import kotlin.math.ceil
  *
  * Accessibility reports the text and the `TextView` class name, which is
  * what TalkBack and `uiautomator` read from a label today.
+ *
+ * A styled text's link runs are [RustLinkSpan]s in its text. Once the
+ * backend gives the label a [RustLinkListener] ([setLinkListener]), a touch
+ * that begins and ends on the same link run activates it, the mouse pointer
+ * is the hand over a link, and the rest of the label lets touches through
+ * to what is beneath it, as before.
  */
 class RustLabel(context: Context) : View(context) {
     /** The paint every line is drawn with; spans layer over it. */
@@ -75,6 +84,12 @@ class RustLabel(context: Context) : View(context) {
     private var shadowDx = 0f
     private var shadowDy = 0f
     private val defaults: Defaults
+
+    /** Where link activations go; `null` for a label without links. */
+    private var linkListener: RustLinkListener? = null
+
+    /** The link run a touch went down on, until it ends. */
+    private var pressedLink: RustLinkSpan? = null
 
     /** The layout drawn, at the last width asked for. */
     private var layout: Layout? = null
@@ -434,6 +449,68 @@ class RustLabel(context: Context) : View(context) {
         canvas.translate(paddingLeft.toFloat(), (paddingTop + verticalOffset(l)).toFloat())
         l.draw(canvas)
         canvas.restore()
+    }
+
+    // --- Links -------------------------------------------------------------
+
+    fun setLinkListener(listener: RustLinkListener) {
+        linkListener = listener
+    }
+
+    /** Activate the link run with [target] (a tap, or TalkBack's links menu). */
+    fun activateLink(target: String) {
+        linkListener?.activate(target)
+    }
+
+    /**
+     * The link run whose glyph is under ([x], [y]) (view coordinates), or
+     * `null`: the paragraph sits at the padding plus [verticalOffset], as
+     * [onDraw] places it, and only a glyph counts, not the space past a
+     * line's end.
+     */
+    private fun linkAt(x: Float, y: Float): RustLinkSpan? {
+        val spanned = text as? Spanned ?: return null
+        val l = layout ?: return null
+        val lx = x - paddingLeft
+        val ly = y - paddingTop - verticalOffset(l)
+        if (ly < 0 || ly >= l.height) return null
+        val line = l.getLineForVertical(ly.toInt())
+        if (lx < l.getLineLeft(line) || lx >= l.getLineRight(line)) return null
+        // The nearest character boundary; the character under x is the one
+        // before it when the boundary is right of x.
+        var at = l.getOffsetForHorizontal(line, lx)
+        if (at > l.getLineStart(line) && l.getPrimaryHorizontal(at) > lx) at -= 1
+        return spanned.getSpans(at, at + 1, RustLinkSpan::class.java).firstOrNull {
+            spanned.getSpanStart(it) <= at && at < spanned.getSpanEnd(it)
+        }
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (linkListener == null) return super.onTouchEvent(event)
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                pressedLink = linkAt(event.x, event.y)
+                if (pressedLink != null) return true
+            }
+            MotionEvent.ACTION_MOVE -> if (pressedLink != null) return true
+            MotionEvent.ACTION_UP -> {
+                val pressed = pressedLink
+                pressedLink = null
+                if (pressed != null) {
+                    if (linkAt(event.x, event.y) === pressed) activateLink(pressed.target)
+                    return true
+                }
+            }
+            MotionEvent.ACTION_CANCEL -> pressedLink = null
+        }
+        return super.onTouchEvent(event)
+    }
+
+    override fun onResolvePointerIcon(event: MotionEvent, pointerIndex: Int): PointerIcon? {
+        if (linkListener != null && linkAt(event.getX(pointerIndex), event.getY(pointerIndex)) != null) {
+            return PointerIcon.getSystemIcon(context, PointerIcon.TYPE_HAND)
+        }
+        return super.onResolvePointerIcon(event, pointerIndex)
     }
 
     // --- Accessibility -----------------------------------------------------

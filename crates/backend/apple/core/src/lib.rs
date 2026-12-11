@@ -90,6 +90,10 @@ pub use log::apple_log;
 #[cfg(any(target_os = "ios", target_os = "tvos", target_os = "macos"))]
 pub mod styled_text;
 
+/// Hit-testing a label's link runs with TextKit, for AppKit and UIKit.
+#[cfg(any(target_os = "ios", target_os = "tvos", target_os = "macos"))]
+pub mod text_links;
+
 // The `accessibilityValue` a view's state flags announce (checked,
 // expanded, pressed), shared by UIKit and AppKit. Pure and host-tested.
 pub mod a11y_value;

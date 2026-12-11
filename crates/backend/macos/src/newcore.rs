@@ -916,6 +916,10 @@ impl caps::TextOps for MacosBackend {
         MacosBackend::update_styled_text_impl(self, node, runs)
     }
 
+    fn set_text_link_handler(&mut self, node: &Self::Node, on_activate: Rc<dyn Fn(&str)>) {
+        MacosBackend::set_text_link_handler_impl(self, node, on_activate)
+    }
+
     fn update_text(&mut self, node: &Self::Node, content: &str) {
         MacosBackend::update_text_impl(self, node, content)
     }

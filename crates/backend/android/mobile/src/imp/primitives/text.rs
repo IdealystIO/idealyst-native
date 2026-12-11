@@ -283,6 +283,36 @@ pub(crate) fn set_styled(view: &GlobalRef, runs: &[runtime_shared::TextRun]) {
                     set_span(env, &sp, span, start, end);
                 }
             }
+            if let Some(target) = &run.link {
+                // A link run is a `RustLinkSpan` over its range: the label
+                // hit-tests it on a touch, and accessibility lists it as a
+                // link (RustLinkSpan.kt).
+                let link_span = env.new_string(target).and_then(|jt| {
+                    let cls = env.find_class("io/idealyst/runtime/RustLinkSpan")?;
+                    env.new_object(&cls, "(Ljava/lang/String;)V", &[JValue::Object(&jt)])
+                });
+                match link_span {
+                    Ok(span) => {
+                        let _ = env.call_method(
+                            &sp,
+                            "setSpan",
+                            "(Ljava/lang/Object;III)V",
+                            &[
+                                JValue::Object(&span),
+                                JValue::Int(start),
+                                JValue::Int(end),
+                                JValue::Int(SPAN_EXCLUSIVE_EXCLUSIVE),
+                            ],
+                        );
+                    }
+                    Err(e) => {
+                        if env.exception_check().unwrap_or(false) {
+                            let _ = env.exception_clear();
+                        }
+                        log::error!("RustLinkSpan construction failed: {e}");
+                    }
+                }
+            }
             start = end;
         }
 
@@ -439,5 +469,39 @@ pub(crate) fn update_text(node: &GlobalRef, content: &str) {
             "(Ljava/lang/CharSequence;)V",
             [JValue::Object(&content)]
         );
+    });
+}
+
+/// `TextOps::set_text_link_handler`: give a label a `RustLinkListener`
+/// holding `on_activate`, so a tap on a link run (or TalkBack's links menu)
+/// reaches it. A selectable text is a stock `TextView`, which has no link
+/// hit-testing of ours: its links show their style and stay inert.
+pub(crate) fn set_link_handler(view: &GlobalRef, on_activate: std::rc::Rc<dyn Fn(&str)>) {
+    with_env(|env| {
+        if !super::super::is_label(env, &view.as_obj()) {
+            return;
+        }
+        // Leaked, as the other listener holders are (see `callbacks`): the
+        // Kotlin listener keeps the pointer for the label's life.
+        let ptr = Box::into_raw(Box::new(crate::imp::callbacks::LinkCallback(on_activate))) as jni::sys::jlong;
+        let listener = env
+            .find_class("io/idealyst/runtime/RustLinkListener")
+            .and_then(|cls| env.new_object(&cls, "(J)V", &[JValue::Long(ptr)]));
+        match listener {
+            Ok(listener) => {
+                let _ = env.call_method(
+                    view.as_obj(),
+                    "setLinkListener",
+                    "(Lio/idealyst/runtime/RustLinkListener;)V",
+                    &[JValue::Object(&listener)],
+                );
+            }
+            Err(e) => {
+                if env.exception_check().unwrap_or(false) {
+                    let _ = env.exception_clear();
+                }
+                log::error!("RustLinkListener construction failed: {e}");
+            }
+        }
     });
 }

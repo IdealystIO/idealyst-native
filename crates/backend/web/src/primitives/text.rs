@@ -3,6 +3,7 @@
 //! attributes, so styling would be silently dropped.
 
 use crate::WebBackend;
+use std::rc::Rc;
 use web_glue::JsCast;
 use web_glue::dom::Node;
 
@@ -119,30 +120,71 @@ pub(crate) fn create_styled(b: &mut WebBackend, runs: &[runtime_shared::TextRun]
 
 pub(crate) fn update_styled(b: &mut WebBackend, node: &Node, runs: &[runtime_shared::TextRun]) {
     // Rebuild the children. `set_text_content(None)` drops all child
-    // spans in one call; static runs carry no listeners or registry
-    // entries, so plain removal is safe.
+    // spans in one call; the runs carry no listeners or registry entries
+    // (a link's click listener sits on this outer span), so plain removal
+    // is safe.
     node.set_text_content(None);
     append_runs(b, node, runs);
 }
 
 fn append_runs(b: &mut WebBackend, outer: &Node, runs: &[runtime_shared::TextRun]) {
     for run in runs {
+        // `<span>`, or `<a href target=_blank rel=noopener>` for a link
+        // run — the same markup SSR emits (`css::text_run_markup`).
+        let markup = css::text_run_markup(run);
         let s = b
             .doc
-            .create_element("span")
-            .expect("create_element span failed");
+            .create_element(markup.tag)
+            .expect("create_element for a text run failed");
         s.set_text_content(Some(&run.text));
-        if let Some(style) = &run.style {
-            if !style.is_empty() {
-                let decl = css::text_run_style_css(style);
-                if !decl.is_empty() {
-                    s.set_attribute("style", &decl)
-                        .expect("set style attribute failed");
-                }
-            }
+        for (name, value) in &markup.attrs {
+            s.set_attribute(name, value).expect("set run attribute failed");
+        }
+        if let Some(decl) = &markup.style {
+            s.set_attribute("style", decl).expect("set style attribute failed");
+        }
+        if run.link.is_some() {
+            // A tap on a link inside a tappable card or row is the link's
+            // alone, as on native (see `touch::swallow_ancestor_touch`).
+            super::touch::swallow_ancestor_touch(&s);
         }
         outer
             .append_child(&s)
             .expect("append_child for run span failed");
     }
+}
+
+/// `TextOps::set_text_link_handler`: one `click` listener on the outer
+/// span, for the node's life, so it keeps working when
+/// [`update_styled`] rebuilds the runs. A plain primary click on a link
+/// run's `<a>` is the app's (`preventDefault`, then `on_activate` with the
+/// run's target, which opens it by default); a modified or middle click is
+/// left to the browser (new tab, new window). Both claim the press, so an
+/// enclosing pressable doesn't also fire — the `link` primitive's rule.
+pub(crate) fn set_link_handler(node: &Node, on_activate: Rc<dyn Fn(&str)>) {
+    let outer = node.clone();
+    crate::glue_dom::listen_for_element_lifetime(node, "click", Default::default(), move |evt| {
+        let Some(anchor) = link_anchor_of(&outer, &evt) else { return };
+        if !crate::glue_dom::claim_press(&evt) {
+            return;
+        }
+        let mouse: web_glue::dom::MouseEvent = web_glue::JsCast::unchecked_into(evt);
+        if mouse.button() != 0 || mouse.meta_key() || mouse.ctrl_key() || mouse.shift_key() || mouse.alt_key() {
+            return;
+        }
+        mouse.prevent_default();
+        if let Some(target) = anchor.get_attribute("href") {
+            on_activate(&target);
+        }
+    });
+}
+
+/// The link run's `<a>` a click inside `outer` landed in, if any. The raw
+/// `href` attribute is the run's target exactly as written (the `.href`
+/// property would resolve it against the page URL).
+fn link_anchor_of(outer: &Node, evt: &web_glue::dom::Event) -> Option<web_glue::dom::Element> {
+    let target: web_glue::dom::Element = evt.target()?.dyn_into().ok()?;
+    let anchor = target.closest("a[href]").ok()??;
+    let anchor_node: &Node = anchor.as_ref();
+    outer.contains(Some(anchor_node)).then_some(anchor)
 }

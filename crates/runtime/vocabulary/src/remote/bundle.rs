@@ -483,6 +483,7 @@ fn encode_item(data: Box<dyn Any>, children: Vec<Element>) -> Node {
             common: common(p.test_id, p.style, p.a11y).with_fill(fill),
             content,
             selectable: p.selectable,
+            on_link: p.on_link.map(|f| handler(move |target: &String| f(target.clone()))),
         };
     }
     if let Some(cell) = data.downcast_ref::<PrimCell<ButtonPrim>>() {

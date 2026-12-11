@@ -824,6 +824,11 @@ pub struct NodeData {
     /// `update_accessibility` calls only replace `accessibility`,
     /// not `inferred_role`.
     pub inferred_role: Option<Role>,
+    /// A styled text's link handler (`TextOps::set_text_link_handler`):
+    /// called with a link run's target when the run is clicked or tapped.
+    /// Which run is under the pointer comes from the text layout
+    /// (`TextStore::link_at`).
+    pub link_handler: Option<Rc<dyn Fn(&str)>>,
 }
 
 impl NodeData {
@@ -879,6 +884,7 @@ pub fn new_node(kind: NodeKind, layout: LayoutNode) -> WgpuNode {
         keyboard_lift: 0.0,
         accessibility: AccessibilityProps::default(),
         inferred_role: None,
+        link_handler: None,
     }))
 }
 

@@ -86,6 +86,11 @@ pub struct TextPrim {
     /// different native widget (Android: a `TextView` rather than its
     /// self-drawing label), chosen when the node is created.
     pub selectable: bool,
+    /// The app's handler for this text's link runs
+    /// ([`TextRun::link`](runtime_shared::TextRun::link)); `None` opens
+    /// every link with the platform default. Only a `Runs` source has
+    /// links, so the other sources ignore it.
+    pub on_link: Option<runtime_shared::styled_text::LinkHandler>,
 }
 
 /// The `button` primitive. A `Dyn` label creates

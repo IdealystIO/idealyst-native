@@ -2063,7 +2063,7 @@ impl WgpuBackend {
         // `None` if empty").
         let root = self.roots.last()?;
         Some(AccessibilityTree {
-            root: build_a11y_node(&self.layout, root),
+            root: build_a11y_node(&self.layout, &self.text.borrow(), root),
         })
     }
 
@@ -2384,7 +2384,13 @@ pub(crate) fn init_node_a11y(node: &WgpuNode, a11y: &AccessibilityProps, kind: P
 /// reuse the address, but the host shell diffs per layout-commit
 /// against the **current** tree; an id collision can only happen
 /// when the old node is already gone from the tree.
-fn build_a11y_node(layout: &LayoutTree, node: &WgpuNode) -> AccessibilityNode {
+///
+/// A styled text with link runs gets one `Link` child per run per line it
+/// wraps onto, labelled with the run's words and placed over its glyphs,
+/// so a screen reader finds each link as its own element. Its id is the
+/// text's id with the span index (plus one) in the bits above 48, which no
+/// user-space address reaches.
+fn build_a11y_node(layout: &LayoutTree, text: &TextStore, node: &WgpuNode) -> AccessibilityNode {
     let frame = layout.frame_of(node.borrow().layout);
     let (props, role, children) = {
         let data = node.borrow();
@@ -2409,9 +2415,32 @@ fn build_a11y_node(layout: &LayoutTree, node: &WgpuNode) -> AccessibilityNode {
         },
         children: children
             .iter()
-            .map(|child| build_a11y_node(layout, child))
+            .map(|child| build_a11y_node(layout, text, child))
+            .chain(link_a11y_nodes(layout, text, node, id))
             .collect(),
     }
+}
+
+/// The `Link` children [`build_a11y_node`] gives a styled text's link runs.
+fn link_a11y_nodes(layout: &LayoutTree, text: &TextStore, node: &WgpuNode, id: u64) -> Vec<AccessibilityNode> {
+    let data = node.borrow();
+    if data.link_handler.is_none() {
+        return Vec::new();
+    }
+    let content = layout.content_box_of(data.layout);
+    text.link_rects(data.layout)
+        .into_iter()
+        .map(|(span, [x, y, w, h])| AccessibilityNode {
+            id: id | ((span as u64 + 1) << 48),
+            props: AccessibilityProps {
+                label: text.span_text(data.layout, span).map(str::to_string),
+                ..Default::default()
+            },
+            role: Role::Link,
+            bounds: AccessibilityRect { x: content.x + x, y: content.y + y, width: w, height: h },
+            children: Vec::new(),
+        })
+        .collect()
 }
 
 // =========================================================================

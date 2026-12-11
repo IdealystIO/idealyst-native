@@ -950,6 +950,10 @@ mod ios_impl {
             IosBackend::update_styled_text_impl(self, node, runs)
         }
 
+        fn set_text_link_handler(&mut self, node: &Self::Node, on_activate: Rc<dyn Fn(&str)>) {
+            IosBackend::set_text_link_handler_impl(self, node, on_activate)
+        }
+
         fn update_text(&mut self, node: &Self::Node, content: &str) {
             IosBackend::update_text_impl(self, node, content)
         }

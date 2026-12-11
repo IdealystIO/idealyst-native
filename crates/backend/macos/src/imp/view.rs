@@ -1743,10 +1743,69 @@ declare_class!(
 
     unsafe impl IdealystLabel {
         #[method_id(hitTest:)]
-        fn hit_test(&self, _point: CGPoint) -> Option<Retained<NSView>> {
-            // Always decline: a display label must not capture mouse events.
-            // AppKit then resolves the interactive view behind it.
-            None
+        fn hit_test(&self, point: CGPoint) -> Option<Retained<NSView>> {
+            // Decline everywhere but over a link run: a display label must
+            // not capture mouse events, so AppKit resolves the interactive
+            // view behind it. `point` is in the superview's coordinates.
+            let local: CGPoint = unsafe {
+                let superview: Option<Retained<NSView>> = msg_send_id![self, superview];
+                msg_send![self, convertPoint: point, fromView: superview.as_deref()]
+            };
+            if self.ivars().links.borrow().handler.is_some() && self.link_at(local).is_some() {
+                let this: &NSView = self.as_super().as_super().as_super();
+                Some(this.retain())
+            } else {
+                None
+            }
+        }
+
+        // A link activates on a release over the link it was pressed on,
+        // as a click on an `<a>` does: dragging off cancels it.
+        #[method(mouseDown:)]
+        fn mouse_down(&self, event: &NSEvent) {
+            let at = self.event_point(event);
+            *self.ivars().links.borrow().pressed.borrow_mut() = self.link_at(at);
+        }
+
+        #[method(mouseUp:)]
+        fn mouse_up(&self, event: &NSEvent) {
+            let at = self.event_point(event);
+            let (pressed, handler) = {
+                let links = self.ivars().links.borrow();
+                let pressed = links.pressed.borrow_mut().take();
+                (pressed, links.handler.clone())
+            };
+            if let (Some(pressed), Some(handler)) = (pressed, handler) {
+                if self.link_at(at).as_deref() == Some(pressed.as_str()) {
+                    handler(&pressed);
+                }
+            }
+        }
+
+        // Single tail expressions (no early `return`) below: `declare_class!`
+        // wraps each body, so a `return` would leave the wrapper's type.
+        #[method(resetCursorRects)]
+        fn reset_cursor_rects(&self) {
+            if self.ivars().links.borrow().handler.is_some() {
+                let hand: Retained<NSCursor> = NSCursor::pointingHandCursor();
+                for (_, _, rect) in self.link_rects() {
+                    let _: () = unsafe { msg_send![self, addCursorRect: rect, cursor: &*hand] };
+                }
+            }
+        }
+
+        /// One accessibility element per link run (per line it wraps
+        /// onto), with the link role and a press action, after the label's
+        /// own children.
+        #[method_id(accessibilityChildren)]
+        fn accessibility_children(&self) -> Option<Retained<objc2_foundation::NSArray<AnyObject>>> {
+            let own: Option<Retained<objc2_foundation::NSArray<AnyObject>>> =
+                unsafe { msg_send_id![super(self), accessibilityChildren] };
+            let handler = self.ivars().links.borrow().handler.clone();
+            match handler {
+                Some(handler) => Some(self.with_link_elements(own, handler)),
+                None => own,
+            }
         }
 
         /// Layout's box for the label. The label keeps it, and is drawn
@@ -1783,7 +1842,21 @@ declare_class!(
     }
 );
 
+/// A label's link runs (`TextRun::link`) and what activates them.
+#[derive(Default)]
+pub struct LabelLinks {
+    /// The runs the label shows, kept to map a character to its run.
+    runs: Vec<runtime_shared::TextRun>,
+    /// `TextOps::set_text_link_handler`'s callback. `None` leaves the label
+    /// fully hit-transparent.
+    handler: Option<Rc<dyn Fn(&str)>>,
+    /// The link a mouse press went down on, until it comes up.
+    pressed: StdRefCell<Option<String>>,
+}
+
 pub struct LabelIvars {
+    /// The link runs and their handler.
+    links: StdRefCell<LabelLinks>,
     /// The text's widest unbreakable run in points
     /// (`backend_apple_core::word_overflow`), `None` until measured after
     /// the text, its font or its line limit changes.
@@ -1801,6 +1874,7 @@ impl IdealystLabel {
     /// stock label.
     pub(crate) fn label_with_string(mtm: MainThreadMarker, s: &NSString) -> Retained<NSTextField> {
         let this = mtm.alloc::<Self>().set_ivars(LabelIvars {
+            links: StdRefCell::new(LabelLinks::default()),
             widest_run: StdCell::new(None),
             box_frame: StdCell::new(None),
         });
@@ -1871,6 +1945,156 @@ impl IdealystLabel {
     fn text_changed(&self) {
         self.ivars().widest_run.set(None);
         self.place();
+        self.links_moved();
+    }
+
+    /// `own` accessibility children followed by one [`IdealystLinkElement`]
+    /// per link rect.
+    fn with_link_elements(
+        &self,
+        own: Option<Retained<objc2_foundation::NSArray<AnyObject>>>,
+        handler: Rc<dyn Fn(&str)>,
+    ) -> Retained<objc2_foundation::NSArray<AnyObject>> {
+        let mut items: Vec<Retained<AnyObject>> = own.map(|a| a.to_vec_retained()).unwrap_or_default();
+        for (target, words, rect) in self.link_rects() {
+            let element = IdealystLinkElement::new(self, target, words, rect, handler.clone());
+            items.push(Retained::into_super(Retained::into_super(element)));
+        }
+        objc2_foundation::NSArray::from_vec(items)
+    }
+
+    /// `label` as an `IdealystLabel`, when it is one.
+    fn ours(label: &NSTextField) -> Option<&Self> {
+        let ours: bool = unsafe { msg_send![label, isKindOfClass: Self::class()] };
+        // SAFETY: checked above.
+        ours.then(|| unsafe { &*(label as *const NSTextField as *const Self) })
+    }
+
+    /// Record the runs a styled label shows, so a point can be mapped to
+    /// its link run. Called on every realization of the runs.
+    pub(crate) fn set_link_runs(label: &NSTextField, runs: &[runtime_shared::TextRun]) {
+        if let Some(this) = Self::ours(label) {
+            this.ivars().links.borrow_mut().runs = runs.to_vec();
+            this.links_moved();
+        }
+    }
+
+    /// `TextOps::set_text_link_handler`: from now on the label takes the
+    /// mouse over its link runs and calls `handler` with a run's target.
+    pub(crate) fn set_link_handler(label: &NSTextField, handler: Rc<dyn Fn(&str)>) {
+        if let Some(this) = Self::ours(label) {
+            this.ivars().links.borrow_mut().handler = Some(handler);
+            this.links_moved();
+        }
+    }
+
+    /// The link rects changed (new text, font or frame): rebuild the hand
+    /// cursor's rects.
+    fn links_moved(&self) {
+        if self.ivars().links.borrow().handler.is_none() {
+            return;
+        }
+        unsafe {
+            let window: Option<Retained<AnyObject>> = msg_send_id![self, window];
+            if let Some(window) = window {
+                let _: () = msg_send![&*window, invalidateCursorRectsForView: self];
+            }
+        }
+    }
+
+    fn event_point(&self, event: &NSEvent) -> CGPoint {
+        unsafe {
+            let in_window: CGPoint = msg_send![event, locationInWindow];
+            msg_send![self, convertPoint: in_window, fromView: std::ptr::null::<NSView>()]
+        }
+    }
+
+    /// Where the cell draws the text, in the label's coordinates, and the
+    /// line-fragment padding it sets each line inside: the frame the cell
+    /// is drawn in (the bounds), less the author padding
+    /// (`IdealystLabelCell`), through the cell's own `titleRectForBounds:`.
+    /// The padding is read the way [`Self::widest_run_if_wrapping`] reads
+    /// it: the cell's one-line width less the text's own.
+    fn text_rect(&self, text: &objc2_foundation::NSAttributedString) -> (CGRect, CGFloat) {
+        let bounds: CGRect = unsafe { msg_send![self, bounds] };
+        let cell: *mut AnyObject = unsafe { msg_send![self, cell] };
+        if cell.is_null() {
+            return (bounds, 0.0);
+        }
+        let is_label_cell: bool = unsafe { msg_send![cell, isKindOfClass: IdealystLabelCell::class()] };
+        // SAFETY: checked to be an `IdealystLabelCell`.
+        let i = if is_label_cell { unsafe { &*(cell as *const IdealystLabelCell) }.ivars().insets.get() } else { LabelInsets::default() };
+        let inset = CGRect {
+            origin: CGPoint { x: bounds.origin.x + i.left, y: bounds.origin.y + i.top },
+            size: CGSize {
+                width: (bounds.size.width - i.left - i.right).max(0.0),
+                height: (bounds.size.height - i.top - i.bottom).max(0.0),
+            },
+        };
+        let title: CGRect = unsafe { msg_send![cell, titleRectForBounds: inset] };
+        let unbounded = CGRect { origin: CGPoint { x: 0.0, y: 0.0 }, size: CGSize { width: 10_000.0, height: 10_000.0 } };
+        let one_line: CGSize = unsafe { msg_send![cell, cellSizeForBounds: unbounded] };
+        let padding = ((one_line.width - backend_apple_core::word_overflow::widest_line_width(text)) / 2.0).max(0.0);
+        (title, padding)
+    }
+
+    /// The label's text laid out as the cell draws it, with the text rect
+    /// and whether the view is flipped.
+    fn text_layout(&self) -> Option<(backend_apple_core::text_links::TextLayout, CGRect, bool)> {
+        let text: Option<Retained<objc2_foundation::NSAttributedString>> =
+            unsafe { msg_send_id![self, attributedStringValue] };
+        let text = text?;
+        let (rect, padding) = self.text_rect(&text);
+        let lines: isize = unsafe { msg_send![self, maximumNumberOfLines] };
+        let layout = backend_apple_core::text_links::TextLayout::new(&text, rect.size.width, padding, lines.max(0) as usize)?;
+        let flipped: bool = unsafe { msg_send![self, isFlipped] };
+        Some((layout, rect, flipped))
+    }
+
+    /// The link target of the run under `point` (label coordinates).
+    fn link_at(&self, point: CGPoint) -> Option<String> {
+        let links = self.ivars().links.borrow();
+        if !runtime_shared::styled_text::has_links(&links.runs) {
+            return None;
+        }
+        let (layout, rect, flipped) = self.text_layout()?;
+        // TextKit's origin is the text rect's top-left.
+        let y = if flipped { point.y - rect.origin.y } else { rect.origin.y + rect.size.height - point.y };
+        let index = layout.char_at(CGPoint { x: point.x - rect.origin.x, y })?;
+        runtime_shared::styled_text::link_at_utf16(&links.runs, index).map(str::to_string)
+    }
+
+    /// Each link run's target, words and rects (label coordinates, one per
+    /// line it wraps onto).
+    fn link_rects(&self) -> Vec<(String, String, CGRect)> {
+        let links = self.ivars().links.borrow();
+        let ranges = runtime_shared::styled_text::link_ranges_utf16(&links.runs);
+        if ranges.is_empty() {
+            return Vec::new();
+        }
+        let Some((layout, rect, flipped)) = self.text_layout() else { return Vec::new() };
+        let mut out = Vec::new();
+        for (start, end, target) in ranges {
+            let words: String = links
+                .runs
+                .iter()
+                .find(|r| r.link.as_deref() == Some(target))
+                .map(|r| r.text.clone())
+                .unwrap_or_default();
+            for r in layout.rects_for(start, end) {
+                let y = if flipped {
+                    rect.origin.y + r.origin.y
+                } else {
+                    rect.origin.y + rect.size.height - r.origin.y - r.size.height
+                };
+                out.push((
+                    target.to_string(),
+                    words.clone(),
+                    CGRect { origin: CGPoint { x: rect.origin.x + r.origin.x, y }, size: r.size },
+                ));
+            }
+        }
+        out
     }
 
     /// Set the label's real frame from layout's box: the box itself, or,
@@ -1902,6 +2126,95 @@ impl IdealystLabel {
             }
         }
         let _: () = unsafe { msg_send![super(self), setFrame: frame] };
+    }
+}
+
+declare_class!(
+    /// One link run of an [`IdealystLabel`] as an accessibility element:
+    /// the link role, the run's words as its label, its rect on screen, and
+    /// a press action that activates the link. AppKit takes any object
+    /// answering the `NSAccessibility` methods as a child, so this is a
+    /// plain `NSObject`.
+    pub(crate) struct IdealystLinkElement;
+
+    unsafe impl ClassType for IdealystLinkElement {
+        type Super = objc2_foundation::NSObject;
+        type Mutability = mutability::MainThreadOnly;
+        const NAME: &'static str = "IdealystLinkElement";
+    }
+
+    impl DeclaredClass for IdealystLinkElement {
+        type Ivars = LinkElementIvars;
+    }
+
+    unsafe impl IdealystLinkElement {
+        #[method(isAccessibilityElement)]
+        fn is_accessibility_element(&self) -> bool {
+            true
+        }
+
+        #[method_id(accessibilityRole)]
+        fn accessibility_role(&self) -> Retained<NSString> {
+            NSString::from_str("AXLink")
+        }
+
+        #[method_id(accessibilityLabel)]
+        fn accessibility_label(&self) -> Retained<NSString> {
+            NSString::from_str(&self.ivars().words)
+        }
+
+        #[method_id(accessibilityURL)]
+        fn accessibility_url(&self) -> Option<Retained<AnyObject>> {
+            let s = NSString::from_str(&self.ivars().target);
+            unsafe { msg_send_id![objc2::class!(NSURL), URLWithString: &*s] }
+        }
+
+        #[method_id(accessibilityParent)]
+        fn accessibility_parent(&self) -> Option<Retained<NSView>> {
+            self.ivars().label.load().map(|l| Retained::into_super(Retained::into_super(Retained::into_super(l))))
+        }
+
+        /// The link's rect on screen, from its rect in the label.
+        #[method(accessibilityFrame)]
+        fn accessibility_frame(&self) -> CGRect {
+            let Some(label) = self.ivars().label.load() else { return CGRect::default() };
+            unsafe {
+                let in_window: CGRect = msg_send![&*label, convertRect: self.ivars().rect, toView: std::ptr::null::<NSView>()];
+                let window: Option<Retained<AnyObject>> = msg_send_id![&*label, window];
+                match window {
+                    Some(w) => msg_send![&*w, convertRectToScreen: in_window],
+                    None => in_window,
+                }
+            }
+        }
+
+        #[method(accessibilityPerformPress)]
+        fn accessibility_perform_press(&self) -> bool {
+            (self.ivars().handler)(&self.ivars().target);
+            true
+        }
+    }
+);
+
+pub(crate) struct LinkElementIvars {
+    label: objc2::rc::Weak<IdealystLabel>,
+    target: String,
+    words: String,
+    rect: CGRect,
+    handler: Rc<dyn Fn(&str)>,
+}
+
+impl IdealystLinkElement {
+    fn new(label: &IdealystLabel, target: String, words: String, rect: CGRect, handler: Rc<dyn Fn(&str)>) -> Retained<Self> {
+        let mtm = MainThreadMarker::from(label);
+        let this = mtm.alloc::<Self>().set_ivars(LinkElementIvars {
+            label: objc2::rc::Weak::from(label),
+            target,
+            words,
+            rect,
+            handler,
+        });
+        unsafe { msg_send_id![super(this), init] }
     }
 }
 

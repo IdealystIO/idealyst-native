@@ -70,6 +70,8 @@ mod table_layout_tests;
 #[cfg(test)]
 mod portal_layer_tests;
 #[cfg(test)]
+mod text_link_tests;
+#[cfg(test)]
 mod header_layout_tests;
 #[cfg(test)]
 mod label_value_wrap_tests;

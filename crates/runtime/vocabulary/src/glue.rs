@@ -583,8 +583,9 @@ pub use runtime_shared::primitives::virtualizer::VirtualizerHandle;
 // vocabulary converts it to `StyleProp` at attach time.
 pub use runtime_shared::{IntoTextSource, StyleSource, TextSource};
 
-// Styled-run data types at the root.
-pub use runtime_shared::{TextRun, TextRunStyle};
+// Styled-run data types at the root, with the link-handler types
+// `styled_text(…).on_link(…)` and `Markdown(on_link = …)` take.
+pub use runtime_shared::{LinkAction, LinkHandler, TextRun, TextRunStyle};
 
 // `flat_list` / `fixed_size` / `FlatListItemSize` at the ROOT too. They
 // also live at `primitives::flat_list::…`, but the documented spelling — taught in `websites/docs`'s lists page — is the root one, so
@@ -595,7 +596,7 @@ pub use primitives::flat_list::{fixed_size, flat_list, FlatListItemSize, ListAnc
 /// (`styled_text::plain_text_of`). The same-named CONSTRUCTOR fn below
 /// lives in the value namespace, so the module and fn coexist.
 pub mod styled_text {
-    pub use runtime_shared::styled_text::{plain_text_of, TextRun, TextRunStyle};
+    pub use runtime_shared::styled_text::{plain_text_of, LinkAction, LinkHandler, TextRun, TextRunStyle};
 }
 
 pub use crate::builders::IntoTextRuns;
@@ -1857,6 +1858,16 @@ impl GlueText {
     /// text, with the platform's own selection. Read when the text mounts.
     pub fn selectable(mut self, selectable: bool) -> Self {
         self.b = self.b.selectable(selectable);
+        self
+    }
+
+    /// `styled_text(runs).on_link(handle(|target| …))`: handle this text's
+    /// link runs (`TextRun::with_link`) yourself. The handler gets the
+    /// activated run's target; [`LinkAction::Handled`] stops there and
+    /// [`LinkAction::Open`] lets the platform default open it. Without one,
+    /// every link opens. Read when the text mounts.
+    pub fn on_link(mut self, on_link: LinkHandler) -> Self {
+        self.b = self.b.on_link(on_link);
         self
     }
 }

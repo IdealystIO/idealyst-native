@@ -1058,6 +1058,57 @@ pub fn tokenized_color_css(t: &runtime_shared::Tokenized<runtime_shared::Color>)
     }
 }
 
+/// Inline reset at the head of a link run's `<a>` (see
+/// [`text_run_markup`]): the run's look is its own `TextRunStyle`, never
+/// the browser's blue underline, so a link run with no style looks like
+/// the text around it (as on every native host). The run's own
+/// declarations follow it and win.
+pub const LINK_RUN_RESET_STYLE: &str = "color: inherit; text-decoration: inherit";
+
+/// The element one styled-text run renders as on web and SSR — shared so
+/// both emit byte-identical markup and hydration adopts it as-is.
+#[derive(Debug, PartialEq, Eq)]
+pub struct TextRunMarkup {
+    /// `span`, or `a` for a link run.
+    pub tag: &'static str,
+    /// Extra attributes in emission order: a link's `href`, `target` and
+    /// `rel`.
+    pub attrs: Vec<(&'static str, String)>,
+    /// The inline `style` attribute, when there is one.
+    pub style: Option<String>,
+}
+
+/// How one styled-text run renders on web and SSR. A plain or styled run
+/// is a `<span>` with its deltas inline ([`text_run_style_css`]); a link
+/// run ([`TextRun::link`](runtime_shared::TextRun::link)) is a real
+/// `<a href target=_blank rel=noopener>`, so the browser's own link
+/// behaviour works (middle-click, "copy link address", the link role,
+/// the pointer cursor, Tab focus). Its click is intercepted only for a
+/// plain primary click, which goes to the text's link handler.
+pub fn text_run_markup(run: &runtime_shared::TextRun) -> TextRunMarkup {
+    let decl = run
+        .style
+        .as_ref()
+        .filter(|s| !s.is_empty())
+        .map(text_run_style_css)
+        .filter(|d| !d.is_empty());
+    match &run.link {
+        Some(target) => TextRunMarkup {
+            tag: "a",
+            attrs: vec![
+                ("href", target.clone()),
+                ("target", "_blank".to_string()),
+                ("rel", "noopener".to_string()),
+            ],
+            style: Some(match decl {
+                Some(d) => format!("{LINK_RUN_RESET_STYLE}; {d}"),
+                None => LINK_RUN_RESET_STYLE.to_string(),
+            }),
+        },
+        None => TextRunMarkup { tag: "span", attrs: Vec::new(), style: decl },
+    }
+}
+
 /// CSS declaration body for one styled-text run's deltas
 /// (`runtime_shared::TextRunStyle`) — the inline `style` attribute the
 /// web + SSR backends stamp on a run's `<span>`. Shared here so both
@@ -2154,6 +2205,37 @@ mod tests {
         assert_eq!(
             text_run_style_css(&both),
             "text-decoration-line: underline line-through; text-decoration-style: solid"
+        );
+    }
+
+    /// A link run is a real anchor that opens in a new tab without an
+    /// opener handle, its look reset to the run's own style; a plain run
+    /// stays a bare `<span>`.
+    #[test]
+    fn link_run_renders_as_a_reset_anchor() {
+        use runtime_shared::{RunUnderline, TextRun, TextRunStyle};
+        let plain = text_run_markup(&TextRun::plain("a"));
+        assert_eq!(plain, TextRunMarkup { tag: "span", attrs: vec![], style: None });
+
+        let bare_link = text_run_markup(&TextRun::new("docs").with_link("https://x.dev/a?b=1"));
+        assert_eq!(bare_link.tag, "a");
+        assert_eq!(
+            bare_link.attrs,
+            vec![
+                ("href", "https://x.dev/a?b=1".to_string()),
+                ("target", "_blank".to_string()),
+                ("rel", "noopener".to_string()),
+            ]
+        );
+        assert_eq!(bare_link.style.as_deref(), Some(LINK_RUN_RESET_STYLE));
+
+        let styled = text_run_markup(
+            &TextRun::styled("docs", TextRunStyle { underline: Some(RunUnderline::solid()), ..Default::default() })
+                .with_link("u"),
+        );
+        assert_eq!(
+            styled.style.as_deref(),
+            Some("color: inherit; text-decoration: inherit; text-decoration-line: underline; text-decoration-style: solid")
         );
     }
 

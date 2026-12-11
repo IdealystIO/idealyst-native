@@ -434,7 +434,9 @@ pub use text_defaults::{
     effective_text_color, THEME_TEXT_COLOR_FALLBACK, THEME_TEXT_COLOR_TOKEN,
 };
 
-pub use styled_text::{RunUnderline, TextRun, TextRunStyle, UnderlineStyle};
+pub use styled_text::{
+    activate_link, LinkAction, LinkHandler, RunUnderline, TextRun, TextRunStyle, UnderlineStyle,
+};
 
 #[allow(deprecated)]
 pub use page_meta::take_page_metadata;
