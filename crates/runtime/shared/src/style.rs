@@ -1283,6 +1283,11 @@ pub struct Shadow {
 /// - iOS: `CAGradientLayer` (`.axial` for linear, `.radial` for radial).
 /// - Android: `GradientDrawable` with the corresponding gradient type,
 ///   or a manual `RadialGradient` + `Paint` when the type isn't expressible.
+///
+/// Stops mix as CSS mixes them: in sRGB with premultiplied alpha, so a
+/// `transparent` stop adds coverage and no colour. Native primitives that
+/// mix straight alpha are handed [`crate::gradient::css_stops`] of the
+/// stops, which paints the same.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "remote-serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Gradient {

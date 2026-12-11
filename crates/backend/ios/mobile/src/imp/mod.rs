@@ -4209,7 +4209,7 @@ impl IosBackend {
         } else if style.background_gradient.is_none() {
             let state = self.animated_states.entry(node.view_key()).or_default();
             if state.gradient_layer.take().is_some() {
-                state.gradient_stops.clear();
+                state.gradient_stops = Default::default();
                 backend_ios_core::style::remove_gradient(view);
             }
         }

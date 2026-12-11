@@ -351,20 +351,16 @@ pub(crate) struct NodeAnim {
     /// detached), so the first apply always sends it.
     pub(crate) last_border_style: Option<runtime_shared::BorderStyle>,
 
-    /// Per-stop sRGB colors for the node's `background_gradient`.
-    /// Stashed by `apply_gradient_to_drawable` so the per-frame
-    /// `set_animated_color(GradientStopColor)` path can mutate one
-    /// entry, repack the ARGB `int[]`, and call `setColors` on the
-    /// stored drawable without re-allocating. Empty when the node
-    /// has no gradient.
-    pub(crate) gradient_stops: Vec<[f32; 4]>,
-    /// Per-stop offsets (0.0..=1.0) parallel to `gradient_stops`.
-    /// Required for the API-29+ `setColors(int[], float[])` path
-    /// that honors non-uniform offsets; ignored on the legacy
-    /// path. Stashed alongside `gradient_stops` at apply time so
-    /// the per-frame writer doesn't need to walk the original
-    /// `Gradient.stops` again.
-    pub(crate) gradient_offsets: Vec<f32>,
+    /// The node's `background_gradient` stops, resolved to sRGB: the
+    /// authored list (sorted by offset, what `GradientStopColor(idx)`
+    /// indexes) and its CSS-premultiplied rewrite, which is what
+    /// `GradientDrawable` is handed (it mixes straight alpha; see
+    /// `runtime_shared::gradient`). Stashed by
+    /// `apply_gradient_to_drawable` so the per-frame
+    /// `set_animated_color(GradientStopColor)` path can overwrite one
+    /// stop and call `setColors` on the stored drawable without
+    /// re-resolving the stylesheet. Empty when the node has no gradient.
+    pub(crate) gradient_stops: runtime_shared::gradient::GradientStops,
 
     /// Static `transform: translate(N%, …)` requests, stashed at
     /// apply-style time and resolved against the view's actual

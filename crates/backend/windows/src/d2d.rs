@@ -605,12 +605,12 @@ impl D2dRenderer {
         self.border(v, w, h, alpha);
     }
 
-    /// Gradient brush in the node's local space. Stops follow the GDI
-    /// path's `blend_arrays` (clamped, ascending); Direct2D clamps outside
-    /// the first/last stop itself.
+    /// Gradient brush in the node's local space. Stops are the
+    /// CSS-rewritten `painted_stops`, as on the GDI path, clamped and
+    /// ascending; Direct2D clamps outside the first/last stop itself.
     unsafe fn gradient_brush(&self, gp: &GradientPaint, w: f32, h: f32, alpha: f32) -> Option<ID2D1Brush> {
         let mut stops: Vec<D2D1_GRADIENT_STOP> = gp
-            .stops
+            .painted_stops()
             .iter()
             .map(|(o, c)| D2D1_GRADIENT_STOP { position: o.clamp(0.0, 1.0), color: color(*c, alpha) })
             .collect();

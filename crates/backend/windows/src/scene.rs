@@ -325,14 +325,15 @@ unsafe fn paint_gradient(
             let _ = GdipAddPathEllipse(ellipse, cx - r, cy - r, 2.0 * r, 2.0 * r);
             let mut brush: *mut GpPathGradient = std::ptr::null_mut();
             if GdipCreatePathGradientFromPath(ellipse, &mut brush).0 == 0 && !brush.is_null() {
-                let inner = gp.stops.first().map(|s| argb_from_srgba(s.1, alpha)).unwrap_or(0);
-                let outer = gp.stops.last().map(|s| argb_from_srgba(s.1, alpha)).unwrap_or(inner);
+                let painted = gp.painted_stops();
+                let inner = painted.first().map(|s| argb_from_srgba(s.1, alpha)).unwrap_or(0);
+                let outer = painted.last().map(|s| argb_from_srgba(s.1, alpha)).unwrap_or(inner);
                 let cp = PointF { X: cx, Y: cy };
                 let _ = GdipSetPathGradientCenterPoint(brush, &cp);
                 let _ = GdipSetPathGradientCenterColor(brush, inner);
                 let mut cnt = 1i32;
                 let _ = GdipSetPathGradientSurroundColorsWithCount(brush, &outer, &mut cnt);
-                let (colors, positions) = blend_arrays(&gp.stops, alpha, true);
+                let (colors, positions) = blend_arrays(&painted, alpha, true);
                 if colors.len() >= 2 {
                     let _ = GdipSetPathGradientPresetBlend(
                         brush,
@@ -422,8 +423,9 @@ unsafe fn paint_linear_brush(
     };
     let p1 = PointF { X: s.0, Y: s.1 };
     let p2 = PointF { X: e.0, Y: e.1 };
-    let first = gp.stops.first().map(|s| argb_from_srgba(s.1, alpha)).unwrap_or(0);
-    let last = gp.stops.last().map(|s| argb_from_srgba(s.1, alpha)).unwrap_or(first);
+    let painted = gp.painted_stops();
+    let first = painted.first().map(|s| argb_from_srgba(s.1, alpha)).unwrap_or(0);
+    let last = painted.last().map(|s| argb_from_srgba(s.1, alpha)).unwrap_or(first);
     let mut brush: *mut GpLineGradient = std::ptr::null_mut();
     // The axis spans the box's full projected extent (see
     // `linear_points`), so pixels project into [0, 1] — but a pixel
@@ -434,7 +436,7 @@ unsafe fn paint_linear_brush(
     if GdipCreateLineBrush(&p1, &p2, first, last, WrapModeTileFlipX, &mut brush).0 == 0
         && !brush.is_null()
     {
-        let (colors, positions) = blend_arrays(&gp.stops, alpha, false);
+        let (colors, positions) = blend_arrays(&painted, alpha, false);
         if colors.len() >= 2 {
             let _ = GdipSetLinePresetBlend(
                 brush,
@@ -504,7 +506,7 @@ unsafe fn paint_linear_raster(
         let _ = GdipRestoreGraphics(g, state);
         return false;
     }
-    let (colors, positions) = blend_arrays(&gp.stops, alpha, false);
+    let (colors, positions) = blend_arrays(&gp.painted_stops(), alpha, false);
     let raster = gradient_raster::linear(
         start,
         end,

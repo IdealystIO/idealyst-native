@@ -76,6 +76,7 @@ pub mod container_query;
 pub mod collections;
 pub mod component_styles;
 pub mod color;
+pub mod gradient;
 pub mod host;
 pub mod introspect;
 #[doc(hidden)]

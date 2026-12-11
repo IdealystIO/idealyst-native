@@ -1058,8 +1058,7 @@ fn apply_drawable_path(
         // writes when the colour changes.
         let _ = jcall!(env, &drawable_obj, "android/graphics/drawable/GradientDrawable", "setGradientType", "(I)V", [JValue::Int(0)]);
         if !state.gradient_stops.is_empty() {
-            state.gradient_stops.clear();
-            state.gradient_offsets.clear();
+            state.gradient_stops = Default::default();
             state.gradient_radial_extent = None;
             state.gradient_radial_radius_factor = None;
             let _ = jcall!(env, &drawable_obj, "android/graphics/drawable/GradientDrawable", "setColor", "(I)V", [JValue::Int(state.last_bg.unwrap_or(crate::layout_policy::BACKGROUND_CLEAR))]);
@@ -1556,8 +1555,7 @@ fn restore_natural_background(env: &mut JNIEnv, node: &GlobalRef, state: &mut No
 fn drop_background_drawable(env: &mut JNIEnv, node: &GlobalRef, state: &mut NodeAnim) {
     state.drawable = None;
     state.last_radii = [None; 4];
-    state.gradient_stops.clear();
-    state.gradient_offsets.clear();
+    state.gradient_stops = Default::default();
     state.gradient_radial_extent = None;
     state.gradient_radial_radius_factor = None;
     let _ = jcall!(env, node.as_obj(), "android/view/View", "setClipToOutline", "(Z)V", [JValue::Bool(0)]);
@@ -1591,31 +1589,24 @@ fn apply_gradient_to_drawable(
     g: &runtime_shared::Gradient,
     state: &mut NodeAnim,
 ) {
-    // Sort stops by ascending offset. GradientDrawable's setColors
-    // takes the colors array in stop order with positions inferred
-    // (uniform spacing); we approximate non-uniform spacing by
-    // densifying the array — see below.
+    // Sort stops by ascending offset; `push_gradient_colors_to_drawable`
+    // hands them to `setColors` with their offsets (API 29+) or as even
+    // samples of the gradient (older devices).
     let mut stops = g.stops.clone();
     stops.sort_by(|a, b| a.offset.partial_cmp(&b.offset).unwrap_or(std::cmp::Ordering::Equal));
 
     // Resolve each stop to sRGB `[r, g, b, a]` and stash on the node
     // state. Per-frame `set_animated_color(GradientStopColor(idx))`
-    // mutates `state.gradient_stops[idx]` and re-emits the ARGB int
-    // array without re-resolving the stylesheet.
-    let stops_srgb: Vec<[f32; 4]> = stops.iter().map(|s| color_to_srgb(&s.color.resolve())).collect();
-    let offsets: Vec<f32> = stops.iter().map(|s| s.offset.clamp(0.0, 1.0)).collect();
-    state.gradient_stops = stops_srgb;
-    state.gradient_offsets = offsets;
+    // overwrites authored stop `idx` and re-emits the ARGB int array
+    // without re-resolving the stylesheet.
+    state.gradient_stops = runtime_shared::gradient::GradientStops::new(
+        stops.iter().map(|s| (s.offset.clamp(0.0, 1.0), color_to_srgb(&s.color.resolve()))).collect(),
+    );
 
     if state.gradient_stops.is_empty() {
         return;
     }
-    push_gradient_colors_to_drawable(
-        env,
-        drawable,
-        &state.gradient_stops,
-        &state.gradient_offsets,
-    );
+    push_gradient_colors_to_drawable(env, drawable, &state.gradient_stops);
 
     match g.kind {
         runtime_shared::GradientKind::Linear { angle_deg } => {
@@ -1870,22 +1861,33 @@ fn suppress_z_shadow(env: &mut JNIEnv, view: &JObject, state: &mut NodeAnim) {
     }
 }
 
-/// Push a gradient's color stops to an existing `GradientDrawable`,
-/// honoring per-stop offsets on API 29+ via the
-/// `setColors(int[], float[])` overload and falling back to the
-/// legacy uniform-spacing `setColors(int[])` on older devices.
-///
-/// `colors` and `offsets` are parallel slices of the same length
-/// (already sorted by offset). No-op on empty input.
+/// Evenly spaced samples handed to the pre-API-29 `setColors(int[])`,
+/// which can't take offsets. Enough that a straight mix between
+/// neighbouring samples stays within an 8-bit step of the CSS gradient
+/// for ordinary fades.
+const UNIFORM_GRADIENT_SAMPLES: usize = 33;
+
+/// Push a gradient's stops to an existing `GradientDrawable`.
+/// `GradientDrawable` mixes straight alpha, so it gets the
+/// CSS-premultiplied rewrite (`GradientStops::painted`): on API 29+
+/// via the `setColors(int[], float[])` overload with the painted
+/// offsets, and on older devices as evenly spaced samples of the CSS
+/// gradient through the uniform-spacing `setColors(int[])`. No-op on
+/// empty input.
 fn push_gradient_colors_to_drawable(
     env: &mut JNIEnv,
     drawable: &JObject,
-    colors: &[[f32; 4]],
-    offsets: &[f32],
+    stops: &runtime_shared::gradient::GradientStops,
 ) {
-    if colors.is_empty() {
+    if stops.is_empty() {
         return;
     }
+    let with_offsets = android_sdk_int(env) >= 29;
+    let colors: Vec<[f32; 4]> = if with_offsets {
+        stops.painted().iter().map(|s| s.1).collect()
+    } else {
+        runtime_shared::gradient::css_uniform_colors(stops.authored(), UNIFORM_GRADIENT_SAMPLES)
+    };
     let packed: Vec<i32> = colors.iter().map(|c| srgb_to_argb_i32(*c)).collect();
     let color_arr = match env.new_int_array(packed.len() as i32) {
         Ok(a) => a,
@@ -1900,12 +1902,13 @@ fn push_gradient_colors_to_drawable(
     // devices fall back to the uniform-distribution overload.
     // Min SDK (`MIN_SDK_VERSION` in `crates/tools/run/android`) is 21 (Lollipop),
     // so the fallback is load-bearing.
-    if android_sdk_int(env) >= 29 && offsets.len() == colors.len() {
+    if with_offsets {
+        let offsets: Vec<f32> = stops.painted().iter().map(|s| s.0).collect();
         let off_arr = match env.new_float_array(offsets.len() as i32) {
             Ok(a) => a,
             Err(_) => return,
         };
-        if env.set_float_array_region(&off_arr, 0, offsets).is_err() {
+        if env.set_float_array_region(&off_arr, 0, &offsets).is_err() {
             return;
         }
         let _ = env.call_method(
@@ -1933,29 +1936,22 @@ pub(crate) fn srgb_to_argb_i32(c: [f32; 4]) -> i32 {
     runtime_shared::color::Rgba::from_srgb_f32(c).to_argb_u32() as i32
 }
 
-/// Per-frame writer for `AnimProp::GradientStopColor(idx)`. Mutates
-/// `state.gradient_stops[idx]` and re-emits the ARGB int array onto
-/// the node's `GradientDrawable`. No-op if the node has no
-/// drawable / no stops / idx out of range.
+/// Per-frame writer for `AnimProp::GradientStopColor(idx)`. Overwrites
+/// authored stop `idx` and re-emits the ARGB int array onto the node's
+/// `GradientDrawable`. No-op if the node has no drawable / no stops /
+/// idx out of range.
 pub(crate) fn set_animated_gradient_stop(
     env: &mut JNIEnv,
     state: &mut NodeAnim,
     idx: usize,
     value: [f32; 4],
 ) {
-    if idx >= state.gradient_stops.len() {
-        return;
-    }
     let Some(drawable) = state.drawable.as_ref() else {
         return;
     };
-    state.gradient_stops[idx] = value;
-    // `drawable.as_obj()` borrows `state.drawable`; clone the stops
-    // + offsets out so we don't double-borrow `state` inside
-    // `push_gradient_colors_to_drawable`.
-    let colors_copy = state.gradient_stops.clone();
-    let offsets_copy = state.gradient_offsets.clone();
-    push_gradient_colors_to_drawable(env, drawable.as_obj(), &colors_copy, &offsets_copy);
+    if state.gradient_stops.set_color(idx, value) {
+        push_gradient_colors_to_drawable(env, drawable.as_obj(), &state.gradient_stops);
+    }
 }
 
 runtime_tls::thread_local! {

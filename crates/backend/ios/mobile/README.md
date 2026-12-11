@@ -77,6 +77,11 @@ backend's structure but skip the workarounds:
   frame doesn't follow the host view automatically. The layout pass
   synchronizes gradient frames after Taffy computes the host's frame. See
   `project_gradient_native`.
+- **Gradient stops mix straight alpha.** `CAGradientLayer` mixes stop
+  colours un-premultiplied, so a fade from `transparent` would grey toward
+  black. The layer is handed `runtime_shared::gradient::css_stops` of the
+  authored stops, which paints CSS's premultiplied mix; `GradientStopColor`
+  writes rebuild that list from the authored stops.
 
 If you're patching a primitive on this backend and you find yourself
 adding a per-platform hack to the *call site* (in the vocabulary's

@@ -5211,7 +5211,23 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   chat's bottom fade) looked darker and heavier than in a browser. They now mix stops premultiplied,
   as CSS does: a stop's colour counts in proportion to its alpha. Linear and radial gradients both
   match headless Chrome to within two 8-bit steps. Opaque stops are unchanged; they already mixed in
-  sRGB like CSS. iOS, macOS (`CAGradientLayer`) and probably Android still mix straight alpha (#2987).
+  sRGB like CSS. The native backends followed in #2987 (next entry).
+
+- **Native gradients from `transparent` no longer draw darker than the web** (`runtime-shared`
+  minor; `backend-macos`, `backend-ios-mobile`, `backend-android-mobile`, `backend-linux`,
+  `backend-windows` patch; `backend-ios-core` major, since `install_gradient` and
+  `set_animated_gradient_stop` now take and return `runtime_shared::gradient::GradientStops`; #2987).
+  `CAGradientLayer` (iOS, macOS), Android's `GradientDrawable` and GDI+ mix gradient stops in
+  straight alpha, so a fade from `transparent` greyed toward black where CSS keeps the colour (macOS
+  drew the middle of `transparent → #3366cc` as rgb(141,156,185); a browser draws about
+  rgb(151,177,229)). New `runtime_shared::gradient::css_stops` rewrites a gradient's stops so a
+  straight-alpha mix paints CSS's premultiplied one: an alpha-0 stop takes its neighbours' rgb
+  (split in two at its offset when they differ), and a segment between two different non-zero
+  alphas gets extra stops on the exact curve. The rewritten stops sit on the CSS curve, so
+  backends that already mix premultiplied (GSK, Direct2D) paint the same as before. Every native
+  backend now paints through it; `GradientStopColor(idx)` still indexes the authored stops, and the
+  painted list is rebuilt from them on each write. Android before API 29 (no stop offsets) gets
+  evenly spaced samples of the CSS gradient, so non-uniform offsets now hold there too.
 
 - **macOS notifications work from a bundle that isn't certificate-signed** (`notifications`,
   `permissions`, `build-ios`, `run-macos` minor; #2983). macOS's notification service never

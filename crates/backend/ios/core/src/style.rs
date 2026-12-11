@@ -1,4 +1,5 @@
 use runtime_shared::{Color, Length, StyleRules};
+use runtime_shared::gradient::GradientStops;
 use objc2::encode::{Encode, Encoding};
 use objc2::rc::Retained;
 use objc2::{msg_send, msg_send_id};
@@ -116,19 +117,23 @@ pub fn animate(transition: &runtime_shared::Transition, changes: Rc<dyn Fn()>) {
 /// the prior layer cleanly. Passing `None` removes any existing
 /// gradient layer — the view falls back to its solid `backgroundColor`.
 /// Install (or refresh) a `CAGradientLayer` sublayer on `view`.
-/// Returns `(layer, stops_srgb)` so the caller can stash the layer
-/// reference and the per-stop sRGB colors on its per-node state.
-/// Per-frame `GradientStopColor` writes (in the mobile crate's
-/// `set_animated_color` handler) then mutate `stops_srgb[idx]` and
-/// rewrite the layer's `colors` property without rebuilding the
-/// sublayer or walking the view's sublayer list.
+/// Returns `(layer, stops)` so the caller can stash the layer
+/// reference and the stops on its per-node state. Per-frame
+/// `GradientStopColor` writes (in the mobile crate's
+/// `set_animated_color` handler) then overwrite authored stop `idx`
+/// and rewrite the layer's `colors` and `locations` without rebuilding
+/// the sublayer or walking the view's sublayer list.
+///
+/// CAGradientLayer mixes straight alpha, so the layer is handed the
+/// CSS-premultiplied rewrite of the stops (`runtime_shared::gradient`):
+/// a fade from `transparent` keeps its colour instead of greying.
 ///
 /// Returns `None` if the input gradient is `None` — callers can
 /// use that to clear stored state.
 pub fn install_gradient(
     view: &UIView,
     gradient: Option<&runtime_shared::Gradient>,
-) -> Option<(Retained<NSObject>, Vec<[f32; 4]>)> {
+) -> Option<(Retained<NSObject>, GradientStops)> {
     let g = gradient?;
     let layer: Retained<NSObject> = unsafe { msg_send_id![view, layer] };
     let is_metal_view: bool = unsafe {
@@ -137,8 +142,8 @@ pub fn install_gradient(
     if is_metal_view {
         return None;
     }
-    let (gradient_layer, stops_srgb) = build_gradient_layer(view, &layer, g)?;
-    Some((gradient_layer, stops_srgb))
+    let (gradient_layer, stops) = build_gradient_layer(view, &layer, g)?;
+    Some((gradient_layer, stops))
 }
 
 /// Remove the gradient sublayer a style has dropped.
@@ -148,30 +153,30 @@ pub fn remove_gradient(view: &UIView) {
 }
 
 /// Per-frame writer for `AnimProp::GradientStopColor(idx)`. Updates
-/// the cached `stops[idx]` and re-applies `setColors:` on the
+/// authored stop `idx` and re-applies `colors` and `locations` on the
 /// stored gradient layer — no layer walk, no sublayer rebuild.
+/// (Locations too: the CSS rewrite can change how many stops the
+/// layer paints.)
 ///
 /// Quietly no-ops if `idx` is out of range. Out-of-range writes
 /// happen when authors animate a stop that doesn't exist (typo or
 /// mid-build state); the AV system can't catch this statically.
 pub fn set_animated_gradient_stop(
     layer: &NSObject,
-    stops: &mut Vec<[f32; 4]>,
+    stops: &mut GradientStops,
     idx: usize,
     value: [f32; 4],
 ) {
-    if idx >= stops.len() {
-        return;
+    if stops.set_color(idx, value) {
+        write_stops_on_layer(layer, stops);
     }
-    stops[idx] = value;
-    write_colors_on_layer(layer, stops);
 }
 
 fn build_gradient_layer(
     view: &UIView,
     layer: &NSObject,
     g: &runtime_shared::Gradient,
-) -> Option<(Retained<NSObject>, Vec<[f32; 4]>)> {
+) -> Option<(Retained<NSObject>, GradientStops)> {
     // Remove any previously-installed `idealyst_gradient` sublayer
     // so a re-apply doesn't stack layers. Two-phase (see
     // `backend_apple_core::sublayers`): `sublayers` is a live array.
@@ -183,29 +188,15 @@ fn build_gradient_layer(
     stops.sort_by(|a, b| {
         a.offset.partial_cmp(&b.offset).unwrap_or(std::cmp::Ordering::Equal)
     });
-    let stops_srgb: Vec<[f32; 4]> = stops.iter().map(|s| color_to_srgb(&s.color.resolve())).collect();
+    let stops = GradientStops::new(
+        stops.iter().map(|s| (s.offset.clamp(0.0, 1.0), color_to_srgb(&s.color.resolve()))).collect(),
+    );
 
     let gradient_class = objc2::class!(CAGradientLayer);
     let gradient_layer: Retained<NSObject> =
         unsafe { msg_send_id![gradient_class, layer] };
 
-    // CGColor list — `setColors:` takes NSArray of CGColorRef.
-    write_colors_on_layer(&gradient_layer, &stops_srgb);
-
-    // Locations — NSArray of NSNumber(double).
-    let locations_array: Retained<NSObject> = unsafe {
-        let arr: Retained<NSObject> =
-            msg_send_id![objc2::class!(NSMutableArray), array];
-        for stop in &stops {
-            let n: Retained<NSObject> = msg_send_id![
-                objc2::class!(NSNumber),
-                numberWithDouble: stop.offset.clamp(0.0, 1.0) as f64
-            ];
-            let _: () = msg_send![&arr, addObject: &*n];
-        }
-        arr
-    };
-    let _: () = unsafe { msg_send![&gradient_layer, setLocations: &*locations_array] };
+    write_stops_on_layer(&gradient_layer, &stops);
 
     // Linear vs. radial setup.
     match g.kind {
@@ -302,7 +293,7 @@ fn build_gradient_layer(
     let _: () =
         unsafe { msg_send![layer, insertSublayer: &*gradient_layer, atIndex: 0u32] };
 
-    Some((gradient_layer, stops_srgb))
+    Some((gradient_layer, stops))
 }
 
 /// Write `stops` onto the gradient layer's `colors` property. The
@@ -310,12 +301,15 @@ fn build_gradient_layer(
 /// `CGColor`s and hands it to the layer. Called from
 /// `build_gradient_layer` (initial apply) AND
 /// `set_animated_gradient_stop` (per-frame writes).
-fn write_colors_on_layer(layer: &NSObject, stops: &[[f32; 4]]) {
+/// Write the painted (CSS-rewritten) stops onto the layer: `colors`
+/// (NSArray of CGColorRef) and `locations` (NSArray of NSNumber).
+fn write_stops_on_layer(layer: &NSObject, stops: &GradientStops) {
+    let painted = stops.painted();
     unsafe {
         let arr: Retained<NSObject> =
             msg_send_id![objc2::class!(NSMutableArray), array];
-        for c in stops {
-            let ui = srgb_to_uicolor(*c);
+        for &(_, c) in painted {
+            let ui = srgb_to_uicolor(c);
             let cg: CGColorRef = msg_send![&ui, CGColor];
             // CGColorRef is a CFTypeRef pointer; the array wants an
             // Objective-C `id`. Cast through `*mut NSObject` so the
@@ -326,6 +320,15 @@ fn write_colors_on_layer(layer: &NSObject, stops: &[[f32; 4]]) {
             let _: () = msg_send![&arr, addObject: id_ptr];
         }
         let _: () = msg_send![layer, setColors: &*arr];
+
+        let locations: Retained<NSObject> =
+            msg_send_id![objc2::class!(NSMutableArray), array];
+        for &(offset, _) in painted {
+            let n: Retained<NSObject> =
+                msg_send_id![objc2::class!(NSNumber), numberWithDouble: offset as f64];
+            let _: () = msg_send![&locations, addObject: &*n];
+        }
+        let _: () = msg_send![layer, setLocations: &*locations];
     }
 }
 

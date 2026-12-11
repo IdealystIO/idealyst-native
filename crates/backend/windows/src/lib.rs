@@ -583,6 +583,17 @@ pub(crate) struct GradientPaint {
     pub stops: Vec<(f32, [f32; 4])>,
 }
 
+impl GradientPaint {
+    /// The stops to paint: [`runtime_shared::gradient::css_stops`] of the
+    /// authored `stops`, so straight-alpha mixing (GDI+'s preset blend)
+    /// reproduces CSS's premultiplied interpolation and a fade from
+    /// `transparent` keeps its colour. Rebuilt per paint so an animated
+    /// stop write (which indexes `stops`) shows up.
+    pub(crate) fn painted_stops(&self) -> Vec<(f32, [f32; 4])> {
+        runtime_shared::gradient::css_stops(&self.stops)
+    }
+}
+
 /// Per-scroll-view state (offset in device px + author callback).
 pub(crate) struct ScrollInfo {
     /// Which axes pan. A fixed axis's offset stays 0: the wheel

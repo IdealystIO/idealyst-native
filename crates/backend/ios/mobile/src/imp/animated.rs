@@ -85,12 +85,13 @@ pub(crate) struct AnimatedTransformState {
     pub background_color: Option<[f32; 4]>,
     pub foreground_color: Option<[f32; 4]>,
     /// `CAGradientLayer` reference stashed by `apply_style` (via `install_gradient`), plus
-    /// the current sRGB stop colors. Per-frame `GradientStopColor`
-    /// writes mutate `stops[idx]` and re-call `setColors:` on the
-    /// stored layer — no need to walk the parent layer's sublayers
-    /// or rebuild the whole gradient every frame.
+    /// its stops (authored, and the CSS rewrite the layer paints).
+    /// Per-frame `GradientStopColor` writes overwrite authored stop
+    /// `idx` and re-set the layer's colors and locations — no need to
+    /// walk the parent layer's sublayers or rebuild the whole gradient
+    /// every frame.
     pub gradient_layer: Option<Retained<NSObject>>,
-    pub gradient_stops: Vec<[f32; 4]>,
+    pub gradient_stops: runtime_shared::gradient::GradientStops,
     /// Static `transform: translate(N%, …)` requests parked here at
     /// apply-style time and resolved against the view's actual
     /// pixel dimensions in the layout pass. CSS-spec translate-% is
@@ -631,8 +632,8 @@ impl IosBackend {
             AnimProp::GradientStopColor(idx) => {
                 // Look up the gradient layer this node owns (stashed
                 // by `apply_style` when it called
-                // `install_gradient`). Update the cached stop colors
-                // and re-emit `setColors:` — Core Animation
+                // `install_gradient`). Update the authored stop and
+                // re-emit the painted stops — Core Animation
                 // composites the new gradient in the next frame.
                 let Some(layer) = state.gradient_layer.clone() else {
                     return;

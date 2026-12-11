@@ -9,6 +9,12 @@
 //! `Gradient`. This is exactly the welcome scene's per-frame sun /
 //! vignette pulse.
 //!
+//! The stops handed to GSK are [`runtime_shared::gradient::css_stops`]
+//! of the stored ones, rebuilt on every paint, so a fade from
+//! `transparent` keeps its colour as CSS's premultiplied interpolation
+//! does, whichever way the GSK renderer in use mixes. The stored stops
+//! stay the authored ones, which `GradientStopColor(idx)` indexes.
+//!
 //! GSK exposes native linear + radial gradient nodes
 //! (`Snapshot::append_linear_gradient` / `append_radial_gradient`),
 //! which map 1:1 onto the framework's two [`GradientKind`]s. The only
@@ -121,13 +127,20 @@ fn color_stops(stops: &[(f32, [f32; 4])]) -> Vec<gsk::ColorStop> {
         .collect()
 }
 
+/// The stops handed to GSK: the CSS-premultiplied rewrite of the
+/// stored (authored) stops, rebuilt on each paint so a
+/// `GradientStopColor` write to `paint.stops` shows up.
+pub fn painted_stops(paint: &GradientPaint) -> Vec<(f32, [f32; 4])> {
+    runtime_shared::gradient::css_stops(&paint.stops)
+}
+
 /// Append the gradient into `snapshot`, filling `(0, 0, w, h)`.
 pub fn append(snapshot: &gtk4::Snapshot, w: f32, h: f32, paint: &GradientPaint) {
     if paint.stops.is_empty() || w <= 0.0 || h <= 0.0 {
         return;
     }
     let bounds = graphene::Rect::new(0.0, 0.0, w, h);
-    let stops = color_stops(&paint.stops);
+    let stops = color_stops(&painted_stops(paint));
     match paint.kind {
         GradKind::Linear { angle_deg } => {
             let (start, end) = linear_points(angle_deg, w, h);
@@ -228,5 +241,23 @@ mod tests {
         assert!((p.stops[0].1[3] - 1.0).abs() < 1e-3);
         assert!(p.stops[1].1[3].abs() < 1e-3); // outer stop transparent
         assert!(matches!(p.kind, GradKind::Radial { farthest: false, .. }));
+    }
+
+    /// #2987: GSK is handed the CSS rewrite, so a `transparent` stop
+    /// carries its neighbour's rgb instead of black, and an animated
+    /// write to an authored stop (what `GradientStopColor(idx)` does to
+    /// `paint.stops`) reaches the painted list.
+    #[test]
+    fn regression_2987_painted_stops_are_the_css_rewrite() {
+        let mut p = resolve(&Gradient {
+            kind: GradientKind::Linear { angle_deg: 90.0 },
+            stops: vec![
+                GradientStop { offset: 0.0, color: Color("transparent".into()).into() },
+                GradientStop { offset: 1.0, color: Color("#0000ff".into()).into() },
+            ],
+        });
+        assert_eq!(painted_stops(&p), vec![(0.0, [0.0, 0.0, 1.0, 0.0]), (1.0, [0.0, 0.0, 1.0, 1.0])]);
+        p.stops[1].1 = [1.0, 0.0, 0.0, 1.0];
+        assert_eq!(painted_stops(&p), vec![(0.0, [1.0, 0.0, 0.0, 0.0]), (1.0, [1.0, 0.0, 0.0, 1.0])]);
     }
 }
