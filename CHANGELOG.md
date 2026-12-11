@@ -11,6 +11,26 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **Breaking: `KeyEvent` says whether an IME is composing and where the key came from**
+  (`runtime-shared` major, and a major for each crate that re-exports `KeyEvent`:
+  `runtime-vocabulary`, `runtime-core`, the backends; #2832). A field's `on_key_down` couldn't tell
+  an Enter that confirms a Japanese or Chinese conversion from one that ends a line, or a phone's
+  soft keyboard return from a physical Enter, and on iOS it saw no modifiers (Shift+Enter looked
+  like Enter). `KeyEvent` gains `composing: bool` and `source: KeySource { Keyboard, SoftKeyboard }`
+  (`#[non_exhaustive]`), and derives `Default`, `PartialEq` and `Eq`. **Migration:** a hand-written
+  `KeyEvent { .. }` (usually in a test) adds `..KeyEvent::new(key)` or `..Default::default()`;
+  `KeyEvent::new(key)` is the base for struct update from now on, so later fields are additive.
+  Every backend fills both: web from `isComposing` or `keyCode` 229 (Safari's composition-ending
+  Enter); macOS from the field editor's `hasMarkedText`; iOS from `markedTextRange`; Android from
+  the composing span, with the source from `FLAG_SOFT_KEYBOARD` and the soft keyboard's editor
+  actions; GTK from the widget's preedit; Windows from `VK_PROCESSKEY`. A browser can't tell a soft
+  keyboard apart, so web always reports `Keyboard`; the GPU host has no IME yet and reports
+  `composing: false`. iOS now reports a hardware keyboard's press from the field's `pressesBegan:`
+  with its real modifiers (`PreventDefault` keeps it from the field), and the soft keyboard's
+  edits from `shouldChangeText…` as `SoftKeyboard`, each key once. web-glue gains
+  `KeyboardEvent::key_code` and `KeyboardEventInit::set_is_composing`. The remote codec carries
+  the new fields (`CODEC_VERSION` 23).
+
 - **iOS scroll views measure their offset from the top of the scroll range**
   (`backend-ios-mobile` minor; #2852). UIKit insets a scroll view that sits under the status bar
   by the safe area, so at its top `contentOffset.y` is minus that inset (-68 under a Dynamic
@@ -1846,6 +1866,19 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   `scroll_y` from `Default`.
 
 ### Added
+
+- **Send on Enter in a `Textarea`, and a return key on `text_area`** (`idea-ui` minor,
+  `runtime-vocabulary` minor, `backend-ios-mobile` / `backend-android-mobile` minor; #2832).
+  `Textarea` gains `on_submit: Option<Handler>`: when set, Enter (and Ctrl/Cmd+Enter) calls it and
+  types no line break, Shift+Enter and Alt/Option+Enter start a new line, and an Enter that
+  confirms an IME composition goes to the input method. It also gains `return_key: ReturnKey`
+  (reactive). On a phone the soft keyboard keeps its newline key while it is `Default`; any other
+  value (`ReturnKey::Send`) labels the key and makes it send too. With neither set, a `Textarea`
+  behaves as before. Underneath, `text_area(..)` takes `.return_key(..)` / `.return_key_dyn(..)`
+  (and `return_key = ..` in `ui!`) through the existing `update_text_input_return_key`: iOS labels
+  the text view; Android clears the `IME_FLAG_NO_ENTER_ACTION` every multi-line field gets, so the
+  labelled key shows and reports Enter (it types the line break when `on_key_down` lets it through).
+  The remote codec's `TextArea` carries it (`CODEC_VERSION` 23).
 
 - **A dialog that fills its height, for panes** (`idea-ui` minor, `idea-ui-layout` minor; #2889).
   `Dialog` gains `height: DialogHeight { Content, Fill }` (non-exhaustive) and `max_height:

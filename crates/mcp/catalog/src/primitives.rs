@@ -457,7 +457,7 @@ inventory::submit! {
     PrimitiveEntry {
         name: "text_area",
         pascal_name: "TextArea",
-        docs: "Multi-line text input. Same model as `TextInput` (value signal + on_change) but with native multi-line widgets (`UITextView`, `EditText` with `inputType=textMultiLine`, `<textarea>`, `NSTextView`). No key/blur/focus hooks — those are `text_input`-only today. **Not a `ui!` tag**: call the builder `text_area(value, on_change)` (positional) — inside `ui!` that is a plain expression — and chain its setters (`.min_rows(n)`, `.max_rows(n)`, `.code_mode()`).",
+        docs: "Multi-line text input. Same model as `TextInput` (value signal + on_change) but with native multi-line widgets (`UITextView`, `EditText` with `inputType=textMultiLine`, `<textarea>`, `NSTextView`). Takes `on_key_down` (Enter-to-send: claim Enter without Shift/Alt and not `composing`, as idea-ui's `Textarea(on_submit = ..)` does) and `return_key`; no blur hook. **Not a `ui!` tag**: call the builder `text_area(value, on_change)` (positional) — inside `ui!` that is a plain expression — and chain its setters (`.min_rows(n)`, `.max_rows(n)`, `.code_mode()`).",
         props: &[
             PropFieldSpec {
                 name: "value",
@@ -470,6 +470,18 @@ inventory::submit! {
                 type_str: "Fn(String)",
                 doc: "Fires per native input event with the new text; typical body is `value.set(new_text)`.",
                 constraint: "",
+            },
+            PropFieldSpec {
+                name: "on_key_down",
+                type_str: "Fn(&KeyEvent) -> KeyOutcome",
+                doc: "Keydown hook while focused, with modifiers, `composing` (an IME composition is open: leave Enter to it) and `source` (Keyboard or SoftKeyboard). Return KeyOutcome::PreventDefault to keep the key out of the text: Enter-to-send claims Enter without Shift/Alt.",
+                constraint: "builder method `.on_key_down(..)`",
+            },
+            PropFieldSpec {
+                name: "return_key",
+                type_str: "impl Into<Reactive<ReturnKey>>",
+                doc: "The soft keyboard's return key. Default keeps the newline key; any other value (ReturnKey::Send on a chat box) labels it and makes it report Enter to `on_key_down`. Desktop backends ignore it.",
+                constraint: "builder method `.return_key(..)`",
             },
             PropFieldSpec {
                 name: "on_selection_change",

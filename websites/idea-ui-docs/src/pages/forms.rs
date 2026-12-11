@@ -751,6 +751,31 @@ pub fn textarea() -> Element {
     let note = signal(String::new());
     let on_note: Rc<dyn Fn(String)> = Rc::new(move |s| note.set(s));
 
+    // Send on Enter: the draft goes into the sent list and the box empties.
+    let draft = signal(String::new());
+    let on_draft: Rc<dyn Fn(String)> = Rc::new(move |s| draft.set(s));
+    let sent = signal(Vec::<String>::new());
+    let send = runtime_core::handle(move || {
+        let text = draft.get();
+        if !text.trim().is_empty() {
+            sent.update(|v| {
+                let mut v = v.clone();
+                v.push(text);
+                v
+            });
+            draft.set(String::new());
+        }
+    });
+    let sent_line = ui! {
+        Typography(
+            content = rx!(match sent.get().last() {
+                Some(last) => format!("{} sent. Last: {last}", sent.get().len()),
+                None => "Nothing sent yet.".to_string(),
+            }),
+            muted = true,
+        )
+    };
+
     // Live character count helper, derived from the bound value.
     let count = ui! {
         Typography(
@@ -796,6 +821,29 @@ pub fn textarea() -> Element {
             }
         }
     }, ui! {
+        Section(title = "Send on Enter".to_string()) {
+            P(content = "A chat box's reply field: set `on_submit` and Enter sends instead of \
+                starting a new line. Shift+Enter or Alt/Option+Enter starts the line, and \
+                Ctrl/Cmd+Enter sends too. An Enter that confirms an input method's composition \
+                (Japanese, Chinese) goes to the input method. On a phone the soft keyboard \
+                keeps its newline key unless `return_key` labels it (`ReturnKey::Send`); then \
+                that key sends as well.".to_string())
+            DemoSurface {
+                Stack(gap = StackGap::Sm) {
+                    Textarea(
+                        value = draft,
+                        on_change = on_draft,
+                        placeholder = Some("Write a message, then press Enter".to_string()),
+                        rows = 1u32,
+                        max_rows = 6u32,
+                        on_submit = Some(send),
+                        return_key = runtime_core::ReturnKey::Send,
+                    )
+                    sent_line
+                }
+            }
+        }
+    }, ui! {
         Section(title = "Props".to_string()) {
             PropsTable(rows = vec![
                 Prop { name: "label",       ty: "Reactive<Option<String>>", desc: "Optional label above the input." },
@@ -812,6 +860,8 @@ pub fn textarea() -> Element {
                 Prop { name: "max_rows",    ty: "u32",                       desc: "Ceiling in lines before it stops growing and scrolls. 0 (default) = uncapped." },
                 Prop { name: "autofocus",   ty: "bool",                      desc: "Focus the text area once when it mounts. The last autofocus field mounted wins. Default false." },
                 Prop { name: "disabled",    ty: "bool",                      desc: "Read-only and inert: not editable, not focusable, on_change never fires, and it dims. Takes a Signal/rx! too. Default: false." },
+                Prop { name: "on_submit",   ty: "Option<Handler>",           desc: "Send on Enter (and Ctrl/Cmd+Enter); Shift/Alt+Enter starts a line; an Enter confirming an IME composition is the IME's. None (default) = Enter starts a line." },
+                Prop { name: "return_key",  ty: "ReturnKey",                 desc: "The soft keyboard's return key. Default keeps the newline key; Send (or any other) labels it and makes it send with on_submit. Desktop ignores it." },
                 Prop { name: "test_id", ty: "Option<&'static str>", desc: "Robot / E2E id on the multi-line input itself." },
             ])
         }
