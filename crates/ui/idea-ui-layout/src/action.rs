@@ -17,6 +17,12 @@ use runtime_core::{untrack, IconData, Reactive};
 /// Action::new("Add heading", on_add).icon(PLUS).primary()
 /// Action::new("Delete", on_delete).tone(tone::Danger).disabled(rx!(locked.get()))
 /// ```
+///
+/// A list of verbs can be grouped for a menu: [`Action::separator`] draws
+/// a rule between groups and [`Action::section`] a labelled group. Where
+/// the verbs are drawn as buttons (a wide header's actions, an
+/// [`ActionBar`](crate::ActionBar)) a separator is skipped and a
+/// section's verbs stand in its place.
 #[derive(Clone)]
 pub struct Action {
     pub(crate) label: String,
@@ -30,9 +36,32 @@ pub struct Action {
     pub(crate) busy: Option<Reactive<bool>>,
     pub(crate) disabled: Option<Reactive<bool>>,
     pub(crate) test_id: Option<&'static str>,
-    /// The verbs a menu verb opens ([`Action::menu`]); empty for a verb
-    /// that runs its handler.
+    /// The verbs a menu verb opens ([`Action::menu`]) or a section groups
+    /// ([`Action::section`]); empty for a verb that runs its handler.
     pub(crate) items: Vec<Action>,
+    /// A verb, or a menu's grouping.
+    pub(crate) kind: ActionKind,
+}
+
+/// What an [`Action`] in a list is. Behind constructors, so a later kind
+/// is not a breaking change.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum ActionKind {
+    /// A verb (or a menu verb, with `items`).
+    Verb,
+    /// A rule between groups ([`Action::separator`]).
+    Separator,
+    /// A labelled group of `items` ([`Action::section`]). The label is
+    /// the action's own.
+    Section,
+}
+
+/// One row of a menu built from an [`Action`] list.
+#[derive(Clone)]
+pub(crate) enum MenuRow {
+    Entry(Action),
+    Separator,
+    Label(String),
 }
 
 impl Action {
@@ -51,7 +80,31 @@ impl Action {
             disabled: None,
             test_id: None,
             items: Vec::new(),
+            kind: ActionKind::Verb,
         }
+    }
+
+    /// A rule between two groups of verbs in a menu: an
+    /// [`ActionMenu`](crate::ActionMenu), a [`PageHeader`](crate::PageHeader)'s
+    /// ⋮, a phone's action sheet. One at the start or end of the list, or
+    /// beside another, draws nothing. Skipped where verbs are buttons.
+    ///
+    /// ```ignore
+    /// vec![Action::new("Rename", rename), Action::separator(), Action::new("Delete", delete)]
+    /// ```
+    pub fn separator() -> Self {
+        Self { kind: ActionKind::Separator, ..Self::new(String::new(), Rc::new(|| {})) }
+    }
+
+    /// A labelled group of verbs in a menu: the label as a heading row,
+    /// then `items`, with a rule above it unless it opens the menu. Where
+    /// verbs are buttons, `items` stand in its place.
+    ///
+    /// ```ignore
+    /// Action::section("Session", vec![Action::new("Stop its turn", stop).disabled(idle), Action::new("End", end)])
+    /// ```
+    pub fn section(label: impl Into<String>, items: Vec<Action>) -> Self {
+        Self { kind: ActionKind::Section, items, ..Self::new(label, Rc::new(|| {})) }
     }
 
     /// A verb that opens a menu of other verbs instead of running one
@@ -143,32 +196,69 @@ impl Action {
         self
     }
 
-    /// The verb's label.
+    /// The verb's label; a section's heading; empty for a separator.
     pub fn label(&self) -> &str {
         &self.label
     }
 
-    /// The verbs a [`menu`](Self::menu) verb opens; empty for any other.
+    /// The verbs a [`menu`](Self::menu) verb opens or a
+    /// [`section`](Self::section) groups; empty for any other.
     pub fn items(&self) -> &[Action] {
         &self.items
     }
 
     pub(crate) fn is_menu(&self) -> bool {
-        !self.items.is_empty()
+        self.kind == ActionKind::Verb && !self.items.is_empty()
     }
 
-    /// `actions` as a menu lists them: each menu verb replaced, in place,
-    /// by the verbs it opens.
-    pub(crate) fn flatten(actions: &[Action]) -> Vec<Action> {
+    /// `actions` as buttons draw them: separators dropped, each section
+    /// replaced, in place, by its verbs.
+    pub(crate) fn buttons(actions: &[Action]) -> Vec<Action> {
         let mut out = Vec::with_capacity(actions.len());
         for a in actions {
-            if a.is_menu() {
-                out.extend(Action::flatten(&a.items));
-            } else {
-                out.push(a.clone());
+            match a.kind {
+                ActionKind::Verb => out.push(a.clone()),
+                ActionKind::Separator => {}
+                ActionKind::Section => out.extend(Action::buttons(&a.items)),
             }
         }
         out
+    }
+
+    /// `actions` as a menu lists them: each menu verb replaced, in place,
+    /// by the verbs it opens; a section as its heading and its verbs, with
+    /// a rule above unless it opens the menu; a separator as a rule. No
+    /// rule opens or closes the list, and none follows another.
+    pub(crate) fn menu_rows(actions: &[Action]) -> Vec<MenuRow> {
+        fn walk(actions: &[Action], out: &mut Vec<MenuRow>) {
+            for a in actions {
+                match a.kind {
+                    ActionKind::Verb if a.is_menu() => walk(&a.items, out),
+                    ActionKind::Verb => out.push(MenuRow::Entry(a.clone())),
+                    ActionKind::Separator => out.push(MenuRow::Separator),
+                    ActionKind::Section => {
+                        out.push(MenuRow::Separator);
+                        out.push(MenuRow::Label(a.label.clone()));
+                        walk(&a.items, out);
+                        out.push(MenuRow::Separator);
+                    }
+                }
+            }
+        }
+        let mut raw = Vec::with_capacity(actions.len());
+        walk(actions, &mut raw);
+        let mut rows: Vec<MenuRow> = Vec::with_capacity(raw.len());
+        for row in raw {
+            let rule = matches!(row, MenuRow::Separator);
+            if rule && matches!(rows.last(), None | Some(MenuRow::Separator)) {
+                continue;
+            }
+            rows.push(row);
+        }
+        if matches!(rows.last(), Some(MenuRow::Separator)) {
+            rows.pop();
+        }
+        rows
     }
 
     pub(crate) fn busy_now(&self) -> Reactive<bool> {
@@ -213,17 +303,61 @@ impl Default for Action {
 mod tests {
     use super::*;
 
+    /// A row list as text: an entry's label, `---` for a rule, `#label`
+    /// for a heading.
+    fn shape(rows: &[MenuRow]) -> Vec<String> {
+        rows.iter()
+            .map(|r| match r {
+                MenuRow::Entry(a) => a.label().to_string(),
+                MenuRow::Separator => "---".to_string(),
+                MenuRow::Label(l) => format!("#{l}"),
+            })
+            .collect()
+    }
+
     #[test]
-    fn flatten_puts_a_menu_verbs_items_in_its_place() {
+    fn menu_rows_put_a_menu_verbs_items_in_its_place() {
         let noop: Rc<dyn Fn()> = Rc::new(|| {});
         let actions = vec![
             Action::new("A", noop.clone()),
             Action::menu("Add", vec![Action::new("Unit", noop.clone()), Action::new("Type", noop.clone())]),
             Action::new("Z", noop.clone()),
         ];
-        let labels: Vec<String> = Action::flatten(&actions).iter().map(|a| a.label().to_string()).collect();
-        assert_eq!(labels, ["A", "Unit", "Type", "Z"]);
+        assert_eq!(shape(&Action::menu_rows(&actions)), ["A", "Unit", "Type", "Z"]);
         assert_eq!(actions[1].items().len(), 2);
         assert!(!actions[0].is_menu() && actions[1].is_menu());
+    }
+
+    /// LumiTask #2880: an Action list could not be grouped, so ade's
+    /// session menu could not put Stop and End in their own section.
+    #[test]
+    fn menu_rows_draw_separators_and_sections_without_stray_rules() {
+        let noop: Rc<dyn Fn()> = Rc::new(|| {});
+        let v = |l: &str| Action::new(l, noop.clone());
+        let actions = vec![
+            Action::separator(),
+            v("Rename"),
+            Action::separator(),
+            Action::separator(),
+            v("Copy"),
+            Action::section("Session", vec![v("Stop"), v("End")]),
+            Action::separator(),
+        ];
+        assert_eq!(
+            shape(&Action::menu_rows(&actions)),
+            ["Rename", "---", "Copy", "---", "#Session", "Stop", "End"],
+        );
+        let first = vec![Action::section("Session", vec![v("Stop")]), v("After")];
+        assert_eq!(shape(&Action::menu_rows(&first)), ["#Session", "Stop", "---", "After"]);
+        assert!(!Action::section("S", vec![v("x")]).is_menu(), "a section is not a menu verb");
+    }
+
+    #[test]
+    fn buttons_skip_separators_and_open_sections() {
+        let noop: Rc<dyn Fn()> = Rc::new(|| {});
+        let v = |l: &str| Action::new(l, noop.clone());
+        let actions = vec![v("A"), Action::separator(), Action::section("S", vec![v("B"), v("C")])];
+        let labels: Vec<String> = Action::buttons(&actions).iter().map(|a| a.label().to_string()).collect();
+        assert_eq!(labels, ["A", "B", "C"]);
     }
 }

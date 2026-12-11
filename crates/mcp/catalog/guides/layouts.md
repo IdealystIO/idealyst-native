@@ -663,6 +663,13 @@ Dialog(
   a phone. Folded into a ⋮, its verbs stand in its place. Do not anchor
   your own `Menu` to a header button: the header never hands out its
   buttons.
+- Group a menu's verbs with `Action::separator()` (a rule) and
+  `Action::section("Session", vec![…])` (a heading over its verbs). Where
+  verbs are buttons, a separator is skipped and a section's verbs stand in
+  its place.
+- A verb that can't run now keeps its place: `.disabled(rx!(…))` dims its
+  row (or button) and refuses the press, and `.busy(…)` spins at its end.
+  Don't hide it, so the menu doesn't jump around.
 - `Sheet` with `SheetActionRow` (does something and closes),
   `SheetCheckRow` (toggles and stays), `SheetPickRow` (one of a set: a
   check at the end of the chosen row) and `SheetPushRow` (pushes a pane)

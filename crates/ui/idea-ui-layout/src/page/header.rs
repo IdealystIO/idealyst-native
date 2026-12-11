@@ -110,11 +110,15 @@ pub struct PageHeaderProps {
     #[prop(static)]
     pub trailing: OptionalSlot,
     /// The verbs that act on the page, at most [`HEADER_MAX_ACTIONS`],
-    /// at most one of them [`primary`](Action::primary).
+    /// at most one of them [`primary`](Action::primary). Drawn as
+    /// buttons, so a separator is skipped and a section's verbs stand in
+    /// its place.
     #[prop(static)]
     pub actions: Vec<Action>,
     /// What applies to the whole record (Archive, Delete, "Save as
-    /// template"): a ⋮ menu right after the title.
+    /// template"): a ⋮ menu right after the title. Group it with
+    /// [`Action::separator`] and [`Action::section`]; on a phone the
+    /// groups follow the verbs folded into the same ⋮.
     #[prop(static)]
     pub menu: Vec<Action>,
 }
@@ -177,12 +181,15 @@ impl Default for PageHeaderProps {
 /// ```
 #[component]
 pub fn PageHeader(props: PageHeaderProps) -> Element {
+    // The verbs are buttons: separators skipped, sections' verbs in their
+    // place. The record's `menu` keeps its groups.
+    let actions = Action::buttons(&props.actions);
     debug_assert!(
-        props.actions.len() <= HEADER_MAX_ACTIONS,
+        actions.len() <= HEADER_MAX_ACTIONS,
         "rule `header-actions`: at most {HEADER_MAX_ACTIONS} actions",
     );
     debug_assert!(
-        props.actions.iter().filter(|a| a.primary).count() <= 1,
+        actions.iter().filter(|a| a.primary).count() <= 1,
         "rule `header-actions`: one filled primary at most",
     );
     let title = props.title;
@@ -192,8 +199,8 @@ pub fn PageHeader(props: PageHeaderProps) -> Element {
     let status = props.status;
     let trailing = props.trailing;
     let menu = props.menu;
-    let primary: Option<Action> = props.actions.iter().find(|a| a.primary).cloned();
-    let others: Vec<Action> = props.actions.iter().filter(|a| !a.primary).cloned().collect();
+    let primary: Option<Action> = actions.iter().find(|a| a.primary).cloned();
+    let others: Vec<Action> = actions.iter().filter(|a| !a.primary).cloned().collect();
     // On a phone: the verbs that stay as glyphs (the first ones asked for,
     // with an icon, up to the cap), then the phone's one menu — the verbs
     // that lost their button, then what the record's menu holds.

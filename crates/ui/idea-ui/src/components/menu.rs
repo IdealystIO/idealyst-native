@@ -171,6 +171,14 @@ component_styles! {
                 off(_t) {}
                 on(t) { background: t.color.surface_alt() }
             }
+            /// A row that cannot be picked now ([`MenuItemProps::disabled`],
+            /// [`MenuEntry::disabled`]): the controls' disabled dim. A
+            /// disabled pressable takes no hover or focus state.
+            variant dimmed {
+                #[default]
+                off(_t) {}
+                on(_t) { opacity: crate::DISABLED_CONTROL_OPACITY }
+            }
             state hovered(t) {
                 background: t.color.surface_alt(),
             }
@@ -559,6 +567,12 @@ pub struct MenuItemProps {
     /// Renders the row in its highlighted/active state. `Reactive<bool>` —
     /// static or live (signal/`rx!`); the row re-styles in place.
     pub active: bool,
+    /// The row can't be picked now: it is dimmed, it doesn't light under
+    /// hover, focus or a dragged press, a press, drag-release or keyboard
+    /// activation doesn't run `on_select`, and assistive tech reads it as
+    /// disabled. It stays in place, so a menu doesn't shift as it changes.
+    /// `Reactive<bool>`: a live source re-styles the row in place.
+    pub disabled: bool,
     /// Optional robot/E2E test id, forwarded to the row's pressable.
     /// Inert outside a robot build.
     pub test_id: Option<&'static str>,
@@ -572,6 +586,7 @@ impl Default for MenuItemProps {
             leading: None,
             trailing: None,
             active: Reactive::Static(false),
+            disabled: Reactive::Static(false),
             test_id: None,
             styles: Default::default(),
         }
@@ -595,6 +610,7 @@ fn menu_label(label: Reactive<String>, styles: &MenuSlotStyles) -> Element {
 #[component]
 pub fn MenuItem(props: MenuItemProps) -> Element {
     let active = props.active.clone();
+    let disabled = props.disabled.clone();
     let on_select = props.on_select.clone();
 
     let mut kids: Vec<Element> = Vec::with_capacity(4);
@@ -615,20 +631,37 @@ pub fn MenuItem(props: MenuItemProps) -> Element {
     // out: `leaving` keeps a second click that lands on it then from
     // selecting again.
     let leaving = crate::components::pop_in::leaving();
+    let blocked = disabled.clone();
     let on_select: Rc<dyn Fn()> = Rc::new(move || {
-        if !leaving.get() {
+        if !leaving.get() && !runtime_core::untrack(|| blocked.get()) {
             (on_select)();
         }
     });
     let row: Ref<PressableHandle> = Ref::new();
     let lit = signal(false);
-    follow_press(move || row.with(|h| h.rect()), lit, on_select.clone());
+    // A disabled row is never under a dragged press: it neither lights
+    // nor picks on release.
+    let drag_off = disabled.clone();
+    follow_press(
+        move || if runtime_core::untrack(|| drag_off.get()) { None } else { row.with(|h| h.rect()) },
+        lit,
+        on_select.clone(),
+    );
 
-    // A live `active` re-styles the row in place; so does the drag.
+    // A live `active` re-styles the row in place; so do the drag and a
+    // live `disabled`. A disabled row never reads as active.
+    let lit_off = disabled.clone();
+    let dim = disabled.clone();
     let style = MenuStyles::item()
-        .set(Reactive::Dynamic(Rc::new(move || MenuActive::from(active.get() || lit.get()))))
+        .set(Reactive::Dynamic(Rc::new(move || {
+            MenuActive::from((active.get() || lit.get()) && !lit_off.get())
+        })))
+        .set(Reactive::Dynamic(Rc::new(move || MenuDimmed::from(dim.get()))))
         .overridden(props.styles.item.as_ref());
+    // The pressable's own disabled state is what keeps keyboard focus and
+    // activation off the row and tells assistive tech.
     with_test_id!(runtime_core::pressable(kids, move || (on_select)()), props.test_id)
+        .disabled(disabled)
         .with_style(style)
         .bind(row)
         .into_element()

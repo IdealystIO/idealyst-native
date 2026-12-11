@@ -269,6 +269,60 @@ fn a_menu_entry_does_nothing_while_its_verb_is_disabled() {
     assert_eq!(ran.get(), 0);
 }
 
+/// The pressable whose subtree shows `label`.
+fn pressable_showing(h: &Harness, label: &str) -> host_mock::Node {
+    let quoted = format!("text {label:?}");
+    let text = h
+        .shared
+        .kinds
+        .borrow()
+        .iter()
+        .find(|(_, kind)| **kind == quoted)
+        .map(|(n, _)| *n)
+        .unwrap_or_else(|| panic!("no text {label:?} mounted"));
+    let mut node = text;
+    while !h.kind_of(node).is_some_and(|k| k.starts_with("pressable")) {
+        node = *h.shared.parent.borrow().get(&node).unwrap_or_else(|| panic!("{label:?} is not in a pressable"));
+    }
+    node
+}
+
+/// LumiTask #2880 (ade's session menu): `ActionMenu` drew a disabled
+/// Action's row fully enabled (only its press was guarded), and a list
+/// could not be grouped. A disabled or busy verb's row is disabled, a
+/// busy one spins at its end, and a section draws its heading under a
+/// rule, at either form.
+#[test]
+fn regression_an_action_menu_draws_disabled_busy_and_grouped_entries() {
+    for width in [PHONE, DESKTOP] {
+        let m = mount_at(width, || {
+            ui! {
+                ActionMenu(actions = vec![
+                    Action::new("Rename", noop()),
+                    Action::new("Copy", noop()).busy(true),
+                    Action::section("Session", vec![
+                        Action::new("Stop its turn", noop()).disabled(true),
+                        Action::new("End session", noop()),
+                    ]),
+                ])
+            }
+        });
+        m.log();
+        (m.h.press_handler(0))();
+        m.h.flush();
+        let open = m.log();
+        let disabled = |label: &str| {
+            let node = pressable_showing(&m.h, label);
+            open.contains(&format!("set_disabled n{node} true"))
+        };
+        assert!(disabled("Stop its turn"), "{width}: a disabled verb's row is disabled:\n{open}");
+        assert!(disabled("Copy"), "{width}: a busy verb's row is disabled:\n{open}");
+        assert!(!disabled("Rename") && !disabled("End session"), "{width}: the others are not:\n{open}");
+        assert!(open.contains("activity_indicator"), "{width}: the busy row spins:\n{open}");
+        assert!(open.contains("\"Session\""), "{width}: the section's heading:\n{open}");
+    }
+}
+
 #[test]
 fn an_action_menu_with_no_entries_draws_no_trigger() {
     let m = mount_at(DESKTOP, || ui! { ActionMenu(actions = Vec::<Action>::new()) });

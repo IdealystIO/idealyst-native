@@ -428,3 +428,58 @@ fn regression_press_drag_picks_nothing_in_a_menu_sheet() {
     assert_eq!(deletes.get(), 1, "a row's own press still picks");
     drop(realized);
 }
+
+/// LumiTask #2880: `MenuItem` had no disabled state, so an app's
+/// unavailable verb looked and pressed like any other. A disabled row is
+/// marked disabled on its pressable (no keyboard activation, assistive
+/// tech told), a press does not pick it, a drag over it neither lights
+/// nor picks it, and a live `disabled` turning false gives all of that
+/// back in place.
+#[test]
+fn regression_a_disabled_menu_row_is_not_picked_by_press_or_drag() {
+    let (stops, stop) = counter();
+    let (ends, end) = counter();
+    let off = std::cell::RefCell::new(None);
+    let (h, realized) = mount(|| {
+        let idle = runtime_core::signal(true);
+        *off.borrow_mut() = Some(idle);
+        let trigger: Ref<PressableHandle> = Ref::new();
+        ui! {
+            Menu(target = Some(AnchorTarget::from(trigger))) {
+                MenuItem(label = "Stop", on_select = stop, disabled = idle)
+                MenuItem(label = "End", on_select = end)
+            }
+        }
+    });
+    let idle = off.borrow().expect("the signal");
+    place_rows(&h, &["Stop", "End"]);
+    let stop_row = row(&h, "Stop");
+    let ops = h.ops();
+    assert!(ops.contains(&format!("set_disabled n{stop_row} true")), "the row's pressable is disabled:\n{}", ops.join("\n"));
+
+    h.press_labelled("Stop");
+    h.flush();
+    send(&h, PointerPhase::Down, Some(MouseButton::Primary), TRIGGER);
+    send(&h, PointerPhase::Move, None, over_row(0));
+    send(&h, PointerPhase::Up, Some(MouseButton::Primary), over_row(0));
+    assert_eq!(stops.get(), 0, "neither a press nor a drag-release picks a disabled row");
+
+    // The other row is unaffected.
+    send(&h, PointerPhase::Down, Some(MouseButton::Primary), TRIGGER);
+    send(&h, PointerPhase::Move, None, over_row(1));
+    send(&h, PointerPhase::Up, Some(MouseButton::Primary), over_row(1));
+    assert_eq!(ends.get(), 1);
+
+    h.clear_ops();
+    h.world.enter(|| idle.set(false));
+    h.flush();
+    assert!(
+        h.ops().contains(&format!("set_disabled n{stop_row} false")),
+        "a live disabled re-enables the row in place:\n{}",
+        h.ops().join("\n")
+    );
+    h.press_labelled("Stop");
+    h.flush();
+    assert_eq!(stops.get(), 1, "an enabled row picks");
+    drop(realized);
+}

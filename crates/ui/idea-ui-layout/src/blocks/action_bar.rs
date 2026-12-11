@@ -101,12 +101,13 @@ fn bar_verb(a: Action, primary: bool) -> Rc<dyn Fn(VerbPress) -> Element> {
 
 #[component]
 pub fn ActionBar(props: &ActionBarProps) -> Element {
+    // Buttons: separators skipped, sections' verbs in their place.
+    let secondary = Action::buttons(&props.secondary);
     debug_assert!(
-        props.secondary.len() <= ACTION_BAR_MAX_SECONDARY,
+        secondary.len() <= ACTION_BAR_MAX_SECONDARY,
         "rule `action-bar`: a fourth action goes in the header's menu",
     );
     let primary = props.primary.clone();
-    let secondary = props.secondary.clone();
     let note = props.note.clone();
     let in_row = props.phone == PhoneActions::Row;
     let bar_style = move || {

@@ -5,14 +5,16 @@ use std::rc::Rc;
 
 use icons_lucide::{CHECK, ELLIPSIS_VERTICAL};
 use idea_ui::{
-    variant, Icon, IconButton, IconButtonSize, IdeaThemeRef, Menu, MenuItem, MenuLabel, MenuSlotStyles, Stack,
-    StackAxis, StackGap, StackJustify, ToneRef,
+    variant, Icon, IconButton, IconButtonSize, IdeaThemeRef, Menu, MenuItem, MenuLabel, MenuSeparator,
+    MenuSlotStyles, Stack, StackAxis, StackGap, StackJustify, ToneRef,
 };
+use runtime_core::primitives::activity_indicator::{activity_indicator, ActivityIndicatorSize};
 use runtime_core::{
-    component, rx, signal, ui, AnchorTarget, Element, IconData, IdealystSchema, PointerKind, PressActivation,
-    PressableHandle, Reactive, Ref, ScopeAlive, Signal,
+    component, rx, signal, ui, AnchorTarget, Element, IconData, IdealystSchema, PointerKind,
+    PressActivation, PressableHandle, Reactive, Ref, ScopeAlive, Signal,
 };
 
+use crate::action::MenuRow;
 use crate::Action;
 
 /// A menu row's leading glyph, in px.
@@ -24,8 +26,9 @@ pub struct ActionMenuProps {
     /// A label row above the entries: what the actions apply to
     /// ("3 people selected"). `None` draws none.
     pub heading: Option<String>,
-    /// The entries, in order. An empty list draws nothing, trigger
-    /// included.
+    /// The entries, in order, grouped by [`Action::separator`] and
+    /// [`Action::section`]. A list with no verb in it draws nothing,
+    /// trigger included.
     #[prop(static)]
     pub actions: Vec<Action>,
     /// The trigger's glyph. `None`: ⋮.
@@ -78,7 +81,7 @@ impl Default for ActionMenuProps {
 #[component]
 pub fn ActionMenu(props: &ActionMenuProps) -> Element {
     let actions = props.actions.clone();
-    let has_actions = !actions.is_empty();
+    let has_actions = Action::menu_rows(&actions).iter().any(|r| matches!(r, MenuRow::Entry(_)));
     let heading = props.heading.clone();
     let glyph = props.icon.unwrap_or(ELLIPSIS_VERTICAL);
     let label = props.label.clone();
@@ -128,7 +131,8 @@ pub struct ActionMenuSurfaceProps {
     pub target: Option<AnchorTarget>,
     /// A label row above the entries.
     pub heading: Option<String>,
-    /// The entries, in order.
+    /// The entries, in order, grouped by [`Action::separator`] and
+    /// [`Action::section`].
     #[prop(static)]
     pub actions: Vec<Action>,
 }
@@ -164,28 +168,34 @@ pub fn ActionMenuSurface(props: &ActionMenuSurfaceProps) -> Element {
     // closing the surface tears down the subtree that mounted the row,
     // and work an entry spawns there would die before its callback ran.
     let anchor = ScopeAlive::current();
-    // A menu verb among the entries lists the verbs it opens in its place.
-    let actions: Vec<Action> = Action::flatten(&props.actions)
-        .iter()
-        .map(|a| {
-            let run = a.guarded_press();
-            let anchor = anchor.clone();
-            let mut a = a.clone();
-            a.on_press = Rc::new(move || {
-                open.set(false);
-                anchor.run_within(|| run());
-            });
-            a
+    // A menu verb among the entries lists the verbs it opens in its place;
+    // separators and sections become rules and headings.
+    let rows: Vec<(usize, MenuRow)> = Action::menu_rows(&props.actions)
+        .into_iter()
+        .map(|row| match row {
+            MenuRow::Entry(a) => {
+                let run = a.guarded_press();
+                let anchor = anchor.clone();
+                let mut a = a.clone();
+                a.on_press = Rc::new(move || {
+                    open.set(false);
+                    anchor.run_within(|| run());
+                });
+                MenuRow::Entry(a)
+            }
+            other => other,
         })
+        .enumerate()
         .collect();
     let on_dismiss: Rc<dyn Fn()> = Rc::new(move || open.set(false));
     ui! {
         if open.get() {
             Menu(target = target.clone(), on_dismiss = Some(on_dismiss.clone()), sheet_on_phone = true) {
                 MenuHeading(source = heading.clone())
-                // A static list: keyed for identity only.
-                for a in actions.iter(), key = a.label.clone() {
-                    MenuEntry(action = a.clone())
+                // A static list: keyed by position for identity only (two
+                // rules have no label to tell them apart).
+                for row in rows.iter(), key = row.0 {
+                    ActionMenuRow(row = row.1.clone())
                 }
             }
         }
@@ -321,6 +331,34 @@ fn LiveMenuLabel(props: &LiveMenuLabelProps) -> Element {
 }
 
 #[runtime_core::props]
+#[derive(IdealystSchema)]
+struct ActionMenuRowProps {
+    /// The row: an entry, a rule or a section's heading.
+    #[prop(static)]
+    pub row: MenuRow,
+}
+
+impl Default for ActionMenuRowProps {
+    fn default() -> Self {
+        Self { row: MenuRow::Separator }
+    }
+}
+
+/// One row of an action menu, anchored or in the phone sheet.
+///
+/// ```ignore
+/// ActionMenuRow(row = row.clone())
+/// ```
+#[component]
+fn ActionMenuRow(props: &ActionMenuRowProps) -> Element {
+    match props.row.clone() {
+        MenuRow::Entry(a) => ui! { MenuEntry(action = a) },
+        MenuRow::Separator => ui! { MenuSeparator() },
+        MenuRow::Label(text) => ui! { MenuLabel(text = text) },
+    }
+}
+
+#[runtime_core::props]
 #[derive(IdealystSchema, Default)]
 struct MenuEntryProps {
     /// The entry this row presses.
@@ -328,9 +366,10 @@ struct MenuEntryProps {
     pub action: Action,
 }
 
-/// One entry as a menu row, anchored or in the phone sheet. A toggle
-/// verb ([`Action::selected`]) carries a check at the row's end while it
-/// is on.
+/// One entry as a menu row. A [`disabled`](Action::disabled) or
+/// [`busy`](Action::busy) verb's row is disabled; a busy one spins at its
+/// end, and a toggle verb ([`Action::selected`]) carries a check there
+/// while it is on.
 ///
 /// ```ignore
 /// MenuEntry(action = a.clone())
@@ -340,28 +379,39 @@ fn MenuEntry(props: &MenuEntryProps) -> Element {
     let action = props.action.clone();
     let tone = action.tone.clone();
     let leading = action.icon.map(|d| ui! { Icon(data = d, size = MENU_ICON_PX, tone = tone.clone()) });
-    let trailing = action.selected.clone().map(|on| ui! { OnMark(on = on) });
+    let marked = action.selected.is_some() || action.busy.is_some();
+    let (on, busy) = (action.selected_now(), action.busy_now());
+    let trailing = marked.then(|| ui! { EntryMark(on = on.clone(), busy = busy.clone()) });
+    let (off, spinning) = (action.disabled_now(), action.busy_now());
     ui! {
         MenuItem(
             label = action.label.clone(),
             on_select = action.on_press.clone(),
             leading = leading,
             trailing = trailing,
+            disabled = rx!(off.get() || spinning.get()),
             test_id = action.test_id,
             styles = toned_item(action.tone.as_ref()),
         )
     }
 }
 
-/// A toggle verb's check, drawn while `on` reads true.
+/// The mark at an entry's end: a spinner while the verb is busy, else a
+/// toggle verb's check while it is on. The spinner is named by idea-ui's
+/// installed `loading` label.
 ///
 /// ```ignore
-/// OnMark(on = rx!(details_open.get()))
+/// EntryMark(on = rx!(details_open.get()), busy = rx!(saving.get()))
 /// ```
 #[component]
-fn OnMark(on: bool) -> Element {
+fn EntryMark(on: bool, busy: bool) -> Element {
+    let spinning = busy.clone();
+    let checked = rx!(on.get() && !busy.get());
     ui! {
-        if on.get() {
+        if spinning.get() {
+            { activity_indicator().size(ActivityIndicatorSize::Small).a11y_label(idea_ui::ui_labels().loading.clone()) }
+        }
+        if checked.get() {
             Icon(data = CHECK, size = MENU_ICON_PX)
         }
     }
