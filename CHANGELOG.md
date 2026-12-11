@@ -5286,6 +5286,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **GPU renderer in a browser: the wheel scrolls the right way** (`host-web` patch; #2982). The
+  browser host negated both wheel axes against the engine's sign (the browser's own: positive
+  `deltaY` scrolls content down, which `host-winit` already converts to), so wheeling down scrolled
+  content up and `on_wheel` saw the opposite sign from every other backend. The delta now passes
+  through unchanged, and a line-mode wheel (Firefox's mouse wheel) scrolls 16 CSS px a line and a
+  page-mode one a canvas height, as the DOM backend does, where both were taken as single pixels.
+
 - **A theme's default font loads when it is a bundled typeface** (`runtime-vocabulary` patch;
   #3007). A typeface was registered with the backend only when a stylesheet's rules named it, and
   the theme's default font (`set_default_text_font`, which `idea-theme` calls with

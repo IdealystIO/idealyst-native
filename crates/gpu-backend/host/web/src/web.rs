@@ -715,23 +715,16 @@ fn wheel_listener(
             inner.host.gesture(GestureEvent { position: pos, kind: GestureKind::Zoom { scale } });
             return;
         }
-        // `WheelEvent.delta{X,Y}` are in CSS px when `deltaMode == 0`
-        // (the common case). The other modes are lines (1) and
-        // pages (2); treating them as px is wrong but harmless —
-        // the magnitude differs but the gesture still scrolls in
-        // the right direction. Refine if a use case lands.
-        //
-        // Sign convention: browsers report positive `deltaY` as
-        // "wheel down → reveal content below"; render-api's
-        // convention is "positive delta.y scrolls content up", so
-        // we invert.
-        let css_w = (inner.canvas.get_bounding_client_rect().width() as f32).max(1.0);
-        let css_h = (inner.canvas.get_bounding_client_rect().height() as f32).max(1.0);
-        let scale_x = inner.logical.0 / css_w;
-        let scale_y = inner.logical.1 / css_h;
-        let delta = (
-            -(ev.delta_x() as f32) * scale_x,
-            -(ev.delta_y() as f32) * scale_y,
+        // Units and sign: see `wheel_scroll_delta` (the browser's sign is
+        // the engine's; lines and pages scale to px).
+        let rect = inner.canvas.get_bounding_client_rect();
+        let css_w = (rect.width() as f32).max(1.0);
+        let css_h = (rect.height() as f32).max(1.0);
+        let delta = crate::wheel::wheel_scroll_delta(
+            (ev.delta_x(), ev.delta_y()),
+            ev.delta_mode(),
+            (css_w, css_h),
+            (inner.logical.0 / css_w, inner.logical.1 / css_h),
         );
         // `WheelEvent` carries no gesture phase.
         inner.host.scroll(ScrollEvent { position: pos, delta, phase: ScrollPhase::Unknown });
