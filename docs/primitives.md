@@ -654,6 +654,7 @@ with `open` / `read_all`).
 | Backend | How the paste is seen |
 | --- | --- |
 | web | a `paste` listener on the `<input>` / `<textarea>` reads `ClipboardEvent.clipboardData.files`, the one place a browser hands pasted files over without a permission prompt; each arrives as the browser's `File`, as on a drop. `skip_text` is `preventDefault()` |
+| GPU host (`render-wgpu`) | the field's own paste command (Cmd+V, Ctrl+V, Shift+Insert) asks the window shell's clipboard for files (`render_api::Clipboard::read_files`) before it pastes the text. On macOS, `host-winit` reads `NSPasteboard`: copied files as their paths, else `public.png`, else `public.tiff` re-encoded as PNG (an image arrives as `image.png`, as from a browser). Linux and Windows shells hand over no files yet |
 
 Over a remote bundle it crosses in `CODEC_VERSION` 26: a file with a
 path carries the path, one held in memory carries its bytes, and the

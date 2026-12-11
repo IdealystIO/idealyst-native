@@ -1909,6 +1909,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   `ClipboardEvent`). Backends gain `TextInputOps::set_text_input_paste_handler` (no-op default), and
   the remote codec carries it (`CODEC_VERSION` 26). See `docs/primitives.md`.
 
+- **A pasted screenshot reaches `on_paste` on the macOS GPU host** (`render-api`, `render-wgpu`,
+  `host-winit`, `runtime-shared` minor; #2890). Cmd+V in a GPU text field read only the clipboard's
+  text. `render_api::Clipboard` gains `read_files` (default: none), the field's paste command hands
+  its files to `on_paste` before the text, and `host-winit` reads macOS's `NSPasteboard`: copied
+  files as paths, else `public.png`, else `public.tiff` re-encoded as PNG, an image named
+  `image.png` as a browser names it. `runtime_shared::file_drop` gains `dropped_file_at` and
+  `mime_for_path` (the extension table the native macOS drop now shares).
+
 - **Read-only text can be selected and copied on the GPU host** (`render-wgpu` minor; #2876). A
   `text(selectable = true)`, or text under a `user_select: Text` / `All` style, takes a mouse drag,
   a double-click (word) and a triple-click (paragraph); the selection draws under the glyphs, and

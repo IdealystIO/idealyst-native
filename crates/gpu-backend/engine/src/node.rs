@@ -316,6 +316,9 @@ pub enum NodeKind {
         /// The author's key handler: runs before the field edits, and
         /// `KeyOutcome::PreventDefault` stops the edit.
         on_key_down: Option<KeyDownHandler>,
+        /// The author's `on_paste`: pasted images and files, handed over
+        /// before the paste's text lands (`WgpuHost::run_edit`).
+        on_paste: Option<runtime_shared::PasteHandler>,
         /// Caret, selection and undo history (`crate::text_edit`).
         edit: EditState,
     },
@@ -329,6 +332,8 @@ pub enum NodeKind {
         placeholder: Option<String>,
         on_change: Rc<dyn Fn(String)>,
         on_key_down: Option<KeyDownHandler>,
+        /// As [`NodeKind::TextInput`]'s.
+        on_paste: Option<runtime_shared::PasteHandler>,
         edit: EditState,
     },
     /// On/off switch. Same controlled-component pattern as `TextInput`.

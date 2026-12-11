@@ -1606,7 +1606,7 @@ fn collect_dropped_files(sender: &AnyObject) -> Vec<DroppedFile> {
             let size = std::fs::metadata(&path).ok().map(|m| m.len());
             out.push(DroppedFile {
                 name,
-                mime: mime_for_path(&path).to_string(),
+                mime: runtime_shared::file_drop::mime_for_path(&path).to_string(),
                 size,
                 path: Some(path),
                 source: None,
@@ -1614,35 +1614,6 @@ fn collect_dropped_files(sender: &AnyObject) -> Vec<DroppedFile> {
         }
     }
     out
-}
-
-/// Best-effort MIME from a file extension for a dropped file. The framework
-/// carries no MIME database; this covers the common upload types and falls back
-/// to `application/octet-stream` — the honest default, not a per-platform hack.
-fn mime_for_path(path: &std::path::Path) -> &'static str {
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|e| e.to_ascii_lowercase());
-    match ext.as_deref() {
-        Some("png") => "image/png",
-        Some("jpg") | Some("jpeg") => "image/jpeg",
-        Some("gif") => "image/gif",
-        Some("webp") => "image/webp",
-        Some("svg") => "image/svg+xml",
-        Some("heic") => "image/heic",
-        Some("pdf") => "application/pdf",
-        Some("txt") => "text/plain",
-        Some("csv") => "text/csv",
-        Some("json") => "application/json",
-        Some("html") | Some("htm") => "text/html",
-        Some("zip") => "application/zip",
-        Some("mp4") => "video/mp4",
-        Some("mov") => "video/quicktime",
-        Some("mp3") => "audio/mpeg",
-        Some("wav") => "audio/wav",
-        _ => "application/octet-stream",
-    }
 }
 
 /// Map a framework [`runtime_shared::Cursor`] to the matching [`NSCursor`].

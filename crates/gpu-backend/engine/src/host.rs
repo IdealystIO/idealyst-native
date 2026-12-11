@@ -2658,12 +2658,39 @@ impl Host {
     /// through `on_change` with the backend released (a controlled
     /// field's `on_change` pushes the value straight back through
     /// `update_text_input_value`). Whether the field took the command.
+    ///
+    /// A paste into a field with `on_paste` first hands the clipboard's
+    /// images and files to it (`runtime_shared::paste::deliver`), with the
+    /// backend released since the handler is the author's; the text is
+    /// then pasted unless the handler skipped it.
     pub(crate) fn run_edit(&mut self, node: &WgpuNode, cmd: crate::text_edit::Command) -> bool {
+        if cmd == crate::text_edit::Command::Paste && !self.deliver_paste(node) {
+            return true;
+        }
         let edit = self.backend.borrow_mut().apply_edit(node, cmd);
         if let Some((value, on_change)) = edit.changed {
             on_change(value);
         }
         edit.handled
+    }
+
+    /// Hand the clipboard's files to `node`'s `on_paste`, if it has one;
+    /// whether the paste's text should still go in.
+    fn deliver_paste(&mut self, node: &WgpuNode) -> bool {
+        let handler = match &node.borrow().kind {
+            NodeKind::TextInput { on_paste, .. } | NodeKind::TextArea { on_paste, .. } => on_paste.clone(),
+            _ => None,
+        };
+        let Some(handler) = handler else {
+            return true;
+        };
+        let clipboard = self.backend.borrow().clipboard.clone();
+        let files = clipboard.read_files();
+        if files.is_empty() {
+            return true;
+        }
+        let has_text = clipboard.read_text().is_some_and(|t| !t.is_empty());
+        runtime_shared::paste::deliver(&*handler, files, has_text)
     }
 
     /// The window stopped receiving keys (blur / app deactivation).

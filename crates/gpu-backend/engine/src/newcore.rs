@@ -1162,6 +1162,19 @@ impl caps::TextInputOps for WgpuBackend {
         WgpuBackend::update_text_area_value_impl(self, node, value)
     }
 
+    fn set_text_input_paste_handler(&mut self, node: &Self::Node, handler: runtime_shared::PasteHandler) {
+        let handler: runtime_shared::PasteHandler = Rc::new(move |e| {
+            handler(e);
+            schedule_flush();
+        });
+        match &mut node.borrow_mut().kind {
+            crate::node::NodeKind::TextInput { on_paste, .. } | crate::node::NodeKind::TextArea { on_paste, .. } => {
+                *on_paste = Some(handler);
+            }
+            _ => {}
+        }
+    }
+
     fn make_text_area_handle(&self, node: &Self::Node) -> primitives::text_area::TextAreaHandle {
         primitives::text_area::TextAreaHandle::new(Rc::new(node.clone()), &crate::handles::WGPU_TEXT_FIELD_OPS)
     }

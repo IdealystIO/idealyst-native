@@ -100,3 +100,60 @@ pub struct FileDropEvent {
 /// the drag (web `preventDefault`, macOS drag-operation); the return value is
 /// ignored for the other phases.
 pub type FileDropHandler = Rc<dyn Fn(&FileDropEvent) -> TouchResponse>;
+
+/// Best-effort MIME type from a file's extension, for a backend that has a
+/// path but no type from the platform (a macOS drop, a pasted file URL).
+/// The framework carries no MIME database; this covers the common upload
+/// types and falls back to `application/octet-stream`.
+pub fn mime_for_path(path: &std::path::Path) -> &'static str {
+    let ext = path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase());
+    match ext.as_deref() {
+        Some("png") => "image/png",
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        Some("webp") => "image/webp",
+        Some("svg") => "image/svg+xml",
+        Some("heic") => "image/heic",
+        Some("tif") | Some("tiff") => "image/tiff",
+        Some("pdf") => "application/pdf",
+        Some("txt") => "text/plain",
+        Some("csv") => "text/csv",
+        Some("json") => "application/json",
+        Some("html") | Some("htm") => "text/html",
+        Some("zip") => "application/zip",
+        Some("mp4") => "video/mp4",
+        Some("mov") => "video/quicktime",
+        Some("mp3") => "audio/mpeg",
+        Some("wav") => "audio/wav",
+        _ => "application/octet-stream",
+    }
+}
+
+/// A [`DroppedFile`] for the file at `path`: its name, its type from the
+/// extension ([`mime_for_path`]) and its size from the filesystem.
+pub fn dropped_file_at(path: PathBuf) -> DroppedFile {
+    let name = path
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.to_string_lossy().into_owned());
+    DroppedFile {
+        name,
+        mime: mime_for_path(&path).to_string(),
+        size: std::fs::metadata(&path).ok().map(|m| m.len()),
+        path: Some(path),
+        source: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_names_its_type_by_extension() {
+        assert_eq!(mime_for_path(std::path::Path::new("/a/Shot.PNG")), "image/png");
+        assert_eq!(mime_for_path(std::path::Path::new("/a/notes")), "application/octet-stream");
+        let f = dropped_file_at(PathBuf::from("/nonexistent/report.pdf"));
+        assert_eq!((f.name.as_str(), f.mime.as_str(), f.size), ("report.pdf", "application/pdf", None));
+    }
+}

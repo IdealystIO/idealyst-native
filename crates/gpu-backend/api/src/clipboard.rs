@@ -17,4 +17,12 @@ pub trait Clipboard {
     /// is dropped: the copy simply doesn't happen, as when a browser
     /// denies it.
     fn write_text(&self, text: &str);
+
+    /// The images and files on the clipboard, for a field's `on_paste`
+    /// (`runtime_shared::paste`): a copied file as its path, a copied
+    /// image as its bytes (`FileBytes`). Empty when it holds only text,
+    /// or for a clipboard that can carry nothing else — the default.
+    fn read_files(&self) -> Vec<runtime_shared::DroppedFile> {
+        Vec::new()
+    }
 }

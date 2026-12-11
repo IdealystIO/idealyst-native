@@ -109,9 +109,10 @@ impl Painter for Rec {
     }
 }
 
-/// A clipboard standing in for the system's.
+/// A clipboard standing in for the system's: text, and the names of
+/// images (held as bytes) for a field's `on_paste`.
 #[derive(Default)]
-struct TestClipboard(RefCell<Option<String>>);
+struct TestClipboard(RefCell<Option<String>>, RefCell<Vec<&'static str>>);
 
 impl Clipboard for TestClipboard {
     fn read_text(&self) -> Option<String> {
@@ -119,6 +120,19 @@ impl Clipboard for TestClipboard {
     }
     fn write_text(&self, text: &str) {
         *self.0.borrow_mut() = Some(text.to_string());
+    }
+    fn read_files(&self) -> Vec<runtime_shared::DroppedFile> {
+        self.1
+            .borrow()
+            .iter()
+            .map(|name| runtime_shared::DroppedFile {
+                name: name.to_string(),
+                mime: "image/png".into(),
+                size: Some(1),
+                path: None,
+                source: Some(Rc::new(runtime_shared::FileBytes(std::sync::Arc::new(vec![0])))),
+            })
+            .collect()
     }
 }
 
@@ -130,6 +144,8 @@ struct Fixture {
     changes: Rc<RefCell<Vec<String>>>,
     /// A text area's handle, filled at mount.
     area: Rc<RefCell<Option<runtime_shared::TextAreaHandle>>>,
+    /// Every paste the field's `on_paste` saw: file names and `has_text`.
+    pastes: Rc<RefCell<Vec<(Vec<String>, bool)>>>,
     _app: Box<dyn std::any::Any>,
 }
 
@@ -150,6 +166,9 @@ struct Opts {
     /// Mount the field inside a column instead of as the root, so it takes
     /// its own height rather than the window's.
     boxed: bool,
+    /// Give the field an `on_paste` that records each paste and, when
+    /// `Some(true)`, skips its text.
+    on_paste: Option<bool>,
 }
 
 const MAC_INPUT: Opts = Opts {
@@ -160,6 +179,7 @@ const MAC_INPUT: Opts = Opts {
     claim: &[],
     secure: false,
     boxed: false,
+    on_paste: None,
 };
 
 fn mount(o: Opts) -> Option<Fixture> {
@@ -177,6 +197,16 @@ fn mount(o: Opts) -> Option<Fixture> {
     let area: Rc<RefCell<Option<runtime_shared::TextAreaHandle>>> = Rc::default();
     let fill = area.clone();
     let (kind, value, width, claim, secure, boxed) = (o.kind, o.value, o.width, o.claim, o.secure, o.boxed);
+    let pastes: Rc<RefCell<Vec<(Vec<String>, bool)>>> = Rc::default();
+    let paste_handler = o.on_paste.map(|skip| {
+        let pastes = pastes.clone();
+        move |e: &runtime_shared::PasteEvent| {
+            pastes.borrow_mut().push((e.files.iter().map(|f| f.name.clone()).collect(), e.has_text()));
+            if skip {
+                e.skip_text();
+            }
+        }
+    });
     let app = render_wgpu::newcore::start(shot.backend(), |_| {}, move || {
         // A controlled field: the value lives in a signal its `on_change`
         // writes, and the framework pushes it back.
@@ -199,23 +229,33 @@ fn mount(o: Opts) -> Option<Fixture> {
             ..Default::default()
         };
         let field = match kind {
-            Kind::Input => runtime_vocabulary::builders::text_input()
-                .value(v)
-                .on_change(on_change)
-                .on_key_down(on_key)
-                .secure(secure)
-                .style(style)
-                .build(),
-            Kind::Area => runtime_vocabulary::builders::text_area()
-                .value(v)
-                .on_change(on_change)
-                .on_key_down(on_key)
-                .on_handle({
-                    let fill = fill.clone();
-                    move |h| *fill.borrow_mut() = Some(h)
-                })
-                .style(style)
-                .build(),
+            Kind::Input => {
+                let b = runtime_vocabulary::builders::text_input()
+                    .value(v)
+                    .on_change(on_change)
+                    .on_key_down(on_key)
+                    .secure(secure)
+                    .style(style);
+                match paste_handler.clone() {
+                    Some(h) => b.on_paste(h).build(),
+                    None => b.build(),
+                }
+            }
+            Kind::Area => {
+                let b = runtime_vocabulary::builders::text_area()
+                    .value(v)
+                    .on_change(on_change)
+                    .on_key_down(on_key)
+                    .on_handle({
+                        let fill = fill.clone();
+                        move |h| *fill.borrow_mut() = Some(h)
+                    })
+                    .style(style);
+                match paste_handler.clone() {
+                    Some(h) => b.on_paste(h).build(),
+                    None => b.build(),
+                }
+            }
         };
         if boxed {
             runtime_vocabulary::view().child(field).build()
@@ -224,7 +264,7 @@ fn mount(o: Opts) -> Option<Fixture> {
         }
     });
     shot.capture_rgba();
-    Some(Fixture { shot, drawn, changes, area, _app: Box::new(app) })
+    Some(Fixture { shot, drawn, changes, area, pastes, _app: Box::new(app) })
 }
 
 fn mods(spec: &str) -> KeyModifiers {
@@ -442,6 +482,42 @@ fn copy_and_paste_work_without_a_system_clipboard() {
     f.key(Key::End, "");
     f.chord('v', "C");
     assert_eq!(f.value(), "abab");
+}
+
+/// A screenshot pasted with Cmd+V reached nothing on the GPU host: the
+/// field read only the clipboard's text (#2890). It now goes to
+/// `on_paste`, and the text beside it still pastes.
+#[test]
+fn regression_pasted_image_reaches_on_paste_and_text_still_pastes() {
+    let Some(mut f) = mount(Opts { on_paste: Some(false), ..MAC_INPUT }) else { return };
+    let clip = Rc::new(TestClipboard::default());
+    clip.write_text("caption");
+    clip.1.borrow_mut().push("Pasted image.png");
+    f.shot.host_mut().set_clipboard(clip.clone());
+    f.focus_end();
+    f.chord('v', "M");
+    assert_eq!(*f.pastes.borrow(), vec![(vec!["Pasted image.png".to_string()], true)]);
+    assert_eq!(f.value(), "caption", "the text beside the image still pastes");
+}
+
+/// `skip_text` keeps a pasted file's name out of a text area, and a
+/// text-only paste never reaches `on_paste`.
+#[test]
+fn on_paste_can_skip_the_text_and_ignores_a_text_only_paste() {
+    let Some(mut f) = mount(Opts { kind: Kind::Area, on_paste: Some(true), ..MAC_INPUT }) else { return };
+    let clip = Rc::new(TestClipboard::default());
+    clip.write_text("report.pdf");
+    clip.1.borrow_mut().push("report.pdf");
+    f.shot.host_mut().set_clipboard(clip.clone());
+    f.focus_end();
+    f.chord('v', "M");
+    assert_eq!(f.pastes.borrow().len(), 1);
+    assert_eq!(f.value(), "", "skip_text kept the name out");
+    clip.1.borrow_mut().clear();
+    clip.write_text("hi");
+    f.chord('v', "M");
+    assert_eq!(f.pastes.borrow().len(), 1, "a text-only paste doesn't reach on_paste");
+    assert_eq!(f.value(), "hi");
 }
 
 /// Undo and redo did nothing.
