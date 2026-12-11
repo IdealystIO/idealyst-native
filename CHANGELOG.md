@@ -5310,6 +5310,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   records the offset of each scroller (`scroll_view`, `flat_list`, virtual grid) in a subtree
   that leaves the document and writes it back when the subtree returns.
 
+- **GPU: a key press after its focused field was removed no longer aborts the app**
+  (`render-wgpu` patch; #3006). Removing a text field or text area that had the keyboard focus (a
+  reply box rebuilt while focused, a session switch) left it the key target. The next key press
+  edited the removed field, marked its freed layout slot dirty, and panicked in Taffy ("invalid
+  SlotMap key"), which aborted the app from inside the window's key handler. Releasing a subtree
+  now drops the focus it held, in both release paths (the scene's and a `flat_list` row leaving
+  the window). Ancestors still mounted that follow focus within them hear `false`.
+
 - **GPU: text inside a rotated view turns with it** (`render-wgpu` minor; #3005). A rotated view
   turned its boxes, icons and images, but its text still drew upright. Each glyph quad of a text
   inside a rotated view now turns around the view's centre in the vertex shader (a turned glyph is

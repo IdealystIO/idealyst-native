@@ -1593,7 +1593,40 @@ impl WgpuBackend {
             &mut self.scroll_view_layouts,
             node,
         );
+        self.drop_released_focus();
         request_redraw();
+    }
+
+    /// Let go of the focus a just-released subtree held. A field whose
+    /// layout slot is freed must not stay the key target: the next
+    /// keystroke would edit it and mark the freed slot dirty, which
+    /// panics in Taffy (#3006, a reply box rebuilt while it had focus).
+    ///
+    /// The field itself hears nothing: it is gone, and this runs inside
+    /// the scene's teardown with the backend borrowed, where no author
+    /// code may run. Its ancestors that are still mounted and follow
+    /// focus within them hear `false` on a microtask, so none of them
+    /// keeps thinking focus is inside.
+    pub(crate) fn drop_released_focus(&mut self) {
+        let released = self.focused_input.as_ref().is_some_and(|f| self.layout.is_dropped(f.borrow().layout));
+        if !released {
+            return;
+        }
+        self.focused_input = None;
+        let survivors: Vec<WgpuNode> = std::mem::take(&mut self.focus_chain)
+            .iter()
+            .filter_map(std::rc::Weak::upgrade)
+            .filter(|n| !self.layout.is_dropped(n.borrow().layout))
+            .collect();
+        let handlers: Vec<Rc<dyn Fn(bool)>> =
+            survivors.iter().rev().filter_map(|n| n.borrow().focus_within_handler.clone()).collect();
+        if !handlers.is_empty() {
+            runtime_shared::scheduling::schedule_microtask(move || {
+                for h in handlers {
+                    h(false);
+                }
+            });
+        }
     }
 
     /// Register a `keyboard_avoiding_view`. If a keyboard is already up

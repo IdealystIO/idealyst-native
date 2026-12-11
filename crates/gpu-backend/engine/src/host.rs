@@ -5501,6 +5501,24 @@ mod tests {
         assert!(wait >= Duration::from_millis(25), "booked {wait:?} ahead: a display-rate loop");
     }
 
+    /// #3006: a keystroke into a focused field whose subtree the scene
+    /// had already released (a reply box rebuilt while it held focus)
+    /// marked the freed layout slot dirty and panicked in Taffy ("invalid
+    /// SlotMap key"), aborting the app from inside winit's `key_down`.
+    /// Releasing the subtree drops the focus it held, so the key goes
+    /// nowhere and nothing panics.
+    #[test]
+    fn regression_key_into_a_released_focused_field_panicked() {
+        let (mut host, input, edits) = host_with_text_input();
+        host.pointer_down(primary_press((50.0, 50.0)));
+        host.pointer_up(primary_press((50.0, 50.0)));
+        assert!(host.focused_input().is_some(), "the press focuses the field");
+        host.backend().borrow_mut().release_subtree_impl(&input);
+        assert!(host.focused_input().is_none(), "releasing the field drops its focus");
+        host.key(&char_key("x"));
+        assert!(edits.borrow().is_empty(), "the keystroke reaches no field");
+    }
+
     /// Regression: a FOCUSED input that goes disabled kept focus on the
     /// GPU backend — keys kept arriving and the keyboard stayed up. Other
     /// backends drop first responder / DOM focus at disable time. Here

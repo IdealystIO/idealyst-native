@@ -641,6 +641,7 @@ fn unmount(rc: &Rc<RefCell<WgpuBackend>>, content: &WgpuNode, row: Row, cb: &Cal
         &mut b.scroll_view_layouts,
         &row.node,
     );
+    b.drop_released_focus();
 }
 
 fn px(v: f32) -> Option<Tokenized<Length>> {
