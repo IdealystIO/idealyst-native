@@ -1395,7 +1395,7 @@ dependencies = [
 
 [[package]]
 name = "backend-android-mobile"
-version = "15.1.0"
+version = "15.1.1"
 dependencies = [
  "android_logger",
  "backend-android-core",
@@ -1477,7 +1477,7 @@ dependencies = [
 
 [[package]]
 name = "backend-ios-core"
-version = "11.0.1"
+version = "11.1.0"
 dependencies = [
  "backend-apple-core",
  "block2 0.5.1",
@@ -1491,7 +1491,7 @@ dependencies = [
 
 [[package]]
 name = "backend-ios-mobile"
-version = "16.1.0"
+version = "16.1.1"
 dependencies = [
  "backend-apple-core",
  "backend-image-source",
@@ -1534,7 +1534,7 @@ dependencies = [
 
 [[package]]
 name = "backend-linux"
-version = "13.0.1"
+version = "13.0.2"
 dependencies = [
  "backend-image-source",
  "base64",
@@ -1558,7 +1558,7 @@ dependencies = [
 
 [[package]]
 name = "backend-macos"
-version = "16.1.0"
+version = "16.1.1"
 dependencies = [
  "backend-apple-core",
  "backend-image-source",
@@ -1663,7 +1663,7 @@ dependencies = [
 
 [[package]]
 name = "backend-windows"
-version = "14.1.0"
+version = "14.1.1"
 dependencies = [
  "backend-image-source",
  "image-webp",
@@ -11245,7 +11245,7 @@ dependencies = [
 
 [[package]]
 name = "runtime-shared"
-version = "9.3.0"
+version = "9.4.0"
 dependencies = [
  "base64",
  "bitflags 2.11.1",

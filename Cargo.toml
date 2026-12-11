@@ -521,7 +521,7 @@ license = "MIT OR Apache-2.0"
 # cargo — there is no CLI-generated web wrapper crate any more.
 idealyst = { path = "crates/idealyst", version = "15.0.0", registry = "idealyst" }
 runtime-core = { path = "crates/runtime/core", version = "13.1.0", registry = "idealyst" }
-runtime-shared = { path = "crates/runtime/shared", version = "9.3.0", registry = "idealyst" }
+runtime-shared = { path = "crates/runtime/shared", version = "9.4.0", registry = "idealyst" }
 runtime-world = { path = "crates/runtime/world", version = "2.0.0", registry = "idealyst" }
 runtime-tls = { path = "crates/runtime/tls", version = "0.1.1", registry = "idealyst" }
 runtime-scene = { path = "crates/runtime/scene", version = "3.1.0", registry = "idealyst" }
@@ -614,13 +614,13 @@ configure = { path = "crates/tools/configure", version = "1.6.0", registry = "id
 icon-gen = { path = "crates/tools/icon-gen", version = "1.6.0", registry = "idealyst" }
 backend-apple-core = { path = "crates/backend/apple/core", version = "10.0.1", registry = "idealyst" }
 backend-image-source = { path = "crates/backend/image-source", version = "9.0.0", registry = "idealyst" }
-backend-macos = { path = "crates/backend/macos", version = "16.1.0", registry = "idealyst" }
-backend-ios-core = { path = "crates/backend/ios/core", version = "11.0.1", registry = "idealyst" }
-backend-ios-mobile = { path = "crates/backend/ios/mobile", version = "16.1.0", registry = "idealyst" }
+backend-macos = { path = "crates/backend/macos", version = "16.1.1", registry = "idealyst" }
+backend-ios-core = { path = "crates/backend/ios/core", version = "11.1.0", registry = "idealyst" }
+backend-ios-mobile = { path = "crates/backend/ios/mobile", version = "16.1.1", registry = "idealyst" }
 backend-ios-rs-shell = { path = "crates/backend/ios/rs-shell", version = "16.0.0", registry = "idealyst" }
 backend-ios-tv = { path = "crates/backend/ios/tv", version = "16.0.0", registry = "idealyst" }
 backend-android-core = { path = "crates/backend/android/core", version = "9.0.0", registry = "idealyst" }
-backend-android-mobile = { path = "crates/backend/android/mobile", version = "15.1.0", registry = "idealyst" }
+backend-android-mobile = { path = "crates/backend/android/mobile", version = "15.1.1", registry = "idealyst" }
 backend-android-tv = { path = "crates/backend/android/tv", version = "15.0.0", registry = "idealyst" }
 backend-roku = { path = "crates/backend/roku", version = "13.0.0", registry = "idealyst" }
 backend-roku-macros = { path = "crates/backend/roku/macros", version = "1.5.2", registry = "idealyst" }
@@ -630,8 +630,8 @@ backend-cpu = { path = "crates/backend/cpu", version = "13.0.1", registry = "ide
 backend-web = { path = "crates/backend/web", version = "16.2.0", registry = "idealyst" }
 backend-ssr = { path = "crates/backend/ssr", version = "13.0.0", registry = "idealyst" }
 backend-email = { path = "crates/backend/email", version = "13.0.0", registry = "idealyst" }
-backend-windows = { path = "crates/backend/windows", version = "14.1.0", registry = "idealyst" }
-backend-linux = { path = "crates/backend/linux", version = "13.0.1", registry = "idealyst" }
+backend-windows = { path = "crates/backend/windows", version = "14.1.1", registry = "idealyst" }
+backend-linux = { path = "crates/backend/linux", version = "13.0.2", registry = "idealyst" }
 host-gtk = { path = "crates/host/gtk", version = "13.0.0", registry = "idealyst" }
 welcome = { path = "examples/welcome" }
 idea-ui-docs = { path = "websites/idea-ui-docs", default-features = false, version = "34.0.0", registry = "idealyst" }
