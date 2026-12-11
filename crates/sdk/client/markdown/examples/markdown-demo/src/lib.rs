@@ -20,8 +20,8 @@ use std::rc::Rc;
 use idea_ui::{install_idea_theme, light_theme, Stack, StackGap, StackPadding};
 use markdown::{Markdown, MdTheme};
 use runtime_core::{
-    button, signal, switch, ui, view, Color, Element, IntoElement, Length, StyleRules, StyleSheet,
-    Tokenized,
+    component, handle, signal, styled_text, switch, ui, Color, Element, Length, LinkAction,
+    StyleRules, StyleSheet, TextRun, TextRunStyle, Tokenized,
 };
 
 /// SDK-handler registration seam, invoked by the CLI-generated wrappers
@@ -91,6 +91,20 @@ fn main() {
 > The best way to predict the future is to invent it.
 > — paraphrasing Alan Kay
 
+## Table
+
+### 1. Where a question comes from (five kinds)
+
+| Kind | Opened by | Example |
+|---|---|---|
+| `ask` | The agent calls ade's `ask` tool, with optional preset answers | "Restart now?" with **Yes** / **Not yet** |
+| `said` | ade reads it itself when a turn ends | "Shall I commit?" |
+
+| Left | Centre | Right |
+|:--|:-:|--:|
+| a | b | 1.00 |
+| longer cell | mid | 120.50 |
+
 ---
 
 Toggle the theme above to watch every color update live.
@@ -105,30 +119,35 @@ pub fn app() -> Element {
     // Reactive region: re-evaluated whenever `dark` flips. Rebuilds the
     // themed page container + the Markdown with the matching MdTheme.
     // idealyst-lint-disable-next-line prefer-ui-control-flow -- keyed rebuild of one shape: the themed page per light/dark
-    switch(move || dark.get(), move |&is_dark| page(is_dark, dark))
+    switch(move || dark.get(), move |&is_dark| ui! { Page(is_dark = is_dark, dark = dark) })
 }
 
-/// Build the themed page for a given light/dark state.
-fn page(is_dark: bool, dark: runtime_core::Signal<bool>) -> Element {
+/// The themed page for a given light/dark state; `dark` is what the
+/// toggle flips.
+#[component]
+fn Page(#[prop(static)] is_dark: bool, dark: runtime_core::Signal<bool>) -> Element {
     let theme = if is_dark { MdTheme::dark() } else { MdTheme::light() };
     let page_bg = if is_dark { "#0d1117" } else { "#ffffff" };
 
-    let toggle = button(
-        if is_dark { "Switch to light" } else { "Switch to dark" },
-        move || dark.set(!dark.get()),
-    )
-    .into_element();
+    let label = if is_dark { "Switch to light" } else { "Switch to dark" };
 
-    let body: Vec<Element> = vec![
-        toggle,
-        ui! { Markdown(source = SAMPLE.to_string(), theme = theme) },
-    ];
-
-    let content = ui! {
-        scroll_view {
-            Stack(gap = StackGap::Lg, padding = StackPadding::Lg) { body }
-        }
+    // A selectable styled text with a link: a tap opens the link (here
+    // the app takes it and shows its target), a long press selects.
+    let last_link = signal(String::from("none"));
+    let link_style = TextRunStyle {
+        color: Some(Tokenized::Literal(Color(theme.link.clone()))),
+        ..Default::default()
     };
+    let selectable_with_link = styled_text(vec![
+        TextRun::plain("Selectable text: long-press to select, or tap "),
+        TextRun::styled("this link", link_style).with_link("demo://selectable-link"),
+        TextRun::plain("."),
+    ])
+    .selectable(true)
+    .on_link(handle(move |target: String| {
+        last_link.set(target);
+        LinkAction::Handled
+    }));
 
     // Full-size container painting the page background — `MdTheme` styles
     // text, not the surrounding surface, so the demo owns the backdrop.
@@ -139,5 +158,16 @@ fn page(is_dark: bool, dark: runtime_core::Signal<bool>) -> Element {
         ..Default::default()
     }));
 
-    view(vec![content]).with_style(bg_style).into_element()
+    ui! {
+        view(style = bg_style) {
+            scroll_view {
+                Stack(gap = StackGap::Lg, padding = StackPadding::Lg) {
+                    button(label = label.to_string(), on_click = move || dark.set(!dark.get()))
+                    Markdown(source = SAMPLE.to_string(), theme = theme)
+                    selectable_with_link
+                    text { "Last link: {last_link}" }
+                }
+            }
+        }
+    }
 }
