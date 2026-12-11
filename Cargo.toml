@@ -626,7 +626,7 @@ backend-roku = { path = "crates/backend/roku", version = "13.0.0", registry = "i
 backend-roku-macros = { path = "crates/backend/roku/macros", version = "1.5.2", registry = "idealyst" }
 backend-roku-transpile = { path = "crates/backend/roku/transpile", version = "1.5.2", registry = "idealyst" }
 backend-terminal = { path = "crates/backend/terminal", version = "14.0.0", registry = "idealyst" }
-backend-cpu = { path = "crates/backend/cpu", version = "13.0.0", registry = "idealyst" }
+backend-cpu = { path = "crates/backend/cpu", version = "13.0.1", registry = "idealyst" }
 backend-web = { path = "crates/backend/web", version = "16.2.0", registry = "idealyst" }
 backend-ssr = { path = "crates/backend/ssr", version = "13.0.0", registry = "idealyst" }
 backend-email = { path = "crates/backend/email", version = "13.0.0", registry = "idealyst" }
@@ -636,7 +636,7 @@ host-gtk = { path = "crates/host/gtk", version = "13.0.0", registry = "idealyst"
 welcome = { path = "examples/welcome" }
 idea-ui-docs = { path = "websites/idea-ui-docs", default-features = false, version = "34.0.0", registry = "idealyst" }
 render-api = { path = "crates/gpu-backend/api", version = "11.2.0", registry = "idealyst" }
-render-wgpu = { path = "crates/gpu-backend/engine", version = "17.3.0", registry = "idealyst" }
+render-wgpu = { path = "crates/gpu-backend/engine", version = "17.3.1", registry = "idealyst" }
 render-text = { path = "crates/gpu-backend/text", version = "0.4.0", registry = "idealyst" }
 ios-sim = { path = "crates/gpu-backend/painter/ios-sim" }
 android-sim = { path = "crates/gpu-backend/painter/android-sim" }
