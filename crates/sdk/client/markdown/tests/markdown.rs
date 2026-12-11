@@ -428,3 +428,86 @@ fn regression_every_text_node_carries_the_theme_size_natively() {
         }
     }
 }
+
+/// The styled-text node of a block that has a link, and the runs it
+/// renders.
+fn link_node(h: &Harness) -> u32 {
+    let runs = h.shared.live_runs.borrow();
+    *runs
+        .iter()
+        .find(|(_, runs)| runs.iter().any(|r| r.link.is_some()))
+        .map(|(n, _)| n)
+        .expect("a block renders a link run")
+}
+
+/// A markdown link is a link run carrying its destination (not only the
+/// link colour and underline), and activating it opens the destination
+/// with the platform default when the app installs no `on_link`.
+/// Regression for #2883: `text_run` dropped `MdRun.link`, so no host could
+/// open a markdown link.
+#[test]
+fn regression_markdown_link_carries_its_target_and_opens_by_default() {
+    let h = harness();
+    let element = markdown("see [the docs](https://example.com/docs) now", MdTheme::light()).into_element();
+    let _realized: Realized<u32> = h.mount(element);
+
+    let node = link_node(&h);
+    let runs = h.shared.live_runs.borrow().get(&node).cloned().unwrap();
+    let link = runs.iter().find(|r| r.link.is_some()).unwrap();
+    assert_eq!(link.text, "the docs");
+    assert_eq!(link.link.as_deref(), Some("https://example.com/docs"));
+    assert!(
+        link.style.as_ref().is_some_and(|s| s.underline.is_some() && s.color.is_some()),
+        "a link keeps the theme's link colour and underline"
+    );
+
+    runtime_shared::host::capture_url_opens(true);
+    h.activate_text_link(node, "https://example.com/docs");
+    assert_eq!(runtime_shared::host::captured_url_opens(), vec!["https://example.com/docs".to_string()]);
+    runtime_shared::host::capture_url_opens(false);
+}
+
+/// `on_link` sees every activated link first: `Handled` stops there,
+/// `Open` lets the default open it.
+#[test]
+fn markdown_on_link_handles_or_passes_on() {
+    use markdown::LinkAction;
+    let h = harness();
+    let seen: std::rc::Rc<std::cell::RefCell<Vec<String>>> = Default::default();
+    let s = seen.clone();
+    let element = Markdown {
+        source: Reactive::Static("[session](app://session/7) and [site](https://example.com)".to_string()),
+        on_link: Some(std::rc::Rc::new(move |url: String| {
+            s.borrow_mut().push(url.clone());
+            if url.starts_with("app:") {
+                LinkAction::Handled
+            } else {
+                LinkAction::Open
+            }
+        })),
+        ..Markdown::defaults()
+    }
+    .build();
+    let _realized: Realized<u32> = h.mount(element);
+
+    let node = link_node(&h);
+    runtime_shared::host::capture_url_opens(true);
+    h.activate_text_link(node, "app://session/7");
+    h.activate_text_link(node, "https://example.com");
+    assert_eq!(*seen.borrow(), vec!["app://session/7".to_string(), "https://example.com".to_string()]);
+    assert_eq!(
+        runtime_shared::host::captured_url_opens(),
+        vec!["https://example.com".to_string()],
+        "only the link the app passed on opens"
+    );
+    runtime_shared::host::capture_url_opens(false);
+}
+
+/// A block without links gets no link handler — nothing for a host to
+/// wire, and the op log of a link-free document doesn't change.
+#[test]
+fn markdown_block_without_links_gets_no_link_handler() {
+    let h = harness();
+    let _realized: Realized<u32> = h.mount(markdown("plain **words**", MdTheme::light()).into_element());
+    assert!(h.shared.text_link_handlers.borrow().is_empty());
+}

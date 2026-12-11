@@ -31,6 +31,13 @@ releases.
   `KeyboardEvent::key_code` and `KeyboardEventInit::set_is_composing`. The remote codec carries
   the new fields (`CODEC_VERSION` 23).
 
+- **Breaking: a styled text's run can be a link** (`runtime-shared` major, riding the same major
+  as #2832's `KeyEvent`; #2883). `TextRun` gains `link: Option<String>` and now derives `Default`
+  and `PartialEq`. **Migration:** a hand-written `TextRun { text, style }` adds
+  `..TextRun::new(text)` or `..Default::default()`; `TextRun::new(text)` is the base for struct
+  update from now on, so later fields are additive. `plain` / `styled` are unchanged. The remote
+  codec carries the field and a text's `on_link` (`CODEC_VERSION` 24).
+
 - **iOS scroll views measure their offset from the top of the scroll range**
   (`backend-ios-mobile` minor; #2852). UIKit insets a scroll view that sits under the status bar
   by the safe area, so at its top `contentOffset.y` is minus that inset (-68 under a Dynamic
@@ -1866,6 +1873,24 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   `scroll_y` from `Default`.
 
 ### Added
+
+- **Links in styled text and markdown open** (`runtime-shared`, `runtime-vocabulary`, `css`,
+  `markdown`, `backend-web`, `backend-ssr`, `backend-macos`, `backend-ios-mobile`,
+  `backend-android-mobile`, `backend-linux`, `backend-apple-core`, `render-wgpu`, `host-mock`
+  minor; #2883). Markdown links rendered in the link colour but could not be opened on any host:
+  the run dropped its URL, and web drew a `<span>`. A `TextRun` can now carry a link
+  (`TextRun::new("docs").with_link(url)`), and every host renders it as a real link: an `<a href
+  target=_blank rel=noopener>` on web and SSR (only a plain primary click goes to the app;
+  middle-click, modified clicks and "copy link address" stay the browser's), and a pressable range
+  with the pointing-hand cursor and the accessible link role on macOS, iOS, Android, GTK and the
+  GPU host. Activating a link opens its target with `open_url` unless the app handles it:
+  `styled_text(runs).on_link(handle(|target| …))` (also `text().on_link(…)` and `text(on_link =
+  …)` in `ui!`) and `Markdown(on_link = …)` / `markdown(..).on_link(…)` take a `LinkHandler`
+  returning `LinkAction::Handled` or `LinkAction::Open` (`#[non_exhaustive]`). Backends implement
+  `TextOps::set_text_link_handler` (default: no-op, links stay inert). GTK gains styled text
+  itself: a `GtkLabel` with one Pango attribute range per run, where it drew every run as plain
+  text before. Known gaps: Windows has no styled text, so a link there is its plain words; a
+  `selectable` styled text on iOS and Android keeps its links inert.
 
 - **Send on Enter in a `Textarea`, and a return key on `text_area`** (`idea-ui` minor,
   `runtime-vocabulary` minor, `backend-ios-mobile` / `backend-android-mobile` minor; #2832).

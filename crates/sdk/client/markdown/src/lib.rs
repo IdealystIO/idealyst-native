@@ -74,6 +74,8 @@ use runtime_shared::{
     Color, FlexDirection, FontFamily, FontStyle, FontWeight, Length, Ref, RunUnderline, ScrollAxis,
     StyleRules, TextRun, TextRunStyle, Tokenized,
 };
+use runtime_shared::styled_text::{has_links, LinkHandler};
+pub use runtime_shared::LinkAction;
 use runtime_scene::{item, Element, Host, MountCx, Registry};
 use runtime_vocabulary::caps::{ScrollOps, TextOps};
 use runtime_vocabulary::glue::{switch, BuildElement, IntoElement, Reactive};
@@ -127,6 +129,12 @@ pub struct MarkdownProps {
     /// Per-element-type resolved styling. Default is [`MdTheme::light`];
     /// pass a reactive theme to follow an app theme toggle.
     pub theme: Reactive<MdTheme>,
+    /// Handle a link (`[x](url)`, an autolink) yourself: called with the
+    /// link's target when the reader activates it. Return
+    /// [`LinkAction::Handled`] to stop there, or [`LinkAction::Open`] to
+    /// let the platform open it (a new tab on web, the system's URL
+    /// handler on native). `None`, the default, opens every link.
+    pub on_link: Option<LinkHandler>,
 }
 
 impl Default for MarkdownProps {
@@ -134,6 +142,7 @@ impl Default for MarkdownProps {
         Self {
             source: Reactive::Static(String::new()),
             theme: Reactive::Static(MdTheme::light()),
+            on_link: None,
         }
     }
 }
@@ -152,12 +161,17 @@ impl BuildElement for MarkdownProps {
     fn build(self) -> Element {
         let source = self.source;
         let theme = self.theme;
+        let on_link = self.on_link;
         // idealyst-lint-disable-next-line prefer-ui-control-flow -- keyed rebuild of one shape: the rendered document per (source, theme)
         switch(
             move || (source.get(), theme.get()),
             move |key| {
                 let (src, th) = key;
-                markdown(src.clone(), th.clone()).into_element()
+                let md = markdown(src.clone(), th.clone());
+                match &on_link {
+                    Some(handler) => md.on_link(handler.clone()).into_element(),
+                    None => md.into_element(),
+                }
             },
         )
     }
@@ -174,6 +188,7 @@ impl BuildElement for MarkdownProps {
 /// mount.
 struct MarkdownPrim {
     doc: MarkdownDoc,
+    on_link: Option<LinkHandler>,
     style: RefCell<Option<StyleProp>>,
     ref_fill: RefCell<Option<Box<dyn FnOnce(Rc<dyn Any>)>>>,
 }
@@ -181,6 +196,7 @@ struct MarkdownPrim {
 /// Author-side builder returned by [`markdown`].
 pub struct MarkdownBound {
     doc: MarkdownDoc,
+    on_link: Option<LinkHandler>,
     style: Option<StyleProp>,
     ref_fill: Option<Box<dyn FnOnce(Rc<dyn Any>)>>,
 }
@@ -196,6 +212,7 @@ pub fn markdown(source: impl Into<String>, theme: MdTheme) -> MarkdownBound {
     let doc = crate::parse::parse(&source.into(), theme);
     MarkdownBound {
         doc,
+        on_link: None,
         style: None,
         ref_fill: None,
     }
@@ -205,6 +222,13 @@ impl MarkdownBound {
     /// Attach the author style — lands on the outer node.
     pub fn with_style(mut self, style: impl IntoStyleProp) -> Self {
         self.style = Some(style.into_style_prop());
+        self
+    }
+
+    /// Handle the document's links yourself — see
+    /// [`MarkdownProps::on_link`].
+    pub fn on_link(mut self, on_link: LinkHandler) -> Self {
+        self.on_link = Some(on_link);
         self
     }
 
@@ -224,6 +248,7 @@ impl IntoElement for MarkdownBound {
         item(
             MarkdownPrim {
                 doc: self.doc,
+                on_link: self.on_link,
                 style: RefCell::new(self.style),
                 ref_fill: RefCell::new(self.ref_fill),
             },
@@ -341,7 +366,7 @@ where
 
     let mut root = root;
     for block in &doc.blocks {
-        let node = build_block(&backend, block, theme, &a11y);
+        let node = build_block(&backend, block, theme, &a11y, &prim.on_link);
         backend.borrow_mut().insert(&mut root, node);
     }
 
@@ -360,6 +385,7 @@ fn build_block<H>(
     block: &MdBlock,
     theme: &MdTheme,
     a11y: &AccessibilityProps,
+    on_link: &Option<LinkHandler>,
 ) -> H::Node
 where
     H: StyleServices + TextOps + ScrollOps,
@@ -379,7 +405,7 @@ where
                 bold: true,
                 ..TextLook::new(&theme.heading, theme.heading_size(*level))
             };
-            append_runs(backend, &node, runs, theme, &look, a11y);
+            append_runs(backend, &node, runs, theme, &look, a11y, on_link);
             node
         }
         MdBlock::Paragraph { runs } => {
@@ -387,7 +413,7 @@ where
             let mut rs = StyleRules::default();
             zero_margins(&mut rs);
             backend.borrow_mut().apply_style(&node, &Rc::new(rs));
-            append_runs(backend, &node, runs, theme, &TextLook::new(&theme.text, theme.base_size), a11y);
+            append_runs(backend, &node, runs, theme, &TextLook::new(&theme.text, theme.base_size), a11y, on_link);
             node
         }
         MdBlock::CodeBlock { text } => {
@@ -452,7 +478,7 @@ where
                 italic: true,
                 ..TextLook::new(&theme.quote_fg, theme.base_size)
             };
-            append_runs(backend, &node, runs, theme, &look, a11y);
+            append_runs(backend, &node, runs, theme, &look, a11y, on_link);
             node
         }
         MdBlock::List { ordered: _, items } => {
@@ -480,7 +506,7 @@ where
 
                 let content = backend.borrow_mut().create_element("div");
                 let look = TextLook::new(&theme.text, theme.base_size);
-                append_runs(backend, &content, &item.runs, theme, &look, a11y);
+                append_runs(backend, &content, &item.runs, theme, &look, a11y, on_link);
                 backend.borrow_mut().insert(&mut row, content);
 
                 backend.borrow_mut().insert(&mut root, row);
@@ -544,8 +570,9 @@ impl<'a> TextLook<'a> {
 /// layout boxes, which a flex column stacks one per line on every host
 /// without an inline formatting context, the GPU and native ones. The
 /// runs carry the inline deltas (code face and chip, link color and
-/// underline, bold, italic, strike); the node itself takes the block's
-/// whole [`TextLook`].
+/// underline, bold, italic, strike) and each link's target, which the
+/// host renders as a real link that opens through the document's
+/// `on_link`; the node itself takes the block's whole [`TextLook`].
 fn append_runs<H>(
     backend: &Rc<RefCell<H>>,
     parent: &H::Node,
@@ -553,11 +580,24 @@ fn append_runs<H>(
     theme: &MdTheme,
     look: &TextLook<'_>,
     a11y: &AccessibilityProps,
+    on_link: &Option<LinkHandler>,
 ) where
     H: StyleServices + TextOps,
 {
     let text_runs: Vec<TextRun> = runs.iter().map(|run| text_run(run, theme)).collect();
     let node = backend.borrow_mut().create_styled_text(&text_runs, a11y);
+    if has_links(&text_runs) {
+        // The app's handler first, then the platform default unless it
+        // handled the link — the same callback the `text` handler gives
+        // a styled node.
+        let on_link = on_link.clone();
+        backend.borrow_mut().set_text_link_handler(
+            &node,
+            Rc::new(move |target: &str| {
+                runtime_shared::styled_text::activate_link(target, on_link.as_ref())
+            }),
+        );
+    }
     backend.borrow_mut().apply_style(&node, &Rc::new(look.rules()));
     let mut parent = parent.clone();
     backend.borrow_mut().insert(&mut parent, node);
@@ -586,10 +626,14 @@ fn text_run(run: &MdRun, theme: &MdTheme) -> TextRun {
     if run.strike {
         style.strikethrough = Some(true);
     }
-    if style.is_empty() {
+    let text_run = if style.is_empty() {
         TextRun::plain(run.text.clone())
     } else {
         TextRun::styled(run.text.clone(), style)
+    };
+    match &run.link {
+        Some(target) => text_run.with_link(target.clone()),
+        None => text_run,
     }
 }
 

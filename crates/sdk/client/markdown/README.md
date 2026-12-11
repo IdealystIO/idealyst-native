@@ -113,8 +113,37 @@ controllable and theme-reactive without per-platform code. Drive
 (including nesting via indentation), block quotes, fenced/indented code
 blocks, thematic breaks.
 
-**Inline:** bold, italic, bold+italic, inline code, links (styled: link
-color + underline), strikethrough (GFM), soft/hard breaks.
+**Inline:** bold, italic, bold+italic, inline code, links (link color +
+underline, and openable — see below), strikethrough (GFM), soft/hard breaks.
+
+## Links
+
+A link is a real link on every host: an `<a href target=_blank
+rel=noopener>` on web (middle-click and "copy link address" work), a
+pressable range with a pointer cursor and the accessibility link role on
+native and GPU hosts. Activating one opens it with the platform default
+(`open_url`: a new tab on web, the system's URL handler elsewhere), unless
+the app handles it:
+
+```rust
+use markdown::{LinkAction, Markdown};
+
+ui! {
+    Markdown(
+        source = text,
+        on_link = Some(handle(move |url: String| {
+            if url.starts_with("session:") {
+                open_session(&url);
+                LinkAction::Handled
+            } else {
+                LinkAction::Open
+            }
+        })),
+    )
+}
+```
+
+The low-level builder takes it too: `markdown(src, theme).on_link(handler)`.
 
 ## Non-trivial decisions & limitations (v1)
 
@@ -124,11 +153,11 @@ the constraint, not the workaround.
 - **One payload, raw host nodes.** The alternative — lowering blocks and
   runs to framework `Element`s — reintroduces the per-token explosion
   this SDK exists to avoid.
-- **Links are styled but not tappable in v1.** The destination URL is parsed
-  and carried in the IR (`MdRun::link`), and links render with the link
-  color + underline, but tap-to-navigate is not wired. Hooking it up means a
-  per-host tap target (an `<a href>` on web, an `NSTextView`/`UITextView`
-  link attribute, an Android `ClickableSpan`) — deferred, not faked.
+- **Links ride the styled-text run, not a `link` element.** A link inside a
+  paragraph has to wrap with the words around it, so it is a run of the
+  block's one styled-text node (`TextRun::link`), which each host renders
+  and hit-tests itself. On a host without styled text (Windows) a link
+  renders as its plain words and can't be opened.
 - **No syntax highlighting** of code-block bodies — they render monospace in
   one color. Compose with the `codeblock` SDK if you need highlighting.
 - **Not yet supported:** images, tables, task-list checkboxes, footnotes.

@@ -30,9 +30,9 @@ pub struct MdRun {
     pub code: bool,
     /// Struck through (GFM `~~x~~`).
     pub strike: bool,
-    /// Part of a link (`[x](url)`): link color + underline. The
-    /// destination is carried for backends that can wire taps; v1
-    /// renders it visually only (see README).
+    /// Part of a link (`[x](url)`): the destination. Rendered in the
+    /// theme's link color with an underline, as a real link every host
+    /// can open (see `MarkdownProps::on_link`).
     pub link: Option<String>,
 }
 
