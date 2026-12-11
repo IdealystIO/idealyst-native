@@ -5222,6 +5222,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   did, and `mark_preserves_focus` is honored: a press inside a combobox's option menu or on its
   chevron keeps the field focused, as on web and macOS.
 
+- **GPU: a container's `on_focus` hears focus within it, and a field's `on_blur` can keep focus**
+  (`render-wgpu` patch; #2993). The GPU engine had no `install_focus_handler`, so a `view` or
+  `pressable` `on_focus` never ran there, and it ignored a `text_input`'s cancelable `on_blur`.
+  A container now hears `true` when focus lands on a field inside it and `false` when focus
+  leaves its subtree, and nothing for a move between two fields inside it, as web's `focusin` /
+  `focusout`; content in an overlay is not inside the containers that opened it, as a web portal's
+  isn't. A press outside, Escape and the handle's `blur()` ask the field's `on_blur` first, and
+  `BlurOutcome::Keep` leaves the field focused with its caret, as on macOS; a press on another
+  field still moves focus. A `text_area`'s focus now feeds `text_entry_focused()` on the GPU
+  engine too.
+
 - **GPU and CPU gradients from `transparent` no longer draw darker than the web** (`render-wgpu`,
   `backend-cpu` patch; #2986). Both mixed gradient stops in straight alpha, so a `transparent`
   (rgba 0,0,0,0) stop pulled the colours beside it toward black, and a fade to the page colour (a

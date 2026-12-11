@@ -913,6 +913,17 @@ impl caps::InputOps for WgpuBackend {
         };
         node.borrow_mut().hover_handler = Some(handler);
     }
+
+    /// Stored on the node; `backend_impl::move_focus` calls it as focus
+    /// enters or leaves the node's subtree. This engine's keyboard focus
+    /// is a text field's, which always counts as keyboard focus
+    /// (`:focus-visible`). Dispatch-site glue: flush after author code.
+    fn install_focus_handler(&mut self, node: &Self::Node, handler: runtime_shared::FocusWithinHandler) {
+        node.borrow_mut().focus_within_handler = Some(Rc::new(move |focused| {
+            handler(focused);
+            schedule_flush();
+        }));
+    }
 }
 
 impl caps::PressableOps for WgpuBackend {

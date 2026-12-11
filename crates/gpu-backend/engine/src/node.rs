@@ -767,6 +767,16 @@ pub struct NodeData {
     /// `true` when it takes keyboard focus, `false` when it loses it. Every
     /// focus change goes through `backend_impl::move_focus`, which calls it.
     pub focus_handler: Option<Rc<dyn Fn(bool)>>,
+    /// A text field's cancelable `on_blur`: asked before a dismiss (a
+    /// press outside, Escape, the handle's `blur()`) drops focus to
+    /// nothing; `BlurOutcome::Keep` leaves the field focused
+    /// (`backend_impl::dismiss_focus`).
+    pub blur_handler: Option<runtime_shared::primitives::text_input::BlurHandler>,
+    /// Author focus-within `on_focus` (`InputOps::install_focus_handler`):
+    /// `true` when keyboard focus lands on this node or a descendant,
+    /// `false` when it leaves that subtree. `backend_impl::move_focus`
+    /// calls it.
+    pub focus_within_handler: Option<runtime_shared::FocusWithinHandler>,
     /// A press inside this subtree leaves the focused field focused
     /// (`InputOps::mark_preserves_focus`): a combobox's option menu and its
     /// chevron, whose presses must not close-on-blur the menu they belong to.
@@ -901,6 +911,8 @@ pub fn new_node(kind: NodeKind, layout: LayoutNode) -> WgpuNode {
         wheel_handler: None,
         hover_handler: None,
         focus_handler: None,
+        blur_handler: None,
+        focus_within_handler: None,
         preserves_focus: false,
         animated: None,
         keyboard_lift: 0.0,

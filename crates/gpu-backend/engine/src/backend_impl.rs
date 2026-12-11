@@ -169,6 +169,12 @@ pub struct WgpuBackend {
     /// `is_focused` query reach it; the host reads and writes it through
     /// `Host::focused_input` / `Host::set_focused_input`.
     pub(crate) focused_input: Option<WgpuNode>,
+    /// The focus-within chain of `focused_input` when it took focus: the
+    /// field and its ancestors up to its overlay layer, outermost first
+    /// ([`focus_chain`]). Held weakly and kept from the moment of focus,
+    /// so the containers it entered still hear the leave after the field
+    /// is unmounted or moved.
+    pub(crate) focus_chain: Vec<std::rc::Weak<RefCell<crate::node::NodeData>>>,
     /// The selection in a read-only text, if the reader made one
     /// (`crate::text_select`). Cleared by the next press elsewhere.
     pub(crate) text_selection: Option<crate::text_select::TextSelection>,
@@ -276,6 +282,7 @@ impl WgpuBackend {
             skin,
             self_weak: std::cell::OnceCell::new(),
             focused_input: None,
+            focus_chain: Vec::new(),
             text_selection: None,
             injected_pointer: Vec::new(),
             injected_keys: Vec::new(),
@@ -706,7 +713,7 @@ impl WgpuBackend {
         placeholder: Option<&str>,
         on_change: Rc<dyn Fn(String)>,
         on_key_down: Option<runtime_shared::primitives::key::KeyDownHandler>,
-        _on_blur: Option<runtime_shared::primitives::text_input::BlurHandler>,
+        on_blur: Option<runtime_shared::primitives::text_input::BlurHandler>,
         secure: bool,
         a11y: &runtime_shared::accessibility::AccessibilityProps,
     ) -> WgpuNode {
@@ -744,6 +751,7 @@ impl WgpuBackend {
             },
             layout,
         );
+        node.borrow_mut().blur_handler = on_blur;
         init_node_a11y(&node, a11y, PrimitiveKind::TextInput);
         self.apply_style_defaults(&node);
         self.roots.push(node.clone());
@@ -2501,35 +2509,122 @@ pub(crate) fn global_self() -> Option<std::rc::Weak<RefCell<WgpuBackend>>> {
     WGPU_BACKEND_SELF.with(|s| s.borrow().clone())
 }
 
-/// Give keyboard focus to `next` (or to nothing) and tell the fields that
-/// lost and gained it, through their `focus_handler`s: the one way focus
-/// changes, whatever moved it (a press, Escape, a field going inert, a
-/// handle's `focus()` / `blur()`). Without the notification an author's
-/// `on_focus` never ran on this engine, so a combobox that closes on its
-/// field's blur stayed open (LumiTask #2990).
+/// Give keyboard focus to `next` (or to nothing) and tell everything
+/// that hears it: the field that lost focus and the one that gained it,
+/// through their `focus_handler`s, then the focus-within handlers
+/// (`view` / `pressable` `on_focus`) on the containers focus left and
+/// entered. This is the one way focus changes, whatever moved it (a
+/// press, Escape, a field going inert, a handle's `focus()` / `blur()`).
 ///
-/// The handlers run with the backend unborrowed: they are author code and
-/// may move focus again (a combobox opening as a sheet blurs its field),
-/// which comes back through here. Returns `false`, changing nothing, when
-/// the backend is already mutably borrowed.
+/// Focus-within follows web's `focusout` / `focusin`: a container whose
+/// subtree holds both the old and the new field hears nothing, the
+/// leaving side hears `false` innermost first, the entering side `true`
+/// outermost first. The chain stops at the field's overlay layer, as a
+/// web portal's content is mounted under `<body>` and its author-side
+/// ancestors never see its focus.
+///
+/// Every handler runs with the backend unborrowed: they are author code
+/// and may move focus again (a combobox opening as a sheet blurs its
+/// field), which comes back through here. Returns `false`, changing
+/// nothing, when the backend is already mutably borrowed.
+///
+/// No veto here: moving to another field always transfers focus, and a
+/// field going inert must drop it. A dismiss to nothing that the field's
+/// `on_blur` may refuse goes through [`dismiss_focus`].
 pub(crate) fn move_focus(backend: &RefCell<WgpuBackend>, next: Option<WgpuNode>) -> bool {
     let Ok(mut b) = backend.try_borrow_mut() else { return false };
     if b.focused_input.as_ref().map(Rc::as_ptr) == next.as_ref().map(Rc::as_ptr) {
         return true;
     }
+    let gained = next.as_ref().map(|n| focus_chain(&b.roots, n)).unwrap_or_default();
+    let lost: Vec<WgpuNode> = std::mem::replace(&mut b.focus_chain, gained.iter().map(Rc::downgrade).collect())
+        .iter()
+        .filter_map(std::rc::Weak::upgrade)
+        .collect();
     let previous = std::mem::replace(&mut b.focused_input, next.clone());
     drop(b);
+    let in_chain = |chain: &[WgpuNode], n: &WgpuNode| chain.iter().any(|c| Rc::ptr_eq(c, n));
+    let within = |n: &WgpuNode| n.borrow().focus_within_handler.clone();
     let handler = |n: &WgpuNode| n.borrow().focus_handler.clone();
     if let Some(blur) = previous.as_ref().and_then(handler) {
         blur(false);
     }
-    // Unless the blur handler already moved focus on.
-    let still = backend.try_borrow().is_ok_and(|b| b.focused_input.as_ref().map(Rc::as_ptr) == next.as_ref().map(Rc::as_ptr));
-    if let Some(focus) = next.as_ref().filter(|_| still).and_then(handler) {
-        focus(true);
+    for left in lost.iter().rev().filter(|n| !in_chain(&gained, n)) {
+        if let Some(h) = within(left) {
+            h(false);
+        }
+    }
+    // Unless a blur handler already moved focus on.
+    let still = || backend.try_borrow().is_ok_and(|b| b.focused_input.as_ref().map(Rc::as_ptr) == next.as_ref().map(Rc::as_ptr));
+    if still() {
+        if let Some(focus) = next.as_ref().and_then(handler) {
+            focus(true);
+        }
+        for entered in gained.iter().filter(|n| !in_chain(&lost, n)) {
+            if !still() {
+                break;
+            }
+            if let Some(h) = within(entered) {
+                h(true);
+            }
+        }
     }
     crate::scheduler::request_redraw();
     true
+}
+
+/// Drop keyboard focus to nothing, as a dismiss: a press outside the
+/// field, Escape, or the field handle's `blur()`. The focused field's
+/// cancelable `on_blur` is asked first, and `BlurOutcome::Keep` leaves
+/// it focused with its caret, matching AppKit's outside-click and
+/// `blur()` veto and web's re-`focus()`. Returns whether focus dropped.
+pub(crate) fn dismiss_focus(backend: &RefCell<WgpuBackend>) -> bool {
+    let Some(field) = backend.try_borrow().ok().and_then(|b| b.focused_input.clone()) else {
+        return false;
+    };
+    // Cloned out: the handler is author code and may reach the backend.
+    let ask = field.borrow().blur_handler.clone();
+    if let Some(ask) = ask {
+        if ask() == runtime_shared::primitives::text_input::BlurOutcome::Keep {
+            crate::scheduler::request_redraw();
+            return false;
+        }
+        // The handler moved focus itself: that move stands.
+        let same = backend.try_borrow().is_ok_and(|b| b.focused_input.as_ref().is_some_and(|f| Rc::ptr_eq(f, &field)));
+        if !same {
+            return false;
+        }
+    }
+    move_focus(backend, None)
+}
+
+/// `target` and its ancestors, outermost first, up to and including the
+/// nearest portal (an overlay layer: its content's author-side ancestors
+/// don't hear its focus, as on web where a portal mounts under
+/// `<body>`). Empty when `target` is in no tree under `roots`. The engine
+/// keeps no parent links, so this walks down from the roots; it runs
+/// once per focus change.
+pub(crate) fn focus_chain(roots: &[WgpuNode], target: &WgpuNode) -> Vec<WgpuNode> {
+    fn walk(node: &WgpuNode, target: &WgpuNode, path: &mut Vec<WgpuNode>) -> bool {
+        path.push(node.clone());
+        if Rc::ptr_eq(node, target) {
+            return true;
+        }
+        let children = node.borrow().children.clone();
+        if children.iter().any(|c| walk(c, target, path)) {
+            return true;
+        }
+        path.pop();
+        false
+    }
+    let mut path = Vec::new();
+    if !roots.iter().any(|r| walk(r, target, &mut path)) {
+        return Vec::new();
+    }
+    if let Some(i) = path.iter().rposition(|n| matches!(n.borrow().kind, crate::node::NodeKind::Portal { .. })) {
+        path.drain(..i);
+    }
+    path
 }
 
 /// Push a scalar animation property update to `node` through the

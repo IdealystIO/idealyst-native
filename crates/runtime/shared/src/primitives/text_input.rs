@@ -38,6 +38,9 @@ use std::rc::Rc;
 /// - **Windows**: the `EDIT`'s `EN_KILLFOCUS` asks; on `Keep` the field takes
 ///   focus back on the next turn unless focus went to another field or
 ///   another app.
+/// - **GPU host** (`render-wgpu`): the press-outside, Escape and `blur()`
+///   paths ask before dropping focus; on `Keep` the field stays focused with
+///   its caret.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "remote-serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum BlurOutcome {

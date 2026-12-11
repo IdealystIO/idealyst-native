@@ -2197,12 +2197,12 @@ impl Host {
 
     /// A confirmed tap outside the focused field blurs it (and the
     /// on-screen keyboard goes), unless the press went down in a
-    /// focus-preserving subtree.
+    /// focus-preserving subtree or the field's `on_blur` keeps it.
     fn blur_on_tap_outside(&mut self) {
         if self.press_keeps_focus || self.focused_input().is_none() {
             return;
         }
-        self.set_focused_input(None);
+        crate::backend_impl::dismiss_focus(&self.backend);
         self.sync_keyboard();
     }
 
@@ -2752,7 +2752,7 @@ impl Host {
             return self.read_only_text_key(event);
         };
         if event.key == Key::Escape {
-            self.set_focused_input(None);
+            crate::backend_impl::dismiss_focus(&self.backend);
             self.sync_keyboard();
             return true;
         }

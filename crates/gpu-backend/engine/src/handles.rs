@@ -187,8 +187,9 @@ fn blur_field(node: &dyn Any) {
     let Some(n) = node.downcast_ref::<WgpuNode>() else { return };
     let Some(rc) = crate::backend_impl::global_self().and_then(|w| w.upgrade()) else { return };
     let focused = rc.try_borrow().is_ok_and(|b| b.focused_input.as_ref().is_some_and(|f| std::rc::Rc::ptr_eq(f, n)));
+    // A programmatic blur is a dismiss: the field's `on_blur` may keep it.
     if focused {
-        crate::backend_impl::move_focus(&rc, None);
+        crate::backend_impl::dismiss_focus(&rc);
     }
 }
 
