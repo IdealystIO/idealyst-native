@@ -930,6 +930,10 @@ impl caps::PressableOps for WgpuBackend {
             a11y,
         )
     }
+
+    fn make_pressable_handle(&self, node: &Self::Node) -> runtime_shared::PressableHandle {
+        runtime_shared::PressableHandle::new(Rc::new(node.clone()), &crate::handles::WGPU_PRESSABLE_OPS)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -995,6 +999,10 @@ impl caps::ButtonOps for WgpuBackend {
             fire: flushing0(on_click.fire.clone()),
         };
         WgpuBackend::create_button_impl(self, label, &on_click, leading_icon, trailing_icon, a11y)
+    }
+
+    fn make_button_handle(&self, node: &Self::Node) -> runtime_shared::ButtonHandle {
+        runtime_shared::ButtonHandle::new(Rc::new(node.clone()), &crate::handles::WGPU_BUTTON_OPS)
     }
 }
 

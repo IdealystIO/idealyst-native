@@ -95,6 +95,53 @@ impl ViewOps for WgpuViewOps {
     }
 }
 
+/// The press closure a `pressable` or `button` node runs when activated.
+fn press_action(node: &dyn Any) -> Option<std::rc::Rc<dyn Fn()>> {
+    let n = node.downcast_ref::<WgpuNode>()?;
+    match &n.borrow().kind {
+        crate::node::NodeKind::Pressable { on_click, .. } | crate::node::NodeKind::Button { on_click, .. } => {
+            Some(on_click.clone())
+        }
+        _ => None,
+    }
+}
+
+/// A pressable's handle. Its `rect` is what an `anchored_overlay` targeting
+/// it is placed against (idea-ui's `IconButton(bind_to)`, a `SubMenu` row):
+/// left at the trait's zero rect, every such menu opened at the window's top
+/// left.
+pub(crate) struct WgpuPressableOps;
+pub(crate) static WGPU_PRESSABLE_OPS: WgpuPressableOps = WgpuPressableOps;
+
+impl runtime_shared::PressableOps for WgpuPressableOps {
+    /// One press, in either `PressActivation` mode, like web's
+    /// `HTMLElement.click()`. The closure is cloned out first: it may
+    /// rebuild the tree that holds this node.
+    fn click(&self, node: &dyn Any) {
+        if let Some(fire) = press_action(node) {
+            fire();
+        }
+    }
+    fn rect(&self, node: &dyn Any) -> ViewportRect {
+        absolute_frame_of(node).unwrap_or_default()
+    }
+}
+
+/// A button's handle: the same anchor rect and press as a pressable's.
+pub(crate) struct WgpuButtonOps;
+pub(crate) static WGPU_BUTTON_OPS: WgpuButtonOps = WgpuButtonOps;
+
+impl runtime_shared::ButtonOps for WgpuButtonOps {
+    fn click(&self, node: &dyn Any) {
+        if let Some(fire) = press_action(node) {
+            fire();
+        }
+    }
+    fn rect(&self, node: &dyn Any) -> ViewportRect {
+        absolute_frame_of(node).unwrap_or_default()
+    }
+}
+
 pub(crate) struct WgpuTextOps;
 pub(crate) static WGPU_TEXT_OPS: WgpuTextOps = WgpuTextOps;
 

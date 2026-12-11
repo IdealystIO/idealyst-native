@@ -5205,6 +5205,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **GPU: a menu anchored to a pressable or a button opens beside it, not at the top left**
+  (`render-wgpu` patch; #2989). The GPU engine gave a `pressable` and a `button` the trait's no-op
+  handle, whose rect is zero, so every `anchored_overlay` targeting one was placed against (0, 0):
+  a `Menu` on an idea-ui `IconButton(bind_to)` (a ⋯ or right-click menu) opened at the window's top
+  left, pressed against its edges. Their handles now measure the node's absolute frame as a view's
+  does, and `click()` runs the node's press, as on macOS and web.
+
 - **GPU and CPU gradients from `transparent` no longer draw darker than the web** (`render-wgpu`,
   `backend-cpu` patch; #2986). Both mixed gradient stops in straight alpha, so a `transparent`
   (rgba 0,0,0,0) stop pulled the colours beside it toward black, and a fade to the page colour (a
