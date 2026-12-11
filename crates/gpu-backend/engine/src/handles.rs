@@ -93,6 +93,14 @@ impl ViewOps for WgpuViewOps {
             crate::backend_impl::install_keyframe_animation(n, prop, keyframes, duration_ms, repeat_forever, autoreverse)
         })
     }
+    /// Reported after each frame's layout when the view's size changed
+    /// (`crate::layout_subs`).
+    fn subscribe_layout(&self, node: &dyn Any, callback: Box<dyn Fn(f32, f32)>) -> runtime_shared::LayoutSubscription {
+        match node.downcast_ref::<WgpuNode>() {
+            Some(n) => crate::layout_subs::subscribe(n, callback),
+            None => runtime_shared::LayoutSubscription::noop(),
+        }
+    }
 }
 
 /// The press closure a `pressable` or `button` node runs when activated.

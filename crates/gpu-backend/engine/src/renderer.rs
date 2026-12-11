@@ -4282,7 +4282,9 @@ const VIRTUALIZER_LAYOUT_PASSES: usize = 4;
 /// the result back after it; a change (a row measured, a re-window) is
 /// laid out again before anything is drawn, so no row is painted at its
 /// estimate. The passes converge: one changes nothing once sizes and the
-/// window are stable. Then the scroll-end watchers are sampled.
+/// window are stable. Then the scroll-end watchers are sampled and the
+/// `on_layout` subscribers whose view changed size are told
+/// (`crate::layout_subs`).
 ///
 /// Call with `backend` unborrowed: rows mount and author callbacks run
 /// from here.
@@ -4304,6 +4306,7 @@ pub fn lay_out(backend: &Rc<RefCell<crate::WgpuBackend>>, viewport: [f32; 2]) {
         layout_pass(backend, viewport);
     }
     crate::scroll_end::sample(backend);
+    crate::layout_subs::fire(backend);
 }
 
 /// Lay out the tree against the logical viewport: the root, then every

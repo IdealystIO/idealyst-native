@@ -14,7 +14,8 @@ use render_wgpu::{NativeSkin, NodeKind, WgpuBackend, WgpuNode};
 use runtime_shared::primitives::virtualizer::{ItemSize, VirtualizerHandle};
 use runtime_shared::primitives::virtualizer_anchor::ListAnchor;
 use runtime_shared::scheduling::{install_scheduler, ScheduleHandle, Scheduler};
-use runtime_shared::{ColorScheme, FlexDirection, Length, Platform, StyleRules, Tokenized};
+use runtime_shared::{ColorScheme, FlexDirection, LayoutSubscription, Length, Platform, StyleRules, Tokenized};
+use runtime_shared::ViewHandle;
 use runtime_vocabulary::{text, view};
 use runtime_world::{signal, Signal};
 
@@ -24,6 +25,8 @@ use runtime_world::{signal, Signal};
 
 thread_local! {
     static MICROTASKS: RefCell<VecDeque<Box<dyn FnOnce() + 'static>>> =
+        RefCell::new(VecDeque::new());
+    static FRAME_CALLBACKS: RefCell<VecDeque<Box<dyn FnOnce() + 'static>>> =
         RefCell::new(VecDeque::new());
 }
 
@@ -40,7 +43,8 @@ impl Scheduler for TestScheduler {
     fn schedule_microtask(&self, f: Box<dyn FnOnce() + 'static>) {
         MICROTASKS.with(|q| q.borrow_mut().push_back(f));
     }
-    fn after_animation_frame(&self, _f: Box<dyn FnOnce() + 'static>) -> Box<dyn ScheduleHandle> {
+    fn after_animation_frame(&self, f: Box<dyn FnOnce() + 'static>) -> Box<dyn ScheduleHandle> {
+        FRAME_CALLBACKS.with(|q| q.borrow_mut().push_back(f));
         Box::new(InertHandle)
     }
     fn after_ms(&self, _ms: i32, _f: Box<dyn FnOnce() + 'static>) -> Box<dyn ScheduleHandle> {
@@ -112,11 +116,32 @@ struct Spec {
     reply_box: Option<f32>,
     /// `content_inset_end`, reactive, starting at this.
     end_inset: Option<f32>,
+    /// A `Measured` row's height comes from an image nested a few views
+    /// down (ade's chat message with a picture) instead of the row's own
+    /// style.
+    nested_image: bool,
+    /// With `nested_image`: the picture is a `data:` PNG and takes its
+    /// full height (`ROW + 100`) only from its `on_load`, as ade sizes a
+    /// pasted picture whose size it learns when it loads.
+    grows_on_load: bool,
+    /// With `nested_image`: the picture is as tall as half its column's
+    /// width, which the column learns from its own `on_layout`, subscribed
+    /// after the first frame — ade's chat pictures exactly.
+    sized_by_on_layout: bool,
 }
 
 impl Default for Spec {
     fn default() -> Self {
-        Spec { count: 100, measured: false, anchor: ListAnchor::Start, reply_box: None, end_inset: None }
+        Spec {
+            count: 100,
+            measured: false,
+            anchor: ListAnchor::Start,
+            reply_box: None,
+            end_inset: None,
+            nested_image: false,
+            grows_on_load: false,
+            sized_by_on_layout: false,
+        }
     }
 }
 
@@ -142,6 +167,9 @@ fn list(spec: Spec) -> List {
                 ItemSize::Known(Rc::new(|_| ROW))
             };
             let measured = spec.measured;
+            let nested_image = spec.nested_image;
+            let grows_on_load = spec.grows_on_load;
+            let sized_by_on_layout = spec.sized_by_on_layout;
             let (s1, s2, s3, s4, s5) =
                 (seen.clone(), seen.clone(), seen.clone(), seen.clone(), seen.clone());
             let list = runtime_vocabulary::builders::virtualizer(
@@ -149,6 +177,9 @@ fn list(spec: Spec) -> List {
                 |i| i as u64,
                 size,
                 move |i| {
+                    if nested_image {
+                        return nested_image_row(i, heights, grows_on_load, sized_by_on_layout);
+                    }
                     // A row whose content is `heights[i]` tall when
                     // measured; a Known row fills its slot.
                     let style = move || {
@@ -199,6 +230,89 @@ fn list(spec: Spec) -> List {
     l
 }
 
+/// Row `i` as ade draws a chat message with a picture: its label, then a
+/// column holding a clipping (`overflow: hidden`) pressable holding an
+/// `image` whose size is a reactive style (`heights[i]` tall) — the row's
+/// own style sets no height.
+fn nested_image_row(
+    i: usize,
+    heights: Signal<Vec<f32>>,
+    grows_on_load: bool,
+    sized_by_on_layout: bool,
+) -> runtime_scene::Element {
+    let loaded = signal(false);
+    // The column's width as its `on_layout` reports it; 0 until then.
+    let column_width = signal(0.0_f32);
+    let column_handle: Rc<RefCell<Option<ViewHandle>>> = Rc::default();
+    if sized_by_on_layout {
+        let sub: Rc<RefCell<Option<LayoutSubscription>>> = Rc::default();
+        let hold = sub.clone();
+        let handle = column_handle.clone();
+        let booked = runtime_shared::scheduling::after_animation_frame(move || {
+            *hold.borrow_mut() = handle.borrow().as_ref().map(|h| {
+                h.on_layout(move |w, _| {
+                    if (column_width.peek() - w).abs() > 0.5 {
+                        column_width.set(w);
+                    }
+                })
+            });
+        });
+        runtime_world::on_scope_drop(move || {
+            drop(booked);
+            sub.borrow_mut().take();
+        });
+    }
+    let column = StyleRules {
+        flex_direction: Some(FlexDirection::Column),
+        align_items: Some(runtime_shared::AlignItems::FlexEnd),
+        min_width: px(0.0),
+        ..Default::default()
+    };
+    let picture = move || {
+        Rc::new(StyleRules {
+            width: px(40.0),
+            height: px(if sized_by_on_layout {
+                ROW + column_width.get() / 2.0
+            } else if loaded.get() {
+                ROW + 100.0
+            } else {
+                heights.get()[i]
+            }),
+            object_fit: Some(runtime_shared::ObjectFit::Contain),
+            ..Default::default()
+        })
+    };
+    view()
+        .child(text().content(format!("row-{i}")).build())
+        .child(
+            view()
+                .style(column)
+                .on_handle({
+                    let handle = column_handle.clone();
+                    move |h| *handle.borrow_mut() = Some(h)
+                })
+                .child(
+                    runtime_vocabulary::pressable(|| {})
+                        .style(StyleRules {
+                            overflow: Some(runtime_shared::Overflow::Hidden),
+                            ..Default::default()
+                        })
+                        .child(if grows_on_load {
+                            runtime_vocabulary::image()
+                                .src(runtime_shared::image_src::vectors::PNG_1X1_BASE64)
+                                .on_load(Rc::new(move |_| loaded.set(true)))
+                                .style(picture)
+                                .build()
+                        } else {
+                            runtime_vocabulary::image().src("asset://missing").style(picture).build()
+                        })
+                        .build(),
+                )
+                .build(),
+        )
+        .build()
+}
+
 impl List {
     /// Commit pending writes, run one frame's layout, then the flushes it
     /// scheduled.
@@ -206,6 +320,13 @@ impl List {
         self.app.world().flush();
         drain();
         render_wgpu::lay_out(&self.backend, [VIEWPORT, VIEWPORT]);
+        self.app.world().flush();
+        drain();
+        // `after_animation_frame` callbacks booked during the frame.
+        let due: Vec<_> = FRAME_CALLBACKS.with(|q| q.borrow_mut().drain(..).collect());
+        for f in due {
+            f();
+        }
         self.app.world().flush();
         drain();
     }
@@ -459,6 +580,95 @@ fn virtualizer_keeps_the_first_visible_row_in_place_when_a_row_above_grows() {
     });
     l.frame();
     assert_eq!(l.offset(), 20.0 * ROW + 5.0 + 40.0, "row 20 stays 5px under the top");
+}
+
+/// #2895: a `Measured` row whose content grows after it was first laid out
+/// (an image nested a few views down takes its size later, as ade's chat
+/// pictures do) is measured again: the row grows, the rows below move
+/// down instead of being drawn over, and a pinned `End` list stays at its
+/// end.
+#[test]
+fn regression_gpu_measured_row_not_remeasured_when_nested_content_grows() {
+    let l = list(Spec {
+        count: 30,
+        measured: true,
+        anchor: ListAnchor::End,
+        nested_image: true,
+        ..Default::default()
+    });
+    l.frame();
+    let content = l.scroller().borrow().children[0].clone();
+    let before = row_frame(&l.backend, &content, 28);
+    l.heights.update(|h| {
+        let mut h = h.clone();
+        h[28] = ROW + 100.0;
+        h
+    });
+    l.frame();
+    let grown = row_frame(&l.backend, &content, 28);
+    let next = row_frame(&l.backend, &content, 29);
+    assert_eq!(grown.height, before.height + 100.0, "row 28 takes its picture's new height");
+    assert_eq!(next.y, grown.y + grown.height, "row 29 sits below row 28, not under its picture");
+    let content_frame = l.backend.borrow().layout_frame(&content);
+    assert_eq!(
+        content_frame.y + next.y + next.height - l.offset(),
+        VIEWPORT,
+        "the pinned list still ends at its last row"
+    );
+}
+
+/// #2895, the picture's own load: a row whose picture takes its height
+/// from `on_load` (fired on a microtask after the row mounted inside the
+/// frame's layout) is measured at that height once it loads.
+#[test]
+fn regression_gpu_measured_row_not_remeasured_when_its_picture_loads() {
+    let l = list(Spec {
+        count: 30,
+        measured: true,
+        anchor: ListAnchor::End,
+        nested_image: true,
+        grows_on_load: true,
+        ..Default::default()
+    });
+    l.frame();
+    l.frame();
+    let content = l.scroller().borrow().children[0].clone();
+    let row = row_frame(&l.backend, &content, 28);
+    let next = row_frame(&l.backend, &content, 29);
+    assert!(row.height >= ROW + 100.0, "row 28 takes its loaded picture's height: {row:?}");
+    assert_eq!(next.y, row.y + row.height, "row 29 sits below row 28");
+    let content_frame = l.backend.borrow().layout_frame(&content);
+    assert_eq!(content_frame.y + next.y + next.height - l.offset(), VIEWPORT, "still pinned to the end");
+}
+
+/// #2895 as ade hits it: the picture's size comes from its column's
+/// `on_layout`, subscribed a frame after the row mounts. The column learns
+/// its width, the picture grows, and the row is measured again with the
+/// rows below it moved down and the list still pinned to its end. Before
+/// #2980 `on_layout` never fired on the GPU host and the picture kept its
+/// first-frame size.
+#[test]
+fn regression_gpu_row_sized_by_on_layout_grows_and_is_remeasured() {
+    let l = list(Spec {
+        count: 30,
+        measured: true,
+        anchor: ListAnchor::End,
+        nested_image: true,
+        sized_by_on_layout: true,
+        ..Default::default()
+    });
+    for _ in 0..3 {
+        l.frame();
+    }
+    let content = l.scroller().borrow().children[0].clone();
+    let row = row_frame(&l.backend, &content, 28);
+    let next = row_frame(&l.backend, &content, 29);
+    // The column spans the row, which spans the list: 200 wide, so the
+    // picture is ROW + 100 tall, under the label.
+    assert!(row.height >= ROW + VIEWPORT / 2.0, "row 28 takes its picture's measured height: {row:?}");
+    assert_eq!(next.y, row.y + row.height, "row 29 sits below row 28");
+    let content_frame = l.backend.borrow().layout_frame(&content);
+    assert_eq!(content_frame.y + next.y + next.height - l.offset(), VIEWPORT, "still pinned to the end");
 }
 
 /// At the end of a `Start` list, content that grows keeps the reader at

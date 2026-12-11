@@ -5217,6 +5217,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **GPU: `ViewHandle::on_layout` reports a view's size** (`render-wgpu` patch; #2980, #2895). The
+  GPU engine had no `subscribe_layout`, so the trait's no-op ran and an `on_layout` callback never
+  fired: not at mount, not on a resize. Anything sized from a measured box kept its first guess. In
+  ade, a chat picture sized from its column's width stayed at its first-frame size, and the reply
+  box's height never reached the list's `content_inset_end`, so the last message (a pasted
+  screenshot) sat under the floating reply box. A subscriber now hears the view's content box after
+  the frame's layout (once the lists in it have measured their rows), again whenever a layout leaves
+  it at a different size, and not after its subscription drops, as a `ResizeObserver` reports on
+  web; what the callback writes commits without waiting for another event. A measured `flat_list`
+  row whose content then grows is measured again with the rows below moved down, as before.
+
 - **GPU: icon strokes weigh what they do on web** (`render-wgpu` patch; #2994). The GPU engine
   stroked each segment of an icon's path as its own capsule with its own antialiased edge, and
   where capsules overlap (every joint, and all along a curve, which flattens into segments much
