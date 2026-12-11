@@ -5144,6 +5144,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A fling keeps going through a measured list on the web** (`backend-web` patch; #2897). A
+  `flat_list` keeps the reader's place as rows scrolling in are measured, and it did that by
+  writing `scrollTop`, which stops a fling on iOS Safari (and Chrome on Android): a flick toward
+  older messages in a chat went about eight rows and stopped. While a touch or wheel gesture is
+  scrolling, the list now moves its content instead and writes `scrollTop` once, when the reader
+  stops (or sooner, near the top of the list). Offsets the list reports are unchanged.
+
 - **A GPU scroll view scrolls on command** (`render-wgpu` patch; #2923). The engine had no
   scroll-view handle, so `scroll_ref.scroll_to`, a navigator's scroll restore and the Robot's
   `set_scroll` did nothing on a plain `scroll_view`, and the Robot read its offset as `(0, 0)`. The

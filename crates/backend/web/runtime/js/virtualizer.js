@@ -49,6 +49,25 @@
 // Content shorter than the viewport is pushed to the end by a leading
 // margin on the spacer (`_applyEndPad`), which adds no scroll range.
 //
+// # Corrections while the reader is scrolling: the slack
+//
+// Both anchors keep the reader's place by moving the viewport, and on iOS
+// WebKit (and Chrome on Android) any `scrollTop` write stops a fling dead.
+// Rows are measured as they scroll in, so a fling toward rows whose
+// estimate was off would stop at the first one. While the reader is in
+// motion (a touch is down, or a touch or wheel gesture's scrolling has not
+// gone quiet), a correction moves the CONTENT instead: the difference goes
+// into `_slack`, part of the spacer's leading margin (`_lead()`), so every
+// row below the change keeps its place on screen and `scrollTop` is not
+// touched. When the reader stops (`scrollend`, or `IDLE_MS` without a
+// scroll event), `_settle()` folds the slack back with one write, which
+// nothing on screen shows. The slack's band (blank space above row 0, or
+// rows pushed above 0 when it is negative) must never reach the viewport,
+// so the list settles early once the reader is within a viewport of it:
+// at the top of the content, where a fling ends anyway. Offsets the list
+// reports (`scrollOffset`, `onScroll`, the edge observers) subtract the
+// slack, so they read the same as on every backend mid-fling.
+//
 // Scroll coordinates do not change in this mode: `scrollTop` still counts
 // from index 0, as `scroll_offset` / `on_scroll` report on every backend.
 // (`flex-direction: column-reverse` would anchor natively but makes
@@ -104,6 +123,12 @@
     // device-pixel rounding and a settling rubber band land a fraction
     // of a pixel off the end.
     const AT_END_TOLERANCE = 2.0;
+
+    // How long scrolling must stay quiet after a touch or wheel gesture
+    // before the list counts the reader as stopped and settles its slack,
+    // where `scrollend` doesn't arrive first. Momentum scrolling fires a
+    // scroll event every frame, so this only elapses once it has ended.
+    const IDLE_MS = 150;
 
     class Virtualizer {
         /**
@@ -175,12 +200,21 @@
             this._startArmed = true;
             this._onAtEnd = null;
             this._lastAtEnd = null;
+            // See "Corrections while the reader is scrolling". `_slack` is
+            // part of `_lead()`; `_touching` is a touch down, `_gesture` a
+            // touch or wheel gesture whose scrolling hasn't gone quiet.
+            this._slack = 0;
+            this._touching = false;
+            this._gesture = false;
+            this._idleTimer = null;
 
             // Store the scroll handler as a named property so
             // `release()` can detach it. An anonymous arrow would
             // be impossible to removeEventListener.
             this._scrollHandler = () => {
                 if (this._released) return;
+                if (this._gesture) this._armIdle();
+                this._settleNearEdge();
                 this.update();
                 // The reader's own scroll moves the anchor; it never
                 // restores it (rule 5).
@@ -196,10 +230,33 @@
                 // which is the whole reason this class owns the
                 // listener.
                 if (this.cb.onScroll) {
-                    this.cb.onScroll(this.container.scrollLeft, this.container.scrollTop);
+                    const [x, y] = this.scrollOffset();
+                    this.cb.onScroll(x, y);
                 }
             };
             container.addEventListener('scroll', this._scrollHandler, { passive: true });
+            // The reader's input, which tells a fling (keep the slack) from
+            // a programmatic scroll (write as usual).
+            this._touchStart = () => {
+                this._touching = true;
+                this._gesture = true;
+            };
+            this._touchEnd = () => {
+                this._touching = false;
+                this._armIdle();
+            };
+            this._wheel = () => {
+                this._gesture = true;
+                this._armIdle();
+            };
+            this._scrollEnd = () => {
+                if (!this._touching) this._onIdle();
+            };
+            container.addEventListener('touchstart', this._touchStart, { passive: true });
+            container.addEventListener('touchend', this._touchEnd, { passive: true });
+            container.addEventListener('touchcancel', this._touchEnd, { passive: true });
+            container.addEventListener('wheel', this._wheel, { passive: true });
+            container.addEventListener('scrollend', this._scrollEnd, { passive: true });
             // Also re-update on container resize so viewport changes
             // trigger a re-window. A resize can also change the
             // resolved lane count (AutoFit) or lane width — if so we
@@ -306,6 +363,79 @@
             }
         }
 
+        /** Whether the reader is touching the list or a touch or wheel
+         *  gesture's scrolling is still running. */
+        _inMotion() {
+            return this._touching || this._gesture;
+        }
+
+        /** Keep the place by scrolling to `target` (the `_scrollMain()`
+         *  frame). In motion, and inside the scroll range, the content
+         *  moves instead (into the slack); see "Corrections while the
+         *  reader is scrolling". */
+        _correctTo(target) {
+            const current = this._scrollMain();
+            if (Math.abs(target - current) < 0.5) return;
+            const max = Math.max(0, this._contentMain() - this._viewportMain());
+            if (this._inMotion() && target >= 0 && target <= max) {
+                this._slack += current - target;
+                this._placeSpacer();
+                this._settleNearEdge();
+                return;
+            }
+            this._setScrollMain(Math.min(max, Math.max(0, target)));
+        }
+
+        /** Fold the slack back: drop it from the leading margin and scroll
+         *  by the same amount, so nothing on screen moves. */
+        _settle() {
+            if (this._slack === 0) return;
+            const current = this._scrollMain();
+            const slack = this._slack;
+            this._slack = 0;
+            this._placeSpacer();
+            this._setScrollMain(current - slack);
+            if (this.endMode) this._endAnchor = this._captureEndAnchor();
+        }
+
+        /** Settle at once when the slack's band (blank space above row 0,
+         *  or rows pushed above 0) is within a viewport of coming into
+         *  view. */
+        _settleNearEdge() {
+            if (this._slack === 0) return;
+            if (this._scrollMain() < Math.max(this._slack, 0) + this._viewportMain()) this._settle();
+        }
+
+        _armIdle() {
+            if (this._idleTimer !== null) clearTimeout(this._idleTimer);
+            this._idleTimer = setTimeout(() => this._onIdle(), IDLE_MS);
+        }
+
+        /** The reader stopped: the gesture is over and its slack settles. */
+        _onIdle() {
+            if (this._idleTimer !== null) clearTimeout(this._idleTimer);
+            this._idleTimer = null;
+            if (this._released || this._touching) return;
+            this._gesture = false;
+            this._settle();
+        }
+
+        /** `VirtualizerHandle::scroll_offset`: `[x, y]` as every backend
+         *  reports it, the slack left out. */
+        scrollOffset() {
+            const x = this.container.scrollLeft;
+            const y = this.container.scrollTop;
+            return this.horizontal ? [x - this._slack, y] : [x, y - this._slack];
+        }
+
+        /** `VirtualizerHandle::scroll_to`: settle, then write. */
+        scrollTo(x, y) {
+            if (this._released) return;
+            this._settle();
+            this.container.scrollLeft = x;
+            this.container.scrollTop = y;
+        }
+
         /**
          * The mounted rows in view, first row first, each as its key and
          * the offset of its grid-row from the viewport's leading edge.
@@ -340,8 +470,7 @@
                 const idx = this.keyToIdx.get(a.key);
                 if (idx === undefined) continue;
                 const row = (idx / this.lanes) | 0;
-                const target = (this.prefixRow[row] || 0) + this._lead() - a.offset;
-                if (Math.abs(target - this._scrollMain()) >= 0.5) this._setScrollMain(target);
+                this._correctTo((this.prefixRow[row] || 0) + this._lead() - a.offset);
                 return;
             }
         }
@@ -490,12 +619,13 @@
         }
 
         /** Where row 0 starts, in the frame of `_scrollMain()`: past the
-         *  end pad and the start inset. */
+         *  end pad, the start inset and the slack. */
         _lead() {
-            return this._endPad + this._insetStart;
+            return this._endPad + this._insetStart + this._slack;
         }
 
-        /** The spacer's leading margin: the end pad and the start inset. */
+        /** The spacer's leading margin: the end pad, the start inset and
+         *  the slack (negative when rows above grew mid-fling). */
         _placeSpacer() {
             const lead = this._lead() + 'px';
             if (this.horizontal) {
@@ -565,20 +695,16 @@
             if (!anchor) return;
             const viewport = this._viewportMain();
             const max = Math.max(0, this._contentMain() - viewport);
-            let target = null;
             if (anchor.pinned) {
-                target = max;
-            } else {
-                for (const a of anchor.rows) {
-                    const idx = this.keyToIdx.get(a.key);
-                    if (idx === undefined) continue;
-                    const row = (idx / this.lanes) | 0;
-                    target = Math.min(max, Math.max(0, this._rowEnd(row) + a.gap - viewport));
-                    break;
-                }
+                if (Math.abs(max - this._scrollMain()) >= 0.5) this._setScrollMain(max);
+                return;
             }
-            if (target !== null && Math.abs(target - this._scrollMain()) >= 0.5) {
-                this._setScrollMain(target);
+            for (const a of anchor.rows) {
+                const idx = this.keyToIdx.get(a.key);
+                if (idx === undefined) continue;
+                const row = (idx / this.lanes) | 0;
+                this._correctTo(this._rowEnd(row) + a.gap - viewport);
+                return;
             }
         }
 
@@ -588,7 +714,7 @@
          *  settled. */
         _sampleEdges() {
             if (!this._onStartReached && !this._onAtEnd) return;
-            const offset = this._scrollMain();
+            const offset = this._scrollMain() - this._slack;
             const viewport = this._viewportMain();
             const content = this._contentMain();
             let start = false;
@@ -683,6 +809,7 @@
          *  end-anchored list is pinned again from here. */
         scrollToEnd() {
             if (this._released) return;
+            this._settle();
             this._setScrollMain(Math.max(0, this._contentMain() - this._viewportMain()));
             if (this.endMode) this._endAnchor = { pinned: true, rows: [] };
             queueMicrotask(() => {
@@ -949,6 +1076,7 @@
             const L = this.lanes || 1;
             const row = Math.max(0, (idx / L) | 0);
             const main = this.prefixRow[Math.min(row, this.rowCount)] || 0;
+            this._settle();
             this._setScrollMain(main);
             queueMicrotask(() => {
                 if (this._released) return;
@@ -995,6 +1123,15 @@
             this._released = true;
             // 1. Stop listening for new scroll/resize events.
             this.container.removeEventListener('scroll', this._scrollHandler);
+            this.container.removeEventListener('touchstart', this._touchStart);
+            this.container.removeEventListener('touchend', this._touchEnd);
+            this.container.removeEventListener('touchcancel', this._touchEnd);
+            this.container.removeEventListener('wheel', this._wheel);
+            this.container.removeEventListener('scrollend', this._scrollEnd);
+            if (this._idleTimer !== null) {
+                clearTimeout(this._idleTimer);
+                this._idleTimer = null;
+            }
             if (this._containerObserver) {
                 this._containerObserver.disconnect();
                 this._containerObserver = null;

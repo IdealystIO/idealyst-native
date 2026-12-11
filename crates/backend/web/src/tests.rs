@@ -4387,6 +4387,196 @@ async fn an_end_anchored_flat_list_handle_scrolls_to_the_end() {
     list.remove();
 }
 
+// ---------------------------------------------------------------------------
+// Corrections while the reader is scrolling (LumiTask #2897). On iOS WebKit
+// any `scrollTop` write stops a fling, and rows are measured as they scroll
+// in, so the list keeps the reader's place mid-gesture by moving the content
+// (its slack) and settles with one write once the reader stops.
+// ---------------------------------------------------------------------------
+
+/// Count writes to `list.scrollTop` from now on, in `window.__scrollTopWrites`
+/// once `count_scroll_top_writes(true)` turns counting on. Reads and writes
+/// still reach the element's own property.
+fn spy_on_scroll_top(list: &web_glue::dom::HtmlElement) {
+    let install = web_glue::js::Function::new_with_args(
+        "el",
+        "const d = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+         window.__scrollTopWrites = 0;
+         window.__scrollTopCounting = false;
+         Object.defineProperty(el, 'scrollTop', {
+             configurable: true,
+             get() { return d.get.call(this); },
+             set(v) { if (window.__scrollTopCounting) window.__scrollTopWrites++; d.set.call(this, v); },
+         });",
+    );
+    install.call1(&web_glue::JsValue::NULL, list.as_ref()).unwrap();
+}
+
+fn count_scroll_top_writes(on: bool) {
+    let window = web_glue::dom::window().unwrap();
+    web_glue::js::Reflect::set(&window, &web_glue::JsValue::from_str("__scrollTopCounting"), &web_glue::JsValue::from_bool(on)).unwrap();
+}
+
+fn scroll_top_writes() -> u32 {
+    let window = web_glue::dom::window().unwrap();
+    web_glue::js::Reflect::get(&window, &web_glue::JsValue::from_str("__scrollTopWrites"))
+        .unwrap()
+        .as_f64()
+        .unwrap_or(0.0) as u32
+}
+
+fn fire_event(list: &web_glue::dom::HtmlElement, kind: &str) {
+    list.dispatch_event(&web_glue::dom::Event::new(kind).unwrap()).unwrap();
+}
+
+/// The reader drags the list to `y`: the browser moves it (not counted as
+/// the list's own write) and fires `scroll`.
+fn drag_list_to(list: &web_glue::dom::HtmlElement, y: i32) {
+    count_scroll_top_writes(false);
+    list.set_scroll_top(y);
+    count_scroll_top_writes(true);
+    fire_event(list, "scroll");
+}
+
+/// The mounted row keys in view (keys `0..count`), each with its top.
+fn rows_in_view(list: &web_glue::dom::HtmlElement, count: u64) -> Vec<(u64, f64)> {
+    let viewport = list.client_height() as f64;
+    (0..count)
+        .filter(|k| list.query_selector(&format!("[data-key=\"{k}\"]")).unwrap().is_some())
+        .map(|k| (k, keyed_row_top(list, k)))
+        .filter(|&(_, top)| top < viewport && top > -20.0)
+        .collect()
+}
+
+fn spacer_margin_top(list: &web_glue::dom::HtmlElement) -> String {
+    let spacer: web_glue::dom::HtmlElement = list.first_element_child().expect("the spacer").unchecked_into();
+    spacer.style().get_property_value("margin-top").unwrap()
+}
+
+/// What the reader sees after dragging the list `by` px toward its start
+/// and letting its rows measure: the rows in view with their tops, and the
+/// offset the list reports. With `touching`, the drag is a touch held down
+/// (mid-fling); without, the move is programmatic and the list may write
+/// `scrollTop` as it always has. Also returns the list and how many times
+/// it wrote `scrollTop` after the drag.
+async fn drag_and_measure(
+    anchor: Option<runtime_shared::primitives::virtualizer_anchor::VirtualizerAnchor>,
+    start: Option<i32>,
+    by: i32,
+    touching: bool,
+) -> (web_glue::dom::HtmlElement, Vec<(u64, f64)>, f32, u32) {
+    use runtime_shared::primitives::virtualizer::VirtualizerOps;
+    let mut backend = WebBackend::new("#app");
+    // Rows estimated at 60 that measure 20: every row scrolling in corrects.
+    let rows = (0..200).map(|k| (k, 20.0)).collect();
+    let (list, _) = keyed_measured_list_anchored(&mut backend, rows, 60.0, anchor).await;
+    if let Some(y) = start {
+        scroll_list_to(&list, y);
+    }
+    sleep_ms(300).await;
+    spy_on_scroll_top(&list);
+    if touching {
+        fire_event(&list, "touchstart");
+    }
+    drag_list_to(&list, list.scroll_top() - by);
+    sleep_ms(60).await;
+    let ops = &crate::primitives::virtualizer::WEB_VIRTUALIZER_OPS;
+    (list.clone(), rows_in_view(&list, 200), ops.scroll_offset(&list).1, scroll_top_writes())
+}
+
+/// REGRESSION TEST (LumiTask #2897).
+///
+/// Flung toward older rows, an end-anchored list restored the reader's place
+/// after each row measured on its way in by writing `scrollTop`, which on
+/// iOS Safari stops the fling: it went about eight rows and stopped. While a
+/// touch is down nothing writes `scrollTop`, and the reader sees exactly
+/// what the same list shows after the same move made with no gesture, at
+/// the same reported offset. After the reader lets go and scrolling goes
+/// quiet, one write settles it and nothing on screen moves.
+#[wasm_bindgen_test]
+async fn regression_web_end_anchored_flat_list_never_writes_scroll_top_mid_fling() {
+    use runtime_shared::primitives::virtualizer::VirtualizerOps;
+    install_mount();
+    let (plain, want_rows, want_offset, _) = drag_and_measure(Some(end_anchor()), None, 1000, false).await;
+    plain.remove();
+    let (list, rows, offset, writes) = drag_and_measure(Some(end_anchor()), None, 1000, true).await;
+    assert_eq!(writes, 0, "no scrollTop write while the reader is touching");
+    assert_eq!(rows, want_rows, "the rows in view sit as they do with no gesture");
+    assert_eq!(offset, want_offset, "and the offset reads the same");
+    assert!(
+        (offset - list.scroll_top() as f32).abs() > 1.0,
+        "the content moved instead of the viewport, and the offset leaves that out"
+    );
+
+    fire_event(&list, "touchend");
+    sleep_ms(300).await;
+    assert_eq!(scroll_top_writes(), 1, "one write settles it once the reader stops");
+    assert_eq!(spacer_margin_top(&list), "0px", "the slack is folded back");
+    assert_eq!(rows_in_view(&list, 200), want_rows, "and nothing on screen moved");
+    let ops = &crate::primitives::virtualizer::WEB_VIRTUALIZER_OPS;
+    assert_eq!(ops.scroll_offset(&list).1, want_offset);
+    list.remove();
+}
+
+/// The start-anchored twin: flung up from deep in the list, the rows above
+/// the reader are measured on the way in with no write.
+#[wasm_bindgen_test]
+async fn a_start_anchored_flat_list_never_writes_scroll_top_mid_fling() {
+    use runtime_shared::primitives::virtualizer::VirtualizerOps;
+    install_mount();
+    let (plain, want_rows, want_offset, _) = drag_and_measure(None, Some(9000), 1000, false).await;
+    plain.remove();
+    let (list, rows, offset, writes) = drag_and_measure(None, Some(9000), 1000, true).await;
+    assert_eq!(writes, 0, "no scrollTop write while the reader is touching");
+    assert_eq!(rows, want_rows, "the rows in view sit as they do with no gesture");
+    assert_eq!(offset, want_offset);
+
+    fire_event(&list, "touchend");
+    sleep_ms(300).await;
+    assert_eq!(scroll_top_writes(), 1);
+    assert_eq!(spacer_margin_top(&list), "0px");
+    assert_eq!(rows_in_view(&list, 200), want_rows);
+    let ops = &crate::primitives::virtualizer::WEB_VIRTUALIZER_OPS;
+    assert_eq!(ops.scroll_offset(&list).1, want_offset);
+    list.remove();
+}
+
+/// The slack's band never reaches the viewport: a reader dragging toward the
+/// top settles within a viewport of it, and row 0 is where it belongs.
+#[wasm_bindgen_test]
+async fn an_end_anchored_flat_list_settles_its_slack_near_the_top() {
+    use runtime_shared::primitives::virtualizer::VirtualizerOps;
+    install_mount();
+    let mut backend = WebBackend::new("#app");
+    let rows = (0..200).map(|k| (k, 20.0)).collect();
+    let (list, _) = keyed_measured_list_anchored(&mut backend, rows, 60.0, Some(end_anchor())).await;
+    sleep_ms(30).await;
+    let ops = &crate::primitives::virtualizer::WEB_VIRTUALIZER_OPS;
+    spy_on_scroll_top(&list);
+
+    fire_event(&list, "touchstart");
+    drag_list_to(&list, list.scroll_top() - 1000);
+    sleep_ms(60).await;
+    assert_ne!(spacer_margin_top(&list), "0px", "mid-drag the list holds some slack");
+    // Still touching: the drag reaches the top of the content.
+    for _ in 0..40 {
+        let logical = ops.scroll_offset(&list).1 as i32;
+        if logical <= 0 {
+            break;
+        }
+        let slack = list.scroll_top() - logical;
+        drag_list_to(&list, slack + (logical - 600).max(0));
+        sleep_ms(30).await;
+    }
+    assert_eq!(spacer_margin_top(&list), "0px", "settled before the band came into view");
+    assert_eq!(ops.scroll_offset(&list).1, list.scroll_top() as f32);
+    drag_list_to(&list, 0);
+    sleep_ms(60).await;
+    assert_eq!(keyed_row_top(&list, 0), 0.0, "row 0 starts the content");
+    fire_event(&list, "touchend");
+    list.remove();
+}
+
 /// REGRESSION TEST — the 2-D twin of the row-order test above: virtual-grid
 /// cells sit in row-major DOM order, not the order they scrolled in.
 #[wasm_bindgen_test]

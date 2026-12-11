@@ -516,17 +516,30 @@ impl runtime_shared::primitives::virtualizer::VirtualizerOps for WebVirtualizerO
             .map(|f| f.call1(&instance, &JsValue::from_f64(index as f64)));
     }
 
-    /// Plain element properties — no shim involvement, so this stays
-    /// correct even after `release()` has made the instance inert.
+    /// Through the shim, which leaves out the slack a fling's corrections
+    /// hold in the spacer's margin (the shim's "Corrections while the
+    /// reader is scrolling"). A released list has no slack: plain element
+    /// properties.
     fn scroll_offset(&self, node: &dyn std::any::Any) -> (f32, f32) {
-        match node.downcast_ref::<web_glue::dom::HtmlElement>() {
-            Some(el) => (el.scroll_left() as f32, el.scroll_top() as f32),
-            None => (0.0, 0.0),
+        let Some(el) = node.downcast_ref::<web_glue::dom::HtmlElement>() else {
+            return (0.0, 0.0);
+        };
+        if let Some(pair) = call_instance(el, "scrollOffset", &[])
+            .and_then(|v| v.dyn_into::<web_glue::js::Array>().ok())
+        {
+            let at = |i| pair.get(i).as_f64().unwrap_or(0.0) as f32;
+            return (at(0), at(1));
         }
+        (el.scroll_left() as f32, el.scroll_top() as f32)
     }
 
+    /// Through the shim, which settles the slack first.
     fn scroll_to(&self, node: &dyn std::any::Any, x: f32, y: f32) {
-        if let Some(el) = node.downcast_ref::<web_glue::dom::HtmlElement>() {
+        let Some(el) = node.downcast_ref::<web_glue::dom::HtmlElement>() else {
+            return;
+        };
+        let args = [JsValue::from_f64(x as f64), JsValue::from_f64(y as f64)];
+        if call_instance(el, "scrollTo", &args).is_none() {
             el.set_scroll_left(x as i32);
             el.set_scroll_top(y as i32);
         }
@@ -571,6 +584,28 @@ impl runtime_shared::primitives::virtualizer::VirtualizerOps for WebVirtualizerO
             content as f32,
         )
     }
+}
+
+/// Call `method` on the list's live shim instance; `None` when there is none
+/// (released) or the call threw.
+fn call_instance(el: &web_glue::dom::HtmlElement, method: &str, args: &[JsValue]) -> Option<JsValue> {
+    let instance = web_glue::js::Reflect::get(el, &JsValue::from_str(JS_INSTANCE_PROP)).ok()?;
+    if instance.is_undefined() || instance.is_null() {
+        return None;
+    }
+    let released = web_glue::js::Reflect::get(&instance, &JsValue::from_str("_released")).ok()?;
+    if released.as_bool() == Some(true) {
+        return None;
+    }
+    let f = web_glue::js::Reflect::get(&instance, &JsValue::from_str(method))
+        .ok()?
+        .dyn_into::<web_glue::js::Function>()
+        .ok()?;
+    let list = web_glue::js::Array::new();
+    for a in args {
+        list.push(a);
+    }
+    f.apply(&instance, &list).ok()
 }
 
 pub(crate) static WEB_VIRTUALIZER_OPS: WebVirtualizerOps = WebVirtualizerOps;
