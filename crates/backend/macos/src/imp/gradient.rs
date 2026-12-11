@@ -283,12 +283,19 @@ fn remove_existing(layer: &NSObject) {
 
 #[cfg(test)]
 mod tests {
-    //! Real Core Animation pixels: a detached `CAGradientLayer` rendered
-    //! with `renderInContext:` into a 64px sRGB bitmap filled white,
-    //! against the CSS arithmetic (premultiply, mix, composite over
-    //! white). Headless Chrome agrees with that arithmetic to within one
-    //! 8-bit step (render-wgpu's `gradient_css_parity`). The gradients run
-    //! left→right (90°), so the bitmap's y-flip can't move a sample.
+    //! Real Core Animation pixels: a detached `CAGradientLayer` over a white
+    //! layer, composited by `CARenderer` (Core Animation's own compositor,
+    //! the one the window server runs) into a 64px sRGB Metal texture,
+    //! against the CSS arithmetic (premultiply, mix, composite over white).
+    //! Headless Chrome agrees with that arithmetic to within one 8-bit step
+    //! (render-wgpu's `gradient_css_parity`). The gradients run left→right
+    //! (90°), so the texture's y-flip can't move a sample.
+    //!
+    //! Not `renderInContext:`: Core Animation's software path draws a
+    //! gradient differently from its compositor (an opaque white → black
+    //! ramp is 144 at the middle where the screen and CSS show 126, and a
+    //! flat `#ff0000` comes out `[255, 38, 0]`; #2991), so it measures
+    //! the snapshot path rather than the screen.
     use super::*;
     use objc2::{Encode, Encoding, RefEncode};
     use runtime_shared::gradient::SrgbStop;
@@ -297,40 +304,75 @@ mod tests {
 
     const W: usize = 64;
     const H: usize = 8;
+    /// One 8-bit step for the browser's own rounding and one for blending a
+    /// translucent layer over white in 8 bits.
     const TOLERANCE: i32 = 2;
 
-    #[repr(transparent)]
-    #[derive(Clone, Copy)]
-    struct CGContextRef(*mut c_void);
-    unsafe impl Encode for CGContextRef {
-        const ENCODING: Encoding = Encoding::Pointer(&Encoding::Struct("CGContext", &[]));
+    #[link(name = "Metal", kind = "framework")]
+    extern "C" {
+        fn MTLCreateSystemDefaultDevice() -> *mut NSObject;
     }
-    unsafe impl RefEncode for CGContextRef {
-        const ENCODING_REF: Encoding = Encoding::Pointer(&<Self as Encode>::ENCODING);
+    #[link(name = "QuartzCore", kind = "framework")]
+    extern "C" {
+        static kCARendererMetalCommandQueue: *mut NSObject;
+        static kCARendererColorSpace: *mut NSObject;
     }
-
     #[link(name = "CoreGraphics", kind = "framework")]
     extern "C" {
         static kCGColorSpaceSRGB: *const c_void;
         fn CGColorSpaceCreateWithName(name: *const c_void) -> *mut c_void;
         fn CGColorSpaceRelease(cs: *mut c_void);
-        fn CGBitmapContextCreate(
-            data: *mut c_void,
-            width: usize,
-            height: usize,
-            bits_per_component: usize,
-            bytes_per_row: usize,
-            space: *mut c_void,
-            bitmap_info: u32,
-        ) -> CGContextRef;
-        fn CGBitmapContextGetData(ctx: CGContextRef) -> *mut u8;
-        fn CGContextSetRGBFillColor(ctx: CGContextRef, r: CGFloat, g: CGFloat, b: CGFloat, a: CGFloat);
-        fn CGContextFillRect(ctx: CGContextRef, rect: CGRect);
-        fn CGContextRelease(ctx: CGContextRef);
     }
 
-    /// `kCGImageAlphaPremultipliedLast`: an RGBA8 buffer that indexes directly.
-    const ALPHA_PREMULTIPLIED_LAST: u32 = 1;
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct MTLRegion {
+        origin: [usize; 3],
+        size: [usize; 3],
+    }
+    unsafe impl Encode for MTLRegion {
+        const ENCODING: Encoding = Encoding::Struct(
+            "?",
+            &[
+                Encoding::Struct("?", &[usize::ENCODING, usize::ENCODING, usize::ENCODING]),
+                Encoding::Struct("?", &[usize::ENCODING, usize::ENCODING, usize::ENCODING]),
+            ],
+        );
+    }
+
+    /// `CVTimeStamp`, passed only as a null pointer; it carries the
+    /// encoding objc2 checks against `beginFrameAtTime:timeStamp:`.
+    #[repr(C)]
+    struct CVTimeStamp([u8; 0]);
+    unsafe impl RefEncode for CVTimeStamp {
+        const ENCODING_REF: Encoding = Encoding::Pointer(&Encoding::Struct(
+            "?",
+            &[
+                Encoding::UInt,
+                Encoding::Int,
+                Encoding::LongLong,
+                Encoding::ULongLong,
+                Encoding::Double,
+                Encoding::LongLong,
+                Encoding::Struct(
+                    "CVSMPTETime",
+                    &[
+                        Encoding::Short,
+                        Encoding::Short,
+                        Encoding::UInt,
+                        Encoding::UInt,
+                        Encoding::UInt,
+                        Encoding::Short,
+                        Encoding::Short,
+                        Encoding::Short,
+                        Encoding::Short,
+                    ],
+                ),
+                Encoding::ULongLong,
+                Encoding::ULongLong,
+            ],
+        ));
+    }
 
     fn frame() -> CGRect {
         CGRect {
@@ -339,27 +381,81 @@ mod tests {
         }
     }
 
-    /// The layer's pixels over a white page, one per column of row `H / 2`.
+    /// The layer's pixels over a white page, one per column of row `H / 2`,
+    /// as the compositor draws them.
     fn render_over_white(layer: &NSObject) -> Vec<[i32; 3]> {
-        let _: () = unsafe { msg_send![layer, setFrame: frame()] };
         unsafe {
+            let _: () = msg_send![layer, setFrame: frame()];
+            let root: Retained<NSObject> = objc2::msg_send_id![objc2::class!(CALayer), layer];
+            let _: () = msg_send![&root, setFrame: frame()];
+            let white = objc2_app_kit::NSColor::colorWithSRGBRed_green_blue_alpha(1.0, 1.0, 1.0, 1.0);
+            let white: CGColorRef = msg_send![&white, CGColor];
+            let _: () = msg_send![&root, setBackgroundColor: white];
+            let _: () = msg_send![&root, addSublayer: layer];
+
+            let device = MTLCreateSystemDefaultDevice();
+            assert!(!device.is_null(), "no Metal device to composite on");
+            const BGRA8_UNORM: usize = 80;
+            let desc: *mut NSObject = msg_send![
+                objc2::class!(MTLTextureDescriptor),
+                texture2DDescriptorWithPixelFormat: BGRA8_UNORM,
+                width: W,
+                height: H,
+                mipmapped: false
+            ];
+            // MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget, shared
+            // storage so the CPU reads it without a blit.
+            let _: () = msg_send![desc, setUsage: 5usize];
+            let _: () = msg_send![desc, setStorageMode: 0usize];
+            let tex: *mut NSObject = msg_send![device, newTextureWithDescriptor: desc];
+            let queue: *mut NSObject = msg_send![device, newCommandQueue];
             let cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-            let ctx = CGBitmapContextCreate(std::ptr::null_mut(), W, H, 8, W * 4, cs, ALPHA_PREMULTIPLIED_LAST);
-            assert!(!ctx.0.is_null(), "no bitmap context");
-            CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, 1.0);
-            CGContextFillRect(ctx, frame());
-            let _: () = msg_send![layer, renderInContext: ctx];
-            let data = std::slice::from_raw_parts(CGBitmapContextGetData(ctx), W * H * 4);
+            let keys = [kCARendererMetalCommandQueue, kCARendererColorSpace];
+            let values = [queue, cs as *mut NSObject];
+            let options: *mut NSObject = msg_send![
+                objc2::class!(NSDictionary),
+                dictionaryWithObjects: values.as_ptr(),
+                forKeys: keys.as_ptr(),
+                count: 2usize
+            ];
+            let renderer: *mut NSObject =
+                msg_send![objc2::class!(CARenderer), rendererWithMTLTexture: tex, options: options];
+            assert!(!renderer.is_null(), "no CARenderer");
+            // The tree is built off the main thread, so commit it explicitly
+            // or the renderer sees an empty layer.
+            let _: () = msg_send![objc2::class!(CATransaction), begin];
+            let _: () = msg_send![renderer, setLayer: &*root];
+            let _: () = msg_send![objc2::class!(CATransaction), commit];
+            let _: () = msg_send![objc2::class!(CATransaction), flush];
+            let _: () = msg_send![renderer, setBounds: frame()];
+            let now: f64 = msg_send![objc2::class!(NSDate), timeIntervalSinceReferenceDate];
+            let no_timestamp: *const CVTimeStamp = std::ptr::null();
+            let _: () = msg_send![renderer, beginFrameAtTime: now, timeStamp: no_timestamp];
+            let _: () = msg_send![renderer, addUpdateRect: frame()];
+            let _: () = msg_send![renderer, render];
+            let _: () = msg_send![renderer, endFrame];
+            // A command buffer behind the renderer's on the same queue: once
+            // it completes, so has the frame.
+            let cb: *mut NSObject = msg_send![queue, commandBuffer];
+            let _: () = msg_send![cb, commit];
+            let _: () = msg_send![cb, waitUntilCompleted];
+            let mut buf = vec![0u8; W * H * 4];
+            let region = MTLRegion { origin: [0, 0, 0], size: [W, H, 1] };
+            let _: () = msg_send![
+                tex,
+                getBytes: buf.as_mut_ptr() as *mut c_void,
+                bytesPerRow: W * 4,
+                fromRegion: region,
+                mipmapLevel: 0usize
+            ];
+            CGColorSpaceRelease(cs);
             let row = (H / 2) * W * 4;
-            let out = (0..W)
+            (0..W)
                 .map(|x| {
                     let i = row + x * 4;
-                    [data[i] as i32, data[i + 1] as i32, data[i + 2] as i32]
+                    [buf[i + 2] as i32, buf[i + 1] as i32, buf[i] as i32]
                 })
-                .collect();
-            CGContextRelease(ctx);
-            CGColorSpaceRelease(cs);
-            out
+                .collect()
         }
     }
 
@@ -426,30 +522,37 @@ mod tests {
     /// A transparent stop between two colours, and ade's chat-bottom
     /// fade. Each side of the transparent stop holds one colour while
     /// alpha ramps, which is what the rewrite makes exact.
-    ///
-    /// Core Animation's own ramp is not plain sRGB-linear: it bends an
-    /// opaque white → black ramp (144 at the middle where CSS draws 126)
-    /// and rounds a ramp that spans only part of the gradient (up to 5
-    /// steps just before ade's 0.35 stop, on a flat colour where straight
-    /// and premultiplied mixing agree). That is separate from alpha, so
-    /// ramps over part of the gradient get `SUBRANGE_TOLERANCE` (the bug
-    /// itself was off by 10+), and colour-to-colour ramps are covered by
-    /// runtime-shared's arithmetic tests instead of here.
     #[test]
     fn regression_2987_core_animation_transparent_stops_match_browser() {
-        const SUBRANGE_TOLERANCE: i32 = 6;
         let list = [(0.0, "#3366cc"), (0.5, "transparent"), (1.0, "#cc6633")];
-        assert_matches_browser("#3366cc → transparent → #cc6633", &list, SUBRANGE_TOLERANCE);
+        assert_matches_browser("#3366cc → transparent → #cc6633", &list, TOLERANCE);
         let state = new_gradient_layer(&gradient(&list));
         write_painted(&state.layer, &srgb(&list));
         let (off, _) = worst_gap(&render_over_white(&state.layer), &srgb(&list));
         assert!(off > 10, "authored stops mixed straight should be the bug, off by only {off}");
 
         let fade = [(0.0, "transparent"), (0.35, "#1e2430"), (1.0, "#1e2430")];
-        let state = new_gradient_layer(&gradient(&fade));
-        let pixels = render_over_white(&state.layer);
-        let (off, x) = worst_gap(&pixels, &srgb(&fade));
-        assert!(off <= SUBRANGE_TOLERANCE, "ade fade: column {x} drew {:?}", pixels[x]);
+        assert_matches_browser("ade fade", &fade, TOLERANCE);
+    }
+
+    /// #2991: opaque colour-to-colour ramps and saturated stops. Through
+    /// `renderInContext:` Core Animation bends a white → black ramp (144 at
+    /// the middle, CSS 126) and turns `#ff0000` into `[255, 38, 0]`; the
+    /// compositor, which is what the screen shows, interpolates in plain
+    /// sRGB like CSS, so the layer needs no rewrite for opaque stops.
+    #[test]
+    fn regression_2991_compositor_mixes_opaque_stops_in_srgb_like_the_browser() {
+        const OPAQUE_TOLERANCE: i32 = 1;
+        for list in [
+            &[(0.0, "#ffffff"), (1.0, "#000000")][..],
+            &[(0.0, "#ff0000"), (1.0, "#ff0000")],
+            &[(0.0, "#00ff00"), (1.0, "#00ff00")],
+            &[(0.0, "#ff0000"), (1.0, "#0000ff")],
+            &[(0.0, "#3366cc"), (1.0, "#cc6633")],
+            &[(0.0, "#ffffff"), (0.35, "#000000"), (1.0, "#000000")],
+        ] {
+            assert_matches_browser(&format!("{list:?}"), list, OPAQUE_TOLERANCE);
+        }
     }
 
     /// `GradientStopColor(idx)` writes the authored stop and repaints

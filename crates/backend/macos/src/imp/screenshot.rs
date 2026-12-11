@@ -23,6 +23,13 @@
 //! video) is not in the layer's model contents, so it is missing from the
 //! shot — by `cacheDisplayInRect:` as much as here. Documented, not worked
 //! around.
+//!
+//! A `CAGradientLayer` is drawn differently by `renderInContext:` than by
+//! the compositor: an opaque white → black ramp comes out lighter in the
+//! middle (144 where the screen shows 126) and a saturated stop shifts
+//! (`#ff0000` as `[255, 38, 0]`), so a gradient in the shot is not the
+//! one on screen (#2991). `imp::gradient`'s tests measure the screen,
+//! through `CARenderer`.
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject};
