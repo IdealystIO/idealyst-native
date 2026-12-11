@@ -79,6 +79,8 @@ fn regression_robot_actions_refuse_a_disabled_control() {
     assert_eq!(robot.type_text(&find("i"), "hi"), Err(RobotError::Disabled("type_text")));
     assert_eq!(robot.type_text(&find("a"), "hi"), Err(RobotError::Disabled("type_text")));
     assert_eq!(robot.focus(&find("i")), Err(RobotError::Disabled("focus")));
+    assert_eq!(robot.click(&find("i")), Err(RobotError::Disabled("click")));
+    assert_eq!(robot.click(&find("a")), Err(RobotError::Disabled("click")));
     assert_eq!(robot.click(&find("p")), Err(RobotError::Disabled("click")));
     assert_eq!(robot.click(&find("b")), Err(RobotError::Disabled("click")));
 
@@ -224,6 +226,46 @@ fn text_input_state_reports_text_and_focus() {
     robot.blur(&area).expect("text_area blur");
     robot.type_text(&area, "lines").unwrap();
     assert_eq!(state(&robot, "area").value, Some(StateValue::Text("lines".into())));
+    robot.reset();
+}
+
+/// LumiTask #2868 (CrewForge): `click` on an Autocomplete's field in a
+/// Drawer answered "action 'click' not available on this element", while
+/// the same field in a Dialog took it. A field registered no press, so the
+/// click went to whatever ancestor took one: a dialog's surface had one, a
+/// drawer's column had none. A click on a field focuses it, as a tap does,
+/// wherever it sits, and an ancestor's press does not run.
+#[test]
+fn regression_click_on_a_text_field_focuses_it_with_or_without_a_pressable_ancestor() {
+    let robot = Robot::new();
+    robot.reset();
+    let h = harness();
+    let presses = Rc::new(Cell::new(0));
+    let p = presses.clone();
+    let _realized = h.world.enter(|| {
+        realize(
+            &h.backend,
+            &h.registry,
+            view()
+                .child(view().child(text_input().test_id("bare").value("").on_change(|_| {}).build()).build())
+                .child(view().child(text_area().test_id("area").value("").on_change(|_| {}).build()).build())
+                .child(
+                    pressable(move || p.set(p.get() + 1))
+                        .child(text_input().test_id("in-pressable").value("").on_change(|_| {}).build())
+                        .build(),
+                )
+                .build(),
+        )
+    });
+    let find = |id: &str| robot.find(Query::test_id(id)).unwrap();
+    host_mock::take_handle_log();
+
+    robot.click(&find("bare")).expect("a field with nothing pressable above it takes a click");
+    robot.click(&find("area")).expect("so does a text area");
+    robot.click(&find("in-pressable")).expect("and a field inside a pressable");
+    let focused: Vec<String> = host_mock::take_handle_log().into_iter().filter(|l| l.starts_with("focus ")).collect();
+    assert_eq!(focused.len(), 3, "each click focused its field: {focused:?}");
+    assert_eq!(presses.get(), 0, "the field took the press; the pressable around it did not run");
     robot.reset();
 }
 

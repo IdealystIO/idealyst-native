@@ -597,6 +597,11 @@ where
             robot_label_fn,
             crate::robot::MountActions {
                 set_text: Some(set_text),
+                // A tap on a field focuses it, so `click` does what a finger
+                // does: without it the press bubbled to whatever ancestor
+                // took one (a dialog's surface) or was refused (a drawer's
+                // column), and never reached the field.
+                click: Some(focus.clone()),
                 focus: Some(focus),
                 blur: Some(blur),
                 state: Some(state),
@@ -839,6 +844,8 @@ where
             None,
             crate::robot::MountActions {
                 set_text: Some(set_text),
+                // A tap focuses the area, as for `text_input`.
+                click: Some(focus.clone()),
                 focus: Some(focus),
                 blur: Some(blur),
                 state: Some(state),

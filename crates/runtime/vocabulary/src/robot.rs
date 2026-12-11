@@ -2064,6 +2064,8 @@ impl Robot {
     /// follow (`runtime_shared::touch` module docs):
     ///
     /// - a `pressable` / `button` / `link` runs its press callback;
+    /// - a `text_input` / `text_area` takes focus, as a tap on a field does
+    ///   (and the press stops there, as a finger's does);
     /// - a view (or extension node) with an `on_touch` handler receives a
     ///   synthesized `Began` → `Ended` at the element's center; if it
     ///   ignores the `Began`, the tap bubbles on to the next ancestor.

@@ -64,7 +64,7 @@ Returns a `NativeNode` tree:
 
 ## click
 
-Presses an element inside the framework. A Button/Pressable/Link runs its press handler; anything else gets a synthetic tap (began → ended at its center) delivered to the nearest `on_touch` handler, bubbling to ancestors, so clicking a Text inside a clickable Table row presses the row.
+Presses an element inside the framework. A Button/Pressable/Link runs its press handler; a TextInput or text area takes focus, as a tap on a field does (an Autocomplete opens its list); anything else gets a synthetic tap (began → ended at its center) delivered to the nearest `on_touch` handler, bubbling to ancestors, so clicking a Text inside a clickable Table row presses the row.
 
 It skips the OS event path, hit testing and overlays. Use `pointer_native` with `action: "tap"` to check that a real tap would land. A disabled control refuses.
 

@@ -483,7 +483,7 @@ against.
 
 | | What runs | Use it to test |
 |---|---|---|
-| `click` (robot) / `dispatch_click()` | The element's press handler, or a synthetic tap to the nearest `on_touch`, inside the framework | App logic |
+| `click` (robot) / `dispatch_click()` | The element's press handler (a text field takes focus), or a synthetic tap to the nearest `on_touch`, inside the framework | App logic |
 | `tap_native` / `drag_native` | Real platform input at the element's center, through the toolkit's event path (hit testing, overlays, gesture recognizers, the native disabled state) | That a user's tap actually lands |
 
 `Locator::click()` in robot-test is **native-first**. It waits for the
