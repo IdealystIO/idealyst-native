@@ -1631,6 +1631,12 @@ impl WgpuBackend {
         // Make sure it's the only entry in `roots` (every other
         // node has either been inserted as a child or is stale).
         self.roots.retain(|n| Rc::ptr_eq(n, &root));
+        // An app rooted in several nodes or in a reactive region hands
+        // over a contents node, which has no box and no ancestor for its
+        // children to join: without this nothing lays them out, and the
+        // whole tree is 0×0. It becomes the window's box, as on every
+        // other backend; a no-op on an element root.
+        self.layout.blockify_root(root.borrow().layout);
         if self.roots.is_empty() {
             self.roots.push(root);
         }

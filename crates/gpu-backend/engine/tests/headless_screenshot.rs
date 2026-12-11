@@ -1397,3 +1397,30 @@ fn gpu_struck_run_draws_a_line_through_it() {
     // band, well clear of both the top and the baseline area.
     assert!(rows.iter().all(|&y| (16..=26).contains(&y)), "line mid-text: rows {rows:?}");
 }
+
+// ---------------------------------------------------------------------------
+// An app rooted in a reactive region
+// ---------------------------------------------------------------------------
+
+/// Bug: an app whose root is a reactive region (`switch`, `if`, `for`)
+/// hands the engine a contents node as its root, and the engine never gave
+/// that root a box (`LayoutTree::blockify_root`, which every native backend
+/// calls as it mounts). Nothing laid its children out: every frame was
+/// 0×0, the glyphs clipped to nothing, and the window stayed blank (the
+/// markdown demo, rooted in `switch` over its theme). The root must be the
+/// window's box, as an element root is.
+#[test]
+fn regression_gpu_reactive_region_root_laid_out_at_zero_size() {
+    let (w, h) = (320u32, 64u32);
+    let Some(mut shot) = try_screenshotter(w, h) else {
+        return;
+    };
+    let _app = render_wgpu::newcore::start(shot.backend(), |_| {}, || {
+        runtime_vocabulary::glue::switch(|| 0u8, |_| black_label("Hamburgefonstiv"))
+    });
+    let rgba = shot.capture_rgba();
+    let inked = rgba.chunks_exact(4).filter(|p| p[1] < 128).count();
+    assert!(inked > 50, "a region-rooted app drew no text ({inked} dark pixels)");
+    let center = center_pixel(&rgba, w, h);
+    assert!(center[0] > 200 && center[1] > 200, "the region's white page fills the window, got {center:?}");
+}
