@@ -1,6 +1,6 @@
 [package]
 name = "premint-dump"
-version = "1.0.0"
+version = "2.0.0"
 edition.workspace = true
 license.workspace = true
 description = "Premint style dump: mounts an idealyst app at every route on a mock host and writes the preminted .css asset. Called by `idealyst build --premint` and by an app's own premint-dump binary; never linked into a shipped app."

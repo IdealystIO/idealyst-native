@@ -11,7 +11,7 @@
 # `Element`").
 [package]
 name = "idealyst"
-version = "14.1.0"
+version = "15.0.0"
 edition.workspace = true
 license.workspace = true
 description = "Build and run idealyst apps with plain `cargo build` — no generated wrapper crate"
@@ -146,11 +146,11 @@ runtime-macros = { workspace = true }
 # `install_render_loop()` / `install_async_executor()` exist at all.
 # Without it the app renders and then panics at the first `spawn_async`
 # — i.e. the first server-fn call or resource fetch.
-backend-web = { path = "../backend/web", features = ["async-driver"], version = "15.2.0", registry = "idealyst" }
+backend-web = { path = "../backend/web", features = ["async-driver"], version = "16.0.0", registry = "idealyst" }
 # The framework-owned JS boundary: boot's window check. The panic hook
 # is backend-web's (`install_panic_hook`), replacing
 # `console_error_panic_hook`.
-web-glue = { path = "../runtime/web-glue", version = "2.7.0", registry = "idealyst" }
+web-glue = { path = "../runtime/web-glue", version = "2.9.0", registry = "idealyst" }
 # Backs `alloc::Small`, the opt-in small-bundle allocator. NOT optional
 # and NOT the default: the type is only instantiated by the
 # `#[global_allocator]` `entry!` emits for `allocator = "small"`, so an
@@ -160,23 +160,23 @@ web-glue = { path = "../runtime/web-glue", version = "2.7.0", registry = "idealy
 # the dep deleted outright — byte-identical. Selecting it drops that to
 # 1,575,878 (dlmalloc out, free list in).
 lol_alloc = "0.4"
-dev-client = { path = "../dev/client", optional = true, version = "14.0.0", registry = "idealyst" }
+dev-client = { path = "../dev/client", optional = true, version = "15.0.0", registry = "idealyst" }
 
 # --- Native -----------------------------------------------------------
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-host-terminal = { path = "../gpu-backend/host/terminal", optional = true, version = "14.0.0", registry = "idealyst" }
+host-terminal = { path = "../gpu-backend/host/terminal", optional = true, version = "15.0.0", registry = "idealyst" }
 
 # Each desktop shell's host, only on the OS it runs on: a shell feature
 # selected for another OS pulls nothing in (see `boot`'s "no shell" arm).
 [target.'cfg(target_os = "macos")'.dependencies]
-host-appkit = { path = "../gpu-backend/host/appkit", optional = true, version = "15.0.0", registry = "idealyst" }
-host-winit = { path = "../gpu-backend/host/winit", optional = true, version = "16.3.0", registry = "idealyst" }
-render-wgpu = { path = "../gpu-backend/engine", optional = true, version = "16.2.0", registry = "idealyst" }
+host-appkit = { path = "../gpu-backend/host/appkit", optional = true, version = "16.0.0", registry = "idealyst" }
+host-winit = { path = "../gpu-backend/host/winit", optional = true, version = "17.0.0", registry = "idealyst" }
+render-wgpu = { path = "../gpu-backend/engine", optional = true, version = "17.0.0", registry = "idealyst" }
 # The GPU shell names `Platform` / `ColorScheme` for the skin and profile.
-runtime-shared = { path = "../runtime/shared", optional = true, version = "8.5.0", registry = "idealyst" }
+runtime-shared = { path = "../runtime/shared", optional = true, version = "9.0.0", registry = "idealyst" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-host-gtk = { path = "../host/gtk", optional = true, version = "12.1.0", registry = "idealyst" }
+host-gtk = { path = "../host/gtk", optional = true, version = "13.0.0", registry = "idealyst" }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-host-win32 = { path = "../host/win32", optional = true, version = "14.1.0", registry = "idealyst" }
+host-win32 = { path = "../host/win32", optional = true, version = "15.0.0", registry = "idealyst" }
