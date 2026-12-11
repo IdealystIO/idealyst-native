@@ -18,6 +18,8 @@
 //! [`DroppedFile`](runtime_shared::DroppedFile)s an OS file drop delivers
 //! (a copied file as its path, a copied image as its bytes), and
 //! [`has_files`] / [`has_text`] tell what it holds without reading it.
+//! [`html`] reads a copied page's HTML the same way, for a rich-text
+//! field's paste.
 //! They are synchronous because a text field's paste hook reads them
 //! before its text lands. Every backend on an OS calls these (the native
 //! field's `paste:` on iOS, the GPU host's paste command on macOS), so a
@@ -196,7 +198,24 @@ pub fn has_text() -> bool {
     return false;
 }
 
-/// Make the iOS reads ([`files`], [`has_files`], [`has_text`]) go to
+/// The clipboard's HTML (`public.html`), for a rich-text field's paste: a
+/// copied web page or document as markup, which the field turns into its
+/// own formatting. `None` when the clipboard holds no HTML. Synchronous,
+/// like [`files`], so a paste hook reads it before the text lands.
+///
+/// - **macOS**: `NSPasteboard` `stringForType: public.html`.
+/// - **iOS**: `UIPasteboard` `public.html`, as a string or UTF-8 data. iOS
+///   asks "Allow Paste" for a read that isn't inside the user's own Paste.
+/// - **Web, Android, Linux, Windows, other**: `None`. The web and Android
+///   fields read a paste's HTML from their own paste event.
+pub fn html() -> Option<String> {
+    #[cfg(all(not(target_arch = "wasm32"), any(target_os = "ios", target_os = "macos", target_os = "tvos")))]
+    return apple::html();
+    #[cfg(not(all(not(target_arch = "wasm32"), any(target_os = "ios", target_os = "macos", target_os = "tvos"))))]
+    return None;
+}
+
+/// Make the iOS reads ([`files`], [`has_files`], [`has_text`], [`html`]) go to
 /// `pasteboard` (a `UIPasteboard*`, retained by the caller for as long as
 /// it is set; null restores the general one), on this thread. For the
 /// simulator tests only: a read of the general pasteboard that isn't a

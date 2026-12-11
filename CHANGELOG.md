@@ -1896,6 +1896,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`clipboard::html()` reads pasted HTML** (`clipboard` minor, `rich-text` patch; #2995). A
+  synchronous read of the clipboard's `public.html`, for a rich-text field's paste: macOS
+  `NSPasteboard`, iOS `UIPasteboard` (a string or UTF-8 data), `None` elsewhere (web and Android
+  fields read the paste event's own HTML). The rich-text editor's macOS and iOS paste now read
+  through it instead of carrying their own pasteboard code; what a paste inserts is unchanged.
+
 - **The Robot sees inside markdown** (`runtime-vocabulary` minor, `mcp-server` minor, `markdown`
   minor; #2919). Markdown's handler builds host nodes directly, so `find_element` and
   `get_snapshot` saw none of a document's words and an E2E couldn't press a link in it. The handler

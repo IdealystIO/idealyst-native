@@ -151,11 +151,7 @@ impl Chips<MacosBackend> for MacosChips {
     }
 
     fn clipboard_html(_backend: &MacosBackend) -> Option<String> {
-        unsafe {
-            let pb: Retained<AnyObject> = msg_send_id![objc2::class!(NSPasteboard), generalPasteboard];
-            let html: Option<Retained<NSString>> = msg_send_id![&pb, stringForType: &*NSString::from_str("public.html")];
-            html.map(|h| h.to_string())
-        }
+        clipboard::html()
     }
 
     fn install(backend: &MacosBackend, node: &MacosNode, engine: Weak<Engine>) {

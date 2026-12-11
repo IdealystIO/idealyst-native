@@ -134,23 +134,7 @@ impl Chips<IosBackend> for IosChips {
     }
 
     fn clipboard_html(_backend: &IosBackend) -> Option<String> {
-        unsafe {
-            let pb: Retained<AnyObject> = msg_send_id![objc2::class!(UIPasteboard), generalPasteboard];
-            let v: Option<Retained<AnyObject>> = msg_send_id![&pb, valueForPasteboardType: &*NSString::from_str("public.html")];
-            let v = v?;
-            let is_string: bool = msg_send![&v, isKindOfClass: objc2::class!(NSString)];
-            if is_string {
-                let s: &NSString = &*(Retained::as_ptr(&v) as *const NSString);
-                return Some(s.to_string());
-            }
-            let is_data: bool = msg_send![&v, isKindOfClass: objc2::class!(NSData)];
-            if !is_data {
-                return None;
-            }
-            // NSUTF8StringEncoding = 4.
-            let s: Option<Retained<NSString>> = msg_send_id![msg_send_id![objc2::class!(NSString), alloc], initWithData: &*v, encoding: 4usize];
-            s.map(|s| s.to_string())
-        }
+        clipboard::html()
     }
 
     fn watch_focus(backend: &Rc<RefCell<IosBackend>>, node: &IosNode, on_focus: Rc<dyn Fn(bool)>) {

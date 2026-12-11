@@ -23,6 +23,9 @@ use std::os::raw::c_char;
 
 use crate::ClipboardError;
 
+/// The uniform type a copied web page's HTML is on the pasteboard as.
+const HTML_UTI: &str = "public.html";
+
 /// Convert an `NSString*` (id) to a Rust `String` via `UTF8String`.
 /// `None` for a null pointer (e.g. an empty pasteboard) — matching the
 /// crate's "no text → `None`" contract.
@@ -166,7 +169,7 @@ unsafe fn file_paths_of(urls: *mut AnyObject) -> Vec<std::path::PathBuf> {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) use mac_files::{files, has_files, has_text};
+pub(crate) use mac_files::{files, has_files, has_text, html};
 
 /// `NSPasteboard`'s images and files, through the Obj-C runtime. Which
 /// flavour wins is [`crate::pasted::pasted_items`].
@@ -220,6 +223,19 @@ pub(crate) mod mac_files {
 
     pub(crate) fn has_text() -> bool {
         offers(&[super::NS_PASTEBOARD_TYPE_STRING])
+    }
+
+    pub(crate) fn html() -> Option<String> {
+        unsafe { html_of(general()) }
+    }
+
+    /// `pb`'s `public.html` as a string.
+    pub(super) unsafe fn html_of(pb: *mut AnyObject) -> Option<String> {
+        if pb.is_null() {
+            return None;
+        }
+        let ty = NSString::from_str(super::HTML_UTI);
+        super::nsstring_to_string(msg_send![pb, stringForType: &*ty])
     }
 
     impl crate::pasted::Pasteboard for GeneralPasteboard {
@@ -283,7 +299,28 @@ pub(crate) mod mac_files {
             let _ = pb.data("public.png");
             assert_eq!(pb.tiff_to_png(b"not a tiff"), None, "garbage doesn't decode");
             let _ = pasted_items(&pb);
-            let _ = (super::has_files(), super::has_text());
+            let _ = (super::has_files(), super::has_text(), super::html());
+        }
+
+        /// `html()`'s read: a copied web page's `public.html` comes back as
+        /// written. On a private pasteboard, so the person's clipboard is
+        /// never touched.
+        #[test]
+        fn html_reads_public_html() {
+            use objc2::runtime::AnyObject;
+            use objc2::{class, msg_send};
+            use objc2_foundation::NSString;
+            unsafe {
+                let pb: *mut AnyObject = msg_send![class!(NSPasteboard), pasteboardWithUniqueName];
+                assert_eq!(super::html_of(pb), None, "an empty pasteboard has no HTML");
+                let _: isize = msg_send![pb, clearContents];
+                let html = NSString::from_str("<p>caf\u{e9} <b>bold</b></p>");
+                let ty = NSString::from_str(crate::apple::HTML_UTI);
+                let ok: bool = msg_send![pb, setString: &*html, forType: &*ty];
+                assert!(ok, "the pasteboard took the HTML");
+                assert_eq!(super::html_of(pb).as_deref(), Some("<p>caf\u{e9} <b>bold</b></p>"));
+                let _: () = msg_send![pb, releaseGlobally];
+            }
         }
 
         /// A 1×1 grayscale, uncompressed TIFF: the smallest an
@@ -326,7 +363,7 @@ pub(crate) mod mac_files {
 }
 
 #[cfg(any(target_os = "ios", target_os = "tvos"))]
-pub(crate) use ui_files::{files, has_files, has_text, use_pasteboard_for_tests};
+pub(crate) use ui_files::{files, has_files, has_text, html, use_pasteboard_for_tests};
 
 /// `UIPasteboard`'s images and files. `hasImages` / `hasURLs` /
 /// `hasStrings` only detect, so [`has_files`](ui_files::has_files) and
@@ -388,6 +425,32 @@ pub(crate) mod ui_files {
         unsafe {
             let pb = general();
             !pb.is_null() && msg_send![pb, hasStrings]
+        }
+    }
+
+    /// `public.html` as UIKit hands it back: a string, or data in UTF-8.
+    /// Reading the value asks "Allow Paste" outside the user's own Paste,
+    /// as [`files`] does.
+    pub(crate) fn html() -> Option<String> {
+        unsafe {
+            let pb = general();
+            if pb.is_null() {
+                return None;
+            }
+            let ty = NSString::from_str(super::HTML_UTI);
+            let v: *mut AnyObject = msg_send![pb, valueForPasteboardType: &*ty];
+            if v.is_null() {
+                return None;
+            }
+            let is_string: bool = msg_send![v, isKindOfClass: class!(NSString)];
+            if is_string {
+                return super::nsstring_to_string(v);
+            }
+            let is_data: bool = msg_send![v, isKindOfClass: class!(NSData)];
+            if !is_data {
+                return None;
+            }
+            String::from_utf8(bytes_of(v)?).ok()
         }
     }
 

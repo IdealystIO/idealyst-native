@@ -35,7 +35,7 @@ Failures surface as `ClipboardError`:
 
 ### Pasted images and files
 
-Three synchronous functions, for a text field's paste hook (it reads them
+Four synchronous functions, for a text field's paste hook (it reads them
 before its text lands):
 
 - `files() -> Vec<DroppedFile>` — the clipboard's images and files, as the
@@ -46,6 +46,12 @@ before its text lands):
 - `has_files() -> bool` / `has_text() -> bool` — what the clipboard holds,
   without reading it (no "Allow Paste" prompt on iOS). A field offers its
   Paste command for an image-only clipboard by `has_files`.
+- `html() -> Option<String>` — the clipboard's HTML (`public.html`), for a
+  rich-text field's paste: macOS `NSPasteboard` `stringForType:`, iOS
+  `UIPasteboard` as a string or UTF-8 data (a read outside the user's own
+  Paste asks "Allow Paste"). `None` on web and Android, whose fields read a
+  paste's HTML from the paste event, and on Linux, Windows and other
+  targets. The `rich-text` editor reads it on macOS and iOS.
 
 | Target | `files()` |
 | --- | --- |
@@ -123,7 +129,7 @@ concern, not a build-time manifest entry.
 ## Scope
 
 Writes are plain text only, and `text()` reads plain text. Reading pasted
-images and files is `files()` (macOS and iOS). Writing images, rich text,
+images and files is `files()`, and pasted HTML `html()` (macOS and iOS). Writing images, rich text,
 and multiple simultaneous representations are left to a later,
 higher-level SDK rather than baked in here.
 
@@ -137,7 +143,7 @@ compiles for that target but isn't confirmed on real hardware yet (see the
 verification note above). Tick each item as you exercise it.
 
 **Automated**
-- [x] `cargo test -p clipboard` — portable logic (error `Display`), the macOS pasted-file flavour order, and on macOS the real `NSPasteboard` reads and TIFF→PNG
+- [x] `cargo test -p clipboard` — portable logic (error `Display`), the macOS pasted-file flavour order, and on macOS the real `NSPasteboard` reads, TIFF→PNG and `html()` on a private pasteboard
 - [x] iOS `files()` — `backend-ios-mobile`'s `text_input_paste` simulator test (a pasted PNG reaches `on_paste`, `has_text` sees the caption)
 - [ ] `cargo build -p clipboard --features catalog` — recipes/docs compile
 - [ ] `cargo build -p clipboard --target wasm32-unknown-unknown` — web target
