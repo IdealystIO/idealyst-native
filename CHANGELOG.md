@@ -1847,6 +1847,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Disabled menu rows, and grouped action menus** (`idea-ui` minor, `idea-ui-layout` minor;
+  #2880). `MenuItem` gains `disabled: Reactive<bool>`: the row dims, doesn't light under hover,
+  focus or a dragged press, isn't picked by a press, drag-release or the keyboard, and reads as
+  disabled to assistive tech. An `ActionMenu`, a `PageHeader`'s ⋮ and the phone's action sheet
+  now draw a `disabled` or `busy` `Action` as a disabled row (only its press was guarded before),
+  with a spinner at the end of a busy one, named by idea-ui's `loading` label. `Action::separator()`
+  and `Action::section(label, items)` group a menu's verbs into rules and headed sections; where
+  verbs are buttons (a wide header's actions, an `ActionBar`) a separator is skipped and a
+  section's verbs stand in its place.
+
 - **Desktop shells on the `idealyst` facade: `cargo run` without the CLI** (`idealyst` minor,
   `idealyst-macros` patch, `backend-apple-core` minor; #2865 slice 1). `idealyst::boot` gains
   `appkit`, `winit`, `gtk` and `win32`, selected by the facade's new `appkit` / `gpu` (macOS),
@@ -5025,6 +5035,29 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   nested expressions stay rust-analyzer's.
 
 ### Fixed
+
+- **A toolbar's `start` keeps only what its content needs** (`idea-ui-layout` patch; #2873). The
+  start seat reserved a fixed 200 px, so a short start (a list's count) pushed the controls at the
+  right onto a line of their own on a phone. The line now breaks on start's own minimum;
+  `ToolbarTabs` keeps `TOOLBAR_START_MIN` as its minimum, so tabs still get one pill and "N more".
+
+- **A word wider than its line breaks on the web, as on native** (`css` minor, `backend-web`
+  patch, `backend-ssr` patch; #2872). A path or id with no space ran past its column (a
+  `LabelValue` in a narrow panel) and a clipping ancestor cut it off. The new base reset
+  `css::TEXT_WRAP_RESET` (`overflow-wrap: break-word` on `html`) breaks it the way UIKit, AppKit,
+  Android and Pango already do; it never changes a text's min-content width, and an author's own
+  `overflow-wrap` wins.
+
+- **The Robot's `click` on a text field focuses it** (`runtime-vocabulary` patch; #2868). A
+  `text_input` or `text_area` registered no press, so `click` bubbled to whatever ancestor took
+  one: a dialog's surface (the field never got it), or nothing in a drawer, where it failed with
+  "action 'click' not available on this element". A click now focuses the field, as a tap does
+  (an `Autocomplete` opens its list), and a disabled field refuses it.
+
+- **The web and SSR code block scrolls a long line sideways** (`codeblock` patch; #2869). The
+  portable handler built a bare `<pre>`, so a frame that clips cut a long line off on the web while
+  every native handler scrolls it. The `<pre>` carries an inline `overflow-x: auto`; author
+  padding stays inside the scroll region.
 
 - **`--premint` works for an app that takes the framework from the registry** (`premint-dump`
   1.0.0, `build-web` patch, `build-ios` minor, CLI patch; #2864). `premint-dump` was unpublished,
