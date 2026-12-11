@@ -1252,6 +1252,17 @@ impl caps::ScrollOps for WgpuBackend {
         });
         crate::scroll_end::observe(self, node, horizontal, threshold, on_end);
     }
+
+    fn node_scroll(&self, node: &Self::Node) -> (f32, f32) {
+        match &node.borrow().kind {
+            crate::node::NodeKind::ScrollView { offset_x, offset_y, .. } => (*offset_x, *offset_y),
+            _ => (0.0, 0.0),
+        }
+    }
+
+    fn make_scroll_view_handle(&self, node: &Self::Node) -> primitives::scroll_view::ScrollViewHandle {
+        primitives::scroll_view::ScrollViewHandle::new(Rc::new(node.clone()), &crate::handles::WGPU_SCROLL_VIEW_OPS)
+    }
 }
 
 impl caps::SafeAreaOps for WgpuBackend {

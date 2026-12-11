@@ -246,3 +246,37 @@ impl runtime_shared::primitives::text_area::TextAreaOps for WgpuTextFieldOps {
         backend.field_caret_rect(n)
     }
 }
+
+/// A plain `scroll_view`'s imperative handle (`scroll_ref.scroll_to`, the
+/// Robot's `set_scroll`). The offset is clamped to the scroller's range as
+/// a wheel's is, on the axes it scrolls; `on_scroll` hears the move.
+pub(crate) struct WgpuScrollViewOps;
+
+pub(crate) static WGPU_SCROLL_VIEW_OPS: WgpuScrollViewOps = WgpuScrollViewOps;
+
+impl runtime_shared::primitives::scroll_view::ScrollViewOps for WgpuScrollViewOps {
+    fn scroll_to(&self, node: &dyn Any, x: f32, y: f32) {
+        let Some(n) = node.downcast_ref::<WgpuNode>() else { return };
+        let Some(rc) = crate::backend_impl::global_self().and_then(|w| w.upgrade()) else { return };
+        let (max_x, max_y) = {
+            let Ok(backend) = rc.try_borrow() else { return };
+            let frame = backend.layout.frame_of(n.borrow().layout);
+            let extent = crate::host::scrollview_content_extent(&backend, n);
+            ((extent.0 - frame.width).max(0.0), (extent.1 - frame.height).max(0.0))
+        };
+        {
+            let mut data = n.borrow_mut();
+            let crate::node::NodeKind::ScrollView { axis, offset_x, offset_y, .. } = &mut data.kind else { return };
+            use runtime_shared::ScrollAxis;
+            if matches!(axis, ScrollAxis::Horizontal | ScrollAxis::Both) {
+                *offset_x = x.clamp(0.0, max_x);
+            }
+            if matches!(axis, ScrollAxis::Vertical | ScrollAxis::Both) {
+                *offset_y = y.clamp(0.0, max_y);
+            }
+        }
+        // Reported with the backend released: `on_scroll` is author code.
+        crate::node::fire_on_scroll(n);
+        crate::scheduler::request_redraw();
+    }
+}

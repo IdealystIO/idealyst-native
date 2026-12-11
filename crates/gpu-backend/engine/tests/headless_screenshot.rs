@@ -1424,3 +1424,62 @@ fn regression_gpu_reactive_region_root_laid_out_at_zero_size() {
     let center = center_pixel(&rgba, w, h);
     assert!(center[0] > 200 && center[1] > 200, "the region's white page fills the window, got {center:?}");
 }
+
+// ---------------------------------------------------------------------------
+// A scroll view's handle
+// ---------------------------------------------------------------------------
+
+/// Bug: the engine had no scroll-view handle, so `scroll_ref.scroll_to`
+/// and the Robot's `set_scroll` did nothing on a plain `scroll_view`. The
+/// handle moves the content, clamped to the scroller's range, and
+/// `on_scroll` hears the move.
+#[test]
+fn regression_gpu_scroll_view_handle_was_a_no_op() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    let (w, h) = (200u32, 100u32);
+    let Some(mut shot) = try_screenshotter(w, h) else {
+        return;
+    };
+    let handle: Rc<RefCell<Option<runtime_shared::ScrollViewHandle>>> = Rc::default();
+    let heard: Rc<RefCell<Vec<(f32, f32)>>> = Rc::default();
+    let (fill, seen) = (handle.clone(), heard.clone());
+    let _app = render_wgpu::newcore::start(shot.backend(), |_| {}, move || {
+        let block = |hex: &'static str| {
+            runtime_vocabulary::view()
+                .style(StyleRules {
+                    height: Some(Tokenized::Literal(Length::Px(100.0))),
+                    background: Some(Tokenized::Literal(Color(hex.to_string()))),
+                    ..Default::default()
+                })
+                .build()
+        };
+        let (fill, seen) = (fill.clone(), seen.clone());
+        runtime_vocabulary::builders::scroll_view()
+            .style(StyleRules {
+                width: Some(Tokenized::Literal(Length::Percent(100.0))),
+                height: Some(Tokenized::Literal(Length::Percent(100.0))),
+                ..Default::default()
+            })
+            .on_scroll(move |x, y| seen.borrow_mut().push((x, y)))
+            .on_handle(move |hd| *fill.borrow_mut() = Some(hd))
+            .child(block("#ff0000"))
+            .child(block("#0000ff"))
+            .build()
+    });
+    assert!(is_red(center_pixel(&shot.capture_rgba(), w, h)), "the red block shows first");
+    let handle = handle.borrow().clone().expect("the handle is filled at mount");
+    handle.scroll_to(0.0, 100.0);
+    let center = center_pixel(&shot.capture_rgba(), w, h);
+    assert!(center[2] > 200 && center[0] < 40, "scrolled to the blue block, got {center:?}");
+    assert_eq!(heard.borrow().last(), Some(&(0.0, 100.0)), "on_scroll hears the move");
+    {
+        use runtime_vocabulary::caps::ScrollOps;
+        let backend = shot.backend();
+        let b = backend.borrow();
+        let root = b.root().expect("mounted");
+        assert_eq!(b.node_scroll(&root), (0.0, 100.0), "node_scroll reads the offset back (the Robot's scroll state)");
+    }
+    handle.scroll_to(0.0, 5000.0);
+    assert_eq!(heard.borrow().last(), Some(&(0.0, 100.0)), "the offset clamps to the scroller's range");
+}
