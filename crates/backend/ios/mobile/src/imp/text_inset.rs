@@ -408,15 +408,24 @@ impl IdealystLabel {
 
     /// Record the runs a styled label shows, so a point can be mapped to
     /// its link run. Called on every realization of the runs.
+    /// A selectable text ([`IdealystSelectableText`]) keeps them the same way.
     pub(crate) fn set_link_runs(label: &UIView, runs: &[runtime_shared::TextRun]) {
         if let Some(this) = Self::ours(label) {
             this.ivars().links.borrow_mut().runs = runs.to_vec();
+        } else if let Some(text) = IdealystSelectableText::ours(label) {
+            text.ivars().links.borrow_mut().runs = runs.to_vec();
         }
     }
 
     /// `TextOps::set_text_link_handler`: from now on the label takes
     /// touches over its link runs and calls `handler` with a run's target.
+    /// A selectable text takes a tap on a link instead
+    /// ([`IdealystSelectableText::set_link_handler`]).
     pub(crate) fn set_link_handler(label: &UIView, handler: Rc<dyn Fn(&str)>) {
+        if let Some(text) = IdealystSelectableText::ours(label) {
+            text.set_link_handler(handler);
+            return;
+        }
         if let Some(this) = Self::ours(label) {
             this.ivars().links.borrow_mut().handler = Some(handler);
             // A `UILabel` ignores touches by default; `pointInside:` keeps
@@ -1118,7 +1127,21 @@ pub(crate) struct SelectableTextIvars {
     /// The author's padding (`setTextInsets:`). The container inset is
     /// this plus the vertical centring offset, see `layoutSubviews`.
     insets: Cell<TextInsets>,
+    /// The text's link runs and what activates them (`pressed` is unused:
+    /// the tap recognizer tracks the touch).
+    links: RefCell<LabelLinks>,
+    /// The link tap recognizer's delegate, once a handler is set. A
+    /// recognizer holds its delegate weakly, so the view keeps it.
+    link_tap_delegate: RefCell<Option<Retained<LinkTapDelegate>>>,
+    /// When the touch the link tap recognizer took began
+    /// (`UITouch.timestamp`, seconds of system uptime).
+    link_touch_began: Cell<f64>,
 }
+
+/// UIKit's long-press duration (`UILongPressGestureRecognizer`'s default
+/// `minimumPressDuration`): a touch on a link held this long is a press
+/// that selects, not a tap that opens.
+const LONG_PRESS_SECONDS: f64 = 0.5;
 
 declare_class!(
     /// A selectable `text` (`text(selectable = true)`): a `UITextView`, the
@@ -1158,8 +1181,142 @@ declare_class!(
             let _: () = unsafe { msg_send![super(self), layoutSubviews] };
             self.recentre();
         }
+
+        /// The link tap recognizer's action: a tap that ended on a link
+        /// opens it, unless it was held long enough to be a press.
+        #[method(idealystLinkTap:)]
+        fn link_tap(&self, recognizer: *mut NSObject) {
+            // `UIGestureRecognizerStateEnded`.
+            let state: isize = unsafe { msg_send![recognizer, state] };
+            let point: CGPoint = unsafe { msg_send![recognizer, locationInView: self] };
+            let now: f64 = unsafe {
+                let info: Retained<NSObject> = msg_send_id![objc2::class!(NSProcessInfo), processInfo];
+                msg_send![&info, systemUptime]
+            };
+            let held = now - self.ivars().link_touch_began.get();
+            if state == 3 && held < LONG_PRESS_SECONDS {
+                self.open_link_at(point);
+            }
+        }
+
+        /// Open the link run under `point` (view coordinates); `false` when
+        /// there is none or no handler. The tap's action, and a test's
+        /// entry point, since a test binary can't synthesize a touch.
+        #[method(idealystActivateLinkAt:)]
+        fn activate_link_at(&self, point: CGPoint) -> bool {
+            self.open_link_at(point)
+        }
     }
 );
+
+declare_class!(
+    /// The delegate of a selectable text's link tap recognizer. It lets the
+    /// recognizer take only a touch that begins on a link run, and lets it
+    /// recognize alongside the text view's own gestures, so UIKit's
+    /// selection (long press, handles, the edit menu) is untouched.
+    pub(crate) struct LinkTapDelegate;
+
+    unsafe impl ClassType for LinkTapDelegate {
+        type Super = NSObject;
+        type Mutability = mutability::MainThreadOnly;
+        const NAME: &'static str = "IdealystLinkTapDelegate";
+    }
+
+    impl DeclaredClass for LinkTapDelegate {}
+
+    unsafe impl LinkTapDelegate {
+        #[method(gestureRecognizer:shouldReceiveTouch:)]
+        fn should_receive_touch(&self, recognizer: *mut NSObject, touch: *mut NSObject) -> bool {
+            let view: *mut UIView = unsafe { msg_send![recognizer, view] };
+            // SAFETY: a live recognizer's view, alive for this call.
+            let text = (!view.is_null()).then(|| unsafe { &*view }).and_then(IdealystSelectableText::ours);
+            match text {
+                Some(text) => {
+                    let point: CGPoint = unsafe { msg_send![touch, locationInView: text] };
+                    let began: f64 = unsafe { msg_send![touch, timestamp] };
+                    text.ivars().link_touch_began.set(began);
+                    text.link_at(point).is_some()
+                }
+                None => false,
+            }
+        }
+
+        #[method(gestureRecognizer:shouldRecognizeSimultaneouslyWithGestureRecognizer:)]
+        fn recognize_simultaneously(&self, _recognizer: *mut NSObject, _other: *mut NSObject) -> bool {
+            true
+        }
+    }
+);
+
+impl IdealystSelectableText {
+    /// `view` as an `IdealystSelectableText`, when it is one.
+    fn ours(view: &UIView) -> Option<&Self> {
+        let ours: bool = unsafe { msg_send![view, isKindOfClass: Self::class()] };
+        // SAFETY: checked above.
+        ours.then(|| unsafe { &*(view as *const UIView as *const Self) })
+    }
+
+    /// `TextOps::set_text_link_handler` on a selectable text: a tap on a
+    /// link run opens it through `handler`, from a tap recognizer added
+    /// beside UIKit's selection gestures (see [`LinkTapDelegate`]). A
+    /// touch override can't do it: the text view's own recognizers cancel
+    /// the touches a tap would end with.
+    fn set_link_handler(&self, handler: Rc<dyn Fn(&str)>) {
+        self.ivars().links.borrow_mut().handler = Some(handler);
+        if self.ivars().link_tap_delegate.borrow().is_some() {
+            return;
+        }
+        let mtm = MainThreadMarker::from(self);
+        let delegate: Retained<LinkTapDelegate> =
+            unsafe { msg_send_id![super(mtm.alloc::<LinkTapDelegate>().set_ivars(())), init] };
+        unsafe {
+            let recognizer: Retained<NSObject> = msg_send_id![
+                msg_send_id![objc2::class!(UITapGestureRecognizer), alloc],
+                initWithTarget: self,
+                action: objc2::sel!(idealystLinkTap:)
+            ];
+            let _: () = msg_send![&recognizer, setDelegate: &*delegate];
+            // The text view keeps its touches: selection sees all of them.
+            let _: () = msg_send![&recognizer, setCancelsTouchesInView: false];
+            let _: () = msg_send![self, addGestureRecognizer: &*recognizer];
+        }
+        *self.ivars().link_tap_delegate.borrow_mut() = Some(delegate);
+    }
+
+    /// Open the link run under `point` through the handler; `false` when
+    /// there is none.
+    fn open_link_at(&self, point: CGPoint) -> bool {
+        let handler = self.ivars().links.borrow().handler.clone();
+        match (handler, self.link_at(point)) {
+            (Some(handler), Some(target)) => {
+                handler(&target);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The link target of the run under `point` (view coordinates): the
+    /// text laid out as the view draws it, inside its container inset.
+    fn link_at(&self, point: CGPoint) -> Option<String> {
+        let links = self.ivars().links.borrow();
+        if !runtime_shared::styled_text::has_links(&links.runs) {
+            return None;
+        }
+        let text: Option<Retained<NSAttributedString>> = unsafe { msg_send_id![self, attributedText] };
+        let text = text?;
+        let bounds: CGRect = unsafe { msg_send![self, bounds] };
+        let inset: TextInsets = unsafe { msg_send![self, textContainerInset] };
+        let width = (bounds.size.width - inset.left - inset.right).max(0.0);
+        let lines: usize = unsafe {
+            let container: *mut NSObject = msg_send![self, textContainer];
+            if container.is_null() { 0 } else { msg_send![container, maximumNumberOfLines] }
+        };
+        let layout = backend_apple_core::text_links::TextLayout::new(&text, width, 0.0, lines)?;
+        let index = layout.char_at(CGPoint { x: point.x - inset.left, y: point.y - inset.top })?;
+        runtime_shared::styled_text::link_at_utf16(&links.runs, index).map(str::to_string)
+    }
+}
 
 impl IdealystSelectableText {
     /// The author's padding.
@@ -1199,7 +1356,12 @@ impl IdealystSelectableText {
 impl IdealystSelectableText {
     /// A new selectable text, typed as the `UITextView` the backend speaks.
     pub(crate) fn new(mtm: MainThreadMarker) -> Retained<UITextView> {
-        let this = mtm.alloc::<Self>().set_ivars(SelectableTextIvars { insets: Cell::new(TextInsets::default()) });
+        let this = mtm.alloc::<Self>().set_ivars(SelectableTextIvars {
+            insets: Cell::new(TextInsets::default()),
+            links: RefCell::new(LabelLinks::default()),
+            link_tap_delegate: RefCell::new(None),
+            link_touch_began: Cell::new(0.0),
+        });
         let this: Retained<Self> = unsafe { msg_send_id![super(this), init] };
         let view: Retained<UITextView> = Retained::into_super(this);
         unsafe {

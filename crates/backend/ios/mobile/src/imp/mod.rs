@@ -2054,7 +2054,9 @@ impl IosBackend {
 
     /// `TextOps::set_text_link_handler`: the label takes touches over its
     /// link runs from now on (`IdealystLabel`'s `pointInside:`, touch
-    /// tracking and link accessibility elements).
+    /// tracking and link accessibility elements); a selectable text takes
+    /// a tap on a link from a recognizer beside its selection gestures
+    /// (`IdealystSelectableText::set_link_handler`).
     pub(crate) fn set_text_link_handler_impl(&mut self, node: &IosNode, on_activate: Rc<dyn Fn(&str)>) {
         if let Some(label) = node.as_display_text() {
             text_inset::IdealystLabel::set_link_handler(label, on_activate);

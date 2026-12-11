@@ -18,7 +18,14 @@
 //!   fraction of a point, so a later line can sit a pixel lower (single
 //!   lines and most styles come out identical; the count is printed);
 //! - the selectable one is selectable and not editable, and once a range
-//!   is selected UIKit offers Copy; the label offers nothing.
+//!   is selected UIKit offers Copy; the label offers nothing;
+//! - REGRESSION (#2900): a selectable styled text's link opens. Its links
+//!   were inert: only a label hit-tested its link runs. It now has a tap
+//!   recognizer beside UIKit's selection gestures, which takes a touch only
+//!   on a link run and recognizes alongside them. The test checks that
+//!   recognizer is installed and allowed to run with the others, and opens
+//!   the link through its action's hit-test at a point over the link (and
+//!   not at a point beside it).
 //!
 //! A real long-press can't be synthesized from a test binary (no XCUITest
 //! here), so the selection is set programmatically: the gesture itself is
@@ -226,6 +233,8 @@ mod imp {
             }
             pairs.push((case.name, pair.remove(0), pair.remove(0)));
         }
+        let (link_text, opened) = make_link_text(&mut backend);
+        backend.insert(&mut root, link_text.clone());
         backend.finish(root);
         backend.run_layout();
         backend.run_layout();
@@ -289,7 +298,88 @@ mod imp {
         let shown: Retained<objc2_foundation::NSString> = unsafe { msg_send_id![view, text] };
         assert_eq!(shown.to_string(), "Updated text", "update_text reaches the text view");
 
+        check_links(&link_text, &opened);
+
         assert_eq!(failures, 0, "{failures} case(s) differ between the label and the selectable text");
         println!("selectable_text: ok");
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct EdgeInsets {
+        top: f64,
+        left: f64,
+        bottom: f64,
+        right: f64,
+    }
+    unsafe impl Encode for EdgeInsets {
+        const ENCODING: Encoding =
+            Encoding::Struct("UIEdgeInsets", &[f64::ENCODING, f64::ENCODING, f64::ENCODING, f64::ENCODING]);
+    }
+
+    /// A selectable styled text with one link run, and the targets its link
+    /// handler was called with.
+    fn make_link_text(backend: &mut IosBackend) -> (IosNode, Rc<std::cell::RefCell<Vec<String>>>) {
+        let a11y = AccessibilityProps::default();
+        let runs = vec![
+            TextRun::plain("Read the "),
+            TextRun::plain("docs").with_link("https://example.com/docs"),
+            TextRun::plain(" for more."),
+        ];
+        let text = backend.create_selectable_styled_text(&runs, &a11y);
+        backend.apply_style(&text, &rules(|r| r.font_size = Some(Length::Px(17.0).into())));
+        let opened: Rc<std::cell::RefCell<Vec<String>>> = Rc::default();
+        {
+            let opened = opened.clone();
+            backend.set_text_link_handler(&text, Rc::new(move |t: &str| opened.borrow_mut().push(t.to_string())));
+        }
+        (text, opened)
+    }
+
+    fn check_links(text: &IosNode, opened: &Rc<std::cell::RefCell<Vec<String>>>) {
+        let view = text.as_view();
+        // The recognizer is there, takes part alongside UIKit's, and the
+        // view is still selectable.
+        let recognizers: Retained<objc2_foundation::NSArray<AnyObject>> =
+            unsafe { msg_send_id![view, gestureRecognizers] };
+        let tap_class = objc2::class!(UITapGestureRecognizer);
+        let delegate_class = objc2::runtime::AnyClass::get("IdealystLinkTapDelegate").expect("the link tap delegate class");
+        let ours = recognizers.iter().find(|r| {
+            let delegate: *mut AnyObject = unsafe { msg_send![*r, delegate] };
+            let is_tap: bool = unsafe { msg_send![*r, isKindOfClass: tap_class] };
+            is_tap && !delegate.is_null() && unsafe { msg_send![delegate, isKindOfClass: delegate_class] }
+        });
+        let ours = ours.expect("a link tap recognizer on the selectable text");
+        let delegate: *mut AnyObject = unsafe { msg_send![ours, delegate] };
+        let other = &recognizers[0];
+        let together: bool = unsafe {
+            msg_send![delegate, gestureRecognizer: ours, shouldRecognizeSimultaneouslyWithGestureRecognizer: other]
+        };
+        assert!(together, "the link tap recognizes alongside the text view's selection gestures");
+        let cancels: bool = unsafe { msg_send![ours, cancelsTouchesInView] };
+        assert!(!cancels, "the text view keeps every touch");
+        let is_selectable: bool = unsafe { msg_send![view, isSelectable] };
+        assert!(is_selectable, "still selectable");
+
+        // "Read the " is 9 characters: a point in the middle of "docs" on
+        // the first line is over the link, one at the line's start is not.
+        let inset: EdgeInsets = unsafe { msg_send![view, textContainerInset] };
+        let manager: *mut AnyObject = unsafe { msg_send![view, layoutManager] };
+        let container: *mut AnyObject = unsafe { msg_send![view, textContainer] };
+        let glyphs = NSRange { location: 10, length: 1 };
+        let rect: CGRect =
+            unsafe { msg_send![manager, boundingRectForGlyphRange: glyphs, inTextContainer: container] };
+        let over = CGPoint {
+            x: rect.origin.x + inset.left + rect.size.width / 2.0,
+            y: rect.origin.y + inset.top + rect.size.height / 2.0,
+        };
+        let beside = CGPoint { x: inset.left + 2.0, y: over.y };
+        let hit: bool = unsafe { msg_send![view, idealystActivateLinkAt: over] };
+        assert!(hit, "a tap over the link opens it");
+        assert_eq!(*opened.borrow(), ["https://example.com/docs"]);
+        let miss: bool = unsafe { msg_send![view, idealystActivateLinkAt: beside] };
+        assert!(!miss, "a tap beside the link opens nothing");
+        assert_eq!(opened.borrow().len(), 1);
+        println!("[selectable_text] PASS link opens on tap, selection kept");
     }
 }

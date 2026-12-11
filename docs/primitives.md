@@ -421,7 +421,8 @@ styled_text(vec![
 ```
 
 On web only a plain primary click goes to the handler; a modified or
-middle click is left to the browser. A host without styled text
+middle click is left to the browser. In a `selectable` text a tap (or
+click) on a link opens it and a long press still selects, on every host. A host without styled text
 (Windows) renders a link as its plain words, and it can't be opened.
 
 For an EDITABLE surface with the same per-range styling, see

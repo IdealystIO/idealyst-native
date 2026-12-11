@@ -72,7 +72,7 @@ import kotlin.math.ceil
  * is the hand over a link, and the rest of the label lets touches through
  * to what is beneath it, as before.
  */
-class RustLabel(context: Context) : View(context) {
+class RustLabel(context: Context) : View(context), LinkActivator {
     /** The paint every line is drawn with; spans layer over it. */
     val paint: TextPaint
     private var text: CharSequence = ""
@@ -453,12 +453,12 @@ class RustLabel(context: Context) : View(context) {
 
     // --- Links -------------------------------------------------------------
 
-    fun setLinkListener(listener: RustLinkListener) {
+    override fun setLinkListener(listener: RustLinkListener) {
         linkListener = listener
     }
 
     /** Activate the link run with [target] (a tap, or TalkBack's links menu). */
-    fun activateLink(target: String) {
+    override fun activateLink(target: String) {
         linkListener?.activate(target)
     }
 

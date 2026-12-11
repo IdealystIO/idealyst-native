@@ -472,13 +472,21 @@ pub(crate) fn update_text(node: &GlobalRef, content: &str) {
     });
 }
 
-/// `TextOps::set_text_link_handler`: give a label a `RustLinkListener`
+/// `TextOps::set_text_link_handler`: give a text a `RustLinkListener`
 /// holding `on_activate`, so a tap on a link run (or TalkBack's links menu)
-/// reaches it. A selectable text is a stock `TextView`, which has no link
-/// hit-testing of ours: its links show their style and stay inert.
+/// reaches it. Both text views take one (`LinkActivator`): a label, and a
+/// selectable text's `RustSelectableText`, whose tap opens a link while a
+/// long press still selects.
 pub(crate) fn set_link_handler(view: &GlobalRef, on_activate: std::rc::Rc<dyn Fn(&str)>) {
     with_env(|env| {
-        if !super::super::is_label(env, &view.as_obj()) {
+        let activator = env
+            .find_class("io/idealyst/runtime/LinkActivator")
+            .and_then(|cls| env.is_instance_of(view.as_obj(), &cls))
+            .unwrap_or(false);
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_clear();
+        }
+        if !activator {
             return;
         }
         // Leaked, as the other listener holders are (see `callbacks`): the

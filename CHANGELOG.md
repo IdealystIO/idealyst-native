@@ -11,6 +11,14 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **A link in a selectable styled text opens on iOS and Android** (`backend-ios-mobile`,
+  `backend-android-mobile` minor; #2900). A `selectable` styled text kept its links inert on both:
+  only a label hit-tested its link runs. iOS adds a tap recognizer beside the `UITextView`'s
+  selection gestures that takes only a touch starting on a link; Android's selectable text is now a
+  `RustSelectableText` (a `TextView`) that watches the touch after `TextView` has it. On both, a
+  tap on a link opens it through `on_link`, and a long press still selects. TalkBack's links menu
+  reaches a selectable text's links too.
+
 - **Breaking: markdown tables render as tables** (`markdown` major; #2905). The parser ignored
   GFM tables, so every cell's text ran together into one paragraph on every host
   ("KindOpened byExampleaskThe agent calls…"), joined to the text after the table. A table is now

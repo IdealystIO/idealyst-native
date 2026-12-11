@@ -32,7 +32,8 @@ object RustViewFactory {
 
     /**
      * A selectable `text` (`text(selectable = true)`): Android's own
-     * selectable text, a `TextView` with `setTextIsSelectable(true)` —
+     * selectable text, a `TextView` ([RustSelectableText], whose link runs
+     * open on a tap) with `setTextIsSelectable(true)` —
      * long-press, handles, the copy menu — which a self-drawing
      * [RustLabel] cannot offer. Set up to render as a label does: no font
      * padding, line spacing 1.0, no minimum height, drawn from the top at
@@ -41,7 +42,7 @@ object RustViewFactory {
      */
     @JvmStatic
     fun selectableText(context: Context, content: String): TextView {
-        val v = TextView(context)
+        val v = RustSelectableText(context)
         v.includeFontPadding = false
         v.setLineSpacing(0f, 1f)
         v.minHeight = 0

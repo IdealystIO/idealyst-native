@@ -92,6 +92,9 @@ mod layout_subs;
 /// host. The JNI-driven insert path that consumes it lives in `imp`.
 mod layout_policy;
 
+#[cfg(test)]
+mod selectable_link_source_tests;
+
 /// Pure animate-vs-snap decision + interpolator mapping for static
 /// `transform:` changes with `transitions { transform: … }` (the
 /// AppShell drawer slide). Un-gated like `sticky_compute` so the
