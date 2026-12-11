@@ -9,15 +9,17 @@
 //!
 //! Robot handles: the boxes are `test_id = "reply"` and `"reply_send_key"`;
 //! `sent` shows how many messages went and the last one, `draft` the
-//! first box's text with line breaks shown as `⏎`. `raw` is a bare
+//! first box's text with line breaks shown as `⏎`, and `preview` the same
+//! text as one truncated line (`lines = Some(1)`), as a chat list shows a
+//! last message. `raw` is a bare
 //! `text_area` whose last `on_key_down` event `keylog` shows (key,
 //! modifiers, `composing`, `source`), to see what a platform reports.
 
 use std::rc::Rc;
 
-use idea_ui::{install_idea_theme, light_theme, Textarea};
+use idea_ui::{install_idea_theme, light_theme, Textarea, Typography};
 use runtime_core::primitives::key::{KeyEvent, KeyOutcome};
-use runtime_core::{handle, signal, stylesheet, text_area, ui, Color, Element, ReturnKey, Signal};
+use runtime_core::{handle, rx, signal, stylesheet, text_area, ui, Color, Element, ReturnKey, Signal};
 
 stylesheet! {
     pub Root<()> {
@@ -98,6 +100,10 @@ pub fn app() -> Element {
             raw_area
             text(test_id = "keylog") { move || format!("key: {}", keylog.get()) }
             text(test_id = "draft") { move || format!("draft: {}", draft.get().replace('\n', "⏎")) }
+            Typography(
+                content = rx!(format!("preview: {}", draft.get().replace('\n', " "))),
+                lines = Some(1),
+            )
         }
     }
 }
