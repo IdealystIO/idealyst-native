@@ -5153,6 +5153,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A GPU text area wraps long lines** (`render-wgpu` patch; #2925). A long line in a text area ran
+  off its right edge on the GPU host. It now wraps at the field's width unless the area is
+  `wrap(false)`, the area grows a row per wrapped line up to `max_rows`, and the caret, selection
+  and arrow keys follow the wrapped lines.
+
+- **`max_lines` truncates on the GPU host** (`render-wgpu` patch, `render-text` minor; #2926). A
+  text with `max_lines` wrapped onto as many lines as it needed. It now shows at most that many,
+  the last one cut to end in "…", and measures only those lines. `render-text`'s `Buffer` gains
+  `set_max_lines` / `max_lines`.
+
 - **A fling keeps going through a measured list on the web** (`backend-web` patch; #2897). A
   `flat_list` keeps the reader's place as rows scrolling in are measured, and it did that by
   writing `scrollTop`, which stops a fling on iOS Safari (and Chrome on Android): a flick toward
