@@ -10816,7 +10816,7 @@ dependencies = [
 
 [[package]]
 name = "render-wgpu"
-version = "17.1.1"
+version = "17.1.2"
 dependencies = [
  "backend-image-source",
  "bytemuck",

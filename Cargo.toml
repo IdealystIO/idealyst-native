@@ -636,7 +636,7 @@ host-gtk = { path = "crates/host/gtk", version = "13.0.0", registry = "idealyst"
 welcome = { path = "examples/welcome" }
 idea-ui-docs = { path = "websites/idea-ui-docs", default-features = false, version = "34.0.0", registry = "idealyst" }
 render-api = { path = "crates/gpu-backend/api", version = "11.0.0", registry = "idealyst" }
-render-wgpu = { path = "crates/gpu-backend/engine", version = "17.1.1", registry = "idealyst" }
+render-wgpu = { path = "crates/gpu-backend/engine", version = "17.1.2", registry = "idealyst" }
 render-text = { path = "crates/gpu-backend/text", version = "0.4.0", registry = "idealyst" }
 ios-sim = { path = "crates/gpu-backend/painter/ios-sim" }
 android-sim = { path = "crates/gpu-backend/painter/android-sim" }
