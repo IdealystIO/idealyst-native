@@ -6,16 +6,31 @@ use std::rc::Rc;
 use icons_lucide::{COPY, PENCIL, TRASH};
 use idea_ui::{variant, AnchorTarget, Button, Field, Stack, StackAlign, StackAxis, StackGap, Typography};
 use idea_ui_layout::{
-    dialog_block, Action, ActionMenu, ActionMenuSurface, AdaptivePopover, Dialog, DialogFooter, DialogPhone, DrillCx, DrillSheet,
-    FieldGrid, Page, PageHeader, Section, Sheet, SheetActionRow, SheetCheckRow, SheetHeading, SheetPickRow,
-    SheetPushRow,
+    dialog_block, Action, ActionMenu, ActionMenuSurface, AdaptivePopover, Dialog, DialogFooter, DialogHeight, DialogPhone,
+    DrillCx, DrillSheet, FieldGrid, Page, PageHeader, Section, Sheet, SheetActionRow, SheetCheckRow, SheetHeading,
+    SheetPickRow, SheetPushRow, SplitMode, SplitView,
 };
-use runtime_core::{component, rx, signal, ui, Element, PressableHandle, Ref, Signal};
+use runtime_core::{component, rx, signal, stylesheet, ui, Element, Length, PressableHandle, Ref, Signal};
 
 use super::noop;
 use crate::Shell;
 
 const GROUPINGS: [&str; 3] = ["Heading", "Shift", "Crew"];
+
+/// A session's verbs in groups: one unavailable now, one in flight, and
+/// the two that end things in a section of their own.
+fn session_actions() -> Vec<Action> {
+    vec![
+        Action::new("Rename", noop()).icon(PENCIL),
+        Action::new("Copy transcript", noop()).icon(COPY).busy(true),
+        Action::section("Session", vec![
+            Action::new("Stop its turn", noop()).disabled(true),
+            Action::new("End session", noop()).icon(TRASH),
+        ]),
+    ]
+}
+
+const SETTINGS: [&str; 3] = ["General", "Appearance", "Notifications"];
 
 fn row_actions() -> Vec<Action> {
     vec![
@@ -111,6 +126,12 @@ pub(crate) fn OverlaysScreen(#[prop(static)] shell: Shell) -> Element {
     let report_cancel = close_report.clone();
     let report_save = close_report.clone();
 
+    // A dialog of panes: categories beside the open one.
+    let settings_open = signal(false);
+    let category = signal(0_usize);
+    let open_settings: Rc<dyn Fn()> = Rc::new(move || settings_open.set(true));
+    let close_settings: Rc<dyn Fn()> = Rc::new(move || settings_open.set(false));
+
     // A plain sheet, at every width.
     let sheet_open = signal(false);
     let open_sheet: Rc<dyn Fn()> = Rc::new(move || sheet_open.set(true));
@@ -130,6 +151,12 @@ pub(crate) fn OverlaysScreen(#[prop(static)] shell: Shell) -> Element {
                         Stack(axis = StackAxis::Row, gap = StackGap::Sm, align = StackAlign::Center) {
                             Typography(content = "Heading 12".to_string())
                             ActionMenu(actions = row_actions(), heading = Some("Heading 12".to_string()))
+                        }
+                    }
+                    Section(title = "Grouped ActionMenu".to_string(), subtitle = Some("A busy verb, an unavailable one, and a section".to_string())) {
+                        Stack(axis = StackAxis::Row, gap = StackGap::Sm, align = StackAlign::Center) {
+                            Typography(content = "Session 3".to_string())
+                            ActionMenu(actions = session_actions(), test_id = Some("session-menu"))
                         }
                     }
                     Section(title = "ActionMenuSurface".to_string(), subtitle = Some("The same surface behind a trigger of the screen's own".to_string())) {
@@ -155,6 +182,11 @@ pub(crate) fn OverlaysScreen(#[prop(static)] shell: Shell) -> Element {
                     Section(title = "Full-screen Dialog".to_string(), subtitle = Some("A long form: the whole screen on a phone, the card from Sm".to_string())) {
                         Stack(axis = StackAxis::Row) {
                             Button(label = "Crew report", variant = variant::Outlined, on_click = open_report.clone())
+                        }
+                    }
+                    Section(title = "Filling Dialog".to_string(), subtitle = Some("Panes in a dialog: the card as tall as the window allows, the whole screen on a phone".to_string())) {
+                        Stack(axis = StackAxis::Row) {
+                            Button(label = "Settings", variant = variant::Outlined, on_click = open_settings.clone())
                         }
                     }
                     Section(title = "Sheet".to_string(), subtitle = Some("The bottom sheet itself, at every width".to_string())) {
@@ -222,6 +254,42 @@ pub(crate) fn OverlaysScreen(#[prop(static)] shell: Shell) -> Element {
                     }
                 },
             )
+            Dialog(
+                open = settings_open,
+                title = "Settings".to_string(),
+                height = DialogHeight::Fill,
+                max_height = Some(640.0),
+                width = 760.0,
+                on_close = close_settings.clone(),
+                body = move || ui! {
+                    SplitView(
+                        mode = SplitMode::Nav,
+                        first = ui! {
+                            Stack(gap = StackGap::Xs) {
+                                for name in SETTINGS.iter().enumerate(), key = name.0 {
+                                    SheetActionRow(
+                                        label = name.1.to_string(),
+                                        on_press = { let i = name.0; let pick: Rc<dyn Fn()> = Rc::new(move || category.set(i)); pick },
+                                    )
+                                }
+                            }
+                        },
+                        // The open destination scrolls itself, as on a
+                        // `Blank` page.
+                        second = ui! {
+                            scroll_view(style = PaneScroll()) {
+                                Stack(gap = StackGap::Md) {
+                                    Typography(content = rx!(SETTINGS[category.get()].to_string()))
+                                    for n in 0..30_usize, key = n {
+                                        Typography(content = format!("Setting {}", n + 1))
+                                    }
+                                }
+                            }
+                        },
+                        open = rx!(true),
+                    )
+                },
+            )
             Sheet(
                 open = rx!(sheet_open.get()),
                 on_dismiss = close_sheet.clone(),
@@ -236,6 +304,17 @@ pub(crate) fn OverlaysScreen(#[prop(static)] shell: Shell) -> Element {
                     }
                 },
             )
+        }
+    }
+}
+
+stylesheet! {
+    // A pane's scroller: the pane's height, scrolling what is taller.
+    PaneScroll<idea_ui::IdeaThemeRef> {
+        base(_t) {
+            flex_grow: 1.0,
+            flex_shrink: 1.0,
+            min_height: Length::Px(0.0),
         }
     }
 }

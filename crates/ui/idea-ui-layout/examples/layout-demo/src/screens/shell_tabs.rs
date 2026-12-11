@@ -112,6 +112,8 @@ fn ProjectTabScreen(
                         Stack(gap = StackGap::Sm) {
                             LabelValue(label = "Owner".to_string(), value = Some("Dana Okafor".to_string()))
                             LabelValue(label = "Updated".to_string(), value = Some("3 Nov".to_string()))
+                            // A value with no space to break at wraps inside its column.
+                            LabelValue(label = "Folder".to_string(), value = Some("/Users/dana/Projects/north-ramp/surveys/2026-11-03/drill-logs".to_string()))
                         }
                     }
                 }
