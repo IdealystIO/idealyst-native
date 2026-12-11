@@ -49,10 +49,12 @@
 //!   stacks one token per line.
 //! - **Every other host (web, SSR, terminal, host-mock)** — one
 //!   `create_element("pre")` outer node with one `create_text` child
-//!   per run, each carrying its literal color. Backends with no tag
-//!   concept get a plain view (the `create_element` cap default), so
-//!   the panel still renders; only the one-node-per-block optimization
-//!   is absent.
+//!   per run, each carrying its literal color. On web and SSR the
+//!   `<pre>` carries an inline `overflow-x: auto`, so a long line
+//!   scrolls sideways as the native scroll views do. Backends with no
+//!   tag concept get a plain view (the `create_element` cap default),
+//!   so the panel still renders; only the one-node-per-block
+//!   optimization is absent.
 //!
 //! ## Padding is author-driven
 //!
@@ -225,6 +227,12 @@ where
     let backend = cx.backend().clone();
     let a11y = AccessibilityProps::default();
     let mut pre = backend.borrow_mut().create_element("pre");
+    // A line wider than the block scrolls sideways, as each native
+    // handler's scroll view does; author padding sits inside the scroll
+    // region. Inline, not a class: the style engine replaces the whole
+    // `class` attribute when the author style lands. Hosts without a
+    // document keep the no-op.
+    backend.borrow().attach_html_style(&pre, "overflow-x", "auto");
     for (text, color) in &prim.spans {
         let span = backend.borrow_mut().create_text(text, &a11y);
         let mut rules = StyleRules::default();

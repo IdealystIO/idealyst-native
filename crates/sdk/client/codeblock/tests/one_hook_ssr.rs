@@ -30,3 +30,16 @@ fn ssr_render_with_only_the_one_hook_renders_a_code_block() {
     assert!(page.html.contains("<pre"), "code block renders its <pre>: {}", page.html);
     assert!(page.html.contains("fn ") && page.html.contains("hello"), "tokens render: {}", page.html);
 }
+
+/// LumiTask #2869: a server-rendered code block scrolls a long line
+/// sideways before hydration too, as the live web one does
+/// (`tests/web_scroll.rs` measures it in a browser).
+#[test]
+fn regression_ssr_code_block_scrolls_long_lines() {
+    let page = backend_ssr::newcore::render_path_with("/", register_scene_extensions, || {
+        codeblock::code_block(vec![("cargo install idealyst --locked".into(), Color("#333".into()))]).into_element()
+    });
+    let pre = page.html.find("<pre").expect("a <pre>");
+    let tag = &page.html[pre..pre + page.html[pre..].find('>').unwrap()];
+    assert!(tag.contains("overflow-x") && tag.contains("auto"), "the <pre> scrolls sideways: {tag}");
+}
