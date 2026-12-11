@@ -213,7 +213,7 @@ pub use components::list::{
 };
 pub use components::menu::{
     menu_checkbox, Menu, MenuEntry, MenuItem, MenuItemProps, MenuLabel, MenuLabelProps, MenuProps,
-    MenuActive, MenuChecked, MenuSeparator, MenuSeparatorProps, MenuSlotStyles, MenuStyles, SubMenu, SubMenuProps,
+    MenuActive, MenuChecked, MenuDimmed, MenuSeparator, MenuSeparatorProps, MenuSlotStyles, MenuStyles, SubMenu, SubMenuProps,
     SubMenuSlot, SubMenuSlotCx,
 };
 pub use components::pagination::{Pagination, PaginationProps, PaginationSlotStyles, PaginationStyles};
@@ -231,9 +231,10 @@ pub use components::radio::{
 };
 pub use components::{ControlSize, DISABLED_CONTROL_OPACITY};
 pub use components::collapsible::{
-    Accordion, AccordionExpand, AccordionItem, AccordionProps, AccordionSlotStyles, AccordionStyles, Collapsible,
-    CollapsibleChevron, CollapsibleChevronSide, CollapsibleOpen, CollapsibleProps, CollapsibleSlotStyles,
-    CollapsibleStyles, CollapsibleTrailing, CollapsibleTransition,
+    Accordion, AccordionExpand, AccordionItem, AccordionLook, AccordionProps, AccordionSlotStyles, AccordionStyles,
+    Collapsible, CollapsibleAppearance, CollapsibleChevron, CollapsibleChevronSide, CollapsibleLook, CollapsibleOpen,
+    CollapsibleProps, CollapsibleSlotStyles, CollapsibleStyles, CollapsibleTrailing, CollapsibleTransition,
+    COLLAPSIBLE_CHEVRON_PX,
 };
 pub use components::divider::{Divider, DividerAxis, DividerProps};
 pub use components::field::{

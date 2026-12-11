@@ -47,7 +47,7 @@ use std::rc::Rc;
 
 use runtime_core::stylesheet;
 use runtime_core::{
-    component, on_scope_drop, pressable, signal, text, ui, ChildList, Element,
+    component, on_scope_drop, pressable, signal, text, ui, ChildList, Color, Element,
     component_styles, AlignItems, FlexDirection, FontWeight, IdealystSchema, IntoElement,
     JustifyContent, LayoutSubscription, Length, Reactive, Ref, Signal, TextAlign, ViewHandle,
 };
@@ -55,6 +55,8 @@ use idea_theme::compat::SignalModify as _;
 use runtime_core::animation::{AnimProp, AnimatedValue, TweenTo};
 use std::time::Duration;
 
+use crate::components::calendar::CHEVRON_RIGHT;
+use crate::components::select::turn_with;
 use crate::theme::IdeaThemeRef;
 // Named by `#[prop(example = …)]` values, which compile only in docs builds.
 #[allow(unused_imports)]
@@ -85,6 +87,22 @@ component_styles! {
                 border_bottom_right_radius: t.radius.lg(),
                 flex_direction: FlexDirection::Column,
                 overflow: runtime_core::Overflow::Hidden,
+            }
+            // `plain`: a section in its column, not a card.
+            variant look {
+                #[default]
+                card(_t) {}
+                plain(_t) {
+                    background: Color("transparent".into()),
+                    border_top_width: 0.0,
+                    border_right_width: 0.0,
+                    border_bottom_width: 0.0,
+                    border_left_width: 0.0,
+                    border_top_left_radius: 0.0,
+                    border_top_right_radius: 0.0,
+                    border_bottom_left_radius: 0.0,
+                    border_bottom_right_radius: 0.0,
+                }
             }
             transitions {
                 background: 250ms EaseInOut,
@@ -117,6 +135,12 @@ component_styles! {
                 #[default]
                 none(_t)   { }
                 beside(_t) { flex_grow: 1.0, min_width: 0.0 }
+            }
+            // `plain`: flush with the column, no inset.
+            variant look {
+                #[default]
+                card(_t) {}
+                plain(_t) { padding_horizontal: 0.0 }
             }
             state hovered(t) {
                 background: t.color.surface_alt(),
@@ -161,15 +185,23 @@ component_styles! {
                 gap: t.spacing.sm(),
                 padding_right: t.spacing.lg(),
             }
+            variant look {
+                #[default]
+                card(_t) {}
+                plain(_t) { padding_right: 0.0 }
+            }
         }
 
+        /// The disclosure chevron's box: lucide's chevron-right, turned to
+        /// point down while open. Its `color` tints the glyph.
         slot chevron {
             base(t) {
-                font_size: 13.0,
+                width: COLLAPSIBLE_CHEVRON_PX,
+                height: COLLAPSIBLE_CHEVRON_PX,
+                flex_shrink: 0.0,
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
                 color: t.color.text_muted(),
-            }
-            transitions {
-                color: 250ms EaseInOut,
             }
         }
 
@@ -200,6 +232,14 @@ component_styles! {
                     border_top_width: 1.0,
                 }
             }
+            // `plain`: flush with the column, no rule under the header.
+            variant look {
+                #[default]
+                card(_t) {}
+                plain(_t) { padding_horizontal: 0.0 }
+            }
+            // `open` sorts after `look`, so its rule would win.
+            compound (look: plain, open: shown)(_t) { border_top_width: 0.0 }
             transitions {
                 border_top_color: 250ms EaseInOut,
             }
@@ -226,6 +266,12 @@ component_styles! {
                 closed(_t) { opacity: 0.0 }
                 shown(_t) { opacity: 1.0 }
             }
+            // `plain`: flush with the column, no rule under the header.
+            variant look {
+                #[default]
+                card(_t) {}
+                plain(_t) { padding_horizontal: 0.0, border_top_width: 0.0 }
+            }
             transitions {
                 border_top_color: 250ms EaseInOut,
                 opacity: 200ms EaseOut,
@@ -233,6 +279,10 @@ component_styles! {
         }
     }
 }
+
+/// The disclosure chevron's square, in px: idea-ui's small glyph size,
+/// as `Select`'s chevron.
+pub const COLLAPSIBLE_CHEVRON_PX: f32 = 16.0;
 
 /// Default duration of the open/close animation in milliseconds.
 /// Used by [`CollapsibleTransition::Measured`] for the AV tween.
@@ -300,6 +350,30 @@ pub enum CollapsibleTransition {
     Measured,
 }
 
+/// What a [`Collapsible`] (or an [`Accordion`]) draws around its header
+/// and body.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Default, IdealystSchema, runtime_core::Remote, runtime_core::PropControl)]
+#[non_exhaustive]
+pub enum CollapsibleAppearance {
+    /// A card: a surface with a border and rounded corners, the header
+    /// and body inset, a rule between them. The default.
+    #[default]
+    Card,
+    /// A section of its column: no surface, border or rule, the header
+    /// and body flush with the column's edges. For an inspector or a
+    /// sidebar of folding sections.
+    Plain,
+}
+
+impl From<CollapsibleAppearance> for CollapsibleLook {
+    fn from(appearance: CollapsibleAppearance) -> Self {
+        match appearance {
+            CollapsibleAppearance::Card => CollapsibleLook::Card,
+            CollapsibleAppearance::Plain => CollapsibleLook::Plain,
+        }
+    }
+}
+
 /// Which end of a [`Collapsible`]'s header the disclosure chevron sits at.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Default, IdealystSchema, runtime_core::Remote, runtime_core::PropControl)]
 pub enum CollapsibleChevronSide {
@@ -341,6 +415,9 @@ pub struct CollapsibleProps {
     /// Which end of the header the chevron sits at. Default `End`.
     #[prop(static)]
     pub chevron_side: CollapsibleChevronSide,
+    /// A card (the default) or a plain section flush with its column.
+    #[prop(static)]
+    pub appearance: CollapsibleAppearance,
     /// Controlled open state. Default `false`. The host should pass
     /// its own signal so external triggers (an "Expand all" button,
     /// a URL param) can drive it.
@@ -376,6 +453,7 @@ impl Default for CollapsibleProps {
             header: None,
             trailing: None,
             chevron_side: CollapsibleChevronSide::End,
+            appearance: CollapsibleAppearance::Card,
             value: runtime_core::signal(false),
             on_change: Rc::new(|_| {}),
             transition: Reactive::Static(CollapsibleTransition::default()),
@@ -392,10 +470,12 @@ impl Default for CollapsibleProps {
 #[component(children)]
 pub fn Collapsible(props: CollapsibleProps) -> Element {
     let styles = props.styles;
-    let container = CollapsibleStyles::container().overridden(styles.container.as_ref());
+    let look = CollapsibleLook::from(props.appearance);
+    let container = CollapsibleStyles::container().set(look).overridden(styles.container.as_ref());
     let header = collapsible_header(
         HeaderContent::new(props.title, props.header),
         props.chevron_side,
+        look,
         props.trailing,
         props.value,
         props.on_change,
@@ -413,6 +493,7 @@ pub fn Collapsible(props: CollapsibleProps) -> Element {
         props.value,
         props.transition.get(),
         props.duration_ms.get(),
+        look,
         props.children,
         &styles,
     );
@@ -452,20 +533,14 @@ impl HeaderContent {
 fn collapsible_header(
     content: HeaderContent,
     chevron_side: CollapsibleChevronSide,
+    look: CollapsibleLook,
     trailing: Option<Element>,
     value: Signal<bool>,
     on_change: Rc<dyn Fn(bool)>,
     test_id: Option<&'static str>,
     styles: &CollapsibleSlotStyles,
 ) -> Element {
-    // The chevron flips from `›` (closed) to `⌄` (open). Only its TEXT
-    // changes, so it is live text that updates in place — no subtree swap.
-    let chevron_style = CollapsibleStyles::chevron().overridden(styles.chevron.as_ref());
-    let chevron = ui! {
-        text(style = chevron_style) {
-            move || if value.get() { "\u{2304}" } else { "\u{203A}" }.to_string()
-        }
-    };
+    let chevron = chevron(value, styles);
 
     // A text title wears the `title` slot; a custom header gets a growing
     // box so a chevron at the end stays at the end.
@@ -491,6 +566,7 @@ fn collapsible_header(
     let header_style = CollapsibleStyles::header()
         .set(CollapsibleChevron::from(chevron_side))
         .set(if trailing.is_some() { CollapsibleTrailing::Beside } else { CollapsibleTrailing::None })
+        .set(look)
         .overridden(styles.header.as_ref());
 
     let press_handler = move || {
@@ -503,7 +579,7 @@ fn collapsible_header(
     match trailing {
         None => toggle,
         Some(trailing) => {
-            let row_style = CollapsibleStyles::header_row().overridden(styles.header_row.as_ref());
+            let row_style = CollapsibleStyles::header_row().set(look).overridden(styles.header_row.as_ref());
             ui! {
                 view(style = row_style) {
                     toggle
@@ -512,6 +588,25 @@ fn collapsible_header(
             }
         }
     }
+}
+
+/// The disclosure chevron: lucide's chevron-right in the `chevron` slot's
+/// box and color, turned 90° to point down while `value` is open.
+fn chevron(value: Signal<bool>, styles: &CollapsibleSlotStyles) -> Element {
+    let style = CollapsibleStyles::chevron().overridden(styles.chevron.as_ref());
+    let over = styles.chevron.clone();
+    let glyph = runtime_core::icon(CHEVRON_RIGHT)
+        .size(COLLAPSIBLE_CHEVRON_PX)
+        .color(move || {
+            let tint = CollapsibleStyles::chevron().overridden(over.as_ref());
+            runtime_core::resolve_style(&tint.into_style_application())
+                .color
+                .as_ref()
+                .map(|c| c.resolve())
+                .unwrap_or_else(|| idea_theme::tokens().color.text_muted().resolve())
+        })
+        .into_element();
+    runtime_core::view(vec![glyph]).with_style(style).bind(turn_with(value, 90.0)).into_element()
 }
 
 /// The collapsible body. Dispatches on `transition`:
@@ -529,6 +624,7 @@ fn collapsible_body(
     value: Signal<bool>,
     transition: CollapsibleTransition,
     duration_ms: u32,
+    look: CollapsibleLook,
     children: Vec<Element>,
     styles: &CollapsibleSlotStyles,
 ) -> Element {
@@ -541,10 +637,11 @@ fn collapsible_body(
         CollapsibleTransition::Snap => {
             let style = CollapsibleStyles::body()
                 .set(open_axis(value))
+                .set(look)
                 .overridden(styles.body.as_ref());
             ui! { view(style = style) { kids } }
         }
-        CollapsibleTransition::Measured => measured_body(value, duration_ms, kids, styles),
+        CollapsibleTransition::Measured => measured_body(value, duration_ms, look, kids, styles),
     }
 }
 
@@ -579,6 +676,7 @@ fn open_axis(value: Signal<bool>) -> Reactive<CollapsibleOpen> {
 fn measured_body(
     value: Signal<bool>,
     duration_ms: u32,
+    look: CollapsibleLook,
     kids: Vec<Element>,
     styles: &CollapsibleSlotStyles,
 ) -> Element {
@@ -663,6 +761,7 @@ fn measured_body(
     // builder chains `.bind(ref)`; the `ui!` macro has no `ref =` prop.
     let body_style = CollapsibleStyles::body_animated()
         .set(open_axis(value))
+        .set(look)
         .overridden(styles.body_animated.as_ref());
     let body = runtime_core::view(kids).with_style(body_style).into_element();
     let measured = runtime_core::view(vec![body])
@@ -702,6 +801,22 @@ component_styles! {
                 border_bottom_right_radius: t.radius.lg(),
                 flex_direction: FlexDirection::Column,
                 overflow: runtime_core::Overflow::Hidden,
+            }
+            // `plain`: sections of their column, not a card.
+            variant look {
+                #[default]
+                card(_t) {}
+                plain(_t) {
+                    background: Color("transparent".into()),
+                    border_top_width: 0.0,
+                    border_right_width: 0.0,
+                    border_bottom_width: 0.0,
+                    border_left_width: 0.0,
+                    border_top_left_radius: 0.0,
+                    border_top_right_radius: 0.0,
+                    border_bottom_left_radius: 0.0,
+                    border_bottom_right_radius: 0.0,
+                }
             }
             transitions {
                 background: 250ms EaseInOut,
@@ -787,6 +902,10 @@ pub struct AccordionProps {
     /// Expansion policy — single (only one open) or multi (any
     /// subset). Default: [`AccordionExpand::Single`].
     pub expand: AccordionExpand,
+    /// A card around the items (the default), or plain sections flush
+    /// with their column, still divided by a rule.
+    #[prop(static)]
+    pub appearance: CollapsibleAppearance,
     /// How each item animates between open and closed. Default:
     /// [`CollapsibleTransition::Measured`].
     pub transition: CollapsibleTransition,
@@ -810,6 +929,7 @@ impl Default for AccordionProps {
             items: Vec::new(),
             open: runtime_core::signal(Vec::new()),
             expand: Reactive::Static(AccordionExpand::default()),
+            appearance: CollapsibleAppearance::Card,
             transition: Reactive::Static(CollapsibleTransition::default()),
             duration_ms: Reactive::Static(COLLAPSIBLE_DURATION_DEFAULT_MS),
             on_change: None,
@@ -823,7 +943,13 @@ impl Default for AccordionProps {
 /// multi-open) and reporting clicks via `on_change`.
 #[component]
 pub fn Accordion(props: AccordionProps) -> Element {
-    let container_style = AccordionStyles::container().overridden(props.styles.container.as_ref());
+    let look = CollapsibleLook::from(props.appearance);
+    let container_style = AccordionStyles::container()
+        .set(match props.appearance {
+            CollapsibleAppearance::Card => AccordionLook::Card,
+            CollapsibleAppearance::Plain => AccordionLook::Plain,
+        })
+        .overridden(props.styles.container.as_ref());
     // Items draw the Collapsible header and body slots (restyled app-wide
     // through `CollapsibleStyles`).
     let item_styles = CollapsibleSlotStyles::default();
@@ -896,6 +1022,7 @@ pub fn Accordion(props: AccordionProps) -> Element {
         let header = collapsible_header(
             HeaderContent::Title(item.title),
             CollapsibleChevronSide::End,
+            look,
             None,
             item_open,
             item_on_change,
@@ -903,7 +1030,7 @@ pub fn Accordion(props: AccordionProps) -> Element {
             &item_styles,
         );
         let body =
-            collapsible_body(item_open, transition, duration_ms, vec![item.body], &item_styles);
+            collapsible_body(item_open, transition, duration_ms, look, vec![item.body], &item_styles);
 
         let item_block = if idx == 0 {
             // First item: no top divider; the container's own border

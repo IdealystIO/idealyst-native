@@ -361,18 +361,27 @@ const SELECT_CHEVRON_PX: f32 = 16.0;
 /// trigger and `Autocomplete`'s chevron button, so both flip identically.
 /// Wrapped in a bound view because `RotateZ` animates a `ViewHandle`.
 pub(crate) fn rotating_chevron(glyph: IconData, size_px: f32, open: Signal<bool>) -> Element {
-    let chevron_ref: Ref<ViewHandle> = Ref::new();
-    let rot = AnimatedValue::new(0.0);
-    rot.bind(chevron_ref, AnimProp::RotateZ);
-    effect!({
-        let target = if open.get() { 180.0 } else { 0.0 };
-        rot.animate(TweenTo::new(target, Duration::from_millis(CHEVRON_SPIN_MS)).ease_out());
-    });
     let glyph = icon(glyph)
         .size(size_px)
         .color(|| tokens().color.text_muted().resolve())
         .into_element();
-    runtime_core::view(vec![glyph]).bind(chevron_ref).into_element()
+    runtime_core::view(vec![glyph]).bind(turn_with(open, 180.0)).into_element()
+}
+
+/// A view handle whose rotation follows `open`: `open_degrees` while it
+/// reads true, 0 while false, tweening over [`CHEVRON_SPIN_MS`]. It
+/// starts where `open` is, so an affordance mounted open doesn't spin on
+/// mount. Bind it to the view holding the glyph: `RotateZ` animates a
+/// `ViewHandle`.
+pub(crate) fn turn_with(open: Signal<bool>, open_degrees: f32) -> Ref<ViewHandle> {
+    let handle: Ref<ViewHandle> = Ref::new();
+    let rot = AnimatedValue::new(if open.peek() { open_degrees } else { 0.0 });
+    rot.bind(handle, AnimProp::RotateZ);
+    effect!({
+        let target = if open.get() { open_degrees } else { 0.0 };
+        rot.animate(TweenTo::new(target, Duration::from_millis(CHEVRON_SPIN_MS)).ease_out());
+    });
+    handle
 }
 
 /// One published snapshot of an option list. Compares by IDENTITY: a

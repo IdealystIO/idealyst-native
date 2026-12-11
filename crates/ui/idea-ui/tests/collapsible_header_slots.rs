@@ -20,9 +20,8 @@ use runtime_core::{signal, ui, Element};
 const PANE_WIDTH: f32 = 480.0;
 const PANE_HEIGHT: f32 = 600.0;
 
-/// The chevron's text node. Its glyph is bound reactively, so host-mock
-/// records it with empty static content; it is the toggle's only such text.
-const CHEVRON: &str = "text \"\"";
+/// The chevron's icon, the toggle's only one.
+const CHEVRON: &str = "icon";
 
 fn collapsible(
     side: CollapsibleChevronSide,

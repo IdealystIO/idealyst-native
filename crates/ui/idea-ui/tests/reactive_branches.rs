@@ -175,16 +175,15 @@ fn collapsible_chevron_follows_value_without_touching_the_body() {
     });
     let on = value.get().unwrap();
     let body = node_of(&h, "text \"body\"").unwrap();
-    assert!(node_of(&h, "text \"›\"").is_some(), "{}", screen(&h));
-    assert!(node_of(&h, "text \"⌄\"").is_none());
+    // The chevron is one icon that turns (a rotation, not a swap).
+    let chevron = node_of(&h, "icon").unwrap_or_else(|| panic!("{}", screen(&h)));
 
     act(&h, || on.set(true));
-    assert!(node_of(&h, "text \"⌄\"").is_some(), "{}", screen(&h));
-    assert!(node_of(&h, "text \"›\"").is_none());
+    assert_eq!(node_of(&h, "icon").unwrap(), chevron, "the chevron must not remount");
     assert_eq!(node_of(&h, "text \"body\"").unwrap(), body, "the body must not remount");
 
     act(&h, || on.set(false));
-    assert!(node_of(&h, "text \"›\"").is_some(), "{}", screen(&h));
+    assert_eq!(node_of(&h, "icon").unwrap(), chevron, "{}", screen(&h));
 }
 
 // ---------------------------------------------------------------------------
