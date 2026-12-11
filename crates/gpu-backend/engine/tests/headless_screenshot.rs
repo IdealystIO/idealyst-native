@@ -1511,3 +1511,74 @@ fn regression_gpu_scroll_view_handle_was_a_no_op() {
     handle.scroll_to(0.0, 5000.0);
     assert_eq!(heard.borrow().last(), Some(&(0.0, 100.0)), "the offset clamps to the scroller's range");
 }
+
+// ---------------------------------------------------------------------------
+// max_lines
+// ---------------------------------------------------------------------------
+
+/// A 120 px column holding one text, `max_lines` as given.
+fn narrow_text(max_lines: Option<u32>) -> Element {
+    runtime_vocabulary::view()
+        .style(StyleRules {
+            width: Some(Tokenized::Literal(Length::Percent(100.0))),
+            height: Some(Tokenized::Literal(Length::Percent(100.0))),
+            background: Some(Tokenized::Literal(Color("#ffffff".to_string()))),
+            ..Default::default()
+        })
+        .child(
+            runtime_vocabulary::view()
+                .style(StyleRules { width: Some(Tokenized::Literal(Length::Px(120.0))), ..Default::default() })
+                .child(
+                    runtime_vocabulary::builders::text()
+                        .content("A session title far too long to fit on one line of the sidebar")
+                        .style(StyleRules {
+                            color: Some(Tokenized::Literal(Color("#000000".to_string()))),
+                            font_size: Some(Tokenized::Literal(Length::Px(14.0))),
+                            max_lines,
+                            ..Default::default()
+                        })
+                        .build(),
+                )
+                .build(),
+        )
+        .build()
+}
+
+/// The lowest row with ink, and the text's laid-out height.
+fn ink_bottom_and_text_height(max_lines: Option<u32>) -> Option<(u32, f32, String)> {
+    let (w, h) = (200u32, 200u32);
+    let mut shot = try_screenshotter(w, h)?;
+    let _app = render_wgpu::newcore::start(shot.backend(), |_| {}, move || narrow_text(max_lines));
+    let rgba = shot.capture_rgba();
+    let bottom = (0..h).rev().find(|&y| (0..w).any(|x| pixel(&rgba, w, x, y)[1] < 128)).unwrap_or(0);
+    let backend = shot.backend();
+    let b = backend.borrow();
+    let text = b.root()?.borrow().children[0].borrow().children[0].clone();
+    let height = b.layout_frame(&text).height;
+    let layout = text.borrow().layout;
+    let shown: String = shot
+        .host_mut()
+        .text_store()
+        .borrow()
+        .buffers
+        .get(&layout)
+        .map(|e| {
+            let run = e.buffer.layout_runs().last().unwrap();
+            run.glyphs.iter().map(|g| if g.start == g.end { '…' } else { 'x' }).collect()
+        })
+        .unwrap_or_default();
+    Some((bottom, height, shown))
+}
+
+/// Bug (#2926): the GPU host ignored `max_lines`, so a one-line sidebar
+/// title wrapped onto several lines. One line is laid out and drawn, it
+/// ends in "…", and the text measures one line tall.
+#[test]
+fn regression_gpu_max_lines_ignored_text_wrapped() {
+    let Some((free_bottom, free_h, _)) = ink_bottom_and_text_height(None) else { return };
+    let Some((one_bottom, one_h, shown)) = ink_bottom_and_text_height(Some(1)) else { return };
+    assert!(free_h > 40.0, "without a limit the text wraps to several lines ({free_h})");
+    assert!(one_h < 25.0, "max_lines 1 measures one line ({one_h})");
+    assert!(one_bottom < 25 && free_bottom > 40, "ink stays on one line ({one_bottom} vs {free_bottom})");
+    assert!(shown.ends_with('…'), "the line ends in an ellipsis ({shown})");
+}

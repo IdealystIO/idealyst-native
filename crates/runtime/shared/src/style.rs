@@ -1704,8 +1704,9 @@ pub struct StyleRules {
     /// `text-overflow: ellipsis`; more is `-webkit-line-clamp`. Native:
     /// the platform's own line limit with tail truncation (UIKit
     /// `numberOfLines`, AppKit `maximumNumberOfLines`, Android `maxLines` +
-    /// `ellipsize`, GTK `lines` + `ellipsize`). Windows and the terminal cut
-    /// inside their own line breaking. The CPU renderer draws one line only,
+    /// `ellipsize`, GTK `lines` + `ellipsize`). Windows, the terminal and
+    /// the GPU renderer cut inside their own line breaking, the last line
+    /// shown ending in "…". The CPU renderer draws one line only,
     /// so any limit truncates that line. Roku doesn't support it.
     ///
     /// Text with hard line breaks differs slightly: one line joins them

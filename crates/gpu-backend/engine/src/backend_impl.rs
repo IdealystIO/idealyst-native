@@ -2301,6 +2301,7 @@ impl WgpuBackend {
                 line_height: new_render.line_height,
                 letter_spacing: new_render.letter_spacing,
                 transform: new_render.text_transform,
+                max_lines: style.max_lines.map(|n| n as usize),
             };
             text.set_attrs(&mut fs, layout, attrs);
             drop(text);

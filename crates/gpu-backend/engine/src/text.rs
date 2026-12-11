@@ -212,6 +212,10 @@ pub struct TextAttrs {
     /// CSS `text-transform`. Applied to the shaped string only; the
     /// entry's `content` keeps what the author wrote.
     pub transform: TextTransform,
+    /// `max_lines`: the most lines laid out, the last one shown ending in
+    /// "…" when text was cut (`Buffer::set_max_lines`). `None` (or `0`):
+    /// no limit.
+    pub max_lines: Option<usize>,
 }
 
 /// `line-height: normal` when the face can't be read: what browsers
@@ -546,6 +550,7 @@ impl TextStore {
                 || entry.attrs.style != attrs.style;
             entry.attrs = attrs;
             entry.buffer.set_align(font_system, text_align_to_buffer(entry.attrs.align));
+            entry.buffer.set_max_lines(font_system, entry.attrs.max_lines);
             if remetric {
                 let metrics = line_metrics(font_system, &entry.attrs, entry.font_size);
                 entry.buffer.set_metrics(font_system, metrics);

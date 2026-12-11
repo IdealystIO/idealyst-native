@@ -388,7 +388,15 @@ pub struct Buffer {
     spans: Vec<Span>,
     paragraphs: Vec<Paragraph>,
     lines: Vec<Line>,
+    /// Lay out at most this many lines (`None`: no limit).
+    max_lines: Option<usize>,
+    /// "…" shaped in each span's style, for a line the limit cut. Empty
+    /// while there is no limit.
+    ellipses: Vec<Vec<ShapedGlyph>>,
 }
+
+/// The mark that ends a line the line limit cut.
+const ELLIPSIS: &str = "\u{2026}";
 
 impl Buffer {
     /// An empty buffer.
@@ -408,6 +416,8 @@ impl Buffer {
             spans: Vec::new(),
             paragraphs: Vec::new(),
             lines: Vec::new(),
+            max_lines: None,
+            ellipses: Vec::new(),
         }
     }
 
@@ -446,6 +456,24 @@ impl Buffer {
         if wrap != self.wrap {
             self.wrap = wrap;
             self.layout();
+        }
+    }
+
+    /// The most lines laid out; `None` lays out every line.
+    pub fn max_lines(&self) -> Option<usize> {
+        self.max_lines
+    }
+
+    /// Lay out at most `max` lines, as CSS `line-clamp` and the native
+    /// line limits do: lines past it are dropped, and the last one shown
+    /// is cut to end in "…" where it fits, taking text from the lines
+    /// after it. Text that fits shows whole. `Some(0)` means no limit.
+    pub fn set_max_lines(&mut self, fs: &mut FontSystem, max: Option<usize>) {
+        let max = max.filter(|&n| n > 0);
+        if max != self.max_lines {
+            self.max_lines = max;
+            // Reshapes for the ellipsis in each span's style.
+            self.shape(fs);
         }
     }
 
@@ -530,17 +558,39 @@ impl Buffer {
             }
             start = end + 1;
         }
+        self.ellipses.clear();
+        if self.max_lines.is_some() {
+            for (i, span) in self.spans.iter().enumerate() {
+                let own = [Span { range: 0..ELLIPSIS.len(), ..span.clone() }];
+                let mut glyphs = shape_paragraph(fs, ELLIPSIS, 0..ELLIPSIS.len(), &own, self.metrics).glyphs;
+                for g in &mut glyphs {
+                    g.span = i;
+                }
+                self.ellipses.push(glyphs);
+            }
+        }
         self.layout();
     }
 
     fn layout(&mut self) {
         self.lines.clear();
         let mut top = 0.0;
-        for (pi, para) in self.paragraphs.iter().enumerate() {
+        let paragraphs = self.paragraphs.len();
+        'paragraphs: for (pi, para) in self.paragraphs.iter().enumerate() {
             let ranges = break_lines(para, self.width, self.wrap);
             let count = ranges.len();
             let mut line_start = para.range.start;
             for (li, range) in ranges.into_iter().enumerate() {
+                let more_after = li + 1 < count || pi + 1 < paragraphs;
+                if more_after && self.max_lines.is_some_and(|max| self.lines.len() + 1 == max) {
+                    let mut line = self.cut_line(para, range.start);
+                    line.para = pi;
+                    line.start = line_start;
+                    line.top = top;
+                    line.y += line.top;
+                    self.lines.push(line);
+                    break 'paragraphs;
+                }
                 let line_end = if li + 1 == count {
                     para.range.end
                 } else {
@@ -607,6 +657,68 @@ impl Buffer {
                 }
             }
         }
+    }
+}
+
+impl Buffer {
+    /// The last line the line limit shows: `para`'s glyphs from `from` on
+    /// (the rest of the paragraph, unwrapped), as many whole clusters as
+    /// fit the width with "…" after them, trailing spaces dropped. Its
+    /// `end` is where the shown text stops; `para`, `start` and `top` are
+    /// the caller's to set.
+    fn cut_line(&self, para: &Paragraph, from: usize) -> Line {
+        const FIT_SLACK: f32 = 0.001;
+        let room = self.width.unwrap_or(f32::INFINITY);
+        let rest = &para.glyphs[from..];
+        // The ellipsis takes the style of the text it follows.
+        let span_of = |i: usize| rest.get(i).or(rest.last()).map_or(0, |g| g.span);
+        let ellipsis_w = |span: usize| self.ellipses.get(span).map_or(0.0, |e| e.iter().map(|g| g.advance).sum::<f32>());
+        let mut kept = 0;
+        let mut w = 0.0;
+        let mut i = 0;
+        while i < rest.len() {
+            let mut j = i + 1;
+            while j < rest.len() && rest[j].start == rest[i].start {
+                j += 1;
+            }
+            let cluster_w: f32 = rest[i..j].iter().map(|g| g.advance).sum();
+            if w + cluster_w + ellipsis_w(span_of(i)) > room + FIT_SLACK {
+                break;
+            }
+            w += cluster_w;
+            i = j;
+            kept = j;
+        }
+        while kept > 0 && rest[kept - 1].whitespace {
+            kept -= 1;
+        }
+        // Where the shown text stops, relative to the paragraph.
+        let cut = if kept > 0 {
+            rest[kept - 1].end
+        } else {
+            rest.first().map_or(0, |g| g.start)
+        };
+        let span = span_of(kept.saturating_sub(1));
+        let level = u8::from(para.rtl);
+        let mut glyphs: Vec<ShapedGlyph> = rest[..kept].to_vec();
+        glyphs.extend(self.ellipses.get(span).into_iter().flatten().cloned().map(|mut g| {
+            g.start = cut;
+            g.end = cut;
+            g.level = level;
+            g
+        }));
+        let shown = Paragraph {
+            range: para.range.clone(),
+            rtl: para.rtl,
+            breaks: Vec::new(),
+            empty_ascent: para.empty_ascent,
+            empty_descent: para.empty_descent,
+            glyphs,
+        };
+        let count = shown.glyphs.len();
+        let mut line = place_line(&shown, 0..count, &self.spans, self.metrics);
+        line.end = para.range.start + cut;
+        line
     }
 }
 

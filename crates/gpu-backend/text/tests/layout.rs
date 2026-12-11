@@ -263,3 +263,61 @@ fn a_selected_empty_line_still_shows() {
         "the empty line's break draws: {rects:?}"
     );
 }
+
+/// The ellipsis a line limit adds: a glyph standing for no text, so its
+/// cluster is empty.
+fn ends_in_ellipsis(b: &Buffer) -> bool {
+    b.layout_runs().last().and_then(|r| r.glyphs.last()).is_some_and(|g| g.start == g.end)
+}
+
+/// Bug (#2926): the GPU host ignored `max_lines`, so a one-line title
+/// wrapped onto several lines instead of ending in "…".
+#[test]
+fn regression_max_lines_cuts_the_last_line_with_an_ellipsis() {
+    let mut fs = inter();
+    let text = "A session title far too long to fit on one line of the sidebar";
+    let mut b = buffer(&mut fs, text, 14.0);
+    b.set_size(&mut fs, Some(120.0), None);
+    assert!(b.layout_runs().count() > 2, "it wraps without a limit");
+    let one_line = b.metrics().line_height;
+
+    b.set_max_lines(&mut fs, Some(1));
+    assert_eq!(b.layout_runs().count(), 1, "one line shown");
+    let run = b.layout_runs().next().unwrap();
+    assert!(run.line_w <= 120.0 + 0.01, "the cut line fits the width: {}", run.line_w);
+    assert!(run.line_w > 80.0, "and uses most of it, not one word: {}", run.line_w);
+    assert!(ends_in_ellipsis(&b), "it ends in an ellipsis");
+    assert!(b.line_range(0).end < text.len(), "the rest is hidden");
+    assert_eq!(run.line_top + run.line_height, one_line, "the text is one line tall");
+
+    b.set_max_lines(&mut fs, Some(2));
+    assert_eq!(b.layout_runs().count(), 2);
+    assert!(ends_in_ellipsis(&b));
+
+    b.set_max_lines(&mut fs, None);
+    assert!(b.layout_runs().count() > 2, "lifting the limit lays every line out again");
+    assert!(!ends_in_ellipsis(&b));
+}
+
+#[test]
+fn max_lines_leaves_text_that_fits_whole() {
+    let mut fs = inter();
+    let mut b = buffer(&mut fs, "Short", 14.0);
+    b.set_size(&mut fs, Some(200.0), None);
+    b.set_max_lines(&mut fs, Some(1));
+    assert_eq!(b.layout_runs().count(), 1);
+    assert!(!ends_in_ellipsis(&b), "nothing was cut");
+    assert_eq!(b.line_range(0), 0..5);
+}
+
+/// A limit that hides whole lines after a hard break still marks the cut,
+/// as AppKit's `truncatesLastVisibleLine` does.
+#[test]
+fn max_lines_marks_hidden_paragraphs() {
+    let mut fs = inter();
+    let mut b = buffer(&mut fs, "First\nSecond", 14.0);
+    b.set_size(&mut fs, Some(200.0), None);
+    b.set_max_lines(&mut fs, Some(1));
+    assert_eq!(b.layout_runs().count(), 1);
+    assert!(ends_in_ellipsis(&b));
+}
