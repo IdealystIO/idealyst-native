@@ -230,13 +230,30 @@ impl runtime_shared::primitives::virtualizer::VirtualizerOps for Win32Virtualize
         if let Some(state) = node.downcast_ref::<HandleState>() {
             state.with_backend_mut(|b, n| {
                 let Some(st) = b.virtualizers.get(&n.id) else { return };
-                let Some(&offset) = st.offsets.get(index) else { return };
+                let Some(&start) = st.offsets.get(index) else { return };
                 // The row lands just past the start inset, clear of whatever
                 // the inset makes room for, as on every backend.
-                let offset = (offset - st.inset.start).max(0.0);
+                let offset = (start - st.inset.start).max(0.0);
                 let horizontal = st.horizontal;
+                let key = (st.callbacks.item_key)(index);
                 let (x, y) = if horizontal { (offset, 0.0) } else { (0.0, offset) };
                 b.set_node_scroll(n, x, y);
+                // Held there while rows measure (`AnchorDriver::hold_row`): an
+                // end-anchored list would keep its last row in view still
+                // instead. A list with no anchor configured gets one now:
+                // holding the row is its only job there.
+                let (sx, sy) = b.node_scroll(n);
+                let at = if horizontal { sx } else { sy };
+                let Some(st) = b.virtualizers.get_mut(&n.id) else { return };
+                let anchor = st
+                    .anchor
+                    .get_or_insert_with(|| {
+                        std::rc::Rc::new(runtime_shared::primitives::virtualizer_anchor::PassAnchor::new(
+                            Default::default(),
+                        ))
+                    })
+                    .clone();
+                anchor.hold_row(key, start - at, Some(at));
             });
         }
     }

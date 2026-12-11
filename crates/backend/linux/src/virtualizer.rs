@@ -465,9 +465,19 @@ impl runtime_shared::primitives::virtualizer::VirtualizerOps for LinuxVirtualize
         let (adj, offsets, start_inset) = adjustment_and_offsets(&state);
         // The row lands just past the start inset, clear of whatever the
         // inset makes room for, as on every backend.
-        if let Some(&at) = offsets.get(index) {
-            adj.set_value((at - start_inset).max(0.0) as f64);
-        }
+        let Some(&at) = offsets.get(index) else { return };
+        adj.set_value((at - start_inset).max(0.0) as f64);
+        // Held there while rows measure (`AnchorDriver::hold_row`): an
+        // end-anchored list would keep its last row in view still instead.
+        // A list with no anchor configured (start-anchored, no edge
+        // observers) gets one now: holding the row is its only job there.
+        let anchor = state
+            .borrow_mut()
+            .anchor
+            .get_or_insert_with(|| Rc::new(PassAnchor::new(VirtualizerAnchor::default())))
+            .clone();
+        let key = (state.borrow().callbacks.item_key)(index);
+        anchor.hold_row(key, at - adj.value() as f32, Some(adj.value() as f32));
     }
 
     fn scroll_offset(&self, node: &dyn std::any::Any) -> (f32, f32) {

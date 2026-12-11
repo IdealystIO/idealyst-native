@@ -548,7 +548,10 @@ pub(crate) fn create(
 /// The target comes from the rows' sizes, and a measured list's rows can turn
 /// out another size than their estimate as `scroll_to` brings them in, which
 /// moves the row. So the target is worked out again after each scroll, until
-/// it holds still.
+/// it holds still. An end-anchored list then holds the row there while later
+/// sizes land (`ListAnchorState::hold`), where it would keep its last row in
+/// view still; a start-anchored one keeps its first laid-out row in place on
+/// its own (`LinearLayoutManager` anchors to it).
 pub(crate) fn scroll_to_index(node: &GlobalRef, index: usize) {
     let Some(ptr) = list_ptr(node) else { return };
     let horizontal = is_horizontal(node);
@@ -566,6 +569,17 @@ pub(crate) fn scroll_to_index(node: &GlobalRef, index: usize) {
         }
         t = next;
     }
+    let Some(state) = anchor(AndroidBackend::node_key_of(node)) else { return };
+    // Held where it landed, when it leads the viewport: a row the list could
+    // not bring to the top (it stopped at its end) is left to the anchor.
+    let Some((first, leading, _)) = with_env(|env| first_laid_out(env, node.as_obj())) else { return };
+    if first != index {
+        return;
+    }
+    // SAFETY: as in `exact_offset`.
+    let cbs = unsafe { &*(ptr as *const crate::imp::jni_exports::AndroidVirtCallbacks) };
+    let key = runtime_world::untrack(|| (cbs.item_key)(index));
+    state.hold(key, leading);
 }
 
 /// The offset, in dp, that puts item `index`'s row of list `ptr` at its

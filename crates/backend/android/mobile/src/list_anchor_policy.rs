@@ -210,6 +210,14 @@ impl ListAnchorState {
         self.driver.borrow_mut().pin();
     }
 
+    /// `VirtualizerHandle::scroll_to_index` put the row showing `key` at the
+    /// leading edge, `lead` past it: hold it there until the reader scrolls
+    /// (`AnchorDriver::hold_row`). The offset in this frame is only known
+    /// inside a layout pass, so the next settle records it.
+    pub(crate) fn hold(&self, key: ItemKey, lead: f32) {
+        self.driver.borrow_mut().hold_row(key, lead, None);
+    }
+
     pub(crate) fn callbacks(&self) -> runtime_shared::primitives::virtualizer_anchor::EdgeCallbacks {
         self.driver.borrow().callbacks()
     }

@@ -226,35 +226,10 @@ pub(crate) static IOS_SCROLL_OPS: IosScrollViewOps = IosScrollViewOps;
 /// is, so matching on `ScrollView` here would silently no-op.
 pub(crate) struct IosVirtualizerOps;
 impl runtime_shared::primitives::virtualizer::VirtualizerOps for IosVirtualizerOps {
-    /// `scrollToItemAtIndexPath:` lets UIKit resolve the item's frame
-    /// from its own live layout; recomputing the offset here would
-    /// drift from what is on screen once sizes are refined.
     fn scroll_to_index(&self, node: &dyn Any, index: usize) {
-        let Some(IosNode::View(cv)) = node.downcast_ref::<IosNode>() else {
-            return;
-        };
-        let index_path: *mut objc2::runtime::AnyObject = unsafe {
-            msg_send![
-                objc2::class!(NSIndexPath),
-                indexPathForItem: index as isize,
-                inSection: 0isize,
-            ]
-        };
-        if index_path.is_null() {
-            return;
+        if let Some(IosNode::View(cv)) = node.downcast_ref::<IosNode>() {
+            super::virtualizer::scroll_to_index(cv, index);
         }
-        // UICollectionViewScrollPositionTop = 1 << 0. UIKit ignores
-        // the off-axis component for a single-direction flow layout,
-        // so one constant serves both axes — the same leading-edge
-        // alignment the web shim implements.
-        let _: () = unsafe {
-            msg_send![
-                cv,
-                scrollToItemAtIndexPath: index_path,
-                atScrollPosition: 1usize,
-                animated: false,
-            ]
-        };
     }
 
     fn scroll_offset(&self, node: &dyn Any) -> (f32, f32) {

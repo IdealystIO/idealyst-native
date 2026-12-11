@@ -39,7 +39,7 @@ mod imp {
     use runtime_scene::Host;
     use runtime_shared::accessibility::AccessibilityProps;
     use runtime_shared::primitives::virtualizer::VirtualLayout;
-    use runtime_shared::{Length, StyleRules, VirtualizerCallbacks};
+    use runtime_shared::{Length, ListAnchor, StyleRules, VirtualizerAnchor, VirtualizerCallbacks};
     use runtime_vocabulary::caps::{LifecycleOps, StyleOps, ViewOps, VirtualizerOps};
 
     #[allow(non_upper_case_globals)]
@@ -233,17 +233,18 @@ mod imp {
     /// `ESTIMATE`. `Some(h)` rows carry an explicit `height: h`; `None` rows
     /// are content-sized around one `SHORT`-tall child.
     fn mount_list(mtm: MainThreadMarker, heights: Vec<Option<f32>>, measure_sizes: bool) -> Mounted {
-        mount_list_with(mtm, heights, measure_sizes, VirtualLayout::default(), StyleRules::default())
+        mount_list_with(mtm, heights, measure_sizes, VirtualLayout::default(), StyleRules::default(), None)
     }
 
-    /// [`mount_list`] with the list's own layout and extra style rules
-    /// (layered over its fixed `LIST_W` x `LIST_H` size).
+    /// [`mount_list`] with the list's own layout, extra style rules
+    /// (layered over its fixed `LIST_W` x `LIST_H` size) and anchoring.
     fn mount_list_with(
         mtm: MainThreadMarker,
         heights: Vec<Option<f32>>,
         measure_sizes: bool,
         virt_layout: VirtualLayout,
         list_style: StyleRules,
+        anchor: Option<VirtualizerAnchor>,
     ) -> Mounted {
         let backend = Rc::new(RefCell::new(MacosBackend::new(mtm)));
         // The cells lay their rows out through the global backend handle.
@@ -347,6 +348,10 @@ mod imp {
             let mut root = b.create_view(&a11y);
             b.apply_style(&root, &sized(LIST_W as f32, LIST_H as f32));
             let list = b.create_virtualizer(callbacks, 0.0, virt_layout, &a11y);
+            if let Some(anchor) = anchor {
+                // As the vocabulary does: before the first data change.
+                b.configure_virtualizer_anchor(&list, anchor);
+            }
             b.apply_style(
                 &list,
                 &Rc::new(StyleRules {
@@ -386,6 +391,30 @@ mod imp {
 
     fn assert_close(got: f64, want: f32, what: &str) {
         assert!((got - want as f64).abs() < 0.5, "{what}: got {got}, want {want}");
+    }
+
+    /// REGRESSION (#2965): `scroll_to_index` across rows not measured yet
+    /// (30pt rows estimated at 132). AppKit placed the row by the
+    /// estimates and the rows then measured, which moved it; an
+    /// end-anchored list kept its LAST row in view still through that.
+    fn regression_scroll_to_index_lands_on_a_measured_row(mtm: MainThreadMarker) {
+        for anchor in [ListAnchor::Start, ListAnchor::End] {
+            let m = mount_list_with(
+                mtm,
+                vec![Some(30.0); 200],
+                true,
+                VirtualLayout::default(),
+                StyleRules::default(),
+                Some(VirtualizerAnchor { anchor, ..Default::default() }),
+            );
+            m.handle().scroll_to_index(100);
+            m.settle();
+            let clip: Retained<NSView> = unsafe { msg_send_id![&m.cv, superview] };
+            let visible: CGRect = unsafe { msg_send![&clip, bounds] };
+            let top = m.cell_frame(100).origin.y - visible.origin.y;
+            assert!(top.abs() < 0.5, "{anchor:?}: row 100 starts {top}pt from the top");
+            m.close();
+        }
     }
 
     /// REGRESSION: a Measured list's rows were spaced by the estimate
@@ -504,6 +533,7 @@ mod imp {
             false,
             VirtualLayout::default(),
             padded(H, V),
+            None,
         );
         let cv_frame: CGRect = unsafe { msg_send![&m.cv, frame] };
         let cv_w = cv_frame.size.width as f32;
@@ -527,7 +557,7 @@ mod imp {
             cross_spacing: GAP,
             ..VirtualLayout::default()
         };
-        let m = mount_list_with(mtm, vec![Some(TALL); 4], false, layout, padded(H, 0.0));
+        let m = mount_list_with(mtm, vec![Some(TALL); 4], false, layout, padded(H, 0.0), None);
         let cv_frame: CGRect = unsafe { msg_send![&m.cv, frame] };
         let cv_w = cv_frame.size.width as f32;
         let lane = (cv_w - 2.0 * H - GAP) / 2.0;
@@ -804,7 +834,11 @@ mod imp {
         // SAFETY: checked just above — this is the main thread.
         let mtm = unsafe { MainThreadMarker::new_unchecked() };
         backend_macos::install_scheduler();
-        let tests: [(&str, fn(MainThreadMarker)); 17] = [
+        let tests: [(&str, fn(MainThreadMarker)); 18] = [
+            (
+                "regression_scroll_to_index_lands_on_a_measured_row",
+                regression_scroll_to_index_lands_on_a_measured_row,
+            ),
             (
                 "regression_measured_rows_are_spaced_by_their_rendered_size",
                 regression_measured_rows_are_spaced_by_their_rendered_size,

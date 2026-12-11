@@ -23,6 +23,11 @@
 //! 5. **The reader's own scrolling is never fought.** Backends apply
 //!    rules 2 and 3 only around geometry changes (data, measurement,
 //!    viewport resize), never from a scroll event.
+//! 6. **A jump holds its row.** After `scroll_to_index`, the row it put at
+//!    the leading edge stays there through those changes until the reader
+//!    scrolls ([`AnchorDriver::hold_row`]), in place of rules 2 and 3: the
+//!    rows a jump brings in measure after it, and rule 3 would move the row
+//!    the author asked for. A start-anchored list holds it the same way.
 //!
 //! Coordinates are the content's own: offset 0 is index 0's leading edge,
 //! the same space `VirtualizerHandle::scroll_offset` reports in both
@@ -291,6 +296,24 @@ pub trait AnchorGeometry {
     /// The trailing edge of the row showing `key`, after the change; `None`
     /// when the key is gone.
     fn row_end(&self, key: ItemKey) -> Option<f32>;
+    /// The leading edge of the row showing `key`; `None` when it is gone or
+    /// not laid out. Read only while a jump's row is held
+    /// ([`AnchorDriver::hold_row`]).
+    fn row_start(&self, key: ItemKey) -> Option<f32> {
+        self.rows().into_iter().find(|r| r.key == key).map(|r| r.start)
+    }
+}
+
+/// The row an explicit jump (`scroll_to_index`) put at the leading edge,
+/// held there while the rows around it measure: `lead` is its start's
+/// distance past the viewport's leading edge (the start inset), `at` the
+/// offset the list last left the scroller at while holding it (`None` until
+/// the first settle after a jump that could not read it).
+#[derive(Clone, Copy, Debug)]
+struct Hold {
+    key: ItemKey,
+    lead: f32,
+    at: Option<f32>,
 }
 
 /// One list's anchor state: the end anchor of an `End` list and the edge
@@ -322,6 +345,8 @@ pub struct AnchorDriver {
     /// while it loads the rows), not from the reader: a capture there
     /// would replace rule 1's pin with "scrolled to the top".
     opened: bool,
+    /// A jump's row, held at the leading edge until the reader scrolls.
+    hold: Option<Hold>,
 }
 
 impl AnchorDriver {
@@ -333,7 +358,31 @@ impl AnchorDriver {
             captured_at: None,
             watch: EdgeWatch::new(config),
             opened: false,
+            hold: None,
         }
+    }
+
+    /// After `scroll_to_index` put the row showing `key` at the leading
+    /// edge, `lead` past it, scrolling the list to `at` (`None` when the
+    /// backend cannot read its offset in the rules' frame outside a layout
+    /// pass: the next [`settled`](Self::settled) records it, and scroll
+    /// events until then are the jump's own): hold it there until the
+    /// reader scrolls. Rows
+    /// measured after a jump change size around it, and the end anchor would
+    /// keep the LAST row in view still, moving the row the author asked for
+    /// (rows a third of their estimate put it near the bottom). A data
+    /// change, a measured size and a viewport resize all restore to the held
+    /// row; a scroll event at the offset the list settled at is the list's
+    /// own, and keeps it. A start-anchored list holds the row too: rows
+    /// above it that size after the jump would otherwise move it.
+    pub fn hold_row(&mut self, key: ItemKey, lead: f32, at: Option<f32>) {
+        self.hold = Some(Hold { key, lead, at });
+    }
+
+    /// Whether the scroller is at the offset the list itself last left it
+    /// at while holding a row: the jump, or a restore to the held row.
+    fn at_own_offset(&self, g: &impl AnchorGeometry) -> bool {
+        self.hold.is_some_and(|h| h.at.is_none_or(|at| (g.offset() - at).abs() < 0.5))
     }
 
     /// Whether this is an end-anchored list.
@@ -346,7 +395,7 @@ impl AnchorDriver {
     /// last row in BEFORE laying out (Android's `RecyclerView` lays out
     /// only the rows near the reader) reads this first.
     pub fn is_pinned(&self) -> bool {
-        self.end && self.anchor.is_pinned()
+        self.end && self.hold.is_none() && self.anchor.is_pinned()
     }
 
     /// The author callbacks, to deliver [`EdgeEvents`] with.
@@ -368,18 +417,25 @@ impl AnchorDriver {
         if (g.viewport() - viewport).abs() >= 0.5 {
             return;
         }
-        if (g.offset() - offset).abs() >= 0.5 {
+        if (g.offset() - offset).abs() >= 0.5 && !self.at_own_offset(g) {
+            self.hold = None;
             self.capture(g);
         }
     }
 
     /// After the change is laid out: where to scroll, if anywhere.
     pub fn restore_target(&self, g: &impl AnchorGeometry) -> Option<f32> {
-        if !self.end || g.viewport() <= 0.0 {
+        if g.viewport() <= 0.0 {
             return None;
         }
-        self.anchor
-            .restore(g.viewport(), g.content(), |k| g.row_end(k))
+        let held = self.hold.and_then(|h| {
+            let max = max_offset(g.viewport(), g.content());
+            g.row_start(h.key).map(|start| (start - h.lead).clamp(0.0, max))
+        });
+        if held.is_none() && !self.end {
+            return None;
+        }
+        held.or_else(|| self.anchor.restore(g.viewport(), g.content(), |k| g.row_end(k)))
             .filter(|t| (t - g.offset()).abs() >= 0.5)
     }
 
@@ -393,7 +449,12 @@ impl AnchorDriver {
         }
         self.opened = true;
         if self.end {
+            // Captured even while a row is held: if the held row goes, the
+            // restore falls back to the rows in view.
             self.capture(g);
+        }
+        if let Some(h) = &mut self.hold {
+            h.at = Some(g.offset());
         }
         self.watch.sample(g.offset(), g.viewport(), g.content())
     }
@@ -403,6 +464,9 @@ impl AnchorDriver {
     pub fn scroll_event(&mut self, g: &impl AnchorGeometry) -> EdgeEvents {
         if !self.opened {
             return EdgeEvents::default();
+        }
+        if !self.at_own_offset(g) {
+            self.hold = None;
         }
         self.settled(g)
     }
@@ -432,6 +496,7 @@ impl AnchorDriver {
         if self.end {
             self.anchor = EndAnchor::pinned();
             self.captured_at = None;
+            self.hold = None;
         }
     }
 }
@@ -505,6 +570,14 @@ impl PassAnchor {
     /// to the end.
     pub fn pin(&self) {
         self.driver.borrow_mut().pin();
+        self.owed.set(true);
+    }
+
+    /// `VirtualizerHandle::scroll_to_index`: hold the row showing `key` at
+    /// the leading edge, `lead` past it ([`AnchorDriver::hold_row`]); the
+    /// next pass restores to it.
+    pub fn hold_row(&self, key: ItemKey, lead: f32, at: Option<f32>) {
+        self.driver.borrow_mut().hold_row(key, lead, at);
         self.owed.set(true);
     }
 
@@ -594,6 +667,10 @@ impl AnchorGeometry for OffsetsGeometry<'_> {
     fn row_end(&self, key: ItemKey) -> Option<f32> {
         let i = self.keys.iter().position(|k| *k == key)?;
         Some(self.offsets[i] + self.sizes[i].max(0.0))
+    }
+    fn row_start(&self, key: ItemKey) -> Option<f32> {
+        let i = self.keys.iter().position(|k| *k == key)?;
+        Some(self.offsets[i])
     }
 }
 
@@ -935,6 +1012,111 @@ mod tests {
         settle(&d, &g);
         assert!(ends.borrow().is_empty());
         assert!(!d.borrow().viewport_changed(&g));
+    }
+
+    /// Scrolled to `key` (its start at the top) and held there, as a
+    /// backend's `scroll_to_index` does.
+    fn jump(d: &RefCell<AnchorDriver>, g: &Fake, key: ItemKey) {
+        g.offset.set(g.spans().iter().find(|r| r.key == key).unwrap().start);
+        d.borrow_mut().hold_row(key, 0.0, Some(g.offset.get()));
+    }
+
+    /// Rows `range` measure at `size` (they were estimates).
+    fn measure(d: &RefCell<AnchorDriver>, g: &Fake, range: std::ops::Range<ItemKey>, size: f32) {
+        d.borrow_mut().before_change(g);
+        for r in g.rows.borrow_mut().iter_mut().filter(|r| range.contains(&r.0)) {
+            r.1 = size;
+        }
+        settle(d, g);
+    }
+
+    /// REGRESSION (#2965): after `scroll_to_index`, the rows at the target
+    /// measured (60 estimated, 18 real) and the end anchor kept the LAST row
+    /// in view still, which put the row jumped to near the bottom.
+    #[test]
+    fn regression_a_jumped_to_row_holds_the_leading_edge_while_rows_measure() {
+        let g = Fake::new(&(0..100).map(|k| (k, 60.0)).collect::<Vec<_>>(), 200.0);
+        let d = driver(true);
+        settle(&d, &g);
+        jump(&d, &g, 50);
+        // The jump's own scroll event, late (web delivers them a frame on).
+        scrolled(&d, &g);
+        measure(&d, &g, 45..62, 18.0);
+        assert_eq!(g.top_of(50), 0.0, "row 50 still starts the viewport");
+        // A data change above keeps it there too.
+        d.borrow_mut().before_change(&g);
+        g.rows.borrow_mut().splice(0..0, [(1000, 40.0)]);
+        settle(&d, &g);
+        assert_eq!(g.top_of(50), 0.0);
+        assert!(!d.borrow().is_pinned());
+    }
+
+    /// A backend that cannot read its offset outside a layout pass holds
+    /// with `at: None`: scroll events before the next settle are the
+    /// jump's own.
+    #[test]
+    fn a_hold_without_an_offset_takes_the_next_settles() {
+        let g = Fake::new(&(0..100).map(|k| (k, 60.0)).collect::<Vec<_>>(), 200.0);
+        let d = driver(true);
+        settle(&d, &g);
+        g.offset.set(3000.0);
+        d.borrow_mut().hold_row(50, 0.0, None);
+        scrolled(&d, &g);
+        measure(&d, &g, 45..62, 18.0);
+        assert_eq!(g.top_of(50), 0.0);
+        g.offset.set(g.offset.get() + 30.0);
+        scrolled(&d, &g);
+        let before = g.top_of(53);
+        measure(&d, &g, 45..53, 30.0);
+        assert_eq!(g.top_of(53), before, "released by the reader's scroll");
+    }
+
+    #[test]
+    fn the_reader_scrolling_releases_a_held_row() {
+        let g = Fake::new(&(0..100).map(|k| (k, 60.0)).collect::<Vec<_>>(), 200.0);
+        let d = driver(true);
+        settle(&d, &g);
+        jump(&d, &g, 50);
+        settle(&d, &g);
+        g.offset.set(g.offset.get() + 30.0);
+        scrolled(&d, &g);
+        // Back to rule 3: the last row in view (53, 3180..3240, viewport
+        // 3030..3230) keeps its place as rows above it measure.
+        let before = g.top_of(53);
+        measure(&d, &g, 45..53, 18.0);
+        assert_eq!(g.top_of(53), before);
+        assert_ne!(g.top_of(50), 0.0);
+    }
+
+    #[test]
+    fn a_held_row_that_goes_falls_back_to_the_rows_in_view() {
+        let g = Fake::new(&(0..100).map(|k| (k, 60.0)).collect::<Vec<_>>(), 200.0);
+        let d = driver(true);
+        settle(&d, &g);
+        jump(&d, &g, 50);
+        settle(&d, &g);
+        let before = g.top_of(53);
+        d.borrow_mut().before_change(&g);
+        g.rows.borrow_mut().retain(|r| r.0 != 50);
+        settle(&d, &g);
+        assert_eq!(g.top_of(53), before, "the last row in view holds");
+    }
+
+    /// Rows above a start-anchored list's jumped-to row that size later
+    /// (UIKit sizes the rows it prefetches above the viewport) move it too.
+    #[test]
+    fn a_start_anchored_list_holds_a_jumped_to_row_until_the_reader_scrolls() {
+        let g = Fake::new(&(0..100).map(|k| (k, 60.0)).collect::<Vec<_>>(), 200.0);
+        let d = driver(false);
+        settle(&d, &g);
+        jump(&d, &g, 50);
+        measure(&d, &g, 40..50, 18.0);
+        assert_eq!(g.top_of(50), 0.0);
+        g.offset.set(g.offset.get() + 30.0);
+        scrolled(&d, &g);
+        let offset = g.offset.get();
+        measure(&d, &g, 30..40, 18.0);
+        assert_eq!(g.offset.get(), offset, "released, a start-anchored list scrolls itself no more");
     }
 
     #[test]

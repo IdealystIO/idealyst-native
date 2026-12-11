@@ -3,8 +3,8 @@
 //! `ScrolledWindow`, with the same scenarios the Apple and web backends
 //! test: opens at the end, stays pinned while rows arrive or grow, keeps a
 //! scrolled-up reader's rows in view across a prepend and a growth above,
-//! lays short content at its end, reports its edges, and re-pins from the
-//! handle.
+//! lays short content at its end, reports its edges, re-pins from the
+//! handle, and holds a `scroll_to_index` row at the leading edge.
 //!
 //! One GTK `#[test]` in this binary: GTK may only be driven from the
 //! thread that ran `gtk::init`. Skips with no display.
@@ -262,5 +262,25 @@ fn end_anchored_list_follows_the_five_rules() {
     m.scroll(1200.0);
     set(&m, 30.0, 140.0);
     assert_eq!(m.offset(), 1230.0, "the rows in view moved down 30, and so did the offset");
+    m.close();
+
+    // #2965: `scroll_to_index` holds its row at the leading edge while the
+    // rows around it change size (here by a data change; a measured list's
+    // rows do so as they size). The end anchor alone kept the LAST row in
+    // view still, which moved row 30 down by what the rows above it shrank.
+    let m = mount(60).unwrap();
+    m.handle.scroll_to_index(30);
+    settle();
+    assert_eq!(m.slot_y(30) - m.offset(), 0.0, "row 30 starts the viewport");
+    m.sizes.borrow_mut().extend((26..36).map(|k| (k, 20.0)));
+    m.change((0..60).collect());
+    assert_eq!(m.slot_y(30) - m.offset(), 0.0, "and holds there as the rows around it shrink");
+    // The reader scrolling releases it: the last row in view holds again.
+    m.scroll(m.offset() + 30.0);
+    let last = 37;
+    let before = m.slot_y(last) - m.offset();
+    m.sizes.borrow_mut().insert(33, 60.0);
+    m.change((0..60).collect());
+    assert_eq!(m.slot_y(last) - m.offset(), before, "released, the last row in view holds");
     m.close();
 }

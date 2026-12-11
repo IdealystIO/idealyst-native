@@ -356,6 +356,12 @@ impl VirtualizerHandle {
     /// Scroll the list so the item at `index` starts its viewport: its row
     /// at the leading edge, just past the start inset (`ContentInset`).
     /// Near the end the list stops at its end instead.
+    ///
+    /// The row stays there until the reader scrolls, while the rows around
+    /// it measure (a `Measured` list's rows arrive at their estimates) and
+    /// through data changes, in either `ListAnchor` mode: an end-anchored
+    /// list holds the row instead of its last row in view
+    /// (`virtualizer_anchor::AnchorDriver::hold_row`).
     pub fn scroll_to_index(&self, index: usize) {
         self.ops.scroll_to_index(&*self.node, index);
     }

@@ -1,7 +1,8 @@
 //! An end-anchored (`ListAnchor::End`) `flat_list` on real UIKit: it opens
 //! at its end, stays pinned while items arrive, keeps the reader's place
 //! when rows above them change, pads short content to its end, reports its
-//! edges, and keeps the reader's place without stopping a fling. The same
+//! edges, keeps the reader's place without stopping a fling, and lands a
+//! `scroll_to_index` jump on its row across rows still to be sized. The same
 //! cases as backend-web's `an_end_anchored_flat_list_*` browser tests; the
 //! rules are `runtime_shared::primitives::virtualizer_anchor`'s.
 //!
@@ -473,10 +474,111 @@ mod imp {
         assert!(m.handle.is_at_end());
     }
 
+    /// Where row `index` of a MEASURED list (rows 18 tall, estimated at 60)
+    /// starts, from the top of the viewport, after `scroll_to_index(index)`
+    /// and the layout passes that follow.
+    fn jumped_row_top(mtm: MainThreadMarker, anchor: ListAnchor, index: usize) -> f64 {
+        let backend = Rc::new(RefCell::new(IosBackend::new(mtm)));
+        backend_ios::install_global_self(Rc::downgrade(&backend));
+        let frame = CGRect {
+            origin: CGPoint { x: 0.0, y: 0.0 },
+            size: CGSize { width: WIN_W, height: WIN_H },
+        };
+        let window: Retained<UIWindow> =
+            unsafe { msg_send_id![mtm.alloc::<UIWindow>(), initWithFrame: frame] };
+        let _: () = unsafe { msg_send![&window, setHidden: false] };
+        let host: Retained<UIView> =
+            unsafe { msg_send_id![mtm.alloc::<UIView>(), initWithFrame: frame] };
+        unsafe { window.addSubview(&host) };
+        let measured: Rc<RefCell<HashMap<u64, f32>>> = Rc::default();
+        let scope_index: Rc<RefCell<HashMap<u64, usize>>> = Rc::default();
+        let mounted: Rc<RefCell<HashMap<usize, IosNode>>> = Rc::default();
+        let next_scope = Rc::new(Cell::new(1u64));
+        let callbacks = VirtualizerCallbacks {
+            item_count: Rc::new(|| 300),
+            item_key: Rc::new(|i| i as u64),
+            item_size: {
+                let measured = measured.clone();
+                Rc::new(move |i| measured.borrow().get(&(i as u64)).copied().unwrap_or(60.0))
+            },
+            measure_sizes: true,
+            mount_item: {
+                let (backend, scope_index, mounted) = (backend.clone(), scope_index.clone(), mounted.clone());
+                Rc::new(move |i| {
+                    let mut b = backend.borrow_mut();
+                    let row = b.create_view(&AccessibilityProps::default());
+                    b.apply_style(&row, &Rc::new(StyleRules { height: px(18.0), ..Default::default() }));
+                    let id = next_scope.replace(next_scope.get() + 1);
+                    scope_index.borrow_mut().insert(id, i);
+                    mounted.borrow_mut().insert(i, row.clone());
+                    (row, id)
+                })
+            },
+            release_item: Rc::new(|_| {}),
+            set_measured_size: {
+                let (measured, scope_index) = (measured.clone(), scope_index.clone());
+                Rc::new(move |id, size| {
+                    if let Some(i) = scope_index.borrow().get(&id) {
+                        measured.borrow_mut().insert(*i as u64, size);
+                    }
+                })
+            },
+            on_scroll: None,
+            item_changed: None,
+        };
+        let a11y = AccessibilityProps::default();
+        let (list, cv, handle) = {
+            let mut b = backend.borrow_mut();
+            b.set_host_root(host);
+            let mut root = b.create_view(&a11y);
+            let full = StyleRules { width: px(WIN_W as f32), height: px(WIN_H as f32), ..Default::default() };
+            b.apply_style(&root, &Rc::new(full.clone()));
+            let list = b.create_virtualizer(callbacks, 0.0, VirtualLayout::default(), &a11y);
+            b.configure_virtualizer_anchor(&list, VirtualizerAnchor { anchor, ..Default::default() });
+            b.apply_style(&list, &Rc::new(full));
+            let cv = view_of(&list);
+            let handle = b.make_virtualizer_handle(&list);
+            b.insert(&mut root, list.clone());
+            b.finish(root);
+            b.virtualizer_data_changed(&list);
+            b.run_layout();
+            (list, cv, handle)
+        };
+        let settle = || {
+            for _ in 0..6 {
+                spin();
+                let _: () = unsafe { msg_send![&cv, layoutIfNeeded] };
+                backend.borrow_mut().run_layout();
+            }
+        };
+        settle();
+        handle.scroll_to_index(index);
+        settle();
+        let row = view_of(&mounted.borrow()[&index]);
+        let at: CGPoint = unsafe { msg_send![&row, convertPoint: CGPoint { x: 0.0, y: 0.0 }, toView: &*cv] };
+        let offset: CGPoint = unsafe { msg_send![&cv, contentOffset] };
+        let adjusted: UIEdgeInsets = unsafe { msg_send![&cv, adjustedContentInset] };
+        drop(list);
+        at.y - offset.y - adjusted.top
+    }
+
+    /// REGRESSION (#2965): `scroll_to_index` across rows not sized yet.
+    /// UIKit placed the row by the rows' 60 pt estimates and the rows then
+    /// sized to 18, moving it 22 pt above the top; an end-anchored list
+    /// then kept its LAST row in view still as they sized, which put the
+    /// row 440 pt down a 600 pt list.
+    fn regression_scroll_to_index_lands_on_a_measured_row(mtm: MainThreadMarker) {
+        for anchor in [ListAnchor::Start, ListAnchor::End] {
+            let top = jumped_row_top(mtm, anchor, 50);
+            assert!(top.abs() < 0.5, "{anchor:?}: row 50 starts {top} pt from the top");
+        }
+    }
+
     pub fn run() {
         // SAFETY: `harness = false` — `main` IS the main thread.
         let mtm = unsafe { MainThreadMarker::new_unchecked() };
         backend_ios::install_scheduler();
+        regression_scroll_to_index_lands_on_a_measured_row(mtm);
         opens_at_its_end(mtm);
         stays_pinned_while_items_arrive(mtm);
         keeps_the_readers_place_when_scrolled_up(mtm);
@@ -488,6 +590,6 @@ mod imp {
         opens_with_its_last_row_clear_of_an_end_inset(mtm);
         a_start_inset_keeps_a_scrolled_up_readers_rows(mtm);
         short_content_sits_against_the_end_inset(mtm);
-        println!("flat_list_end_anchor: 11 passed");
+        println!("flat_list_end_anchor: 12 passed");
     }
 }

@@ -409,7 +409,63 @@ impl AnchorGeometry for ListGeometry<'_> {
         let idx = self.ds.ivars().known_keys.borrow().as_ref()?.iter().position(|k| *k == key)?;
         self.item_span(idx).map(|(_, end)| end)
     }
+
+    /// From the layout's attributes, as `row_end`: a held row may be
+    /// outside the rect `rows` reads.
+    fn row_start(&self, key: ItemKey) -> Option<f32> {
+        let idx = self.ds.ivars().known_keys.borrow().as_ref()?.iter().position(|k| *k == key)?;
+        self.item_span(idx).map(|(start, _)| start)
+    }
 }
+
+/// `VirtualizerHandle::scroll_to_index`: put item `index`'s row at the
+/// leading edge of the content area, past the start inset and the safe area.
+///
+/// `scrollToItemAtIndexPath:` places the row by the layout's attributes at
+/// that moment, which are estimates for rows not sized yet; the rows the
+/// jump brings in then size themselves and move the row (by 22 pt with 18 pt
+/// rows estimated at 60). So the offset is corrected from the row's laid-out
+/// span until it holds still. The list then holds the row there while later
+/// measures land ([`AnchorDriver::hold_row`]): UIKit goes on sizing rows it
+/// lays out above the viewport, and an end-anchored list would keep its last
+/// row in view still instead.
+pub(crate) fn scroll_to_index(cv: &UIView, index: usize) {
+    let path = index_path(index);
+    // UICollectionViewScrollPositionTop = 1 << 0. UIKit ignores the off-axis
+    // component for a single-direction flow layout, so one constant serves
+    // both axes.
+    let _: () = unsafe {
+        msg_send![cv, scrollToItemAtIndexPath: &*path, atScrollPosition: 1usize, animated: false]
+    };
+    let Some(ds) = data_source_of(cv) else { return };
+    let g = ds.geometry(cv);
+    let lead = g.lead() as f32;
+    for _ in 0..MAX_JUMP_STEPS {
+        let _: () = unsafe { msg_send![cv, layoutIfNeeded] };
+        let Some((start, _)) = g.item_span(index) else { return };
+        let target = (start - lead).clamp(0.0, anchor_rules::max_offset(g.viewport(), g.content()));
+        if (target - g.offset()).abs() < 0.5 {
+            break;
+        }
+        g.set_offset(target);
+    }
+    let Some(key) = ds.ivars().known_keys.borrow().as_ref().and_then(|keys| keys.get(index).copied()) else {
+        return;
+    };
+    // A list with no anchor configured (start-anchored, no edge observers)
+    // gets a driver now: holding the row is its only job there.
+    let driver = ds.anchor_driver().unwrap_or_else(|| {
+        let driver = Rc::new(RefCell::new(AnchorDriver::new(VirtualizerAnchor::default())));
+        *ds.ivars().anchor.borrow_mut() = Some(driver.clone());
+        driver
+    });
+    driver.borrow_mut().hold_row(key, lead, Some(g.offset()));
+}
+
+/// `scroll_to_index`'s corrections: each lays out the rows the last one
+/// brought in, so the second usually holds; the bound keeps rows that keep
+/// changing size from spinning it.
+const MAX_JUMP_STEPS: usize = 4;
 
 /// `scroll_offset` / `on_scroll` / `scroll_to` leave out the leading
 /// `contentInset` the list sets itself: the end pad (0 unless end-anchored

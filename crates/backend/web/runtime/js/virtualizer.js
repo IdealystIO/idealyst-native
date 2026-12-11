@@ -49,6 +49,12 @@
 // Content shorter than the viewport is pushed to the end by a leading
 // margin on the spacer (`_applyEndPad`), which adds no scroll range.
 //
+// After `scrollToIndex`, the row it put at the leading edge is held there
+// instead (`_hold`, rule 6, either mode) until the reader scrolls: the rows
+// the jump brings in measure next, and keeping the last row in view still
+// through that would move the row the author asked for. A scroll event at
+// the offset the list itself left the held row at is the list's own.
+//
 // # Corrections while the reader is scrolling: the slack
 //
 // Both anchors keep the reader's place by moving the viewport, and on iOS
@@ -207,12 +213,20 @@
             this._touching = false;
             this._gesture = false;
             this._idleTimer = null;
+            // `AnchorDriver::hold_row`: the row a `scrollToIndex` put at the
+            // leading edge, `{ key, offset, at }` (its start's distance from
+            // the viewport's leading edge, and the scroll offset the list
+            // last left it at), held there until the reader scrolls.
+            this._hold = null;
 
             // Store the scroll handler as a named property so
             // `release()` can detach it. An anonymous arrow would
             // be impossible to removeEventListener.
             this._scrollHandler = () => {
                 if (this._released) return;
+                // A scroll to anywhere but where the list itself left the
+                // held row is the reader's: it releases the row.
+                if (this._hold && Math.abs(this._scrollMain() - this._hold.at) >= 0.5) this._hold = null;
                 if (this._gesture) this._armIdle();
                 this._settleNearEdge();
                 this.update();
@@ -475,9 +489,26 @@
             }
         }
 
+        /** `AnchorDriver::restore_target`'s hold: scroll the held row back
+         *  to its place. False (and the hold dropped) when there is none or
+         *  its row is gone; the caller then restores as usual. */
+        _restoreHeld() {
+            const h = this._hold;
+            if (!h) return false;
+            const idx = this.keyToIdx.get(h.key);
+            if (idx === undefined) {
+                this._hold = null;
+                return false;
+            }
+            const row = (idx / this.lanes) | 0;
+            this._correctTo((this.prefixRow[row] || 0) + this._lead() - h.offset);
+            h.at = this._scrollMain();
+            return true;
+        }
+
         /** Recompute lanes + prefix sums + spacer extent + visible range
          *  from scratch, keeping the first row in view where it was (see
-         *  "Scroll anchoring" above). */
+         *  "Scroll anchoring" above), or a row `scrollToIndex` holds. */
         refresh() {
             if (this._released) return;
             const anchor = this.endMode ? null : this._captureAnchor();
@@ -506,7 +537,9 @@
             for (let i = 0; i < n; i++) {
                 this.keyToIdx.set(this.cb.itemKey(i), i);
             }
-            if (this.endMode) {
+            if (this._restoreHeld()) {
+                // Held: the row the author jumped to stays put.
+            } else if (this.endMode) {
                 this._restoreEndAnchor(this._endAnchor);
             } else {
                 this._restoreAnchor(anchor);
@@ -792,7 +825,9 @@
                 if (this.endMode) this._applyEndPad();
                 this._placeSpacer();
                 for (const [idx, entry] of this.mountedByIdx) this._positionEntry(idx, entry);
-                if (this.endMode) {
+                if (this._restoreHeld()) {
+                    // Held: the row the author jumped to stays put.
+                } else if (this.endMode) {
                     this._restoreEndAnchor(this._endAnchor);
                 } else {
                     this._restoreAnchor(anchor);
@@ -810,6 +845,7 @@
         scrollToEnd() {
             if (this._released) return;
             this._settle();
+            this._hold = null;
             this._setScrollMain(Math.max(0, this._contentMain() - this._viewportMain()));
             if (this.endMode) this._endAnchor = { pinned: true, rows: [] };
             queueMicrotask(() => {
@@ -1078,6 +1114,13 @@
             const main = this.prefixRow[Math.min(row, this.rowCount)] || 0;
             this._settle();
             this._setScrollMain(main);
+            // Hold the row while the rows the jump brings in measure: they
+            // move it, and an end-anchored list would otherwise keep its LAST
+            // row in view still (`AnchorDriver::hold_row`).
+            if (idx < this.cb.itemCount()) {
+                const at = this._scrollMain();
+                this._hold = { key: this.cb.itemKey(idx), offset: main + this._lead() - at, at };
+            }
             queueMicrotask(() => {
                 if (this._released) return;
                 this.update();

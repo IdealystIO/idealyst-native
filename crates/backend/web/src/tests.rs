@@ -4104,6 +4104,34 @@ async fn regression_web_measured_flat_list_painted_estimates_after_scroll_to_ind
     list.remove();
 }
 
+/// REGRESSION TEST (#2965).
+///
+/// In an END-anchored list, `scroll_to_index` put row 50 at the top and the
+/// rows it brought in then measured (18 against a 60 estimate): the end
+/// anchor kept the LAST row in view still through that, which left row 50
+/// 168 px down a 200 px viewport. The list now holds the jumped-to row.
+#[wasm_bindgen_test]
+async fn regression_web_end_anchored_scroll_to_index_lands_on_its_row() {
+    use runtime_shared::primitives::virtualizer::VirtualizerOps;
+
+    install_mount();
+    let mut backend = WebBackend::new("#app");
+    let rows = (0..100).map(|k| (k, 18.0)).collect();
+    let (list, _) = keyed_measured_list_anchored(&mut backend, rows, 60.0, Some(end_anchor())).await;
+    sleep_ms(30).await;
+    crate::primitives::virtualizer::WEB_VIRTUALIZER_OPS.scroll_to_index(&list, 50);
+    next_frame().await;
+    assert_eq!(keyed_row_top(&list, 50), 0.0, "row 50 starts the viewport in the first frame");
+    sleep_ms(100).await;
+    assert_eq!(keyed_row_top(&list, 50), 0.0, "and stays there once the rows around it measure");
+    // The reader scrolling releases it: rule 3 again, the last row in view
+    // holds.
+    scroll_list_to(&list, list.scroll_top() + 30);
+    sleep_ms(30).await;
+    assert_eq!(keyed_row_top(&list, 50), -30.0);
+    list.remove();
+}
+
 // ---------------------------------------------------------------------------
 // End-anchored lists (`ListAnchor::End`, LumiTask #866). Each of these fails
 // against a start-anchored list: it opens at offset 0, does not follow

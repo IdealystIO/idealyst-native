@@ -5249,6 +5249,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   ends and never reached the row. A row now measures to its layout size when the list first
   measures it, and counts at that size at once.
 
+- **`scroll_to_index` keeps its row at the top while the rows around it measure** (`runtime-shared`
+  minor; `backend-web`, `backend-ios-mobile`, `backend-macos`, `backend-android-mobile`,
+  `backend-linux` and `backend-windows` patch; #2965). The rows a jump brings in arrive at their
+  estimates and then measure. An end-anchored list kept its last row in view still through that,
+  which moved the row jumped to: rows a third of their estimate left it near the bottom (168 px
+  down a 200 px list on web, 440 pt down 600 on iOS). On iOS a start-anchored list missed too
+  (22 pt), placed by the estimates. The row now holds the leading edge until the reader
+  scrolls, in either anchor mode (`AnchorDriver::hold_row`, rule 6 of `virtualizer_anchor`);
+  `AnchorGeometry` gains a provided `row_start`.
+
 - **A list or scroll view with a shadow clips its content on iOS** (`backend-ios-mobile`,
   `backend-ios-core` and `backend-macos` patch, `backend-apple-core` major; #2898). A box shadow
   on a `flat_list` or `scroll_view` with no `overflow` cleared the `UIScrollView`'s clip so the

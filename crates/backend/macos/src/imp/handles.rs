@@ -253,59 +253,9 @@ pub(crate) fn make_scroll_view_handle(
 pub(crate) struct MacosVirtualizerOps;
 
 impl runtime_shared::primitives::virtualizer::VirtualizerOps for MacosVirtualizerOps {
-    /// Delegates to `NSCollectionView.scrollToItemsAtIndexPaths:` so
-    /// AppKit resolves the item's frame from its own live layout —
-    /// item sizes may have been refined by measurement since mount, so
-    /// recomputing the offset here would drift from what is on screen.
-    /// `NSCollectionViewScrollPositionTop` (1 << 0) mirrors the web
-    /// shim's leading-edge alignment.
     fn scroll_to_index(&self, node: &dyn Any, index: usize) {
-        let Some(MacosNode::View(scroll)) = node.downcast_ref::<MacosNode>() else {
-            return;
-        };
-        let doc_view: *mut objc2_app_kit::NSView = unsafe { msg_send![&**scroll, documentView] };
-        if doc_view.is_null() {
-            return;
-        }
-        // NSIndexPath's collection-view initializer is
-        // `indexPathForItem:inSection:`; single-section lists always
-        // use section 0, matching the data source.
-        let index_path: *mut objc2::runtime::AnyObject = unsafe {
-            msg_send![
-                objc2::class!(NSIndexPath),
-                indexPathForItem: index as isize,
-                inSection: 0isize,
-            ]
-        };
-        if index_path.is_null() {
-            return;
-        }
-        let set: *mut objc2::runtime::AnyObject =
-            unsafe { msg_send![objc2::class!(NSSet), setWithObject: index_path] };
-        // NSCollectionViewScrollPositionTop = 1 << 0; the horizontal
-        // twin (…Left = 1 << 3) is unnecessary — AppKit ignores the
-        // off-axis component for a single-direction flow layout.
-        let _: () = unsafe {
-            msg_send![doc_view, scrollToItemsAtIndexPaths: set, scrollPosition: 1usize]
-        };
-        // AppKit puts the item at the clip's leading edge; the row lands
-        // just past the list's start inset instead, clear of whatever the
-        // inset makes room for, as on every backend.
-        let clip: *mut objc2_app_kit::NSView = unsafe { msg_send![&**scroll, contentView] };
-        if let (Some((start, horizontal)), false) =
-            (super::virtualizer::start_inset(unsafe { &*doc_view }), clip.is_null())
-        {
-            if start <= 0.0 {
-                return;
-            }
-            let b: objc2_foundation::CGRect = unsafe { msg_send![clip, bounds] };
-            let to = if horizontal {
-                objc2_foundation::CGPoint { x: (b.origin.x - start).max(0.0), y: b.origin.y }
-            } else {
-                objc2_foundation::CGPoint { x: b.origin.x, y: (b.origin.y - start).max(0.0) }
-            };
-            let _: () = unsafe { msg_send![clip, scrollToPoint: to] };
-            let _: () = unsafe { msg_send![&**scroll, reflectScrolledClipView: clip] };
+        if let Some(MacosNode::View(scroll)) = node.downcast_ref::<MacosNode>() {
+            super::virtualizer::scroll_to_index(scroll, index);
         }
     }
 
