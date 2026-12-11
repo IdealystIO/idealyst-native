@@ -507,7 +507,9 @@ pub fn install_theme_palettes(palettes: &[runtime_shared::ThemePalette]) {
 /// Install the theme's default text [`FontFamily`] for the ambient
 /// world (`None` clears). Filled into a resolved rule's absent
 /// `font_family` at apply time — the cross-platform theme-font default.
-/// Bumps the version so
+/// A `FontFamily::Typeface` is registered with the backend (its faces,
+/// then the family) when this reaches it, so a theme font needs no
+/// stylesheet that names it. Bumps the version so
 /// already-applied nodes re-fill.
 pub fn set_default_text_font(font: Option<FontFamily>) {
     theme_ctx_handler_safe().set_default_text_font(font);
@@ -561,7 +563,7 @@ pub fn token_names() -> Vec<&'static str> {
 /// pre-mount `install_tokens` BEFORE the first `register_stylesheet`)
 /// and by the driver (so swaps reach
 /// backends even when no new sheet registers).
-pub(crate) fn flush_pending_host_state<H: StyleOps + crate::caps::AppEnvOps>(
+pub(crate) fn flush_pending_host_state<H: StyleOps + AssetOps + crate::caps::AppEnvOps>(
     backend: &Rc<RefCell<H>>,
 ) {
     let ctx = theme_ctx();
@@ -591,6 +593,14 @@ pub(crate) fn flush_pending_host_state<H: StyleOps + crate::caps::AppEnvOps>(
         backend.borrow_mut().update_tokens(batch);
     }
     if let Some(font) = default_font {
+        // A theme font that is a bundled typeface reaches nodes through the
+        // default-font fill and the document-level font, never through a
+        // sheet's pregenerated rules, so the sheet path below never sees it.
+        // Register it here, before the backend first names the family.
+        // Pinned by `regression_theme_default_typeface_registers_its_faces`.
+        if let Some(FontFamily::Typeface(tf)) = &font {
+            register_typeface_once(backend, tf);
+        }
         backend.borrow_mut().apply_default_text_font(font.as_ref());
     }
     if let Some(color) = app_bg {
@@ -709,14 +719,7 @@ pub(crate) fn ensure_sheet_registered<H: StyleOps + AssetOps + AppEnvOps>(
     // referencing a typeface finds the family registered.
     for r in rules.iter() {
         if let Some(FontFamily::Typeface(tf)) = &r.font_family {
-            let fresh = ctx.state.borrow_mut().registered_typefaces.insert(tf.id);
-            if fresh {
-                let mut b = backend.borrow_mut();
-                for face in tf.faces {
-                    b.register_asset(face.asset, runtime_shared::assets::AssetTag::Font, &face.source);
-                }
-                b.register_typeface(tf.id, tf.family_name, tf.faces, tf.fallback);
-            }
+            register_typeface_once(backend, tf);
         }
     }
 
@@ -727,6 +730,29 @@ pub(crate) fn ensure_sheet_registered<H: StyleOps + AssetOps + AppEnvOps>(
         .insert(key, (Rc::downgrade(sheet), rules));
 }
 
+/// Register `tf` with the backend once per world: `register_asset` for
+/// each face, then `register_typeface`. Every path that hands a typeface
+/// to the backend (a sheet's rules, the theme's default font) goes
+/// through here so the per-world dedup set stays the one source of truth.
+fn register_typeface_once<H: AssetOps>(
+    backend: &Rc<RefCell<H>>,
+    tf: &runtime_shared::assets::Typeface,
+) {
+    let fresh = theme_ctx()
+        .state
+        .borrow_mut()
+        .registered_typefaces
+        .insert(tf.id);
+    if !fresh {
+        return;
+    }
+    let mut b = backend.borrow_mut();
+    for face in tf.faces {
+        b.register_asset(face.asset, runtime_shared::assets::AssetTag::Font, &face.source);
+    }
+    b.register_typeface(tf.id, tf.family_name, tf.faces, tf.fallback);
+}
+
 /// Install (idempotently, per world) the theme driver: ONE world-root
 /// effect that subscribes to the version signal and, on each theme
 /// change, drains pending token/host state into the backend and — on
@@ -734,7 +760,7 @@ pub(crate) fn ensure_sheet_registered<H: StyleOps + AssetOps + AppEnvOps>(
 /// entry's reapply closure. The preminted-host drain shares this
 /// driver: premint apps register no sheets, so it can't ride sheet
 /// registration.
-pub(crate) fn ensure_theme_driver<H: StyleOps + crate::caps::AppEnvOps>(
+pub(crate) fn ensure_theme_driver<H: StyleOps + AssetOps + crate::caps::AppEnvOps>(
     backend: &Rc<RefCell<H>>,
 ) {
     let ctx = theme_ctx();

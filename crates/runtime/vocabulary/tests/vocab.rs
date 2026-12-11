@@ -967,6 +967,88 @@ fn regression_live_world_publishes_the_default_text_font() {
     );
 }
 
+/// A theme whose default font is a bundled typeface must register that
+/// typeface (each face's asset, then the family) with the backend, even
+/// when no stylesheet's rules name it.
+///
+/// Regression for #3007: typefaces were registered only from a sheet's
+/// pregenerated rules. The theme font reaches nodes through the
+/// default-font fill and the document-level font instead, so a theme
+/// font alone was never registered — web inserted no `@font-face` and
+/// every Typography drew the fallback.
+#[test]
+fn regression_theme_default_typeface_registers_its_faces() {
+    use runtime_shared::assets::{
+        AssetId, AssetSource, SystemFallback, Typeface, TypefaceFace, TypefaceId,
+    };
+    use runtime_shared::{FontStyle, FontWeight};
+    static FACES: [TypefaceFace; 2] = [
+        TypefaceFace {
+            weight: FontWeight::Normal,
+            style: FontStyle::Normal,
+            asset: AssetId(301),
+            source: AssetSource::Bundled { path: "fonts/Theme-Regular.ttf" },
+        },
+        TypefaceFace {
+            weight: FontWeight::Bold,
+            style: FontStyle::Normal,
+            asset: AssetId(302),
+            source: AssetSource::Bundled { path: "fonts/Theme-Bold.ttf" },
+        },
+    ];
+    let theme_font = Typeface {
+        id: TypefaceId(3007),
+        family_name: "ThemeFace",
+        faces: &FACES,
+        fallback: SystemFallback::SansSerif,
+    };
+
+    let h = Harness::new();
+    // `register_asset` / `register_typeface` are `rec_v` (verbose) calls.
+    h.shared.verbose.set(true);
+    let world = h.world.clone();
+    let _realized = world.enter(|| {
+        theme::set_default_text_font(Some(runtime_shared::FontFamily::Typeface(theme_font)));
+        // `themed_sheet` names no font: the theme default is the only
+        // route the typeface has to the backend.
+        realize(
+            &h.backend,
+            &h.registry,
+            view().style(StyleApplication::new(themed_sheet())).build(),
+        )
+    });
+    world.flush();
+    let log = h.take_log();
+    let pos = |needle: &str| log.iter().position(|l| l.starts_with(needle));
+    let regular = pos("register_asset AssetId(301) Font");
+    let bold = pos("register_asset AssetId(302) Font");
+    let family = pos("register_typeface TypefaceId(3007) ThemeFace");
+    let published = pos("apply_default_text_font some");
+    assert!(
+        regular.is_some() && bold.is_some() && family.is_some(),
+        "the theme's typeface must reach the backend:\n{}",
+        log.join("\n")
+    );
+    assert!(
+        regular < family && bold < family && family < published,
+        "faces register before the family, and the family before the \
+         backend first names it:\n{}",
+        log.join("\n")
+    );
+
+    // A later theme swap back to the same typeface must not register it twice.
+    world.enter(|| {
+        theme::set_default_text_font(Some(runtime_shared::FontFamily::Typeface(theme_font)))
+    });
+    world.flush();
+    let again = h.take_log();
+    assert!(
+        !again.iter().any(|l| l.starts_with("register_typeface")),
+        "the typeface registers once per world:\n{}",
+        again.join("\n")
+    );
+}
+
 /// The theme's default text font fills a resolved rule's absent
 /// font_family per world (native has no CSS inheritance).
 #[test]

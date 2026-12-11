@@ -20,8 +20,9 @@ fonts out of the wasm download. See `idealyst::assets` for the
 
 Implementation: `idealyst::assets` (declaration macros + types,
 `crates/runtime/shared/src/assets.rs`),
-`ensure_typefaces_registered_with` (registration walk over
-`StyleRules`, `crates/runtime/shared/src/style.rs`), and
+the registration walk in `crates/runtime/vocabulary/src/theme.rs`
+(`ensure_sheet_registered` for a sheet's rules, `flush_pending_host_state`
+for the theme's default font), and
 `caps::AssetOps::register_asset` + `register_typeface` (the
 per-platform receivers).
 
@@ -118,13 +119,21 @@ served from the bundle; on native its bytes are embedded.
    still downloading, then swaps to the face. Native paths consult it
    when the picked face can't be resolved.
 
-There is no separate "register" call. The framework's
-`ensure_typefaces_registered_with` walks every `StyleRules` it sees,
-finds any `FontFamily::Typeface(tf)`, and calls
-`AssetOps::register_asset` + `AssetOps::register_typeface` once per
-unique `TypefaceId`. So the first style-apply that mentions the
-typeface registers it; later applies short-circuit through a
-thread-local seen-set.
+There is no separate "register" call. The framework registers a
+typeface the first time it reaches the backend, by either route:
+
+- **A stylesheet names it.** When a sheet first registers, the
+  framework walks its pregenerated rules, finds any
+  `FontFamily::Typeface(tf)`, and registers it before the sheet ships.
+- **The theme's default font is it.** `set_default_text_font(Some(
+  FontFamily::Typeface(tf)))` (what `idea-theme` calls with
+  `IdeaThemeDefaults.font`) registers it when the theme state reaches
+  the backend, before the backend first names the family. A theme font
+  needs no sheet that mentions it.
+
+Either way the framework calls `AssetOps::register_asset` for each face,
+then `AssetOps::register_typeface`, once per `TypefaceId` per world;
+later sightings short-circuit through the world's seen-set.
 
 ---
 

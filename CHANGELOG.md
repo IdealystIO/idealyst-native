@@ -5286,6 +5286,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A theme's default font loads when it is a bundled typeface** (`runtime-vocabulary` patch;
+  #3007). A typeface was registered with the backend only when a stylesheet's rules named it, and
+  the theme's default font (`set_default_text_font`, which `idea-theme` calls with
+  `IdeaThemeDefaults.font`) takes neither path, so `font = FontFamily::Typeface(…)` alone put the
+  family name on every Typography while web inserted no `@font-face` and drew the fallback (the GPU
+  host likewise never fetched the faces). The theme font now registers its faces and family when
+  the theme reaches the backend, once per world. An app that named the typeface in a never-used
+  style variant to force registration can drop it.
+
 - **Rich text (Safari): Enter at the end of the text puts the caret on the new line** (`rich-text`
   patch; #2921). The editor set the caret after the new break before the trailing `<br>` that
   holds the empty last line existed, and WebKit moved it back to the line above, so "after",
