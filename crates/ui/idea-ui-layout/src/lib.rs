@@ -85,7 +85,7 @@ pub use labels::{install_layout_labels, layout_labels, LayoutLabels};
 pub use list_states::{Blank, ListPhase, ListStates, ListStatesProps};
 pub use overlay::{
     dialog_block, dialog_presentation, sheet_serves, ActionMenu, ActionMenuProps, ActionMenuSurface,
-    ActionMenuSurfaceProps, AdaptivePopover, AdaptivePopoverProps, Dialog, DialogFooter, DialogFooterProps, DialogFrame, DialogPhone,
+    ActionMenuSurfaceProps, AdaptivePopover, AdaptivePopoverProps, Dialog, DialogFooter, DialogFooterProps, DialogFrame, DialogHeight, DialogPhone,
     DialogProps, DrillCx, DrillSheet, DrillSheetProps, Sheet, SheetActionRow, SheetActionRowProps, SheetCheckRow,
     SheetCheckRowProps, SheetHeading, SheetHeadingProps, SheetPickRow, SheetPickRowProps, SheetProps, SheetPushRow,
     SheetPushRowProps,

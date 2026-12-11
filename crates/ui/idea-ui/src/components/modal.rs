@@ -473,6 +473,19 @@ pub struct ModalProps {
     /// content on a card.
     #[prop(static)]
     pub scrolls: bool,
+    /// `true`: the surface is as tall as its height cap (the viewport's,
+    /// lowered by `max_height`) instead of hugging its content, so
+    /// `content` has a definite height to fill. Pair it with
+    /// `scrolls = false` for content that lays out against that height (a
+    /// split view of panes, each scrolling itself). Default `false`. The
+    /// whole screen fills already.
+    #[prop(static)]
+    pub fill: bool,
+    /// Lowers the surface's height cap for a card (`Centered`, `Top`), in
+    /// DIPs: never taller than this, nor than the viewport allows. `None`
+    /// (the default) keeps the viewport's cap. Read live. Ignored by
+    /// `Sheet` and `FullScreen`.
+    pub max_height: Option<f32>,
 }
 
 /// The modal body builder. A newtype over `Rc<dyn Fn() -> Element>` whose
@@ -530,6 +543,8 @@ impl Default for ModalProps {
             width: Reactive::Static(DEFAULT_MODAL_WIDTH),
             sheet_slide: None,
             scrolls: true,
+            fill: false,
+            max_height: Reactive::Static(None),
             styles: Default::default(),
         }
     }
@@ -1095,6 +1110,8 @@ pub fn Modal(props: ModalProps) -> Element {
     let top_offset = props.top_offset;
     let sheet_slide = props.sheet_slide;
     let scrolls = props.scrolls;
+    let fill = props.fill;
+    let max_height = props.max_height;
     let styles = props.styles;
 
     // `presence` keeps the portal mounted through the EXIT window, then truly
@@ -1112,7 +1129,14 @@ pub fn Modal(props: ModalProps) -> Element {
         // `presence` builds its child untracked, so these reads take the
         // values current at this open without subscribing anything.
         move || build_overlay(
-            ModalParts { header: header.build(), content: (content.0)(), footer: footer.build(), scrolls },
+            ModalParts {
+                header: header.build(),
+                content: (content.0)(),
+                footer: footer.build(),
+                scrolls,
+                fill,
+                max_height: max_height.clone(),
+            },
             open.clone(),
             on_dismiss.clone(),
             on_backdrop_press.clone(),
@@ -1280,13 +1304,27 @@ struct ModalParts {
     /// The content sits in the modal's scroller; `false` lays it in the
     /// surface's column unscrolled ([`ModalProps::scrolls`]).
     scrolls: bool,
+    /// The surface is as tall as its cap ([`ModalProps::fill`]).
+    fill: bool,
+    /// The author's lower cap ([`ModalProps::max_height`]).
+    max_height: Reactive<Option<f32>>,
 }
 
 impl ModalParts {
     /// Just a scrolling body, no fixed sections.
     #[cfg(test)]
     fn body(content: Element) -> Self {
-        Self { header: None, content, footer: None, scrolls: true }
+        Self { header: None, content, footer: None, scrolls: true, fill: false, max_height: Reactive::Static(None) }
+    }
+}
+
+/// The surface's height cap with the author's [`ModalProps::max_height`]
+/// applied: it lowers a card's cap; a sheet and the whole screen keep
+/// theirs.
+fn author_capped(presentation: ModalPresentation, cap: f32, asked: Option<f32>) -> f32 {
+    match presentation {
+        ModalPresentation::Centered | ModalPresentation::Top => asked.map_or(cap, |a| cap.min(a)),
+        ModalPresentation::Sheet | ModalPresentation::FullScreen => cap,
     }
 }
 
@@ -1344,7 +1382,7 @@ fn assemble_overlay(
     // blocks are view-wrapped by the macro). Wrap it in the padded, column body
     // view. Inter-item spacing is the content's own concern (wrap it in a
     // `Stack` for a gap); the body supplies padding + scroll behavior.
-    let ModalParts { header, content, footer, scrolls } = parts;
+    let ModalParts { header, content, footer, scrolls, fill, max_height } = parts;
     let body_look = ModalStyles::body().overridden(styles.body.as_ref());
     let body = if scrolls {
         runtime_core::view(vec![content]).with_style(body_look).into_element()
@@ -1364,8 +1402,11 @@ fn assemble_overlay(
     // tracks orientation / split-view resizes, mirroring the surface width.
     let viewport_for_scroll = viewport_size();
     let top_offset_for_scroll = top_offset.clone();
+    let asked_for_scroll = max_height.clone();
     let scroll_style = move || {
-        if fills_viewport(presentation) {
+        // A surface of definite height: the scroller takes what the fixed
+        // sections leave.
+        if fills_viewport(presentation) || fill {
             return StyleApplication::new(modal_scroll_fill_sheet());
         }
         // Cap to the SAFE height: subtract the top + bottom safe-area
@@ -1376,7 +1417,11 @@ fn assemble_overlay(
         // Same cap the surface uses, or the scroller would want to be
         // taller than the frame that clips it and the overflow would be
         // clipped instead of scrolled.
-        let max_h = modal_max_height(presentation, avail_h, top_offset_for_scroll.get());
+        let max_h = author_capped(
+            presentation,
+            modal_max_height(presentation, avail_h, top_offset_for_scroll.get()),
+            asked_for_scroll.get(),
+        );
         // Measured from the live viewport — continuous, so inline.
         StyleApplication::new(modal_scroll_sheet())
             .with_inline(StyleRules { max_height: Some(Tokenized::Literal(Length::Px(max_h))), ..Default::default() })
@@ -1433,7 +1478,11 @@ fn assemble_overlay(
             if fills_viewport(presentation) {
                 return full_screen_surface_rules(insets, runtime_core::keyboard_inset().get().height);
             }
-            let max_h = modal_max_height(presentation, modal_room(presentation, vp.height), top_offset_for_surface.get());
+            let max_h = author_capped(
+                presentation,
+                modal_max_height(presentation, modal_room(presentation, vp.height), top_offset_for_surface.get()),
+                max_height.get(),
+            );
             // A card is width-capped and centered; a sheet takes the
             // viewport's width up to the surface slot's `max_width`, centered
             // by the animation wrapper (`card_anim_sheet`).
@@ -1472,6 +1521,9 @@ fn assemble_overlay(
                 width: Some(Tokenized::Literal(width)),
                 max_width,
                 max_height: Some(Tokenized::Literal(Length::Px(max_h))),
+                // A filling surface is its cap tall, so its content has a
+                // definite height to lay out against.
+                height: fill.then_some(Tokenized::Literal(Length::Px(max_h))),
                 // Clip the scroll content to the frame's rounded corners.
                 overflow: Some(Overflow::Hidden),
                 // A sheet always states its inset, zero included: an unset
@@ -2247,6 +2299,8 @@ mod tests {
                 content: runtime_core::text("form").into_element(),
                 footer: Some(runtime_core::text("save").into_element()),
                 scrolls: true,
+                fill: false,
+                max_height: Reactive::Static(None),
             },
             Ref::new(),
             Ref::new(),
@@ -2336,6 +2390,8 @@ mod tests {
                         content: runtime_core::text("walk").into_element(),
                         footer: None,
                         scrolls: false,
+                        fill: false,
+                        max_height: Reactive::Static(None),
                     },
                     Ref::new(),
                     Ref::new(),
@@ -2395,6 +2451,8 @@ mod tests {
                         content: runtime_core::text("form").into_element(),
                         footer: footer.then(|| runtime_core::text("save").into_element()),
                         scrolls: true,
+                        fill: false,
+                        max_height: Reactive::Static(None),
                     },
                     Ref::new(),
                     Ref::new(),
@@ -2509,6 +2567,54 @@ mod tests {
             assert_eq!(
                 crate::modal_max_height(ModalPresentation::Sheet, 1000.0, None),
                 1000.0 * crate::SHEET_MAX_HEIGHT_FRACTION
+            );
+        });
+    }
+
+    /// LumiTask #2889 (ade's settings dialog): a modal was content-sized,
+    /// so a split view of panes inside had no height to fill and collapsed.
+    /// A `fill` surface is exactly its cap tall; `max_height` lowers a
+    /// card's cap (never raises it) and a sheet ignores it.
+    #[test]
+    fn regression_a_filling_surface_is_its_cap_tall() {
+        with_test_world(|| {
+            install_idea_theme(light_theme());
+            runtime_core::viewport_size().set(runtime_core::ViewportSize { width: 1200.0, height: 1000.0 });
+            idea_theme::testing::commit();
+            let surface = |presentation, fill, asked: Option<f32>| {
+                let parts = ModalParts { fill, max_height: Reactive::Static(asked), ..ModalParts::body(runtime_core::text("split").into_element()) };
+                surface_rules(assemble_overlay(
+                    parts,
+                    Ref::new(),
+                    Ref::new(),
+                    None,
+                    DEFAULT_MODAL_WIDTH,
+                    presentation,
+                    Reactive::Static(None),
+                    None,
+                    &ModalSlotStyles::default(),
+                ))
+            };
+            let len = |t: &Option<Tokenized<Length>>| t.as_ref().map(|t| t.resolve());
+            let cap = crate::modal_max_height(ModalPresentation::Top, 1000.0, None);
+
+            let hugging = surface(ModalPresentation::Top, false, None);
+            assert_eq!(len(&hugging.height), None, "a content-sized surface states no height");
+
+            let filled = surface(ModalPresentation::Top, true, None);
+            assert_eq!(len(&filled.height), Some(Length::Px(cap)), "a filling surface is its cap tall");
+            assert_eq!(len(&filled.max_height), Some(Length::Px(cap)));
+
+            let lowered = surface(ModalPresentation::Top, true, Some(600.0));
+            assert_eq!(len(&lowered.height), Some(Length::Px(600.0)), "max_height lowers the cap");
+            let not_raised = surface(ModalPresentation::Top, true, Some(cap + 500.0));
+            assert_eq!(len(&not_raised.height), Some(Length::Px(cap)), "and never raises it");
+
+            let sheet = surface(ModalPresentation::Sheet, false, Some(100.0));
+            assert_eq!(
+                len(&sheet.max_height),
+                Some(Length::Px(crate::modal_max_height(ModalPresentation::Sheet, 1000.0, None))),
+                "a sheet keeps its own cap"
             );
         });
     }

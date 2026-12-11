@@ -61,11 +61,31 @@ pub enum DialogFrame {
     Bare,
 }
 
-/// The presentation a [`Dialog`] opens with: `phone`'s form on a phone, the
-/// top-anchored card from `Sm`. TRACKED on the width, and on `phone` when it
-/// is live.
-pub(crate) fn dialog_presentation_for(phone: Reactive<DialogPhone>) -> Reactive<ModalPresentation> {
-    rx!(if sheet_serves() { phone.get().presentation() } else { ModalPresentation::Top })
+/// How tall a [`Dialog`]'s card is.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Default, IdealystSchema, runtime_core::Remote, runtime_core::PropControl)]
+#[non_exhaustive]
+pub enum DialogHeight {
+    /// As tall as its body, up to the window's cap, the body scrolling
+    /// past that. The default: a form.
+    #[default]
+    Content,
+    /// As tall as the window allows, up to the dialog's `max_height`, and
+    /// the whole screen on a phone. The body is not scrolled by the
+    /// dialog: it fills the height between the head and the foot, so what
+    /// sits in it lays out against that height (a
+    /// [`SplitView`](crate::SplitView) of panes, each scrolling itself).
+    Fill,
+}
+
+/// The presentation a [`Dialog`] opens with: `phone`'s form on a phone (the
+/// whole screen for a `Fill` dialog), the top-anchored card from `Sm`.
+/// TRACKED on the width, and on `phone` when it is live.
+pub(crate) fn dialog_presentation_for(phone: Reactive<DialogPhone>, height: DialogHeight) -> Reactive<ModalPresentation> {
+    rx!(match (sheet_serves(), height) {
+        (false, _) => ModalPresentation::Top,
+        (true, DialogHeight::Fill) => ModalPresentation::FullScreen,
+        (true, _) => phone.get().presentation(),
+    })
 }
 
 #[runtime_core::props]
@@ -105,6 +125,15 @@ pub struct DialogProps {
     /// its own head, scroller and verbs (a `Flow` hosted in a dialog).
     #[prop(static)]
     pub frame: DialogFrame,
+    /// `Fill`: the card is as tall as the window allows (up to
+    /// `max_height`) and the whole screen on a phone, and the body fills
+    /// it unscrolled. Default `Content`.
+    #[prop(static)]
+    pub height: DialogHeight,
+    /// The card's tallest, in DIPs, below the window's own cap. `None`
+    /// (the default): the window's cap. Read live. The phone's sheet and
+    /// full screen ignore it.
+    pub max_height: Option<f32>,
 }
 
 impl Default for DialogProps {
@@ -120,6 +149,8 @@ impl Default for DialogProps {
             width: DIALOG_WIDTH,
             phone: Reactive::Static(DialogPhone::Sheet),
             frame: DialogFrame::Framed,
+            height: DialogHeight::Content,
+            max_height: Reactive::Static(None),
         }
     }
 }
@@ -130,7 +161,23 @@ impl Default for DialogProps {
 ///
 /// A bottom sheet on a phone, or with `phone = DialogPhone::FullScreen`
 /// the whole screen: the header at the top, the body scrolling, the verbs
-/// at the bottom edge. From `Sm` a TOP-anchored card rather than a centred
+/// at the bottom edge. With `height = DialogHeight::Fill` the card is as
+/// tall as the window allows and the body fills it unscrolled, for panes
+/// that scroll themselves (a settings dialog's categories beside the open
+/// one):
+///
+/// ```ignore
+/// Dialog(
+///     open = open,
+///     title = "Settings".to_string(),
+///     height = DialogHeight::Fill,
+///     max_height = Some(640.0),
+///     on_close = close.clone(),
+///     body = move || ui! { SplitView(mode = SplitMode::Nav, nav = …, main = …) },
+/// )
+/// ```
+///
+/// The rest of the forms: From `Sm` a TOP-anchored card rather than a centred
 /// one: a form that grows as it is filled would re-centre on every change
 /// and move the field being typed in; anchored at the top it grows
 /// downward and nothing above moves.
@@ -159,15 +206,20 @@ pub fn Dialog(props: &DialogProps) -> Element {
     let show_back = props.show_back.clone();
     let body = props.body.clone();
     let dismiss = on_close.clone();
+    let fill = props.height == DialogHeight::Fill;
+    let presentation = dialog_presentation_for(props.phone.clone(), props.height);
+    let max_height = props.max_height.clone();
     if props.frame == DialogFrame::Bare {
         return ui! {
             Modal(
                 open = open,
-                presentation = dialog_presentation_for(props.phone.clone()),
+                presentation = presentation,
                 on_dismiss = Some(dismiss.clone()),
                 width = props.width,
                 styles = bare_body(),
                 scrolls = false,
+                fill = fill,
+                max_height = max_height,
                 content = move || body.build(),
             )
         };
@@ -194,13 +246,16 @@ pub fn Dialog(props: &DialogProps) -> Element {
     ui! {
         Modal(
             open = open,
-            presentation = dialog_presentation_for(props.phone.clone()),
+            presentation = presentation,
             on_dismiss = Some(dismiss.clone()),
             width = props.width,
             styles = section_bleed(),
             header = header,
             content = move || body.build(),
             footer = footer,
+            scrolls = !fill,
+            fill = fill,
+            max_height = max_height,
         )
     }
 }

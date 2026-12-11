@@ -44,7 +44,7 @@ pub use action_menu::{ActionMenu, ActionMenuProps, ActionMenuSurface, ActionMenu
 pub(crate) use action_menu::{VerbPress, VerbTrigger};
 pub use adaptive_popover::{AdaptivePopover, AdaptivePopoverProps};
 pub(crate) use dialog::DialogHeadRow;
-pub use dialog::{Dialog, DialogFrame, DialogPhone, DialogProps, DIALOG_WIDTH};
+pub use dialog::{Dialog, DialogFrame, DialogHeight, DialogPhone, DialogProps, DIALOG_WIDTH};
 pub use dialog_footer::{DialogFooter, DialogFooterProps};
 pub use drill_sheet::{DrillCx, DrillSheet, DrillSheetProps};
 pub use rows::{
@@ -211,8 +211,8 @@ mod tests {
     #[test]
     fn a_full_screen_dialog_fills_a_phone_and_stays_a_card_from_sm() {
         idea_theme::testing::with_test_world(|| {
-            let full = dialog::dialog_presentation_for(Reactive::Static(DialogPhone::FullScreen));
-            let sheet = dialog::dialog_presentation_for(Reactive::Static(DialogPhone::Sheet));
+            let full = dialog::dialog_presentation_for(Reactive::Static(DialogPhone::FullScreen), DialogHeight::Content);
+            let sheet = dialog::dialog_presentation_for(Reactive::Static(DialogPhone::Sheet), DialogHeight::Content);
             for px in [320.0, 390.0, 639.0] {
                 at_width(px);
                 assert_eq!(full.get(), ModalPresentation::FullScreen, "full screen at {px}");
@@ -233,12 +233,27 @@ mod tests {
     fn a_dialogs_phone_form_follows_a_live_choice() {
         idea_theme::testing::with_test_world(|| {
             let choice = runtime_core::signal(DialogPhone::Sheet);
-            let presentation = dialog::dialog_presentation_for(choice.into());
+            let presentation = dialog::dialog_presentation_for(choice.into(), DialogHeight::Content);
             at_width(390.0);
             assert_eq!(presentation.get(), ModalPresentation::Sheet);
             choice.set(DialogPhone::FullScreen);
             idea_theme::testing::commit();
             assert_eq!(presentation.get(), ModalPresentation::FullScreen);
+        });
+    }
+
+    /// LumiTask #2889: a `Fill` dialog is the whole screen on a phone,
+    /// whatever its `phone`, and the top-anchored card from `Sm`, live.
+    #[test]
+    fn a_filling_dialog_is_the_whole_screen_on_a_phone() {
+        idea_theme::testing::with_test_world(|| {
+            let fill = dialog::dialog_presentation_for(Reactive::Static(DialogPhone::Sheet), DialogHeight::Fill);
+            at_width(390.0);
+            assert_eq!(fill.get(), ModalPresentation::FullScreen);
+            at_width(1024.0);
+            assert_eq!(fill.get(), ModalPresentation::Top);
+            at_width(390.0);
+            assert_eq!(fill.get(), ModalPresentation::FullScreen, "live across Sm");
         });
     }
 

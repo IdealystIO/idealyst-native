@@ -648,6 +648,12 @@ Dialog(
   at the top, the body scrolling, and the footer on the bottom edge,
   sitting on the keyboard while it is up. From `Sm` it is the card as
   before. Never pick the form from the width yourself.
+- Panes in a dialog (a settings dialog's categories beside the open one)
+  take `height = DialogHeight::Fill`: the card is as tall as the window
+  allows, up to `max_height`, and the whole screen on a phone. The body is
+  not scrolled by the dialog; a `SplitView` in it fills the height, and
+  each pane brings its own `scroll_view`. Never size the body from
+  `viewport_size()` yourself.
 - A form of several steps is a `Flow` in a bare dialog
   (`frame = DialogFrame::Bare`; see "A flow in a dialog"). A bare dialog
   draws only its surface and does not scroll its body.
