@@ -9,7 +9,7 @@ use crate::WebBackend;
 // `css_num`, not `f64: Display` — a bare `{}` on a float reinstates core's
 // ~12-15 KB flt2dec float formatter in every bundle (see css::css_num).
 use css::css_num;
-use runtime_shared::primitives::key::{KeyDownHandler, KeyOutcome};
+use runtime_shared::primitives::key::{KeyDownHandler, KeyEvent, KeyOutcome};
 use runtime_shared::primitives::portal::ViewportRect;
 use runtime_shared::primitives::text_area::{TextAreaHandle, TextAreaOps};
 use std::any::Any;
@@ -146,9 +146,7 @@ pub(crate) fn create(
         autosize(&textarea_clone);
         on_change(textarea_clone.value());
     });
-    if let Some(handler) = on_key_down {
-        attach_key_listener_textarea(&textarea, id, b, handler);
-    }
+    attach_key_listener_textarea(&textarea, id, b, on_key_down);
     // Consume the press from ancestor `on_touch` recognizers, as `button` and
     // `toggle` do: a field in a clickable row must not also trigger the row,
     // which is native's single-view delivery.
@@ -382,14 +380,21 @@ fn parse_px_opt(value: &str) -> Option<f64> {
     value.trim().strip_suffix("px")?.trim().parse().ok()
 }
 
-/// Mirror of `text_input::attach_key_listener_input` for the
-/// textarea-specific element type. See that function for the design
-/// notes — the only difference is the DOM type we read selection from.
+/// The text area's `keydown`: the author's `on_key_down` first (see
+/// `text_input::attach_key_listener_input` for the design notes; the only
+/// difference is the DOM type we read selection from), then the line break
+/// a browser leaves out.
+///
+/// Alt/Option+Enter types a line break in a text area on every other
+/// backend (an AppKit or UIKit text view, GTK, Android, the GPU editor);
+/// a browser's `<textarea>` types nothing for it. So an Alt+Enter the
+/// handler didn't prevent is typed here, through the undo history like a
+/// keystroke. Attached to every text area, handler or not.
 fn attach_key_listener_textarea(
     textarea: &web_glue::dom::HtmlTextAreaElement,
     id: u32,
     b: &mut WebBackend,
-    handler: KeyDownHandler,
+    handler: Option<KeyDownHandler>,
 ) {
     let textarea_clone = textarea.clone();
     b.track_listener(id, textarea, "keydown", false, move |e: web_glue::dom::Event| {
@@ -399,11 +404,27 @@ fn attach_key_listener_textarea(
                 textarea_clone.selection_start().ok().flatten().unwrap_or(0) as usize,
                 textarea_clone.selection_end().ok().flatten().unwrap_or(0) as usize,
             );
-            if handler(&event) == KeyOutcome::PreventDefault {
+            if let Some(handler) = handler.as_ref() {
+                if handler(&event) == KeyOutcome::PreventDefault {
+                    ke.prevent_default();
+                    return;
+                }
+            }
+            if types_missing_line_break(&event) {
                 ke.prevent_default();
+                if textarea_clone.insert_text_undoable("\n") {
+                    notify_selection(&textarea_clone);
+                }
             }
         }
     });
+}
+
+/// Whether the browser leaves out the line break `event` types on every
+/// other backend: Alt/Option+Enter, outside an IME composition. Ctrl and
+/// Cmd+Enter type nothing anywhere.
+pub(crate) fn types_missing_line_break(event: &KeyEvent) -> bool {
+    event.key == "Enter" && event.alt && !event.ctrl && !event.meta && !event.composing
 }
 
 pub(crate) fn update_value(node: &Node, value: &str) {

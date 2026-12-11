@@ -4961,6 +4961,49 @@ fn regression_text_area_key_down_reports_ime_composition() {
     assert!(!crate::primitives::keyboard::is_composing(false, 13));
 }
 
+/// REGRESSION TEST.
+///
+/// Alt/Option+Enter types a line break in a text area on every other
+/// backend, but a browser's `<textarea>` types nothing for it: an
+/// Enter-to-send box that leaves Alt+Enter to the field neither sent nor
+/// started a line on web. The text area types it, with or without an
+/// `on_key_down`, unless the handler prevents it; Ctrl/Cmd+Enter and an
+/// IME composition's Enter stay untouched.
+#[wasm_bindgen_test]
+fn regression_text_area_alt_enter_types_a_line_break() {
+    use std::rc::Rc;
+
+    install_mount();
+    let mut backend = WebBackend::new("#app");
+    let doc = web_glue::dom::window().unwrap().document().unwrap();
+    let press = |el: &web_glue::dom::Element, alt: bool| -> bool {
+        let init = web_glue::dom::KeyboardEventInit::new();
+        init.set_key("Enter");
+        init.set_alt_key(alt);
+        init.set_cancelable(true);
+        let ev = web_glue::dom::KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &init).unwrap();
+        el.dispatch_event(&ev).unwrap();
+        ev.default_prevented()
+    };
+    let with_handler: runtime_shared::primitives::key::KeyDownHandler =
+        Rc::new(|_: &runtime_shared::primitives::key::KeyEvent| runtime_shared::primitives::key::KeyOutcome::Default);
+    for handler in [None, Some(with_handler)] {
+        let area = backend.create_text_area_impl("", None, true, None, None, Rc::new(|_: String| {}), handler, &Default::default());
+        doc.body().unwrap().append_child(&area).unwrap();
+        let el: web_glue::dom::Element = area.clone().unchecked_into();
+        let textarea: web_glue::dom::HtmlTextAreaElement = area.clone().unchecked_into();
+        textarea.focus().unwrap();
+        assert!(press(&el, true), "Alt+Enter is typed by the text area");
+        assert_eq!(textarea.value(), "\n");
+        assert!(!press(&el, false), "plain Enter is the browser's");
+        el.remove();
+    }
+    use runtime_shared::primitives::key::KeyEvent;
+    use crate::primitives::text_area::types_missing_line_break as types;
+    assert!(!types(&KeyEvent { alt: true, meta: true, ..KeyEvent::new("Enter") }));
+    assert!(!types(&KeyEvent { alt: true, composing: true, ..KeyEvent::new("Enter") }));
+}
+
 /// Build a `keydown` for `key` that bubbles and is cancelable, dispatch it on
 /// `target`, and return whether its default action ended up prevented.
 fn dispatch_bubbling_keydown(target: &web_glue::dom::Element, key: &str) -> bool {

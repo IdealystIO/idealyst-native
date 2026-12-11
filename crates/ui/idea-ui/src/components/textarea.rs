@@ -277,10 +277,11 @@ fn row_bounds(rows: u32, max_rows: u32, has_min_height_override: bool) -> (Optio
 }
 
 /// Whether `Textarea`'s `on_submit` takes this key. Enter (or
-/// Ctrl/Cmd+Enter) sends; with Shift or Alt/Option it starts a new line.
-/// An Enter that confirms an IME composition belongs to the IME. The soft
-/// keyboard's return key sends only when `return_key` labels it as an
-/// action; the default newline key types a line break.
+/// Ctrl/Cmd+Enter) sends; with Shift or Alt/Option it is left to the text
+/// area, which types a line break on every backend. An Enter that confirms
+/// an IME composition belongs to the IME. The soft keyboard's return key
+/// sends only when `return_key` labels it as an action; the default
+/// newline key types a line break.
 fn submits(e: &KeyEvent, return_key: ReturnKey) -> bool {
     e.key == "Enter"
         && !e.shift

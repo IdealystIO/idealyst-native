@@ -55,7 +55,8 @@ fn enter_submits_and_shift_or_alt_enter_starts_a_line() {
     assert_eq!(press(&key("Enter", false, true, false, false)), KeyOutcome::PreventDefault);
     assert_eq!(press(&key("Enter", false, false, false, true)), KeyOutcome::PreventDefault);
     assert_eq!(sent.get(), 3);
-    // Shift+Enter and Alt/Option+Enter start a new line.
+    // Shift+Enter and Alt/Option+Enter are left to the text area, which
+    // types the line break on every backend.
     assert_eq!(press(&key("Enter", true, false, false, false)), KeyOutcome::Default);
     assert_eq!(press(&key("Enter", false, false, true, false)), KeyOutcome::Default);
     assert_eq!(press(&key("Enter", true, false, false, true)), KeyOutcome::Default);
