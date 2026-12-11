@@ -433,7 +433,7 @@ where
 /// before the tree realizes.
 ///
 /// Mount buffering: this host has NO buffering window (the winit
-/// scheduler defers microtasks as 0 ms timers onto the event loop), so
+/// scheduler defers microtasks to its next drain on the event loop), so
 /// `start`'s pre-`finish` drain is a no-op here; deferred build
 /// microtasks land on the first event-loop turns after `resumed`.
 /// Compare `host_appkit::run`, whose AppKit scheduler does buffer.

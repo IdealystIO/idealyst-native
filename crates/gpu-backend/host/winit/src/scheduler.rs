@@ -28,6 +28,12 @@
 //!   the winit `EventLoopProxy<AppEvent>`; the main thread's
 //!   `user_event` handler calls back into [`drain_due`] to run
 //!   any callbacks whose deadlines have passed.
+//! - **Microtasks** (`schedule_microtask`, which is how the flush is
+//!   dispatched) wait in their own FIFO queue, not among the timers.
+//!   Every drain runs them first, and again after each timer, as a
+//!   browser runs its microtask queue before the next task. A timer set
+//!   right after a signal write therefore runs after the flush that
+//!   commits the write and reads the new value.
 //! - **`raf_loop` clients** are stored in a parallel
 //!   `Vec<RafEntry>` in `MAIN_QUEUE`. The worker thread emits a
 //!   pulse whenever at least one entry is alive (16 ms apart while
@@ -41,7 +47,7 @@
 //! next wake and skips it.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
@@ -60,6 +66,8 @@ enum WorkerCmd {
     /// deadline. The id matches an entry already inserted in
     /// `MAIN_QUEUE.timers`.
     AfterMs { id: u64, deadline: Instant },
+    /// Send one `SchedTick` now: a microtask is waiting.
+    Wake,
     /// Ensure the worker's 60 Hz raf pulse is active. Idempotent —
     /// the worker tracks pulse state itself.
     EnableRaf,
@@ -101,12 +109,18 @@ struct RafEntry {
 /// signals time via the event-loop proxy.
 struct MainQueue {
     timers: HashMap<u64, PendingTimer>,
+    /// Microtasks in the order they were scheduled.
+    microtasks: VecDeque<Box<dyn FnOnce() + 'static>>,
     rafs: Vec<RafEntry>,
 }
 
 thread_local! {
+    /// Set while [`drain_due`] runs: a microtask queued then runs in the
+    /// same drain, so it needs no wake.
+    static DRAINING: Cell<bool> = const { Cell::new(false) };
     static MAIN_QUEUE: RefCell<MainQueue> = RefCell::new(MainQueue {
         timers: HashMap::new(),
+        microtasks: VecDeque::new(),
         rafs: Vec::new(),
     });
 }
@@ -252,6 +266,10 @@ fn requeue(cmd: WorkerCmd, timers: &mut Vec<(Instant, u64)>, raf: &mut RafPulse)
             timers.push((deadline, id));
             timers.sort_by_key(|(d, _)| *d);
         }
+        // Due at once: the loop's next pass sends the `SchedTick`.
+        WorkerCmd::Wake => {
+            timers.insert(0, (Instant::now(), 0));
+        }
         WorkerCmd::EnableRaf => {
             if !raf.active {
                 raf.active = true;
@@ -277,38 +295,54 @@ pub(crate) fn set_raf_period(period: Duration) {
     }
 }
 
-/// Drain every timer whose deadline has passed and run its
-/// closure. Called from the winit `user_event` handler on
-/// `AppEvent::SchedTick` and, before the raf clients, on
-/// `AppEvent::RafPulse`.
+/// Run the waiting microtasks, then every timer whose deadline has
+/// passed, earliest deadline first (and in the order they were set for
+/// one deadline), with the microtasks run again after each. Called from
+/// the winit `user_event` handler on `AppEvent::SchedTick` and, before
+/// the raf clients, on `AppEvent::RafPulse`.
+///
+/// Only timers set before the drain began run in it: a timer that sets a
+/// 0 ms timer again waits for the next wake instead of keeping the main
+/// thread here for good. A timer cancelled by an earlier one in the same
+/// drain doesn't run.
 pub(crate) fn drain_due() {
     let now = Instant::now();
-    // Move every due `FnOnce` out of `MAIN_QUEUE` under a short
-    // borrow so callbacks that re-enter `after_ms` (or anything
-    // else that takes `MAIN_QUEUE`) don't trip the RefCell.
-    let to_fire: Vec<Box<dyn FnOnce() + 'static>> = MAIN_QUEUE.with(|q| {
-        let mut q = q.borrow_mut();
-        // Drain only timers whose deadline has actually passed.
-        // Without this filter every `SchedTick` event would fire
-        // every still-future timer in the registry, collapsing
-        // the welcome's three-act timeline (and any other
-        // multi-deadline schedule) into a single frame.
-        let due_ids: Vec<u64> = q
-            .timers
-            .iter()
-            .filter_map(|(id, t)| (t.deadline <= now && t.f.is_some()).then_some(*id))
-            .collect();
-        let mut out = Vec::with_capacity(due_ids.len());
-        for id in due_ids {
-            if let Some(mut pt) = q.timers.remove(&id) {
-                if let Some(f) = pt.f.take() {
-                    out.push(f);
-                }
-            }
+    let set_before = NEXT_ID.load(Ordering::Relaxed);
+    // Restores the flag however the drain ends, a panicking callback
+    // included.
+    struct Draining(bool);
+    impl Drop for Draining {
+        fn drop(&mut self) {
+            let _ = DRAINING.try_with(|d| d.set(self.0));
         }
-        out
-    });
-    for f in to_fire {
+    }
+    let _draining = Draining(DRAINING.with(|d| d.replace(true)));
+    run_microtasks();
+    loop {
+        // Take one closure out under a short borrow, so callbacks that
+        // re-enter `after_ms` (or anything else that takes `MAIN_QUEUE`)
+        // don't trip the RefCell. Only timers already due run: a `SchedTick`
+        // may arrive while later timers are still waiting.
+        let next = MAIN_QUEUE.with(|q| {
+            let mut q = q.borrow_mut();
+            let id = q
+                .timers
+                .iter()
+                .filter(|(id, t)| **id < set_before && t.deadline <= now && t.f.is_some())
+                .min_by_key(|(id, t)| (t.deadline, **id))
+                .map(|(id, _)| *id)?;
+            q.timers.remove(&id).and_then(|mut t| t.f.take())
+        });
+        let Some(f) = next else { break };
+        f();
+        run_microtasks();
+    }
+}
+
+/// Run queued microtasks until the queue is empty, including any they
+/// schedule.
+fn run_microtasks() {
+    while let Some(f) = MAIN_QUEUE.with(|q| q.borrow_mut().microtasks.pop_front()) {
         f();
     }
 }
@@ -363,10 +397,8 @@ struct WinitScheduler;
 unsafe impl Send for WinitScheduler {}
 unsafe impl Sync for WinitScheduler {}
 
-/// Register a one-shot timer WITHOUT the post-dispatch hook
-/// wrap. Shared registration body for [`Scheduler::after_ms`] (which
-/// wraps) and [`Scheduler::schedule_microtask`] (which must NOT wrap —
-/// see the comment there).
+/// Register a one-shot timer WITHOUT the post-dispatch hook wrap: the
+/// registration body of [`Scheduler::after_ms`], which wraps.
 pub(crate) fn after_ms_raw(delay_ms: i32, f: Box<dyn FnOnce() + 'static>) -> Box<dyn ScheduleHandle> {
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let deadline = Instant::now() + Duration::from_millis(delay_ms.max(0) as u64);
@@ -384,28 +416,27 @@ pub(crate) fn after_ms_raw(delay_ms: i32, f: Box<dyn FnOnce() + 'static>) -> Box
 
 impl Scheduler for WinitScheduler {
     fn schedule_microtask(&self, f: Box<dyn FnOnce() + 'static>) {
-        // "Microtask" = run after the current synchronous stack
-        // unwinds, on the same thread. Implementing it as a 0 ms
-        // `after_ms` lands the closure in the next event-loop
-        // iteration — same shape as iOS's NSTimer-based scheduler.
+        // "Microtask" = run after the current synchronous stack unwinds,
+        // on the same thread, before any timer: queued for the next
+        // drain (see `drain_due`), with a wake if none is coming.
         //
-        // Routed through `after_ms_raw`, NOT `after_ms`: microtasks
-        // must not fire the post-dispatch hook. The
-        // flush itself is dispatched as a scheduled microtask, so
-        // hooking here would re-schedule a flush from inside the
-        // flush's own dispatch and spin the 0 ms timer queue forever
-        // (see `render_wgpu::dispatch_hook`'s module docs and the
-        // Android scheduler's identical exclusion). No author code
-        // reaches the microtask queue outside an already-hooked
-        // surface (wrapped event callbacks, timers, frames).
-        //
-        // `forget` the returned handle because microtasks are
-        // fire-and-forget by contract: dropping the handle here
-        // would cancel the timer before the worker ever wakes
-        // (the framework discards the return value, so we'd
-        // otherwise be cancelling a microtask scheduled milli-
-        // seconds ago).
-        std::mem::forget(after_ms_raw(0, f));
+        // Never wrapped in the post-dispatch hook, unlike `after_ms`: the
+        // flush itself is dispatched as a microtask, so hooking it would
+        // schedule a flush from inside the flush's own dispatch, forever
+        // (see `render_wgpu::dispatch_hook`'s module docs and the Android
+        // scheduler's identical exclusion). No author code reaches the
+        // microtask queue outside an already-hooked surface (wrapped
+        // event callbacks, timers, frames).
+        let first = MAIN_QUEUE.with(|q| {
+            let mut q = q.borrow_mut();
+            q.microtasks.push_back(f);
+            q.microtasks.len() == 1
+        });
+        if first && !DRAINING.with(Cell::get) {
+            if let Some(tx) = CMD_TX.lock().unwrap().clone() {
+                let _ = tx.send(WorkerCmd::Wake);
+            }
+        }
     }
 
     fn after_animation_frame(
@@ -429,9 +460,6 @@ impl Scheduler for WinitScheduler {
         // debounce that sets a signal); fire the post-dispatch hook
         // after the callback so staged writes commit. A single
         // thread-local read when no hook is installed.
-        // Wrapped HERE (at the Scheduler impl) rather than in
-        // `drain_due` so `schedule_microtask`'s 0 ms timers stay
-        // unhooked — the flush-microtask re-arm trap above.
         let f = Box::new(move || {
             f();
             render_wgpu::dispatch_hook::fire_dispatch_hook();
@@ -674,6 +702,71 @@ mod tests {
         tick_rafs();
         assert_eq!(take_log(), vec!["raf"]);
         handle.cancel();
+        drop(handle);
+    }
+
+    /// Regression for #2870: a microtask was a 0 ms timer in the same
+    /// map as `after_ms` timers, and a drain ran them in the map's order.
+    /// An app that wrote a signal and then set `after_ms(0, f)` got `f`
+    /// before the flush (a microtask) that commits the write, so `f` read
+    /// the old value and each notification it posted lagged one event
+    /// behind. Microtasks now run first, as on web, whatever order the two
+    /// were set in. Thirty-two pairs, so a map's order can't pass by luck.
+    #[test]
+    fn regression_zero_delay_timer_ran_before_the_flush() {
+        clear_dispatch_hook();
+        let committed: Rc<RefCell<Vec<bool>>> = Rc::default();
+        let seen: Rc<RefCell<Vec<(usize, bool)>>> = Rc::default();
+        let mut handles = Vec::new();
+        for i in 0..32 {
+            committed.borrow_mut().push(false);
+            let (c, s) = (committed.clone(), seen.clone());
+            handles.push(WinitScheduler.after_ms(0, Box::new(move || s.borrow_mut().push((i, c.borrow()[i])))));
+            let c = committed.clone();
+            WinitScheduler.schedule_microtask(Box::new(move || c.borrow_mut()[i] = true));
+        }
+        drain_due();
+        let seen = seen.borrow();
+        assert_eq!(seen.len(), 32, "every due timer ran");
+        assert!(seen.iter().all(|(_, flushed)| *flushed), "a timer ran before the microtask set before it ran: {seen:?}");
+        let order: Vec<usize> = seen.iter().map(|(i, _)| *i).collect();
+        assert_eq!(order, (0..32).collect::<Vec<_>>(), "timers due together run in the order they were set");
+    }
+
+    /// A microtask a timer schedules runs before the next timer, and a
+    /// timer cancelled by an earlier one in the same drain doesn't run.
+    #[test]
+    fn microtasks_run_after_each_timer_and_cancelled_timers_stay_silent() {
+        clear_dispatch_hook();
+        let second: Rc<RefCell<Option<Box<dyn ScheduleHandle>>>> = Rc::default();
+        let s = second.clone();
+        let first = WinitScheduler.after_ms(0, Box::new(move || {
+            LOG.with(|l| l.borrow_mut().push("first"));
+            WinitScheduler.schedule_microtask(Box::new(|| LOG.with(|l| l.borrow_mut().push("micro"))));
+            if let Some(mut h) = s.borrow_mut().take() {
+                h.cancel();
+            }
+        }));
+        *second.borrow_mut() = Some(WinitScheduler.after_ms(0, Box::new(|| LOG.with(|l| l.borrow_mut().push("second")))));
+        let third = WinitScheduler.after_ms(0, Box::new(|| LOG.with(|l| l.borrow_mut().push("third"))));
+        drain_due();
+        assert_eq!(take_log(), vec!["first", "micro", "third"]);
+        drop((first, third));
+    }
+
+    /// A timer that sets another 0 ms timer leaves it for the next drain,
+    /// so a self-renewing timer can't hold the main thread in one drain.
+    #[test]
+    fn a_timer_set_during_a_drain_waits_for_the_next() {
+        clear_dispatch_hook();
+        let handle = WinitScheduler.after_ms(0, Box::new(|| {
+            LOG.with(|l| l.borrow_mut().push("outer"));
+            std::mem::forget(WinitScheduler.after_ms(0, Box::new(|| LOG.with(|l| l.borrow_mut().push("inner")))));
+        }));
+        drain_due();
+        assert_eq!(take_log(), vec!["outer"]);
+        drain_due();
+        assert_eq!(take_log(), vec!["inner"]);
         drop(handle);
     }
 

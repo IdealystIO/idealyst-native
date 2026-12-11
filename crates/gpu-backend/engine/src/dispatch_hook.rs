@@ -20,14 +20,13 @@
 //!
 //! # What deliberately does NOT fire the hook
 //!
-//! - **Scheduled microtasks** (`schedule_microtask`). On the winit host
-//!   a microtask IS a 0 ms timer (`WinitScheduler::schedule_microtask`
-//!   lowers to `after_ms(0)`), and the flush itself is dispatched as a
-//!   scheduled microtask — firing the hook after every microtask would
-//!   re-schedule a flush from inside the flush's own dispatch and spin
-//!   the 0 ms timer queue forever. `host-winit` therefore wraps the hook
-//!   at the `Scheduler` impl's `after_ms`/`raf_loop` surface and routes
-//!   `schedule_microtask` through an unwrapped inner path.
+//! - **Scheduled microtasks** (`schedule_microtask`). The flush itself
+//!   is dispatched as a scheduled microtask, so firing the hook after
+//!   every microtask would re-schedule a flush from inside the flush's
+//!   own dispatch and spin the microtask queue forever. `host-winit`
+//!   therefore wraps the hook at the `Scheduler` impl's
+//!   `after_ms`/`raf_loop` surface and leaves its microtask queue
+//!   unwrapped.
 //! - The redraw hook / render loop: the renderer's frame walk runs no
 //!   author code.
 
