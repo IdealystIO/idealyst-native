@@ -389,6 +389,15 @@ pub struct LayoutTree {
     /// restores that parity with a second pass over these nodes. Maintained by
     /// `set_style`; see the `capped_percent_width` handling in `compute`.
     capped_percent_width: HashSet<NodeId>,
+    /// Nodes with an author percentage `width` or `max_width` (not the
+    /// default `100%` clamp). When such a node's parent takes its width from
+    /// its content, Taffy measures the parent's height before that width is
+    /// known, so the percentage resolves against nothing and the child is
+    /// measured unwrapped; laid out, the child resolves it, wraps and grows
+    /// past the parent. Browsers lay the parent out at its fit-content width
+    /// first. [`Self::compute`] restores that with a second pass; see the
+    /// `percent_child` handling there. Maintained by `set_style`.
+    percent_child: HashSet<NodeId>,
     /// Nodes marked as horizontal scroll viewports (`overflow-x:
     /// scroll`). Their direct children hold content that is *meant* to
     /// be wider than the viewport (so it can scroll), so those children
@@ -638,6 +647,7 @@ impl LayoutTree {
             auto_height: HashSet::new(),
             auto_max_width: HashSet::new(),
             capped_percent_width: HashSet::new(),
+            percent_child: HashSet::new(),
             hscroll_parents: HashSet::new(),
             fill_seeded: HashMap::new(),
             flex_set_by_layer: HashSet::new(),
@@ -1184,6 +1194,7 @@ impl LayoutTree {
         self.auto_height.remove(&node.0);
         self.auto_max_width.remove(&node.0);
         self.capped_percent_width.remove(&node.0);
+        self.percent_child.remove(&node.0);
         self.hscroll_parents.remove(&node.0);
         self.fill_seeded.remove(&node.0);
         self.flex_set_by_layer.remove(&node.0);
@@ -1916,6 +1927,13 @@ impl LayoutTree {
             self.capped_percent_width.insert(node.0);
         } else {
             self.capped_percent_width.remove(&node.0);
+        }
+        let percent_max = matches!(style.max_size.width.expand(), ExpandedLengthPercentageAuto::Percent(_))
+            && !self.auto_max_width.contains(&node.0);
+        if matches!(style.size.width.expand(), ExpandedDimension::Percent(_)) || percent_max {
+            self.percent_child.insert(node.0);
+        } else {
+            self.percent_child.remove(&node.0);
         }
         if !author && (rules.flex_basis.is_some() || rules.flex_grow.is_some()) {
             self.flex_set_by_layer.insert(node.0);
@@ -2680,6 +2698,74 @@ impl LayoutTree {
                         let _ = self.tree.set_style(n, style);
                     }
                 }
+            }
+        }
+
+        self.percent_child_pass(root.0, space);
+    }
+
+    /// CSS-parity pass for a percentage-width child of a shrink-to-fit
+    /// parent (see the `percent_child` field). After the main pass, a parent
+    /// with an `auto` width and height whose percentage child now runs past
+    /// its content box is pinned to the width Taffy resolved for it (its
+    /// used, fit-content width) and the tree is laid out again: with a
+    /// definite width the child's percentage resolves while the parent's
+    /// height is measured, as a browser does. The pins come off afterwards
+    /// so the next pass re-resolves the parent's width from its content.
+    /// Acts only where a child overflowed, so a tree without the pattern
+    /// pays one set walk.
+    fn percent_child_pass(&mut self, root: NodeId, space: Size<AvailableSpace>) {
+        if self.percent_child.is_empty() {
+            return;
+        }
+        let mut pins: Vec<(NodeId, Dimension)> = Vec::new();
+        for &child in &self.percent_child {
+            let Some(parent) = self.tree.parent(child) else { continue };
+            if pins.iter().any(|(p, _)| *p == parent) {
+                continue;
+            }
+            let (Ok(cl), Ok(cs), Ok(pl), Ok(ps)) =
+                (self.tree.layout(child), self.tree.style(child), self.tree.layout(parent), self.tree.style(parent))
+            else {
+                continue;
+            };
+            if cs.position == Position::Absolute
+                || !ps.size.width.is_auto()
+                || !ps.size.height.is_auto()
+                || !pl.size.width.is_finite()
+            {
+                continue;
+            }
+            let content_bottom = pl.size.height - pl.padding.bottom - pl.border.bottom;
+            let content_right = pl.size.width - pl.padding.right - pl.border.right;
+            let overflows = cl.location.y + cl.size.height + cl.margin.bottom > content_bottom + 0.5
+                || cl.location.x + cl.size.width + cl.margin.right > content_right + 0.5;
+            if overflows {
+                pins.push((parent, ps.size.width));
+            }
+        }
+        if pins.is_empty() {
+            return;
+        }
+        let _t = PhaseTimer::start("layout_percent_child_pass");
+        for &(parent, _) in &pins {
+            if let (Ok(layout), Ok(style)) = (self.tree.layout(parent), self.tree.style(parent)) {
+                let mut pinned = style.clone();
+                pinned.size.width = Dimension::length(layout.size.width);
+                let _ = self.tree.set_style(parent, pinned);
+            }
+        }
+        let mut measures = std::mem::take(&mut self.measures);
+        self.tree
+            .compute_layout_with_measure(root, space, |inputs, node_id, _ctx, style| measures.leaf(inputs, node_id, style))
+            .expect("taffy compute_layout (percent-child pass)");
+        self.measures = measures;
+        // As in the capped-width pass: restoring marks the parents dirty
+        // and leaves this pass's frames in place for `frame_of`.
+        for (parent, original_w) in pins {
+            if let Ok(mut style) = self.tree.style(parent).cloned() {
+                style.size.width = original_w;
+                let _ = self.tree.set_style(parent, style);
             }
         }
     }
@@ -8367,6 +8453,46 @@ mod tests {
             assert_eq!(t.frame_of(*a), fresh.frame_of(*b));
         }
         assert_eq!(t.frame_of(root), fresh.frame_of(froot));
+    }
+
+    /// #2970: a shrink-to-fit view (`align_self: FlexEnd`, `max_width:
+    /// 85%`) holding a view whose own `max_width: 85%` resolves against the
+    /// outer's shrunk width, so its one-line text wraps onto two lines. The
+    /// outer kept the one-line height it was measured at while the inner
+    /// grew; a browser grows the outer to contain it.
+    #[test]
+    fn regression_shrink_to_fit_parent_kept_its_childs_one_line_height() {
+        let mut t = LayoutTree::new();
+        let root = t.new_node();
+        let mut rr = StyleRules::default();
+        rr.width = Some(px(400.0));
+        rr.height = Some(px(300.0));
+        t.set_style(root, &rr);
+        let pct = |v: f32| Some(Tokenized::Literal(runtime_shared::Length::Percent(v)));
+        let outer = t.new_node();
+        let mut os = StyleRules::default();
+        os.align_self = Some(runtime_shared::AlignSelf::FlexEnd);
+        os.align_items = Some(runtime_shared::AlignItems::FlexEnd);
+        os.min_width = Some(px(0.0));
+        os.max_width = pct(85.0);
+        t.set_style(outer, &os);
+        t.add_child(root, outer);
+        let inner = t.new_node();
+        let mut is = StyleRules::default();
+        is.min_width = Some(px(0.0));
+        is.max_width = pct(85.0);
+        t.set_style(inner, &is);
+        t.add_child(outer, inner);
+        let leaf = t.new_node();
+        // 15 characters, 105 wide on one line: the inner's 85% of that
+        // wraps it.
+        t.set_text_measure_fn(leaf, Rc::new(|wrap| wrapped(15, wrap)));
+        t.add_child(inner, leaf);
+        t.compute(root, 400.0, 300.0);
+        let (o, i, l) = (t.frame_of(outer), t.frame_of(inner), t.frame_of(leaf));
+        assert_eq!(l.height, 36.0, "the text wraps onto two lines: {l:?}");
+        assert_eq!(i.height, 36.0, "the inner holds both lines: {i:?}");
+        assert_eq!(o.height, i.height, "the outer grows to contain the inner: {o:?}");
     }
 
     /// A compute with nothing changed since the last one in the same space

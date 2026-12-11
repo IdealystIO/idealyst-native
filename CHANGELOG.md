@@ -5250,6 +5250,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   records the offset of each scroller (`scroll_view`, `flat_list`, virtual grid) in a subtree
   that leaves the document and writes it back when the subtree returns.
 
+- **A shrink-to-fit view grows when its percentage-width child wraps** (`runtime-layout` patch;
+  #2970). On every Taffy-laid-out host (GPU, macOS, iOS, Android, Linux, Windows), a view that
+  takes its width from its content (no width, `align_self: FlexEnd`), holding a child with a
+  percentage `max_width` or `width`, kept the height of its child's one-line text: Taffy measures
+  the parent's height before its width is known, so the percentage resolves against nothing. Laid
+  out, the child resolved it, wrapped onto a second line and spilled out of the parent (ade's
+  nested chat bubble). A browser lays the parent out at its fit-content width first. The layout now
+  does the same: where such a child overflows its parent, the parent is pinned to its resolved
+  width and the tree laid out again, as the existing pass for a capped percentage width does.
+
 - **GPU: a text area grows on the keystroke that wraps** (`render-wgpu` patch; #3004). Typing into
   a wrapping text area, the caret dropped onto the second line a couple of characters before the
   field grew, and until then the second line drew clipped below the field. The area's measure laid
