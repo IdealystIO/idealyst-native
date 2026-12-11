@@ -9,8 +9,7 @@
 //! 1. **Field `on_key_down`** ([`field_prevents`]). The event window's first
 //!    responder is a field editor (an `NSTextView` with `isFieldEditor`)
 //!    whose delegate is a registered `text_input`'s `NSTextField`, or a
-//!    registered `text_area`'s own `NSTextView` (or the scroll view hosting
-//!    it). The handler gets the key from the app-level source's own
+//!    `text_area`'s own `NSTextView` inside a registered node. The handler gets the key from the app-level source's own
 //!    translation (`imp::keyboard::translate`) and the editor's selection
 //!    (`selectedRange`, UTF-16 like every platform's). `PreventDefault`
 //!    swallows the event, so the field never types it — the app-level
@@ -123,6 +122,13 @@ pub(crate) unsafe fn escape_dismisses(window: *mut AnyObject, ev: &AppKeyEvent) 
 
 /// The registered handler for the field `responder` is editing, with the
 /// text view whose selection is the caret. Prunes dead registrations.
+///
+/// A `text_input`'s editor is the window's shared field editor, whose
+/// delegate is the registered `NSTextField`. A `text_area`'s editor is its
+/// own `NSTextView`, two levels inside the registered node (a container
+/// holding the `NSScrollView` whose document view it is), so it matches a
+/// registration it is a descendant of. Not "the text view or its scroll
+/// view": neither is the node, and a text area's `on_key_down` never ran.
 unsafe fn field_handler(responder: *mut AnyObject) -> Option<(KeyDownHandler, *mut AnyObject)> {
     if responder.is_null() {
         return None;
@@ -132,22 +138,24 @@ unsafe fn field_handler(responder: *mut AnyObject) -> Option<(KeyDownHandler, *m
         return None;
     }
     let is_field_editor: bool = msg_send![responder, isFieldEditor];
-    let candidates: [*mut AnyObject; 2] = if is_field_editor {
-        let delegate: *mut AnyObject = msg_send![responder, delegate];
-        [delegate, std::ptr::null_mut()]
-    } else {
-        let scroll: *mut AnyObject = msg_send![responder, enclosingScrollView];
-        [responder, scroll]
-    };
+    let delegate: *mut AnyObject = if is_field_editor { msg_send![responder, delegate] } else { std::ptr::null_mut() };
     let handler = REGISTRY.with(|r| {
         let mut r = r.borrow_mut();
         let mut found = None;
         r.fields.retain(|(weak, handler)| match weak.load() {
             None => false,
             Some(view) => {
-                let ptr = &*view as *const NSView as *mut AnyObject;
-                if found.is_none() && candidates.iter().any(|c| !c.is_null() && *c == ptr) {
-                    found = Some(handler.clone());
+                if found.is_none() {
+                    let ptr = &*view as *const NSView as *mut AnyObject;
+                    let editing = if is_field_editor {
+                        !delegate.is_null() && delegate == ptr
+                    } else {
+                        let inside: bool = msg_send![responder, isDescendantOf: &*view];
+                        inside
+                    };
+                    if editing {
+                        found = Some(handler.clone());
+                    }
                 }
                 true
             }

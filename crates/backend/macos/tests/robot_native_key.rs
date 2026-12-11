@@ -124,6 +124,32 @@ mod imp {
         let mut root = backend.create_view(&a11y);
         let field = backend.create_text_input("", None, on_change, Some(on_key_down), None, false, &a11y);
         backend.insert(&mut root, field.clone());
+        // A text area whose on_key_down sends on Enter, as idea-ui's
+        // `Textarea(on_submit)` does.
+        let area_keys: Rc<RefCell<Vec<KeyEvent>>> = Rc::default();
+        let area_text: Rc<RefCell<String>> = Rc::default();
+        let area = {
+            let area_keys = area_keys.clone();
+            let area_text = area_text.clone();
+            backend.create_text_area(
+                "",
+                None,
+                true,
+                None,
+                None,
+                Rc::new(move |s: String| *area_text.borrow_mut() = s),
+                Some(Rc::new(move |e: &KeyEvent| {
+                    area_keys.borrow_mut().push(e.clone());
+                    if e.key == "Enter" && !e.shift && !e.alt {
+                        KeyOutcome::PreventDefault
+                    } else {
+                        KeyOutcome::Default
+                    }
+                })),
+                &a11y,
+            )
+        };
+        backend.insert(&mut root, area.clone());
         backend.finish(root);
 
         let keys: Rc<RefCell<Vec<AppKeyEvent>>> = Rc::default();
@@ -184,6 +210,7 @@ mod imp {
         assert!(bang.shift && bang.code == "Digit1", "{bang:?}");
 
         regression_macos_escape_never_dismissed_portal(&mut backend, &app, &field, &keys);
+        regression_macos_text_area_on_key_down_never_fired(&backend, &app, &window, &area, &area_keys, &area_text);
 
         backend.set_keyboard_sink(None);
         println!("robot_native_key: ok");
@@ -216,6 +243,47 @@ mod imp {
     /// closed an overlay on macOS (web and Windows close the topmost one).
     /// Now Escape calls the topmost SHOWN portal's dismiss — the latest
     /// mounted, skipping a hidden one — and a released portal is forgotten.
+    /// REGRESSION: a `text_area`'s `on_key_down` never ran on macOS. The
+    /// key monitor matched the focused `NSTextView` and its scroll view
+    /// against the registered node, but the node is the container holding
+    /// the scroll view, so nothing matched: Enter typed a line break in an
+    /// Enter-to-send box. Now the handler hears each key with its modifiers
+    /// and `PreventDefault` keeps Enter out of the text.
+    fn regression_macos_text_area_on_key_down_never_fired(
+        backend: &MacosBackend,
+        app: &AnyObject,
+        window: &NSWindow,
+        area: &MacosNode,
+        area_keys: &RefCell<Vec<KeyEvent>>,
+        area_text: &RefCell<String>,
+    ) {
+        // container → NSScrollView → its document view, the NSTextView.
+        let container = field_view(area);
+        let subviews: Retained<AnyObject> = unsafe { msg_send_id![&*container, subviews] };
+        let scroll: *mut AnyObject = unsafe { msg_send![&*subviews, firstObject] };
+        assert!(!scroll.is_null(), "the text area's scroll view");
+        let text_view: *mut AnyObject = unsafe { msg_send![scroll, documentView] };
+        let _: bool = unsafe { msg_send![window, makeFirstResponder: text_view] };
+        pump(app, 5);
+        let press = |spec: &str| {
+            let p = KeyChord::parse(spec).unwrap().resolve(backend.shortcut_modifier_is_meta());
+            backend.native_key(area, &p).expect("a window")().expect("posted");
+            pump(app, 5);
+        };
+        press("a");
+        press("Shift+Enter");
+        press("b");
+        press("Enter");
+        let seen: Vec<(String, bool)> = area_keys.borrow().iter().map(|e| (e.key.clone(), e.shift)).collect();
+        assert_eq!(
+            seen,
+            [("a".into(), false), ("Enter".into(), true), ("b".into(), false), ("Enter".into(), false)],
+            "the text area's on_key_down hears every key with its modifiers"
+        );
+        assert_eq!(*area_text.borrow(), "a\nb", "Shift+Enter typed its line break; the prevented Enter didn't");
+        assert!(area_keys.borrow().iter().all(|e| !e.composing), "no IME is composing");
+    }
+
     fn regression_macos_escape_never_dismissed_portal(
         backend: &mut MacosBackend,
         app: &AnyObject,
