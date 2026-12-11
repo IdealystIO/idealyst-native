@@ -5217,6 +5217,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **GPU: icon strokes weigh what they do on web** (`render-wgpu` patch; #2994). The GPU engine
+  stroked each segment of an icon's path as its own capsule with its own antialiased edge, and
+  where capsules overlap (every joint, and all along a curve, which flattens into segments much
+  shorter than the stroke is wide) those soft edges stacked: at 14–20px Lucide's `eye` drew
+  1.15–1.32× the ink of headless Chrome's render and `circle-dashed` 1.19–1.80×. A path now
+  strokes as one outline: each segment carries its neighbouring vertices and a pixel is painted
+  only by the segment nearest it, so the edge is antialiased once. Both icons now land at
+  0.96–1.13× Chrome's ink, the same as a single straight line. Straight single-segment strokes
+  and borders were already in line and are unchanged.
+
 - **GPU: a menu anchored to a pressable or a button opens beside it, not at the top left**
   (`render-wgpu` patch; #2989). The GPU engine gave a `pressable` and a `button` the trait's no-op
   handle, whose rect is zero, so every `anchored_overlay` targeting one was placed against (0, 0):

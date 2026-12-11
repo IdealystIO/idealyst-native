@@ -394,13 +394,12 @@ pub enum NodeKind {
         alt: Option<String>,
         load: crate::image_load::ImageLoadState,
     },
-    /// Vector icon. Rendered as a small placeholder square
-    /// stamped with the icon's color until path/SDF rendering
-    /// lands. `color` defaults to `style.color` if unset.
+    /// Vector icon, painted by `renderer::paint_icon`. `color`
+    /// defaults to `style.color` if unset.
     Icon {
         /// SVG path `d` strings. Lucide's icons are stroke-only;
-        /// the renderer parses each path into line segments and
-        /// strokes them with capsule rects.
+        /// the renderer flattens each path into polylines and
+        /// strokes each as one outline.
         paths: &'static [&'static str],
         /// viewBox `(width, height)` in design units. Path
         /// coords are in this space; the renderer scales them

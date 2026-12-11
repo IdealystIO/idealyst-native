@@ -37,7 +37,7 @@ use crate::node::{
     CARET_BLINK_PERIOD_SEC, SCROLLBAR_INSET, SCROLLBAR_MIN_THUMB, SCROLLBAR_WIDTH,
     TEXT_INPUT_CARET_WIDTH,
 };
-use crate::pipeline::{Instance as RectInstance, RectPipeline};
+use crate::pipeline::{Instance as RectInstance, RectPipeline, STROKE_NEIGHBOURS, STROKE_SEGMENT, STROKE_WINDOW};
 use crate::style_convert::{srgb_rgba_to_linear, ResolvedGradient, ResolvedGradientKind};
 use crate::text::{StagedText, TextStore};
 use crate::text_draw::{draw_text, prepare_text, TextCtx};
@@ -1083,7 +1083,10 @@ impl Renderer {
         let mut all_rects = rects;
         all_rects.extend_from_slice(&nav_top_rects);
         all_rects.extend_from_slice(&overlay_rects);
-        self.rect.upload(device, queue, viewport, &all_rects);
+        // Where the logical viewport lands in the target, for shaders that
+        // work from the fragment's target position (stroke segments).
+        let frame = ([vx, vy], [vw / viewport[0].max(1.0), vh / viewport[1].max(1.0)]);
+        self.rect.upload(device, queue, viewport, frame, &all_rects);
         self.image.upload(device, queue, viewport, &image_draws);
         // Glyphs: `text_starts[i]` is where the i-th text (main, then
         // nav-top, then overlay) begins.
@@ -3138,16 +3141,11 @@ const ICON_BEZIER_STEPS: usize = 8;
 /// a full circle (`a r r 0 1 1 ...`) at ~22° per segment.
 const ICON_ARC_STEPS: usize = 16;
 
-/// Render an icon by parsing its SVG path strings and stroking
-/// each subpath as a sequence of rotated capsule rects. Curves
-/// (cubic/quadratic) are sampled into polylines at
-/// [`ICON_BEZIER_STEPS`] subdivisions. Path commands we don't
-/// support (arcs `A`) get skipped — none of the bundled Lucide
-/// icons use them.
-///
-/// This is a stroke-only renderer (no fill) because Lucide's
-/// icons are stroke-2 line art. Fill-based SVG icon packs would
-/// need a tessellator (lyon) instead.
+/// Render an icon by parsing its SVG path strings and stroking each
+/// subpath as one polyline with round caps and joins
+/// ([`stroke_polyline`]). Curves are flattened into polylines
+/// ([`ICON_BEZIER_STEPS`], [`ICON_ARC_STEPS`]). A `filled` icon is
+/// scanline-filled instead ([`fill_icon`]).
 #[allow(clippy::too_many_arguments)]
 pub fn paint_icon(
     x: f32,
@@ -3192,55 +3190,43 @@ pub fn paint_icon(
         return;
     }
 
-    // Fast path: fully drawn, no length math required.
-    if progress >= 1.0 {
-        for path in paths {
-            for (a, b) in path_segments(path) {
-                stroke_segment(to_screen(a), to_screen(b), stroke_w, tint, rects);
-            }
+    // The segments to stroke, per path: all of them, or for a
+    // stroke-reveal those that fit in `progress` of the total length,
+    // the last one cut short so the reveal moves with 1-pixel
+    // resolution. Lengths are in viewBox units, like the endpoints.
+    let mut per_path: Vec<Vec<((f32, f32), (f32, f32))>> = paths.iter().map(|p| path_segments(p)).collect();
+    if progress < 1.0 {
+        let seg_len = |(a, b): ((f32, f32), (f32, f32))| (b.0 - a.0).hypot(b.1 - a.1);
+        let total: f32 = per_path.iter().flatten().map(|s| seg_len(*s)).sum();
+        if total <= 0.0 {
+            return;
         }
-        return;
-    }
-
-    // Stroke-reveal: paint segments in order until accumulated
-    // path length reaches `progress * total_length`. The final
-    // boundary segment is truncated to the partial length so
-    // the animation has 1-pixel resolution along the path.
-    //
-    // Path length is computed in viewBox space; the stroke
-    // rects produced are still in screen space via `to_screen`,
-    // so the length budget is also in viewBox units (consistent
-    // with the segment endpoints).
-    let mut total: f32 = 0.0;
-    for path in paths {
-        for (a, b) in path_segments(path) {
-            let dx = b.0 - a.0;
-            let dy = b.1 - a.1;
-            total += (dx * dx + dy * dy).sqrt();
+        let mut budget = total * progress;
+        for segments in &mut per_path {
+            let mut keep = 0;
+            for seg in segments.iter_mut() {
+                if budget <= 0.0 {
+                    break;
+                }
+                keep += 1;
+                let len = seg_len(*seg);
+                if len <= budget {
+                    budget -= len;
+                } else {
+                    let ((ax, ay), (bx, by)) = *seg;
+                    let t = budget / len;
+                    seg.1 = (ax + (bx - ax) * t, ay + (by - ay) * t);
+                    budget = 0.0;
+                }
+            }
+            segments.truncate(keep);
         }
     }
-    if total <= 0.0 {
-        return;
-    }
-    let budget = total * progress;
-    let mut consumed: f32 = 0.0;
-    'outer: for path in paths {
-        for (a, b) in path_segments(path) {
-            let dx = b.0 - a.0;
-            let dy = b.1 - a.1;
-            let seg_len = (dx * dx + dy * dy).sqrt();
-            if consumed + seg_len <= budget || seg_len <= 0.0 {
-                // Full segment fits within budget.
-                stroke_segment(to_screen(a), to_screen(b), stroke_w, tint, rects);
-                consumed += seg_len;
-            } else {
-                // Partial segment ends the reveal.
-                let remaining = (budget - consumed).max(0.0);
-                let t = remaining / seg_len;
-                let cut = (a.0 + dx * t, a.1 + dy * t);
-                stroke_segment(to_screen(a), to_screen(cut), stroke_w, tint, rects);
-                break 'outer;
-            }
+    // Each path strokes as one outline, like an SVG `<path>`; separate
+    // paths overlap as separate elements do.
+    for segments in &per_path {
+        for line in polylines(segments, &to_screen) {
+            stroke_polyline(&line, stroke_w, tint, rects);
         }
     }
 }
@@ -3360,60 +3346,114 @@ fn fill_icon(
     }
 }
 
-/// Stroke a single line segment as a rotated capsule rect.
+/// Chain `segments` (path space) into screen-space polylines: a new one
+/// starts wherever a segment doesn't begin where the last ended (a new
+/// subpath). Zero-length segments add no vertex, so a lone `M x y Z`
+/// becomes a one-point polyline (a dot).
+fn polylines(
+    segments: &[((f32, f32), (f32, f32))],
+    to_screen: &impl Fn((f32, f32)) -> (f32, f32),
+) -> Vec<Vec<(f32, f32)>> {
+    const SAME_POINT: f32 = 0.01;
+    let near = |p: (f32, f32), q: (f32, f32)| (p.0 - q.0).abs() <= SAME_POINT && (p.1 - q.1).abs() <= SAME_POINT;
+    let mut lines: Vec<Vec<(f32, f32)>> = Vec::new();
+    for &(a, b) in segments {
+        let (sa, sb) = (to_screen(a), to_screen(b));
+        match lines.last_mut() {
+            Some(line) if near(*line.last().expect("lines are never empty"), sa) => {}
+            _ => lines.push(vec![sa]),
+        }
+        let line = lines.last_mut().expect("just pushed");
+        if !near(*line.last().expect("lines are never empty"), sb) {
+            line.push(sb);
+        }
+    }
+    lines
+}
+
+/// Stroke a screen-space polyline `stroke_w` wide with round caps and
+/// joins, as one outline: one [`STROKE_SEGMENT`] instance per segment.
 ///
-/// The capsule extends `stroke_w / 2` beyond each endpoint
-/// along its length so the *actual* segment endpoint sits at
-/// the capsule's solid interior, not on the SDF's antialiased
-/// rim. Without that overshoot, two capsules meeting at a
-/// shared vertex each contribute ~0.5 alpha at the join — the
-/// blend reads as a stitched seam (the "dashed circle" look on
-/// arc subdivisions). With it, both endpoints overlap inside
-/// full-coverage interior, so polylines look continuous.
-fn stroke_segment(
-    a: (f32, f32),
-    b: (f32, f32),
-    stroke_w: f32,
-    color: [f32; 4],
-    rects: &mut Vec<RectInstance>,
-) {
-    let dx = b.0 - a.0;
-    let dy = b.1 - a.1;
-    let len = (dx * dx + dy * dy).sqrt();
-    if len < 0.01 {
-        // Zero-length segment — render a dot so isolated
-        // M-then-Z paths (e.g. a "dot" subpath) still show.
-        let r = stroke_w * 0.5;
+/// Each instance is the segment's capsule (a rotated rect, extended
+/// half the width past both ends) and carries up to
+/// [`STROKE_NEIGHBOURS`] of the polyline's vertices either side of it,
+/// in screen points. The shader paints a fragment only from the window
+/// segment nearest to it, so the stroke's antialiased edge is drawn
+/// once (see `shade_stroke_segment` in `shaders/rect.wgsl`). Capsules
+/// drawn independently stack their soft edges wherever they overlap —
+/// at every joint, and all along a flattened curve, whose segments are
+/// much shorter than the stroke is wide — and a curved icon came out up
+/// to 1.8× as heavy as the browser's (#2994).
+///
+/// A closed polyline (last vertex on the first) wraps its window around
+/// the ring, never holding a segment twice.
+fn stroke_polyline(points: &[(f32, f32)], stroke_w: f32, color: [f32; 4], rects: &mut Vec<RectInstance>) {
+    let hw = stroke_w * 0.5;
+    let bg = srgb_rgba_to_linear(color);
+    if points.len() == 1 {
+        let (x, y) = points[0];
         rects.push(RectInstance {
-            rect: [a.0 - r, a.1 - r, stroke_w, stroke_w],
-            bg: srgb_rgba_to_linear(color),
-            corner_radius: [r; 4],
-            border_color: [0.0; 4],
-            border_width: 0.0,
-            rotation: 0.0,
-            shadow_blur: 0.0,
+            rect: [x - hw, y - hw, stroke_w, stroke_w],
+            bg,
+            corner_radius: [hw; 4],
             ..no_gradient_fields()
         });
         return;
     }
-    // Atan2 gives the angle from +x; that matches the
-    // pipeline's rotation convention (clockwise = positive
-    // in y-down screen space).
-    let angle = dy.atan2(dx);
-    let cx = (a.0 + b.0) * 0.5;
-    let cy = (a.1 + b.1) * 0.5;
-    // Extend beyond each endpoint by half the stroke width.
-    let extended = len + stroke_w;
-    rects.push(RectInstance {
-        rect: [cx - extended * 0.5, cy - stroke_w * 0.5, extended, stroke_w],
-        bg: srgb_rgba_to_linear(color),
-        corner_radius: [stroke_w * 0.5; 4],
-        border_color: [0.0; 4],
-        border_width: 0.0,
-        rotation: angle,
-        shadow_blur: 0.0,
-        ..no_gradient_fields()
-    });
+    let (first, last) = (points[0], points[points.len() - 1]);
+    let closed = points.len() >= 4 && (first.0 - last.0).hypot(first.1 - last.1) < 0.01;
+    // Distinct vertices; segment `i` runs from vertex `i` to `i + 1`
+    // (wrapping when closed).
+    let ring = if closed { &points[..points.len() - 1] } else { points };
+    let n = ring.len();
+    let segments = if closed { n } else { n - 1 };
+    let (prev_cap, next_cap) = if closed {
+        let prev = STROKE_NEIGHBOURS.min((n - 1) / 2);
+        (prev, STROKE_NEIGHBOURS.min(n - 1 - prev))
+    } else {
+        (STROKE_NEIGHBOURS, STROKE_NEIGHBOURS)
+    };
+    let vertex = |i: isize| -> (f32, f32) { ring[i.rem_euclid(n as isize) as usize] };
+    for i in 0..segments {
+        let (a, b) = (ring[i], vertex(i as isize + 1));
+        let (n_prev, n_next) = if closed {
+            (prev_cap, next_cap)
+        } else {
+            (prev_cap.min(i), next_cap.min(segments - 1 - i))
+        };
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let len = dx.hypot(dy);
+        // Atan2 gives the angle from +x, the pipeline's rotation
+        // convention (clockwise positive in y-down screen space).
+        let angle = dy.atan2(dx);
+        let (cx, cy) = ((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5);
+        let extended = len + stroke_w;
+        // The window, in path order and screen points: `n_prev`
+        // vertices, this segment's two ends, `n_next` vertices.
+        let mut window = [[0.0f32; 2]; STROKE_WINDOW];
+        for (slot, k) in window.iter_mut().zip(i as isize - n_prev as isize..=i as isize + 1 + n_next as isize) {
+            let (x, y) = vertex(k);
+            *slot = [x, y];
+        }
+        let pair = |j: usize| [window[j][0], window[j][1], window[j + 1][0], window[j + 1][1]];
+        rects.push(RectInstance {
+            rect: [cx - extended * 0.5, cy - hw, extended, stroke_w],
+            bg,
+            corner_radius: [hw; 4],
+            rotation: angle,
+            border_color: pair(0),
+            gradient_kind: STROKE_SEGMENT,
+            gradient_params: pair(2),
+            gradient_offsets: pair(4),
+            gradient_stop0: pair(6),
+            gradient_stop1: pair(8),
+            gradient_stop2: pair(10),
+            gradient_stop3: pair(12),
+            gradient_stop4: pair(14),
+            gradient_offset_4: (n_prev + 8 * n_next) as f32,
+            ..no_gradient_fields()
+        });
+    }
 }
 
 /// Parse an SVG `d` attribute into a stream of `(start, end)`

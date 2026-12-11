@@ -43,7 +43,11 @@ pub struct Instance {
     pub _pad: f32,
     /// Gradient mode discriminant. `0.0` = no gradient (use `bg`
     /// as a solid fill, legacy path). `1.0` = linear. `2.0` =
-    /// radial. f32 instead of u32 so the vertex layout stays
+    /// radial. `3.0` = [`STROKE_SEGMENT`]: not a gradient, one
+    /// segment of a stroked polyline, whose neighbouring vertices
+    /// ride in the gradient fields (see `stroke_polyline` in the
+    /// renderer and `shade_stroke_segment` in `shaders/rect.wgsl`).
+    /// f32 instead of u32 so the vertex layout stays
     /// floats-only — keeps the format declaration uniform and
     /// dodges the few-driver-versions-old quirk where mixing
     /// `Sint32` / `Uint32` attributes between `Float32` ones
@@ -86,6 +90,19 @@ pub struct Instance {
     pub clip_radii: [f32; 4],
 }
 
+/// [`Instance::gradient_kind`] of one segment of a stroked polyline.
+pub const STROKE_SEGMENT: f32 = 3.0;
+
+/// How many vertices a [`STROKE_SEGMENT`] instance carries: its own
+/// segment's two and up to [`STROKE_NEIGHBOURS`] either side, two to
+/// each of `border_color`, `gradient_params`, `gradient_offsets` and
+/// the five `gradient_stop*`.
+pub const STROKE_WINDOW: usize = 16;
+
+/// Neighbouring vertices a [`STROKE_SEGMENT`] instance carries on each
+/// side of its own segment.
+pub const STROKE_NEIGHBOURS: usize = (STROKE_WINDOW - 2) / 2;
+
 impl Instance {
     /// Whether [`Self::clip_rect`] is set.
     pub fn is_clipped(&self) -> bool {
@@ -97,6 +114,10 @@ impl Instance {
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 struct Globals {
     viewport: [f32; 2],
+    /// Where the pass's viewport starts in the target, in target pixels.
+    frame_origin: [f32; 2],
+    /// Target pixels per logical point, per axis.
+    frame_scale: [f32; 2],
     _pad: [f32; 2],
 }
 
@@ -303,7 +324,9 @@ impl RectPipeline {
     }
 
     /// Upload the frame's `instances` (every layer's rects, in draw
-    /// order) and the viewport size, once per frame; [`Self::draw`] then
+    /// order), the logical viewport size and where that viewport lands
+    /// in the target (`frame`: its origin in target pixels and target
+    /// pixels per point), once per frame; [`Self::draw`] then
     /// draws ranges of them. One upload per frame lets every batch share
     /// one pass and one submit: a queue applies all its buffer writes
     /// before the submit's commands run, so a second upload to the same
@@ -313,6 +336,7 @@ impl RectPipeline {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         viewport: [f32; 2],
+        frame: ([f32; 2], [f32; 2]),
         instances: &[Instance],
     ) {
         if instances.is_empty() {
@@ -340,6 +364,8 @@ impl RectPipeline {
             0,
             bytemuck::bytes_of(&Globals {
                 viewport,
+                frame_origin: frame.0,
+                frame_scale: frame.1,
                 _pad: [0.0; 2],
             }),
         );

@@ -16,6 +16,10 @@
 
 struct Globals {
     viewport: vec2<f32>,
+    // Where the viewport starts in the target, in target pixels, and
+    // target pixels per point: maps `@builtin(position)` to points.
+    frame_origin: vec2<f32>,
+    frame_scale: vec2<f32>,
     _pad: vec2<f32>,
 };
 
@@ -254,6 +258,82 @@ fn device_px(clip_local: vec4<f32>) -> f32 {
     return abs(dpdx(clip_local.x));
 }
 
+// Distance from `p` to the segment `a`–`b` (a point when they meet).
+fn dist_to_segment(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
+    let ab = b - a;
+    let len2 = dot(ab, ab);
+    var t = 0.0;
+    if (len2 > 1e-12) {
+        t = clamp(dot(p - a, ab) / len2, 0.0, 1.0);
+    }
+    return length(p - a - ab * t);
+}
+
+// One segment of a stroked polyline (`gradient_kind == 3`, see
+// `pipeline::STROKE_SEGMENT`). The quad is the segment's capsule; the
+// instance also carries a window of the polyline's vertices in screen
+// points, in path order, two to each of `border_color`,
+// `gradient_params`, `gradient_offsets` and the five gradient stops.
+// `gradient_offset_4` packs `prev + 8 * next`: the window holds `prev`
+// vertices before this segment's start, its two ends, and `next` after.
+//
+// A stroked path is the union of its segments' capsules, and its edge
+// must be antialiased once. Capsules each drawn with their own soft
+// edge composite those edges over each other wherever they overlap —
+// at every joint, and all along a flattened curve, whose segments are
+// far shorter than the stroke is wide — and the line came out bolder
+// than a browser's single stroked path (#2994). So a fragment is
+// painted only by the window segment nearest to it: that distance is
+// the union's, and so is its coverage.
+//
+// The nearest segment must be the same one seen from every instance,
+// or a pixel is painted twice or not at all. Around a joint's outer
+// side two segments are exactly equidistant (both nearest at the shared
+// vertex), so distances measured in each capsule's own rotated frame,
+// or from interpolated positions, differ by rounding and leave holes.
+// Every instance therefore measures from the fragment's target
+// position (`@builtin(position)`, the same pixel centre for every
+// quad), against the same screen-point vertices, through the one loop
+// below: a segment's distance is bit-identical in every window that
+// holds it, and the order (distance, then path order) is total.
+fn shade_stroke_segment(in: VertexOut, aa: f32) -> vec4<f32> {
+    var pts = array<vec2<f32>, 16>(
+        in.border_color.xy, in.border_color.zw,
+        in.gradient_params.xy, in.gradient_params.zw,
+        in.gradient_offsets.xy, in.gradient_offsets.zw,
+        in.gradient_stop0.xy, in.gradient_stop0.zw,
+        in.gradient_stop1.xy, in.gradient_stop1.zw,
+        in.gradient_stop2.xy, in.gradient_stop2.zw,
+        in.gradient_stop3.xy, in.gradient_stop3.zw,
+        in.gradient_stop4.xy, in.gradient_stop4.zw,
+    );
+    let packed = u32(round(in.scalars.w));
+    let own = min(packed % 8u, 7u);
+    let segments = min(own + 1u + min(packed / 8u, 7u), 15u);
+    let p = (in.clip.xy - globals.frame_origin) / globals.frame_scale;
+    let hw = in.local_size.w * 0.5;
+
+    var own_d = 0.0;
+    var best_d = 0.0;
+    var best = 0u;
+    for (var k = 0u; k < segments; k = k + 1u) {
+        let d = dist_to_segment(p, pts[k], pts[k + 1u]);
+        if (k == own) {
+            own_d = d;
+        }
+        // Strict `<`: on a tie the earlier segment keeps it.
+        if (k == 0u || d < best_d) {
+            best_d = d;
+            best = k;
+        }
+    }
+    if (best != own) {
+        return vec4(0.0);
+    }
+    let coverage = clamp(0.5 - (own_d - hw) / aa, 0.0, 1.0);
+    return vec4(in.bg.rgb, in.bg.a * coverage);
+}
+
 @fragment
 fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let aa = device_px(in.clip_local);
@@ -275,6 +355,10 @@ fn shade(in: VertexOut, aa: f32) -> vec4<f32> {
 
     let half_size = rect_size * 0.5;
     let p = local - half_size;
+
+    if gradient_kind > 2.5 {
+        return shade_stroke_segment(in, aa);
+    }
 
     if shadow_blur > 0.0 {
         // Shadow path. The quad's half-extent already includes
