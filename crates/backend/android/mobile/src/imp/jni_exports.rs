@@ -399,6 +399,49 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustEditText_nativeSelect
     run_void_callback("selection-change", std::panic::AssertUnwindSafe(|| (cb.0)(a, b)));
 }
 
+/// `RustEditText.pasteFiles` dispatch: the clip's non-text items (display
+/// name or null, MIME type, bytes) and whether it also held text. Runs the
+/// field's `on_paste` (`runtime_shared::paste::deliver`) and returns
+/// whether the text should still go in.
+#[no_mangle]
+pub unsafe extern "system" fn Java_io_idealyst_runtime_RustEditText_nativePaste<'l>(
+    mut env: JNIEnv<'l>,
+    _this: JObject<'l>,
+    ptr: jlong,
+    names: jni::objects::JObjectArray<'l>,
+    mimes: jni::objects::JObjectArray<'l>,
+    datas: jni::objects::JObjectArray<'l>,
+    has_text: jboolean,
+) -> jboolean {
+    if ptr == 0 {
+        return 1;
+    }
+    let count = env.get_array_length(&datas).unwrap_or(0);
+    let mut items = Vec::with_capacity(count.max(0) as usize);
+    for i in 0..count {
+        let string_at = |env: &mut JNIEnv<'l>, arr: &jni::objects::JObjectArray<'l>| -> Option<String> {
+            let obj = env.get_object_array_element(arr, i).ok()?;
+            if obj.is_null() {
+                return None;
+            }
+            let s = jni::objects::JString::from(obj);
+            env.get_string(&s).ok().map(|js| js.to_str().unwrap_or("").to_string())
+        };
+        let name = string_at(&mut env, &names);
+        let mime = string_at(&mut env, &mimes).unwrap_or_else(|| "application/octet-stream".into());
+        let Ok(data) = env.get_object_array_element(&datas, i) else { continue };
+        let bytes = env.convert_byte_array(&jni::objects::JByteArray::from(data)).unwrap_or_default();
+        items.push(crate::paste_policy::ClipItem { name, mime, bytes });
+    }
+    let files = crate::paste_policy::pasted_files(items);
+    let cb = &*(ptr as *const crate::imp::callbacks::PasteCallback);
+    let insert = run_returning_callback(
+        "paste",
+        std::panic::AssertUnwindSafe(|| runtime_shared::paste::deliver(&*cb.0, files, has_text != 0)),
+    );
+    insert as jboolean
+}
+
 /// `RustKeyListener.onKey` / `onEditorAction` dispatch. Maps the Android
 /// keycode + metaState + unicodeChar, the composing span and the soft
 /// keyboard flag into the canonical `KeyEvent` shape

@@ -3,6 +3,7 @@ package io.idealyst.runtime
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.provider.OpenableColumns
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.inputmethod.EditorInfo
@@ -40,6 +41,10 @@ import android.widget.EditText
  *
  * And it takes the soft keyboard with it when it leaves the window while the
  * keyboard serves it (see [onDetachedFromWindow]).
+ *
+ * A field with `on_paste` sets [pastePtr] (a leaked Rust `PasteCallback`,
+ * 0 otherwise): a paste first hands the clip's images and files to it
+ * ([pasteFiles]).
  *
  * A `text_area` with a return key other than `Default` sets [enterAction]:
  * `TextView` gives every multi-line field `IME_FLAG_NO_ENTER_ACTION`, which
@@ -100,7 +105,14 @@ class RustEditText(context: Context) : EditText(context) {
         return null
     }
 
+    @JvmField
+    var pastePtr: Long = 0
+
     override fun onTextContextMenuItem(id: Int): Boolean {
+        // The menu's Paste and a hardware Ctrl+V both arrive here.
+        if (pastePtr != 0L && (id == android.R.id.paste || id == android.R.id.pasteAsPlainText) && pasteFiles()) {
+            return true
+        }
         if (richPtr != 0L && (id == android.R.id.copy || id == android.R.id.cut)) {
             val a = minOf(selectionStart, selectionEnd)
             val b = maxOf(selectionStart, selectionEnd)
@@ -114,6 +126,66 @@ class RustEditText(context: Context) : EditText(context) {
         }
         return super.onTextContextMenuItem(id)
     }
+
+    /**
+     * Hand the clip's non-text items (a screenshot, a file: a content URI
+     * whose type isn't text) to `on_paste`, reading each one's bytes now,
+     * while the clip grants access to them. Returns false when the clip has
+     * none, so the stock paste runs. Otherwise the clip's text is inserted
+     * here, unless the handler skipped it: the stock paste would also turn
+     * each image's URI into text.
+     */
+    private fun pasteFiles(): Boolean {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
+        val clip = clipboard.primaryClip ?: return false
+        val resolver = context.contentResolver
+        val names = ArrayList<String?>()
+        val mimes = ArrayList<String>()
+        val datas = ArrayList<ByteArray>()
+        val texts = StringBuilder()
+        for (i in 0 until clip.itemCount) {
+            val item = clip.getItemAt(i)
+            val uri = item.uri
+            val type = uri?.let { resolver.getType(it) }
+            if (uri != null && type != null && !type.startsWith("text/")) {
+                val bytes = try {
+                    resolver.openInputStream(uri)?.use { it.readBytes() }
+                } catch (e: Exception) {
+                    null
+                } ?: continue
+                names.add(displayName(uri))
+                mimes.add(type)
+                datas.add(bytes)
+            } else {
+                item.text?.let { texts.append(it) }
+            }
+        }
+        if (datas.isEmpty()) return false
+        val insert = nativePaste(pastePtr, names.toTypedArray(), mimes.toTypedArray(), datas.toTypedArray(), texts.isNotEmpty())
+        val editable = text
+        if (insert && texts.isNotEmpty() && editable != null) {
+            val a = maxOf(0, minOf(selectionStart, selectionEnd))
+            val b = maxOf(0, maxOf(selectionStart, selectionEnd))
+            editable.replace(a, b, texts)
+        }
+        return true
+    }
+
+    private fun displayName(uri: android.net.Uri): String? = try {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    private external fun nativePaste(
+        ptr: Long,
+        names: Array<String?>,
+        mimes: Array<String>,
+        datas: Array<ByteArray>,
+        hasText: Boolean,
+    ): Boolean
 
     private external fun nativeChipPressed(ptr: Long, index: Int)
     private external fun nativeCopyText(ptr: Long, start: Int, end: Int): String

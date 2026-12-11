@@ -1925,6 +1925,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   rules the native backends share: `clipboard_files` (copied files win over the image) and
   `offers_paste`.
 
+- **A pasted image reaches `on_paste` on Android** (`backend-android-mobile` minor; #2890). A
+  field's Paste (the menu, or a hardware Ctrl+V) reads the clip: each item whose content URI isn't
+  text is read into memory at paste time, while the clip grants access, and named by its provider.
+  The field then inserts only the clip's text, unless the handler skipped it. With no `on_paste`,
+  the stock paste runs; it types an image's `content://` URI in as text, as before. An image
+  inserted by a soft keyboard (`commitContent`) doesn't reach `on_paste`.
+
 - **Read-only text can be selected and copied on the GPU host** (`render-wgpu` minor; #2876). A
   `text(selectable = true)`, or text under a `user_select: Text` / `All` style, takes a mouse drag,
   a double-click (word) and a triple-click (paragraph); the selection draws under the glyphs, and

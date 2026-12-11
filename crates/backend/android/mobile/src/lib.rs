@@ -136,6 +136,12 @@ mod soft_keyboard_policy;
 #[allow(dead_code)]
 mod return_key_policy;
 
+/// `on_paste`: a paste's clip items → `DroppedFile`s. Un-gated like
+/// `soft_keyboard_policy`; the JNI half is `imp/jni_exports.rs`
+/// (`nativePaste`) and `RustEditText.pasteFiles`.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod paste_policy;
+
 /// `image()` routing (which loader a `src` takes), the iOS-matching Taffy
 /// measurement, and the SVG re-raster gate. Un-gated like `sticky_compute`
 /// so the regression tests run on the host; the JNI half lives in

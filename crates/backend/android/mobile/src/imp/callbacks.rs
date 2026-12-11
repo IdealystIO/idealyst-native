@@ -68,6 +68,11 @@ pub(crate) struct TextChangeCallback(pub(crate) Rc<dyn Fn(String)>);
 /// start, end)`.
 pub(crate) struct SelectionCallback(pub(crate) Rc<dyn Fn(usize, usize)>);
 
+/// A field's `on_paste`. JVM-side `RustEditText.pasteFiles` calls
+/// `nativePaste(ptr, names, mimes, datas, hasText)` and inserts the clip's
+/// text only when it returns `true`.
+pub(crate) struct PasteCallback(pub(crate) runtime_shared::PasteHandler);
+
 /// `TextInput.on_key_down` / `TextArea.on_key_down`. JVM-side
 /// `RustKeyListener.onKey` calls `nativeKey(ptr, keyCode, metaState,
 /// unicodeChar, selStart, selEnd, composing, soft)` and uses the returned bool as the

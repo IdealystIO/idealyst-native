@@ -751,6 +751,16 @@ mod input_type_tests {
     }
 }
 
+/// Hand `on_paste` to the field's `RustEditText.pastePtr` — see
+/// `TextInputOps::set_text_input_paste_handler`. Leaked like the
+/// selection listener.
+pub(crate) fn set_paste_handler(node: &GlobalRef, handler: runtime_shared::PasteHandler) {
+    let ptr: jlong = leak(crate::imp::callbacks::PasteCallback(handler));
+    with_env(|env| {
+        let _ = env.set_field(node.as_obj(), "pastePtr", "J", JValue::Long(ptr));
+    });
+}
+
 /// Hand `listener` to the field's `RustEditText.selectionPtr` — see
 /// `TextInputOps::set_text_area_selection_listener`. The box is leaked
 /// like every other callback this backend gives a Java listener.

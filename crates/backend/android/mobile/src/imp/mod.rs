@@ -3568,6 +3568,10 @@ impl AndroidBackend {
         primitives::text_input::make_text_area_handle(node)
     }
 
+    pub(crate) fn set_text_input_paste_handler_impl(&mut self, node: &GlobalRef, handler: runtime_shared::PasteHandler) {
+        primitives::text_input::set_paste_handler(node, handler);
+    }
+
     pub(crate) fn set_text_area_selection_listener_impl(&mut self, node: &GlobalRef, listener: Rc<dyn Fn(usize, usize)>) {
         primitives::text_input::set_selection_listener(node, listener);
     }
