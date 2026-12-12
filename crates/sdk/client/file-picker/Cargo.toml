@@ -131,3 +131,6 @@ frameworks = ["PhotosUI", "UniformTypeIdentifiers"]
 
 [dev-dependencies]
 serde_json = { workspace = true }
+# `file_picker.drop`'s test (tests/robot_controls.rs) mounts a drop zone on
+# a view through the recording host so the robot can find and drive it.
+host-mock = { path = "../../../dev/host-mock" }

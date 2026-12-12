@@ -286,6 +286,7 @@ enum Inner {
 /// A file whose bytes are already in memory: what a robot test hands the
 /// app instead of a picker it can't drive, and a pasted image that has no
 /// file behind it (`pasted_files`).
+#[derive(Clone)]
 pub(crate) struct GivenFile {
     pub(crate) name: String,
     pub(crate) mime: String,

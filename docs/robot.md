@@ -546,7 +546,7 @@ app.
 | `connectivity` | `connectivity::register_robot_controls()` | `connectivity.set {online, transport?}`, `connectivity.clear` |
 | `notifications` | `notifications::register_robot_controls()` | `notifications.log`, `notifications.clear_log`, `notifications.respond` (act as the user tapping, pressing an action, replying or dismissing) |
 | `permissions` | `permissions::register_robot_controls()` | `permissions.set {permission, status}`, `permissions.clear`, `permissions.requests` |
-| `file-picker` | `file_picker::register_robot_controls()` | `file_picker.queue {files: [{name, mime?, base64? \| text?}]}`, `file_picker.cancel_next`, `file_picker.requests`, `file_picker.clear` |
+| `file-picker` | `file_picker::register_robot_controls()` | `file_picker.queue {files: [{name, mime?, base64? \| text?}]}`, `file_picker.cancel_next`, `file_picker.requests`, `file_picker.clear`, `file_picker.drop {test_id? \| element_id?, files?, phase?: enter\|leave\|drop}` (drives a `FileDropZone` with no OS drag) |
 | `camera` | `camera::register_robot_controls()` | `camera.fake {width, height, rgba}` (every `open` streams the image), `camera.clear`, `camera.status` |
 
 Anything that asks the OS — a permission prompt, a sensor, the network —

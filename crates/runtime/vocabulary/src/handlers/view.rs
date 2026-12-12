@@ -108,9 +108,12 @@ where
                 .install_focus_handler(&node, focus_transitions(alive.wrap_focus(h)));
         }
         if let Some(h) = prim.on_file_drop {
-            backend
-                .borrow_mut()
-                .install_file_drop_handler(&node, alive.wrap_file_drop(h));
+            let h = alive.wrap_file_drop(h);
+            // The robot's `file_drop` delivers drag phases through this
+            // exact handler.
+            #[cfg(feature = "robot")]
+            crate::robot::attach_file_drop_action(&_robot, h.clone());
+            backend.borrow_mut().install_file_drop_handler(&node, h);
         }
     }
     if prim.preserves_focus {

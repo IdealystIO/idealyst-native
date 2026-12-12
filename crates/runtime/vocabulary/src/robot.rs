@@ -380,6 +380,10 @@ pub(crate) struct ElementActions {
     /// robot's `click` and `drag` synthesize touch streams into it (see
     /// [`Robot::click`] / [`Robot::drag`]).
     pub touch: Option<runtime_shared::TouchHandler>,
+    /// The file-drop handler a view installed (`on_file_drop`), already
+    /// scope-guarded, exactly the handler the backend calls. The robot's
+    /// [`Robot::file_drop`] delivers drag phases into it.
+    pub file_drop: Option<runtime_shared::FileDropHandler>,
     /// A slider's drag: set the value at `fraction` (0..=1) of the track
     /// through the native widget's own change path. `false` when the
     /// slider is disabled. See [`Robot::drag`].
@@ -1049,6 +1053,7 @@ pub(crate) fn register_mount<H: IntrospectionOps>(
                 native_keyboard,
                 computed_style: Some(computed_style),
                 style_rules: None,
+                file_drop: None,
             },
             parent,
             children: Vec::new(),
@@ -1091,6 +1096,20 @@ pub(crate) fn attach_touch_action(prim: &RegisteredPrim, handler: runtime_shared
     REGISTRY.with(|r| {
         if let Some(Some(entry)) = r.borrow_mut().entries.get_mut(prim.id.0 as usize) {
             entry.actions.touch = Some(handler);
+        }
+    });
+}
+
+/// Attach the file-drop handler a view installed (`on_file_drop`), after
+/// registering, as [`attach_touch_action`] does. `handler` must be the
+/// exact, scope-guarded handler the backend received.
+pub(crate) fn attach_file_drop_action(prim: &RegisteredPrim, handler: runtime_shared::FileDropHandler) {
+    if !prim.live {
+        return;
+    }
+    REGISTRY.with(|r| {
+        if let Some(Some(entry)) = r.borrow_mut().entries.get_mut(prim.id.0 as usize) {
+            entry.actions.file_drop = Some(handler);
         }
     });
 }
@@ -2532,6 +2551,36 @@ impl Robot {
         rect.map_or(TouchPoint::ZERO, |r| {
             TouchPoint::new(r.x + r.width / 2.0, r.y + r.height / 2.0)
         })
+    }
+
+    /// Deliver one phase of an OS file drag to `element`, as a real drag
+    /// over its center would: into the `on_file_drop` handler of `element`
+    /// or, when it has none, of its nearest ancestor that has one (a drag
+    /// over a drop zone's label reaches the zone). Returns the handler's
+    /// answer (`CONSUMED` on `Entered` accepts the drag).
+    ///
+    /// A test drives a whole drag as `Entered`, then `Dropped(files)` or
+    /// `Exited`. Calls the handler directly, so it works on every backend,
+    /// including those with no OS file drag (iOS, Android), where a real
+    /// drop never arrives. [`RobotError::ActionNotAvailable`] when no view
+    /// in the chain subscribed.
+    pub fn file_drop(
+        &self,
+        element: &Element,
+        phase: runtime_shared::FileDropPhase,
+    ) -> Result<TouchResponse, RobotError> {
+        let (target, handler) = self
+            .press_chain(element.id)?
+            .into_iter()
+            .find_map(|(id, actions)| actions.file_drop.map(|h| (id, h)))
+            .ok_or(RobotError::ActionNotAvailable("file_drop"))?;
+        let center = self.center_in_window(element.id);
+        let origin = self.window_origin(target);
+        let event = runtime_shared::FileDropEvent {
+            phase,
+            position: TouchPoint::new(center.x - origin.x, center.y - origin.y),
+        };
+        Ok(handler(&event))
     }
 
     /// Replace a text input's value (paste-like).

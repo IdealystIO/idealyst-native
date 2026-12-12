@@ -8,6 +8,7 @@
 //! app.file_picker().queue_files(["tests/fixtures/template.pdf"]);
 //! app.test_id("upload-template").click();   // the pick returns it, no dialog
 //! app.file_picker().cancel_next();          // the next pick is dismissed
+//! app.file_picker().drop_files("drop-zone", ["tests/fixtures/photo.png"]);
 //! ```
 
 use std::path::Path;
@@ -47,6 +48,24 @@ impl FilePicker<'_> {
     pub fn queue_bytes(&mut self, name: &str, mime: &str, bytes: &[u8]) -> &mut Self {
         let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
         self.queue(vec![json!({ "name": name, "mime": mime, "base64": b64 })])
+    }
+
+    /// Drop these files from the test's disk on the view with `test_id` (a
+    /// `FileDropZone`), as an OS drag would: enter, then drop. The zone's
+    /// `on_drop` reads them from memory. Panics if no view in that
+    /// element's chain takes file drops.
+    pub fn drop_files<P: AsRef<Path>>(&mut self, test_id: &str, paths: impl IntoIterator<Item = P>) -> &mut Self {
+        let files: Vec<Value> = paths
+            .into_iter()
+            .map(|p| {
+                let p = p.as_ref();
+                let bytes = std::fs::read(p).unwrap_or_else(|e| panic!("file_picker: read {}: {e}", p.display()));
+                let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                json!({ "name": name, "base64": base64::engine::general_purpose::STANDARD.encode(bytes) })
+            })
+            .collect();
+        self.app.call_function("file_picker.drop", json!({ "test_id": test_id, "files": files }));
+        self
     }
 
     /// The next pick is dismissed, as if the user cancelled.

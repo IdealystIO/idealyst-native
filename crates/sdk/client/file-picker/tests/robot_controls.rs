@@ -60,3 +60,76 @@ fn regression_a_queued_file_is_what_the_next_pick_returns_without_a_dialog() {
     assert!(err.contains("base64"), "{err}");
     call("file_picker.clear", json!({})).unwrap();
 }
+
+/// #2891 (ade): a `FileDropZone` could only be exercised by a real OS drag.
+/// `file_picker.drop` drives it through the robot: `enter` sets `active`,
+/// `leave` clears it, and the default `drop` hands `on_drop` the files,
+/// read from memory like a queued pick, through a descendant of the zone.
+#[test]
+fn file_picker_drop_drives_a_drop_zone_without_an_os_drag() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use file_picker::{FileDropZone, PickedFile};
+    use runtime_vocabulary::builders::{text, view};
+    use runtime_vocabulary::robot::bridge::invoke_command;
+    use runtime_vocabulary::robot::Robot;
+    use serde_json::json;
+
+    let call = |name: &str, args: serde_json::Value| invoke_command("call_function", &json!({ "name": name, "args": args }));
+    Robot::new().reset();
+    file_picker::register_robot_controls();
+    let h = host_mock::Harness::new();
+    let got: Rc<RefCell<Vec<(String, String, Vec<u8>)>>> = Rc::new(RefCell::new(Vec::new()));
+    let sink = got.clone();
+    let (tree, active) = h.world.enter(|| {
+        let zone = FileDropZone::new().on_drop(move |files: Vec<PickedFile>| {
+            for f in files {
+                let bytes = block_on(f.read_all()).unwrap();
+                sink.borrow_mut().push((f.name().to_string(), f.mime().to_string(), bytes));
+            }
+        });
+        let active = zone.active();
+        let tree = view()
+            .test_id("drop-zone")
+            .on_file_drop(Rc::new(zone.handler()))
+            .child(text().test_id("drop-label").content("Drop files here").build())
+            .build();
+        (tree, active)
+    });
+    let _realized = h.mount(tree);
+    h.flush();
+
+    let accepted = |out: String| serde_json::from_str::<serde_json::Value>(&out).unwrap()["value"].clone();
+    assert_eq!(accepted(call("file_picker.drop", json!({ "test_id": "drop-zone", "phase": "enter" })).unwrap()), json!(true));
+    h.flush();
+    assert!(h.world.enter(|| active.get()), "enter lights the zone");
+    call("file_picker.drop", json!({ "test_id": "drop-zone", "phase": "leave" })).unwrap();
+    h.flush();
+    assert!(!h.world.enter(|| active.get()), "leave clears it");
+
+    let dropped = call(
+        "file_picker.drop",
+        json!({ "test_id": "drop-label", "files": [
+            { "name": "photo.png", "base64": "iVBORw==" },
+            { "name": "notes.txt", "text": "hello" },
+        ] }),
+    )
+    .unwrap();
+    assert_eq!(accepted(dropped), json!(true), "the zone accepted the drag");
+    h.flush();
+    assert!(!h.world.enter(|| active.get()), "a drop ends the drag");
+    assert_eq!(
+        got.borrow().as_slice(),
+        &[
+            ("photo.png".to_string(), "image/png".to_string(), vec![0x89, b'P', b'N', b'G']),
+            ("notes.txt".to_string(), "text/plain".to_string(), b"hello".to_vec()),
+        ],
+    );
+
+    let err = call("file_picker.drop", json!({ "test_id": "drop-zone" })).unwrap_err();
+    assert!(err.contains("no files"), "{err}");
+    let err = call("file_picker.drop", json!({ "test_id": "nope", "files": [{ "name": "a" }] })).unwrap_err();
+    assert!(err.contains("no such element"), "{err}");
+    Robot::new().reset();
+}

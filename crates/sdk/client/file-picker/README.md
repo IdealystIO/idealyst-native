@@ -165,6 +165,20 @@ app.file_picker().queue_files(["tests/fixtures/template.pdf"]);
 app.test_id("upload-template").click();
 ```
 
+A `FileDropZone` can't get a real OS drag in a test either.
+`file_picker.drop {test_id | element_id, files, phase?}` drags files onto the
+view with that id, or onto its nearest ancestor with an `on_file_drop` handler,
+the way an OS drag over its center would. With no `phase`, or `"drop"`, it
+delivers `Entered` and then `Dropped(files)`, and `on_drop` gets the files read
+from memory, in `file_picker.queue`'s form. `"enter"` and `"leave"` deliver
+just that phase, so a test can check the zone's `active` state in between. It
+answers whether the zone accepted the drag, and works on every backend,
+including iOS and Android, where no OS file drag exists. In `robot-test`:
+
+```rust
+app.file_picker().drop_files("drop-zone", ["tests/fixtures/photo.png"]);
+```
+
 The controls compile only into robot builds; the default-on `robot-controls`
 feature only brings the framework dependencies they are written against.
 

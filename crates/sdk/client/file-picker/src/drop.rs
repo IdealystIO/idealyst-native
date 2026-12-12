@@ -133,10 +133,7 @@ impl FileDropZone {
             FileDropPhase::Dropped(files) => {
                 active.set(false);
                 if let Some(cb) = &on_drop {
-                    let picked: Vec<PickedFile> = files
-                        .iter()
-                        .filter_map(|f| crate::imp::picked_from_dropped(f).map(PickedFile::from_inner))
-                        .collect();
+                    let picked: Vec<PickedFile> = files.iter().filter_map(picked_from_dropped).collect();
                     cb(picked);
                 }
                 TouchResponse::CONSUMED
@@ -146,6 +143,16 @@ impl FileDropZone {
             _ => TouchResponse::IGNORED,
         }
     }
+}
+
+/// A dropped file as a [`PickedFile`]: one already in memory (a robot
+/// test's `file_picker.drop`, its `source` a [`GivenFile`](crate::GivenFile))
+/// as it was given, an OS file through the platform's adapter.
+fn picked_from_dropped(f: &runtime_shared::DroppedFile) -> Option<PickedFile> {
+    if let Some(given) = f.source.as_ref().and_then(|s| s.downcast_ref::<crate::GivenFile>()) {
+        return Some(PickedFile::given(given.clone()));
+    }
+    crate::imp::picked_from_dropped(f).map(PickedFile::from_inner)
 }
 
 #[cfg(test)]

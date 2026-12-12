@@ -104,7 +104,7 @@ functions. Register them at boot (no `cfg`, inert in release):
 | `connectivity` | `connectivity::register_robot_controls()` | `connectivity.set {online, transport?}`, `connectivity.clear` |
 | `notifications` | `notifications::register_robot_controls()` | `notifications.log` (what the app posted), `notifications.clear_log` |
 | `permissions` | `permissions::register_robot_controls()` | `permissions.set {permission, status}`, `permissions.clear`, `permissions.requests` |
-| `file-picker` | `file_picker::register_robot_controls()` | `file_picker.queue {files: [{name, mime?, base64? \| text?}]}`, `file_picker.cancel_next`, `file_picker.requests`, `file_picker.clear` |
+| `file-picker` | `file_picker::register_robot_controls()` | `file_picker.queue {files: [{name, mime?, base64? \| text?}]}`, `file_picker.cancel_next`, `file_picker.requests`, `file_picker.clear`, `file_picker.drop {test_id? \| element_id?, files?, phase?: enter\|leave\|drop}` (drives a `FileDropZone` with no OS drag) |
 | `camera` | `camera::register_robot_controls()` | `camera.fake {width, height, rgba}` (every `open` streams it), `camera.clear`, `camera.status` |
 
 A fake replaces the platform for the SDK's whole surface until it is

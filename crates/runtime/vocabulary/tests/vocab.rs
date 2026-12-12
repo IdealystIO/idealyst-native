@@ -1385,6 +1385,74 @@ mod robot_registry {
         text().content(label).build()
     }
 
+    /// The robot's `file_drop` delivers drag phases into a view's
+    /// `on_file_drop` handler, from the view itself or from a descendant (a
+    /// drag over a drop zone's label reaches the zone), and refuses an
+    /// element with no handler in its chain. #2891: a drop zone had no way
+    /// to be driven without a real OS drag.
+    #[test]
+    fn robot_file_drop_reaches_the_nearest_on_file_drop_handler() {
+        use runtime_shared::{DroppedFile, FileDropPhase, TouchResponse};
+        let robot = Robot::new();
+        robot.reset();
+        let h = harness();
+        let seen: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+        let sink = seen.clone();
+        let _realized = h.world.enter(|| {
+            realize(
+                &h.backend,
+                &h.registry,
+                view()
+                    .child(
+                        view()
+                            .test_id("zone")
+                            .on_file_drop(Rc::new(move |ev: &runtime_shared::FileDropEvent| {
+                                sink.borrow_mut().push(match &ev.phase {
+                                    FileDropPhase::Entered => "entered".to_string(),
+                                    FileDropPhase::Exited => "exited".to_string(),
+                                    FileDropPhase::Dropped(files) => format!(
+                                        "dropped {}",
+                                        files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>().join(",")
+                                    ),
+                                    _ => "other".to_string(),
+                                });
+                                TouchResponse::CONSUMED
+                            }))
+                            .child(tree_of_text("Drop files here"))
+                            .build(),
+                    )
+                    .child(view().test_id("elsewhere").build())
+                    .build(),
+            )
+        });
+
+        let label = robot.find(Query::label("Drop files here")).expect("label registered");
+        let accepted = robot.file_drop(&label, FileDropPhase::Entered).expect("the zone is in the label's chain");
+        assert!(accepted.consumed, "the handler's answer comes back");
+        let zone = robot.find(Query::test_id("zone")).unwrap();
+        robot
+            .file_drop(
+                &zone,
+                FileDropPhase::Dropped(vec![DroppedFile {
+                    name: "a.txt".into(),
+                    mime: "text/plain".into(),
+                    size: Some(1),
+                    path: None,
+                    source: None,
+                }]),
+            )
+            .unwrap();
+        robot.file_drop(&zone, FileDropPhase::Exited).unwrap();
+        assert_eq!(seen.borrow().as_slice(), &["entered", "dropped a.txt", "exited"]);
+
+        let elsewhere = robot.find(Query::test_id("elsewhere")).unwrap();
+        assert!(matches!(
+            robot.file_drop(&elsewhere, FileDropPhase::Entered),
+            Err(RobotError::ActionNotAvailable("file_drop"))
+        ));
+        robot.reset();
+    }
+
     /// A tap recognizer on a view's `on_touch` (an idea-ui Table row, any
     /// `tap(...)` surface) was unreachable: the view registered with no
     /// actions, so `click` on it or on anything inside it reported "not

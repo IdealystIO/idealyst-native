@@ -1933,6 +1933,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **A Robot test can drop files on a `FileDropZone`** (`file-picker`, `runtime-vocabulary`,
+  `robot-test` minor; #2891). `file_picker.drop {test_id | element_id, files, phase?}` drags files
+  onto the view, or onto its nearest ancestor with an `on_file_drop` handler, as an OS drag over its
+  center would. With no `phase`, or `"drop"`, it delivers `Entered` and then `Dropped(files)`;
+  `"enter"` and `"leave"` deliver that one phase, so a test can check the zone's `active` state. The
+  files take `file_picker.queue`'s in-memory form, so `PickedFile::read_all` works on them, and it
+  works on every backend, including iOS and Android, where no OS drag exists. Underneath,
+  `Robot::file_drop(element, phase)` delivers a phase into the view's own scope-guarded handler.
+  `robot-test` adds `app.file_picker().drop_files(test_id, paths)`.
+
 - **An inline field for renaming in place** (`idea-ui` minor; #2879). `FieldAppearance::Inline`, on
   `Field` and `Textarea`: no padding, border or focus ring, Typography's line for the size's font
   (`Md` is `body`'s 22px), and the theme's control fill behind the text while focused, so swapping

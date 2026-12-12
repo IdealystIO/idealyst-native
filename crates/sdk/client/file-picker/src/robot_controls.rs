@@ -1,5 +1,6 @@
 //! Robot test controls: hand the app files instead of driving the OS
-//! picker, which a test can't (a native dialog, a photo library). Compiled
+//! picker, which a test can't (a native dialog, a photo library), and drop
+//! files on a `FileDropZone` without an OS drag (`file_picker.drop`). Compiled
 //! only into robot builds; elsewhere `take` answers nothing and the real
 //! picker opens.
 //!
@@ -82,6 +83,15 @@ runtime_vocabulary::robot_select! {
             if files.is_empty() {
                 return Err("file_picker.queue: no files (use file_picker.cancel_next for a cancel)".into());
             }
+            let out = decode(files)?;
+            let n = out.len();
+            QUEUE.with(|q| q.borrow_mut().push_back(Answer::Files(out)));
+            Ok(n)
+        }
+
+        /// Each file's bytes from `base64` or `text`, and its mime from the
+        /// name's extension when not given.
+        fn decode(files: Vec<QueuedFile>) -> Result<Vec<(String, String, Arc<Vec<u8>>)>, String> {
             let mut out = Vec::with_capacity(files.len());
             for f in files {
                 let bytes = match (f.base64, f.text) {
@@ -95,9 +105,81 @@ runtime_vocabulary::robot_select! {
                 let mime = f.mime.unwrap_or_else(|| crate::mime::guess_mime(&f.name));
                 out.push((f.name, mime, Arc::new(bytes)));
             }
-            let n = out.len();
-            QUEUE.with(|q| q.borrow_mut().push_back(Answer::Files(out)));
-            Ok(n)
+            Ok(out)
+        }
+
+        /// Which part of a drag `file_picker.drop` delivers.
+        #[cfg(feature = "drop")]
+        #[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
+        #[serde(rename_all = "snake_case")]
+        enum DropPhase {
+            /// The drag enters the view (its `active` goes true).
+            Enter,
+            /// The drag leaves without dropping.
+            Leave,
+            /// The drag enters, then drops the files: a whole drop.
+            Drop,
+        }
+
+        /// Drag files onto a view's `on_file_drop` handler (a
+        /// `FileDropZone`), as an OS drag over its center would: the view
+        /// with `test_id` (or `element_id`), or its nearest ancestor with a
+        /// handler. `phase` defaults to `drop`, which delivers `Entered` and
+        /// then `Dropped(files)`; `enter` and `leave` deliver that one phase,
+        /// so a test can check the zone's `active` state between them.
+        /// `files` (needed for `drop`) take `file_picker.queue`'s form, and
+        /// the zone's `on_drop` reads them from memory. Answers whether the
+        /// view accepted the drag. Works on every backend, including those
+        /// with no OS file drag.
+        #[cfg(feature = "drop")]
+        #[robot_fn(name = "file_picker.drop")]
+        fn drop_files(
+            test_id: Option<String>,
+            element_id: Option<u32>,
+            files: Option<Vec<QueuedFile>>,
+            phase: Option<DropPhase>,
+        ) -> Result<bool, String> {
+            use runtime_shared::{DroppedFile, FileDropPhase};
+            use runtime_vocabulary::robot::{ElementId, Query, Robot};
+
+            let query = match (test_id, element_id) {
+                (Some(t), None) => Query::TestId(t),
+                (None, Some(id)) => Query::Id(ElementId(id)),
+                _ => return Err("file_picker.drop: give `test_id` or `element_id`".into()),
+            };
+            let robot = Robot::new();
+            let element = robot.find(query).ok_or("file_picker.drop: no such element")?;
+            let deliver = |phase: FileDropPhase| {
+                robot.file_drop(&element, phase).map_err(|e| format!("file_picker.drop: {e}"))
+            };
+            match phase.unwrap_or(DropPhase::Drop) {
+                DropPhase::Enter => Ok(deliver(FileDropPhase::Entered)?.consumed),
+                DropPhase::Leave => {
+                    deliver(FileDropPhase::Exited)?;
+                    Ok(false)
+                }
+                DropPhase::Drop => {
+                    let files = decode(files.unwrap_or_default())?;
+                    if files.is_empty() {
+                        return Err("file_picker.drop: no files to drop".into());
+                    }
+                    let accepted = deliver(FileDropPhase::Entered)?.consumed;
+                    let dropped = files
+                        .into_iter()
+                        .map(|(name, mime, bytes)| DroppedFile {
+                            size: Some(bytes.len() as u64),
+                            path: None,
+                            // `FileDropZone` reads a `GivenFile` source from
+                            // memory, as it reads a queued pick.
+                            source: Some(std::rc::Rc::new(GivenFile { name: name.clone(), mime: mime.clone(), bytes })),
+                            name,
+                            mime,
+                        })
+                        .collect();
+                    deliver(FileDropPhase::Dropped(dropped))?;
+                    Ok(accepted)
+                }
+            }
         }
 
         /// The next pick is cancelled, as if the user dismissed the picker.
@@ -126,6 +208,8 @@ runtime_vocabulary::robot_select! {
             register_fn(cancel_next::robot());
             register_fn(requests::robot());
             register_fn(clear::robot());
+            #[cfg(feature = "drop")]
+            register_fn(drop_files::robot());
         }
     }
     off: {
