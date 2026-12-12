@@ -281,6 +281,246 @@ fn remove_existing(layer: &NSObject) {
     backend_apple_core::sublayers::remove_named_sublayers(layer, "idealyst_gradient");
 }
 
+// ---------------------------------------------------------------------------
+// Snapshot rasterization
+// ---------------------------------------------------------------------------
+
+/// The gradient parameter at layer-unit point `p` (the space a
+/// `CAGradientLayer`'s `startPoint` / `endPoint` live in), the way the
+/// compositor reads them: an axial gradient
+/// projects onto start → end in unit space (so on a non-square layer its
+/// isolines are not perpendicular to the axis in points); a radial one
+/// measures the ellipse whose centre is `start` and whose radii are
+/// `end - start` per axis. Clamped to `[0, 1]`: both pad with their end
+/// colours.
+fn gradient_t(radial: bool, start: CGPoint, end: CGPoint, p: (f64, f64)) -> f32 {
+    let t = if radial {
+        let rx = (end.x - start.x).abs();
+        let ry = (end.y - start.y).abs();
+        if rx <= 0.0 || ry <= 0.0 {
+            return 1.0;
+        }
+        let dx = (p.0 - start.x) / rx;
+        let dy = (p.1 - start.y) / ry;
+        (dx * dx + dy * dy).sqrt()
+    } else {
+        let (ax, ay) = (end.x - start.x, end.y - start.y);
+        let len2 = ax * ax + ay * ay;
+        if len2 <= 0.0 {
+            return 0.0;
+        }
+        ((p.0 - start.x) * ax + (p.1 - start.y) * ay) / len2
+    };
+    t.clamp(0.0, 1.0) as f32
+}
+
+/// Premultiplied sRGB RGBA8 pixels, first row first, of a gradient layer
+/// `px` pixels big: the CSS colour at each pixel centre. Image row 0 is unit
+/// y 0: Core Animation lays a layer's `contents` out in the same space as
+/// its gradient, whichever way the layer is flipped (checked against the
+/// compositor under a flipped and an unflipped parent).
+fn rasterize_css(
+    stops: &[runtime_shared::gradient::SrgbStop],
+    radial: bool,
+    start: CGPoint,
+    end: CGPoint,
+    px: (usize, usize),
+) -> Vec<u8> {
+    let (pw, ph) = px;
+    let mut out = vec![0u8; pw * ph * 4];
+    for row in 0..ph {
+        let uy = (row as f64 + 0.5) / ph as f64;
+        for col in 0..pw {
+            let ux = (col as f64 + 0.5) / pw as f64;
+            let t = gradient_t(radial, start, end, (ux, uy));
+            let c = runtime_shared::gradient::css_color_at(stops, t);
+            let i = (row * pw + col) * 4;
+            for k in 0..3 {
+                out[i + k] = (c[k] * c[3] * 255.0).round().clamp(0.0, 255.0) as u8;
+            }
+            out[i + 3] = (c[3] * 255.0).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+    out
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    static kCGColorSpaceSRGB: *const std::ffi::c_void;
+    fn CGColorSpaceCreateWithName(name: *const std::ffi::c_void) -> *mut std::ffi::c_void;
+    fn CGColorSpaceRelease(cs: *mut std::ffi::c_void);
+    fn CGColorCreateCopyByMatchingToColorSpace(
+        space: *mut std::ffi::c_void,
+        intent: i32,
+        color: *const std::ffi::c_void,
+        options: *const std::ffi::c_void,
+    ) -> *const std::ffi::c_void;
+    fn CGColorGetNumberOfComponents(color: *const std::ffi::c_void) -> usize;
+    fn CGColorGetComponents(color: *const std::ffi::c_void) -> *const CGFloat;
+    fn CGColorRelease(color: *const std::ffi::c_void);
+}
+
+use super::screenshot::{CGBitmapContextCreate, CGBitmapContextCreateImage, CGContextRelease, CGImageRelease};
+
+/// The stops `layer` paints, read back from its `colors` and `locations`
+/// as sRGB. Locations default to an even spread, as Core Animation's do.
+fn painted_stops_of(layer: &NSObject) -> Vec<runtime_shared::gradient::SrgbStop> {
+    unsafe {
+        let colors: *mut NSObject = msg_send![layer, colors];
+        if colors.is_null() {
+            return Vec::new();
+        }
+        let n: usize = msg_send![colors, count];
+        let locations: *mut NSObject = msg_send![layer, locations];
+        let srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        let stops = (0..n)
+            .map(|i| {
+                let cg: *mut NSObject = msg_send![colors, objectAtIndex: i];
+                let m = CGColorCreateCopyByMatchingToColorSpace(srgb, 0, cg.cast(), std::ptr::null());
+                let mut c = [0.0f32, 0.0, 0.0, 1.0];
+                if !m.is_null() {
+                    let comps = std::slice::from_raw_parts(CGColorGetComponents(m), CGColorGetNumberOfComponents(m));
+                    if comps.len() >= 4 {
+                        c = [comps[0] as f32, comps[1] as f32, comps[2] as f32, comps[3] as f32];
+                    }
+                    CGColorRelease(m);
+                }
+                let offset = if locations.is_null() {
+                    if n > 1 { i as f32 / (n - 1) as f32 } else { 0.0 }
+                } else {
+                    let num: *mut NSObject = msg_send![locations, objectAtIndex: i];
+                    let v: f64 = msg_send![num, doubleValue];
+                    v as f32
+                };
+                (offset, c)
+            })
+            .collect();
+        CGColorSpaceRelease(srgb);
+        stops
+    }
+}
+
+/// Every `idealyst_gradient` layer in the trees under `roots`.
+fn gradient_layers(roots: &[&NSObject]) -> Vec<Retained<NSObject>> {
+    fn walk(layer: &NSObject, out: &mut Vec<Retained<NSObject>>) {
+        unsafe {
+            let name: *mut NSString = msg_send![layer, name];
+            if !name.is_null() && (*name).to_string() == "idealyst_gradient" {
+                if let Some(l) = Retained::retain(layer as *const NSObject as *mut NSObject) {
+                    out.push(l);
+                }
+            }
+            let subs: *mut NSObject = msg_send![layer, sublayers];
+            if subs.is_null() {
+                return;
+            }
+            let n: usize = msg_send![subs, count];
+            for i in 0..n {
+                let sub: *mut NSObject = msg_send![subs, objectAtIndex: i];
+                if !sub.is_null() {
+                    walk(&*sub, out);
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for r in roots {
+        walk(r, &mut out);
+    }
+    out
+}
+
+/// What a swapped gradient layer had, to put back.
+struct SavedGradient {
+    layer: Retained<NSObject>,
+    colors: Option<Retained<NSObject>>,
+    contents: Option<Retained<NSObject>>,
+    contents_scale: CGFloat,
+    masks: bool,
+}
+
+/// Run `f` (a `renderInContext:` capture) with each gradient layer under
+/// `roots` painting a CSS-exact image of itself instead of its gradient,
+/// then restore every layer.
+///
+/// `renderInContext:` draws a `CAGradientLayer` unlike the compositor: an
+/// opaque white → black ramp comes out 144 at the middle where the screen
+/// (and CSS) show 126, and `#ff0000` comes out `[255, 38, 0]` (#3009). The
+/// image is the layer's own painted stops through the CSS arithmetic at
+/// `scale` pixels per point, so the shot shows what the screen does. The
+/// layer's `colors` go to nil for the duration so only the image draws, and
+/// `masksToBounds` goes on so the image follows the layer's `cornerRadius`
+/// as the gradient did. Implicit animations are off and everything is put
+/// back inside the same main-thread call, so the screen never sees it.
+pub(crate) fn with_gradients_as_css_images<R>(roots: &[&NSObject], scale: f64, f: impl FnOnce() -> R) -> R {
+    let layers = gradient_layers(roots);
+    if layers.is_empty() {
+        return f();
+    }
+    let _quiet = backend_apple_core::implicit_animations::NoImplicitAnimations::begin();
+    let mut saved = Vec::with_capacity(layers.len());
+    for layer in layers {
+        let bounds: CGRect = unsafe { msg_send![&layer, bounds] };
+        let (w, h) = (bounds.size.width, bounds.size.height);
+        let (pw, ph) = ((w * scale).round() as usize, (h * scale).round() as usize);
+        if pw == 0 || ph == 0 {
+            continue;
+        }
+        let stops = painted_stops_of(&layer);
+        if stops.is_empty() {
+            continue;
+        }
+        let type_name: Retained<NSString> = unsafe { objc2::msg_send_id![&layer, type] };
+        let radial = type_name.to_string() == "radial";
+        let start: CGPoint = unsafe { msg_send![&layer, startPoint] };
+        let end: CGPoint = unsafe { msg_send![&layer, endPoint] };
+        let mut pixels = rasterize_css(&stops, radial, start, end, (pw, ph));
+        let image = unsafe {
+            let cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+            // kCGImageAlphaPremultipliedLast: RGBA8, premultiplied.
+            let ctx = CGBitmapContextCreate(pixels.as_mut_ptr().cast(), pw, ph, 8, pw * 4, cs, 1);
+            CGColorSpaceRelease(cs);
+            if ctx.0.is_null() {
+                continue;
+            }
+            let image = CGBitmapContextCreateImage(ctx);
+            CGContextRelease(ctx);
+            image
+        };
+        if image.0.is_null() {
+            continue;
+        }
+        unsafe {
+            saved.push(SavedGradient {
+                colors: objc2::msg_send_id![&layer, colors],
+                contents: objc2::msg_send_id![&layer, contents],
+                contents_scale: msg_send![&layer, contentsScale],
+                masks: msg_send![&layer, masksToBounds],
+                layer: layer.clone(),
+            });
+            let none: *mut NSObject = std::ptr::null_mut();
+            let _: () = msg_send![&layer, setColors: none];
+            let _: () = msg_send![&layer, setContents: image.0 as *mut NSObject];
+            let _: () = msg_send![&layer, setContentsScale: scale];
+            let _: () = msg_send![&layer, setMasksToBounds: true];
+            CGImageRelease(image);
+        }
+    }
+    let result = f();
+    for s in saved {
+        unsafe {
+            let colors = s.colors.as_deref().map_or(std::ptr::null(), |c| c as *const NSObject);
+            let contents = s.contents.as_deref().map_or(std::ptr::null(), |c| c as *const NSObject);
+            let _: () = msg_send![&s.layer, setColors: colors];
+            let _: () = msg_send![&s.layer, setContents: contents];
+            let _: () = msg_send![&s.layer, setContentsScale: s.contents_scale];
+            let _: () = msg_send![&s.layer, setMasksToBounds: s.masks];
+        }
+    }
+    result
+}
+
+
 #[cfg(test)]
 mod tests {
     //! Real Core Animation pixels: a detached `CAGradientLayer` over a white
@@ -303,7 +543,7 @@ mod tests {
     use std::ffi::c_void;
 
     const W: usize = 64;
-    const H: usize = 8;
+    const H: usize = 32;
     /// One 8-bit step for the browser's own rounding and one for blending a
     /// translucent layer over white in 8 bits.
     const TOLERANCE: i32 = 2;
@@ -322,6 +562,7 @@ mod tests {
         static kCGColorSpaceSRGB: *const c_void;
         fn CGColorSpaceCreateWithName(name: *const c_void) -> *mut c_void;
         fn CGColorSpaceRelease(cs: *mut c_void);
+        fn CGBitmapContextGetData(ctx: *mut c_void) -> *mut u8;
     }
 
     #[repr(C)]
@@ -384,15 +625,30 @@ mod tests {
     /// The layer's pixels over a white page, one per column of row `H / 2`,
     /// as the compositor draws them.
     fn render_over_white(layer: &NSObject) -> Vec<[i32; 3]> {
+        let grid = composite(&scene(layer, false));
+        grid[(H / 2) * W..(H / 2 + 1) * W].to_vec()
+    }
+
+    /// A white root layer holding `layer` over its whole frame;
+    /// `flipped` sets the root's `geometryFlipped`, as a flipped NSView's
+    /// layer has it.
+    fn scene(layer: &NSObject, flipped: bool) -> Retained<NSObject> {
         unsafe {
             let _: () = msg_send![layer, setFrame: frame()];
             let root: Retained<NSObject> = objc2::msg_send_id![objc2::class!(CALayer), layer];
             let _: () = msg_send![&root, setFrame: frame()];
+            let _: () = msg_send![&root, setGeometryFlipped: flipped];
             let white = objc2_app_kit::NSColor::colorWithSRGBRed_green_blue_alpha(1.0, 1.0, 1.0, 1.0);
             let white: CGColorRef = msg_send![&white, CGColor];
             let _: () = msg_send![&root, setBackgroundColor: white];
             let _: () = msg_send![&root, addSublayer: layer];
+            root
+        }
+    }
 
+    /// `root`'s pixels as the compositor draws them, top row first.
+    fn composite(root: &NSObject) -> Vec<[i32; 3]> {
+        unsafe {
             let device = MTLCreateSystemDefaultDevice();
             assert!(!device.is_null(), "no Metal device to composite on");
             const BGRA8_UNORM: usize = 80;
@@ -424,7 +680,7 @@ mod tests {
             // The tree is built off the main thread, so commit it explicitly
             // or the renderer sees an empty layer.
             let _: () = msg_send![objc2::class!(CATransaction), begin];
-            let _: () = msg_send![renderer, setLayer: &*root];
+            let _: () = msg_send![renderer, setLayer: root];
             let _: () = msg_send![objc2::class!(CATransaction), commit];
             let _: () = msg_send![objc2::class!(CATransaction), flush];
             let _: () = msg_send![renderer, setBounds: frame()];
@@ -449,14 +705,31 @@ mod tests {
                 mipmapLevel: 0usize
             ];
             CGColorSpaceRelease(cs);
-            let row = (H / 2) * W * 4;
-            (0..W)
-                .map(|x| {
-                    let i = row + x * 4;
-                    [buf[i + 2] as i32, buf[i + 1] as i32, buf[i] as i32]
-                })
-                .collect()
+            buf.chunks(4).map(|p| [p[2] as i32, p[1] as i32, p[0] as i32]).collect()
         }
+    }
+
+    /// `root`'s pixels through the screenshot path: `renderInContext:` with
+    /// the gradients swapped for their CSS images, top row first.
+    fn snapshot(root: &NSObject) -> Vec<[i32; 3]> {
+        unsafe {
+            let cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+            let ctx = CGBitmapContextCreate(std::ptr::null_mut(), W, H, 8, W * 4, cs, 1);
+            CGColorSpaceRelease(cs);
+            assert!(!ctx.0.is_null());
+            with_gradients_as_css_images(&[root], 1.0, || {
+                let _: () = msg_send![root, renderInContext: ctx];
+            });
+            let data = std::slice::from_raw_parts(CGBitmapContextGetData(ctx.0), W * H * 4);
+            let out = data.chunks(4).map(|p| [p[0] as i32, p[1] as i32, p[2] as i32]).collect();
+            CGContextRelease(ctx);
+            out
+        }
+    }
+
+    /// Worst pixel gap between two grids, with where.
+    fn worst_grid_gap(a: &[[i32; 3]], b: &[[i32; 3]]) -> (i32, usize, usize) {
+        (0..a.len()).map(|i| (gap(a[i], b[i]), i % W, i / W)).max().unwrap()
     }
 
     /// The browser's pixel at `t` for straight sRGB `stops`.
@@ -567,5 +840,92 @@ mod tests {
         let pixels = render_over_white(&state.layer);
         let (off, x) = worst_gap(&pixels, &want);
         assert!(off <= TOLERANCE, "column {x} drew {:?}, want {:?}", pixels[x], css_over_white(&want, (x as f32 + 0.5) / W as f32));
+    }
+
+    /// #3009: the Robot screenshot's `renderInContext:` drew a gradient
+    /// unlike the screen (white → black 144 at the middle where the screen
+    /// shows 126, `#ff0000` as `[255, 38, 0]`). Through the swap it draws
+    /// what the compositor does: across directions, a flipped and an
+    /// unflipped parent, a non-square box, translucent stops, a radial
+    /// gradient and rounded corners.
+    #[test]
+    fn regression_3009_snapshot_gradients_match_the_compositor() {
+        let linear = |angle_deg: f32, list: &[(f32, &str)]| Gradient {
+            kind: GradientKind::Linear { angle_deg },
+            ..gradient(list)
+        };
+        let cases: Vec<(String, Gradient, f64)> = vec![
+            ("white → black 90°".into(), linear(90.0, &[(0.0, "#ffffff"), (1.0, "#000000")]), 0.0),
+            ("flat red".into(), linear(90.0, &[(0.0, "#ff0000"), (1.0, "#ff0000")]), 0.0),
+            ("red → blue 180°".into(), linear(180.0, &[(0.0, "#ff0000"), (1.0, "#0000ff")]), 0.0),
+            ("blue → orange 0°".into(), linear(0.0, &[(0.0, "#3366cc"), (1.0, "#cc6633")]), 0.0),
+            ("black → white 45°".into(), linear(45.0, &[(0.0, "#000000"), (1.0, "#ffffff")]), 0.0),
+            ("fade 180°".into(), linear(180.0, &[(0.0, "transparent"), (0.35, "#1e2430"), (1.0, "#1e2430")]), 0.0),
+            (
+                "radial".into(),
+                Gradient {
+                    kind: GradientKind::Radial {
+                        center: (0.3, 0.6),
+                        radius: 1.0,
+                        extent: runtime_shared::RadialExtent::FarthestCorner,
+                    },
+                    ..gradient(&[(0.0, "#ffffff"), (1.0, "#cc0033")])
+                },
+                0.0,
+            ),
+            ("rounded".into(), linear(90.0, &[(0.0, "#000000"), (1.0, "#3366cc")]), 12.0),
+        ];
+        let mut failures = Vec::new();
+        for (label, g, radius) in cases {
+            for flipped in [false, true] {
+                let screen = {
+                    let st = new_gradient_layer(&g);
+                    let _: () = unsafe { msg_send![&st.layer, setCornerRadius: radius as CGFloat] };
+                    composite(&scene(&st.layer, flipped))
+                };
+                let shot = {
+                    let st = new_gradient_layer(&g);
+                    let _: () = unsafe { msg_send![&st.layer, setCornerRadius: radius as CGFloat] };
+                    snapshot(&scene(&st.layer, flipped))
+                };
+                // Rounded corners: the edge pixels are antialiased by two
+                // different rasterizers, so the corners are compared loosely.
+                let (off, x, y) = worst_grid_gap(&shot, &screen);
+                let tolerance = if radius > 0.0 { 64 } else { TOLERANCE };
+                if off > tolerance {
+                    failures.push(format!(
+                        "{label}, flipped {flipped}: ({x}, {y}) shot {:?}, screen {:?}; top-left shot {:?} screen {:?}",
+                        shot[y * W + x],
+                        screen[y * W + x],
+                        shot[W / 2],
+                        screen[W / 2],
+                    ));
+                    continue;
+                }
+                if radius > 0.0 {
+                    let mid = (H / 2) * W;
+                    let (off, x) = (W / 4..3 * W / 4).map(|x| (gap(shot[mid + x], screen[mid + x]), x)).max().unwrap();
+                    assert!(off <= TOLERANCE, "{label} interior, flipped {flipped}: column {x} off by {off}");
+                    // The corner itself is page, not gradient, in both.
+                    assert!(gap(shot[0], [255, 255, 255]) <= 8, "{label}: shot corner {:?} not clipped", shot[0]);
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// The swap is undone: after the shot the layer has its colours back
+    /// and no image.
+    #[test]
+    fn snapshot_swap_restores_the_gradient_layer() {
+        let st = new_gradient_layer(&gradient(&[(0.0, "#ffffff"), (1.0, "#000000")]));
+        let root = scene(&st.layer, false);
+        let before = painted_stops_of(&st.layer);
+        let _ = snapshot(&root);
+        assert_eq!(painted_stops_of(&st.layer), before);
+        let contents: *mut NSObject = unsafe { msg_send![&st.layer, contents] };
+        assert!(contents.is_null());
+        let masks: bool = unsafe { msg_send![&st.layer, masksToBounds] };
+        assert!(!masks);
     }
 }

@@ -5303,6 +5303,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A macOS Robot screenshot shows gradients as the screen does** (`backend-macos` patch; #3009).
+  The screenshot rasterizes layers with `renderInContext:`, which draws a `CAGradientLayer` unlike
+  Core Animation's compositor: an opaque white → black ramp came out 144 at the middle where the
+  window shows 126, and `#ff0000` as `[255, 38, 0]`. For the shot, each gradient layer now shows an
+  image of itself drawn with the CSS arithmetic, and is put back before the screen sees it.
+
 - **GPU renderer in a browser: the wheel scrolls the right way** (`host-web` patch; #2982). The
   browser host negated both wheel axes against the engine's sign (the browser's own: positive
   `deltaY` scrolls content down, which `host-winit` already converts to), so wheeling down scrolled

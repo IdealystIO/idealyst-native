@@ -24,12 +24,11 @@
 //! shot — by `cacheDisplayInRect:` as much as here. Documented, not worked
 //! around.
 //!
-//! A `CAGradientLayer` is drawn differently by `renderInContext:` than by
-//! the compositor: an opaque white → black ramp comes out lighter in the
-//! middle (144 where the screen shows 126) and a saturated stop shifts
-//! (`#ff0000` as `[255, 38, 0]`), so a gradient in the shot is not the
-//! one on screen (#2991). `imp::gradient`'s tests measure the screen,
-//! through `CARenderer`.
+//! `renderInContext:` also draws a `CAGradientLayer` unlike the
+//! compositor (an opaque white → black ramp 144 at the middle where the
+//! screen shows 126, `#ff0000` as `[255, 38, 0]`), so for the shot each
+//! gradient layer paints a CSS-exact image of itself instead
+//! (`imp::gradient::with_gradients_as_css_images`, #3009).
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject};
@@ -63,7 +62,7 @@ fn layer_tree_roots(view: &NSView) -> Vec<(Retained<NSView>, Retained<NSObject>)
 /// `CGContextRef`, encoded as `^{CGContext=}` for `renderInContext:`.
 #[repr(transparent)]
 #[derive(Clone, Copy)]
-struct CGContextRef(*mut std::ffi::c_void);
+pub(crate) struct CGContextRef(pub(crate) *mut std::ffi::c_void);
 unsafe impl objc2::encode::Encode for CGContextRef {
     const ENCODING: objc2::encode::Encoding =
         objc2::encode::Encoding::Pointer(&objc2::encode::Encoding::Struct("CGContext", &[]));
@@ -74,7 +73,7 @@ extern "C" {
     static kCGColorSpaceSRGB: *const std::ffi::c_void;
     fn CGColorSpaceCreateWithName(name: *const std::ffi::c_void) -> *mut std::ffi::c_void;
     fn CGColorSpaceRelease(cs: *mut std::ffi::c_void);
-    fn CGBitmapContextCreate(
+    pub(crate) fn CGBitmapContextCreate(
         data: *mut std::ffi::c_void,
         width: usize,
         height: usize,
@@ -83,9 +82,9 @@ extern "C" {
         space: *mut std::ffi::c_void,
         bitmap_info: u32,
     ) -> CGContextRef;
-    fn CGBitmapContextCreateImage(ctx: CGContextRef) -> CGImageRef;
-    fn CGContextRelease(ctx: CGContextRef);
-    fn CGImageRelease(image: CGImageRef);
+    pub(crate) fn CGBitmapContextCreateImage(ctx: CGContextRef) -> CGImageRef;
+    pub(crate) fn CGContextRelease(ctx: CGContextRef);
+    pub(crate) fn CGImageRelease(image: CGImageRef);
     fn CGContextScaleCTM(ctx: CGContextRef, sx: CGFloat, sy: CGFloat);
     fn CGContextTranslateCTM(ctx: CGContextRef, tx: CGFloat, ty: CGFloat);
     fn CGContextSaveGState(ctx: CGContextRef);
@@ -139,42 +138,44 @@ pub(crate) fn capture(view: &NSView) -> Result<Screenshot, String> {
     let flipped: bool = unsafe { msg_send![view, isFlipped] };
     let roots = layer_tree_roots(view);
     let layers: Vec<&NSObject> = roots.iter().map(|(_, l)| &**l).collect();
-    backend_apple_core::layer_paint_order::with_layer_trees_in_paint_order(&layers, || {
-        for (v, layer) in &roots {
-            let vb: CGRect = unsafe { msg_send![&**v, bounds] };
-            let r: CGRect = unsafe { msg_send![&**v, convertRect: vb, toView: view] };
-            // The bitmap context is y-up from the host's bottom-left.
-            let x = r.origin.x - bounds.origin.x;
-            let y = if flipped {
-                bounds.size.height - (r.origin.y - bounds.origin.y) - r.size.height
-            } else {
-                r.origin.y - bounds.origin.y
-            };
-            // `renderInContext:` draws the layer in its OWN space — y-up,
-            // origin at its bounds origin — and applies `geometryFlipped`
-            // only to sublayers. The flip the compositor applies to the
-            // layer itself (a flipped view's layer is `geometryFlipped`,
-            // and so may be an ancestor in the window's layer tree) is
-            // skipped: unmirrored, a tree root under the framework's flipped
-            // host (`create_host_root`) renders upside down, text included,
-            // while one under an unflipped host is upright. `contentsAreFlipped` is
-            // that net on-screen flip (parity of `geometryFlipped` from the
-            // window's root layer down to this one): mirror it here.
-            let lb: CGRect = unsafe { msg_send![&**layer, bounds] };
-            let mirrored: bool = unsafe { msg_send![&**layer, contentsAreFlipped] };
-            unsafe {
-                CGContextSaveGState(ctx);
-                if mirrored {
-                    CGContextTranslateCTM(ctx, x, y + r.size.height);
-                    CGContextScaleCTM(ctx, 1.0, -1.0);
+    crate::imp::gradient::with_gradients_as_css_images(&layers, scale, || {
+        backend_apple_core::layer_paint_order::with_layer_trees_in_paint_order(&layers, || {
+            for (v, layer) in &roots {
+                let vb: CGRect = unsafe { msg_send![&**v, bounds] };
+                let r: CGRect = unsafe { msg_send![&**v, convertRect: vb, toView: view] };
+                // The bitmap context is y-up from the host's bottom-left.
+                let x = r.origin.x - bounds.origin.x;
+                let y = if flipped {
+                    bounds.size.height - (r.origin.y - bounds.origin.y) - r.size.height
                 } else {
-                    CGContextTranslateCTM(ctx, x, y);
+                    r.origin.y - bounds.origin.y
+                };
+                // `renderInContext:` draws the layer in its OWN space — y-up,
+                // origin at its bounds origin — and applies `geometryFlipped`
+                // only to sublayers. The flip the compositor applies to the
+                // layer itself (a flipped view's layer is `geometryFlipped`,
+                // and so may be an ancestor in the window's layer tree) is
+                // skipped: unmirrored, a tree root under the framework's flipped
+                // host (`create_host_root`) renders upside down, text included,
+                // while one under an unflipped host is upright. `contentsAreFlipped` is
+                // that net on-screen flip (parity of `geometryFlipped` from the
+                // window's root layer down to this one): mirror it here.
+                let lb: CGRect = unsafe { msg_send![&**layer, bounds] };
+                let mirrored: bool = unsafe { msg_send![&**layer, contentsAreFlipped] };
+                unsafe {
+                    CGContextSaveGState(ctx);
+                    if mirrored {
+                        CGContextTranslateCTM(ctx, x, y + r.size.height);
+                        CGContextScaleCTM(ctx, 1.0, -1.0);
+                    } else {
+                        CGContextTranslateCTM(ctx, x, y);
+                    }
+                    CGContextTranslateCTM(ctx, -lb.origin.x, -lb.origin.y);
+                    let _: () = msg_send![&**layer, renderInContext: ctx];
+                    CGContextRestoreGState(ctx);
                 }
-                CGContextTranslateCTM(ctx, -lb.origin.x, -lb.origin.y);
-                let _: () = msg_send![&**layer, renderInContext: ctx];
-                CGContextRestoreGState(ctx);
             }
-        }
+        })
     });
 
     let image = unsafe { CGBitmapContextCreateImage(ctx) };
