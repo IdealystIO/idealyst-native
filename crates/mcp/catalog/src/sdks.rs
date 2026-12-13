@@ -580,6 +580,12 @@ sdk!(
     "The app's icon where the system shows it, changed at run time — `set_badge(Some(Badge::Count(n)))` / `Badge::Dot`, `use_badge(signal)` while a component is mounted, `set_icon(Some(Icon::from_rgba(w, h, pixels)))` (`None` restores the built icon), `set_badge_image` to override Windows' drawn overlay. Dock tile (macOS, any host) / taskbar overlay + WM_SETICON (Windows) / home-screen badge count (iOS) / `navigator.setAppBadge` + favicon (web). `is_supported(Capability)`; a no-op where unsupported."
 );
 sdk!(
+    "window",
+    SdkCategory::Device,
+    SdkKind::Api,
+    "The app's main window, changed at run time — `set_title` / `use_title(signal)` (the tab title on web), `set_edited` / `use_edited` (macOS close-button dot), `set_represented_file(Some(path))` (macOS proxy icon), `set_size_limits(min, max)` (content size, logical px; a window outside is resized into them), `set_resizable`, `set_always_on_top`, `set_fullscreen`, `minimize` / `maximize` / `restore`. NSWindow on any macOS host / the main HWND (Win32 and GPU) / the GtkWindow (min size only, no keep-above) / `document.title`. Titles and the edited dot stack: the last mounted `use_*` shows. `is_supported(Capability)`; a no-op where unsupported (phones, terminal)."
+);
+sdk!(
     "haptics",
     SdkCategory::Device,
     SdkKind::Api,

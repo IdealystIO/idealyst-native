@@ -233,11 +233,6 @@ where
     // (animations freeze).
     crate::scheduler::install(hwnd);
 
-    // Show before mount so `finish()` computes against the real client
-    // rect. The `WM_SIZE` this triggers finds `root_node` unset
-    // (nothing mounted yet) and is a harmless no-op.
-    let _ = ShowWindow(hwnd, SW_SHOW);
-
     // Seed the reactive viewport signal with the initial client size so
     // breakpoint-driven layout (responsive sidebars etc.) resolves
     // correctly on the FIRST build, not only after the first resize.
@@ -249,8 +244,13 @@ where
     let app = newcore::start(backend.clone(), register, build_ui);
     (*state_ptr).app.borrow_mut().replace(app);
 
-    // Belt-and-suspenders initial layout in case the show-time
-    // `WM_SIZE` raced ahead of mount.
+    // Show after mount: what the root component sets on the window (its
+    // title, size limits, frame through the `window` SDK) is in place
+    // before the window first appears, so it never flashes the defaults.
+    // The hidden window already has its client rect, which `finish()`
+    // laid out against; the show-time `WM_SIZE` and the relayout below
+    // settle any difference.
+    let _ = ShowWindow(hwnd, SW_SHOW);
     backend.borrow_mut().relayout();
 
     // Scheduler + tree are live: run what the wrapper queued (the Robot

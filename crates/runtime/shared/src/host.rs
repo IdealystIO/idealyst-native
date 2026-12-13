@@ -621,6 +621,13 @@ pub fn set_fullscreen(enabled: bool) {
     }
 }
 
+/// Whether the running backend installed a full-screen setter: whether
+/// [`set_fullscreen`] does anything in this run (`window::is_supported`
+/// answers from it).
+pub fn has_fullscreen_setter() -> bool {
+    FULLSCREEN_SETTER.with(|cell| cell.borrow().is_some())
+}
+
 /// Install the closure [`set_fullscreen`] routes to, or `None` for a
 /// backend with no full-screen concept.
 ///
@@ -1110,6 +1117,17 @@ mod tests {
 
     fn count_flush() {
         FLUSHES.with(|c| c.set(c.get() + 1));
+    }
+
+    /// What `window::is_supported(Fullscreen)` reads: whether a backend
+    /// installed a setter.
+    #[test]
+    fn has_fullscreen_setter_follows_what_the_backend_installed() {
+        install_fullscreen_setter(None);
+        assert!(!has_fullscreen_setter());
+        install_fullscreen_setter(Some(Rc::new(|_| {})));
+        assert!(has_fullscreen_setter());
+        install_fullscreen_setter(None);
     }
 
     /// An SDK's native callback reaches the backend's flush through the

@@ -1,0 +1,59 @@
+[package]
+name = "window"
+version = "1.0.0"
+edition.workspace = true
+license.workspace = true
+
+# The app's main window, changed while the app runs: its title, the document
+# it shows, size limits, whether it resizes, its level, minimise/maximise.
+#
+#   - macOS:   NSWindow (the AppKit host and the GPU host).
+#   - Windows: the main HWND (the Win32 host and the GPU host).
+#   - Linux:   the GtkWindow (the GTK host).
+#   - web:     document.title.
+#   - others:  nothing; `is_supported` says so.
+#
+# Design: docs/proposals/desktop-chrome-sdk.md.
+
+[dependencies]
+# `thread_local!` that costs Android one pthread key per process
+# instead of one per static (bionic allows 128).
+runtime-tls = { workspace = true }
+# The main window (`host::main_window`), full screen, logging.
+runtime-shared = { workspace = true }
+# The reactive, scope-owned forms. `runtime-vocabulary` is direct because
+# `effect!` and `ui!` spell absolute `::runtime_vocabulary::…` paths.
+runtime-core = { workspace = true }
+runtime-vocabulary = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+# The scope-owned forms, mounted and torn down through a real registry.
+host-mock = { path = "../../../dev/host-mock" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.5"
+objc2-foundation = { version = "0.2", features = ["NSString", "NSGeometry"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_UI_HiDpi",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk4 = "0.9"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-glue = { workspace = true }
+
+# Reads the window back from AppKit on the main thread, so no test harness.
+[[test]]
+name = "macos_window"
+harness = false
+
+# Reads the window back from GTK on the thread that ran `gtk::init`; run under
+# `xvfb-run` (Docker on the Mac).
+[[test]]
+name = "gtk_window"
+harness = false

@@ -1933,6 +1933,21 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **The `window` SDK: the main window's title, edited dot, represented file, size limits and
+  more** (`window` 1.0.0, new; `runtime-shared` minor, `host-win32` minor; #2813, phase 3 of
+  `docs/proposals/desktop-chrome-sdk.md`). `set_title` / `use_title`, `set_edited` / `use_edited`
+  (both stack: the last mounted shows), `set_represented_file`, `set_size_limits(min, max)` (content
+  size, logical px; a window outside is resized into them), `set_resizable`, `set_always_on_top`,
+  `set_fullscreen`, `minimize` / `maximize` / `restore`, and `is_supported(Capability)`. NSWindow on
+  any macOS host; the main HWND on Windows (size limits by chaining `WM_GETMINMAXINFO`); the
+  GtkWindow on Linux (minimum size only, no keep-above); `document.title` on the web; a no-op on
+  phones and the terminal. On the GPU host's simulator skins, size limits and resizable are
+  refused. `runtime_shared::host::has_fullscreen_setter()` says whether `set_fullscreen` does
+  anything. The Win32 host now shows its window after the app mounts, so what the root component
+  sets on the window never flashes the defaults. Checks: `cargo test -p window` (policy and
+  host-mock mounts), `macos_window` (AppKit read-back), `gtk_window` (GTK read-back, under Xvfb in
+  Docker); Windows is a cross-compile check only.
+
 - **Phone GPU apps copy and paste through the OS clipboard** (`render-wgpu` minor, `host-ios-gpu`,
   `host-android-gpu` and `host-winit` patch; #3015). On `--ios --gpu` and `--android --gpu`, copy,
   cut and paste used a clipboard inside the app, so nothing moved to or from other apps. The

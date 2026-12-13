@@ -9,7 +9,10 @@
 > the spec) and `toolbar` (16.0.0) find the window through the seam and
 > flush their clicks through `runtime_shared::host::request_flush`, so both
 > work on the GPU host; Windows, GTK and the GPU host have fullscreen
-> setters.
+> setters. Phase 3: the `window` crate (title, edited dot, represented
+> file, size limits, resizable, always on top, minimise/maximise/restore)
+> on macOS, Windows, GTK and the web title; the Win32 host shows its
+> window after the app mounts.
 
 Nicho, 2026-12-10: "I want desktop controls for things like menu bars, app
 icon updates, window frame styles, badges and such, and other things that
