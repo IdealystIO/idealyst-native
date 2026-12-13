@@ -70,9 +70,14 @@ object LabelParity {
         override fun text(t: CharSequence) = v.setText(t)
     }
 
-    /** The `TextView` the backend's text factory built before `RustLabel`. */
+    /** The `TextView` the backend's text factory built before `RustLabel`,
+     *  at the size an unstyled label now takes: the framework's unstyled size
+     *  in dp (`RustViewFactory.UNSTYLED_TEXT_DP`), not the theme's sp, so the
+     *  framework alone scales it for the OS text size. The cases compare
+     *  drawing at one size; the size itself is the framework's decision. */
     private fun textView(context: Context, content: String): TextView {
         val v = TextView(context)
+        v.setTextSize(TypedValue.COMPLEX_UNIT_DIP, io.idealyst.runtime.RustViewFactory.UNSTYLED_TEXT_DP)
         v.text = content
         v.includeFontPadding = false
         v.setLineSpacing(0f, 1f)
