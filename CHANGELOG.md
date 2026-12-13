@@ -5726,6 +5726,11 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A web video from a URL plays in the page on iPhone Safari** (`video` patch; #3031). Only a
+  live-stream source set `playsinline` on the `<video>`, so a `url(…)` clip went to Safari's
+  fullscreen player on play and never autoplayed inline. Every `<video>` the crate builds now has
+  `playsinline`; desktop browsers ignore it.
+
 - **Server-rendered styled text renders its runs once** (`backend-ssr` patch; #3036). Styled runs
   re-apply from the theme cohort, which can run during a server render (a theme installed in the
   app's build). The SSR backend had no `update_styled_text`, and the trait default wrote the plain

@@ -58,7 +58,7 @@ fetches it) or a live `Stream`. The *mechanism* differs per platform:
 
 | Target | URL mechanism | Live `Stream` mechanism |
 | --- | --- | --- |
-| Web (wasm32) | `<video>` element (`src`), built and driven through web-glue | `<video>.srcObject` ← the stream's native `MediaStream` (a `web_glue::dom::MediaStream`; zero-copy) |
+| Web (wasm32) | `<video playsinline>` element (`src`), built and driven through web-glue; `playsinline` keeps every clip in the page on iPhone Safari | `<video>.srcObject` ← the stream's native `MediaStream` (a `web_glue::dom::MediaStream`; zero-copy) |
 | iOS | `AVPlayer` + `AVPlayerLayer` in a `UIView` | `AVSampleBufferDisplayLayer` ← each frame's `CMSampleBuffer`, or RGBA frames as a `CGImage` |
 | Android | `android.widget.VideoView` (`setVideoURI`) | a camera: a `TextureView` the capture fills directly, no CPU copy. Any other stream, or a device that refuses the preview: RGBA frames into an `ImageView` |
 | macOS | `AVPlayer` + `AVPlayerLayer` (an AVKit `AVPlayerView` when `controls`) | per-frame `CGImage` / `IOSurface` layer contents |
@@ -144,7 +144,7 @@ exercise a `Video` in a running app).
 **Automated**
 - [ ] `cargo test -p video` — portable logic (`source` builders, prop defaults), and the Android preview's transform (`src/android_preview.rs`: every sensor mounting × facing × display rotation × view shape × fit, held to the same picture as a CPU frame)
 - [ ] `cargo build -p video --target wasm32-unknown-unknown` — web target
-- [x] `cargo test -p video --target wasm32-unknown-unknown` (headless Chrome through the workspace runner) — `tests/web_video.rs`: construction props (autoplay forces the muted property, controls, object-fit), the handle ops through the host node, a stream's native `web_glue::dom::MediaStream` as `srcObject` (any other native-source type is ignored), and the reactive source switching stream → URL → none
+- [x] `cargo test -p video --target wasm32-unknown-unknown` (headless browser through the workspace runner) — `tests/web_video.rs`: construction props (autoplay forces the muted property, controls, object-fit, `playsinline`), the handle ops through the host node, a stream's native `web_glue::dom::MediaStream` as `srcObject` (any other native-source type is ignored), and the reactive source switching stream → URL → none
 
 **Behavior**
 - [ ] **Web** — a `url(..)` source plays in a `<video>`; a `stream(..)` source binds the live `MediaStream` via `.srcObject` (zero-copy); reactive `source` swaps the clip; `autoplay`/`controls`/`loop_playback` and imperative `play`/`pause`/`seek` work.

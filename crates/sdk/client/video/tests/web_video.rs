@@ -78,6 +78,9 @@ async fn url_source_props_and_ops_reach_the_element() {
     assert!(v.get_attribute("src").unwrap_or_default().ends_with("clip.webm"));
     assert!(v.has_attribute("autoplay") && v.has_attribute("controls"));
     assert!(!v.has_attribute("loop"));
+    // #3031: only a live stream got `playsinline`, so iPhone Safari played
+    // a URL clip in its fullscreen player and never autoplayed it inline.
+    assert_eq!(prop(&v, "playsInline").as_bool(), Some(true), "a URL clip plays in the page");
     assert_eq!(prop(&v, "muted").as_bool(), Some(true), "autoplay forces the muted PROPERTY");
     let style = v.get_attribute("style").unwrap_or_default();
     assert!(style.contains("object-fit: cover"), "{style}");

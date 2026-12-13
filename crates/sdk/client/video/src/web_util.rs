@@ -35,8 +35,9 @@ fn raw(el: &Element) -> u32 {
 }
 
 /// Build the `<video>` element with the static (construction-time)
-/// props applied: autoplay/muted/controls/loop attributes, the
-/// `data-external-kind` marker, and the aspect-preserving `object-fit`.
+/// props applied: autoplay/muted/controls/loop attributes, `playsinline`,
+/// the `data-external-kind` marker, and the aspect-preserving
+/// `object-fit`.
 ///
 /// `object_fit_css` is the already-lowered CSS keyword (`"contain"` /
 /// `"cover"`) — each leg matches its own `ObjectFit` enum before
@@ -75,6 +76,10 @@ pub(crate) fn create_video_element(
     if loop_playback {
         let _ = video.set_attribute("loop", "");
     }
+    // Play in the page, whatever the source: without it iPhone Safari hands
+    // a URL clip to its fullscreen player on play and never autoplays it
+    // inline. Desktop browsers ignore it.
+    let _ = video.set_attribute("playsinline", "");
     // Stable literal — introspection/devtools key on it.
     let _ = video.set_attribute("data-external-kind", "video::VideoProps");
 
@@ -116,7 +121,6 @@ pub(crate) fn apply_stream(
     let Some(media_stream) = native.downcast_ref::<web_glue::dom::MediaStream>() else { return };
     // SAFETY: live handles.
     unsafe { js_set_src_object(raw(video), media_stream.as_js().raw()) };
-    let _ = video.set_attribute("playsinline", "");
     if autoplay {
         // SAFETY: a live `<video>` handle.
         unsafe { js_play(raw(video)) };
