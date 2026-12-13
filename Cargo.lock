@@ -3586,6 +3586,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "design-host"
+version = "0.1.0"
+dependencies = [
+ "backend-ssr",
+ "design-model",
+ "idea-ui",
+ "idea-ui-layout",
+ "runtime-core",
+ "runtime-shared",
+ "runtime-vocabulary",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "design-model"
 version = "0.1.0"
 dependencies = [

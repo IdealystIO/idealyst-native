@@ -1,0 +1,25 @@
+[package]
+name = "design-host"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "The design model's preview host: renders a model with the project's real components and theme over SSR, serves the project's vocabulary, and spells prop values as ui! code."
+
+[dependencies]
+# `previews` (with the catalog it implies) is the point of a host build:
+# every `#[component]` registers its preview fn and controls. Turning it on
+# here turns it on for the whole graph a host links, and only there; dev
+# and release builds of an app never depend on this crate.
+runtime-core = { workspace = true, features = ["previews"] }
+runtime-shared = { workspace = true }
+# The `ui!` emission spells absolute `::runtime_vocabulary::glue::…` paths.
+runtime-vocabulary = { workspace = true }
+backend-ssr = { workspace = true }
+design-model = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+# The kit a model builds from, rendered for real in the host's tests.
+idea-ui = { workspace = true }
+idea-ui-layout = { workspace = true, features = ["previews"] }

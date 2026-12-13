@@ -1,0 +1,81 @@
+//! The project's [`Vocabulary`], built from the catalog of this build.
+//!
+//! The host links the project with `previews` on, so its catalog holds
+//! every component's controls and preview fn: the vocabulary is exactly
+//! what the previews can render.
+
+use std::collections::BTreeMap;
+
+use design_model::vocab::{
+    ComponentSpec, FieldSpec, IconSpec, SlotSpec, StylesSpec, Tier, TokenSpec, Vocabulary, KIT_CRATES, VOCABULARY_FORMAT,
+};
+use runtime_core::__mcp::{origin_crate, ResolvedCatalog};
+
+/// The vocabulary of every linked component that has a preview. `project`
+/// names the app crate (its components import through `crate::`).
+pub fn build(project: &str) -> Vocabulary {
+    let cat = ResolvedCatalog::build();
+    let controls: BTreeMap<(&str, &str), String> =
+        runtime_core::__mcp::preview_controls().map(|c| ((c.module_path, c.name), (c.controls)())).collect();
+    let mut components = Vec::new();
+    for entry in cat.entries() {
+        if runtime_core::previews::preview_fn(entry.module_path, entry.name).is_none() {
+            continue;
+        }
+        let krate = origin_crate(entry.module_path);
+        let fields: Vec<FieldSpec> = controls
+            .get(&(entry.module_path, entry.name))
+            .map(|json| serde_json::from_str(json).unwrap_or_else(|e| panic!("{}::{}'s controls don't parse: {e}", entry.module_path, entry.name)))
+            .unwrap_or_default();
+        let styles = cat.component_styles_of(entry).map(|s| StylesSpec {
+            slot_styles: s.slot_styles.to_string(),
+            module_path: s.module_path.to_string(),
+            slots: s
+                .slots
+                .iter()
+                .map(|slot| SlotSpec { name: slot.name.to_string(), properties: slot.properties.iter().map(|p| p.to_string()).collect() })
+                .collect(),
+        });
+        components.push(ComponentSpec {
+            path: format!("{krate}::{}", entry.name),
+            name: entry.name.to_string(),
+            module_path: entry.module_path.to_string(),
+            tier: if KIT_CRATES.contains(&krate) { Tier::Kit } else { Tier::Project },
+            doc: entry.docs.trim().to_string(),
+            fields,
+            styles,
+        });
+    }
+    components.sort_by(|a, b| (a.tier, &a.path).cmp(&(b.tier, &b.path)));
+    components.dedup_by(|a, b| a.path == b.path);
+    let tokens = cat
+        .style_tokens()
+        .iter()
+        .map(|t| TokenSpec {
+            path: t.path.to_string(),
+            name: t.name.to_string(),
+            value_type: t.value_type.to_string(),
+            vocabulary: t.vocabulary.to_string(),
+        })
+        .collect();
+    let icons = cat
+        .icon_sets()
+        .iter()
+        .flat_map(|set| {
+            set.icons.iter().map(move |icon| {
+                let path = format!("{}::{}", set.name, icon.name);
+                IconSpec { ident: format!("{}::{}", set.import_path, icon.ident), choice: path.clone(), path }
+            })
+        })
+        .collect();
+    let style_properties = cat.style_properties().iter().map(|p| (p.name.to_string(), p.value_type.to_string())).collect();
+    Vocabulary {
+        format: VOCABULARY_FORMAT,
+        project: project.to_string(),
+        crates: BTreeMap::new(),
+        components,
+        tokens,
+        icons,
+        style_properties,
+    }
+}

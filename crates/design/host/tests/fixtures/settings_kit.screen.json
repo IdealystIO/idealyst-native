@@ -1,0 +1,56 @@
+{
+  "format": 1,
+  "kind": "screen",
+  "name": "SettingsScreen",
+  "doc": "Profile, notifications and the danger zone.",
+  "state": [
+    { "id": "display_name", "type": "String", "init": { "text": "Ada" } },
+    { "id": "email", "type": "String", "init": { "text": "" } },
+    { "id": "product_updates", "type": "bool", "init": { "bool": true } },
+    { "id": "weekly_digest", "type": "bool", "init": { "bool": false } },
+    { "id": "confirm_delete", "type": "bool", "init": { "bool": false } }
+  ],
+  "derived": [{ "id": "name_error", "type": "Option<String>", "slot": "name_error" }],
+  "handlers": [
+    { "id": "save", "slot": "save_profile" },
+    { "id": "ask_delete", "do": [{ "set": "confirm_delete", "to": { "bool": true } }] },
+    { "id": "close_delete", "do": [{ "set": "confirm_delete", "to": { "bool": false } }] },
+    { "id": "delete", "slot": "delete_workspace" }
+  ],
+  "tree": {
+    "id": "page", "c": "idea_ui_layout::Page",
+    "props": { "variant": { "choice": "Content" } },
+    "regions": {
+      "header": { "id": "hdr", "c": "idea_ui_layout::PageHeader", "props": {
+        "title": { "text": "Settings" },
+        "actions": { "list": [
+          { "record": "idea_ui_layout::Action", "label": { "text": "Save" }, "primary": { "bool": true }, "on_press": { "handler": "save" } },
+          { "record": "idea_ui_layout::Action", "label": { "text": "Export" }, "on_press": { "handler": "save" } }
+        ] } } },
+      "body": { "id": "body", "c": "idea_ui::Stack", "props": { "gap": { "choice": "lg" } }, "children": [
+        { "id": "s1", "c": "idea_ui_layout::Section", "props": { "title": { "text": "Profile" } }, "children": [
+          { "id": "fg", "c": "idea_ui_layout::FieldGrid", "props": { "columns": { "number": 2 } }, "children": [
+            { "id": "f1", "c": "idea_ui::Field", "props": { "label": { "text": "Display name" }, "value": { "bind": "display_name" }, "error": { "read": "name_error" } } },
+            { "id": "f2", "c": "idea_ui::Field", "props": { "label": { "text": "Email" }, "value": { "bind": "email" } } }
+          ] }
+        ] },
+        { "id": "s2", "c": "idea_ui_layout::Section", "props": { "title": { "text": "Notifications" }, "subtitle": { "text": "Changes apply immediately." } }, "children": [
+          { "id": "sw1", "c": "idea_ui::Switch", "props": { "label": { "text": "Product updates" }, "value": { "bind": "product_updates" } } },
+          { "id": "sw2", "c": "idea_ui::Switch", "props": { "label": { "text": "Weekly digest" }, "value": { "bind": "weekly_digest" } } }
+        ] },
+        { "id": "s4", "c": "idea_ui_layout::Section", "props": { "title": { "text": "Danger zone" } }, "children": [
+          { "id": "del", "c": "idea_ui::Button", "props": {
+            "label": { "text": "Delete workspace" }, "tone": { "choice": "danger" }, "variant": { "choice": "outlined" }, "on_click": { "handler": "ask_delete" } } }
+        ] }
+      ] }
+    },
+    "children": [
+      { "id": "dlg", "c": "idea_ui_layout::Dialog",
+        "props": { "open": { "read": "confirm_delete" }, "title": { "text": "Delete this workspace?" }, "on_close": { "handler": "close_delete" } },
+        "regions": {
+          "body": { "id": "dlg-b", "c": "idea_ui::Typography", "props": { "content": { "text": "Every project and member is removed." } } },
+          "footer": { "id": "dlg-f", "c": "idea_ui::Button", "props": { "label": { "text": "Delete for good" }, "tone": { "choice": "danger" }, "on_click": { "handler": "delete" } } }
+        } }
+    ]
+  }
+}
