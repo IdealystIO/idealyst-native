@@ -24,7 +24,13 @@
 //! - coloured by the backend's native-widget CSS identically to a
 //!   `text_input`'s placeholder: the field's text colour at
 //!   [`PLACEHOLDER_ALPHA`]. Pinning both explicitly keeps the two controls in
-//!   step and keeps the desktop theme's dimming out of it.
+//!   step and keeps the desktop theme's dimming out of it;
+//! - wrapped at the text width, as the text itself would be: an overlay
+//!   child takes its natural width, so the backend sets the label's width
+//!   from the node's laid-out content box (`LinuxBackend::fit_placeholder`).
+//!   While the buffer is empty the measure counts the placeholder's wrapped
+//!   height too ([`text_area_content_height`]), so the box is as tall as the
+//!   hint, as on every other backend.
 //!
 //! # Measure
 //!
@@ -50,7 +56,7 @@ use std::rc::Rc;
 use gtk4::pango;
 use gtk4::prelude::*;
 use runtime_layout::{AvailableSpace, LayoutNode, Size};
-use runtime_shared::primitives::text_area::resolve_text_area_height;
+use runtime_shared::primitives::text_area::{resolve_text_area_height, text_area_content_height};
 use runtime_shared::FontWeight;
 
 /// A placeholder is the field's text colour at this alpha — on `text_input`
@@ -146,6 +152,9 @@ pub(crate) struct TextAreaState {
     /// `update_text_area_value`, while the backend is already mutably
     /// borrowed, so the signal handler cannot reach the layout tree itself.
     pub dirty: Rc<Cell<bool>>,
+    /// The placeholder overlay and the view it sits in, wrapped at the
+    /// view's text width after each layout pass.
+    pub placeholder: Option<(gtk4::Label, gtk4::TextView)>,
 }
 
 /// Add the placeholder overlay to `view`. Visibility then follows the buffer
@@ -154,6 +163,9 @@ pub(crate) fn install_placeholder(view: &gtk4::TextView, text: &str) -> gtk4::La
     let label = gtk4::Label::new(Some(text));
     label.add_css_class(PLACEHOLDER_CLASS);
     label.set_xalign(0.0);
+    // Wraps as the text does; its width is set from the layout.
+    label.set_wrap(true);
+    label.set_wrap_mode(pango::WrapMode::WordChar);
     // Clicks fall through to the text view (so a click on the hint places the
     // caret and focuses the field), and Tab never stops on the hint.
     label.set_can_target(false);
@@ -187,6 +199,7 @@ fn pango_pixels(units: i32) -> i32 {
 /// width being resolved, rows-bounded. See the module docs.
 pub(crate) fn measure(
     view: &gtk4::TextView,
+    placeholder: Option<&str>,
     font: &DeclaredFont,
     min_rows: Option<u32>,
     max_rows: Option<u32>,
@@ -237,18 +250,24 @@ pub(crate) fn measure(
     // One paragraph per hard break, each rounded on its own, because that is
     // how the text view lays out and sums them (a single multi-paragraph
     // layout rounds once and drifts by up to a pixel per line).
-    let content: i32 = text
-        .split('\n')
-        .map(|p| {
-            layout.set_text(p);
-            pango_pixels(layout.size().1)
-        })
-        .sum();
+    let laid_out = |text: &str| -> i32 {
+        text.split('\n')
+            .map(|p| {
+                layout.set_text(p);
+                pango_pixels(layout.size().1)
+            })
+            .sum()
+    };
+    let content = laid_out(&text);
+    // The placeholder shows only while the buffer is empty, wrapped at the
+    // same width (see the module docs).
+    let shown_placeholder = placeholder.filter(|_| text.is_empty()).map(|p| laid_out(p) as f32);
+    let content = text_area_content_height(content as f32, shown_placeholder);
     layout.set_text("");
     let line = pango_pixels(layout.size().1);
 
     let v_margins = (view.top_margin() + view.bottom_margin()) as f32;
-    let h = resolve_text_area_height(content as f32, line as f32, 0.0, min_rows, max_rows) + v_margins;
+    let h = resolve_text_area_height(content, line as f32, 0.0, min_rows, max_rows) + v_margins;
     Size {
         width,
         height: known.height.unwrap_or(h),

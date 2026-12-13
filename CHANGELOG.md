@@ -5726,6 +5726,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **An empty Linux text area is as tall as its placeholder, and the placeholder wraps**
+  (`backend-linux` patch; #3041). The placeholder overlay didn't wrap, so a long one ran off the
+  box's right edge, and the measure laid out only the empty buffer, so the box stayed one line
+  tall. The label now wraps at the text width, and while the buffer is empty the measure counts
+  the placeholder's wrapped height (`runtime_shared::text_area_content_height`), as iOS, macOS,
+  Android, the GPU engine and web do. Checked under Xvfb in Docker (`tests/text_area_parity.rs`).
+
 - **A web video from a URL plays in the page on iPhone Safari** (`video` patch; #3031). Only a
   live-stream source set `playsinline` on the `<video>`, so a `url(…)` clip went to Safari's
   fullscreen player on play and never autoplayed inline. Every `<video>` the crate builds now has

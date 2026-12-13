@@ -1429,6 +1429,7 @@ impl LinuxBackend {
                 let (ox, oy) = st.detached_origin;
                 st.frame = (frame.x + ox, frame.y + oy, frame.width, frame.height);
             }
+            self.fit_placeholder(*id);
             // Clamp at 0: Taffy can hand back a negative box when padding
             // or borders exceed a definite size, and GTK rejects negative
             // sizes outright. A negative size has no meaning as a widget
@@ -1563,6 +1564,7 @@ impl LinuxBackend {
                 let (ox, oy) = st.detached_origin;
                 st.frame = (fx + ox, fy + oy, frame.width, frame.height);
             }
+            self.fit_placeholder(*nid);
             let (w, h) = (
                 (frame.width.round() as i32).max(0),
                 (frame.height.round() as i32).max(0),
@@ -2113,6 +2115,19 @@ impl LinuxBackend {
     /// Re-mark every text area whose content changed since the last pass, so
     /// Taffy re-runs its measure instead of serving the cached size. Called at
     /// the top of every layout pass. See `text_area::TextAreaState::dirty`.
+    /// Wrap a text area's placeholder at the width its text wraps at: the
+    /// node's laid-out content box less the view's margins (the width the
+    /// measure lays the text out at).
+    fn fit_placeholder(&self, id: u64) {
+        let Some(ta) = self.text_areas.get(&id) else { return };
+        let Some((label, view)) = ta.placeholder.as_ref() else { return };
+        let content = self.layout.content_box_of(ta.layout);
+        let w = (content.width - (view.left_margin() + view.right_margin()) as f32).round().max(0.0) as i32;
+        if label.width_request() != w {
+            label.set_size_request(w, -1);
+        }
+    }
+
     fn flush_text_area_dirty(&mut self) {
         for st in self.text_areas.values() {
             if st.dirty.replace(false) {
@@ -3765,9 +3780,7 @@ impl LinuxBackend {
             pending_controllers.push(keys.upcast());
         }
 
-        if let Some(p) = placeholder {
-            text_area::install_placeholder(&view, p);
-        }
+        let placeholder_label = placeholder.map(|p| text_area::install_placeholder(&view, p));
 
         let node = self.wrap(scrolled.clone().upcast::<gtk4::Widget>(), NodeKind::Other);
         if !pending_controllers.is_empty() {
@@ -3795,14 +3808,16 @@ impl LinuxBackend {
                     }
                 });
                 let (v, f) = (view.clone(), font.clone());
+                let hint = placeholder.map(str::to_string);
                 self.layout.set_measure_fn(
                     layout,
                     Rc::new(move |known, available| {
-                        text_area::measure(&v, &f.borrow(), min_rows, max_rows, known, available)
+                        text_area::measure(&v, hint.as_deref(), &f.borrow(), min_rows, max_rows, known, available)
                     }),
                 );
+                let placeholder = placeholder_label.map(|l| (l, view.clone()));
                 self.text_areas
-                    .insert(node.id, text_area::TextAreaState { layout, font, dirty });
+                    .insert(node.id, text_area::TextAreaState { layout, font, dirty, placeholder });
             }
         }
         node

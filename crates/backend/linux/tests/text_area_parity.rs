@@ -22,6 +22,11 @@
 //! backend's measure — the box must agree with what the text view actually
 //! draws, or the content would clip or float in a too-tall box.
 //!
+//! 4. **Placeholder unwrapped and unmeasured** (#3041). The overlay label
+//!    didn't wrap, so a long placeholder ran off the box's right edge, and
+//!    the measure laid out only the (empty) buffer, so the box stayed one
+//!    line tall where every other backend grows to the hint.
+//!
 //! One `#[test]` on purpose: GTK must be driven from the thread that ran
 //! `gtk::init`, and cargo gives every test its own thread. The three bugs are
 //! sections run in sequence; each reports independently so a failure in one
@@ -46,6 +51,8 @@ const TEXT_COLOR: &str = "#204080";
 const AREA_BG: &str = "#ff0000";
 const AREA_FG: &str = "#00c000";
 const AREA_FONT_PX: f32 = 20.0;
+const NARROW_W: f32 = 140.0;
+const LONG_PLACEHOLDER: &str = "Tell us what happened, step by step, so we can help";
 
 fn collect<T: IsA<gtk4::Widget>>(root: &gtk4::Widget, out: &mut Vec<T>) {
     if let Ok(w) = root.clone().downcast::<T>() {
@@ -182,12 +189,16 @@ fn regression_linux_text_area_parity() {
     type Slot = Rc<RefCell<Option<runtime_world::Signal<String>>>>;
     let ph_slot: Slot = Rc::new(RefCell::new(None));
     let auto_slot: Slot = Rc::new(RefCell::new(None));
+    let long_slot: Slot = Rc::new(RefCell::new(None));
     let ph_edits: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
     let (ps, asl, pe) = (ph_slot.clone(), auto_slot.clone(), ph_edits.clone());
+    let ls = long_slot.clone();
 
     let app = newcore::start(backend.clone(), |_r| {}, move || {
         let ph_value = runtime_world::signal(String::new());
         let auto_value = runtime_world::signal(String::new());
+        let long_value = runtime_world::signal(String::new());
+        *ls.borrow_mut() = Some(long_value);
         *ps.borrow_mut() = Some(ph_value);
         *asl.borrow_mut() = Some(auto_value);
         let boxed = |extra: StyleRules| StyleRules {
@@ -240,6 +251,15 @@ fn regression_linux_text_area_parity() {
                     .style(boxed(StyleRules { color: lit(TEXT_COLOR), ..Default::default() }))
                     .build(),
             )
+            // 4: a narrow empty text_area whose placeholder needs lines.
+            .child(
+                text_area()
+                    .value(long_value)
+                    .placeholder(LONG_PLACEHOLDER)
+                    .on_change(move |v: String| long_value.set(v))
+                    .style(StyleRules { width: Some(Length::Px(NARROW_W).into()), ..Default::default() })
+                    .build(),
+            )
             .build()
     });
 
@@ -259,11 +279,12 @@ fn regression_linux_text_area_parity() {
 
     let root = window.child().expect("root attached");
     let views = all::<gtk4::TextView>(&root);
-    assert_eq!(views.len(), 3, "three text_areas mounted");
-    let (ph_view, auto_view, styled_view) = (&views[0], &views[1], &views[2]);
+    assert_eq!(views.len(), 4, "four text_areas mounted");
+    let (ph_view, auto_view, styled_view, long_view) = (&views[0], &views[1], &views[2], &views[3]);
     let entry: gtk4::Entry = all::<gtk4::Entry>(&root).into_iter().next().expect("text_input");
     let ph_value = ph_slot.borrow().expect("slot filled");
     let auto_value = auto_slot.borrow().expect("slot filled");
+    let long_value = long_slot.borrow().expect("slot filled");
 
     let frame_of = |w: &gtk4::Widget| -> (f32, f32, f32, f32) {
         let b = backend.borrow();
@@ -487,6 +508,42 @@ fn regression_linux_text_area_parity() {
         if errs.is_empty() { Ok(()) } else { Err(errs.join("; ")) }
     })();
     report("regression_linux_text_area_author_colors_ignored", r);
+
+    // ---------------------------------------------------------------------
+    // 4. A long placeholder wraps, and the empty box is as tall as it.
+    // ---------------------------------------------------------------------
+    let r = (|| -> Result<(), String> {
+        let mut errs: Vec<String> = Vec::new();
+        let sw = long_view.parent().ok_or("text view has no scroller")?;
+        let one_line = frame_of(&ph_view.parent().ok_or("no scroller")?).3;
+        let empty_h = frame_of(&sw).3;
+        if empty_h <= one_line + 1.0 {
+            errs.push(format!(
+                "an empty {NARROW_W}px text_area with a long placeholder is {empty_h}px, one line ({one_line}px)"
+            ));
+        }
+        let label = overlay_label(long_view).ok_or("no placeholder label")?;
+        let b = label.compute_bounds(long_view).ok_or("placeholder has no bounds")?;
+        if b.x() + b.width() > long_view.width() as f32 + 1.0 {
+            errs.push(format!(
+                "the placeholder runs to x={} past the {}px text view",
+                b.x() + b.width(),
+                long_view.width()
+            ));
+        }
+        if b.height() <= one_line {
+            errs.push(format!("the placeholder is one line ({}px), not wrapped", b.height()));
+        }
+        // Typed text replaces the hint: one line again.
+        long_value.set("ok".to_string());
+        settle(&ctx, &backend);
+        let typed_h = frame_of(&sw).3;
+        if !near(typed_h, one_line, 1.0) {
+            errs.push(format!("with a word typed the box is {typed_h}px, not one line ({one_line}px)"));
+        }
+        if errs.is_empty() { Ok(()) } else { Err(errs.join("; ")) }
+    })();
+    report("regression_linux_text_area_placeholder_unwrapped_and_unmeasured", r);
 
     app.stop();
     assert!(failures.is_empty(), "text_area parity failures:\n  {}", failures.join("\n  "));
