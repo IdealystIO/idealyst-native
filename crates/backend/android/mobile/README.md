@@ -66,8 +66,10 @@ Java sources, manifest fragments and resources, the AndroidX dependencies
 the runtime is tested against, and the native library. The app's Activity
 is `io.idealyst.runtime.IdealystActivity` (in this runtime), which calls
 the fixed-package `io.idealyst.runtime.NativeBridge` natives that
-`idealyst::android_entry!` emits. `docs/android-without-cli.md` is the
-walkthrough.
+`idealyst::android_entry!` emits. `idealyst run android` launches the same
+Activity: its generated `MainActivity` subclasses it to add the launch-screen
+theme, the keep-alive service and the status-bar color, and its wrapper
+exports the same natives. `docs/android-without-cli.md` is the walkthrough.
 
 A source include of `runtime/kotlin` alone is not enough: the runtime
 imports AndroidX (fragment, drawerlayout, recyclerview and their

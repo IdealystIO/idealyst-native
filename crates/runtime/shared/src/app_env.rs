@@ -3,7 +3,7 @@
 //!
 //! Native apps receive them as process environment: desktop apps inherit
 //! it, the iOS simulator gets them as `SIMCTL_CHILD_*`, and the Android
-//! bridge sets them from the `IdealystEnv` manifest metadata before the app
+//! bridge sets them from the `io.idealyst.env` manifest metadata before the app
 //! starts. A browser page has no environment, so the dev server injects a
 //! `window.IDEALYST_APP_ENV` object and the web boot installs a reader for
 //! it with [`set_app_env_source`] before mounting.

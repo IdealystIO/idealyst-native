@@ -507,8 +507,10 @@ onto the same code path.
    gained no entry point), `IdealystActivity`, `run_android::gradle`,
    `idealyst-pack gradle build` / `project`, `docs/android-without-cli.md`;
    the CLI's Android wrappers boot through `boot::android` and mount
-   `app()`. The CLI's own `MainActivity` and per-package `NativeBridge` are
-   unchanged.)* Fixed-package bridge, `IdealystActivity`, `run_in_root`,
+   `app()`, and its generated `MainActivity` is a subclass of
+   `IdealystActivity` over the same fixed-package bridge, adding only the
+   launch-screen theme, keep-alive and status bar; the runtime-server client
+   keeps its own Activity and bridge.)* Fixed-package bridge, `IdealystActivity`, `run_in_root`,
    the Gradle template, the `gradle` step. **Proof:** an example built
    with `./gradlew assembleDebug` and launched on an emulator; the CLI's
    APK path still passing its own tests.

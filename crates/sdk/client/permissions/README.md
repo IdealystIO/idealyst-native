@@ -92,7 +92,8 @@ Android delivers a permission answer only to the host Activity's
 2. The shim registers a handler with the backend's
    `io.idealyst.runtime.RustPermissionsResult` registry and calls
    `Activity.requestPermissions`.
-3. The `MainActivity` that `idealyst run android` generates forwards
+3. The app's Activity, the runtime's `io.idealyst.runtime.IdealystActivity`
+   (what `idealyst run android` and `idealyst-pack gradle` both launch), forwards
    `onRequestPermissionsResult` to `RustPermissionsResult.dispatch`. The
    handler calls the `nativeOnPermissionsResult` JNI export, which resolves
    the oneshot: `Granted` / `Denied`, or `Undetermined` when the prompt was

@@ -23,25 +23,21 @@
 //!
 //! ## JNI symbol naming
 //!
-//! The Kotlin side defines `package <bundle_id>; object NativeBridge`
-//! and expects native methods named
-//! `Java_<bundle_id_mangled>_NativeBridge_attach` (and `..._detach`).
-//! We bake the bundle-id-derived prefix into the generated wrapper
-//! by running it through [`bundle_id_to_jni_package`], which applies
-//! the JNI Native Method Naming spec: `.` → `_` (segment separator),
-//! `_` → `_1` (underscore in a segment), `$` → `_00024` (inner-class
-//! marker). So `com.example.nicho_portfolio` becomes
-//! `com_example_nicho_1portfolio`, matching what the Kotlin runtime
+//! A local or GPU wrapper exports the natives of the Kotlin runtime's
+//! `io.idealyst.runtime.NativeBridge` (`Java_io_idealyst_runtime_NativeBridge_*`,
+//! [`FIXED_JNI_PACKAGE`]), the class `IdealystActivity` calls, as
+//! `idealyst::android_entry!` does: no export carries the app's package.
+//!
+//! A runtime-server wrapper's `NativeBridge` is generated in the app's
+//! package, so its exports are `Java_<bundle_id_mangled>_NativeBridge_*`.
+//! [`bundle_id_to_jni_package`] applies the JNI Native Method Naming spec:
+//! `.` → `_` (segment separator), `_` → `_1` (underscore in a segment),
+//! `$` → `_00024` (inner-class marker). So `com.example.nicho_portfolio`
+//! becomes `com_example_nicho_1portfolio`, matching what the JVM's
 //! mangler produces for `NativeBridge.attach` in that package.
 //!
-//! What's still TODO before this produces a runnable Android app:
-//!
-//! - APK assembly. Today this returns the path to the `.so`; a
-//!   future `run-android` will mirror `run-ios`: generate Kotlin
-//!   sources + AndroidManifest.xml, run `aapt2`/`d8`/`apksigner`
-//!   directly, push to device via `adb`.
-//! - Additional architectures (`armeabi-v7a`, `x86_64`) for
-//!   broader emulator/device coverage. Today: arm64-v8a only.
+//! The `.so` is built for arm64-v8a only; `run-android` packages it into
+//! the APK.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -120,10 +116,11 @@ pub struct BuildArtifact {
     pub abi: &'static str,
     /// Wrapper crate directory.
     pub wrapper_dir: PathBuf,
-    /// JNI package prefix the generated wrapper exports (e.g.
-    /// `io_idealyst_docs`). The Kotlin side's package must
-    /// match this (with dots in place of underscores) for the
-    /// runtime lookup to find `NativeBridge.attach` / `detach`.
+    /// JNI package prefix the generated wrapper's `NativeBridge` exports
+    /// carry: [`FIXED_JNI_PACKAGE`] for a local or GPU build (the Kotlin
+    /// runtime's `io.idealyst.runtime.NativeBridge`), the app's mangled
+    /// bundle id (`io_idealyst_docs`) for a runtime-server client, whose
+    /// generated `NativeBridge` lives in the app's package.
     pub jni_package: String,
 }
 
@@ -157,7 +154,10 @@ pub fn build(project_dir: &Path, opts: BuildOptions) -> Result<BuildArtifact> {
     }
     let toolchain_bin = ndk_toolchain_bin(&ndk_home)?;
 
-    let jni_package = bundle_id_to_jni_package(manifest.app.require_bundle_id()?)?;
+    let jni_package = match opts.mode {
+        BuildMode::Local | BuildMode::Gpu => FIXED_JNI_PACKAGE.to_string(),
+        BuildMode::RuntimeServer => bundle_id_to_jni_package(manifest.app.require_bundle_id()?)?,
+    };
     let target_triple = "aarch64-linux-android";
     let abi = "arm64-v8a";
 
@@ -260,6 +260,10 @@ pub fn ndk_toolchain_bin(ndk_home: &Path) -> Result<PathBuf> {
 // ---------------------------------------------------------------------------
 // JNI package derivation
 // ---------------------------------------------------------------------------
+
+/// The JNI prefix of the Kotlin runtime's `io.idealyst.runtime.NativeBridge`,
+/// which a local or GPU build's natives are exported for.
+pub const FIXED_JNI_PACKAGE: &str = "io_idealyst_runtime";
 
 /// Translate a reverse-DNS bundle id (`com.example.nicho_portfolio`)
 /// into the JNI symbol prefix (`com_example_nicho_1portfolio`),
@@ -511,10 +515,10 @@ log = "0.4"
 //! `{lib}::app()` in the Android `ViewGroup` the Kotlin side hands us via
 //! `NativeBridge.attach(context, root)`, through `idealyst::boot::android`,
 //! the boot `idealyst::android_entry!` uses in a plain-cargo build. The
-//! exported symbols' fully-qualified names (`Java_{jni}_NativeBridge_*`)
-//! must match the Kotlin side's `package {kotlin_pkg}; class NativeBridge`.
-//! What this adds is dev-only: the Robot identity and bridge, and the
-//! relay URL and env setters.
+//! natives are the Kotlin runtime's fixed-package
+//! `io.idealyst.runtime.NativeBridge`, which `IdealystActivity` calls.
+//! What this adds to `android_entry!` is dev-only: the Robot identity and
+//! bridge.
 
 #![cfg(target_os = "android")]
 
@@ -537,7 +541,7 @@ impl ::idealyst::SceneExtensions for AppExtensions {{
 /// Attach the framework to an Android `Context` + a parent `ViewGroup`.
 /// Re-attaching (a new Activity) replaces the running app.
 #[no_mangle]
-pub extern "system" fn Java_{jni}_NativeBridge_attach<'local>(
+pub extern "system" fn Java_io_idealyst_runtime_NativeBridge_attach<'local>(
     env: JNIEnv<'local>,
     _class: JClass<'local>,
     context: JObject<'local>,
@@ -565,8 +569,9 @@ pub extern "system" fn Java_{jni}_NativeBridge_attach<'local>(
     // Start the Robot bridge AFTER the mount: both entry points end in
     // `schedule_periodic_poll()`, which drains the bridge's command queue
     // on the main Looper and needs the scheduler the mount installs. A
-    // relay URL (`setRobotRelayUrl`, from the manifest meta-data
-    // `idealyst dev` bakes in + `adb reverse`) means dial the host relay;
+    // relay URL (`IDEALYST_ROBOT_RELAY_URL`, which `IdealystActivity` sets
+    // from the manifest's `io.idealyst.env` before `attach`, reached through
+    // `adb reverse`) means dial the host relay;
     // otherwise bind a device-local listener. Same choice the iOS / macOS
     // / Linux / Windows wrappers make. Once per process: an Activity
     // recreation re-attaches but keeps the bridge.
@@ -584,12 +589,12 @@ pub extern "system" fn Java_{jni}_NativeBridge_attach<'local>(
     }}
 }}
 
-/// `MainActivity.onDestroy`: stop the app only if `activity` is the
+/// `IdealystActivity.onDestroy`: stop the app only if `activity` is the
 /// Activity it was mounted for. Android may create a new Activity before
 /// destroying the old one, and the old one's late `onDestroy` must not
 /// unmount the new app.
 #[no_mangle]
-pub extern "system" fn Java_{jni}_NativeBridge_detach<'local>(
+pub extern "system" fn Java_io_idealyst_runtime_NativeBridge_detach<'local>(
     mut env: JNIEnv<'local>,
     _class: JClass<'local>,
     activity: JObject<'local>,
@@ -597,24 +602,51 @@ pub extern "system" fn Java_{jni}_NativeBridge_detach<'local>(
     ::idealyst::boot::android::detach(&mut env, &activity);
 }}
 
-/// `MainActivity.onConfigurationChanged`. The manifest's
+/// `IdealystActivity.onConfigurationChanged`. The manifest's
 /// `android:configChanges` keeps the Activity alive across rotation,
 /// resizes, the dark theme and the font scale; this is how the framework
 /// hears about them.
 #[no_mangle]
-pub extern "system" fn Java_{jni}_NativeBridge_notifyConfigChanged<'local>(
+pub extern "system" fn Java_io_idealyst_runtime_NativeBridge_notifyConfigChanged<'local>(
     _env: JNIEnv<'local>,
     _class: JClass<'local>,
 ) {{
     ::idealyst::boot::android::notify_config_changed();
 }}
 
-{shared}"#,
+/// The launch `Intent`'s link, from `IdealystActivity.onCreate` BEFORE
+/// `attach`, so the navigators open the linked screen on their first mount.
+#[no_mangle]
+pub extern "system" fn Java_io_idealyst_runtime_NativeBridge_setLaunchUrl<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    url: JString<'local>,
+) {{
+    ::idealyst::boot::android::guard_link("setLaunchUrl", || {{
+        if let Some(url) = ::idealyst::boot::android::java_string(&mut env, &url) {{
+            ::idealyst::boot::android::set_launch_url(&url);
+        }}
+    }});
+}}
+
+/// A link while running, from `IdealystActivity.onNewIntent` (the
+/// Activity is `singleTask`, so a link re-delivers to the running instance
+/// instead of stacking a second one).
+#[no_mangle]
+pub extern "system" fn Java_io_idealyst_runtime_NativeBridge_deliverLink<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    url: JString<'local>,
+) {{
+    ::idealyst::boot::android::guard_link("deliverLink", || {{
+        if let Some(url) = ::idealyst::boot::android::java_string(&mut env, &url) {{
+            ::idealyst::boot::android::deliver_link(&url);
+        }}
+    }});
+}}
+"#,
             gpu_flag = if mode == BuildMode::Gpu { " --gpu" } else { "" },
-            shared = shared_jni_exports(jni_package, "::idealyst::boot::android::deliver_link(&url);"),
             lib = manifest.lib_name,
-            jni = jni_package,
-            kotlin_pkg = manifest.app.require_bundle_id()?,
             app_name = manifest.name,
             bundle_id = manifest.app.require_bundle_id()?,
         ),
@@ -802,125 +834,6 @@ rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]
     // `build_ios::wrapper_lock::seed_wrapper_lockfile`.
     seed_wrapper_lockfile(wrapper_dir, project_dir)?;
     Ok(())
-}
-
-/// The JNI exports every local-mount wrapper carries, whatever draws the
-/// app: link delivery, the `IdealystEnv` replay and the robot relay URL.
-/// `deliver` is the statement that routes a running-app link (`url:
-/// String`) and flushes.
-fn shared_jni_exports(jni: &str, deliver: &str) -> String {
-    format!(
-        r#"/// Read a Java string argument for a link export (`None` for null /
-/// empty — the "no link" case).
-fn link_arg(env: &mut JNIEnv<'_>, url: &JString<'_>) -> Option<String> {{
-    // `get_string` errors on a null jstring.
-    let js = env.get_string(url).ok()?;
-    let s = js.to_str().unwrap_or("").to_string();
-    (!s.is_empty()).then_some(s)
-}}
-
-/// Crash loud on a panic in a link export: log the payload and abort.
-/// Unwinding across JNI is UB, and swallowing it would leave the
-/// navigators half-moved with no trace.
-fn abort_on_link_panic(what: &str, result: std::thread::Result<()>) {{
-    if let Err(payload) = result {{
-        let msg = payload
-            .downcast_ref::<&'static str>()
-            .map(|s| s.to_string())
-            .or_else(|| payload.downcast_ref::<String>().cloned())
-            .unwrap_or_else(|| "<panic payload not a string>".to_string());
-        log::error!("idealyst: {{what}} PANICKED: {{msg}}");
-        std::process::abort();
-    }}
-}}
-
-/// Cold-start inbound link. `MainActivity.onCreate` calls this with the
-/// launch `Intent`'s full data URI BEFORE `attach`: it records the launch
-/// URL and seeds the navigators' launch-path slot
-/// (`runtime_shared::inbound_link::launch`), so the synchronous initial
-/// mount opens the linked screen and rebuilds its back stack. Launched
-/// without a `VIEW` intent ⇒ the Java side never calls this.
-#[no_mangle]
-pub extern "system" fn Java_{jni}_NativeBridge_setLaunchUrl<'local>(
-    mut env: JNIEnv<'local>,
-    _class: JClass<'local>,
-    url: JString<'local>,
-) {{
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {{
-        if let Some(url) = link_arg(&mut env, &url) {{
-            runtime_shared::inbound_link::launch(&url);
-        }}
-    }}));
-    abort_on_link_panic("setLaunchUrl", result);
-}}
-
-/// Inbound link while running. `MainActivity.onNewIntent` calls this
-/// (the Activity is `singleTask`, so a link re-delivers to the running
-/// instance instead of stacking a second one). Routes through the live
-/// navigators and flushes.
-#[no_mangle]
-pub extern "system" fn Java_{jni}_NativeBridge_deliverLink<'local>(
-    mut env: JNIEnv<'local>,
-    _class: JClass<'local>,
-    url: JString<'local>,
-) {{
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {{
-        if let Some(url) = link_arg(&mut env, &url) {{
-            {deliver}
-        }}
-    }}));
-    abort_on_link_panic("deliverLink", result);
-}}
-
-/// Set an `IDEALYST_*` variable in the process environment — the
-/// `IdealystEnv` manifest meta-data `idealyst dev` bakes in (an Android
-/// app has no environment to inherit from the dev process, the way a
-/// desktop app does). Only `IDEALYST_` keys: this is dev tooling's
-/// channel, not a general env setter. Called from MainActivity BEFORE
-/// `attach`.
-#[no_mangle]
-pub extern "system" fn Java_{jni}_NativeBridge_setEnv<'local>(
-    mut env: JNIEnv<'local>,
-    _class: JClass<'local>,
-    key: JString<'local>,
-    value: JString<'local>,
-) {{
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {{
-        let read = |env: &mut JNIEnv<'local>, s: &JString<'local>| {{
-            env.get_string(s).ok().map(|js| js.to_str().unwrap_or("").to_string())
-        }};
-        if let (Some(k), Some(v)) = (read(&mut env, &key), read(&mut env, &value)) {{
-            if k.starts_with("IDEALYST_") {{
-                ::std::env::set_var(k, v);
-            }}
-        }}
-    }}));
-}}
-
-/// Export the robot relay URL (baked into the manifest meta-data by
-/// `idealyst dev` + reached via `adb reverse`) so the Robot bridge
-/// DIALS the host relay instead of self-hosting a device-local TCP listener.
-/// Called from MainActivity BEFORE `attach`, so it's set before the bridge
-/// starts. NOT gated on the wrapper's `dev` feature — it just sets an
-/// env var, a no-op in release where the meta-data is absent so Java
-/// never calls it.
-#[no_mangle]
-pub extern "system" fn Java_{jni}_NativeBridge_setRobotRelayUrl<'local>(
-    mut env: JNIEnv<'local>,
-    _class: JClass<'local>,
-    url: JString<'local>,
-) {{
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {{
-        if let Ok(js) = env.get_string(&url) {{
-            let s = js.to_str().unwrap_or("").to_string();
-            if !s.is_empty() {{
-                ::std::env::set_var("IDEALYST_ROBOT_RELAY_URL", s);
-            }}
-        }}
-    }}));
-}}
-"#,
-    )
 }
 
 /// The wrapper's package name.
@@ -1242,31 +1155,79 @@ mod regression_tests {
         );
     }
 
-    /// Every `native` method `NativeBridge.java` declares must have a JNI
-    /// export in the generated local wrapper — a missing one is an
-    /// `UnsatisfiedLinkError` the first time Java calls it (for the link
-    /// trampolines, the first time a deep link arrives). The template lives
-    /// in run-android; the wrapper is generated here.
+    /// The natives the Kotlin runtime's `io.idealyst.runtime.NativeBridge`
+    /// declares (`@JvmStatic external fun <name>(`).
+    fn kotlin_bridge_natives() -> Vec<&'static str> {
+        const NATIVE_BRIDGE: &str = include_str!(
+            "../../../../backend/android/mobile/runtime/kotlin/io/idealyst/runtime/NativeBridge.kt"
+        );
+        NATIVE_BRIDGE
+            .lines()
+            .filter_map(|l| l.split_once("external fun ")?.1.split('(').next())
+            .collect()
+    }
+
+    /// The `Java_…_NativeBridge_<name>` exports a generated `lib.rs` carries.
+    fn exported_natives(lib_rs: &str) -> Vec<String> {
+        lib_rs
+            .match_indices("pub extern \"system\" fn Java_")
+            .map(|(i, _)| {
+                let rest = &lib_rs[i..];
+                let name = rest.split("_NativeBridge_").nth(1).unwrap();
+                name.split('<').next().unwrap().to_string()
+            })
+            .collect()
+    }
+
+    /// The local and GPU wrappers export exactly the natives of the Kotlin
+    /// runtime's fixed-package `NativeBridge`, the class `IdealystActivity`
+    /// calls: a missing one is an `UnsatisfiedLinkError` the first time the
+    /// Activity calls it (for the link natives, the first time a deep link
+    /// arrives), and an export in the app's own package is one nothing calls.
     #[test]
-    fn local_wrapper_exports_every_native_bridge_method() {
-        const NATIVE_BRIDGE: &str =
-            include_str!("../../../run/android/templates/NativeBridge.java");
-        let (wrapper_dir, _tmp) = run_generator(BuildMode::Local);
+    fn regression_local_wrapper_exports_the_fixed_package_native_bridge() {
+        let natives = kotlin_bridge_natives();
+        assert!(natives.contains(&"setLaunchUrl") && natives.contains(&"deliverLink"), "{natives:?}");
+        for mode in [BuildMode::Local, BuildMode::Gpu] {
+            let (wrapper_dir, _tmp) = run_generator(mode);
+            let lib_rs = std::fs::read_to_string(wrapper_dir.join("src/lib.rs")).unwrap();
+            let mut exported = exported_natives(&lib_rs);
+            exported.sort();
+            let mut expected: Vec<String> = natives.iter().map(|s| s.to_string()).collect();
+            expected.sort();
+            assert_eq!(exported, expected, "{mode:?}");
+            for name in &natives {
+                assert!(
+                    lib_rs.contains(&format!("fn Java_io_idealyst_runtime_NativeBridge_{name}<")),
+                    "{mode:?}: NativeBridge.{name} is not exported for io.idealyst.runtime:\n{lib_rs}"
+                );
+            }
+            assert!(!lib_rs.contains("Java_ai_example_demo"), "{mode:?}: no export in the app's package");
+            assert!(lib_rs.contains("::idealyst::boot::android::set_launch_url(&url)"));
+            assert!(lib_rs.contains("::idealyst::boot::android::deliver_link(&url)"));
+        }
+    }
+
+    /// A runtime-server client keeps its own bridge class in the app's
+    /// package (`NativeBridgeRuntimeServer.java`), so its exports carry it.
+    #[test]
+    fn runtime_server_wrapper_exports_its_own_bridge_in_the_app_package() {
+        const AAS_BRIDGE: &str =
+            include_str!("../../../run/android/templates/NativeBridgeRuntimeServer.java");
+        let (wrapper_dir, _tmp) = run_generator(BuildMode::RuntimeServer);
         let lib_rs = std::fs::read_to_string(wrapper_dir.join("src/lib.rs")).unwrap();
-        let natives: Vec<&str> = NATIVE_BRIDGE
+        let natives: Vec<&str> = AAS_BRIDGE
             .lines()
             .filter(|l| l.contains("static native"))
             .filter_map(|l| l.split('(').next()?.split_whitespace().last())
             .collect();
-        assert!(natives.contains(&"setLaunchUrl") && natives.contains(&"deliverLink"));
+        assert!(!natives.is_empty());
         for name in natives {
             assert!(
-                lib_rs.contains(&format!("_NativeBridge_{name}<")),
-                "NativeBridge.{name} has no JNI export in the wrapper"
+                lib_rs.contains(&format!("fn Java_ai_example_demo_NativeBridge_{name}<")),
+                "NativeBridge.{name} has no export in the app's package:\n{lib_rs}"
             );
         }
-        assert!(lib_rs.contains("runtime_shared::inbound_link::launch("));
-        assert!(lib_rs.contains("::idealyst::boot::android::deliver_link(&url)"));
     }
 
     /// The Local wrapper boots through the facade: `attach` mounts `app()`
@@ -1312,8 +1273,6 @@ mod regression_tests {
     /// `screenshot`.
     #[test]
     fn gpu_wrapper_mounts_on_the_gpu_shell_with_the_same_jni_surface() {
-        const NATIVE_BRIDGE: &str =
-            include_str!("../../../run/android/templates/NativeBridge.java");
         let (wrapper_dir, _tmp) = run_generator(BuildMode::Gpu);
         let cargo_text = std::fs::read_to_string(wrapper_dir.join("Cargo.toml")).unwrap();
         assert_dev_surface(&cargo_text);
@@ -1337,12 +1296,7 @@ mod regression_tests {
         assert!(lib_rs.contains("::idealyst::boot::android::detach(&mut env, &activity)"), "{lib_rs}");
         assert!(lib_rs.contains("::idealyst::boot::android::deliver_link(&url)"), "{lib_rs}");
         assert!(!lib_rs.contains("backend_android::"), "no widget backend calls:\n{lib_rs}");
-        let natives: Vec<&str> = NATIVE_BRIDGE
-            .lines()
-            .filter(|l| l.contains("static native"))
-            .filter_map(|l| l.split('(').next()?.split_whitespace().last())
-            .collect();
-        for name in natives {
+        for name in kotlin_bridge_natives() {
             assert!(lib_rs.contains(&format!("_NativeBridge_{name}<")), "NativeBridge.{name} has no JNI export");
         }
     }

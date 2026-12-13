@@ -29,7 +29,7 @@
              (animations replay, signal state is lost) and computes
              layout for the wrong viewport. The framework reacts to
              these events by re-running its layout pass; see
-             `onConfigurationChanged` in MainActivity. -->
+             `onConfigurationChanged` in IdealystActivity. -->
         <!-- `singleTask`: an inbound link (custom scheme / App Link) while
              the app runs is re-delivered to THIS Activity's `onNewIntent`
              instead of stacking a second instance in the caller's task,
@@ -56,17 +56,14 @@
                  filter per domain. Empty when the app declares none. -->
             {{INTENT_FILTERS}}
         </activity>
-        <!-- Robot bridge relay URL, baked by `idealyst dev` (empty otherwise).
-             MainActivity reads it and hands it to Rust before `attach` so the
-             app dials the host relay (reached via `adb reverse`) instead of
-             self-hosting an on-device TCP bridge. -->
-        <meta-data android:name="IdealystRobotRelayUrl" android:value="{{ROBOT_RELAY_URL}}" />
-        <!-- Dev-tooling environment for the app process (`KEY=VALUE`, `;`-separated),
-             e.g. `IDEALYST_TEST_DRIVER=1` from `idealyst test` so an in-app
-             self-test stands down. A desktop app inherits these from the dev
-             process; an Android app has no environment to inherit. Empty
-             otherwise. -->
-        <meta-data android:name="IdealystEnv" android:value="{{IDEALYST_ENV}}" />
+        <!-- Dev-tooling environment for the app process (`KEY=VALUE`, `;`-separated):
+             `idealyst dev`'s `IDEALYST_SERVER_URL` and `IDEALYST_ROBOT_RELAY_URL`
+             (the host relay the Robot bridge dials, reached via `adb reverse`),
+             `IDEALYST_TEST_DRIVER=1` from `idealyst test`. A desktop app
+             inherits these from the dev process; an Android app has no
+             environment to inherit, so IdealystActivity sets them before
+             `attach`. Empty otherwise. -->
+        <meta-data android:name="io.idealyst.env" android:value="{{IDEALYST_ENV}}" />
         <!-- Capability-derived services (e.g. the screen_capture
              mediaProjection foreground service), injected from SDKs in the
              dependency graph the same way `{{USES_PERMISSIONS}}` is. -->

@@ -83,7 +83,19 @@ can override `nativeLibrary()` instead of reading the meta-data.
 | `detach(Context)` | `onDestroy` |
 
 and forwards activity and permission results to `RustActivityResult` and
-`RustPermissionsResult`, which SDKs register with. It is a
+`RustPermissionsResult`, which SDKs register with.
+
+Before `attach` it also reads the application's `io.idealyst.env`
+meta-data, `KEY=VALUE` pairs joined by `;`, and sets each `IDEALYST_*`
+pair in the process environment. An Android app inherits no environment
+from whatever launched it; this is how `idealyst dev` hands its apps the
+dev server's URL and the Robot relay's (`IDEALYST_SERVER_URL`,
+`IDEALYST_ROBOT_RELAY_URL`). Leave it out of a release build.
+
+`idealyst run android` and `idealyst dev --android` launch the same
+Activity. Their generated `MainActivity` subclasses `IdealystActivity`,
+adding the launch-screen theme switch, the keep-alive service and the
+status-bar color, and their library exports the same natives. It is a
 `FragmentActivity` because navigators host each screen as a Fragment.
 
 ## What the step generates

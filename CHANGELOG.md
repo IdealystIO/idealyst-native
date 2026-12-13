@@ -5373,6 +5373,21 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Changed
 
+- **`idealyst run android` / `dev --android` apps run in the runtime's `IdealystActivity`**
+  (`backend-android-mobile` minor, `build-android` minor, `run-android` minor; #3040). The CLI
+  generated its own `MainActivity` and a `NativeBridge` in the app's package, a second copy of
+  every Activity dispatch (launch link, `onNewIntent`, activity and permission results,
+  configuration changes, `onDestroy`) beside `IdealystActivity`'s. Its `MainActivity` now
+  subclasses `io.idealyst.runtime.IdealystActivity`, adding only the launch-screen theme, the
+  keep-alive service and the status-bar color, and the local and GPU wrappers export the
+  fixed-package `Java_io_idealyst_runtime_NativeBridge_*` natives, the ones
+  `idealyst::android_entry!` emits. `IdealystActivity` sets the `IDEALYST_*` pairs of the
+  application's `io.idealyst.env` meta-data (`KEY=VALUE;…`) in the process environment before
+  `attach`; the CLI's dev env, the Robot relay URL included, rides it, replacing the
+  `IdealystEnv` / `IdealystRobotRelayUrl` meta-data and the `setEnv` / `setRobotRelayUrl`
+  natives. `BuildArtifact::jni_package` is `io_idealyst_runtime` for a local or GPU build. The
+  runtime-server client keeps its own Activity and bridge.
+
 - **A pinned `ActionBar` stays at the screen's foot while the keyboard is up** (`idea-ui-layout`
   minor). It folds away under the keyboard instead of riding on it inside a
   `keyboard_avoiding_view`, where it read as the next field. Rule `action-bar`.

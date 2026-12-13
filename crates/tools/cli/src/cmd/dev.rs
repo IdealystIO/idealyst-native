@@ -273,7 +273,7 @@ fn launched_by_test() -> bool {
 /// hosts one (`get` reads the process environment, where `run` exported
 /// it). A desktop app inherits these as a child process; a simulator or
 /// device app inherits nothing, so the iOS and Android launchers deliver
-/// this list explicitly (`SIMCTL_CHILD_*`, the `IdealystEnv` manifest
+/// this list explicitly (`SIMCTL_CHILD_*`, the `io.idealyst.env` manifest
 /// meta-data).
 fn device_app_env(dir: &Path, args: &Args, get: impl Fn(&str) -> Option<String>) -> Vec<(String, String)> {
     let mut env = dev_env_vars(dir, args, "", None, None);
@@ -670,7 +670,7 @@ pub struct Args {
     /// `KEY=VALUE`, or a bare `KEY` to pass this process's own value of
     /// `KEY` (skipped when unset). Repeatable. A desktop app gets it in its
     /// environment, a simulator app as `SIMCTL_CHILD_KEY`, an Android app
-    /// through the APK's `IdealystEnv` meta-data (a value containing `;`
+    /// through the APK's `io.idealyst.env` meta-data (a value containing `;`
     /// cannot be carried there), the runtime-server sidecar in its
     /// environment, and a browser page as `window.IDEALYST_APP_ENV.KEY`.
     /// The app's server and jobs worker are not affected: they inherit
@@ -7438,7 +7438,7 @@ mod tests {
     /// `server::dev_base_url()` was `None` and every server call went to
     /// its compiled-in port. Every variable the session advertises must
     /// reach the simulator app as `SIMCTL_CHILD_*` and the Android app's
-    /// `IdealystEnv`, with its loopback port reversed onto the device.
+    /// `io.idealyst.env`, with its loopback port reversed onto the device.
     #[test]
     fn regression_device_apps_get_every_advertised_variable() {
         let (tmp, _manifest) = manifest_with(

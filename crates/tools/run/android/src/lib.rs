@@ -4,7 +4,7 @@
 //!
 //! ```text
 //!   build-android::build  → Rust cdylib (.so for arm64-v8a)
-//!   javac                 → MainActivity.java + NativeBridge.java → .class
+//!   javac                 → MainActivity.java (an IdealystActivity) → .class
 //!   d8                    → .class → classes.dex
 //!   aapt2 link            → manifest → unsigned.apk
 //!   zip                   → splice classes.dex + lib/arm64-v8a/<so> into apk
@@ -54,7 +54,6 @@ mod sdk_manifest;
 use sdk_manifest::SdkManifestContributions;
 
 const MAIN_ACTIVITY_LOCAL_JAVA: &str = include_str!("../templates/MainActivity.java");
-const NATIVE_BRIDGE_LOCAL_JAVA: &str = include_str!("../templates/NativeBridge.java");
 const ANDROID_MANIFEST_LOCAL_XML: &str = include_str!("../templates/AndroidManifest.xml");
 const MAIN_ACTIVITY_AAS_JAVA: &str = include_str!("../templates/MainActivityRuntimeServer.java");
 /// Emitted only for an app with `keep_alive = true` (see [`keep_alive_service`]).
@@ -108,16 +107,16 @@ pub struct RunOptions {
     pub user_features: Vec<String>,
     /// Robot relay URL (`ws://127.0.0.1:<port>`) the dev process hosts. When
     /// set, we (a) `adb reverse tcp:<port> tcp:<port>` so the emulator's
-    /// localhost reaches the host relay, and (b) bake it into the manifest as
-    /// `IdealystRobotRelayUrl` — MainActivity hands it to Rust before `attach`
+    /// localhost reaches the host relay, and (b) bake it into the manifest's
+    /// env as `IDEALYST_ROBOT_RELAY_URL` (unless [`Self::env_vars`] names it)
     /// so the bridge dials out instead of self-hosting. Empty/None leaves the
     /// app self-hosting an on-device TCP bridge.
     pub robot_relay_url: Option<String>,
     /// Environment the app gets, as `(name, value)`: `idealyst dev` passes
     /// what it advertises to its apps (`IDEALYST_SERVER_URL`,
     /// `IDEALYST_TEST_DRIVER`, …). An Android app inherits nothing from
-    /// the launcher, so these are baked into the manifest's `IdealystEnv`
-    /// meta-data, which MainActivity replays through `NativeBridge.setEnv`
+    /// the launcher, so these are baked into the manifest's `io.idealyst.env`
+    /// meta-data, which `IdealystActivity` sets in the process environment
     /// before attach; a loopback URL among them gets an `adb reverse` so
     /// the device's `127.0.0.1` reaches the host (see
     /// [`loopback_reverse_ports`]).
@@ -384,18 +383,14 @@ pub fn package(project_dir: &Path, opts: &PackageOptions) -> Result<PackagedApk>
     } else {
         format!("{}_android_wrapper", manifest.lib_name)
     };
-    let (main_activity_tmpl, native_bridge_tmpl, manifest_tmpl) = if opts.mode.is_runtime_server() {
-        (
-            MAIN_ACTIVITY_AAS_JAVA,
-            NATIVE_BRIDGE_AAS_JAVA,
-            ANDROID_MANIFEST_AAS_XML,
-        )
+    // A local (or GPU) build's Activity is the framework's
+    // `io.idealyst.runtime.IdealystActivity` over its fixed-package
+    // `NativeBridge` (both in the Kotlin runtime); the runtime-server
+    // client keeps its own Activity and per-package bridge.
+    let (main_activity_tmpl, manifest_tmpl) = if opts.mode.is_runtime_server() {
+        (MAIN_ACTIVITY_AAS_JAVA, ANDROID_MANIFEST_AAS_XML)
     } else {
-        (
-            MAIN_ACTIVITY_LOCAL_JAVA,
-            NATIVE_BRIDGE_LOCAL_JAVA,
-            ANDROID_MANIFEST_LOCAL_XML,
-        )
+        (MAIN_ACTIVITY_LOCAL_JAVA, ANDROID_MANIFEST_LOCAL_XML)
     };
     fs::write(
         java_pkg_dir.join("MainActivity.java"),
@@ -411,10 +406,12 @@ pub fn package(project_dir: &Path, opts: &PackageOptions) -> Result<PackagedApk>
             render(KEEP_ALIVE_SERVICE_JAVA, &[("PACKAGE", manifest.app.require_bundle_id()?)]),
         )?;
     }
-    fs::write(
-        java_pkg_dir.join("NativeBridge.java"),
-        render(native_bridge_tmpl, &[("PACKAGE", manifest.app.require_bundle_id()?)]),
-    )?;
+    if opts.mode.is_runtime_server() {
+        fs::write(
+            java_pkg_dir.join("NativeBridge.java"),
+            render(NATIVE_BRIDGE_AAS_JAVA, &[("PACKAGE", manifest.app.require_bundle_id()?)]),
+        )?;
+    }
     let manifest_xml = build_dir.join("AndroidManifest.xml");
     // The runtime-server manifest carries an `IdealystAppId` meta-data entry
     // (Bonjour filter key) plus an optional `IdealystRuntimeServerUrl` override.
@@ -535,8 +532,10 @@ pub fn package(project_dir: &Path, opts: &PackageOptions) -> Result<PackagedApk>
                 package: bundle_id,
                 app_name: &manifest.app.name,
                 aas_url: &aas_url,
-                robot_relay_url: opts.robot_relay_url.as_deref().unwrap_or(""),
-                idealyst_env: &forwarded_env(&opts.env_vars, |k| std::env::var(k).ok()),
+                idealyst_env: &forwarded_env(
+                    &with_robot_relay_url(&opts.env_vars, opts.robot_relay_url.as_deref()),
+                    |k| std::env::var(k).ok(),
+                ),
                 icon_attrs: &icon_attrs,
                 activity_theme,
                 uses_permissions: &uses_permissions,
@@ -1220,7 +1219,6 @@ struct ManifestInputs<'a> {
     package: &'a str,
     app_name: &'a str,
     aas_url: &'a str,
-    robot_relay_url: &'a str,
     idealyst_env: &'a str,
     icon_attrs: &'a str,
     /// The main Activity's `android:theme`.
@@ -1245,7 +1243,6 @@ fn render_manifest(template: &str, i: &ManifestInputs<'_>) -> String {
         ("APP_NAME", &xml_escape(i.app_name)),
         ("APP_ID", &xml_escape(i.package)),
         ("AAS_URL", &xml_escape(i.aas_url)),
-        ("ROBOT_RELAY_URL", &xml_escape(i.robot_relay_url)),
         ("IDEALYST_ENV", &xml_escape(i.idealyst_env)),
         ("ICON_ATTRS", i.icon_attrs),
         ("ACTIVITY_THEME", i.activity_theme),
@@ -1619,10 +1616,26 @@ const FORWARDED_ENV: &[&str] = &["IDEALYST_TEST_DRIVER"];
 
 /// `KEY=VALUE;…` for each explicit `env_vars` entry, then each
 /// [`FORWARDED_ENV`] variable `get` finds that the list did not name —
-/// the `IdealystEnv` manifest meta-data MainActivity replays through
-/// `NativeBridge.setEnv` before attach. MainActivity splits on `;` and the
+/// the `io.idealyst.env` manifest meta-data `IdealystActivity` sets in the
+/// process environment before attach. It splits on `;` and the
 /// first `=`, so a value containing `;` cannot be carried: it is left out,
 /// with a warning, rather than delivered cut short.
+/// `env_vars` with the Robot relay URL as `IDEALYST_ROBOT_RELAY_URL`, unless
+/// it already names that variable: the Robot bridge reads it to dial the
+/// host relay instead of binding a device-local listener.
+fn with_robot_relay_url(env_vars: &[(String, String)], relay: Option<&str>) -> Vec<(String, String)> {
+    let mut out = env_vars.to_vec();
+    if let Some(url) = relay.filter(|u| !u.is_empty()) {
+        if !out.iter().any(|(k, _)| k == ROBOT_RELAY_ENV) {
+            out.push((ROBOT_RELAY_ENV.to_string(), url.to_string()));
+        }
+    }
+    out
+}
+
+/// The variable the Robot bridge reads its relay URL from.
+const ROBOT_RELAY_ENV: &str = "IDEALYST_ROBOT_RELAY_URL";
+
 fn forwarded_env(env_vars: &[(String, String)], get: impl Fn(&str) -> Option<String>) -> String {
     let mut pairs: Vec<(String, String)> = Vec::new();
     for (k, v) in env_vars {
@@ -1806,7 +1819,33 @@ mod tests {
             include_str!("../templates/AndroidManifest.xml").contains("{{IDEALYST_ENV}}"),
             "the local manifest carries the meta-data"
         );
-        assert!(include_str!("../templates/MainActivity.java").contains("NativeBridge.setEnv("));
+        let activity = include_str!(
+            "../../../../backend/android/mobile/runtime/kotlin/io/idealyst/runtime/IdealystActivity.kt"
+        );
+        assert!(activity.contains("const val ENV_KEY = \"io.idealyst.env\""));
+        assert!(include_str!("../templates/AndroidManifest.xml").contains("android:name=\"io.idealyst.env\""));
+        // Set in the process environment before the app mounts.
+        let replay = activity.find("applyEnv()").expect("onCreate replays the env");
+        let attach = activity.find("NativeBridge.attach(").unwrap();
+        assert!(replay < attach, "the env is set before attach");
+        assert!(activity.contains("Os.setenv(key,"));
+    }
+
+    /// The Robot relay URL rides the env list: `IdealystActivity` sets it
+    /// as `IDEALYST_ROBOT_RELAY_URL`, which the bridge reads to dial the
+    /// host relay. An explicit entry wins; no URL adds nothing.
+    #[test]
+    fn the_robot_relay_url_rides_the_app_env() {
+        use super::{forwarded_env, with_robot_relay_url};
+        let relay = Some("ws://127.0.0.1:65345");
+        assert_eq!(
+            forwarded_env(&with_robot_relay_url(&[], relay), |_| None),
+            "IDEALYST_ROBOT_RELAY_URL=ws://127.0.0.1:65345"
+        );
+        let explicit = [kv("IDEALYST_ROBOT_RELAY_URL", "ws://127.0.0.1:1")];
+        assert_eq!(with_robot_relay_url(&explicit, relay), explicit);
+        assert!(with_robot_relay_url(&[], None).is_empty());
+        assert!(with_robot_relay_url(&[], Some("")).is_empty());
     }
 
     fn kv(k: &str, v: &str) -> (String, String) {
@@ -1886,11 +1925,13 @@ mod tests {
     /// registry the SDK's Kotlin shim registers with.
     #[test]
     fn regression_main_activity_forwards_permission_results() {
-        let activity = include_str!("../templates/MainActivity.java");
-        assert!(activity.contains("public void onRequestPermissionsResult("));
-        assert!(activity.contains(
-            "io.idealyst.runtime.RustPermissionsResult.dispatch(requestCode, permissions, grantResults)"
-        ));
+        let activity = include_str!(
+            "../../../../backend/android/mobile/runtime/kotlin/io/idealyst/runtime/IdealystActivity.kt"
+        );
+        assert!(include_str!("../templates/MainActivity.java")
+            .contains("extends io.idealyst.runtime.IdealystActivity"));
+        assert!(activity.contains("override fun onRequestPermissionsResult("));
+        assert!(activity.contains("RustPermissionsResult.dispatch(requestCode, permissions, grantResults)"));
         let registry = include_str!(
             "../../../../backend/android/mobile/runtime/kotlin/io/idealyst/runtime/RustPermissionsResult.kt"
         );
@@ -1898,6 +1939,46 @@ mod tests {
         assert!(registry.contains(
             "fun dispatch(requestCode: Int, permissions: Array<out String>, grantResults: IntArray): Boolean"
         ));
+    }
+
+    /// The CLI's Activity is the framework's `IdealystActivity`, the one an
+    /// `idealyst-pack gradle` app runs in: it had its own copy of every
+    /// Activity dispatch (launch link, `onNewIntent`, activity and
+    /// permission results, configuration changes, `onDestroy`) over a
+    /// per-package `NativeBridge`, which drifted from the runtime's. The
+    /// subclass may add window setup, never a dispatch or a native call.
+    #[test]
+    fn regression_cli_activity_is_the_runtime_idealyst_activity() {
+        let main = include_str!("../templates/MainActivity.java");
+        assert!(main.contains("public class MainActivity extends io.idealyst.runtime.IdealystActivity"));
+        assert!(main.contains("protected String nativeLibrary()"), "names the wrapper's library");
+        for dispatch in [
+            "onNewIntent",
+            "onConfigurationChanged",
+            "onActivityResult",
+            "onRequestPermissionsResult",
+            "onDestroy",
+            "NativeBridge",
+            "loadLibrary",
+        ] {
+            assert!(!main.contains(dispatch), "MainActivity.java carries its own {dispatch}");
+        }
+        assert!(
+            !std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/templates/NativeBridge.java")).exists(),
+            "no per-package bridge for a local build"
+        );
+        // `super.onCreate` runs after the theme switch, which must precede
+        // the window's setup.
+        let theme = main.find("setTheme(").unwrap();
+        let sup = main.find("super.onCreate(").unwrap();
+        assert!(theme < sup);
+        let rendered = super::render(main, &[
+            ("PACKAGE", "ai.example.demo"),
+            ("LIB_NAME", "demo_android_wrapper"),
+            ("KEEP_ALIVE_START", "KeepAliveService.start(this);"),
+        ]);
+        assert!(rendered.contains("return \"demo_android_wrapper\";"));
+        assert!(!rendered.contains("{{"), "{rendered}");
     }
 
     use super::{local_robot_build_needs_internet, render, ANDROID_MANIFEST_AAS_XML, ANDROID_MANIFEST_LOCAL_XML};
@@ -2000,7 +2081,6 @@ mod tests {
             package: "com.example.kiosk",
             app_name: "Kiosk & Co",
             aas_url: "",
-            robot_relay_url: "",
             idealyst_env: "",
             icon_attrs: "",
             activity_theme: super::PLAIN_ACTIVITY_THEME,

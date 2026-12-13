@@ -78,8 +78,8 @@ none of its threads run, so `after_ms` timers, the async executor and
 sockets all stop until the app is in front again. Nothing in the app can
 prevent that; a running foreground service can. With `keep_alive` the build
 declares a `specialUse` foreground service (plus the `FOREGROUND_SERVICE`
-and `FOREGROUND_SERVICE_SPECIAL_USE` permissions), and `MainActivity`
-starts it when it is created. It shows an ongoing, low-importance
+and `FOREGROUND_SERVICE_SPECIAL_USE` permissions), and the generated
+`MainActivity` starts it when it is created. It shows an ongoing, low-importance
 notification titled with the app's name, has no time limit, and ends when
 the user removes the app's task. A Play Store app must justify `specialUse`
 in its listing. It does not hold a wake lock: with the screen off the CPU
@@ -191,7 +191,7 @@ them.
 ## Android libraries (AndroidX)
 
 The framework's Kotlin runtime (`io.idealyst.runtime.*`) and the
-`FragmentActivity` the app's `MainActivity` extends need AndroidX. Every
+`FragmentActivity` the app's Activity (`IdealystActivity`) extends need AndroidX. Every
 build links one pinned set: `PINNED_ANDROIDX` in
 `crates/tools/run/android/src/kotlin_runtime.rs`, the complete closure of
 fragment 1.6.2, activity 1.8.2, drawerlayout 1.2.0, recyclerview 1.3.2,

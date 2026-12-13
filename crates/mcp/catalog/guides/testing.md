@@ -722,7 +722,7 @@ idealyst test --web \
 
 - `--env KEY=VALUE` (repeatable) reaches the app on every platform
   (passed as `idealyst dev --app-env`: a desktop app's environment, an iOS
-  simulator app's, an Android app's `IdealystEnv`, a web page's
+  simulator app's, an Android app's `io.idealyst.env`, a web page's
   `window.IDEALYST_APP_ENV`); app code reads it on any platform with
   `idealyst::app_env("KEY")`. It is also set for the dev session, so a
   full-stack app's server sees it, and for the tests and hooks.

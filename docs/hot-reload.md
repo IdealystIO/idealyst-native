@@ -2717,7 +2717,7 @@ value; repeatable) — reaches the app on every platform:
 |---|---|
 | desktop (macOS, Linux, Windows, terminal), the runtime-server sidecar | its process environment |
 | iOS simulator | `SIMCTL_CHILD_<name>` on `simctl launch` (simctl forwards only those, prefix stripped) |
-| Android | the APK's `IdealystEnv` manifest meta-data, replayed into the environment before the app mounts; each loopback URL's port gets an `adb reverse`; a value containing `;` cannot be carried |
+| Android | the APK's `io.idealyst.env` manifest meta-data, replayed into the environment before the app mounts; each loopback URL's port gets an `adb reverse`; a value containing `;` cannot be carried |
 | browser | `window.IDEALYST_TEST_DRIVER`, and `window.IDEALYST_APP_ENV` (an object of the `--app-env` strings) |
 
 App code reads an `--app-env` variable the same way everywhere with

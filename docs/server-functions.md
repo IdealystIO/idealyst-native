@@ -192,7 +192,7 @@ server_bin = "server"    # → cargo run --bin server --features server
 - For native targets the CLI hands `IDEALYST_SERVER_URL` to the app;
   read it with `server::dev_base_url()`. A desktop app inherits it; a
   simulator app gets it as `SIMCTL_CHILD_IDEALYST_SERVER_URL` on `simctl
-  launch`; an Android app gets it through the APK's `IdealystEnv`
+  launch`; an Android app gets it through the APK's `io.idealyst.env`
   manifest meta-data (set before the app mounts), with an `adb reverse`
   of the port so the device's `127.0.0.1` reaches the host. The same
   route carries every variable the session advertises

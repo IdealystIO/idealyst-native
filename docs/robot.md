@@ -1055,7 +1055,7 @@ An app with an in-app self-test should stand it down when a driver owns
 it: `idealyst::robot::is_test_driven()`. `idealyst test` sets
 `IDEALYST_TEST_DRIVER`, which the tooling carries to every platform — a
 child process inherits it; Android gets it through the manifest
-(`IdealystEnv`), iOS through `simctl`, a remote Windows app through its
+(`io.idealyst.env`), iOS through `simctl`, a remote Windows app through its
 launch environment, and a web page as a global the dev server injects.
 
 ### MCP server
