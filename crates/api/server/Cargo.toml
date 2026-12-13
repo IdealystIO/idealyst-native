@@ -78,6 +78,11 @@ runtime-core = { path = "../../runtime/core", features = ["async-driver"] }
 runtime-world = { workspace = true }
 # Reads back the image base `configure` sets (`tests/image_base.rs`).
 runtime-shared = { workspace = true }
+# `tests/ssr_beside_router.rs`: production SSR (backend-ssr's axum
+# adapter) as this router's fallback, in one process.
+backend-ssr = { path = "../../backend/ssr", features = ["axum"] }
+runtime-vocabulary = { workspace = true }
+tempfile = "3"
 # Raw WS counterpart for the typed-socket client-mode test.
 tokio-tungstenite = "0.21"
 futures-util = "0.3"

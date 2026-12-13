@@ -280,6 +280,61 @@ where
     crate::CrawlResult { pages, skipped_parameterized: skipped }
 }
 
+/// Export `app` as a static site: crawl every literal route
+/// ([`render_all`]) and write each page's document to
+/// [`export_path`](crate::export_path)`(out_dir, path)`. The SSG build:
+/// what `idealyst build --ssg` runs, and what a hand-written
+/// `src/bin/ssr.rs` calls to export without the CLI.
+///
+/// A route reachable only inside a lazily loaded screen is not exported:
+/// the crawl renders each page once and does not wait for lazy chunks.
+pub fn export_site<S, F>(
+    out_dir: &std::path::Path,
+    options: &crate::ExportOptions,
+    register: S,
+    app: F,
+) -> std::io::Result<crate::ExportReport>
+where
+    S: Fn(&mut Registry<SsrBackend>),
+    F: Fn() -> Element,
+{
+    let crawl = render_all(register, app);
+    let mut written = Vec::with_capacity(crawl.pages.len());
+    for (path, page) in &crawl.pages {
+        let file = crate::export_path(out_dir, path);
+        if let Some(parent) = file.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let html = crate::render_document(
+            page,
+            options.bundle_module.as_deref(),
+            options.extra_head.as_deref(),
+            options.premint_css.as_ref(),
+        );
+        std::fs::write(&file, html)?;
+        written.push(file);
+    }
+    written.sort();
+    Ok(crate::ExportReport { written, skipped_parameterized: crawl.skipped_parameterized })
+}
+
+/// Render the complete document for `path`: the per-request body of
+/// [`serve`] and of the axum adapter (`crate::axum::router`).
+#[cfg(any(feature = "serve", feature = "axum"))]
+pub(crate) fn render_page_document<A, R>(path: &str, config: &crate::serve::DocumentParts, register: &R, app: &A) -> String
+where
+    A: Fn() -> Element,
+    R: Fn(&mut Registry<SsrBackend>),
+{
+    let page = render_path_with(path, |r| register(r), || app());
+    crate::render_document(
+        &page,
+        config.bundle_module.as_deref(),
+        config.extra_head.as_deref(),
+        config.premint_css.as_ref(),
+    )
+}
+
 /// Serve `app` over HTTP at `addr` (feature `serve`) through the shared
 /// HTTP loop (`serve_loop`: static assets under `static_dir`, thread-per-request
 /// render, panic → 500 fallback) with this module's
@@ -297,18 +352,8 @@ where
     A: Fn() -> Element + Send + Sync + Clone + 'static,
     R: Fn(&mut Registry<SsrBackend>) + Send + Sync + Clone + 'static,
 {
-    let bundle = config.bundle_module.clone();
-    let extra_head = config.extra_head.clone();
-    let premint_css = config.premint_css.clone();
-    crate::serve::serve_loop(addr, config, move |path| {
-        let page = render_path_with(path, |r| register(r), || app());
-        crate::render_document(
-            &page,
-            bundle.as_deref(),
-            extra_head.as_deref(),
-            premint_css.as_ref(),
-        )
-    })
+    let parts = crate::serve::DocumentParts::of(&config);
+    crate::serve::serve_loop(addr, config, move |path| render_page_document(path, &parts, &register, &app))
 }
 
 // ===========================================================================

@@ -2,9 +2,9 @@
 
 > **Status:** approved on 2026-12-10 (LumiTask #2865). Nicho answered
 > every question that day (recorded under "Decisions"). Slices 1 (desktop
-> facade shells) and 4 (premint published) are built; 2, 3 and 5–7 are
-> not. The per-target notes below describe the code as audited, before
-> those two slices.
+> facade shells), 2 (server-side: `export_site`, the axum adapter, docs)
+> and 4 (premint published) are built; 3 and 5–7 are not. The per-target
+> notes below describe the code as audited, before those slices.
 
 Nicho, 2026-12-10: "to some extent I want to be able to build idealyst
 apps without 100% needing the CLI". This document maps, for each target,
@@ -466,6 +466,8 @@ onto the same code path.
    cross-compile check while Windows tests are on hold); a unit test for
    the Apple asset resolver's fallback.
 2. **Server, Lambda, SSR, SSG docs, `export_site` and the axum adapter.**
+   *(Built: `backend_ssr::newcore::export_site`, `backend_ssr::axum::router`,
+   `docs/ssr.md`, `docs/serverless.md` and `docs/server-functions.md` §9.)*
    `backend_ssr::export_site`, the `src/bin/ssr.rs` template, an axum
    adapter that serves SSR beside `server::router()`, the Lambda and
    server docs led by the hand-written bin. **Proof:** an SSG test that

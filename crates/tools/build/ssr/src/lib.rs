@@ -32,8 +32,8 @@
 //! - **`--static`** — no `<script>`, no hydration. Pure server-render
 //!   for SEO / unfurls / static preview.
 //!
-//! The wrapper renders through `backend_ssr::newcore::{render_all,
-//! serve}` — a fresh `World` per request — with the user's
+//! The wrapper renders through `backend_ssr::newcore::{export_site,
+//! serve}` — a fresh `World` per page — with the user's
 //! `register_scene_extensions` as the registration seam.
 //!
 //! **Premint builds** (`BuildOptions::premint`): the wrapper compiles
@@ -127,7 +127,7 @@ fn binary_name(project_name: &str) -> String {
     format!("{project_name}-ssr")
 }
 
-/// The registration closure the wrapper passes to `render_all` / `serve`:
+/// The registration closure the wrapper passes to `export_site` / `serve`:
 /// the app's one hook, `register_scene_extensions`, unless the app still
 /// exports the legacy `register_ssr_scene_handlers` (detected in its lib
 /// root by `build_ios::app_hooks::exports_hook`), which wins for one
@@ -142,7 +142,7 @@ pub fn registration_call(project_dir: &Path, lib: &str) -> String {
 /// overwrites whatever was there.
 ///
 /// The generated binary renders through
-/// `backend_ssr::newcore::{render_all, serve}` with the user's
+/// `backend_ssr::newcore::{export_site, serve}` with the user's
 /// `register_scene_extensions` as the scene-registry seam (or its legacy
 /// `register_ssr_scene_handlers`, when it still exports one — see
 /// [`registration_call`]).
@@ -219,8 +219,8 @@ backend-ssr = {bssr_dep}
     );
 
     // Render entries + registration seam.
-    let entry_imports = "use backend_ssr::newcore::{render_all, serve};\n\
-                         use backend_ssr::{render_document, ServeConfig};";
+    let entry_imports = "use backend_ssr::newcore::{export_site, serve};\n\
+                         use backend_ssr::{ExportOptions, ServeConfig};";
     let register_arg = registration_call(project_dir, &manifest.lib_name);
 
     let main_rs = format!(
@@ -232,12 +232,12 @@ backend-ssr = {bssr_dep}
 //! - `--static` (with no `--export`) — runtime HTTP server, no
 //!   `<script>`; pure server-render.
 //! - `--export <dir>` — one-shot SSG. Crawls every literal route in
-//!   the app's navigator hierarchy (via `backend_ssr::render_all`) and
-//!   writes `<dir>/<path>/index.html` per page. Pair with `--static`
+//!   the app's navigator hierarchy and writes `<dir>/<path>/index.html`
+//!   per page (`backend_ssr::newcore::export_site`, the same call a
+//!   hand-written SSR bin makes). Pair with `--static`
 //!   to suppress the boot script for a pure-static deploy.
 
 {entry_imports}
-use std::fs;
 use std::path::PathBuf;
 
 /// Favicon `<link>` tag block baked in at wrapper-generation time from
@@ -338,45 +338,32 @@ fn main() {{
         if static_only {{
             bundle_module = None;
         }}
-        let module_ref = bundle_module.as_deref();
-        let result = render_all(
+        let static_pages = bundle_module.is_none();
+        let report = export_site(
+            &out,
+            &ExportOptions {{
+                bundle_module,
+                extra_head: Some(EXTRA_HEAD.to_string()),
+                premint_css,
+            }},
             {register_arg},
             {lib}::app,
-        );
-        let mut written: Vec<String> = Vec::with_capacity(result.pages.len());
-        for (path, page) in &result.pages {{
-            // `/` → `<out>/index.html`; `/about` → `<out>/about/index.html`.
-            // Per-page directory so S3 + CloudFront with
-            // `index document = index.html` resolves deep links without
-            // any rewrite rule.
-            let rel = path.trim_start_matches('/').trim_end_matches('/');
-            let file = if rel.is_empty() {{
-                out.join("index.html")
-            }} else {{
-                out.join(rel).join("index.html")
-            }};
-            if let Some(parent) = file.parent() {{
-                fs::create_dir_all(parent).expect("create export dir");
-            }}
-            let html = render_document(page, module_ref, Some(EXTRA_HEAD), premint_css.as_ref());
-            fs::write(&file, html).expect("write SSG html");
-            written.push(file.display().to_string());
-        }}
-        written.sort();
+        )
+        .expect("write the SSG export");
         println!(
             "SSG: wrote {{n}} page(s){{mode}}",
-            n = written.len(),
-            mode = if module_ref.is_some() {{ " (hydration mode)" }} else {{ " (static, no script)" }},
+            n = report.written.len(),
+            mode = if static_pages {{ " (static, no script)" }} else {{ " (hydration mode)" }},
         );
-        for w in &written {{
-            println!("  {{}}", w);
+        for w in &report.written {{
+            println!("  {{}}", w.display());
         }}
-        if !result.skipped_parameterized.is_empty() {{
+        if !report.skipped_parameterized.is_empty() {{
             eprintln!(
                 "SSG: skipped {{}} parameterized route(s) (need explicit param values):",
-                result.skipped_parameterized.len(),
+                report.skipped_parameterized.len(),
             );
-            for p in &result.skipped_parameterized {{
+            for p in &report.skipped_parameterized {{
                 eprintln!("  {{}}", p);
             }}
         }}
@@ -652,14 +639,14 @@ mod wrapper_template_tests {
         );
     }
 
-    /// The wrapper renders through `backend_ssr::newcore::{render_all,
+    /// The wrapper renders through `backend_ssr::newcore::{export_site,
     /// serve}` with the app's ONE hook, and an app that declares no `ssr`
     /// feature gets a plain path dep — no core pin, no feature it lacks.
     #[test]
     fn wrapper_uses_newcore_entries_and_the_one_hook() {
         let (main_rs, cargo_toml) = generated_wrapper();
         assert!(
-            main_rs.contains("use backend_ssr::newcore::{render_all, serve};"),
+            main_rs.contains("use backend_ssr::newcore::{export_site, serve};"),
             "wrapper imports the newcore entries:\n{main_rs}",
         );
         assert!(
@@ -742,8 +729,8 @@ mod wrapper_template_tests {
             "wrapper arms the process-wide minted-class guard:\n{main_rs}"
         );
         assert!(
-            main_rs.contains("render_document(page, module_ref, Some(EXTRA_HEAD), premint_css.as_ref())"),
-            "export mode threads the link:\n{main_rs}"
+            main_rs.contains("extra_head: Some(EXTRA_HEAD.to_string()),\n                premint_css,\n            }"),
+            "export mode threads the link through ExportOptions:\n{main_rs}"
         );
         assert!(
             main_rs.contains("premint_css,"),

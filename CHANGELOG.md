@@ -1947,6 +1947,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Server-side rendering and static export without the CLI** (`backend-ssr` minor, `build-ssr`
+  patch; #2865 slice 2). `backend_ssr::newcore::export_site(out, &ExportOptions, register, app)`
+  writes every literal route to `<out>/<path>/index.html`, the layout `idealyst build --ssg`
+  writes (which now calls it), and returns an `ExportReport`. The new `axum` feature adds
+  `backend_ssr::axum::router(config, register, app)`, production SSR as an axum `Router`: as the
+  fallback of `server::router()`, one process serves rendered pages, the bundle's files and the
+  app's server functions, each render on its own thread (a panicking render answers 500).
+  `docs/ssr.md` shows both in a hand-written `src/bin/ssr.rs`; `docs/serverless.md` and
+  `docs/server-functions.md` §9 now lead with the hand-written Lambda and server bins.
+
 - **The `window` SDK: the main window's title, edited dot, represented file, size limits and
   more** (`window` 1.0.0, new; `runtime-shared` minor, `host-win32` minor; #2813, phase 3 of
   `docs/proposals/desktop-chrome-sdk.md`). `set_title` / `use_title`, `set_edited` / `use_edited`

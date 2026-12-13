@@ -1613,6 +1613,7 @@ dependencies = [
 name = "backend-ssr"
 version = "13.0.0"
 dependencies = [
+ "axum",
  "css",
  "parity-goldens",
  "runtime-scene",
@@ -1621,6 +1622,7 @@ dependencies = [
  "runtime-world",
  "tempfile",
  "tiny_http",
+ "tokio",
 ]
 
 [[package]]
@@ -11931,6 +11933,7 @@ name = "server"
 version = "14.0.0"
 dependencies = [
  "axum",
+ "backend-ssr",
  "futures-channel",
  "futures-util",
  "http-body-util",
@@ -11941,10 +11944,12 @@ dependencies = [
  "reqwest",
  "runtime-core",
  "runtime-shared",
+ "runtime-vocabulary",
  "runtime-world",
  "serde",
  "serde_json",
  "server-macros",
+ "tempfile",
  "thiserror 2.0.18",
  "tokio",
  "tokio-tungstenite 0.21.0",

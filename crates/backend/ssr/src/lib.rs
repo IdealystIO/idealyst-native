@@ -17,8 +17,11 @@
 //!
 //! [`newcore::render_to_string`] / [`newcore::render_path`] /
 //! [`newcore::render_path_with`] are the per-request entry points,
-//! [`newcore::render_all`] the SSG crawl, and [`newcore::serve`] the
-//! preview server; the backend's capability implementation (the
+//! [`newcore::render_all`] the SSG crawl, [`newcore::export_site`] the
+//! static export built on it, `axum::router` (feature `axum`) the
+//! production server and `newcore::serve` (feature `serve`) the preview
+//! server. `docs/ssr.md` shows them in a hand-written `src/bin/ssr.rs`,
+//! no CLI needed. The backend's capability implementation (the
 //! `runtime_scene::Host` seam plus the 30 `runtime_vocabulary::caps`
 //! traits) lives in [`newcore`]. The emitted bytes are pinned by the
 //! committed goldens in `tests/goldens/` (`tests/newcore_byte_identity.rs`)
@@ -28,10 +31,13 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-#[cfg(feature = "serve")]
+#[cfg(any(feature = "serve", feature = "axum"))]
 mod serve;
-#[cfg(feature = "serve")]
+#[cfg(any(feature = "serve", feature = "axum"))]
 pub use serve::{resolve_bundle_module, ServeConfig};
+/// Production SSR on axum (feature `axum`): see [`axum::router`].
+#[cfg(feature = "axum")]
+pub mod axum;
 
 // ===========================================================================
 // Premint (build-time CSS) support. A premint build stamps deterministic
@@ -1008,6 +1014,44 @@ const SSR_VIEWPORT: runtime_shared::ViewportSize = runtime_shared::ViewportSize:
 pub struct CrawlResult {
     pub pages: HashMap<String, RenderedPage>,
     pub skipped_parameterized: Vec<&'static str>,
+}
+
+/// What every page [`newcore::export_site`] writes carries besides its
+/// render: the arguments [`render_document`] takes.
+#[derive(Clone, Debug, Default)]
+pub struct ExportOptions {
+    /// The web bundle each page boots to hydrate (find a staged one with
+    /// `resolve_bundle_module`). `None` writes static pages with no script.
+    pub bundle_module: Option<String>,
+    /// HTML spliced into every page's `<head>` (favicon links, …).
+    pub extra_head: Option<String>,
+    /// The premint stylesheet every page links (premint builds only; see
+    /// [`resolve_premint_css`]).
+    pub premint_css: Option<PremintCss>,
+}
+
+/// What [`newcore::export_site`] wrote.
+#[derive(Debug)]
+pub struct ExportReport {
+    /// Every `index.html` written, sorted.
+    pub written: Vec<std::path::PathBuf>,
+    /// Route patterns with `:placeholder` segments, which the crawl
+    /// cannot export without explicit parameter values.
+    pub skipped_parameterized: Vec<&'static str>,
+}
+
+/// The file a static export writes route `path` to: `/` →
+/// `<out>/index.html`, `/about` → `<out>/about/index.html`. One directory
+/// per page, so a static host serving `index.html` as the index document
+/// (S3 + CloudFront, GitHub Pages, nginx) resolves deep links with no
+/// rewrite rule.
+pub fn export_path(out_dir: &std::path::Path, path: &str) -> std::path::PathBuf {
+    let rel = path.trim_start_matches('/').trim_end_matches('/');
+    if rel.is_empty() {
+        out_dir.join("index.html")
+    } else {
+        out_dir.join(rel).join("index.html")
+    }
 }
 
 #[cfg(test)]

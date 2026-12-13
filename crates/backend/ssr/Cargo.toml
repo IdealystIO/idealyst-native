@@ -9,6 +9,11 @@ license.workspace = true
 # that renders each route per request. Off by default so the library
 # stays a lean, dependency-light renderer.
 serve = ["dep:tiny_http"]
+# `axum` adds `backend_ssr::axum::router`: production SSR as an axum
+# `Router`, composed beside the server-function router (`server::router()`)
+# so one process serves pages and `#[server]` routes. axum 0.7, the version
+# `server` builds its router with: the two must name the same `Router` type.
+axum = ["dep:axum", "dep:tokio"]
 
 [dependencies]
 # The shared substrate (style engine, tokens, prop/handle structs,
@@ -19,6 +24,9 @@ css = { workspace = true }
 # Only with the `serve` feature. Same minimal HTTP lib the static dev
 # server (`dev-http`) uses.
 tiny_http = { version = "0.12", optional = true }
+# Only with the `axum` feature.
+axum = { version = "0.7", default-features = false, optional = true }
+tokio = { version = "1", features = ["sync"], optional = true }
 runtime-world = { workspace = true }
 runtime-scene = { workspace = true }
 runtime-vocabulary = { workspace = true }

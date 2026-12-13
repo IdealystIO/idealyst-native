@@ -1,5 +1,9 @@
-//! Minimal blocking HTTP server for the SSR backend (feature `serve`).
+//! Serving rendered pages: what the preview server (feature `serve`) and
+//! the axum adapter (feature `axum`) share — [`ServeConfig`], the
+//! hashed-bundle lookup and the static-asset reader — and the preview
+//! server itself.
 //!
+//! The preview server is a minimal blocking HTTP server.
 //! Each navigation request renders the matching route to HTML via
 //! [`newcore::render_path_with`](crate::newcore::render_path_with) — on a
 //! fresh thread. Asset requests (the built wasm bundle, fonts, …) are
@@ -12,6 +16,7 @@
 //! bundle, which replaces the DOM.
 
 use std::path::{Path, PathBuf};
+#[cfg(feature = "serve")]
 use tiny_http::{Header, Response, Server};
 
 /// Configuration for [`newcore::serve`](crate::newcore::serve).
@@ -72,12 +77,32 @@ pub fn resolve_bundle_module(static_dir: &Path, lib_name: &str) -> Option<String
 }
 
 
+/// The parts of a [`ServeConfig`] every rendered document carries, cloned
+/// out so a renderer can move them to its own thread.
+#[derive(Clone)]
+pub(crate) struct DocumentParts {
+    pub bundle_module: Option<String>,
+    pub extra_head: Option<String>,
+    pub premint_css: Option<crate::PremintCss>,
+}
+
+impl DocumentParts {
+    pub(crate) fn of(config: &ServeConfig) -> Self {
+        Self {
+            bundle_module: config.bundle_module.clone(),
+            extra_head: config.extra_head.clone(),
+            premint_css: config.premint_css.clone(),
+        }
+    }
+}
+
 /// The HTTP mechanism behind `newcore::serve`: accept loop, static-asset
 /// resolution under `static_dir`, and a fresh-thread render per route
 /// request — thread-local slots (initial path, viewport, minted-class
 /// guard) start clean, and a render panic is caught at `join` and
 /// served as a 500.
 /// `render_page` maps a route path to the complete HTML document.
+#[cfg(feature = "serve")]
 pub(crate) fn serve_loop<P>(addr: &str, config: ServeConfig, render_page: P) -> std::io::Result<()>
 where
     P: Fn(&str) -> String + Send + Sync + Clone + 'static,
@@ -126,7 +151,7 @@ where
 /// Read the file for `url_path` under `root` (canonicalized to `canon`),
 /// rejecting path traversal. `None` when it isn't a servable file — the
 /// caller then treats the request as a route to render.
-fn read_asset(root: &Path, canon: &Path, url_path: &str) -> Option<(Vec<u8>, &'static str)> {
+pub(crate) fn read_asset(root: &Path, canon: &Path, url_path: &str) -> Option<(Vec<u8>, &'static str)> {
     let rel = url_path.trim_start_matches('/');
     if rel.is_empty() {
         return None;

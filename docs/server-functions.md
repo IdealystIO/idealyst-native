@@ -168,8 +168,9 @@ required-features = ["server"]
 
 ### CLI integration
 
-Declare the server bin in the app metadata and `idealyst dev` runs the whole
-stack:
+The server bin is an ordinary cargo binary and needs no CLI in production
+(§9). For development, declare it in the app metadata and `idealyst dev`
+runs the whole stack:
 
 ```toml
 [package.metadata.idealyst.app]
@@ -1139,6 +1140,39 @@ async fn main() {
 
 `server::router()` mounts `POST /_srv/_batch`, every `#[channel]` /
 `#[subscription]` / `#[sse]` route, then the catch-all `POST /_srv/*path`.
+
+This bin is the production server, built with plain cargo (`cargo build
+--release --bin server --features server`): the CLI adds only dev wiring
+(`PORT`, `WEB_DIST`, the dev stream and relay variables, hot patching).
+
+### With server-side rendering
+
+To serve server-rendered pages from the same process, put backend-ssr's
+axum adapter (`backend-ssr` with `features = ["axum"]`) in the fallback
+instead of `ServeDir`. It serves the bundle's files from `static_dir` and
+renders every other GET path, each on its own thread:
+
+```rust
+use backend_ssr::{resolve_bundle_module, ServeConfig};
+
+let dist = std::path::PathBuf::from("dist/web");           // `idealyst build --web`, or the packaging tool
+let pages = backend_ssr::axum::router(
+    ServeConfig {
+        bundle_module: resolve_bundle_module(&dist, "my_app"), // the hashed entry, to hydrate
+        static_dir: Some(dist),
+        extra_head: None,
+        premint_css: None,
+    },
+    my_app::register_scene_extensions,
+    my_app::app,
+);
+let app = server::router().fallback_service(pages);        // /_srv/* first, then pages
+axum::serve(tokio::net::TcpListener::bind(addr).await?, app).await?;
+```
+
+Build the client with `idealyst/hydrate` so it adopts the server's DOM.
+`crates/api/server/tests/ssr_beside_router.rs` pins one process answering
+a page, a bundle file and a server function.
 
 > **The dead-strip trap.** Handler registration rides `inventory` statics in
 > the app lib. If the server bin references *nothing* from that lib, the

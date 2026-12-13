@@ -1,0 +1,103 @@
+# Server-side rendering and static export
+
+`backend-ssr` renders an app's tree to a complete HTML document (markup, the
+scoped CSS its styles use, font links) for any route, with no browser. Three
+ways to use it, all plain cargo:
+
+| | Call | Feature |
+|---|---|---|
+| Static export (SSG) | `backend_ssr::newcore::export_site` | none |
+| Production server, beside server functions | `backend_ssr::axum::router` | `axum` |
+| Preview server | `backend_ssr::newcore::serve` (tiny_http, not for production) | `serve` |
+
+`idealyst build --ssg` and `idealyst dev --ssr` generate a bin that makes the
+same calls; nothing below needs the CLI.
+
+## The rules that make the page hydrate
+
+- **Register what the client registers.** Pass the app's
+  `register_scene_extensions` (the same hook the web build calls), so every
+  extension renders on the server as it does in the browser.
+- **Build the client with `idealyst/hydrate`** (`idealyst = { features =
+  ["hydrate"] }` on the web build), so the bundle adopts the server's DOM
+  instead of replacing it.
+- **Find the bundle with `resolve_bundle_module`.** A staged web build names
+  its entry `pkg/<lib>.<hash>.js`; `resolve_bundle_module(dist, "<lib>")`
+  returns that path for the boot script.
+- **Premint builds** link `premint.css` from every page and arm the guard:
+  `resolve_premint_css(dist)` gives the link (`premint_css` below), and
+  `install_premint_classes(css.classes.clone())` must run once before
+  rendering. The server must be compiled with the same `--cfg
+  idealyst_premint*` flags as the wasm (see `docs/styling.md`).
+
+## `src/bin/ssr.rs`
+
+```rust
+// [[bin]] name = "ssr", required-features = ["ssr"]
+// [features] ssr = ["dep:backend-ssr", "dep:axum", "dep:tokio"]
+// backend-ssr = { version = "…", features = ["axum"], optional = true }
+use std::path::PathBuf;
+
+use backend_ssr::newcore::export_site;
+use backend_ssr::{resolve_bundle_module, ExportOptions, ServeConfig};
+
+#[tokio::main]
+async fn main() -> std::io::Result<()> {
+    let dist = PathBuf::from("dist/web"); // the built web bundle
+    let bundle_module = resolve_bundle_module(&dist, "my_app");
+
+    // `ssr --export <dir>`: write a static site and exit.
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(i) = args.iter().position(|a| a == "--export") {
+        let out = PathBuf::from(&args[i + 1]);
+        let report = export_site(
+            &out,
+            &ExportOptions { bundle_module, ..Default::default() },
+            my_app::register_scene_extensions,
+            my_app::app,
+        )?;
+        println!("wrote {} pages", report.written.len());
+        return Ok(());
+    }
+
+    // Otherwise serve: pages rendered per request, the bundle's files, and
+    // the app's server functions, from one process.
+    let pages = backend_ssr::axum::router(
+        ServeConfig { bundle_module, static_dir: Some(dist), extra_head: None, premint_css: None },
+        my_app::register_scene_extensions,
+        my_app::app,
+    );
+    let app = server::router().fallback_service(pages);
+    axum::serve(tokio::net::TcpListener::bind("0.0.0.0:3000").await?, app).await
+}
+```
+
+Drop `server::router()` (use `Router::new().fallback_service(pages)`, or
+`pages` alone) when the app has no server functions.
+
+## Static export
+
+`export_site` crawls every literal route the app's navigators declare and
+writes `<out>/<path>/index.html` per page (`/` → `index.html`, `/about` →
+`about/index.html`), so a static host that serves `index.html` as the index
+document resolves deep links with no rewrite rule. Copy the web bundle's
+files (`pkg/`, fonts) into the same directory. `ExportOptions::bundle_module:
+None` writes pages with no boot script: a static site that never loads the
+app.
+
+Two limits: a route with a `:param` segment needs explicit values and is
+skipped (listed in `ExportReport::skipped_parameterized`), and a route
+reachable only inside a lazily loaded screen is not found, because the crawl
+renders each page once and does not wait for lazy chunks.
+
+## Production server
+
+`axum::router` serves `static_dir`'s files and renders every other GET or
+HEAD path, each render on a thread of its own (the renderer's per-render
+state is thread-local, and a panicking render answers 500 without taking the
+server down). Other methods get 405. As the fallback of `server::router()` it
+answers what the server functions don't; see `docs/server-functions.md` §9.
+
+Tests: `crates/backend/ssr/tests/export_site.rs` (the export layout and
+contents) and `crates/api/server/tests/ssr_beside_router.rs` (one process
+serving a page, a bundle file and a server function).
