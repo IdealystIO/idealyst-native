@@ -1170,6 +1170,8 @@ impl App {
         }
         let Some(gpu) = self.gpu.as_mut() else { return FrameOutcome::Ok };
         let Some(renderer) = self.renderer.as_mut() else { return FrameOutcome::Ok };
+        // A backdrop asked for a see-through window since the last frame.
+        gpu.sync_transparency();
 
         // Map every non-Success `CurrentSurfaceTexture` variant we care
         // about to our own outcome so the caller's match doesn't need to
@@ -1532,6 +1534,9 @@ impl ApplicationHandler<AppEvent> for App {
         // Chrome SDKs (menu bar, toolbar, app icon) reach the window
         // through runtime-shared. Before the mount, so the root finds it.
         runtime_shared::backend::install_main_window(native_window(&window));
+        // The window SDK's backdrop makes the surface see-through; the
+        // next frame reconfigures it.
+        runtime_shared::backend::install_window_transparency_changed(Some(render_wgpu::request_redraw));
         // Platform views an SDK places over the surface (a web view)
         // attach to the surface's view. Set before the mount below, which
         // builds them.

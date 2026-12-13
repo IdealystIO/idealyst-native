@@ -18,6 +18,19 @@ pub struct Gpu {
     /// `Arc<Window>` keeps the underlying handle alive as long as
     /// the surface — wgpu's `'static` surface lifetime requires it.
     pub window: Arc<Window>,
+    /// The alpha modes the surface offers, for [`Gpu::sync_transparency`].
+    alpha_modes: Vec<wgpu::CompositeAlphaMode>,
+}
+
+/// The surface's alpha mode: the first the surface offers (opaque, where it
+/// offers that), or for a see-through window
+/// (`runtime_shared::host::window_transparent`, a backdrop behind the
+/// content) the first that composites the frame's alpha over what is behind
+/// the window. A surface with no such mode stays opaque.
+pub(crate) fn alpha_mode(offered: &[wgpu::CompositeAlphaMode], transparent: bool) -> wgpu::CompositeAlphaMode {
+    use wgpu::CompositeAlphaMode::{PostMultiplied, PreMultiplied};
+    let see_through = transparent.then(|| offered.iter().copied().find(|m| matches!(m, PostMultiplied | PreMultiplied)));
+    see_through.flatten().unwrap_or(offered[0])
 }
 
 /// The half of GPU start-up that runs off the main thread: the adapter
@@ -131,7 +144,7 @@ impl Gpu {
             height: size.height.max(1),
             present_mode: wgpu::PresentMode::AutoVsync,
             desired_maximum_frame_latency: 2,
-            alpha_mode: caps.alpha_modes[0],
+            alpha_mode: alpha_mode(&caps.alpha_modes, runtime_shared::host::window_transparent()),
             view_formats: vec![],
         };
         surface.configure(&device, &config);
@@ -146,6 +159,18 @@ impl Gpu {
             surface,
             config,
             window,
+            alpha_modes: caps.alpha_modes,
+        }
+    }
+
+    /// Reconfigure the surface when the window was made see-through or
+    /// opaque again since it was configured. Cheap when nothing changed:
+    /// called before each frame.
+    pub fn sync_transparency(&mut self) {
+        let mode = alpha_mode(&self.alpha_modes, runtime_shared::host::window_transparent());
+        if mode != self.config.alpha_mode {
+            self.config.alpha_mode = mode;
+            self.surface.configure(&self.device, &self.config);
         }
     }
 
@@ -251,6 +276,19 @@ pub(crate) mod mac_layer {
 #[cfg(test)]
 mod request_tests {
     use super::*;
+
+    /// A backdrop needs the frame's alpha to reach the compositor: a
+    /// see-through window takes the first alpha mode that composites, and
+    /// stays opaque where the surface offers none.
+    #[test]
+    fn a_see_through_window_takes_a_compositing_alpha_mode() {
+        use wgpu::CompositeAlphaMode::{Inherit, Opaque, PostMultiplied, PreMultiplied};
+        let metal = [Opaque, PostMultiplied];
+        assert_eq!(alpha_mode(&metal, false), Opaque);
+        assert_eq!(alpha_mode(&metal, true), PostMultiplied);
+        assert_eq!(alpha_mode(&[Opaque, PreMultiplied], true), PreMultiplied);
+        assert_eq!(alpha_mode(&[Opaque, Inherit], true), Opaque, "nothing composites: stays opaque");
+    }
 
     /// The worker thread owns the request and hands its result back, so
     /// both must cross threads.

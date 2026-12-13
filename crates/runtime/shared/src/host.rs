@@ -683,6 +683,46 @@ pub fn install_main_window(window: Option<NativeWindow>) {
 }
 
 // ---------------------------------------------------------------------------
+// A see-through window
+// ---------------------------------------------------------------------------
+
+runtime_tls::thread_local! {
+    static WINDOW_TRANSPARENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static TRANSPARENCY_CHANGED: std::cell::Cell<Option<fn()>> = const { std::cell::Cell::new(None) };
+}
+
+/// Ask the host to draw the main window's surface see-through where the app
+/// draws nothing, or opaque again: what a backdrop (a material behind the
+/// content) needs on a host that draws the whole window itself (the GPU
+/// host). The window chrome SDK calls it; a host that draws its surface
+/// reads [`window_transparent`] when it configures the surface and clears
+/// each frame, and hears changes through
+/// [`install_window_transparency_changed`].
+pub fn set_window_transparent(transparent: bool) {
+    let changed = WINDOW_TRANSPARENT.with(|t| t.replace(transparent) != transparent);
+    if changed {
+        if let Some(hook) = TRANSPARENCY_CHANGED.with(std::cell::Cell::get) {
+            hook();
+        }
+    }
+}
+
+/// Whether the main window's surface should be see-through where the app
+/// draws nothing. `false` until [`set_window_transparent`] says otherwise.
+pub fn window_transparent() -> bool {
+    WINDOW_TRANSPARENT.with(std::cell::Cell::get)
+}
+
+/// Install what runs when [`set_window_transparent`] changes the answer
+/// (the GPU host asks for a frame, which reconfigures its surface), or
+/// `None` to remove it.
+///
+/// Part of the **backend-author surface** — see [`crate::backend`].
+pub fn install_window_transparency_changed(hook: Option<fn()>) {
+    TRANSPARENCY_CHANGED.with(|h| h.set(hook));
+}
+
+// ---------------------------------------------------------------------------
 // Flushing from outside the framework's dispatch
 // ---------------------------------------------------------------------------
 
@@ -1117,6 +1157,32 @@ mod tests {
 
     fn count_flush() {
         FLUSHES.with(|c| c.set(c.get() + 1));
+    }
+
+    runtime_tls::thread_local! {
+        static TRANSPARENCY_CHANGES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+
+    fn count_transparency_change() {
+        TRANSPARENCY_CHANGES.with(|c| c.set(c.get() + 1));
+    }
+
+    /// The window SDK's backdrop asks the GPU host for a see-through
+    /// surface: the answer is stored, and the host hears each change once.
+    #[test]
+    fn set_window_transparent_stores_the_answer_and_tells_the_host_once_per_change() {
+        install_window_transparency_changed(None);
+        set_window_transparent(false);
+        assert!(!window_transparent());
+        set_window_transparent(true);
+        assert!(window_transparent(), "stored with no host listening");
+        set_window_transparent(false);
+        install_window_transparency_changed(Some(count_transparency_change));
+        set_window_transparent(true);
+        set_window_transparent(true);
+        set_window_transparent(false);
+        assert_eq!(TRANSPARENCY_CHANGES.with(std::cell::Cell::get), 2, "once per change");
+        install_window_transparency_changed(None);
     }
 
     /// What `window::is_supported(Fullscreen)` reads: whether a backend

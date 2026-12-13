@@ -77,7 +77,7 @@ pub use crate::host::{
 
 /// Hosts record the window they make, for chrome SDKs to reach (see
 /// [`crate::host::main_window`]).
-pub use crate::host::{install_main_window, NativeWindow};
+pub use crate::host::{install_main_window, install_window_transparency_changed, NativeWindow};
 
 /// Each backend's `start` installs its `schedule_flush` here, for SDKs whose
 /// native callbacks it never sees (see [`crate::host::request_flush`]).

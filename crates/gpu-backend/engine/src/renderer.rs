@@ -1170,7 +1170,15 @@ impl Renderer {
                         // device silhouette (bezel + notch + rounded
                         // corners) is painted *opaque black on top* by the
                         // skin and the `device_frame` inverse-SDF draw.
-                        load: wgpu::LoadOp::Clear(wgpu::Color::WHITE),
+                        // A see-through window (a backdrop behind the
+                        // content, `runtime_shared::host::window_transparent`)
+                        // clears to nothing instead, so the app's own
+                        // background decides what shows.
+                        load: wgpu::LoadOp::Clear(if runtime_shared::host::window_transparent() {
+                            wgpu::Color::TRANSPARENT
+                        } else {
+                            wgpu::Color::WHITE
+                        }),
                         store: wgpu::StoreOp::Store,
                     },
                 })],

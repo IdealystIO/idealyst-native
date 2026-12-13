@@ -1947,6 +1947,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **A see-through window on the GPU host** (`runtime-shared` minor, `render-wgpu` minor,
+  `host-winit` minor; #2813, phase 6). `runtime_shared::host::set_window_transparent(bool)` asks the
+  host to draw the main window's surface see-through where the app draws nothing (what a backdrop
+  behind the content needs); `window_transparent()` reads it and hosts hear changes through
+  `install_window_transparency_changed`. host-winit then configures its surface with the first
+  compositing alpha mode it offers (post- or pre-multiplied) and the renderer clears to transparent
+  instead of white. Checks: runtime-shared's
+  `set_window_transparent_stores_the_answer_and_tells_the_host_once_per_change`, host-winit's
+  `a_see_through_window_takes_a_compositing_alpha_mode`, render-wgpu's
+  `a_see_through_window_clears_to_transparent_where_nothing_draws` (offscreen).
+
 - **`app-icon` progress and attention, and Linux launcher counts** (`app-icon` major: `Capability`
   gains `Progress` and `Attention` and is now `#[non_exhaustive]`; #2813, phase 5).
   `set_progress(Option<f32>)` / `use_progress(fraction)` put a bar on the app's icon (clamped to

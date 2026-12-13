@@ -82,6 +82,23 @@ fn headless_renders_full_bleed_color_to_pixels() {
     );
 }
 
+/// A backdrop shows only where the frame's alpha lets it: a see-through
+/// window (`runtime_shared::host::set_window_transparent`) clears to nothing
+/// where the app draws nothing, and the default clear stays opaque white.
+#[test]
+fn a_see_through_window_clears_to_transparent_where_nothing_draws() {
+    let (w, h) = (32u32, 32u32);
+    let Some(mut shot) = try_screenshotter(w, h) else {
+        return;
+    };
+    let _app = render_wgpu::newcore::start(shot.backend(), |_| {}, || runtime_vocabulary::view().build());
+    runtime_shared::host::set_window_transparent(false);
+    assert_eq!(center_pixel(&shot.capture_rgba(), w, h), [255, 255, 255, 255], "opaque white by default");
+    runtime_shared::host::set_window_transparent(true);
+    assert_eq!(center_pixel(&shot.capture_rgba(), w, h)[3], 0, "nothing drawn: see-through");
+    runtime_shared::host::set_window_transparent(false);
+}
+
 #[test]
 fn headless_distinguishes_distinct_colors() {
     let (w, h) = (64u32, 64u32);
