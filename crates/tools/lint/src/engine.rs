@@ -47,6 +47,9 @@ pub fn lint_source(
 
     let mut out = Vec::new();
     for raw in rules::collect(&file) {
+        if rules::exempt(raw.rule, path) {
+            continue;
+        }
         let severity = match config.level_for(raw.rule) {
             Level::Off => continue,
             Level::Warn => Severity::Warn,

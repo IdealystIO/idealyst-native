@@ -27,7 +27,8 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 toml = "0.8"
 anyhow = "1"
-# `to_token_stream` over a hook's body (`unregistered-sdk`).
+# `to_token_stream` over a hook's body (`unregistered-sdk`) and a
+# `StyleRules` field's value (`theme-only`).
 quote = "1"
 
 [dev-dependencies]

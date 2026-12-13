@@ -34,6 +34,7 @@ mod premint_crawl;
 mod signal_across_await;
 mod snapshot_condition;
 mod snapshot_loop;
+mod theme_only;
 
 /// Static metadata for one lint rule.
 pub struct RuleInfo {
@@ -131,6 +132,11 @@ pub fn all_rules() -> &'static [RuleInfo] {
             summary: "a payload SDK in `[dependencies]` (codeblock, table, canvas, …) that the app's `register_scene_extensions` hook never registers — it panics at realize on any target that shows one",
         },
         RuleInfo {
+            id: theme_only::RULE,
+            default_level: Level::Warn,
+            summary: "a hard-coded colour, or a literal size on a spacing or type-scale property, where a theme token belongs (brand.rs, where the theme is made, is exempt)",
+        },
+        RuleInfo {
             id: premint_crawl::COMPUTED_RULE,
             default_level: Level::Warn,
             summary: "`with_computed` layer — a premint disqualifier with one slot; use a variant axis, the inline layer, or `stylesheet!`",
@@ -157,7 +163,17 @@ pub(crate) fn collect(file: &syn::File) -> Vec<RawDiag> {
     // Whole-file rule: needs call counts / value uses / imports across
     // the file before it can judge any one fn, so it runs its own walk.
     prefer_component::check_file(file, &mut linter.diags);
+    // `theme-only` sees a `Color::from("#…")` inside a `StyleRules`
+    // literal both as a call and as a field value: report it once.
+    let mut seen = std::collections::HashSet::new();
+    linter.diags.retain(|d| d.rule != theme_only::RULE || seen.insert((d.span.start().line, d.span.start().column)));
     linter.diags
+}
+
+/// Whether `rule` is waived for the file at `path`: `theme-only` in
+/// `brand.rs`, where an app's theme is made.
+pub(crate) fn exempt(rule: &str, path: &std::path::Path) -> bool {
+    rule == theme_only::RULE && path.file_name().is_some_and(|n| n == "brand.rs")
 }
 
 struct Linter {
@@ -201,12 +217,14 @@ impl<'ast> Visit<'ast> for Linter {
         prefer_ui::check_call(node, &self.file_cx, &mut self.diags);
         premint_crawl::check_call(node, &mut self.diags);
         create_in_handler::check_call(node, &self.create_cx, &mut self.diags);
+        theme_only::check_call(node, &mut self.diags);
         syn::visit::visit_expr_call(self, node);
     }
 
     fn visit_expr_struct(&mut self, node: &'ast syn::ExprStruct) {
         prefer_ui::check_struct(node, &mut self.diags);
         create_in_handler::check_struct(node, &self.create_cx, &mut self.diags);
+        theme_only::check_struct(node, &mut self.diags);
         syn::visit::visit_expr_struct(self, node);
     }
 
@@ -230,6 +248,7 @@ impl<'ast> Visit<'ast> for Linter {
         prefer_macros::check_macro(node, &mut self.diags);
         snapshot_loop::check_ui_macro(node, &mut self.diags);
         create_in_handler::check_ui_macro(node, &self.create_cx, &mut self.diags);
+        theme_only::check_macro(node, &mut self.diags);
         visit_vec_elements(self, node);
         syn::visit::visit_macro(self, node);
     }
