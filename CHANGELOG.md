@@ -2172,6 +2172,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   *Text follows the OS text size on iOS and Android* above); web, Windows, Linux and the GPU hosts
   don't report one yet. See [docs/accessibility.md](docs/accessibility.md#text-size).
 
+- **An `Icon` turns, scales and mirrors itself, with a tween** (`idea-ui` minor; #2882). `Icon`
+  takes `rotate` (degrees, clockwise), `scale`, `flip_x` and `flip_y`, each of which may be live:
+  `Icon(data = CHEVRON_RIGHT, rotate = rx!(if open.get() { 90.0 } else { 0.0 }))` turns a disclosure
+  chevron with no wrapper view or `AnimatedValue`. A change tweens over `transition_ms` (150 by
+  default, ease-out; `0` jumps) and jumps under `reduce_motion()`. The transform is about the
+  glyph's center and never moves layout. It lowers to the root slot's `transform` and
+  `transform_transition`: it draws on every host, and tweens where the backend animates
+  `transform_transition` (web, iOS, Android, macOS; Linux, Windows and the GPU engine jump, #3027).
+  An icon without these props renders exactly as before.
+
 - **idea-ui caps the OS text size where text sits in a fixed box** (`idea-ui` minor; #2835,
   phase 3). The slots whose text sits in a box of fixed height or a fixed grid carry a
   `font_scale` cap: `Avatar` initials `Fixed`; `Tabs` labels (and so idea-ui-nav's `TabBar`) and
