@@ -3593,6 +3593,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "design-fixture"
+version = "0.1.0"
+dependencies = [
+ "backend-ssr",
+ "design-codegen",
+ "design-host",
+ "design-model",
+ "design-rules",
+ "idea-ui",
+ "idea-ui-layout",
+ "lint",
+ "runtime-core",
+ "runtime-shared",
+ "runtime-vocabulary",
+]
+
+[[package]]
 name = "design-host"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,27 @@
+[package]
+name = "design-fixture"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "The design model's proof: a settings screen designed as a model, generated, and compiled in a small app with its own brand and one project component."
+# A test fixture for the design crates; never published.
+publish = false
+
+[dependencies]
+runtime-core = { workspace = true }
+# The `ui!` / `#[component]` emission spells absolute
+# `::runtime_vocabulary::glue::…` paths.
+runtime-vocabulary = { workspace = true }
+idea-ui = { workspace = true }
+idea-ui-layout = { workspace = true }
+
+[dev-dependencies]
+# The proof: check, preview and regenerate the model in-process, then
+# render the compiled screen and lint it.
+design-model = { workspace = true }
+design-rules = { workspace = true }
+design-codegen = { workspace = true }
+design-host = { workspace = true }
+backend-ssr = { workspace = true }
+runtime-shared = { workspace = true }
+lint = { workspace = true }

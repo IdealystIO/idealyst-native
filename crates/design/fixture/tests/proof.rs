@@ -1,0 +1,145 @@
+//! The design model's phase 1 proof (`docs/proposals/design-mcp.md` §8),
+//! on the settings screen in `design/settings.screen.json`:
+//!
+//! 1. the model checks clean against this app's vocabulary, with no kit
+//!    or house rule warnings;
+//! 2. its preview at phone and desktop width shows the kit's two forms;
+//! 3. under the probe theme every kit node changes, and the project
+//!    component's hard-coded colour is caught by the probe and by the
+//!    `theme-only` lint;
+//! 4. the committed module is exactly what the model generates, it and
+//!    the filled-in slots pass `idealyst lint`, and the compiled screen
+//!    renders the text the preview showed.
+//!
+//! `DESIGN_FIXTURE_WRITE=1 cargo test -p design-fixture --test proof`
+//! rewrites the generated module (and writes the slot stub if missing).
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use design_host::render::{outline_text, RenderRequest, ThemeChoice};
+use design_model::spell::{SpellItem, Spelled};
+use design_model::{check, Model, Value, Vocabulary};
+
+const MODEL: &str = "design/settings.screen.json";
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn model() -> Model {
+    Model::load(&std::fs::read_to_string(root().join(MODEL)).unwrap()).unwrap()
+}
+
+fn vocab() -> Vocabulary {
+    let mut v = design_host::vocabulary::build("design_fixture");
+    design_host::exports::fill(&mut v, &root());
+    v
+}
+
+/// The host's speller, in process.
+struct Host(Vocabulary);
+
+impl design_codegen::Speller for Host {
+    fn spell(&self, items: &[SpellItem]) -> Result<Vec<Spelled>, String> {
+        design_host::spell::spell(&self.0, items)
+    }
+}
+
+fn render(width: f32, theme: ThemeChoice, state: &[(&str, Value)]) -> design_host::Rendered {
+    let request = RenderRequest {
+        width,
+        height: 900.0,
+        theme,
+        state: state.iter().map(|(k, v)| (k.to_string(), v.clone())).collect::<BTreeMap<_, _>>(),
+    };
+    design_host::render(&model(), &vocab(), design_fixture::brand::install, &request).unwrap_or_else(|e| panic!("{e:?}"))
+}
+
+#[test]
+fn one_the_model_checks_clean_with_no_rule_warnings() {
+    let v = vocab();
+    let m = model();
+    let found = check(&m, &v);
+    assert!(found.is_empty(), "{found:#?}");
+    let warnings = design_rules::rules(&m, &v);
+    assert!(warnings.is_empty(), "{warnings:#?}");
+    assert_eq!(design_model::outside_kit(&m, &v), [("u1".to_string(), design_model::Tier::Project)]);
+}
+
+#[test]
+fn two_the_preview_shows_the_kits_phone_and_desktop_forms() {
+    let open = [("confirm_delete", Value::Bool(true))];
+    let phone = render(390.0, ThemeChoice::App, &open);
+    let desktop = render(1280.0, ThemeChoice::App, &open);
+    for r in [&phone, &desktop] {
+        for want in ["Settings", "Profile", "Display name", "Usage", "This month", "Product updates", "Delete this workspace?"] {
+            assert!(r.text.contains(want), "{want}:\n{}", outline_text(&r.outline));
+        }
+    }
+    // Header verbs fold on the phone: the secondary verb is in the ⋮.
+    assert!(desktop.text.contains("Export") && !phone.text.contains("Export"));
+    // The dialog is a bottom sheet on the phone and a card on the desktop.
+    assert_ne!(phone.html, desktop.html);
+    let closed = render(390.0, ThemeChoice::App, &[]);
+    assert!(!closed.text.contains("Delete this workspace?"), "closed until its state opens it");
+}
+
+#[test]
+fn three_the_probe_theme_moves_every_kit_node_and_catches_the_fixed_colour() {
+    let report = design_host::probe::compare(&model(), &vocab(), design_fixture::brand::install, 1280.0).unwrap();
+    assert!(report.kit_unchanged.is_empty(), "kit nodes that ignore the theme: {:?}", report.kit_unchanged);
+    let fixed: Vec<(&str, &str, &str)> = report.fixed.iter().map(|f| (f.node.as_str(), f.property.as_str(), f.value.as_str())).collect();
+    assert!(
+        fixed.iter().any(|(node, prop, value)| *node == "u1" && prop.contains("background") && value.contains("ff6a00")),
+        "the chart's hard-coded colour comes out the same under both themes: {fixed:?}"
+    );
+    let charts = lint::lint_file(&root().join("src/charts.rs"), &lint::Config::default()).unwrap().unwrap();
+    let theme_only: Vec<usize> = charts.iter().filter(|d| d.rule == "theme-only").map(|d| d.line_start).collect();
+    assert_eq!(theme_only.len(), 1, "theme-only finds the one hard-coded colour: {charts:?}");
+}
+
+#[test]
+fn four_the_committed_module_is_what_the_model_generates_and_renders_the_same_text() {
+    let v = vocab();
+    let out = design_codegen::generate(&model(), &v, &Host(v.clone()), MODEL).unwrap();
+    let module_file = root().join(&out.module_path);
+    let slots_file = root().join(&out.slots_path);
+    if std::env::var_os("DESIGN_FIXTURE_WRITE").is_some() {
+        std::fs::write(&module_file, &out.module).unwrap();
+        if std::fs::read_to_string(&slots_file).unwrap_or_default().trim().is_empty() {
+            std::fs::write(&slots_file, &out.slots_stub).unwrap();
+        }
+    }
+    let committed = std::fs::read_to_string(&module_file).unwrap();
+    assert_eq!(committed, out.module, "regenerate with DESIGN_FIXTURE_WRITE=1:\n{}", out.module);
+
+    for file in [&module_file, &slots_file] {
+        let found = lint::lint_file(file, &lint::Config::default()).unwrap().unwrap();
+        assert!(found.is_empty(), "{} has lint findings: {found:#?}", file.display());
+    }
+
+    for width in [390.0, 1280.0] {
+        let preview = render(width, ThemeChoice::App, &[]);
+        let html = std::thread::Builder::new()
+            .stack_size(32 << 20)
+            .spawn(move || {
+                backend_ssr::newcore::render_path_with("/", |_| {}, move || {
+                    runtime_shared::set_viewport_size(runtime_shared::ViewportSize::new(width, 900.0));
+                    design_fixture::brand::install();
+                    runtime_core::ui! { design_fixture::design::settings_screen::SettingsScreen() }
+                })
+                .html
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+        let app = design_host::render::visible_text(&html);
+        assert_eq!(words(&app), words(&preview.text), "at {width}: the app shows what the preview showed");
+    }
+}
+
+fn words(s: &str) -> Vec<&str> {
+    s.split_whitespace().collect()
+}
+

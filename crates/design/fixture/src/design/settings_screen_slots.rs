@@ -1,0 +1,32 @@
+//! The hand-written half of `SettingsScreen` (`design/settings.screen.json`).
+//! design-mcp wrote this file once; it is yours from now on. The
+//! generated module calls each function here, and rustc names any
+//! that is missing or mistyped.
+
+use runtime_core::Signal;
+
+/// `SettingsScreen`'s state, as the generated module makes it.
+#[derive(Clone, Copy)]
+pub struct State {
+    pub display_name: Signal<String>,
+    pub email: Signal<String>,
+    pub product_updates: Signal<bool>,
+    pub weekly_digest: Signal<bool>,
+    pub confirm_delete: Signal<bool>,
+}
+
+/// Derived `name_error`: a display name can't be blank.
+pub fn name_error(state: &State) -> Option<String> {
+    state.display_name.get().trim().is_empty().then(|| "Enter a display name.".to_string())
+}
+
+/// Handler `save`: this fixture has no server, so saving trims the name.
+pub fn save_profile(state: &State) {
+    let trimmed = state.display_name.get().trim().to_string();
+    state.display_name.set(trimmed);
+}
+
+/// Handler `delete`: closes the dialog (a real app would call its server).
+pub fn delete_workspace(state: &State) {
+    state.confirm_delete.set(false);
+}
