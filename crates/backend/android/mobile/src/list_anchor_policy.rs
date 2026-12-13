@@ -82,6 +82,10 @@ pub(crate) struct ListAnchorState {
     /// `VirtualizerHandle::is_at_end`: the toolkit's own
     /// `canScrollVertically` counts the pad as range.
     at_end: Cell<bool>,
+    /// The snapshot of the last settle or scroll: where the rows are now,
+    /// for [`hold_in_place`](Self::hold_in_place), which runs outside a
+    /// layout pass.
+    last: RefCell<Option<Snapshot>>,
 }
 
 /// A [`Snapshot`] in the shared rules' frame, given the applied pad.
@@ -136,6 +140,7 @@ impl ListAnchorState {
             driver: RefCell::new(AnchorDriver::new(anchor)),
             pad: Cell::new(0.0),
             at_end: Cell::new(true),
+            last: RefCell::new(None),
         }
     }
 
@@ -183,14 +188,18 @@ impl ListAnchorState {
     pub(crate) fn settled(&self, s: &Snapshot) -> EdgeEvents {
         let g = Frame { s, pad: self.pad.get() };
         self.note_at_end(&g);
-        self.driver.borrow_mut().settled(&g)
+        let events = self.driver.borrow_mut().settled(&g);
+        *self.last.borrow_mut() = Some(s.clone());
+        events
     }
 
     /// A scroll by the reader (or `scrollBy`): recapture and sample.
     pub(crate) fn scrolled(&self, s: &Snapshot) -> EdgeEvents {
         let g = Frame { s, pad: self.pad.get() };
         self.note_at_end(&g);
-        self.driver.borrow_mut().scroll_event(&g)
+        let events = self.driver.borrow_mut().scroll_event(&g);
+        *self.last.borrow_mut() = Some(s.clone());
+        events
     }
 
     fn note_at_end(&self, g: &Frame) {
@@ -216,6 +225,18 @@ impl ListAnchorState {
     /// inside a layout pass, so the next settle records it.
     pub(crate) fn hold(&self, key: ItemKey, lead: f32) {
         self.driver.borrow_mut().hold_row(key, lead, None);
+    }
+
+    /// `VirtualizerHandle::hold_leading`: hold the row showing `key` where
+    /// the last settle or scroll left it (`AnchorDriver::hold_in_place`).
+    /// The rows have not moved since: any layout pass or scroll in between
+    /// would have sent a newer snapshot. Nothing happens when the row is
+    /// not laid out.
+    pub(crate) fn hold_in_place(&self, key: ItemKey) {
+        let last = self.last.borrow();
+        let Some(s) = last.as_ref() else { return };
+        let g = Frame { s, pad: self.pad.get() };
+        self.driver.borrow_mut().hold_in_place(key, &g);
     }
 
     pub(crate) fn callbacks(&self) -> runtime_shared::primitives::virtualizer_anchor::EdgeCallbacks {
@@ -358,6 +379,48 @@ mod tests {
         l.pass(&a);
         assert_eq!(l.bottom_gap_of(29), gap);
         assert_eq!(l.offset, 1240.0);
+    }
+
+    fn top_of(l: &List, key: ItemKey) -> f32 {
+        let mut at = 0.0;
+        for &(k, size) in &l.sizes {
+            if k == key {
+                return at - l.offset;
+            }
+            at += size;
+        }
+        unreachable!()
+    }
+
+    /// #2967: a row held in place grows downward in a pinned list, where
+    /// rule 2 would push it (and the rows above it) up; the toolkit keeps
+    /// the laid-out rows where they were, and the correction holds the row.
+    #[test]
+    fn a_row_held_in_place_grows_downward_in_a_pinned_list() {
+        let a = end_anchor();
+        let mut l = List::new(60, 300.0);
+        l.pass(&a);
+        let top = top_of(&l, 57);
+        a.hold_in_place(57);
+        l.sizes[57].1 = 200.0;
+        l.pass(&a);
+        assert_eq!(top_of(&l, 57), top, "the expanded row stayed");
+        assert!(!a.pinned());
+        // Collapsing it again settles at the end: pinned once more.
+        l.sizes[57].1 = 50.0;
+        l.pass(&a);
+        assert_eq!(l.offset, l.max());
+        assert!(a.pinned());
+    }
+
+    #[test]
+    fn holding_a_row_that_is_not_laid_out_does_nothing() {
+        let a = end_anchor();
+        let mut l = List::new(60, 300.0);
+        a.hold_in_place(57);
+        l.pass(&a);
+        a.hold_in_place(3);
+        assert!(a.pinned());
     }
 
     #[test]

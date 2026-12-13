@@ -1933,6 +1933,24 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **A list row can grow downward from under the pointer: `VirtualizerHandle::hold_leading(key)`**
+  (`runtime-shared` minor, `runtime-vocabulary` minor, `backend-web`, `backend-macos`,
+  `backend-ios-mobile`, `backend-android-mobile`, `backend-linux`, `backend-windows`,
+  `render-wgpu` minor; #2967). In a pinned end-anchored list (a chat), a row the reader expanded
+  grew upward: the list kept its end still, so the row they pressed and everything above it moved
+  up and away from the pointer. Call `hold_leading(key)` just before the change and that row's
+  leading edge stays where it is until the reader scrolls (rule 7, `AnchorDriver::hold_in_place`):
+  the rows below move down, nothing above moves, through every measure that follows. While it
+  holds, arrivals don't pull the reader along; a change that leaves the list at its end (a
+  collapse, or growth that still fits) ends it and pins the list again. Works in either
+  `ListAnchor` mode on every backend with a virtualizer, and over a remote bundle
+  (`HandleCall::HoldLeading`, handle-call level 6). Checks: runtime-shared's
+  `regression_a_row_held_in_place_grows_downward_in_a_pinned_list` and its siblings, web's
+  `regression_web_end_anchored_row_held_in_place_grows_downward`, render-wgpu's
+  `regression_gpu_end_mode_row_held_in_place_grows_downward`, Android's
+  `list_anchor_policy` tests, runtime-vocabulary's `the_handle_holds_a_row_in_place` and
+  `a_virtualizer_hold_crosses_exactly_like_the_native_one`.
+
 - **Tab moves focus between fields on the GPU host** (`render-wgpu` minor; #2876). Tab did nothing
   there. Tab and Shift+Tab now move focus to the next or previous enabled `text_input` / `text_area`
   in tree order, skipping fields under `pointer_events: none`, with an open overlay's fields after

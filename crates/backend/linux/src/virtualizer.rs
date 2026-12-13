@@ -480,6 +480,36 @@ impl runtime_shared::primitives::virtualizer::VirtualizerOps for LinuxVirtualize
         anchor.hold_row(key, at - adj.value() as f32, Some(adj.value() as f32));
     }
 
+    /// Hold the row showing `key` where it is (`AnchorDriver::hold_in_place`),
+    /// from the same row offsets the windowing pass places.
+    fn hold_leading(&self, node: &dyn std::any::Any, key: ItemKey) {
+        let Some(state) = state_of(node) else { return };
+        let index = {
+            let s = state.borrow();
+            (0..(s.callbacks.item_count)()).find(|&i| (s.callbacks.item_key)(i) == key)
+        };
+        let Some(index) = index else { return };
+        let (adj, offsets, _) = adjustment_and_offsets(&state);
+        let Some(&start) = offsets.get(index) else { return };
+        let size = (state.borrow().callbacks.item_size)(index);
+        let anchor = state
+            .borrow_mut()
+            .anchor
+            .get_or_insert_with(|| Rc::new(PassAnchor::new(VirtualizerAnchor::default())))
+            .clone();
+        anchor.hold_in_place(
+            key,
+            &OffsetsGeometry {
+                offsets: &[start],
+                sizes: &[size],
+                keys: &[key],
+                offset: adj.value() as f32,
+                viewport: adj.page_size() as f32,
+                content: adj.upper() as f32,
+            },
+        );
+    }
+
     fn scroll_offset(&self, node: &dyn std::any::Any) -> (f32, f32) {
         let Some(state) = state_of(node) else { return (0.0, 0.0) };
         let s = state.borrow();

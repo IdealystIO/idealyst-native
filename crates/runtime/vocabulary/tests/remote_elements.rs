@@ -1001,6 +1001,42 @@ mod refs {
         assert_eq!(run(true), native);
     }
 
+    /// A virtualizer's `hold_leading` (handle-call level 6) from a bundle
+    /// reaches the app's list as the same call native code makes (#2967).
+    #[test]
+    fn a_virtualizer_hold_crosses_exactly_like_the_native_one() {
+        use runtime_shared::primitives::virtualizer::{ItemSize, VirtualizerHandle};
+        use runtime_vocabulary::builders::virtualizer;
+        let run = |remote: bool| {
+            let h = Harness::new();
+            let handle: Rc<RefCell<Option<VirtualizerHandle>>> = Rc::new(RefCell::new(None));
+            let sink = handle.clone();
+            let tree = h.world.enter(|| {
+                component_scope(move || {
+                    virtualizer(|| 30, |i| i as u64, ItemSize::Known(Rc::new(|_| 20.0)), |_| {
+                        text().content("x").build()
+                    })
+                    .on_handle(move |v| *sink.borrow_mut() = Some(v))
+                    .build()
+                })
+            });
+            let tree = if remote { cross(tree) } else { tree };
+            let realized = h.mount(tree);
+            h.flush();
+            host_mock::take_handle_log();
+            let v = handle.borrow().clone().expect("ref filled");
+            v.hold_leading(7);
+            let log = host_mock::take_handle_log();
+            drop(v);
+            drop(realized);
+            h.flush();
+            log
+        };
+        let native = run(false);
+        assert_eq!(native, ["hold_leading 7 n0"]);
+        assert_eq!(run(true), native);
+    }
+
     /// A text area's caret and selection calls (handle-call level 4) and
     /// its `on_selection_change` (CODEC_VERSION 19) from a bundle do what
     /// they do natively: the same handle log, the same byte ranges back,

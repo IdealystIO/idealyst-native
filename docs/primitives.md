@@ -1026,6 +1026,27 @@ how code finds and reaches the end. Every backend with a virtualizer
 applies it. The rules
 are in `runtime_shared::primitives::virtualizer` ("`ListAnchor::End`").
 
+A row the reader expands (a collapsed tool call, a "show more") would
+grow upward in a pinned chat: the list keeps its end still, so the row
+they pressed moves away from the pointer. Call `hold_leading(key)` on
+the handle just before the change and the row's leading edge stays
+where it is instead: the rows below move down, nothing above moves.
+
+```rust
+pressable(move || {
+    if let Some(h) = list.get() { h.hold_leading(key) }
+    expanded.update(|e| !e);
+})
+```
+
+The hold lasts through every measure that follows (an estimate, the
+real size, an image loading) until the reader scrolls. While it holds,
+new messages don't pull the reader along; once a change leaves the list
+at its end again (a collapse, or growth that still fits), the list is
+pinned again. It works in a start-anchored list too, and on every
+backend with a virtualizer (rule 7 in
+`runtime_shared::primitives::virtualizer_anchor`).
+
 A reply box that floats over the list's bottom edge needs room at the end
 of the content, not a shorter list: `content_inset_end` (and
 `content_inset_start` for a header) is empty scroll range after the last

@@ -599,6 +599,17 @@ pub(crate) fn scroll_to_index(node: &GlobalRef, index: usize) {
     state.hold(key, leading);
 }
 
+/// `VirtualizerHandle::hold_leading`: hold the row showing `key` where it
+/// is (`ListAnchorState::hold_in_place`). A start-anchored list has no
+/// anchor state and needs none: `LinearLayoutManager` keeps its first
+/// laid-out row in place, so a row growing in view already pushes the rows
+/// below it down.
+pub(crate) fn hold_leading(node: &GlobalRef, key: runtime_shared::primitives::virtualizer::ItemKey) {
+    if let Some(state) = anchor(AndroidBackend::node_key_of(node)) {
+        state.hold_in_place(key);
+    }
+}
+
 /// The offset, in dp, that puts item `index`'s row of list `ptr` at its
 /// leading edge.
 fn index_offset(ptr: jlong, lanes: usize, index: usize) -> Option<f32> {

@@ -4132,6 +4132,40 @@ async fn regression_web_end_anchored_scroll_to_index_lands_on_its_row() {
     list.remove();
 }
 
+/// REGRESSION TEST (#2967).
+///
+/// In a pinned END-anchored list, a row the reader expanded grew upward: the
+/// list kept its end in place, so the row they pressed, and every row above
+/// it, moved up away from the pointer. `hold_leading` keeps the row's leading
+/// edge still: the rows below it move down. A collapse that settles the list
+/// back at its end pins it again.
+#[wasm_bindgen_test]
+async fn regression_web_end_anchored_row_held_in_place_grows_downward() {
+    use runtime_shared::primitives::virtualizer::VirtualizerOps;
+
+    install_mount();
+    let mut backend = WebBackend::new("#app");
+    let rows = (0..40).map(|k| (k, 40.0)).collect();
+    let (list, rows) = keyed_measured_list_anchored(&mut backend, rows, 40.0, Some(end_anchor())).await;
+    sleep_ms(30).await;
+    assert!(list_at_end(&list));
+    assert_eq!(keyed_row_top(&list, 37), 80.0, "row 37 sits 80 px down");
+    crate::primitives::virtualizer::WEB_VIRTUALIZER_OPS.hold_leading(&list, 37);
+    grow_keyed_row(&list, 37, 160.0);
+    sleep_ms(50).await;
+    assert_eq!(keyed_row_top(&list, 37), 80.0, "the expanded row stays under the pointer");
+    assert_eq!(keyed_row_top(&list, 36), 40.0, "the row above it did not move");
+    assert!(!list_at_end(&list), "the growth pushed the end out of view");
+
+    grow_keyed_row(&list, 37, 40.0);
+    sleep_ms(50).await;
+    assert!(list_at_end(&list), "collapsed, the list is back at its end");
+    append_rows(&mut backend, &list, &rows, [(40, 40.0)]);
+    sleep_ms(50).await;
+    assert!(list_at_end(&list), "pinned again: it follows the arrival");
+    list.remove();
+}
+
 // ---------------------------------------------------------------------------
 // End-anchored lists (`ListAnchor::End`, LumiTask #866). Each of these fails
 // against a start-anchored list: it opens at offset 0, does not follow

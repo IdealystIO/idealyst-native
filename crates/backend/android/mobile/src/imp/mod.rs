@@ -2439,6 +2439,12 @@ impl runtime_shared::primitives::virtualizer::VirtualizerOps for AndroidVirtuali
         }
     }
 
+    fn hold_leading(&self, node: &dyn std::any::Any, key: runtime_shared::primitives::virtualizer::ItemKey) {
+        if let Some(n) = node.downcast_ref::<GlobalRef>() {
+            primitives::virtualizer::hold_leading(n, key);
+        }
+    }
+
     fn scroll_offset(&self, node: &dyn std::any::Any) -> (f32, f32) {
         match node.downcast_ref::<GlobalRef>() {
             Some(n) => primitives::virtualizer::scroll_offset(n),

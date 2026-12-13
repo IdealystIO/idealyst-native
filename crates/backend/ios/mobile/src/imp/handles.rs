@@ -232,6 +232,12 @@ impl runtime_shared::primitives::virtualizer::VirtualizerOps for IosVirtualizerO
         }
     }
 
+    fn hold_leading(&self, node: &dyn Any, key: runtime_shared::primitives::virtualizer::ItemKey) {
+        if let Some(IosNode::View(cv)) = node.downcast_ref::<IosNode>() {
+            super::virtualizer::hold_leading(cv, key);
+        }
+    }
+
     fn scroll_offset(&self, node: &dyn Any) -> (f32, f32) {
         let Some(IosNode::View(cv)) = node.downcast_ref::<IosNode>() else {
             return (0.0, 0.0);

@@ -28,6 +28,14 @@
 //!    scrolls ([`AnchorDriver::hold_row`]), in place of rules 2 and 3: the
 //!    rows a jump brings in measure after it, and rule 3 would move the row
 //!    the author asked for. A start-anchored list holds it the same way.
+//! 7. **A row can be held where it is.** `VirtualizerHandle::hold_leading`
+//!    holds the row showing a key at its current leading edge, the same
+//!    way and until the reader scrolls ([`AnchorDriver::hold_in_place`]):
+//!    a row the reader expands grows downward, pushing the rows below it
+//!    down and moving nothing above it, where rule 3 would push it and
+//!    everything above it up. In an end-anchored list the hold also ends
+//!    when a change settles the list at its end (a collapse, or growth
+//!    that still fits): the list is pinned again (rule 2).
 //!
 //! Coordinates are the content's own: offset 0 is index 0's leading edge,
 //! the same space `VirtualizerHandle::scroll_offset` reports in both
@@ -297,23 +305,32 @@ pub trait AnchorGeometry {
     /// when the key is gone.
     fn row_end(&self, key: ItemKey) -> Option<f32>;
     /// The leading edge of the row showing `key`; `None` when it is gone or
-    /// not laid out. Read only while a jump's row is held
-    /// ([`AnchorDriver::hold_row`]).
+    /// not laid out. Read only while a row is held
+    /// ([`AnchorDriver::hold_row`], [`AnchorDriver::hold_in_place`]).
     fn row_start(&self, key: ItemKey) -> Option<f32> {
         self.rows().into_iter().find(|r| r.key == key).map(|r| r.start)
     }
 }
 
-/// The row an explicit jump (`scroll_to_index`) put at the leading edge,
-/// held there while the rows around it measure: `lead` is its start's
-/// distance past the viewport's leading edge (the start inset), `at` the
-/// offset the list last left the scroller at while holding it (`None` until
-/// the first settle after a jump that could not read it).
+/// A held row: the one an explicit jump (`scroll_to_index`) put at the
+/// leading edge (rule 6), or one held where it was (rule 7), kept there
+/// while the rows around it change: `lead` is its start's distance past the
+/// viewport's leading edge (the start inset after a jump; negative when the
+/// row starts above the viewport), `at` the offset the list last left the
+/// scroller at while holding it (`None` until the first settle after a jump
+/// that could not read it).
 #[derive(Clone, Copy, Debug)]
 struct Hold {
     key: ItemKey,
     lead: f32,
     at: Option<f32>,
+    /// Rule 7 in an end-anchored list: the content extent when the hold
+    /// began, then at each settle. A settle at the end with a different
+    /// extent ends the hold. Compared to the extent, so the settles between
+    /// the hold and the change it is for (the list already at its end) keep
+    /// it; updated each settle, so a collapse back to the extent the hold
+    /// began with still counts as a change.
+    release_at_end: Option<f32>,
 }
 
 /// One list's anchor state: the end anchor of an `End` list and the edge
@@ -376,13 +393,44 @@ impl AnchorDriver {
     /// own, and keeps it. A start-anchored list holds the row too: rows
     /// above it that size after the jump would otherwise move it.
     pub fn hold_row(&mut self, key: ItemKey, lead: f32, at: Option<f32>) {
-        self.hold = Some(Hold { key, lead, at });
+        self.hold = Some(Hold { key, lead, at, release_at_end: None });
+    }
+
+    /// Rule 7 (`VirtualizerHandle::hold_leading`): hold the row showing
+    /// `key` at its current leading edge through the geometry changes that
+    /// follow, until the reader scrolls: the row growing pushes the rows
+    /// below it down and moves nothing above it. Call it before the change
+    /// (an expand), with the geometry as it is now. In an end-anchored list
+    /// it replaces rules 2 and 3 while it holds, and a settle that leaves
+    /// the list at its end after the content changed ends it, so a collapse
+    /// or growth that still fits keeps a pinned reader pinned. Nothing
+    /// happens when the row is not laid out, or before the list has a
+    /// viewport.
+    pub fn hold_in_place(&mut self, key: ItemKey, g: &impl AnchorGeometry) {
+        if g.viewport() <= 0.0 {
+            return;
+        }
+        let Some(start) = g.row_start(key) else { return };
+        self.hold = Some(Hold {
+            key,
+            lead: start - g.offset(),
+            at: Some(g.offset()),
+            release_at_end: self.end.then(|| g.content()),
+        });
     }
 
     /// Whether the scroller is at the offset the list itself last left it
     /// at while holding a row: the jump, or a restore to the held row.
     fn at_own_offset(&self, g: &impl AnchorGeometry) -> bool {
         self.hold.is_some_and(|h| h.at.is_none_or(|at| (g.offset() - at).abs() < 0.5))
+    }
+
+    /// Whether a row is held (rule 6 or 7). A start-anchored backend that
+    /// keeps its own place otherwise reads this: while a row is held,
+    /// [`restore_target`](Self::restore_target)'s `None` means "already
+    /// there", not "yours to restore".
+    pub fn holds_row(&self) -> bool {
+        self.hold.is_some()
     }
 
     /// Whether this is an end-anchored list.
@@ -455,6 +503,16 @@ impl AnchorDriver {
         }
         if let Some(h) = &mut self.hold {
             h.at = Some(g.offset());
+            if let Some(content) = h.release_at_end {
+                if (g.content() - content).abs() >= 0.5
+                    && is_at_end(g.offset(), g.viewport(), g.content())
+                {
+                    // Rule 7's end: the capture above already pinned the list.
+                    self.hold = None;
+                } else {
+                    h.release_at_end = Some(g.content());
+                }
+            }
         }
         self.watch.sample(g.offset(), g.viewport(), g.content())
     }
@@ -579,6 +637,13 @@ impl PassAnchor {
     pub fn hold_row(&self, key: ItemKey, lead: f32, at: Option<f32>) {
         self.driver.borrow_mut().hold_row(key, lead, at);
         self.owed.set(true);
+    }
+
+    /// `VirtualizerHandle::hold_leading`: hold the row showing `key` where
+    /// it is ([`AnchorDriver::hold_in_place`]). `g` is the geometry of the
+    /// last pass, as it still stands.
+    pub fn hold_in_place(&self, key: ItemKey, g: &impl AnchorGeometry) {
+        self.driver.borrow_mut().hold_in_place(key, g);
     }
 
     /// One windowing pass, run once the pass knows its rows' offsets and
@@ -1117,6 +1182,171 @@ mod tests {
         let offset = g.offset.get();
         measure(&d, &g, 30..40, 18.0);
         assert_eq!(g.offset.get(), offset, "released, a start-anchored list scrolls itself no more");
+    }
+
+    /// Row `key` grows to `size` (the reader expanded it), as a measure.
+    fn grow(d: &RefCell<AnchorDriver>, g: &Fake, key: ItemKey, size: f32) {
+        measure(d, g, key..key + 1, size);
+    }
+
+    /// REGRESSION (#2967): in a pinned end-anchored list, a row the reader
+    /// expands grew upward: rule 2 kept the end in place, so the row they
+    /// pressed, and everything above it, moved up away from the pointer.
+    #[test]
+    fn regression_a_row_held_in_place_grows_downward_in_a_pinned_list() {
+        let g = Fake::new(&(0..20).map(|k| (k, 50.0)).collect::<Vec<_>>(), 200.0);
+        let d = driver(true);
+        settle(&d, &g);
+        assert!(g.at_end());
+        // Rows 16..19 are in view; 17 starts 50 down.
+        let (top17, top16) = (g.top_of(17), g.top_of(16));
+        d.borrow_mut().hold_in_place(17, &g);
+        grow(&d, &g, 17, 170.0);
+        assert_eq!(g.top_of(17), top17, "the expanded row did not move");
+        assert_eq!(g.top_of(16), top16, "nor did the row above it");
+        assert_eq!(g.top_of(18), top17 + 170.0, "the row below moved down");
+        assert!(!g.at_end(), "the growth pushed the end out of view");
+        assert!(!d.borrow().is_pinned());
+
+        // Without the hold, the same growth moves the row up (rule 2).
+        let g = Fake::new(&(0..20).map(|k| (k, 50.0)).collect::<Vec<_>>(), 200.0);
+        let d = driver(true);
+        settle(&d, &g);
+        let top17 = g.top_of(17);
+        grow(&d, &g, 17, 170.0);
+        assert_eq!(g.top_of(17), top17 - 120.0);
+    }
+
+    #[test]
+    fn a_row_held_in_place_grows_downward_for_a_scrolled_up_reader() {
+        let g = Fake::new(&(0..20).map(|k| (k, 50.0)).collect::<Vec<_>>(), 200.0);
+        let d = driver(true);
+        settle(&d, &g);
+        g.offset.set(300.0);
+        scrolled(&d, &g);
+        // 300..500: rows 6..9, row 7 at 50.
+        d.borrow_mut().hold_in_place(7, &g);
+        grow(&d, &g, 7, 140.0);
+        assert_eq!(g.top_of(7), 50.0, "rule 3 would have moved it up 90");
+        assert_eq!(g.offset.get(), 300.0);
+    }
+
+    /// An expand measures more than once (an estimate, the real size, an
+    /// image arriving): the hold lasts through all of them, and through
+    /// items arriving, until the reader scrolls.
+    #[test]
+    fn a_row_held_in_place_holds_until_the_reader_scrolls() {
+        let g = Fake::new(&(0..20).map(|k| (k, 50.0)).collect::<Vec<_>>(), 200.0);
+        let d = driver(true);
+        settle(&d, &g);
+        let top = g.top_of(17);
+        d.borrow_mut().hold_in_place(17, &g);
+        // A settle before the change (a layout pass, the list already at
+        // its end) keeps the hold.
+        settle(&d, &g);
+        for size in [120.0, 260.0, 300.0] {
+            grow(&d, &g, 17, size);
+            assert_eq!(g.top_of(17), top);
+        }
+        d.borrow_mut().before_change(&g);
+        g.rows.borrow_mut().push((20, 50.0));
+        settle(&d, &g);
+        assert_eq!(g.top_of(17), top, "an arrival does not pull the reader along");
+
+        g.offset.set(g.offset.get() + 40.0);
+        scrolled(&d, &g);
+        // Released: rule 3 again. The last row in view (17, 50..350 of a
+        // 200 viewport) keeps its trailing edge as 17 grows further.
+        let before = g.offset.get() + 200.0 - g.row_end(17).unwrap();
+        grow(&d, &g, 17, 340.0);
+        assert_eq!(g.offset.get() + 200.0 - g.row_end(17).unwrap(), before);
+    }
+
+    /// A collapse at the end settles the list at its end: the hold ends and
+    /// the list is pinned again, so it follows what arrives next.
+    #[test]
+    fn a_row_held_in_place_that_collapses_at_the_end_re_pins_the_list() {
+        let g = Fake::new(&(0..20).map(|k| (k, 50.0)).collect::<Vec<_>>(), 200.0);
+        let d = driver(true);
+        g.rows.borrow_mut()[18].1 = 200.0;
+        settle(&d, &g);
+        assert!(g.at_end());
+        d.borrow_mut().hold_in_place(18, &g);
+        grow(&d, &g, 18, 50.0);
+        assert!(g.at_end());
+        assert!(d.borrow().is_pinned(), "pinned again");
+        d.borrow_mut().before_change(&g);
+        g.rows.borrow_mut().push((20, 80.0));
+        settle(&d, &g);
+        assert!(g.at_end(), "follows the arrival");
+    }
+
+    /// Expanded, then collapsed back: the content returns to the extent the
+    /// hold began with, and the list settles at its end, pinned again.
+    #[test]
+    fn a_row_held_in_place_expanded_then_collapsed_re_pins_the_list() {
+        let g = Fake::new(&(0..20).map(|k| (k, 50.0)).collect::<Vec<_>>(), 200.0);
+        let d = driver(true);
+        settle(&d, &g);
+        let top = g.top_of(17);
+        d.borrow_mut().hold_in_place(17, &g);
+        grow(&d, &g, 17, 200.0);
+        assert!(!g.at_end());
+        grow(&d, &g, 17, 50.0);
+        assert!(g.at_end());
+        assert_eq!(g.top_of(17), top);
+        assert!(d.borrow().is_pinned(), "pinned again");
+    }
+
+    #[test]
+    fn a_row_held_in_place_in_a_start_anchored_list_holds_through_rows_above_sizing() {
+        let g = Fake::new(&(0..40).map(|k| (k, 50.0)).collect::<Vec<_>>(), 200.0);
+        let d = driver(false);
+        settle(&d, &g);
+        g.offset.set(500.0);
+        scrolled(&d, &g);
+        let top = g.top_of(11);
+        d.borrow_mut().hold_in_place(11, &g);
+        measure(&d, &g, 5..10, 20.0);
+        grow(&d, &g, 11, 150.0);
+        assert_eq!(g.top_of(11), top);
+        assert_eq!(g.top_of(12), top + 150.0);
+        assert!(d.borrow().holds_row());
+        g.offset.set(g.offset.get() + 10.0);
+        scrolled(&d, &g);
+        assert!(!d.borrow().holds_row(), "released by the reader's scroll");
+    }
+
+    #[test]
+    fn holding_a_row_that_is_not_laid_out_does_nothing() {
+        let g = Fake::new(&(0..20).map(|k| (k, 50.0)).collect::<Vec<_>>(), 200.0);
+        let d = driver(true);
+        settle(&d, &g);
+        d.borrow_mut().hold_in_place(999, &g);
+        assert!(d.borrow().is_pinned());
+        // And nothing before the list has a viewport.
+        let unlaid = Fake::new(&[(1, 50.0)], 0.0);
+        let d = driver(true);
+        d.borrow_mut().hold_in_place(1, &unlaid);
+        assert!(d.borrow().is_pinned());
+    }
+
+    #[test]
+    fn pass_anchor_holds_a_row_in_place() {
+        let p = Pass::new(20, 200.0);
+        p.run();
+        assert_eq!(p.offset.get(), 800.0);
+        let sizes: Vec<f32> = p.sizes.borrow().iter().map(|r| r.1).collect();
+        let keys: Vec<ItemKey> = p.sizes.borrow().iter().map(|r| r.0).collect();
+        let offsets: Vec<f32> = (0..20).map(|i| i as f32 * 50.0).collect();
+        p.anchor.hold_in_place(
+            17,
+            &OffsetsGeometry { offsets: &offsets, sizes: &sizes, keys: &keys, offset: 800.0, viewport: 200.0, content: 1000.0 },
+        );
+        p.sizes.borrow_mut()[17].1 = 170.0;
+        p.run();
+        assert_eq!(p.offset.get(), 800.0, "row 17 (850) stayed 50 down");
+        assert_eq!(*p.at_end.borrow(), vec![true, false]);
     }
 
     #[test]

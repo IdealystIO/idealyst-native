@@ -699,6 +699,46 @@ fn virtualizer_end_mode_opens_at_the_end_and_stays_pinned() {
     assert_eq!(l.offset(), 105.0 * ROW - VIEWPORT, "pinned: follows new rows");
 }
 
+/// REGRESSION (#2967): in a pinned `End` list, a row the reader expands
+/// grew upward (the list kept its end still), moving the row away from the
+/// pointer. `hold_leading` keeps its leading edge where it was: the rows
+/// below move down. Collapsed again, the list is back at its end and
+/// pinned: it follows a new row.
+#[test]
+fn regression_gpu_end_mode_row_held_in_place_grows_downward() {
+    let l = list(Spec { count: 30, measured: true, anchor: ListAnchor::End, ..Default::default() });
+    l.frame();
+    let content = l.scroller().borrow().children[0].clone();
+    let top = |i| {
+        let base = l.backend.borrow().layout_frame(&content).y;
+        base + row_frame(&l.backend, &content, i).y - l.offset()
+    };
+    assert!(l.handle().is_at_end());
+    let (top27, top26) = (top(27), top(26));
+    l.handle().hold_leading(27);
+    l.heights.update(|h| {
+        let mut h = h.clone();
+        h[27] = ROW + 100.0;
+        h
+    });
+    l.frame();
+    assert_eq!(top(27), top27, "the expanded row stays under the pointer");
+    assert_eq!(top(26), top26, "the row above it did not move");
+    assert_eq!(top(28), top27 + ROW + 100.0, "the row below moved down");
+    assert!(!l.handle().is_at_end());
+
+    l.heights.update(|h| {
+        let mut h = h.clone();
+        h[27] = ROW;
+        h
+    });
+    l.frame();
+    assert!(l.handle().is_at_end(), "collapsed, back at the end");
+    l.count.set(31);
+    l.frame();
+    assert_eq!(l.offset(), 31.0 * ROW - VIEWPORT, "pinned again: follows the new row");
+}
+
 /// Scrolled away from the end, new rows below do not move the reader.
 #[test]
 fn virtualizer_end_mode_unpinned_holds_the_reader() {

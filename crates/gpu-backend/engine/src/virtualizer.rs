@@ -317,6 +317,11 @@ impl AnchorGeometry for Geometry<'_> {
         let i = *self.s.index_of.get(&key)?;
         Some(self.s.row_start(i) + self.s.sizes[i])
     }
+    /// From the model, as `row_end`: a held row may be outside the window.
+    fn row_start(&self, key: ItemKey) -> Option<f32> {
+        let i = *self.s.index_of.get(&key)?;
+        Some(self.s.row_start(i))
+    }
 }
 
 fn state_of(node: &WgpuNode) -> Option<Rc<RefCell<VirtState>>> {
@@ -606,6 +611,9 @@ fn restore(state: &Rc<RefCell<VirtState>>, scroller: &WgpuNode, start: Option<St
             let offset = main_offset(scroller, s.horizontal);
             let target = match s.driver.as_ref() {
                 Some(d) if d.is_end() => d.restore_target(&Geometry { s: &s, offset }),
+                // A start list holding a row (`hold_leading`) restores to
+                // it, and keeps no first row of its own meanwhile.
+                Some(d) if d.holds_row() => d.restore_target(&Geometry { s: &s, offset }),
                 _ => start.and_then(|a| s.start_restore(a)),
             };
             (s.horizontal, target.filter(|t| (t - offset).abs() >= 0.5))
@@ -934,6 +942,21 @@ fn request(node: &dyn std::any::Any, p: Pending) {
 impl runtime_shared::primitives::virtualizer::VirtualizerOps for WgpuVirtualizerOps {
     fn scroll_to_index(&self, node: &dyn std::any::Any, index: usize) {
         request(node, Pending::Index(index));
+    }
+
+    /// Hold the row showing `key` where it is (`AnchorDriver::hold_in_place`),
+    /// from the model as the last layout left it. A list with no anchor
+    /// configured gets a driver now: holding the row is its only job there.
+    fn hold_leading(&self, node: &dyn std::any::Any, key: ItemKey) {
+        let Some((scroller, state)) = handle_parts(node) else { return };
+        let mut s = state.borrow_mut();
+        if !s.laid_out {
+            return;
+        }
+        let offset = main_offset(&scroller, s.horizontal);
+        let mut d = s.driver.take().unwrap_or_else(|| AnchorDriver::new(VirtualizerAnchor::default()));
+        d.hold_in_place(key, &Geometry { s: &s, offset });
+        s.driver = Some(d);
     }
 
     fn scroll_offset(&self, node: &dyn std::any::Any) -> (f32, f32) {

@@ -517,6 +517,14 @@ impl runtime_shared::primitives::virtualizer::VirtualizerOps for WebVirtualizerO
             .map(|f| f.call1(&instance, &JsValue::from_f64(index as f64)));
     }
 
+    /// Through the shim (`holdLeading`). Keys cross as f64, as the shim's
+    /// `itemKey` callback hands them over, so they compare equal there.
+    fn hold_leading(&self, node: &dyn std::any::Any, key: runtime_shared::primitives::virtualizer::ItemKey) {
+        if let Some(el) = node.downcast_ref::<web_glue::dom::HtmlElement>() {
+            call_instance(el, "holdLeading", &[JsValue::from_f64(key as f64)]);
+        }
+    }
+
     /// Through the shim, which leaves out the slack a fling's corrections
     /// hold in the spacer's margin (the shim's "Corrections while the
     /// reader is scrolling"). A released list has no slack: plain element

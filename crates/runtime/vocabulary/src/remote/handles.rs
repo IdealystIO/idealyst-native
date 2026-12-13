@@ -43,9 +43,10 @@ use runtime_shared::Easing;
 /// - `3` — `KeepColMounted`.
 /// - `4` — `TextValue`, `SelectionUtf16`, `SetSelectionUtf16`, `CaretRect`.
 /// - `5` — `ScrollToEnd`, `IsAtEnd`.
+/// - `6` — `HoldLeading`.
 ///
 /// Bump it when appending a call, and gate the new call on the new level.
-pub const HANDLE_CALL_LEVEL: u32 = 5;
+pub const HANDLE_CALL_LEVEL: u32 = 6;
 
 /// One handle method, as it crosses. Each reply is postcard-encoded: the
 /// method's return value, `()` when it has none.
@@ -109,6 +110,8 @@ pub enum HandleCall {
     ScrollToEnd,
     /// `VirtualizerHandle::is_at_end` → `bool`.
     IsAtEnd,
+    /// `VirtualizerHandle::hold_leading`.
+    HoldLeading(u64),
 }
 
 /// A `NavCommand` as it crosses. Typed params never do: the receiving
@@ -396,6 +399,11 @@ mod bundle_side {
                 return true;
             }
             call(node, HandleCall::IsAtEnd).unwrap_or(true)
+        }
+        fn hold_leading(&self, node: &dyn Any, key: u64) {
+            if app_answers(6) {
+                send(node, HandleCall::HoldLeading(key))
+            }
         }
     }
 
@@ -859,6 +867,7 @@ mod host_side {
             (H::Virtualizer(h), C::ScrollOffset) => to_bytes(&h.scroll_offset()),
             (H::Virtualizer(h), C::ScrollToEnd) => unit(h.scroll_to_end()),
             (H::Virtualizer(h), C::IsAtEnd) => to_bytes(&h.is_at_end()),
+            (H::Virtualizer(h), C::HoldLeading(key)) => unit(h.hold_leading(key)),
             (H::VirtualGrid(h), C::ScrollOffset) => to_bytes(&h.scroll_offset()),
             (H::Nav(nav), C::Nav(cmd)) => unit(nav.dispatch(nav_command(cmd))),
             (H::Call(f), C::Invoke(args)) => f(&args)?,

@@ -114,6 +114,12 @@
 //!    scroll range.
 //! 5. Scrolling away unpins; scrolling back to the end pins again.
 //!
+//! `VirtualizerHandle::hold_leading(key)` sets these aside for one row:
+//! called just before a row grows (the reader expanded it), it keeps that
+//! row's leading edge still until the reader scrolls, so the rows below it
+//! move down and nothing above moves. A change that leaves the list at its
+//! end ends the hold and pins the list again. It works in either mode.
+//!
 //! Coordinates stay start-relative in both modes (`scroll_offset`,
 //! `on_scroll`, `scroll_to`, `scroll_to_index`). The end is reached through
 //! `VirtualizerHandle::scroll_to_end` / `is_at_end` and the `on_at_end` and
@@ -366,6 +372,24 @@ impl VirtualizerHandle {
         self.ops.scroll_to_index(&*self.node, index);
     }
 
+    /// Keep the leading edge of the row showing `key` where it is now
+    /// while the list's geometry changes (the row growing, rows measuring,
+    /// items arriving), until the reader scrolls: rows below it move,
+    /// nothing above it does. Call it just before the change, e.g. in a
+    /// row's press handler before flipping its expanded signal, so an
+    /// expanded row grows downward from under the pointer.
+    ///
+    /// Works in either `ListAnchor` mode. In an end-anchored list it
+    /// replaces "pinned stays pinned" and "the last row in view stays put"
+    /// while it holds, so items arriving at the end do not pull a held
+    /// reader along; once a change leaves the list at its end (a collapse,
+    /// or growth that still fits), the hold ends and the list is pinned
+    /// again (`virtualizer_anchor::AnchorDriver::hold_in_place`). Nothing
+    /// happens when the row is not laid out.
+    pub fn hold_leading(&self, key: ItemKey) {
+        self.ops.hold_leading(&*self.node, key);
+    }
+
     /// Current scroll offset `(x, y)` of the virtualizer's own
     /// scroller, in the same units the `on_scroll` callback reports.
     /// The off-axis component is always `0.0` — a virtualizer scrolls
@@ -411,6 +435,9 @@ impl VirtualizerHandle {
 pub trait VirtualizerOps {
     #[allow(unused_variables)]
     fn scroll_to_index(&self, node: &dyn Any, index: usize) {}
+
+    #[allow(unused_variables)]
+    fn hold_leading(&self, node: &dyn Any, key: ItemKey) {}
 
     #[allow(unused_variables)]
     fn scroll_offset(&self, node: &dyn Any) -> (f32, f32) {

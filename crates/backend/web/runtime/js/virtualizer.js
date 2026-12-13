@@ -54,6 +54,10 @@
 // the jump brings in measure next, and keeping the last row in view still
 // through that would move the row the author asked for. A scroll event at
 // the offset the list itself left the held row at is the list's own.
+// `holdLeading(key)` holds a row the same way where it already is (rule 7,
+// `AnchorDriver::hold_in_place`): an expanded row grows downward. In an
+// end-anchored list that hold also ends when a change settles the list at
+// its end with a new content extent (`_releaseHoldAtEnd`), re-pinning it.
 //
 // # Corrections while the reader is scrolling: the slack
 //
@@ -214,9 +218,11 @@
             this._gesture = false;
             this._idleTimer = null;
             // `AnchorDriver::hold_row`: the row a `scrollToIndex` put at the
-            // leading edge, `{ key, offset, at }` (its start's distance from
-            // the viewport's leading edge, and the scroll offset the list
-            // last left it at), held there until the reader scrolls.
+            // leading edge, `{ key, offset, at, content }` (its start's
+            // distance from the viewport's leading edge, the scroll offset
+            // the list last left it at, and for `holdLeading` in an
+            // end-anchored list the content extent at the last settle, else
+            // null), held there until the reader scrolls.
             this._hold = null;
 
             // Store the scroll handler as a named property so
@@ -614,7 +620,41 @@
             this.lastEnd = -1;
             this.update();
             if (this.endMode) this._endAnchor = this._captureEndAnchor();
+            this._releaseHoldAtEnd();
             this._sampleEdges();
+        }
+
+        /** `VirtualizerHandle::hold_leading` (`AnchorDriver::hold_in_place`):
+         *  hold the row showing `key` where it is now, until the reader
+         *  scrolls. Nothing when the key is unknown or the list has no
+         *  viewport yet. */
+        holdLeading(key) {
+            if (this._released) return;
+            const idx = this.keyToIdx.get(key);
+            if (idx === undefined || this._viewportMain() <= 0) return;
+            const row = (idx / (this.lanes || 1)) | 0;
+            const at = this._scrollMain();
+            this._hold = {
+                key,
+                offset: (this.prefixRow[row] || 0) + this._lead() - at,
+                at,
+                content: this.endMode ? this._contentMain() : null,
+            };
+        }
+
+        /** Rule 7's end, after a settle: a `holdLeading` hold in an
+         *  end-anchored list ends when the content extent changed since the
+         *  last settle and the list sits at its end; the capture before
+         *  this already pinned it. */
+        _releaseHoldAtEnd() {
+            const h = this._hold;
+            if (!h || h.content === null) return;
+            const content = this._contentMain();
+            if (Math.abs(content - h.content) >= 0.5 && this._isAtEnd()) {
+                this._hold = null;
+            } else {
+                h.content = content;
+            }
         }
 
         // ----- End anchoring (see "End anchoring" above) -----------------
@@ -836,6 +876,7 @@
                 this.lastEnd = -1;
                 this.update();
                 if (this.endMode) this._endAnchor = this._captureEndAnchor();
+                this._releaseHoldAtEnd();
                 this._sampleEdges();
             });
         }
@@ -1119,7 +1160,7 @@
             // row in view still (`AnchorDriver::hold_row`).
             if (idx < this.cb.itemCount()) {
                 const at = this._scrollMain();
-                this._hold = { key: this.cb.itemKey(idx), offset: main + this._lead() - at, at };
+                this._hold = { key: this.cb.itemKey(idx), offset: main + this._lead() - at, at, content: null };
             }
             queueMicrotask(() => {
                 if (this._released) return;

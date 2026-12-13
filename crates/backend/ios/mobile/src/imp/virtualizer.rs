@@ -462,6 +462,21 @@ pub(crate) fn scroll_to_index(cv: &UIView, index: usize) {
     driver.borrow_mut().hold_row(key, lead, Some(g.offset()));
 }
 
+/// `VirtualizerHandle::hold_leading`: hold the row showing `key` where it
+/// is now ([`AnchorDriver::hold_in_place`]), read from the flow layout's
+/// attributes as they stand before the change the hold is for.
+pub(crate) fn hold_leading(cv: &UIView, key: ItemKey) {
+    let Some(ds) = data_source_of(cv) else { return };
+    let g = ds.geometry(cv);
+    // A list with no anchor configured gets a driver now, as for a jump.
+    let driver = ds.anchor_driver().unwrap_or_else(|| {
+        let driver = Rc::new(RefCell::new(AnchorDriver::new(VirtualizerAnchor::default())));
+        *ds.ivars().anchor.borrow_mut() = Some(driver.clone());
+        driver
+    });
+    driver.borrow_mut().hold_in_place(key, &g);
+}
+
 /// `scroll_to_index`'s corrections: each lays out the rows the last one
 /// brought in, so the second usually holds; the bound keeps rows that keep
 /// changing size from spinning it.

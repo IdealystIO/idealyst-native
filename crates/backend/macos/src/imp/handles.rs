@@ -259,6 +259,12 @@ impl runtime_shared::primitives::virtualizer::VirtualizerOps for MacosVirtualize
         }
     }
 
+    fn hold_leading(&self, node: &dyn Any, key: runtime_shared::primitives::virtualizer::ItemKey) {
+        if let Some(MacosNode::View(scroll)) = node.downcast_ref::<MacosNode>() {
+            super::virtualizer::hold_leading(scroll, key);
+        }
+    }
+
     fn scroll_offset(&self, node: &dyn Any) -> (f32, f32) {
         let Some(MacosNode::View(scroll)) = node.downcast_ref::<MacosNode>() else {
             return (0.0, 0.0);

@@ -258,6 +258,44 @@ impl runtime_shared::primitives::virtualizer::VirtualizerOps for Win32Virtualize
         }
     }
 
+    /// Hold the row showing `key` where it is (`AnchorDriver::hold_in_place`),
+    /// from the row offsets of the last resync.
+    fn hold_leading(&self, node: &dyn Any, key: runtime_shared::primitives::virtualizer::ItemKey) {
+        if let Some(state) = node.downcast_ref::<HandleState>() {
+            state.with_backend_mut(|b, n| {
+                let (sx, sy) = b.node_scroll(n);
+                let Some(st) = b.virtualizers.get_mut(&n.id) else { return };
+                let Some(index) = (0..st.offsets.len()).find(|&i| (st.callbacks.item_key)(i) == key) else {
+                    return;
+                };
+                let (start, size) = (st.offsets[index], st.sizes[index]);
+                let viewport = if st.horizontal { st.viewport.0 } else { st.viewport.1 };
+                let end = st.offsets.last().zip(st.sizes.last()).map_or(0.0, |(o, s)| o + s);
+                let content = (end + st.inset.end).max(viewport);
+                let offset = if st.horizontal { sx } else { sy };
+                let anchor = st
+                    .anchor
+                    .get_or_insert_with(|| {
+                        std::rc::Rc::new(runtime_shared::primitives::virtualizer_anchor::PassAnchor::new(
+                            Default::default(),
+                        ))
+                    })
+                    .clone();
+                anchor.hold_in_place(
+                    key,
+                    &runtime_shared::primitives::virtualizer_anchor::OffsetsGeometry {
+                        offsets: &[start],
+                        sizes: &[size],
+                        keys: &[key],
+                        offset,
+                        viewport,
+                        content,
+                    },
+                );
+            });
+        }
+    }
+
     fn scroll_offset(&self, node: &dyn Any) -> (f32, f32) {
         let Some(state) = node.downcast_ref::<HandleState>() else { return (0.0, 0.0) };
         let Some(b) = state.backend.upgrade() else { return (0.0, 0.0) };

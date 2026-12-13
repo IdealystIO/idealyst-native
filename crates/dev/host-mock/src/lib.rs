@@ -761,6 +761,9 @@ impl primitives::virtualizer::VirtualizerOps for RecordingHandleOps {
     fn scroll_to_end(&self, node: &dyn Any) {
         handle_rec(node, "scroll_to_end".into())
     }
+    fn hold_leading(&self, node: &dyn Any, key: u64) {
+        handle_rec(node, format!("hold_leading {key}"))
+    }
     fn is_at_end(&self, node: &dyn Any) -> bool {
         handle_rec(node, "is_at_end".into());
         true

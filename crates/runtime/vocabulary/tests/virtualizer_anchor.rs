@@ -167,3 +167,31 @@ fn the_handle_scrolls_to_the_end_and_reads_at_end() {
     assert!(log.iter().any(|l| l.contains("scroll_to_end")), "{log:?}");
     assert!(log.iter().any(|l| l.contains("is_at_end")), "{log:?}");
 }
+
+/// `hold_leading` reaches the backend's handle ops with its key (#2967).
+#[test]
+fn the_handle_holds_a_row_in_place() {
+    let h = harness();
+    let handle: Rc<RefCell<Option<runtime_vocabulary::glue::primitives::flat_list::VirtualizerHandle>>> =
+        Rc::new(RefCell::new(None));
+    let slot = handle.clone();
+    let tree: Element = h.world.enter(|| {
+        let items = signal(vec![1u32, 2]);
+        runtime_vocabulary::glue::flat_list::<_, _, (), _>(
+            items,
+            |_i, n: &u32| *n as u64,
+            runtime_vocabulary::glue::fixed_size(20.0),
+            |_i, n: &u32| text(format!("{n}")).into(),
+        )
+        .anchor(ListAnchor::End)
+        .on_handle(move |hd| *slot.borrow_mut() = Some(hd))
+        .into_element()
+    });
+    let _realized = h.mount(tree);
+    h.flush();
+    let hd = handle.borrow().clone().expect("handle filled");
+    let _ = host_mock::take_handle_log();
+    hd.hold_leading(2);
+    let log = host_mock::take_handle_log();
+    assert!(log.iter().any(|l| l.contains("hold_leading 2")), "{log:?}");
+}
