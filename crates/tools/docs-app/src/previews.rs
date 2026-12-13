@@ -158,7 +158,8 @@ pub fn short_type(declared: &str) -> String {
 /// Whether a field is shown in the panel. A required callback or anchor
 /// is always set (the component's default), so it has nothing to edit.
 fn has_row(field: &FieldSpec) -> bool {
-    !matches!(field.control, Control::Handler | Control::Anchor)
+    // A children slot its example fixes is shown as written, not edited.
+    !matches!(field.control, Control::Handler | Control::Anchor) && !field.fixed_children()
 }
 
 /// The `ui!` call the current values make. Props still at the

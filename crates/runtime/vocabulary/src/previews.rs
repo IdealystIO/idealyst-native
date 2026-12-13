@@ -976,6 +976,33 @@ impl<P: 'static> PreviewField<P> {
     }
 }
 
+impl<P: 'static> PreviewField<P> {
+    /// A children slot its `#[prop(example)]` fixes: the docs preview
+    /// renders the example and shows it as written, so the slot has no
+    /// editor (a value set on it is ignored), but a design model still
+    /// fills it with its own children ([`Fill::Region`]). Its control is
+    /// [`Control::Element`], which tells it apart from an editable
+    /// children slot ([`FieldSpec::fixed_children`]).
+    pub fn fixed_children(name: &'static str, field: fn(&mut P) -> &mut Vec<Element>) -> Self {
+        PreviewField {
+            name,
+            type_name: "Vec<Element>",
+            control: Control::Element { lazy: false },
+            children: true,
+            get: Box::new(|_| ControlValue::Text(String::new())),
+            set: Box::new(|_, _| {}),
+            fill: Box::new(move |p, fill| {
+                if let Fill::Region(build) = fill {
+                    *field(p) = vec![build()];
+                }
+            }),
+            new_state: |_| None,
+            code: Box::new(|_| None),
+            imports: |_| Vec::new(),
+        }
+    }
+}
+
 /// A `#[prop(example = …)]` as written: the field it sets and its source.
 /// For a field with no control, this is how the Usage snippet spells the
 /// value the preview shows (see [`Preview::fixed`]).
@@ -1112,6 +1139,14 @@ pub struct FieldSpec {
     pub children: bool,
 }
 
+impl FieldSpec {
+    /// A children slot fixed by its example: filled by a design model,
+    /// never edited ([`PreviewField::fixed_children`]).
+    pub fn fixed_children(&self) -> bool {
+        self.children && matches!(self.control, Control::Element { .. })
+    }
+}
+
 /// A component's preview: its controls, and a renderer that builds the
 /// component from one value per control.
 #[derive(Clone)]
@@ -1149,7 +1184,7 @@ impl Preview {
         drop((base, defaults));
         let fixed = P::preview_examples()
             .iter()
-            .filter(|e| !specs.iter().any(|f| f.name == e.name))
+            .filter(|e| !specs.iter().any(|f| f.name == e.name && !f.fixed_children()))
             .copied()
             .collect();
         let render_fields = fields.clone();

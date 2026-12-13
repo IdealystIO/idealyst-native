@@ -662,7 +662,8 @@ fn Trail(
 fn examples_without_a_control_are_fixed_as_written() {
     let preview = preview_of!(Trail);
     let names: Vec<_> = preview.fields.iter().map(|f| f.name).collect();
-    assert_eq!(names, ["current"], "items has no control; the children example fixes the slot");
+    assert_eq!(names, ["current", "children"], "items has no control; the children example fixes the slot");
+    assert!(preview.fields[1].fixed_children(), "a fill-only slot, not an editor");
     let fixed: Vec<_> = preview.fixed.iter().map(|e| (e.name, e.code, e.children)).collect();
     assert_eq!(
         fixed,
@@ -674,6 +675,30 @@ fn examples_without_a_control_are_fixed_as_written() {
     take();
     let _ = preview.render(&preview.initial_values());
     assert_eq!(take(), ["items=2 current=Docs children=1"], "the ui! block is one (fragment) child");
+}
+
+/// Regression: a children slot fixed by its example had no preview field,
+/// so a design model couldn't put its own children in a container whose
+/// docs show an example (idea-ui's `Stack`, `Card`). Setting a value keeps
+/// the example; a region fills it.
+#[test]
+fn regression_a_children_example_still_takes_a_models_children() {
+    let preview = preview_of!(Trail);
+    let at = preview.fields.iter().position(|f| f.name == "children").expect("the slot is a field");
+    let mut values = preview.initial_values();
+    values[at] = ControlValue::Text("ignored".into());
+    take();
+    let _ = preview.render(&values);
+    assert_eq!(take(), ["items=2 current=Docs children=1"], "a value leaves the example in place");
+    let built = Rc::new(std::cell::Cell::new(false));
+    let mark = built.clone();
+    let fill = Fill::Region(Rc::new(move || {
+        mark.set(true);
+        ui! { text { "Model" } }
+    }));
+    let _ = preview.render_filled(&preview.initial_values(), &[(at, fill)]);
+    assert!(built.get(), "the model's children are what the slot holds");
+    take();
 }
 
 /// Regression: an `f32` reached the number field widened to `f64`, so a

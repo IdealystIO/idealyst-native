@@ -44,9 +44,15 @@ pub(crate) fn props_impl(props: &Ident, generic: bool, fields: &[FieldIn<'_>]) -
         let name_str = name.to_string();
         let ty = f.ty;
         if is_element_vec(ty) {
-            // A children example is shown as written, not as editable text.
+            // A children example is shown as written, not as editable
+            // text; the slot is still there for a design model to fill.
             if f.example.is_some() {
-                return quote!();
+                return quote! {
+                    fields.push(::runtime_core::previews::PreviewField::fixed_children(
+                        #name_str,
+                        |p: &mut Self| &mut p.#name,
+                    ));
+                };
             }
             return quote! {
                 fields.push(::runtime_core::previews::PreviewField::children(
@@ -360,6 +366,7 @@ mod tests {
         let text = tokens.to_string();
         let out = squash(tokens);
         assert!(!out.contains("PreviewField::children("), "an example fixes the children slot: {out}");
+        assert!(out.contains("PreviewField::fixed_children(\"children\""), "which a design model still fills: {out}");
         assert!(
             out.contains("props.children=::runtime_core::previews::IntoPreviewChildren::into_preview_children(ui!{Badge(label=\"One\")});"),
             "{out}"
