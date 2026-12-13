@@ -78,7 +78,7 @@ use std::rc::Rc;
 
 use runtime_core::{
     component, component_styles, derived, memo, pressable, recipe, ui, Color, Cursor, Element, FlexDirection,
-    FontWeight, IdealystSchema, IntoElement, JustifyContent, AlignItems, Length, Memo, Reactive,
+    FontScale, FontWeight, IdealystSchema, IntoElement, JustifyContent, AlignItems, Length, Memo, Reactive,
 };
 
 use crate::components::field::Adornment;
@@ -259,10 +259,13 @@ component_styles! {
         /// web's cascade would inherit them from the segment, native text
         /// never does — so a selected segment's text, a light/dark swap and
         /// the control size all reach the label on every backend from here.
+        /// It grows at most 1.5× with the OS text size, as UIKit caps its own
+        /// segmented control: the segments share one row.
         slot label {
             base(t) {
                 color: t.color.text_muted(),
                 font_weight: FontWeight::Medium,
+                font_scale: FontScale::Max(1.5),
             }
             variant size {
                 sm(t) { font_size: t.typography.body_sm_size() }

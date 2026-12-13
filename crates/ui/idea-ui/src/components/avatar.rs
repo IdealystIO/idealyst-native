@@ -26,7 +26,7 @@
 //! inherits no color from the disc).
 
 use runtime_core::{
-    component, component_styles, image_from, ui, AlignItems, Element, FontWeight, IdealystSchema,
+    component, component_styles, image_from, ui, AlignItems, Element, FontScale, FontWeight, IdealystSchema,
     ImageSource, IntoElement, JustifyContent, Length, ObjectFit, Overflow, Reactive, SlotRestyle, TextAlign,
     TextTransform,
 };
@@ -70,10 +70,13 @@ component_styles! {
 
         /// The initials, in the fill's foreground. The line height is the
         /// diameter, so the text centers in the disc on every backend
-        /// without relying on flex centering of a text node.
+        /// without relying on flex centering of a text node. Sized to the
+        /// disc like an image, so the OS text size leaves them alone
+        /// (`FontScale::Fixed`): grown, they would overflow the circle.
         slot initials {
             extend(initials_foregrounds)
             base(_t) {
+                font_scale: FontScale::Fixed,
                 font_weight: FontWeight::SemiBold,
                 text_align: TextAlign::Center,
                 letter_spacing: 0.5,

@@ -17,12 +17,18 @@
 //! comments below rely on ("sorts before").
 
 use runtime_core::{
-    component_styles, AlignItems, Color, Cursor, FlexDirection, FontWeight, JustifyContent, Length,
+    component_styles, AlignItems, Color, Cursor, FlexDirection, FontScale, FontWeight, JustifyContent, Length,
     Overflow, PointerEvents, Position, TextAlign, TextTransform,
 };
 
 use super::cards::CARD_ROW_MIN_HEIGHT_PX;
 use crate::theme::IdeaThemeRef;
+
+/// How far a table's cell, header and band text grows with the OS text
+/// size. A virtualized table's rows are one fixed height, taken at mount
+/// from the scaled body line (`virtual_table::one_line_height`), so the text
+/// must not outgrow it by much more than a row's padding.
+pub(crate) const CELL_TEXT_SCALE_MAX: f32 = 1.5;
 
 component_styles! {
     /// The styled sections of [`Table`].
@@ -801,6 +807,7 @@ component_styles! {
         slot head_text {
             base(t) {
                 font_size: 11.0,
+                font_scale: FontScale::Max(CELL_TEXT_SCALE_MAX),
                 font_weight: FontWeight::SemiBold,
                 letter_spacing: 0.8,
                 text_transform: TextTransform::Uppercase,
@@ -832,6 +839,7 @@ component_styles! {
             base(t) {
                 font_size: 14.0,
                 line_height: 20.0,
+                font_scale: FontScale::Max(CELL_TEXT_SCALE_MAX),
                 color: t.color.text(),
                 text_align: TextAlign::Left,
             }
@@ -1060,6 +1068,7 @@ component_styles! {
         slot band_title {
             base(t) {
                 font_size: 14.0,
+                font_scale: FontScale::Max(CELL_TEXT_SCALE_MAX),
                 font_weight: FontWeight::SemiBold,
                 color: t.color.text(),
                 max_lines: 1u32,

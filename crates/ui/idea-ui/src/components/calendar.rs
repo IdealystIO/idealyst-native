@@ -33,7 +33,7 @@ use std::rc::Rc;
 
 use runtime_core::{
     component, component_styles, effect, pressable, signal, text, ui, view, AlignItems, Color, Cursor,
-    Element, FillRule, FlexDirection, FontWeight, IconData, IdealystSchema, IntoElement, JustifyContent, Length,
+    Element, FillRule, FlexDirection, FontScale, FontWeight, IconData, IdealystSchema, IntoElement, JustifyContent, Length,
     Reactive, Signal, TextAlign,
 };
 
@@ -44,6 +44,10 @@ use idea_theme::extensible::tone;
 
 use crate::components::icon_button::{IconButton, IconButtonSize};
 use crate::date::{CivilDate, DateLabels, Weekday};
+
+/// How far the grid's numerals and weekday headings grow with the OS text
+/// size: the 36px cells of a seven-column grid hold body text up to 1.3×.
+const GRID_SCALE_MAX: f32 = 1.3;
 
 component_styles! {
     /// The styled sections of [`Calendar`] and [`RangeCalendar`] (and of
@@ -114,6 +118,7 @@ component_styles! {
                 width: 36.0,
                 color: t.color.text_muted(),
                 font_size: t.typography.body_sm_size(),
+                font_scale: FontScale::Max(GRID_SCALE_MAX),
                 font_weight: FontWeight::Medium,
                 text_align: TextAlign::Center,
             }
@@ -199,6 +204,7 @@ component_styles! {
             base(t) {
                 color: t.color.text(),
                 font_size: t.typography.body_size(),
+                font_scale: FontScale::Max(GRID_SCALE_MAX),
             }
             // Leading/trailing days of the adjacent months.
             variant muted {
@@ -255,6 +261,7 @@ component_styles! {
             base(t) {
                 color: t.color.text(),
                 font_size: t.typography.body_size(),
+                font_scale: FontScale::Max(GRID_SCALE_MAX),
             }
             variant active {
                 #[default]

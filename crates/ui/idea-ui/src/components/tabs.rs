@@ -31,7 +31,7 @@
 
 use runtime_core::{
     component, component_styles, pressable, resolve_style, text, ui, view, AlignItems, Color, Cursor, Element,
-    FlexDirection, FontWeight, IdealystSchema, IntoElement, JustifyContent, Length, Position, Reactive, Signal,
+    FlexDirection, FontScale, FontWeight, IdealystSchema, IntoElement, JustifyContent, Length, Position, Reactive, Signal,
     SlotStyle, StyleApplication, StyleRules, Tokenized, VariantEnum,
 };
 // Named by a `#[prop(example = …)]` value, which compiles only in docs builds.
@@ -359,9 +359,13 @@ component_styles! {
         /// `tab_dot`), so a restyle of the tab's weight reaches its text:
         /// the web cascades them, and native copies them in the computed
         /// layer in `tab_button`. A weight set here wins over the tab's.
+        /// It grows at most 1.3× with the OS text size: a tab strip is the
+        /// screen's chrome, and iOS and Android tab bars barely grow their
+        /// labels either.
         slot label {
             base(t) {
                 font_size: t.typography.body_size(),
+                font_scale: FontScale::Max(1.3),
             }
         }
 

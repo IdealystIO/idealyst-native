@@ -529,7 +529,12 @@ fn column_widths(available: f32, cols: &[(Option<f32>, f32, f32)]) -> Vec<f32> {
 }
 
 /// The height of a one-line row from the resolved cell and text sheets:
-/// the cell's vertical padding and divider, plus the text's line height.
+/// the cell's vertical padding and divider, plus the text's line height at
+/// the OS text size the table mounts at (the line scales with its font,
+/// under the text's `font_scale` cap, as the framework draws it). Read
+/// untracked: the row height is fixed for the table's life, so a change of
+/// the setting while it is mounted moves the text, not the rows, which the
+/// cap keeps inside them.
 fn one_line_height(cell: &StyleApplication, text: &StyleApplication) -> f32 {
     let px = |v: &Option<Tokenized<Length>>| match v.as_ref().map(|t| t.resolve()) {
         Some(Length::Px(v)) => v,
@@ -546,6 +551,13 @@ fn one_line_height(cell: &StyleApplication, text: &StyleApplication) -> f32 {
             _ => None,
         })
         .unwrap_or(0.0);
+    let line = match t.font_size.as_ref().map(|f| f.resolve()) {
+        Some(Length::Px(font)) if font > 0.0 => {
+            let scaled = runtime_core::untrack(|| runtime_core::scaled_font_size(font, t.font_scale));
+            line * scaled / font
+        }
+        _ => line,
+    };
     let divider = c.border_bottom_width.as_ref().map(|w| w.resolve()).unwrap_or(0.0);
     px(&c.padding_top) + px(&c.padding_bottom) + line + divider
 }
@@ -1847,6 +1859,30 @@ fn reorder_keeping_hover(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A virtualized table's rows are one fixed height, so a row must be
+    /// tall enough for its text at the OS text size it mounts at: the line
+    /// scales with the font under the cell text's 1.5× cap, padding stays.
+    #[test]
+    fn the_row_height_follows_the_text_size_under_the_cell_cap() {
+        use runtime_shared::text_scale as ts;
+        let height_at = |factor: f32| {
+            ts::reset_text_scale_for_tests();
+            ts::report_text_scale(ts::TextScaler::linear(factor));
+            idea_theme::testing::with_test_world(|| {
+                let cell = TableStyles::body_cell().into_style_application().with("density", "standard");
+                let text = TableStyles::body_text().into_style_application();
+                one_line_height(&cell, &text)
+            })
+        };
+        let base = height_at(1.0);
+        let grown = height_at(1.2);
+        let capped = height_at(3.0);
+        ts::reset_text_scale_for_tests();
+        // body_text: 14px font, 20px line.
+        assert!((grown - base - 20.0 * 0.2).abs() < 0.01, "1.2x grows the line by 4px: {base} -> {grown}");
+        assert!((capped - base - 20.0 * 0.5).abs() < 0.01, "3x stops at the 1.5x cap: {base} -> {capped}");
+    }
 
     /// The CrewForge report (11-19): after dropping row 3 on slot 7 the
     /// grip showed on the row that had moved up into index 3, because the

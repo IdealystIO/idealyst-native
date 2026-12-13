@@ -2096,6 +2096,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   *Text follows the OS text size on iOS and Android* above); web, Windows, Linux and the GPU hosts
   don't report one yet. See [docs/accessibility.md](docs/accessibility.md#text-size).
 
+- **idea-ui caps the OS text size where text sits in a fixed box** (`idea-ui` minor; #2835,
+  phase 3). The slots whose text sits in a box of fixed height or a fixed grid carry a
+  `font_scale` cap: `Avatar` initials `Fixed`; `Tabs` labels (and so idea-ui-nav's `TabBar`) and
+  `Calendar` numerals and headings `Max(1.3)`; `Pagination`, `Tag`, `Chip`, `SegmentedControl`
+  labels and `Table` cell, header and band text `Max(1.5)`. Restyle the slot to change one. A
+  virtualized `Table` takes its row height from the cell line at the text size it mounts at.
+  Every other component grows with its text.
+
 - **An inline field for renaming in place** (`idea-ui` minor; #2879). `FieldAppearance::Inline`, on
   `Field` and `Textarea`: no padding, border or focus ring, Typography's line for the size's font
   (`Md` is `body`'s 22px), and the theme's control fill behind the text while focused, so swapping

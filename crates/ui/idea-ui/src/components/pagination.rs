@@ -27,7 +27,7 @@
 use std::rc::Rc;
 
 use runtime_core::{
-    component, component_styles, ui, AlignItems, Color, Cursor, Element, FlexDirection, FontWeight,
+    component, component_styles, ui, AlignItems, Color, Cursor, Element, FlexDirection, FontScale, FontWeight,
     IdealystSchema, IntoElement, JustifyContent, Reactive, Signal, SlotRestyle, TextAlign,
 };
 
@@ -55,6 +55,7 @@ component_styles! {
                 background: Color("transparent".into()),
                 color: t.color.text(),
                 font_size: t.typography.body_sm_size(),
+                font_scale: FontScale::Max(LABEL_SCALE_MAX),
                 font_weight: FontWeight::Medium,
                 text_align: TextAlign::Center,
                 cursor: Cursor::Pointer,
@@ -83,6 +84,7 @@ component_styles! {
             base(t) {
                 color: t.color.text(),
                 font_size: t.typography.body_sm_size(),
+                font_scale: FontScale::Max(LABEL_SCALE_MAX),
                 font_weight: FontWeight::Medium,
             }
             variant active {
@@ -109,6 +111,7 @@ component_styles! {
                 background: Color("transparent".into()),
                 color: t.color.text(),
                 font_size: t.typography.body_sm_size(),
+                font_scale: FontScale::Max(LABEL_SCALE_MAX),
                 font_weight: FontWeight::Medium,
                 text_align: TextAlign::Center,
                 cursor: Cursor::Pointer,
@@ -120,6 +123,10 @@ component_styles! {
         }
     }
 }
+
+/// How far a page number grows with the OS text size: 1.5× keeps the
+/// label inside the 32px button (13px grows to 19.5).
+const LABEL_SCALE_MAX: f32 = 1.5;
 
 /// The steppers' compact square side, from `Md` up (the page buttons'
 /// `min_width` / `height`).

@@ -351,6 +351,25 @@ style keeps the platform's default font.
 Platform-drawn text (system alerts, the keyboard, a date picker's
 wheels, a WebView's page) follows the OS by itself and isn't capped.
 
+**Where idea-ui caps.** Most idea-ui components size to their content
+and grow with their text. The ones whose text sits in a box of fixed
+height or a fixed grid carry a `font_scale` cap in their slot, which an
+app restyles like any other property:
+
+| Component | Text | Cap |
+| --- | --- | --- |
+| `Avatar` | initials | `Fixed` (sized to the disc, like an image) |
+| `Tabs` (and idea-ui-nav's `TabBar`) | tab label | `Max(1.3)` |
+| `Calendar` | day numbers, weekday headings, month and year cells | `Max(1.3)` |
+| `Pagination` | page numbers, steppers | `Max(1.5)` |
+| `Tag`, `Chip` | label | `Max(1.5)` |
+| `SegmentedControl` | segment label | `Max(1.5)` |
+| `Table` | cells, header, band titles | `Max(1.5)` |
+
+A virtualized `Table`'s rows are one height, taken when it mounts from
+the cell text's line at the text size of that moment (under the cap). A
+change of the setting while it is mounted moves the text, not the rows.
+
 ---
 
 ## Per-platform realization

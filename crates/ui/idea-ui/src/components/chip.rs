@@ -48,7 +48,7 @@ use std::rc::Rc;
 
 use runtime_core::{
     component, component_styles, pressable, recipe, ui, view, AlignItems, Element,
-    FlexDirection, FontWeight, IdealystSchema, IntoElement, Length, Reactive, SlotRestyle, StyleRules,
+    FlexDirection, FontScale, FontWeight, IdealystSchema, IntoElement, Length, Reactive, SlotRestyle, StyleRules,
     TextAlign,
 };
 
@@ -106,12 +106,15 @@ component_styles! {
             }
         }
 
-        /// The label, in the fill's foreground, at the size's type.
+        /// The label, in the fill's foreground, at the size's type. It grows
+        /// at most 1.5× with the OS text size: a pill sits beside other text
+        /// and keeps growing, slower.
         slot label {
             extend(label_foregrounds)
             base(_t) {
                 font_weight: FontWeight::SemiBold,
                 letter_spacing: 0.3,
+                font_scale: FontScale::Max(1.5),
             }
             variant size {
                 sm(t) { font_size: t.typography.caption_size() }
