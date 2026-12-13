@@ -446,3 +446,60 @@ pub fn monospaced_system_font(
 ) -> Option<Retained<NSObject>> {
     unsafe { msg_send_id![font_class, monospacedSystemFontOfSize: size, weight: weight] }
 }
+
+// ---------------------------------------------------------------------------
+// Font metrics
+// ---------------------------------------------------------------------------
+
+#[link(name = "CoreText", kind = "framework")]
+extern "C" {
+    fn CTFontGetSymbolicTraits(font: *const std::ffi::c_void) -> u32;
+}
+
+/// `kCTFontMonoSpaceTrait`.
+const CT_FONT_MONO_SPACE_TRAIT: u32 = 1 << 10;
+
+/// [`runtime_shared::FontMetrics`] for a resolved `UIFont` / `NSFont` (both
+/// toll-free bridged to `CTFont`, and both answering the selectors used
+/// here). The advance and line height come from the toolkit's own string
+/// measurement (`boundingRectWithSize:options:context:` with line-fragment
+/// origin and font leading), the measurement the label path makes, over
+/// 100 `M`s so rounding doesn't land on one glyph.
+pub fn font_metrics_of(font: &NSObject) -> runtime_shared::FontMetrics {
+    use objc2::msg_send;
+    use objc2_foundation::{CGRect, CGSize, NSAttributedString, NSDictionary};
+    let measure = |text: &str| -> CGSize {
+        let s = NSString::from_str(text);
+        let key = NSString::from_str("NSFont");
+        let attrs: Retained<NSDictionary<NSString, NSObject>> = unsafe {
+            msg_send_id![objc2::class!(NSDictionary), dictionaryWithObject: font, forKey: &*key]
+        };
+        let attributed: Retained<NSAttributedString> = unsafe {
+            msg_send_id![<NSAttributedString as objc2::ClassType>::alloc(), initWithString: &*s, attributes: &*attrs]
+        };
+        // NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading.
+        let options: isize = 1 | 2;
+        let rect: CGRect = unsafe {
+            msg_send![
+                &*attributed,
+                boundingRectWithSize: CGSize::new(f64::MAX, f64::MAX),
+                options: options,
+                context: std::ptr::null::<NSObject>(),
+            ]
+        };
+        rect.size
+    };
+    let hundred = measure(&"M".repeat(100));
+    let ascent: f64 = unsafe { msg_send![font, ascender] };
+    let descender: f64 = unsafe { msg_send![font, descender] };
+    let traits = unsafe { CTFontGetSymbolicTraits(font as *const NSObject as *const std::ffi::c_void) };
+    let family: Option<Retained<NSString>> = unsafe { msg_send_id![font, familyName] };
+    runtime_shared::FontMetrics::new(
+        (hundred.width / 100.0) as f32,
+        hundred.height.ceil() as f32,
+        ascent as f32,
+        descender.abs() as f32,
+        traits & CT_FONT_MONO_SPACE_TRAIT != 0,
+        family.map(|f| f.to_string()).unwrap_or_default(),
+    )
+}

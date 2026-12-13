@@ -966,6 +966,8 @@ impl Host {
     /// that fell back to the embedded default re-shapes to its real
     /// face. No-op visually if nothing was shaped yet.
     pub fn invalidate_text_layout(&self) {
+        // `font_metrics` signals answer from the font database too.
+        runtime_shared::backend::fonts_changed();
         let nodes: Vec<LayoutNode> = self.text.borrow().buffers.keys().copied().collect();
         if nodes.is_empty() {
             return;

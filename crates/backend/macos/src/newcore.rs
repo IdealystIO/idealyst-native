@@ -904,6 +904,18 @@ impl caps::PressableOps for MacosBackend {
 // ---------------------------------------------------------------------------
 
 impl caps::TextOps for MacosBackend {
+    fn font_metrics(&self, spec: &runtime_shared::FontSpec) -> Option<runtime_shared::FontMetrics> {
+        // The font a `text` with this family, weight, style and size gets.
+        let font = crate::imp::text_style::styled_nsfont(
+            &self.font_registry,
+            Some(&spec.family),
+            spec.weight,
+            spec.style,
+            f64::from(spec.size),
+        );
+        Some(backend_apple_core::font::font_metrics_of(&font))
+    }
+
     fn create_text(&mut self, content: &str, a11y: &AccessibilityProps) -> Self::Node {
         MacosBackend::create_text_impl(self, content, a11y)
     }

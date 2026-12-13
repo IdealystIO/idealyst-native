@@ -92,6 +92,7 @@ mod robot_screenshot;
 mod robot_screenshot_source;
 pub mod dispatch_hook;
 pub mod drop_deferral;
+mod font_metrics;
 pub mod logger;
 mod page_meta;
 mod pending_focus;

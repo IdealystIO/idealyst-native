@@ -1,7 +1,10 @@
 # Proposal: what a terminal view needs (LumiTask #3034)
 
 > **Status: accepted; being built.** Part 3 (`FontFamily::Monospace`, the
-> shared stack parser, the bundled mono face) is built; see `docs/fonts.md`.
+> shared stack parser, the bundled mono face) is built. Part 2
+> (`font_metrics`) is built for web, iOS, macOS, the GPU engine and the
+> terminal backend; Android, Linux, Windows and runtime-server still answer
+> `None`. Part 1 is not started. See `docs/fonts.md`.
 > Filed by ade for the terminal
 > tab in its preview pane (ade #3032). Nicho chose on 2026-12-13 to settle the
 > API before any code, and answered the open questions the same day (see

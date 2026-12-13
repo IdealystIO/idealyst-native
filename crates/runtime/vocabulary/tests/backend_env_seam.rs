@@ -92,6 +92,16 @@ impl caps::AppEnvOps for EnvBackend {
     }
 }
 
+impl caps::TextOps for EnvBackend {
+    fn create_text(&mut self, _content: &str, _a11y: &runtime_shared::accessibility::AccessibilityProps) {}
+    fn update_text(&mut self, _node: &(), _content: &str) {}
+
+    /// A fixed face: every spec's advance is 0.6 em.
+    fn font_metrics(&self, spec: &backend::FontSpec) -> Option<backend::FontMetrics> {
+        Some(backend::FontMetrics::new(spec.size * 0.6, spec.size * 1.2, spec.size, spec.size / 4.0, true, "EnvMono"))
+    }
+}
+
 impl caps::A11yOps for EnvBackend {
     fn announce_for_accessibility(&mut self, msg: &str, _priority: backend::LiveRegionPriority) {
         self.announced.borrow_mut().push(msg.to_string());
@@ -233,6 +243,10 @@ fn defaulted_capabilities_degrade_individually() {
         }
     }
     impl caps::A11yOps for Bare {}
+    impl caps::TextOps for Bare {
+        fn create_text(&mut self, _content: &str, _a11y: &runtime_shared::accessibility::AccessibilityProps) {}
+        fn update_text(&mut self, _node: &(), _content: &str) {}
+    }
 
     let backend = Rc::new(RefCell::new(Bare));
     runtime_vocabulary::backend::install_env_services(&backend);
@@ -287,6 +301,10 @@ fn open_url_in_place_routes_to_the_in_place_opener_or_the_url_opener() {
         }
     }
     impl caps::A11yOps for InPlace {}
+    impl caps::TextOps for InPlace {
+        fn create_text(&mut self, _content: &str, _a11y: &runtime_shared::accessibility::AccessibilityProps) {}
+        fn update_text(&mut self, _node: &(), _content: &str) {}
+    }
 
     let web = Rc::new(RefCell::new(InPlace::default()));
     let (tab, replaced) = (web.borrow().tab.clone(), web.borrow().replaced.clone());
@@ -295,4 +313,61 @@ fn open_url_in_place_routes_to_the_in_place_opener_or_the_url_opener() {
     runtime_shared::open_url("https://example.com/help");
     assert_eq!(replaced.borrow().as_slice(), ["https://checkout.example/web"]);
     assert_eq!(tab.borrow().as_slice(), ["https://example.com/help"]);
+}
+
+/// `font_metrics(spec)` reaches the backend's `TextOps::font_metrics`
+/// through the seam. A spec asked for while the backend is mutably
+/// borrowed (an author build inside a backend dispatch) reports busy and
+/// is answered on the next microtask, not by a double-borrow panic.
+#[test]
+fn font_metrics_reach_text_ops_and_a_busy_backend_retries() {
+    use runtime_shared::scheduling::{install_scheduler, ScheduleHandle, Scheduler};
+    thread_local! {
+        static QUEUE: RefCell<Vec<Box<dyn FnOnce()>>> = RefCell::new(Vec::new());
+    }
+    struct Inert;
+    impl ScheduleHandle for Inert {
+        fn cancel(&mut self) {}
+    }
+    /// Microtasks wait in a queue the test drains.
+    struct Queue;
+    impl Scheduler for Queue {
+        fn schedule_microtask(&self, f: Box<dyn FnOnce() + 'static>) {
+            QUEUE.with(|q| q.borrow_mut().push(f));
+        }
+        fn after_animation_frame(&self, _f: Box<dyn FnOnce() + 'static>) -> Box<dyn ScheduleHandle> {
+            Box::new(Inert)
+        }
+        fn after_ms(&self, _ms: i32, _f: Box<dyn FnOnce() + 'static>) -> Box<dyn ScheduleHandle> {
+            Box::new(Inert)
+        }
+        fn raf_loop(&self, _f: Box<dyn FnMut() + 'static>) -> Box<dyn ScheduleHandle> {
+            Box::new(Inert)
+        }
+    }
+    install_scheduler(Box::new(Queue));
+
+    let backend = Rc::new(RefCell::new(EnvBackend::default()));
+    runtime_vocabulary::backend::install_env_services(&backend);
+    let world = runtime_world::World::new();
+    let spec = backend::FontSpec { family: runtime_shared::FontFamily::Monospace, size: 10.0, ..Default::default() };
+    world.enter(|| {
+        let m = runtime_vocabulary::glue::font_metrics(spec.clone());
+        let got = m.peek().expect("answered at once");
+        assert_eq!((got.advance, got.line_height, got.monospace), (6.0, 12.0, true));
+        assert_eq!(got.resolved_family, "EnvMono");
+
+        let busy = {
+            let _held = backend.borrow_mut();
+            runtime_vocabulary::glue::font_metrics(spec.clone())
+        };
+        assert_eq!(busy.peek(), None, "busy backend: no answer yet");
+        let tasks: Vec<_> = QUEUE.with(|q| q.borrow_mut().drain(..).collect());
+        assert!(!tasks.is_empty(), "a retry was scheduled");
+        for t in tasks {
+            t();
+        }
+        world.flush();
+        assert_eq!(busy.peek().map(|m| m.advance), Some(6.0), "answered on the retry");
+    });
 }

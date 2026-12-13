@@ -7686,3 +7686,53 @@ fn regression_a_hidden_portal_is_not_drawn_or_hit_and_comes_back() {
 
     backend.release_portal(&node);
 }
+
+// ---------------------------------------------------------------------------
+// font_metrics (#3034)
+// ---------------------------------------------------------------------------
+
+/// Metrics/text parity: for each spec, 100 × `advance` is within 1 px of
+/// a text primitive of 100 `M`s in the same font, and `line_height` is
+/// that text's laid-out height. A terminal's grid stays in step with the
+/// rows it draws only while these agree.
+#[wasm_bindgen_test]
+fn font_metrics_match_laid_out_text() {
+    use runtime_shared::{FontFamily, FontSpec, FontWeight};
+    use runtime_vocabulary::caps::TextOps;
+    install_mount();
+    let mut backend = WebBackend::new("#app");
+    let doc = web_glue::dom::window().unwrap().document().unwrap();
+    let specs = [
+        FontSpec { family: FontFamily::Monospace, size: 12.5, ..FontSpec::default() },
+        FontSpec { family: FontFamily::System("Georgia, serif".into()), size: 16.0, ..FontSpec::default() },
+        FontSpec {
+            family: FontFamily::System("system-ui, sans-serif".into()),
+            size: 20.0,
+            weight: FontWeight::Bold,
+            ..FontSpec::default()
+        },
+    ];
+    for spec in specs {
+        let m = TextOps::font_metrics(&backend, &spec).expect("an answer");
+        let node = TextOps::create_text(&mut backend, &"M".repeat(100), &Default::default());
+        let el: web_glue::dom::HtmlElement = node.dyn_into().unwrap();
+        // What the text primitive's CSS writes for this font.
+        let style = el.style();
+        style.set_property("font-family", &css::font_family_css_value(&spec.family)).unwrap();
+        style.set_property("font-size", &format!("{}px", spec.size)).unwrap();
+        style.set_property("font-weight", css::font_weight_css(spec.weight)).unwrap();
+        style.set_property("position", "absolute").unwrap();
+        doc.get_element_by_id("app").unwrap().append_child(&el).unwrap();
+        let r = el.get_bounding_client_rect();
+        assert!((r.width() as f32 - 100.0 * m.advance).abs() <= 1.0, "{spec:?}: 100 M = {}, {m:?}", r.width());
+        assert!((r.height() as f32 - m.line_height).abs() <= 1.0, "{spec:?}: line {}, {m:?}", r.height());
+        assert!(m.ascent > 0.0 && m.descent > 0.0, "{m:?}");
+        el.remove();
+    }
+    let mono = TextOps::font_metrics(
+        &backend,
+        &FontSpec { family: FontFamily::Monospace, size: 14.0, ..FontSpec::default() },
+    )
+    .unwrap();
+    assert!(mono.monospace, "FontFamily::Monospace resolves fixed-pitch: {mono:?}");
+}

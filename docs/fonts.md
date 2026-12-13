@@ -205,6 +205,58 @@ characters fall back to the other loaded faces.
 
 ---
 
+## Font metrics
+
+`font_metrics(spec)` gives a face's numbers as the backend's `text`
+primitive lays it out, for apps that draw a grid of fixed-width cells (a
+terminal, a hex view):
+
+```rust
+use idealyst::{font_metrics, FontFamily, FontSpec};
+
+let m = font_metrics(FontSpec { family: FontFamily::Monospace, size: 12.5, ..FontSpec::default() });
+let grid = memo(move || {
+    let m = m.get()?;               // None until the backend answers
+    let (w, h) = area.get();
+    Some(((w / m.advance).floor() as usize, (h / m.line_height).floor() as usize))
+});
+```
+
+`FontMetrics` holds `advance` (one `M`: every cell's width in a
+monospace face), `line_height` (one laid-out line of `text` in that
+font), `ascent`, `descent`, `monospace` (the resolved face is
+fixed-pitch) and `resolved_family`. `FontSpec::default()` is
+`system-ui` at 16 px, normal weight and style.
+
+It is a `ReadSignal<Option<FontMetrics>>`, owned by the calling scope:
+`None` until the backend answers, and updated when the backend's fonts
+change (a web font finishes loading, a typeface registers, the OS text
+size or the app's `TextScaling` moves; `size` is the designed size and
+is scaled exactly as a `text`'s `font_size` is). There is no
+`measure_text(text)`: for real text, lay out a `text` and read
+`on_layout`.
+
+The backend seam is `TextOps::font_metrics(&self, &FontSpec)`, installed
+by `install_env_services`. A backend calls
+`runtime_shared::backend::fonts_changed()` when its fonts change and
+`report_font_metrics(spec, metrics)` for an answer that arrives late.
+
+| Backend | How |
+| --- | --- |
+| Web | a hidden probe `<span>` with the text primitive's `font-family` and `line-height: normal` (advance, line height), canvas `measureText` (ascent, descent); `document.fonts` `loadingdone` asks again. `resolved_family` is the CSS value as written: the browser doesn't say which face it picked |
+| iOS / macOS | the `UIFont` / `NSFont` the text path resolves, measured with `boundingRectWithSize:options:context:` (shared in `backend-apple-core`) |
+| GPU engine | the same family resolution, shaping and `line-height: normal` as `text`, from its own font system |
+| Terminal | one cell: `advance` and `line_height` are 1 |
+| SSR | `None` (the client hydrates and answers) |
+| Android, Linux (GTK4), Windows, runtime-server | no answer yet: the signal stays `None` (LumiTask #3034) |
+
+Each backend's test holds it to its own text: 100 × `advance` against a
+laid-out run of 100 `M`s (on macOS, the width 50 more `M`s add, since a
+label adds a fixed 2 pt inset a side), and `line_height` against one
+line's height.
+
+---
+
 ## Per-platform mechanics
 
 The same `typeface!` declaration takes a different path through each

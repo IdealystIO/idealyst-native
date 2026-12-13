@@ -131,6 +131,7 @@ pub mod touch;
 pub mod wheel;
 pub mod hover;
 pub mod focus;
+pub mod font_metrics;
 pub mod font_stack;
 pub mod file_drop;
 pub mod paste;
@@ -450,6 +451,7 @@ pub use styled_text::{
 #[allow(deprecated)]
 pub use page_meta::take_page_metadata;
 pub use page_meta::{current_page_metadata, set_page_metadata, PageMetadata};
+pub use font_metrics::{font_metrics, FontMetrics, FontSpec};
 
 /// Wraps an expression as a reactive prop value
 /// ([`Reactive::Dynamic`](crate::Reactive)) in this crate's arena. (The

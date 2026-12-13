@@ -542,6 +542,7 @@ pub mod breakpoint {
     pub use super::current_breakpoint;
 }
 pub use runtime_shared::{breakpoints, install_breakpoints, Breakpoints};
+pub use runtime_shared::{font_metrics, FontMetrics, FontSpec};
 
 /// Page metadata (title, description, Open Graph, canonical URL) for the
 /// screen being built: written into the `<head>` by SSR/SSG, and kept up

@@ -297,6 +297,8 @@ pub fn hydrate_in_with<S: runtime_vocabulary::BuiltinSet>(
     // breakpoint-dependent reactivity reconciles (off the hydration
     // path — fresh creates, same posture as any post-boot resize).
     super::install_viewport_source(vp_sig);
+    // `font_metrics` signals follow web fonts as they load.
+    crate::font_metrics::install_fonts_listener();
     super::push_current_viewport_now(vp_sig);
     // Soft-keyboard avoidance (mobile browsers) — see `keyboard_source`.
     crate::keyboard_source::install_keyboard_source();

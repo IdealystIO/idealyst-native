@@ -95,6 +95,12 @@ pub use crate::host::report_color_scheme;
 /// See [`crate::text_scale`].
 pub use crate::text_scale::{install_text_scaler_for_factor, report_text_scale};
 
+/// Font metrics answers that change or arrive late: call [`fonts_changed`]
+/// when the backend's fonts change, and [`report_font_metrics`] with an
+/// answer `TextOps::font_metrics` couldn't give at once. See
+/// [`crate::font_metrics`].
+pub use crate::font_metrics::{fonts_changed, report_font_metrics, FontMetrics, FontSpec};
+
 // The values those installers carry, and the author-side readers they
 // feed — re-exported so a backend can name them without a second import.
 pub use crate::accessibility::LiveRegionPriority;

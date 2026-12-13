@@ -689,6 +689,52 @@ mod tests {
         assert!(after > line * 3.0, "the longer runs must re-measure to several lines, got {after}");
     }
 
+    /// Metrics/text parity (#3034): for each spec, 100 × `advance` is
+    /// within 1 px of a label of 100 `M`s in the same font, laid out by the
+    /// backend's own measure, and `line_height` is that label's height.
+    #[test]
+    fn font_metrics_match_laid_out_text() {
+        use runtime_shared::{FontSpec, Length, Tokenized};
+        use runtime_vocabulary::caps::TextOps;
+        let mtm = unsafe { MainThreadMarker::new_unchecked() };
+        let mut backend = MacosBackend::new(mtm);
+        let specs = [
+            FontSpec { family: FontFamily::Monospace, size: 12.5, ..FontSpec::default() },
+            FontSpec { family: FontFamily::System("Helvetica".into()), size: 16.0, ..FontSpec::default() },
+            FontSpec { size: 20.0, weight: FontWeight::Bold, ..FontSpec::default() },
+        ];
+        // A label's measured width is its text plus the cell's fixed inset
+        // (2 pt a side), so columns are checked by the width 50 more `M`s
+        // add: that is the spacing a grid of rows lays its cells at.
+        let measure = |backend: &mut MacosBackend, spec: &FontSpec, n: usize| -> (f32, f32) {
+            let node = text_node(backend, &"M".repeat(n));
+            let mut rules = StyleRules::default();
+            rules.font_family = Some(spec.family.clone());
+            rules.font_size = Some(Tokenized::Literal(Length::Px(spec.size)));
+            rules.font_weight = Some(spec.weight);
+            backend.apply_style_impl(&node, &Rc::new(rules));
+            let cell = cell_of(node.as_view());
+            let bounds = CGRect { origin: CGPoint { x: 0.0, y: 0.0 }, size: CGSize { width: 100_000.0, height: 10_000.0 } };
+            let f: CGSize = unsafe { msg_send![&cell, cellSizeForBounds: bounds] };
+            (f.width as f32, f.height as f32)
+        };
+        for spec in specs {
+            let m = TextOps::font_metrics(&backend, &spec).expect("an answer");
+            let (w100, h) = measure(&mut backend, &spec, 100);
+            let (w50, _) = measure(&mut backend, &spec, 50);
+            let per = (w100 - w50) / 50.0;
+            assert!((100.0 * (per - m.advance)).abs() <= 1.0, "{spec:?}: {per} per M laid out, {m:?}");
+            assert!((h - m.line_height).abs() <= 1.0, "{spec:?}: line {h}, {m:?}");
+            assert!(m.ascent > 0.0 && m.descent > 0.0, "{m:?}");
+        }
+        let mono = TextOps::font_metrics(
+            &backend,
+            &FontSpec { family: FontFamily::Monospace, size: 13.0, ..FontSpec::default() },
+        )
+        .unwrap();
+        assert!(mono.monospace, "{mono:?}");
+    }
+
     // A line limit survives a run update: `update_styled_text` rebuilds
     // the attributed string, and the cell's `maximumNumberOfLines` must
     // still govern the new one.

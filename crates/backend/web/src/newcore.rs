@@ -416,6 +416,8 @@ fn mount_and_install(
     // Live viewport source: window resizes re-fire breakpoint-dependent
     // author reactivity (the idea-ui-docs hamburger bug).
     install_viewport_source(vp_sig);
+    // `font_metrics` signals follow web fonts as they load.
+    crate::font_metrics::install_fonts_listener();
     // Soft-keyboard avoidance (mobile browsers) — see `keyboard_source`.
     crate::keyboard_source::install_keyboard_source();
     // Focus / visibility / reduce-motion / pointer kind / activation.
@@ -1091,6 +1093,10 @@ impl caps::PressableOps for WebBackend {
 // ---------------------------------------------------------------------------
 
 impl caps::TextOps for WebBackend {
+    fn font_metrics(&self, spec: &runtime_shared::FontSpec) -> Option<runtime_shared::FontMetrics> {
+        crate::font_metrics::font_metrics(spec)
+    }
+
     fn create_text(&mut self, content: &str, a11y: &AccessibilityProps) -> Self::Node {
         let _t = crate::phase_timer::PhaseTimer::start("nc_create_text");
         WebBackend::create_text_impl(self, content, a11y)

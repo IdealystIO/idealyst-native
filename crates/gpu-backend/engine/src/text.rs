@@ -266,6 +266,45 @@ fn line_metrics(font_system: &mut FontSystem, attrs: &TextAttrs, font_size: f32)
     Metrics::new(font_size, line_height)
 }
 
+/// [`runtime_shared::FontMetrics`] for `spec`, through the same family
+/// resolution, shaping and `line-height: normal` the text primitive uses
+/// (`resolve_stack`, `TextAttrs::shaping`, [`line_metrics`]), so the
+/// numbers match a laid-out `text`.
+pub fn font_metrics(
+    font_system: &mut FontSystem,
+    spec: &runtime_shared::FontSpec,
+) -> Option<runtime_shared::FontMetrics> {
+    let attrs = TextAttrs {
+        family: Some(spec.family.as_stack().to_string()),
+        weight: spec.weight,
+        style: spec.style,
+        ..Default::default()
+    };
+    let size = spec.size;
+    let metrics = line_metrics(font_system, &attrs, size);
+    let mut buffer = Buffer::new(font_system, metrics);
+    let shaped = attrs.shaping(font_system.db(), size);
+    buffer.set_text(font_system, "M", &shaped);
+    buffer.set_size(font_system, None, None);
+    let run = buffer.layout_runs().next()?;
+    let advance = run.line_w;
+    let font_id = run.glyphs.first()?.font.id;
+    let (family, monospace) = {
+        let face = font_system.db().face(font_id)?;
+        (face.families.first().map(|(n, _)| n.clone()).unwrap_or_default(), face.monospaced)
+    };
+    let font = font_system.font(font_id, font_weight_to_attrs(spec.weight), size)?;
+    let per_px = size / font.units_per_em;
+    Some(runtime_shared::FontMetrics::new(
+        advance,
+        metrics.line_height,
+        font.ascent * per_px,
+        font.descent * per_px,
+        monospace,
+        family,
+    ))
+}
+
 impl TextAttrs {
     /// [`Self::to_attrs`] plus the letter spacing, which the buffer
     /// takes in ems of `font_size`.
@@ -1153,6 +1192,64 @@ mod tests {
                 assert!(families.contains(&mono), "{weight:?} mono stack shaped with {families:?}, not {mono}");
             }
         }
+    }
+
+    /// Metrics/text parity: for each spec, 100 × `advance` is within 1 px
+    /// of a laid-out text of 100 `M`s in the same style, and `line_height`
+    /// is one laid-out line's height. This is what keeps a terminal's grid
+    /// in step with the rows it draws.
+    #[test]
+    fn font_metrics_match_laid_out_text() {
+        use runtime_shared::{FontFamily, FontSpec};
+        let mut fs = host_font_system();
+        let specs = [
+            FontSpec { family: FontFamily::Monospace, size: 12.5, ..FontSpec::default() },
+            FontSpec { family: FontFamily::System("Inter".into()), size: 16.0, ..FontSpec::default() },
+            FontSpec {
+                family: FontFamily::System("system-ui".into()),
+                size: 20.0,
+                weight: FontWeight::Bold,
+                ..FontSpec::default()
+            },
+        ];
+        for spec in specs {
+            let m = font_metrics(&mut fs, &spec).expect("an answer");
+            let mut store = TextStore::new();
+            let id = layout_node();
+            store.create(&mut fs, id, &"M".repeat(100), spec.size);
+            store.set_attrs(
+                &mut fs,
+                id,
+                TextAttrs {
+                    family: Some(spec.family.as_stack().to_string()),
+                    weight: spec.weight,
+                    style: spec.style,
+                    ..Default::default()
+                },
+            );
+            let (w, h) = store.measure(&mut fs, id, None);
+            assert!((w - 100.0 * m.advance).abs() <= 1.0, "{spec:?}: 100 M = {w}, advance {}", m.advance);
+            assert!((h - m.line_height).abs() <= 1.0, "{spec:?}: line {h}, metrics {}", m.line_height);
+            assert!(m.ascent > 0.0 && m.descent > 0.0, "{m:?}");
+        }
+    }
+
+    /// `FontFamily::Monospace` reports a fixed-pitch face, the bundled one
+    /// where it is the only mono face loaded.
+    #[cfg(feature = "bundled-mono")]
+    #[test]
+    fn font_metrics_monospace_is_fixed_pitch_on_the_bundled_face() {
+        let mut fs = bundled_only_font_system();
+        let spec = runtime_shared::FontSpec {
+            family: runtime_shared::FontFamily::Monospace,
+            size: 14.0,
+            ..Default::default()
+        };
+        let m = font_metrics(&mut fs, &spec).expect("an answer");
+        assert!(m.monospace, "{m:?}");
+        assert_eq!(m.resolved_family, BUNDLED_MONO_FAMILY);
+        // JetBrains Mono's advance is 600 units of 1000.
+        assert!((m.advance - 14.0 * 0.6).abs() < 0.05, "{m:?}");
     }
 
     /// A stack skips named faces that aren't loaded and stops at the

@@ -126,7 +126,7 @@ pub use runtime_shared;
 /// degrades to the same no-op as an AX-less backend.
 pub fn install_env_services<H>(backend: &Rc<RefCell<H>>)
 where
-    H: caps::AppEnvOps + caps::A11yOps + 'static,
+    H: caps::AppEnvOps + caps::A11yOps + caps::TextOps + 'static,
 {
     {
         let b = backend.borrow();
@@ -215,6 +215,31 @@ where
         caps::AppEnvOps::set_system_back_wanted(&mut *b, wanted);
         true
     })));
+
+    // Font metrics (`font_metrics(spec)`): the backend measures through
+    // `TextOps::font_metrics`. Weak, `try_borrow`: a spec asked for while
+    // the backend is mutably borrowed (an author build running inside a
+    // backend dispatch) reports "busy" and is asked again on the next
+    // microtask. A dead backend has no answer.
+    let weak_fm = Rc::downgrade(backend);
+    runtime_shared::font_metrics::install_font_metrics_host(Some(Rc::new(
+        move |spec: &runtime_shared::FontSpec| {
+            let Some(backend) = weak_fm.upgrade() else {
+                return Some(None);
+            };
+            let Ok(b) = backend.try_borrow() else {
+                return None;
+            };
+            // Text draws at its designed size scaled by the OS text size
+            // and the app's scaling (the vocabulary scales each style
+            // before the backend sees it), so the backend measures at that
+            // size too.
+            let mut scaled = spec.clone();
+            scaled.size = crate::text_scaling::scaled_size_now(spec.size);
+            Some(caps::TextOps::font_metrics(&*b, &scaled))
+        },
+    )));
+    runtime_shared::text_scale::observe_text_scale(|_| runtime_shared::font_metrics::fonts_changed());
 
     // Weak, and re-entrancy-safe: the borrow is confined to the forward
     // call. An announcer that re-entered framework code while we held a

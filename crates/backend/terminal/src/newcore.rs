@@ -660,6 +660,12 @@ impl TerminalBackend {
 // ---------------------------------------------------------------------------
 
 impl caps::TextOps for TerminalBackend {
+    /// One cell: every glyph is one column wide and one row tall, whatever
+    /// the family or size (the terminal draws in its own font).
+    fn font_metrics(&self, _spec: &runtime_shared::FontSpec) -> Option<runtime_shared::FontMetrics> {
+        Some(runtime_shared::FontMetrics::new(1.0, 1.0, 1.0, 0.0, true, "terminal"))
+    }
+
     fn create_text(&mut self, content: &str, _a11y: &AccessibilityProps) -> Self::Node {
         let node = self.alloc_node(NodeKind::Text, content.to_string());
         self.install_text_measure(node.id);
@@ -1302,3 +1308,16 @@ impl caps::IntrospectionOps for TerminalBackend {}
 impl caps::BatchOps for TerminalBackend {}
 
 impl caps::WireBindingOps for TerminalBackend {}
+
+#[cfg(test)]
+mod font_metrics_tests {
+    use runtime_vocabulary::caps::TextOps;
+
+    /// A terminal's grid is its cells: advance and line height are one.
+    #[test]
+    fn font_metrics_are_one_cell() {
+        let backend = crate::TerminalBackend::new();
+        let m = TextOps::font_metrics(&backend, &runtime_shared::FontSpec::default()).unwrap();
+        assert_eq!((m.advance, m.line_height, m.monospace), (1.0, 1.0, true));
+    }
+}

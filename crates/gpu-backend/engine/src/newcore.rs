@@ -958,6 +958,10 @@ impl caps::PressableOps for WgpuBackend {
 // ---------------------------------------------------------------------------
 
 impl caps::TextOps for WgpuBackend {
+    fn font_metrics(&self, spec: &runtime_shared::FontSpec) -> Option<runtime_shared::FontMetrics> {
+        crate::text::font_metrics(&mut self.font_system.borrow_mut(), spec)
+    }
+
     fn create_text(&mut self, content: &str, a11y: &AccessibilityProps) -> Self::Node {
         WgpuBackend::create_text_impl(self, content, a11y)
     }

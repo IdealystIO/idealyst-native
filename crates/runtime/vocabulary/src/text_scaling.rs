@@ -158,6 +158,9 @@ pub(crate) fn current_text_scaling() -> TextScaling {
 /// `font_scale` style property; it cannot loosen it.
 pub fn set_text_scaling(scaling: TextScaling) {
     ctx().scaling.set(scaling);
+    // `font_metrics` measures at the scaled size: ask again once the
+    // write has committed.
+    runtime_shared::scheduling::schedule_microtask(runtime_shared::font_metrics::fonts_changed);
 }
 
 /// What a text designed at `size` px draws at now, with the app's scaling
@@ -167,6 +170,14 @@ pub fn set_text_scaling(scaling: TextScaling) {
 pub fn scaled_font_size(size: f32, cap: Option<FontScale>) -> f32 {
     let c = ctx();
     shared::effective_font_size(size, &c.scale.get(), &c.scaling.get(), cap)
+}
+
+/// The size a text designed at `size` px draws at now, as a plain read
+/// from outside a build: the platform's text size (or the Robot's held
+/// one) and the app's scaling ([`current_text_scaling`]). What
+/// `font_metrics` measures at, so its numbers match the scaled text.
+pub(crate) fn scaled_size_now(size: f32) -> f32 {
+    shared::effective_font_size(size, &shared::text_scale(), &current_text_scaling(), None)
 }
 
 /// What [`scale_rules`] needs, captured once per attach: the backend's

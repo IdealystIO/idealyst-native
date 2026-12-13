@@ -1828,6 +1828,9 @@ impl WgpuBackend {
                             .borrow_mut()
                             .db_mut()
                             .load_font_data(bytes.to_vec());
+                        // A `font_metrics` signal for this family can now
+                        // be answered from the real face.
+                        runtime_shared::backend::fonts_changed();
                     }
                     // Bytes-free path. Two consumers:
                     //
@@ -1863,6 +1866,7 @@ impl WgpuBackend {
                             match std::fs::read(path) {
                                 Ok(bytes) => {
                                     self.font_system.borrow_mut().db_mut().load_font_data(bytes);
+                                    runtime_shared::backend::fonts_changed();
                                 }
                                 Err(e) => {
                                     // Keep the served-URL hook populated

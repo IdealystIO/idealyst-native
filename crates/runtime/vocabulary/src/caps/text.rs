@@ -134,6 +134,26 @@ pub trait TextOps: Host {
     /// need to override.
     fn notify_signal_text_js(&mut self, _signal_id: u64, _value: &str) {}
 
+    /// The metrics of `spec` as this backend's text primitive lays it out
+    /// (`runtime_shared::font_metrics`): the advance of one `M`, the line
+    /// height a `text` in that font gets, ascent, descent, whether the
+    /// resolved face is fixed-pitch, and its family. Resolve the family the
+    /// way the text path does, so the numbers match real text.
+    /// `spec.size` arrives already scaled by the OS text size and the
+    /// app's `TextScaling`, the size such a text draws at; measure at it
+    /// as given.
+    ///
+    /// `None` when there is no answer now. A backend that answers later
+    /// (runtime-server's round trip to the client) calls
+    /// `runtime_shared::backend::report_font_metrics`; any backend calls
+    /// `runtime_shared::backend::fonts_changed` when its fonts change (a
+    /// web font loads, a typeface registers). Default: `None`, a backend
+    /// without text measurement.
+    #[allow(unused_variables)]
+    fn font_metrics(&self, spec: &runtime_shared::FontSpec) -> Option<runtime_shared::FontMetrics> {
+        None
+    }
+
     /// Imperative-ref handle for a text node. Default: no-op.
     #[allow(unused_variables)]
     fn make_text_handle(&self, node: &Self::Node) -> TextHandle {
