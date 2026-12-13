@@ -1706,6 +1706,7 @@ fn clone_round_trips_a_fully_populated_struct() {
         border_left_width: Some(Tokenized::Literal(305.0)),
         line_height: Some(Tokenized::Literal(306.0)),
         letter_spacing: Some(Tokenized::Literal(307.0)),
+        font_scale: Some(crate::text_scale::FontScale::Max(1.25)),
         opacity: Some(Tokenized::Literal(308.0)),
         background_transition: Some(Transition::new(500, Easing::EaseOut)),
         color_transition: Some(Transition::new(510, Easing::EaseOut)),

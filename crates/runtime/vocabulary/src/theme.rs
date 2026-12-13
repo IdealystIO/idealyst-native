@@ -754,7 +754,8 @@ fn register_typeface_once<H: AssetOps>(
 }
 
 /// Install (idempotently, per world) the theme driver: ONE world-root
-/// effect that subscribes to the version signal and, on each theme
+/// effect that subscribes to the version signal (and the text-scale
+/// signals, `crate::text_scaling`) and, on each theme or text-size
 /// change, drains pending token/host state into the backend and — on
 /// backends whose token updates don't cascade — fans out every cohort
 /// entry's reapply closure. The preminted-host drain shares this
@@ -774,6 +775,7 @@ pub(crate) fn ensure_theme_driver<H: StyleOps + AssetOps + crate::caps::AppEnvOp
 
     let backend = backend.clone();
     let version = ctx.version;
+    let text_scale = crate::text_scaling::ctx();
     let state = Rc::downgrade(&ctx.state);
     // World-root-owned: the driver must outlive the mounting subtree
     // (module docs). Its cleanup clears the installed flag so a
@@ -785,6 +787,9 @@ pub(crate) fn ensure_theme_driver<H: StyleOps + AssetOps + crate::caps::AppEnvOp
             // Subscribe: every install/update/font/host-surface change
             // bumps the version.
             let _ = version.get();
+            // And the OS text size and the app's scaling: a change re-applies
+            // the cohort, whose applies scale text (`crate::text_scaling`).
+            text_scale.track();
             flush_pending_host_state(&backend);
             let Some(state) = state.upgrade() else {
                 return;

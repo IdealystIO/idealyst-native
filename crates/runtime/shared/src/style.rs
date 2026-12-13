@@ -1696,6 +1696,16 @@ pub struct StyleRules {
     pub font_style: Option<FontStyle>,
     pub line_height: Option<Tokenized<f32>>,
     pub letter_spacing: Option<Tokenized<f32>>,
+    /// This text's own limit on the OS text size: [`FontScale::Max`]`(m)`
+    /// caps it at `m` × the designed size (never looser than the app's
+    /// `set_text_scaling` ceiling), [`FontScale::Fixed`] keeps the designed
+    /// size. `None` follows the app's scaling. See [`crate::text_scale`].
+    ///
+    /// Native backends apply it through
+    /// [`crate::text_scale::scale_text_rules`] at the style apply seam;
+    /// a cap changes the drawn size, so it is part of the measured text's
+    /// key.
+    pub font_scale: Option<crate::text_scale::FontScale>,
     pub text_align: Option<TextAlign>,
     pub underline: Option<bool>,
     pub strikethrough: Option<bool>,
@@ -1893,6 +1903,7 @@ impl Clone for StyleRules {
             font_style: self.font_style.clone(),
             line_height: self.line_height.clone(),
             letter_spacing: self.letter_spacing.clone(),
+            font_scale: self.font_scale,
             text_align: self.text_align.clone(),
             underline: self.underline.clone(),
             strikethrough: self.strikethrough.clone(),
@@ -1974,7 +1985,7 @@ macro_rules! with_style_rule_fields {
                 border_top_color, border_right_color, border_bottom_color, border_left_color,
                 border_style,
                 position, top, right, bottom, left, z_index,
-                font_family, font_weight, font_style, line_height, letter_spacing,
+                font_family, font_weight, font_style, line_height, letter_spacing, font_scale,
                 text_align, underline, strikethrough, text_transform, max_lines,
                 opacity, overflow, overscroll_behavior, scrollbar, object_fit, shadow, text_shadow,
                 background_gradient,
@@ -2091,7 +2102,8 @@ impl StyleRules {
         }
     }
 
-    /// This style's font facets (family, size, weight, slant) layered over
+    /// This style's font facets (family, size, weight, slant, and its
+    /// `font_scale` cap) layered over
     /// `base`'s: each facet is this style's where it sets one, else
     /// `base`'s. Every other field is unset.
     ///
@@ -2107,6 +2119,7 @@ impl StyleRules {
             font_size: self.font_size.clone().or_else(|| base.font_size.clone()),
             font_weight: self.font_weight.or(base.font_weight),
             font_style: self.font_style.or(base.font_style),
+            font_scale: self.font_scale.or(base.font_scale),
             ..StyleRules::default()
         }
     }
@@ -2315,6 +2328,15 @@ impl StyleRules {
         write_enum(&mut s, "fst", self.font_style.map(|x| x as u8));
         write_tokenized_f32(&mut s, "lh", &self.line_height);
         write_tokenized_f32(&mut s, "ls", &self.letter_spacing);
+        match self.font_scale {
+            Some(crate::text_scale::FontScale::Fixed) => s.push_str("fsc=x;"),
+            Some(crate::text_scale::FontScale::Max(m)) => {
+                s.push_str("fsc=");
+                push_u32_hex(&mut s, m.to_bits());
+                s.push(';');
+            }
+            None => {}
+        }
         write_enum(&mut s, "ta", self.text_align.map(|x| x as u8));
         write_enum(&mut s, "ul", self.underline.map(|b| b as u8));
         write_enum(&mut s, "st", self.strikethrough.map(|b| b as u8));

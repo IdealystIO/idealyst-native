@@ -763,6 +763,36 @@ reordered in its `GtkFixed` document. On Win32, native controls (buttons,
 text fields, sliders) are child windows and always sit above painted
 views, whatever their `z_index`.
 
+### `font_scale` — the OS text size
+
+Text follows the OS text-size setting by default (see
+[Text size](./accessibility.md#text-size)). `StyleRules::font_scale:
+Option<FontScale>` is one text's own limit on it: `FontScale::Max(m)`
+caps the text at `m` × its designed size, never looser than the app's
+`set_text_scaling` ceiling, and `FontScale::Fixed` keeps the designed
+size. `None` follows the app. It merges like any other field (a state
+overlay or variant can set it) and is part of the content key.
+
+The scaling happens at the apply seam, after resolution: the resolved
+`StyleRules` stay in authored px (so the resolution cache, premint and
+the content key never see the setting), and every style the vocabulary
+hands a native backend first passes through
+`runtime_shared::text_scale::scale_text_rules`, which writes the
+effective `font_size` and scales `line_height` and `letter_spacing` by
+the same ratio. A backend receives its text already at the size to draw
+and needs no scaling code; its layout key holds the font size, so a
+changed size re-measures. A backend that scales text in its own
+rendering (web's CSS `rem`) returns `true` from
+`StyleOps::scales_text_itself` and receives designed sizes; a style with
+a line height but no size scales by the ratio at
+`StyleOps::unstyled_font_size`, the size the backend draws unstyled text.
+
+A change of the platform setting or of the app's scaling re-applies
+every mounted text style against the same resolved rules: static styles
+(a sheet's, and raw rules that carry text) are in the theme cohort,
+whose driver follows both signals, and dynamic style effects read them.
+Nothing rebuilds.
+
 ---
 
 ## Preminted styles (build-time CSS)

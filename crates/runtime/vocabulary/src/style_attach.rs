@@ -76,6 +76,7 @@ use runtime_shared::{
 use runtime_world::{effect, Signal};
 
 use crate::caps::{AppEnvOps, AssetOps, DocumentOps, StyleOps};
+use crate::text_scaling;
 use crate::theme;
 
 /// The capability bundle the style service needs. `StyleOps` for the
@@ -583,13 +584,39 @@ pub fn attach_style<H: StyleServices>(
             } else {
                 rules
             };
-            backend.borrow_mut().apply_style(node, &rules);
-            style_mirror::current().record(&rules);
+            let host = text_scaling::TextHost::of(backend);
+            let applied = text_scaling::scale_rules_untracked(rules.clone(), host);
+            backend.borrow_mut().apply_style(node, &applied);
+            let style_rec = style_mirror::current();
+            style_rec.record(&applied);
+            // Static rules that carry text re-apply when the OS text size
+            // or the app's scaling changes: they join the theme cohort,
+            // whose driver follows both (`crate::text_scaling`). Rules
+            // without text, and backends that scale text themselves, stay
+            // off it, as before.
+            let cohort = if !host.scales_itself && text_scaling::has_text(&rules) {
+                theme::ensure_theme_driver(backend);
+                let ctx = theme::theme_ctx();
+                let b = backend.clone();
+                let n = node.clone();
+                let id = theme::cohort_register(Rc::new(move || {
+                    let applied = text_scaling::scale_rules_untracked(rules.clone(), host);
+                    b.borrow_mut().apply_style(&n, &applied);
+                    style_rec.record(&applied);
+                }));
+                Some((ctx, id))
+            } else {
+                None
+            };
             // Teardown notification — the backend frees per-node style
-            // state.
+            // state. The cohort entry goes first, so a re-apply never
+            // reaches a node the backend has let go.
             let b = backend.clone();
             let n = node.clone();
             on_teardown(move || {
+                if let Some((ctx, id)) = &cohort {
+                    ctx.cohort_unregister(*id);
+                }
                 b.borrow_mut().on_node_unstyled(&n);
             });
             noop_setter()
@@ -1096,9 +1123,11 @@ fn attach_rules_dynamic<H: StyleServices>(
     let b = backend.clone();
     let n = node.clone();
     let style_rec = style_mirror::current();
+    let host = text_scaling::TextHost::of(backend);
     let _binding = effect(move || {
         let _ = states.get(); // subscribe: state flips re-apply
-        let rules = f();
+        // Tracked: a text-size change re-runs this effect.
+        let rules = text_scaling::scale_rules(f(), host);
         b.borrow_mut().apply_style(&n, &rules);
         style_rec.record(&rules);
     });
@@ -1368,6 +1397,7 @@ fn attach_sheet_dynamic<H: StyleServices>(
         Some(runtime_world::signal(StateBits::NONE))
     };
 
+    let text_host = text_scaling::TextHost::of(backend);
     let backend_for_effect = backend.clone();
     let node_for_effect = node.clone();
     let style_rec = style_mirror::current();
@@ -1551,6 +1581,8 @@ fn attach_sheet_dynamic<H: StyleServices>(
             // once (see `with_active_responsive`). Container width 0: no
             // container-signal source yet (module docs).
             let resolved = resolve_style(&with_active_responsive(app, 0.0));
+            // Tracked: a text-size change re-runs this effect.
+            let resolved = text_scaling::scale_rules(resolved, text_host);
             // No default-font fill (see the natively-handled branch
             // above).
             backend_for_effect
@@ -1630,9 +1662,14 @@ pub(crate) fn apply_sheet<H: StyleServices>(
         );
     } else {
         let default_font = ctx.default_text_font();
-        let resolve_now = |app: &StyleApplication, font: Option<runtime_shared::FontFamily>| {
+        let host = text_scaling::TextHost::of(backend);
+        // Scaled for the OS text size. Tracked where the caller tracks: the
+        // responsive effect below re-runs on a text-size change; the
+        // untracked mount and cohort applies rely on the cohort driver.
+        let resolve_now = move |app: &StyleApplication, font: Option<runtime_shared::FontFamily>| {
             // Container width 0 — see `with_active_responsive`.
-            fill_default_text_font(resolve_style(&with_active_responsive(app.clone(), 0.0)), font)
+            let resolved = fill_default_text_font(resolve_style(&with_active_responsive(app.clone(), 0.0)), font);
+            text_scaling::scale_rules(resolved, host)
         };
 
         if app.sheet.breakpoint_axes().is_empty() || !follow_viewport {

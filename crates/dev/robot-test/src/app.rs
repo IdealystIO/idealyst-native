@@ -71,6 +71,10 @@ pub struct App {
     /// ([`App::set_color_scheme`], [`App::set_app_focused`], …), to
     /// release after it ([`App::release_held`]).
     pub(crate) held: bool,
+    /// Whether the running test held the OS text size
+    /// ([`App::set_text_scale`]), released apart from the rest so a test
+    /// that never touched it sends nothing an older app doesn't know.
+    pub(crate) held_text_scale: bool,
 }
 
 impl App {
@@ -83,7 +87,7 @@ impl App {
     /// Wrap an already-connected client (used by the harness, which connects +
     /// waits for readiness before handing the app to tests).
     pub(crate) fn from_client(client: RobotClient) -> Self {
-        Self { client, timeout: DEFAULT_TIMEOUT, auto_scroll: true, platform: None, screen_start: None, held: false }
+        Self { client, timeout: DEFAULT_TIMEOUT, auto_scroll: true, platform: None, screen_start: None, held: false, held_text_scale: false }
     }
 
     /// How long actions and assertions wait before failing.
@@ -242,6 +246,16 @@ impl App {
         self.hold("set_appearance", json!({ "reduce_motion": reduce }));
     }
 
+    /// Hold the OS text-size setting at `factor`, as if the user had moved
+    /// the platform's text-size slider (Dynamic Type, Android's Font size):
+    /// every styled text restyles at the scaled size, `text_scale()`
+    /// follows. The held setting takes the platform's curve where the
+    /// backend has one. Released after the test.
+    pub fn set_text_scale(&mut self, factor: f32) {
+        self.held_text_scale = true;
+        self.call("set_text_scale", json!({ "factor": factor }));
+    }
+
     /// Hold whether the app has focus, as if the user had switched to
     /// another window or tab: `app_focused()` follows it. The app keeps
     /// running as it was; only what it is told changes. Released after
@@ -274,6 +288,9 @@ impl App {
     /// not part of the authoring surface.
     #[doc(hidden)]
     pub fn __release_held(&mut self) {
+        if std::mem::take(&mut self.held_text_scale) {
+            self.call("set_text_scale", json!({ "factor": null }));
+        }
         if !std::mem::take(&mut self.held) {
             return;
         }

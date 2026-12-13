@@ -262,6 +262,89 @@ silent no-op, as it is before the app has mounted.
 
 ---
 
+## Text size
+
+Phones, Windows and browsers let the user ask for bigger (or smaller)
+text: Dynamic Type on iOS, Font size on Android, Text size on Windows,
+the default font size in a browser. Text the framework styles follows
+that setting by default (WCAG 1.4.4, resize text to 200%), with no code
+in the app:
+
+- Only text scales: a style's `font_size`, and its `line_height` and
+  `letter_spacing` by the same ratio so lines don't overlap. Padding,
+  gaps, sizes, borders, icons and images stay as designed.
+- The platform's own curve decides the size: iOS grows a heading less
+  than body text, Android 14 grows small text more than large.
+- A change at runtime restyles every mounted text and re-lays it out.
+  Nothing rebuilds.
+
+**The app's setting.** `set_text_scaling` sets how a world's text
+follows the OS, usually once in the root component:
+
+```rust
+set_text_scaling(TextScaling::follow());               // the default: follow, at most 2×
+set_text_scaling(TextScaling::follow().max(1.5));      // a tighter ceiling
+set_text_scaling(TextScaling::follow().max(f32::INFINITY)); // no ceiling (layouts checked at AX5)
+set_text_scaling(TextScaling::follow().min(1.0));      // never smaller than designed
+set_text_scaling(TextScaling::fixed());                // ignore the setting
+```
+
+The bounds are on the result, relative to the designed size:
+`max(1.5)` lets 16px text reach 24px and no further, along whatever
+curve the platform uses. The default has no floor (a user who asked for
+smaller text gets it) and a ceiling of 2×, which covers Android's whole
+range and WCAG's 200% and stops iOS body text at 34pt instead of 53pt at
+the largest accessibility size. Calling it again later (an in-app "use
+system text size" switch) restyles every mounted text.
+
+**One text's limit.** The `font_scale` style property tightens the app's
+ceiling for one text, in its stylesheet like any other property:
+
+```rust
+stylesheet! {
+    tab_label(t) { font_size: t.typography.caption_size(), font_scale: FontScale::Max(1.3) }
+    clock_face(t) { font_size: 64.0, font_scale: FontScale::Fixed }
+}
+```
+
+`FontScale::Max(m)` caps the text at `m` × its designed size, and never
+looser than the app's ceiling: a component deep in a library cannot undo
+an app's cap. `FontScale::Fixed` keeps the designed size (an avatar's
+initials, a clock sized to its box). It is React Native's
+`maxFontSizeMultiplier` and `allowFontScaling={false}`; there is no
+per-text floor.
+
+**Reading it.** `text_scale()` is the platform's setting as a
+`ReadSignal<TextScaler>` (`scale(size)` is the platform's size for text
+designed at `size`, `factor()` the setting as one number, for display),
+and `text_scaling()` the app's. For text an app sizes itself (graphics,
+a canvas, an icon that should grow with the label beside it),
+`scaled_font_size(size, cap)` gives the size the framework would draw,
+and follows a change when read in an effect or a reactive prop.
+
+**Testing it.** The Robot's `set_text_scale {factor}` holds the setting
+at a factor (through the platform's curve where the backend has one) and
+`{factor: null}` releases it; `get_app_state` reports `text_scale`,
+`text_scaling` and the held value. See [`robot.md`](./robot.md).
+
+**Where it comes from.** Each backend reports its platform's setting
+(`runtime_shared::text_scale::report_text_scale`) at boot and on each
+change, and the vocabulary scales every style it hands a native backend
+through one shared function (`runtime_shared::text_scale::scale_text_rules`).
+A backend that scales text in its own rendering opts out with
+`StyleOps::scales_text_itself`.
+
+| Platform | Setting followed |
+| --- | --- |
+| iOS, Android, web, Windows, Linux, GPU hosts | not reported yet: text draws at its designed size (#2835 phases 2 and 4) |
+| macOS, terminal, SSR, email | none: the platform has no text-size setting for apps |
+| runtime-server (streamed apps) | the sidecar's value, which stays at 1× until app-state facts cross the wire |
+
+Platform-drawn text (system alerts, the keyboard, a date picker's
+wheels, a WebView's page) follows the OS by itself and isn't capped.
+
+---
+
 ## Per-platform realization
 
 | Backend | Maps `AccessibilityProps` to |

@@ -7486,6 +7486,46 @@ mod tests {
         assert!(!t.set_style(label, &tinted), "a colour change is not a layout change");
     }
 
+    /// A text-size change reaches layout: the vocabulary re-applies a
+    /// label's rules scaled for the new setting
+    /// (`runtime_shared::text_scale::scale_text_rules`), the effective
+    /// size is in the measured leaf's key, so the label is re-measured and
+    /// the row around it grows. Without the size in the key the label
+    /// would keep its 1× measurement and clip its bigger glyphs.
+    #[test]
+    fn regression_text_scale_change_remeasures() {
+        use runtime_shared::text_scale::{scale_text_rules, TextScaler, TextScaling};
+        use std::cell::Cell;
+        use std::rc::Rc;
+        let mut t = LayoutTree::new();
+        let root = t.new_node();
+        let mut row = StyleRules::default();
+        row.flex_direction = Some(FwFlexDirection::Row);
+        row.align_items = Some(runtime_shared::AlignItems::FlexStart);
+        t.set_style(root, &row);
+        let label = t.new_node();
+        // Stands in for the backend label: it measures in its current
+        // font, 4px of width per px of font size.
+        let font = Rc::new(Cell::new(15.0_f32));
+        let read = font.clone();
+        t.set_measure_fn(label, Rc::new(move |_, _| Size { width: read.get() * 4.0, height: read.get() * 1.4 }));
+        let mut designed = StyleRules::default();
+        designed.font_size = Some(px(15.0));
+        t.set_style(label, &designed);
+        t.add_child(root, label);
+        t.compute(root, 300.0, 200.0);
+        assert!((t.frame_of(label).width - 60.0).abs() < 0.5);
+
+        let scaled = scale_text_rules(&designed, &TextScaler::linear(2.0), &TextScaling::follow(), 16.0)
+            .expect("2x scales a 15px label");
+        font.set(30.0);
+        assert!(t.set_style(label, &scaled), "a scaled font size is a layout change");
+        t.compute(root, 300.0, 200.0);
+        let f = t.frame_of(label);
+        assert!((f.width - 120.0).abs() < 0.5 && (f.height - 42.0).abs() < 0.5, "re-measured at 30px: {f:?}");
+        assert!(t.frame_of(root).height >= 42.0 - 0.5, "the parent grows with it");
+    }
+
     /// The author-set `max_width` still wins over the default clamp:
     /// setting `max_width: 500` on a node inside a 300px parent must
     /// produce a 500px cap, not the 300px default — proving the default

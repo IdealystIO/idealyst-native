@@ -972,6 +972,11 @@ pub use crate::app_input::{
     splash_dismissed, system_color_scheme, user_activated, PointerState,
 };
 pub use runtime_shared::app_state::PointerKind;
+// The OS text-size setting: the platform's scaler, the app's clamp, a
+// text's own cap (the `font_scale` style property). See
+// `crate::text_scaling`.
+pub use crate::text_scaling::{scaled_font_size, set_text_scaling, text_scale, text_scaling};
+pub use runtime_shared::text_scale::{FontScale, TextScaler, TextScaling};
 // The platform's system Back (Android's back button / gesture) offered to
 // the app before it leaves: the scoped `on_back` and the guard-returning
 // `add_back_handler`. No-op on platforms without a system Back. See

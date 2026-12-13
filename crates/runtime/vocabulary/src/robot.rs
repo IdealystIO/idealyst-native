@@ -3000,6 +3000,17 @@ impl Robot {
         settle();
     }
 
+    /// Hold the OS text-size setting at `factor`, or with `None` release it
+    /// back to the platform (`runtime_shared::text_scale::force_text_scale`).
+    /// The held setting follows the platform's curve where the backend
+    /// installed one (Android 14's nonlinear table, iOS's nearest content
+    /// size category), else it is linear, so a held 2.0 looks like the real
+    /// setting. Every mounted text restyles; nothing rebuilds.
+    pub fn set_text_scale(&self, factor: Option<f32>) {
+        entered(|| runtime_shared::text_scale::force_text_scale(factor));
+        settle();
+    }
+
     /// Hold whether the app has focus and whether it is on screen, or
     /// release them back to the platform, as [`set_appearance`](Self::set_appearance)'s
     /// arguments. What the app sees (`app_focused()`, `app_visible()`)
@@ -3497,7 +3508,8 @@ pub fn settle() {
 /// (`robot_fn`), `open_link` (the inbound-link ingress) and
 /// `get_viewport` / `set_viewport` ([`Robot::viewport`] /
 /// [`Robot::set_viewport`]), `get_app_state` / `set_appearance` /
-/// `set_app_state` ([`Robot::set_appearance`], [`Robot::set_app_state`]),
+/// `set_app_state` / `set_text_scale` ([`Robot::set_appearance`],
+/// [`Robot::set_app_state`], [`Robot::set_text_scale`]),
 /// `scroll_into_view`
 /// ([`Robot::scroll_into_view`]) and `get_platform` ([`platform_id`]).
 /// Verbs the
@@ -3552,16 +3564,25 @@ pub mod bridge {
     fn app_state_json() -> String {
         let s = runtime_shared::app_state::current();
         let o = runtime_shared::app_state::overrides();
+        // The app's scaling is per world: read it in the app's world.
+        let scaling = entered(crate::text_scaling::current_text_scaling);
         serde_json::json!({
             "focused": s.focused,
             "visible": s.visible,
             "reduce_motion": s.reduce_motion,
             "color_scheme": color_scheme_name(runtime_shared::host::color_scheme()),
+            "text_scale": runtime_shared::text_scale::text_scale().factor(),
+            "text_scaling": {
+                "follow": scaling.follow,
+                "min": scaling.min,
+                "max": scaling.max.filter(|m| m.is_finite()),
+            },
             "held": {
                 "focused": o.focused,
                 "visible": o.visible,
                 "reduce_motion": o.reduce_motion,
                 "color_scheme": runtime_shared::host::forced_color_scheme().map(color_scheme_name),
+                "text_scale": runtime_shared::text_scale::forced_text_scale(),
             },
         })
         .to_string()
@@ -3779,6 +3800,18 @@ pub mod bridge {
                     return Err("set_appearance needs 'color_scheme' or 'reduce_motion' (null releases one)".into());
                 }
                 robot.set_appearance(color_scheme, reduce_motion);
+                Ok(app_state_json())
+            }
+            "set_text_scale" => {
+                let factor = match args.get("factor") {
+                    Some(serde_json::Value::Null) => None,
+                    Some(v) => match v.as_f64() {
+                        Some(f) if f.is_finite() && f > 0.0 => Some(f as f32),
+                        _ => return Err(format!("factor must be a positive number or null, got {v}")),
+                    },
+                    None => return Err("set_text_scale needs 'factor' (a number, or null to release it)".into()),
+                };
+                robot.set_text_scale(factor);
                 Ok(app_state_json())
             }
             "set_app_state" => {
@@ -4874,6 +4907,47 @@ mod tests {
         let err = bridge::invoke_command("set_viewport", &json!({ "width": 800, "height": 600 })).unwrap_err();
         assert!(err.contains("unsupported on this platform"), "{err}");
         robot.reset();
+    }
+
+    /// `set_text_scale` holds the OS text size over the platform's reports
+    /// until `null` releases it, through the backend's curve when it
+    /// installed one, and `get_app_state` reports it with the app's scaling.
+    #[test]
+    fn set_text_scale_holds_over_the_platform_until_released() {
+        use runtime_shared::text_scale as ts;
+        ts::reset_text_scale_for_tests();
+        let world = runtime_world::World::new();
+        let robot = Robot::new();
+        let w = world.clone();
+        install_driver_env(move |f| w.enter(|| f()), || {});
+        let call = |verb: &str, args: serde_json::Value| -> serde_json::Value {
+            serde_json::from_str(&bridge::invoke_command(verb, &args).unwrap()).unwrap()
+        };
+        ts::report_text_scale(ts::TextScaler::linear(1.1));
+        let s = call("get_app_state", json!({}));
+        assert!((s["text_scale"].as_f64().unwrap() - 1.1).abs() < 1e-6, "{s}");
+        assert_eq!(s["text_scaling"], json!({ "follow": true, "min": null, "max": 2.0 }), "{s}");
+        assert_eq!(s["held"]["text_scale"], serde_json::Value::Null);
+
+        // A curve installed by the backend shapes the held setting.
+        ts::install_text_scaler_for_factor(|f| ts::TextScaler::with_curve(f, move |size| size + 10.0 * f));
+        let s = call("set_text_scale", json!({ "factor": 2.0 }));
+        assert_eq!((s["text_scale"].as_f64(), s["held"]["text_scale"].as_f64()), (Some(2.0), Some(2.0)), "{s}");
+        assert_eq!(ts::text_scale().scale(10.0), 30.0);
+        ts::report_text_scale(ts::TextScaler::linear(1.3));
+        assert_eq!(ts::text_scale().factor(), 2.0, "the platform's report waits for the release");
+
+        let s = call("set_text_scale", json!({ "factor": null }));
+        assert!((s["text_scale"].as_f64().unwrap() - 1.3).abs() < 1e-6, "{s}");
+        assert_eq!(s["held"]["text_scale"], serde_json::Value::Null);
+
+        let err = bridge::invoke_command("set_text_scale", &json!({})).unwrap_err();
+        assert!(err.contains("'factor'"), "{err}");
+        let err = bridge::invoke_command("set_text_scale", &json!({ "factor": -1 })).unwrap_err();
+        assert!(err.contains("positive"), "{err}");
+        robot.reset();
+        clear_driver_env();
+        ts::reset_text_scale_for_tests();
     }
 
     /// `set_appearance` / `set_app_state` hold what the app sees over the

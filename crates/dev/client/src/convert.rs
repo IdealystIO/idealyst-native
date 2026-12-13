@@ -477,6 +477,9 @@ pub fn wire_style_to_rules(w: WireStyleRules) -> StyleRules {
         font_style: font_style.map(wire_font_style),
         line_height: num(line_height),
         letter_spacing: num(letter_spacing),
+        // The sidecar sends text already scaled for the OS text size, so
+        // the client never re-applies a per-text cap.
+        font_scale: None,
         text_align: text_align.map(wire_text_align),
         underline,
         strikethrough,

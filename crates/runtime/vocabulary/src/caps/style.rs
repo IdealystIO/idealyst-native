@@ -105,6 +105,26 @@ pub trait StyleOps: Host {
         false
     }
 
+    /// `true` when this backend applies the OS text size in its own
+    /// rendering (web lowers text sizes to CSS `rem`, which the browser
+    /// scales), so the vocabulary hands it styles at their designed size.
+    /// `false` (the default): the vocabulary scales each style's
+    /// `font_size`, `line_height` and `letter_spacing` through
+    /// `runtime_shared::text_scale::scale_text_rules` before
+    /// [`Self::apply_style`], and the backend draws what it receives.
+    fn scales_text_itself(&self) -> bool {
+        false
+    }
+
+    /// The size, in px, this backend draws text whose style sets no
+    /// `font_size` (iOS 17, Android 14). A style with a line height or
+    /// letter spacing but no size scales them by the ratio at this size,
+    /// the size the text actually draws at. The backend scales its own
+    /// unstyled text through the same `effective_font_size`.
+    fn unstyled_font_size(&self) -> f32 {
+        16.0
+    }
+
     /// Pre-generate backend state for a stylesheet's resolved rules.
     #[allow(unused_variables)]
     fn register_stylesheet(&mut self, rules: &[Rc<StyleRules>]) {

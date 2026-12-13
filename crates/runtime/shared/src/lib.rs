@@ -122,6 +122,7 @@ pub mod border_dash;
 pub mod style;
 pub mod styled_text;
 pub mod text_defaults;
+pub mod text_scale;
 pub mod unsupported;
 #[doc(hidden)]
 pub mod touch;
@@ -432,6 +433,8 @@ pub use style::{
 
 #[cfg(feature = "remote-serde")]
 pub use style::{SheetPart, SheetShape};
+
+pub use text_scale::{FontScale, TextScaler, TextScaling};
 
 pub use text_defaults::{
     effective_text_color, THEME_TEXT_COLOR_FALLBACK, THEME_TEXT_COLOR_TOKEN,

@@ -53,6 +53,7 @@ All are `ReadSignal`s; effects and `ui!` re-run when they change.
 | `app_focused()` | The app's window is the active window or tab. `false` after alt-tab, switching tabs, or clicking another app. |
 | `app_visible()` | The app is on screen. `false` for a background tab, a minimized window, or a backgrounded mobile app. |
 | `reduce_motion()` | The OS "reduce motion" accessibility setting. Follows changes live. |
+| `text_scale()` | The OS text-size setting (Dynamic Type, Android's Font size, Windows' Text size, the browser's default font size) as a `TextScaler`: `scale(size)` is the platform's size for text designed at `size`, `factor()` the setting as one number. `TextScaler::NONE` where the platform has none. Styled text already follows it; see [Text size](./accessibility.md#text-size) for `set_text_scaling`, `text_scaling()` and `scaled_font_size`. |
 | `primary_pointer()` | `PointerKind::Fine` (mouse, trackpad), `Coarse` (finger: a touch-only device), or `None` (no pointer: a TV). |
 | `user_activated()` | The user has pressed, clicked or typed. Browsers only allow audio after this. Always `true` on native. Never goes back to `false`. |
 | `pointer_locked()` | The pointer is locked. Goes `false` when the platform drops the lock (Esc, alt-tab), not only when the app releases it. |

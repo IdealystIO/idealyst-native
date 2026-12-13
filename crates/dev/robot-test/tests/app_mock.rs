@@ -245,7 +245,7 @@ fn respond(cmd: &str, args: &Value, m: &mut Mock) -> Result<Value, String> {
         }
         // The mock holds nothing: it answers with what was asked, so the
         // test reads the wire from `requests`.
-        "get_app_state" | "set_appearance" | "set_app_state" => json!({
+        "get_app_state" | "set_appearance" | "set_app_state" | "set_text_scale" => json!({
             "focused": args.get("focused").and_then(Value::as_bool).unwrap_or(true),
             "visible": args.get("visible").and_then(Value::as_bool).unwrap_or(true),
             "reduce_motion": args.get("reduce_motion").and_then(Value::as_bool).unwrap_or(false),
@@ -907,6 +907,25 @@ fn held_appearance_and_situation_are_released_after_the_test() {
             ("get_app_state".to_string(), json!({})),
             ("set_appearance".to_string(), json!({ "color_scheme": null, "reduce_motion": null })),
             ("set_app_state".to_string(), json!({ "focused": null, "visible": null })),
+        ]
+    );
+}
+
+/// A held OS text size is released after the test on its own, and a
+/// test that never held one sends no `set_text_scale` at all.
+#[test]
+fn a_held_text_scale_is_released_after_the_test() {
+    let (addr, mock) = spawn_mock_app_with(Mock::default());
+    let mut app = App::connect(addr).unwrap();
+    app.set_text_scale(2.0);
+    app.__release_held();
+    app.__release_held();
+    let sent: Vec<(String, Value)> = mock.lock().unwrap().requests.clone();
+    assert_eq!(
+        sent,
+        [
+            ("set_text_scale".to_string(), json!({ "factor": 2.0 })),
+            ("set_text_scale".to_string(), json!({ "factor": null })),
         ]
     );
 }

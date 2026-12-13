@@ -1976,6 +1976,24 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   `Robot::file_drop(element, phase)` delivers a phase into the view's own scope-guarded handler.
   `robot-test` adds `app.file_picker().drop_files(test_id, paths)`.
 
+- **Text can follow the OS text-size setting: `set_text_scaling`, `font_scale`, `text_scale()`**
+  (`runtime-shared` minor, `runtime-vocabulary` minor, `runtime-core` minor; #2835, phase 1).
+  The framework side of following Dynamic Type, Android's Font size, Windows' Text size and the
+  browser's default font size. `set_text_scaling(TextScaling::follow().max(1.5))` sets how a world's
+  text follows the setting (the default follows, with no floor and a 2× ceiling; `fixed()` ignores
+  it); the `font_scale` style property (`FontScale::Max(m)`, `FontScale::Fixed`) tightens it for one
+  text and can't loosen the app's ceiling; `text_scale()` and `text_scaling()` are the setting and
+  the app's choice as signals, and `scaled_font_size(size, cap)` sizes text an app draws itself.
+  Only text scales: `font_size`, with `line_height` and `letter_spacing` by the same ratio. A
+  change restyles every mounted text with no rebuild. The vocabulary applies the effective size at
+  its style apply seam through `runtime_shared::text_scale::scale_text_rules`, so native backends
+  receive text at the size to draw; a backend reports its platform's setting, curve included, with
+  `report_text_scale` (`StyleOps::scales_text_itself` opts a backend out,
+  `StyleOps::unstyled_font_size` names its default size). The Robot's `set_text_scale {factor}`
+  holds the setting, and `get_app_state` reports it. No backend reports a setting yet, so text
+  still draws at its designed size everywhere; iOS, Android, web, Windows, Linux and the GPU hosts
+  follow in the next phases. See [docs/accessibility.md](docs/accessibility.md#text-size).
+
 - **An inline field for renaming in place** (`idea-ui` minor; #2879). `FieldAppearance::Inline`, on
   `Field` and `Textarea`: no padding, border or focus ring, Typography's line for the size's font
   (`Md` is `body`'s 22px), and the theme's control fill behind the text while focused, so swapping

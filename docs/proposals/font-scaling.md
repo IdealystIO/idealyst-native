@@ -1,9 +1,24 @@
 # Proposal: follow the OS text-size setting
 
-> **Status:** proposed on 2026-12-10 (LumiTask #2835). Nothing here is
-> built. Nicho answered the open questions on 2026-12-10 and took every
-> recommendation: on by default, `max: 2.0` with no floor, the iOS curve
-> per text style, and questions 3–5 left for later.
+> **Status:** proposed on 2026-12-10 (LumiTask #2835). Nicho answered the
+> open questions on 2026-12-10 and took every recommendation: on by
+> default, `max: 2.0` with no floor, the iOS curve per text style, and
+> questions 3–5 left for later. Phase 1 (the substrate) is built; phases
+> 2–4 are in progress. The user-facing description is
+> [accessibility.md § Text size](../accessibility.md#text-size).
+>
+> **One change from §2 and §5 as built:** the effective size is applied
+> once, in the vocabulary, at the style apply seam
+> (`runtime_vocabulary::text_scaling`), not separately in each backend's
+> text apply. The resolved rules still stay in authored px, a backend
+> that scales text itself (web) opts out with
+> `StyleOps::scales_text_itself`, and the platform curve still comes from
+> the backend, as the `TextScaler` it reports. Each native backend then
+> draws what it receives, so the clamp maths has one call site, not one
+> per backend. A change re-applies through the cohort driver and the
+> style effects subscribing to the text-scale signals directly, rather
+> than through a theme version bump. Raw static rules that carry text
+> join the cohort for this.
 
 Phones, Windows and browsers let the user ask for bigger (or smaller)
 text: Dynamic Type on iOS, Font size on Android, Text size on Windows, the

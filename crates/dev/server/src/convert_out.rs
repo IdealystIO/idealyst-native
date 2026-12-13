@@ -314,6 +314,10 @@ pub fn style_rules_to_wire(r: &StyleRules) -> WireStyleRules {
         font_style,
         line_height,
         letter_spacing,
+        // Not on the wire: the sidecar's vocabulary has already applied the
+        // OS text size (and this cap) to `font_size` / `line_height` /
+        // `letter_spacing` before the rules reach this proxy backend.
+        font_scale: _,
         text_align,
         underline,
         strikethrough,
