@@ -315,6 +315,20 @@ fn a_bound_prop_shares_the_models_state() {
     });
 }
 
+/// A list prop is a list control of its entries' control, edited and
+/// spelled entry by entry; one entry that doesn't read back keeps the
+/// list as it was.
+#[test]
+fn a_list_prop_is_a_list_of_its_entries() {
+    let adapter = adapter_of!(Vec<String>).expect("a list has a control");
+    assert_eq!((adapter.control)(), Control::List { item: Box::new(Control::Text) });
+    let value = ControlValue::List(vec![ControlValue::Text("a".into()), ControlValue::Text("b".into())]);
+    assert_eq!((adapter.from_value)(&value), Some(vec!["a".to_string(), "b".to_string()]));
+    assert_eq!((adapter.code)(&value).as_deref(), Some(r#"vec!["a", "b"]"#));
+    let broken = ControlValue::List(vec![ControlValue::Bool(true)]);
+    assert_eq!((adapter.from_value)(&broken), None);
+}
+
 #[test]
 fn catalog_registers_the_exported_preview_symbol() {
     use runtime_core::__mcp::PreviewKind;

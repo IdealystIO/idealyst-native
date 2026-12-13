@@ -1964,6 +1964,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **List and record props in previews** (`runtime-vocabulary` minor, `idea-ui` minor,
+  `idea-ui-layout` minor, `docs-app` patch; #2785, phase 0 item 3). A `Vec<T>` prop whose entries
+  have a control previews as `Control::List { item }` (value `ControlValue::List`), written as
+  `vec![…]` of the entries' own spellings. idea-ui-layout's `Action` and idea-ui's `Crumb` get
+  record controls (`Control::Group` of their label, icon, emphasis, tone / link), so a header's
+  actions and a trail's crumbs show in the docs and a design model can edit them; their code is the
+  builder chain (`Action::new("Save", Rc::new(|| {})).primary()`, `Crumb::linked(…)`). The docs
+  page edits a list entry by entry. *Migration:* a `match` on `Control` / `ControlValue` needs
+  `List` arms. Checks: runtime-core's `a_list_prop_is_a_list_of_its_entries`, idea-ui-layout's
+  `actions_and_crumbs_are_lists_of_records`, docs-app's lib tests.
+
 - **Shared state in previews: `Fill::Bound` and `Preview::new_state`** (`runtime-vocabulary` minor;
   #2785, phase 0 item 5). `Preview::render_filled(values, &[(field, fill)])` takes
   `Fill::Region(build)` (content for a region, the children included) or `Fill::Bound(state)`, and

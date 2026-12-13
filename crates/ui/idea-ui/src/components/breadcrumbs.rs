@@ -119,6 +119,44 @@ impl Crumb {
     }
 }
 
+/// A design model and `idealyst docs` edit a crumb in a trail as its label
+/// and whether it links back (a linked crumb's handler is the model's to
+/// bind; the preview's does nothing). Compiled only in a previews build.
+#[runtime_core::prop_control]
+impl runtime_core::previews::PropControl for Crumb {
+    fn control() -> runtime_core::previews::Control {
+        use runtime_core::previews::Control;
+        Control::Group(vec![("label".to_string(), Control::Text), ("linked".to_string(), Control::Bool)])
+    }
+    fn to_value(&self) -> runtime_core::previews::ControlValue {
+        use runtime_core::previews::ControlValue;
+        ControlValue::Group(vec![
+            ControlValue::Text(self.label.get_untracked()),
+            ControlValue::Bool(self.on_press.is_some()),
+        ])
+    }
+    fn from_value(value: &runtime_core::previews::ControlValue) -> Option<Self> {
+        use runtime_core::previews::ControlValue;
+        let ControlValue::Group(parts) = value else { return None };
+        let [ControlValue::Text(label), ControlValue::Bool(linked)] = parts.as_slice() else { return None };
+        Some(if *linked { Crumb::linked(label.clone(), Rc::new(|| {})) } else { Crumb::new(label.clone()) })
+    }
+    fn code(&self) -> Option<String> {
+        let label = self.label.get_untracked();
+        Some(match self.on_press {
+            Some(_) => format!("Crumb::linked({label:?}, Rc::new(|| {{}}))"),
+            None => format!("Crumb::new({label:?})"),
+        })
+    }
+    fn imports(value: &runtime_core::previews::ControlValue) -> Vec<String> {
+        let mut paths = vec![concat!(module_path!(), "::Crumb").to_string()];
+        if matches!(value, runtime_core::previews::ControlValue::Group(parts) if parts.get(1) == Some(&runtime_core::previews::ControlValue::Bool(true))) {
+            paths.push("std::rc::Rc".to_string());
+        }
+        paths
+    }
+}
+
 // Reactive-by-default: `#[props]` wraps the scalar `separator`/`separator_icon`
 // → `Reactive<…>`; `items` (a `Vec<Crumb>`) is auto-skipped (collections aren't
 // sink-consumed — the trail drives the imperative child build). `Crumb.label`

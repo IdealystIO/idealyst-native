@@ -103,6 +103,12 @@ pub enum Control {
         /// Built on demand, possibly more than once.
         lazy: bool,
     },
+    /// A list of values of one kind (a header's actions, a trail's crumbs),
+    /// each edited with `item`. Value: [`ControlValue::List`].
+    List {
+        /// How each entry is edited.
+        item: Box<Control>,
+    },
 }
 
 /// The value a [`Control`] holds. Each variant pairs with the `Control`
@@ -117,6 +123,8 @@ pub enum ControlValue {
     Optional(Option<Box<ControlValue>>),
     Group(Vec<ControlValue>),
     Handler,
+    /// One value per entry, each of the list's item control.
+    List(Vec<ControlValue>),
 }
 
 /// How a prop type is edited in a component preview.
@@ -362,6 +370,40 @@ fn some_code(inner: String) -> String {
         format!("Some(String::from({inner}))")
     } else {
         format!("Some({inner})")
+    }
+}
+
+/// A list is edited entry by entry, each with its item type's control. Its
+/// code is a `vec![…]` of the entries' own spellings.
+impl<T: PropControl> PropControl for Vec<T> {
+    fn control() -> Control {
+        Control::List { item: Box::new(T::control()) }
+    }
+    fn to_value(&self) -> ControlValue {
+        ControlValue::List(self.iter().map(T::to_value).collect())
+    }
+    /// Every entry must read back, or the list keeps its previous value.
+    fn from_value(value: &ControlValue) -> Option<Self> {
+        match value {
+            ControlValue::List(items) => items.iter().map(T::from_value).collect(),
+            _ => None,
+        }
+    }
+    fn code(&self) -> Option<String> {
+        let items: Option<Vec<String>> = self.iter().map(T::code).collect();
+        Some(format!("vec![{}]", items?.join(", ")))
+    }
+    fn value_code(value: &ControlValue) -> Option<String> {
+        let ControlValue::List(items) = value else { return None };
+        let items: Option<Vec<String>> = items.iter().map(T::value_code).collect();
+        Some(format!("vec![{}]", items?.join(", ")))
+    }
+    fn imports(value: &ControlValue) -> Vec<String> {
+        let ControlValue::List(items) = value else { return Vec::new() };
+        let mut paths: Vec<String> = items.iter().flat_map(T::imports).collect();
+        paths.sort();
+        paths.dedup();
+        paths
     }
 }
 

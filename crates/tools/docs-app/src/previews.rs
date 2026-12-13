@@ -94,6 +94,7 @@ fn empty_value(control: &Control) -> ControlValue {
         Control::Optional { .. } => ControlValue::Optional(None),
         Control::Group(parts) => ControlValue::Group(parts.iter().map(|(_, c)| empty_value(c)).collect()),
         Control::Handler => ControlValue::Handler,
+        Control::List { .. } => ControlValue::List(Vec::new()),
     }
 }
 
@@ -365,6 +366,8 @@ fn value_label(value: &ControlValue) -> String {
         ControlValue::Optional(Some(v)) => value_label(v),
         ControlValue::Group(_) => "…".to_string(),
         ControlValue::Handler => "attached".to_string(),
+        ControlValue::List(items) if items.is_empty() => "empty".to_string(),
+        ControlValue::List(items) => format!("{} entries", items.len()),
     }
 }
 
@@ -700,8 +703,47 @@ fn ControlEditor(
             Control::Handler => {
                 view()
             }
+            Control::List { item } => {
+                ListEditor(item = *item, initial = initial, on_change = on_change)
+            }
         }
     }
+}
+
+/// One editor per entry of a list, in order; reports the whole list on
+/// any change. Entries are edited, not added or removed: the list the
+/// preview starts from (`#[prop(example)]`) is the one shown.
+#[component]
+fn ListEditor(
+    #[prop(static, default = Control::Text)] item: Control,
+    #[prop(static, default = ControlValue::List(Vec::new()))] initial: ControlValue,
+    #[prop(static, default = ignore())] on_change: OnValue,
+) -> Element {
+    let ControlValue::List(start) = initial else { return ui! { view() } };
+    let current = Rc::new(RefCell::new(start.clone()));
+    let rows: Vec<(usize, ControlValue)> = start.into_iter().enumerate().collect();
+    ui! {
+        Stack(gap = StackGap::Sm) {
+            for (index, value) in rows {
+                ControlEditor(
+                    control = item.clone(),
+                    initial = value,
+                    on_change = report_entry(current.clone(), index, on_change.clone()),
+                )
+            }
+        }
+    }
+}
+
+fn report_entry(current: Rc<RefCell<Vec<ControlValue>>>, index: usize, on_change: OnValue) -> OnValue {
+    Rc::new(move |value| {
+        let list = {
+            let mut entries = current.borrow_mut();
+            entries[index] = value;
+            entries.clone()
+        };
+        on_change(ControlValue::List(list));
+    })
 }
 
 #[component]

@@ -361,3 +361,78 @@ mod tests {
         assert_eq!(labels, ["A", "B", "C"]);
     }
 }
+
+/// A design model and `idealyst docs` edit an action in a list (a header's
+/// actions, an action bar) as a record of its label, icon, emphasis and
+/// tone; its handler is the model's to bind (the preview's does nothing).
+/// The code is the builder chain. Compiled only in a previews build
+/// (`#[prop_control]`).
+#[runtime_core::prop_control]
+impl runtime_core::previews::PropControl for Action {
+    fn control() -> runtime_core::previews::Control {
+        use runtime_core::previews::{Control, PropControl};
+        Control::Group(vec![
+            ("label".to_string(), Control::Text),
+            ("icon".to_string(), <Option<IconData> as PropControl>::control()),
+            ("primary".to_string(), Control::Bool),
+            ("keep_on_phone".to_string(), Control::Bool),
+            ("glyph".to_string(), Control::Bool),
+            ("tone".to_string(), <Option<ToneRef> as PropControl>::control()),
+        ])
+    }
+    fn to_value(&self) -> runtime_core::previews::ControlValue {
+        use runtime_core::previews::ControlValue;
+        ControlValue::Group(vec![
+            ControlValue::Text(self.label.clone()),
+            self.icon.to_value(),
+            ControlValue::Bool(self.primary),
+            ControlValue::Bool(self.keep_on_phone),
+            ControlValue::Bool(self.glyph),
+            self.tone.to_value(),
+        ])
+    }
+    fn from_value(value: &runtime_core::previews::ControlValue) -> Option<Self> {
+        use runtime_core::previews::{ControlValue, PropControl};
+        let ControlValue::Group(parts) = value else { return None };
+        let [ControlValue::Text(label), icon, ControlValue::Bool(primary), ControlValue::Bool(keep), ControlValue::Bool(glyph), tone] =
+            parts.as_slice()
+        else {
+            return None;
+        };
+        let mut action = Action::new(label.clone(), Rc::new(|| {}));
+        action.icon = <Option<IconData> as PropControl>::from_value(icon)?;
+        action.primary = *primary;
+        action.keep_on_phone = *keep;
+        action.glyph = *glyph;
+        action.tone = <Option<ToneRef> as PropControl>::from_value(tone)?;
+        Some(action)
+    }
+    fn code(&self) -> Option<String> {
+        let mut code = format!("Action::new({:?}, Rc::new(|| {{}}))", self.label);
+        if let Some(icon) = &self.icon {
+            code += &format!(".icon({})", icon.code()?);
+        }
+        for (on, call) in [(self.primary, ".primary()"), (self.keep_on_phone, ".keep_on_phone()"), (self.glyph, ".glyph()")] {
+            if on {
+                code += call;
+            }
+        }
+        if let Some(tone) = &self.tone {
+            code += &format!(".tone({})", tone.code()?);
+        }
+        Some(code)
+    }
+    fn imports(value: &runtime_core::previews::ControlValue) -> Vec<String> {
+        use runtime_core::previews::{ControlValue, PropControl};
+        let mut paths = vec!["idea_ui_layout::Action".to_string(), "std::rc::Rc".to_string()];
+        if let ControlValue::Group(parts) = value {
+            if let Some(icon) = parts.get(1) {
+                paths.extend(<Option<IconData> as PropControl>::imports(icon));
+            }
+            if let Some(tone) = parts.get(5) {
+                paths.extend(<Option<ToneRef> as PropControl>::imports(tone));
+            }
+        }
+        paths
+    }
+}

@@ -32,7 +32,10 @@ clean design and theme system without asking them to remember to.
 > an optional region is `Control::Optional` around it, so there is no
 > separate `optional` flag); item 5, shared state (`previews::State`, a
 > type-erased signal plus reader; `Preview::new_state` and
-> `Preview::render_filled` with `Fill::Region` / `Fill::Bound`). The rest of this document was
+> `Preview::render_filled` with `Fill::Region` / `Fill::Bound`); item 3,
+> lists and records (`Control::List`, `Vec<T>` controls, `Action` and
+> `Crumb` as records whose code is the builder chain; sidebar items are a
+> component's props already, so they need no record). The rest of this document was
 > written as a proposal; nothing else here is built yet. It was written after
 > reading `crates/mcp/design-server`, `crates/mcp/catalog`,
 > `crates/runtime/macros-parse`, `crates/runtime/template`,

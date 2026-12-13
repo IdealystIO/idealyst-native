@@ -36,3 +36,31 @@ fn slots_are_regions_a_model_fills_with_its_content() {
     assert_eq!(Slot::value_code(&text).as_deref(), Some("move || ui! { text { \"Hi\" } }"));
     assert!(OptionalSlot::from_value(&ControlValue::Optional(Some(Box::new(text)))).is_some_and(|s| s.is_set()));
 }
+
+/// A header's actions and a trail's crumbs are lists of records: each
+/// entry edited part by part, read back the same, and written as the
+/// builder chain an author would write.
+#[test]
+fn actions_and_crumbs_are_lists_of_records() {
+    use idea_ui::Crumb;
+    use idea_ui_layout::Action;
+
+    assert!(matches!(Vec::<Action>::control(), Control::List { item } if matches!(*item, Control::Group(_))));
+    let actions = vec![Action::new("Save", Rc::new(|| {})).primary(), Action::new("Share", Rc::new(|| {})).keep_on_phone()];
+    let value = actions.to_value();
+    let back = Vec::<Action>::from_value(&value).expect("the list reads back");
+    assert_eq!(back.to_value(), value);
+    assert_eq!(
+        Vec::<Action>::value_code(&value).as_deref(),
+        Some("vec![Action::new(\"Save\", Rc::new(|| {})).primary(), Action::new(\"Share\", Rc::new(|| {})).keep_on_phone()]")
+    );
+    assert!(Vec::<Action>::imports(&value).contains(&"idea_ui_layout::Action".to_string()));
+
+    let crumbs = vec![Crumb::linked("Projects", Rc::new(|| {})), Crumb::new("North Ramp")];
+    let value = crumbs.to_value();
+    assert_eq!(Vec::<Crumb>::from_value(&value).map(|c| c.to_value()), Some(value.clone()));
+    assert_eq!(
+        Vec::<Crumb>::value_code(&value).as_deref(),
+        Some("vec![Crumb::linked(\"Projects\", Rc::new(|| {})), Crumb::new(\"North Ramp\")]")
+    );
+}
