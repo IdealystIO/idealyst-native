@@ -483,8 +483,11 @@ fn generate_with_link(
     // The anchor's `cargo metadata` also says where the workspace's
     // target dir is — reused so placement costs no extra cargo call.
     let mut anchor_target: Option<PathBuf> = None;
+    // One resolve per cargo workspace, not per project: see
+    // `MetadataCache`.
+    let mut metadata = MetadataCache::default();
     for (i, (root, manifest)) in projects.iter().enumerate() {
-        let (deps, target_dir) = discover_forced_deps(root, &source, &manifest.name, &link);
+        let (deps, target_dir) = discover_forced_deps(&mut metadata, root, &source, &manifest.name, &link);
         if i == 0 {
             anchor_target = target_dir;
         }
@@ -1004,58 +1007,112 @@ struct ForcedDep {
     dep_line: String,
 }
 
-/// Run `cargo metadata` for `project_root` and collect the component-
-/// library dependencies to force-link, plus the workspace's
-/// `target_directory` from the same document. Non-fatal: on any failure we log
-/// to stderr and return an empty list — the wrapper still links the
+/// The `cargo metadata` documents one wrapper generation has already
+/// run, each with whether it was resolved for a host triple.
+///
+/// `cargo metadata --manifest-path <member>` resolves and prints the
+/// member's whole workspace; only `resolve.root` (and
+/// `workspace_default_members`) depend on which member was named. So a
+/// document already in hand serves every other project in its workspace,
+/// and a wrapper over a workspace's 100 apps costs one resolve instead of
+/// 100. Each resolve takes cargo's global package-cache lock: run per
+/// project, under several `idealyst mcp` sessions refreshing at once, the
+/// lock was held nearly all the time and every other cargo command on the
+/// machine queued behind it ("Blocking waiting for file lock on package
+/// cache").
+#[derive(Default)]
+struct MetadataCache {
+    docs: Vec<(Value, bool)>,
+}
+
+impl MetadataCache {
+    /// The document covering `manifest_path`: a cached one whose workspace
+    /// has it as a member, else what `run` returns (cached on success).
+    fn get_or_run(
+        &mut self,
+        manifest_path: &Path,
+        run: impl FnOnce(&Path) -> std::result::Result<(Value, bool), String>,
+    ) -> std::result::Result<&(Value, bool), String> {
+        if let Some(i) = self.docs.iter().position(|(doc, _)| workspace_has_member(doc, manifest_path)) {
+            return Ok(&self.docs[i]);
+        }
+        let doc = run(manifest_path)?;
+        self.docs.push(doc);
+        Ok(self.docs.last().expect("just pushed"))
+    }
+}
+
+/// Whether `manifest_path` is the manifest of one of `metadata`'s
+/// workspace members.
+fn workspace_has_member(metadata: &Value, manifest_path: &Path) -> bool {
+    let Some(members) = metadata.get("workspace_members").and_then(Value::as_array) else {
+        return false;
+    };
+    let Some(packages) = metadata.get("packages").and_then(Value::as_array) else {
+        return false;
+    };
+    packages.iter().any(|p| {
+        members.contains(p.get("id").unwrap_or(&Value::Null))
+            && p.get("manifest_path").and_then(Value::as_str).is_some_and(|mp| same_manifest(Path::new(mp), manifest_path))
+    })
+}
+
+fn same_manifest(a: &Path, b: &Path) -> bool {
+    a == b || matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
+}
+
+/// `cargo metadata` for `manifest_path`, resolved for the host the
+/// wrapper builds on: cargo then drops exactly the target-gated edges
+/// that don't apply here, and the walk can follow the rest — an app
+/// reaching its SDKs through
+/// `[target.'cfg(not(target_os = "linux"))'.dependencies]` has them
+/// force-linked on a Mac and not in a Linux container. Without a host
+/// triple the metadata is unfiltered (the `bool` is false) and every
+/// gated edge is skipped.
+fn run_project_metadata(manifest_path: &Path) -> std::result::Result<(Value, bool), String> {
+    let dir = manifest_path.parent().unwrap_or(manifest_path);
+    let host = super::scan_plan::host_triple(dir).ok();
+    let mut cmd = std::process::Command::new("cargo");
+    cmd.args(["metadata", "--format-version", "1"]);
+    if let Some(host) = &host {
+        cmd.args(["--filter-platform", host]);
+    }
+    let output = cmd
+        .arg("--manifest-path")
+        .arg(manifest_path)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("could not run cargo metadata ({e})"))?;
+    if !output.status.success() {
+        return Err(format!("cargo metadata failed: {}", String::from_utf8_lossy(&output.stderr).trim()));
+    }
+    let json = serde_json::from_slice(&output.stdout).map_err(|e| format!("cargo metadata produced invalid JSON: {e}"))?;
+    Ok((json, host.is_some()))
+}
+
+/// Collect `project_root`'s component-library dependencies to force-link,
+/// plus the workspace's `target_directory`, from its workspace's
+/// `cargo metadata` (through `metadata`). Non-fatal: on any failure we
+/// log to stderr and return an empty list — the wrapper still links the
 /// project's own library, so the project's own components appear.
 fn discover_forced_deps(
+    metadata: &mut MetadataCache,
     project_root: &Path,
     source: &FrameworkSource,
     project_pkg_name: &str,
     link: &Link,
 ) -> (Vec<ForcedDep>, Option<PathBuf>) {
     let manifest_path = project_root.join("Cargo.toml");
-    // Resolved for the host the wrapper builds on: cargo then drops
-    // exactly the target-gated edges that don't apply here, and the walk
-    // can follow the rest — an app reaching its SDKs through
-    // `[target.'cfg(not(target_os = "linux"))'.dependencies]` has them
-    // force-linked on a Mac and not in a Linux container. Without a host
-    // triple the metadata is unfiltered and every gated edge is skipped.
-    let host = super::scan_plan::host_triple(project_root).ok();
-    let mut cmd = std::process::Command::new("cargo");
-    cmd.args(["metadata", "--format-version", "1"]);
-    if let Some(host) = &host {
-        cmd.args(["--filter-platform", host]);
+    match metadata.get_or_run(&manifest_path, run_project_metadata) {
+        Ok((json, host_filtered)) => (
+            collect_forced_deps(json, source, &manifest_path, project_pkg_name, link, *host_filtered),
+            metadata_target_dir(json),
+        ),
+        Err(e) => {
+            eprintln!("[idealyst mcp] {e}; dependency components may not appear in the catalog");
+            (Vec::new(), None)
+        }
     }
-    let output = cmd.arg("--manifest-path").arg(&manifest_path).output();
-    let output = match output {
-        Ok(o) if o.status.success() => o,
-        Ok(o) => {
-            eprintln!(
-                "[idealyst mcp] cargo metadata failed; dependency components may not \
-                 appear in the catalog: {}",
-                String::from_utf8_lossy(&o.stderr).trim()
-            );
-            return (Vec::new(), None);
-        }
-        Err(e) => {
-            eprintln!(
-                "[idealyst mcp] could not run cargo metadata ({e}); dependency \
-                 components may not appear in the catalog"
-            );
-            return (Vec::new(), None);
-        }
-    };
-    let json: Value = match serde_json::from_slice(&output.stdout) {
-        Ok(v) => v,
-        Err(e) => {
-            eprintln!("[idealyst mcp] cargo metadata produced invalid JSON: {e}");
-            return (Vec::new(), None);
-        }
-    };
-    let target_dir = metadata_target_dir(&json);
-    (collect_forced_deps(&json, source, &manifest_path, project_pkg_name, link, host.is_some()), target_dir)
 }
 
 /// Pure core of [`discover_forced_deps`], split out so it's unit-testable
@@ -1082,21 +1139,19 @@ fn collect_forced_deps(
         None => return Vec::new(),
     };
 
-    // Resolve the root package id. Prefer `resolve.root`; fall back to
-    // the package whose manifest_path matches the project (cargo leaves
-    // `resolve.root` null for a virtual-workspace manifest).
-    let root_id = metadata
-        .pointer("/resolve/root")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string())
-        .or_else(|| {
-            packages.iter().find_map(|p| {
-                let mp = p.get("manifest_path").and_then(|m| m.as_str())?;
-                (Path::new(mp) == project_manifest_path)
-                    .then(|| p.get("id").and_then(|i| i.as_str()).map(String::from))
-                    .flatten()
-            })
-        });
+    // Resolve the root package id: the package whose manifest_path is
+    // the project's, falling back to `resolve.root`. Not `resolve.root`
+    // first: a document shared across a workspace (`MetadataCache`) has
+    // the root of whichever member it was run for, not this project.
+    let root_id = packages
+        .iter()
+        .find_map(|p| {
+            let mp = p.get("manifest_path").and_then(|m| m.as_str())?;
+            (Path::new(mp) == project_manifest_path)
+                .then(|| p.get("id").and_then(|i| i.as_str()).map(String::from))
+                .flatten()
+        })
+        .or_else(|| metadata.pointer("/resolve/root").and_then(|v| v.as_str()).map(|s| s.to_string()));
     let Some(root_id) = root_id else {
         return Vec::new();
     };
@@ -2119,6 +2174,68 @@ mod tests {
                 ]
             }
         })
+    }
+
+    /// `sample_metadata` as cargo prints it when run for ANOTHER member of
+    /// the same workspace: `resolve.root` names that member.
+    fn sample_metadata_run_for_other_member() -> Value {
+        let mut meta = sample_metadata();
+        meta["packages"].as_array_mut().unwrap().push(json!({
+            "id": "other",
+            "name": "other-app",
+            "manifest_path": "/other/Cargo.toml",
+            "source": null,
+            "dependencies": [{"name": "serde", "kind": null}],
+            "targets": [{"name": "other_app", "kind": ["lib"]}]
+        }));
+        meta["resolve"]["nodes"].as_array_mut().unwrap().push(json!({
+            "id": "other",
+            "deps": [{"pkg": "serde", "dep_kinds": [{"kind": null}]}]
+        }));
+        meta["resolve"]["root"] = json!("other");
+        meta["workspace_members"] = json!(["app", "other"]);
+        meta
+    }
+
+    #[test]
+    fn regression_shared_workspace_metadata_finds_each_project_by_manifest() {
+        // The wrapper reuses one workspace's metadata for every project in
+        // it; `resolve.root` then names whichever member it was run for.
+        let src = FrameworkSource::Workspace { root: PathBuf::from("/ws") };
+        let deps = collect_forced_deps(
+            &sample_metadata_run_for_other_member(),
+            &src,
+            Path::new("/proj/Cargo.toml"),
+            "my-app",
+            &Link::Projects,
+            false,
+        );
+        let names: Vec<&str> = deps.iter().map(|d| d.pkg_name.as_str()).collect();
+        assert_eq!(names, ["idea-ui"]);
+    }
+
+    #[test]
+    fn regression_one_cargo_metadata_per_workspace_not_per_project() {
+        // 105 apps in idealyst-native ran 105 resolves per catalog refresh,
+        // each holding cargo's package-cache lock (#3012).
+        let calls = std::cell::Cell::new(0);
+        let run = |mp: &Path| {
+            calls.set(calls.get() + 1);
+            Ok(if mp == Path::new("/elsewhere/Cargo.toml") {
+                (json!({"packages": [{"id": "e", "manifest_path": "/elsewhere/Cargo.toml"}], "workspace_members": ["e"]}), true)
+            } else {
+                (sample_metadata_run_for_other_member(), true)
+            })
+        };
+        let mut cache = MetadataCache::default();
+        cache.get_or_run(Path::new("/other/Cargo.toml"), run).unwrap();
+        cache.get_or_run(Path::new("/proj/Cargo.toml"), run).unwrap();
+        assert_eq!(calls.get(), 1, "a second member of the same workspace reuses its metadata");
+        cache.get_or_run(Path::new("/elsewhere/Cargo.toml"), run).unwrap();
+        assert_eq!(calls.get(), 2, "a project in another workspace gets its own");
+        cache.get_or_run(Path::new("/elsewhere/Cargo.toml"), run).unwrap();
+        cache.get_or_run(Path::new("/proj/Cargo.toml"), run).unwrap();
+        assert_eq!(calls.get(), 2);
     }
 
     #[test]

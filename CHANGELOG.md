@@ -5310,6 +5310,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **The MCP's catalog refresh no longer holds up other cargo commands** (`idealyst-cli` patch;
+  #3012). Generating the catalog wrapper ran a resolving `cargo metadata` per project, so a
+  refresh over a workspace of 105 apps (idealyst-native's) ran 108 of them, each taking cargo's
+  global package-cache lock. With several `idealyst mcp` sessions refreshing on every save, the lock
+  was almost never free and a `cargo test` elsewhere waited on "Blocking waiting for file lock on
+  package cache". The wrapper now runs one `cargo metadata` per cargo workspace and reads every
+  member's dependencies from it: that refresh makes 4 cargo metadata calls and takes 27 s instead
+  of 194 s.
+
 - **A macOS Robot screenshot shows gradients as the screen does** (`backend-macos` patch; #3009).
   The screenshot rasterizes layers with `renderInContext:`, which draws a `CAGradientLayer` unlike
   Core Animation's compositor: an opaque white → black ramp came out 144 at the middle where the
