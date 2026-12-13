@@ -338,7 +338,9 @@ A backend that scales text in its own rendering opts out with
 | --- | --- |
 | iOS | Dynamic Type: the content size category, live. Each size follows the `UIFontMetrics` curve of the Apple text style nearest it (11 caption 2 … 17 body … 34 large title), so headings grow less than body text. A held Robot factor takes the nearest category. |
 | Android | Font size (`Configuration.fontScale`), live. API 34+ follows the platform's nonlinear curve (`FontScaleConverterFactory`), older versions scale linearly. |
-| web, Windows, Linux, GPU hosts | not reported yet: text draws at its designed size (#2835 phase 4) |
+| Web | The browser's default font size, live (a hidden `font-size: medium` probe under a `ResizeObserver`), as a linear factor. The browser scales the text itself: every px `font-size`, `line-height` and `letter-spacing` lowers to `calc(<px> * var(--iy-ts, 1))`, and the backend sets `--iy-ts` (and the root's `font-size`) on `<html>` with the app's clamp applied, so a change or a `set_text_scaling` call is one variable write. SSR output carries the same CSS and draws designed sizes until the app boots. Email draws designed px. |
+| GPU hosts | iOS and Android shells: the same readers as the native backends. The desktop winit host: 1× on macOS (Windows, see below). |
+| Windows, Linux | not reported yet: text draws at its designed size (#3026: the default UI font may already grow with the setting, which needs a test run to check) |
 | macOS, terminal, SSR, email | none: the platform has no text-size setting for apps |
 | runtime-server (streamed apps) | the sidecar's value, which stays at 1× until app-state facts cross the wire |
 

@@ -125,6 +125,17 @@ pub trait StyleOps: Host {
         16.0
     }
 
+    /// A backend that [`scales_text_itself`](Self::scales_text_itself)
+    /// receives the factor its text draws at: the OS setting under the
+    /// app's `set_text_scaling` clamp (`text_scale().scale(16) / 16`,
+    /// bounded; linear, as a browser's setting is). Called by the theme
+    /// driver on each change of either. Web writes it to the document's
+    /// `--iy-ts` (`css::TEXT_SCALE_VAR`).
+    #[allow(unused_variables)]
+    fn apply_text_scale(&mut self, factor: f32) {
+        // default: no-op
+    }
+
     /// Pre-generate backend state for a stylesheet's resolved rules.
     #[allow(unused_variables)]
     fn register_stylesheet(&mut self, rules: &[Rc<StyleRules>]) {

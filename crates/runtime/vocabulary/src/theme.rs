@@ -791,6 +791,13 @@ pub(crate) fn ensure_theme_driver<H: StyleOps + AssetOps + crate::caps::AppEnvOp
             // the cohort, whose applies scale text (`crate::text_scaling`).
             text_scale.track();
             flush_pending_host_state(&backend);
+            // A backend that scales text itself (web) takes the factor at
+            // the document level; every other one gets its styles re-applied
+            // at the scaled sizes by the cohort fan-out below.
+            if backend.borrow().scales_text_itself() {
+                let factor = text_scale.self_scaled_factor();
+                backend.borrow_mut().apply_text_scale(factor);
+            }
             let Some(state) = state.upgrade() else {
                 return;
             };

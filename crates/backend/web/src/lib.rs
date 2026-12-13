@@ -2238,6 +2238,27 @@ impl WebBackend {
         }
     }
 
+    /// The OS text size as the document's factor: `--iy-ts-root` (what a
+    /// node's `font_scale` cap reads) and `--iy-ts` (what every text length
+    /// multiplies by) on `<html>`, inline like the default font. The
+    /// root's own `font-size` follows it, so text whose style sets no size,
+    /// which inherits from the root, scales under the same clamp instead of
+    /// taking the browser's setting unclamped.
+    pub(crate) fn apply_text_scale_impl(&mut self, factor: f32) {
+        let Some(root) = web_glue::dom::window()
+            .and_then(|w| w.document())
+            .and_then(|d| d.document_element())
+            .and_then(|e| e.dyn_into::<web_glue::dom::HtmlElement>().ok())
+        else {
+            return;
+        };
+        let style = root.style();
+        let f = css::css_num(factor).to_string();
+        let _ = style.set_property(css::TEXT_SCALE_ROOT_VAR, &f);
+        let _ = style.set_property(css::TEXT_SCALE_VAR, &f);
+        let _ = style.set_property("font-size", &css::text_scaled_css(CSS_DEFAULT_FONT_SIZE));
+    }
+
     // Native render introspection (parity testing) — reads the browser's
     // resolved `getComputedStyle`/`getBoundingClientRect`. Available whenever
     // the robot bridge can call it (no extra feature); only the introspect
@@ -3796,6 +3817,11 @@ impl runtime_shared::ViewOps for WebViewOps {
 pub(crate) fn assign_location(win: &web_glue::dom::Window, url: &str) {
     let _ = win.location().assign(url);
 }
+
+/// The CSS default font size the browser's text-size setting is measured
+/// against (`font-size: medium` at the default setting), and the root's
+/// size at a factor of 1.
+const CSS_DEFAULT_FONT_SIZE: &str = "16px";
 
 fn element_from_any(node: &dyn std::any::Any) -> Option<web_glue::dom::Element> {
     let n = node.downcast_ref::<web_glue::dom::Node>()?;

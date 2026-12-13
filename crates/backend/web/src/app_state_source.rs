@@ -18,6 +18,14 @@
 //! each `change` of `(prefers-color-scheme: dark)` / `… light)` (the OS
 //! switching, or the browser's own appearance setting).
 //!
+//! The same install follows the OS text size, reported through
+//! `runtime_shared::text_scale::report_text_scale`: a hidden probe sized
+//! `font-size: medium; height: 1em` ([`TEXT_PROBE_STYLE`]) under a
+//! `ResizeObserver`. `medium` is the browser's default font size, which its
+//! text-size setting moves; it is an absolute keyword, so the size the
+//! backend gives `<html>` for the app's clamp doesn't feed back into it. No
+//! polling: the browser resizes the probe when the setting changes.
+//!
 //! The activation events are the ones the HTML spec's "activation
 //! triggering input events" list (plus `mousedown` for engines that
 //! predate pointer events); after the first one the listeners are removed
@@ -41,6 +49,7 @@ use std::cell::RefCell;
 
 use runtime_shared::app_state::{self, AppStateChange};
 use web_glue::dom::{Document, Listener, ListenerOptions, MediaQueryList, Window};
+use web_glue::JsCast;
 
 use crate::app_pointer_policy as policy;
 
@@ -54,7 +63,22 @@ const ACTIVATION_EVENTS: [&str; 4] = ["pointerdown", "mousedown", "keydown", "to
 const ACTIVITY_EVENTS: [&str; 6] = ["pointerdown", "touchstart", "keydown", "wheel", "scroll", "input"];
 const ACTIVITY_LISTENER: ListenerOptions = ListenerOptions { capture: true, passive: Some(true), once: false };
 
+/// The text-size probe: out of flow, invisible, never hit, one em of the
+/// browser's default size tall.
+const TEXT_PROBE_STYLE: &str = "position:absolute;top:0;left:0;width:0;height:1em;font-size:medium;\
+visibility:hidden;pointer-events:none;overflow:hidden";
+
+/// The probe element, its observer and the observer's callback, alive for
+/// the boot.
+struct TextProbe {
+    element: web_glue::dom::Element,
+    observer: web_glue::dom::ResizeObserver,
+    _callback: web_glue::Closure,
+}
+
 thread_local! {
+    /// The text-size probe ([`install_text_probe`]).
+    static TEXT_PROBE: RefCell<Option<TextProbe>> = const { RefCell::new(None) };
     /// Long-lived observers (focus, visibility, media queries).
     static SOURCE: RefCell<Vec<Listener>> = const { RefCell::new(Vec::new()) };
     /// The first-activation listeners, dropped once one fires.
@@ -145,6 +169,7 @@ pub(crate) fn install() {
         }));
     }
     SOURCE.with(|s| *s.borrow_mut() = ls);
+    install_text_probe(&doc);
     crate::newcore::schedule_flush();
 
     if !activated {
@@ -168,8 +193,41 @@ fn install_activation(doc: &Document) {
     ACTIVATION.with(|a| *a.borrow_mut() = ls);
 }
 
+/// Measure the browser's text size now and follow it ([`TEXT_PROBE_STYLE`]).
+fn install_text_probe(doc: &Document) {
+    let Some(parent) = doc.body().map(|b| b.unchecked_into::<web_glue::dom::Element>()).or_else(|| doc.document_element())
+    else {
+        return;
+    };
+    let Ok(element) = doc.create_element("div") else { return };
+    let _ = element.set_attribute("aria-hidden", "true");
+    let _ = element.set_attribute("style", TEXT_PROBE_STYLE);
+    let _ = parent.append_child(&element);
+    report_text_probe(&element);
+    let probe = element.clone();
+    let callback = web_glue::Closure::new(move |_entries: web_glue::JsValue| {
+        report_text_probe(&probe);
+        crate::newcore::schedule_flush();
+    });
+    let Ok(observer) = web_glue::dom::ResizeObserver::new(callback.as_js().unchecked_ref()) else {
+        element.remove();
+        return;
+    };
+    observer.observe(&element);
+    TEXT_PROBE.with(|t| *t.borrow_mut() = Some(TextProbe { element, observer, _callback: callback }));
+}
+
+fn report_text_probe(probe: &web_glue::dom::Element) {
+    let factor = policy::browser_text_factor(probe.get_bounding_client_rect().height());
+    runtime_shared::backend::report_text_scale(runtime_shared::text_scale::TextScaler::linear(factor));
+}
+
 /// Detach every observer (`stop`).
 pub(crate) fn remove() {
+    if let Some(probe) = TEXT_PROBE.with(|t| t.borrow_mut().take()) {
+        probe.observer.disconnect();
+        probe.element.remove();
+    }
     let a = SOURCE.with(|s| std::mem::take(&mut *s.borrow_mut()));
     let b = ACTIVATION.with(|s| std::mem::take(&mut *s.borrow_mut()));
     drop((a, b));

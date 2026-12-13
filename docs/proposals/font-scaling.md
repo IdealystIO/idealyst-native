@@ -3,8 +3,8 @@
 > **Status:** proposed on 2026-12-10 (LumiTask #2835). Nicho answered the
 > open questions on 2026-12-10 and took every recommendation: on by
 > default, `max: 2.0` with no floor, the iOS curve per text style, and
-> questions 3–5 left for later. Phases 1 (the substrate) and 2 (iOS and
-> Android) are built; phases 3 and 4 are in progress. The user-facing description is
+> questions 3–5 left for later. Phases 1–3 and phase 4's web and GPU
+> hosts are built; Windows and Linux wait for a test run (#3026). The user-facing description is
 > [accessibility.md § Text size](../accessibility.md#text-size).
 >
 > **One change from §2 and §5 as built:** the effective size is applied
@@ -22,6 +22,13 @@
 > all, is scaled from the backend's unstyled size in the same place
 > (`StyleOps::unstyled_font_size`), and styled runs scale there too, so
 > Android's unstyled default became dp rather than sp.
+>
+> **Web, as built (Nicho, 2026-12-13):** not `rem` (§7): a `rem` can't be
+> derived from a theme-token size, which is most of idea-ui's type
+> ladder. Each px text length lowers to `calc(<px> * var(--iy-ts, 1))`,
+> and the backend sets `--iy-ts` on the document from a `font-size:
+> medium` probe, with the app's clamp already applied, so
+> `set_text_scaling` is one variable write and nothing re-mints.
 
 Phones, Windows and browsers let the user ask for bigger (or smaller)
 text: Dynamic Type on iOS, Font size on Android, Text size on Windows, the

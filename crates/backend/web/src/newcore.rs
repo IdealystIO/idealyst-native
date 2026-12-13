@@ -1994,6 +1994,17 @@ impl caps::StyleOps for WebBackend {
         WebBackend::token_updates_propagate_via_cascade_impl(self)
     }
 
+    /// The browser draws text at the OS text size itself: each text length
+    /// lowers to `calc(<px> * var(--iy-ts, 1))` (`css::TEXT_SCALE_VAR`), so
+    /// styles arrive at their designed size and the factor arrives once.
+    fn scales_text_itself(&self) -> bool {
+        true
+    }
+
+    fn apply_text_scale(&mut self, factor: f32) {
+        WebBackend::apply_text_scale_impl(self, factor)
+    }
+
     fn register_stylesheet(&mut self, rules: &[Rc<StyleRules>]) {
         WebBackend::register_stylesheet_impl(self, rules)
     }

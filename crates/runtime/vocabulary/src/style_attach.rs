@@ -594,6 +594,11 @@ pub fn attach_style<H: StyleServices>(
             // whose driver follows both (`crate::text_scaling`). Rules
             // without text, and backends that scale text themselves, stay
             // off it, as before.
+            // A backend that scales text itself takes the factor from the
+            // theme driver: make sure one runs for a tree of raw rules.
+            if host.scales_itself && text_scaling::has_text(&rules) {
+                theme::ensure_theme_driver(backend);
+            }
             let cohort = if host.follows_in_cohort(&rules) {
                 theme::ensure_theme_driver(backend);
                 let ctx = theme::theme_ctx();

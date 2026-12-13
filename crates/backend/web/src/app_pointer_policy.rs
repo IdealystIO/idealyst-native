@@ -76,6 +76,18 @@ pub(crate) fn down_opens_context_menu(button: MouseButton, ctrl: bool) -> bool {
     button == MouseButton::Secondary || (button == MouseButton::Primary && ctrl)
 }
 
+/// The browser's text-size setting as a factor: the height of a
+/// `font-size: medium; height: 1em` probe over the CSS default 16px.
+/// Rounded to a hundredth so a fractional layout height doesn't report a
+/// new setting; 1 when the probe has no size (detached, `display: none`).
+pub(crate) fn browser_text_factor(probe_height_px: f64) -> f32 {
+    const CSS_DEFAULT_PX: f64 = 16.0;
+    if !(probe_height_px.is_finite() && probe_height_px > 0.0) {
+        return 1.0;
+    }
+    ((probe_height_px / CSS_DEFAULT_PX) * 100.0).round() as f32 / 100.0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -130,5 +142,15 @@ mod tests {
         assert!(down_opens_context_menu(MouseButton::Primary, true));
         assert!(!down_opens_context_menu(MouseButton::Primary, false));
         assert!(!down_opens_context_menu(MouseButton::Middle, true));
+    }
+
+    #[test]
+    fn the_browser_text_factor_is_the_medium_probe_over_16() {
+        assert_eq!(browser_text_factor(16.0), 1.0);
+        assert_eq!(browser_text_factor(20.0), 1.25);
+        assert_eq!(browser_text_factor(24.0), 1.5);
+        assert_eq!(browser_text_factor(16.0004), 1.0, "sub-pixel layout noise is not a new setting");
+        assert_eq!(browser_text_factor(0.0), 1.0);
+        assert_eq!(browser_text_factor(f64::NAN), 1.0);
     }
 }

@@ -111,6 +111,16 @@ releases.
   `TextScaling::follow().max(1.5)`, or `font_scale: FontScale::Max(m)` on one text's style. See
   [docs/accessibility.md](docs/accessibility.md#text-size).
 
+- **Web text follows the browser's text size, and text CSS is written through `--iy-ts`**
+  (`css` minor, `backend-web` minor, `runtime-vocabulary` minor; #2835, phase 4). Every px
+  `font-size`, `line-height` and `letter-spacing` the web and SSR emit is now
+  `calc(<px> * var(--iy-ts, 1))`, theme-token sizes included, and a `font_scale` writes the node's
+  own `--iy-ts`. The web backend measures the browser's default font size live and sets `--iy-ts`
+  and the root `font-size` on `<html>` under the app's `set_text_scaling` clamp, so a change is
+  one variable write. Minted class hashes and SSG output change wherever text is styled; an
+  unhydrated SSR page draws the designed sizes. Email keeps plain px. New `StyleOps::apply_text_scale`
+  for a backend that `scales_text_itself`. See [docs/accessibility.md](docs/accessibility.md#text-size).
+
 - **iOS scroll views measure their offset from the top of the scroll range**
   (`backend-ios-mobile` minor; #2852). UIKit insets a scroll view that sits under the status bar
   by the safe area, so at its top `contentOffset.y` is minus that inset (-68 under a Dynamic

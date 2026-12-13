@@ -87,6 +87,16 @@ impl TextScaleCtx {
         let _ = self.scale.get();
         let _ = self.scaling.get();
     }
+
+    /// The factor a backend that scales text itself draws at
+    /// (`StyleOps::apply_text_scale`): the effective size of 16px text
+    /// over 16, read tracked. 16 is the CSS default size the browser's
+    /// setting is measured against; its scaler is linear, so any size
+    /// gives the same ratio.
+    pub(crate) fn self_scaled_factor(&self) -> f32 {
+        const CSS_DEFAULT_SIZE: f32 = 16.0;
+        shared::effective_font_size(CSS_DEFAULT_SIZE, &self.scale.get(), &self.scaling.get(), None) / CSS_DEFAULT_SIZE
+    }
 }
 
 /// The platform's text-size setting, followed live: Dynamic Type on iOS,
@@ -301,3 +311,92 @@ pub(crate) fn has_text(rules: &StyleRules) -> bool {
     rules.font_size.is_some() || rules.line_height.is_some() || rules.letter_spacing.is_some()
 }
 
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use runtime_scene::Host;
+    use runtime_shared::accessibility::AccessibilityProps;
+    use runtime_shared::text_scale::{self as ts, TextScaler, TextScaling};
+    use runtime_shared::{Length, StyleRules, Tokenized};
+    use runtime_world::World;
+
+    use crate::style_attach::attach_style;
+    use crate::StyleProp;
+
+    /// A backend that scales text itself, as web does through CSS: it
+    /// receives designed sizes and one factor.
+    #[derive(Default)]
+    struct CssHost {
+        applied: Vec<Rc<StyleRules>>,
+        factors: Vec<f32>,
+    }
+    impl Host for CssHost {
+        type Node = u32;
+        fn insert(&mut self, _p: &mut u32, _c: u32) {}
+        fn insert_at(&mut self, _p: &mut u32, _c: u32, _i: usize) {}
+        fn remove_child(&mut self, _p: &u32, _c: &u32) {}
+        fn clear_children(&mut self, _n: &u32) {}
+        fn create_anchor(&mut self) -> u32 {
+            0
+        }
+        fn supports_splice(&self) -> bool {
+            true
+        }
+    }
+    impl crate::caps::ViewOps for CssHost {
+        fn create_view(&mut self, _a11y: &AccessibilityProps) -> u32 {
+            0
+        }
+    }
+    impl crate::caps::DocumentOps for CssHost {}
+    impl crate::caps::AssetOps for CssHost {}
+    impl crate::caps::AppEnvOps for CssHost {}
+    impl crate::caps::StyleOps for CssHost {
+        fn apply_style(&mut self, _node: &u32, style: &Rc<StyleRules>) {
+            self.applied.push(style.clone());
+        }
+        fn token_updates_propagate_via_cascade(&self) -> bool {
+            true
+        }
+        fn scales_text_itself(&self) -> bool {
+            true
+        }
+        fn apply_text_scale(&mut self, factor: f32) {
+            self.factors.push(factor);
+        }
+    }
+
+    /// A backend that scales text itself gets designed sizes, and the
+    /// clamped factor from the theme driver on every change of the setting
+    /// or of the app's scaling: the web half of following the OS text size.
+    #[test]
+    fn a_self_scaling_backend_gets_designed_sizes_and_the_clamped_factor() {
+        ts::reset_text_scale_for_tests();
+        let world = World::new();
+        let backend = Rc::new(RefCell::new(CssHost::default()));
+        let rules = StyleRules { font_size: Some(Tokenized::Literal(Length::Px(15.0))), ..Default::default() };
+        ts::report_text_scale(TextScaler::linear(1.5));
+        let _owned = world.enter(|| {
+            runtime_world::collect_owned(|| {
+                attach_style(&backend, &0, StyleProp::Static(Rc::new(rules.clone())));
+            })
+        });
+        world.flush();
+        assert_eq!(*backend.borrow().applied[0], rules, "designed size: CSS scales it");
+        assert_eq!(backend.borrow().factors.last(), Some(&1.5));
+
+        ts::report_text_scale(TextScaler::linear(3.0));
+        world.flush();
+        assert_eq!(backend.borrow().factors.last(), Some(&2.0), "the default 2x ceiling");
+
+        world.enter(|| super::set_text_scaling(TextScaling::fixed()));
+        world.flush();
+        assert_eq!(backend.borrow().factors.last(), Some(&1.0), "fixed() draws designed sizes");
+        assert_eq!(backend.borrow().applied.len(), 1, "no style re-applies: the factor is enough");
+        ts::reset_text_scale_for_tests();
+    }
+
+}

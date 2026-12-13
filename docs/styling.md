@@ -782,8 +782,14 @@ effective `font_size` and scales `line_height` and `letter_spacing` by
 the same ratio. A backend receives its text already at the size to draw
 and needs no scaling code; its layout key holds the font size, so a
 changed size re-measures. A backend that scales text in its own
-rendering (web's CSS `rem`) returns `true` from
-`StyleOps::scales_text_itself` and receives designed sizes. A text node whose
+rendering returns `true` from `StyleOps::scales_text_itself`, receives
+designed sizes, and gets the factor from `StyleOps::apply_text_scale`.
+Web is one: `crates/css` lowers every px `font-size`, `line-height` and
+`letter-spacing` to `calc(<px> * var(--iy-ts, 1))` (`css::TEXT_SCALE_VAR`),
+theme-token sizes included, and `font_scale` to the node's own `--iy-ts`
+(`1` for `Fixed`, `min(var(--iy-ts-root, 1), m)` for `Max(m)`), which its
+styled runs inherit. The email path (`rules_to_css_resolved`) keeps plain
+px. A text node whose
 style sets no size draws at `StyleOps::unstyled_font_size` (17 on iOS,
 14 on Android), so it is scaled from there: the scaled size is written
 into its rules, and a text with no style at all gets rules carrying just

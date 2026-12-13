@@ -423,6 +423,45 @@ pub fn state_pseudo(state: runtime_shared::StateBits) -> Option<&'static str> {
 /// is also what the live engine does when no default font is installed.
 pub const DEFAULT_TEXT_FONT_VAR: &str = "--iy-default-font";
 
+/// The OS text size, as the factor every text length on a node is drawn at:
+/// the browser's default font size over 16, under the app's
+/// `set_text_scaling` clamp, set on the document element by the web
+/// backend (`StyleOps::apply_text_scale`) and overridden on a node by its
+/// `font_scale`. Each px `font-size`, `line-height` and `letter-spacing`
+/// lowers to `calc(<px> * var(--iy-ts, 1))`, so a change is one variable
+/// write, theme-token sizes scale too, and a page with no backend (SSR
+/// before hydration, email) draws the designed sizes.
+pub const TEXT_SCALE_VAR: &str = "--iy-ts";
+
+/// The app-wide factor [`TEXT_SCALE_VAR`] starts from on the document
+/// element. A node's `FontScale::Max(m)` sets its own `--iy-ts` to
+/// `min(var(--iy-ts-root, 1), m)`; it reads the root's value, not its
+/// parent's, because a custom property cannot refer to itself.
+pub const TEXT_SCALE_ROOT_VAR: &str = "--iy-ts-root";
+
+/// `len` (a CSS length) at the node's OS text size: see [`TEXT_SCALE_VAR`].
+pub fn text_scaled_css(len: &str) -> String {
+    format!("calc({len} * var({TEXT_SCALE_VAR}, 1))")
+}
+
+/// The `--iy-ts` a node's `font_scale` sets, or `None` for one that
+/// follows the app (see [`TEXT_SCALE_VAR`]).
+pub fn font_scale_css(cap: runtime_shared::text_scale::FontScale) -> String {
+    match cap {
+        runtime_shared::text_scale::FontScale::Fixed => "1".to_string(),
+        runtime_shared::text_scale::FontScale::Max(m) => {
+            format!("min(var({TEXT_SCALE_ROOT_VAR}, 1), {})", css_num(m))
+        }
+    }
+}
+
+/// Whether a `font-size` scales with the OS text size: a px size (literal
+/// or a token with a px value). A `%` size is relative to the parent's,
+/// which already scaled.
+fn font_size_scales(t: &runtime_shared::Tokenized<runtime_shared::Length>) -> bool {
+    matches!(t.value(), runtime_shared::Length::Px(_))
+}
+
 /// The CSS `font-family` value for a resolved [`runtime_shared::FontFamily`]
 /// — `System` names pass through raw (they can be full fallback stacks),
 /// `Typeface` family names are quoted and followed by their declared
@@ -1126,7 +1165,9 @@ pub fn text_run_style_css(style: &runtime_shared::TextRunStyle) -> String {
         push_decl(&mut out, "font-weight", font_weight_css(w));
     }
     if let Some(s) = &style.font_size {
-        push_decl(&mut out, "font-size", &tokenized_length_css(s));
+        let css = tokenized_length_css(s);
+        let css = if font_size_scales(s) { text_scaled_css(&css) } else { css };
+        push_decl(&mut out, "font-size", &css);
     }
     if let Some(c) = &style.color {
         push_decl(&mut out, "color", &tokenized_color_css(c));
@@ -1572,7 +1613,7 @@ pub fn easing_css(e: runtime_shared::Easing) -> String {
 /// one field per CSS property on every node kind, so shadowed text and
 /// box nodes share one content-keyed class and stay premintable.
 pub fn rules_to_css(rules: &StyleRules) -> String {
-    rules_to_css_impl(rules, true, true)
+    rules_to_css_impl(rules, true, true, true)
 }
 
 /// Append one `name: value` declaration, `"; "`-separated — the direct-write
@@ -1607,7 +1648,7 @@ fn push_decl(out: &mut String, name: &str, value: &str) {
 /// merged set flex-promoted, and repeated `display: flex` declarations
 /// are idempotent.
 pub fn rules_to_css_delta(rules: &StyleRules) -> String {
-    rules_to_css_impl(rules, false, true)
+    rules_to_css_impl(rules, false, true, true)
 }
 
 /// [`rules_to_css_delta`] with the `display: flex` AUTO-PROMOTION also
@@ -1620,7 +1661,7 @@ pub fn rules_to_css_delta(rules: &StyleRules) -> String {
 /// engine, which never pins a grid). A delta that sets `display`
 /// EXPLICITLY still emits it — only the inference is off.
 pub fn rules_to_css_delta_unpromoted(rules: &StyleRules) -> String {
-    rules_to_css_impl(rules, false, false)
+    rules_to_css_impl(rules, false, false, true)
 }
 
 /// `true` when this rules layer, applied to an element, makes it a flex
@@ -1657,7 +1698,11 @@ pub fn flex_promoted(rules: &StyleRules) -> bool {
 /// is byte-identical — pinned by `tests/golden_rules_to_css.rs`, which
 /// matters beyond size: class names are minted from this output, so a
 /// byte change splits web/SSR class identity.
-fn rules_to_css_impl(rules: &StyleRules, pin_flex_direction: bool, promote_flex: bool) -> String {
+///
+/// `scale_text`: lower px text lengths through [`TEXT_SCALE_VAR`] and
+/// `font_scale` to it. Off only for [`rules_to_css_resolved`] (email),
+/// where no variable is defined and a client may drop the declaration.
+fn rules_to_css_impl(rules: &StyleRules, pin_flex_direction: bool, promote_flex: bool, scale_text: bool) -> String {
     use runtime_shared::{Color, Length, Tokenized};
 
     /// One property's value slot. Borrowing tags defer formatting to the
@@ -1673,6 +1718,10 @@ fn rules_to_css_impl(rules: &StyleRules, pin_flex_direction: bool, promote_flex:
         Num(&'a Option<Tokenized<f32>>),
         /// `Option<Tokenized<f32>>` px-suffixed → [`tokenized_px_f32_css`].
         Px(&'a Option<Tokenized<f32>>),
+        /// `font-size`: [`V::Len`], at the OS text size when it is px.
+        TextLen(&'a Option<Tokenized<Length>>),
+        /// `line-height` / `letter-spacing`: [`V::Px`], at the OS text size.
+        TextPx(&'a Option<Tokenized<f32>>),
         /// Border width: px-suffixed value plus a paired
         /// `border-<side>-style` (second field is that property name) so
         /// the browser actually paints the line — `solid` unless the rules
@@ -1765,7 +1814,8 @@ fn rules_to_css_impl(rules: &StyleRules, pin_flex_direction: bool, promote_flex:
         ("background-image", V::Owned(rules.background_gradient.as_ref().map(gradient_css))),
         ("color", V::Col(&rules.color)),
         ("caret-color", V::Col(&rules.caret_color)),
-        ("font-size", V::Len(&rules.font_size)),
+        ("font-size", V::TextLen(&rules.font_size)),
+        (TEXT_SCALE_VAR, V::Owned(rules.font_scale.filter(|_| scale_text).map(font_scale_css))),
         ("flex-direction", V::Kw(rules.flex_direction.map(flex_direction_css))),
         ("flex-wrap", V::Kw(rules.flex_wrap.map(flex_wrap_css))),
         ("justify-content", V::Kw(rules.justify_content.map(justify_content_css))),
@@ -1834,8 +1884,8 @@ fn rules_to_css_impl(rules: &StyleRules, pin_flex_direction: bool, promote_flex:
         ("font-family", V::Owned(rules.font_family.as_ref().map(font_family_css_value))),
         ("font-weight", V::Kw(rules.font_weight.map(font_weight_css))),
         ("font-style", V::Kw(rules.font_style.map(font_style_css))),
-        ("line-height", V::Px(&rules.line_height)),
-        ("letter-spacing", V::Px(&rules.letter_spacing)),
+        ("line-height", V::TextPx(&rules.line_height)),
+        ("letter-spacing", V::TextPx(&rules.letter_spacing)),
         ("text-align", V::Kw(rules.text_align.map(text_align_css))),
         ("text-decoration-line", V::Owned(deco)),
         ("text-transform", V::Kw(rules.text_transform.map(text_transform_css))),
@@ -1883,6 +1933,20 @@ fn rules_to_css_impl(rules: &StyleRules, pin_flex_direction: bool, promote_flex:
             }
             V::Px(t) => {
                 if let Some(t) = t { push_decl(&mut out, name, &tokenized_px_f32_css(t)); }
+            }
+            V::TextLen(t) => {
+                if let Some(t) = t {
+                    let css = tokenized_length_css(t);
+                    let css = if scale_text && font_size_scales(t) { text_scaled_css(&css) } else { css };
+                    push_decl(&mut out, name, &css);
+                }
+            }
+            V::TextPx(t) => {
+                if let Some(t) = t {
+                    let css = tokenized_px_f32_css(t);
+                    let css = if scale_text { text_scaled_css(&css) } else { css };
+                    push_decl(&mut out, name, &css);
+                }
             }
             V::PxSolid(t, style_prop) => {
                 if let Some(t) = t {
@@ -1951,7 +2015,9 @@ fn rules_to_css_impl(rules: &StyleRules, pin_flex_direction: bool, promote_flex:
 /// `style="…"` in email, where CSS variables and `<head>` `:root` blocks are
 /// unavailable.
 pub fn rules_to_css_resolved(rules: &StyleRules, tokens: &[runtime_shared::TokenEntry]) -> String {
-    rules_to_css(&resolve_style_tokens(rules, tokens))
+    // No OS text size: an email has no backend to set it, and a client may
+    // drop a declaration it can't parse.
+    rules_to_css_impl(&resolve_style_tokens(rules, tokens), true, true, false)
 }
 
 /// Clone `rules`, replacing every `Tokenized::Token` field with a
@@ -3309,6 +3375,43 @@ mod tests {
     // relying on a `:root` block + CSS-variable support the client may not
     // have. `rules_to_css_resolved` must instead bake the INSTALLED token
     // value in as a literal — no `var(…)` anywhere — for email.
+    #[test]
+    fn text_lengths_lower_at_the_os_text_size() {
+        use runtime_shared::text_scale::FontScale;
+        use runtime_shared::Tokenized;
+        let body = StyleRules {
+            font_size: Some(Tokenized::Literal(Length::Px(15.0))),
+            line_height: Some(Tokenized::Literal(22.0)),
+            letter_spacing: Some(Tokenized::Literal(0.5)),
+            ..Default::default()
+        };
+        assert_eq!(
+            rules_to_css(&body),
+            "font-size: calc(15px * var(--iy-ts, 1)); line-height: calc(22px * var(--iy-ts, 1)); \
+             letter-spacing: calc(0.5px * var(--iy-ts, 1))"
+        );
+        // A token size scales too: the reason this is a variable, not rem.
+        let token = StyleRules { font_size: Some(Tokenized::token("font-size-body", Length::Px(15.0))), ..Default::default() };
+        assert_eq!(rules_to_css(&token), "font-size: calc(var(--font-size-body, 15px) * var(--iy-ts, 1))");
+        // A % size is relative to the parent's, which already scaled.
+        let pct = StyleRules { font_size: Some(Tokenized::Literal(Length::Percent(120.0))), ..Default::default() };
+        assert_eq!(rules_to_css(&pct), "font-size: 120%");
+        // A node's cap sets its own factor, read by its text and its runs.
+        let capped = StyleRules { font_scale: Some(FontScale::Max(1.3)), ..Default::default() };
+        assert_eq!(rules_to_css(&capped), "--iy-ts: min(var(--iy-ts-root, 1), 1.3)");
+        let fixed = StyleRules { font_scale: Some(FontScale::Fixed), ..Default::default() };
+        assert_eq!(rules_to_css(&fixed), "--iy-ts: 1");
+        // Email: no variable to read, so the designed px.
+        let mail = StyleRules { font_scale: Some(FontScale::Max(1.3)), ..body.clone() };
+        assert_eq!(
+            rules_to_css_resolved(&mail, &[]),
+            "font-size: 15px; line-height: 22px; letter-spacing: 0.5px"
+        );
+        // A styled run's own size scales like its node's.
+        let run = runtime_shared::TextRunStyle { font_size: Some(Tokenized::Literal(Length::Px(20.0))), ..Default::default() };
+        assert_eq!(text_run_style_css(&run), "font-size: calc(20px * var(--iy-ts, 1))");
+    }
+
     #[test]
     fn rules_to_css_resolved_bakes_installed_token_values() {
         use runtime_shared::Tokenized;
