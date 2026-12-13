@@ -3600,11 +3600,13 @@ dependencies = [
  "design-model",
  "idea-ui",
  "idea-ui-layout",
+ "proc-macro2",
  "runtime-core",
  "runtime-shared",
  "runtime-vocabulary",
  "serde",
  "serde_json",
+ "syn 2.0.117",
 ]
 
 [[package]]

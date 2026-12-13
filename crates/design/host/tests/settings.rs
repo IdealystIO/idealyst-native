@@ -43,6 +43,10 @@ fn the_vocabulary_round_trips_through_the_models_schema() {
     assert!(page.field("body").is_some_and(|f| f.control.is_region()));
     assert!(v.component("idea_ui::Button").and_then(|b| b.styles.as_ref()).is_some(), "Button's restyle slots");
     assert!(v.tokens.iter().any(|t| t.path.starts_with("spacing")), "{:?}", &v.tokens[..3]);
+    let mut v = v;
+    design_host::exports::fill(&mut v, std::path::Path::new(env!("CARGO_MANIFEST_DIR")));
+    assert_eq!(v.public_path("idea_ui::components::button::Button"), "idea_ui::Button", "{:?}", v.exports.keys());
+    assert_eq!(v.public_path("idea_ui_layout::page::page::PageVariant"), "idea_ui_layout::PageVariant");
 }
 
 #[test]
@@ -121,7 +125,7 @@ fn values_are_spelled_from_the_prop_types() {
 #[test]
 fn the_protocol_answers_by_id_and_reports_errors_as_data() {
     use design_host::protocol::handle;
-    let config = design_host::HostConfig { project: "demo", install_theme: install };
+    let config = design_host::HostConfig { project: "demo", install_theme: install, root: env!("CARGO_MANIFEST_DIR") };
     let v = vocab();
     let model: serde_json::Value = serde_json::from_str(include_str!("fixtures/settings_kit.screen.json")).unwrap();
     let line = serde_json::json!({"id": 7, "op": "render", "model": model, "request": {"width": 390}}).to_string();

@@ -18,8 +18,9 @@
 //!   the prop types themselves ([`spell::spell`]).
 //!
 //! A host's `main` is one call: `design_host::serve(HostConfig { project:
-//! "my_app", install_theme: my_app::brand::install })`.
+//! "my_app", install_theme: my_app::brand::install, root: "/path/to/my_app" })`.
 
+pub mod exports;
 pub mod probe;
 pub mod protocol;
 pub mod render;
@@ -38,4 +39,7 @@ pub struct HostConfig {
     /// The app's theme install (its `brand.rs`), run at the start of every
     /// render so previews show the real brand.
     pub install_theme: fn(),
+    /// The project's directory: where its crates' sources are read to find
+    /// their public names ([`exports`]).
+    pub root: &'static str,
 }

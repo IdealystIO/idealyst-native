@@ -18,6 +18,10 @@ backend-ssr = { workspace = true }
 design-model = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+# The docs app's public-name resolver (`exports`) parses crate sources.
+syn = { version = "2", features = ["full"] }
+# Line numbers off a parsed span, which the resolver's source slicing reads.
+proc-macro2 = { version = "1", features = ["span-locations"] }
 
 [dev-dependencies]
 # The kit a model builds from, rendered for real in the host's tests.

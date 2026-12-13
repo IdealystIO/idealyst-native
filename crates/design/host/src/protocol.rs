@@ -35,7 +35,8 @@ enum Request {
 
 /// Serve requests from stdin until it closes.
 pub fn serve(config: HostConfig) {
-    let vocab = crate::vocabulary::build(config.project);
+    let mut vocab = crate::vocabulary::build(config.project);
+    crate::exports::fill(&mut vocab, std::path::Path::new(config.root));
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout().lock();
     for line in stdin.lock().lines() {
