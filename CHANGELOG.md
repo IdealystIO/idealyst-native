@@ -1947,6 +1947,19 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`window` frames, drag regions and system-button insets** (`window` minor; #2813, phase 4).
+  `set_frame(Frame::Standard | HiddenTitleBar | Frameless)`; `system_button_insets()`, a
+  `ReadSignal<Insets>` of the space the system buttons take over the content (the macOS traffic
+  lights' corner); and `DragRegion { … }`, a component whose press starts the platform's own window
+  drag while controls inside keep their presses. macOS (AppKit and the GPU host): a full-size
+  content view under a transparent, untitled title bar, with the traffic lights hidden for
+  frameless; the window stays titled, so it still takes keys and keeps its corners and shadow.
+  Windows: frameless (`WS_CAPTION` off) and drag regions; the hidden title bar answers unsupported
+  until its DWM custom frame can be run on Windows. GTK: frameless (undecorated) and a hidden title
+  bar that is a header bar of window controls only (a `toolbar` header bar is left alone). Checks:
+  `cargo test -p window` (insets signal, drag region on host-mock), `macos_window` and
+  `gtk_window` read-backs.
+
 - **Server-side rendering and static export without the CLI** (`backend-ssr` minor, `build-ssr`
   patch; #2865 slice 2). `backend_ssr::newcore::export_site(out, &ExportOptions, register, app)`
   writes every literal route to `<out>/<path>/index.html`, the layout `idealyst build --ssg`

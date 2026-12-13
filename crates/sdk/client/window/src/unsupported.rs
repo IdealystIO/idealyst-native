@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use crate::policy::Limits;
-use crate::Capability;
+use crate::{Capability, Frame, Insets};
 
 pub(crate) fn set_title(_title: &str) {}
 pub(crate) fn set_edited(_edited: bool) {}
@@ -14,6 +14,14 @@ pub(crate) fn set_always_on_top(_on: bool) {}
 pub(crate) fn minimize() {}
 pub(crate) fn maximize() {}
 pub(crate) fn restore() {}
+
+pub(crate) fn set_frame(_frame: Frame) -> Insets {
+    Insets::default()
+}
+
+pub(crate) fn begin_drag(_x: f32, _y: f32) -> bool {
+    false
+}
 
 pub(crate) fn supports(_capability: Capability) -> bool {
     false

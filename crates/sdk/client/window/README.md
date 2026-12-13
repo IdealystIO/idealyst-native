@@ -38,6 +38,44 @@ if window::is_supported(window::Capability::AlwaysOnTop) { /* … */ }
 - `is_supported(Capability)`: whether this run does it. Before the host has
   made its window, and on a host without one, it answers `false`.
 
+## Frames and drag regions
+
+```rust
+window::set_frame(window::Frame::HiddenTitleBar);
+
+#[component]
+fn Header() -> Element {
+    let insets = window::system_button_insets();
+    ui! {
+        DragRegion(style = Some(header_rules(insets.get()))) {
+            text { "Notes" }
+            Button(label = "Share", on_click = share)   // keeps its own press
+        }
+    }
+}
+```
+
+- `set_frame(Frame)`: `Standard`; `HiddenTitleBar` (the content runs to the
+  top edge, the system buttons stay over it); `Frameless` (no title bar and
+  no system buttons; the edges still resize).
+- `system_button_insets()`: a `ReadSignal<Insets>` of the space the system
+  buttons take over the content (on macOS the traffic lights' corner: the
+  title bar's height at the top, the buttons' width plus their margin at the
+  left). Zero where nothing sits over the content. It follows `set_frame`.
+- `DragRegion { … }`: pressing in it and dragging moves the window. Controls
+  inside it keep their own presses. Where there is no window to move it is a
+  plain view.
+
+| | macOS (AppKit and GPU) | Windows (Win32 and GPU) | Linux (GTK) |
+|---|---|---|---|
+| Hidden title bar | ✅ | — (not yet: needs a run on Windows) | ◐ a slim header bar with only the window controls; content stays below it |
+| Frameless | ✅ still rounded, shadowed and focusable | ✅ | ✅ |
+| Drag region | ✅ | ✅ | ✅ |
+| System-button insets | ✅ | zero | zero |
+
+On Linux, a header bar the `toolbar` SDK put up is left alone by the hidden
+title bar.
+
 ## Where it works
 
 | | macOS (AppKit and GPU) | Windows (Win32 and GPU) | Linux (GTK) | web |

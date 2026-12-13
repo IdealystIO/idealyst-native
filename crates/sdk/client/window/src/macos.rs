@@ -11,7 +11,7 @@ use objc2_foundation::{NSSize, NSString};
 use runtime_shared::host::{main_window, NativeWindow};
 
 use crate::policy::Limits;
-use crate::{Capability, Size};
+use crate::{Capability, Frame, Insets, Size};
 
 // `NSWindow` is an AppKit class.
 #[link(name = "AppKit", kind = "framework")]
@@ -19,6 +19,16 @@ extern "C" {}
 
 /// `NSWindowStyleMaskResizable`.
 const STYLE_RESIZABLE: usize = 1 << 3;
+/// `NSWindowStyleMaskFullSizeContentView`: the content view spans the
+/// title bar.
+const STYLE_FULL_SIZE_CONTENT: usize = 1 << 15;
+/// `NSWindowTitleVisible` / `NSWindowTitleHidden`.
+const TITLE_VISIBLE: isize = 0;
+const TITLE_HIDDEN: isize = 1;
+/// `NSWindowCloseButton`, `NSWindowMiniaturizeButton`, `NSWindowZoomButton`.
+const SYSTEM_BUTTONS: [usize; 3] = [0, 1, 2];
+/// `NSEventTypeLeftMouseDown`.
+const LEFT_MOUSE_DOWN: usize = 1;
 /// `NSNormalWindowLevel` / `NSFloatingWindowLevel`.
 const LEVEL_NORMAL: isize = 0;
 const LEVEL_FLOATING: isize = 3;
@@ -160,6 +170,82 @@ pub(crate) fn restore() {
     }
 }
 
+/// Every frame keeps a titled window: a borderless one cannot become key
+/// (fields would stop taking keys) and loses its rounded corners and shadow.
+/// The hidden frames span the content view over a transparent, untitled
+/// title bar; frameless hides the three system buttons too.
+pub(crate) fn set_frame(frame: Frame) -> Insets {
+    let Some(w) = window("set_frame") else { return Insets::default() };
+    let hidden = frame != Frame::Standard;
+    unsafe {
+        let mask: usize = msg_send![w, styleMask];
+        let mask = if hidden { mask | STYLE_FULL_SIZE_CONTENT } else { mask & !STYLE_FULL_SIZE_CONTENT };
+        let _: () = msg_send![w, setStyleMask: mask];
+        let _: () = msg_send![w, setTitlebarAppearsTransparent: Bool::new(hidden)];
+        let _: () = msg_send![w, setTitleVisibility: if hidden { TITLE_HIDDEN } else { TITLE_VISIBLE }];
+        for kind in SYSTEM_BUTTONS {
+            let button: *mut AnyObject = msg_send![w, standardWindowButton: kind];
+            if !button.is_null() {
+                let _: () = msg_send![button, setHidden: Bool::new(frame == Frame::Frameless)];
+            }
+        }
+        if frame == Frame::HiddenTitleBar {
+            button_insets(w)
+        } else {
+            Insets::default()
+        }
+    }
+}
+
+/// The traffic lights' corner of the content: the title bar's height at the
+/// top, and at the left the buttons' right edge plus the margin before the
+/// first, so a header beside them sits as far from them as they sit from
+/// the window's edge.
+unsafe fn button_insets(w: *mut AnyObject) -> Insets {
+    let view: *mut AnyObject = msg_send![w, contentView];
+    if view.is_null() {
+        return Insets::default();
+    }
+    let bounds: objc2_foundation::NSRect = msg_send![view, bounds];
+    // The area clear of the title bar, which the content view now spans.
+    let clear: objc2_foundation::NSRect = msg_send![w, contentLayoutRect];
+    let top = (bounds.size.height - clear.size.height).max(0.0);
+    let mut span: Option<(f64, f64)> = None;
+    for kind in SYSTEM_BUTTONS {
+        let button: *mut AnyObject = msg_send![w, standardWindowButton: kind];
+        if button.is_null() {
+            continue;
+        }
+        let parent: *mut AnyObject = msg_send![button, superview];
+        let frame: objc2_foundation::NSRect = msg_send![button, frame];
+        let r: objc2_foundation::NSRect = msg_send![view, convertRect: frame, fromView: parent];
+        let (lo, hi) = (r.origin.x, r.origin.x + r.size.width);
+        span = Some(span.map_or((lo, hi), |(a, b)| (a.min(lo), b.max(hi))));
+    }
+    let left = span.map_or(0.0, |(lo, hi)| hi + lo.max(0.0));
+    Insets { top: top as f32, right: 0.0, bottom: 0.0, left: left as f32 }
+}
+
+/// Hand the press that is being dispatched to AppKit's window drag, which
+/// runs until the button goes up. Only for a real left mouse-down: a
+/// synthesised press (the Robot) has no event to drag with.
+pub(crate) fn begin_drag(_x: f32, _y: f32) -> bool {
+    let Some(w) = window("DragRegion") else { return false };
+    unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let event: *mut AnyObject = msg_send![app, currentEvent];
+        if event.is_null() {
+            return false;
+        }
+        let kind: usize = msg_send![event, type];
+        if kind != LEFT_MOUSE_DOWN {
+            return false;
+        }
+        let _: () = msg_send![w, performWindowDragWithEvent: event];
+    }
+    true
+}
+
 pub(crate) fn supports(capability: Capability) -> bool {
     let Some(w) = window("is_supported") else { return false };
     match capability {
@@ -168,7 +254,9 @@ pub(crate) fn supports(capability: Capability) -> bool {
         | Capability::RepresentedFile
         | Capability::Edited
         | Capability::AlwaysOnTop
-        | Capability::MinimizeMaximize => true,
+        | Capability::MinimizeMaximize
+        | Capability::Frame(_)
+        | Capability::DragRegion => true,
         // Answered by the crate from the full-screen seam.
         Capability::Fullscreen => false,
     }

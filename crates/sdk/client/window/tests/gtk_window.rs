@@ -37,6 +37,26 @@ fn main() {
     window::set_resizable(true);
     assert!(w.is_resizable());
 
+    // Frames: an undecorated window; a header bar of window controls only;
+    // and back. An app's own header bar (the toolbar SDK's) is left alone.
+    use window::{Frame, Insets};
+    assert!(is_supported(Capability::Frame(Frame::HiddenTitleBar)) && is_supported(Capability::DragRegion));
+    window::set_frame(Frame::Frameless);
+    assert!(!w.is_decorated(), "frameless");
+    window::set_frame(Frame::HiddenTitleBar);
+    assert!(w.is_decorated());
+    let header = w.titlebar().expect("a header bar");
+    assert!(header.is::<gtk4::HeaderBar>());
+    window::set_frame(Frame::Standard);
+    assert!(w.is_decorated() && w.titlebar().is_none(), "its own header bar taken down");
+    let toolbar = gtk4::HeaderBar::new();
+    w.set_titlebar(Some(&toolbar));
+    window::set_frame(Frame::HiddenTitleBar);
+    window::set_frame(Frame::Standard);
+    assert_eq!(w.titlebar().as_ref(), Some(toolbar.upcast_ref::<gtk4::Widget>()), "the app's header bar stays");
+    let insets = runtime_core::__with_fresh_world(|| window::system_button_insets().get());
+    assert_eq!(insets, Insets::default(), "nothing sits over GTK content");
+
     install_main_window(None);
     assert!(!is_supported(Capability::Title), "the window is gone");
     println!("gtk_window: ok");

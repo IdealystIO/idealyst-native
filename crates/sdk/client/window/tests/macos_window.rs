@@ -94,6 +94,42 @@ fn main() {
         let level: isize = msg_send![&*w, level];
         assert_eq!(level, 0);
 
+        // Frames: the content view spans a transparent, untitled title bar;
+        // frameless hides the traffic lights; standard puts it all back.
+        use window::{Frame, Insets};
+        let insets = || runtime_core::__with_fresh_world(|| window::system_button_insets().get());
+        let button_hidden = |kind: usize| -> bool {
+            let b: *mut AnyObject = msg_send![&*w, standardWindowButton: kind];
+            msg_send![b, isHidden]
+        };
+        assert!(is_supported(Capability::Frame(Frame::HiddenTitleBar)) && is_supported(Capability::DragRegion));
+        window::set_frame(Frame::HiddenTitleBar);
+        let mask: usize = msg_send![&*w, styleMask];
+        assert_ne!(mask & (1 << 15), 0, "full-size content view");
+        let transparent: bool = msg_send![&*w, titlebarAppearsTransparent];
+        let visibility: isize = msg_send![&*w, titleVisibility];
+        assert!(transparent && visibility == 1, "a transparent, untitled title bar");
+        assert!(!button_hidden(0), "the traffic lights stay");
+        let i = insets();
+        assert!(i.top > 20.0 && i.top < 60.0, "the title bar's height: {i:?}");
+        assert!(i.left > 50.0 && i.left < 120.0, "past the traffic lights: {i:?}");
+        let view: *mut AnyObject = msg_send![&*w, contentView];
+        let content: NSRect = msg_send![view, frame];
+        let frame: NSRect = msg_send![&*w, frame];
+        assert_eq!(content.size.height, frame.size.height, "the content runs under the title bar");
+
+        window::set_frame(Frame::Frameless);
+        assert!(button_hidden(0) && button_hidden(1) && button_hidden(2), "no system buttons");
+        let key: bool = msg_send![&*w, canBecomeKeyWindow];
+        assert!(key, "still takes keys");
+        assert_eq!(insets(), Insets::default());
+
+        window::set_frame(Frame::Standard);
+        let mask: usize = msg_send![&*w, styleMask];
+        let visibility: isize = msg_send![&*w, titleVisibility];
+        assert!(mask & (1 << 15) == 0 && visibility == 0 && !button_hidden(0));
+        assert_eq!(insets(), Insets::default());
+
         install_main_window(None);
         assert!(!is_supported(Capability::Title), "the window is gone");
         drop(w);

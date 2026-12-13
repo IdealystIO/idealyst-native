@@ -38,6 +38,7 @@ objc2-foundation = { version = "0.2", features = ["NSString", "NSGeometry"] }
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }
 

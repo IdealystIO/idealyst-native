@@ -10,7 +10,15 @@
 //! - **Always on top:** `HWND_TOPMOST` / `HWND_NOTOPMOST`.
 //! - **Minimise / maximise / restore:** `ShowWindow`.
 //!
-//! No represented file or edited dot: Windows has neither.
+//! - **Frameless:** `WS_CAPTION` off (the thick frame stays, so the edges
+//!   still resize), back on for the standard frame.
+//! - **Drag region:** a press hands itself to the system's caption drag
+//!   (`ReleaseCapture`, then `WM_NCLBUTTONDOWN` with `HTCAPTION`).
+//!
+//! No represented file or edited dot: Windows has neither. No hidden title
+//! bar yet: it needs DWM's custom frame (`WM_NCCALCSIZE`,
+//! `DwmExtendFrameIntoClientArea`, `DwmDefWindowProc` hit tests), which has
+//! not been run on Windows; `is_supported` answers `false` for it.
 
 use std::cell::Cell;
 use std::ffi::c_void;
@@ -19,16 +27,18 @@ use std::path::Path;
 use runtime_shared::host::{main_window, NativeWindow};
 use windows::core::HSTRING;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::POINT;
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, ReleaseCapture, VK_LBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, GetClientRect, GetMenu, GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos,
+    CallWindowProcW, GetClientRect, GetCursorPos, SendMessageW, HTCAPTION, WM_NCLBUTTONDOWN, WS_CAPTION, GetMenu, GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos,
     SetWindowTextW, ShowWindow, GWLP_WNDPROC, GWL_EXSTYLE, GWL_STYLE, HWND_NOTOPMOST, HWND_TOPMOST, MINMAXINFO,
     SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
     WINDOW_EX_STYLE, WINDOW_STYLE, WM_GETMINMAXINFO, WS_MAXIMIZEBOX, WS_THICKFRAME,
 };
 
 use crate::policy::Limits;
-use crate::{Capability, Size};
+use crate::{Capability, Frame, Insets, Size};
 
 type WndProc = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT;
 
@@ -186,6 +196,52 @@ pub(crate) fn restore() {
     }
 }
 
+pub(crate) fn set_frame(frame: Frame) -> Insets {
+    let Some(hwnd) = window() else { return Insets::default() };
+    let caption = match frame {
+        Frame::Standard => true,
+        Frame::Frameless => false,
+        // Not supported yet (see the module docs): left as it is.
+        Frame::HiddenTitleBar => return Insets::default(),
+    };
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+        let style = if caption { style | WS_CAPTION.0 } else { style & !WS_CAPTION.0 };
+        SetWindowLongPtrW(hwnd, GWL_STYLE, style as isize);
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
+    // No system button sits over the content in either frame.
+    Insets::default()
+}
+
+/// Hand the press being dispatched to the system's caption drag, which runs
+/// its own loop until the button goes up. Only while the left button is
+/// really down: a synthesised press (the Robot) has nothing to drag with.
+pub(crate) fn begin_drag(_x: f32, _y: f32) -> bool {
+    let Some(hwnd) = window() else { return false };
+    unsafe {
+        if GetAsyncKeyState(i32::from(VK_LBUTTON.0)) as u16 & 0x8000 == 0 {
+            return false;
+        }
+        let mut at = POINT::default();
+        if GetCursorPos(&mut at).is_err() {
+            return false;
+        }
+        let _ = ReleaseCapture();
+        let packed = ((at.y as u32 & 0xffff) << 16) | (at.x as u32 & 0xffff);
+        SendMessageW(hwnd, WM_NCLBUTTONDOWN, Some(WPARAM(HTCAPTION as usize)), Some(LPARAM(packed as isize)));
+    }
+    true
+}
+
 pub(crate) fn supports(capability: Capability) -> bool {
     if window().is_none() {
         return false;
@@ -196,8 +252,10 @@ pub(crate) fn supports(capability: Capability) -> bool {
         | Capability::MaxSize
         | Capability::Resizable
         | Capability::AlwaysOnTop
-        | Capability::MinimizeMaximize => true,
-        Capability::RepresentedFile | Capability::Edited => false,
+        | Capability::MinimizeMaximize
+        | Capability::Frame(Frame::Standard | Frame::Frameless)
+        | Capability::DragRegion => true,
+        Capability::RepresentedFile | Capability::Edited | Capability::Frame(Frame::HiddenTitleBar) => false,
         // Answered by the crate from the full-screen seam.
         Capability::Fullscreen => false,
     }

@@ -12,7 +12,10 @@
 > setters. Phase 3: the `window` crate (title, edited dot, represented
 > file, size limits, resizable, always on top, minimise/maximise/restore)
 > on macOS, Windows, GTK and the web title; the Win32 host shows its
-> window after the app mounts.
+> window after the app mounts. Phase 4: frames, drag regions and the
+> system-button insets (macOS hidden title bar and frameless on any host,
+> Windows frameless, GTK both); the Windows hidden title bar waits for a
+> run on Windows (see the item's comments for the three choices made).
 
 Nicho, 2026-12-10: "I want desktop controls for things like menu bars, app
 icon updates, window frame styles, badges and such, and other things that

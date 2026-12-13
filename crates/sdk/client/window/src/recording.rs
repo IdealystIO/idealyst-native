@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use crate::policy::Limits;
-use crate::Capability;
+use crate::{Capability, Frame, Insets};
 
 /// One call the platform got.
 #[derive(Clone, Debug, PartialEq)]
@@ -20,6 +20,8 @@ pub(crate) enum Told {
     Minimize,
     Maximize,
     Restore,
+    Frame(Frame),
+    Drag(f32, f32),
 }
 
 runtime_tls::thread_local! {
@@ -64,6 +66,23 @@ pub(crate) fn maximize() {
 
 pub(crate) fn restore() {
     tell(Told::Restore);
+}
+
+/// The insets a hidden title bar reports here: a stand-in for the traffic
+/// lights' corner.
+pub(crate) const HIDDEN_TITLE_BAR_INSETS: Insets = Insets { top: 28.0, right: 0.0, bottom: 0.0, left: 78.0 };
+
+pub(crate) fn set_frame(frame: Frame) -> Insets {
+    tell(Told::Frame(frame));
+    match frame {
+        Frame::HiddenTitleBar => HIDDEN_TITLE_BAR_INSETS,
+        Frame::Standard | Frame::Frameless => Insets::default(),
+    }
+}
+
+pub(crate) fn begin_drag(x: f32, y: f32) -> bool {
+    tell(Told::Drag(x, y));
+    true
 }
 
 pub(crate) fn supports(_capability: Capability) -> bool {

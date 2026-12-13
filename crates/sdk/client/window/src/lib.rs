@@ -38,17 +38,45 @@
 //! - **On the GPU host's simulator skins** the skin owns the size, so size
 //!   limits and resizable are refused there.
 //!
+//! ## Frames and drag regions
+//!
+//! [`set_frame`] trades the standard title bar for [`Frame::HiddenTitleBar`]
+//! (the content runs under the title bar, the system buttons stay) or
+//! [`Frame::Frameless`] (no title bar, no system buttons). The app then draws
+//! its own header, keeps [`system_button_insets`] clear, and makes it drag
+//! the window with [`DragRegion`]:
+//!
+//! ```ignore
+//! window::set_frame(window::Frame::HiddenTitleBar);
+//! let insets = window::system_button_insets();
+//! ui! {
+//!     DragRegion(style = Some(header_rules(insets))) {
+//!         text { "Notes" }
+//!     }
+//! }
+//! ```
+//!
+//! | | macOS (AppKit and GPU) | Windows (Win32 and GPU) | Linux (GTK) |
+//! |---|---|---|---|
+//! | Hidden title bar | ✅ content under it, the traffic lights kept | — | ◐ a slim header bar with only the window controls; content stays below it |
+//! | Frameless | ✅ the traffic lights hidden too; still rounded, shadowed and focusable | ✅ | ✅ |
+//! | Drag region | ✅ | ✅ | ✅ |
+//! | System-button insets | ✅ | zero | zero |
+//!
 //! Call on the UI thread. Design: `docs/proposals/desktop-chrome-sdk.md`.
 
 #![deny(missing_docs)]
 
 mod policy;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 
 use policy::{Limits, Stack};
-use runtime_core::{effect, Reactive};
+use runtime_core::{
+    component, effect, inject, provide, signal, ui, unscope, Element, ReadSignal, Reactive, Signal, StyleRules,
+    TouchEvent, TouchPhase, TouchResponse,
+};
 
 // Tests record what the platform would be told, so they never touch a real
 // window.
@@ -112,6 +140,38 @@ pub enum Capability {
     Fullscreen,
     /// [`minimize`], [`maximize`], [`restore`].
     MinimizeMaximize,
+    /// [`set_frame`] with this frame.
+    Frame(Frame),
+    /// [`DragRegion`] moves the window.
+    DragRegion,
+}
+
+/// The window's frame: what of the system's title bar and buttons it shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Frame {
+    /// The system's title bar and buttons. The default.
+    #[default]
+    Standard,
+    /// No title bar; the content runs to the window's top edge and the
+    /// system buttons stay where they were, over it. Keep
+    /// [`system_button_insets`] clear, and give the reader a [`DragRegion`].
+    HiddenTitleBar,
+    /// No title bar and no system buttons: the app draws all of its chrome,
+    /// a [`DragRegion`] included. The window keeps its edges for resizing.
+    Frameless,
+}
+
+/// Space at each edge of the content, in logical px.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Insets {
+    /// From the top edge.
+    pub top: f32,
+    /// From the right edge.
+    pub right: f32,
+    /// From the bottom edge.
+    pub bottom: f32,
+    /// From the left edge.
+    pub left: f32,
 }
 
 /// Whether this run can do `capability`. `false` means the calls for it do
@@ -132,6 +192,7 @@ pub fn is_supported(capability: Capability) -> bool {
 pub use runtime_shared::host::set_fullscreen;
 
 struct State {
+    frame: Frame,
     title: Stack<String>,
     edited: Stack<bool>,
     represented: Option<PathBuf>,
@@ -141,6 +202,7 @@ struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            frame: Frame::Standard,
             title: Stack::new(),
             edited: Stack::with_base(false),
             represented: None,
@@ -322,6 +384,115 @@ pub fn restore() {
     }
 }
 
+/// Show the window with `frame`. On a platform without that frame this does
+/// nothing (see [`Capability::Frame`]). [`system_button_insets`] follows.
+pub fn set_frame(frame: Frame) {
+    let changed = STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        let changed = s.frame != frame;
+        s.frame = frame;
+        changed
+    });
+    if !changed || renders_on_a_server() {
+        return;
+    }
+    let insets = backend::set_frame(frame);
+    INSETS.with(|i| i.set(insets));
+    if let Some(ctx) = insets_ctx_if_any() {
+        ctx.set(insets);
+    }
+}
+
+runtime_tls::thread_local! {
+    /// The insets the platform last reported: what a world's signal starts
+    /// from.
+    static INSETS: Cell<Insets> = const { Cell::new(Insets { top: 0.0, right: 0.0, bottom: 0.0, left: 0.0 }) };
+    /// The last world's insets signal, for a frame set from outside a world.
+    static LAST_INSETS: Cell<Option<Signal<Insets>>> = const { Cell::new(None) };
+}
+
+/// One world's insets signal, `provide`d at its root.
+#[derive(Clone, Copy)]
+struct InsetsCtx(Signal<Insets>);
+
+/// The ambient world's insets signal, made on first use.
+fn insets_ctx() -> Signal<Insets> {
+    if let Some(InsetsCtx(s)) = inject::<InsetsCtx>() {
+        LAST_INSETS.with(|l| l.set(Some(s)));
+        return s;
+    }
+    // World-root owned: the first reader may be a transient subtree.
+    let s = unscope(|| signal(INSETS.with(Cell::get)));
+    unscope(|| provide(InsetsCtx(s)));
+    LAST_INSETS.with(|l| l.set(Some(s)));
+    s
+}
+
+/// The insets signal to write: the ambient world's, else the last one made.
+/// A write on a world that is gone does nothing.
+fn insets_ctx_if_any() -> Option<Signal<Insets>> {
+    if runtime_core::world_is_entered() {
+        return inject::<InsetsCtx>().map(|InsetsCtx(s)| s).or_else(|| LAST_INSETS.with(Cell::get));
+    }
+    LAST_INSETS.with(Cell::get)
+}
+
+/// Where the system window buttons sit over the content, as the space to
+/// keep clear at each edge, in logical px: what a [`Frame::HiddenTitleBar`]
+/// header pads by (on macOS, the traffic lights at the top left). Zero where
+/// no system button sits over the content (a standard frame, a frameless
+/// window, Windows, Linux). Follows [`set_frame`].
+///
+/// Call it in a component body or an effect.
+pub fn system_button_insets() -> ReadSignal<Insets> {
+    insets_ctx().read_only()
+}
+
+/// [`DragRegion`]'s props.
+#[runtime_core::props]
+#[derive(Default)]
+pub struct DragRegionProps {
+    /// The region's own style (its size, padding, background); a plain
+    /// view's by default.
+    #[prop(static)]
+    pub style: Option<StyleRules>,
+    /// What the region holds. Controls among them keep their presses.
+    pub children: Vec<Element>,
+}
+
+/// A region that moves the window when the reader presses in it and drags:
+/// the header of a [`Frame::HiddenTitleBar`] or [`Frame::Frameless`] window.
+/// A control inside it (a button, a field) takes its own press as usual.
+/// Where there is no window to move, it is a plain view.
+///
+/// ```ignore
+/// DragRegion(style = Some(header)) {
+///     text { "Notes" }
+///     Button(label = "Share", on_click = share)
+/// }
+/// ```
+#[component(children)]
+pub fn DragRegion(props: DragRegionProps) -> Element {
+    let DragRegionProps { style, children } = props;
+    let rules = style.unwrap_or_default();
+    let touch = move |ev: &TouchEvent| -> TouchResponse {
+        match ev.phase {
+            // The platform runs its own drag from here until the button
+            // goes up, and the up never reaches the app: the next press
+            // replaces this route.
+            TouchPhase::Began if !renders_on_a_server() && backend::begin_drag(ev.window_position.x, ev.window_position.y) => {
+                TouchResponse::CLAIMED
+            }
+            _ => TouchResponse::IGNORED,
+        }
+    };
+    ui! {
+        view(style = move || rules.clone()) {
+            children
+        }.on_touch(touch)
+    }
+}
+
 /// A native process rendering for the web is a server: the window that
 /// shows is the browser's, not its own.
 fn renders_on_a_server() -> bool {
@@ -454,6 +625,65 @@ mod tests {
         set_resizable(false);
         minimize();
         assert!(backend::told().is_empty());
+    }
+
+    /// The frame reaches the platform once per change, and the insets
+    /// signal a component read follows it, even when the frame is set from
+    /// outside the world (an event handler).
+    #[test]
+    fn set_frame_tells_the_platform_and_the_insets_follow() {
+        reset();
+        host_mock::pump::install_scheduler();
+        let h = Harness::new();
+        let insets = h.world.enter(system_button_insets);
+        assert_eq!(h.world.enter(|| insets.get()), Insets::default());
+        set_frame(Frame::HiddenTitleBar);
+        set_frame(Frame::HiddenTitleBar);
+        h.flush();
+        assert_eq!(h.world.enter(|| insets.get()), backend::HIDDEN_TITLE_BAR_INSETS);
+        set_frame(Frame::Frameless);
+        h.flush();
+        assert_eq!(h.world.enter(|| insets.get()), Insets::default(), "no buttons over a frameless window");
+        assert_eq!(backend::told(), vec![Told::Frame(Frame::HiddenTitleBar), Told::Frame(Frame::Frameless)]);
+        // A world made later starts from what the platform last reported.
+        set_frame(Frame::HiddenTitleBar);
+        let later = Harness::new();
+        assert_eq!(later.world.enter(|| system_button_insets().get()), backend::HIDDEN_TITLE_BAR_INSETS);
+    }
+
+    /// A press in a drag region, or on plain content inside it, starts the
+    /// window drag at the press; a control inside it keeps its own press.
+    #[test]
+    fn a_drag_region_drags_the_window_and_its_controls_keep_their_presses() {
+        use runtime_core::{IntoElement, TouchPhase, TouchPoint};
+        reset();
+        host_mock::pump::install_scheduler();
+        let h = Harness::new();
+        let pressed = Rc::new(Cell::new(false));
+        let tree = {
+            let pressed = pressed.clone();
+            h.world.enter(move || {
+                let control = runtime_core::pressable(vec![ui! { text { "Share" } }], move || pressed.set(true))
+                    .into_element();
+                ui! {
+                    DragRegion {
+                        text { "Notes" }
+                        control
+                    }
+                }
+            })
+        };
+        let _realized = h.mount(tree);
+        h.flush();
+        let region = h.shared.touch_handlers.borrow()[0].0;
+        h.touch(region, TouchPhase::Began, TouchPoint::new(40.0, 12.0), 0);
+        assert_eq!(backend::told(), vec![Told::Drag(40.0, 12.0)]);
+        let text = h.children_of(region)[0];
+        h.touch(text, TouchPhase::Began, TouchPoint::new(5.0, 6.0), 100);
+        assert_eq!(backend::told().last(), Some(&Told::Drag(5.0, 6.0)), "plain content drags too");
+        let control = *h.shared.press_by_node.borrow().keys().next().expect("the control");
+        h.touch(control, TouchPhase::Began, TouchPoint::new(90.0, 10.0), 200);
+        assert_eq!(backend::told().len(), 2, "the control's press is its own");
     }
 
     #[test]
