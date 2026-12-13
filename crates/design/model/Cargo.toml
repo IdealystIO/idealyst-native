@@ -1,0 +1,12 @@
+[package]
+name = "design-model"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "The design model: a screen or component as typed data in idealyst's own vocabulary, its edit operations, and the checks that tie it to a project's catalog and theme."
+
+[dependencies]
+# Data only, so the model builds for wasm32 (an app builder validates in
+# the browser with this same code).
+serde = { workspace = true }
+serde_json = { workspace = true }

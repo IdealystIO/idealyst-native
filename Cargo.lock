@@ -3586,6 +3586,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "design-model"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "desktop-shells"
 version = "1.5.2"
 dependencies = [

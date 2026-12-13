@@ -1,0 +1,364 @@
+//! The vocabulary a model is checked against: what the project's catalog
+//! offers, in model terms.
+//!
+//! The preview host builds it from the catalog of the build it runs (so it
+//! always matches the components the previews render) and serves it as
+//! JSON. [`Control`] and [`ControlValue`] mirror
+//! `runtime_core::previews::{Control, ControlValue}` field for field and
+//! share their serde shape, so a component's `"controls"` in the catalog
+//! parse here unchanged; the host's tests pin the two together.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+/// How a prop is edited (the preview layer's `Control`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "of", rename_all = "snake_case")]
+pub enum Control {
+    Text,
+    Bool,
+    Number { min: Option<f64>, max: Option<f64>, step: f64, integer: bool },
+    Choice(Vec<String>),
+    Optional { inner: Box<Control>, example: Option<Box<ControlValue>> },
+    Group(Vec<(String, Control)>),
+    Handler,
+    Element { lazy: bool },
+    List { item: Box<Control> },
+    Anchor,
+}
+
+/// The value a [`Control`] holds (the preview layer's `ControlValue`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "of", rename_all = "snake_case")]
+pub enum ControlValue {
+    Text(String),
+    Bool(bool),
+    Number(f64),
+    Choice(String),
+    Optional(Option<Box<ControlValue>>),
+    Group(Vec<ControlValue>),
+    Handler,
+    List(Vec<ControlValue>),
+    Anchor,
+}
+
+impl Control {
+    /// Whether this is a region (an `Element`, `Slot`, or an optional one).
+    pub fn is_region(&self) -> bool {
+        match self {
+            Control::Element { .. } => true,
+            Control::Optional { inner, .. } => matches!(**inner, Control::Element { .. }),
+            _ => false,
+        }
+    }
+
+    /// Whether this is a callback (or an optional one).
+    pub fn is_handler(&self) -> bool {
+        match self {
+            Control::Handler => true,
+            Control::Optional { inner, .. } => matches!(**inner, Control::Handler),
+            _ => false,
+        }
+    }
+
+    /// The value this control holds when nothing sets it: what a record
+    /// part the model leaves out is built from.
+    pub fn zero(&self) -> ControlValue {
+        match self {
+            Control::Text => ControlValue::Text(String::new()),
+            Control::Bool => ControlValue::Bool(false),
+            Control::Number { min, .. } => ControlValue::Number(min.unwrap_or(0.0).max(0.0)),
+            Control::Choice(keys) => ControlValue::Choice(keys.first().cloned().unwrap_or_default()),
+            Control::Optional { .. } => ControlValue::Optional(None),
+            Control::Group(parts) => ControlValue::Group(parts.iter().map(|(_, c)| c.zero()).collect()),
+            Control::Handler => ControlValue::Handler,
+            Control::Element { .. } => ControlValue::Text(String::new()),
+            Control::List { .. } => ControlValue::List(Vec::new()),
+            Control::Anchor => ControlValue::Anchor,
+        }
+    }
+}
+
+/// Which palette tier a component belongs to (§2.2 of the proposal).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tier {
+    /// idea-ui and the layout kit: the design system.
+    Kit,
+    /// The app's own `#[component]`s.
+    Project,
+    /// Raw primitives (phase 2).
+    Primitives,
+    /// Hand-written element slots.
+    Code,
+}
+
+impl Tier {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Tier::Kit => "kit",
+            Tier::Project => "project",
+            Tier::Primitives => "primitives",
+            Tier::Code => "code",
+        }
+    }
+}
+
+/// The crates whose components are the kit tier.
+pub const KIT_CRATES: &[&str] = &["idea_ui", "idea_ui_layout", "idea_ui_nav"];
+
+/// What a model can use, served by the preview host.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Vocabulary {
+    /// The schema version of this document.
+    pub format: u32,
+    /// The project crate the vocabulary was built for (its components are
+    /// the `project` tier and are imported through `crate::`).
+    #[serde(default)]
+    pub project: String,
+    /// Version of each component crate, by crate name.
+    #[serde(default)]
+    pub crates: BTreeMap<String, String>,
+    pub components: Vec<ComponentSpec>,
+    #[serde(default)]
+    pub tokens: Vec<TokenSpec>,
+    #[serde(default)]
+    pub icons: Vec<IconSpec>,
+    /// Each `StyleRules` property and the kind of value it takes
+    /// (`Color`, `Length`, `Number`, …).
+    #[serde(default)]
+    pub style_properties: BTreeMap<String, String>,
+}
+
+/// The vocabulary format this crate reads and the host writes.
+pub const VOCABULARY_FORMAT: u32 = 1;
+
+/// A component a model can place.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ComponentSpec {
+    /// `<crate>::<Name>`: what a node's `c` names.
+    pub path: String,
+    pub name: String,
+    /// `module_path!()` where it is declared.
+    pub module_path: String,
+    pub tier: Tier,
+    #[serde(default)]
+    pub doc: String,
+    /// Its controlled props, in declaration order.
+    pub fields: Vec<FieldSpec>,
+    /// Its restyle slots, when it has a `component_styles!`.
+    #[serde(default)]
+    pub styles: Option<StylesSpec>,
+}
+
+impl ComponentSpec {
+    pub fn field(&self, name: &str) -> Option<&FieldSpec> {
+        self.fields.iter().find(|f| f.name == name)
+    }
+
+    /// The field that takes the component's children.
+    pub fn children_field(&self) -> Option<&FieldSpec> {
+        self.fields.iter().find(|f| f.children)
+    }
+}
+
+/// One controlled prop (the preview layer's `FieldSpec`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FieldSpec {
+    pub name: String,
+    /// The field's type as written (`Reactive<String>`, `Signal<bool>`).
+    #[serde(rename = "type")]
+    pub type_name: String,
+    pub control: Control,
+    /// The value the preview starts from.
+    pub initial: ControlValue,
+    /// The value the component gets when the prop is left out.
+    pub default: ControlValue,
+    #[serde(default)]
+    pub children: bool,
+}
+
+impl FieldSpec {
+    /// How this prop takes state, and the type it carries.
+    pub fn binding(&self) -> (Binding, String) {
+        binding_of(&self.type_name)
+    }
+}
+
+/// A component's restyle slots.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StylesSpec {
+    /// The per-instance override type (`ButtonSlotStyles`).
+    pub slot_styles: String,
+    /// Where it is declared, for its import.
+    pub module_path: String,
+    pub slots: Vec<SlotSpec>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SlotSpec {
+    pub name: String,
+    /// The properties the component's own sheet sets in this slot.
+    #[serde(default)]
+    pub properties: Vec<String>,
+}
+
+/// A style token.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TokenSpec {
+    /// Dotted path (`spacing.md`): what `{"token": …}` names.
+    pub path: String,
+    /// Registry key (`spacing-md`).
+    pub name: String,
+    /// `Color`, `Length` or `Number`.
+    pub value_type: String,
+    /// The token vocabulary it belongs to (`IdeaThemeRef`).
+    #[serde(default)]
+    pub vocabulary: String,
+}
+
+/// An icon from a registered set.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct IconSpec {
+    /// `<set>::<name>` (`lucide::pencil`): what `{"icon": …}` names.
+    pub path: String,
+    /// The Rust constant (`icons_lucide::PENCIL`).
+    pub ident: String,
+    /// The key the preview's icon choice uses for it.
+    pub choice: String,
+}
+
+impl Vocabulary {
+    pub fn parse(json: &str) -> Result<Vocabulary, String> {
+        let v: Vocabulary = serde_json::from_str(json).map_err(|e| format!("vocabulary: {e}"))?;
+        if v.format != VOCABULARY_FORMAT {
+            return Err(format!(
+                "vocabulary format {} is not {VOCABULARY_FORMAT}: the host and this server are different versions",
+                v.format
+            ));
+        }
+        Ok(v)
+    }
+
+    pub fn component(&self, path: &str) -> Option<&ComponentSpec> {
+        self.components.iter().find(|c| c.path == path)
+    }
+
+    pub fn token(&self, path: &str) -> Option<&TokenSpec> {
+        self.tokens.iter().find(|t| t.path == path)
+    }
+
+    pub fn icon(&self, path: &str) -> Option<&IconSpec> {
+        self.icons.iter().find(|i| i.path == path)
+    }
+
+    /// Component paths close to `path` (same name in another crate, or a
+    /// near spelling): what an "unknown component" error suggests.
+    pub fn suggest(&self, path: &str) -> Vec<String> {
+        let name = path.rsplit("::").next().unwrap_or(path).to_ascii_lowercase();
+        let mut out: Vec<String> = self
+            .components
+            .iter()
+            .filter(|c| {
+                let n = c.name.to_ascii_lowercase();
+                n == name || n.contains(&name) || (name.len() > 3 && name.contains(&n)) || edit_distance(&n, &name) <= 2
+            })
+            .map(|c| c.path.clone())
+            .collect();
+        out.truncate(5);
+        out
+    }
+}
+
+/// Levenshtein distance, for "did you mean" suggestions.
+fn edit_distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut prev = row[0];
+        row[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let cur = row[j + 1];
+            row[j + 1] = (prev + usize::from(ca != *cb)).min(row[j] + 1).min(cur + 1);
+            prev = cur;
+        }
+    }
+    row[b.len()]
+}
+
+/// How a prop takes state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Binding {
+    /// A plain value, fixed when the component is built.
+    Plain,
+    /// `Reactive<T>`: a value or a reader that it follows.
+    Reactive,
+    /// `ReadSignal<T>`: it only reads state.
+    Read,
+    /// `Signal<T>`: it reads and writes state (`Field.value`).
+    TwoWay,
+}
+
+/// The binding kind and carried type of a prop type as written.
+pub fn binding_of(type_name: &str) -> (Binding, String) {
+    let t = normalize_type(type_name);
+    for (prefix, binding) in
+        [("ReadSignal<", Binding::Read), ("Signal<", Binding::TwoWay), ("Reactive<", Binding::Reactive)]
+    {
+        if let Some(inner) = t.strip_prefix(prefix).and_then(|r| r.strip_suffix('>')) {
+            return (binding, inner.to_string());
+        }
+    }
+    (Binding::Plain, t)
+}
+
+/// A Rust type with whitespace removed and every path cut to its last
+/// segment (`::std::option::Option < String >` → `Option<String>`), so two
+/// spellings of one type compare equal.
+pub fn normalize_type(ty: &str) -> String {
+    let squashed: String = ty.chars().filter(|c| !c.is_whitespace()).collect();
+    let mut out = String::with_capacity(squashed.len());
+    let mut segment = String::new();
+    let flush = |segment: &mut String, out: &mut String| {
+        let last = segment.rsplit("::").next().unwrap_or("").to_string();
+        out.push_str(&last);
+        segment.clear();
+    };
+    for c in squashed.chars() {
+        if c.is_alphanumeric() || c == '_' || c == ':' {
+            segment.push(c);
+        } else {
+            flush(&mut segment, &mut out);
+            out.push(c);
+        }
+    }
+    flush(&mut segment, &mut out);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prop_types_classify_by_how_they_take_state() {
+        assert_eq!(binding_of("Signal < String >"), (Binding::TwoWay, "String".into()));
+        assert_eq!(binding_of("runtime_core::ReadSignal<bool>"), (Binding::Read, "bool".into()));
+        assert_eq!(binding_of("Reactive<Option<String>>"), (Binding::Reactive, "Option<String>".into()));
+        assert_eq!(binding_of("usize"), (Binding::Plain, "usize".into()));
+        assert_eq!(normalize_type("::std::option::Option < ::std::string::String >"), "Option<String>");
+    }
+
+    #[test]
+    fn controls_parse_in_the_preview_layers_shape() {
+        let json = r#"[{"kind":"text"},{"kind":"optional","of":{"inner":{"kind":"element","of":{"lazy":true}},"example":null}},
+            {"kind":"group","of":[["label",{"kind":"text"}],["primary",{"kind":"bool"}]]},
+            {"kind":"number","of":{"min":null,"max":null,"step":1.0,"integer":true}},{"kind":"choice","of":["sm","md"]}]"#;
+        let controls: Vec<Control> = serde_json::from_str(json).unwrap();
+        assert!(controls[1].is_region());
+        assert_eq!(controls[2].zero(), ControlValue::Group(vec![ControlValue::Text(String::new()), ControlValue::Bool(false)]));
+        let value: ControlValue = serde_json::from_str(r#"{"kind":"optional","of":{"kind":"text","of":"x"}}"#).unwrap();
+        assert_eq!(value, ControlValue::Optional(Some(Box::new(ControlValue::Text("x".into())))));
+    }
+}
