@@ -40,7 +40,9 @@ clean design and theme system without asking them to remember to.
 > overlay open while its `Option<AnchorTarget>` is set, `Control::Anchor`,
 > against a stand-in or a model's trigger with `Fill::Anchor`; modal and
 > hover-card content as lazy regions; `Tooltip` and `HoverCard` preview as
-> their trigger, since only the pointer opens them). The rest of this document was
+> their trigger, since only the pointer opens them); item 6, stylesheets
+> in the catalog (`StylesheetEntry` under `"stylesheets"`: vocabulary,
+> axes, overrides, states, properties; read by the source scan too). The rest of this document was
 > written as a proposal; nothing else here is built yet. It was written after
 > reading `crates/mcp/design-server`, `crates/mcp/catalog`,
 > `crates/runtime/macros-parse`, `crates/runtime/template`,

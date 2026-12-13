@@ -280,3 +280,30 @@ fn a_lightly_read_file_still_yields_every_module() {
     assert!(out.refused.is_empty() && out.skipped.is_empty(), "{:?} {:?}", out.refused, out.skipped);
     assert_eq!(components(&out.parts), ["app::a::A@1", "app::b::B@1", "app::c::C@1", "app::outer::d::D@1"]);
 }
+
+/// A `stylesheet!` is read like the compiled macro registers it: its
+/// vocabulary, axes, overrides, states and the properties it sets. One
+/// `cfg`'d off registers nothing.
+#[test]
+fn reads_a_stylesheet_and_skips_one_cfgd_off() {
+    let root = tree(
+        "stylesheets",
+        &[(
+            "src/lib.rs",
+            "stylesheet! {\n    /// A card.\n    pub Card<IdeaThemeRef> {\n        base(t) { background: t.color.surface(), padding: 4.0 }\n        variant size {\n            #[default]\n            small(_t) {}\n            large(_t) { padding: 8.0 }\n        }\n        override padding: f32\n        state hovered(t) { border_color: t.color.border() }\n    }\n}\n#[cfg(feature = \"off\")]\nstylesheet! { pub Gone<()> { base(_t) { opacity: 0.5 } } }\n",
+        )],
+    );
+    let out = scan(&[krate("app", &root)], &[]);
+    assert!(out.refused.is_empty(), "{:?}", out.refused);
+    let sheets: Vec<_> = out.parts.stylesheets.iter().map(|s| s.name).collect();
+    assert_eq!(sheets, ["Card"], "the cfg'd-off sheet registers nothing");
+    let card = out.parts.stylesheets[0];
+    assert_eq!((card.module_path, card.line, card.docs, card.vocabulary), ("app", 1, "A card.", "IdeaThemeRef"));
+    assert_eq!(card.axes.len(), 1);
+    assert_eq!((card.axes[0].name, card.axes[0].type_name, card.axes[0].default), ("size", "CardSize", "small"));
+    assert_eq!(card.axes[0].values, ["small", "large"]);
+    assert_eq!((card.overrides[0].name, card.overrides[0].type_str), ("padding", "f32"));
+    assert_eq!(card.states, ["hovered"]);
+    assert!(card.properties.contains(&"padding_left") && card.properties.contains(&"border_top_color"), "{:?}", card.properties);
+    assert!(!card.properties.contains(&"padding"), "shorthands are expanded: {:?}", card.properties);
+}

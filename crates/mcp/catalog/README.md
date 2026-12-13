@@ -10,7 +10,9 @@ extension's completions, and AI-assisted authoring. Design:
 
 - **Entry types** — `ComponentEntry` (one per `#[component]`: name,
   file/line, props, `composes` edges), plus the tool, type, value, recipe
-  and scope entries the other catalog macros emit, and the locked
+  and scope entries the other catalog macros emit, a `StylesheetEntry` per
+  `stylesheet!` (its token vocabulary, axes, overrides, states and the
+  properties it sets, listed under `"stylesheets"`), and the locked
   framework tables (primitives, utilities, macros, states, guides, SDKs)
   only this crate can construct.
 - **`inventory` distributed slices** — the catalog macros (under the

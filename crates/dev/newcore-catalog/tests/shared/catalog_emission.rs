@@ -1287,6 +1287,22 @@ fn animated_macros_emit_animation_entries() {
 // `resolve_entity` must tag names with their kind.
 // -----------------------------------------------------------------------------
 
+// stylesheet! — a sheet registers its axes, overrides, states and the
+// properties it sets (shorthands expanded).
+runtime_core::stylesheet! {
+    /// A card's surface.
+    pub CardSheet<()> {
+        base(_t) { padding: 4.0, opacity: 1.0 }
+        variant size {
+            #[default]
+            small(_t) {}
+            large(_t) { padding: 8.0 }
+        }
+        override padding: f32
+        state hovered(_t) { opacity: 0.9 }
+    }
+}
+
 /// A free function (not a component) that a recipe can target.
 #[allow(dead_code)]
 pub fn compute_thing(x: u32) -> u32 {

@@ -16,7 +16,7 @@
 //! 2. **Expand** every item a catalog macro is attached to —
 //!    `#[component]`, `#[lazy_component]`, `#[props]`,
 //!    `#[derive(IdealystSchema)]`, `#[idealyst_tool]`, `recipe!`,
-//!    `doc_scope!` — by calling the macro's own expansion in
+//!    `doc_scope!`, `stylesheet!` — by calling the macro's own expansion in
 //!    `runtime-macros-expand`, then process the output again, just as
 //!    rustc would (a `#[props]` struct's output still carries its
 //!    `#[derive(IdealystSchema)]`). `macro_rules!` that expand to catalog
@@ -128,6 +128,7 @@ pub(crate) const CATALOG_TYPES: &[&str] = &[
     "StateEntry",
     "StyleTokenEntry",
     "StyleTokenSetEntry",
+    "StylesheetEntry",
     "GuideEntry",
     "SdkEntry",
     "IconSetEntry",
@@ -500,7 +501,7 @@ fn rust_files(dir: &Path) -> Vec<PathBuf> {
 
 /// Whether `tokens` (a macro body) use a catalog macro: one of the
 /// [`ATTR_MACROS`] as an attribute, `#[tokens(…)]` (a `#[derive(Tokens)]`
-/// theme), `IdealystSchema`, `recipe!`, `doc_scope!`, a catalog type or
+/// theme), `IdealystSchema`, `recipe!`, `doc_scope!`, `stylesheet!`, a catalog type or
 /// the catalog crate (a registration by hand), or a macro in `triggers`.
 fn mentions_catalog(tokens: &TokenStream, triggers: &HashSet<String>) -> bool {
     let tts: Vec<TokenTree> = tokens.clone().into_iter().collect();
@@ -521,7 +522,7 @@ fn mentions_catalog(tokens: &TokenStream, triggers: &HashSet<String>) -> bool {
                     return true;
                 }
                 let bang = matches!(tts.get(i + 1), Some(TokenTree::Punct(p)) if p.as_char() == '!');
-                if bang && (s == "recipe" || s == "doc_scope" || triggers.contains(&s)) {
+                if bang && (s == "recipe" || s == "doc_scope" || s == "stylesheet" || triggers.contains(&s)) {
                     return true;
                 }
             }
@@ -690,6 +691,7 @@ impl Scanner<'_> {
         match name.as_str() {
             "recipe" => self.expansion(runtime_macros_expand::recipe(tokens), &inner),
             "doc_scope" => self.expansion(runtime_macros_expand::doc_scope(tokens), &inner),
+            "stylesheet" => self.expansion(runtime_macros_expand::stylesheet(tokens), &inner),
             _ => {
                 let def = self.table.resolve(ctx.krate, self.crates, path).map_err(|e| ctx.err(line as usize, e))?;
                 let Some(def) = def else { return Ok(()) };

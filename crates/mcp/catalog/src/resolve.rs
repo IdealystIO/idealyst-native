@@ -122,6 +122,7 @@ pub struct ResolvedCatalog {
     macros: Vec<&'static crate::MacroEntry>,
     states: Vec<&'static crate::StateEntry>,
     style_tokens: Vec<&'static crate::StyleTokenEntry>,
+    stylesheets: Vec<&'static crate::StylesheetEntry>,
     guides: Vec<&'static crate::GuideEntry>,
     methods: Vec<&'static crate::MethodEntry>,
     animations: Vec<&'static crate::AnimationEntry>,
@@ -146,6 +147,7 @@ impl ResolvedCatalog {
         cat.macros = crate::macros().collect();
         cat.states = crate::states().collect();
         cat.style_tokens = crate::style_tokens().collect();
+        cat.stylesheets = crate::stylesheets().collect();
         cat.guides = crate::guides().collect();
         cat.methods = crate::methods().collect();
         cat.animations = crate::animations().collect();
@@ -199,6 +201,7 @@ impl ResolvedCatalog {
         cat.macros = slice_vec::<MacroEntry>(&value);
         cat.states = slice_vec::<StateEntry>(&value);
         cat.style_tokens = slice_vec::<StyleTokenEntry>(&value);
+        cat.stylesheets = slice_vec::<crate::StylesheetEntry>(&value);
         cat.guides = slice_vec::<GuideEntry>(&value);
         cat.methods = slice_vec::<MethodEntry>(&value);
         cat.animations = slice_vec::<AnimationEntry>(&value);
@@ -260,6 +263,10 @@ impl ResolvedCatalog {
     /// binding — see [`crate::StyleTokenEntry`].
     pub fn style_tokens(&self) -> &[&'static crate::StyleTokenEntry] {
         &self.style_tokens
+    }
+    /// Every `stylesheet!` — see [`crate::StylesheetEntry`].
+    pub fn stylesheets(&self) -> &[&'static crate::StylesheetEntry] {
+        &self.stylesheets
     }
     pub fn guides(&self) -> &[&'static crate::GuideEntry] {
         &self.guides
@@ -784,6 +791,48 @@ fn leak_style_token_from_json(v: &serde_json::Value) -> Option<&'static StyleTok
     })))
 }
 
+pub(crate) fn leak_style_axes(arr: &serde_json::Value) -> &'static [crate::StyleAxisSpec] {
+    let Some(arr) = arr.as_array() else { return &[] };
+    let v: Vec<crate::StyleAxisSpec> = arr
+        .iter()
+        .filter_map(|a| {
+            Some(crate::StyleAxisSpec {
+                name: leak_str(a["name"].as_str()?.to_string()),
+                type_name: leak_str(a["type"].as_str().unwrap_or("").to_string()),
+                values: leak_str_slice(&a["values"]),
+                default: leak_str(a["default"].as_str().unwrap_or("").to_string()),
+            })
+        })
+        .collect();
+    Box::leak(v.into_boxed_slice())
+}
+
+fn leak_stylesheet_from_json(v: &serde_json::Value) -> Option<&'static crate::StylesheetEntry> {
+    let overrides: Vec<crate::StyleOverrideSpec> = v["overrides"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|o| {
+            Some(crate::StyleOverrideSpec {
+                name: leak_str(o["name"].as_str()?.to_string()),
+                type_str: leak_str(o["type"].as_str().unwrap_or("").to_string()),
+            })
+        })
+        .collect();
+    Some(Box::leak(Box::new(crate::StylesheetEntry {
+        name: leak_str(v["name"].as_str()?.to_string()),
+        module_path: leak_str(v["module_path"].as_str()?.to_string()),
+        file: leak_str(v["file"].as_str().unwrap_or("").to_string()),
+        line: v["line"].as_u64().unwrap_or(0) as u32,
+        docs: leak_str(v["docs"].as_str().unwrap_or("").to_string()),
+        vocabulary: leak_str(v["vocabulary"].as_str().unwrap_or("").to_string()),
+        axes: leak_style_axes(&v["axes"]),
+        overrides: Box::leak(overrides.into_boxed_slice()),
+        states: leak_str_slice(&v["states"]),
+        properties: leak_str_slice(&v["properties"]),
+    })))
+}
+
 fn leak_guide_from_json(v: &serde_json::Value) -> Option<&'static GuideEntry> {
     let slug = v["slug"].as_str()?.to_string();
     let title = v["title"].as_str().unwrap_or(&slug).to_string();
@@ -1110,6 +1159,11 @@ impl LeakFromJson for StateEntry {
 impl LeakFromJson for StyleTokenEntry {
     fn from_json(v: &serde_json::Value) -> Option<&'static Self> {
         leak_style_token_from_json(v)
+    }
+}
+impl LeakFromJson for crate::StylesheetEntry {
+    fn from_json(v: &serde_json::Value) -> Option<&'static Self> {
+        leak_stylesheet_from_json(v)
     }
 }
 impl LeakFromJson for GuideEntry {

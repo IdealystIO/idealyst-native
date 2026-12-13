@@ -701,13 +701,99 @@ pub fn emit(decl: StyleSheetDecl, content_hash: u64) -> TokenStream2 {
         TokenStream2::new()
     };
 
+    #[cfg(feature = "catalog")]
+    let catalog = emit_catalog(&decl);
+    #[cfg(not(feature = "catalog"))]
+    let catalog = TokenStream2::new();
+
     let items = quote! {
         #stylesheet_fn
         #(#enums)*
         #builder
         #registration
+        #catalog
     };
     attach_outer_attrs(&decl, items)
+}
+
+/// The sheet's `StylesheetEntry` registration (`catalog` builds). A sheet's
+/// `#[cfg]` reaches it through [`attach_outer_attrs`], like every item.
+#[cfg(feature = "catalog")]
+fn emit_catalog(decl: &StyleSheetDecl) -> TokenStream2 {
+    let name = decl.name.to_string();
+    let docs = crate::methods_block::method_docs(&decl.docs);
+    let vocabulary = vocabulary_name(&decl.theme_ty);
+    let axes = decl.variants.iter().map(|axis| {
+        let axis_name = axis.axis.to_string();
+        let type_name = format!("{}{}", decl.name, pascal(&axis.axis));
+        let values = axis.arms.iter().map(|arm| arm.name.to_string());
+        let default = axis.arms.iter().find(|a| a.is_default).map(|a| a.name.to_string()).unwrap_or_default();
+        quote! {
+            ::runtime_core::__mcp::StyleAxisSpec {
+                name: #axis_name,
+                type_name: #type_name,
+                values: &[#(#values),*],
+                default: #default,
+            }
+        }
+    });
+    let overrides = decl.overrides.iter().map(|o| {
+        let name = o.name.to_string();
+        let ty = &o.ty;
+        let type_str = quote!(#ty).to_string();
+        quote! { ::runtime_core::__mcp::StyleOverrideSpec { name: #name, type_str: #type_str } }
+    });
+    let states = decl.states.iter().map(|s| s.name.to_string());
+    let properties = sheet_properties(decl);
+    quote! {
+            ::runtime_core::__mcp::inventory::submit! {
+                ::runtime_core::__mcp::StylesheetEntry {
+                    name: #name,
+                    module_path: module_path!(),
+                    file: file!(),
+                    line: line!(),
+                    docs: #docs,
+                    vocabulary: #vocabulary,
+                    axes: &[#(#axes),*],
+                    overrides: &[#(#overrides),*],
+                    states: &[#(#states),*],
+                    properties: &[#(#properties),*],
+                }
+            }
+    }
+}
+
+/// The token vocabulary a sheet's `<…>` names, as the catalog lists it:
+/// the last path segment (`IdeaThemeRef`), the name a `#[derive(Tokens)]`
+/// theme registers its tokens under. Empty for `<()>`.
+#[cfg_attr(not(feature = "catalog"), allow(dead_code))]
+pub(crate) fn vocabulary_name(ty: &Type) -> String {
+    match ty {
+        Type::Tuple(t) if t.elems.is_empty() => String::new(),
+        Type::Path(p) => p.path.segments.last().map(|s| s.ident.to_string()).unwrap_or_default(),
+        other => quote!(#other).to_string(),
+    }
+}
+
+/// Every `StyleRules` property `decl` sets in any block (base, variant
+/// arms, states, breakpoints, containers, compounds), shorthands expanded
+/// as [`expand_field`] lowers them, sorted and deduplicated.
+#[cfg_attr(not(feature = "catalog"), allow(dead_code))]
+pub(crate) fn sheet_properties(decl: &StyleSheetDecl) -> Vec<String> {
+    let mut blocks: Vec<&RulesBlock> = vec![&decl.base.rules];
+    blocks.extend(decl.variants.iter().flat_map(|v| v.arms.iter().map(|a| &a.rules)));
+    blocks.extend(decl.states.iter().map(|s| &s.rules));
+    blocks.extend(decl.breakpoints.iter().map(|b| &b.rules));
+    blocks.extend(decl.containers.iter().map(|c| &c.rules));
+    blocks.extend(decl.compounds.iter().map(|c| &c.rules));
+    let mut out: Vec<String> = blocks
+        .into_iter()
+        .flat_map(|rules| rules.fields.iter())
+        .flat_map(|(name, value)| expand_field(name, value).into_iter().map(|(field, _)| field.to_string()))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
 }
 
 /// Put the sheet's own outer attributes onto what it generated: docs on
@@ -740,6 +826,8 @@ fn attach_outer_attrs(decl: &StyleSheetDecl, items: TokenStream2) -> TokenStream
             syn::Item::Impl(i) => (&mut i.attrs, false),
             syn::Item::Const(i) => (&mut i.attrs, false),
             syn::Item::Static(i) => (&mut i.attrs, false),
+            // The catalog registration: a cfg'd-off sheet registers nothing.
+            syn::Item::Macro(i) => (&mut i.attrs, false),
             _ => continue,
         };
         let mut front: Vec<Attribute> = decl.item_attrs.clone();

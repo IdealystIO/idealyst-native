@@ -242,7 +242,9 @@ pub(crate) struct MethodInfo {
     pub params: Vec<(String, String)>,
 }
 
-fn method_docs(attrs: &[syn::Attribute]) -> String {
+/// The text of `attrs`' `///` lines, one per line, a leading space each
+/// trimmed.
+pub(crate) fn method_docs(attrs: &[syn::Attribute]) -> String {
     let mut lines: Vec<String> = Vec::new();
     for attr in attrs {
         if !attr.path().is_ident("doc") {

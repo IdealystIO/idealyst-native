@@ -82,6 +82,7 @@ fn source_scan_reads_exactly_what_the_compiled_macros_register() {
         tools: all.tools.iter().copied().filter(|e| ours(e.module_path)).collect(),
         recipes: all.recipes.iter().copied().filter(|e| ours(e.module_path)).collect(),
         scopes: all.scopes.iter().copied().filter(|e| ours(e.module_path)).collect(),
+        stylesheets: all.stylesheets.iter().copied().filter(|e| ours(e.module_path)).collect(),
         ..Default::default()
     };
     // Every slice the scan reads must actually be exercised here, or the
@@ -95,6 +96,7 @@ fn source_scan_reads_exactly_what_the_compiled_macros_register() {
         ("tools", compiled.tools.len()),
         ("recipes", compiled.recipes.len()),
         ("scopes", compiled.scopes.len()),
+        ("stylesheets", compiled.stylesheets.len()),
     ] {
         assert!(n > 0, "the fixture registers no {slice}");
     }

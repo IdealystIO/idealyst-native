@@ -1964,6 +1964,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Stylesheets in the catalog** (`mcp-catalog` minor, `runtime-macros-expand` minor,
+  `catalog-scan` minor; #2785, phase 0 item 6). Each `stylesheet!` registers a `StylesheetEntry`,
+  listed under the catalog document's new `"stylesheets"` key and read with
+  `ResolvedCatalog::stylesheets()`: its token vocabulary (the `<…>` type's last segment, the name
+  its tokens are listed under; empty for `<()>`), its variant axes (`StyleAxisSpec`: values, the
+  `CardSize`-style type, the default), its `override` lines, the states it styles, and every
+  `StyleRules` property it sets, shorthands expanded. A design model checks a primitive's sheet
+  reference against it. The source scan (`idealyst catalog-json --scan`) expands `stylesheet!`
+  too, and reads the same entry. A `#[cfg]` on a sheet now also reaches its macro-item output.
+
 - **Overlays in previews** (`runtime-vocabulary` minor, `idea-ui` minor, `docs-app` patch; #2785,
   phase 0 item 4). An overlay component previews closed or held open. A `Modal` (and the kit's
   `Dialog`) is held open by its `open` value or by state bound to it. An anchored overlay (`Menu`,

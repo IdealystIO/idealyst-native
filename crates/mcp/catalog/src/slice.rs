@@ -21,7 +21,7 @@ use serde_json::{json, Value};
 
 use crate::{
     AnimationEntry, ComponentEntry, PropsSchemaEntry, GuideEntry, IconSetEntry, MacroEntry, MethodEntry,
-    PrimitiveEntry, RecipeEntry, ScopeEntry, SdkEntry, StateEntry, StyleTokenEntry, ToolEntry,
+    PrimitiveEntry, RecipeEntry, ScopeEntry, SdkEntry, StateEntry, StyleTokenEntry, StylesheetEntry, ToolEntry,
     TypeEntry, TypeShape,
     UtilityEntry, ValueEntry,
 };
@@ -313,6 +313,44 @@ impl CatalogSlice for StyleTokenEntry {
             "vocabulary": self.vocabulary,
         })
     }
+}
+
+// ---------------------------------------------------------------------
+// Stylesheet
+// ---------------------------------------------------------------------
+
+impl CatalogSlice for StylesheetEntry {
+    const KEY: &'static str = "stylesheets";
+
+    fn registered() -> Vec<&'static Self> {
+        crate::stylesheets().collect()
+    }
+
+    fn sort(v: &mut [&'static Self]) {
+        v.sort_by_key(|s| (s.module_path, s.name));
+    }
+
+    fn to_json(&self) -> Value {
+        json!({
+            "name": self.name,
+            "module_path": self.module_path,
+            "file": self.file,
+            "line": self.line,
+            "docs": self.docs,
+            "vocabulary": self.vocabulary,
+            "axes": style_axes_json(self.axes),
+            "overrides": self.overrides.iter().map(|o| json!({ "name": o.name, "type": o.type_str })).collect::<Vec<_>>(),
+            "states": self.states,
+            "properties": self.properties,
+        })
+    }
+}
+
+/// A sheet's (or a component's) variant axes as the document writes them.
+pub(crate) fn style_axes_json(axes: &[crate::StyleAxisSpec]) -> Vec<Value> {
+    axes.iter()
+        .map(|a| json!({ "name": a.name, "type": a.type_name, "values": a.values, "default": a.default }))
+        .collect()
 }
 
 // ---------------------------------------------------------------------

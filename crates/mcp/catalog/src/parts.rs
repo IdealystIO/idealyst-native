@@ -20,7 +20,7 @@ use crate::slice::CatalogSlice;
 use crate::{
     AnimationEntry, ComponentEntry, GuideEntry, IconSetEntry, MacroEntry, MethodEntry, PreviewEntry,
     PreviewKind, PrimitiveEntry, PropFieldSpec, PropsSchemaEntry, RecipeEntry, ScopeEntry, SdkEntry, StateEntry,
-    StyleTokenEntry, ToolEntry, TypeEntry, TypeShape, UtilityEntry, ValueEntry,
+    StyleTokenEntry, StylesheetEntry, ToolEntry, TypeEntry, TypeShape, UtilityEntry, ValueEntry,
 };
 
 /// Every catalog slice as a list of `&'static` entries. See the module
@@ -37,6 +37,7 @@ pub struct CatalogParts {
     pub macros: Vec<&'static MacroEntry>,
     pub states: Vec<&'static StateEntry>,
     pub style_tokens: Vec<&'static StyleTokenEntry>,
+    pub stylesheets: Vec<&'static StylesheetEntry>,
     pub guides: Vec<&'static GuideEntry>,
     pub methods: Vec<&'static MethodEntry>,
     pub animations: Vec<&'static AnimationEntry>,
@@ -107,6 +108,7 @@ impl CatalogParts {
             macros: MacroEntry::registered(),
             states: StateEntry::registered(),
             style_tokens: StyleTokenEntry::registered(),
+            stylesheets: StylesheetEntry::registered(),
             guides: GuideEntry::registered(),
             methods: MethodEntry::registered(),
             animations: AnimationEntry::registered(),
@@ -188,6 +190,7 @@ impl CatalogParts {
             macros: read(value),
             states: read(value),
             style_tokens: read(value),
+            stylesheets: read(value),
             guides: read(value),
             methods: read(value),
             animations: read(value),
@@ -213,6 +216,7 @@ impl CatalogParts {
             macros,
             states,
             style_tokens,
+            stylesheets,
             guides,
             methods,
             animations,
@@ -233,6 +237,7 @@ impl CatalogParts {
         self.macros.extend(macros);
         self.states.extend(states);
         self.style_tokens.extend(style_tokens);
+        self.stylesheets.extend(stylesheets);
         self.guides.extend(guides);
         self.methods.extend(methods);
         self.animations.extend(animations);
@@ -270,6 +275,7 @@ impl CatalogParts {
         drop_same(&mut self.types, &other.types, |e| (e.module_path, e.short_name));
         drop_same(&mut self.values, &other.values, |e| (e.module_path, e.short_name, e.value_of));
         drop_same(&mut self.tools, &other.tools, |e| (e.module_path, e.name));
+        drop_same(&mut self.stylesheets, &other.stylesheets, |e| (e.module_path, e.name));
         drop_same(&mut self.recipes, &other.recipes, |e| (e.module_path, e.name));
         drop_same(&mut self.scopes, &other.scopes, |e| e.slug);
         drop_same(&mut self.previews, &other.previews, |e| (e.kind, e.module_path, e.name));
@@ -316,6 +322,7 @@ impl CatalogParts {
             "macros": write(&self.macros),
             "states": write(&self.states),
             "style_tokens": write(&self.style_tokens),
+            "stylesheets": write(&self.stylesheets),
             "guides": write(&self.guides),
             "methods": write(&self.methods),
             "animations": write(&self.animations),
@@ -463,6 +470,49 @@ mod tests {
         assert_eq!(cat.component_preview(separator), None);
         let recipe = cat.recipes_for("Badge")[0];
         assert_eq!(cat.recipe_preview(recipe), Some(RECIPE_PREVIEW.symbol));
+    }
+
+    /// A `stylesheet!` is listed under `"stylesheets"` with its vocabulary,
+    /// axes, overrides, states and properties, reads back unchanged, and a
+    /// second source's copy of the same sheet replaces the first.
+    #[test]
+    fn stylesheets_are_written_and_read_back() {
+        use crate::{StyleAxisSpec, StyleOverrideSpec, StylesheetEntry};
+        static AXES: [StyleAxisSpec; 1] =
+            [StyleAxisSpec { name: "size", type_name: "CardSize", values: &["small", "large"], default: "small" }];
+        static OVERRIDES: [StyleOverrideSpec; 1] = [StyleOverrideSpec { name: "padding", type_str: "f32" }];
+        static CARD: StylesheetEntry = StylesheetEntry {
+            name: "Card",
+            module_path: "app::styles",
+            file: "src/styles.rs",
+            line: 4,
+            docs: "A card.",
+            vocabulary: "IdeaThemeRef",
+            axes: &AXES,
+            overrides: &OVERRIDES,
+            states: &["hovered"],
+            properties: &["background", "padding_top"],
+        };
+        let parts = CatalogParts { stylesheets: vec![&CARD], ..Default::default() };
+        let doc = parts.to_json();
+        assert_eq!(
+            doc["stylesheets"],
+            serde_json::json!([{
+                "name": "Card", "module_path": "app::styles", "file": "src/styles.rs", "line": 4,
+                "docs": "A card.", "vocabulary": "IdeaThemeRef",
+                "axes": [{ "name": "size", "type": "CardSize", "values": ["small", "large"], "default": "small" }],
+                "overrides": [{ "name": "padding", "type": "f32" }],
+                "states": ["hovered"], "properties": ["background", "padding_top"],
+            }])
+        );
+        assert_eq!(CatalogParts::from_json(&doc).unwrap().to_json(), doc);
+        let cat = crate::ResolvedCatalog::build_from_json(&doc.to_string()).unwrap();
+        assert_eq!(cat.stylesheets().len(), 1);
+        assert_eq!(cat.stylesheets()[0].axes[0].values, ["small", "large"]);
+
+        let mut older = CatalogParts { stylesheets: vec![&CARD], ..Default::default() };
+        older.extend_replacing(CatalogParts { stylesheets: vec![&CARD], ..Default::default() });
+        assert_eq!(older.stylesheets.len(), 1, "the same sheet from two sources is listed once");
     }
 
     /// A `previews` build's controls ride on their component as

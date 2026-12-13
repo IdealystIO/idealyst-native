@@ -17,7 +17,8 @@ use std::collections::HashMap;
 
 use mcp_catalog::{
     AnimationEntry, CatalogParts, ComponentEntry, EdgeRef, MethodEntry, ParamSpec, PropFieldSpec, PropsSchemaEntry,
-    RecipeEntry, ScopeEntry, ToolEntry, TypeEntry, TypeShape, ValueEntry, VariantSpec,
+    RecipeEntry, ScopeEntry, StyleAxisSpec, StyleOverrideSpec, StylesheetEntry, ToolEntry, TypeEntry, TypeShape,
+    ValueEntry, VariantSpec,
 };
 
 /// Where an entry's `module_path!()` / `file!()` / `line!()` point: the
@@ -51,6 +52,7 @@ const SCANNED: &[&str] = &[
     "ToolEntry",
     "RecipeEntry",
     "ScopeEntry",
+    "StylesheetEntry",
     "ExternalEntry",
 ];
 
@@ -167,6 +169,18 @@ pub fn add_submission(expr: &syn::Expr, site: &Site, parts: &mut CatalogParts) -
             module_path: f.str("module_path")?,
             order: f.int("order")?,
         })),
+        "StylesheetEntry" => parts.stylesheets.push(leak(StylesheetEntry {
+            name: f.str("name")?,
+            module_path: f.str("module_path")?,
+            file: f.str("file")?,
+            line: f.int("line")?,
+            docs: f.str("docs")?,
+            vocabulary: f.str("vocabulary")?,
+            axes: f.list("axes", style_axis)?,
+            overrides: f.list("overrides", |mut o| Ok(StyleOverrideSpec { name: o.str("name")?, type_str: o.str("type_str")? }))?,
+            states: f.str_list("states")?,
+            properties: f.str_list("properties")?,
+        })),
         // `idealyst export`'s manifest, not part of the catalog document.
         "ExternalEntry" => {}
         other => unreachable!("`{other}` is not in SCANNED"),
@@ -176,6 +190,15 @@ pub fn add_submission(expr: &syn::Expr, site: &Site, parts: &mut CatalogParts) -
 
 fn param(mut p: Fields) -> Result<ParamSpec, String> {
     Ok(ParamSpec { name: p.str("name")?, type_str: p.str("type_str")?, type_short_name: p.str("type_short_name")? })
+}
+
+fn style_axis(mut a: Fields) -> Result<StyleAxisSpec, String> {
+    Ok(StyleAxisSpec {
+        name: a.str("name")?,
+        type_name: a.str("type_name")?,
+        values: a.str_list("values")?,
+        default: a.str("default")?,
+    })
 }
 
 fn field(mut p: Fields) -> Result<PropFieldSpec, String> {

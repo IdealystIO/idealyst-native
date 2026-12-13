@@ -248,6 +248,7 @@ inventory::collect!(MacroEntry);
 inventory::collect!(StateEntry);
 inventory::collect!(StyleTokenEntry);
 inventory::collect!(StyleTokenSetEntry);
+inventory::collect!(StylesheetEntry);
 inventory::collect!(GuideEntry);
 inventory::collect!(MethodEntry);
 inventory::collect!(AnimationEntry);
@@ -574,6 +575,60 @@ pub struct StyleTokenSetEntry {
     /// Produces the set's entries. Called once per process, on the first
     /// [`style_tokens`] iteration.
     pub tokens: fn() -> Vec<StyleTokenEntry>,
+}
+
+/// One variant axis of a `stylesheet!`: its values as the sheet's arms
+/// name them, and the one a call site gets when it picks none.
+#[derive(Debug)]
+pub struct StyleAxisSpec {
+    /// The axis as written (`size`).
+    pub name: &'static str,
+    /// The type a call site picks a value through (`CardSize`), defined
+    /// beside the sheet. A value is its PascalCase key (`CardSize::Small`).
+    pub type_name: &'static str,
+    /// Each value's key, as its arm is named (`small`).
+    pub values: &'static [&'static str],
+    /// The `#[default]` value's key; empty when the axis has none.
+    pub default: &'static str,
+}
+
+/// An `override name: Type` line of a `stylesheet!`: a value the call
+/// site passes through the builder's setter of that name.
+#[derive(Debug)]
+pub struct StyleOverrideSpec {
+    pub name: &'static str,
+    /// The type as written, `quote!`-stringified.
+    pub type_str: &'static str,
+}
+
+/// A `stylesheet!` declaration, registered by the macro.
+///
+/// What a design model's primitive node references by name (its
+/// `{"sheet": …}`): the check confirms the sheet exists and is written
+/// over the app's token vocabulary, and the codegen writes it as its
+/// builder (`Card()`, `Card().size(CardSize::Small)`) imported from
+/// `module_path`. The slots of a `component_styles!` are not sheets of
+/// their own and are not listed here.
+#[derive(Debug)]
+pub struct StylesheetEntry {
+    /// The builder's name (`Card`): `Card()` builds the sheet, and
+    /// `card_style()` is its cached `Rc<StyleSheet>`.
+    pub name: &'static str,
+    pub module_path: &'static str,
+    pub file: &'static str,
+    pub line: u32,
+    pub docs: &'static str,
+    /// The token vocabulary in the sheet's `<…>`, by its last path segment
+    /// (`IdeaThemeRef`): the name [`StyleTokenEntry::vocabulary`] records.
+    /// Empty for `<()>`, a sheet that reads no tokens.
+    pub vocabulary: &'static str,
+    pub axes: &'static [StyleAxisSpec],
+    pub overrides: &'static [StyleOverrideSpec],
+    /// The interaction states it styles (`hovered`, `pressed`, …).
+    pub states: &'static [&'static str],
+    /// Every `StyleRules` property the sheet sets in any block, shorthands
+    /// expanded (`padding` → `padding_top`, …), sorted.
+    pub properties: &'static [&'static str],
 }
 
 /// A framework-defined interaction state — `hovered`, `pressed`,
@@ -1178,6 +1233,11 @@ pub fn states() -> impl Iterator<Item = &'static StateEntry> {
 /// directly, then every [`StyleTokenSetEntry`] expanded.
 pub fn style_tokens() -> impl Iterator<Item = &'static StyleTokenEntry> {
     inventory::iter::<StyleTokenEntry>().chain(expanded_token_sets().iter().copied())
+}
+
+/// Iterate every registered [`StylesheetEntry`].
+pub fn stylesheets() -> impl Iterator<Item = &'static StylesheetEntry> {
+    inventory::iter::<StylesheetEntry>()
 }
 
 /// The entries of every [`StyleTokenSetEntry`], built and leaked once:
