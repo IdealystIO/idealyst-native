@@ -1947,6 +1947,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Phone GPU apps follow the OS text size** (`render-wgpu` minor, `host-ios-gpu` minor,
+  `host-android-gpu` minor; #2835). Under `--ios --gpu` and `--android --gpu`, text ignored Dynamic
+  Type and Android's font scale. The shells now read the setting at boot through the same reader as
+  the native backends (`backend_apple_core::text_size`, `backend_android::install_text_scale`), and
+  read it again when it changes (`UIContentSizeCategoryDidChangeNotification`, a configuration
+  change), then flush, so every text restyles in place. render-wgpu reports its unstyled size,
+  14 px, from `StyleOps::unstyled_font_size`. Unstyled text scales from the size it draws at, not
+  the trait's 16 px. host-winit on macOS stays at 1×, as the native macOS backend does.
+
 - **`window::set_backdrop`: a material behind the app's transparent content** (`window` minor;
   #2813, phase 6). `Backdrop::Material` (the window-background material), `Backdrop::Blur` (the HUD
   material) or `Backdrop::None`: on macOS an `NSVisualEffectView` under the content view with a

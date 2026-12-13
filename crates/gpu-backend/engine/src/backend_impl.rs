@@ -577,7 +577,7 @@ impl WgpuBackend {
         {
             let mut text = self.text.borrow_mut();
             let mut fs = self.font_system.borrow_mut();
-            text.create(&mut fs, layout, content, 14.0);
+            text.create(&mut fs, layout, content, crate::style_convert::UNSTYLED_FONT_SIZE);
         }
         self.install_text_measure(layout);
         let node = new_node(
@@ -601,7 +601,7 @@ impl WgpuBackend {
         {
             let mut text = self.text.borrow_mut();
             let mut fs = self.font_system.borrow_mut();
-            text.create_rich(&mut fs, layout, resolve_rich_spans(runs), 14.0);
+            text.create_rich(&mut fs, layout, resolve_rich_spans(runs), crate::style_convert::UNSTYLED_FONT_SIZE);
         }
         self.install_text_measure(layout);
         let node = new_node(NodeKind::Text { content: plain }, layout);
@@ -646,7 +646,7 @@ impl WgpuBackend {
         {
             let mut text = self.text.borrow_mut();
             let mut fs = self.font_system.borrow_mut();
-            text.create(&mut fs, layout, label, 14.0);
+            text.create(&mut fs, layout, label, crate::style_convert::UNSTYLED_FONT_SIZE);
         }
         self.install_text_measure(layout);
         let fire = on_click.fire.clone();

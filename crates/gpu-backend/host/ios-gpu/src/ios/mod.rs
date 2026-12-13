@@ -157,6 +157,9 @@ where
     backend_apple_core::scheduler::install_scheduler();
     backend_apple_core::log::install_logger();
     install_redraw_hook(Box::new(request_frame));
+    // The OS text size (Dynamic Type), before the first build reads it.
+    // The one reader on iOS, shared with the native backend.
+    backend_apple_core::text_size::install();
 
     let root: &UIView = unsafe { &*(root_view as *const UIView) };
     let bounds = root.bounds();
@@ -441,6 +444,17 @@ unsafe fn keyboard_frame_end(note: &NSNotification) -> Option<(CGRect, f64)> {
     Some((frame, duration_s))
 }
 
+/// The reader changed the OS text size: re-read it on the next turn (UIKit
+/// has the new category by then), then flush, so every text restyles at
+/// the new size (`runtime_vocabulary::text_scaling`) and a frame draws it.
+fn on_text_size_changed() {
+    runtime_shared::schedule_microtask(|| {
+        backend_apple_core::text_size::report_current();
+        render_wgpu::newcore::schedule_flush();
+        request_frame();
+    });
+}
+
 fn on_display_link() {
     draw_now();
     sync_keyboard();
@@ -614,6 +628,7 @@ fn observe_lifecycle(view: &GpuView) {
         (sel!(appWillResignActive:), "UIApplicationWillResignActiveNotification"),
         (sel!(appDidBecomeActive:), "UIApplicationDidBecomeActiveNotification"),
         (sel!(keyboardWillChangeFrame:), "UIKeyboardWillChangeFrameNotification"),
+        (sel!(contentSizeCategoryChanged:), "UIContentSizeCategoryDidChangeNotification"),
     ];
     unsafe {
         let center: *mut AnyObject = msg_send![objc2::class!(NSNotificationCenter), defaultCenter];

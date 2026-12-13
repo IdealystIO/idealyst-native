@@ -1596,6 +1596,12 @@ impl caps::StyleOps for WgpuBackend {
         WgpuBackend::apply_style_impl(self, node, style)
     }
 
+    /// What an unstyled text draws at, the size the OS text size scales it
+    /// from (the vocabulary scales the rules this backend receives).
+    fn unstyled_font_size(&self) -> f32 {
+        crate::style_convert::UNSTYLED_FONT_SIZE
+    }
+
     fn on_node_unstyled(&mut self, node: &Self::Node) {
         WgpuBackend::on_node_unstyled_impl(self, node)
     }

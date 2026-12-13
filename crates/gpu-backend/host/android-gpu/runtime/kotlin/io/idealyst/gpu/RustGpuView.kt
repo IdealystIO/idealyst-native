@@ -2,6 +2,7 @@ package io.idealyst.gpu
 
 import android.app.Activity
 import android.content.Context
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Looper
 import android.text.InputType
@@ -299,6 +300,13 @@ class RustGpuView(context: Context) : SurfaceView(context), SurfaceHolder.Callba
         nativeVisible(visibility == View.VISIBLE)
     }
 
+    /** The activity handled a configuration change (the font scale among
+     *  them) itself: the app re-reads the OS text size. */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        nativeConfigurationChanged()
+    }
+
     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
         super.onWindowFocusChanged(hasWindowFocus)
         nativeFocus(hasWindowFocus)
@@ -313,6 +321,7 @@ class RustGpuView(context: Context) : SurfaceView(context), SurfaceHolder.Callba
     external fun nativeCommitText(text: String): Boolean
     external fun nativeDeleteSurrounding(before: Int, after: Int)
     external fun nativeKeyCode(keyCode: Int, metaState: Int): Boolean
+    external fun nativeConfigurationChanged()
     external fun nativeInsets(
         left: Int, top: Int, right: Int, bottom: Int,
         viewX: Int, viewY: Int, viewWidth: Int, viewHeight: Int,

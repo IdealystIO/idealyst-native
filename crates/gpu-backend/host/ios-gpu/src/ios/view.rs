@@ -5,7 +5,7 @@
 //! lands here and is forwarded to [`super`]: layout (resize, rotation),
 //! safe-area changes, touches, the `UIKeyInput` edits, a hardware
 //! keyboard's shortcuts and named keys (`pressesBegan:`), the display-link
-//! tick and the app-lifecycle notifications.
+//! tick, the app-lifecycle notifications and the OS text size changing.
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, NSObject, NSObjectProtocol};
@@ -127,6 +127,11 @@ declare_class!(
         #[method(appDidBecomeActive:)]
         fn app_did_become_active(&self, _n: &NSNotification) {
             super::on_focus(true);
+        }
+
+        #[method(contentSizeCategoryChanged:)]
+        fn content_size_category_changed(&self, _n: &NSNotification) {
+            super::on_text_size_changed();
         }
 
         #[method(keyboardWillChangeFrame:)]

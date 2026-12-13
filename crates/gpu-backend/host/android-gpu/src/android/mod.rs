@@ -44,6 +44,10 @@ static FRAMES_RUNNING: AtomicBool = AtomicBool::new(false);
 /// The view, for [`request_frame`] on any thread.
 static VIEW: Mutex<Option<GlobalRef>> = Mutex::new(None);
 
+/// The activity's context, published at `attach`: where the OS text size is
+/// re-read on a configuration change.
+static CONTEXT: Mutex<Option<GlobalRef>> = Mutex::new(None);
+
 thread_local! {
     static SHELL: RefCell<Option<Shell>> = const { RefCell::new(None) };
     /// Keyboard reports not yet given to the engine. Outside the shell's
@@ -197,6 +201,10 @@ where
     // app mounts. Without it the first such SDK call panics.
     let published = env.new_global_ref(context).expect("host-android-gpu: global ref to the context");
     backend_android::publish_context(&published);
+    // The OS text size (Configuration.fontScale), before the first build
+    // reads it. The one reader on Android, shared with the native backend.
+    backend_android::install_text_scale(&published);
+    *CONTEXT.lock().unwrap_or_else(|e| e.into_inner()) = Some(published);
 
     let view = env
         .new_object(VIEW_CLASS, "(Landroid/content/Context;)V", &[JValue::Object(context)])
@@ -433,6 +441,22 @@ pub extern "system" fn Java_io_idealyst_gpu_RustGpuView_nativeKeyCode<'l>(
     match ime_policy::key_code(key_code, ime_policy::modifiers(meta_state)) {
         Some(events) => to_jboolean(send_keys(events)),
         None => JNI_FALSE,
+    }
+}
+
+/// The activity handled a configuration change itself (`configChanges`):
+/// re-read the OS text size, then flush, so every text restyles at the new
+/// size and a frame draws it.
+#[no_mangle]
+pub extern "system" fn Java_io_idealyst_gpu_RustGpuView_nativeConfigurationChanged<'l>(
+    _env: JNIEnv<'l>,
+    _this: JObject<'l>,
+) {
+    let context = CONTEXT.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if let Some(context) = context {
+        backend_android::report_text_scale(&context);
+        render_wgpu::newcore::schedule_flush();
+        request_frame();
     }
 }
 
