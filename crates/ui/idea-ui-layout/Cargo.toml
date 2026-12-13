@@ -11,6 +11,10 @@ crate-type = ["rlib"]
 [features]
 # Forward a `test_id` to the interactive primitives for robot/E2E.
 robot = ["runtime-core/robot", "idea-ui/robot"]
+# The previews layer (`idealyst docs`, a design model's host): the kit's
+# `#[prop_control]` impls compile in. Turned on here only by
+# `tests/previews.rs`; a docs build turns `runtime-core/previews` on itself.
+previews = ["runtime-core/previews"]
 
 [dependencies]
 runtime-core = { workspace = true }

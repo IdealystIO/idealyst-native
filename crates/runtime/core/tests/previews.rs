@@ -305,6 +305,58 @@ fn catalog_registers_the_exported_preview_symbol() {
     assert_ne!(Some(badge), symbol_of("Panel"));
 }
 
+/// A layout-style component: content comes in as regions.
+#[component]
+fn Framed(#[prop(required)] header: Element, footer: Option<Element>, children: Vec<Element>) -> Element {
+    record(format!("footer={}", footer.is_some()));
+    ui! {
+        view {
+            header
+            if let Some(footer) = footer { footer }
+            children
+        }
+    }
+}
+
+/// Region props are regions in the preview: an `Element` is
+/// `Control::Element`, an optional one is that inside `Optional`, and
+/// `render_with_regions` builds the component with content in them (the
+/// children included), which is how a design model renders its subtrees.
+#[test]
+fn region_props_are_element_controls_and_take_content() {
+    runtime_core::__with_fresh_world(|| {
+        let preview = runtime_core::previews::Preview::of::<Framed>();
+        // A required prop is held as an `Option` until set: still a region.
+        assert!(matches!(
+            &field(&preview, "header").control,
+            Control::Element { lazy: false } | Control::Optional { .. }
+        ));
+        assert!(matches!(
+            &field(&preview, "footer").control,
+            Control::Optional { inner, .. } if **inner == Control::Element { lazy: false }
+        ));
+        let index = |name: &str| preview.fields.iter().position(|f| f.name == name).unwrap();
+        let built = Rc::new(std::cell::Cell::new(0));
+        let region = |label: &'static str| -> Rc<dyn Fn() -> Element> {
+            let built = built.clone();
+            Rc::new(move || {
+                built.set(built.get() + 1);
+                ui! { text { label } }
+            })
+        };
+        take();
+        let _ = preview.render_with_regions(
+            &preview.initial_values(),
+            &[(index("header"), region("Title")), (index("footer"), region("Foot")), (index("children"), region("Body"))],
+        );
+        assert_eq!(built.get(), 3, "each region's content was built into the component");
+        assert_eq!(take(), vec!["footer=true".to_string()], "the optional region is set");
+        let _ = preview.render_with_regions(&preview.initial_values(), &[(index("header"), region("Title"))]);
+        assert_eq!(take(), vec!["footer=false".to_string()], "a region left out keeps its value");
+        let _ = preview.render_with_regions(&preview.initial_values(), &[(0, region("x")), (99, region("y"))]);
+    });
+}
+
 /// A component's controls are in the catalog as data: one object per
 /// controlled prop, its control, its starting value (the example applied)
 /// and its default, in the preview layer's JSON shape, and they read back

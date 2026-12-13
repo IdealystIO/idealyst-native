@@ -86,7 +86,8 @@ const SEGMENTED_MAX_CHARS: usize = 28;
 /// one.
 fn empty_value(control: &Control) -> ControlValue {
     match control {
-        Control::Text => ControlValue::Text(String::new()),
+        // A region is edited as the text of one element.
+        Control::Text | Control::Element { .. } => ControlValue::Text(String::new()),
         Control::Bool => ControlValue::Bool(false),
         Control::Number { min, .. } => ControlValue::Number(min.unwrap_or(0.0).max(0.0)),
         Control::Choice(keys) => ControlValue::Choice(keys.first().cloned().unwrap_or_default()),
@@ -667,7 +668,8 @@ fn ControlEditor(
 ) -> Element {
     ui! {
         match control {
-            Control::Text => {
+            // A region is edited as the text of one element.
+            Control::Text | Control::Element { .. } => {
                 TextEditor(initial = initial, on_change = on_change)
             }
             Control::Bool => {
@@ -1034,13 +1036,14 @@ mod tests {
             assert!(!code.contains("variant ="), "left at its default: {code}");
 
             // `close` is "attach a handler" (idea-ui's `AlertClose` impl);
-            // `action` is an optional element slot that starts at a sample.
+            // `action` is an optional element region that starts at a sample
+            // (edited here as its text).
             let close = &preview.fields[at("close")];
             assert!(matches!(&close.control, Control::Optional { inner, .. } if **inner == Control::Handler));
             let action = &preview.fields[at("action")];
             assert!(
                 matches!(&action.control, Control::Optional { inner, example: Some(e) }
-                    if **inner == Control::Text && **e == ControlValue::Text("Action".into())),
+                    if **inner == Control::Element { lazy: false } && **e == ControlValue::Text("Action".into())),
                 "{:?}",
                 action.control
             );

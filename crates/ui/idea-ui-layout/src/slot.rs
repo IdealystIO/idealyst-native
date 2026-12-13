@@ -81,6 +81,89 @@ impl From<Slot> for OptionalSlot {
     }
 }
 
+/// `idealyst docs` and a design model edit a slot as a region
+/// ([`Control::Element`](runtime_core::previews::Control) with `lazy`): the
+/// docs page as the text of one element, a model as a subtree it renders
+/// into it. Compiled only in a previews build (`#[prop_control]`).
+#[runtime_core::prop_control]
+impl runtime_core::previews::PropControl for Slot {
+    fn control() -> runtime_core::previews::Control {
+        runtime_core::previews::Control::Element { lazy: true }
+    }
+    fn to_value(&self) -> runtime_core::previews::ControlValue {
+        runtime_core::previews::ControlValue::Text(String::new())
+    }
+    fn from_value(value: &runtime_core::previews::ControlValue) -> Option<Self> {
+        match value {
+            runtime_core::previews::ControlValue::Text(s) => {
+                let s = s.clone();
+                Some(Slot::from(move || ui! { text { s.clone() } }))
+            }
+            _ => None,
+        }
+    }
+    fn from_region(build: Rc<dyn Fn() -> Element>) -> Option<Self> {
+        Some(Slot(build))
+    }
+    /// A built slot doesn't keep its text, so only the control's value can
+    /// be spelled.
+    fn value_code(value: &runtime_core::previews::ControlValue) -> Option<String> {
+        match value {
+            runtime_core::previews::ControlValue::Text(s) => Some(format!("move || ui! {{ text {{ {s:?} }} }}")),
+            _ => None,
+        }
+    }
+    fn imports(_: &runtime_core::previews::ControlValue) -> Vec<String> {
+        vec!["runtime_core::ui".to_string()]
+    }
+}
+
+/// An optional region: [`Slot`]'s control inside an "is it set" switch.
+#[runtime_core::prop_control]
+impl runtime_core::previews::PropControl for OptionalSlot {
+    fn control() -> runtime_core::previews::Control {
+        runtime_core::previews::Control::Optional {
+            inner: Box::new(<Slot as runtime_core::previews::PropControl>::control()),
+            example: Some(Box::new(runtime_core::previews::ControlValue::Text(SLOT_EXAMPLE_TEXT.to_string()))),
+        }
+    }
+    fn to_value(&self) -> runtime_core::previews::ControlValue {
+        runtime_core::previews::ControlValue::Optional(
+            self.is_set().then(|| Box::new(runtime_core::previews::ControlValue::Text(String::new()))),
+        )
+    }
+    fn from_value(value: &runtime_core::previews::ControlValue) -> Option<Self> {
+        match value {
+            runtime_core::previews::ControlValue::Optional(None) => Some(OptionalSlot(None)),
+            runtime_core::previews::ControlValue::Optional(Some(inner)) => {
+                <Slot as runtime_core::previews::PropControl>::from_value(inner).map(OptionalSlot::from)
+            }
+            _ => None,
+        }
+    }
+    fn from_region(build: Rc<dyn Fn() -> Element>) -> Option<Self> {
+        Some(OptionalSlot(Some(build)))
+    }
+    fn value_code(value: &runtime_core::previews::ControlValue) -> Option<String> {
+        match value {
+            runtime_core::previews::ControlValue::Optional(Some(inner)) => {
+                <Slot as runtime_core::previews::PropControl>::value_code(inner)
+            }
+            _ => None,
+        }
+    }
+    fn imports(value: &runtime_core::previews::ControlValue) -> Vec<String> {
+        match value {
+            runtime_core::previews::ControlValue::Optional(Some(_)) => vec!["runtime_core::ui".to_string()],
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// The text an optional slot's preview shows when switched on.
+#[cfg_attr(not(feature = "previews"), allow(dead_code))]
+const SLOT_EXAMPLE_TEXT: &str = "Region";
+
 #[cfg(test)]
 mod tests {
     use super::*;

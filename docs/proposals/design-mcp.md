@@ -26,7 +26,11 @@ clean design and theme system without asking them to remember to.
 
 > **Status: phase 0 in progress** (Nicho's go, 2026-12-13). Built: §2.4
 > item 1, the controls and defaults as catalog data (each component's
-> `"controls"` key in a `previews` build). The rest of this document was
+> `"controls"` key in a `previews` build); item 2, region props
+> (`Control::Element { lazy }`, `PropControl::from_region`,
+> `Preview::render_with_regions`, and `Slot` / `OptionalSlot` as regions;
+> an optional region is `Control::Optional` around it, so there is no
+> separate `optional` flag). The rest of this document was
 > written as a proposal; nothing else here is built yet. It was written after
 > reading `crates/mcp/design-server`, `crates/mcp/catalog`,
 > `crates/runtime/macros-parse`, `crates/runtime/template`,

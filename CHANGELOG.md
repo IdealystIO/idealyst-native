@@ -1964,6 +1964,20 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Region props in previews: `Control::Element` and `Preview::render_with_regions`**
+  (`runtime-vocabulary` minor, `idea-ui-layout` minor, `docs-app` patch; #2785, phase 0 item 2).
+  An `Element` prop previews as `Control::Element { lazy: false }` (it was `Control::Text`), a
+  layout's `Slot` as `Control::Element { lazy: true }`, and `Option<Element>` / `OptionalSlot` as
+  `Control::Optional` around it. The docs page still edits one as the text of an element. A
+  design model fills regions with real content: `PropControl::from_region(build)` (default `None`)
+  and `Preview::render_with_regions(values, &[(field, build)])`, the children included.
+  idea-ui-layout's `Slot` and `OptionalSlot` gain `#[prop_control]` impls, so the layout kit's
+  regions appear in its docs previews, plus a `previews` feature that forwards to
+  `runtime-core/previews` for its preview test. *Migration:* a `match` on
+  `runtime_core::previews::Control` needs a `Control::Element { .. }` arm. Checks: runtime-core's
+  `region_props_are_element_controls_and_take_content`, idea-ui-layout's
+  `slots_are_regions_a_model_fills_with_its_content`, docs-app's lib tests.
+
 - **The catalog records each component's preview controls as data** (`mcp-catalog` minor,
   `runtime-vocabulary` minor, `runtime-macros-expand` minor, `runtime-core` patch; #2785, phase 0
   item 1 of `docs/proposals/design-mcp.md`). In a `previews` build (`idealyst docs`' extractor)

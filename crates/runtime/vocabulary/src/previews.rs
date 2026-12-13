@@ -92,6 +92,16 @@ pub enum Control {
     /// means "attach a handler or not"; the preview attaches a no-op.
     /// Value: [`ControlValue::Handler`].
     Handler,
+    /// A region of content: an `Element` prop, or a builder the component
+    /// calls each time it mounts the content (`lazy`, a layout's `Slot`).
+    /// The docs page edits it as the text of one `text` element (value:
+    /// [`ControlValue::Text`]); a design model fills it with a subtree
+    /// ([`Preview::render_with_regions`]). Optional regions are
+    /// [`Control::Optional`] around it.
+    Element {
+        /// Built on demand, possibly more than once.
+        lazy: bool,
+    },
 }
 
 /// The value a [`Control`] holds. Each variant pairs with the `Control`
@@ -166,6 +176,14 @@ pub trait PropControl: Sized {
     /// what it was made from (an element's text).
     fn value_code(value: &ControlValue) -> Option<String> {
         Self::from_value(value)?.code()
+    }
+    /// A value of this type holding the content `build` makes: what a
+    /// region ([`Control::Element`]) is filled with when a design model
+    /// renders a subtree into it. `None` (default) for a type that is not
+    /// a region.
+    fn from_region(build: Rc<dyn Fn() -> Element>) -> Option<Self> {
+        let _ = build;
+        None
     }
     /// The paths a [`value_code`](Self::value_code) spelling of `value`
     /// needs in scope (`"std::rc::Rc"`, `"idea_theme::extensible::tone"`),
@@ -293,6 +311,9 @@ impl<T: PropControl> PropControl for Option<T> {
             ControlValue::Optional(Some(inner)) => T::from_value(inner).map(Some),
             _ => None,
         }
+    }
+    fn from_region(build: Rc<dyn Fn() -> Element>) -> Option<Self> {
+        T::from_region(build).map(Some)
     }
     /// `Some(…)` / `None`. A string literal inside is spelled
     /// `String::from("…")`: `Some("…")` is an `Option<&str>`, which no
@@ -449,7 +470,10 @@ const ELEMENT_EXAMPLE_TEXT: &str = "Action";
 /// text, so it shows as an empty field.
 impl PropControl for Element {
     fn control() -> Control {
-        Control::Text
+        Control::Element { lazy: false }
+    }
+    fn from_region(build: Rc<dyn Fn() -> Element>) -> Option<Self> {
+        Some(build())
     }
     fn to_value(&self) -> ControlValue {
         ControlValue::Text(String::new())
@@ -674,6 +698,8 @@ pub struct PreviewField<P> {
     pub children: bool,
     get: Box<dyn Fn(&P) -> ControlValue>,
     set: Box<dyn Fn(&mut P, &ControlValue)>,
+    /// Fill a region field with content (a field whose type is a region).
+    fill: Option<Box<dyn Fn(&mut P, Rc<dyn Fn() -> Element>)>>,
     code: Box<dyn Fn(&ControlValue) -> Option<String>>,
     imports: fn(&ControlValue) -> Vec<String>,
 }
@@ -688,11 +714,19 @@ impl<P: 'static> PreviewField<P> {
         field: fn(&mut P) -> &mut T,
         field_ref: fn(&P) -> &T,
     ) -> Self {
-        let Adapter { control, to_value, from_value, code } = adapter;
+        let Adapter { control, to_value, from_value, code, from_region } = adapter;
+        let control = control();
+        let fill: Option<Box<dyn Fn(&mut P, Rc<dyn Fn() -> Element>)>> = is_region(&control).then(|| {
+            Box::new(move |p: &mut P, build: Rc<dyn Fn() -> Element>| {
+                if let Some(value) = from_region(build) {
+                    *field(p) = value;
+                }
+            }) as Box<dyn Fn(&mut P, Rc<dyn Fn() -> Element>)>
+        });
         PreviewField {
             name,
             type_name,
-            control: control(),
+            control,
             children: false,
             get: Box::new(move |p| to_value(field_ref(p))),
             set: Box::new(move |p, v| {
@@ -700,6 +734,7 @@ impl<P: 'static> PreviewField<P> {
                     *field(p) = value;
                 }
             }),
+            fill,
             code: Box::new(code),
             imports: |_| Vec::new(),
         }
@@ -726,6 +761,8 @@ impl<P: 'static> PreviewField<P> {
                     *field(p) = vec![crate::builders::text().content(s.clone()).build()];
                 }
             }),
+            // The children are a region too: one built element.
+            fill: Some(Box::new(move |p, build| *field(p) = vec![build()])),
             code: Box::new(|v| match v {
                 ControlValue::Text(s) => Some(format!("text {{ {s:?} }}")),
                 _ => None,
@@ -810,6 +847,15 @@ pub fn controls_json(preview: fn() -> Preview) -> String {
     serde_json::Value::Array(fields).to_string()
 }
 
+/// Whether `control` takes content: a region, or an optional one.
+fn is_region(control: &Control) -> bool {
+    match control {
+        Control::Element { .. } => true,
+        Control::Optional { inner, .. } => is_region(inner),
+        _ => false,
+    }
+}
+
 /// A control as the docs app sees it: no props type attached.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FieldSpec {
@@ -835,6 +881,7 @@ pub struct Preview {
     /// the Usage snippet spells them as written.
     pub fixed: Vec<PreviewExample>,
     render: Rc<dyn Fn(&[ControlValue]) -> Element>,
+    render_regions: Rc<dyn Fn(&[ControlValue], &[(usize, Rc<dyn Fn() -> Element>)]) -> Element>,
     code: Rc<dyn Fn(usize, &ControlValue) -> Option<String>>,
     imports: Rc<dyn Fn(usize, &ControlValue) -> Vec<String>>,
 }
@@ -865,6 +912,7 @@ impl Preview {
             .copied()
             .collect();
         let render_fields = fields.clone();
+        let region_fields = fields.clone();
         let import_fields = fields.clone();
         Preview {
             fields: specs,
@@ -873,6 +921,18 @@ impl Preview {
                 let mut props = P::preview_base();
                 for (field, value) in render_fields.iter().zip(values) {
                     (field.set)(&mut props, value);
+                }
+                props.build()
+            }),
+            render_regions: Rc::new(move |values, regions| {
+                let mut props = P::preview_base();
+                for (field, value) in region_fields.iter().zip(values) {
+                    (field.set)(&mut props, value);
+                }
+                for (index, build) in regions {
+                    if let Some(fill) = region_fields.get(*index).and_then(|f| f.fill.as_ref()) {
+                        fill(&mut props, build.clone());
+                    }
                 }
                 props.build()
             }),
@@ -888,6 +948,7 @@ impl Preview {
             fields: Vec::new(),
             fixed: Vec::new(),
             render: Rc::new(|_| P::defaults().build()),
+            render_regions: Rc::new(|_, _| P::defaults().build()),
             code: Rc::new(|_, _| None),
             imports: Rc::new(|_, _| Vec::new()),
         }
@@ -903,10 +964,17 @@ impl Preview {
     /// as long as the scope that made it, and the docs rebuild the
     /// component in a fresh scope each time a control changes.
     pub fn with_setup(mut self, setup: impl Fn() + 'static) -> Self {
+        let setup = Rc::new(setup);
         let render = self.render;
+        let before = setup.clone();
         self.render = Rc::new(move |values| {
-            setup();
+            before();
             render(values)
+        });
+        let render_regions = self.render_regions;
+        self.render_regions = Rc::new(move |values, regions| {
+            setup();
+            render_regions(values, regions)
         });
         self
     }
@@ -921,6 +989,15 @@ impl Preview {
     /// component's starting props.
     pub fn render(&self, values: &[ControlValue]) -> Element {
         (self.render)(values)
+    }
+
+    /// [`render`](Self::render), with some regions filled with content:
+    /// each `(index, build)` puts what `build` makes in field `index`
+    /// (a [`Control::Element`] field, an optional one, or the children).
+    /// What a design model's preview host renders a node with, its child
+    /// nodes as the regions. An index that is not a region is ignored.
+    pub fn render_with_regions(&self, values: &[ControlValue], regions: &[(usize, Rc<dyn Fn() -> Element>)]) -> Element {
+        (self.render_regions)(values, regions)
     }
 
     /// `value` for field `index` as `ui!` code (see [`PropControl::code`]),
@@ -947,6 +1024,8 @@ pub struct Adapter<T> {
     pub from_value: fn(&ControlValue) -> Option<T>,
     /// A control value as `ui!` code ([`PropControl::value_code`]).
     pub code: fn(&ControlValue) -> Option<String>,
+    /// A region filled with content ([`PropControl::from_region`]).
+    pub from_region: fn(Rc<dyn Fn() -> Element>) -> Option<T>,
 }
 
 /// Compile-time choice of how a field type is edited, by autoref
@@ -989,7 +1068,13 @@ pub mod __probe {
     }
     impl<T: PropControl> ViaPropControl<T> for &&&Probe<T> {
         fn __adapter(&self) -> Option<Adapter<T>> {
-            Some(Adapter { control: T::control, to_value: T::to_value, from_value: T::from_value, code: T::value_code })
+            Some(Adapter {
+                control: T::control,
+                to_value: T::to_value,
+                from_value: T::from_value,
+                code: T::value_code,
+                from_region: T::from_region,
+            })
         }
         fn __imports(&self) -> fn(&ControlValue) -> Vec<String> {
             T::imports
@@ -1009,6 +1094,7 @@ pub mod __probe {
                 to_value: |r| variant_to_value(&r.get_untracked()),
                 from_value: |v| variant_from_value::<E>(v).map(Reactive::Static),
                 code: |v| variant_code(&variant_from_value::<E>(v)?),
+                from_region: |_| None,
             })
         }
         fn __imports(&self) -> fn(&ControlValue) -> Vec<String> {
@@ -1029,6 +1115,7 @@ pub mod __probe {
                 to_value: variant_to_value,
                 from_value: variant_from_value,
                 code: |v| variant_code(&variant_from_value::<E>(v)?),
+                from_region: |_| None,
             })
         }
         fn __imports(&self) -> fn(&ControlValue) -> Vec<String> {
