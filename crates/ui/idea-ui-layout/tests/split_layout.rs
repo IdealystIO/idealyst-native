@@ -5,8 +5,8 @@ mod common;
 
 use common::lay_out;
 use idea_ui::Typography;
-use idea_ui_layout::{InspectorPhone, SplitMode, SplitView};
-use runtime_core::{ui, Element, FlexDirection, Length, StyleRules, Tokenized};
+use idea_ui_layout::{InspectorPhone, SplitMode, SplitResize, SplitView};
+use runtime_core::{signal, ui, Cursor, Element, FlexDirection, Length, StyleRules, Tokenized};
 
 const DESKTOP: f32 = 1440.0;
 const PHONE: f32 = 390.0;
@@ -60,5 +60,42 @@ fn regression_979_a_pane_that_does_not_scroll_gives_its_content_its_height() {
         // the canvas the content stands inside the pane's 1 px rule.
         let expected = if width == DESKTOP { 600.0 - 1.0 } else { PHONE };
         assert_eq!(frame.width, expected, "the pane's width at {width}");
+    }
+}
+
+/// #2979: a resizable split draws its side region at the signal's width,
+/// in place of `SPLIT_NAV_WIDTH` or `width`, and puts the handle's 8 px
+/// strip over the rule, the split's full height.
+#[test]
+fn a_resizable_split_draws_its_side_at_the_signals_width_with_the_handle_on_the_rule() {
+    for (mode, side_on_left) in [(SplitMode::Nav, true), (SplitMode::Detail, false), (SplitMode::Inspector, false)] {
+        let laid = lay_out(DESKTOP, HEIGHT, || {
+            ui! {
+                SplitView(
+                    mode = mode,
+                    first = ui! { Typography(content = "FIRST".to_string()) },
+                    second = ui! { Typography(content = "SECOND".to_string()) },
+                    resize = Some(SplitResize::new(signal(500.0))),
+                )
+            }
+        });
+        let px = |v: f32| Some(Tokenized::Literal(Length::Px(v)));
+        let side = laid
+            .styles
+            .iter()
+            .find(|(_, r)| r.width == px(500.0))
+            .map(|(n, _)| laid.frames[n])
+            .unwrap_or_else(|| panic!("{mode:?}: no region at the signal's width:\n{}", laid.h.tree(laid.root)));
+        assert_eq!(side.width, 500.0, "{mode:?}");
+        let rule_x = if side_on_left { side.x + side.width } else { side.x };
+        assert_eq!(side.x, if side_on_left { 0.0 } else { DESKTOP - 500.0 }, "{mode:?}");
+        let strip = laid
+            .styles
+            .iter()
+            .find(|(_, r)| r.cursor == Some(Cursor::ColResize))
+            .map(|(n, _)| laid.frames[n])
+            .unwrap_or_else(|| panic!("{mode:?}: no handle:\n{}", laid.h.tree(laid.root)));
+        assert_eq!((strip.x, strip.width), (rule_x - 4.0, 8.0), "{mode:?}: centred on the rule");
+        assert_eq!((strip.y, strip.height), (0.0, HEIGHT), "{mode:?}: the split's full height");
     }
 }

@@ -435,6 +435,14 @@ has one narrow form.**
   either, so a half-typed field survives a rotation.
 - Nav's list is 240 wide; the second region of Detail and Inspector is
   320 unless the screen passes a width.
+- A side region the reader sizes takes `resize = Some(SplitResize::new(width))`:
+  while the regions sit beside each other the rule is a handle (an 8 px
+  strip, the column-resize cursor, `Role::Separator`). Dragging it, its
+  arrow keys once focused, or a double press (back to the starting width)
+  set the app's width signal, held between `min` and `max` and leaving the
+  other region `keep_other`. `on_end` reports once a drag or key step ends,
+  so the app keeps the width there rather than on every move. Below the
+  beside width there is no handle.
 - An Inspector whose canvas lies on the ground (an editor's well) draws
   its pane as a `card`: filled, rounded and lifted, with a gap where the
   plain pane has its rule. The well is the screen's; the tablet overlay

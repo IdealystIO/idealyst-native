@@ -56,6 +56,10 @@ pub struct LayoutLabels {
     pub no_rows_match: String,
     /// The default of [`ListStates`](crate::ListStates)' `failed_title`.
     pub failed_to_load: String,
+    /// The accessible name of a resizable [`SplitView`](crate::SplitView)'s
+    /// handle ([`SplitResize`](crate::SplitResize)), the rule a drag or the
+    /// arrow keys move.
+    pub resize_split: String,
     /// The default of a [`Flow`](crate::Flow)'s `labels`.
     pub flow: FlowLabels,
 }
@@ -75,6 +79,7 @@ impl LayoutLabels {
             nothing_here_yet: "Nothing here yet".to_string(),
             no_rows_match: "No rows match.".to_string(),
             failed_to_load: "Couldn't load this list".to_string(),
+            resize_split: "Resize".to_string(),
             flow: FlowLabels::english(),
         }
     }

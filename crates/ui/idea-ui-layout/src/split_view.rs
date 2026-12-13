@@ -8,10 +8,11 @@ use idea_ui::{tokens, tone, variant, IconButton};
 use runtime_core::{
     component, current_breakpoint, stylesheet, ui, AlignItems, Breakpoint, Element, FlexDirection, IdealystSchema,
     JustifyContent, Length, Overflow, PointerEvents, Position, Reactive, Ref, SafeAreaSides, ScrollViewHandle,
-    ScrollbarVisibility, Shadow, StyleRules, Tokenized,
+    ScrollbarVisibility, Shadow, StyleRules, Tokenized, ViewHandle,
 };
 
 use crate::page::{pin_rules, PageFrame};
+use crate::split_resize::{drawn_width, measure_split, resize_handle, HandleSeat, SplitResize};
 
 /// The first region's width beside the second in [`SplitMode::Nav`].
 pub const SPLIT_NAV_WIDTH: f32 = 240.0;
@@ -125,7 +126,16 @@ pub struct SplitViewProps {
     /// [`SPLIT_PANE_WIDTH`]. Reactive: a pane whose content changes
     /// (details at 320, a preview at 600) restyles to the new width and
     /// remounts neither region. The width snaps; it does not animate.
+    /// Ignored with `resize`, whose signal is the width.
     pub width: Reactive<Option<f32>>,
+    /// The rule between the regions becomes a handle while they sit beside
+    /// each other: dragging it, its arrow keys or a double press set the
+    /// side region's width (Nav: the list; Detail: the panel; Inspector:
+    /// the pane) through the [`SplitResize`]'s signal, in place of
+    /// [`SPLIT_NAV_WIDTH`] or `width`. Below that width there is no
+    /// handle. Static: a screen does not change layout.
+    #[prop(static)]
+    pub resize: Option<SplitResize>,
     /// The page the split sits in, when that page scrolls (a `Content`
     /// page): beside the other region, the list or the panel pins under
     /// the page's header and scrolls itself only when it is taller than
@@ -182,6 +192,7 @@ impl Default for SplitViewProps {
             on_close: None,
             phone: InspectorPhone::Dock,
             width: Reactive::Static(None),
+            resize: None,
             frame: None,
             card: false,
             bare: false,
@@ -237,6 +248,7 @@ pub fn SplitView(props: SplitViewProps) -> Element {
         on_close,
         phone,
         width,
+        resize,
         frame,
         card,
         bare,
@@ -258,18 +270,30 @@ pub fn SplitView(props: SplitViewProps) -> Element {
         let state = state.clone();
         move || frame_rules(mode, state().width, frame.is_some(), grow)
     };
+    // The split's own width, which a resizable side region leaves room
+    // in: measured from the frame's layout, `0` until then.
+    let split = runtime_core::signal(0.0_f32);
     let first_style = {
         let state = state.clone();
+        let resize = resize.clone();
         move || {
             let form = first_form(mode, state());
-            pinned(region_rules(form, SPLIT_NAV_WIDTH), form == RegionForm::Nav, frame)
+            let nav_width = match (&resize, mode) {
+                (Some(r), SplitMode::Nav) => drawn_width(r, split),
+                _ => SPLIT_NAV_WIDTH,
+            };
+            pinned(region_rules(form, nav_width), form == RegionForm::Nav, frame)
         }
     };
     let second_style = {
         let state = state.clone();
+        let resize = resize.clone();
         move || {
             let form = second_form(mode, state());
-            let pane_width = width.get().unwrap_or(SPLIT_PANE_WIDTH);
+            let pane_width = match (&resize, mode) {
+                (Some(r), SplitMode::Detail | SplitMode::Inspector) => drawn_width(r, split),
+                _ => width.get().unwrap_or(SPLIT_PANE_WIDTH),
+            };
             let mut rules = region_rules(form, pane_width);
             if card && mode == SplitMode::Inspector && form == RegionForm::Side {
                 rules = carded(rules);
@@ -308,6 +332,25 @@ pub fn SplitView(props: SplitViewProps) -> Element {
         SplitMode::Detail | SplitMode::Inspector => (second, first),
     };
     let seat = if side_scrolls { SplitSideBodySeat::Scroller } else { SplitSideBodySeat::Fixed };
+    // The handle, over the rule while the side region sits beside the
+    // other one. The frame measures itself only for it.
+    let measure = resize.is_some().then(|| measure_split(split));
+    let on_frame_mount = move |h: &ViewHandle| {
+        if let Some(measure) = measure {
+            measure(h);
+        }
+    };
+    let handle = resize.map(|resize| {
+        let state = state.clone();
+        let shown = Rc::new(move || {
+            let at = state();
+            match mode {
+                SplitMode::Nav => first_form(mode, at) == RegionForm::Nav,
+                SplitMode::Detail | SplitMode::Inspector => second_form(mode, at) == RegionForm::Side,
+            }
+        });
+        resize_handle(resize, HandleSeat { split, shown, side_on_left: mode == SplitMode::Nav })
+    });
     let side = ui! {
         view(style = SplitSideBody().inset(inset).seat(seat), safe_area = side_inset) { side }
     };
@@ -333,7 +376,8 @@ pub fn SplitView(props: SplitViewProps) -> Element {
             view(style = frame_style, test_id = "split-view") {
                 view(style = first_style, test_id = "split-first") { side_scroll }
                 view(style = second_style, test_id = "split-second") { main }
-            }
+                if let Some(handle) = handle { handle }
+            }.on_mount(on_frame_mount)
         },
         SplitMode::Detail | SplitMode::Inspector => ui! {
             view(style = frame_style, test_id = "split-view") {
@@ -354,7 +398,8 @@ pub fn SplitView(props: SplitViewProps) -> Element {
                     }
                     side_scroll
                 }
-            }
+                if let Some(handle) = handle { handle }
+            }.on_mount(on_frame_mount)
         },
     }
 }

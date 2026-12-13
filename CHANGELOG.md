@@ -1933,6 +1933,20 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **A `SplitView` the reader resizes: `resize = Some(SplitResize::new(width))`** (`idea-ui-layout`
+  minor; #2979). A split's panes were fixed, so an app that wanted a widenable preview built its own
+  drag strip. With `resize`, the rule between the regions is a handle while they sit beside each
+  other: an 8 px strip over the 1 px rule with the column-resize cursor, a line in the focus-ring
+  colour while hovered, dragged or focused, and `Role::Separator` named by the new
+  `LayoutLabels::resize_split` (or `SplitResize::label`). Dragging it writes the app's width signal
+  live; a double press, or Enter on the focused handle, resets to the starting width (`reset_to`);
+  Tab reaches it, and Left/Right step 16 px (64 with Shift), Home/End jump to the ends. The width
+  stays between `min` (default 200) and `max` and leaves the other region `keep_other` (default 320)
+  of the split's measured width. `on_end` reports once a drag, step or reset is over. Below the
+  beside width there is no handle. Checks: `a_resizable_split_drags_resets_and_steps_its_side_width`
+  (mount), `a_resizable_split_draws_its_side_at_the_signals_width_with_the_handle_on_the_rule`
+  (layout), and `split_resize`'s unit tests.
+
 - **Input methods compose in GPU text fields** (`render-wgpu` minor, `host-winit` minor; #2876). The
   GPU host had no IME path, so a Japanese or Chinese conversion, or a dead key's accent (Option+E,
   E), couldn't reach a field. host-winit now turns the window's IME on while a non-password field is

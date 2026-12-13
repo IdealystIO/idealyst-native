@@ -313,6 +313,30 @@ is reactive, so one split can hold details at 320 and a preview at 600
 (`width = rx!(if previewing.get() { Some(600.0) } else { None })`); a new
 width restyles the pane and remounts nothing.
 
+A side region the reader sizes (a preview they widen) passes `resize`: the
+rule between the regions becomes a handle while they sit beside each
+other. Dragging it, a double press (reset) and, once Tab focuses it, the
+arrow keys (16 px, 64 with Shift; Home and End to the ends) set the width
+through a signal you own, in place of `width`. It stays between `min`
+(200) and `max`, and leaves the other region at least `keep_other` (320).
+`on_end` hears the width once a drag or a key step is over: keep it
+there. Below the beside width there is no handle.
+
+```rust
+let width = signal(saved_width.unwrap_or(600.0));
+ui! {
+    SplitView(
+        mode = SplitMode::Detail,
+        first = chat,
+        second = preview,
+        side_scrolls = false,
+        resize = Some(
+            SplitResize::new(width).min(360.0).keep_other(420.0).on_end(move |w| save_width(w)),
+        ),
+    )
+}
+```
+
 Settings, in a scrolling page:
 
 ```rust

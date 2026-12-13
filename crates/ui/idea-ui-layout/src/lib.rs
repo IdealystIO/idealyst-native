@@ -30,7 +30,8 @@
 //!   `Table` (the table in it scrolls), `Blank` (bounded, nothing else
 //!   decided). [`PageHeader`] is its title row.
 //! - [`SplitView`] — two regions side by side from one width per mode
-//!   ([`SplitMode`]): `Nav`, `Detail`, `Inspector`.
+//!   ([`SplitMode`]): `Nav`, `Detail`, `Inspector`. [`SplitResize`]
+//!   makes the rule between them a handle that drags the side's width.
 //! - [`Flow`] — one step at a time, its actions pinned at the foot.
 //!
 //! # The header and the toolbar
@@ -64,6 +65,7 @@ mod list_states;
 pub mod overlay;
 pub mod page;
 mod slot;
+mod split_resize;
 mod split_view;
 mod theme;
 pub mod toolbar;
@@ -98,6 +100,10 @@ pub use page::{
 };
 pub use page::{Page, PageFrame, PageHeader, PageHeaderProps, PageProps, PageVariant, PinnedPane, PinnedPaneProps};
 pub use slot::{OptionalSlot, Slot};
+pub use split_resize::{
+    SplitResize, SPLIT_RESIZE_DOUBLE_PRESS_NS, SPLIT_RESIZE_KEEP_OTHER, SPLIT_RESIZE_MIN, SPLIT_RESIZE_STEP,
+    SPLIT_RESIZE_STEP_LARGE,
+};
 pub use split_view::{
     InspectorPhone, SplitMode, SplitView, SplitViewProps, SPLIT_DOCK_MAX_PCT, SPLIT_NAV_WIDTH, SPLIT_PANE_WIDTH,
 };

@@ -2115,3 +2115,96 @@ fn an_action_menu_entry_draws_in_its_tone_at_either_form() {
     }
 }
 
+
+/// #2979: a resizable split's rule is a handle. A drag sets the side
+/// region's width live (here a pane on the right, so moving left widens
+/// it), held so the other region keeps `keep_other`, and reports once when
+/// it ends; a double press resets; a focused handle steps with the arrow
+/// keys and jumps with Home. Below the beside width the keys do nothing.
+#[test]
+fn a_resizable_split_drags_resets_and_steps_its_side_width() {
+    use idea_ui_layout::{SplitResize, SPLIT_RESIZE_KEEP_OTHER, SPLIT_RESIZE_MIN, SPLIT_RESIZE_STEP};
+    use runtime_core::{AppKeyEvent, TouchPhase, TouchPoint};
+    use std::cell::RefCell;
+
+    host_mock::pump::install_scheduler();
+    let h = Harness::new();
+    let ended: Rc<RefCell<Vec<f32>>> = Rc::default();
+    let mut width = None;
+    let tree = h.world.enter(|| {
+        install_idea_theme(light_theme());
+        viewport_size().set(ViewportSize::new(DESKTOP, 800.0));
+        let w = signal(320.0_f32);
+        width = Some(w);
+        let sink = ended.clone();
+        let resize = SplitResize::new(w).on_end(move |w| sink.borrow_mut().push(w));
+        ui! {
+            SplitView(
+                mode = SplitMode::Detail,
+                first = ui! { Typography(content = "RECORD".to_string()) },
+                second = ui! { Typography(content = "PANEL".to_string()) },
+                resize = Some(resize),
+            )
+        }
+    });
+    let width = width.expect("built");
+    h.flush();
+    let _realized = h.mount(tree);
+    h.flush();
+    // The split lays out at the window's width.
+    host_mock::fire_layouts(DESKTOP, 800.0);
+    h.flush();
+    let read = || h.world.enter(|| width.peek());
+
+    let grip = {
+        let handlers = h.shared.touch_handlers.borrow();
+        assert_eq!(handlers.len(), 1, "the handle's strip is the one touch target");
+        handlers[0].0
+    };
+    let at = |x: f32| TouchPoint::new(x, 10.0);
+    h.touch(grip, TouchPhase::Began, at(1000.0), 0);
+    h.touch(grip, TouchPhase::Moved, at(900.0), 10);
+    assert_eq!(read(), 420.0, "moving left widens the pane on the right");
+    assert!(ended.borrow().is_empty(), "nothing reported mid-drag");
+    h.touch(grip, TouchPhase::Moved, at(-400.0), 20);
+    assert_eq!(read(), DESKTOP - SPLIT_RESIZE_KEEP_OTHER, "the record keeps its room");
+    h.touch(grip, TouchPhase::Ended, at(-400.0), 30);
+    assert_eq!(*ended.borrow(), vec![DESKTOP - SPLIT_RESIZE_KEEP_OTHER], "reported once, at the end");
+
+    // A double press puts the starting width back.
+    h.touch(grip, TouchPhase::Began, at(0.0), 1_000);
+    h.touch(grip, TouchPhase::Ended, at(0.0), 1_050);
+    h.touch(grip, TouchPhase::Began, at(0.0), 1_200);
+    h.touch(grip, TouchPhase::Ended, at(0.0), 1_250);
+    assert_eq!(read(), 320.0);
+    assert_eq!(ended.borrow().last(), Some(&320.0));
+
+    // Focused (Tab), the arrows step and Home goes to the narrowest.
+    let handle = *h.shared.parent.borrow().get(&grip).expect("the strip is in the handle");
+    assert!(h.kind_of(handle).is_some_and(|k| k.starts_with("pressable")), "the handle is a Tab stop");
+    let focus = h
+        .shared
+        .focus_within_handlers
+        .borrow()
+        .iter()
+        .find(|(n, _)| *n == handle)
+        .map(|(_, f)| f.clone())
+        .expect("the handle hears its focus");
+    focus(true);
+    h.flush();
+    let key = |k: &str| {
+        h.world.enter(|| runtime_shared::key_input::deliver(&AppKeyEvent::down(k, k)));
+        h.flush();
+    };
+    key("ArrowLeft");
+    assert_eq!(read(), 320.0 + SPLIT_RESIZE_STEP, "the handle moves left: the pane widens");
+    key("Home");
+    assert_eq!(read(), SPLIT_RESIZE_MIN);
+    assert_eq!(ended.borrow().last(), Some(&SPLIT_RESIZE_MIN), "each step is reported");
+
+    // On a phone the panel stacks: no handle, and the keys do nothing.
+    h.world.enter(|| viewport_size().set(ViewportSize::new(PHONE, 800.0)));
+    h.flush();
+    key("ArrowLeft");
+    assert_eq!(read(), SPLIT_RESIZE_MIN);
+}

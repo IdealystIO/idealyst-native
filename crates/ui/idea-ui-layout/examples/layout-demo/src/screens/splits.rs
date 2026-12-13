@@ -6,7 +6,7 @@ use std::rc::Rc;
 use idea_ui::{variant, Button, Field, ListItem, Stack, StackGap, Typography};
 use idea_ui_layout::{
     Action, FieldGrid, InspectorPhone, LabelValue, Page, PageFrame, PageHeader, PageVariant, Section, SplitMode,
-    SplitView,
+    SplitResize, SplitView,
 };
 use runtime_core::{component, rx, signal, stylesheet, ui, AlignItems, Element, FlexDirection, JustifyContent, Signal};
 
@@ -83,7 +83,8 @@ pub(crate) fn SplitNavScreen(#[prop(static)] shell: Shell) -> Element {
 
 /// `Detail`: a record and its companion panel. Beside from `Md`, the
 /// panel pinned while the record scrolls; below it the panel stacks
-/// under the record.
+/// under the record. The panel's rule is a handle: drag it, double-press
+/// it, or Tab to it and use the arrow keys.
 #[component]
 pub(crate) fn SplitDetailScreen(#[prop(static)] shell: Shell) -> Element {
     let frame = PageFrame::new();
@@ -102,6 +103,7 @@ pub(crate) fn SplitDetailScreen(#[prop(static)] shell: Shell) -> Element {
                 SplitView(
                     mode = SplitMode::Detail,
                     frame = Some(frame),
+                    resize = Some(SplitResize::new(signal(320.0))),
                     first = ui! {
                         Stack(gap = StackGap::Lg) {
                             for part in ["What happened", "Where", "Who was involved", "Immediate actions", "Root cause", "Follow-up"], key = part.to_string() {
