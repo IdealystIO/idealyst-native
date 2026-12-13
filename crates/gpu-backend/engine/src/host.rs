@@ -2018,6 +2018,43 @@ impl Host {
         backend.set_text_selection(Some(crate::text_select::TextSelection { node: node.clone(), anchor, caret }));
     }
 
+    /// Tab / Shift+Tab: focus the next (`forward`) or previous Tab stop
+    /// ([`tab_stops`]), wrapping past the ends; with no stop focused,
+    /// forward starts at the first and backward at the last. A text input
+    /// tabbed into has its whole value selected, as a browser and AppKit
+    /// select a field reached by Tab, and the stop is scrolled into view.
+    /// Whether a stop took focus: with none on screen the key goes unused.
+    fn tab_focus(&mut self, forward: bool) -> bool {
+        let stops = tab_stops(&self.backend.borrow());
+        if stops.is_empty() {
+            return false;
+        }
+        let at = self.focused_input().and_then(|f| stops.iter().position(|s| Rc::ptr_eq(s, &f)));
+        let next = match (at, forward) {
+            (None, true) => 0,
+            (None, false) => stops.len() - 1,
+            (Some(i), true) => (i + 1) % stops.len(),
+            (Some(i), false) => (i + stops.len() - 1) % stops.len(),
+        };
+        let node = stops[next].clone();
+        if at != Some(next) {
+            self.set_focused_input(Some(node.clone()));
+            self.sync_keyboard();
+        }
+        // A blur or focus handler may have moved focus elsewhere: that
+        // move stands, and the field it left gets no selection.
+        if !self.focused_input().is_some_and(|f| Rc::ptr_eq(&f, &node)) {
+            return true;
+        }
+        let single_line = matches!(node.borrow().kind, NodeKind::TextInput { .. });
+        if single_line {
+            self.run_edit(&node, crate::text_edit::Command::SelectAll);
+        }
+        reveal_in_scroll_view(&self.backend, &node);
+        crate::scheduler::request_redraw();
+        true
+    }
+
     /// The copy and select-all shortcuts with no field focused: they act
     /// on the read-only text selection, if there is one. Whether the key
     /// was one of them and was used.
@@ -2734,6 +2771,12 @@ impl Host {
             crate::scheduler::request_redraw();
             return true;
         }
+        // Tab / Shift+Tab that neither the field nor the app claimed moves
+        // focus to the next / previous field. A chord with Control, Alt or
+        // Command is a shortcut, not traversal.
+        if event.key == Key::Tab && !(event.modifiers.ctrl || event.modifiers.alt || event.modifiers.meta) {
+            return self.tab_focus(!event.modifiers.shift);
+        }
         // Flash the corresponding on-screen key (if any) so
         // physical-keyboard typing animates the virtual keys
         // too. Resolves the label by walking the active skin's
@@ -3240,6 +3283,96 @@ fn in_flow_children(node: &WgpuNode) -> Vec<WgpuNode> {
     let mut children = visible_children_for_input(node);
     children.retain(|c| portal_origin(c).is_none());
     children
+}
+
+/// The fields Tab moves among, in order. A stop is a `text_input` or
+/// `text_area` that is enabled, takes pointer events and is laid out at a
+/// size (a `display: none` subtree lays out at zero), on a screen that is
+/// shown. The order is the author's tree order, as on web (DOM order), the
+/// iOS backend and GTK; an open overlay's fields come after the tree's,
+/// bottom layer first, where a web portal's content sits at the end of
+/// `<body>`. Pressables are not stops: on the GPU host only text fields
+/// take keyboard focus.
+pub(crate) fn tab_stops(backend: &WgpuBackend) -> Vec<WgpuNode> {
+    fn collect(backend: &WgpuBackend, node: &WgpuNode, inherited: PointerEvents, out: &mut Vec<WgpuNode>) {
+        let pointer_events = effective_pointer_events(node, inherited);
+        let field = matches!(node.borrow().kind, NodeKind::TextInput { .. } | NodeKind::TextArea { .. });
+        if field {
+            let frame = backend.layout.frame_of(node.borrow().layout);
+            if !node.borrow().disabled && pointer_events != PointerEvents::None && frame.width > 0.0 && frame.height > 0.0 {
+                out.push(node.clone());
+            }
+            return;
+        }
+        for child in in_flow_children(node) {
+            collect(backend, &child, pointer_events, out);
+        }
+    }
+    let mut stops = Vec::new();
+    for root in &backend.roots {
+        collect(backend, root, PointerEvents::Auto, &mut stops);
+        for layer in overlay_layers(root).iter().rev() {
+            for child in in_flow_children(layer) {
+                collect(backend, &child, PointerEvents::Auto, &mut stops);
+            }
+        }
+    }
+    stops
+}
+
+/// Scroll `node`'s innermost enclosing scroll view the least distance
+/// that shows the whole of it (its top, when it is taller than the
+/// view), as a browser scrolls a field focused by Tab into view. Moves
+/// through the scroll view's handle, so `on_scroll` hears it.
+fn reveal_in_scroll_view(backend: &Rc<RefCell<WgpuBackend>>, node: &WgpuNode) {
+    let target = {
+        let b = backend.borrow();
+        let Some(root) = b.roots.iter().find(|r| !crate::backend_impl::focus_chain(std::slice::from_ref(r), node).is_empty()) else {
+            return;
+        };
+        let chain = crate::backend_impl::focus_chain(std::slice::from_ref(root), node);
+        let Some(sv_at) = chain.iter().rposition(|n| matches!(n.borrow().kind, NodeKind::ScrollView { .. })) else {
+            return;
+        };
+        let sv = chain[sv_at].clone();
+        // The field's frame relative to the scroll view's content: the
+        // sum of the frames between them, with any nested scroll offset.
+        let (mut x, mut y) = (0.0f32, 0.0f32);
+        for n in &chain[sv_at + 1..] {
+            let f = b.layout.frame_of(n.borrow().layout);
+            x += f.x;
+            y += f.y;
+            if !Rc::ptr_eq(n, node) {
+                if let NodeKind::ScrollView { offset_x, offset_y, .. } = &n.borrow().kind {
+                    x -= *offset_x;
+                    y -= *offset_y;
+                }
+            }
+        }
+        let field = b.layout.frame_of(node.borrow().layout);
+        let view = b.layout.frame_of(sv.borrow().layout);
+        let (offset_x, offset_y) = match &sv.borrow().kind {
+            NodeKind::ScrollView { offset_x, offset_y, .. } => (*offset_x, *offset_y),
+            _ => return,
+        };
+        let reveal = |offset: f32, start: f32, len: f32, span: f32| {
+            if start < offset || len > span {
+                start
+            } else if start + len > offset + span {
+                start + len - span
+            } else {
+                offset
+            }
+        };
+        let to = (reveal(offset_x, x, field.width, view.width), reveal(offset_y, y, field.height, view.height));
+        if to == (offset_x, offset_y) {
+            return;
+        }
+        (sv, to)
+    };
+    let (sv, (x, y)) = target;
+    use runtime_shared::primitives::scroll_view::ScrollViewOps;
+    crate::handles::WGPU_SCROLL_VIEW_OPS.scroll_to(&sv, x, y);
 }
 
 /// Where the overlay pass placed `node`'s content last frame, when `node`

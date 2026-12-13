@@ -1933,6 +1933,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Tab moves focus between fields on the GPU host** (`render-wgpu` minor; #2876). Tab did nothing
+  there. Tab and Shift+Tab now move focus to the next or previous enabled `text_input` / `text_area`
+  in tree order, skipping fields under `pointer_events: none`, with an open overlay's fields after
+  the page's, wrapping past either end. With nothing focused, Tab starts at the first field. A text
+  input reached this way has its value selected, and a field below a scroll view's fold is scrolled
+  into view (`on_scroll` hears it). A field's `on_key_down` returning `PreventDefault` for Tab keeps
+  focus, and Control/Alt/Command+Tab are left to the app.
+
 - **A GPU desktop app can take its own screenshot without getting in the way** (`host-winit`
   minor; #2985). `IDEALYST_SCREENSHOT=<path>` starts a check run: the app runs as usual, but its
   window is hidden and inactive and, on macOS, the app never activates (no Dock icon, no focus or
