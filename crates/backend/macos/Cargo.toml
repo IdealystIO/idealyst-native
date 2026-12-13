@@ -148,6 +148,12 @@ harness = false
 name = "placeholder_color"
 harness = false
 
+# Real-AppKit test of an empty text area measuring its wrapping placeholder
+# (#3035). `harness = false` for the same main-thread reason as above.
+[[test]]
+name = "text_area_placeholder_height"
+harness = false
+
 # Real-AppKit test of a style dropping a prop (`src/imp/animated.rs`,
 # `text_style.rs`, `mod.rs`): property reads, a rendered bitmap, and animations
 # on the same fields left alone. Main-thread only, like `text_align`.

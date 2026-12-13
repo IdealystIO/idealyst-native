@@ -759,6 +759,15 @@ node (`CODEC_VERSION` 15), and under runtime-server dev as
 `Command::UpdateTextInputPlaceholderColor` /
 `UpdateTextAreaPlaceholderColor` (`PROTOCOL_VERSION` 27).
 
+An empty `text_area` is at least as tall as its placeholder wrapped at the
+field's width (`text_area_content_height`), within `min_rows` /
+`max_rows`, so a long placeholder isn't cut off at one line; once there is
+text, only the text's lines count. Android's hint and the GPU engine's
+buffer lay the placeholder out as the field's text, and a browser counts it
+in the `<textarea>`'s `scrollHeight`; iOS and macOS measure their drawn
+placeholder. Linux's overlay placeholder is still one line (#3041), and
+Windows draws no text area placeholder.
+
 **Why controlled?** The rest of the framework's reactive shape
 assumes a single source of truth per piece of state. Uncontrolled
 inputs would create a parallel universe where the input's "real"

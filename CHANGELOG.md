@@ -5711,6 +5711,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **An empty text area is as tall as its placeholder** (`runtime-shared` minor,
+  `backend-ios-mobile` and `backend-macos` patch; #3035). An empty `text_area` measured one line,
+  so a placeholder that wraps (a long hint, a narrow phone, a larger OS text size) was cut off
+  below its first line. While the value is empty the box now takes the placeholder's wrapped
+  height, within `min_rows` / `max_rows`, through the new shared
+  `text_area_content_height`. On macOS the placeholder also wraps now; it was drawn as one line
+  that ran off the right edge. Android, the GPU engine and web already counted the placeholder.
+  Linux is #3041.
+
 - **SDKs work in an Android app on the GPU host** (`host-android-gpu` patch, `backend-android-mobile`
   minor; #3015). Under `--android --gpu` nothing published the activity to `ndk_context`. Only the
   native backend did, when it was created. So the first call into an SDK that reaches the platform

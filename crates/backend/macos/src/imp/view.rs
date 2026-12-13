@@ -2409,28 +2409,17 @@ impl IdealystTextView {
         let _: () = unsafe { msg_send![self, setNeedsDisplay: true] };
     }
 
-    /// Draw the placeholder (when the view is empty) at the text origin, using
-    /// the SAME font + text system as the typed glyphs so the two align exactly.
-    fn draw_placeholder(&self) {
-        let placeholder = self.ivars().placeholder.borrow().clone();
-        let Some(ph) = placeholder else { return };
+    /// The placeholder, when one shows (set, and the view empty), with the
+    /// attributes it draws in: the placeholder ink and the (restyled) input
+    /// font, so it lines up with typed glyphs.
+    fn shown_placeholder(&self) -> Option<(Retained<NSString>, Retained<AnyObject>)> {
+        let ph = self.ivars().placeholder.borrow().clone()?;
         unsafe {
-            // Only when empty.
             let s: *mut NSString = msg_send![self, string];
             let len: usize = if s.is_null() { 0 } else { msg_send![s, length] };
             if len != 0 {
-                return;
+                return None;
             }
-            // Origin = the text container inset + the line-fragment padding —
-            // i.e. exactly where the layout manager places the first glyph.
-            let inset: CGSize = msg_send![self, textContainerInset];
-            let container: *mut AnyObject = msg_send![self, textContainer];
-            let lfp: CGFloat = if container.is_null() {
-                0.0
-            } else {
-                msg_send![container, lineFragmentPadding]
-            };
-            let point = CGPoint { x: inset.width + lfp, y: inset.height };
             // Muted system placeholder color; font = the (restyled) input font,
             // falling back to the system font so the attributes are never nil.
             let color: Retained<NSColor> = match self.ivars().placeholder_color.borrow().clone() {
@@ -2452,18 +2441,86 @@ impl IdealystTextView {
                 Retained::as_ptr(&fg_key) as *mut AnyObject,
                 Retained::as_ptr(&font_key) as *mut AnyObject,
             ];
-            let dict: *mut AnyObject = msg_send![
+            let dict: Option<Retained<AnyObject>> = msg_send_id![
                 objc2::class!(NSDictionary),
                 dictionaryWithObjects: objs.as_ptr(),
                 forKeys: keys.as_ptr(),
                 count: 2usize
             ];
-            if dict.is_null() {
-                return;
-            }
-            let _: () = msg_send![&*ph, drawAtPoint: point, withAttributes: dict];
+            Some((ph, dict?))
         }
     }
+
+    /// The width the text lays out in at view width `view_w`: less the
+    /// container inset and line-fragment padding on each side.
+    fn text_width(&self, view_w: CGFloat) -> CGFloat {
+        unsafe {
+            let inset: CGSize = msg_send![self, textContainerInset];
+            let container: *mut AnyObject = msg_send![self, textContainer];
+            let lfp: CGFloat = if container.is_null() { 0.0 } else { msg_send![container, lineFragmentPadding] };
+            (view_w - 2.0 * (inset.width + lfp)).max(0.0)
+        }
+    }
+
+    /// The placeholder's height wrapped at view width `view_w` (∞: one line),
+    /// or `None` when none shows. The text area's measure takes the larger of
+    /// this and its text's height (`text_area_content_height`), so a
+    /// placeholder that wraps isn't clipped to the one line an empty text view
+    /// measures.
+    pub(crate) fn placeholder_height(&self, view_w: CGFloat) -> Option<CGFloat> {
+        let (ph, attrs) = self.shown_placeholder()?;
+        let width = if view_w.is_finite() && view_w < CGFloat::MAX { self.text_width(view_w) } else { CGFloat::MAX };
+        // `NSStringDrawingUsesLineFragmentOrigin`: lay out as wrapped lines
+        // in the width, the way `draw_placeholder` draws them.
+        let rect: CGRect = unsafe {
+            msg_send![
+                &*ph,
+                boundingRectWithSize: CGSize { width, height: CGFloat::MAX },
+                options: NS_STRING_DRAWING_USES_LINE_FRAGMENT_ORIGIN,
+                attributes: &*attrs,
+                context: std::ptr::null_mut::<AnyObject>()
+            ]
+        };
+        Some(rect.size.height.ceil())
+    }
+
+    /// Draw the placeholder (when the view is empty) where the layout manager
+    /// places the first glyph, wrapped at the text width like typed text.
+    fn draw_placeholder(&self) {
+        let Some((ph, attrs)) = self.shown_placeholder() else { return };
+        unsafe {
+            let inset: CGSize = msg_send![self, textContainerInset];
+            let container: *mut AnyObject = msg_send![self, textContainer];
+            let lfp: CGFloat = if container.is_null() {
+                0.0
+            } else {
+                msg_send![container, lineFragmentPadding]
+            };
+            let bounds: CGRect = msg_send![self, bounds];
+            let rect = CGRect {
+                origin: CGPoint { x: inset.width + lfp, y: inset.height },
+                size: CGSize { width: self.text_width(bounds.size.width), height: CGFloat::MAX },
+            };
+            let _: () = msg_send![
+                &*ph,
+                drawWithRect: rect,
+                options: NS_STRING_DRAWING_USES_LINE_FRAGMENT_ORIGIN,
+                attributes: &*attrs,
+                context: std::ptr::null_mut::<AnyObject>()
+            ];
+        }
+    }
+}
+
+/// `NSStringDrawingUsesLineFragmentOrigin`: lay a string out as wrapped lines
+/// from the rect's origin (without it AppKit draws one baseline-origin line).
+const NS_STRING_DRAWING_USES_LINE_FRAGMENT_ORIGIN: isize = 1;
+
+/// The placeholder height of a `text_area`'s inner [`IdealystTextView`] at view
+/// width `view_w` ([`IdealystTextView::placeholder_height`]); `None` for any
+/// other view or when no placeholder shows.
+pub(crate) fn text_area_placeholder_height(view: &NSView, view_w: CGFloat) -> Option<CGFloat> {
+    as_idealyst_text_view(view)?.placeholder_height(view_w)
 }
 
 /// Re-sync a `text_area`'s placeholder visibility against its current content,

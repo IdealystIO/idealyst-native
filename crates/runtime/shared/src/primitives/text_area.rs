@@ -188,6 +188,23 @@ pub fn byte_to_utf16(s: &str, byte: usize) -> usize {
     s[..byte].encode_utf16().count()
 }
 
+/// The content height an autogrowing text area sizes from: its text's height,
+/// or, while the value is empty, at least its placeholder's height wrapped at
+/// the same width. A placeholder longer than one line then shows whole
+/// instead of being clipped to the one-line box an empty value measures.
+///
+/// `shown_placeholder_h` is the placeholder's wrapped height when one is
+/// showing (the value is empty and a placeholder is set), else `None`. Each
+/// backend measures it with the font and width it draws the placeholder at,
+/// then passes the result to [`resolve_text_area_height`] as `content_h`,
+/// so `min_rows` / `max_rows` bound the placeholder like typed text.
+/// Backends whose widget already lays the placeholder out as the field's text
+/// (Android's `EditText` hint, the GPU engine's text buffer) get this for
+/// free.
+pub fn text_area_content_height(text_h: f32, shown_placeholder_h: Option<f32>) -> f32 {
+    text_h.max(shown_placeholder_h.unwrap_or(0.0))
+}
+
 /// Resolve an autogrowing text area's border-box **height** from its measured
 /// content — the shared cross-backend autosize math. Every backend computes
 /// `content_h` (the glyph-layout height for the current width), `line_h` (the
@@ -226,7 +243,25 @@ pub fn resolve_text_area_height(
 
 #[cfg(test)]
 mod resolve_height_tests {
-    use super::resolve_text_area_height;
+    use super::{resolve_text_area_height, text_area_content_height};
+
+    #[test]
+    fn regression_empty_text_area_sizes_from_a_wrapping_placeholder() {
+        // Empty value (no text height) and a placeholder that wraps to two
+        // 20pt lines: the box holds both lines, not one.
+        let content = text_area_content_height(0.0, Some(40.0));
+        assert_eq!(resolve_text_area_height(content, 20.0, 8.0, None, None), 56.0);
+        // Still bounded by `max_rows`, like typed text.
+        assert_eq!(resolve_text_area_height(content, 20.0, 8.0, None, Some(1)), 36.0);
+    }
+
+    #[test]
+    fn typed_text_sizes_from_the_text_alone() {
+        // Once there is text, no placeholder shows and only the text counts.
+        assert_eq!(text_area_content_height(20.0, None), 20.0);
+        // A shown placeholder never shrinks the box below the text's height.
+        assert_eq!(text_area_content_height(60.0, Some(40.0)), 60.0);
+    }
 
     // line_h = 20, v_pad = 8 → padding contributes 16; one line + pad = 36.
 

@@ -1847,13 +1847,18 @@ fn measure_text_view_height(
         } else {
             msg_send![layout_manager, defaultLineHeightForFont: font]
         };
-        use runtime_shared::primitives::text_area::resolve_text_area_height;
-        let uncapped =
-            resolve_text_area_height(used.size.height as f32, line_h as f32, inset.height as f32, None, None);
+        use runtime_shared::primitives::text_area::{resolve_text_area_height, text_area_content_height};
+        // An empty view measures one line; a placeholder that wraps needs its
+        // own lines.
+        let content_h = text_area_content_height(
+            used.size.height as f32,
+            view::text_area_placeholder_height(view, frame_w).map(|h| h as f32),
+        );
+        let uncapped = resolve_text_area_height(content_h, line_h as f32, inset.height as f32, None, None);
         // Taffy gets the CAPPED height (floor `min_rows`, cap `max_rows`). The
         // SCROLL VIEW (the clip) is sized to this.
         let capped = resolve_text_area_height(
-            used.size.height as f32,
+            content_h,
             line_h as f32,
             inset.height as f32,
             min_rows,

@@ -1145,6 +1145,40 @@ impl IdealystTextView {
     }
 }
 
+/// The height of a text area's placeholder wrapped at `avail_w` (the
+/// view's width; ∞ for unbounded), as `layout_placeholder` lays it out:
+/// the view's font, at the width inside the container inset and
+/// line-fragment padding. `None` when no placeholder shows (none set, or
+/// the view has text). The text area's measure takes the larger of this and
+/// its text's height (`text_area_content_height`), so a placeholder that
+/// wraps isn't clipped to the one line an empty text view measures.
+pub(crate) fn text_view_placeholder_height(view: &UITextView, avail_w: f32) -> Option<f32> {
+    let tv = as_idealyst_text_view(view)?;
+    let label = tv.ivars().placeholder.borrow().clone()?;
+    unsafe {
+        let has_text: bool = msg_send![view, hasText];
+        if has_text {
+            return None;
+        }
+        // The label takes the view's font in `layoutSubviews`, which hasn't
+        // run yet when a style just set it; measure with the view's own.
+        let font: *mut NSObject = msg_send![view, font];
+        if !font.is_null() {
+            let _: () = msg_send![&label, setFont: font];
+        }
+        let inset: TextInsets = msg_send![view, textContainerInset];
+        let container: *mut NSObject = msg_send![view, textContainer];
+        let pad: CGFloat = if container.is_null() { 0.0 } else { msg_send![container, lineFragmentPadding] };
+        let width = if avail_w.is_finite() {
+            (avail_w as CGFloat - inset.left - inset.right - 2.0 * pad).max(0.0)
+        } else {
+            CGFloat::MAX
+        };
+        let fit: CGSize = msg_send![&label, sizeThatFits: CGSize { width, height: CGFloat::MAX }];
+        Some(fit.height as f32)
+    }
+}
+
 /// Set a text area's placeholder text (`None` removes it).
 pub(crate) fn set_text_view_placeholder(view: &UITextView, text: Option<&str>) {
     let Some(tv) = as_idealyst_text_view(view) else { return };

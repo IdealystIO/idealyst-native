@@ -2441,7 +2441,12 @@ impl IosBackend {
                     let inset: crate::imp::callbacks::UIEdgeInsets =
                         unsafe { msg_send![&view_for_measure, textContainerInset] };
                     let v_pad = ((inset.top + inset.bottom) / 2.0) as f32;
-                    let content_h = (fitted.height as f32) - v_pad * 2.0;
+                    // An empty view measures one line; a placeholder that
+                    // wraps needs its own lines (`text_area_content_height`).
+                    let content_h = runtime_shared::primitives::text_area::text_area_content_height(
+                        (fitted.height as f32) - v_pad * 2.0,
+                        text_inset::text_view_placeholder_height(&view_for_measure, avail_w),
+                    );
                     let line_h: f64 = unsafe {
                         let font: *mut objc2::runtime::AnyObject =
                             msg_send![&view_for_measure, font];
