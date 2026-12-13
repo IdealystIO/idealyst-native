@@ -7,9 +7,25 @@
 //!
 //! Variant crates (`variant-phone`, `-tablet`, `-tv`) call [`run`] /
 //! [`run_with`] with a [`DeviceProfile`].
+//!
+//! # Check runs
+//!
+//! For checking a build without the window getting in the user's way:
+//!
+//! ```text
+//! IDEALYST_SCREENSHOT=out/shot.png IDEALYST_SCREENSHOT_DELAY_MS=2000 ./my-app
+//! ```
+//!
+//! The app runs as usual (timers, async work, image loads, layout
+//! callbacks), but its window is never shown and, on macOS, the app never
+//! activates, so it takes no focus or keystrokes. After the delay
+//! (3000 ms by default) the host draws the tree offscreen at the window's
+//! size, writes the PNG and exits: status 0 when written, 1 when not, 2
+//! for a malformed delay.
 
 mod app;
 mod async_executor;
+mod check_run;
 mod clipboard;
 mod gpu;
 mod pacing;

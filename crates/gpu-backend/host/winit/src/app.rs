@@ -340,6 +340,11 @@ pub(crate) enum AppEvent {
     /// The worker requesting the adapter and device finished; its result
     /// is in `App::gpu_ready`. See [`crate::gpu::GpuRequest`].
     GpuReady,
+    /// A check run's frame request: its window is hidden and gets no
+    /// redraws, so the frame is run from here ([`crate::check_run`]).
+    CheckFrame,
+    /// A check run's delay is up: take its screenshot and exit.
+    CheckShot,
 }
 
 /// Run `f` on the main thread once the window is up and the app is
@@ -483,9 +488,16 @@ where
         std::mem::forget(app);
     });
 
-    let event_loop: EventLoop<AppEvent> = EventLoop::with_user_event()
-        .build()
-        .map_err(|e| RunError::EventLoop(e.to_string()))?;
+    let check = crate::check_run::CheckRun::from_env();
+    let mut builder = EventLoop::<AppEvent>::with_user_event();
+    // A check run never activates the app: no Dock icon or menu bar, and
+    // the user's focus stays where it is.
+    #[cfg(target_os = "macos")]
+    if check.is_some() {
+        use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
+        builder.with_activation_policy(ActivationPolicy::Prohibited).with_activate_ignoring_other_apps(false);
+    }
+    let event_loop: EventLoop<AppEvent> = builder.build().map_err(|e| RunError::EventLoop(e.to_string()))?;
     // Install the core's redraw hook to point at our event loop.
     // Any `render_wgpu::request_redraw()` call from inside
     // `apply_style`, the animator, etc. now wakes us up.
@@ -510,6 +522,7 @@ where
 
     let mut app = App::new(profile, skin, mount);
     app.proxy = Some(proxy);
+    app.check = check;
     event_loop
         .run_app(&mut app)
         .map_err(|e| RunError::EventLoop(e.to_string()))
@@ -659,6 +672,8 @@ struct App {
     /// back while the window is behind another app's (see
     /// [`crate::pacing`]).
     pacer: FramePacer,
+    /// Set for a check run (`IDEALYST_SCREENSHOT`, [`crate::check_run`]).
+    check: Option<crate::check_run::CheckRun>,
 }
 
 impl App {
@@ -698,6 +713,7 @@ impl App {
             #[cfg(feature = "a11y")]
             a11y_bridge: None,
             pacer: FramePacer::default(),
+            check: None,
         }
     }
 
@@ -741,6 +757,7 @@ impl App {
             #[cfg(feature = "a11y")]
             a11y_bridge: None,
             pacer: FramePacer::default(),
+            check: None,
         }
     }
 
@@ -814,7 +831,7 @@ impl App {
                 self.renderer = Some(Renderer::new(&gpu.device, &gpu.queue, gpu.config.format));
                 self.gpu = Some(gpu);
                 self.refresh_viewport();
-                window.request_redraw();
+                self.ask_redraw();
                 #[cfg(feature = "robot")]
                 self.answer_screenshots();
             }
@@ -918,11 +935,55 @@ impl App {
     fn want_frame(&mut self) -> Ask {
         let ask = self.pacer.ask(std::time::Instant::now());
         if ask == Ask::Now {
-            if let Some(window) = self.window.as_ref() {
-                window.request_redraw();
-            }
+            self.ask_redraw();
         }
         ask
+    }
+
+    /// Ask for a frame: the window's redraw, or in a check run (hidden
+    /// window, no redraws) a [`AppEvent::CheckFrame`].
+    fn ask_redraw(&self) {
+        if self.check.is_some() {
+            if let Some(proxy) = self.proxy.as_ref() {
+                let _ = proxy.send_event(AppEvent::CheckFrame);
+            }
+        } else if let Some(window) = self.window.as_ref() {
+            window.request_redraw();
+        }
+    }
+
+    /// A check run's delay is up: draw the tree offscreen at the window's
+    /// size, write the PNG and exit (0 written, 1 not). Before the device
+    /// has arrived it asks again shortly.
+    fn take_check_shot(&mut self) {
+        let Some(check) = self.check.clone() else { return };
+        let (Some(gpu), Some(renderer)) = (self.gpu.as_ref(), self.renderer.as_mut()) else {
+            if let Some(proxy) = self.proxy.clone() {
+                post_after(proxy, std::time::Duration::from_millis(100), AppEvent::CheckShot);
+            }
+            return;
+        };
+        let size = (gpu.config.width, gpu.config.height);
+        let rgba = render_wgpu::capture::render_rgba(
+            renderer,
+            &self.host,
+            &gpu.device,
+            &gpu.queue,
+            gpu.config.format,
+            self.viewport.logical,
+            size,
+        );
+        let saved = render_wgpu::capture::encode_png(rgba, size.0, size.1).and_then(|png| check.save(&png));
+        match saved {
+            Ok(()) => {
+                eprintln!("[host-winit] screenshot {}x{} written to {}", size.0, size.1, check.path.display());
+                std::process::exit(0);
+            }
+            Err(e) => {
+                eprintln!("[host-winit] screenshot failed: {e}");
+                std::process::exit(1);
+            }
+        }
     }
 
     /// Show the cursor the host worked out for what the mouse is over
@@ -949,9 +1010,7 @@ impl App {
         crate::scheduler::set_raf_period(self.pacer.raf_period());
         let draw = self.pacer.take_owed(std::time::Instant::now());
         if draw {
-            if let Some(window) = self.window.as_ref() {
-                window.request_redraw();
-            }
+            self.ask_redraw();
         }
         draw
     }
@@ -1054,6 +1113,16 @@ impl App {
     }
 
     fn render_frame(&mut self) -> FrameOutcome {
+        // A check run's hidden window has no surface to show: run the
+        // frame's layout (its virtualizers, `on_layout` callbacks) and
+        // animation tick, and let the screenshot draw it.
+        if self.check.is_some() {
+            render_wgpu::lay_out(self.host.backend(), [self.viewport.logical.0, self.viewport.logical.1]);
+            if self.host.tick() {
+                render_wgpu::request_redraw();
+            }
+            return FrameOutcome::Ok;
+        }
         let Some(gpu) = self.gpu.as_mut() else { return FrameOutcome::Ok };
         let Some(renderer) = self.renderer.as_mut() else { return FrameOutcome::Ok };
 
@@ -1211,14 +1280,14 @@ fn wheel_delta(delta: MouseScrollDelta, logical_per_phys: (f32, f32)) -> (f32, f
     }
 }
 
-/// A winit trackpad pinch / rotation → the render side's gesture, in
-/// the framework's `WheelEvent` units, converted exactly as the native
-/// AppKit backend converts `magnify:` / `rotateWithEvent:` (winit hands
-/// over the same `NSEvent` values): `magnification` is the fraction to
-/// add, so `scale = 1 + delta`; `rotation` is degrees,
-/// counter-clockwise positive, and the framework's is radians,
-/// clockwise positive. `None` for any other event, and for a non-finite
-/// delta (winit documents that a pinch's may be NaN).
+/// Post `event` to the loop after `delay`, from a short-lived thread.
+fn post_after(proxy: EventLoopProxy<AppEvent>, delay: std::time::Duration, event: AppEvent) {
+    std::thread::spawn(move || {
+        std::thread::sleep(delay);
+        let _ = proxy.send_event(event);
+    });
+}
+
 /// The scheme to report for the window's OS appearance `theme`, when the
 /// profile follows the system (`ColorScheme::Auto`). A profile that pins
 /// `Light` or `Dark` (a simulator skin, an app's own choice) keeps it
@@ -1235,6 +1304,14 @@ fn followed_scheme(profile: runtime_shared::ColorScheme, theme: Option<winit::wi
     })
 }
 
+/// A winit trackpad pinch / rotation → the render side's gesture, in
+/// the framework's `WheelEvent` units, converted exactly as the native
+/// AppKit backend converts `magnify:` / `rotateWithEvent:` (winit hands
+/// over the same `NSEvent` values): `magnification` is the fraction to
+/// add, so `scale = 1 + delta`; `rotation` is degrees,
+/// counter-clockwise positive, and the framework's is radians,
+/// clockwise positive. `None` for any other event, and for a non-finite
+/// delta (winit documents that a pinch's may be NaN).
 fn trackpad_gesture(event: &WindowEvent, position: (f32, f32)) -> Option<GestureEvent> {
     let kind = match *event {
         WindowEvent::PinchGesture { delta, .. } if delta.is_finite() => {
@@ -1387,6 +1464,9 @@ impl ApplicationHandler<AppEvent> for App {
         if let Some((x, y)) = self.profile.position {
             attrs = attrs.with_position(LogicalPosition::new(x as f64, y as f64));
         }
+        if self.check.is_some() {
+            attrs = attrs.with_visible(false).with_active(false);
+        }
         let window = match event_loop.create_window(attrs) {
             Ok(w) => Arc::new(w),
             Err(e) => {
@@ -1530,6 +1610,9 @@ impl ApplicationHandler<AppEvent> for App {
         if let Some(mount) = self.mount.take() {
             mount(&mut self.host);
         }
+        if let (Some(check), Some(proxy)) = (self.check.as_ref(), self.proxy.clone()) {
+            post_after(proxy, check.delay, AppEvent::CheckShot);
+        }
         // The live `screenshot` verb: queue the reply and wake the loop,
         // which draws a fresh frame offscreen and answers.
         #[cfg(feature = "robot")]
@@ -1614,6 +1697,8 @@ impl ApplicationHandler<AppEvent> for App {
             // this must stay inside the winit event handler.
             AppEvent::SchedTick => self.sched_tick(),
             AppEvent::RafPulse => self.raf_pulse(),
+            AppEvent::CheckFrame => self.redraw(),
+            AppEvent::CheckShot => self.take_check_shot(),
         }
     }
 
@@ -1627,9 +1712,7 @@ impl ApplicationHandler<AppEvent> for App {
 
     fn new_events(&mut self, _event_loop: &ActiveEventLoop, _cause: winit::event::StartCause) {
         if self.pacer.due(std::time::Instant::now()) {
-            if let Some(window) = self.window.as_ref() {
-                window.request_redraw();
-            }
+            self.ask_redraw();
         }
     }
 
@@ -1844,6 +1927,9 @@ impl ApplicationHandler<AppEvent> for App {
                 let ke = winit_key(&event, self.modifiers);
                 self.host.key(&ke);
             }
+            // A check run's window is hidden and never key on purpose: the
+            // app runs as if it were on screen and focused.
+            WindowEvent::Focused(_) | WindowEvent::Occluded(_) if self.check.is_some() => {}
             WindowEvent::Focused(true) => {
                 self.pacer.set_focused(true);
                 let _ = self.window_state_changed();
@@ -2222,5 +2308,36 @@ mod frame_request_tests {
         app.pacer.drew(std::time::Instant::now());
         app.frame_done(FrameOutcome::Ok);
         assert!(!app.window_state_changed());
+    }
+
+    /// A check run's window is hidden and has no surface to draw to, yet
+    /// its frames still run the layout: an `on_layout` subscriber hears
+    /// the viewport's size with no GPU and no window (#2985). Without the
+    /// check-run branch the frame returns at the missing device, nothing
+    /// is laid out, and a virtualized list or layout-sized screen is
+    /// blank in the screenshot.
+    #[test]
+    fn check_run_frame_lays_out_without_a_surface() {
+        use runtime_vocabulary::glue::{view, IntoElement, Ref, ViewHandle};
+        let seen: Rc<std::cell::RefCell<Vec<(f32, f32)>>> = Rc::default();
+        let r: Ref<ViewHandle> = Ref::new();
+        let mut app = app();
+        app.check = Some(crate::check_run::CheckRun {
+            path: "unused.png".into(),
+            delay: crate::check_run::DEFAULT_DELAY,
+        });
+        let backend = app.host.backend().clone();
+        let built = render_wgpu::newcore::start(backend, |_| {}, move || view(vec![]).bind(r).into_element());
+        crate::scheduler::drain_due();
+        let _sub = {
+            let seen = seen.clone();
+            r.with(|h| h.on_layout(move |w, h| seen.borrow_mut().push((w, h))))
+        }
+        .expect("the ref is filled at mount");
+        assert!(app.gpu.is_none(), "no device, as in a test");
+        assert!(matches!(app.render_frame(), FrameOutcome::Ok));
+        crate::scheduler::drain_due();
+        assert_eq!(seen.borrow().last().map(|s| s.0), Some(320.0), "laid out at the profile's width");
+        drop(built);
     }
 }

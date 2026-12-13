@@ -120,6 +120,25 @@ Open:
 - **Not yet run:** a physical iPhone or Android device, Android below
   API 30 (where the window resizes for the IME instead).
 
+## Checking a desktop GPU build: screenshot runs
+
+An agent or script checking a `host-winit` app (`host_winit::run` /
+`run_with`, the variants) can take its screenshot without the window
+getting in the user's way:
+
+```text
+IDEALYST_SCREENSHOT=out/shot.png IDEALYST_SCREENSHOT_DELAY_MS=2000 ./my-app
+```
+
+The app runs as it always does (timers, async work, image loads,
+`on_layout`), but its window is created hidden and inactive and, on
+macOS, the app never activates: no Dock icon, no menu bar, and the
+user's focus and keystrokes stay where they are. After the delay (3000
+ms by default) the host draws the tree offscreen at the window's size,
+writes the PNG and exits: status 0 when written, 1 when it could not
+be, 2 for a delay that is not whole milliseconds. It needs no Robot
+setup.
+
 ## Why three layers instead of one crate
 
 The wgpu Backend is the most complex Backend by far — it

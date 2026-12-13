@@ -1933,6 +1933,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **A GPU desktop app can take its own screenshot without getting in the way** (`host-winit`
+  minor; #2985). `IDEALYST_SCREENSHOT=<path>` starts a check run: the app runs as usual, but its
+  window is hidden and inactive and, on macOS, the app never activates (no Dock icon, no focus or
+  keystrokes taken). After `IDEALYST_SCREENSHOT_DELAY_MS` (3000 by default) the host draws the
+  tree offscreen at the window's size, writes the PNG and exits (0 written, 1 not, 2 for a
+  malformed delay). Checks no longer need `screencapture` over a window popped in front.
+
 - **A Robot test can drop files on a `FileDropZone`** (`file-picker`, `runtime-vocabulary`,
   `robot-test` minor; #2891). `file_picker.drop {test_id | element_id, files, phase?}` drags files
   onto the view, or onto its nearest ancestor with an `on_file_drop` handler, as an OS drag over its
