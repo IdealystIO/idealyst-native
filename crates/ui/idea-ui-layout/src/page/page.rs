@@ -21,7 +21,7 @@ use crate::LayoutTheme;
 /// | `Content` | the page | its content's | all round |
 /// | `Table` | the table inside | what the header leaves | sides only |
 /// | `Blank` | whatever the body brings | what the header leaves | none |
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, IdealystSchema)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, IdealystSchema, runtime_core::PropControl)]
 pub enum PageVariant {
     /// Rule `page-content`. The body scrolls as one column under the
     /// header, in the page gutter. What a screen is unless it is one of

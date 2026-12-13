@@ -68,6 +68,18 @@ fn actions_and_crumbs_are_lists_of_records() {
     );
 }
 
+/// A page's variant is a choice: a design model picks the content, table or
+/// blank page as data. Without a control the field kept its default, so a
+/// model could only ever build a `Content` page.
+#[test]
+fn regression_a_pages_variant_is_a_choice() {
+    use idea_ui_layout::{PageProps, PageVariant};
+    assert_eq!(PageVariant::control(), Control::Choice(vec!["Content".into(), "Table".into(), "Blank".into()]));
+    let preview = Preview::of::<PageProps>();
+    let variant = preview.fields.iter().find(|f| f.name == "variant").expect("Page's variant has a control");
+    assert_eq!(variant.default, ControlValue::Choice("Content".into()));
+}
+
 // ---------------------------------------------------------------------------
 // Overlays
 // ---------------------------------------------------------------------------
