@@ -133,6 +133,7 @@ pub struct ResolvedCatalog {
     icon_sets: Vec<&'static crate::IconSetEntry>,
     values: Vec<&'static crate::ValueEntry>,
     previews: Vec<&'static crate::PreviewEntry>,
+    controls: Vec<crate::parts::ControlsDoc>,
 }
 
 impl ResolvedCatalog {
@@ -156,6 +157,7 @@ impl ResolvedCatalog {
         cat.icon_sets = crate::icon_sets().collect();
         cat.values = crate::values().collect();
         cat.previews = crate::previews().collect();
+        cat.controls = crate::parts::ControlsDoc::registered();
         cat
     }
 
@@ -208,6 +210,7 @@ impl ResolvedCatalog {
         cat.icon_sets = slice_vec::<IconSetEntry>(&value);
         cat.values = slice_vec::<ValueEntry>(&value);
         cat.previews = previews_from_json(&value);
+        cat.controls = crate::parts::ControlsDoc::from_json(&value);
         Ok(cat)
     }
 
@@ -221,6 +224,17 @@ impl ResolvedCatalog {
     /// `previews` build); `None` otherwise.
     pub fn recipe_preview(&self, recipe: &crate::RecipeEntry) -> Option<&'static str> {
         self.preview_of(crate::PreviewKind::Recipe, recipe.module_path, recipe.name)
+    }
+
+    /// `entry`'s preview controls as data (a JSON array of
+    /// `{name, type, control, initial, default, children}`, see
+    /// [`crate::PreviewControlsEntry`]), in a catalog from a `previews`
+    /// build; `None` otherwise.
+    pub fn component_controls(&self, entry: &ComponentEntry) -> Option<&serde_json::Value> {
+        self.controls
+            .iter()
+            .find(|c| c.module_path == entry.module_path && c.name == entry.name)
+            .map(|c| &c.fields)
     }
 
     fn preview_of(&self, kind: crate::PreviewKind, module_path: &str, name: &str) -> Option<&'static str> {

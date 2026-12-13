@@ -305,6 +305,31 @@ fn catalog_registers_the_exported_preview_symbol() {
     assert_ne!(Some(badge), symbol_of("Panel"));
 }
 
+/// A component's controls are in the catalog as data: one object per
+/// controlled prop, its control, its starting value (the example applied)
+/// and its default, in the preview layer's JSON shape, and they read back
+/// as the same `Control` and `ControlValue`.
+#[test]
+fn catalog_records_each_components_controls_as_data() {
+    let entry = runtime_core::__mcp::preview_controls()
+        .find(|e| e.name == "Badge" && e.module_path == module_path!())
+        .expect("Badge's controls are registered");
+    let fields: serde_json::Value = serde_json::from_str(&(entry.controls)()).expect("JSON");
+    let field = |name: &str| fields.as_array().unwrap().iter().find(|f| f["name"] == name).unwrap().clone();
+    let label = field("label");
+    assert_eq!(label["control"], serde_json::json!({"kind": "text"}));
+    assert_eq!(label["initial"], serde_json::json!({"kind": "text", "of": "New"}), "the example applied");
+    assert_eq!(label["default"], serde_json::json!({"kind": "text", "of": ""}));
+    assert_eq!(label["children"], false);
+    let count = field("count");
+    assert_eq!(count["default"], serde_json::json!({"kind": "number", "of": 3.0}));
+    let size = field("size");
+    let control: Control = serde_json::from_value(size["control"].clone()).expect("a Control");
+    assert_eq!(control, Control::Choice(vec!["sm".into(), "md".into(), "lg".into()]));
+    let value: ControlValue = serde_json::from_value(size["default"].clone()).expect("a ControlValue");
+    assert_eq!(value, ControlValue::Choice("md".into()));
+}
+
 /// Regression: the props probe's `BuildElement` fallback once sat at the
 /// same autoderef step as the `PreviewProps` impl and won, so every
 /// component — idea-ui's Button included — previewed with no controls.

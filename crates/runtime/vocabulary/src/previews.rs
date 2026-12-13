@@ -36,6 +36,10 @@
 //!   component into the wasm bundle: inventory registrations are pruned
 //!   there, and a path to a component in a private module can't be named
 //!   from outside its crate, but an exported symbol can always be linked.
+//! - Beside it, `#[component]` registers the component's controls as data
+//!   (a `PreviewControlsEntry`, written as its `"controls"` key): each
+//!   controlled field's [`Control`], starting value and default as JSON
+//!   ([`controls_json`]), what a design model checks prop values against.
 //!
 //! Controls are plain data on purpose: the trait depends on no UI library,
 //! and the docs app decides how a `Text` or a `Choice` is drawn.
@@ -54,7 +58,11 @@ use crate::glue::{BuildElement, Reactive};
 // =============================================================================
 
 /// How a prop is edited.
-#[derive(Clone, Debug, PartialEq)]
+///
+/// Serialized (for the catalog's `"controls"`, [`controls_json`]) as
+/// `{"kind": "<variant>", "of": <payload>}` in snake case.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", content = "of", rename_all = "snake_case")]
 pub enum Control {
     /// A single-line text field. Value: [`ControlValue::Text`].
     Text,
@@ -87,8 +95,9 @@ pub enum Control {
 }
 
 /// The value a [`Control`] holds. Each variant pairs with the `Control`
-/// variant of the same name.
-#[derive(Clone, Debug, PartialEq)]
+/// variant of the same name. Serialized as [`Control`] is.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", content = "of", rename_all = "snake_case")]
 pub enum ControlValue {
     Text(String),
     Bool(bool),
@@ -771,6 +780,34 @@ pub trait PreviewProps: BuildElement + 'static {
     fn preview_examples() -> &'static [PreviewExample] {
         &[]
     }
+}
+
+/// `preview`'s controls as the catalog records them: a JSON array with one
+/// object per field, `{name, type, control, initial, default, children}`.
+/// Builds the preview in a world of its own, since reading the initial
+/// values mints the signals a signal-typed default holds.
+///
+/// What `#[component]` registers as its `PreviewControlsEntry` in a
+/// `previews` build, so a design model validates prop values against a
+/// component's own types without linking it.
+pub fn controls_json(preview: fn() -> Preview) -> String {
+    let fields = crate::glue::__with_fresh_world(|| {
+        preview()
+            .fields
+            .iter()
+            .map(|f| {
+                serde_json::json!({
+                    "name": f.name,
+                    "type": f.type_name,
+                    "control": f.control,
+                    "initial": f.initial,
+                    "default": f.default,
+                    "children": f.children,
+                })
+            })
+            .collect::<Vec<_>>()
+    });
+    serde_json::Value::Array(fields).to_string()
 }
 
 /// A control as the docs app sees it: no props type attached.

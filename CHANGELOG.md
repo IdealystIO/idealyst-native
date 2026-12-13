@@ -1957,6 +1957,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **The catalog records each component's preview controls as data** (`mcp-catalog` minor,
+  `runtime-vocabulary` minor, `runtime-macros-expand` minor, `runtime-core` patch; #2785, phase 0
+  item 1 of `docs/proposals/design-mcp.md`). In a `previews` build (`idealyst docs`' extractor)
+  `#[component]` registers a `PreviewControlsEntry` beside its `PreviewEntry`, and the catalog
+  document writes it as the component's `"controls"` key: one `{name, type, control, initial,
+  default, children}` per controlled prop. `Control` and `ControlValue` serialize as
+  `{"kind": …, "of": …}` (`previews::controls_json`), and `ResolvedCatalog::component_controls`
+  reads them back. A build without previews writes no `"controls"` key, as before. Checks:
+  runtime-core's `catalog_records_each_components_controls_as_data`, mcp-catalog's
+  `controls_are_written_on_their_component_and_read_back`.
+
 - **Phone GPU apps follow the OS text size** (`render-wgpu` minor, `host-ios-gpu` minor,
   `host-android-gpu` minor; #2835). Under `--ios --gpu` and `--android --gpu`, text ignored Dynamic
   Type and Android's font scale. The shells now read the setting at boot through the same reader as

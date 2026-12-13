@@ -51,6 +51,48 @@ pub struct CatalogParts {
     /// document: each is written as its component's or recipe's
     /// `"preview"` key, and read back from there.
     pub previews: Vec<&'static PreviewEntry>,
+    /// Components' preview controls (a `previews` build only), written as
+    /// each component's `"controls"` key and read back from there.
+    pub controls: Vec<ControlsDoc>,
+}
+
+/// One component's preview controls ([`crate::PreviewControlsEntry`]), as
+/// the JSON array the document carries.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ControlsDoc {
+    pub module_path: String,
+    pub name: String,
+    pub fields: Value,
+}
+
+impl ControlsDoc {
+    /// Every registered component's controls, each read off its props type.
+    /// A registration whose text isn't JSON is left out.
+    pub fn registered() -> Vec<ControlsDoc> {
+        crate::preview_controls()
+            .filter_map(|e| {
+                let fields = serde_json::from_str((e.controls)().as_str()).ok()?;
+                Some(ControlsDoc { module_path: e.module_path.to_string(), name: e.name.to_string(), fields })
+            })
+            .collect()
+    }
+
+    /// The controls carried by a catalog document's components.
+    pub fn from_json(value: &Value) -> Vec<ControlsDoc> {
+        value["components"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|c| {
+                let fields = c.get("controls")?.clone();
+                Some(ControlsDoc {
+                    module_path: c["module_path"].as_str().unwrap_or("").to_string(),
+                    name: c["name"].as_str()?.to_string(),
+                    fields,
+                })
+            })
+            .collect()
+    }
 }
 
 impl CatalogParts {
@@ -76,6 +118,7 @@ impl CatalogParts {
             sdks: SdkEntry::registered(),
             icon_sets: IconSetEntry::registered(),
             previews: crate::previews().collect(),
+            controls: ControlsDoc::registered(),
         }
     }
 
@@ -137,6 +180,7 @@ impl CatalogParts {
         let previews = previews_from_json(value);
         Ok(Self {
             previews,
+            controls: ControlsDoc::from_json(value),
             components,
             props_schemas,
             primitives: read(value),
@@ -180,6 +224,7 @@ impl CatalogParts {
             sdks,
             icon_sets,
             previews,
+            controls,
         } = other;
         self.components.extend(components);
         self.props_schemas.extend(props_schemas);
@@ -199,6 +244,7 @@ impl CatalogParts {
         self.sdks.extend(sdks);
         self.icon_sets.extend(icon_sets);
         self.previews.extend(previews);
+        self.controls.extend(controls);
     }
 
     /// [`extend`](Self::extend), but `other` wins: an entry of `self`
@@ -227,6 +273,7 @@ impl CatalogParts {
         drop_same(&mut self.recipes, &other.recipes, |e| (e.module_path, e.name));
         drop_same(&mut self.scopes, &other.scopes, |e| e.slug);
         drop_same(&mut self.previews, &other.previews, |e| (e.kind, e.module_path, e.name));
+        self.controls.retain(|c| !other.controls.iter().any(|o| o.module_path == c.module_path && o.name == c.name));
         self.extend(other);
     }
 
@@ -249,6 +296,11 @@ impl CatalogParts {
                     )
                 });
                 self.join_preview(&mut out, PreviewKind::Component, c.module_path, c.name);
+                if let Some(controls) =
+                    self.controls.iter().find(|d| d.module_path == c.module_path && d.name == c.name)
+                {
+                    out["controls"] = controls.fields.clone();
+                }
                 out
             })
             .collect();
@@ -411,6 +463,38 @@ mod tests {
         assert_eq!(cat.component_preview(separator), None);
         let recipe = cat.recipes_for("Badge")[0];
         assert_eq!(cat.recipe_preview(recipe), Some(RECIPE_PREVIEW.symbol));
+    }
+
+    /// A `previews` build's controls ride on their component as
+    /// `"controls"`, read back unchanged, resolved by component, and a
+    /// second source's copy replaces the first.
+    #[test]
+    fn controls_are_written_on_their_component_and_read_back() {
+        let fields = serde_json::json!([{
+            "name": "label", "type": "Reactive<String>", "control": {"kind": "text"},
+            "initial": {"kind": "text", "of": "New"}, "default": {"kind": "text", "of": ""}, "children": false
+        }]);
+        let doc_for = |fields: &Value| ControlsDoc { module_path: "app::badge".into(), name: "Badge".into(), fields: fields.clone() };
+        let parts = CatalogParts {
+            components: vec![&BADGE, &SEPARATOR],
+            controls: vec![doc_for(&fields)],
+            ..Default::default()
+        };
+        let doc = parts.to_json();
+        let component = |name: &str| doc["components"].as_array().unwrap().iter().find(|c| c["name"] == name).unwrap().clone();
+        assert_eq!(component("Badge")["controls"], fields);
+        assert!(component("Separator").get("controls").is_none(), "no controls, no key");
+        assert_eq!(CatalogParts::from_json(&doc).unwrap().to_json(), doc);
+
+        let cat = crate::ResolvedCatalog::build_from_json(&doc.to_string()).unwrap();
+        let badge = cat.entries().iter().find(|e| e.name == "Badge").unwrap();
+        assert_eq!(cat.component_controls(badge), Some(&fields));
+        let separator = cat.entries().iter().find(|e| e.name == "Separator").unwrap();
+        assert_eq!(cat.component_controls(separator), None);
+
+        let mut older = CatalogParts { controls: vec![doc_for(&serde_json::json!([]))], ..Default::default() };
+        older.extend_replacing(CatalogParts { controls: vec![doc_for(&fields)], ..Default::default() });
+        assert_eq!(older.controls, vec![doc_for(&fields)], "the newer source's controls, once");
     }
 
     /// A document from a build without previews is byte-for-byte what it

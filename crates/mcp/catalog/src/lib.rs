@@ -24,7 +24,7 @@ pub mod slice;
 pub use slice::{CatalogSlice, LeakFromJson};
 
 mod parts;
-pub use parts::CatalogParts;
+pub use parts::{CatalogParts, ControlsDoc};
 
 mod primitives;
 mod utilities;
@@ -191,6 +191,28 @@ pub struct PreviewEntry {
     pub symbol: &'static str,
 }
 
+/// A component's preview controls as data, registered by `#[component]`
+/// beside its [`PreviewEntry`] in a `previews` build: one object per
+/// controlled prop, `{name, type, control, initial, default, children}`
+/// (the `runtime_core::previews::FieldSpec` fields, the control and its
+/// values in the preview layer's own JSON shape). Written as the
+/// component's `"controls"` key ([`CatalogParts::to_json`]) and read with
+/// [`ResolvedCatalog::component_controls`]: what a design model validates
+/// prop values against without linking the component.
+///
+/// A registration of its own for the reason [`PreviewEntry`] is. The
+/// controls are JSON text from a function rather than data, because they
+/// are read off the props type at run time, in a reactive scope.
+#[derive(Debug)]
+pub struct PreviewControlsEntry {
+    /// `module_path!()` of the component.
+    pub module_path: &'static str,
+    /// The component's name, as its entry records it.
+    pub name: &'static str,
+    /// The controls, as a JSON array.
+    pub controls: fn() -> String,
+}
+
 /// A `#[component]` the author tagged `external` — i.e. it should be
 /// emitted as a framework-agnostic Web Component by `idealyst export`.
 ///
@@ -233,6 +255,7 @@ inventory::collect!(TypeEntry);
 inventory::collect!(ValueEntry);
 inventory::collect!(RecipeEntry);
 inventory::collect!(PreviewEntry);
+inventory::collect!(PreviewControlsEntry);
 inventory::collect!(ScopeEntry);
 inventory::collect!(SdkEntry);
 inventory::collect!(IconSetEntry);
@@ -1183,6 +1206,12 @@ pub fn methods() -> impl Iterator<Item = &'static MethodEntry> {
 /// bodies.
 pub fn animations() -> impl Iterator<Item = &'static AnimationEntry> {
     inventory::iter::<AnimationEntry>()
+}
+
+/// Iterate every [`PreviewControlsEntry`] — empty outside a `previews`
+/// build.
+pub fn preview_controls() -> impl Iterator<Item = &'static PreviewControlsEntry> {
+    inventory::iter::<PreviewControlsEntry>()
 }
 
 /// Iterate every [`PreviewEntry`] — empty outside a `previews` build.

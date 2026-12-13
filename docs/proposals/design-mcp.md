@@ -24,7 +24,10 @@ keeps them on the theme too (§2.2). That makes the model good for fast
 prototypes that already look like the product, and it keeps agents in a
 clean design and theme system without asking them to remember to.
 
-> **Status: proposal.** Nothing here is built. It was written after
+> **Status: phase 0 in progress** (Nicho's go, 2026-12-13). Built: §2.4
+> item 1, the controls and defaults as catalog data (each component's
+> `"controls"` key in a `previews` build). The rest of this document was
+> written as a proposal; nothing else here is built yet. It was written after
 > reading `crates/mcp/design-server`, `crates/mcp/catalog`,
 > `crates/runtime/macros-parse`, `crates/runtime/template`,
 > `crates/runtime/vocabulary/src/previews.rs`, the SSR backend, idea-ui,

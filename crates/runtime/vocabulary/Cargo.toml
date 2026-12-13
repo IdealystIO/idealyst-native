@@ -69,7 +69,7 @@ catalog = ["dep:mcp-catalog", "runtime-shared/catalog"]
 # `runtime-macros/previews`. Only the `idealyst docs` build enables it
 # (through `runtime-core/previews`); dev and release builds compile none
 # of it.
-previews = ["catalog"]
+previews = ["catalog", "dep:serde_json"]
 
 # `hot-reload`: the subsecond dispatch anchor for the `#[component]`
 # split. Links `dev-hot` (with its own `hot` feature, i.e. the real
@@ -142,6 +142,8 @@ runtime-template = { workspace = true }
 # runtime-shared depends on serde unconditionally, so this adds nothing
 # to the graph.
 serde = { workspace = true }
+# The preview controls as catalog data (`previews::controls_json`).
+serde_json = { workspace = true, optional = true }
 # The remote element codec's wire format (feature `remote`).
 postcard = { version = "1", default-features = false, features = ["alloc"], optional = true }
 # The app's table of components bundles may import, filled at link time by

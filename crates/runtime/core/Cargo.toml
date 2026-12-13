@@ -113,3 +113,7 @@ runtime-macros = { workspace = true }
 # construct (`assets::Typeface`, `Ref<H>`) are the same items glue
 # already re-exports.
 runtime-shared = { workspace = true }
+
+[dev-dependencies]
+# `tests/previews.rs` reads the catalog's preview controls back as JSON.
+serde_json = { workspace = true }

@@ -11,7 +11,8 @@
 //! - [`component_symbol`] — the exported `#[no_mangle]` fn returning the
 //!   component's `Preview`, and its symbol name.
 //! - [`recipe_symbol`] — the same for a zero-argument `recipe!`.
-//! - [`registration`] — the catalog `PreviewEntry` recording a symbol.
+//! - [`registration`] — the catalog `PreviewEntry` recording a symbol,
+//!   and for a component its `PreviewControlsEntry` (the controls as data).
 //!
 //! The docs app reaches each preview through an `extern "Rust"` block
 //! generated from the catalog's recorded symbol names, so the symbol is
@@ -186,6 +187,25 @@ pub(crate) fn registration(kind: &str, name: &str, symbol: &str) -> TokenStream2
     if symbol.is_empty() {
         return TokenStream2::new();
     }
+    // A component's controls as data, read off its exported preview fn
+    // (a recipe's preview has no controls).
+    let controls = (kind == "Component").then(|| {
+        let preview_fn = Ident::new(symbol, proc_macro2::Span::call_site());
+        quote! {
+            ::runtime_core::__mcp::inventory::submit! {
+                ::runtime_core::__mcp::PreviewControlsEntry {
+                    module_path: module_path!(),
+                    name: #name,
+                    controls: {
+                        fn __idealyst_controls() -> ::std::string::String {
+                            ::runtime_core::previews::controls_json(#preview_fn)
+                        }
+                        __idealyst_controls
+                    },
+                }
+            }
+        }
+    });
     let kind = Ident::new(kind, proc_macro2::Span::call_site());
     quote! {
         ::runtime_core::__mcp::inventory::submit! {
@@ -196,6 +216,7 @@ pub(crate) fn registration(kind: &str, name: &str, symbol: &str) -> TokenStream2
                 symbol: #symbol,
             }
         }
+        #controls
     }
 }
 
