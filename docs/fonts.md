@@ -245,10 +245,11 @@ by `install_env_services`. A backend calls
 | --- | --- |
 | Web | a hidden probe `<span>` with the text primitive's `font-family` and `line-height: normal` (advance, line height), canvas `measureText` (ascent, descent); `document.fonts` `loadingdone` asks again. `resolved_family` is the CSS value as written: the browser doesn't say which face it picked |
 | iOS / macOS | the `UIFont` / `NSFont` the text path resolves, measured with `boundingRectWithSize:options:context:` (shared in `backend-apple-core`) |
+| Linux (GTK4) | a detached `GtkLabel` with the text path's own Pango attributes: its measured height for one line, and a Pango layout of 100 `M`s in the label's context (advance); ascent and descent from the loaded font, `resolved_family` the face fontconfig picked. Registering a font asks again |
 | GPU engine | the same family resolution, shaping and `line-height: normal` as `text`, from its own font system |
 | Terminal | one cell: `advance` and `line_height` are 1 |
 | SSR | `None` (the client hydrates and answers) |
-| Android, Linux (GTK4), Windows, runtime-server | no answer yet: the signal stays `None` (LumiTask #3034) |
+| Android, Windows, runtime-server | no answer yet: the signal stays `None` (LumiTask #3034) |
 
 Each backend's test holds it to its own text: 100 × `advance` against a
 laid-out run of 100 `M`s (on macOS, the width 50 more `M`s add, since a

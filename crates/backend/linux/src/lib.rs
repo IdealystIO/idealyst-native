@@ -3262,7 +3262,12 @@ impl LinuxBackend {
             return;
         };
         match fonts::add_font(&font_map, id.0, bytes, ext) {
-            Ok(path) => self._font_files.push(path),
+            Ok(path) => {
+                self._font_files.push(path);
+                // A `font_metrics` signal naming this family answered with
+                // fontconfig's fallback until now.
+                runtime_shared::backend::fonts_changed();
+            }
             Err(e) => eprintln!("[backend-linux] failed to register font {id:?}: {e}"),
         }
     }

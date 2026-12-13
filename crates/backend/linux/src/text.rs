@@ -270,9 +270,9 @@ pub fn line_limit(max_lines: Option<u32>) -> LineLimit {
     }
 }
 
-fn build_attrs(tp: &TextPaint) -> pango::AttrList {
-    let attrs = pango::AttrList::new();
-
+/// The paint's font as a Pango description: family list, weight, style,
+/// and the size in absolute px.
+fn font_description(tp: &TextPaint) -> pango::FontDescription {
     let mut fd = pango::FontDescription::new();
     if let Some(fam) = &tp.family {
         fd.set_family(fam);
@@ -283,7 +283,12 @@ fn build_attrs(tp: &TextPaint) -> pango::AttrList {
     }
     // Absolute size: px × PANGO_SCALE (device units, DPI-independent).
     fd.set_absolute_size(tp.size_px as f64 * pango::SCALE as f64);
-    attrs.insert(pango::AttrFontDesc::new(&fd));
+    fd
+}
+
+fn build_attrs(tp: &TextPaint) -> pango::AttrList {
+    let attrs = pango::AttrList::new();
+    attrs.insert(pango::AttrFontDesc::new(&font_description(tp)));
 
     if tp.letter_spacing_px != 0.0 {
         attrs.insert(pango::AttrInt::new_letter_spacing(
@@ -589,6 +594,55 @@ pub fn measure(
         width,
         height: known.height.unwrap_or((hnat - my).max(0) as f32),
     }
+}
+
+/// `TextOps::font_metrics`: `spec` as a `text` paints it. A detached
+/// `GtkLabel` gets the paint a `text` with that family, size, weight and
+/// style resolves to ([`family_name`], [`apply`]), so the stack walk,
+/// weights and attributes are the text path's own.
+///
+/// `line_height` is that label's measured height for one line (what
+/// [`measure`] gives a one-line `text`); `advance` is the logical width of
+/// 100 `M`s in a Pango layout with the same attributes and the label's
+/// context, divided by 100, so it keeps the sub-pixel precision a
+/// whole-pixel widget measure would round away. The face counts as
+/// fixed-pitch when `i` and `M` advance the same; `ascent` and `descent`
+/// are the loaded font's own, and `resolved_family` is the family
+/// fontconfig picked for the description.
+pub fn font_metrics(spec: &runtime_shared::FontSpec) -> runtime_shared::FontMetrics {
+    let tp = TextPaint {
+        family: family_name(&spec.family),
+        size_px: spec.size,
+        weight: spec.weight,
+        italic: matches!(spec.style, FontStyle::Italic),
+        ..TextPaint::default()
+    };
+    let label = gtk4::Label::new(Some("M"));
+    apply(&label, &tp);
+    let (_, line, _, _) = label.measure(gtk4::Orientation::Vertical, -1);
+    let attrs = build_attrs(&tp);
+    let width_of = |text: &str| -> f32 {
+        let layout = label.create_pango_layout(Some(text));
+        layout.set_attributes(Some(&attrs));
+        layout.size().0 as f32 / pango::SCALE as f32
+    };
+    let advance = width_of(&"M".repeat(100)) / 100.0;
+    let monospace = (width_of("i") - width_of("M")).abs() < 0.01;
+    let fd = font_description(&tp);
+    let context = label.pango_context();
+    let fm = context.metrics(Some(&fd), None);
+    let family = context
+        .load_font(&fd)
+        .and_then(|f| pango::prelude::FontExt::describe(&f).family().map(|s| s.to_string()))
+        .unwrap_or_default();
+    runtime_shared::FontMetrics::new(
+        advance,
+        line as f32,
+        fm.ascent() as f32 / pango::SCALE as f32,
+        fm.descent() as f32 / pango::SCALE as f32,
+        monospace,
+        family,
+    )
 }
 
 /// Apply the resolved paint to a `GtkLabel`: attributes (font, color,

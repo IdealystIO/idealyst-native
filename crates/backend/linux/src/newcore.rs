@@ -846,6 +846,10 @@ impl caps::PressableOps for LinuxBackend {
 // ---------------------------------------------------------------------------
 
 impl caps::TextOps for LinuxBackend {
+    fn font_metrics(&self, spec: &runtime_shared::FontSpec) -> Option<runtime_shared::FontMetrics> {
+        Some(crate::text::font_metrics(spec))
+    }
+
     fn create_text(&mut self, content: &str, _a11y: &AccessibilityProps) -> Self::Node {
         LinuxBackend::create_text(self, content, _a11y)
     }
