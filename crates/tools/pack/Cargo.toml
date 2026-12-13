@@ -1,0 +1,35 @@
+[package]
+name = "pack"
+version = "1.0.0"
+edition.workspace = true
+license.workspace = true
+description = "Packaging steps for an idealyst app built with plain cargo: turn the built artifact into what a platform loads (`idealyst-pack web` writes a loadable, deployable web bundle from the built .wasm). The `idealyst` CLI calls the same code; nothing here is dev-only."
+
+[[bin]]
+name = "idealyst-pack"
+path = "src/main.rs"
+
+[dependencies]
+# The CLI's own web pipeline, called the same way it calls it: the
+# packaging passes (`package_wasm`) and the staging (`stage_web_bundle`).
+build-web = { workspace = true }
+# `parse_manifest`: the app's `[package.metadata.idealyst]` (title, web
+# assets, service worker, icons) that staging reads.
+build-ios = { workspace = true }
+# The reporter the passes log through; printed to stderr here.
+dev-events = { workspace = true }
+anyhow = { workspace = true }
+clap = { workspace = true }
+serde_json = { workspace = true }
+# What the module's link args allow (relocations to split, an exported
+# table for the inline loader).
+wasmparser = { workspace = true }
+# `--serve`: a static preview of the staged bundle.
+tiny_http = "0.12"
+
+[dev-dependencies]
+tempfile = "3"
+# Modules with chosen sections, for the link-args checks.
+wasm-encoder = "0.245"
+# `tests/web_e2e.rs`'s DevTools-protocol client.
+tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }

@@ -2,8 +2,9 @@
 
 > **Status:** approved on 2026-12-10 (LumiTask #2865). Nicho answered
 > every question that day (recorded under "Decisions"). Slices 1 (desktop
-> facade shells), 2 (server-side: `export_site`, the axum adapter, docs)
-> and 4 (premint published) are built; 3 and 5–7 are not. The per-target
+> facade shells), 2 (server-side: `export_site`, the axum adapter, docs),
+> 3 (the packaging tool, `pack` / `idealyst-pack`, with its `web` and
+> `premint` steps) and 4 (premint published) are built; 5–7 are not. The per-target
 > notes below describe the code as audited, before those slices.
 
 Nicho, 2026-12-10: "to some extent I want to be able to build idealyst
@@ -474,7 +475,10 @@ onto the same code path.
    exports an example and checks each route's `index.html` against the
    CLI's export; a test that one axum app answers a page route with
    server-rendered HTML and a server-function route with its result.
-3. **The packaging tool, `web` step.** Library entry points that take a
+3. **The packaging tool, `web` step.** *(Built: crate `pack`, binary
+   `idealyst-pack`, `docs/web-without-cli.md`; build-web's
+   `package_wasm` / `stage_web_bundle`, which the CLI runs too. The
+   `premint` step builds the app's own dump bin.)* Library entry points that take a
    `.wasm`, the binary, the `runner` recipe. **Proof:** an example built
    with `cargo build` + the tool and loaded in the headless browser,
    asserting the app mounted.

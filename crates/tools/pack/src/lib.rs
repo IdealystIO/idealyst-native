@@ -1,0 +1,23 @@
+//! Packaging steps for an idealyst app built with plain cargo.
+//!
+//! `cargo build` builds the app; what it produces is not yet what a
+//! platform loads. Each step here takes the built artifact (or the app's
+//! manifest) and writes what the platform's own tools consume, reading
+//! the app's `[package.metadata.idealyst.*]` and its dependency graph's
+//! contributions the way the `idealyst` CLI does. The CLI runs the same
+//! code; nothing here watches, hot-reloads, or talks to the Robot.
+//!
+//! - [`web`]: the built `.wasm` → a loadable `pkg/` and a deployable
+//!   bundle (`index.html`, content-addressed files, service worker,
+//!   icons, compression). Also a cargo `runner`, with `--serve`.
+//! - [`premint`]: build and run the app's `premint-dump` bin, writing the
+//!   preminted stylesheet.
+//!
+//! The binary is `idealyst-pack`; `docs/web-without-cli.md` is the
+//! walkthrough.
+
+pub mod premint;
+mod serve;
+pub mod web;
+
+pub use serve::serve_dir;

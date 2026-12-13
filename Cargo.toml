@@ -352,6 +352,8 @@ members = [
     # generates links this to turn `runtime_core::premint::PREMINT_SHEETS`
     # into the shipped `.css` asset.
     "crates/tools/premint-dump",
+    # The packaging steps for a plain-cargo build (`idealyst-pack`).
+    "crates/tools/pack",
     # wasm-split toolchain (vendored from DioxusLabs/dioxus alpha-0.8.0
     # — we own the snapshot, fix bugs as they fire on our codebase).
     # See `crates/tools/wasm-split/README.md`.
@@ -549,6 +551,7 @@ ota = { path = "crates/ota/client", version = "12.0.0", registry = "idealyst" }
 ota-index = { path = "crates/ota/index", version = "0.2.0", registry = "idealyst" }
 ota-macros = { path = "crates/ota/macros", version = "0.2.0", registry = "idealyst" }
 premint-dump = { path = "crates/tools/premint-dump", version = "2.0.0", registry = "idealyst" }
+pack = { path = "crates/tools/pack", version = "1.0.0", registry = "idealyst" }
 # Link-time distributed slices — the premint style-dump registry
 # (`runtime_core::premint`, `style-dump` feature). Link-section
 # collection instead of first-use registration because the dump must

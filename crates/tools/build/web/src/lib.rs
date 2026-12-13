@@ -980,204 +980,20 @@ fn build_inner(project_dir: &Path, opts: BuildOptions, run_cargo: bool) -> Resul
         );
         timings.record("passes-skipped", std::time::Duration::ZERO);
     } else {
-        // web-glue (backend-web's bindings) rides in the linked module:
-        // snippets in its `./__idealyst_glue.js` import names, the runtime
-        // and JS modules in a custom section. Pull it out FIRST, so
-        // everything downstream sees short `g<N>` imports and no glue
-        // section — and learn whether anything in the app still uses
-        // wasm-bindgen, which decides the rest of the pipeline. See
-        // `own_glue`'s module docs.
-        //
-        // A hot-patch base reads cargo's module ONCE: the bytes feed the
-        // extraction here and the base prep below, and the base's symbol
-        // tables (aliases, data symbols — read from the `linking` section
-        // the prep drops) are pulled on their own threads meanwhile —
-        // inline they are a second read of the whole module and two serial
-        // parses inside `hotpatch-base-prep` (CrewForge: 1.18 s of a 2.75 s
-        // floor).
-        let linked = if opts.hot_patch {
-            let bytes = fs::read(&original_wasm)
-                .with_context(|| format!("read {}", original_wasm.display()))?;
-            Some(std::sync::Arc::new(bytes))
-        } else {
-            None
-        };
-        let mut base_symbols = linked.as_ref().map(|l| BaseSymbols::start(l.clone(), &original_wasm));
-        let extracted = timings
-            .time("glue-extract", || match &linked {
-                Some(bytes) => own_glue::extract_bytes(bytes),
-                None => own_glue::extract_for_build(&original_wasm),
-            })
-            .with_context(|| "web-glue extraction")?;
-        let own_glue::Extracted { mode, glue, .. } = extracted;
-        match (&mode, &glue.wasm_bindgen) {
-            (own_glue::Mode::Hybrid, Some(why)) => reporter.log(
-                "build-web",
-                format!(
-                    "hybrid mode: {bin_name}.wasm carries wasm-bindgen metadata ({why}) — \
-                     running the wasm-bindgen CLI over it",
-                ),
-            ),
-            _ => reporter.log(
-                "build-web",
-                format!(
-                    "own mode: {bin_name}.wasm carries no wasm-bindgen metadata — \
-                     packaging with web-glue alone, no wasm-bindgen CLI",
-                ),
-            ),
-        }
-        match mode {
-            own_glue::Mode::Own => {
-                // Root every function in the element table, so a patch can
-                // reach any of them by index (`hotpatch_base`). No GC runs
-                // after it in own mode — the table is only what the patch
-                // tier itself needs.
-                let served = if let Some(symbols) = base_symbols.take() {
-                    timings.time("hotpatch-base-prep", || {
-                        hotpatch_prepare_base(&reporter, symbols, &glue.wasm, hotpatch_base::Flavor::Own)
-                    })?
-                } else {
-                    glue.wasm.clone()
-                };
-                timings
-                    .time("glue-package", || {
-                        own_glue::write_own_pkg(
-                            &served,
-                            &glue,
-                            &wrapper_pkg,
-                            &manifest.lib_name,
-                            own_glue::JsLayout::for_release(opts.release),
-                        )
-                    })
-                    .with_context(|| "write the own-mode pkg/")?;
-            }
-            own_glue::Mode::Hybrid => {
-                // The stripped module goes to a SIBLING file, never over
-                // cargo's own artifact. Cargo's freshness check is on mtime
-                // and it does not hash what it produced: overwriting
-                // `app.wasm` in place would leave a later build reusing a
-                // module it considers fresh — with thousands of extra table
-                // entries, after a hot-patch prep — and shipping it.
-                let bindgen_input = if let Some(symbols) = base_symbols.take() {
-                    // Root every function in the element table BEFORE
-                    // wasm-bindgen runs. wasm-bindgen's dead-code pass keeps
-                    // only what the exports and the table reach — measured,
-                    // 2993 functions in and 560 out — so this is what decides
-                    // whether a patch can call anything at all.
-                    let prepared = timings.time("hotpatch-base-prep", || {
-                        hotpatch_prepare_base(&reporter, symbols, &glue.wasm, hotpatch_base::Flavor::Hybrid)
-                    })?;
-                    let path = original_wasm.with_extension("hotbase.wasm");
-                    fs::write(&path, prepared).with_context(|| format!("write {}", path.display()))?;
-                    path
-                } else {
-                    let path = original_wasm.with_extension("glue.wasm");
-                    fs::write(&path, &glue.wasm).with_context(|| format!("write {}", path.display()))?;
-                    path
-                };
-                timings.time("wasm-bindgen", || {
-                    wasm_bindgen_build(
-                        &reporter,
-                        &bindgen_input,
-                        &wrapper_pkg,
-                        &manifest.lib_name,
-                        opts.wasm_split,
-                        opts.hot_patch,
-                    )
-                })
-                .with_context(|| "wasm-bindgen")?;
-                own_glue::write_hybrid_glue_file(
-                    &wrapper_pkg,
-                    &glue,
-                    &manifest.lib_name,
-                    own_glue::JsLayout::for_release(opts.release),
-                )
-                    .with_context(|| "write pkg/__idealyst_glue.js")?;
-                // Rooting every function keeps wasm-bindgen's descriptor
-                // machinery alive, and it emits no JS binding for the
-                // `__wbindgen_placeholder__` import that machinery calls. Give
-                // the leftovers a trapping body so the module can instantiate.
-                if opts.hot_patch {
-                    timings.time("hotpatch-strand-imports", || {
-                        let path = wrapper_pkg.join(format!("{}_bg.wasm", manifest.lib_name));
-                        let bindgened =
-                            fs::read(&path).with_context(|| format!("read {}", path.display()))?;
-                        match hotpatch_base::neutralize_unsupplied_imports(&bindgened)
-                            .context("neutralizing the imports wasm-bindgen did not supply")?
-                        {
-                            Some(fixed) => {
-                                reporter.log(
-                                    "build-web",
-                                    "hot-patch: gave wasm-bindgen's unsupplied imports a trapping body",
-                                );
-                                fs::write(&path, fixed)
-                                    .with_context(|| format!("write {}", path.display()))
-                            }
-                            None => Ok(()),
-                        }
-                    })?;
-                }
-                timings.time("command-export-neutralize", || {
-                    neutralize_command_export_wrappers(&reporter, &wrapper_pkg, &manifest.lib_name)
-                })
-                .with_context(|| "wasm-bindgen command_export neutralize")?;
-            }
-        }
-        if opts.wasm_split {
-            timings.time("wasm-split", || {
-                run_wasm_split(
-                    &reporter,
-                    &original_wasm,
-                    &wrapper_pkg,
-                    &manifest.lib_name,
-                    opts.prune_dead_data_min,
-                )
-            })
-            .with_context(|| "wasm-split post-build")?;
-        } else {
-            // `--no-split` means "bundle it anyway", not "drop it": the module
-            // still declares whatever imports `#[wasm_split]` emitted, and an
-            // unsatisfied import is a module the browser refuses to
-            // instantiate. So read them back off the module and answer them
-            // locally.
-            let bindgened = wrapper_pkg.join(format!("{}_bg.wasm", manifest.lib_name));
-            let imports = wasm_split_imports(
-                &fs::read(&bindgened).with_context(|| format!("read {}", bindgened.display()))?,
-            )
-            .with_context(|| "wasm-split: scan for split-loader imports")?;
-            // Stale chunks + loader from an earlier splitting build go FIRST —
-            // `fingerprint_pkg` digests every file under pkg/ and `stage_bundle`
-            // copies them, so an orphan would ship. This also clears the path
-            // the inline loader is about to be written to.
-            clear_wasm_split_artifacts(&wrapper_pkg)
-                .with_context(|| "wasm-split: clear stale chunk artifacts")?;
-            if imports.is_empty() {
-                reporter.log(
-                    "build-web",
-                    format!(
-                        "wasm-split: skipped (--no-split); no lazy boundaries, \
-                         {}_bg.wasm is what wasm-bindgen's own gc left",
-                        manifest.lib_name,
-                    ),
-                );
-            } else {
-                let inlined =
-                    write_inline_split_loader(&wrapper_pkg, &manifest.lib_name, &imports)?;
-                reporter.log(
-                    "build-web",
-                    format!(
-                        "wasm-split: skipped (--no-split); {inlined} lazy \
-                         boundary(ies) stay in {}_bg.wasm and resolve immediately",
-                        manifest.lib_name,
-                    ),
-                );
-            }
-        }
-        if opts.release {
-            timings
-                .time("wasm-opt", || wasm_opt_pkg(&reporter, &wrapper_pkg))
-                .with_context(|| "wasm-opt post-split")?;
-        }
+        package_passes(
+            &reporter,
+            &mut timings,
+            &original_wasm,
+            &wrapper_pkg,
+            &bin_name,
+            &manifest.lib_name,
+            &Passes {
+                release: opts.release,
+                wasm_split: opts.wasm_split,
+                hot_patch: opts.hot_patch,
+                prune_dead_data_min: opts.prune_dead_data_min,
+            },
+        )?;
         // Recorded only after every pass succeeded, so a build that died
         // mid-bindgen can never be mistaken for a finished one.
         if let Some(after) = &after {
@@ -1221,143 +1037,22 @@ fn build_inner(project_dir: &Path, opts: BuildOptions, run_cargo: bool) -> Resul
 
     let stage_start = timings.begin("stage+fingerprint");
     let (pkg_dir, bundle_dir, entry_js) = if let Some(out) = opts.bundle_out_dir.as_ref() {
-        let default_index = default_index_html(&manifest.app.name, &manifest.lib_name);
-        // A compressed bundle rewrites its pkg files in place, so only an
-        // uncompressed one (every dev loop's) can be kept. See `KeptPkg`.
-        let compressed = opts.gzip || opts.brotli;
-        let staged_stamp = build_dir.join(STAGED_PKG_STAMP);
-        let kept = if compressed { None } else { KeptPkg::set_aside(&staged_stamp, out, &wrapper_pkg) };
-        let staged = stage_bundle(
+        let staged = stage_web_bundle(
+            &reporter,
             &project_dir,
+            &manifest,
+            &wrapper_pkg,
             out,
-            Some(&default_index),
-            &manifest.app.web.assets,
-        )
-        .with_context(|| format!("stage static bundle at {}", out.display()))?;
-        for warning in stage_well_known(&staged, &manifest.app)? {
-            reporter.log("build-web", warning);
-        }
-        let staged_pkg = staged.join("pkg");
-        let fp = match kept.and_then(|k| k.restore(&staged_pkg)) {
-            Some(fp) => {
-                reporter.log(
-                    "build-web",
-                    format!(
-                        "fingerprint {}: pkg/ unchanged since it was last staged — kept (entry {})",
-                        fp.hash, fp.entry_js,
-                    ),
-                );
-                fp
-            }
-            None => {
-                sync_pkg_dir(&wrapper_pkg, &staged_pkg).with_context(|| {
-                    format!("sync {} → {}", wrapper_pkg.display(), staged_pkg.display())
-                })?;
-                strip_wasm_pack_metadata(&staged_pkg);
-                // Content-address the bundle: every pkg file is renamed to
-                // carry the build digest and index.html is pointed at the
-                // hashed entry, so a redeploy can never be half-served from a
-                // stale HTTP cache. Runs after metadata stripping (so junk
-                // files don't feed the digest) and before gzip (which rewrites
-                // bytes in place under the final names).
-                let fp = fingerprint_pkg(&staged_pkg, &manifest.lib_name)
-                    .with_context(|| format!("fingerprint {}", staged_pkg.display()))?;
-                reporter.log(
-                    "build-web",
-                    format!(
-                        "fingerprint {}: {} pkg file(s) content-addressed (entry {}{})",
-                        fp.hash,
-                        fp.renamed,
-                        fp.entry_js,
-                        fp.premint_css
-                            .as_deref()
-                            .map(|c| format!(", stylesheet {c} — hashed on its own bytes"))
-                            .unwrap_or_default(),
-                    ),
-                );
-                fp
-            }
-        };
-        let index = staged.join("index.html");
-        if !rewrite_index_bundle_ref(&index, &manifest.lib_name, &fp.entry_js)? {
-            reporter.warn(
-                "build-web",
-                format!(
-                    "⚠ {} doesn't reference pkg/{lib}.js; the fingerprinted entry is /pkg/{entry} — \
-                     point your script tag at it (or at pkg/{lib}.js, which the build rewrites) or \
-                     browsers may cache a stale bundle",
-                    index.display(),
-                    lib = manifest.lib_name,
-                    entry = fp.entry_js,
-                ),
-            );
-        }
-        // Link the preminted stylesheet (content-addressed by the
-        // fingerprint pass above). A plain <link> — the browser needs
-        // the rules before first paint anyway, and pkg/ is immutable
-        // so it caches like the wasm.
-        if let Some(css_name) = &fp.premint_css {
-            let css = fs::read_to_string(staged_pkg.join(css_name))
-                .with_context(|| format!("read staged {css_name}"))?;
-            inject_premint_css_link(
-                &staged.join("index.html"),
-                css_name,
-                &premint_font_families(&css),
-            )?;
-        }
-        // Rewrite the staged `index.html` to preload the project's
-        // declared fonts. Has to run BEFORE `gzip_bundle` (which
-        // overwrites `index.html` with gzipped bytes) so the gzipped
-        // copy carries the preload tags. No-op when the user hasn't
-        // declared `[package.metadata.idealyst.app.web].preload_fonts`.
-        inject_font_preloads_into_staged_index(
-            &staged.join("index.html"),
-            &manifest.app.web.preload_fonts,
+            &build_dir,
+            &StageOptions {
+                gzip: opts.gzip,
+                brotli: opts.brotli,
+                robot_relay_url: opts.robot_relay_url.clone(),
+                runtime_server_url: opts.runtime_server_url.clone(),
+                head_script: opts.head_script.clone(),
+            },
         )?;
-        // Robot-on-web for a full-stack project. The app reads this
-        // global at boot (`idealyst::boot::web`) and dials the relay,
-        // which is what puts a web app in front of the MCP server /
-        // inspector / evaluators. Same `</head>` splice and the same
-        // pre-gzip ordering as the injections above.
-        stage_robot_relay_url(&staged.join("index.html"), opts.robot_relay_url.as_deref())?;
-        // Wire mode's sidecar URL, for a full-stack project. Same
-        // `</head>` splice and the same pre-gzip ordering as the
-        // injections above; see `BuildOptions::runtime_server_url`.
-        stage_runtime_server_url(
-            &staged.join("index.html"),
-            opts.runtime_server_url.as_deref(),
-        )?;
-        stage_head_script(&staged.join("index.html"), opts.head_script.as_deref())?;
-        // The service worker composed from the dependency graph's
-        // contributions, and the marker that has the page register it.
-        // Before gzip, like the injections above.
-        stage_service_worker(&project_dir, &staged, &manifest.app.web, &reporter)?;
-        // Stage any EXTERNAL dirs the app links in (e.g. a component
-        // library's `fonts/`), copied under their final path component so
-        // `../whiteboard/fonts` → `<bundle>/fonts/`. Lets a library own the
-        // font files (native `include_bytes!`) while the app serves them on
-        // web — no per-app copy or symlink.
-        stage_external_dirs(&project_dir, &staged, &manifest.app.web.font_dirs)?;
-        // Generate the favicon set into the staged bundle and inject
-        // the corresponding `<link>` tags into `index.html`. Driven
-        // by `[package.metadata.idealyst.app.icon].source`; no-op
-        // when the icon block is absent. Has to run AFTER fonts
-        // (independent concerns, but both must finish before gzip)
-        // and BEFORE gzip for the same reason.
-        sync_and_inject_web_icons(&project_dir, &staged, &build_dir.join("web-icons"))?;
-        if opts.brotli {
-            brotli_precompress_bundle(&staged)
-                .with_context(|| format!("brotli-precompress bundle at {}", staged.display()))?;
-        }
-        if opts.gzip {
-            gzip_bundle(&staged).with_context(|| format!("gzip bundle at {}", staged.display()))?;
-        }
-        if compressed {
-            let _ = fs::remove_file(&staged_stamp);
-        } else {
-            StagedPkg::record(&staged_stamp, out, &wrapper_pkg, &staged_pkg, &fp, &reporter);
-        }
-        (staged_pkg, Some(staged), Some(fp.entry_js))
+        (staged.pkg_dir, Some(staged.dir), Some(staged.entry_js))
     } else {
         let project_pkg = project_dir.join("pkg");
         sync_pkg_dir(&wrapper_pkg, &project_pkg).with_context(|| {
@@ -1440,6 +1135,440 @@ fn build_inner(project_dir: &Path, opts: BuildOptions, run_cargo: bool) -> Resul
         entry_js,
         local_packages,
     })
+}
+
+/// Which packaging passes a build runs over cargo's module
+/// ([`package_passes`]).
+struct Passes {
+    release: bool,
+    wasm_split: bool,
+    hot_patch: bool,
+    prune_dead_data_min: Option<usize>,
+}
+
+/// The packaging passes over cargo's linked module, in the order the
+/// splitter needs (see [`build_inner`]): glue extraction, then own-mode
+/// packaging or wasm-bindgen (hybrid), then the split (or the inline
+/// split loader), then `wasm-opt` on release. Writes `pkg_dir`.
+fn package_passes(
+    reporter: &dev_events::Reporter,
+    timings: &mut BuildTimings,
+    original_wasm: &Path,
+    wrapper_pkg: &Path,
+    bin_name: &str,
+    lib_name: &str,
+    p: &Passes,
+) -> Result<()> {
+    // web-glue (backend-web's bindings) rides in the linked module:
+    // snippets in its `./__idealyst_glue.js` import names, the runtime
+    // and JS modules in a custom section. Pull it out FIRST, so
+    // everything downstream sees short `g<N>` imports and no glue
+    // section — and learn whether anything in the app still uses
+    // wasm-bindgen, which decides the rest of the pipeline. See
+    // `own_glue`'s module docs.
+    //
+    // A hot-patch base reads cargo's module ONCE: the bytes feed the
+    // extraction here and the base prep below, and the base's symbol
+    // tables (aliases, data symbols — read from the `linking` section
+    // the prep drops) are pulled on their own threads meanwhile —
+    // inline they are a second read of the whole module and two serial
+    // parses inside `hotpatch-base-prep` (CrewForge: 1.18 s of a 2.75 s
+    // floor).
+    let linked = if p.hot_patch {
+        let bytes = fs::read(original_wasm)
+            .with_context(|| format!("read {}", original_wasm.display()))?;
+        Some(std::sync::Arc::new(bytes))
+    } else {
+        None
+    };
+    let mut base_symbols = linked.as_ref().map(|l| BaseSymbols::start(l.clone(), original_wasm));
+    let extracted = timings
+        .time("glue-extract", || match &linked {
+            Some(bytes) => own_glue::extract_bytes(bytes),
+            None => own_glue::extract_for_build(original_wasm),
+        })
+        .with_context(|| "web-glue extraction")?;
+    let own_glue::Extracted { mode, glue, .. } = extracted;
+    match (&mode, &glue.wasm_bindgen) {
+        (own_glue::Mode::Hybrid, Some(why)) => reporter.log(
+            "build-web",
+            format!(
+                "hybrid mode: {bin_name}.wasm carries wasm-bindgen metadata ({why}) — \
+                 running the wasm-bindgen CLI over it",
+            ),
+        ),
+        _ => reporter.log(
+            "build-web",
+            format!(
+                "own mode: {bin_name}.wasm carries no wasm-bindgen metadata — \
+                 packaging with web-glue alone, no wasm-bindgen CLI",
+            ),
+        ),
+    }
+    match mode {
+        own_glue::Mode::Own => {
+            // Root every function in the element table, so a patch can
+            // reach any of them by index (`hotpatch_base`). No GC runs
+            // after it in own mode — the table is only what the patch
+            // tier itself needs.
+            let served = if let Some(symbols) = base_symbols.take() {
+                timings.time("hotpatch-base-prep", || {
+                    hotpatch_prepare_base(reporter, symbols, &glue.wasm, hotpatch_base::Flavor::Own)
+                })?
+            } else {
+                glue.wasm.clone()
+            };
+            timings
+                .time("glue-package", || {
+                    own_glue::write_own_pkg(
+                        &served,
+                        &glue,
+                        wrapper_pkg,
+                        &lib_name,
+                        own_glue::JsLayout::for_release(p.release),
+                    )
+                })
+                .with_context(|| "write the own-mode pkg/")?;
+        }
+        own_glue::Mode::Hybrid => {
+            // The stripped module goes to a SIBLING file, never over
+            // cargo's own artifact. Cargo's freshness check is on mtime
+            // and it does not hash what it produced: overwriting
+            // `app.wasm` in place would leave a later build reusing a
+            // module it considers fresh — with thousands of extra table
+            // entries, after a hot-patch prep — and shipping it.
+            let bindgen_input = if let Some(symbols) = base_symbols.take() {
+                // Root every function in the element table BEFORE
+                // wasm-bindgen runs. wasm-bindgen's dead-code pass keeps
+                // only what the exports and the table reach — measured,
+                // 2993 functions in and 560 out — so this is what decides
+                // whether a patch can call anything at all.
+                let prepared = timings.time("hotpatch-base-prep", || {
+                    hotpatch_prepare_base(reporter, symbols, &glue.wasm, hotpatch_base::Flavor::Hybrid)
+                })?;
+                let path = original_wasm.with_extension("hotbase.wasm");
+                fs::write(&path, prepared).with_context(|| format!("write {}", path.display()))?;
+                path
+            } else {
+                let path = original_wasm.with_extension("glue.wasm");
+                fs::write(&path, &glue.wasm).with_context(|| format!("write {}", path.display()))?;
+                path
+            };
+            timings.time("wasm-bindgen", || {
+                wasm_bindgen_build(
+                    reporter,
+                    &bindgen_input,
+                    wrapper_pkg,
+                    &lib_name,
+                    p.wasm_split,
+                    p.hot_patch,
+                )
+            })
+            .with_context(|| "wasm-bindgen")?;
+            own_glue::write_hybrid_glue_file(
+                wrapper_pkg,
+                &glue,
+                &lib_name,
+                own_glue::JsLayout::for_release(p.release),
+            )
+                .with_context(|| "write pkg/__idealyst_glue.js")?;
+            // Rooting every function keeps wasm-bindgen's descriptor
+            // machinery alive, and it emits no JS binding for the
+            // `__wbindgen_placeholder__` import that machinery calls. Give
+            // the leftovers a trapping body so the module can instantiate.
+            if p.hot_patch {
+                timings.time("hotpatch-strand-imports", || {
+                    let path = wrapper_pkg.join(format!("{}_bg.wasm", lib_name));
+                    let bindgened =
+                        fs::read(&path).with_context(|| format!("read {}", path.display()))?;
+                    match hotpatch_base::neutralize_unsupplied_imports(&bindgened)
+                        .context("neutralizing the imports wasm-bindgen did not supply")?
+                    {
+                        Some(fixed) => {
+                            reporter.log(
+                                "build-web",
+                                "hot-patch: gave wasm-bindgen's unsupplied imports a trapping body",
+                            );
+                            fs::write(&path, fixed)
+                                .with_context(|| format!("write {}", path.display()))
+                        }
+                        None => Ok(()),
+                    }
+                })?;
+            }
+            timings.time("command-export-neutralize", || {
+                neutralize_command_export_wrappers(reporter, wrapper_pkg, &lib_name)
+            })
+            .with_context(|| "wasm-bindgen command_export neutralize")?;
+        }
+    }
+    if p.wasm_split {
+        timings.time("wasm-split", || {
+            run_wasm_split(
+                reporter,
+                original_wasm,
+                wrapper_pkg,
+                &lib_name,
+                p.prune_dead_data_min,
+            )
+        })
+        .with_context(|| "wasm-split post-build")?;
+    } else {
+        // `--no-split` means "bundle it anyway", not "drop it": the module
+        // still declares whatever imports `#[wasm_split]` emitted, and an
+        // unsatisfied import is a module the browser refuses to
+        // instantiate. So read them back off the module and answer them
+        // locally.
+        let bindgened = wrapper_pkg.join(format!("{}_bg.wasm", lib_name));
+        let imports = wasm_split_imports(
+            &fs::read(&bindgened).with_context(|| format!("read {}", bindgened.display()))?,
+        )
+        .with_context(|| "wasm-split: scan for split-loader imports")?;
+        // Stale chunks + loader from an earlier splitting build go FIRST —
+        // `fingerprint_pkg` digests every file under pkg/ and `stage_bundle`
+        // copies them, so an orphan would ship. This also clears the path
+        // the inline loader is about to be written to.
+        clear_wasm_split_artifacts(wrapper_pkg)
+            .with_context(|| "wasm-split: clear stale chunk artifacts")?;
+        if imports.is_empty() {
+            reporter.log(
+                "build-web",
+                format!(
+                    "wasm-split: skipped (--no-split); no lazy boundaries, \
+                     {}_bg.wasm is what wasm-bindgen's own gc left",
+                    lib_name,
+                ),
+            );
+        } else {
+            let inlined =
+                write_inline_split_loader(wrapper_pkg, &lib_name, &imports)?;
+            reporter.log(
+                "build-web",
+                format!(
+                    "wasm-split: skipped (--no-split); {inlined} lazy \
+                     boundary(ies) stay in {}_bg.wasm and resolve immediately",
+                    lib_name,
+                ),
+            );
+        }
+    }
+    if p.release {
+        timings
+            .time("wasm-opt", || wasm_opt_pkg(reporter, wrapper_pkg))
+            .with_context(|| "wasm-opt post-split")?;
+    }
+    Ok(())
+}
+
+/// Package a module cargo linked for `wasm32-unknown-unknown` into
+/// `pkg_dir` (`<lib>.js` + `<lib>_bg.wasm`, and the split chunks): the
+/// same passes `idealyst build --web` runs after its cargo build, without
+/// the dev-only hot-patch tier. `wasm_split` needs a module linked with
+/// `--emit-relocs`; without it, lazy boundaries resolve at once through an
+/// inline loader, which needs `--export-table` (the link args
+/// `docs/web-without-cli.md` puts in `.cargo/config.toml`).
+pub fn package_wasm(
+    reporter: &dev_events::Reporter,
+    linked: &Path,
+    pkg_dir: &Path,
+    lib_name: &str,
+    release: bool,
+    wasm_split: bool,
+) -> Result<()> {
+    let mut timings = BuildTimings::new(reporter);
+    let bin_name = linked.file_stem().and_then(|s| s.to_str()).unwrap_or(lib_name).to_string();
+    package_passes(
+        reporter,
+        &mut timings,
+        linked,
+        pkg_dir,
+        &bin_name,
+        lib_name,
+        &Passes { release, wasm_split, hot_patch: false, prune_dead_data_min: None },
+    )?;
+    timings.report();
+    Ok(())
+}
+
+/// What [`stage_web_bundle`] adds to the page besides the packaged app.
+#[derive(Clone, Debug, Default)]
+pub struct StageOptions {
+    /// Gzip every file in place (a server that serves `Content-Encoding:
+    /// gzip` for every request).
+    pub gzip: bool,
+    /// Write a `.br` beside every compressible file.
+    pub brotli: bool,
+    /// Dev only: the Robot relay the page dials (see
+    /// [`BuildOptions::robot_relay_url`]).
+    pub robot_relay_url: Option<String>,
+    /// Dev only: wire mode's sidecar URL.
+    pub runtime_server_url: Option<String>,
+    /// A `<script>` spliced into the `<head>`.
+    pub head_script: Option<String>,
+}
+
+/// A staged bundle: the directory to serve, its `pkg/`, and the
+/// fingerprinted entry module's file name.
+#[derive(Clone, Debug)]
+pub struct StagedBundle {
+    pub dir: PathBuf,
+    pub pkg_dir: PathBuf,
+    pub entry_js: String,
+}
+
+/// Stage a deployable bundle at `out` from the packaged `pkg_dir`: the
+/// app's `index.html` (or the default one), `pkg/` content-addressed and
+/// the page pointed at its entry, the premint stylesheet link, font
+/// preloads, `.well-known` files, the service worker composed from the
+/// dependency graph's contributions, linked font dirs, the favicon set,
+/// and compression. `work_dir` keeps what staging caches between runs
+/// (generated icons, the unchanged-`pkg/` stamp).
+pub fn stage_web_bundle(
+    reporter: &dev_events::Reporter,
+    project_dir: &Path,
+    manifest: &build_ios::Manifest,
+    wrapper_pkg: &Path,
+    out: &Path,
+    work_dir: &Path,
+    opts: &StageOptions,
+) -> Result<StagedBundle> {
+    let default_index = default_index_html(&manifest.app.name, &manifest.lib_name);
+    // A compressed bundle rewrites its pkg files in place, so only an
+    // uncompressed one (every dev loop's) can be kept. See `KeptPkg`.
+    let compressed = opts.gzip || opts.brotli;
+    let staged_stamp = work_dir.join(STAGED_PKG_STAMP);
+    let kept = if compressed { None } else { KeptPkg::set_aside(&staged_stamp, out, wrapper_pkg) };
+    let staged = stage_bundle(
+        project_dir,
+        out,
+        Some(&default_index),
+        &manifest.app.web.assets,
+    )
+    .with_context(|| format!("stage static bundle at {}", out.display()))?;
+    for warning in stage_well_known(&staged, &manifest.app)? {
+        reporter.log("build-web", warning);
+    }
+    let staged_pkg = staged.join("pkg");
+    let fp = match kept.and_then(|k| k.restore(&staged_pkg)) {
+        Some(fp) => {
+            reporter.log(
+                "build-web",
+                format!(
+                    "fingerprint {}: pkg/ unchanged since it was last staged — kept (entry {})",
+                    fp.hash, fp.entry_js,
+                ),
+            );
+            fp
+        }
+        None => {
+            sync_pkg_dir(wrapper_pkg, &staged_pkg).with_context(|| {
+                format!("sync {} → {}", wrapper_pkg.display(), staged_pkg.display())
+            })?;
+            strip_wasm_pack_metadata(&staged_pkg);
+            // Content-address the bundle: every pkg file is renamed to
+            // carry the build digest and index.html is pointed at the
+            // hashed entry, so a redeploy can never be half-served from a
+            // stale HTTP cache. Runs after metadata stripping (so junk
+            // files don't feed the digest) and before gzip (which rewrites
+            // bytes in place under the final names).
+            let fp = fingerprint_pkg(&staged_pkg, &manifest.lib_name)
+                .with_context(|| format!("fingerprint {}", staged_pkg.display()))?;
+            reporter.log(
+                "build-web",
+                format!(
+                    "fingerprint {}: {} pkg file(s) content-addressed (entry {}{})",
+                    fp.hash,
+                    fp.renamed,
+                    fp.entry_js,
+                    fp.premint_css
+                        .as_deref()
+                        .map(|c| format!(", stylesheet {c} — hashed on its own bytes"))
+                        .unwrap_or_default(),
+                ),
+            );
+            fp
+        }
+    };
+    let index = staged.join("index.html");
+    if !rewrite_index_bundle_ref(&index, &manifest.lib_name, &fp.entry_js)? {
+        reporter.warn(
+            "build-web",
+            format!(
+                "⚠ {} doesn't reference pkg/{lib}.js; the fingerprinted entry is /pkg/{entry} — \
+                 point your script tag at it (or at pkg/{lib}.js, which the build rewrites) or \
+                 browsers may cache a stale bundle",
+                index.display(),
+                lib = manifest.lib_name,
+                entry = fp.entry_js,
+            ),
+        );
+    }
+    // Link the preminted stylesheet (content-addressed by the
+    // fingerprint pass above). A plain <link> — the browser needs
+    // the rules before first paint anyway, and pkg/ is immutable
+    // so it caches like the wasm.
+    if let Some(css_name) = &fp.premint_css {
+        let css = fs::read_to_string(staged_pkg.join(css_name))
+            .with_context(|| format!("read staged {css_name}"))?;
+        inject_premint_css_link(
+            &staged.join("index.html"),
+            css_name,
+            &premint_font_families(&css),
+        )?;
+    }
+    // Rewrite the staged `index.html` to preload the project's
+    // declared fonts. Has to run BEFORE `gzip_bundle` (which
+    // overwrites `index.html` with gzipped bytes) so the gzipped
+    // copy carries the preload tags. No-op when the user hasn't
+    // declared `[package.metadata.idealyst.app.web].preload_fonts`.
+    inject_font_preloads_into_staged_index(
+        &staged.join("index.html"),
+        &manifest.app.web.preload_fonts,
+    )?;
+    // Robot-on-web for a full-stack project. The app reads this
+    // global at boot (`idealyst::boot::web`) and dials the relay,
+    // which is what puts a web app in front of the MCP server /
+    // inspector / evaluators. Same `</head>` splice and the same
+    // pre-gzip ordering as the injections above.
+    stage_robot_relay_url(&staged.join("index.html"), opts.robot_relay_url.as_deref())?;
+    // Wire mode's sidecar URL, for a full-stack project. Same
+    // `</head>` splice and the same pre-gzip ordering as the
+    // injections above; see `BuildOptions::runtime_server_url`.
+    stage_runtime_server_url(
+        &staged.join("index.html"),
+        opts.runtime_server_url.as_deref(),
+    )?;
+    stage_head_script(&staged.join("index.html"), opts.head_script.as_deref())?;
+    // The service worker composed from the dependency graph's
+    // contributions, and the marker that has the page register it.
+    // Before gzip, like the injections above.
+    stage_service_worker(project_dir, &staged, &manifest.app.web, reporter)?;
+    // Stage any EXTERNAL dirs the app links in (e.g. a component
+    // library's `fonts/`), copied under their final path component so
+    // `../whiteboard/fonts` → `<bundle>/fonts/`. Lets a library own the
+    // font files (native `include_bytes!`) while the app serves them on
+    // web — no per-app copy or symlink.
+    stage_external_dirs(project_dir, &staged, &manifest.app.web.font_dirs)?;
+    // Generate the favicon set into the staged bundle and inject
+    // the corresponding `<link>` tags into `index.html`. Driven
+    // by `[package.metadata.idealyst.app.icon].source`; no-op
+    // when the icon block is absent. Has to run AFTER fonts
+    // (independent concerns, but both must finish before gzip)
+    // and BEFORE gzip for the same reason.
+    sync_and_inject_web_icons(project_dir, &staged, &work_dir.join("web-icons"))?;
+    if opts.brotli {
+        brotli_precompress_bundle(&staged)
+            .with_context(|| format!("brotli-precompress bundle at {}", staged.display()))?;
+    }
+    if opts.gzip {
+        gzip_bundle(&staged).with_context(|| format!("gzip bundle at {}", staged.display()))?;
+    }
+    if compressed {
+        let _ = fs::remove_file(&staged_stamp);
+    } else {
+        StagedPkg::record(&staged_stamp, out, wrapper_pkg, &staged_pkg, &fp, reporter);
+    }
+    Ok(StagedBundle { dir: staged, pkg_dir: staged_pkg, entry_js: fp.entry_js })
 }
 
 /// Hot-patch base prep, for either packaging mode: read the linked

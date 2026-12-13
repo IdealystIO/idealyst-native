@@ -1,0 +1,107 @@
+//! `idealyst-pack`: packaging steps for an idealyst app built with plain
+//! cargo. See the `pack` library docs and `docs/web-without-cli.md`.
+
+use std::path::PathBuf;
+
+use anyhow::Result;
+use clap::{Parser, Subcommand};
+
+#[derive(Parser)]
+#[command(name = "idealyst-pack", version, about = "Package an idealyst app built with plain cargo")]
+struct Cli {
+    #[command(subcommand)]
+    step: Step,
+}
+
+#[derive(Subcommand)]
+enum Step {
+    /// Turn a `.wasm` cargo built for wasm32-unknown-unknown into a page
+    /// that loads: a staged bundle (index.html, content-addressed pkg/,
+    /// service worker, icons). Works as the wasm32 target's cargo `runner`.
+    Web {
+        /// The module cargo built (`target/wasm32-unknown-unknown/<profile>/<bin>.wasm`).
+        wasm: PathBuf,
+        /// Where to stage the bundle. Default: `<bin>-web` beside the module.
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// The app's Cargo.toml. Default: the workspace package with a bin
+        /// named after the module.
+        #[arg(long)]
+        manifest_path: Option<PathBuf>,
+        /// Release passes (wasm-opt). Default: the module is under `release/`.
+        #[arg(long, conflicts_with = "debug")]
+        release: bool,
+        /// No release passes, whatever the module's path.
+        #[arg(long)]
+        debug: bool,
+        /// Split at lazy boundaries (the module must be linked with --emit-relocs).
+        #[arg(long, conflicts_with = "no_split")]
+        split: bool,
+        /// Keep lazy code in the main module (needs --export-table).
+        #[arg(long)]
+        no_split: bool,
+        /// Gzip every staged file in place.
+        #[arg(long)]
+        gzip: bool,
+        /// Write a .br beside every compressible staged file.
+        #[arg(long)]
+        brotli: bool,
+        /// Build and run the app's premint-dump bin of this name and link
+        /// its stylesheet (the module must be built with --cfg idealyst_premint).
+        #[arg(long, value_name = "BIN")]
+        premint: Option<String>,
+        /// Then serve the bundle for a preview (default address 127.0.0.1:8080).
+        #[arg(long, value_name = "ADDR", num_args = 0..=1, default_missing_value = "127.0.0.1:8080")]
+        serve: Option<String>,
+    },
+    /// Build and run the app's premint-dump bin and write the stylesheet.
+    Premint {
+        /// The dump bin's name.
+        #[arg(long, default_value = "premint-dump")]
+        bin: String,
+        /// The app's directory.
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+        /// Where to write the stylesheet.
+        #[arg(long)]
+        out: PathBuf,
+    },
+}
+
+fn main() -> Result<()> {
+    match Cli::parse().step {
+        Step::Web { wasm, out, manifest_path, release, debug, split, no_split, gzip, brotli, premint, serve } => {
+            let opts = pack::web::WebOptions {
+                manifest_path,
+                out,
+                release: if release { Some(true) } else if debug { Some(false) } else { None },
+                split: if split {
+                    pack::web::Split::Always
+                } else if no_split {
+                    pack::web::Split::Never
+                } else {
+                    pack::web::Split::Auto
+                },
+                gzip,
+                brotli,
+                premint_bin: premint,
+            };
+            let report = pack::web::package(&wasm, &opts)?;
+            eprintln!(
+                "staged {} (entry pkg/{}{})",
+                report.dir.display(),
+                report.entry_js,
+                if report.split { ", split" } else { "" }
+            );
+            if let Some(addr) = serve {
+                pack::serve_dir(&report.dir, &addr, gzip)?;
+            }
+        }
+        Step::Premint { bin, project, out } => {
+            let css = pack::premint::run(&project, &bin)?;
+            std::fs::write(&out, css)?;
+            eprintln!("wrote {}", out.display());
+        }
+    }
+    Ok(())
+}

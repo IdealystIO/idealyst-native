@@ -2002,6 +2002,19 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   `cargo test -p window` (insets signal, drag region on host-mock), `macos_window` and
   `gtk_window` read-backs.
 
+- **`idealyst-pack`: package a web app built with plain cargo** (`pack` 1.0.0, new; `build-web`
+  minor; #2865 slice 3). `idealyst-pack web <module>.wasm` turns the module `cargo build
+  --target wasm32-unknown-unknown` wrote into a page that loads and a deployable bundle: the
+  web-glue pass, the split (or the inline loader), `wasm-opt` on release, then `index.html`,
+  content-addressed `pkg/`, the service worker, `.well-known` files, icons and compression. It
+  finds the app by its bin name, so it works as the wasm32 target's cargo `runner`
+  (`runner = "idealyst-pack web --serve"`), and it refuses a module linked with neither
+  `--emit-relocs` nor `--export-table` when it has lazy code, naming the line to add.
+  `--premint <bin>` builds and runs the app's own premint-dump bin; `idealyst-pack premint`
+  writes the stylesheet alone. The steps are `build_web::package_wasm` and
+  `build_web::stage_web_bundle`, which `idealyst build --web` runs too. `docs/web-without-cli.md`
+  is the walkthrough.
+
 - **Server-side rendering and static export without the CLI** (`backend-ssr` minor, `build-ssr`
   patch; #2865 slice 2). `backend_ssr::newcore::export_site(out, &ExportOptions, register, app)`
   writes every literal route to `<out>/<path>/index.html`, the layout `idealyst build --ssg`

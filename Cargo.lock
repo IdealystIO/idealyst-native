@@ -9440,6 +9440,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "pack"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "build-ios",
+ "build-web",
+ "clap",
+ "dev-events",
+ "serde_json",
+ "tempfile",
+ "tiny_http",
+ "tungstenite 0.24.0",
+ "wasm-encoder 0.245.1",
+ "wasmparser 0.224.1",
+]
+
+[[package]]
 name = "pan"
 version = "13.0.0"
 dependencies = [
