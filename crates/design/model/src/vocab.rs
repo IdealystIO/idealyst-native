@@ -252,9 +252,16 @@ impl Vocabulary {
 
     /// The path a caller imports `defining` by: its crate's public name
     /// for it, or the defining path.
+    ///
+    /// The defining crate's own name for it wins; otherwise a crate that
+    /// re-exports it (idea-ui re-exports idea-theme's `tone`), kit crates
+    /// first.
     pub fn public_path(&self, defining: &str) -> String {
         let krate = defining.split("::").next().unwrap_or(defining);
-        self.exports.get(krate).and_then(|e| e.get(defining)).cloned().unwrap_or_else(|| defining.to_string())
+        let own = self.exports.get(krate).and_then(|e| e.get(defining));
+        let kit = KIT_CRATES.iter().filter_map(|k| self.exports.get(*k)).find_map(|e| e.get(defining));
+        let any = || self.exports.values().find_map(|e| e.get(defining));
+        own.or(kit).or_else(any).cloned().unwrap_or_else(|| defining.to_string())
     }
 
     pub fn component(&self, path: &str) -> Option<&ComponentSpec> {
