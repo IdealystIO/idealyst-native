@@ -191,6 +191,12 @@ where
     // exists before anything mounts. Idempotent.
     backend_android::install_scheduler();
     install_redraw_hook(Box::new(request_frame));
+    // SDKs reach the platform through `ndk_context` (the clipboard,
+    // camera, storage…). The native backend publishes the activity when it
+    // is created; this shell has none, so it publishes it here, before the
+    // app mounts. Without it the first such SDK call panics.
+    let published = env.new_global_ref(context).expect("host-android-gpu: global ref to the context");
+    backend_android::publish_context(&published);
 
     let view = env
         .new_object(VIEW_CLASS, "(Landroid/content/Context;)V", &[JValue::Object(context)])

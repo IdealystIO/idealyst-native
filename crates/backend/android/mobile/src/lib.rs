@@ -328,6 +328,17 @@ pub use backend_android_core::render_loop::install_render_loop;
 #[cfg(target_os = "android")]
 pub use imp::scheduler::install_scheduler;
 
+/// Publish the app's JVM and Android `Context` to `ndk_context`, where
+/// SDKs reach the platform (`ndk_context::android_context()`: the
+/// clipboard, camera, storage, net…), and capture the app's ClassLoader
+/// for finding `io.idealyst.*` classes off the main thread. The backend
+/// does this when it is created; a host that draws without it (the GPU
+/// shell, `host-android-gpu`) calls it with its activity's context before
+/// the app mounts. Call on the main thread; a later call (a relaunched
+/// activity) replaces the published context.
+#[cfg(target_os = "android")]
+pub use imp::init_ndk_context as publish_context;
+
 /// Schedule a layout pass retry. The host scheduling layer
 /// already wraps this in a retry loop for the initial 0×0 case;
 /// SDK code that mutates the view tree outside the normal

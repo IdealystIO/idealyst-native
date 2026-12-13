@@ -5387,6 +5387,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **SDKs work in an Android app on the GPU host** (`host-android-gpu` patch, `backend-android-mobile`
+  minor; #3015). Under `--android --gpu` nothing published the activity to `ndk_context`. Only the
+  native backend did, when it was created. So the first call into an SDK that reaches the platform
+  through it (clipboard, camera, storage, net…) panicked, and `io.idealyst.*` classes could not be
+  found off the main thread. The GPU shell now publishes its activity before the app mounts,
+  through the backend's new `backend_android::publish_context`.
+
 - **A `flat_list` renders over the runtime-server wire, anchored and inset** (`wire` major,
   `dev-server` major, `dev-client` major, `backend-web` patch; #2916, #2901). In
   `idealyst dev --runtime-server` a virtualized list showed nothing: the dev side dropped its

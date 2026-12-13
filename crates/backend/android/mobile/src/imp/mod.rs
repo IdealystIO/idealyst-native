@@ -169,7 +169,7 @@ pub(super) fn with_env<R>(f: impl FnOnce(&mut JNIEnv) -> R) -> R {
 /// The swap itself is `release` + `initialize` (`ndk_context` 0.1 has no
 /// replace) on the main thread; off-main readers only take the JavaVM,
 /// which never changes.
-fn init_ndk_context(context: &GlobalRef) {
+pub fn init_ndk_context(context: &GlobalRef) {
     use std::sync::Once;
     static LOADER: Once = Once::new();
     let Some(vm) = JAVA_VM.get() else { return };
