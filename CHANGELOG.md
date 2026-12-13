@@ -111,6 +111,13 @@ releases.
   `TextScaling::follow().max(1.5)`, or `font_scale: FontScale::Max(m)` on one text's style. See
   [docs/accessibility.md](docs/accessibility.md#text-size).
 
+- **Text fields follow the OS text size too** (`runtime-vocabulary` minor, `backend-ios-mobile`
+  minor, `backend-android-mobile` minor; #2835). A `text_input` or `text_area` with no style, or a
+  style without a size, stayed at its designed size while the labels around it scaled. Fields now
+  scale like text, from the new `StyleOps::unstyled_input_font_size` (default: the label size).
+  Android's unstyled field is now 18dp, not 18sp, so only the framework scales it. An unstyled iOS
+  text area now starts at 17pt, a text field's size, instead of `UITextView`'s 12pt.
+
 - **Web text follows the browser's text size, and text CSS is written through `--iy-ts`**
   (`css` minor, `backend-web` minor, `runtime-vocabulary` minor; #2835, phase 4). Every px
   `font-size`, `line-height` and `letter-spacing` the web and SSR emit is now

@@ -2361,6 +2361,14 @@ impl IosBackend {
         // is the subclass for `didMoveToWindow`, the attach hook of the
         // attach-safe `focus()` (`pending_focus`).
         let view: Retained<UITextView> = text_inset::IdealystTextView::new(self.mtm);
+        // UIKit's `UITextView` starts at 12pt where a `UITextField` starts at
+        // 17: give it the field's size, the size the OS text size scales an
+        // unstyled field from (`StyleOps::unstyled_input_font_size`).
+        let font = backend_ios_core::font::system_font(
+            runtime_shared::FontWeight::Normal,
+            backend_apple_core::text_scale_policy::UNSTYLED_LABEL_SIZE as f64,
+        );
+        let _: () = unsafe { msg_send![&view, setFont: &*font] };
         let ns_val = NSString::from_str(initial_value);
         unsafe { view.setText(Some(&ns_val)) };
         if placeholder.is_some() {

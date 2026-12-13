@@ -344,11 +344,12 @@ A backend that scales text in its own rendering opts out with
 | macOS, terminal, SSR, email | none: the platform has no text-size setting for apps |
 | runtime-server (streamed apps) | the sidecar's value, which stays at 1× until app-state facts cross the wire |
 
-What scales: every `text`, styled or not (an unstyled one from the
-backend's own size, 17pt on iOS and 14dp on Android), and each styled
-run's own size, under its text's `font_scale` when the text's style is
-static. A text input or text area scales its styled size; one with no
-style keeps the platform's default font.
+What scales: every `text`, `text_input` and `text_area`, styled or not.
+One whose style sets no size scales from the backend's own default
+(`StyleOps::unstyled_font_size` for a label, `unstyled_input_font_size`
+for a field): 17pt for both on iOS, 14dp for a label and 18dp for a
+field on Android. Each styled run's own size scales too, under its text's
+`font_scale` when the text's style is static.
 
 Platform-drawn text (system alerts, the keyboard, a date picker's
 wheels, a WebView's page) follows the OS by itself and isn't capped.

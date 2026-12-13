@@ -321,7 +321,7 @@ where
         #[cfg(feature = "robot")]
         crate::robot::link_interaction(&_robot);
     } else {
-        crate::text_scaling::follow_unstyled_text(&backend, &node);
+        crate::text_scaling::follow_unstyled(&backend, &node, crate::text_scaling::TextKind::Label);
     }
     if let Some(fill) = prim.ref_fill {
         let handle = backend.borrow().make_text_handle(&node);

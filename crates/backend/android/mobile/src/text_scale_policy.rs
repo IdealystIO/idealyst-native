@@ -19,6 +19,11 @@ pub(crate) const NONLINEAR_FONT_SCALE_API: i32 = 34;
 /// framework scales it.
 pub(crate) const UNSTYLED_TEXT_DP: f32 = 14.0;
 
+/// [`UNSTYLED_TEXT_DP`] for a `text_input` / `text_area`
+/// (`StyleOps::unstyled_input_font_size`; `RustViewFactory.UNSTYLED_INPUT_DP`):
+/// an `EditText`'s default 18sp, held in dp.
+pub(crate) const UNSTYLED_INPUT_DP: f32 = 18.0;
+
 /// How a font scale turns sp into dp.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum ScaleCurve {
@@ -47,7 +52,7 @@ mod tests {
     use super::*;
 
     /// Regression (#2835): an unstyled Android label took a `TextView`'s
-    /// 14sp default, which Android scaled by `fontScale` on its own while
+    /// 14sp default (and a field an `EditText`'s 18sp), which Android scaled by `fontScale` on its own while
     /// styled text (dp) did not, so one screen scaled half its text, and a
     /// framework scaling on top would scale the unstyled half twice. The
     /// default is now dp on both Kotlin paths (the self-drawing label and
@@ -65,7 +70,14 @@ mod tests {
             "the selectable text's default size is dp"
         );
         assert!(label.contains("RustViewFactory.UNSTYLED_TEXT_DP"), "the label's default paint takes the dp size");
-        for (name, src) in [("RustViewFactory.kt", factory), ("RustLabel.kt", label)] {
+        let field = include_str!("../runtime/kotlin/io/idealyst/runtime/RustEditText.kt");
+        let input = format!("const val UNSTYLED_INPUT_DP = {}f", UNSTYLED_INPUT_DP);
+        assert!(factory.contains(&input), "Kotlin's field size must equal Rust's `{input}`");
+        assert!(
+            field.contains("setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, RustViewFactory.UNSTYLED_INPUT_DP)"),
+            "a field's default size is dp"
+        );
+        for (name, src) in [("RustViewFactory.kt", factory), ("RustLabel.kt", label), ("RustEditText.kt", field)] {
             assert!(!src.contains("COMPLEX_UNIT_SP"), "{name} sizes text in sp, which Android scales a second time");
         }
     }

@@ -125,6 +125,13 @@ pub trait StyleOps: Host {
         16.0
     }
 
+    /// [`Self::unstyled_font_size`] for a `text_input` / `text_area`, whose
+    /// platform default can differ from a label's (Android's field is
+    /// 18, its label 14). The same size unless the backend says otherwise.
+    fn unstyled_input_font_size(&self) -> f32 {
+        self.unstyled_font_size()
+    }
+
     /// A backend that [`scales_text_itself`](Self::scales_text_itself)
     /// receives the factor its text draws at: the OS setting under the
     /// app's `set_text_scaling` clamp (`text_scale().scale(16) / 16`,

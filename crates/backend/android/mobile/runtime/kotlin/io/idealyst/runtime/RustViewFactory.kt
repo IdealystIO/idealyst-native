@@ -23,6 +23,11 @@ object RustViewFactory {
      */
     const val UNSTYLED_TEXT_DP = 14f
 
+    /** [UNSTYLED_TEXT_DP] for a `text_input` / `text_area` ([RustEditText]):
+     *  an `EditText`'s 18sp default, in dp. Mirrors the backend's
+     *  `StyleOps::unstyled_input_font_size`. */
+    const val UNSTYLED_INPUT_DP = 18f
+
     /** A `view`: a `FrameLayout` the layout pass positions by its margins.
      *  Its children draw past its edges unless it states `overflow: hidden`
      *  ([RustViewStyle.unclipped]), as on iOS and web. */

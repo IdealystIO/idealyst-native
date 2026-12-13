@@ -1847,6 +1847,12 @@ mod native {
         fn unstyled_font_size(&self) -> f32 {
             crate::text_scale_policy::UNSTYLED_TEXT_DP
         }
+
+        /// A field's (`RustEditText.UNSTYLED_INPUT_DP`) size when its style
+        /// sets none, in dp.
+        fn unstyled_input_font_size(&self) -> f32 {
+            crate::text_scale_policy::UNSTYLED_INPUT_DP
+        }
     }
 
     impl caps::AssetOps for AndroidBackend {

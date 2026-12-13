@@ -626,12 +626,23 @@ where
             },
         )
     };
-    let state_setter = prim.style.map(|style| {
-        let setter = attach_style(&backend, &node, style);
-        #[cfg(feature = "robot")]
-        crate::robot::link_interaction(&_robot);
-        setter
-    });
+    // A field draws text: its style follows the OS text size even when it
+    // sets no size, and a field with no style follows it from the backend's
+    // unstyled field size (`crate::text_scaling`).
+    let state_setter = match prim.style {
+        Some(style) => {
+            let setter = crate::text_scaling::attaching(crate::text_scaling::TextKind::Entry, || {
+                attach_style(&backend, &node, style)
+            });
+            #[cfg(feature = "robot")]
+            crate::robot::link_interaction(&_robot);
+            Some(setter)
+        }
+        None => {
+            crate::text_scaling::follow_unstyled(&backend, &node, crate::text_scaling::TextKind::Entry);
+            None
+        }
+    };
     // Robot builds always watch focus (for `focused`), passing each change
     // on to the author's `on_focus` when there is one.
     #[cfg(feature = "robot")]
@@ -888,12 +899,23 @@ where
             },
         )
     };
-    let state_setter = prim.style.map(|style| {
-        let setter = attach_style(&backend, &node, style);
-        #[cfg(feature = "robot")]
-        crate::robot::link_interaction(&_robot);
-        setter
-    });
+    // A field draws text: its style follows the OS text size even when it
+    // sets no size, and a field with no style follows it from the backend's
+    // unstyled field size (`crate::text_scaling`).
+    let state_setter = match prim.style {
+        Some(style) => {
+            let setter = crate::text_scaling::attaching(crate::text_scaling::TextKind::Entry, || {
+                attach_style(&backend, &node, style)
+            });
+            #[cfg(feature = "robot")]
+            crate::robot::link_interaction(&_robot);
+            Some(setter)
+        }
+        None => {
+            crate::text_scaling::follow_unstyled(&backend, &node, crate::text_scaling::TextKind::Entry);
+            None
+        }
+    };
     {
         let b = backend.clone();
         let n = node.clone();

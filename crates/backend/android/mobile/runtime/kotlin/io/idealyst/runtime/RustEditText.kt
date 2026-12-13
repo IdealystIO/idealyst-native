@@ -53,6 +53,15 @@ import android.widget.EditText
  * press arrives as an editor action (`RustKeyListener.onEditorAction`).
  */
 class RustEditText(context: Context) : EditText(context) {
+    init {
+        // The theme's field size (18sp), held in dp: the framework scales
+        // text for the OS text size itself, under the app's clamp, so a
+        // size in sp would be scaled a second time by Android, and an app
+        // that turned the setting off would still see it. Mirrors the
+        // backend's `StyleOps::unstyled_input_font_size`.
+        setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, RustViewFactory.UNSTYLED_INPUT_DP)
+    }
+
     @JvmField
     var enterAction: Boolean = false
 

@@ -45,19 +45,34 @@ runtime_tls::thread_local! {
     /// Handler fallback (as `app_input`'s): author code reading these from
     /// an event handler runs outside `World::enter`.
     static LAST_CTX: RefCell<Option<TextScaleCtx>> = const { RefCell::new(None) };
-    /// Set while the text handler attaches a text node's style
-    /// ([`attaching_text`]), so the [`TextHost`] each style path captures
-    /// knows the node draws text even when its rules set no size.
-    static ATTACHING_TEXT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Set while a text or text-entry handler attaches its node's style
+    /// ([`attaching`]), so the [`TextHost`] each style path captures knows
+    /// the node draws text even when its rules set no size, and at which
+    /// default size.
+    static ATTACHING: std::cell::Cell<Option<TextKind>> = const { std::cell::Cell::new(None) };
 }
 
-/// Run `f` (a text node's `attach_style`) with every [`TextHost`] it
-/// captures marked [`TextNode::Text`].
-pub(crate) fn attaching_text<R>(f: impl FnOnce() -> R) -> R {
-    let was = ATTACHING_TEXT.with(|t| t.replace(true));
+/// Which kind of text a node draws, for its default size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TextKind {
+    /// A `text`: `StyleOps::unstyled_font_size`.
+    Label,
+    /// A `text_input` / `text_area`: `StyleOps::unstyled_input_font_size`.
+    Entry,
+}
+
+/// Run `f` (a text or text-entry node's `attach_style`) with every
+/// [`TextHost`] it captures marked [`TextNode::Text`] at `kind`'s size.
+pub(crate) fn attaching<R>(kind: TextKind, f: impl FnOnce() -> R) -> R {
+    let was = ATTACHING.with(|t| t.replace(Some(kind)));
     let out = f();
-    ATTACHING_TEXT.with(|t| t.set(was));
+    ATTACHING.with(|t| t.set(was));
     out
+}
+
+/// [`attaching`] a `text` node.
+pub(crate) fn attaching_text<R>(f: impl FnOnce() -> R) -> R {
+    attaching(TextKind::Label, f)
 }
 
 pub(crate) fn ctx() -> TextScaleCtx {
@@ -170,14 +185,19 @@ pub(crate) struct TextHost {
 
 impl TextHost {
     /// For the node being attached: [`TextNode::Text`] inside
-    /// [`attaching_text`], else [`TextNode::Any`].
+    /// [`attaching`] (at its kind's default size), else [`TextNode::Any`].
     pub(crate) fn of<H: crate::caps::StyleOps>(backend: &RefCell<H>) -> Self {
         let b = backend.borrow();
-        let node = if ATTACHING_TEXT.with(|t| t.get()) { TextNode::Text } else { TextNode::Any };
+        let kind = ATTACHING.with(|t| t.get());
+        let (node, unstyled_size) = match kind {
+            Some(TextKind::Label) => (TextNode::Text, b.unstyled_font_size()),
+            Some(TextKind::Entry) => (TextNode::Text, b.unstyled_input_font_size()),
+            None => (TextNode::Any, b.unstyled_font_size()),
+        };
         TextHost {
             scales_itself: b.scales_text_itself(),
             cascade: b.token_updates_propagate_via_cascade(),
-            unstyled_size: b.unstyled_font_size(),
+            unstyled_size,
             node,
             ctx: ctx(),
         }
@@ -264,15 +284,19 @@ pub(crate) fn style_cap(style: Option<&crate::StyleProp>) -> Option<FontScale> {
     }
 }
 
-/// Follow the OS text size on a text node whose element carries no style:
-/// it draws at the backend's unstyled size, which the setting moves like
-/// any other. While the scaled default differs from it, the node gets
+/// Follow the OS text size on a text or text-entry node whose element
+/// carries no style: it draws at the backend's unstyled size for its
+/// `kind`, which the setting moves like any other. While the scaled default differs from it, the node gets
 /// rules with that size; when it no longer does, it gets empty rules back,
 /// so it returns to the platform's own default font. Nothing is applied
 /// at the default setting, so an unstyled node is untouched until the user
 /// changes their text size.
-pub(crate) fn follow_unstyled_text<H: crate::style_attach::StyleServices>(backend: &Rc<RefCell<H>>, node: &H::Node) {
-    let host = attaching_text(|| TextHost::of(backend));
+pub(crate) fn follow_unstyled<H: crate::style_attach::StyleServices>(
+    backend: &Rc<RefCell<H>>,
+    node: &H::Node,
+    kind: TextKind,
+) {
+    let host = attaching(kind, || TextHost::of(backend));
     if !host.follows_in_cohort(&StyleRules::default()) {
         return;
     }

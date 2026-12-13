@@ -10,7 +10,7 @@ use host_mock::Harness;
 use runtime_scene::realize;
 use runtime_shared::text_scale::{self as ts, FontScale, TextScaler, TextScaling};
 use runtime_shared::{Length, StyleApplication, StyleRules, StyleSheet, Tokenized};
-use runtime_vocabulary::builders::{text, view};
+use runtime_vocabulary::builders::{text, text_area, text_input, view};
 use runtime_vocabulary::text_scaling::{scaled_font_size, set_text_scaling, text_scale, text_scaling};
 use runtime_world::signal;
 
@@ -300,5 +300,38 @@ fn styled_runs_scale_their_sizes() {
     ts::report_text_scale(TextScaler::linear(1.2));
     h.flush();
     assert_eq!(sizes(&h), ["Px(24.0)", "-"], "a change re-realizes the runs from their designed sizes");
+    ts::reset_text_scale_for_tests();
+}
+
+/// Regression (#2835, found on a live Android GPU run): a text field or
+/// text area with no style stayed at its designed size while every label
+/// around it scaled, because only the `text` handler followed the setting
+/// for an unstyled node. Fields follow it too, from the backend's unstyled
+/// field size, styled or not.
+#[test]
+fn regression_unstyled_text_fields_follow_the_setting() {
+    let h = harness();
+    let _r = h.mount(
+        view()
+            .child(text_input().value("").build())
+            .child(text_area().value("").build())
+            .child(
+                text_input()
+                    .value("")
+                    .style(StyleRules {
+                        color: Some(Tokenized::Literal(runtime_shared::Color("#f00".into()))),
+                        ..Default::default()
+                    })
+                    .build(),
+            )
+            .build(),
+    );
+    h.take_log();
+    ts::report_text_scale(TextScaler::linear(1.5));
+    h.flush();
+    let applied = styles(&h.take_log());
+    // host-mock's `unstyled_input_font_size` is the trait default, 16.
+    let scaled = applied.iter().filter(|l| l.ends_with("fs=24 lh=- ls=-")).count();
+    assert_eq!(scaled, 3, "both unstyled fields and the color-only one scale: {applied:#?}");
     ts::reset_text_scale_for_tests();
 }
