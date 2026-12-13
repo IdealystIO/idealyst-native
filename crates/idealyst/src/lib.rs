@@ -76,8 +76,10 @@
 //! # What still needs a tool
 //!
 //! `cargo build` produces a runnable app for the web, the terminal and the
-//! desktop shells. iOS and Android still boot from a wrapper the CLI
-//! generates. And it does not *package* one: a web app needs its JS written from the `.wasm` (the
+//! desktop shells. iOS boots from a `staticlib` whose one line is
+//! [`ios_entry!`], which the `pack` crate's `xcode` step generates (or an
+//! author writes); Android still boots from a wrapper the CLI generates.
+//! And `cargo build` does not *package* an app: a web app needs its JS written from the `.wasm` (the
 //! web-glue pass; the `wasm-bindgen` CLI too, only for an app that still
 //! links wasm-bindgen), plus `index.html` and asset staging (and
 //! `wasm-split` + `wasm-opt` for release); iOS and Android need their bundles
@@ -95,6 +97,80 @@ pub mod alloc;
 
 /// The entry-point macro. See [`macro@entry`].
 pub use idealyst_macros::entry;
+
+/// The iOS entry point: the four C functions a Swift host calls, over
+/// [`boot::ios`](crate::boot::ios). Write it in a `staticlib` crate that
+/// depends on the app, naming the app's library crate:
+///
+/// ```ignore
+/// // src/lib.rs of a crate with `crate-type = ["staticlib"]`
+/// idealyst::ios_entry!(my_app);
+/// ```
+///
+/// The app crate provides `pub fn app() -> Element` and
+/// `pub fn register_scene_extensions<H>(&mut Registry<H>)`, as for
+/// [`entry!`](macro@entry). The exports are:
+///
+/// | C symbol | Swift host calls it | Forwards to |
+/// |---|---|---|
+/// | `void ios_main(void *root_view)` | view controller's `viewDidLoad` | [`boot::ios::main`](crate::boot::ios::main) |
+/// | `void ios_teardown(void)` | view controller's `deinit` | [`boot::ios::teardown`](crate::boot::ios::teardown) |
+/// | `void ios_launch_url(const char *)` | `didFinishLaunching`, before `ios_main` | [`boot::ios::launch_url`](crate::boot::ios::launch_url) |
+/// | `void ios_open_url(const char *)` | a link while running | [`boot::ios::open_url`](crate::boot::ios::open_url) |
+///
+/// It cannot be [`entry!`](macro@entry): iOS links a `staticlib` with C
+/// exports into the host's executable, while `entry!` writes a `main` for
+/// a binary, and one crate's type cannot vary by target. `idealyst-pack
+/// xcode` generates this crate under `target/`, so an app needs none of
+/// its own. Expands to nothing off iOS.
+#[macro_export]
+macro_rules! ios_entry {
+    ($($app:ident)::+) => {
+        #[cfg(target_os = "ios")]
+        const _: () = {
+            /// The app's scene-registry seam as a type (what `entry!`
+            /// generates for the other platforms).
+            struct IosAppExtensions;
+
+            impl $crate::SceneExtensions for IosAppExtensions {
+                fn register<H>(registry: &mut $crate::runtime_scene::Registry<H>)
+                where
+                    H: $crate::SceneHost,
+                {
+                    $($app)::+::register_scene_extensions(registry);
+                }
+            }
+
+            /// # Safety
+            /// Main thread; `root_view` is a valid `UIView *`.
+            #[unsafe(no_mangle)]
+            pub unsafe extern "C" fn ios_main(root_view: *mut ::std::ffi::c_void) {
+                unsafe { $crate::boot::ios::main::<IosAppExtensions>(root_view, $($app)::+::app) }
+            }
+
+            /// # Safety
+            /// Main thread.
+            #[unsafe(no_mangle)]
+            pub unsafe extern "C" fn ios_teardown() {
+                unsafe { $crate::boot::ios::teardown() }
+            }
+
+            /// # Safety
+            /// Main thread, before `ios_main`; `url` is null or a C string.
+            #[unsafe(no_mangle)]
+            pub unsafe extern "C" fn ios_launch_url(url: *const ::std::ffi::c_char) {
+                unsafe { $crate::boot::ios::launch_url(url) }
+            }
+
+            /// # Safety
+            /// Main thread; `url` is null or a C string.
+            #[unsafe(no_mangle)]
+            pub unsafe extern "C" fn ios_open_url(url: *const ::std::ffi::c_char) {
+                unsafe { $crate::boot::ios::open_url(url) }
+            }
+        };
+    };
+}
 
 #[doc(inline)]
 pub use boot::{AppConfig, SceneExtensions, SceneHost};

@@ -494,7 +494,10 @@ onto the same code path.
    `build-windows` runtime-files logic made public behind the tool.
    **Proof:** the tool's `.app` matches the CLI's for an example
    (plist, resources, signature verifies).
-6. **iOS.** `ios_entry!`, `boot::ios`, the Xcode template, the `xcode`
+6. **iOS.** *(Built: `idealyst::ios_entry!`, `idealyst::boot::ios`,
+   `run_ios::xcode`, `idealyst-pack xcode build` / `project`,
+   `docs/ios-without-cli.md`; the CLI's iOS wrappers boot through
+   `boot::ios`.)* `ios_entry!`, `boot::ios`, the Xcode template, the `xcode`
    step (which generates the shim crate under `target/`). **Proof:** an example built from the template with `xcodebuild`
    for the simulator and launched; a unit test that the generated
    `.xcconfig` carries an SDK's frameworks.

@@ -201,6 +201,9 @@ pub(crate) fn collect_ios_frameworks_for_test(sdk_frameworks: &[String]) -> Vec<
 /// dedups + orders).
 fn discover_sdk_frameworks(wrapper_manifest: &Path) -> Result<Vec<String>> {
     let output = Command::new("cargo")
+        // Cargo reads `.cargo/config.toml` (registries among it) from the
+        // working directory up, not from the manifest's.
+        .current_dir(wrapper_manifest.parent().unwrap_or(Path::new(".")))
         .args(["metadata", "--format-version", "1"])
         .arg("--manifest-path")
         .arg(wrapper_manifest)

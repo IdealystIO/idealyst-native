@@ -85,6 +85,12 @@ enum Step {
         #[arg(long)]
         release: bool,
     },
+    /// iOS through Xcode: build the app's staticlib and write what an Xcode
+    /// target links and ships, or write a ready Xcode project.
+    Xcode {
+        #[command(subcommand)]
+        action: XcodeAction,
+    },
     /// Build and run the app's premint-dump bin and write the stylesheet.
     Premint {
         /// The dump bin's name.
@@ -96,6 +102,47 @@ enum Step {
         /// Where to write the stylesheet.
         #[arg(long)]
         out: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+enum XcodeAction {
+    /// Build the staticlib for Xcode's platform and archs and write
+    /// idealyst.xcconfig, Info.plist, entitlements, the asset catalog,
+    /// assets/ and SDK Swift files into --out. What the project's Run
+    /// Script phase runs.
+    Build {
+        /// The app's directory.
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+        /// Where to write the outputs.
+        #[arg(long)]
+        out: PathBuf,
+        /// Xcode's PLATFORM_NAME: iphonesimulator or iphoneos.
+        #[arg(long, default_value = "iphonesimulator")]
+        platform: String,
+        /// Xcode's ARCHS, space-separated (default: this Mac's arch).
+        #[arg(long, default_value = "")]
+        archs: String,
+        /// Xcode's CONFIGURATION; "Release" builds the Rust side with --release.
+        #[arg(long, default_value = "Debug")]
+        configuration: String,
+        /// Draw with the GPU renderer instead of UIKit widgets.
+        #[arg(long)]
+        gpu: bool,
+    },
+    /// Write <out>/<Name>.xcodeproj, its Swift host (host/, kept where it
+    /// exists) and a first idealyst/ directory.
+    Project {
+        /// The app's directory.
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+        /// Where the Xcode project goes. Default: <project>/ios.
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Draw with the GPU renderer instead of UIKit widgets.
+        #[arg(long)]
+        gpu: bool,
     },
 }
 
@@ -143,6 +190,21 @@ fn main() -> Result<()> {
             for file in shipped {
                 eprintln!("shipped {}", file.display());
             }
+        }
+        Step::Xcode { action: XcodeAction::Build { project, out, platform, archs, configuration, gpu } } => {
+            let opts = pack::xcode::XcodeOptions {
+                platform: pack::xcode::Platform::from_xcode(&platform)?,
+                archs: archs.split_whitespace().map(str::to_string).collect(),
+                release: configuration.eq_ignore_ascii_case("release"),
+                gpu,
+            };
+            let report = pack::xcode::build(&project, &out, &opts)?;
+            eprintln!("built {}", report.staticlib.display());
+        }
+        Step::Xcode { action: XcodeAction::Project { project, out, gpu } } => {
+            let out = out.unwrap_or_else(|| project.join("ios"));
+            let made = pack::xcode::new_project(&project, &out, gpu)?;
+            eprintln!("wrote {} (target {})", made.xcodeproj.display(), made.target);
         }
         Step::Premint { bin, project, out } => {
             let css = pack::premint::run(&project, &bin)?;

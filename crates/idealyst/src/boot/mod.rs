@@ -78,6 +78,11 @@ pub mod win32;
 #[cfg(all(target_os = "windows", feature = "win32", not(feature = "terminal")))]
 pub use win32::run;
 
+// iOS: no `run`. The Swift host owns the process and calls the C entries
+// `ios_entry!` emits over `boot::ios`.
+#[cfg(target_os = "ios")]
+pub mod ios;
+
 // Two shells active on one target. Cargo features unify across a
 // workspace, so this is how two apps asking for different shells meet:
 // failing here names the cause, where booting either shell would

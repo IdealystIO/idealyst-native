@@ -2054,6 +2054,23 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   `cargo test -p window` (insets signal, drag region on host-mock), `macos_window` and
   `gtk_window` read-backs.
 
+- **iOS without the CLI: `idealyst::ios_entry!`, `boot::ios` and `idealyst-pack xcode`**
+  (`idealyst` minor, `run-ios` minor, `build-ios` minor, `pack` minor; #2865 slice 6).
+  `idealyst::ios_entry!(my_app)` emits the four C functions a Swift host calls (`ios_main`,
+  `ios_teardown`, `ios_launch_url`, `ios_open_url`) over the new `idealyst::boot::ios`, which
+  mounts with UIKit widgets, or with the GPU renderer under the facade's `gpu` feature; the
+  facade now carries the iOS backends itself. `idealyst-pack xcode project` writes a ready Xcode
+  project (the Swift host in `host/`, a target based on a generated xcconfig) whose first build
+  phase runs `idealyst-pack xcode build`: it generates a shim staticlib under the app's target dir
+  (pinned to the `idealyst` the app resolves, lock seeded from the app's), builds it for Xcode's
+  platform and archs, and writes `idealyst.xcconfig` (the link line with the base and SDK
+  frameworks, Info.plist, bundle id, entitlements, team), `Info.plist`, entitlements, the asset
+  catalog, `assets/` and the SDK Swift files (`run_ios::xcode`). The CLI's iOS wrappers (UIKit and
+  `--gpu`) boot through `boot::ios` too and keep only the Robot wiring. The `cargo metadata` calls
+  behind framework, Swift and capability discovery run from the manifest's directory, so a
+  registry named in that project's `.cargo/config.toml` resolves. `docs/ios-without-cli.md`
+  covers the path.
+
 - **`idealyst-pack macos` and `windows`: package a desktop app built with plain cargo** (`pack`,
   `run-macos` minor, `build-macos` minor, `build-windows` minor; #2865 slice 5).
   `idealyst-pack macos <binary>` wraps it in a signed `<Name>.app` (plist with the capabilities'

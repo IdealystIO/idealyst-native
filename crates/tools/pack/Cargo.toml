@@ -17,6 +17,10 @@ build-web = { workspace = true }
 run-macos = { workspace = true }
 # The `windows` step: runtime files and SDK artifacts beside the `.exe`.
 build-windows = { workspace = true }
+# The `xcode` step: the iOS shim, xcconfig, Info.plist and Xcode project
+# (`run_ios::xcode`), from the same plist, framework and capability code
+# `idealyst run --ios` uses.
+run-ios = { workspace = true }
 # `parse_manifest`: the app's `[package.metadata.idealyst]` (title, web
 # assets, service worker, icons) that staging reads.
 build-ios = { workspace = true }

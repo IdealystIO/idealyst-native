@@ -75,7 +75,7 @@ const PBXPROJ_TMPL: &str = include_str!("../templates/project.pbxproj.tmpl");
 /// an asset-catalog icon, or App Store ingestion rejects the build (error
 /// 90713). Set on the xcodebuild paths only — the simulator bundle has no
 /// compiled catalog, so it keeps loose-PNG `CFBundleIcons` instead.
-const CFBUNDLE_ICON_NAME_ENTRY: &str = "<key>CFBundleIconName</key>\n    <string>AppIcon</string>";
+pub(crate) const CFBUNDLE_ICON_NAME_ENTRY: &str = "<key>CFBundleIconName</key>\n    <string>AppIcon</string>";
 
 #[derive(Clone, Debug)]
 pub struct DeviceOptions {
@@ -514,7 +514,7 @@ fn render_pbxproj(params: &PbxParams) -> String {
 /// the Sources-phase entries and the group's children. Each line ends in a
 /// newline, so all are empty when no SDK ships Swift. IDs are hashed from
 /// the file name, so reruns are byte-identical.
-fn render_sdk_swift_sections(files: &[String]) -> (String, String, String, String) {
+pub(crate) fn render_sdk_swift_sections(files: &[String]) -> (String, String, String, String) {
     let mut out: (String, String, String, String) = Default::default();
     for name in files {
         let (bf, fr) = crate::frameworks::pbx_ids(&format!("sdk-swift:{name}"));

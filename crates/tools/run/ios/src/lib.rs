@@ -60,6 +60,10 @@ pub mod swift_sources;
 /// the device path's [`device::prepare_xcode_project`] layout machinery; the
 /// only divergence is the signing identity and the archive/export commands.
 pub mod publish;
+/// An app built from its own Xcode project with plain cargo: the shim
+/// staticlib, `idealyst.xcconfig`, Info.plist and the rest an Xcode target
+/// needs, and a ready project around them. What `idealyst-pack xcode` runs.
+pub mod xcode;
 
 /// Embedded Swift sources + plist template. Tiny and identical for
 /// every project, so we ship them as

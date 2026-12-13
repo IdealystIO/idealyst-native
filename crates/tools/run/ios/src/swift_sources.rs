@@ -52,6 +52,9 @@ pub fn collect_runtime_swift(wrapper_manifest: &Path) -> Result<Vec<SwiftSource>
         return Ok(Vec::new());
     }
     let output = Command::new("cargo")
+        // Cargo reads `.cargo/config.toml` (registries among it) from the
+        // working directory up, not from the manifest's.
+        .current_dir(wrapper_manifest.parent().unwrap_or(Path::new(".")))
         .args(["metadata", "--format-version", "1"])
         .arg("--manifest-path")
         .arg(wrapper_manifest)

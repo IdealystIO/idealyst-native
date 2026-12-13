@@ -34,7 +34,8 @@ default = []
 #
 #   terminal  crossterm grid in the current TTY (any desktop OS)
 #   appkit    native AppKit window (macOS)
-#   gpu       the GPU renderer in a winit window, macOS native skin (macOS)
+#   gpu       the GPU renderer in a winit window, macOS native skin (macOS);
+#             on iOS, the GPU renderer in the host's view instead of UIKit
 #   gtk       native GTK4 window (Linux)
 #   win32     native Win32 window (Windows)
 #
@@ -45,7 +46,7 @@ default = []
 # `src/boot/mod.rs`.
 terminal = ["dep:host-terminal"]
 appkit = ["dep:host-appkit"]
-gpu = ["dep:host-winit", "dep:render-wgpu", "dep:runtime-shared"]
+gpu = ["dep:host-winit", "dep:render-wgpu", "dep:host-ios-gpu"]
 gtk = ["dep:host-gtk"]
 win32 = ["dep:host-win32"]
 
@@ -135,6 +136,10 @@ runtime-scene = { workspace = true }
 # Named by macro output in an app that depends only on idealyst
 # (`__private`, see src/lib.rs).
 runtime-world = { workspace = true }
+# Platform substrate the shells name: `Platform` / `ColorScheme` for the
+# GPU skin and profile, `inbound_link` for iOS's link entries. Already in
+# every app's graph through runtime-core.
+runtime-shared = { workspace = true }
 # Only so `strict-docs` can forward to it; app code reaches the macros
 # through `runtime_core`'s re-exports.
 runtime-macros = { workspace = true }
@@ -172,8 +177,18 @@ host-terminal = { path = "../gpu-backend/host/terminal", optional = true, versio
 host-appkit = { path = "../gpu-backend/host/appkit", optional = true, version = "16.0.0", registry = "idealyst" }
 host-winit = { path = "../gpu-backend/host/winit", optional = true, version = "17.4.0", registry = "idealyst" }
 render-wgpu = { path = "../gpu-backend/engine", optional = true, version = "17.4.0", registry = "idealyst" }
-# The GPU shell names `Platform` / `ColorScheme` for the skin and profile.
-runtime-shared = { path = "../runtime/shared", optional = true, version = "9.4.0", registry = "idealyst" }
+
+# iOS has no shell feature: the triple settles it. `boot::ios` mounts in
+# the view a Swift host hands over, with UIKit widgets, or with the GPU
+# renderer under `gpu`. `async-driver` installs the main-thread async
+# executor; without it a long-running future (an SSE or socket loop)
+# blocks the UI thread. `backend-ios-mobile` is compiled under `gpu` too
+# (a feature cannot remove a dependency); nothing reaches it there, so the
+# link drops it.
+[target.'cfg(target_os = "ios")'.dependencies]
+backend-ios-mobile = { path = "../backend/ios/mobile", features = ["async-driver"], version = "16.2.0", registry = "idealyst" }
+host-ios-gpu = { path = "../gpu-backend/host/ios-gpu", optional = true, version = "16.0.0", registry = "idealyst" }
+render-wgpu = { path = "../gpu-backend/engine", optional = true, version = "17.4.0", registry = "idealyst" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 host-gtk = { path = "../host/gtk", optional = true, version = "13.0.0", registry = "idealyst" }

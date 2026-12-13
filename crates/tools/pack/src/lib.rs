@@ -15,14 +15,19 @@
 //! - [`macos`]: the built binary → a signed `<Name>.app`.
 //! - [`windows`]: the built `.exe` → the runtime files and SDK artifacts
 //!   its dependencies need beside it.
+//! - [`xcode`]: the app's manifest → the staticlib, `idealyst.xcconfig`,
+//!   Info.plist and the rest an Xcode target links and ships, and a ready
+//!   Xcode project whose Run Script phase calls it.
 //!
-//! The binary is `idealyst-pack`; `docs/web-without-cli.md` is the
-//! walkthrough.
+//! The binary is `idealyst-pack`; `docs/web-without-cli.md`,
+//! `docs/desktop-without-cli.md` and `docs/ios-without-cli.md` are the
+//! walkthroughs.
 
 pub mod macos;
 pub mod premint;
 mod serve;
 pub mod web;
 pub mod windows;
+pub mod xcode;
 
 pub use serve::serve_dir;

@@ -294,6 +294,9 @@ pub struct DiscoveredCapability {
 /// reason the Kotlin-runtime discovery walks the wrapper, not the app).
 pub fn discover(manifest_path: &Path) -> Result<Vec<DiscoveredCapability>> {
     let output = Command::new("cargo")
+        // Cargo reads `.cargo/config.toml` (registries among it) from the
+        // working directory up, not from the manifest's.
+        .current_dir(manifest_path.parent().unwrap_or(Path::new(".")))
         .args(["metadata", "--format-version", "1"])
         .arg("--manifest-path")
         .arg(manifest_path)

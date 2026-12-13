@@ -6682,10 +6682,12 @@ dependencies = [
 name = "idealyst"
 version = "15.0.1"
 dependencies = [
+ "backend-ios-mobile",
  "backend-web",
  "dev-client",
  "host-appkit",
  "host-gtk",
+ "host-ios-gpu",
  "host-terminal",
  "host-win32",
  "host-winit",
@@ -9449,6 +9451,7 @@ dependencies = [
  "build-windows",
  "clap",
  "dev-events",
+ "run-ios",
  "run-macos",
  "serde_json",
  "tempfile",
