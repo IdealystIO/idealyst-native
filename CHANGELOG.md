@@ -5726,6 +5726,25 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   that ran off the right edge. Android, the GPU engine and web already counted the placeholder.
   Linux is #3041.
 
+- **A transform tweens over `transform_transition` on Linux and Windows** (`runtime-shared` minor,
+  `backend-linux` minor, `backend-windows` minor, `render-wgpu` patch, `idea-ui` patch; #3027).
+  GTK and Win32 drew a changed `transform` at once, so an Icon's `rotate` or a turning chevron
+  snapped there. Both now tween it as the other backends do, from where it stands, with the
+  math in one place: `runtime_shared::transform_transition` (`FoldedTransform`, the fold and its
+  interpolation, and `TransformTransition`, a node's tween over its restyles). GTK steps a tween
+  from its per-frame `pump`; Win32 repaints each animation frame while one runs. The GPU engine
+  uses the same fold. Linux also keeps px and percent on one axis together now
+  (`translateX(100%) translateX(-24px)` was its percent alone). Checks: the shared tests, the
+  backend-linux tests under Xvfb in Docker; Windows is a cross-compile check only.
+
+- **A transform tweens over `transform_transition` on the GPU engine** (`render-wgpu` minor,
+  `idea-ui` patch; #3027). The engine drew a static `transform` but never read
+  `transform_transition`, so a changed transform jumped where web, iOS, Android and macOS tween it:
+  an Icon's `rotate`, or a style turning a chevron. Translate (px and percent), scale and rotation
+  now tween together from where the transform stands on screen, so a change mid-tween reverses
+  smoothly. Without a transition the transform still jumps. New: `AnimProperty::Transform`.
+  Linux and Windows still jump.
+
 - **SDKs work in an Android app on the GPU host** (`host-android-gpu` patch, `backend-android-mobile`
   minor; #3015). Under `--android --gpu` nothing published the activity to `ndk_context`. Only the
   native backend did, when it was created. So the first call into an SDK that reaches the platform
