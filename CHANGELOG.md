@@ -5711,6 +5711,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **Server-rendered styled text renders its runs once** (`backend-ssr` patch; #3036). Styled runs
+  re-apply from the theme cohort, which can run during a server render (a theme installed in the
+  app's build). The SSR backend had no `update_styled_text`, and the trait default wrote the plain
+  text into the outer `<span>` beside the runs, so every styled paragraph rendered twice. On the
+  website that was every page's prose. It now replaces the runs in place, as the web backend does.
+
 - **An empty text area is as tall as its placeholder** (`runtime-shared` minor,
   `backend-ios-mobile` and `backend-macos` patch; #3035). An empty `text_area` measured one line,
   so a placeholder that wraps (a long hint, a narrow phone, a larger OS text size) was cut off

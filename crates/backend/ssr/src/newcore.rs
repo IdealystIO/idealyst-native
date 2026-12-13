@@ -543,6 +543,22 @@ impl caps::PressableOps for SsrBackend {
 // Text + button
 // ===========================================================================
 
+/// One child per styled run: a `<span>`, or an `<a href>` for a link, from
+/// the shared `css::text_run_markup`, so hydration adopts it as-is.
+fn run_children(runs: &[runtime_shared::TextRun]) -> Vec<NodeRef> {
+    runs.iter()
+        .map(|run| {
+            let markup = css::text_run_markup(run);
+            let mut child = HtmlNode::new(markup.tag);
+            child.text = Some(run.text.clone());
+            child.is_text = true;
+            child.attrs = markup.attrs;
+            child.style = markup.style;
+            nref(child)
+        })
+        .collect()
+}
+
 impl caps::TextOps for SsrBackend {
     fn create_text(&mut self, content: &str, _a11y: &AccessibilityProps) -> Self::Node {
         let mut node = HtmlNode::new("span");
@@ -583,16 +599,19 @@ impl caps::TextOps for SsrBackend {
         // theme-correct without any JS.
         let mut outer = HtmlNode::new("span");
         outer.is_text = true;
-        for run in runs {
-            let markup = css::text_run_markup(run);
-            let mut child = HtmlNode::new(markup.tag);
-            child.text = Some(run.text.clone());
-            child.is_text = true;
-            child.attrs = markup.attrs;
-            child.style = markup.style;
-            outer.children.push(nref(child));
-        }
+        outer.children = run_children(runs);
         nref(outer)
+    }
+
+    // Styled runs re-realize from the theme cohort, which can run during
+    // the render (a theme installed in the app's build). Replace the run
+    // children in place, as the web backend does: the trait default writes
+    // the plain text into the outer span beside the old runs, rendering the
+    // paragraph twice (`tests/styled_text_reapply.rs`).
+    fn update_styled_text(&mut self, node: &Self::Node, runs: &[runtime_shared::TextRun]) {
+        let mut outer = node.borrow_mut();
+        outer.text = None;
+        outer.children = run_children(runs);
     }
 
     fn update_text(&mut self, node: &Self::Node, content: &str) {
