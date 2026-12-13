@@ -1933,6 +1933,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **A read-only selection on the GPU host runs across texts** (`render-wgpu` minor; #2876). A
+  selection couldn't leave the text it started in, and markdown draws one text per block, so a chat
+  message copied one paragraph at a time. A drag now carries on into the selectable texts it
+  reaches, in reading order, in either direction. Every text between its ends is selected, the end
+  ones in part, and each draws its highlight. A drag into the gap between two paragraphs selects to
+  the next one's start. Copy joins the parts with line breaks. With a selection, Cmd+A (Ctrl+A off
+  Apple) now selects every selectable text on screen, not only the one the selection was in.
+
 - **A `SplitView` the reader resizes: `resize = Some(SplitResize::new(width))`** (`idea-ui-layout`
   minor; #2979). A split's panes were fixed, so an app that wanted a widenable preview built its own
   drag strip. With `resize`, the rule between the regions is a handle while they sit beside each

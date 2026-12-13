@@ -1987,35 +1987,43 @@ impl Host {
             crate::text_select::Selectable::Text => (clicks, click_range(&text, index, clicks, false)),
         };
         let (anchor, caret) = if clicks == 1 { (index, index) } else { (origin.start, origin.end) };
-        self.backend.borrow_mut().set_text_selection(Some(crate::text_select::TextSelection {
-            node: node.clone(),
-            anchor,
-            caret,
-        }));
+        self.backend
+            .borrow_mut()
+            .set_text_selection(Some(crate::text_select::TextSelection::within(node, anchor, caret)));
         self.active_press = Some(ActivePress::TextSelect { node: node.clone(), clicks, origin });
     }
 
-    /// [`Self::drag_text_selection`] in a read-only text.
+    /// [`Self::drag_text_selection`] from a press in the read-only text
+    /// `node`: the moving end follows the pointer into any selectable text
+    /// (`WgpuBackend::text_point_at`), by character, or by word or
+    /// paragraph from `origin` after a double- or triple-click.
     fn drag_read_only_text(&mut self, node: &WgpuNode, clicks: u8, origin: &std::ops::Range<usize>, at: (f32, f32)) {
+        use crate::text_select::{TextPoint, TextSelection};
         let mut backend = self.backend.borrow_mut();
-        let index = backend.text_index_at(node, at);
-        let (anchor, caret) = if clicks == 1 {
+        let point = backend
+            .text_point_at(at)
+            .unwrap_or_else(|| TextPoint { node: node.clone(), index: backend.text_index_at(node, at) });
+        let next = if clicks == 1 {
             let anchor = backend
                 .text_selection
                 .as_ref()
-                .filter(|s| Rc::ptr_eq(&s.node, node))
-                .map_or(index, |s| s.anchor);
-            (anchor, index)
+                .map(|s| s.anchor.clone())
+                .filter(|a| Rc::ptr_eq(&a.node, node))
+                .unwrap_or_else(|| point.clone());
+            TextSelection::new(anchor, point)
         } else {
-            let text = backend.drawn_text(node);
-            let under = click_range(&text, index, clicks, false);
-            if index < origin.start {
-                (origin.end, under.start)
+            let text = backend.drawn_text(&point.node);
+            let under = click_range(&text, point.index, clicks, false);
+            let start = TextPoint { node: node.clone(), index: origin.start };
+            let end = TextPoint { node: node.clone(), index: origin.end };
+            if backend.text_point_before(&point, &start) {
+                TextSelection::new(end, TextPoint { node: point.node.clone(), index: under.start })
             } else {
-                (origin.start, under.end.max(origin.end))
+                let reach = if Rc::ptr_eq(&point.node, node) { under.end.max(origin.end) } else { under.end };
+                TextSelection::new(start, TextPoint { node: point.node.clone(), index: reach })
             }
         };
-        backend.set_text_selection(Some(crate::text_select::TextSelection { node: node.clone(), anchor, caret }));
+        backend.set_text_selection(Some(next));
     }
 
     /// Tab / Shift+Tab: focus the next (`forward`) or previous Tab stop
@@ -2145,9 +2153,7 @@ impl Host {
                 true
             }
             "a" => {
-                let Some(node) = backend.text_selection.as_ref().map(|s| s.node.clone()) else { return false };
-                let len = backend.drawn_text(&node).len();
-                backend.set_text_selection(Some(crate::text_select::TextSelection { node, anchor: 0, caret: len }));
+                backend.select_all_text();
                 true
             }
             _ => false,
@@ -3357,6 +3363,34 @@ fn in_flow_children(node: &WgpuNode) -> Vec<WgpuNode> {
     let mut children = visible_children_for_input(node);
     children.retain(|c| portal_origin(c).is_none());
     children
+}
+
+/// The read-only texts the reader may select (`crate::text_select`), in
+/// the order the page reads: tree order on the shown screens, then each
+/// open overlay's, bottom layer first, as [`tab_stops`] orders fields. A
+/// selection across texts covers the ones between its ends in this order.
+pub(crate) fn selectable_texts(backend: &WgpuBackend) -> Vec<WgpuNode> {
+    fn collect(node: &WgpuNode, path: &mut Vec<WgpuNode>, out: &mut Vec<WgpuNode>) {
+        path.push(node.clone());
+        if matches!(node.borrow().kind, NodeKind::Text { .. }) {
+            if crate::text_select::selectable_text(path).is_some() {
+                out.push(node.clone());
+            }
+        } else {
+            for child in in_flow_children(node) {
+                collect(&child, path, out);
+            }
+        }
+        path.pop();
+    }
+    let mut texts = Vec::new();
+    for root in &backend.roots {
+        collect(root, &mut Vec::new(), &mut texts);
+        for layer in overlay_layers(root).iter().rev() {
+            collect(layer, &mut Vec::new(), &mut texts);
+        }
+    }
+    texts
 }
 
 /// Whether `node` is a field with an input method's composition open.

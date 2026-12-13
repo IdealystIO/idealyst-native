@@ -44,7 +44,17 @@ enum How {
     AncestorNone,
     /// A plain text under `user_select: All`.
     AncestorAll,
+    /// Three selectable paragraphs ([`PARAGRAPHS`]) stacked with a gap
+    /// between them, each the page's width, as markdown lays out a chat
+    /// message's blocks.
+    Paragraphs,
 }
+
+const PARAGRAPHS: [&str; 3] = ["one two", "three four", "five six"];
+/// The space between two paragraphs.
+const GAP: f32 = 8.0;
+/// Each paragraph's height: one line of the 20 px text.
+const LINE: f32 = 24.0;
 
 struct Fixture {
     shot: Screenshotter,
@@ -53,8 +63,12 @@ struct Fixture {
 }
 
 fn label(selectable: bool) -> Element {
+    label_of(TEXT, selectable)
+}
+
+fn label_of(content: &str, selectable: bool) -> Element {
     runtime_vocabulary::builders::text()
-        .content(TEXT)
+        .content(content)
         .selectable(selectable)
         .style(StyleRules {
             color: Some(Tokenized::Literal(Color("#000000".into()))),
@@ -92,6 +106,32 @@ fn mount(how: How) -> Option<Fixture> {
         How::AncestorText => page(Some(UserSelect::Text), label(false)),
         How::AncestorNone => page(Some(UserSelect::None), label(true)),
         How::AncestorAll => page(Some(UserSelect::All), label(false)),
+        How::Paragraphs => runtime_vocabulary::view()
+            .style(StyleRules {
+                width: Some(Tokenized::Literal(Length::Percent(100.0))),
+                height: Some(Tokenized::Literal(Length::Percent(100.0))),
+                background: Some(Tokenized::Literal(Color("#ffffff".into()))),
+                gap: Some(Tokenized::Literal(Length::Px(GAP))),
+                ..Default::default()
+            })
+            .children(
+                PARAGRAPHS
+                    .iter()
+                    .map(|p| {
+                        runtime_vocabulary::builders::text()
+                            .content(*p)
+                            .selectable(true)
+                            .style(StyleRules {
+                                color: Some(Tokenized::Literal(Color("#000000".into()))),
+                                font_size: Some(Tokenized::Literal(Length::Px(20.0))),
+                                height: Some(Tokenized::Literal(Length::Px(LINE))),
+                                ..Default::default()
+                            })
+                            .build()
+                    })
+                    .collect::<Vec<_>>(),
+            )
+            .build(),
     });
     let clip = Rc::new(TestClipboard::default());
     shot.host_mut().set_clipboard(clip.clone());
@@ -223,4 +263,63 @@ fn the_selection_draws() {
     f.drag((0.5, Y), (390.0, Y));
     let after = blueish(&f.shot.capture_rgba());
     assert!(after > before + 200, "a highlight appears under the selection ({before} -> {after} tinted pixels)");
+}
+
+/// The vertical middle of paragraph `i`.
+fn para_y(i: usize) -> f32 {
+    i as f32 * (LINE + GAP) + LINE / 2.0
+}
+
+/// #2876: a selection could not leave the text it started in, so copying
+/// a chat message (markdown builds one text per block) took one
+/// paragraph at a time. A drag down across paragraphs selects every one
+/// between its ends, in either direction, and copies them joined by line
+/// breaks.
+#[test]
+fn regression_gpu_selection_could_not_cross_texts() {
+    let Some(mut f) = mount(How::Paragraphs) else { return };
+    let (y0, y1, y2) = (para_y(0), para_y(1), para_y(2));
+    f.drag((0.5, y0), (390.0, y2));
+    assert_eq!(f.copied().as_deref(), Some("one two\nthree four\nfive six"), "down across all three");
+    f.drag((390.0, y2), (0.5, y0));
+    assert_eq!(f.copied().as_deref(), Some("one two\nthree four\nfive six"), "and back up");
+    f.drag((0.5, y1), (390.0, y1));
+    assert_eq!(f.copied().as_deref(), Some("three four"), "a drag inside one paragraph keeps to it");
+    // From partway through the first to partway through the last.
+    f.drag((30.0, y0), (30.0, y2));
+    let part = f.copied().expect("a selection");
+    let lines: Vec<&str> = part.split('\n').collect();
+    assert_eq!(lines.len(), 3, "three parts, got {part:?}");
+    assert!("one two".ends_with(lines[0]) && lines[0].len() < 7, "the first paragraph's tail, got {:?}", lines[0]);
+    assert_eq!(lines[1], "three four", "the middle paragraph whole");
+    assert!("five six".starts_with(lines[2]) && !lines[2].is_empty() && lines[2].len() < 8, "the last one's head, got {:?}", lines[2]);
+}
+
+/// A drag that ends in the gap between two paragraphs selects to the
+/// start of the next one, as a browser does, and Cmd+A then takes every
+/// selectable text.
+#[test]
+fn a_drag_into_the_gap_and_select_all_across_texts() {
+    let Some(mut f) = mount(How::Paragraphs) else { return };
+    f.drag((0.5, para_y(0)), (390.0, LINE + GAP / 2.0));
+    assert_eq!(f.copied().as_deref(), Some("one two"), "the gap selects up to the second paragraph's start");
+    assert!(f.chord('a'));
+    assert_eq!(f.copied().as_deref(), Some("one two\nthree four\nfive six"));
+}
+
+/// Every paragraph a selection covers draws its highlight, the middle
+/// one whole.
+#[test]
+fn a_selection_across_texts_draws_in_each() {
+    let Some(mut f) = mount(How::Paragraphs) else { return };
+    let blueish_rows = |rgba: &[u8], y: f32| {
+        let row = (y as usize) * 400 * 4;
+        rgba[row..row + 400 * 4].chunks_exact(4).filter(|p| p[2] > 200 && p[0] < 230 && (p[2] as i32 - p[0] as i32) > 20).count()
+    };
+    let (y0, y1, y2) = (para_y(0), para_y(1), para_y(2));
+    f.drag((0.5, y0), (390.0, y2));
+    let rgba = f.shot.capture_rgba();
+    for (i, y) in [y0, y1, y2].into_iter().enumerate() {
+        assert!(blueish_rows(&rgba, y) > 20, "paragraph {i} is highlighted");
+    }
 }

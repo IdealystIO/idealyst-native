@@ -11,8 +11,11 @@
 //! anywhere it isn't selectable (GPU text, like native labels, opts in).
 //! `All` selects the whole text on any click, as a browser does.
 //!
-//! One selection at a time, inside one text node; a press anywhere else
-//! clears it.
+//! One selection at a time. It may run across texts, as a drag down a
+//! chat message's paragraphs does: its two ends are points in texts, and
+//! every selectable text between them in tree order (the order the page
+//! reads in) is selected in whole or in part. A press anywhere else
+//! clears it. Copying joins the selected parts with line breaks.
 
 use std::ops::Range;
 
@@ -21,18 +24,38 @@ use runtime_shared::UserSelect;
 use crate::backend_impl::WgpuBackend;
 use crate::node::{NodeKind, WgpuNode};
 
-/// A selection in a read-only text: byte offsets into the text it draws.
-pub(crate) struct TextSelection {
+/// A point in a read-only text: a byte offset into the text it draws.
+#[derive(Clone)]
+pub(crate) struct TextPoint {
     pub node: WgpuNode,
+    pub index: usize,
+}
+
+/// A selection in read-only text, from `anchor` to `caret`.
+pub(crate) struct TextSelection {
     /// The end that stays put while a drag extends it.
-    pub anchor: usize,
+    pub anchor: TextPoint,
     /// The end that follows the pointer.
-    pub caret: usize,
+    pub caret: TextPoint,
+    /// The selected part of each text it covers, in tree order. Filled by
+    /// [`WgpuBackend::set_text_selection`].
+    parts: Vec<(WgpuNode, Range<usize>)>,
 }
 
 impl TextSelection {
-    pub fn range(&self) -> Range<usize> {
-        self.anchor.min(self.caret)..self.anchor.max(self.caret)
+    /// A selection from `anchor` to `caret`.
+    pub fn new(anchor: TextPoint, caret: TextPoint) -> Self {
+        TextSelection { anchor, caret, parts: Vec::new() }
+    }
+
+    /// A selection inside one text.
+    pub fn within(node: &WgpuNode, anchor: usize, caret: usize) -> Self {
+        Self::new(TextPoint { node: node.clone(), index: anchor }, TextPoint { node: node.clone(), index: caret })
+    }
+
+    /// The part of `node`'s text this selection covers, if any.
+    pub fn range_in(&self, node: &WgpuNode) -> Option<Range<usize>> {
+        self.parts.iter().find(|(n, _)| std::rc::Rc::ptr_eq(n, node)).map(|(_, r)| r.clone())
     }
 }
 
@@ -89,26 +112,117 @@ impl WgpuBackend {
         entry.buffer.hit(at.0 - origin.0 - content.x, at.1 - origin.1 - content.y).min(entry.buffer.text().len())
     }
 
-    /// The selected text, if a non-empty selection exists.
+    /// The selected text, if a non-empty selection exists: each selected
+    /// text's part, joined with line breaks.
     pub(crate) fn selected_text(&self) -> Option<String> {
         let sel = self.text_selection.as_ref()?;
-        let text = self.drawn_text(&sel.node);
-        let range = clamp_to_chars(&text, sel.range());
-        (!range.is_empty()).then(|| text[range].to_string())
+        let parts: Vec<String> = sel
+            .parts
+            .iter()
+            .filter_map(|(node, range)| {
+                let text = self.drawn_text(node);
+                let range = clamp_to_chars(&text, range.clone());
+                (!range.is_empty()).then(|| text[range].to_string())
+            })
+            .collect();
+        (!parts.is_empty()).then(|| parts.join("\n"))
     }
 
-    /// Set the selection (or clear it with `None`), redrawing when it
-    /// changed.
+    /// Set the selection (or clear it with `None`), working out the part
+    /// of each text it covers, and redraw when that changed.
     pub(crate) fn set_text_selection(&mut self, next: Option<TextSelection>) {
-        let same = match (&self.text_selection, &next) {
-            (None, None) => true,
-            (Some(a), Some(b)) => std::rc::Rc::ptr_eq(&a.node, &b.node) && a.range() == b.range(),
-            _ => false,
+        let next = next.map(|mut sel| {
+            sel.parts = self.selection_parts(&sel.anchor, &sel.caret);
+            sel
+        });
+        let parts = |s: &Option<TextSelection>| -> Vec<(*const (), Range<usize>)> {
+            s.iter()
+                .flat_map(|s| s.parts.iter().map(|(n, r)| (std::rc::Rc::as_ptr(n) as *const (), r.clone())))
+                .collect()
         };
+        let same = parts(&self.text_selection) == parts(&next);
         self.text_selection = next;
         if !same {
             crate::scheduler::request_redraw();
         }
+    }
+
+    /// The part of each text from `a` to `b` (in either order): within one
+    /// text its range; across texts, the first from its point to its end,
+    /// those between whole, the last from its start to its point. A point
+    /// in a text that is no longer selectable keeps the selection to that
+    /// one text.
+    fn selection_parts(&self, a: &TextPoint, b: &TextPoint) -> Vec<(WgpuNode, Range<usize>)> {
+        if std::rc::Rc::ptr_eq(&a.node, &b.node) {
+            return vec![(a.node.clone(), a.index.min(b.index)..a.index.max(b.index))];
+        }
+        let texts = crate::host::selectable_texts(self);
+        let at = |p: &TextPoint| texts.iter().position(|n| std::rc::Rc::ptr_eq(n, &p.node));
+        let (Some(ia), Some(ib)) = (at(a), at(b)) else {
+            return vec![(a.node.clone(), a.index..a.index)];
+        };
+        let ((first, i0), (last, i1)) = if (ia, a.index) <= (ib, b.index) { ((a, ia), (b, ib)) } else { ((b, ib), (a, ia)) };
+        let mut parts = vec![(first.node.clone(), first.index..self.drawn_text(&first.node).len())];
+        for node in &texts[i0 + 1..i1] {
+            parts.push((node.clone(), 0..self.drawn_text(node).len()));
+        }
+        parts.push((last.node.clone(), 0..last.index));
+        parts
+    }
+
+    /// The point in read-only text a pointer at `at` selects to while it
+    /// drags: the character under it in the selectable text it is over;
+    /// past the side of a text's lines, the nearest character on its line;
+    /// above a text (between two paragraphs) that text's start; below every
+    /// text the last one's end. `None` with no selectable text.
+    pub(crate) fn text_point_at(&self, at: (f32, f32)) -> Option<TextPoint> {
+        let texts = crate::host::selectable_texts(self);
+        let frame = |node: &WgpuNode| {
+            let origin = crate::host::absolute_origin(self, node);
+            let f = self.layout.frame_of(node.borrow().layout);
+            (origin.0, origin.1, f.width, f.height)
+        };
+        let hit = |node: &WgpuNode| TextPoint { node: node.clone(), index: self.text_index_at(node, at) };
+        if let Some(node) = texts.iter().find(|n| {
+            let (x, y, w, h) = frame(n);
+            at.0 >= x && at.0 <= x + w && at.1 >= y && at.1 <= y + h
+        }) {
+            return Some(hit(node));
+        }
+        for node in &texts {
+            let (_, y, _, h) = frame(node);
+            if at.1 < y {
+                return Some(TextPoint { node: node.clone(), index: 0 });
+            }
+            if at.1 <= y + h {
+                return Some(hit(node));
+            }
+        }
+        let last = texts.last()?;
+        Some(TextPoint { node: last.clone(), index: self.drawn_text(last).len() })
+    }
+
+    /// Select every selectable text on screen, first to last: the
+    /// platform's select-all shortcut with a read-only selection.
+    pub(crate) fn select_all_text(&mut self) {
+        let texts = crate::host::selectable_texts(self);
+        let (Some(first), Some(last)) = (texts.first(), texts.last()) else { return };
+        let end = self.drawn_text(last).len();
+        self.set_text_selection(Some(TextSelection::new(
+            TextPoint { node: first.clone(), index: 0 },
+            TextPoint { node: last.clone(), index: end },
+        )));
+    }
+
+    /// Whether `a` comes before `b` in the page's reading order (tree
+    /// order of the selectable texts, then the offset in a text).
+    pub(crate) fn text_point_before(&self, a: &TextPoint, b: &TextPoint) -> bool {
+        if std::rc::Rc::ptr_eq(&a.node, &b.node) {
+            return a.index < b.index;
+        }
+        let texts = crate::host::selectable_texts(self);
+        let at = |p: &TextPoint| texts.iter().position(|n| std::rc::Rc::ptr_eq(n, &p.node));
+        at(a) < at(b)
     }
 }
 
