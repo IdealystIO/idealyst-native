@@ -1063,6 +1063,10 @@ fn handle_app_msg(
         AppToDev::KeyboardChanged { .. } => {}
         // Same for user activity (the sidecar branch forwards it).
         AppToDev::UserActivity { .. } => {}
+        // The host's recorder asked this question; answer it here.
+        AppToDev::FontMetrics { id, metrics } => {
+            recorder.dispatch_font_metrics(id, metrics);
+        }
         // `AppToDev` is `#[non_exhaustive]`: a message newer than this
         // server has nothing to act on.
         _ => {}

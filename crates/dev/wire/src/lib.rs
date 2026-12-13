@@ -398,6 +398,11 @@ pub enum AppToDev {
         error: Option<String>,
     },
 
+    /// Reply to [`Command::QueryFontMetrics`] with the same `id`: the
+    /// client backend's metrics for that spec, `None` when it has no
+    /// answer (a backend without text measurement).
+    FontMetrics { id: u64, metrics: Option<WireFontMetrics> },
+
     /// App-side error. Lets dev surface backend panics.
     Error { message: String },
 }
@@ -1270,6 +1275,39 @@ pub enum Command {
     RegisterRawCss {
         css: String,
     },
+
+    /// Ask the client for the metrics of `spec` as its backend's `text`
+    /// lays it out (`TextOps::font_metrics`). The client answers with
+    /// [`AppToDev::FontMetrics`] carrying the same `id`, which the sidecar
+    /// maps back to the author's `font_metrics(spec)` signal. The scene
+    /// replays every query in a snapshot, so a client that joins or
+    /// reconnects measures each live spec itself.
+    QueryFontMetrics {
+        id: u64,
+        spec: WireFontSpec,
+    },
+}
+
+/// Wire mirror of `runtime_shared::FontSpec`: a family, size in px (already
+/// scaled by the app's text size), weight and style.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WireFontSpec {
+    pub family: WireFontFamily,
+    pub size: f32,
+    pub weight: WireFontWeight,
+    pub style: WireFontStyle,
+}
+
+/// Wire mirror of `runtime_shared::FontMetrics`: what the client's backend
+/// measured for a [`Command::QueryFontMetrics`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WireFontMetrics {
+    pub advance: f32,
+    pub line_height: f32,
+    pub ascent: f32,
+    pub descent: f32,
+    pub monospace: bool,
+    pub resolved_family: String,
 }
 
 /// Wire mirror of [`runtime_core::PageMetadata`] — external-representation
@@ -2657,6 +2695,47 @@ mod tests {
         .expect("encode");
         match codec::decode::<Command>(&bytes).expect("decode") {
             Command::RegisterRawCss { css } => assert_eq!(css, ".x{color:red}"),
+            other => panic!("wrong variant: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn font_metrics_query_and_reply_roundtrip() {
+        let cmd = Command::QueryFontMetrics {
+            id: 3,
+            spec: WireFontSpec {
+                family: WireFontFamily::System("monospace".into()),
+                size: 12.5,
+                weight: WireFontWeight::Bold,
+                style: WireFontStyle::Italic,
+            },
+        };
+        let bytes = codec::encode(&cmd).expect("encode");
+        match codec::decode::<Command>(&bytes).expect("decode") {
+            Command::QueryFontMetrics { id, spec } => {
+                assert_eq!(id, 3);
+                assert!(matches!(spec.family, WireFontFamily::System(ref f) if f == "monospace"));
+                assert_eq!(spec.size, 12.5);
+                assert!(matches!(spec.weight, WireFontWeight::Bold));
+                assert_eq!(spec.style, WireFontStyle::Italic);
+            }
+            other => panic!("wrong variant: {other:?}"),
+        }
+        let metrics = WireFontMetrics {
+            advance: 7.5,
+            line_height: 15.0,
+            ascent: 12.0,
+            descent: 3.0,
+            monospace: true,
+            resolved_family: "Menlo".into(),
+        };
+        let reply = AppToDev::FontMetrics { id: 3, metrics: Some(metrics.clone()) };
+        let bytes = codec::encode(&reply).expect("encode");
+        match codec::decode::<AppToDev>(&bytes).expect("decode") {
+            AppToDev::FontMetrics { id, metrics: back } => {
+                assert_eq!(id, 3);
+                assert_eq!(back, Some(metrics));
+            }
             other => panic!("wrong variant: {other:?}"),
         }
     }

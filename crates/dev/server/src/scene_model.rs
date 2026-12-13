@@ -160,6 +160,10 @@ pub struct SceneModel {
     default_text_font: Option<Command>,
     scrollbar_theme: Option<Command>,
     page_metadata: Option<Command>,
+    /// Every `QueryFontMetrics` asked, by id. Replayed in the snapshot
+    /// (after the typefaces they may name) so a client that joins or
+    /// reconnects measures each spec and answers it.
+    font_queries: Vec<Command>,
     /// Registered raw CSS sheets (`RegisterRawCss`) in registration order,
     /// deduped by content (navigator chrome registers the same layout sheet
     /// on every navigator).
@@ -687,6 +691,15 @@ impl SceneModel {
                     self.raw_css.push(css.clone());
                 }
             }
+            Command::QueryFontMetrics { id, .. } => {
+                let asked = self
+                    .font_queries
+                    .iter()
+                    .any(|q| matches!(q, Command::QueryFontMetrics { id: known, .. } if known == id));
+                if !asked {
+                    self.font_queries.push(cmd.clone());
+                }
+            }
             // `Command` is `#[non_exhaustive]`; every variant this crate
             // knows is handled above.
             _ => {}
@@ -869,6 +882,9 @@ impl SceneModel {
                 out.push(c.clone());
             }
         }
+        // Font metrics questions, after the typefaces a spec may name, so
+        // the client measures the registered face.
+        out.extend(self.font_queries.iter().cloned());
 
         // 1. Styles. Emit every live style, plus any *retired* style
         //    (unregistered while still applied to a live node) so the

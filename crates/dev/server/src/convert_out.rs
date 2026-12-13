@@ -709,6 +709,29 @@ pub fn font_family_to_wire(ff: &FontFamily) -> WireFontFamily {
     }
 }
 
+/// A `font_metrics` spec as [`wire::Command::QueryFontMetrics`] carries it.
+pub fn font_spec_to_wire(spec: &runtime_shared::FontSpec) -> wire::WireFontSpec {
+    wire::WireFontSpec {
+        family: font_family_to_wire(&spec.family),
+        size: spec.size,
+        weight: font_weight_to_wire(spec.weight),
+        style: font_style_to_wire(spec.style),
+    }
+}
+
+/// A client's [`wire::AppToDev::FontMetrics`] answer, back to the
+/// framework's type.
+pub fn font_metrics_from_wire(m: wire::WireFontMetrics) -> runtime_shared::FontMetrics {
+    runtime_shared::FontMetrics::new(
+        m.advance,
+        m.line_height,
+        m.ascent,
+        m.descent,
+        m.monospace,
+        m.resolved_family,
+    )
+}
+
 pub fn font_style_to_wire(s: FontStyle) -> WireFontStyle {
     match s {
         FontStyle::Normal => WireFontStyle::Normal,

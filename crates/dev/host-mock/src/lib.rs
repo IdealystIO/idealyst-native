@@ -1098,6 +1098,28 @@ impl caps::PressableOps for HostMock {
 // ---------------------------------------------------------------------------
 
 impl caps::TextOps for HostMock {
+    /// A fixed, recordable answer (logged as `font_metrics <family> <size>`):
+    /// advance 0.6 × size, line height 1.25 × size, fixed-pitch when the
+    /// family's stack is monospace. A mock has no real text to match;
+    /// this gives runtime-server round-trip tests a non-`None` answer to
+    /// carry.
+    fn font_metrics(&self, spec: &runtime_shared::FontSpec) -> Option<runtime_shared::FontMetrics> {
+        let stack = spec.family.as_stack().to_string();
+        self.s.log.borrow_mut().push(format!("font_metrics {stack} {}", spec.size));
+        let monospace = matches!(
+            runtime_shared::font_stack::first_generic(&stack),
+            Some(runtime_shared::font_stack::StackEntry::Monospace)
+        );
+        Some(runtime_shared::FontMetrics::new(
+            spec.size * 0.6,
+            spec.size * 1.25,
+            spec.size * 0.8,
+            spec.size * 0.2,
+            monospace,
+            if monospace { "mock-mono" } else { "mock-sans" },
+        ))
+    }
+
     fn create_text(&mut self, content: &str, _a11y: &AccessibilityProps) -> Node {
         self.mint(format!("text {content:?}"))
     }

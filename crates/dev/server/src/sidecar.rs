@@ -1745,6 +1745,12 @@ mod runtime {
                     easing,
                 ));
             }
+            FontMetrics { id, metrics } => {
+                // The client's answer to a `QueryFontMetrics`: into the
+                // session's `font_metrics` signals (committed by the
+                // post-dispatch flush, like `KeyboardChanged`).
+                recorder.dispatch_font_metrics(id, metrics);
+            }
             UserActivity { .. } => {
                 // The device already throttled; tick the session's
                 // `user_activity()` once per relayed message (committed by

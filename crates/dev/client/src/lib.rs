@@ -1679,6 +1679,19 @@ where
             Command::RegisterRawCss { css } => {
                 self.backend.borrow_mut().register_raw_css(&css);
             }
+            // Measured by this client's own backend, so a runtime-server
+            // app's grid matches the text this client draws. Asked again
+            // in every snapshot, so a reconnect re-measures. A web font
+            // that finishes loading later is not re-sent: the client runs
+            // no `font_metrics` signals of its own to notice it.
+            Command::QueryFontMetrics { id, spec } => {
+                let spec = convert::wire_font_spec(spec);
+                let metrics = TextOps::font_metrics(&*self.backend.borrow(), &spec);
+                let _ = self.outbound.send(AppToDev::FontMetrics {
+                    id,
+                    metrics: metrics.map(convert::font_metrics_to_wire),
+                });
+            }
             // `Command` is `#[non_exhaustive]`: a command newer than this
             // client is skipped and named, like any it cannot replay.
             other => return Err(ReplayError::Unsupported(describe_command(&other))),

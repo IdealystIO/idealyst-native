@@ -427,6 +427,12 @@ impl caps::PressableOps for WireRecordingBackend {
 // ===========================================================================
 
 impl caps::TextOps for WireRecordingBackend {
+    /// Asked of the client over the wire; `None` until it answers (see
+    /// [`WireRecordingBackend::font_metrics`]).
+    fn font_metrics(&self, spec: &runtime_shared::FontSpec) -> Option<runtime_shared::FontMetrics> {
+        WireRecordingBackend::font_metrics(self, spec)
+    }
+
     fn create_text(&mut self, content: &str, a11y: &AccessibilityProps) -> Self::Node {
         WireRecordingBackend::create_text(self, content, a11y)
     }

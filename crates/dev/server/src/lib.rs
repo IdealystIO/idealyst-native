@@ -413,6 +413,28 @@ struct RecorderState {
     /// Each live virtualizer's framework callbacks, which answer the
     /// client's row requests (see [`VirtualizerRec`]).
     virtualizers: HashMap<NodeId, VirtualizerRec>,
+    /// Every `font_metrics` spec asked of the client
+    /// (`Command::QueryFontMetrics`), with its answer once one arrived.
+    /// Survives [`WireRecordingBackend::reset_log_and_scene`]: the answers
+    /// stay valid across a remount, and the queries go back into the fresh
+    /// scene so the next snapshot asks again.
+    font_queries: Vec<FontQuery>,
+}
+
+/// One `font_metrics` spec asked of the client (see
+/// [`RecorderState::font_queries`]).
+struct FontQuery {
+    id: u64,
+    spec: runtime_shared::FontSpec,
+    /// `None` until the client answers; then its answer, which is itself
+    /// `None` when the client's backend has no text measurement.
+    answer: Option<Option<runtime_shared::FontMetrics>>,
+}
+
+impl FontQuery {
+    fn command(&self) -> Command {
+        Command::QueryFontMetrics { id: self.id, spec: convert_out::font_spec_to_wire(&self.spec) }
+    }
 }
 
 /// A virtualizer the client is showing. Its rows live HERE: the client's
@@ -587,6 +609,7 @@ impl WireRecordingBackend {
             node_handlers: HashMap::new(),
             navigators: HashMap::new(),
             virtualizers: HashMap::new(),
+            font_queries: Vec::new(),
             scope_to_navigator: HashMap::new(),
             nav_state_mirror: nav_state_mirror.clone(),
             scene: SceneModel::new(),
@@ -704,6 +727,12 @@ impl WireRecordingBackend {
         let mut state = self.inner.borrow_mut();
         state.out.clear();
         state.scene = SceneModel::new();
+        // The fresh scene still asks the client for every live font spec,
+        // so a client re-snapshotting after this reset measures them again.
+        let queries: Vec<Command> = state.font_queries.iter().map(FontQuery::command).collect();
+        for q in &queries {
+            state.scene.apply(q);
+        }
         state.pending_releases.clear();
         state.node_handlers.clear();
         // `next_node` is *not* reset for the same reason `next_style` and
@@ -1756,6 +1785,49 @@ impl WireRecordingBackend {
                 canonical_url: meta.canonical_url.clone(),
             },
         });
+    }
+
+    /// `TextOps::font_metrics`: the client's answer for `spec` once it
+    /// has given one. The first time a spec is asked, this ships a
+    /// `Command::QueryFontMetrics` and returns `None`; the reply reaches
+    /// the author's signal through [`Self::font_metrics_answered`] and
+    /// `report_font_metrics`.
+    pub fn font_metrics(&self, spec: &runtime_shared::FontSpec) -> Option<runtime_shared::FontMetrics> {
+        let mut state = self.inner.borrow_mut();
+        if let Some(q) = state.font_queries.iter().find(|q| &q.spec == spec) {
+            return q.answer.clone().flatten();
+        }
+        let id = state.font_queries.last().map_or(1, |q| q.id + 1);
+        let query = FontQuery { id, spec: spec.clone(), answer: None };
+        let cmd = query.command();
+        state.font_queries.push(query);
+        state.emit(cmd);
+        None
+    }
+
+    /// Record the client's answer to the query `id` and return the spec it
+    /// was for, so the caller can hand it to `report_font_metrics`. `None`
+    /// for an id this recorder never asked.
+    pub fn font_metrics_answered(
+        &self,
+        id: u64,
+        metrics: Option<runtime_shared::FontMetrics>,
+    ) -> Option<runtime_shared::FontSpec> {
+        let mut state = self.inner.borrow_mut();
+        let q = state.font_queries.iter_mut().find(|q| q.id == id)?;
+        q.answer = Some(metrics);
+        Some(q.spec.clone())
+    }
+
+    /// Handle a client's [`wire::AppToDev::FontMetrics`]: record it and
+    /// update the session's `font_metrics` signals for that spec. Runs
+    /// on the session's thread, inside its world, like every other
+    /// relayed client message.
+    pub fn dispatch_font_metrics(&self, id: u64, metrics: Option<wire::WireFontMetrics>) {
+        let metrics = metrics.map(convert_out::font_metrics_from_wire);
+        if let Some(spec) = self.font_metrics_answered(id, metrics.clone()) {
+            runtime_shared::backend::report_font_metrics(&spec, metrics);
+        }
     }
 
     pub fn register_raw_css(&mut self, css: &str) {

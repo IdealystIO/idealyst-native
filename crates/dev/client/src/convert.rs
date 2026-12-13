@@ -814,6 +814,29 @@ pub fn wire_asset_tag(t: WireAssetTag) -> AssetTag {
     }
 }
 
+/// A [`wire::Command::QueryFontMetrics`] spec, as the client backend's
+/// `TextOps::font_metrics` takes it.
+pub fn wire_font_spec(spec: wire::WireFontSpec) -> runtime_shared::FontSpec {
+    runtime_shared::FontSpec {
+        family: wire_font_family(spec.family),
+        size: spec.size,
+        weight: wire_font_weight(spec.weight),
+        style: wire_font_style(spec.style),
+    }
+}
+
+/// The client backend's metrics, for [`wire::AppToDev::FontMetrics`].
+pub fn font_metrics_to_wire(m: runtime_shared::FontMetrics) -> wire::WireFontMetrics {
+    wire::WireFontMetrics {
+        advance: m.advance,
+        line_height: m.line_height,
+        ascent: m.ascent,
+        descent: m.descent,
+        monospace: m.monospace,
+        resolved_family: m.resolved_family,
+    }
+}
+
 pub fn wire_font_style(s: WireFontStyle) -> FontStyle {
     match s {
         WireFontStyle::Normal => FontStyle::Normal,

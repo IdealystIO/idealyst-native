@@ -250,7 +250,8 @@ by `install_env_services`. A backend calls
 | GPU engine | the same family resolution, shaping and `line-height: normal` as `text`, from its own font system |
 | Terminal | one cell: `advance` and `line_height` are 1 |
 | SSR | `None` (the client hydrates and answers) |
-| Android, runtime-server | no answer yet: the signal stays `None` (LumiTask #3034) |
+| runtime-server | the client's own backend: the session's recorder sends `Command::QueryFontMetrics { id, spec }` and the signal holds `None` until the client's `AppToDev::FontMetrics` answers. Every scene snapshot asks again, so a client that joins or reconnects re-measures. A web font that finishes loading on the client after it answered is not re-sent |
+| Android | no answer yet: the signal stays `None` (LumiTask #3034) |
 
 Each backend's test holds it to its own text: 100 × `advance` against a
 laid-out run of 100 `M`s (on macOS, the width 50 more `M`s add, since a
