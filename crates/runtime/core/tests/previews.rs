@@ -349,6 +349,20 @@ fn catalog_registers_the_exported_preview_symbol() {
     assert_ne!(Some(badge), symbol_of("Panel"));
 }
 
+/// A native host finds every component's preview by its catalog key and
+/// builds it from data, in the same build that records the catalog.
+#[test]
+fn a_components_preview_fn_is_found_by_its_catalog_key() {
+    let badge = runtime_core::previews::preview_fn(module_path!(), "Badge").expect("Badge registers its preview fn");
+    let names: Vec<_> = badge().fields.iter().map(|f| f.name).collect();
+    assert_eq!(names, preview_of!(Badge).fields.iter().map(|f| f.name).collect::<Vec<_>>());
+    assert!(names.contains(&"label"), "the registered fn is Badge's own preview: {names:?}");
+    assert!(runtime_core::previews::preview_fn(module_path!(), "NoSuchComponent").is_none());
+    let registered = runtime_core::previews::preview_fns().filter(|p| p.module_path == module_path!()).count();
+    let components = runtime_core::__mcp::entries().filter(|e| e.module_path == module_path!()).count();
+    assert_eq!(registered, components, "one preview fn per component in this module");
+}
+
 /// A layout-style component: content comes in as regions.
 #[component]
 fn Framed(#[prop(required)] header: Element, footer: Option<Element>, children: Vec<Element>) -> Element {

@@ -1051,6 +1051,34 @@ pub fn controls_json(preview: fn() -> Preview) -> String {
     serde_json::Value::Array(fields).to_string()
 }
 
+/// A component's preview function, registered by `#[component]` in a
+/// `previews` build beside its catalog `PreviewEntry`: how a native process
+/// (a design model's preview host) builds any linked component from data
+/// by its `(module_path, name)`, in the same build that records the
+/// catalog. The docs app reaches previews by their exported symbols
+/// instead, because inventory registrations are pruned from a wasm bundle.
+#[derive(Debug)]
+pub struct PreviewFn {
+    /// `module_path!()` of the component.
+    pub module_path: &'static str,
+    /// The component's name, as its catalog entry records it.
+    pub name: &'static str,
+    /// Its preview ([`Preview::of`] or [`Preview::uncontrolled`]).
+    pub preview: fn() -> Preview,
+}
+
+crate::glue::__mcp::inventory::collect!(PreviewFn);
+
+/// Every linked component's [`PreviewFn`].
+pub fn preview_fns() -> impl Iterator<Item = &'static PreviewFn> {
+    crate::glue::__mcp::inventory::iter::<PreviewFn>.into_iter()
+}
+
+/// The preview function of the component `name` declared in `module_path`.
+pub fn preview_fn(module_path: &str, name: &str) -> Option<fn() -> Preview> {
+    preview_fns().find(|p| p.module_path == module_path && p.name == name).map(|p| p.preview)
+}
+
 /// What [`Preview::render_filled`] puts in a field beyond its control's
 /// value.
 #[derive(Clone)]

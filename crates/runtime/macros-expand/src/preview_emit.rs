@@ -189,9 +189,18 @@ pub(crate) fn registration(kind: &str, name: &str, symbol: &str) -> TokenStream2
     }
     // A component's controls as data, read off its exported preview fn
     // (a recipe's preview has no controls).
+    // Beside them, the preview fn itself, for a native host's lookup
+    // (`PreviewFn`).
     let controls = (kind == "Component").then(|| {
         let preview_fn = Ident::new(symbol, proc_macro2::Span::call_site());
         quote! {
+            ::runtime_core::__mcp::inventory::submit! {
+                ::runtime_core::previews::PreviewFn {
+                    module_path: module_path!(),
+                    name: #name,
+                    preview: #preview_fn,
+                }
+            }
             ::runtime_core::__mcp::inventory::submit! {
                 ::runtime_core::__mcp::PreviewControlsEntry {
                     module_path: module_path!(),
