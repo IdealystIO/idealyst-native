@@ -14,7 +14,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use runtime_core::previews::{Control, ControlValue, Preview, PropControl};
+use runtime_core::previews::{Control, ControlValue, Fill, Preview, PropControl};
 use runtime_core::{component, prop_control, props, ui, Element, Reactive, Signal, VariantEnum};
 
 thread_local! {
@@ -285,6 +285,36 @@ fn signal_prop_gets_a_fresh_signal_holding_the_edited_value() {
     });
 }
 
+/// Two nodes bound to one piece of state share it: the state is made from
+/// the first bound field (`Preview::new_state`), a two-way prop gets its
+/// signal (what the component writes, every other node reads), and a
+/// reactive prop follows it. How a design model's `read` / `bind` props
+/// render.
+#[test]
+fn a_bound_prop_shares_the_models_state() {
+    runtime_core::__with_fresh_world(|| {
+        let toggle = preview_of!(Toggle);
+        let state = toggle.new_state(0, &ControlValue::Bool(false)).expect("a two-way prop makes state");
+        let on = state.signal::<bool>().expect("a bool signal");
+        take();
+        let _ = toggle.render_filled(&toggle.initial_values(), &[(0, Fill::Bound(state.clone()))]);
+        assert_eq!(take(), ["value=false"]);
+        on.set(true);
+        runtime_core::__flush_test_world();
+        let _ = toggle.render_filled(&toggle.initial_values(), &[(0, Fill::Bound(state.clone()))]);
+        assert_eq!(take(), ["value=true"], "the component reads the bound signal, not a fresh one");
+
+        let adapter = adapter_of!(Reactive<String>).expect("a control");
+        let text = runtime_core::previews::State::new(runtime_core::signal("a".to_string()));
+        let followed = (adapter.from_bound)(&text).expect("a reactive prop binds");
+        text.signal::<String>().unwrap().set("b".to_string());
+        runtime_core::__flush_test_world();
+        assert_eq!(followed.get_untracked(), "b", "a reactive prop follows the state");
+        assert!((adapter.from_bound)(&state).is_none(), "state of another type does not bind");
+        assert!((adapter.new_state)(&ControlValue::Text("x".into())).is_none(), "a reactive prop only follows");
+    });
+}
+
 #[test]
 fn catalog_registers_the_exported_preview_symbol() {
     use runtime_core::__mcp::PreviewKind;
@@ -320,7 +350,7 @@ fn Framed(#[prop(required)] header: Element, footer: Option<Element>, children: 
 
 /// Region props are regions in the preview: an `Element` is
 /// `Control::Element`, an optional one is that inside `Optional`, and
-/// `render_with_regions` builds the component with content in them (the
+/// `render_filled` builds the component with content in them (the
 /// children included), which is how a design model renders its subtrees.
 #[test]
 fn region_props_are_element_controls_and_take_content() {
@@ -337,23 +367,23 @@ fn region_props_are_element_controls_and_take_content() {
         ));
         let index = |name: &str| preview.fields.iter().position(|f| f.name == name).unwrap();
         let built = Rc::new(std::cell::Cell::new(0));
-        let region = |label: &'static str| -> Rc<dyn Fn() -> Element> {
+        let region = |label: &'static str| -> Fill {
             let built = built.clone();
-            Rc::new(move || {
+            Fill::Region(Rc::new(move || {
                 built.set(built.get() + 1);
                 ui! { text { label } }
-            })
+            }))
         };
         take();
-        let _ = preview.render_with_regions(
+        let _ = preview.render_filled(
             &preview.initial_values(),
             &[(index("header"), region("Title")), (index("footer"), region("Foot")), (index("children"), region("Body"))],
         );
         assert_eq!(built.get(), 3, "each region's content was built into the component");
         assert_eq!(take(), vec!["footer=true".to_string()], "the optional region is set");
-        let _ = preview.render_with_regions(&preview.initial_values(), &[(index("header"), region("Title"))]);
+        let _ = preview.render_filled(&preview.initial_values(), &[(index("header"), region("Title"))]);
         assert_eq!(take(), vec!["footer=false".to_string()], "a region left out keeps its value");
-        let _ = preview.render_with_regions(&preview.initial_values(), &[(0, region("x")), (99, region("y"))]);
+        let _ = preview.render_filled(&preview.initial_values(), &[(0, region("x")), (99, region("y"))]);
     });
 }
 

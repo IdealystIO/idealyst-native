@@ -30,7 +30,9 @@ clean design and theme system without asking them to remember to.
 > (`Control::Element { lazy }`, `PropControl::from_region`,
 > `Preview::render_with_regions`, and `Slot` / `OptionalSlot` as regions;
 > an optional region is `Control::Optional` around it, so there is no
-> separate `optional` flag). The rest of this document was
+> separate `optional` flag); item 5, shared state (`previews::State`, a
+> type-erased signal plus reader; `Preview::new_state` and
+> `Preview::render_filled` with `Fill::Region` / `Fill::Bound`). The rest of this document was
 > written as a proposal; nothing else here is built yet. It was written after
 > reading `crates/mcp/design-server`, `crates/mcp/catalog`,
 > `crates/runtime/macros-parse`, `crates/runtime/template`,

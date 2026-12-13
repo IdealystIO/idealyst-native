@@ -44,6 +44,7 @@
 //! Controls are plain data on purpose: the trait depends on no UI library,
 //! and the docs app decides how a `Text` or a `Choice` is drawn.
 
+use std::any::Any;
 use std::marker::PhantomData;
 use std::rc::Rc;
 
@@ -185,6 +186,19 @@ pub trait PropControl: Sized {
         let _ = build;
         None
     }
+    /// A value of this type bound to `state`: what a design model passes
+    /// when two nodes read or write one piece of state. `None` (default)
+    /// for a type that does not bind, or when `state` holds another type.
+    fn from_bound(state: &State) -> Option<Self> {
+        let _ = state;
+        None
+    }
+    /// New state holding `value` that a field of this type can bind to
+    /// ([`State`]); `None` (default) for a type that holds no state.
+    fn new_state(value: &ControlValue) -> Option<State> {
+        let _ = value;
+        None
+    }
     /// The paths a [`value_code`](Self::value_code) spelling of `value`
     /// needs in scope (`"std::rc::Rc"`, `"idea_theme::extensible::tone"`),
     /// each the item's defining path — the docs page rewrites a path to a
@@ -315,6 +329,9 @@ impl<T: PropControl> PropControl for Option<T> {
     fn from_region(build: Rc<dyn Fn() -> Element>) -> Option<Self> {
         T::from_region(build).map(Some)
     }
+    fn from_bound(state: &State) -> Option<Self> {
+        T::from_bound(state).map(Some)
+    }
     /// `Some(…)` / `None`. A string literal inside is spelled
     /// `String::from("…")`: `Some("…")` is an `Option<&str>`, which no
     /// `Option<String>` prop accepts.
@@ -360,6 +377,10 @@ impl<T: PropControl + Clone + 'static> PropControl for Reactive<T> {
     fn from_value(value: &ControlValue) -> Option<Self> {
         T::from_value(value).map(Reactive::Static)
     }
+    /// Bound to state, a reactive prop follows it.
+    fn from_bound(state: &State) -> Option<Self> {
+        state.reader::<T>().map(Reactive::Dynamic)
+    }
     fn example() -> Option<Self> {
         T::example().map(Reactive::Static)
     }
@@ -371,6 +392,34 @@ impl<T: PropControl + Clone + 'static> PropControl for Reactive<T> {
     }
     fn imports(value: &ControlValue) -> Vec<String> {
         T::imports(value)
+    }
+}
+
+/// One piece of state a design model binds props to: a `Signal<T>` and a
+/// reader of it, both type-erased, so a preview host holds state of any
+/// value type and each field takes the half its type needs (a two-way
+/// prop the signal, a reactive one the reader).
+#[derive(Clone)]
+pub struct State {
+    signal: Rc<dyn Any>,
+    reader: Rc<dyn Any>,
+}
+
+impl State {
+    /// State backed by `signal`.
+    pub fn new<T: Clone + PartialEq + 'static>(signal: Signal<T>) -> Self {
+        let read: Rc<dyn Fn() -> T> = Rc::new(move || signal.get());
+        State { signal: Rc::new(signal), reader: Rc::new(read) }
+    }
+
+    /// The signal, when this state holds a `T`.
+    pub fn signal<T: 'static>(&self) -> Option<Signal<T>> {
+        self.signal.downcast_ref::<Signal<T>>().copied()
+    }
+
+    /// A reader of the value, when this state holds a `T`.
+    pub fn reader<T: 'static>(&self) -> Option<Rc<dyn Fn() -> T>> {
+        self.reader.downcast_ref::<Rc<dyn Fn() -> T>>().cloned()
     }
 }
 
@@ -386,6 +435,14 @@ impl<T: PropControl + Clone + PartialEq + 'static> PropControl for Signal<T> {
     }
     fn from_value(value: &ControlValue) -> Option<Self> {
         T::from_value(value).map(signal)
+    }
+    /// Bound to state, a two-way prop is that very signal: what the
+    /// component writes, every other node bound to it reads.
+    fn from_bound(state: &State) -> Option<Self> {
+        state.signal::<T>()
+    }
+    fn new_state(value: &ControlValue) -> Option<State> {
+        T::from_value(value).map(|v| State::new(signal(v)))
     }
     fn example() -> Option<Self> {
         T::example().map(signal)
@@ -411,6 +468,12 @@ impl<T: PropControl + Clone + PartialEq + 'static> PropControl for ReadSignal<T>
     }
     fn from_value(value: &ControlValue) -> Option<Self> {
         T::from_value(value).map(|v| signal(v).read_only())
+    }
+    fn from_bound(state: &State) -> Option<Self> {
+        state.signal::<T>().map(|s| s.read_only())
+    }
+    fn new_state(value: &ControlValue) -> Option<State> {
+        T::from_value(value).map(|v| State::new(signal(v)))
     }
     fn example() -> Option<Self> {
         T::example().map(|v| signal(v).read_only())
@@ -698,8 +761,10 @@ pub struct PreviewField<P> {
     pub children: bool,
     get: Box<dyn Fn(&P) -> ControlValue>,
     set: Box<dyn Fn(&mut P, &ControlValue)>,
-    /// Fill a region field with content (a field whose type is a region).
-    fill: Option<Box<dyn Fn(&mut P, Rc<dyn Fn() -> Element>)>>,
+    /// Fill the field with content or bind it to state ([`Fill`]).
+    fill: Box<dyn Fn(&mut P, &Fill)>,
+    /// New state for this field's value type, if it holds state.
+    new_state: fn(&ControlValue) -> Option<State>,
     code: Box<dyn Fn(&ControlValue) -> Option<String>>,
     imports: fn(&ControlValue) -> Vec<String>,
 }
@@ -714,14 +779,16 @@ impl<P: 'static> PreviewField<P> {
         field: fn(&mut P) -> &mut T,
         field_ref: fn(&P) -> &T,
     ) -> Self {
-        let Adapter { control, to_value, from_value, code, from_region } = adapter;
+        let Adapter { control, to_value, from_value, code, from_region, from_bound, new_state } = adapter;
         let control = control();
-        let fill: Option<Box<dyn Fn(&mut P, Rc<dyn Fn() -> Element>)>> = is_region(&control).then(|| {
-            Box::new(move |p: &mut P, build: Rc<dyn Fn() -> Element>| {
-                if let Some(value) = from_region(build) {
-                    *field(p) = value;
-                }
-            }) as Box<dyn Fn(&mut P, Rc<dyn Fn() -> Element>)>
+        let fill = Box::new(move |p: &mut P, fill: &Fill| {
+            let value = match fill {
+                Fill::Region(build) => from_region(build.clone()),
+                Fill::Bound(state) => from_bound(state),
+            };
+            if let Some(value) = value {
+                *field(p) = value;
+            }
         });
         PreviewField {
             name,
@@ -735,6 +802,7 @@ impl<P: 'static> PreviewField<P> {
                 }
             }),
             fill,
+            new_state,
             code: Box::new(code),
             imports: |_| Vec::new(),
         }
@@ -762,7 +830,12 @@ impl<P: 'static> PreviewField<P> {
                 }
             }),
             // The children are a region too: one built element.
-            fill: Some(Box::new(move |p, build| *field(p) = vec![build()])),
+            fill: Box::new(move |p, fill| {
+                if let Fill::Region(build) = fill {
+                    *field(p) = vec![build()];
+                }
+            }),
+            new_state: |_| None,
             code: Box::new(|v| match v {
                 ControlValue::Text(s) => Some(format!("text {{ {s:?} }}")),
                 _ => None,
@@ -847,13 +920,17 @@ pub fn controls_json(preview: fn() -> Preview) -> String {
     serde_json::Value::Array(fields).to_string()
 }
 
-/// Whether `control` takes content: a region, or an optional one.
-fn is_region(control: &Control) -> bool {
-    match control {
-        Control::Element { .. } => true,
-        Control::Optional { inner, .. } => is_region(inner),
-        _ => false,
-    }
+/// What [`Preview::render_filled`] puts in a field beyond its control's
+/// value.
+#[derive(Clone)]
+pub enum Fill {
+    /// Content for a region: the builder that makes it (called once for an
+    /// `Element`, on each mount for a lazy `Slot`).
+    Region(Rc<dyn Fn() -> Element>),
+    /// State the field binds to, of the field's value type
+    /// ([`Preview::new_state`] makes one). A two-way prop gets its signal,
+    /// a read-only or reactive prop follows it.
+    Bound(State),
 }
 
 /// A control as the docs app sees it: no props type attached.
@@ -881,9 +958,10 @@ pub struct Preview {
     /// the Usage snippet spells them as written.
     pub fixed: Vec<PreviewExample>,
     render: Rc<dyn Fn(&[ControlValue]) -> Element>,
-    render_regions: Rc<dyn Fn(&[ControlValue], &[(usize, Rc<dyn Fn() -> Element>)]) -> Element>,
+    render_filled: Rc<dyn Fn(&[ControlValue], &[(usize, Fill)]) -> Element>,
     code: Rc<dyn Fn(usize, &ControlValue) -> Option<String>>,
     imports: Rc<dyn Fn(usize, &ControlValue) -> Vec<String>>,
+    new_state: Rc<dyn Fn(usize, &ControlValue) -> Option<State>>,
 }
 
 impl Preview {
@@ -912,8 +990,9 @@ impl Preview {
             .copied()
             .collect();
         let render_fields = fields.clone();
-        let region_fields = fields.clone();
+        let fill_fields = fields.clone();
         let import_fields = fields.clone();
+        let state_fields = fields.clone();
         Preview {
             fields: specs,
             fixed,
@@ -924,20 +1003,21 @@ impl Preview {
                 }
                 props.build()
             }),
-            render_regions: Rc::new(move |values, regions| {
+            render_filled: Rc::new(move |values, fills| {
                 let mut props = P::preview_base();
-                for (field, value) in region_fields.iter().zip(values) {
+                for (field, value) in fill_fields.iter().zip(values) {
                     (field.set)(&mut props, value);
                 }
-                for (index, build) in regions {
-                    if let Some(fill) = region_fields.get(*index).and_then(|f| f.fill.as_ref()) {
-                        fill(&mut props, build.clone());
+                for (index, fill) in fills {
+                    if let Some(field) = fill_fields.get(*index) {
+                        (field.fill)(&mut props, fill);
                     }
                 }
                 props.build()
             }),
             code: Rc::new(move |index, value| fields.get(index).and_then(|f| (f.code)(value))),
             imports: Rc::new(move |index, value| import_fields.get(index).map_or_else(Vec::new, |f| (f.imports)(value))),
+            new_state: Rc::new(move |index, value| state_fields.get(index).and_then(|f| (f.new_state)(value))),
         }
     }
 
@@ -948,9 +1028,10 @@ impl Preview {
             fields: Vec::new(),
             fixed: Vec::new(),
             render: Rc::new(|_| P::defaults().build()),
-            render_regions: Rc::new(|_, _| P::defaults().build()),
+            render_filled: Rc::new(|_, _| P::defaults().build()),
             code: Rc::new(|_, _| None),
             imports: Rc::new(|_, _| Vec::new()),
+            new_state: Rc::new(|_, _| None),
         }
     }
 
@@ -971,10 +1052,10 @@ impl Preview {
             before();
             render(values)
         });
-        let render_regions = self.render_regions;
-        self.render_regions = Rc::new(move |values, regions| {
+        let render_filled = self.render_filled;
+        self.render_filled = Rc::new(move |values, fills| {
             setup();
-            render_regions(values, regions)
+            render_filled(values, fills)
         });
         self
     }
@@ -991,13 +1072,24 @@ impl Preview {
         (self.render)(values)
     }
 
-    /// [`render`](Self::render), with some regions filled with content:
-    /// each `(index, build)` puts what `build` makes in field `index`
-    /// (a [`Control::Element`] field, an optional one, or the children).
-    /// What a design model's preview host renders a node with, its child
-    /// nodes as the regions. An index that is not a region is ignored.
-    pub fn render_with_regions(&self, values: &[ControlValue], regions: &[(usize, Rc<dyn Fn() -> Element>)]) -> Element {
-        (self.render_regions)(values, regions)
+    /// [`render`](Self::render), with some fields filled: each
+    /// `(index, fill)` puts content in a region ([`Fill::Region`]: a
+    /// [`Control::Element`] field, an optional one, or the children) or
+    /// binds a field to state ([`Fill::Bound`]). What a design model's
+    /// preview host renders a node with: its child nodes as the regions,
+    /// its `read` / `bind` props as the model's state. A fill a field
+    /// can't take is ignored.
+    pub fn render_filled(&self, values: &[ControlValue], fills: &[(usize, Fill)]) -> Element {
+        (self.render_filled)(values, fills)
+    }
+
+    /// New state holding `value`, of the value type field `index` binds
+    /// to: a design model's state, made from the first field bound to it
+    /// and then passed to every bound field as [`Fill::Bound`]. `None` for
+    /// a field that holds no state (only two-way and read-signal props
+    /// make one; a reactive prop only follows).
+    pub fn new_state(&self, index: usize, value: &ControlValue) -> Option<State> {
+        (self.new_state)(index, value)
     }
 
     /// `value` for field `index` as `ui!` code (see [`PropControl::code`]),
@@ -1026,6 +1118,10 @@ pub struct Adapter<T> {
     pub code: fn(&ControlValue) -> Option<String>,
     /// A region filled with content ([`PropControl::from_region`]).
     pub from_region: fn(Rc<dyn Fn() -> Element>) -> Option<T>,
+    /// A prop bound to state ([`PropControl::from_bound`]).
+    pub from_bound: fn(&State) -> Option<T>,
+    /// New state for this field's value ([`PropControl::new_state`]).
+    pub new_state: fn(&ControlValue) -> Option<State>,
 }
 
 /// Compile-time choice of how a field type is edited, by autoref
@@ -1074,6 +1170,8 @@ pub mod __probe {
                 from_value: T::from_value,
                 code: T::value_code,
                 from_region: T::from_region,
+                from_bound: T::from_bound,
+                new_state: T::new_state,
             })
         }
         fn __imports(&self) -> fn(&ControlValue) -> Vec<String> {
@@ -1095,6 +1193,8 @@ pub mod __probe {
                 from_value: |v| variant_from_value::<E>(v).map(Reactive::Static),
                 code: |v| variant_code(&variant_from_value::<E>(v)?),
                 from_region: |_| None,
+                from_bound: |state| state.reader::<E>().map(Reactive::Dynamic),
+                new_state: |_| None,
             })
         }
         fn __imports(&self) -> fn(&ControlValue) -> Vec<String> {
@@ -1116,6 +1216,8 @@ pub mod __probe {
                 from_value: variant_from_value,
                 code: |v| variant_code(&variant_from_value::<E>(v)?),
                 from_region: |_| None,
+                from_bound: |_| None,
+                new_state: |_| None,
             })
         }
         fn __imports(&self) -> fn(&ControlValue) -> Vec<String> {

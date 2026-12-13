@@ -1964,13 +1964,23 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
-- **Region props in previews: `Control::Element` and `Preview::render_with_regions`**
+- **Shared state in previews: `Fill::Bound` and `Preview::new_state`** (`runtime-vocabulary` minor;
+  #2785, phase 0 item 5). `Preview::render_filled(values, &[(field, fill)])` takes
+  `Fill::Region(build)` (content for a region, the children included) or `Fill::Bound(state)`, and
+  `Preview::new_state(field, value)` makes the `previews::State` a field's value type binds to (a
+  signal and a reader, type-erased). A two-way prop bound to it gets that signal, so what one node
+  writes another reads; a `Reactive` or read-signal prop follows it. `PropControl` gains
+  `from_bound` and `new_state` (both default `None`). Checks: runtime-core's
+  `a_bound_prop_shares_the_models_state`.
+
+- **Region props in previews: `Control::Element` and filled regions**
   (`runtime-vocabulary` minor, `idea-ui-layout` minor, `docs-app` patch; #2785, phase 0 item 2).
   An `Element` prop previews as `Control::Element { lazy: false }` (it was `Control::Text`), a
   layout's `Slot` as `Control::Element { lazy: true }`, and `Option<Element>` / `OptionalSlot` as
   `Control::Optional` around it. The docs page still edits one as the text of an element. A
   design model fills regions with real content: `PropControl::from_region(build)` (default `None`)
-  and `Preview::render_with_regions(values, &[(field, build)])`, the children included.
+  and `Preview::render_filled` with `Fill::Region(build)` (see shared state above), the children
+  included.
   idea-ui-layout's `Slot` and `OptionalSlot` gain `#[prop_control]` impls, so the layout kit's
   regions appear in its docs previews, plus a `previews` feature that forwards to
   `runtime-core/previews` for its preview test. *Migration:* a `match` on
