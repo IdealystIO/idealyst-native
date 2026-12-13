@@ -200,6 +200,7 @@ members = [
     "crates/design/codegen",
     "crates/design/rules",
     "crates/design/fixture",
+    "crates/design/mcp",
 
     # UI — component library + extras.
     "crates/ui/idea-theme",

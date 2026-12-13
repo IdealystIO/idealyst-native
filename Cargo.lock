@@ -3627,6 +3627,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "design-mcp"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64",
+ "design-codegen",
+ "design-model",
+ "design-rules",
+ "lint",
+ "mcp-server",
+ "png 0.18.1",
+ "rmcp",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "design-model"
 version = "0.1.0"
 dependencies = [

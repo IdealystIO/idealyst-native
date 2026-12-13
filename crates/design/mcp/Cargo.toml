@@ -1,0 +1,32 @@
+[package]
+name = "design-mcp"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Stdio MCP server for designing idealyst screens as data: edit a model in idea-ui's own vocabulary, check it against the project's catalog and design rules, preview it with the real components and theme, and generate its ui! code."
+
+[[bin]]
+name = "design-mcp"
+path = "src/main.rs"
+
+[dependencies]
+# Same MCP SDK and features as the other idealyst servers.
+rmcp = { version = "1", features = ["server", "macros", "transport-io"] }
+tokio = { version = "1", features = ["full"] }
+anyhow = "1"
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+base64 = "0.22"
+# Crop a preview screenshot to its width (headless Chrome keeps a minimum
+# window width, so a phone preview is rendered in a frame and cut out).
+png = "0.18"
+# `schema_minify`: every idealyst server advertises its tool schemas the
+# same trimmed way.
+mcp-server = { workspace = true }
+design-model = { workspace = true }
+design-rules = { workspace = true }
+design-codegen = { workspace = true }
+# `theme-only` over the code a model's escape nodes reach.
+lint = { workspace = true }

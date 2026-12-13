@@ -1,0 +1,196 @@
+//! The project a server designs for: its crate, the framework checkout it
+//! builds against, and where its theme install lives.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use anyhow::{bail, Context, Result};
+
+/// A project crate that builds idealyst UI.
+#[derive(Clone, Debug)]
+pub struct Project {
+    /// The crate's directory.
+    pub dir: PathBuf,
+    /// Its package name (`settings-demo`).
+    pub package: String,
+    /// Its library's crate name (`settings_demo`).
+    pub lib: String,
+    /// Its workspace's target directory.
+    pub target: PathBuf,
+    /// Its workspace's `Cargo.lock`, if any.
+    pub lock: Option<PathBuf>,
+    /// The `runtime-core` it builds against: a checkout path, or a registry
+    /// version.
+    pub framework: Framework,
+    /// The theme install a preview runs (`settings_demo::brand::install`).
+    pub install_theme: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Framework {
+    /// A framework checkout (the repo root holding `crates/`).
+    Path(PathBuf),
+    /// The `idealyst` registry, at this `runtime-core` version.
+    Registry(String),
+}
+
+impl Project {
+    /// The project at or above `start`: the nearest `Cargo.toml` with a
+    /// `[package]` that depends on `runtime-core`.
+    pub fn discover(start: &Path) -> Result<Project> {
+        let start = start.canonicalize().with_context(|| format!("no directory {}", start.display()))?;
+        let dir = start
+            .ancestors()
+            .find(|d| std::fs::read_to_string(d.join("Cargo.toml")).is_ok_and(|t| t.contains("[package]")))
+            .with_context(|| format!("no crate at or above {}", start.display()))?
+            .to_path_buf();
+        let out = Command::new("cargo")
+            .args(["metadata", "--format-version", "1", "--manifest-path"])
+            .arg(dir.join("Cargo.toml"))
+            .output()
+            .context("run cargo metadata")?;
+        if !out.status.success() {
+            bail!("cargo metadata failed: {}", String::from_utf8_lossy(&out.stderr));
+        }
+        let meta: serde_json::Value = serde_json::from_slice(&out.stdout)?;
+        Self::from_metadata(&dir, &meta)
+    }
+
+    fn from_metadata(dir: &Path, meta: &serde_json::Value) -> Result<Project> {
+        let manifest = dir.join("Cargo.toml");
+        let packages = meta["packages"].as_array().context("cargo metadata has no packages")?;
+        let own = packages
+            .iter()
+            .find(|p| p["manifest_path"].as_str().is_some_and(|m| Path::new(m) == manifest))
+            .context("the crate isn't in its own cargo metadata")?;
+        let package = own["name"].as_str().unwrap_or_default().to_string();
+        let lib = own["targets"]
+            .as_array()
+            .and_then(|t| t.iter().find(|t| t["kind"].as_array().is_some_and(|k| k.iter().any(|k| k == "lib"))))
+            .and_then(|t| t["name"].as_str())
+            .map(|n| n.replace('-', "_"))
+            .with_context(|| format!("`{package}` has no library target: the design host links the project as a library"))?;
+        let core = packages
+            .iter()
+            .find(|p| p["name"] == "runtime-core")
+            .context("the project doesn't depend on runtime-core")?;
+        let framework = match core["source"].as_str() {
+            None => {
+                let m = PathBuf::from(core["manifest_path"].as_str().unwrap_or_default());
+                // crates/runtime/core/Cargo.toml → the checkout root.
+                let root = m.ancestors().nth(4).context("runtime-core's checkout root")?.to_path_buf();
+                Framework::Path(root)
+            }
+            Some(_) => Framework::Registry(core["version"].as_str().unwrap_or_default().to_string()),
+        };
+        let workspace = PathBuf::from(meta["workspace_root"].as_str().unwrap_or_default());
+        let lock = Some(workspace.join("Cargo.lock")).filter(|l| l.is_file());
+        let target = PathBuf::from(meta["target_directory"].as_str().unwrap_or_default());
+        let brand = dir.join("src/brand.rs");
+        let install_theme = if std::fs::read_to_string(&brand).is_ok_and(|t| t.contains("pub fn install()")) {
+            format!("{lib}::brand::install")
+        } else {
+            // No `brand.rs` yet: idea-ui's own theme, as the app would have
+            // until it brands.
+            "design_host_default_theme".to_string()
+        };
+        Ok(Project { dir: dir.to_path_buf(), package, lib, target, lock, framework, install_theme })
+    }
+
+    /// Where this project's preview host crate is generated.
+    pub fn host_dir(&self) -> PathBuf {
+        self.target.join("idealyst").join(&self.package).join("design").join("host")
+    }
+
+    /// Where previews are written.
+    pub fn preview_dir(&self) -> PathBuf {
+        self.target.join("idealyst").join(&self.package).join("design").join("previews")
+    }
+
+    /// A framework crate as a dependency line value.
+    fn dep(&self, crate_dir: &str, name: &str, features: &[&str]) -> String {
+        let features = if features.is_empty() {
+            String::new()
+        } else {
+            format!(", features = [{}]", features.iter().map(|f| format!("{f:?}")).collect::<Vec<_>>().join(", "))
+        };
+        match &self.framework {
+            Framework::Path(root) => format!("{{ path = {:?}{features} }}", root.join(crate_dir).display().to_string()),
+            Framework::Registry(_) => format!("{{ version = \"*\", registry = \"idealyst\", package = {name:?}{features} }}"),
+        }
+    }
+
+    /// The host crate's `Cargo.toml`.
+    pub fn host_manifest(&self) -> String {
+        format!(
+            "# Generated by design-mcp: the preview host for `{package}`. Rewritten on each build.\n\
+             [package]\nname = \"{package}-design-host\"\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n\n\
+             # Its own workspace: it is built inside the project's target directory.\n[workspace]\n\n\
+             [dependencies]\n{lib} = {{ path = {project:?}, package = {package:?} }}\n\
+             design-host = {host}\nruntime-core = {core}\nidea-ui = {ui}\nidea-ui-layout = {layout}\n",
+            package = self.package,
+            lib = self.lib,
+            project = self.dir.display().to_string(),
+            host = self.dep("crates/design/host", "design-host", &[]),
+            core = self.dep("crates/runtime/core", "runtime-core", &["previews"]),
+            ui = self.dep("crates/ui/idea-ui", "idea-ui", &[]),
+            layout = self.dep("crates/ui/idea-ui-layout", "idea-ui-layout", &["previews"]),
+        )
+    }
+
+    /// The host's `main.rs`: link the project and the kit (a crate nothing
+    /// references would drop its registrations), then serve.
+    pub fn host_main(&self) -> String {
+        let install = if self.install_theme == "design_host_default_theme" {
+            "|| idea_ui::install_idea_theme(idea_ui::light_theme())".to_string()
+        } else {
+            self.install_theme.clone()
+        };
+        format!(
+            "// Generated by design-mcp. Rewritten on each build.\n\
+             use idea_ui as _;\nuse idea_ui_layout as _;\nuse {lib} as _;\n\n\
+             fn main() {{\n    design_host::serve(design_host::HostConfig {{\n        project: {lib:?},\n        \
+             install_theme: {install},\n        root: {root:?},\n    }});\n}}\n",
+            lib = self.lib,
+            root = self.dir.display().to_string(),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn meta(core_source: serde_json::Value) -> serde_json::Value {
+        serde_json::json!({
+            "workspace_root": "/w",
+            "target_directory": "/w/target",
+            "packages": [
+                {"name": "settings-demo", "manifest_path": "/w/app/Cargo.toml", "source": null,
+                 "targets": [{"kind": ["lib"], "name": "settings-demo"}]},
+                {"name": "runtime-core", "version": "13.1.0", "manifest_path": "/fw/crates/runtime/core/Cargo.toml", "source": core_source}
+            ]
+        })
+    }
+
+    #[test]
+    fn a_checkout_project_builds_its_host_against_the_same_checkout() {
+        let p = Project::from_metadata(Path::new("/w/app"), &meta(serde_json::Value::Null)).unwrap();
+        assert_eq!(p.lib, "settings_demo");
+        assert_eq!(p.framework, Framework::Path(PathBuf::from("/fw")));
+        assert_eq!(p.host_dir(), PathBuf::from("/w/target/idealyst/settings-demo/design/host"));
+        let manifest = p.host_manifest();
+        assert!(manifest.contains("design-host = { path = \"/fw/crates/design/host\" }"), "{manifest}");
+        assert!(manifest.contains("runtime-core = { path = \"/fw/crates/runtime/core\", features = [\"previews\"] }"));
+        assert!(manifest.contains("[workspace]"));
+        let main = p.host_main();
+        assert!(main.contains("use settings_demo as _;") && main.contains("idea_ui::light_theme()"), "{main}");
+    }
+
+    #[test]
+    fn a_registry_project_takes_the_host_from_the_registry() {
+        let p = Project::from_metadata(Path::new("/w/app"), &meta(serde_json::json!("sparse+https://crates.idealyst.io/"))).unwrap();
+        assert_eq!(p.framework, Framework::Registry("13.1.0".into()));
+        assert!(p.host_manifest().contains("registry = \"idealyst\", package = \"design-host\""));
+    }
+}
