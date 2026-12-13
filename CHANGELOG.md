@@ -1964,6 +1964,19 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Overlays in previews** (`runtime-vocabulary` minor, `idea-ui` minor, `docs-app` patch; #2785,
+  phase 0 item 4). An overlay component previews closed or held open. A `Modal` (and the kit's
+  `Dialog`) is held open by its `open` value or by state bound to it. An anchored overlay (`Menu`,
+  `Popover`, the kit's `AdaptivePopover` and `ActionMenuSurface`) is open while its
+  `Option<AnchorTarget>` is set: an `AnchorTarget` previews as the new `Control::Anchor` (value
+  `ControlValue::Anchor`), held open against a stand-in at the viewport's corner
+  (`previews::preview_anchor`), or against a design model's trigger node with
+  `Fill::Anchor(target)` (`PropControl::from_anchor`). idea-ui's `ModalContent`, `ModalSection` and
+  `HoverCardContent` are lazy regions, so a modal's body, header and footer and a hover card's body
+  take content. `previews::region_from_value` / `region_value_code` give a crate's own region types
+  the docs page's text editing and their `move || ui! { … }` spelling. The docs page still shows
+  overlays without a live preview, since a portal escapes its preview box.
+
 - **List and record props in previews** (`runtime-vocabulary` minor, `idea-ui` minor,
   `idea-ui-layout` minor, `docs-app` patch; #2785, phase 0 item 3). A `Vec<T>` prop whose entries
   have a control previews as `Control::List { item }` (value `ControlValue::List`), written as

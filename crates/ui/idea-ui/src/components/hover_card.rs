@@ -153,6 +153,32 @@ impl Default for HoverCardContent {
     }
 }
 
+/// `idealyst docs` and a design model edit the card body as a lazy region
+/// (rebuilt on each open), like [`ModalContent`](crate::ModalContent).
+/// Compiled only in a previews build.
+#[runtime_core::prop_control]
+impl runtime_core::previews::PropControl for HoverCardContent {
+    fn control() -> runtime_core::previews::Control {
+        runtime_core::previews::Control::Element { lazy: true }
+    }
+    /// A built body doesn't keep its text.
+    fn to_value(&self) -> runtime_core::previews::ControlValue {
+        runtime_core::previews::ControlValue::Text(String::new())
+    }
+    fn from_value(value: &runtime_core::previews::ControlValue) -> Option<Self> {
+        runtime_core::previews::region_from_value(value).map(HoverCardContent)
+    }
+    fn from_region(build: Rc<dyn Fn() -> Element>) -> Option<Self> {
+        Some(HoverCardContent(build))
+    }
+    fn value_code(value: &runtime_core::previews::ControlValue) -> Option<String> {
+        runtime_core::previews::region_value_code(value)
+    }
+    fn imports(_: &runtime_core::previews::ControlValue) -> Vec<String> {
+        vec!["runtime_core::ui".to_string()]
+    }
+}
+
 // Reactive-by-default: `#[props]` wraps the scalar data props (`side` /
 // `align` enums, `offset`, the two delays) → `Reactive<…>`. `content` is an
 // element-builder newtype (`#[prop(static)]`), the test ids are

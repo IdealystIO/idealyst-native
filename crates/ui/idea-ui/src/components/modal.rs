@@ -522,6 +522,74 @@ impl<F: Fn() -> Element + 'static> From<F> for ModalSection {
     }
 }
 
+/// `idealyst docs` and a design model edit the modal's body as a lazy
+/// region (rebuilt on each open): the docs page as the text of one element,
+/// a model as a subtree it renders into it. Compiled only in a previews
+/// build.
+#[runtime_core::prop_control]
+impl runtime_core::previews::PropControl for ModalContent {
+    fn control() -> runtime_core::previews::Control {
+        runtime_core::previews::Control::Element { lazy: true }
+    }
+    /// A built body doesn't keep its text.
+    fn to_value(&self) -> runtime_core::previews::ControlValue {
+        runtime_core::previews::ControlValue::Text(String::new())
+    }
+    fn from_value(value: &runtime_core::previews::ControlValue) -> Option<Self> {
+        runtime_core::previews::region_from_value(value).map(ModalContent)
+    }
+    fn from_region(build: Rc<dyn Fn() -> Element>) -> Option<Self> {
+        Some(ModalContent(build))
+    }
+    fn value_code(value: &runtime_core::previews::ControlValue) -> Option<String> {
+        runtime_core::previews::region_value_code(value)
+    }
+    fn imports(_: &runtime_core::previews::ControlValue) -> Vec<String> {
+        vec!["runtime_core::ui".to_string()]
+    }
+}
+
+/// A header or footer is an optional lazy region: [`ModalContent`]'s
+/// control inside an "is it set" switch.
+#[runtime_core::prop_control]
+impl runtime_core::previews::PropControl for ModalSection {
+    fn control() -> runtime_core::previews::Control {
+        runtime_core::previews::Control::Optional {
+            inner: Box::new(<ModalContent as runtime_core::previews::PropControl>::control()),
+            // The text a switched-on header or footer shows.
+            example: Some(Box::new(runtime_core::previews::ControlValue::Text("Section".to_string()))),
+        }
+    }
+    fn to_value(&self) -> runtime_core::previews::ControlValue {
+        runtime_core::previews::ControlValue::Optional(
+            self.0.is_some().then(|| Box::new(runtime_core::previews::ControlValue::Text(String::new()))),
+        )
+    }
+    fn from_value(value: &runtime_core::previews::ControlValue) -> Option<Self> {
+        use runtime_core::previews::ControlValue;
+        match value {
+            ControlValue::Optional(None) => Some(ModalSection(None)),
+            ControlValue::Optional(Some(inner)) => runtime_core::previews::region_from_value(inner).map(|b| ModalSection(Some(b))),
+            _ => None,
+        }
+    }
+    fn from_region(build: Rc<dyn Fn() -> Element>) -> Option<Self> {
+        Some(ModalSection(Some(build)))
+    }
+    fn value_code(value: &runtime_core::previews::ControlValue) -> Option<String> {
+        match value {
+            runtime_core::previews::ControlValue::Optional(Some(inner)) => runtime_core::previews::region_value_code(inner),
+            _ => None,
+        }
+    }
+    fn imports(value: &runtime_core::previews::ControlValue) -> Vec<String> {
+        match value {
+            runtime_core::previews::ControlValue::Optional(Some(_)) => vec!["runtime_core::ui".to_string()],
+            _ => Vec::new(),
+        }
+    }
+}
+
 impl ModalSection {
     fn build(&self) -> Option<Element> {
         self.0.as_ref().map(|f| f())

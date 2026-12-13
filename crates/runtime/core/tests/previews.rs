@@ -685,6 +685,60 @@ fn overlay_placement_enums_are_choices() {
     );
 }
 
+/// An anchored overlay: open while it has a target, like idea-ui's `Menu`.
+#[component]
+fn Pop(#[prop(static)] target: Option<runtime_core::primitives::portal::AnchorTarget>) -> Element {
+    record(format!("open={}", target.is_some()));
+    if let Some(rect) = target.and_then(|t| t.rect()) {
+        record(format!("at={}", rect.x));
+    }
+    ui! { view() }
+}
+
+/// An anchored overlay previews closed or held open: its
+/// `Option<AnchorTarget>` is an open switch (`Control::Anchor` inside
+/// `Optional`) that opens it against a stand-in anchor, and a design model
+/// opens it against its own trigger node (`Fill::Anchor`).
+#[test]
+fn an_anchored_overlay_is_held_open_by_its_anchor() {
+    use runtime_core::primitives::portal::{AnchorTarget, ViewportRect};
+    runtime_core::__with_fresh_world(|| {
+        let preview = preview_of!(Pop);
+        assert_eq!(
+            field(&preview, "target").control,
+            Control::Optional { inner: Box::new(Control::Anchor), example: Some(Box::new(ControlValue::Anchor)) }
+        );
+        assert_eq!(field(&preview, "target").initial, ControlValue::Optional(None), "closed until opened");
+        take();
+        let _ = preview.render(&preview.initial_values());
+        assert_eq!(take(), ["open=false"]);
+        let _ = preview.render(&[ControlValue::Optional(Some(Box::new(ControlValue::Anchor)))]);
+        assert_eq!(take(), ["open=true", "at=0"], "held open against the stand-in anchor");
+
+        let trigger = AnchorTarget::from_fn(|| Some(ViewportRect { x: 40.0, y: 8.0, width: 90.0, height: 32.0 }));
+        let _ = preview.render_filled(&preview.initial_values(), &[(0, Fill::Anchor(trigger))]);
+        assert_eq!(take(), ["open=true", "at=40"], "a model's trigger node is the anchor");
+        assert_eq!(preview.code(0, &ControlValue::Optional(Some(Box::new(ControlValue::Anchor)))), None, "a ref can't be spelled");
+    });
+    let json = serde_json::to_string(&Control::Anchor).unwrap();
+    assert_eq!(json, r#"{"kind":"anchor"}"#);
+    assert_eq!(serde_json::from_str::<ControlValue>(r#"{"kind":"anchor"}"#).unwrap(), ControlValue::Anchor);
+}
+
+/// An overlay's content builder is a lazy region: what the docs page
+/// edits as text, built anew each time it is called.
+#[test]
+fn region_helpers_build_text_content_and_spell_the_closure() {
+    let text = ControlValue::Text("Body".into());
+    let build = runtime_core::previews::region_from_value(&text).expect("text makes a region");
+    runtime_core::__with_fresh_world(|| {
+        let _ = build();
+        let _ = build();
+    });
+    assert!(runtime_core::previews::region_from_value(&ControlValue::Bool(true)).is_none());
+    assert_eq!(runtime_core::previews::region_value_code(&text).as_deref(), Some(r#"move || ui! { text { "Body" } }"#));
+}
+
 /// Context a component can't render without.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Session(pub &'static str);

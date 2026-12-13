@@ -1,6 +1,8 @@
 //! The layout kit's regions in previews: a `Slot` is a lazy region and an
 //! `OptionalSlot` an optional one, and a region filled with content
-//! (`Preview::render_with_regions`) is what the layout builds.
+//! (`Preview::render_filled`) is what the layout builds. Overlays (idea-ui's
+//! and the kit's) preview closed or held open, with their content as
+//! regions.
 //!
 //!   cargo test -p idea-ui-layout --features previews --test previews
 
@@ -63,4 +65,136 @@ fn actions_and_crumbs_are_lists_of_records() {
         Vec::<Crumb>::value_code(&value).as_deref(),
         Some("vec![Crumb::linked(\"Projects\", Rc::new(|| {})), Crumb::new(\"North Ramp\")]")
     );
+}
+
+// ---------------------------------------------------------------------------
+// Overlays
+// ---------------------------------------------------------------------------
+
+use idea_ui::{install_idea_theme, light_theme, HoverCardContent, MenuProps, ModalContent, ModalProps, ModalSection};
+use idea_ui_layout::DialogProps;
+use runtime_core::previews::{Fill, Preview};
+use runtime_core::{viewport_size, ViewportSize};
+
+/// Every live root's tree, joined: an open overlay's portal is a root of
+/// its own.
+fn screen(h: &host_mock::Harness) -> String {
+    h.live_roots().into_iter().map(|r| h.live_tree(r)).collect::<Vec<_>>().join("\n")
+}
+
+/// Mount what `render` builds from `P`'s preview at desktop width, as a
+/// design model's preview host does, and return what the screen shows.
+fn rendered<P: runtime_core::previews::PreviewProps>(render: impl FnOnce(&Preview) -> Element) -> String {
+    host_mock::pump::install_scheduler();
+    let h = host_mock::Harness::new();
+    let tree = h.world.enter(|| {
+        install_idea_theme(light_theme());
+        viewport_size().set(ViewportSize::new(1024.0, 800.0));
+        render(&Preview::of::<P>())
+    });
+    let _r = h.mount(tree);
+    h.flush();
+    for _ in 0..4 {
+        host_mock::pump::pump_timers();
+        h.flush();
+    }
+    screen(&h)
+}
+
+fn index(preview: &Preview, name: &str) -> usize {
+    preview.fields.iter().position(|f| f.name == name).unwrap_or_else(|| panic!("no `{name}` control"))
+}
+
+fn region(label: &'static str) -> Fill {
+    Fill::Region(Rc::new(move || ui! { text { label } }))
+}
+
+/// A modal previews closed, or held open by its `open` value, with its
+/// body, header and footer filled as regions. Overlays used to have no
+/// preview at all: their content builders had no control.
+#[test]
+fn a_modal_previews_closed_or_held_open_with_its_regions() {
+    assert_eq!(ModalContent::control(), Control::Element { lazy: true });
+    assert!(matches!(ModalSection::control(), Control::Optional { inner, .. } if *inner == Control::Element { lazy: true }));
+    assert_eq!(HoverCardContent::control(), Control::Element { lazy: true });
+
+    let fills = |p: &Preview| {
+        vec![(index(p, "content"), region("BODY")), (index(p, "header"), region("HEAD")), (index(p, "footer"), region("FOOT"))]
+    };
+    let closed = rendered::<ModalProps>(|p| p.render_filled(&p.initial_values(), &fills(p)));
+    assert!(!closed.contains("BODY"), "closed by default:\n{closed}");
+
+    let open = rendered::<ModalProps>(|p| {
+        let mut values = p.initial_values();
+        values[index(p, "open")] = ControlValue::Bool(true);
+        p.render_filled(&values, &fills(p))
+    });
+    for part in ["BODY", "HEAD", "FOOT"] {
+        assert!(open.contains(part), "held open shows {part}:\n{open}");
+    }
+
+    // Held open by state a model owns: the `open` prop follows it.
+    let by_state = rendered::<ModalProps>(|p| {
+        // A reactive prop only follows state, so the model makes it.
+        let open = runtime_core::previews::State::new(runtime_core::signal(true));
+        let mut fills = fills(p);
+        fills.push((index(p, "open"), Fill::Bound(open)));
+        p.render_filled(&p.initial_values(), &fills)
+    });
+    assert!(by_state.contains("BODY"), "open while the bound state is true:\n{by_state}");
+
+    // The docs page's text value builds the same body.
+    let text = rendered::<ModalProps>(|p| {
+        let mut values = p.initial_values();
+        values[index(p, "open")] = ControlValue::Bool(true);
+        values[index(p, "content")] = ControlValue::Text("TYPED".into());
+        p.render(&values)
+    });
+    assert!(text.contains("TYPED"), "{text}");
+}
+
+/// A menu previews open: a closed menu is one its host doesn't mount, so
+/// its preview starts against a stand-in anchor, with its rows as its
+/// children region; a design model anchors it to its trigger instead. A
+/// popover, which renders nothing without a target, previews closed or
+/// held open.
+#[test]
+fn anchored_overlays_preview_held_open_by_their_anchor() {
+    use idea_ui::PopoverProps;
+
+    let open = rendered::<MenuProps>(|p| {
+        assert_eq!(p.fields[index(p, "target")].initial, ControlValue::Optional(Some(Box::new(ControlValue::Anchor))));
+        p.render_filled(&p.initial_values(), &[(index(p, "children"), region("ROW"))])
+    });
+    assert!(open.contains("ROW"), "a menu's preview is open:\n{open}");
+
+    let anchored = rendered::<MenuProps>(|p| {
+        let trigger = runtime_core::previews::preview_anchor();
+        p.render_filled(&p.initial_values(), &[(index(p, "target"), Fill::Anchor(trigger)), (index(p, "children"), region("ROW"))])
+    });
+    assert!(anchored.contains("ROW"), "a model's trigger opens it:\n{anchored}");
+
+    let closed = rendered::<PopoverProps>(|p| p.render_filled(&p.initial_values(), &[(index(p, "children"), region("BODY"))]));
+    assert!(!closed.contains("BODY"), "a popover is closed by default:\n{closed}");
+    let open = rendered::<PopoverProps>(|p| {
+        let mut values = p.initial_values();
+        values[index(p, "target")] = ControlValue::Optional(Some(Box::new(ControlValue::Anchor)));
+        p.render_filled(&values, &[(index(p, "children"), region("BODY"))])
+    });
+    assert!(open.contains("BODY"), "held open against the stand-in:\n{open}");
+}
+
+/// The kit's `Dialog` is a modal underneath: held open, it shows its
+/// title, body and footer.
+#[test]
+fn a_dialog_previews_held_open_with_its_body_and_footer() {
+    let open = rendered::<DialogProps>(|p| {
+        let mut values = p.initial_values();
+        values[index(p, "open")] = ControlValue::Bool(true);
+        values[index(p, "title")] = ControlValue::Text("TITLE".into());
+        p.render_filled(&values, &[(index(p, "body"), region("BODY")), (index(p, "footer"), region("FOOT"))])
+    });
+    for part in ["TITLE", "BODY", "FOOT"] {
+        assert!(open.contains(part), "held open shows {part}:\n{open}");
+    }
 }

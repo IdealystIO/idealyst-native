@@ -27,15 +27,20 @@ clean design and theme system without asking them to remember to.
 > **Status: phase 0 in progress** (Nicho's go, 2026-12-13). Built: §2.4
 > item 1, the controls and defaults as catalog data (each component's
 > `"controls"` key in a `previews` build); item 2, region props
-> (`Control::Element { lazy }`, `PropControl::from_region`,
-> `Preview::render_with_regions`, and `Slot` / `OptionalSlot` as regions;
+> (`Control::Element { lazy }`, `PropControl::from_region`, and `Slot` /
+> `OptionalSlot` as regions, filled through `Preview::render_filled`;
 > an optional region is `Control::Optional` around it, so there is no
 > separate `optional` flag); item 5, shared state (`previews::State`, a
 > type-erased signal plus reader; `Preview::new_state` and
 > `Preview::render_filled` with `Fill::Region` / `Fill::Bound`); item 3,
 > lists and records (`Control::List`, `Vec<T>` controls, `Action` and
 > `Crumb` as records whose code is the builder chain; sidebar items are a
-> component's props already, so they need no record). The rest of this document was
+> component's props already, so they need no record); item 4, overlays
+> (a `Modal` or `Dialog` held open by `open` or bound state; an anchored
+> overlay open while its `Option<AnchorTarget>` is set, `Control::Anchor`,
+> against a stand-in or a model's trigger with `Fill::Anchor`; modal and
+> hover-card content as lazy regions; `Tooltip` and `HoverCard` preview as
+> their trigger, since only the pointer opens them). The rest of this document was
 > written as a proposal; nothing else here is built yet. It was written after
 > reading `crates/mcp/design-server`, `crates/mcp/catalog`,
 > `crates/runtime/macros-parse`, `crates/runtime/template`,

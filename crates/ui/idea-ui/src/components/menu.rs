@@ -340,10 +340,12 @@ use crate::components::press_drag::{follow_pointer_over, follow_press};
 pub struct MenuProps {
     /// Element to anchor against — `AnchorTarget::from(some_ref)`.
     /// Required for the anchored panel, which panics if `None`; the phone
-    /// sheet has nothing to anchor and ignores it.
+    /// sheet has nothing to anchor and ignores it. A preview opens the menu
+    /// against a stand-in anchor: a closed menu is one its host doesn't
+    /// mount.
     // TODO(reactive-sweep): route `target` to the anchored_overlay anchor
     // (structural — a live target re-anchors the panel). Kept bare for now.
-    #[prop(static)]
+    #[prop(static, example = Some(runtime_core::previews::preview_anchor()))]
     pub target: Option<AnchorTarget>,
     /// Fires on click-outside / Escape; flip your open-state signal.
     pub on_dismiss: Option<Rc<dyn Fn()>>,

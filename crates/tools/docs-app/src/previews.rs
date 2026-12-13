@@ -95,6 +95,7 @@ fn empty_value(control: &Control) -> ControlValue {
         Control::Group(parts) => ControlValue::Group(parts.iter().map(|(_, c)| empty_value(c)).collect()),
         Control::Handler => ControlValue::Handler,
         Control::List { .. } => ControlValue::List(Vec::new()),
+        Control::Anchor => ControlValue::Anchor,
     }
 }
 
@@ -154,10 +155,10 @@ pub fn short_type(declared: &str) -> String {
     bare
 }
 
-/// Whether a field is shown in the panel. A required callback is always
-/// attached (the component's default), so it has nothing to edit.
+/// Whether a field is shown in the panel. A required callback or anchor
+/// is always set (the component's default), so it has nothing to edit.
 fn has_row(field: &FieldSpec) -> bool {
-    field.control != Control::Handler
+    !matches!(field.control, Control::Handler | Control::Anchor)
 }
 
 /// The `ui!` call the current values make. Props still at the
@@ -368,6 +369,7 @@ fn value_label(value: &ControlValue) -> String {
         ControlValue::Handler => "attached".to_string(),
         ControlValue::List(items) if items.is_empty() => "empty".to_string(),
         ControlValue::List(items) => format!("{} entries", items.len()),
+        ControlValue::Anchor => "open".to_string(),
     }
 }
 
@@ -603,7 +605,9 @@ fn PropEditorRow(#[prop(static)] field: Option<FieldSpec>, #[prop(static, defaul
         Control::Optional { inner, example } => {
             let hint = default_hint(&field);
             let ControlValue::Optional(start) = field.initial.clone() else { return ui! { view() } };
+            // A callback or an anchor is only switched on or off.
             let handler = *inner == Control::Handler;
+            let switch_only = handler || *inner == Control::Anchor;
             let enabled = signal(start.is_some());
             let last = Rc::new(RefCell::new(
                 start.map(|v| *v).or(example.map(|v| *v)).unwrap_or_else(|| empty_value(&inner)),
@@ -624,7 +628,14 @@ fn PropEditorRow(#[prop(static)] field: Option<FieldSpec>, #[prop(static, defaul
                     on_change(ControlValue::Optional(Some(Box::new(v))));
                 }
             });
-            let label = if handler { "Attach handler" } else { "Some" }.to_string();
+            let label = if handler {
+                "Attach handler"
+            } else if switch_only {
+                "Open"
+            } else {
+                "Some"
+            }
+            .to_string();
             let inner_control = *inner;
             ui! {
                 view(style = PropRow()) {
@@ -632,7 +643,7 @@ fn PropEditorRow(#[prop(static)] field: Option<FieldSpec>, #[prop(static, defaul
                         text(style = PropName()) { name }
                         Checkbox(label = Some(label), value = enabled, on_change = on_toggle, size = ControlSize::Sm)
                     }
-                    if !handler {
+                    if !switch_only {
                         ControlEditor(control = inner_control, initial = inner_initial, on_change = on_inner)
                     }
                     if let Some(hint) = hint {
@@ -700,7 +711,7 @@ fn ControlEditor(
             Control::Group(parts) => {
                 GroupEditor(parts = parts, initial = initial, on_change = on_change)
             }
-            Control::Handler => {
+            Control::Handler | Control::Anchor => {
                 view()
             }
             Control::List { item } => {

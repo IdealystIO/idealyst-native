@@ -41,6 +41,14 @@
 //!   controlled field's [`Control`], starting value and default as JSON
 //!   ([`controls_json`]), what a design model checks prop values against.
 //!
+//! - Overlays preview like any component: a `Modal` is held open by its
+//!   `open` value (or state bound to it), and an anchored overlay (a
+//!   `Menu`, a `Popover`) is open while its `Option<AnchorTarget>` is set
+//!   ([`Control::Anchor`]), against a stand-in anchor or a model's trigger
+//!   node ([`Fill::Anchor`]). Their content builders are lazy regions
+//!   ([`region_from_value`]). The docs page still leaves overlays out of
+//!   its live previews: a portal escapes the preview box there.
+//!
 //! Controls are plain data on purpose: the trait depends on no UI library,
 //! and the docs app decides how a `Text` or a `Choice` is drawn.
 
@@ -49,6 +57,7 @@ use std::marker::PhantomData;
 use std::rc::Rc;
 
 use runtime_scene::Element;
+use runtime_shared::primitives::portal::{AnchorTarget, ViewportRect};
 use runtime_shared::VariantEnum;
 use runtime_world::{signal, untrack, ReadSignal, Signal};
 
@@ -97,7 +106,7 @@ pub enum Control {
     /// calls each time it mounts the content (`lazy`, a layout's `Slot`).
     /// The docs page edits it as the text of one `text` element (value:
     /// [`ControlValue::Text`]); a design model fills it with a subtree
-    /// ([`Preview::render_with_regions`]). Optional regions are
+    /// ([`Preview::render_filled`]). Optional regions are
     /// [`Control::Optional`] around it.
     Element {
         /// Built on demand, possibly more than once.
@@ -109,6 +118,13 @@ pub enum Control {
         /// How each entry is edited.
         item: Box<Control>,
     },
+    /// What an anchored overlay (a menu, a popover) opens against. Only
+    /// meaningful inside [`Control::Optional`], where it means "open or
+    /// closed": an anchored overlay is open while its target is set. The
+    /// preview anchors it to a stand-in at the viewport's top-left corner
+    /// ([`preview_anchor`]); a design model anchors it to its trigger node
+    /// ([`Fill::Anchor`]). Value: [`ControlValue::Anchor`].
+    Anchor,
 }
 
 /// The value a [`Control`] holds. Each variant pairs with the `Control`
@@ -125,6 +141,8 @@ pub enum ControlValue {
     Handler,
     /// One value per entry, each of the list's item control.
     List(Vec<ControlValue>),
+    /// An anchor is set ([`Control::Anchor`]).
+    Anchor,
 }
 
 /// How a prop type is edited in a component preview.
@@ -205,6 +223,14 @@ pub trait PropControl: Sized {
     /// ([`State`]); `None` (default) for a type that holds no state.
     fn new_state(value: &ControlValue) -> Option<State> {
         let _ = value;
+        None
+    }
+    /// A value of this type anchored to `target`: what a design model
+    /// passes to an anchored overlay ([`Control::Anchor`]) so it opens
+    /// against its trigger node. `None` (default) for a type that is not
+    /// an anchor.
+    fn from_anchor(target: AnchorTarget) -> Option<Self> {
+        let _ = target;
         None
     }
     /// The paths a [`value_code`](Self::value_code) spelling of `value`
@@ -340,6 +366,9 @@ impl<T: PropControl> PropControl for Option<T> {
     fn from_bound(state: &State) -> Option<Self> {
         T::from_bound(state).map(Some)
     }
+    fn from_anchor(target: AnchorTarget) -> Option<Self> {
+        T::from_anchor(target).map(Some)
+    }
     /// `Some(…)` / `None`. A string literal inside is spelled
     /// `String::from("…")`: `Some("…")` is an `Option<&str>`, which no
     /// `Option<String>` prop accepts.
@@ -422,6 +451,9 @@ impl<T: PropControl + Clone + 'static> PropControl for Reactive<T> {
     /// Bound to state, a reactive prop follows it.
     fn from_bound(state: &State) -> Option<Self> {
         state.reader::<T>().map(Reactive::Dynamic)
+    }
+    fn from_anchor(target: AnchorTarget) -> Option<Self> {
+        T::from_anchor(target).map(Reactive::Static)
     }
     fn example() -> Option<Self> {
         T::example().map(Reactive::Static)
@@ -605,6 +637,62 @@ impl PropControl for Element {
     }
     fn imports(_: &ControlValue) -> Vec<String> {
         vec!["runtime_core::ui".to_string()]
+    }
+}
+
+/// A lazy region's content as the docs page edits it: the text of one
+/// `text` element, built each time the region mounts. For a crate's own
+/// region types (an overlay's content builder): their
+/// [`PropControl::from_value`] wraps this, and their
+/// [`PropControl::value_code`] is [`region_value_code`].
+pub fn region_from_value(value: &ControlValue) -> Option<Rc<dyn Fn() -> Element>> {
+    match value {
+        ControlValue::Text(s) => {
+            let s = s.clone();
+            Some(Rc::new(move || crate::builders::text().content(s.clone()).build()))
+        }
+        _ => None,
+    }
+}
+
+/// [`region_from_value`]'s content as `ui!` prop code: the closure a call
+/// site passes (`move || ui! { text { "…" } }`). Needs `runtime_core::ui`
+/// in scope.
+pub fn region_value_code(value: &ControlValue) -> Option<String> {
+    match value {
+        ControlValue::Text(s) => Some(format!("move || ui! {{ text {{ {s:?} }} }}")),
+        _ => None,
+    }
+}
+
+/// The stand-in an anchored overlay opens against in a preview with no
+/// trigger: a zero-size rect at the viewport's top-left corner. A design
+/// model anchors to its trigger node instead ([`Fill::Anchor`]).
+pub fn preview_anchor() -> AnchorTarget {
+    AnchorTarget::from_fn(|| Some(ViewportRect::default()))
+}
+
+/// An anchor is set or not: `Option<AnchorTarget>` is the open/closed
+/// switch of an anchored overlay ([`Control::Anchor`]). Its code can't be
+/// spelled, since the anchor is a ref to the call site's own trigger.
+impl PropControl for AnchorTarget {
+    fn control() -> Control {
+        Control::Anchor
+    }
+    fn to_value(&self) -> ControlValue {
+        ControlValue::Anchor
+    }
+    fn from_value(value: &ControlValue) -> Option<Self> {
+        match value {
+            ControlValue::Anchor => Some(preview_anchor()),
+            _ => None,
+        }
+    }
+    fn example() -> Option<Self> {
+        Some(preview_anchor())
+    }
+    fn from_anchor(target: AnchorTarget) -> Option<Self> {
+        Some(target)
     }
 }
 
@@ -821,12 +909,13 @@ impl<P: 'static> PreviewField<P> {
         field: fn(&mut P) -> &mut T,
         field_ref: fn(&P) -> &T,
     ) -> Self {
-        let Adapter { control, to_value, from_value, code, from_region, from_bound, new_state } = adapter;
+        let Adapter { control, to_value, from_value, code, from_region, from_bound, new_state, from_anchor } = adapter;
         let control = control();
         let fill = Box::new(move |p: &mut P, fill: &Fill| {
             let value = match fill {
                 Fill::Region(build) => from_region(build.clone()),
                 Fill::Bound(state) => from_bound(state),
+                Fill::Anchor(target) => from_anchor(target.clone()),
             };
             if let Some(value) = value {
                 *field(p) = value;
@@ -973,6 +1062,10 @@ pub enum Fill {
     /// ([`Preview::new_state`] makes one). A two-way prop gets its signal,
     /// a read-only or reactive prop follows it.
     Bound(State),
+    /// The node an anchored overlay opens against: a design model's
+    /// trigger node, so the menu or popover it renders open sits beside
+    /// it. Taken by a [`Control::Anchor`] field (or an optional one).
+    Anchor(AnchorTarget),
 }
 
 /// A control as the docs app sees it: no props type attached.
@@ -1117,10 +1210,11 @@ impl Preview {
     /// [`render`](Self::render), with some fields filled: each
     /// `(index, fill)` puts content in a region ([`Fill::Region`]: a
     /// [`Control::Element`] field, an optional one, or the children) or
-    /// binds a field to state ([`Fill::Bound`]). What a design model's
-    /// preview host renders a node with: its child nodes as the regions,
-    /// its `read` / `bind` props as the model's state. A fill a field
-    /// can't take is ignored.
+    /// binds a field to state ([`Fill::Bound`]), or anchors an overlay to
+    /// a node ([`Fill::Anchor`]). What a design model's preview host
+    /// renders a node with: its child nodes as the regions, its `read` /
+    /// `bind` props as the model's state, an overlay's trigger as its
+    /// anchor. A fill a field can't take is ignored.
     pub fn render_filled(&self, values: &[ControlValue], fills: &[(usize, Fill)]) -> Element {
         (self.render_filled)(values, fills)
     }
@@ -1164,6 +1258,8 @@ pub struct Adapter<T> {
     pub from_bound: fn(&State) -> Option<T>,
     /// New state for this field's value ([`PropControl::new_state`]).
     pub new_state: fn(&ControlValue) -> Option<State>,
+    /// A field anchored to a node ([`PropControl::from_anchor`]).
+    pub from_anchor: fn(AnchorTarget) -> Option<T>,
 }
 
 /// Compile-time choice of how a field type is edited, by autoref
@@ -1214,6 +1310,7 @@ pub mod __probe {
                 from_region: T::from_region,
                 from_bound: T::from_bound,
                 new_state: T::new_state,
+                from_anchor: T::from_anchor,
             })
         }
         fn __imports(&self) -> fn(&ControlValue) -> Vec<String> {
@@ -1237,6 +1334,7 @@ pub mod __probe {
                 from_region: |_| None,
                 from_bound: |state| state.reader::<E>().map(Reactive::Dynamic),
                 new_state: |_| None,
+                from_anchor: |_| None,
             })
         }
         fn __imports(&self) -> fn(&ControlValue) -> Vec<String> {
@@ -1260,6 +1358,7 @@ pub mod __probe {
                 from_region: |_| None,
                 from_bound: |_| None,
                 new_state: |_| None,
+                from_anchor: |_| None,
             })
         }
         fn __imports(&self) -> fn(&ControlValue) -> Vec<String> {
