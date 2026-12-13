@@ -4,9 +4,11 @@
 //! Each shell owns its platform glue (the view, the surface, the vsync
 //! callback, the keyboard connection) and asks these modules what to do,
 //! so the two platforms pace frames, size the surface, map fingers, turn
-//! keyboard edits into key events and measure the keyboard the same way.
+//! keyboard edits into key events, measure the keyboard and keep the edit
+//! menu in step with the engine the same way.
 
 pub mod device_request_policy;
+pub mod edit_menu_policy;
 pub mod frame_policy;
 pub mod ime_raise_policy;
 pub mod key_input_policy;

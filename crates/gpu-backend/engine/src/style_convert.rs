@@ -148,9 +148,10 @@ pub struct ResolvedShadow {
     pub color: [f32; 4],
 }
 
-/// The size, in px, the engine draws text whose style sets no
-/// `font_size`. The OS text size scales it from here
-/// (`StyleOps::unstyled_font_size`).
+/// The size, in px, the engine draws text, and a text field's line, whose
+/// style sets no `font_size`. The OS text size scales it from here
+/// (`StyleOps::unstyled_font_size`, and `unstyled_input_font_size`, which
+/// keeps its default of the same size).
 pub const UNSTYLED_FONT_SIZE: f32 = 14.0;
 
 impl Default for RenderStyle {

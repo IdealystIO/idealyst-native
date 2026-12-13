@@ -2144,6 +2144,26 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   host-mock mounts), `macos_window` (AppKit read-back), `gtk_window` (GTK read-back, under Xvfb in
   Docker); Windows is a cross-compile check only.
 
+- **Touch text selection and the edit menu in GPU apps** (`render-wgpu` minor, `render-api` minor,
+  `clipboard` minor, `host-phone-policy` minor, `host-ios-gpu` minor, `host-android-gpu` minor;
+  #3018). On a touch screen the GPU engine had no way to select text: a finger only placed the
+  caret, and copy, cut and paste needed a hardware keyboard. Now a long press on a text field, or
+  on read-only text the reader may select, selects the word under the finger. Dragging on extends
+  the selection by words, and a double-tap in a field selects a word too. A selection made by
+  touch draws a handle at each end, and dragging one moves that end; in read-only text it crosses
+  into the next texts. When the finger lifts, the platform's own edit menu opens over the
+  selection, with its own words: `UIEditMenuInteraction` on iOS,
+  Android's floating text toolbar. It offers Cut, Copy, Paste and Select All, as they apply. A
+  second tap on a focused field's caret opens it with Paste. New on `render_wgpu::Host`, for
+  shells: `edit_menu()` (where the menu goes and its commands, polled each frame),
+  `run_edit_command` and `edit_menu_dismissed`. Also new: `Painter::paint_selection_handle` (with
+  a default), `render_api::Clipboard::has_text` (Paste is offered without reading the clipboard,
+  so iOS shows no "pasted from" banner and Android 12+ no toast) and
+  `host_phone_policy::edit_menu_policy`. `clipboard::has_text` now answers on Android, Linux and
+  Windows too. Text fields on the GPU engine are created at the 14 px their style resolves to
+  (the skin's field defaults already replaced the 17 px they were created at), and a test shows an
+  unstyled field following the OS text size as one styled at 14 px does.
+
 - **Phone GPU apps copy and paste through the OS clipboard** (`render-wgpu` minor, `host-ios-gpu`,
   `host-android-gpu` and `host-winit` patch; #3015). On `--ios --gpu` and `--android --gpu`, copy,
   cut and paste used a clipboard inside the app, so nothing moved to or from other apps. The

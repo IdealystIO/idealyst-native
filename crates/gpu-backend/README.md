@@ -106,6 +106,17 @@ selection, word moves, Tab and Escape work as on a desktop. Plain typing
 and Backspace still go through the platform's text path, keeping its
 key repeat.
 
+Text selects by touch too, in the engine, so every touch host behaves
+the same. A long press on a text field, or on text the reader may select,
+selects the word under the finger, and a double-tap in a field selects one
+too. The selection draws a handle at each end to drag, and when the finger
+lifts the platform's own edit menu opens over it: `UIEditMenuInteraction`
+on iOS, the floating text toolbar on Android. It shows the platform's
+words and the commands that apply (`Host::edit_menu`, kept in step by
+`phone-policy`'s `edit_menu_policy`). The view answers UIKit's
+`canPerformAction:` for the standard edit actions. With no field focused
+it takes first responder with an empty input view, so no keyboard comes up.
+
 A press on a text input that already has focus raises the keyboard
 again (`Host::input_press_count`, `phone-policy`'s `ime_raise_policy`),
 so a field whose keyboard the user closed (Android Back, the iPad's hide

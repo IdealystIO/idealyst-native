@@ -188,13 +188,26 @@ pub fn has_files() -> bool {
     return false;
 }
 
-/// Whether the clipboard holds text, without reading it (no "Allow Paste"
-/// prompt on iOS). macOS and iOS only; `false` elsewhere, where [`text`]
-/// is the way to find out.
+/// Whether the clipboard holds text, without the prompts a read brings:
+/// a touch edit menu asks this to decide whether to offer Paste.
+///
+/// - **macOS / iOS**: the pasteboard's types (`hasStrings` on iOS), so no
+///   "Allow Paste" prompt or "pasted from" banner.
+/// - **Android**: the clip's description (`hasPrimaryClip` +
+///   `hasMimeType("text/*")`), so no Android 12+ paste toast.
+/// - **Linux / Windows**: a read through arboard, which prompts nothing.
+/// - **Web, other**: `false`; [`text`] is the way to find out.
 pub fn has_text() -> bool {
     #[cfg(all(not(target_arch = "wasm32"), any(target_os = "ios", target_os = "macos", target_os = "tvos")))]
     return apple::has_text();
-    #[cfg(not(all(not(target_arch = "wasm32"), any(target_os = "ios", target_os = "macos", target_os = "tvos"))))]
+    #[cfg(all(not(target_arch = "wasm32"), target_os = "android"))]
+    return android::has_text();
+    #[cfg(all(not(target_arch = "wasm32"), any(target_os = "linux", target_os = "windows")))]
+    return desktop::has_text();
+    #[cfg(not(all(
+        not(target_arch = "wasm32"),
+        any(target_os = "ios", target_os = "macos", target_os = "tvos", target_os = "android", target_os = "linux", target_os = "windows")
+    )))]
     return false;
 }
 

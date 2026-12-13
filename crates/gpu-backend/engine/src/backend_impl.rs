@@ -178,6 +178,13 @@ pub struct WgpuBackend {
     /// The selection in a read-only text, if the reader made one
     /// (`crate::text_select`). Cleared by the next press elsewhere.
     pub(crate) text_selection: Option<crate::text_select::TextSelection>,
+    /// Where the last frame drew the active selection's ends and
+    /// highlight (`crate::touch_select`), for touches on its handles and
+    /// the edit menu's placement.
+    pub(crate) drawn_selection: std::cell::Cell<crate::touch_select::DrawnSelection>,
+    /// Whether the active selection was made by touch, so it draws its
+    /// handles. A mouse press or an edit from the keyboard clears it.
+    pub(crate) touch_handles: std::cell::Cell<bool>,
     /// Pointer input the Robot asked for (`IntrospectionOps::native_pointer`),
     /// waiting for the host. The backend cannot reach the `Host` that owns
     /// it, so the injection queues here and requests a frame; `Host::tick`
@@ -288,6 +295,8 @@ impl WgpuBackend {
             focused_input: None,
             focus_chain: Vec::new(),
             text_selection: None,
+            drawn_selection: Default::default(),
+            touch_handles: std::cell::Cell::new(false),
             injected_pointer: Vec::new(),
             injected_keys: Vec::new(),
             clipboard: Rc::new(crate::text_edit::LocalClipboard::default()),
@@ -748,7 +757,7 @@ impl WgpuBackend {
         {
             let mut text = self.text.borrow_mut();
             let mut fs = self.font_system.borrow_mut();
-            text.create(&mut fs, layout, visible, 17.0);
+            text.create(&mut fs, layout, visible, crate::style_convert::UNSTYLED_FONT_SIZE);
         }
         self.install_text_input_measure(layout);
         let node = new_node(
@@ -875,7 +884,7 @@ impl WgpuBackend {
         {
             let mut text = self.text.borrow_mut();
             let mut fs = self.font_system.borrow_mut();
-            text.create(&mut fs, layout, visible, 17.0);
+            text.create(&mut fs, layout, visible, crate::style_convert::UNSTYLED_FONT_SIZE);
             text.mark_text_area(&mut fs, layout, wrap);
         }
         self.install_text_area_measure(layout, min_rows, max_rows);

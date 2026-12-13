@@ -593,6 +593,8 @@ impl Renderer {
         // sync with layout shifts (orientation, theme reflow,
         // navigator transitions in flight).
         let mut header_hits: Vec<crate::host::HeaderHit> = Vec::new();
+        // The walk records where it draws the active selection.
+        backend.drawn_selection.set(Default::default());
         if let Some(root) = root.as_ref() {
             walk(
                 &backend,
@@ -1901,6 +1903,27 @@ fn walk<'a>(
                             bottom: (tb.1 + tb.3) as i32,
                         },
                     });
+                    // Where this text holds the read-only selection, for its
+                    // touch handles (over its glyphs) and the edit menu.
+                    if let Some(sel) = backend.text_selection.as_ref() {
+                        if let Some(range) = sel.range_in(node) {
+                            let range = crate::text_select::clamp_to_chars(entry.buffer.text(), range);
+                            let (first, last) = sel.holds_ends(node);
+                            let caret = |i: usize| {
+                                let c = entry.buffer.caret_at(i);
+                                [text_x + c.x, text_y + c.top, c.height]
+                            };
+                            record_selection(
+                                backend,
+                                skin,
+                                entry.buffer.selection_rects(range.clone()).into_iter().map(|[rx, ry, rw, rh]| (text_x + rx, text_y + ry, rw, rh)),
+                                first.then(|| caret(range.start)),
+                                last.then(|| caret(range.end)),
+                                tb,
+                                rects,
+                            );
+                        }
+                    }
                 }
             }
             NodeKind::Toggle { value, .. } => {
@@ -1985,7 +2008,7 @@ fn walk<'a>(
                             buffer: &entry.buffer,
                             text_offset_x,
                             caret,
-                            selection: if is_focused { selection } else { Vec::new() },
+                            selection: if is_focused { selection.clone() } else { Vec::new() },
                             selection_color: skin.text_selection_color(),
                             text_color: r.color,
                             field_bg,
@@ -2024,6 +2047,29 @@ fn walk<'a>(
                                     ));
                                 }
                             }
+                        }
+                    }
+                    // The focused field's selection (or caret), for its
+                    // touch handles and the edit menu.
+                    if let (true, Some(t)) = (is_focused, texts.get(staged)) {
+                        let (tx, ty) = (t.x, t.y);
+                        let room = intersect_rect(content, clip);
+                        if edit.has_selection() && !value.is_empty() {
+                            let [start, end] = crate::text_field::selection_end_carets(&entry.buffer, value, edit, secure);
+                            let at = |c: [f32; 3]| [tx + c[0], ty + c[1], c[2]];
+                            record_selection(
+                                backend,
+                                skin,
+                                selection.iter().map(|[rx, ry, rw, rh]| (tx + rx, ty + ry, *rw, *rh)),
+                                Some(at(start)),
+                                Some(at(end)),
+                                room,
+                                rects,
+                            );
+                        } else {
+                            let mut drawn = backend.drawn_selection.get();
+                            drawn.include((tx + caret[0], ty + caret[1], 0.0, caret[2]));
+                            backend.drawn_selection.set(drawn);
                         }
                     }
                 }
@@ -4131,6 +4177,46 @@ fn input_scroll(edit: &crate::text_edit::EditState, focused: bool, caret_x: f32,
     let scroll = scroll.clamp(0.0, max);
     edit.scroll_x.set(scroll);
     scroll
+}
+
+/// Record part of the active selection in `backend.drawn_selection`:
+/// its highlight rects, and the caret at its start and end where this
+/// node holds them (all in window coordinates). An end outside `room`
+/// (the node's visible box) is scrolled out of sight: it gets no handle
+/// and can't be taken. With the selection made by touch, each end in
+/// sight draws its handle.
+fn record_selection(
+    backend: &WgpuBackend,
+    skin: &dyn crate::painter::Painter,
+    highlight: impl Iterator<Item = (f32, f32, f32, f32)>,
+    start: Option<[f32; 3]>,
+    end: Option<[f32; 3]>,
+    room: (f32, f32, f32, f32),
+    rects: &mut Vec<RectInstance>,
+) {
+    use crate::touch_select::SelectionEnd;
+    let mut drawn = backend.drawn_selection.get();
+    for rect in highlight {
+        drawn.include(rect);
+    }
+    let in_sight = |c: [f32; 3]| {
+        let (x, y) = crate::touch_select::caret_mid(c);
+        x >= room.0 - 0.5 && x <= room.0 + room.2 + 0.5 && y >= room.1 && y <= room.1 + room.3
+    };
+    let handles = backend.touch_handles.get();
+    let mut color = skin.text_selection_color();
+    color[3] = 1.0;
+    for (which, caret) in [(SelectionEnd::Start, start), (SelectionEnd::End, end)] {
+        let Some(c) = caret.filter(|c| in_sight(*c)) else { continue };
+        match which {
+            SelectionEnd::Start => drawn.start = Some(c),
+            SelectionEnd::End => drawn.end = Some(c),
+        }
+        if handles {
+            skin.paint_selection_handle(c, which, color, rects);
+        }
+    }
+    backend.drawn_selection.set(drawn);
 }
 
 fn caret_blink_visible(now: Instant) -> bool {

@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use host_phone_policy::device_request_policy::{self, Pending};
+use host_phone_policy::edit_menu_policy::{EditMenuSync, MenuAction};
 use host_phone_policy::frame_policy::{FramePacer, Tick};
 use host_phone_policy::ime_raise_policy::{ImeRaise, KeyboardAction};
 use host_phone_policy::key_input_policy;
@@ -27,12 +28,12 @@ use raw_window_handle::{
 };
 use render_api::{KeyEvent, PointerButton, PointerEvent};
 use render_wgpu::newcore::{NewCoreApp, SceneElement, SceneRegistry};
-use render_wgpu::{install_redraw_hook, Host, Painter, Renderer, WgpuBackend};
+use render_wgpu::{install_redraw_hook, EditMenu, Host, Painter, Renderer, WgpuBackend};
 use runtime_layout::LayoutNode;
 use runtime_shared::app_state::{report, AppStateChange, PointerKind};
 
 use crate::motion_policy::{self, Phase};
-use crate::{ime_policy, insets_policy};
+use crate::{ime_policy, insets_policy, menu_policy};
 
 const VIEW_CLASS: &str = "io/idealyst/gpu/RustGpuView";
 
@@ -55,6 +56,10 @@ thread_local! {
     static KEYBOARD: RefCell<KeyboardMailbox> = RefCell::new(KeyboardMailbox::default());
     /// Which IME inset reports move the engine (see `ImeReports`).
     static IME_REPORTS: RefCell<insets_policy::ImeReports> = RefCell::new(insets_policy::ImeReports::default());
+    /// The edit menu the view is showing. Outside the shell's cell:
+    /// finishing the `ActionMode` calls back into `nativeEditMenuClosed`
+    /// while the shell syncs it.
+    static MENU: RefCell<EditMenuSync<EditMenu>> = RefCell::new(EditMenuSync::default());
 }
 
 type MountFn = Box<dyn FnOnce(Rc<RefCell<WgpuBackend>>) -> NewCoreApp>;
@@ -144,6 +149,9 @@ impl GpuApp {
         if shell.ime.wanted() {
             let _ = env.call_method(shell.view.as_obj(), "setKeyboardShown", "(Z)V", &[JValue::Bool(JNI_FALSE)]);
         }
+        let _ = env.call_method(shell.view.as_obj(), "hideEditMenu", "()V", &[]);
+        clear_exception(env);
+        MENU.with(|m| *m.borrow_mut() = EditMenuSync::default());
         if let Some(app) = shell.app.take() {
             app.stop();
         }
@@ -363,6 +371,7 @@ pub extern "system" fn Java_io_idealyst_gpu_RustGpuView_nativeFrame<'l>(
 ) -> jboolean {
     let keep_going = draw_now();
     sync_keyboard();
+    sync_edit_menu();
     if keep_going {
         return JNI_TRUE;
     }
@@ -624,6 +633,7 @@ fn send_keys(events: Vec<KeyEvent>) -> bool {
     .unwrap_or(false);
     request_frame();
     sync_keyboard();
+    sync_edit_menu();
     handled
 }
 
@@ -672,6 +682,66 @@ fn sync_keyboard() {
             clear_exception(env);
         });
     }
+}
+
+/// Show, move or hide the view's floating text toolbar to match
+/// `Host::edit_menu` ([`EditMenuSync`]). The JNI call runs outside the
+/// shell borrow and the menu's: hiding finishes the `ActionMode`, which
+/// reports back through `nativeEditMenuClosed` at once.
+fn sync_edit_menu() {
+    let Some((view, wanted)) = with_shell(|shell| {
+        let wanted = shell.host.edit_menu().filter(|_| shell.visible);
+        (shell.view.clone(), wanted)
+    }) else {
+        return;
+    };
+    let action = MENU.with(|m| m.borrow_mut().sync(wanted));
+    backend_android::with_jni_env(|env| {
+        let _ = match action {
+            MenuAction::None => return,
+            MenuAction::Show(menu) => {
+                let (x, y, w, h) = menu.rect;
+                env.call_method(
+                    view.as_obj(),
+                    "showEditMenu",
+                    "(FFFFI)V",
+                    &[
+                        JValue::Float(x),
+                        JValue::Float(y),
+                        JValue::Float(x + w),
+                        JValue::Float(y + h),
+                        JValue::Int(menu_policy::bits(&menu.commands)),
+                    ],
+                )
+            }
+            MenuAction::Hide => env.call_method(view.as_obj(), "hideEditMenu", "()V", &[]),
+        };
+        clear_exception(env);
+    });
+}
+
+/// An item of the floating toolbar was picked; the view finishes the
+/// toolbar right after.
+#[no_mangle]
+pub extern "system" fn Java_io_idealyst_gpu_RustGpuView_nativeEditCommand<'l>(
+    _env: JNIEnv<'l>,
+    _this: JObject<'l>,
+    bit: jint,
+) {
+    let Some(cmd) = menu_policy::command(bit) else { return };
+    MENU.with(|m| m.borrow_mut().command_chosen());
+    with_shell(|shell| shell.host.run_edit_command(cmd));
+    request_frame();
+}
+
+/// The floating toolbar closed: after a command, after the shell hid it,
+/// or by the user (Back, a tap outside it), which the engine hears.
+#[no_mangle]
+pub extern "system" fn Java_io_idealyst_gpu_RustGpuView_nativeEditMenuClosed<'l>(_env: JNIEnv<'l>, _this: JObject<'l>) {
+    if MENU.with(|m| m.borrow_mut().platform_closed()) {
+        with_shell(|shell| shell.host.edit_menu_dismissed());
+    }
+    request_frame();
 }
 
 // ---------------------------------------------------------------------------

@@ -57,6 +57,14 @@ impl TextSelection {
     pub fn range_in(&self, node: &WgpuNode) -> Option<Range<usize>> {
         self.parts.iter().find(|(n, _)| std::rc::Rc::ptr_eq(n, node)).map(|(_, r)| r.clone())
     }
+
+    /// Whether `node` holds the selection's start (its first part in
+    /// reading order) and its end (its last), where the touch handles
+    /// stand.
+    pub fn holds_ends(&self, node: &WgpuNode) -> (bool, bool) {
+        let is = |part: Option<&(WgpuNode, Range<usize>)>| part.is_some_and(|(n, _)| std::rc::Rc::ptr_eq(n, node));
+        (is(self.parts.first()), is(self.parts.last()))
+    }
 }
 
 /// How a text may be selected.

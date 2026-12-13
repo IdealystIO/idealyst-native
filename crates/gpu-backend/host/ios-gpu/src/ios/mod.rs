@@ -18,16 +18,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject};
 use objc2::{msg_send, msg_send_id, sel};
-use objc2_foundation::{CGRect, MainThreadMarker, NSNotification, NSSet, NSString};
+use objc2_foundation::{CGPoint, CGRect, CGSize, MainThreadMarker, NSNotification, NSSet, NSString};
 use objc2_ui_kit::{UITouch, UIView, UIViewAutoresizing};
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle, UiKitDisplayHandle, UiKitWindowHandle};
 use render_api::{PointerButton, PointerEvent};
 use render_wgpu::newcore::{NewCoreApp, SceneElement, SceneRegistry};
-use render_wgpu::{install_redraw_hook, Host, Painter, Renderer, WgpuBackend};
+use render_wgpu::{install_redraw_hook, EditCommand, EditMenu, Host, Painter, Renderer, WgpuBackend};
 use runtime_layout::LayoutNode;
 use runtime_shared::app_state::{report, AppStateChange, PointerKind};
 
 use host_phone_policy::device_request_policy::{self, Pending};
+use host_phone_policy::edit_menu_policy::{EditMenuSync, MenuAction};
 use host_phone_policy::frame_policy::{FramePacer, Tick};
 use host_phone_policy::ime_raise_policy::{ImeRaise, KeyboardAction};
 use host_phone_policy::key_input_policy;
@@ -48,6 +49,24 @@ thread_local! {
     /// Keyboard reports not yet given to the engine. Outside the shell's
     /// cell: UIKit can post one while the shell is borrowed.
     static KEYBOARD: RefCell<KeyboardMailbox> = RefCell::new(KeyboardMailbox::default());
+    /// The edit menu the platform is showing. Outside the shell's cell:
+    /// UIKit asks about it (`canPerformAction:`, the target rect) while
+    /// the shell presents it.
+    static MENU: RefCell<MenuState> = RefCell::new(MenuState::default());
+}
+
+/// The platform's edit menu, kept in step with `Host::edit_menu`.
+#[derive(Default)]
+struct MenuState {
+    sync: EditMenuSync<EditMenu>,
+    /// The view's `UIEditMenuInteraction`, made at the first menu.
+    interaction: Option<Retained<AnyObject>>,
+    /// Counts presentations: each configuration is named by it, so the
+    /// closing of a menu a newer one replaced is told apart.
+    presented: u64,
+    /// The view is first responder only to show the menu (no field is
+    /// focused): its input view is empty, so no keyboard comes up.
+    menu_only: bool,
 }
 
 type MountFn = Box<dyn FnOnce(Rc<RefCell<WgpuBackend>>) -> NewCoreApp>;
@@ -120,6 +139,8 @@ impl GpuApp {
             let _: bool = unsafe { msg_send![&shell.view, resignFirstResponder] };
         }
         unsafe { shell.view.removeFromSuperview() };
+        // The menu interaction belongs to the view going away.
+        MENU.with(|m| *m.borrow_mut() = MenuState::default());
         if let Some(app) = shell.app.take() {
             app.stop();
         }
@@ -458,6 +479,7 @@ fn on_text_size_changed() {
 fn on_display_link() {
     draw_now();
     sync_keyboard();
+    sync_edit_menu();
 }
 
 fn on_active(active: bool) {
@@ -597,13 +619,151 @@ fn sync_keyboard() {
     })
     .flatten();
     if let Some((view, action)) = change {
+        // The view may be first responder for the edit menu alone, with
+        // an empty input view: the keyboard takes it back.
+        let menu_only = MENU.with(|m| std::mem::take(&mut m.borrow_mut().menu_only));
         let _: bool = unsafe {
             match action {
                 KeyboardAction::Hide => msg_send![&view, resignFirstResponder],
-                _ => msg_send![&view, becomeFirstResponder],
+                _ => {
+                    if menu_only {
+                        let _: () = msg_send![&view, reloadInputViews];
+                    }
+                    msg_send![&view, becomeFirstResponder]
+                }
             }
         };
     }
+}
+
+/// Show, move or hide the platform's edit menu to match
+/// `Host::edit_menu` ([`EditMenuSync`]). The view must be first responder
+/// for UIKit to ask it which commands apply; with no field focused it
+/// takes first responder with an empty input view, and gives it back once
+/// the engine wants no menu. Runs outside the shell borrow: presenting
+/// calls back into the view.
+fn sync_edit_menu() {
+    let Some((view, wanted, field_focused)) = with_shell(|shell| {
+        let wanted = shell.host.edit_menu().filter(|_| shell.active);
+        (shell.view.clone(), wanted, shell.ime.wanted())
+    }) else {
+        return;
+    };
+    let release = MENU.with(|m| {
+        let mut m = m.borrow_mut();
+        let release = wanted.is_none() && m.menu_only && !field_focused;
+        if release {
+            m.menu_only = false;
+        }
+        release
+    });
+    if release {
+        let _: bool = unsafe { msg_send![&view, resignFirstResponder] };
+    }
+    let action = MENU.with(|m| m.borrow_mut().sync.sync(wanted));
+    match action {
+        MenuAction::None => {}
+        MenuAction::Show(menu) => present_edit_menu(&view, &menu, field_focused),
+        MenuAction::Hide => dismiss_edit_menu(),
+    }
+}
+
+fn present_edit_menu(view: &GpuView, menu: &EditMenu, field_focused: bool) {
+    let is_first: bool = unsafe { msg_send![view, isFirstResponder] };
+    if !is_first && !field_focused {
+        MENU.with(|m| m.borrow_mut().menu_only = true);
+        let _: () = unsafe { msg_send![view, reloadInputViews] };
+        let _: bool = unsafe { msg_send![view, becomeFirstResponder] };
+    }
+    let (x, y, w, h) = menu.rect;
+    // `UIEditMenuInteraction` is iOS 16+, the deployment target the
+    // wrapper links against.
+    let (interaction, identifier) = MENU.with(|m| {
+        let mut m = m.borrow_mut();
+        m.presented += 1;
+        let interaction = m
+            .interaction
+            .get_or_insert_with(|| unsafe {
+                let i: Retained<AnyObject> =
+                    msg_send_id![msg_send_id![objc2::class!(UIEditMenuInteraction), alloc], initWithDelegate: view];
+                let _: () = msg_send![view, addInteraction: &*i];
+                i
+            })
+            .clone();
+        (interaction, menu_identifier(m.presented))
+    });
+    let identifier = NSString::from_str(&identifier);
+    let source = CGPoint::new((x + w / 2.0) as f64, y as f64);
+    unsafe {
+        let configuration: Retained<AnyObject> = msg_send_id![
+            objc2::class!(UIEditMenuConfiguration),
+            configurationWithIdentifier: &*identifier,
+            sourcePoint: source
+        ];
+        let _: () = msg_send![&interaction, presentEditMenuWithConfiguration: &*configuration];
+    }
+}
+
+fn dismiss_edit_menu() {
+    if let Some(interaction) = MENU.with(|m| m.borrow().interaction.clone()) {
+        let _: () = unsafe { msg_send![&interaction, dismissMenu] };
+    }
+}
+
+/// Whether the platform is showing the edit menu.
+fn edit_menu_showing() -> bool {
+    MENU.with(|m| m.borrow().sync.shown().is_some())
+}
+
+fn menu_identifier(presented: u64) -> String {
+    format!("idealyst-edit-menu-{presented}")
+}
+
+/// Whether the menu showing offers `cmd` (`canPerformAction:`).
+fn edit_menu_offers(cmd: EditCommand) -> bool {
+    MENU.with(|m| m.borrow().sync.shown().is_some_and(|menu| menu.commands.contains(&cmd)))
+}
+
+/// Where the menu showing points, in the view's points.
+fn edit_menu_rect() -> CGRect {
+    let (x, y, w, h) = MENU.with(|m| m.borrow().sync.shown().map(|menu| menu.rect)).unwrap_or_default();
+    CGRect::new(CGPoint::new(x as f64, y as f64), CGSize::new(w as f64, h as f64))
+}
+
+/// The input view while the view is first responder only for the menu:
+/// an empty view, so no keyboard shows. `None` (the system keyboard)
+/// otherwise.
+fn menu_input_view(view: &GpuView) -> Option<Retained<UIView>> {
+    if !MENU.with(|m| m.borrow().menu_only) {
+        return None;
+    }
+    let mtm = MainThreadMarker::from(view);
+    let empty: Retained<UIView> = unsafe { msg_send_id![mtm.alloc::<UIView>(), initWithFrame: CGRect::ZERO] };
+    Some(empty)
+}
+
+/// The user picked a command from the menu.
+fn on_edit_command(cmd: EditCommand) {
+    MENU.with(|m| m.borrow_mut().sync.command_chosen());
+    with_shell(|shell| shell.host.run_edit_command(cmd));
+    request_frame();
+}
+
+/// The platform is closing a menu: `identifier` names the presentation.
+/// A menu a newer presentation replaced
+/// is ignored; the user closing the one showing is told to the engine.
+fn on_edit_menu_closed(identifier: Option<String>) {
+    let tell = MENU.with(|m| {
+        let mut m = m.borrow_mut();
+        if identifier.is_some_and(|id| id != menu_identifier(m.presented)) {
+            return false;
+        }
+        m.sync.platform_closed()
+    });
+    if tell {
+        with_shell(|shell| shell.host.edit_menu_dismissed());
+    }
+    request_frame();
 }
 
 fn start_display_link(view: &GpuView) {

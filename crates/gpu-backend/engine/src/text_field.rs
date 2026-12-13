@@ -182,20 +182,34 @@ pub(crate) fn caret_and_selection(
         let height = buffer.layout_runs().next().map_or(buffer.metrics().line_height, |r| r.line_height);
         return ([0.0, 0.0, height], Vec::new());
     }
-    // A password's buffer holds a bullet per character: map value bytes
-    // to buffer bytes through the character count.
-    let to_buffer = |i: usize| {
-        if secure {
-            let chars = value[..i.min(value.len())].chars().count();
-            buffer.text().char_indices().nth(chars).map_or(buffer.text().len(), |(b, _)| b)
-        } else {
-            i.min(buffer.text().len())
-        }
-    };
+    let to_buffer = |i| buffer_index(buffer, value, i, secure);
     let caret = buffer.caret_at(to_buffer(edit.caret));
     let range = edit.selection();
     let selection = buffer.selection_rects(to_buffer(range.start)..to_buffer(range.end));
     ([caret.x, caret.top, caret.height], selection)
+}
+
+/// The caret at each end of a field's selection, start first, as
+/// `[x, line top, line height]` in the buffer's coordinates: where its
+/// touch handles stand (`crate::touch_select`).
+pub(crate) fn selection_end_carets(buffer: &Buffer, value: &str, edit: &EditState, secure: bool) -> [[f32; 3]; 2] {
+    let range = edit.selection();
+    [range.start, range.end].map(|i| {
+        let c = buffer.caret_at(buffer_index(buffer, value, i, secure));
+        [c.x, c.top, c.height]
+    })
+}
+
+/// The byte in `buffer` that shows byte `i` of `value`. A password's
+/// buffer holds a bullet per character: value bytes map through the
+/// character count.
+fn buffer_index(buffer: &Buffer, value: &str, i: usize, secure: bool) -> usize {
+    if secure {
+        let chars = value[..i.min(value.len())].chars().count();
+        buffer.text().char_indices().nth(chars).map_or(buffer.text().len(), |(b, _)| b)
+    } else {
+        i.min(buffer.text().len())
+    }
 }
 
 /// What a field's `on_key_down` receives for a press: the key and its

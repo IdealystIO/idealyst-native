@@ -70,3 +70,9 @@ pub(crate) async fn text() -> Result<Option<String>, ClipboardError> {
         Err(e) => Err(map_err(e)),
     }
 }
+
+/// Whether the clipboard holds text. Reading is the only way arboard
+/// tells, and a desktop read prompts nothing.
+pub(crate) fn has_text() -> bool {
+    Clipboard::new().ok().and_then(|mut c| c.get_text().ok()).is_some_and(|s| !s.is_empty())
+}

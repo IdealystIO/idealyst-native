@@ -45,7 +45,11 @@ before its text lands):
   icon image a copy in Finder also carries. Empty when it holds only text.
 - `has_files() -> bool` / `has_text() -> bool` — what the clipboard holds,
   without reading it (no "Allow Paste" prompt on iOS). A field offers its
-  Paste command for an image-only clipboard by `has_files`.
+  Paste command for an image-only clipboard by `has_files`. `has_files`
+  answers on macOS and iOS. `has_text` also answers on Android, from the
+  clip's description, so Android 12+ shows no paste toast, and on Linux
+  and Windows, where it reads. The GPU engine's touch edit menu offers
+  Paste by it.
 - `html() -> Option<String>` — the clipboard's HTML (`public.html`), for a
   rich-text field's paste: macOS `NSPasteboard` `stringForType:`, iOS
   `UIPasteboard` as a string or UTF-8 data (a read outside the user's own

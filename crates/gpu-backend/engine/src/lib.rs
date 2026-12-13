@@ -64,6 +64,7 @@ mod text_edit;
 mod text_field;
 mod text_select;
 pub mod time;
+mod touch_select;
 mod virtualizer;
 pub mod widgets;
 
@@ -106,6 +107,7 @@ pub use backend_impl::{
     WgpuBackend,
 };
 pub use host::Host;
+pub use touch_select::{EditCommand, EditMenu, SelectionEnd};
 pub use nav_anim::{
     clear_transition_override, default_transition, with_transition, InstantTransition,
     ScreenTransition, ScreenXform, SlideFromBottom, SlideFromRight, TransitionDirection,

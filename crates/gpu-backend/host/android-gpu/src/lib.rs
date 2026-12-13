@@ -32,6 +32,11 @@
 //!   every `keyboard_avoiding_view`; the window is laid out edge to edge
 //!   and neither resizes nor pans (API 30+). A hardware keyboard covers
 //!   nothing.
+//! - A selection made by touch shows Android's floating text toolbar (a
+//!   `TYPE_FLOATING` `ActionMode`) with the commands the engine offers
+//!   (`Host::edit_menu`, [`menu_policy`]), placed over the selection; a
+//!   picked item runs through `Host::run_edit_command`, and Back closing
+//!   it reaches `Host::edit_menu_dismissed`.
 //! - The window's bar and cutout insets, clipped to the view, are the
 //!   safe area ([`insets_policy`]).
 //! - The surface is destroyed when the app leaves the screen and
@@ -41,6 +46,7 @@
 
 pub mod ime_policy;
 pub mod insets_policy;
+pub mod menu_policy;
 pub mod motion_policy;
 
 #[cfg(target_os = "android")]

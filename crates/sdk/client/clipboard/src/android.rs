@@ -10,6 +10,9 @@
 //! - read:  `clipboard.getPrimaryClip().getItemAt(0).coerceToText(context)`
 //!   — `getPrimaryClip()` is null when the clipboard is empty, which we
 //!   map to `None`.
+//! - holds text: `hasPrimaryClip()` and the clip description's
+//!   `hasMimeType("text/*")`, which reads no content, so Android 12+
+//!   shows no "pasted from your clipboard" toast.
 //!
 //! Compile-checked only ⚠️ — not verified on an Android device/emulator.
 
@@ -160,4 +163,37 @@ pub(crate) async fn text() -> Result<Option<String>, ClipboardError> {
     } else {
         Ok(Some(s))
     }
+}
+
+/// Whether the clipboard holds text, from its description alone
+/// (`hasPrimaryClip` + `getPrimaryClipDescription().hasMimeType("text/*")`):
+/// no content is read, so Android 12+ shows no paste toast. `false` when
+/// the JVM can't be reached.
+pub(crate) fn has_text() -> bool {
+    has_text_jni().unwrap_or(false)
+}
+
+fn has_text_jni() -> Result<bool, ClipboardError> {
+    let vm = java_vm()?;
+    let mut env = vm.attach_current_thread().map_err(map_jni)?;
+    let ctx = ndk_context::android_context();
+    let activity = unsafe { JObject::from_raw(ctx.context().cast()) };
+    let manager = clipboard_manager(&mut env, &activity)?;
+    let has_clip = env.call_method(&manager, "hasPrimaryClip", "()Z", &[]).map_err(map_jni)?.z().map_err(map_jni)?;
+    if !has_clip {
+        return Ok(false);
+    }
+    let description = env
+        .call_method(&manager, "getPrimaryClipDescription", "()Landroid/content/ClipDescription;", &[])
+        .map_err(map_jni)?
+        .l()
+        .map_err(map_jni)?;
+    if description.is_null() {
+        return Ok(false);
+    }
+    let mime = env.new_string("text/*").map_err(map_jni)?;
+    env.call_method(&description, "hasMimeType", "(Ljava/lang/String;)Z", &[JValue::Object(&JObject::from(mime))])
+        .map_err(map_jni)?
+        .z()
+        .map_err(map_jni)
 }

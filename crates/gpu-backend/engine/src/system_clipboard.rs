@@ -37,6 +37,10 @@ impl render_api::Clipboard for SystemClipboard {
     fn read_files(&self) -> Vec<runtime_shared::DroppedFile> {
         clipboard::files()
     }
+
+    fn has_text(&self) -> bool {
+        clipboard::has_text()
+    }
 }
 
 /// A future's output if it is ready at its first poll. The SDK's API is

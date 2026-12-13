@@ -248,6 +248,23 @@ pub trait Painter {
         crate::widgets::standard::SELECTION
     }
 
+    /// One handle of a selection made by touch (`crate::touch_select`):
+    /// `caret` is the end's `[x, line top, line height]` in window
+    /// coordinates, `color` the selection's accent, opaque. The default
+    /// draws a stem the line's height with a round knob above the start's
+    /// line or below the end's. A painter that moves the knob keeps it
+    /// within the engine's reach of the stem (`HANDLE_HIT_RADIUS`, 22 px)
+    /// or a finger on it misses.
+    fn paint_selection_handle(
+        &self,
+        caret: [f32; 3],
+        end: crate::touch_select::SelectionEnd,
+        color: [f32; 4],
+        rects: &mut Vec<RectInstance>,
+    ) {
+        crate::touch_select::paint_default_handle(caret, end, color, rects);
+    }
+
     /// Append rect + text instances for a TextInput. `content` is the
     /// field's content box (inside its border and padding), absolute.
     /// `field_bg` overrides the field's fill color, for a skin that draws

@@ -135,6 +135,15 @@ pub struct Host {
     /// plain page. Released where it went down, it is a tap outside the
     /// focused field and blurs it, as a tap on a pressable does.
     plain_press: bool,
+    /// A finger held on text, waiting to become a long press that
+    /// selects the word under it (`crate::touch_select`).
+    touch_hold: Option<TouchHold>,
+    /// The edit menu's commands while it is open ([`Host::edit_menu`]),
+    /// worked out when it opened; `None` while closed.
+    edit_menu: Option<Vec<crate::touch_select::EditCommand>>,
+    /// Open the edit menu when the current touch lifts: it made a
+    /// selection, or tapped a focused field's caret.
+    menu_on_release: bool,
     /// Logical viewport size in CSS pixels. Set by the shell via
     /// [`Host::set_viewport`] on startup and on resize; used to
     /// position the on-screen keyboard against the bottom edge.
@@ -433,6 +442,39 @@ enum ActivePress {
     /// or triple-click (`clicks`) the selection grows by whole words or
     /// lines from `origin`, the word or line the click selected.
     TextSelect { node: WgpuNode, clicks: u8, origin: std::ops::Range<usize> },
+    /// A finger dragging a selection handle (`crate::touch_select`). The
+    /// moving end follows the finger offset by `grab`, from where the
+    /// finger took the handle to the middle of its caret.
+    Handle { drag: HandleDrag, grab: (f32, f32) },
+}
+
+/// A finger held on text: a long press once held [`LONG_PRESS`] within
+/// [`LONG_PRESS_SLOP`] of `start`.
+///
+/// [`LONG_PRESS`]: crate::touch_select::LONG_PRESS
+/// [`LONG_PRESS_SLOP`]: crate::touch_select::LONG_PRESS_SLOP
+struct TouchHold {
+    id: PointerId,
+    start: (f32, f32),
+    at: Instant,
+    target: HoldTarget,
+}
+
+/// What a long press selects a word of.
+enum HoldTarget {
+    /// The text field the finger went down on (and focused).
+    Field(WgpuNode),
+    /// A read-only text the reader may select.
+    Text(WgpuNode, crate::text_select::Selectable),
+}
+
+/// The end of a selection that stays put while a finger drags the other
+/// end's handle.
+enum HandleDrag {
+    /// In a field: the fixed end's byte offset.
+    Field { node: WgpuNode, fixed: usize },
+    /// In read-only text.
+    Text { fixed: crate::text_select::TextPoint },
 }
 
 /// A press on a text field, for counting multi-clicks.
@@ -551,6 +593,9 @@ impl Host {
             press_start: (0.0, 0.0),
             press_keeps_focus: false,
             plain_press: false,
+            touch_hold: None,
+            edit_menu: None,
+            menu_on_release: false,
             viewport: (0.0, 0.0),
             keyboard_glyphs,
             chrome_glyphs: std::cell::RefCell::new(chrome_glyphs),
@@ -961,6 +1006,14 @@ impl Host {
     /// Move keyboard focus, notifying the fields involved
     /// ([`crate::backend_impl::move_focus`]).
     pub(crate) fn set_focused_input(&mut self, node: Option<WgpuNode>) {
+        let same = match (self.focused_input(), &node) {
+            (Some(a), Some(b)) => Rc::ptr_eq(&a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            self.edit_menu = None;
+        }
         crate::backend_impl::move_focus(&self.backend, node);
     }
 
@@ -1053,6 +1106,7 @@ impl Host {
         // Focus moved outside a press (a field's handle, the Robot):
         // reconcile the keyboard for it as a press would have.
         if self.focused_input_layout() != self.synced_focus {
+            self.edit_menu = None;
             self.sync_keyboard();
         }
         // Tick the keyboard slide. Once duration elapses, drop
@@ -1085,6 +1139,13 @@ impl Host {
         // spinner steps at `ACTIVITY_INDICATOR_FRAME_MS`.
         // Keyframe loops book theirs the same way, at the step each needs
         // to look smooth; only a fast one keeps every refresh drawing.
+        // A finger held long enough on text selects a word.
+        if self.touch_hold.as_ref().is_some_and(|h| now.saturating_duration_since(h.at) >= crate::touch_select::LONG_PRESS) {
+            if let Some(hold) = self.touch_hold.take() {
+                self.fire_long_press(hold);
+            }
+        }
+        let hold_due = self.touch_hold.as_ref().map(|h| h.at + crate::touch_select::LONG_PRESS);
         let caret_due = self.focused_input().is_some().then(|| crate::renderer::next_caret_flip(now));
         let spinner_due = (self.backend.borrow().active_spinner_count > 0).then(|| {
             now + Duration::from_millis(crate::node::ACTIVITY_INDICATOR_FRAME_MS as u64)
@@ -1097,7 +1158,7 @@ impl Host {
                 b.keyframes.tick(now)
             }
         };
-        self.book_frame(now, caret_due.into_iter().chain(spinner_due).chain(keyframes.next).min());
+        self.book_frame(now, caret_due.into_iter().chain(spinner_due).chain(keyframes.next).chain(hold_due).min());
         if keyframes.changed && keyframes.next.is_none() && !keyframes.every_frame {
             // A finished loop's last value, with no booked frame to show it.
             crate::scheduler::request_redraw();
@@ -1573,6 +1634,12 @@ impl Host {
             }
         }
         self.pointer = ev.position;
+        // A finger that drifts is scrolling or dragging, not holding.
+        if self.touch_hold.as_ref().is_some_and(|h| {
+            h.id == ev.id && distance(h.start, ev.position) > crate::touch_select::LONG_PRESS_SLOP
+        }) {
+            self.touch_hold = None;
+        }
         if self.dispatch_touch_moved(&ev) {
             return;
         }
@@ -1580,6 +1647,10 @@ impl Host {
             return;
         };
         match press {
+            ActivePress::Handle { drag, grab } => {
+                self.drag_selection_handle(&drag, grab, ev.position);
+                self.active_press = Some(ActivePress::Handle { drag, grab });
+            }
             ActivePress::HeldDown { node } => {
                 // The press already fired; a move changes nothing.
                 self.active_press = Some(ActivePress::HeldDown { node });
@@ -1679,6 +1750,22 @@ impl Host {
         // momentum scroll, matching `UIScrollView`'s behavior of
         // halting deceleration on touch-down.
         self.momentum = None;
+        // A press closes the edit menu (a second tap on a field's caret
+        // reopens it at the release) and ends any long press in waiting.
+        let menu_was_open = self.edit_menu.take().is_some();
+        self.menu_on_release = false;
+        self.touch_hold = None;
+        let touch = ev.id != PointerId::MOUSE;
+        if touch {
+            // A finger on a selection handle drags that end; the handles
+            // draw over the text, so they come before anything under it.
+            if self.take_selection_handle(ev.position) {
+                return;
+            }
+        } else {
+            // Handles are for a selection made by touch.
+            self.backend.borrow().touch_handles.set(false);
+        }
         self.set_press_chain(ev.position);
         self.press_keeps_focus = self.keeps_focus_at(ev.position);
         self.plain_press = false;
@@ -1814,22 +1901,20 @@ impl Host {
         // A mouse press on text the reader may select, with nothing
         // interactive under it, starts a selection there; any other press
         // clears the one there was, as a click elsewhere on a page does.
-        if hit.is_none() && ev.id == PointerId::MOUSE {
-            let target = {
-                let backend = self.backend.borrow();
-                backend.root().and_then(|root| {
-                    let path: Vec<WgpuNode> = pointer_path_at(&backend, &root, ev.position)
-                        .into_iter()
-                        .filter(|e| e.pointer_events != PointerEvents::None)
-                        .map(|e| e.node)
-                        .collect();
-                    crate::text_select::selectable_text(&path)
-                })
-            };
-            if let Some((text, how)) = target {
+        // A finger held on it instead selects a word once the hold
+        // becomes a long press; until then the press goes on as usual
+        // (a scroll, a tap).
+        let selectable = if hit.is_none() { self.selectable_text_at(ev.position) } else { None };
+        match selectable {
+            Some((text, how)) if !touch => {
                 self.press_read_only_text(&text, how, &ev);
                 return;
             }
+            Some((text, how)) => self.hold(&ev, HoldTarget::Text(text, how)),
+            None => {}
+        }
+        if self.backend.borrow().text_selection.is_some() {
+            self.backend.borrow().touch_handles.set(false);
         }
         self.backend.borrow_mut().set_text_selection(None);
 
@@ -1905,7 +1990,10 @@ impl Host {
                 let was_focused = self.focused_input().is_some_and(|f| Rc::ptr_eq(&f, &node));
                 self.set_focused_input(Some(node.clone()));
                 self.input_presses += 1;
-                self.press_text_field(&node, &ev, was_focused);
+                self.press_text_field(&node, &ev, was_focused, menu_was_open);
+                if touch {
+                    self.hold(&ev, HoldTarget::Field(node.clone()));
+                }
             }
             HitAction::Nothing => {
                 // No actionable widget, but if there's a scrollview
@@ -1927,17 +2015,22 @@ impl Host {
     /// select the word (double-click) or line (triple-click) there, or
     /// with Shift held on the focused field extend the selection to it.
     /// A mouse press then selects as it drags; a finger only places the
-    /// caret.
-    fn press_text_field(&mut self, node: &WgpuNode, ev: &PointerEvent, was_focused: bool) {
+    /// caret, or with a double-tap selects the word, with handles and the
+    /// edit menu at the release. A finger's second tap on the focused
+    /// field's caret opens the menu there (closes it, if this press closed
+    /// it: `menu_was_open`).
+    fn press_text_field(&mut self, node: &WgpuNode, ev: &PointerEvent, was_focused: bool, menu_was_open: bool) {
         let clicks = self.count_click(node, ev.position);
         let extend = clicks == 1 && was_focused && self.modifiers.shift;
         let mut origin = 0..0;
+        let mut on_caret = false;
         {
             let backend = self.backend.borrow();
             let secure = backend.edit_field_of(node).is_some_and(|f| f.secure);
             let index = backend.field_index_at(node, ev.position);
             backend.update_selection(node, |value, edit| {
                 origin = click_range(value, index, clicks, secure);
+                on_caret = !edit.has_selection() && edit.caret == index;
                 if clicks == 1 {
                     edit.place(index, extend);
                 } else {
@@ -1947,7 +2040,152 @@ impl Host {
         }
         if ev.id == PointerId::MOUSE {
             self.active_press = Some(ActivePress::TextSelect { node: node.clone(), clicks, origin });
+            return;
         }
+        let selected = clicks > 1;
+        self.backend.borrow().touch_handles.set(selected);
+        self.menu_on_release = selected || (clicks == 1 && was_focused && on_caret && !menu_was_open);
+    }
+
+    /// The read-only text the reader may select under `at`, with nothing
+    /// in front of it taking the pointer.
+    fn selectable_text_at(&self, at: (f32, f32)) -> Option<(WgpuNode, crate::text_select::Selectable)> {
+        let backend = self.backend.borrow();
+        let root = backend.root()?;
+        let path: Vec<WgpuNode> = pointer_path_at(&backend, &root, at)
+            .into_iter()
+            .filter(|e| e.pointer_events != PointerEvents::None)
+            .map(|e| e.node)
+            .collect();
+        crate::text_select::selectable_text(&path)
+    }
+
+    /// Start waiting for the finger of `ev` to become a long press on
+    /// `target`; [`Self::tick`] books the frame it fires at.
+    fn hold(&mut self, ev: &PointerEvent, target: HoldTarget) {
+        self.touch_hold = Some(TouchHold { id: ev.id, start: ev.position, at: Instant::now(), target });
+        crate::scheduler::request_redraw();
+    }
+
+    /// A long press: select the word under the held finger, in the field
+    /// or read-only text it went down on, and drag on from there by words
+    /// (as a double-click's drag does). The selection draws its handles,
+    /// and the edit menu opens when the finger lifts.
+    fn fire_long_press(&mut self, hold: TouchHold) {
+        let (node, origin) = match hold.target {
+            HoldTarget::Field(node) => {
+                // A field that lost focus meanwhile (its own handler moved
+                // it) is not selected into.
+                if !self.focused_input().is_some_and(|f| Rc::ptr_eq(&f, &node)) {
+                    return;
+                }
+                let mut origin = 0..0;
+                {
+                    let backend = self.backend.borrow();
+                    let secure = backend.edit_field_of(&node).is_some_and(|f| f.secure);
+                    let index = backend.field_index_at(&node, hold.start);
+                    backend.update_selection(&node, |value, edit| {
+                        origin = click_range(value, index, 2, secure);
+                        edit.select(origin.clone());
+                    });
+                }
+                (node, origin)
+            }
+            HoldTarget::Text(node, how) => {
+                let (index, text) = {
+                    let backend = self.backend.borrow();
+                    (backend.text_index_at(&node, hold.start), backend.drawn_text(&node))
+                };
+                let origin = match how {
+                    crate::text_select::Selectable::All => 0..text.len(),
+                    crate::text_select::Selectable::Text => click_range(&text, index, 2, false),
+                };
+                self.backend.borrow_mut().set_text_selection(Some(crate::text_select::TextSelection::within(
+                    &node,
+                    origin.start,
+                    origin.end,
+                )));
+                (node, origin)
+            }
+        };
+        // The press is now a selection: whatever it was becoming (a
+        // scroll, a tap on the page) is dropped.
+        self.clear_press_chain();
+        self.plain_press = false;
+        let clicks = if origin.is_empty() { 1 } else { 2 };
+        self.active_press = Some(ActivePress::TextSelect { node, clicks, origin });
+        self.backend.borrow().touch_handles.set(true);
+        self.menu_on_release = true;
+        crate::scheduler::request_redraw();
+    }
+
+    /// A finger at `at` on one of the drawn selection's handles takes it:
+    /// the other end stays put while this one follows the finger.
+    /// Whether it took one.
+    fn take_selection_handle(&mut self, at: (f32, f32)) -> bool {
+        use crate::touch_select::SelectionEnd;
+        let drawn = {
+            let backend = self.backend.borrow();
+            if !backend.touch_handles.get() {
+                return false;
+            }
+            backend.drawn_selection.get()
+        };
+        let Some(end) = drawn.handle_at(at) else { return false };
+        let caret = match end {
+            SelectionEnd::Start => drawn.start,
+            SelectionEnd::End => drawn.end,
+        };
+        let Some(caret) = caret else { return false };
+        let mid = crate::touch_select::caret_mid(caret);
+        let grab = (mid.0 - at.0, mid.1 - at.1);
+        let drag = if let Some(node) = self.focused_input() {
+            let range = match &node.borrow().kind {
+                NodeKind::TextInput { edit, .. } | NodeKind::TextArea { edit, .. } => edit.selection(),
+                _ => return false,
+            };
+            if range.is_empty() {
+                return false;
+            }
+            let fixed = if end == SelectionEnd::Start { range.end } else { range.start };
+            HandleDrag::Field { node, fixed }
+        } else {
+            let backend = self.backend.borrow();
+            let Some(sel) = backend.text_selection.as_ref() else { return false };
+            // The fixed end is the other one in reading order.
+            let anchor_first = backend.text_point_before(&sel.anchor, &sel.caret);
+            let fixed = match (end, anchor_first) {
+                (SelectionEnd::Start, true) | (SelectionEnd::End, false) => sel.caret.clone(),
+                _ => sel.anchor.clone(),
+            };
+            HandleDrag::Text { fixed }
+        };
+        self.active_press = Some(ActivePress::Handle { drag, grab });
+        true
+    }
+
+    /// Move the dragged handle's end to where the finger at `at` points.
+    /// The ends never meet: a move onto the fixed end is ignored.
+    fn drag_selection_handle(&mut self, drag: &HandleDrag, grab: (f32, f32), at: (f32, f32)) {
+        let to = (at.0 + grab.0, at.1 + grab.1);
+        match drag {
+            HandleDrag::Field { node, fixed } => {
+                let backend = self.backend.borrow();
+                let index = backend.field_index_at(node, to);
+                if index != *fixed {
+                    backend.update_selection(node, |_, edit| edit.select(*fixed..index));
+                }
+            }
+            HandleDrag::Text { fixed } => {
+                let mut backend = self.backend.borrow_mut();
+                let Some(point) = backend.text_point_at(to) else { return };
+                if Rc::ptr_eq(&point.node, &fixed.node) && point.index == fixed.index {
+                    return;
+                }
+                backend.set_text_selection(Some(crate::text_select::TextSelection::new(fixed.clone(), point)));
+            }
+        }
+        crate::scheduler::request_redraw();
     }
 
     /// Which click of a run this press on `node` is: 1, or 2 / 3 for a
@@ -2196,6 +2434,12 @@ impl Host {
         let _ = self.app_pointer_button(&ev, PointerPhase::Up);
         if matches!(ev.button, PointerButton::Primary) {
             self.clear_press_chain();
+            self.touch_hold = None;
+            // A touch that selected, or tapped a field's caret, opens the
+            // edit menu as it lifts.
+            if std::mem::take(&mut self.menu_on_release) {
+                self.open_edit_menu();
+            }
         }
         if self.dispatch_touch_ended(&ev, false) {
             return;
@@ -2227,6 +2471,8 @@ impl Host {
             // A press in a text field leaves the selection it made and
             // keeps the field focused.
             ActivePress::TextSelect { .. } => {}
+            // A handle let go: the menu opens over the new selection.
+            ActivePress::Handle { .. } => self.open_edit_menu(),
             ActivePress::SliderDrag { .. } => {
                 // Slider drag has no fire-on-release semantics; the
                 // last `pointer_move` already pushed the final
@@ -2340,6 +2586,7 @@ impl Host {
     pub fn scroll(&mut self, ev: ScrollEvent) {
         let _t = crate::phase_timer::PhaseTimer::start("host_scroll");
         report_user_activity();
+        self.edit_menu = None;
         // A wheel is a mouse over the window; hover follows the content
         // it scrolls once the next frame lays it out.
         self.mouse.set(Some(ev.position));
@@ -2719,6 +2966,8 @@ impl Host {
 
     pub fn pointer_cancel(&mut self) {
         self.clear_press_chain();
+        self.touch_hold = None;
+        self.menu_on_release = false;
         match self.active_press.take() {
             Some(ActivePress::Click { node, .. }) | Some(ActivePress::HeldDown { node }) => {
                 set_state(&self.backend, &node, StateBits::PRESSED, false);
@@ -2891,7 +3140,124 @@ impl Host {
         ) else {
             return false;
         };
+        // Typing ends a touch selection's menu and handles.
+        self.edit_menu = None;
+        self.backend.borrow().touch_handles.set(false);
         self.run_edit(&node, cmd)
+    }
+
+    /// The edit menu the shell should show now, if any: where (the
+    /// selection's bounds, or the caret's, in logical px from the window's
+    /// top-left, as the last frame drew it) and its commands. A touch
+    /// shell polls this each frame, as it does the keyboard, presents the
+    /// platform's own menu (`UIEditMenuInteraction`, a floating
+    /// `ActionMode`) with the platform's own words, and runs the chosen
+    /// command with [`Self::run_edit_command`]. `None` while closed,
+    /// while a finger is still down, or with the selection out of sight.
+    /// See `crate::touch_select` for when it opens and closes.
+    pub fn edit_menu(&self) -> Option<crate::touch_select::EditMenu> {
+        let commands = self.edit_menu.as_ref()?;
+        if self.active_press.is_some() {
+            return None;
+        }
+        let rect = self.backend.borrow().drawn_selection.get().bounds?;
+        Some(crate::touch_select::EditMenu { rect, commands: commands.clone() })
+    }
+
+    /// Run an edit-menu command on the focused field, or on the read-only
+    /// selection (which takes Copy and Select All). Cut, Copy and Paste
+    /// close the menu; Select All keeps it open over the larger
+    /// selection. Whether the command applied.
+    pub fn run_edit_command(&mut self, cmd: crate::touch_select::EditCommand) -> bool {
+        use crate::text_edit::Command;
+        use crate::touch_select::EditCommand;
+        let field = self.focused_input().filter(|n| !n.borrow().disabled);
+        let took = if let Some(node) = field {
+            let edit = match cmd {
+                EditCommand::Cut => Command::Cut,
+                EditCommand::Copy => Command::Copy,
+                EditCommand::Paste => Command::Paste,
+                EditCommand::SelectAll => Command::SelectAll,
+            };
+            self.run_edit(&node, edit)
+        } else {
+            let mut backend = self.backend.borrow_mut();
+            match cmd {
+                EditCommand::Copy => match backend.selected_text() {
+                    Some(text) => {
+                        backend.clipboard.write_text(&text);
+                        true
+                    }
+                    None => false,
+                },
+                EditCommand::SelectAll if backend.text_selection.is_some() => {
+                    backend.select_all_text();
+                    true
+                }
+                _ => false,
+            }
+        };
+        if cmd == EditCommand::SelectAll {
+            self.backend.borrow().touch_handles.set(true);
+            self.open_edit_menu();
+        } else {
+            self.edit_menu = None;
+            if cmd != EditCommand::Copy {
+                self.backend.borrow().touch_handles.set(false);
+            }
+        }
+        crate::scheduler::request_redraw();
+        took
+    }
+
+    /// The platform closed the edit menu itself (Android's Back, a tap
+    /// outside a menu the OS dismisses on its own): the engine stops
+    /// asking for it. The selection stays.
+    pub fn edit_menu_dismissed(&mut self) {
+        self.edit_menu = None;
+    }
+
+    /// Open the edit menu with the commands that apply now; with none
+    /// it stays closed.
+    fn open_edit_menu(&mut self) {
+        let commands = self.edit_commands();
+        self.edit_menu = (!commands.is_empty()).then_some(commands);
+        crate::scheduler::request_redraw();
+    }
+
+    /// The edit commands that apply now, in a platform menu's order. In
+    /// the focused field: Cut and Copy with a selection (not in a
+    /// password), Paste when the clipboard holds text (asked without
+    /// reading it, `Clipboard::has_text`), Select All unless all is
+    /// selected. With a read-only selection: Copy, and Select All.
+    fn edit_commands(&self) -> Vec<crate::touch_select::EditCommand> {
+        use crate::touch_select::EditCommand;
+        let backend = self.backend.borrow();
+        let mut commands = Vec::new();
+        if let Some(node) = backend.focused_input.clone().filter(|n| !n.borrow().disabled) {
+            let secure = backend.edit_field_of(&node).is_some_and(|f| f.secure);
+            let (selected, all) = match &node.borrow().kind {
+                NodeKind::TextInput { value, edit, .. } | NodeKind::TextArea { value, edit, .. } => {
+                    (edit.has_selection(), value.is_empty() || edit.selection() == (0..value.len()))
+                }
+                _ => return commands,
+            };
+            if selected && !secure {
+                commands.extend([EditCommand::Cut, EditCommand::Copy]);
+            }
+            if backend.clipboard.has_text() {
+                commands.push(EditCommand::Paste);
+            }
+            if !all {
+                commands.push(EditCommand::SelectAll);
+            }
+        } else if backend.text_selection.is_some() {
+            if backend.selected_text().is_some() {
+                commands.push(EditCommand::Copy);
+            }
+            commands.push(EditCommand::SelectAll);
+        }
+        commands
     }
 
     /// Run `cmd` on a text field: the edit is stored, then reported
@@ -4426,12 +4792,6 @@ fn report_user_activity() {
     }
 }
 
-/// Convert a render-API [`KeyEvent`] into the framework's app-level
-/// [`AppKeyEvent`](runtime_shared::primitives::key::AppKeyEvent) (Web
-/// `KeyboardEvent.key` / `.code` vocabulary). Named keys map to their Web
-/// names; `Character` / `Unknown` use the event's `text` payload (so
-/// `+`/`-`/`=`, letters and `" "` are themselves). `code` and `repeat` pass
-/// through from the shell.
 fn distance(a: (f32, f32), b: (f32, f32)) -> f32 {
     (a.0 - b.0).hypot(a.1 - b.1)
 }
@@ -4448,6 +4808,12 @@ fn click_range(value: &str, index: usize, clicks: u8, secure: bool) -> std::ops:
     }
 }
 
+/// Convert a render-API [`KeyEvent`] into the framework's app-level
+/// [`AppKeyEvent`](runtime_shared::primitives::key::AppKeyEvent) (Web
+/// `KeyboardEvent.key` / `.code` vocabulary). Named keys map to their Web
+/// names; `Character` / `Unknown` use the event's `text` payload (so
+/// `+`/`-`/`=`, letters and `" "` are themselves). `code` and `repeat` pass
+/// through from the shell.
 fn app_key_event(event: &KeyEvent) -> runtime_shared::primitives::key::AppKeyEvent {
     use runtime_shared::primitives::key::{AppKeyEvent, KeyPhase};
     AppKeyEvent {

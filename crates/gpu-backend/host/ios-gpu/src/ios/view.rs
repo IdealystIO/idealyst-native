@@ -4,14 +4,17 @@
 //! surface renders into directly. Every UIKit callback the shell needs
 //! lands here and is forwarded to [`super`]: layout (resize, rotation),
 //! safe-area changes, touches, the `UIKeyInput` edits, a hardware
-//! keyboard's shortcuts and named keys (`pressesBegan:`), the display-link
-//! tick, the app-lifecycle notifications and the OS text size changing.
+//! keyboard's shortcuts and named keys (`pressesBegan:`), the edit menu's
+//! commands and its closing, the display-link tick, the app-lifecycle
+//! notifications and the OS text size changing.
 
 use objc2::rc::Retained;
-use objc2::runtime::{AnyClass, AnyObject, NSObject, NSObjectProtocol};
-use objc2::{declare_class, msg_send, msg_send_id, mutability, ClassType, DeclaredClass};
+use objc2::runtime::{AnyClass, AnyObject, NSObject, NSObjectProtocol, Sel};
+use objc2::{declare_class, msg_send, msg_send_id, mutability, sel, ClassType, DeclaredClass};
 use objc2_foundation::{CGRect, MainThreadMarker, NSNotification, NSSet, NSString};
 use objc2_ui_kit::{UIEvent, UIKeyInput, UIResponder, UITextInputTraits, UITouch, UIView};
+
+use render_wgpu::EditCommand;
 
 use super::TouchPhase;
 
@@ -103,6 +106,62 @@ declare_class!(
             true
         }
 
+        /// The edit menu's commands are the standard edit actions, so
+        /// UIKit builds the menu itself, with its own words, from what
+        /// this answers: only the commands the engine's menu offers.
+        /// While the menu shows, every other action is refused, or UIKit
+        /// adds items the engine can't serve (AutoFill); otherwise they
+        /// are UIResponder's to answer.
+        #[method(canPerformAction:withSender:)]
+        fn can_perform_action(&self, action: Sel, sender: Option<&AnyObject>) -> bool {
+            match edit_command(action) {
+                Some(cmd) => super::edit_menu_offers(cmd),
+                None if super::edit_menu_showing() => false,
+                None => unsafe { msg_send![super(self), canPerformAction: action, withSender: sender] },
+            }
+        }
+
+        #[method(cut:)]
+        fn cut(&self, _sender: Option<&AnyObject>) {
+            super::on_edit_command(EditCommand::Cut);
+        }
+
+        #[method(copy:)]
+        fn copy(&self, _sender: Option<&AnyObject>) {
+            super::on_edit_command(EditCommand::Copy);
+        }
+
+        #[method(paste:)]
+        fn paste(&self, _sender: Option<&AnyObject>) {
+            super::on_edit_command(EditCommand::Paste);
+        }
+
+        #[method(selectAll:)]
+        fn select_all(&self, _sender: Option<&AnyObject>) {
+            super::on_edit_command(EditCommand::SelectAll);
+        }
+
+        /// While the view is first responder only for the edit menu (a
+        /// selection in read-only text, no field focused), an empty input
+        /// view stands in for the keyboard, so none comes up.
+        #[method_id(inputView)]
+        fn input_view(&self) -> Option<Retained<UIView>> {
+            super::menu_input_view(self)
+        }
+
+        /// `UIEditMenuInteractionDelegate`: the menu points at the
+        /// engine's selection rect, not just at the source point.
+        #[method(editMenuInteraction:targetRectForConfiguration:)]
+        fn edit_menu_target_rect(&self, _interaction: &AnyObject, _configuration: &AnyObject) -> CGRect {
+            super::edit_menu_rect()
+        }
+
+        #[method(editMenuInteraction:willDismissMenuForConfiguration:animator:)]
+        fn edit_menu_will_dismiss(&self, _interaction: &AnyObject, configuration: &AnyObject, _animator: &AnyObject) {
+            let identifier: Option<Retained<NSString>> = unsafe { msg_send_id![configuration, identifier] };
+            super::on_edit_menu_closed(identifier.map(|i| i.to_string()));
+        }
+
         /// `CADisplayLink` target.
         #[method(step:)]
         fn step(&self, _link: &NSObject) {
@@ -163,6 +222,19 @@ declare_class!(
         }
     }
 );
+
+/// The edit command a standard edit action stands for.
+fn edit_command(action: Sel) -> Option<EditCommand> {
+    [
+        (sel!(cut:), EditCommand::Cut),
+        (sel!(copy:), EditCommand::Copy),
+        (sel!(paste:), EditCommand::Paste),
+        (sel!(selectAll:), EditCommand::SelectAll),
+    ]
+    .into_iter()
+    .find(|(s, _)| *s == action)
+    .map(|(_, cmd)| cmd)
+}
 
 impl GpuView {
     pub(crate) fn new(mtm: MainThreadMarker, frame: CGRect) -> Retained<Self> {

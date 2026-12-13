@@ -18,6 +18,14 @@ pub trait Clipboard {
     /// denies it.
     fn write_text(&self, text: &str);
 
+    /// Whether the clipboard holds text, without reading it: a touch edit
+    /// menu asks this to decide whether to offer Paste, and on iOS a read
+    /// shows the "pasted from" banner, on Android 12+ a toast. The
+    /// default reads, for a clipboard where reading costs nothing.
+    fn has_text(&self) -> bool {
+        self.read_text().is_some_and(|t| !t.is_empty())
+    }
+
     /// The images and files on the clipboard, for a field's `on_paste`
     /// (`runtime_shared::paste`): a copied file as its path, a copied
     /// image as its bytes (`FileBytes`). Empty when it holds only text,

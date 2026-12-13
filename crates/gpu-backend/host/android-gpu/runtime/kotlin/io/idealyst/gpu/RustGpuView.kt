@@ -3,11 +3,15 @@ package io.idealyst.gpu
 import android.app.Activity
 import android.content.Context
 import android.content.res.Configuration
+import android.graphics.Rect
 import android.os.Build
 import android.os.Looper
 import android.text.InputType
+import android.view.ActionMode
 import android.view.Choreographer
 import android.view.KeyEvent
+import android.view.Menu
+import android.view.MenuItem
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -44,6 +48,11 @@ import android.view.inputmethod.InputMethodManager
  *   focused input clear itself, as on iOS. Before API 30 there is no IME
  *   inset, so the window resizes to the space above the keyboard
  *   instead.
+ * - The edit menu: Android's floating text toolbar (a `TYPE_FLOATING`
+ *   `ActionMode`), shown, moved and hidden by `showEditMenu` /
+ *   `hideEditMenu` as the engine's menu changes, with the platform's own
+ *   items and words; a picked item → `nativeEditCommand`, the toolbar
+ *   closing (Back, a tap outside it) → `nativeEditMenuClosed`.
  * - Window visibility and focus → app visible / focused.
  *
  * One instance per process; the Rust side keeps its state in a
@@ -210,6 +219,68 @@ class RustGpuView(context: Context) : SurfaceView(context), SurfaceHolder.Callba
         return false
     }
 
+    // ---- edit menu --------------------------------------------------
+
+    private var editMenu: ActionMode? = null
+    private val editMenuRect = Rect()
+    private var editMenuCommands = 0
+
+    /**
+     * Show the floating text toolbar over the selection, or move and
+     * refill the one showing. The rect is in logical px; `commands` has
+     * one bit per item of [EDIT_ITEMS] (Rust's `menu_policy`). Updating
+     * in place rather than restarting keeps `nativeEditMenuClosed` for a
+     * real close. Main thread.
+     */
+    fun showEditMenu(left: Float, top: Float, right: Float, bottom: Float, commands: Int) {
+        val d = density
+        editMenuRect.set((left * d).toInt(), (top * d).toInt(), (right * d).toInt(), (bottom * d).toInt())
+        editMenuCommands = commands
+        val mode = editMenu
+        if (mode != null) {
+            mode.invalidate()
+            mode.invalidateContentRect()
+        } else {
+            editMenu = startActionMode(EditMenuCallback(), ActionMode.TYPE_FLOATING)
+        }
+    }
+
+    /** Close the toolbar, if one is showing. Main thread. */
+    fun hideEditMenu() {
+        editMenu?.finish()
+    }
+
+    private inner class EditMenuCallback : ActionMode.Callback2() {
+        override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean = true
+
+        override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean {
+            menu.clear()
+            EDIT_ITEMS.forEachIndexed { bit, (id, title) ->
+                if (editMenuCommands and (1 shl bit) != 0) {
+                    menu.add(Menu.NONE, id, bit, title).setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+                }
+            }
+            return true
+        }
+
+        override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
+            val bit = EDIT_ITEMS.indexOfFirst { it.first == item.itemId }
+            if (bit < 0) return false
+            nativeEditCommand(1 shl bit)
+            mode.finish()
+            return true
+        }
+
+        override fun onDestroyActionMode(mode: ActionMode) {
+            if (editMenu === mode) editMenu = null
+            nativeEditMenuClosed()
+        }
+
+        override fun onGetContentRect(mode: ActionMode, view: View, outRect: Rect) {
+            outRect.set(editMenuRect)
+        }
+    }
+
     // ---- insets -----------------------------------------------------
 
     override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
@@ -333,6 +404,14 @@ class RustGpuView(context: Context) : SurfaceView(context), SurfaceHolder.Callba
         const val IME_PREPARE = 1
         const val IME_START = 2
         const val IME_END = 3
+
+        /** The edit menu's items, in `menu_policy`'s bit order. */
+        val EDIT_ITEMS = listOf(
+            android.R.id.cut to android.R.string.cut,
+            android.R.id.copy to android.R.string.copy,
+            android.R.id.paste to android.R.string.paste,
+            android.R.id.selectAll to android.R.string.selectAll,
+        )
     }
 
     external fun nativeKeyboard(
@@ -342,4 +421,6 @@ class RustGpuView(context: Context) : SurfaceView(context), SurfaceHolder.Callba
     )
     external fun nativeVisible(visible: Boolean)
     external fun nativeFocus(focused: Boolean)
+    external fun nativeEditCommand(bit: Int)
+    external fun nativeEditMenuClosed()
 }
