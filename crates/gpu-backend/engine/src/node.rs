@@ -856,9 +856,31 @@ pub struct NodeData {
     /// `TextOps::create_selectable_text`). A `user_select` style on it or
     /// an ancestor overrides it either way (see `crate::text_select`).
     pub selectable: bool,
+    /// The static transform a `transform_transition` is tweening from,
+    /// toward the current one (`render`), by the node's
+    /// `AnimProperty::Transform` progress. `None` when the transform
+    /// last changed without a transition.
+    pub(crate) transform_from: Option<crate::style_convert::StaticTransform>,
 }
 
 impl NodeData {
+    /// The static transform to draw at `now`: the current one, or partway
+    /// from where a `transform_transition` started.
+    pub(crate) fn drawn_transform(
+        &self,
+        animator: &crate::animation::Animator,
+        now: crate::time::Instant,
+    ) -> crate::style_convert::StaticTransform {
+        let to = crate::style_convert::StaticTransform::of(&self.render);
+        match self.transform_from {
+            Some(from) => {
+                let key = crate::animation::TweenKey::new(self.layout, crate::animation::AnimProperty::Transform);
+                from.lerp(to, animator.sample(key, 1.0, now))
+            }
+            None => to,
+        }
+    }
+
     /// The z this node sorts by among its siblings: an animated
     /// `ZIndex` while one has been written, else the last applied
     /// style's `stacking_z()` (`z_index`, else `1` for sticky, else
@@ -918,6 +940,7 @@ pub fn new_node(kind: NodeKind, layout: LayoutNode) -> WgpuNode {
         inferred_role: None,
         link_handler: None,
         selectable: false,
+        transform_from: None,
     }))
 }
 

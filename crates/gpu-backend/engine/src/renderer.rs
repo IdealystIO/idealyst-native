@@ -1390,11 +1390,12 @@ fn walk<'a>(
     // animated transforms compose multiplicatively (scale) /
     // additively (translate) — static first, then animated, mirroring
     // iOS's CGAffineTransform baking order.
-    let translate = data.render.static_translate;
-    let static_tx = translate.x.map_or(0.0, |t| t.resolve(frame.width));
-    let static_ty = translate.y.map_or(0.0, |t| t.resolve(frame.height));
-    let static_sx = data.render.static_scale[0];
-    let static_sy = data.render.static_scale[1];
+    // Partway from the previous one while a `transform_transition` runs.
+    let shown = data.drawn_transform(&backend.animator, now);
+    let static_tx = shown.translate.x.map_or(0.0, |t| t.resolve(frame.width));
+    let static_ty = shown.translate.y.map_or(0.0, |t| t.resolve(frame.height));
+    let static_sx = shown.scale[0];
+    let static_sy = shown.scale[1];
     let combined_sx = static_sx * local_sx;
     let combined_sy = static_sy * local_sy;
     let combined_tx = static_tx + local_tx;
@@ -1450,7 +1451,7 @@ fn walk<'a>(
     // A rotation (static `Transform::Rotate` plus an animated `RotateZ`)
     // turns everything this node and its subtree stage, around this
     // node's centre, once the subtree is walked (`rotate_staged`).
-    let turn = (r.static_rotate + local_rot).to_radians();
+    let turn = (shown.rotate + local_rot).to_radians();
     let staged_from = (rects.len(), image_requests.len(), graphics_requests.len(), texts.len());
     let pivot = (x + w * 0.5, y + h * 0.5);
     // Cull entirely-out-of-clip rects. Doesn't handle partial

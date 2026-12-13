@@ -5663,6 +5663,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A transform tweens over `transform_transition` on the GPU engine** (`render-wgpu` minor,
+  `idea-ui` patch; #3027). The engine drew a static `transform` but never read
+  `transform_transition`, so a changed transform jumped where web, iOS, Android and macOS tween it:
+  an Icon's `rotate`, or a style turning a chevron. Translate (px and percent), scale and rotation
+  now tween together from where the transform stands on screen, so a change mid-tween reverses
+  smoothly. Without a transition the transform still jumps. New: `AnimProperty::Transform`.
+  Linux and Windows still jump.
+
 - **SDKs work in an Android app on the GPU host** (`host-android-gpu` patch, `backend-android-mobile`
   minor; #3015). Under `--android --gpu` nothing published the activity to `ndk_context`. Only the
   native backend did, when it was created. So the first call into an SDK that reaches the platform

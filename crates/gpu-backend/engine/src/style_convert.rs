@@ -314,6 +314,45 @@ impl RenderStyle {
     }
 }
 
+/// A node's static transform (`RenderStyle::static_translate`,
+/// `static_scale`, `static_rotate`): what `transform_transition` tweens
+/// from and to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StaticTransform {
+    pub translate: runtime_shared::StaticTranslate,
+    pub scale: [f32; 2],
+    pub rotate: f32,
+}
+
+impl StaticTransform {
+    pub fn of(render: &RenderStyle) -> Self {
+        StaticTransform { translate: render.static_translate, scale: render.static_scale, rotate: render.static_rotate }
+    }
+
+    /// The transform `t` of the way from `self` to `to`: each part
+    /// linearly, a translate's px and percent apart (an axis one side
+    /// leaves unstated is zero there), degrees as numbers, as CSS
+    /// interpolates matching transform lists.
+    pub fn lerp(self, to: Self, t: f32) -> Self {
+        let mix = |a: f32, b: f32| a + (b - a) * t;
+        let axis = |a: Option<runtime_shared::AxisTranslate>, b: Option<runtime_shared::AxisTranslate>| {
+            if a.is_none() && b.is_none() {
+                return None;
+            }
+            let (a, b) = (a.unwrap_or_default(), b.unwrap_or_default());
+            Some(runtime_shared::AxisTranslate { px: mix(a.px, b.px), percent: mix(a.percent, b.percent) })
+        };
+        StaticTransform {
+            translate: runtime_shared::StaticTranslate {
+                x: axis(self.translate.x, to.translate.x),
+                y: axis(self.translate.y, to.translate.y),
+            },
+            scale: [mix(self.scale[0], to.scale[0]), mix(self.scale[1], to.scale[1])],
+            rotate: mix(self.rotate, to.rotate),
+        }
+    }
+}
+
 /// Project a framework `Gradient` into the renderer's
 /// [`ResolvedGradient`]. Returns `None` for degenerate inputs
 /// (zero stops) — the caller should treat that as "no gradient,

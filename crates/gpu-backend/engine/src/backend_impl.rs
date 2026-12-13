@@ -2241,6 +2241,9 @@ impl WgpuBackend {
         // overlay flip.
         let had_prior_style = node.borrow().style.is_some();
         let old_render = node.borrow().render.clone();
+        // Where the transform is on screen now, mid-tween or not: a new
+        // `transform_transition` starts from here.
+        let shown_transform = node.borrow().drawn_transform(&self.animator, Instant::now());
 
         // A text field's line takes its font from the style too, as a
         // label's does: every other backend's native field follows the
@@ -2264,6 +2267,17 @@ impl WgpuBackend {
 
         if had_prior_style {
             let now = Instant::now();
+            // A changed transform tweens over `transform_transition` from
+            // where it stands on screen, or jumps without one. An
+            // unchanged one leaves a tween in flight to finish.
+            let target = crate::style_convert::StaticTransform::of(&new_render);
+            if target != crate::style_convert::StaticTransform::of(&old_render) {
+                let from = style.transform_transition.as_ref().map(|t| {
+                    self.animator.restart(TweenKey::new(layout, AnimProperty::Transform), t.duration_ms, t.easing, now);
+                    shown_transform
+                });
+                node.borrow_mut().transform_from = from;
+            }
             maybe_animate_color(
                 &mut self.animator,
                 layout,
@@ -3806,6 +3820,62 @@ mod a11y_tests {
         let back = node.borrow().render.shadow.expect("the glow is back");
         let later = Instant::now() + std::time::Duration::from_secs(1);
         assert_eq!(b.animator.sample_color(key, back.color, later), [1.0, 0.0, 1.0, 1.0], "it fades back in fully");
+    }
+
+    /// #3027: a changed `transform` jumped on the GPU engine, which never
+    /// read `transform_transition`, while web, iOS, Android and macOS
+    /// tween it (an Icon's `rotate`, a style turning a chevron). Over the
+    /// transition the drawn transform passes through the values between,
+    /// translate percents and scale included; without one it jumps; and
+    /// a change mid-tween starts from where the transform stands.
+    #[test]
+    fn regression_gpu_transform_transition_jumped() {
+        use runtime_shared::{Easing, Length, Transform, Transition};
+        use std::time::Duration;
+        let style = |deg: f32, pct: f32, scale: f32, transition: bool| {
+            Rc::new(StyleRules {
+                transform: Some(vec![
+                    Transform::Rotate(deg),
+                    Transform::TranslateX(Length::Percent(pct)),
+                    Transform::Scale(scale),
+                ]),
+                transform_transition: transition.then(|| Transition::new(100, Easing::Linear)),
+                ..Default::default()
+            })
+        };
+        // The retarget below waits on the real clock; with no source
+        // installed `Instant::now()` reads 0 forever.
+        runtime_shared::time::install_time_source(Box::new(runtime_shared::time::InstantTimeSource::new()));
+        let mut b = make_backend();
+        let node = b.create_view_impl(&AccessibilityProps::default());
+        let drawn = |b: &WgpuBackend, at: Instant| node.borrow().drawn_transform(&b.animator, at);
+
+        b.apply_style_impl(&node, &style(0.0, 0.0, 1.0, true));
+        let start = Instant::now();
+        b.apply_style_impl(&node, &style(90.0, 50.0, 2.0, true));
+        let mid = drawn(&b, start + Duration::from_millis(50));
+        assert!((mid.rotate - 45.0).abs() < 3.0, "halfway through, half turned: {mid:?}");
+        assert!((mid.scale[0] - 1.5).abs() < 0.05, "and half grown: {mid:?}");
+        let pct = mid.translate.x.expect("a translate").percent;
+        assert!((pct - 25.0).abs() < 2.0, "and half moved, in percent: {mid:?}");
+        let end = drawn(&b, start + Duration::from_millis(200));
+        assert_eq!((end.rotate, end.scale), (90.0, [2.0, 2.0]), "at rest at the new transform");
+
+        // Retarget partway (the apply reads the real clock, so wait into
+        // the tween): the reversal starts from where the turn stands, not
+        // from either end.
+        b.apply_style_impl(&node, &style(90.0, 50.0, 2.0, true));
+        std::thread::sleep(Duration::from_millis(40));
+        b.apply_style_impl(&node, &style(0.0, 0.0, 1.0, true));
+        let right_after = drawn(&b, Instant::now());
+        assert!(
+            right_after.rotate > 10.0 && right_after.rotate < 85.0,
+            "a reversal starts from where it stood: {right_after:?}"
+        );
+
+        // No transition: a change jumps.
+        b.apply_style_impl(&node, &style(30.0, 0.0, 1.0, false));
+        assert_eq!(drawn(&b, Instant::now()).rotate, 30.0);
     }
 
     /// Regression: `RenderStyle::apply` kept every prop a style dropped, so a

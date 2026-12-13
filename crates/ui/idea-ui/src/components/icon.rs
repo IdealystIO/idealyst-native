@@ -35,7 +35,8 @@
 //! layout: a turned chevron keeps its box. It lowers to the root slot's
 //! `transform` and `transform_transition`, so it draws on every backend;
 //! the tween runs where the backend animates `transform_transition` (web,
-//! iOS, Android, macOS), and the others jump to the new value.
+//! iOS, Android, macOS and the GPU engine), and the others jump to the new
+//! value.
 
 use runtime_core::{
     component, component_styles, icon, Color, Easing, Element, IconData, IdealystSchema, IntoElement, Length,

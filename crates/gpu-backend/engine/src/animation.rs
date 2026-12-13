@@ -96,6 +96,13 @@ pub enum AnimProperty {
     /// disappearing tweens to/from its own color at zero alpha; offset
     /// and blur snap.
     ShadowColor,
+
+    // --- Scalar (f32), continued ---
+    /// Progress (`0.0` → `1.0`) from a node's previous static transform
+    /// to its current one (`transform_transition`): the renderer blends
+    /// the two by it (`StaticTransform::lerp`), so translate, scale and
+    /// rotation tween together, percents included.
+    Transform,
 }
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
@@ -270,6 +277,16 @@ impl Animator {
                 duration: Duration::from_millis(duration_ms.max(1) as u64),
                 easing,
             },
+        );
+    }
+
+    /// Start a scalar tween from `0.0` to `1.0` over `duration_ms`,
+    /// replacing any tween on `key`: a progress the caller has just
+    /// re-based (its `from` is where the old tween stood).
+    pub fn restart(&mut self, key: TweenKey, duration_ms: u32, easing: Easing, now: Instant) {
+        self.scalars.insert(
+            key,
+            Tween { from: 0.0, to: 1.0, started: now, duration: Duration::from_millis(duration_ms.max(1) as u64), easing },
         );
     }
 
