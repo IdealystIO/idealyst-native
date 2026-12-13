@@ -212,10 +212,9 @@ impl RenderStyle {
         // each face's bytes by the time this style applies, so
         // the font database can resolve the name).
         if let Some(fam) = rules.font_family.as_ref() {
-            self.font_family = Some(match fam {
-                FontFamily::System(name) => name.clone(),
-                FontFamily::Typeface(t) => t.family_name.to_string(),
-            });
+            // A stack, a typeface's family name, or `monospace` for
+            // `FontFamily::Monospace`; `text::resolve_stack` walks it.
+            self.font_family = Some(fam.as_stack().to_string());
         }
         if let Some(w) = rules.font_weight.as_ref() {
             self.font_weight = *w;

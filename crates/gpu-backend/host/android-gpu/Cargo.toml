@@ -36,7 +36,7 @@ render-api = { workspace = true }
 # `register_asset` (no async font fetcher off the web), as in host-winit.
 # `system-clipboard`: the OS clipboard behind a text field's copy, cut
 # and paste (`render_wgpu::SystemClipboard`).
-render-wgpu = { workspace = true, features = ["embed-font-bytes", "system-clipboard"] }
+render-wgpu = { workspace = true, features = ["embed-font-bytes", "system-clipboard", "bundled-mono"] }
 runtime-shared = { workspace = true }
 runtime-layout = { workspace = true }
 # `safe_area::push`: the per-world safe-area source that author

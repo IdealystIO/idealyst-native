@@ -525,13 +525,10 @@ impl Host {
         // the system DB is populated via fontconfig/CoreText, but we
         // still register Inter so every host has a guaranteed
         // baseline font regardless of platform.
-        font_system
-            .borrow_mut()
-            .db_mut()
-            .load_font_data(DEFAULT_FONT_BYTES.to_vec());
-        // Generic families name loaded faces, or a generic matches
-        // nothing (`text::install_generic_families`).
-        crate::text::install_generic_families(font_system.borrow_mut().db_mut());
+        // With `bundled-mono` the JetBrains Mono subset loads too, and
+        // generic families are pointed at loaded faces, or a generic
+        // matches nothing (`text::load_bundled_fonts`).
+        crate::text::load_bundled_fonts(font_system.borrow_mut().db_mut());
         // Pre-build keyboard glyph buffers for the active skin
         // while we have exclusive access to the font system. Cheap
         // (~30 small Buffers); the alternative is mutating the

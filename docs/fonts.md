@@ -161,6 +161,50 @@ fake-italicize, which on Android in particular doesn't render well.
 
 ---
 
+## System families, font stacks and `FontFamily::Monospace`
+
+A `font_family` that isn't a `Typeface` is a CSS-style stack
+(`FontFamily::System`, what a string literal coerces to), or
+`FontFamily::Monospace`, the platform's fixed-pitch face:
+
+```rust
+style! { pub TermText<T> { base(_) { font_family: FontFamily::Monospace, font_size: 12.5 } } }
+```
+
+`FontFamily::Monospace` is the typed spelling of the `"monospace"`
+stack: both resolve to the same face everywhere, and over the wire
+(`remote-serde`) the variant crosses as the string `"monospace"`.
+
+Every backend walks a stack with one parser,
+`runtime_shared::font_stack::parse`, which classifies each entry as a
+generic (`monospace`/`ui-monospace`; `sans-serif`/`system-ui`/
+`ui-sans-serif`/`-apple-system`/`BlinkMacSystemFont`; `serif`/`ui-serif`)
+or a family name, and takes the first entry it can resolve:
+
+| Backend | `monospace` resolves to | A named entry |
+| --- | --- | --- |
+| Web | the stack as written; `FontFamily::Monospace` emits `ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace` (not `monospace` alone, which browsers shrink to 13px) | the browser |
+| iOS / macOS | `monospacedSystemFontOfSize:weight:` (SF Mono), else Menlo | `fontWithName:size:`, skipped when unknown |
+| Android | the `monospace` alias | `Typeface.create(name)`, skipped when Android doesn't know the name |
+| Linux (GTK4) | fontconfig's `monospace` (the stack is re-spelled as Pango's family list) | Pango |
+| Windows | the first installed of Consolas, Cascadia Mono, Courier New, Lucida Console | probed with GDI+, skipped when missing |
+| GPU engine | the first loaded of SF Mono, Menlo, Monaco, Cascadia Mono, Consolas, DejaVu Sans Mono, Liberation Mono, Noto Sans Mono, Courier New, then the bundled JetBrains Mono NL | matched against loaded faces |
+
+**The GPU engine's bundled mono face.** Where there are no system fonts
+to scan (wasm) or the scan may find no fixed-pitch face, the engine
+carries a 37 KB subset of JetBrains Mono NL (SIL Open Font License 1.1;
+the licence and how the subset was cut sit beside it in
+`crates/gpu-backend/engine/assets/fonts/`). It is the engine's
+`bundled-mono` feature, on for the web canvas host (`host-web`) and the
+iOS and Android GPU shells (`host-ios-gpu`, `host-android-gpu`); desktop
+GPU hosts leave it off and use the system face. It is the last
+`monospace` candidate, so an installed system face still wins. The
+subset covers Latin (Basic, Latin-1, Extended-A), general punctuation,
+arrows, box drawing, block elements and geometric shapes; other
+characters fall back to the other loaded faces.
+
+---
+
 ## Per-platform mechanics
 
 The same `typeface!` declaration takes a different path through each

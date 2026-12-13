@@ -127,19 +127,14 @@ impl RichFamily {
 /// "ui-monospace, Menlo, monospace", so the whole stack would miss and
 /// fall to the generic.
 pub fn resolve_stack<'a>(stack: &'a str, db: &fontdb::Database) -> Family<'a> {
-    for entry in stack.split(',') {
-        let entry = entry.trim().trim_matches('"').trim_matches('\'');
-        if entry.is_empty() {
-            continue;
-        }
-        match entry.to_ascii_lowercase().as_str() {
-            "monospace" | "ui-monospace" => return Family::Monospace,
-            "sans-serif" | "system-ui" | "ui-sans-serif" | "-apple-system" | "blinkmacsystemfont" => {
-                return Family::SansSerif
-            }
-            "serif" | "ui-serif" => return Family::Serif,
-            _ if face_loaded(db, entry) => return Family::Name(entry),
-            _ => {}
+    use runtime_shared::font_stack::{parse, StackEntry};
+    for entry in parse(stack) {
+        match entry {
+            StackEntry::Monospace => return Family::Monospace,
+            StackEntry::SansSerif => return Family::SansSerif,
+            StackEntry::Serif => return Family::Serif,
+            StackEntry::Named(name) if face_loaded(db, name) => return Family::Name(name),
+            StackEntry::Named(_) => {}
         }
     }
     Family::SansSerif
@@ -157,10 +152,36 @@ const SANS_SERIF_FACES: &[&str] = &[
     "System Font", ".SF NS", "Segoe UI", "Roboto", "Noto Sans", "Cantarell", "DejaVu Sans",
     "Helvetica Neue", "Helvetica", "Arial", "Inter",
 ];
+/// The bundled JetBrains Mono subset comes last, so an installed system
+/// face wins wherever the scan finds one.
 const MONOSPACE_FACES: &[&str] = &[
     "SF Mono", "Menlo", "Monaco", "Cascadia Mono", "Consolas", "DejaVu Sans Mono",
-    "Liberation Mono", "Noto Sans Mono", "Courier New",
+    "Liberation Mono", "Noto Sans Mono", "Courier New", BUNDLED_MONO_FAMILY,
 ];
+
+/// Family name of the bundled monospace face
+/// (`assets/fonts/JetBrainsMonoNL-Regular-subset.ttf`).
+pub const BUNDLED_MONO_FAMILY: &str = "JetBrains Mono NL";
+
+/// The bundled JetBrains Mono NL subset (SIL Open Font License 1.1, see
+/// `assets/fonts/LICENSE-JetBrainsMono.txt`; how it was cut is in
+/// `assets/fonts/JetBrainsMono-subset.md`). Behind the `bundled-mono`
+/// feature: the hosts with no system fixed-pitch face to find (the web
+/// canvas, the iOS and Android GPU shells) turn it on, and desktop hosts
+/// use the face their system scan finds. 37 KB.
+#[cfg(feature = "bundled-mono")]
+pub const BUNDLED_MONO_BYTES: &[u8] =
+    include_bytes!("../assets/fonts/JetBrainsMonoNL-Regular-subset.ttf");
+
+/// Load the engine's bundled faces into `db` (Inter always, the mono
+/// subset with `bundled-mono`), then point the generic families at loaded
+/// faces. `Host::new` runs it before anything shapes.
+pub fn load_bundled_fonts(db: &mut fontdb::Database) {
+    db.load_font_data(crate::host::DEFAULT_FONT_BYTES.to_vec());
+    #[cfg(feature = "bundled-mono")]
+    db.load_font_data(BUNDLED_MONO_BYTES.to_vec());
+    install_generic_families(db);
+}
 const SERIF_FACES: &[&str] = &[
     "New York", "Times New Roman", "Times", "Georgia", "DejaVu Serif", "Noto Serif",
     "Liberation Serif",
@@ -767,22 +788,18 @@ impl RichFamily {
     /// against the loaded faces at shape time ([`resolve_stack`]), so a
     /// named face that isn't installed gives way to the next entry.
     pub fn classify(f: &runtime_shared::FontFamily) -> Option<RichFamily> {
+        use runtime_shared::font_stack::{parse, StackEntry};
         match f {
             runtime_shared::FontFamily::Typeface(tf) => {
                 Some(RichFamily::Stack(tf.family_name.to_string()))
             }
-            runtime_shared::FontFamily::System(stack) => {
-                let first = stack
-                    .split(',')
-                    .map(|e| e.trim().trim_matches('"').trim_matches('\''))
-                    .find(|e| !e.is_empty())?;
-                Some(match first.to_ascii_lowercase().as_str() {
-                    "monospace" | "ui-monospace" => RichFamily::Monospace,
-                    "sans-serif" | "system-ui" | "ui-sans-serif" => RichFamily::SansSerif,
-                    "serif" | "ui-serif" => RichFamily::Serif,
-                    _ => RichFamily::Stack(stack.clone()),
-                })
-            }
+            runtime_shared::FontFamily::Monospace => Some(RichFamily::Monospace),
+            runtime_shared::FontFamily::System(stack) => Some(match parse(stack).first()? {
+                StackEntry::Monospace => RichFamily::Monospace,
+                StackEntry::SansSerif => RichFamily::SansSerif,
+                StackEntry::Serif => RichFamily::Serif,
+                StackEntry::Named(_) => RichFamily::Stack(stack.clone()),
+            }),
         }
     }
 }
@@ -1061,9 +1078,51 @@ mod tests {
     /// does.
     fn host_font_system() -> FontSystem {
         let mut fs = FontSystem::new();
-        fs.db_mut().load_font_data(crate::host::DEFAULT_FONT_BYTES.to_vec());
-        install_generic_families(fs.db_mut());
+        load_bundled_fonts(fs.db_mut());
         fs
+    }
+
+    /// A database with no system scan: only the bundled faces, as on the
+    /// web canvas host (wasm has no system fonts).
+    #[cfg(feature = "bundled-mono")]
+    fn bundled_only_font_system() -> FontSystem {
+        let mut db = fontdb::Database::new();
+        load_bundled_fonts(&mut db);
+        FontSystem::new_with_db(db)
+    }
+
+    /// With no system faces, `monospace` (the stack and
+    /// `FontFamily::Monospace`) lands on the bundled JetBrains Mono, and
+    /// its columns line up: `i` and `M` advance the same. Without it the
+    /// generic fell to fontdb's default, the proportional Inter, and a
+    /// terminal on the web canvas drew ragged columns.
+    #[cfg(feature = "bundled-mono")]
+    #[test]
+    fn regression_wgpu_monospace_without_system_fonts_was_proportional() {
+        let mut fs = bundled_only_font_system();
+        assert_eq!(fs.db().family_name(&Family::Monospace), BUNDLED_MONO_FAMILY);
+        let attrs = TextAttrs {
+            family: Some(runtime_shared::FontFamily::Monospace.as_stack().to_string()),
+            ..Default::default()
+        };
+        assert_eq!(shaped_face(&mut fs, &attrs, "iM"), vec![BUNDLED_MONO_FAMILY.to_string()]);
+        let advance = |fs: &mut FontSystem, text: &str| {
+            let mut store = TextStore::new();
+            let id = layout_node();
+            store.create(fs, id, text, 20.0);
+            store.set_attrs(
+                fs,
+                id,
+                TextAttrs {
+                    family: Some("ui-monospace, SFMono-Regular, Menlo, monospace".into()),
+                    ..Default::default()
+                },
+            );
+            store.measure(fs, id, None).0
+        };
+        let i = advance(&mut fs, "iiiiiiiiii");
+        let m = advance(&mut fs, "MMMMMMMMMM");
+        assert!(i > 0.0 && (i - m).abs() < 0.01, "i×10 = {i}, M×10 = {m}");
     }
 
     /// Regression: unstyled and stack-styled text at Medium / SemiBold

@@ -267,8 +267,9 @@ fn apply_text_shadow(view: &NSView, style: &StyleRules) {
 ///
 /// Routes through the cross-Apple font registry first (custom
 /// typefaces registered via `register_asset`); falls through to
-/// `+[NSFont fontWithName:size:]` for `FontFamily::System(name)`;
-/// falls through finally to `+[NSFont systemFontOfSize:weight:]`.
+/// the shared stack walk ([`backend_apple_core::font::resolve_font_stack`])
+/// for a `FontFamily::System` stack and `FontFamily::Monospace`; falls
+/// through finally to `+[NSFont systemFontOfSize:weight:]`.
 pub(crate) fn resolve_nsfont(
     registry: &FontRegistry,
     family: Option<&FontFamily>,
@@ -288,8 +289,15 @@ pub(crate) fn resolve_nsfont(
                 resolve_system_fallback(t.fallback, weight, size)
             }
         }
-        FontFamily::System(name) => ns_font_with_name(name, size)
-            .or_else(|| Some(system_font(weight, size))),
+        FontFamily::System(_) | FontFamily::Monospace => {
+            backend_apple_core::font::resolve_font_stack(
+                family.as_stack(),
+                objc2::class!(NSFont),
+                font_weight_to_nsfont(weight),
+                size,
+            )
+            .or_else(|| Some(system_font(weight, size)))
+        }
     }
 }
 
@@ -447,6 +455,34 @@ mod tests {
         assert_eq!(size, 14.0, "italic keeps the requested size");
         let upright = styled_nsfont(&reg, None, FontWeight::Normal, FontStyle::Normal, 14.0);
         assert!(!is_italic(&upright));
+    }
+
+    fn is_fixed_pitch(font: &NSObject) -> bool {
+        unsafe { msg_send![font, isFixedPitch] }
+    }
+
+    /// `FontFamily::Monospace` resolves to a fixed-pitch face.
+    #[test]
+    fn monospace_family_resolves_fixed_pitch() {
+        let reg = FontRegistry::new();
+        let f = styled_nsfont(&reg, Some(&FontFamily::Monospace), FontWeight::Normal, FontStyle::Normal, 13.0);
+        assert!(is_fixed_pitch(&f), "FontFamily::Monospace must be fixed-pitch");
+    }
+
+    /// A plain `text` with a CSS stack (ade's terminal stack) handed the
+    /// whole string to `fontWithName:`, which knows no such face, and drew
+    /// in the proportional system font.
+    #[test]
+    fn regression_macos_text_font_stack_falls_to_system_font() {
+        let reg = FontRegistry::new();
+        let family =
+            FontFamily::System("ui-monospace, SFMono-Regular, Menlo, Consolas, monospace".into());
+        let f = styled_nsfont(&reg, Some(&family), FontWeight::Normal, FontStyle::Normal, 13.0);
+        assert!(is_fixed_pitch(&f), "a monospace stack on a plain text must be fixed-pitch");
+        // A named entry still wins over the generics after it.
+        let named = FontFamily::System("Helvetica, monospace".into());
+        let f = styled_nsfont(&reg, Some(&named), FontWeight::Normal, FontStyle::Normal, 13.0);
+        assert!(!is_fixed_pitch(&f), "Helvetica comes first in the stack");
     }
 
     #[test]

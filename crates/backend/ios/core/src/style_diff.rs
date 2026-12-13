@@ -301,6 +301,9 @@ pub fn layout_affecting_key(style: &StyleRules) -> String {
         Some(runtime_shared::FontFamily::System(name)) => {
             let _ = write!(s, "s{}", name);
         }
+        Some(runtime_shared::FontFamily::Monospace) => {
+            let _ = write!(s, "m");
+        }
         None => {
             let _ = write!(s, "_");
         }

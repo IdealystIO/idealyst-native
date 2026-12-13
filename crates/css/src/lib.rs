@@ -477,11 +477,19 @@ fn font_size_scales(t: &runtime_shared::Tokenized<runtime_shared::Length>) -> bo
 pub fn font_family_css_value(ff: &runtime_shared::FontFamily) -> String {
     match ff {
         runtime_shared::FontFamily::System(name) => name.clone(),
+        runtime_shared::FontFamily::Monospace => MONOSPACE_STACK.to_string(),
         runtime_shared::FontFamily::Typeface(tf) => {
             format!("\"{}\", {}", tf.family_name, generic_font_stack(tf.fallback))
         }
     }
 }
+
+/// What [`runtime_shared::FontFamily::Monospace`] emits: the platform's own
+/// fixed-pitch faces before the generic. Not `monospace` alone: browsers
+/// shrink a font whose family list is exactly `monospace` to 13px when its
+/// size is inherited from a keyword (the legacy fixed-pitch size quirk).
+pub const MONOSPACE_STACK: &str =
+    "ui-monospace, SFMono-Regular, Menlo, Consolas, \"Liberation Mono\", monospace";
 
 /// The CSS generic families a typeface falls back to — see
 /// [`font_family_css_value`]. `None` is the platform's UI font.
@@ -3369,6 +3377,18 @@ mod tests {
         assert_eq!(family(SystemFallback::Monospace), "\"Inter\", ui-monospace, monospace");
         // A system family is the author's own stack, untouched.
         assert_eq!(font_family_css_value(&FontFamily::System("Georgia".into())), "Georgia");
+    }
+
+    /// `FontFamily::Monospace` emits a stack that ends in the generic and
+    /// isn't `monospace` alone (the fixed-pitch size quirk).
+    #[test]
+    fn monospace_family_emits_a_stack_ending_in_the_generic() {
+        let css = font_family_css_value(&runtime_shared::FontFamily::Monospace);
+        assert!(css.ends_with(", monospace"), "{css}");
+        assert_eq!(
+            runtime_shared::font_stack::first_generic(&css),
+            Some(runtime_shared::font_stack::StackEntry::Monospace)
+        );
     }
 
     // `rules_to_css` (web/SSR) emits `var(--name, fallback)` for a token,

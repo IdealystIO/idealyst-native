@@ -27,11 +27,10 @@ use runtime_shared::{FontFamily, FontWeight, StyleRules, TextRun, TextRunStyle};
 
 use backend_apple_core::font::FontRegistry;
 use backend_apple_core::styled_text::{
-    build_attributed, parse_font_stack, run_font_size, run_needs_font, set_paragraph_alignment,
-    underline_mask,
-    with_font_style, RunAttrs, StackEntry,
+    build_attributed, run_font_size, run_needs_font, set_paragraph_alignment, underline_mask,
+    with_font_style, RunAttrs,
 };
-use backend_ios_core::font::{resolve_uifont, styled_uifont, system_font, ui_font_with_name};
+use backend_ios_core::font::{resolve_uifont, styled_uifont, system_font};
 use backend_ios_core::style::color_to_uicolor;
 use runtime_shared::effective_text_color;
 
@@ -157,52 +156,15 @@ pub(crate) fn run_font(
     let size = run_font_size(s, base_size);
     let weight = s.font_weight.unwrap_or(base_weight);
     let style = s.font_style.unwrap_or(base_style);
-    let upright = match &s.font_family {
-        Some(FontFamily::Typeface(_)) => {
-            // A registered typeface resolves its own italic FACE (the
-            // registry keys on weight+style); the descriptor pass below
-            // then finds the trait already set and is a no-op.
-            resolve_uifont(registry, s.font_family.as_ref(), weight, style, size)
-                .unwrap_or_else(|| system_font(weight, size))
-        }
-        Some(FontFamily::System(stack)) => {
-            let mut resolved = None;
-            for entry in parse_font_stack(stack) {
-                match entry {
-                    StackEntry::Monospace => {
-                        if let Some(f) = monospaced_system_font(size, weight) {
-                            resolved = Some(f);
-                        } else {
-                            resolved = ui_font_with_name("Menlo", size);
-                        }
-                    }
-                    StackEntry::SansSerif => resolved = Some(system_font(weight, size)),
-                    StackEntry::Named(name) => resolved = ui_font_with_name(name, size),
-                }
-                if resolved.is_some() {
-                    break;
-                }
-            }
-            resolved.unwrap_or_else(|| system_font(weight, size))
-        }
-        None => system_font(weight, size),
-    };
+    // A registered typeface resolves its own italic FACE (the registry
+    // keys on weight+style); the descriptor pass below then finds the
+    // trait already set and is a no-op. A stack (and `Monospace`) walks
+    // the shared parser, exactly as a plain `text` does.
+    let upright = resolve_uifont(registry, s.font_family.as_ref(), weight, style, size)
+        .unwrap_or_else(|| system_font(weight, size));
     // Italic is a derived FACE, not an attribute: the shared descriptor
     // rule both toolkits use, so they pick the same cut.
     with_font_style(upright, style, objc2::class!(UIFont))
-}
-
-/// `+[UIFont monospacedSystemFontOfSize:weight:]` (iOS 13+) — SF Mono.
-fn monospaced_system_font(size: f64, weight: FontWeight) -> Option<Retained<NSObject>> {
-    let w = backend_ios_core::style::font_weight_to_uikit(weight);
-    let font: Option<Retained<NSObject>> = unsafe {
-        objc2::msg_send_id![
-            objc2::class!(UIFont),
-            monospacedSystemFontOfSize: size,
-            weight: w
-        ]
-    };
-    font
 }
 
 fn uicolor_as_nsobject(color: &Retained<objc2_ui_kit::UIColor>) -> Retained<NSObject> {

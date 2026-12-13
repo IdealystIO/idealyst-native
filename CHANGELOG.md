@@ -1972,6 +1972,26 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`FontFamily::Monospace`, one font-stack parser, and a bundled mono face for the GPU engine**
+  (`runtime-shared` minor, `css` minor, `backend-apple-core` major, `backend-ios-core` patch,
+  `backend-ios-mobile` patch, `backend-macos` patch, `backend-android-mobile` patch,
+  `backend-linux` patch, `backend-windows` patch, `render-wgpu` minor, `host-web` patch,
+  `host-ios-gpu` patch, `host-android-gpu` patch, `runtime-layout` patch, `runtime-vocabulary`
+  patch, `dev-server` patch; #3034). `FontFamily::Monospace` is the platform's fixed-pitch face,
+  the typed spelling of the `"monospace"` stack (`font_family: FontFamily::Monospace`); it crosses
+  the wire as `"monospace"`. Every backend now walks a stack with one parser,
+  `runtime_shared::font_stack::parse`, and takes the first entry it resolves. That fixes a plain
+  `text` with a stack such as `"ui-monospace, SFMono-Regular, Menlo, monospace"`, which drew in
+  the proportional system face on macOS, iOS and Android (each handed the whole string to a
+  one-name lookup); styled runs already resolved it. Linux re-spells the generics as fontconfig's
+  aliases (`ui-monospace` → `monospace`). The GPU engine gains a `bundled-mono` feature: a 37 KB
+  JetBrains Mono NL subset (OFL, licence shipped beside it) as the last `monospace` face, on for
+  the web canvas host and the iOS and Android GPU shells, where no system fixed-pitch face may
+  load; desktop GPU hosts use the system face. See `docs/fonts.md`. **Migration:**
+  `backend_apple_core::styled_text::{parse_font_stack, StackEntry}` are gone; use
+  `runtime_shared::font_stack::{parse, StackEntry}` (which adds a `Serif` entry) or
+  `backend_apple_core::font::resolve_font_stack`.
+
 - **Restyle slots in the catalog** (`mcp-catalog` minor, `runtime-macros-expand` minor,
   `catalog-scan` minor, `runtime-shared` minor, `idealyst-cli` patch; #2785, phase 0 item 7). Each `component_styles!`
   registers a `ComponentStylesEntry`, listed under `"component_styles"`: its vocabulary, its

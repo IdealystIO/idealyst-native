@@ -247,31 +247,6 @@ pub fn run_needs_font(style: &runtime_shared::TextRunStyle) -> bool {
         || style.font_size.is_some()
 }
 
-/// Classify one entry of a CSS-ish font-family stack for system-font
-/// dispatch. The leaf backend walks the stack in order: `Named` gets
-/// looked up by PostScript/display name, the generics map to the
-/// toolkit's system font constructors.
-pub enum StackEntry<'a> {
-    Monospace,
-    SansSerif,
-    Named(&'a str),
-}
-
-/// Split a `System("ui-monospace, SFMono-Regular, Menlo, monospace")`
-/// stack into dispatchable entries, trimming whitespace and quotes.
-pub fn parse_font_stack(stack: &str) -> Vec<StackEntry<'_>> {
-    stack
-        .split(',')
-        .map(|s| s.trim().trim_matches('"').trim_matches('\''))
-        .filter(|s| !s.is_empty())
-        .map(|s| match s.to_ascii_lowercase().as_str() {
-            "monospace" | "ui-monospace" => StackEntry::Monospace,
-            "sans-serif" | "system-ui" | "ui-sans-serif" => StackEntry::SansSerif,
-            _ => StackEntry::Named(s),
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -350,15 +325,6 @@ mod tests {
             ]
         };
         assert!(outside.is_null(), "plain range carries no background attr");
-    }
-
-    #[test]
-    fn parse_font_stack_classifies_generics_and_names() {
-        let entries = parse_font_stack("ui-monospace, \"SF Mono\", Menlo, monospace");
-        assert!(matches!(entries[0], StackEntry::Monospace));
-        assert!(matches!(entries[1], StackEntry::Named("SF Mono")));
-        assert!(matches!(entries[2], StackEntry::Named("Menlo")));
-        assert!(matches!(entries[3], StackEntry::Monospace));
     }
 
     /// The pattern bits ride ON TOP of `NSUnderlineStyleSingle` — a

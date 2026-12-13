@@ -781,8 +781,9 @@ pub enum FontStyle {
     Italic,
 }
 
-/// `font-family` value. Either a free-form CSS-style family name
-/// (`"Helvetica, sans-serif"`, `"monospace"`) or a declarative
+/// `font-family` value: a CSS-style family stack
+/// (`"Helvetica, sans-serif"`, `"monospace"`), the platform's fixed-pitch
+/// face ([`FontFamily::Monospace`]), or a declarative
 /// [`Typeface`](crate::assets::Typeface) handle, which the framework
 /// registers with the backend on first use before any rule that
 /// references it is applied.
@@ -805,10 +806,12 @@ pub enum FontStyle {
 /// goes through `From<&str>` / `From<&'static Typeface>` respectively.
 #[derive(Clone, Debug)]
 pub enum FontFamily {
-    /// A CSS-style family name. Passed verbatim to the platform's
-    /// font lookup (web's `font-family`, iOS's `UIFont(name:)`,
-    /// Android's `Typeface.create(name)`). Use for system fonts and
-    /// for typefaces the OS already knows about.
+    /// A CSS-style family name or stack. Web hands it to `font-family`
+    /// as written; every other backend walks it with
+    /// [`font_stack::parse`](crate::font_stack::parse), mapping the
+    /// generics to its own faces and taking the first entry it can
+    /// resolve. Use for system fonts and for typefaces the OS already
+    /// knows about.
     System(String),
     /// A declarative typeface registered with the backend on first
     /// observation. The framework calls
@@ -817,6 +820,30 @@ pub enum FontFamily {
     /// references it; backends then
     /// resolve fonts via the typeface's `family_name`.
     Typeface(crate::assets::Typeface),
+    /// The platform's fixed-pitch face: SF Mono/Menlo on Apple, Consolas
+    /// on Windows, the `monospace` alias (Droid Sans Mono / Roboto Mono)
+    /// on Android, fontconfig's `monospace` on Linux, and on the GPU
+    /// engine the first installed face it knows, or its bundled
+    /// JetBrains Mono subset where none is installed.
+    ///
+    /// The typed spelling of the `"monospace"` stack: every backend
+    /// resolves both the same way, through
+    /// [`font_stack`](crate::font_stack).
+    Monospace,
+}
+
+impl FontFamily {
+    /// The family as a CSS-style stack: a `System` stack verbatim, a
+    /// typeface's family name, `"monospace"` for [`FontFamily::Monospace`].
+    /// Backends that resolve stacks with [`crate::font_stack::parse`] take
+    /// this, so the variant and the string resolve to the same face.
+    pub fn as_stack(&self) -> &str {
+        match self {
+            FontFamily::System(s) => s,
+            FontFamily::Typeface(t) => t.family_name,
+            FontFamily::Monospace => "monospace",
+        }
+    }
 }
 
 /// Serde for `FontFamily` (feature `remote-serde`). A `Typeface` is a static
@@ -831,6 +858,9 @@ impl serde::Serialize for FontFamily {
         match self {
             FontFamily::System(name) => s.serialize_str(name),
             FontFamily::Typeface(t) => s.serialize_str(t.family_name),
+            // Every backend resolves the `monospace` stack to the same
+            // face as the variant, so the wire format needs no new case.
+            FontFamily::Monospace => s.serialize_str("monospace"),
         }
     }
 }
@@ -871,6 +901,7 @@ impl PartialEq for FontFamily {
             // comparing `&'static` slices structurally and matches the
             // backend's dedup key.
             (FontFamily::Typeface(a), FontFamily::Typeface(b)) => a.id == b.id,
+            (FontFamily::Monospace, FontFamily::Monospace) => true,
             _ => false,
         }
     }
@@ -887,6 +918,7 @@ impl std::hash::Hash for FontFamily {
                 state.write_u8(1);
                 t.id.hash(state);
             }
+            FontFamily::Monospace => state.write_u8(2),
         }
     }
 }
@@ -2322,6 +2354,9 @@ impl StyleRules {
             // the same `Typeface` produce identical content keys
             // regardless of the family-name string.
             FontFamily::Typeface(t) => format!("tf:{}", t.id.0),
+            // Renders exactly as the `monospace` stack, so it shares
+            // that stack's key.
+            FontFamily::Monospace => "monospace".to_string(),
         });
         write_str(&mut s, "ff", ff_buf.as_deref());
         write_enum(&mut s, "fw", self.font_weight.map(|x| x as u8));

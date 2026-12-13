@@ -30,7 +30,9 @@ license.workspace = true
 
 [dependencies]
 render-api = { workspace = true }
-render-wgpu = { workspace = true }
+# `bundled-mono`: wasm has no system fonts, so `monospace` needs the
+# engine's bundled face or it falls to the proportional Inter.
+render-wgpu = { workspace = true, features = ["bundled-mono"] }
 # `async-driver`: the crate's `spawn_async` executor, used by the
 # async wgpu init.
 runtime-shared = { workspace = true, features = ["async-driver"] }

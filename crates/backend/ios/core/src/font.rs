@@ -46,7 +46,15 @@ pub fn resolve_uifont(
                 resolve_system_fallback(t.fallback, weight, size)
             }
         }
-        FontFamily::System(name) => resolve_named_or_system(name, weight, size),
+        FontFamily::System(_) | FontFamily::Monospace => {
+            backend_apple_core::font::resolve_font_stack(
+                family.as_stack(),
+                objc2::class!(UIFont),
+                crate::style::font_weight_to_uikit(weight),
+                size,
+            )
+            .or_else(|| Some(system_font(weight, size)))
+        }
     }
 }
 
@@ -68,21 +76,6 @@ pub fn ui_font_with_name(name: &str, size: CGFloat) -> Option<Retained<NSObject>
         ]
     };
     font
-}
-
-/// Try a `FontFamily::System(name)` literally; if UIKit doesn't know
-/// the name (the typical "system-ui, sans-serif" case), drop to
-/// `systemFontOfSize:weight:`. Authors who want the system UI font
-/// usually get here, so the fallback is the common path.
-fn resolve_named_or_system(
-    name: &str,
-    weight: FontWeight,
-    size: CGFloat,
-) -> Option<Retained<NSObject>> {
-    if let Some(f) = ui_font_with_name(name, size) {
-        return Some(f);
-    }
-    Some(system_font(weight, size))
 }
 
 /// Generic-role fallback for a typeface that couldn't be resolved.

@@ -58,10 +58,27 @@ impl Default for TextPaint {
     }
 }
 
+/// The Pango family list for a `font_family`. A stack is re-spelled
+/// through the shared parser ([`runtime_shared::font_stack`]): Pango takes
+/// comma-separated families and fontconfig aliases `monospace`,
+/// `sans-serif` and `serif`, but it knows nothing of `ui-monospace` or
+/// `system-ui`, so each generic is written as fontconfig's alias.
 pub fn family_name(f: &FontFamily) -> Option<String> {
+    use runtime_shared::font_stack::{parse, StackEntry};
     match f {
-        FontFamily::System(name) => Some(name.clone()),
         FontFamily::Typeface(t) => Some(t.family_name.to_string()),
+        FontFamily::System(_) | FontFamily::Monospace => {
+            let list: Vec<&str> = parse(f.as_stack())
+                .into_iter()
+                .map(|e| match e {
+                    StackEntry::Monospace => "monospace",
+                    StackEntry::SansSerif => "sans-serif",
+                    StackEntry::Serif => "serif",
+                    StackEntry::Named(n) => n,
+                })
+                .collect();
+            (!list.is_empty()).then(|| list.join(","))
+        }
     }
 }
 
@@ -607,6 +624,17 @@ pub fn apply(label: &gtk4::Label, tp: &TextPaint) {
 mod tests {
     use super::*;
     use runtime_shared::{Color, Tokenized};
+
+    #[test]
+    fn family_name_spells_generics_as_fontconfig_aliases() {
+        assert_eq!(family_name(&FontFamily::Monospace).as_deref(), Some("monospace"));
+        assert_eq!(
+            family_name(&FontFamily::System("ui-monospace, \"SF Mono\", system-ui".into()))
+                .as_deref(),
+            Some("monospace,SF Mono,sans-serif")
+        );
+        assert_eq!(family_name(&FontFamily::System(" , ".into())), None);
+    }
 
     // Bug: a TOC bolds its active entry, and every entry stayed bold
     // forever after — dropping `font_weight` must revert the old Bold, not

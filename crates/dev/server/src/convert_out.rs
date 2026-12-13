@@ -699,6 +699,9 @@ pub fn radial_extent_to_wire(e: RadialExtent) -> WireRadialExtent {
 pub fn font_family_to_wire(ff: &FontFamily) -> WireFontFamily {
     match ff {
         FontFamily::System(name) => WireFontFamily::System(name.clone()),
+        // Every backend resolves the `monospace` stack to the variant's
+        // face, so the wire needs no case of its own.
+        FontFamily::Monospace => WireFontFamily::System("monospace".to_string()),
         FontFamily::Typeface(t) => WireFontFamily::Typeface {
             id: typeface_id_to_wire(t.id),
             family_name: t.family_name.to_string(),

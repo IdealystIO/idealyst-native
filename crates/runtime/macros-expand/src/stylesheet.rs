@@ -847,6 +847,8 @@ fn attach_outer_attrs(decl: &StyleSheetDecl, items: TokenStream2) -> TokenStream
 /// Premintable font values:
 /// - a string literal (`"ui-monospace, …"` → `FontFamily::System`,
 ///   needs no registration), and
+/// - `FontFamily::Monospace`, a path that the CSS emits as `monospace`
+///   with nothing to register;
 /// - a path or `&`-reference expression (`&INTER`, `theme::MONO`) — a
 ///   reference to a `static`/`const` `Typeface`, constant by
 ///   construction. The dump build emits the family's `@font-face`

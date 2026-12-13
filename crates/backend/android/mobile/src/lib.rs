@@ -137,6 +137,11 @@ mod safe_area_policy;
 #[allow(dead_code)]
 mod soft_keyboard_policy;
 
+/// A CSS-style font stack → the one family name `Typeface.create` takes.
+/// Un-gated like `soft_keyboard_policy` so the walk is tested on the host.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod font_family_policy;
+
 /// `text_input`'s return-key label → `EditorInfo` IME action. Un-gated
 /// like `soft_keyboard_policy`.
 #[allow(dead_code)]

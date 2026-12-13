@@ -216,7 +216,7 @@ Every `stylesheet!` rule body sets fields of `idealyst::StyleRules`. All fields 
 
 `Position::Sticky` pins per axis, on all four edges: `top` / `bottom` pin vertically, `left` / `right` horizontally, and the axes are independent — a frozen table column is `position: Sticky, left: Px(0.0)` and still scrolls vertically with its row, and a `top` + `left` cell (a table's corner) pins both ways inside a two-axis `scroll_view(axis = ScrollAxis::Both)`. Sticky pins to the *nearest* enclosing `scroll_view` — so a header can only stick while its table scrolls sideways if one scroller owns both axes. On web an `overflow: Hidden` between the element and its scroller also counts (CSS makes it a scroll container), so keep clipping ancestors outside the scroller.
 
-**Typography**: `font_family` (`FontFamily::System(String)` or a registered `Typeface`; `"system-ui, sans-serif"` coerces), `font_weight`, `font_style`, `line_height`, `letter_spacing`, `text_align`, `underline` (bool), `strikethrough` (bool), `text_transform`.
+**Typography**: `font_family` (`FontFamily::System(String)`, a CSS-style stack; `FontFamily::Monospace`, the platform's fixed-pitch face; or a registered `Typeface`; `"system-ui, sans-serif"` coerces), `font_weight`, `font_style`, `line_height`, `letter_spacing`, `text_align`, `underline` (bool), `strikethrough` (bool), `text_transform`.
 
 **Visual**: `opacity`, `overflow`, `overscroll_behavior`, `object_fit`, `shadow`, `background_gradient`, `transform` (`Vec<Transform>`), `transform_origin`.
 

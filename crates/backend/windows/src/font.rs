@@ -164,20 +164,19 @@ pub(crate) fn gpfont_for(entry: &mut FontEntry, hdc: HDC) -> *mut GpFont {
 /// `monospace` code block silently rendered in Segoe UI — columns
 /// misaligned, and wider than the layout measured for a mono face.
 pub(crate) fn resolve_family_stack(stack: &str, shell: &str) -> String {
-    for raw in stack.split(',') {
-        let name = raw.trim().trim_matches('"').trim_matches('\'').trim();
-        if name.is_empty() {
-            continue;
-        }
+    use runtime_shared::font_stack::{parse, StackEntry};
+    for entry in parse(stack) {
         let shell_only = [shell];
-        let single = [name];
-        let candidates: &[&str] = match name.to_ascii_lowercase().as_str() {
+        let single;
+        let candidates: &[&str] = match entry {
             // The platform UI font — exactly what the shell font is.
-            "system-ui" | "-apple-system" | "blinkmacsystemfont" | "ui-sans-serif"
-            | "sans-serif" => &shell_only,
-            "serif" | "ui-serif" => SERIF_FACES,
-            "monospace" | "ui-monospace" => MONOSPACE_FACES,
-            _ => &single,
+            StackEntry::SansSerif => &shell_only,
+            StackEntry::Serif => SERIF_FACES,
+            StackEntry::Monospace => MONOSPACE_FACES,
+            StackEntry::Named(name) => {
+                single = [name];
+                &single
+            }
         };
         if let Some(found) = candidates.iter().find(|c| gdiplus_family_exists(c)) {
             return found.to_string();

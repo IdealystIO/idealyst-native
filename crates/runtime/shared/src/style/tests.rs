@@ -2836,3 +2836,20 @@ fn typography_over_layers_author_facets_over_the_base() {
 
     assert_eq!(StyleRules::default().typography_over(&base), base.typography_over(&StyleRules::default()));
 }
+
+/// `FontFamily::Monospace` is the typed spelling of the `monospace` stack:
+/// its stack is `monospace`, it is its own value (not equal to the
+/// string), and it crosses the wire as the string every backend resolves.
+#[test]
+fn monospace_family_is_the_monospace_stack() {
+    assert_eq!(FontFamily::Monospace.as_stack(), "monospace");
+    assert_eq!(FontFamily::System("a, b".into()).as_stack(), "a, b");
+    assert_eq!(FontFamily::Monospace, FontFamily::Monospace);
+    assert_ne!(FontFamily::Monospace, FontFamily::System("monospace".into()));
+    assert_eq!(
+        crate::font_stack::first_generic(FontFamily::Monospace.as_stack()),
+        Some(crate::font_stack::StackEntry::Monospace)
+    );
+    #[cfg(feature = "remote-serde")]
+    assert_eq!(serde_json::to_string(&FontFamily::Monospace).unwrap(), "\"monospace\"");
+}

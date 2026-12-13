@@ -1876,8 +1876,8 @@ impl WindowsBackend {
             // May be a CSS fallback STACK — resolve to a family GDI+
             // can actually draw, or text paints as invisible (see
             // `resolve_family_stack`).
-            Some(runtime_shared::FontFamily::System(name)) => {
-                font::resolve_family_stack(name, &self.default_font_key.family)
+            Some(f @ (runtime_shared::FontFamily::System(_) | runtime_shared::FontFamily::Monospace)) => {
+                font::resolve_family_stack(f.as_stack(), &self.default_font_key.family)
             }
             // Registered typefaces are process-private (AddFontMemResourceEx)
             // and invisible to GDI+'s system collection — do NOT probe

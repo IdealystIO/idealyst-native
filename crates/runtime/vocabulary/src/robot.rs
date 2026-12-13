@@ -1674,6 +1674,7 @@ pub fn resolved_from_rules(r: &runtime_shared::StyleRules) -> ResolvedStyle {
         font_family: r.font_family.as_ref().map(|f| match f {
             runtime_shared::FontFamily::System(name) => name.clone(),
             runtime_shared::FontFamily::Typeface(t) => t.family_name.to_string(),
+            runtime_shared::FontFamily::Monospace => "monospace".to_string(),
         }),
         underline: r.underline,
         line_through: r.strikethrough,

@@ -379,3 +379,70 @@ pub fn css_weight_from_trait(weight: f64) -> f32 {
         .min_by(|a, b| (a.0 - weight).abs().total_cmp(&(b.0 - weight).abs()))
         .map_or(400.0, |(_, css)| *css)
 }
+
+// ---------------------------------------------------------------------------
+// Font stacks
+// ---------------------------------------------------------------------------
+
+/// The `UIFont` / `NSFont` for a CSS-style font stack: the first entry
+/// the toolkit resolves, walked with the shared parser
+/// ([`runtime_shared::font_stack`]). `None` when no entry resolves; the
+/// caller falls to its weighted system font.
+///
+/// UIKit and AppKit share every selector used here, so one walk serves
+/// both: `font_class` is `UIFont` or `NSFont`, and `weight` is the
+/// toolkit's `-1.0..1.0` weight axis (both bridge to `CGFloat`).
+///
+/// Not `fontWithName:` on the whole stack: no face is called
+/// `"ui-monospace, Menlo, monospace"`, so a plain `text` with a stack
+/// fell to the proportional system font while a styled run with the
+/// same stack drew in SF Mono.
+pub fn resolve_font_stack(
+    stack: &str,
+    font_class: &objc2::runtime::AnyClass,
+    weight: f64,
+    size: f64,
+) -> Option<Retained<NSObject>> {
+    use runtime_shared::font_stack::{parse, StackEntry};
+    for entry in parse(stack) {
+        let font = match entry {
+            StackEntry::Monospace => {
+                monospaced_system_font(font_class, weight, size)
+                    .or_else(|| font_with_name(font_class, "Menlo", size))
+            }
+            StackEntry::SansSerif => Some(system_font(font_class, weight, size)),
+            StackEntry::Serif => font_with_name(font_class, "Times New Roman", size),
+            StackEntry::Named(name) => font_with_name(font_class, name, size),
+        };
+        if font.is_some() {
+            return font;
+        }
+    }
+    None
+}
+
+/// `+[UIFont|NSFont fontWithName:size:]`; `None` when the toolkit
+/// doesn't know the name.
+pub fn font_with_name(
+    font_class: &objc2::runtime::AnyClass,
+    name: &str,
+    size: f64,
+) -> Option<Retained<NSObject>> {
+    let ns_name = NSString::from_str(name);
+    unsafe { msg_send_id![font_class, fontWithName: &*ns_name, size: size] }
+}
+
+/// `+[UIFont|NSFont systemFontOfSize:weight:]`.
+pub fn system_font(font_class: &objc2::runtime::AnyClass, weight: f64, size: f64) -> Retained<NSObject> {
+    unsafe { msg_send_id![font_class, systemFontOfSize: size, weight: weight] }
+}
+
+/// `+[UIFont|NSFont monospacedSystemFontOfSize:weight:]` (iOS 13,
+/// macOS 10.15): SF Mono.
+pub fn monospaced_system_font(
+    font_class: &objc2::runtime::AnyClass,
+    weight: f64,
+    size: f64,
+) -> Option<Retained<NSObject>> {
+    unsafe { msg_send_id![font_class, monospacedSystemFontOfSize: size, weight: weight] }
+}

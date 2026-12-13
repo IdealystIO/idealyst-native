@@ -616,6 +616,8 @@ fn text_measure_inputs(rules: &StyleRules) -> String {
     let family = match rules.font_family.as_ref() {
         Some(runtime_shared::FontFamily::Typeface(t)) => format!("t{}", t.id.0),
         Some(runtime_shared::FontFamily::System(name)) => format!("s{name}"),
+        // Resolves exactly as the `monospace` stack.
+        Some(runtime_shared::FontFamily::Monospace) => "smonospace".to_string(),
         None => String::new(),
     };
     format!(

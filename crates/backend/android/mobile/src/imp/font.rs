@@ -382,7 +382,8 @@ fn synthesis_style(
 ///
 /// Order of precedence:
 /// 1. `FontFamily::Typeface` resolved from the registry → exact face.
-/// 2. `FontFamily::System(name)` → `Typeface.create(name, style)`.
+/// 2. `FontFamily::System(stack)` / `Monospace` → the stack walked to one
+///    Android family name → `Typeface.create(name, style)`.
 /// 3. Just `font_weight`/`font_style` → `Typeface.defaultFromStyle(...)`.
 ///
 /// ## Synthesis flag math for path 1
@@ -428,13 +429,15 @@ pub(crate) fn apply_resolved_font_to_textview(
 
     let combined_style = typeface_style(weight, style);
 
-    // 2. `FontFamily::System(name)` — hand the name to
-    //    `Typeface.create(String, int)`. Build + call in the same
-    //    scope so the local-ref JObject's lifetime stays inside the
-    //    JNIEnv frame.
-    if let Some(FontFamily::System(name)) = family {
-        if create_and_set_named_typeface(env, text_view, name, combined_style) {
-            return true;
+    // 2. A `System` stack or `Monospace`: walk the stack to the one
+    //    family name `Typeface.create(String, int)` takes. Build + call
+    //    in the same scope so the local-ref JObject's lifetime stays
+    //    inside the JNIEnv frame.
+    if let Some(f @ (FontFamily::System(_) | FontFamily::Monospace)) = family {
+        if let Some(name) = resolve_family_name(env, f.as_stack()) {
+            if create_and_set_named_typeface(env, text_view, name, combined_style) {
+                return true;
+            }
         }
     }
 
@@ -448,6 +451,47 @@ pub(crate) fn apply_resolved_font_to_textview(
     }
 
     false
+}
+
+/// The Android family name for a CSS-style stack
+/// ([`crate::font_family_policy::android_family`]), probing each named
+/// entry with [`family_is_known`].
+pub(crate) fn resolve_family_name<'a>(env: &mut JNIEnv, stack: &'a str) -> Option<&'a str> {
+    crate::font_family_policy::android_family(stack, |name| family_is_known(env, name))
+}
+
+/// Whether Android has a family called `name`. `Typeface.create` answers
+/// an unknown name with the default face itself, so a result equal to
+/// `Typeface.DEFAULT` means "not known". (A name that is an alias of the
+/// default sans face reads as unknown too; the walk then moves on to the
+/// stack's next entry, and the default face is what it would have got.)
+fn family_is_known(env: &mut JNIEnv, name: &str) -> bool {
+    let probe = |env: &mut JNIEnv| -> jni::errors::Result<bool> {
+        let cls = env.find_class("android/graphics/Typeface")?;
+        let jname = env.new_string(name)?;
+        let tf = env
+            .call_static_method(
+                &cls,
+                "create",
+                "(Ljava/lang/String;I)Landroid/graphics/Typeface;",
+                &[JValue::Object(&jname.into()), JValue::Int(0)],
+            )?
+            .l()?;
+        if tf.is_null() {
+            return Ok(false);
+        }
+        let default =
+            env.get_static_field(&cls, "DEFAULT", "Landroid/graphics/Typeface;")?.l()?;
+        let same = env
+            .call_method(&tf, "equals", "(Ljava/lang/Object;)Z", &[JValue::Object(&default)])?
+            .z()?;
+        Ok(!same)
+    };
+    let known = probe(env);
+    if env.exception_check().unwrap_or(false) {
+        let _ = env.exception_clear();
+    }
+    known.unwrap_or(false)
 }
 
 /// `Typeface.create(name, style)` then `TextView.setTypeface(tf, style)`

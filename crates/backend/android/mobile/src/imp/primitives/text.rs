@@ -160,21 +160,15 @@ pub(crate) fn set_styled(view: &GlobalRef, runs: &[runtime_shared::TextRun]) {
                         set_span(env, &sp, span, start, end);
                     }
                 }
-                // Font family: generic-role mapping only. A CSS-ish stack
-                // containing a monospace/serif generic maps to Android's
-                // built-in family alias via `TypefaceSpan(String)`; named
-                // faces (SF Mono, Menlo) don't exist on Android and a
-                // registered custom `Typeface` span needs API 28 —
-                // documented gap, the generic covers the inline-code case.
-                if let Some(runtime_shared::FontFamily::System(stack)) = &style.font_family {
-                    let lower = stack.to_ascii_lowercase();
-                    let family = if lower.contains("monospace") {
-                        Some("monospace")
-                    } else if lower.contains("serif") && !lower.contains("sans-serif") {
-                        Some("serif")
-                    } else {
-                        None
-                    };
+                // Font family: the stack walked to one Android family
+                // name (the same walk the plain-text path takes), set as a
+                // `TypefaceSpan(String)`. A registered custom `Typeface`
+                // span needs API 28, so a `Typeface` family is skipped
+                // here; the generic covers the inline-code case.
+                if let Some(ff @ (runtime_shared::FontFamily::System(_)
+                | runtime_shared::FontFamily::Monospace)) = &style.font_family
+                {
+                    let family = crate::imp::font::resolve_family_name(env, ff.as_stack());
                     if let Some(family) = family {
                         let jfam = env.new_string(family).unwrap();
                         let cls = env.find_class("android/text/style/TypefaceSpan").unwrap();
