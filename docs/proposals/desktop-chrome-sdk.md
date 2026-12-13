@@ -18,7 +18,11 @@
 > run on Windows (see the item's comments for the three choices made).
 > Phase 5: `app-icon` progress and attention on macOS and Windows, and the
 > Linux LauncherEntry count and progress; `app_icon::Capability` is now
-> non-exhaustive (a major bump).
+> non-exhaustive (a major bump). Phase 6: `window::set_backdrop` on macOS
+> (AppKit and GPU hosts; the GPU host gained a see-through surface through
+> `runtime_shared::host::set_window_transparent`); Windows Mica/Acrylic wait
+> for a run on Windows, since the Win32 host paints its client area opaque.
+> Phase 7 (tray) is not built: only when asked for.
 
 Nicho, 2026-12-10: "I want desktop controls for things like menu bars, app
 icon updates, window frame styles, badges and such, and other things that

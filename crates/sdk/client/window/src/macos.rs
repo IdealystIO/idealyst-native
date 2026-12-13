@@ -11,7 +11,9 @@ use objc2_foundation::{NSSize, NSString};
 use runtime_shared::host::{main_window, NativeWindow};
 
 use crate::policy::Limits;
-use crate::{Capability, Frame, Insets, Size};
+use std::cell::Cell;
+
+use crate::{Backdrop, Capability, Frame, Insets, Size};
 
 // `NSWindow` is an AppKit class.
 #[link(name = "AppKit", kind = "framework")]
@@ -246,6 +248,76 @@ pub(crate) fn begin_drag(_x: f32, _y: f32) -> bool {
     true
 }
 
+/// `NSVisualEffectMaterialWindowBackground` / `NSVisualEffectMaterialHUDWindow`.
+const MATERIAL_WINDOW_BACKGROUND: isize = 12;
+const MATERIAL_HUD_WINDOW: isize = 13;
+/// `NSVisualEffectBlendingModeBehindWindow`, `NSVisualEffectStateActive`.
+const BLEND_BEHIND_WINDOW: isize = 0;
+const STATE_ACTIVE: isize = 1;
+/// `NSViewWidthSizable | NSViewHeightSizable`.
+const RESIZE_WITH_SUPERVIEW: usize = 2 | 16;
+/// `NSWindowBelow`.
+const BELOW: isize = -1;
+
+runtime_tls::thread_local! {
+    /// While a backdrop shows: the effect view (retained) and the window's
+    /// own background colour (retained), to put back.
+    static BACKDROP: Cell<Option<(*mut AnyObject, *mut AnyObject)>> = const { Cell::new(None) };
+}
+
+/// An `NSVisualEffectView` blending what is behind the window, placed under
+/// the content view (in the window's frame view), so it shows wherever the
+/// content is transparent. The window turns non-opaque with a clear
+/// background, and the GPU host draws its surface see-through
+/// (`runtime_shared::host::set_window_transparent`); the AppKit host's
+/// views are already transparent where the app draws nothing.
+pub(crate) fn set_backdrop(backdrop: Backdrop) {
+    let Some(w) = window("set_backdrop") else { return };
+    unsafe {
+        let material = match backdrop {
+            Backdrop::None => {
+                if let Some((effect, background)) = BACKDROP.with(Cell::take) {
+                    let _: () = msg_send![effect, removeFromSuperview];
+                    let _: () = msg_send![effect, release];
+                    let _: () = msg_send![w, setBackgroundColor: background];
+                    let _: () = msg_send![background, release];
+                    let _: () = msg_send![w, setOpaque: Bool::YES];
+                }
+                runtime_shared::host::set_window_transparent(false);
+                return;
+            }
+            Backdrop::Material => MATERIAL_WINDOW_BACKGROUND,
+            Backdrop::Blur => MATERIAL_HUD_WINDOW,
+        };
+        let effect = match BACKDROP.with(Cell::get) {
+            Some((effect, _)) => effect,
+            None => {
+                let content: *mut AnyObject = msg_send![w, contentView];
+                let frame_view: *mut AnyObject = if content.is_null() { content } else { msg_send![content, superview] };
+                if frame_view.is_null() {
+                    return;
+                }
+                let frame: objc2_foundation::NSRect = msg_send![content, frame];
+                let effect: *mut AnyObject = msg_send![class!(NSVisualEffectView), alloc];
+                let effect: *mut AnyObject = msg_send![effect, initWithFrame: frame];
+                let _: () = msg_send![effect, setAutoresizingMask: RESIZE_WITH_SUPERVIEW];
+                let _: () = msg_send![effect, setBlendingMode: BLEND_BEHIND_WINDOW];
+                let _: () = msg_send![effect, setState: STATE_ACTIVE];
+                let _: () = msg_send![frame_view, addSubview: effect, positioned: BELOW, relativeTo: content];
+                let background: *mut AnyObject = msg_send![w, backgroundColor];
+                let _: *mut AnyObject = msg_send![background, retain];
+                let clear: *mut AnyObject = msg_send![class!(NSColor), clearColor];
+                let _: () = msg_send![w, setBackgroundColor: clear];
+                let _: () = msg_send![w, setOpaque: Bool::NO];
+                BACKDROP.with(|b| b.set(Some((effect, background))));
+                effect
+            }
+        };
+        let _: () = msg_send![effect, setMaterial: material];
+    }
+    runtime_shared::host::set_window_transparent(true);
+}
+
 pub(crate) fn supports(capability: Capability) -> bool {
     let Some(w) = window("is_supported") else { return false };
     match capability {
@@ -256,7 +328,8 @@ pub(crate) fn supports(capability: Capability) -> bool {
         | Capability::AlwaysOnTop
         | Capability::MinimizeMaximize
         | Capability::Frame(_)
-        | Capability::DragRegion => true,
+        | Capability::DragRegion
+        | Capability::Backdrop(_) => true,
         // Answered by the crate from the full-screen seam.
         Capability::Fullscreen => false,
     }

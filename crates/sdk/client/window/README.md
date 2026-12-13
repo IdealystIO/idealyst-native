@@ -76,6 +76,20 @@ fn Header() -> Element {
 On Linux, a header bar the `toolbar` SDK put up is left alone by the hidden
 title bar.
 
+## Backdrop
+
+```rust
+window::set_backdrop(window::Backdrop::Material);   // or Blur, or None
+```
+
+The material shows wherever the app's content is transparent, so give the
+app (or the parts that should show it) a transparent background. On macOS it
+is an `NSVisualEffectView` under the content (the window-background material
+for `Material`, the HUD material for `Blur`), on the AppKit host and the GPU
+host (which then draws its surface see-through). Windows (Mica, Acrylic) and
+GTK answer unsupported: the Win32 host paints its client area opaque, and the
+change that lets DWM's backdrop through has not been run on Windows.
+
 ## Where it works
 
 | | macOS (AppKit and GPU) | Windows (Win32 and GPU) | Linux (GTK) | web |

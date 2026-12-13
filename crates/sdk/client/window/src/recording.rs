@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use crate::policy::Limits;
-use crate::{Capability, Frame, Insets};
+use crate::{Backdrop, Capability, Frame, Insets};
 
 /// One call the platform got.
 #[derive(Clone, Debug, PartialEq)]
@@ -22,6 +22,7 @@ pub(crate) enum Told {
     Restore,
     Frame(Frame),
     Drag(f32, f32),
+    Backdrop(Backdrop),
 }
 
 runtime_tls::thread_local! {
@@ -83,6 +84,10 @@ pub(crate) fn set_frame(frame: Frame) -> Insets {
 pub(crate) fn begin_drag(x: f32, y: f32) -> bool {
     tell(Told::Drag(x, y));
     true
+}
+
+pub(crate) fn set_backdrop(backdrop: Backdrop) {
+    tell(Told::Backdrop(backdrop));
 }
 
 pub(crate) fn supports(_capability: Capability) -> bool {

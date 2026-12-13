@@ -1947,6 +1947,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`window::set_backdrop`: a material behind the app's transparent content** (`window` minor;
+  #2813, phase 6). `Backdrop::Material` (the window-background material), `Backdrop::Blur` (the HUD
+  material) or `Backdrop::None`: on macOS an `NSVisualEffectView` under the content view with a
+  clear, non-opaque window, on the AppKit host and the GPU host (whose surface turns see-through,
+  above). It shows wherever the app's background is transparent. Windows (Mica, Acrylic) and GTK
+  answer unsupported for now: the Win32 host paints its client area opaque. Checks:
+  `cargo test -p window`, `macos_window` (the effect view, its material and the window's opacity
+  read back).
+
 - **A see-through window on the GPU host** (`runtime-shared` minor, `render-wgpu` minor,
   `host-winit` minor; #2813, phase 6). `runtime_shared::host::set_window_transparent(bool)` asks the
   host to draw the main window's surface see-through where the app draws nothing (what a backdrop

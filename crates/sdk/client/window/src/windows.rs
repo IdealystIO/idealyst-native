@@ -18,7 +18,11 @@
 //! No represented file or edited dot: Windows has neither. No hidden title
 //! bar yet: it needs DWM's custom frame (`WM_NCCALCSIZE`,
 //! `DwmExtendFrameIntoClientArea`, `DwmDefWindowProc` hit tests), which has
-//! not been run on Windows; `is_supported` answers `false` for it.
+//! not been run on Windows; `is_supported` answers `false` for it. No
+//! backdrop yet either: Mica and Acrylic (`DWMWA_SYSTEMBACKDROP_TYPE`) show
+//! only where the client area lets DWM's backdrop through, and the Win32
+//! host blits its scene opaque over the whole client area; the host change
+//! that composites it has not been run on Windows.
 
 use std::cell::Cell;
 use std::ffi::c_void;
@@ -38,7 +42,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::policy::Limits;
-use crate::{Capability, Frame, Insets, Size};
+use crate::{Backdrop, Capability, Frame, Insets, Size};
 
 type WndProc = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT;
 
@@ -242,6 +246,9 @@ pub(crate) fn begin_drag(_x: f32, _y: f32) -> bool {
     true
 }
 
+/// Not yet (see the module docs).
+pub(crate) fn set_backdrop(_backdrop: Backdrop) {}
+
 pub(crate) fn supports(capability: Capability) -> bool {
     if window().is_none() {
         return false;
@@ -255,7 +262,10 @@ pub(crate) fn supports(capability: Capability) -> bool {
         | Capability::MinimizeMaximize
         | Capability::Frame(Frame::Standard | Frame::Frameless)
         | Capability::DragRegion => true,
-        Capability::RepresentedFile | Capability::Edited | Capability::Frame(Frame::HiddenTitleBar) => false,
+        Capability::RepresentedFile
+        | Capability::Edited
+        | Capability::Frame(Frame::HiddenTitleBar)
+        | Capability::Backdrop(_) => false,
         // Answered by the crate from the full-screen seam.
         Capability::Fullscreen => false,
     }

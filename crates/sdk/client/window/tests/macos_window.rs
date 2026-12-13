@@ -130,6 +130,36 @@ fn main() {
         assert!(mask & (1 << 15) == 0 && visibility == 0 && !button_hidden(0));
         assert_eq!(insets(), Insets::default());
 
+        // Backdrop: an effect view under the content view, a clear
+        // non-opaque window and a see-through GPU surface; none takes it all
+        // back.
+        use window::Backdrop;
+        assert!(is_supported(Capability::Backdrop(Backdrop::Material)));
+        // AppKit keeps effect views of its own there (the title bar's):
+        // only the backdrop materials are ours.
+        let effect = || -> Option<isize> {
+            let content: *mut AnyObject = msg_send![&*w, contentView];
+            let frame_view: *mut AnyObject = msg_send![content, superview];
+            let subviews: *mut AnyObject = msg_send![frame_view, subviews];
+            let n: usize = msg_send![subviews, count];
+            (0..n).find_map(|i| {
+                let v: *mut AnyObject = msg_send![subviews, objectAtIndex: i];
+                let is_effect: bool = msg_send![v, isKindOfClass: class!(NSVisualEffectView)];
+                let material: isize = if is_effect { msg_send![v, material] } else { -1 };
+                (material == 12 || material == 13).then_some(material)
+            })
+        };
+        window::set_backdrop(Backdrop::Material);
+        assert_eq!(effect(), Some(12), "the window-background material");
+        let opaque: bool = msg_send![&*w, isOpaque];
+        assert!(!opaque && runtime_shared::host::window_transparent());
+        window::set_backdrop(Backdrop::Blur);
+        assert_eq!(effect(), Some(13), "the HUD material, the same view");
+        window::set_backdrop(Backdrop::None);
+        assert_eq!(effect(), None);
+        let opaque: bool = msg_send![&*w, isOpaque];
+        assert!(opaque && !runtime_shared::host::window_transparent());
+
         install_main_window(None);
         assert!(!is_supported(Capability::Title), "the window is gone");
         drop(w);

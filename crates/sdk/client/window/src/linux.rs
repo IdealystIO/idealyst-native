@@ -16,7 +16,7 @@ use gtk4::prelude::*;
 use runtime_shared::host::{main_window, NativeWindow};
 
 use crate::policy::Limits;
-use crate::{Capability, Frame, Insets, Size};
+use crate::{Backdrop, Capability, Frame, Insets, Size};
 
 fn window() -> Option<gtk4::Window> {
     let Some(NativeWindow::Gtk(raw)) = main_window() else { return None };
@@ -118,6 +118,9 @@ pub(crate) fn begin_drag(x: f32, y: f32) -> bool {
     true
 }
 
+/// No backdrop here.
+pub(crate) fn set_backdrop(_backdrop: Backdrop) {}
+
 pub(crate) fn supports(capability: Capability) -> bool {
     if window().is_none() {
         return false;
@@ -129,7 +132,11 @@ pub(crate) fn supports(capability: Capability) -> bool {
         | Capability::MinimizeMaximize
         | Capability::Frame(_)
         | Capability::DragRegion => true,
-        Capability::RepresentedFile | Capability::Edited | Capability::MaxSize | Capability::AlwaysOnTop => false,
+        Capability::RepresentedFile
+        | Capability::Edited
+        | Capability::MaxSize
+        | Capability::AlwaysOnTop
+        | Capability::Backdrop(_) => false,
         // Answered by the crate from the full-screen seam.
         Capability::Fullscreen => false,
     }

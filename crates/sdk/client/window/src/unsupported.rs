@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use crate::policy::Limits;
-use crate::{Capability, Frame, Insets};
+use crate::{Backdrop, Capability, Frame, Insets};
 
 pub(crate) fn set_title(_title: &str) {}
 pub(crate) fn set_edited(_edited: bool) {}
@@ -22,6 +22,9 @@ pub(crate) fn set_frame(_frame: Frame) -> Insets {
 pub(crate) fn begin_drag(_x: f32, _y: f32) -> bool {
     false
 }
+
+/// No backdrop here.
+pub(crate) fn set_backdrop(_backdrop: Backdrop) {}
 
 pub(crate) fn supports(_capability: Capability) -> bool {
     false

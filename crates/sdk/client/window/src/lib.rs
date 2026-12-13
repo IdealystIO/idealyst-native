@@ -63,6 +63,13 @@
 //! | Drag region | ✅ | ✅ | ✅ |
 //! | System-button insets | ✅ | zero | zero |
 //!
+//! ## Backdrop
+//!
+//! [`set_backdrop`] shows a material or a blur behind the app where its
+//! content is transparent: `NSVisualEffectView` behind the content on macOS
+//! (the AppKit host), Mica and Acrylic on Windows 11 22H2 and later. GTK has
+//! none.
+//!
 //! Call on the UI thread. Design: `docs/proposals/desktop-chrome-sdk.md`.
 
 #![deny(missing_docs)]
@@ -144,6 +151,23 @@ pub enum Capability {
     Frame(Frame),
     /// [`DragRegion`] moves the window.
     DragRegion,
+    /// [`set_backdrop`] with this backdrop.
+    Backdrop(Backdrop),
+}
+
+/// What the window shows behind the app's content, where the content is
+/// transparent.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Backdrop {
+    /// The window's own background. The default.
+    #[default]
+    None,
+    /// A material tinted by the desktop behind the window (macOS window
+    /// background material, Windows 11 Mica).
+    Material,
+    /// A see-through blur of what is behind the window (macOS HUD material,
+    /// Windows 11 Acrylic).
+    Blur,
 }
 
 /// The window's frame: what of the system's title bar and buttons it shows.
@@ -193,6 +217,7 @@ pub use runtime_shared::host::set_fullscreen;
 
 struct State {
     frame: Frame,
+    backdrop: Backdrop,
     title: Stack<String>,
     edited: Stack<bool>,
     represented: Option<PathBuf>,
@@ -203,6 +228,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             frame: Frame::Standard,
+            backdrop: Backdrop::None,
             title: Stack::new(),
             edited: Stack::with_base(false),
             represented: None,
@@ -400,6 +426,22 @@ pub fn set_frame(frame: Frame) {
     INSETS.with(|i| i.set(insets));
     if let Some(ctx) = insets_ctx_if_any() {
         ctx.set(insets);
+    }
+}
+
+/// Show `backdrop` behind the app's content. It shows only where the content
+/// is transparent: give the app a transparent background where the material
+/// should show (`set_app_background`, or the root's own style). On a platform
+/// without that backdrop this does nothing (see [`Capability::Backdrop`]).
+pub fn set_backdrop(backdrop: Backdrop) {
+    let changed = STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        let changed = s.backdrop != backdrop;
+        s.backdrop = backdrop;
+        changed
+    });
+    if changed && !renders_on_a_server() {
+        backend::set_backdrop(backdrop);
     }
 }
 
@@ -684,6 +726,15 @@ mod tests {
         let control = *h.shared.press_by_node.borrow().keys().next().expect("the control");
         h.touch(control, TouchPhase::Began, TouchPoint::new(90.0, 10.0), 200);
         assert_eq!(backend::told().len(), 2, "the control's press is its own");
+    }
+
+    #[test]
+    fn set_backdrop_tells_the_platform_once_per_change() {
+        reset();
+        set_backdrop(Backdrop::Material);
+        set_backdrop(Backdrop::Material);
+        set_backdrop(Backdrop::None);
+        assert_eq!(backend::told(), vec![Told::Backdrop(Backdrop::Material), Told::Backdrop(Backdrop::None)]);
     }
 
     #[test]

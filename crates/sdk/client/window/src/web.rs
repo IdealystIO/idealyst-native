@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use crate::policy::Limits;
-use crate::{Capability, Frame, Insets};
+use crate::{Backdrop, Capability, Frame, Insets};
 
 web_glue::import! {
     // 1 when there is a document to title.
@@ -40,6 +40,9 @@ pub(crate) fn set_frame(_frame: Frame) -> Insets {
 pub(crate) fn begin_drag(_x: f32, _y: f32) -> bool {
     false
 }
+
+/// No backdrop here.
+pub(crate) fn set_backdrop(_backdrop: Backdrop) {}
 
 pub(crate) fn supports(capability: Capability) -> bool {
     capability == Capability::Title && unsafe { js_has_document() == 1 }
