@@ -1853,6 +1853,11 @@ mod native {
         fn unstyled_input_font_size(&self) -> f32 {
             crate::text_scale_policy::UNSTYLED_INPUT_DP
         }
+
+        /// A `Button`'s label size when its style sets none, in dp.
+        fn unstyled_button_font_size(&self) -> f32 {
+            crate::text_scale_policy::UNSTYLED_BUTTON_DP
+        }
     }
 
     impl caps::AssetOps for AndroidBackend {

@@ -12,6 +12,9 @@ use jni::sys::jlong;
 use std::any::Any;
 use std::rc::Rc;
 
+/// `TypedValue.COMPLEX_UNIT_DIP`.
+const COMPLEX_UNIT_DIP: i32 = 1;
+
 pub(crate) fn create(b: &AndroidBackend, label: &str, on_click: Rc<dyn Fn()>) -> GlobalRef {
     with_env(|env| {
         let class = env.find_class("android/widget/Button").unwrap();
@@ -23,6 +26,19 @@ pub(crate) fn create(b: &AndroidBackend, label: &str, on_click: Rc<dyn Fn()>) ->
             )
             .unwrap();
         set_text(env, &local, label);
+        // The theme's button size in dp, not sp: the framework scales text
+        // for the OS text size itself, under the app's clamp
+        // (`StyleOps::unstyled_button_font_size`); Android scaling an sp size
+        // would scale it a second time.
+        let _ = env.call_method(
+            &local,
+            "setTextSize",
+            "(IF)V",
+            &[
+                JValue::Int(COMPLEX_UNIT_DIP),
+                JValue::Float(crate::text_scale_policy::UNSTYLED_BUTTON_DP),
+            ],
+        );
 
         // Box the callback, then leak it to get a stable pointer the
         // JVM can hold. The Kotlin listener stores this as a `Long`

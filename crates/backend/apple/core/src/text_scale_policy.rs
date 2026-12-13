@@ -17,6 +17,10 @@
 /// `StyleOps::unstyled_font_size`).
 pub const UNSTYLED_LABEL_SIZE: f32 = 17.0;
 
+/// A `UIButtonTypeSystem` title's default point size: what a `button`
+/// whose style sets no size draws at.
+pub const UNSTYLED_BUTTON_TITLE_SIZE: f32 = 15.0;
+
 /// An Apple text style, by its default size at the Large content size
 /// category (Apple's Human Interface Guidelines, "Typography").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

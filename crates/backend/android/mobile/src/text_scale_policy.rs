@@ -24,6 +24,11 @@ pub(crate) const UNSTYLED_TEXT_DP: f32 = 14.0;
 /// an `EditText`'s default 18sp, held in dp.
 pub(crate) const UNSTYLED_INPUT_DP: f32 = 18.0;
 
+/// [`UNSTYLED_TEXT_DP`] for a `button`'s label
+/// (`StyleOps::unstyled_button_font_size`): a Material `Button`'s 14sp,
+/// set in dp at creation (`primitives::button::create`).
+pub(crate) const UNSTYLED_BUTTON_DP: f32 = 14.0;
+
 /// How a font scale turns sp into dp.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum ScaleCurve {

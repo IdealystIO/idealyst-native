@@ -111,6 +111,14 @@ releases.
   `TextScaling::follow().max(1.5)`, or `font_scale: FontScale::Max(m)` on one text's style. See
   [docs/accessibility.md](docs/accessibility.md#text-size).
 
+- **Buttons follow the OS text size, and a label's first style re-measures it** (`runtime-layout`
+  patch, `runtime-vocabulary` minor, `backend-ios-mobile` minor, `backend-android-mobile` minor;
+  #2835). A `button` with no style, or a style without a size, kept its label size; it now scales
+  from the new `StyleOps::unstyled_button_font_size` (UIKit's 15pt title on iOS; Android's `Button`
+  is now 14dp, not 14sp). And a node measured with no style that got its first style later (an
+  unstyled label when the text size first changed) kept its old measured height, so its bigger
+  text was clipped: `LayoutTree` now compares a node's first style with no style, not with nothing.
+
 - **Text fields follow the OS text size too** (`runtime-vocabulary` minor, `backend-ios-mobile`
   minor, `backend-android-mobile` minor; #2835). A `text_input` or `text_area` with no style, or a
   style without a size, stayed at its designed size while the labels around it scaled. Fields now
@@ -5662,14 +5670,6 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   nested expressions stay rust-analyzer's.
 
 ### Fixed
-
-- **A transform tweens over `transform_transition` on the GPU engine** (`render-wgpu` minor,
-  `idea-ui` patch; #3027). The engine drew a static `transform` but never read
-  `transform_transition`, so a changed transform jumped where web, iOS, Android and macOS tween it:
-  an Icon's `rotate`, or a style turning a chevron. Translate (px and percent), scale and rotation
-  now tween together from where the transform stands on screen, so a change mid-tween reverses
-  smoothly. Without a transition the transform still jumps. New: `AnimProperty::Transform`.
-  Linux and Windows still jump.
 
 - **SDKs work in an Android app on the GPU host** (`host-android-gpu` patch, `backend-android-mobile`
   minor; #3015). Under `--android --gpu` nothing published the activity to `ndk_context`. Only the

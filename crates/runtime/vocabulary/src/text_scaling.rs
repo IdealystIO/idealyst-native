@@ -59,6 +59,8 @@ pub(crate) enum TextKind {
     Label,
     /// A `text_input` / `text_area`: `StyleOps::unstyled_input_font_size`.
     Entry,
+    /// A `button`'s label: `StyleOps::unstyled_button_font_size`.
+    Button,
 }
 
 /// Run `f` (a text or text-entry node's `attach_style`) with every
@@ -192,6 +194,7 @@ impl TextHost {
         let (node, unstyled_size) = match kind {
             Some(TextKind::Label) => (TextNode::Text, b.unstyled_font_size()),
             Some(TextKind::Entry) => (TextNode::Text, b.unstyled_input_font_size()),
+            Some(TextKind::Button) => (TextNode::Text, b.unstyled_button_font_size()),
             None => (TextNode::Any, b.unstyled_font_size()),
         };
         TextHost {

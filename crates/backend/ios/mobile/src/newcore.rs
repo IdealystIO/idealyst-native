@@ -1738,6 +1738,12 @@ mod ios_impl {
         fn unstyled_font_size(&self) -> f32 {
             backend_apple_core::text_scale_policy::UNSTYLED_LABEL_SIZE
         }
+
+        /// A `UIButtonTypeSystem` title's own size, which an unstyled
+        /// `button` keeps (`style_reset::restore_natural_font`).
+        fn unstyled_button_font_size(&self) -> f32 {
+            backend_apple_core::text_scale_policy::UNSTYLED_BUTTON_TITLE_SIZE
+        }
     }
 
     impl caps::AssetOps for IosBackend {

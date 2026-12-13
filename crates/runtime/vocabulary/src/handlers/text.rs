@@ -436,14 +436,23 @@ where
             },
         )
     };
-    let state_setter = prim
-        .style
-        .map(|style| {
-            let setter = attach_style(&backend, &node, style);
+    // A button's label is text: its style follows the OS text size even
+    // when it sets no size, and an unstyled button follows it from the
+    // backend's button size (`crate::text_scaling`).
+    let state_setter = match prim.style {
+        Some(style) => {
+            let setter = crate::text_scaling::attaching(crate::text_scaling::TextKind::Button, || {
+                attach_style(&backend, &node, style)
+            });
             #[cfg(feature = "robot")]
             crate::robot::link_interaction(&_robot);
-            setter
-        });
+            Some(setter)
+        }
+        None => {
+            crate::text_scaling::follow_unstyled(&backend, &node, crate::text_scaling::TextKind::Button);
+            None
+        }
+    };
     if let Some(fill) = prim.ref_fill {
         let handle = backend.borrow().make_button_handle(&node);
         fill(handle);

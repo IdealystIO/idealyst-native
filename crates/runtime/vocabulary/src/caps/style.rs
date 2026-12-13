@@ -132,6 +132,13 @@ pub trait StyleOps: Host {
         self.unstyled_font_size()
     }
 
+    /// [`Self::unstyled_font_size`] for a `button`'s label (UIKit's button
+    /// title is 15, its label 17). The same size unless the backend says
+    /// otherwise.
+    fn unstyled_button_font_size(&self) -> f32 {
+        self.unstyled_font_size()
+    }
+
     /// A backend that [`scales_text_itself`](Self::scales_text_itself)
     /// receives the factor its text draws at: the OS setting under the
     /// app's `set_text_scaling` clamp (`text_scale().scale(16) / 16`,
