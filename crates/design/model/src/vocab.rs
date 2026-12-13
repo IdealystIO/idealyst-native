@@ -129,6 +129,12 @@ pub struct Vocabulary {
     /// (`Color`, `Length`, `Number`, …).
     #[serde(default)]
     pub style_properties: BTreeMap<String, String>,
+    /// Each component crate's public names: defining path → the path a
+    /// caller imports (`idea_ui::components::button::Button` →
+    /// `idea_ui::Button`), by crate name. Filled by the MCP from the
+    /// crates' sources; a path missing here is imported as defined.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub exports: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 /// The vocabulary format this crate reads and the host writes.
@@ -142,6 +148,9 @@ pub struct ComponentSpec {
     pub name: String,
     /// `module_path!()` where it is declared.
     pub module_path: String,
+    /// The source file it is declared in (`file!()`).
+    #[serde(default)]
+    pub file: String,
     pub tier: Tier,
     #[serde(default)]
     pub doc: String,
@@ -239,6 +248,13 @@ impl Vocabulary {
             ));
         }
         Ok(v)
+    }
+
+    /// The path a caller imports `defining` by: its crate's public name
+    /// for it, or the defining path.
+    pub fn public_path(&self, defining: &str) -> String {
+        let krate = defining.split("::").next().unwrap_or(defining);
+        self.exports.get(krate).and_then(|e| e.get(defining)).cloned().unwrap_or_else(|| defining.to_string())
     }
 
     pub fn component(&self, path: &str) -> Option<&ComponentSpec> {

@@ -22,6 +22,7 @@ pub mod migrate;
 pub mod model;
 pub mod ops;
 pub mod scaffold;
+pub mod spell;
 pub mod value;
 pub mod vocab;
 

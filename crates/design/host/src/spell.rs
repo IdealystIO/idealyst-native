@@ -7,26 +7,8 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use design_model::{ControlValue, Vocabulary};
-use serde::{Deserialize, Serialize};
-
-/// One value to spell.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct SpellItem {
-    /// The component path (`idea_ui::Button`).
-    pub component: String,
-    pub prop: String,
-    pub value: ControlValue,
-}
-
-/// A value spelled.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Spelled {
-    /// The `ui!` prop code, `None` when the type can't spell it.
-    pub code: Option<String>,
-    /// The paths it needs in scope, each the item's defining path.
-    pub imports: Vec<String>,
-}
+pub use design_model::spell::{SpellItem, Spelled};
+use design_model::Vocabulary;
 
 /// Spell every item, in order. Runs in a render world, as previews do (a
 /// preview reads its initial values when built, which mints the signals

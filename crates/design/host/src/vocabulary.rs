@@ -40,6 +40,7 @@ pub fn build(project: &str) -> Vocabulary {
             path: format!("{krate}::{}", entry.name),
             name: entry.name.to_string(),
             module_path: entry.module_path.to_string(),
+            file: entry.file.to_string(),
             tier: if KIT_CRATES.contains(&krate) { Tier::Kit } else { Tier::Project },
             doc: entry.docs.trim().to_string(),
             fields,
@@ -77,5 +78,6 @@ pub fn build(project: &str) -> Vocabulary {
         tokens,
         icons,
         style_properties,
+        exports: BTreeMap::new(),
     }
 }
