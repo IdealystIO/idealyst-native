@@ -82,6 +82,7 @@ pub fn crate_json(plan: &ScanPlan, dir: &Path) -> Result<Value> {
         tools: parts.tools.into_iter().filter(|e| ours(e.module_path)).collect(),
         recipes: parts.recipes.into_iter().filter(|e| ours(e.module_path)).collect(),
         scopes: parts.scopes.into_iter().filter(|e| ours(e.module_path)).collect(),
+        stylesheets: parts.stylesheets.into_iter().filter(|e| ours(e.module_path)).collect(),
         ..Default::default()
     };
     let mut json = own.to_json();
@@ -269,6 +270,21 @@ pub struct CardProps {
         );
         let json = crate_json(&plan, &dir).unwrap();
         assert_eq!(json["components"][0]["name"], "Before");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A crate's own `stylesheet!` reaches its scanned document; the
+    /// per-crate filter above lists each slice it keeps, so one left out
+    /// would silently drop it.
+    #[test]
+    fn keeps_the_crates_stylesheets() {
+        let (dir, plan) = fake_crate(
+            "sheets",
+            &[("src/lib.rs", "stylesheet! { pub Card<()> { base(_t) { opacity: 0.5 } } }\n")],
+        );
+        let json = crate_json(&plan, &dir).unwrap();
+        assert_eq!(json["stylesheets"][0]["name"], "Card");
+        assert_eq!(json["stylesheets"][0]["properties"][0], "opacity");
         let _ = fs::remove_dir_all(&dir);
     }
 }

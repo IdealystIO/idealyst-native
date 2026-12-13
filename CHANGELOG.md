@@ -1973,8 +1973,8 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 ### Added
 
 - **Stylesheets in the catalog** (`mcp-catalog` minor, `runtime-macros-expand` minor,
-  `catalog-scan` minor; #2785, phase 0 item 6). Each `stylesheet!` registers a `StylesheetEntry`,
-  listed under the catalog document's new `"stylesheets"` key and read with
+  `catalog-scan` minor, `idealyst-cli` patch; #2785, phase 0 item 6). Each `stylesheet!`
+  registers a `StylesheetEntry`, listed under the catalog document's new `"stylesheets"` key and read with
   `ResolvedCatalog::stylesheets()`: its token vocabulary (the `<…>` type's last segment, the name
   its tokens are listed under; empty for `<()>`), its variant axes (`StyleAxisSpec`: values, the
   `CardSize`-style type, the default), its `override` lines, the states it styles, and every
