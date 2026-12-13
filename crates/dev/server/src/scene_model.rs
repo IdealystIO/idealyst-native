@@ -141,6 +141,12 @@ pub struct SceneModel {
     /// (`Update*PlaceholderColor`), replayed after the create like the
     /// keyboard hint.
     node_placeholder_color: HashMap<NodeId, Command>,
+    /// Per-virtualizer latest `ConfigureVirtualizerAnchor` and
+    /// `SetVirtualizerContentInset`, replayed after the create so a
+    /// late-joining client's list opens anchored and inset like the live
+    /// one.
+    node_virtualizer_anchor: HashMap<NodeId, Command>,
+    node_virtualizer_inset: HashMap<NodeId, Command>,
     /// Latest host-surface background (`SetAppBackground`), scrollbar theme
     /// (`SetScrollbarTheme`), and page metadata (`SetPageMetadata`) — each
     /// single-latest (the theme SDK re-emits on swap). Replayed in the
@@ -545,11 +551,30 @@ impl SceneModel {
                 self.nav_style_slots.entry(*navigator).or_default().body = Some(cmd.clone());
             }
 
-            Command::VirtualizerDataChanged { .. }
-            | Command::VirtualizerAttachItem { .. } => {
-                // Virtualizer items are managed live; for a fresh
-                // snapshot the client will request items as scroll
-                // produces visible indices.
+            Command::VirtualizerDataChanged { node, keys, size, .. } => {
+                // The stored create carries the data as it is NOW, so a
+                // late-joining client's list opens with the current keys
+                // and sizes.
+                if let Some(Command::CreateVirtualizer { initial_keys, initial_size, .. }) =
+                    self.node_create.get_mut(node)
+                {
+                    *initial_keys = keys.clone();
+                    *initial_size = size.clone();
+                }
+            }
+            // Rows are not snapshotted: a client's virtualizer asks for
+            // the rows it shows (`AppToDev::VirtualizerMountItem`), and
+            // handle scrolls are transient.
+            Command::VirtualizerAttachItem { .. }
+            | Command::VirtualizerScrollToIndex { .. }
+            | Command::VirtualizerScrollTo { .. }
+            | Command::VirtualizerScrollToEnd { .. }
+            | Command::VirtualizerHoldLeading { .. } => {}
+            Command::ConfigureVirtualizerAnchor { node, .. } => {
+                self.node_virtualizer_anchor.insert(*node, cmd.clone());
+            }
+            Command::SetVirtualizerContentInset { node, .. } => {
+                self.node_virtualizer_inset.insert(*node, cmd.clone());
             }
 
             Command::Finish { root } => {
@@ -662,6 +687,9 @@ impl SceneModel {
                     self.raw_css.push(css.clone());
                 }
             }
+            // `Command` is `#[non_exhaustive]`; every variant this crate
+            // knows is handled above.
+            _ => {}
         }
     }
 
@@ -703,6 +731,8 @@ impl SceneModel {
         self.node_return_key.remove(&node);
         self.node_portal_hidden.remove(&node);
         self.node_placeholder_color.remove(&node);
+        self.node_virtualizer_anchor.remove(&node);
+        self.node_virtualizer_inset.remove(&node);
         self.navigators.remove(&node);
         self.nav_style_slots.remove(&node);
         self.nav_layouts.remove(&node);
@@ -975,6 +1005,12 @@ impl SceneModel {
                 out.push(cmd.clone());
             }
             if let Some(cmd) = self.node_placeholder_color.get(id) {
+                out.push(cmd.clone());
+            }
+            if let Some(cmd) = self.node_virtualizer_anchor.get(id) {
+                out.push(cmd.clone());
+            }
+            if let Some(cmd) = self.node_virtualizer_inset.get(id) {
                 out.push(cmd.clone());
             }
         }
@@ -1705,7 +1741,54 @@ mod liveness_tests {
             initial_size: wire::WireItemSize { measured: false, sizes: Vec::new() },
             initial_keys: Vec::new(),
             a11y: Default::default(),
+            item_diff: false,
         }
+    }
+
+    /// A late-joining client's list opens with the data as it is now,
+    /// anchored and inset like the live one.
+    #[test]
+    fn a_snapshot_carries_a_virtualizers_current_data_anchor_and_inset() {
+        let mut m = SceneModel::new();
+        m.apply(&create_virtualizer(7));
+        m.apply(&Command::Finish { root: NodeId(7) });
+        m.apply(&Command::VirtualizerDataChanged {
+            node: NodeId(7),
+            keys: vec![4, 5],
+            size: wire::WireItemSize { measured: true, sizes: vec![30.0, 40.0] },
+            changed: vec![4],
+        });
+        m.apply(&Command::ConfigureVirtualizerAnchor {
+            node: NodeId(7),
+            anchor: wire::WireListAnchor::End,
+            start_reached_threshold: 50.0,
+            on_start_reached: true,
+            on_at_end: false,
+        });
+        m.apply(&Command::SetVirtualizerContentInset { node: NodeId(7), start: 0.0, end: 64.0 });
+        let snap = m.snapshot_commands();
+        let create = snap.iter().find_map(|c| match c {
+            Command::CreateVirtualizer { initial_keys, initial_size, .. } => Some((initial_keys, initial_size)),
+            _ => None,
+        });
+        let (keys, size) = create.expect("the list is in the snapshot");
+        assert_eq!(keys, &vec![4, 5]);
+        assert_eq!(size.sizes, vec![30.0, 40.0]);
+        assert!(size.measured);
+        assert!(snap.iter().any(|c| matches!(
+            c,
+            Command::ConfigureVirtualizerAnchor { node: NodeId(7), anchor: wire::WireListAnchor::End, .. }
+        )));
+        assert!(snap.iter().any(|c| matches!(
+            c,
+            Command::SetVirtualizerContentInset { node: NodeId(7), end, .. } if *end == 64.0
+        )));
+        // Released, the list takes its anchor and inset with it.
+        m.apply(&Command::ReleaseNode { node: NodeId(7) });
+        assert!(!m
+            .snapshot_commands()
+            .iter()
+            .any(|c| matches!(c, Command::ConfigureVirtualizerAnchor { .. } | Command::SetVirtualizerContentInset { .. })));
     }
 
     /// The recorder's model is its record of what the CLIENT has, so it

@@ -410,6 +410,34 @@ struct RecorderState {
     /// same op registers a replacement set (an accessibility update
     /// brings new action handlers each time).
     node_handlers: HashMap<NodeId, HashMap<HandlerSlot, Vec<HandlerId>>>,
+    /// Each live virtualizer's framework callbacks, which answer the
+    /// client's row requests (see [`VirtualizerRec`]).
+    virtualizers: HashMap<NodeId, VirtualizerRec>,
+}
+
+/// A virtualizer the client is showing. Its rows live HERE: the client's
+/// real virtualizer asks for a row (`AppToDev::VirtualizerMountItem`),
+/// the recorder mounts it through `callbacks.mount_item` (recording its
+/// subtree) and answers `Command::VirtualizerAttachItem`; releases,
+/// measured sizes, scrolls and anchor edges come back the same way.
+struct VirtualizerRec {
+    callbacks: runtime_shared::VirtualizerCallbacks<NodeId>,
+    /// The world the list was created in. `mount_item` realizes the row
+    /// and `release_item` drops its scope; both need their world ambient
+    /// (the vocabulary's virtualizer contract), and a client message
+    /// arrives with none.
+    world: Option<runtime_world::WorldRef>,
+    on_start_reached: Option<Rc<dyn Fn()>>,
+    on_at_end: Option<Rc<dyn Fn(bool)>>,
+    /// The client's last reported scroll offset and `is_at_end()`, which
+    /// the dev-side handle answers its synchronous reads from.
+    offset: (f32, f32),
+    at_end: bool,
+    /// Each live row's root, by its scope. In-process a backend destroys a
+    /// row's native nodes itself when it releases the row; here those
+    /// nodes are the client's, so the recorder releases the row's subtree
+    /// (`Command::ReleaseSubtree`) when the row or the list goes.
+    rows: HashMap<u64, NodeId>,
 }
 
 /// Which op registered a node's handlers: a later op of the same kind
@@ -479,6 +507,14 @@ impl RecorderState {
     }
 
     /// `Command::ReleaseNode`, with the node's handlers freed.
+    /// Queue the release of `root`'s subtree, its nodes taken now while
+    /// the scene model still has them assembled (sent by
+    /// [`Self::send_releases`]).
+    fn queue_release_subtree(&mut self, root: NodeId) {
+        let nodes = self.scene.subtree(root);
+        self.pending_releases.push((root, nodes));
+    }
+
     fn emit_release_node(&mut self, node: NodeId) {
         self.release_handlers_of(node);
         self.emit(Command::ReleaseNode { node });
@@ -550,6 +586,7 @@ impl WireRecordingBackend {
             pending_releases: Vec::new(),
             node_handlers: HashMap::new(),
             navigators: HashMap::new(),
+            virtualizers: HashMap::new(),
             scope_to_navigator: HashMap::new(),
             nav_state_mirror: nav_state_mirror.clone(),
             scene: SceneModel::new(),
@@ -709,6 +746,12 @@ impl WireRecordingBackend {
         state.state_handlers.clear();
         state.navigators.clear();
         state.scope_to_navigator.clear();
+        // Dropped outside the borrow: a row scope's cleanup records
+        // through this recorder.
+        let virtualizers = std::mem::take(&mut state.virtualizers);
+        drop(state);
+        drop(virtualizers);
+        let mut state = self.inner.borrow_mut();
         // Drop old closures (frees their captured Rcs — old
         // NavigatorControl, signal handles, etc. — before the
         // next render starts) but keep `next` + `identity_to_id`
@@ -2480,14 +2523,20 @@ impl WireRecordingBackend {
     /// `ReleaseSubtree` naming them goes out with the next log read
     /// (see `RecorderState::send_releases`).
     pub fn release_subtree(&mut self, root: &NodeId) {
-        let mut state = self.inner.borrow_mut();
-        let nodes = state.scene.subtree(*root);
-        state.pending_releases.push((*root, nodes));
+        self.inner.borrow_mut().queue_release_subtree(*root);
     }
 
     pub fn release_virtualizer(&mut self, node: &NodeId) {
         let mut state = self.inner.borrow_mut();
+        let rec = state.virtualizers.remove(node);
+        for &row in rec.iter().flat_map(|r| r.rows.values()) {
+            state.queue_release_subtree(row);
+        }
         state.emit_release_node(*node);
+        // Dropped outside the borrow: dropping the callbacks may drop row
+        // scopes, whose cleanups record through this recorder.
+        drop(state);
+        drop(rec);
     }
 
     pub fn release_graphics(&mut self, node: &NodeId) {
@@ -2523,15 +2572,10 @@ impl WireRecordingBackend {
         layout: runtime_shared::VirtualLayout,
         a11y: &runtime_shared::accessibility::AccessibilityProps,
     ) -> NodeId {
-        // Eagerly snapshot the current data set: count + keys +
-        // initial sizes. The wire ships these so the app's
-        // virtualizer can stand up its scroll math and visible-window
-        // tracking. Items themselves mount lazily via
-        // `VirtualizerMountItem` reverse-channel events.
-        let count = (callbacks.item_count)();
-        let keys: Vec<u64> = (0..count).map(|i| (callbacks.item_key)(i)).collect();
-        let sizes: Vec<f32> = (0..count).map(|i| (callbacks.item_size)(i)).collect();
-        let measured = callbacks.measure_sizes;
+        // The data as it is now; the client's virtualizer reads these
+        // copies for its window math and asks for rows by index.
+        let (keys, size) = virtualizer_data(&callbacks);
+        let item_diff = callbacks.item_changed.is_some();
 
         let mut state = self.inner.borrow_mut();
         let id = Self::mint_node(&mut state);
@@ -2540,16 +2584,23 @@ impl WireRecordingBackend {
             id,
             overscan,
             layout: convert_out::virtual_layout_to_wire(layout),
-            initial_size: wire::WireItemSize { measured, sizes },
+            initial_size: size,
             initial_keys: keys,
             a11y: wire_a11y,
+            item_diff,
         });
-        // Known gap: `callbacks` are not stored, so the client's
-        // `VirtualizerMountItem` events are ignored (the sidecar drops
-        // them) and no items mount over the wire. Closing it means
-        // keeping `callbacks` per `NodeId` and answering a mount request
-        // with `VirtualizerAttachItem`.
-        let _ = callbacks; // suppress unused
+        state.virtualizers.insert(
+            id,
+            VirtualizerRec {
+                callbacks,
+                world: runtime_world::WorldRef::ambient(),
+                on_start_reached: None,
+                on_at_end: None,
+                offset: (0.0, 0.0),
+                at_end: true,
+                rows: HashMap::new(),
+            },
+        );
         id
     }
 
@@ -2575,12 +2626,241 @@ impl WireRecordingBackend {
         if !inner.scene.is_live(node) {
             return;
         }
-        // Re-snapshot count for now — keys/sizes refresh in a follow-up
-        // alongside mount-on-demand wiring above.
-        inner.emit(Command::VirtualizerDataChanged {
+        let Some(rec) = inner.virtualizers.get(node) else { return };
+        let callbacks = clone_callbacks(&rec.callbacks);
+        // The author's closures run outside the borrow.
+        drop(inner);
+        let (keys, size) = virtualizer_data(&callbacks);
+        // The surviving keys whose live row is stale: the client's
+        // backend remounts exactly those (`item_changed`).
+        let changed = match &callbacks.item_changed {
+            Some(item_changed) => (0..keys.len()).filter(|&i| item_changed(i)).map(|i| keys[i]).collect(),
+            None => Vec::new(),
+        };
+        self.inner.borrow_mut().emit(Command::VirtualizerDataChanged { node: *node, keys, size, changed });
+    }
+
+    pub fn configure_virtualizer_anchor(
+        &mut self,
+        node: &NodeId,
+        anchor: runtime_shared::primitives::virtualizer_anchor::VirtualizerAnchor,
+    ) {
+        let mut state = self.inner.borrow_mut();
+        let cmd = Command::ConfigureVirtualizerAnchor {
             node: *node,
-            item_count: 0,
-        });
+            anchor: match anchor.anchor {
+                runtime_shared::primitives::virtualizer_anchor::ListAnchor::Start => wire::WireListAnchor::Start,
+                runtime_shared::primitives::virtualizer_anchor::ListAnchor::End => wire::WireListAnchor::End,
+            },
+            start_reached_threshold: anchor.start_reached_threshold,
+            on_start_reached: anchor.on_start_reached.is_some(),
+            on_at_end: anchor.on_at_end.is_some(),
+        };
+        if let Some(rec) = state.virtualizers.get_mut(node) {
+            rec.on_start_reached = anchor.on_start_reached;
+            rec.on_at_end = anchor.on_at_end;
+        }
+        state.emit(cmd);
+    }
+
+    pub fn set_virtualizer_content_inset(
+        &mut self,
+        node: &NodeId,
+        inset: runtime_shared::primitives::virtualizer::ContentInset,
+    ) {
+        let mut state = self.inner.borrow_mut();
+        state.emit(Command::SetVirtualizerContentInset { node: *node, start: inset.start, end: inset.end });
+    }
+
+    /// The list's imperative handle: each call crosses as a command, and
+    /// the synchronous reads answer from what the client last reported
+    /// (`AppToDev::VirtualizerScrolled`).
+    pub fn make_virtualizer_handle(&self, node: &NodeId) -> runtime_shared::primitives::virtualizer::VirtualizerHandle {
+        runtime_shared::primitives::virtualizer::VirtualizerHandle::new(
+            Rc::new(WireVirtualizerNode { id: *node, state: Rc::downgrade(&self.inner) }),
+            &WireVirtualizerOps,
+        )
+    }
+
+    /// Serve a virtualizer message from the client: a row request,
+    /// release or measurement, a scroll, or an anchor edge. Returns
+    /// whether `msg` was one (handled or dropped because the list is
+    /// gone); `false` for every other message. The caller flushes after,
+    /// as for any event.
+    pub fn dispatch_virtualizer(&self, msg: &wire::AppToDev) -> bool {
+        use wire::AppToDev as M;
+        let virtualizer = match msg {
+            M::VirtualizerMountItem { virtualizer, .. }
+            | M::VirtualizerReleaseItem { virtualizer, .. }
+            | M::VirtualizerMeasuredSize { virtualizer, .. }
+            | M::VirtualizerScrolled { virtualizer, .. }
+            | M::VirtualizerStartReached { virtualizer }
+            | M::VirtualizerAtEnd { virtualizer, .. } => *virtualizer,
+            _ => return false,
+        };
+        // Closures are cloned out first: each may re-enter the recorder
+        // (a row's realize records its subtree; an author callback writes
+        // a signal whose effect records).
+        let (callbacks, world, on_start_reached, on_at_end) = {
+            let mut state = self.inner.borrow_mut();
+            let Some(rec) = state.virtualizers.get_mut(&virtualizer) else {
+                // The list went away while the message was in flight.
+                return true;
+            };
+            if let M::VirtualizerScrolled { x, y, at_end, .. } = msg {
+                rec.offset = (*x, *y);
+                rec.at_end = *at_end;
+            }
+            (clone_callbacks(&rec.callbacks), rec.world, rec.on_start_reached.clone(), rec.on_at_end.clone())
+        };
+        let enter = |f: &mut dyn FnMut()| match world {
+            Some(w) => w.enter(f),
+            None => f(),
+        };
+        match msg {
+            M::VirtualizerMountItem { index, key, slot, .. } => {
+                let Some(index) = row_index_for(&callbacks, *index, *key) else {
+                    // Neither the index nor the key is in the data any
+                    // more. The data change that removed it is on its
+                    // way to the client, whose backend releases the slot.
+                    return true;
+                };
+                let mut mounted = None;
+                enter(&mut || mounted = Some((callbacks.mount_item)(index)));
+                let (child, scope) = mounted.expect("mount_item ran");
+                let mut state = self.inner.borrow_mut();
+                if let Some(rec) = state.virtualizers.get_mut(&virtualizer) {
+                    rec.rows.insert(scope, child);
+                }
+                state.emit(Command::VirtualizerAttachItem {
+                    virtualizer,
+                    slot: *slot,
+                    child,
+                    scope: ScopeId(scope),
+                });
+            }
+            M::VirtualizerReleaseItem { scope, .. } => {
+                // The row's own teardown (its scope's cleanups) records
+                // first; its nodes' release follows it on the wire.
+                enter(&mut || (callbacks.release_item)(scope.0));
+                let mut state = self.inner.borrow_mut();
+                let row = state.virtualizers.get_mut(&virtualizer).and_then(|rec| rec.rows.remove(&scope.0));
+                if let Some(row) = row {
+                    state.queue_release_subtree(row);
+                }
+            }
+            M::VirtualizerMeasuredSize { scope, size, .. } => (callbacks.set_measured_size)(scope.0, *size),
+            M::VirtualizerScrolled { x, y, .. } => {
+                if let Some(on_scroll) = &callbacks.on_scroll {
+                    on_scroll(*x, *y);
+                }
+            }
+            M::VirtualizerStartReached { .. } => {
+                if let Some(f) = &on_start_reached {
+                    f();
+                }
+            }
+            M::VirtualizerAtEnd { at_end, .. } => {
+                if let Some(f) = &on_at_end {
+                    f(*at_end);
+                }
+            }
+            _ => unreachable!("matched above"),
+        }
+        true
+    }
+}
+
+/// `VirtualizerCallbacks` is a bundle of `Rc`s without a `Clone` impl.
+fn clone_callbacks(c: &runtime_shared::VirtualizerCallbacks<NodeId>) -> runtime_shared::VirtualizerCallbacks<NodeId> {
+    runtime_shared::VirtualizerCallbacks {
+        item_count: c.item_count.clone(),
+        item_key: c.item_key.clone(),
+        item_size: c.item_size.clone(),
+        measure_sizes: c.measure_sizes,
+        mount_item: c.mount_item.clone(),
+        release_item: c.release_item.clone(),
+        set_measured_size: c.set_measured_size.clone(),
+        on_scroll: c.on_scroll.clone(),
+        item_changed: c.item_changed.clone(),
+    }
+}
+
+/// A virtualizer's keys and sizes, as the wire carries them.
+fn virtualizer_data(callbacks: &runtime_shared::VirtualizerCallbacks<NodeId>) -> (Vec<u64>, wire::WireItemSize) {
+    let count = (callbacks.item_count)();
+    let keys = (0..count).map(|i| (callbacks.item_key)(i)).collect();
+    let sizes = (0..count).map(|i| (callbacks.item_size)(i)).collect();
+    (keys, wire::WireItemSize { measured: callbacks.measure_sizes, sizes })
+}
+
+/// The index to mount for a client request: `index` while it still shows
+/// `key`, else wherever `key` is now (the data moved while the request
+/// was in flight), else `index` if it is still in range.
+fn row_index_for(callbacks: &runtime_shared::VirtualizerCallbacks<NodeId>, index: usize, key: u64) -> Option<usize> {
+    let count = (callbacks.item_count)();
+    if index < count && (callbacks.item_key)(index) == key {
+        return Some(index);
+    }
+    (0..count).find(|&i| (callbacks.item_key)(i) == key).or((index < count).then_some(index))
+}
+
+/// The node a dev-side [`VirtualizerHandle`] holds.
+///
+/// [`VirtualizerHandle`]: runtime_shared::primitives::virtualizer::VirtualizerHandle
+struct WireVirtualizerNode {
+    id: NodeId,
+    state: std::rc::Weak<RefCell<RecorderState>>,
+}
+
+struct WireVirtualizerOps;
+
+impl WireVirtualizerOps {
+    fn node(node: &dyn std::any::Any) -> Option<&WireVirtualizerNode> {
+        node.downcast_ref::<WireVirtualizerNode>()
+    }
+
+    /// Emit `cmd` for a list that is still live.
+    fn send(node: &dyn std::any::Any, cmd: impl FnOnce(NodeId) -> Command) {
+        let Some(n) = Self::node(node) else { return };
+        let Some(state) = n.state.upgrade() else { return };
+        let mut state = state.borrow_mut();
+        if state.virtualizers.contains_key(&n.id) {
+            state.emit(cmd(n.id));
+        }
+    }
+
+    fn read<R>(node: &dyn std::any::Any, default: R, f: impl FnOnce(&VirtualizerRec) -> R) -> R {
+        let Some(n) = Self::node(node) else { return default };
+        let Some(state) = n.state.upgrade() else { return default };
+        let state = state.borrow();
+        state.virtualizers.get(&n.id).map(f).unwrap_or(default)
+    }
+}
+
+impl runtime_shared::primitives::virtualizer::VirtualizerOps for WireVirtualizerOps {
+    fn scroll_to_index(&self, node: &dyn std::any::Any, index: usize) {
+        Self::send(node, |node| Command::VirtualizerScrollToIndex { node, index });
+    }
+
+    fn scroll_offset(&self, node: &dyn std::any::Any) -> (f32, f32) {
+        Self::read(node, (0.0, 0.0), |rec| rec.offset)
+    }
+
+    fn scroll_to(&self, node: &dyn std::any::Any, x: f32, y: f32) {
+        Self::send(node, |node| Command::VirtualizerScrollTo { node, x, y });
+    }
+
+    fn scroll_to_end(&self, node: &dyn std::any::Any) {
+        Self::send(node, |node| Command::VirtualizerScrollToEnd { node });
+    }
+
+    fn is_at_end(&self, node: &dyn std::any::Any) -> bool {
+        Self::read(node, true, |rec| rec.at_end)
+    }
+
+    fn hold_leading(&self, node: &dyn std::any::Any, key: u64) {
+        Self::send(node, |node| Command::VirtualizerHoldLeading { node, key });
     }
 }
 

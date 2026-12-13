@@ -5387,6 +5387,21 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A `flat_list` renders over the runtime-server wire, anchored and inset** (`wire` major,
+  `dev-server` major, `dev-client` major, `backend-web` patch; #2916, #2901). In
+  `idealyst dev --runtime-server` a virtualized list showed nothing: the dev side dropped its
+  callbacks and the client never built it. The client now builds a real backend virtualizer over
+  the dev side's data, and each row it asks for is mounted on the dev side and lands in the empty
+  slot the client handed its backend, sized to the row until the row arrives. Data changes,
+  measured sizes, scrolls, the anchor (`ListAnchor::End`, `on_start_reached`, `on_at_end`), the
+  content inset and the list's handle (scroll, scroll to an index or the end, hold a row's leading
+  edge) all cross. `PROTOCOL_VERSION` is 32: `CreateVirtualizer`
+  gains `item_diff`, `VirtualizerDataChanged` carries keys, sizes and changed keys instead of a
+  count, the mount and attach messages name a client slot, and there are new anchor, inset,
+  handle, scroll and edge messages. `Command`, `AppToDev` and dev-client's `ReplayError` are now
+  `#[non_exhaustive]`; a command newer than the client is skipped and named
+  (`ReplayError::Unsupported`).
+
 - **The MCP's catalog refresh no longer holds up other cargo commands** (`idealyst-cli` patch;
   #3012). Generating the catalog wrapper ran a resolving `cargo metadata` per project, so a
   refresh over a workspace of 105 apps (idealyst-native's) ran 108 of them, each taking cargo's

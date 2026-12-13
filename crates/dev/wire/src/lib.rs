@@ -68,7 +68,7 @@ pub use payload_serde::{
 /// [`WireStyleRules`] carries every `StyleRules` property; the
 /// conversions on both ends are exhaustive destructures, so a new
 /// property cannot compile until it crosses (see `WireStyleRules`).
-pub const PROTOCOL_VERSION: u32 = 31;
+pub const PROTOCOL_VERSION: u32 = 32;
 
 
 /// Alias retained for code/docs that reference `WIRE_VERSION` rather
@@ -210,7 +210,10 @@ pub enum DevToApp {
 }
 
 /// Messages sent from the app to the dev process.
+///
+/// `#[non_exhaustive]`: a new message is a minor change for this crate.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum AppToDev {
     /// Sent once on connection.
     Hello {
@@ -286,14 +289,31 @@ pub enum AppToDev {
     /// framework uses this to keep its NavState mirror in sync.
     NavigatorDepthChanged { navigator: NodeId, depth: u32 },
 
-    /// Virtualizer needs an item index mounted.
-    VirtualizerMountItem { virtualizer: NodeId, index: usize },
+    /// The client's virtualizer asked for the row at `index`, showing
+    /// item `key`, and gave it the empty `slot` the row is to fill. The
+    /// dev side mounts the row (at the key's current index, when the data
+    /// moved since) and answers with [`Command::VirtualizerAttachItem`]
+    /// naming the same `slot`. `slot` is client-minted and unique per
+    /// virtualizer.
+    VirtualizerMountItem { virtualizer: NodeId, index: usize, key: u64, slot: u64 },
 
-    /// Virtualizer is recycling an item.
-    VirtualizerReleaseItem { scope: ScopeId },
+    /// The client's virtualizer released the row whose dev-side scope is
+    /// `scope` (the one its `VirtualizerAttachItem` named).
+    VirtualizerReleaseItem { virtualizer: NodeId, scope: ScopeId },
 
-    /// An item's measured size changed (Measured mode).
-    VirtualizerMeasuredSize { scope: ScopeId, size: f32 },
+    /// A mounted row's measured main-axis size changed (Measured mode).
+    VirtualizerMeasuredSize { virtualizer: NodeId, scope: ScopeId, size: f32 },
+
+    /// The list scrolled to `(x, y)`; `at_end` is the client's
+    /// `is_at_end()` after it. Drives the author's `on_scroll` and the
+    /// dev-side handle's `scroll_offset()` / `is_at_end()`.
+    VirtualizerScrolled { virtualizer: NodeId, x: f32, y: f32, at_end: bool },
+
+    /// The anchor's `on_start_reached` fired on the client.
+    VirtualizerStartReached { virtualizer: NodeId },
+
+    /// The anchor's `on_at_end` fired on the client with `at_end`.
+    VirtualizerAtEnd { virtualizer: NodeId, at_end: bool },
 
     /// Request that the dev side advance its animation clock by
     /// `dt_ms` milliseconds and ship any resulting per-frame writes
@@ -455,7 +475,10 @@ pub enum EventArgs {
 /// Add a variant when the framework adds a primitive or extends an
 /// existing primitive's mutation surface. Wire bumps are cheap in
 /// dev-mode-only land; both sides ship from the same commit.
+///
+/// `#[non_exhaustive]`: a new command is a minor change for this crate.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum Command {
     // --- Create commands: every primitive's `create_*` ---
     //
@@ -652,6 +675,12 @@ pub enum Command {
         initial_keys: Vec<u64>,
         #[serde(default)]
         a11y: WireAccessibilityProps,
+        /// The author's data has change detection (`flat_list`'s
+        /// `T: PartialEq`): [`Command::VirtualizerDataChanged`]'s
+        /// `changed` is meaningful, and the client's virtualizer gets an
+        /// `item_changed`.
+        #[serde(default)]
+        item_diff: bool,
     },
     CreateNavigator {
         id: NodeId,
@@ -1035,17 +1064,61 @@ pub enum Command {
     },
 
     // --- Virtualizer control plane ---
+    /// The list's data changed: the keys and sizes now, and the keys
+    /// whose live row was rendered from an item that has since changed
+    /// (empty unless the create said `item_diff`). The client updates its
+    /// copies, then calls its backend's `virtualizer_data_changed`.
     VirtualizerDataChanged {
         node: NodeId,
-        item_count: usize,
+        keys: Vec<u64>,
+        size: WireItemSize,
+        #[serde(default)]
+        changed: Vec<u64>,
     },
-    /// Reply to a `VirtualizerMountItem` request: attach the freshly
-    /// built subtree at the given index.
+    /// Reply to an `AppToDev::VirtualizerMountItem`: the row built for
+    /// `slot` is `child`, owned by dev-side `scope`.
     VirtualizerAttachItem {
         virtualizer: NodeId,
-        index: usize,
+        slot: u64,
         child: NodeId,
         scope: ScopeId,
+    },
+    /// `VirtualizerOps::configure_virtualizer_anchor`. The callbacks stay
+    /// on the dev side: `on_start_reached` / `on_at_end` say which ones
+    /// the client reports back (`AppToDev::VirtualizerStartReached` /
+    /// `VirtualizerAtEnd`).
+    ConfigureVirtualizerAnchor {
+        node: NodeId,
+        anchor: WireListAnchor,
+        start_reached_threshold: f32,
+        on_start_reached: bool,
+        on_at_end: bool,
+    },
+    /// `VirtualizerOps::set_virtualizer_content_inset`.
+    SetVirtualizerContentInset {
+        node: NodeId,
+        start: f32,
+        end: f32,
+    },
+    /// `VirtualizerHandle::scroll_to_index`.
+    VirtualizerScrollToIndex {
+        node: NodeId,
+        index: usize,
+    },
+    /// `VirtualizerHandle::scroll_to`.
+    VirtualizerScrollTo {
+        node: NodeId,
+        x: f32,
+        y: f32,
+    },
+    /// `VirtualizerHandle::scroll_to_end`.
+    VirtualizerScrollToEnd {
+        node: NodeId,
+    },
+    /// `VirtualizerHandle::hold_leading`.
+    VirtualizerHoldLeading {
+        node: NodeId,
+        key: u64,
     },
 
     // --- Lifecycle ---
@@ -2175,6 +2248,14 @@ pub struct WireVirtualLayout {
     pub main_spacing: f32,
     #[serde(default)]
     pub cross_spacing: f32,
+}
+
+/// `runtime_shared::primitives::virtualizer_anchor::ListAnchor`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum WireListAnchor {
+    #[default]
+    Start,
+    End,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

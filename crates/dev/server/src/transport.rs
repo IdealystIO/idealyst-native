@@ -1043,9 +1043,14 @@ fn handle_app_msg(
             recorder.handle_screen_released(scope.0);
         }
         AppToDev::NavigatorDepthChanged { .. } => {}
-        AppToDev::VirtualizerMountItem { .. }
+        msg @ (AppToDev::VirtualizerMountItem { .. }
         | AppToDev::VirtualizerReleaseItem { .. }
-        | AppToDev::VirtualizerMeasuredSize { .. } => {}
+        | AppToDev::VirtualizerMeasuredSize { .. }
+        | AppToDev::VirtualizerScrolled { .. }
+        | AppToDev::VirtualizerStartReached { .. }
+        | AppToDev::VirtualizerAtEnd { .. }) => {
+            recorder.dispatch_virtualizer(&msg);
+        }
         AppToDev::RequestFrame { .. } => {
             // Single-process mode has no sidecar to forward to and
             // no per-thread animation clock to drive — local-render
@@ -1058,6 +1063,9 @@ fn handle_app_msg(
         AppToDev::KeyboardChanged { .. } => {}
         // Same for user activity (the sidecar branch forwards it).
         AppToDev::UserActivity { .. } => {}
+        // `AppToDev` is `#[non_exhaustive]`: a message newer than this
+        // server has nothing to act on.
+        _ => {}
         AppToDev::ViewportChanged { .. } => {
             // Single-process mode: the host process IS the renderer,
             // so the browser's resize events don't need to flow to

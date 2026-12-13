@@ -752,6 +752,21 @@ impl caps::VirtualizerOps for WireRecordingBackend {
         WireRecordingBackend::release_virtualizer(self, node)
     }
 
+    fn configure_virtualizer_anchor(
+        &mut self,
+        node: &Self::Node,
+        anchor: primitives::virtualizer_anchor::VirtualizerAnchor,
+    ) {
+        WireRecordingBackend::configure_virtualizer_anchor(self, node, anchor)
+    }
+
+    fn set_virtualizer_content_inset(&mut self, node: &Self::Node, inset: primitives::virtualizer::ContentInset) {
+        WireRecordingBackend::set_virtualizer_content_inset(self, node, inset)
+    }
+
+    fn make_virtualizer_handle(&self, node: &Self::Node) -> primitives::virtualizer::VirtualizerHandle {
+        WireRecordingBackend::make_virtualizer_handle(self, node)
+    }
 }
 
 // ===========================================================================

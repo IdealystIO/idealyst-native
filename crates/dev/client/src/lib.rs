@@ -41,6 +41,7 @@ use wire::{
 pub mod convert;
 pub mod graphics;
 pub mod navigators;
+mod virtualizers;
 // Aliases `NewCoreReplayClient` / `WireBackend::new_newcore`, still
 // spelled by generated wrappers. See the module.
 pub mod newcore;
@@ -79,6 +80,7 @@ pub use graphics::{
 /// protocol violations that warrant a noisy panic in debug builds
 /// but graceful skipping in production dev mode.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum ReplayError {
     UnknownNode(NodeId),
     /// A command in a frame failed. Wraps the real cause with WHERE it
@@ -94,6 +96,8 @@ pub enum ReplayError {
     },
     UnknownStyle(StyleId),
     MissingHandler(HandlerId),
+    /// A command this client has no replay for (one newer than it).
+    Unsupported(String),
 }
 
 /// Report a skipped command once.
@@ -265,6 +269,9 @@ where
     /// Per-navigator state. Populated on `CreateNavigator` and consulted
     /// by the navigator control-plane commands.
     navigators: HashMap<NodeId, Rc<navigators::NavigatorAppState<B::Node>>>,
+    /// Each virtualizer the dev side created, with the client's copy of
+    /// its data and its row slots (see the `virtualizers` module).
+    virtualizers: HashMap<NodeId, virtualizers::ClientVirtualizer<B::Node>>,
     /// Edges already realized in the backend's tree. Used by
     /// idempotent `Insert` so a re-applied command stream (after a
     /// reconnect) doesn't reorder or duplicate existing children.
@@ -331,6 +338,7 @@ where
             outbound: outbound.into(),
             graphics_registry: GraphicsRegistry::new(),
             navigators: HashMap::new(),
+            virtualizers: HashMap::new(),
             inserted_edges: std::collections::HashSet::new(),
             text_content: HashMap::new(),
             button_labels: HashMap::new(),
@@ -353,6 +361,7 @@ where
             self.text_content.remove(node);
             self.button_labels.remove(node);
             self.navigators.remove(node);
+            self.virtualizers.remove(node);
             self.attached_states.remove(node);
         }
         self.inserted_edges
@@ -489,12 +498,11 @@ where
     ///
     /// Not stop-at-first-error: the failures in practice are not mirror
     /// drift but ops naming a primitive whose REPLAY is not implemented
-    /// yet (`apply_create_virtualizer` is a stub, so the client never
-    /// registers the node and every later op about it is an
-    /// `UnknownNode`). Stopping would let one unimplemented primitive
-    /// discard every unrelated command behind it and blank the whole
-    /// screen; skipping degrades it to "the virtualized list is
-    /// missing, everything else painted".
+    /// yet (a primitive the client cannot rebuild never registers its
+    /// node, and every later op about it is an `UnknownNode`). Stopping
+    /// would let one unimplemented primitive discard every unrelated
+    /// command behind it and blank the whole screen; skipping degrades it
+    /// to "that primitive is missing, everything else painted".
     ///
     /// It is NOT silent. Each distinct failure is logged once per
     /// client (keyed on the command's shape, so a per-frame effect
@@ -915,9 +923,10 @@ where
                 initial_size,
                 initial_keys,
                 a11y,
+                item_diff,
             } => {
                 self.apply_create_virtualizer(
-                    id, overscan, layout, initial_size, initial_keys, a11y,
+                    id, overscan, layout, initial_size, initial_keys, a11y, item_diff,
                 );
             }
             Command::CreateNavigator { id, initial_route, initial_path, a11y } => {
@@ -1451,20 +1460,58 @@ where
             }
 
             // --- Virtualizer control plane ---
-            Command::VirtualizerDataChanged { node, item_count: _ } => {
-                let n = self.lookup_node(node)?;
-                self.backend.borrow_mut().virtualizer_data_changed(&n);
+            Command::VirtualizerDataChanged { node, keys, size, changed } => {
+                let v = self.virtualizers.get(&node).ok_or(ReplayError::UnknownNode(node))?;
+                v.data_changed(&self.backend, keys, size, changed);
             }
-            Command::VirtualizerAttachItem { .. } => {
-                // Lazy-mount path for virtualizer items. The wire
-                // command carries the pre-built subtree but the
-                // current Backend trait doesn't expose an
-                // "attach pre-built item" method — the framework's
-                // VirtualizerCallbacks::mount_item is what drives
-                // attachment in normal operation. Plumbing this
-                // through requires the same pending-mount-slot
-                // pattern as navigators, applied to virtualizer's
-                // callback bundle. Deferred to a follow-up.
+            Command::VirtualizerAttachItem { virtualizer, slot, child, scope } => {
+                let v = self.virtualizers.get(&virtualizer).ok_or(ReplayError::UnknownNode(virtualizer))?;
+                let child = self.lookup_node(child)?;
+                v.attach(&self.backend, slot, child, scope.0);
+            }
+            Command::ConfigureVirtualizerAnchor { node, anchor, start_reached_threshold, on_start_reached, on_at_end } => {
+                use runtime_shared::primitives::virtualizer_anchor::{ListAnchor, VirtualizerAnchor};
+                let v = self.virtualizers.get(&node).ok_or(ReplayError::UnknownNode(node))?;
+                let (id, outbound) = (v.id(), v.outbound().clone());
+                let anchor = VirtualizerAnchor {
+                    anchor: match anchor {
+                        wire::WireListAnchor::Start => ListAnchor::Start,
+                        wire::WireListAnchor::End => ListAnchor::End,
+                    },
+                    on_start_reached: on_start_reached.then(|| {
+                        let outbound = outbound.clone();
+                        Rc::new(move || {
+                            let _ = outbound.send(AppToDev::VirtualizerStartReached { virtualizer: id });
+                        }) as Rc<dyn Fn()>
+                    }),
+                    start_reached_threshold,
+                    on_at_end: on_at_end.then(|| {
+                        Rc::new(move |at_end| {
+                            let _ = outbound.send(AppToDev::VirtualizerAtEnd { virtualizer: id, at_end });
+                        }) as Rc<dyn Fn(bool)>
+                    }),
+                };
+                let n = v.node.clone();
+                self.backend.borrow_mut().configure_virtualizer_anchor(&n, anchor);
+            }
+            Command::SetVirtualizerContentInset { node, start, end } => {
+                let v = self.virtualizers.get(&node).ok_or(ReplayError::UnknownNode(node))?;
+                let n = v.node.clone();
+                self.backend
+                    .borrow_mut()
+                    .set_virtualizer_content_inset(&n, runtime_shared::primitives::virtualizer::ContentInset::new(start, end));
+            }
+            Command::VirtualizerScrollToIndex { node, index } => {
+                self.virtualizer_handle(node)?.scroll_to_index(index);
+            }
+            Command::VirtualizerScrollTo { node, x, y } => {
+                self.virtualizer_handle(node)?.scroll_to(x, y);
+            }
+            Command::VirtualizerScrollToEnd { node } => {
+                self.virtualizer_handle(node)?.scroll_to_end();
+            }
+            Command::VirtualizerHoldLeading { node, key } => {
+                self.virtualizer_handle(node)?.hold_leading(key);
             }
 
             Command::Finish { root } => {
@@ -1476,6 +1523,12 @@ where
                 self.backend.borrow_mut().finish(n);
             }
             Command::ReleaseNode { node } => {
+                // A virtualizer's backend state (scroll listeners, its
+                // callbacks) goes first, as the dev side's
+                // `release_virtualizer` did.
+                if let Some(v) = self.virtualizers.remove(&node) {
+                    self.backend.borrow_mut().release_virtualizer(&v.node);
+                }
                 // Mirror `SceneModel::apply(Command::ReleaseNode)` — clear
                 // every per-node map so a hot-reload that releases and
                 // re-creates the same logical primitive doesn't leak the
@@ -1626,6 +1679,9 @@ where
             Command::RegisterRawCss { css } => {
                 self.backend.borrow_mut().register_raw_css(&css);
             }
+            // `Command` is `#[non_exhaustive]`: a command newer than this
+            // client is skipped and named, like any it cannot replay.
+            other => return Err(ReplayError::Unsupported(describe_command(&other))),
         }
         Ok(())
     }
@@ -1757,23 +1813,45 @@ where
         self.navigators.insert(id, final_state);
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn apply_create_virtualizer(
         &mut self,
-        _id: NodeId,
-        _overscan: f32,
-        _layout: wire::WireVirtualLayout,
-        _initial_size: WireItemSize,
-        _initial_keys: Vec<u64>,
-        _a11y: wire::WireAccessibilityProps,
+        id: NodeId,
+        overscan: f32,
+        layout: wire::WireVirtualLayout,
+        initial_size: WireItemSize,
+        initial_keys: Vec<u64>,
+        a11y: wire::WireAccessibilityProps,
+        item_diff: bool,
     ) {
-        // Virtualizer replay requires the same pending-mount-slot
-        // pattern as navigators, applied to VirtualizerCallbacks's
-        // mount_item / release_item / item_count / item_key /
-        // item_size closures. The wire vocabulary and the
-        // dev-side recorder both cover virtualizers; this replay
-        // path is the remaining piece. Deferred to a follow-up so
-        // navigators (the more commonly-needed primitive) ship
-        // first.
+        // Idempotent: a reconnect's snapshot re-sends the create, with
+        // the data as it is now; this client keeps its list and its rows
+        // and takes the data as a change.
+        if let Some(v) = self.virtualizers.get(&id) {
+            v.data_changed(&self.backend, initial_keys, initial_size, Vec::new());
+            return;
+        }
+        let a11y = self.a11y_props(a11y);
+        let v = virtualizers::ClientVirtualizer::create(
+            &self.backend,
+            &self.outbound,
+            id,
+            overscan,
+            convert::wire_virtual_layout(layout),
+            initial_size,
+            initial_keys,
+            &a11y,
+            item_diff,
+        );
+        self.nodes.insert(id, v.node.clone());
+        self.virtualizers.insert(id, v);
+    }
+
+    fn virtualizer_handle(
+        &self,
+        node: NodeId,
+    ) -> Result<runtime_shared::primitives::virtualizer::VirtualizerHandle, ReplayError> {
+        self.virtualizers.get(&node).and_then(|v| v.handle()).ok_or(ReplayError::UnknownNode(node))
     }
 
     /// Register a wire safe-area opt-in: resolve the node, apply the inset
@@ -2086,9 +2164,13 @@ mod replay_diagnostics_tests {
         let frame = vec![
             // Applies.
             Command::CreateView { id: NodeId(1), a11y: Default::default() },
-            // Fails: nothing ever created node 559 on this client,
-            // because `apply_create_virtualizer` is a stub.
-            Command::VirtualizerDataChanged { node: NodeId(559), item_count: 3 },
+            // Fails: nothing ever created node 559 on this client.
+            Command::VirtualizerDataChanged {
+                node: NodeId(559),
+                keys: vec![1, 2, 3],
+                size: WireItemSize { measured: false, sizes: vec![10.0; 3] },
+                changed: Vec::new(),
+            },
             // Must STILL apply.
             Command::CreateView { id: NodeId(2), a11y: Default::default() },
             Command::Insert { parent: NodeId(1), child: NodeId(2) },
@@ -2115,7 +2197,14 @@ mod replay_diagnostics_tests {
         let backend =
             host_mock::HostMock::new(std::rc::Rc::new(host_mock::Shared::default()));
         let mut client = WireBackend::new_newcore(backend, OutboundSender::new());
-        let bad = || vec![Command::VirtualizerDataChanged { node: NodeId(559), item_count: 1 }];
+        let bad = || {
+            vec![Command::VirtualizerDataChanged {
+                node: NodeId(559),
+                keys: vec![1],
+                size: WireItemSize { measured: false, sizes: vec![10.0] },
+                changed: Vec::new(),
+            }]
+        };
         assert!(client.apply_batch(bad()).is_err());
         let after_first = client.reported_failures.len();
         assert!(client.apply_batch(bad()).is_err());

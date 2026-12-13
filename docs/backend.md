@@ -590,6 +590,18 @@ toolkit's next layout pass. `release_virtualizer` tears down listeners.
 Rows mount through `MountCx::realize_detached`, so each row's scope is
 freed when the backend calls `release_item`.
 
+Over the runtime-server wire the rows stay on the dev side, with the data
+and `render_item`, and the client's own backend keeps the window
+(`crates/dev/client/src/virtualizers.rs`). Its `mount_item` must answer
+at once, so the client hands back an empty slot view sized to the row's
+known or estimated size and asks the dev side for the row
+(`AppToDev::VirtualizerMountItem`). The dev side mounts it and answers
+`Command::VirtualizerAttachItem`, and the row's subtree lands in the slot.
+The slot keeps that size until the row arrives, so a Measured backend
+never measures an empty slot. Data changes carry the keys, sizes and
+changed survivors; releases, measured sizes, scrolls and anchor edges come
+back; anchor, content inset and handle calls go out as commands.
+
 ### Navigator
 
 The backend owns the platform stack (`UINavigationController`,

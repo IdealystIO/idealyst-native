@@ -1762,9 +1762,14 @@ mod runtime {
                 recorder.handle_screen_released(scope.0);
             }
             NavigatorDepthChanged { .. } => {}
-            VirtualizerMountItem { .. }
+            msg @ (VirtualizerMountItem { .. }
             | VirtualizerReleaseItem { .. }
-            | VirtualizerMeasuredSize { .. } => {}
+            | VirtualizerMeasuredSize { .. }
+            | VirtualizerScrolled { .. }
+            | VirtualizerStartReached { .. }
+            | VirtualizerAtEnd { .. }) => {
+                recorder.dispatch_virtualizer(&msg);
+            }
             RequestFrame { dt_ms } => {
                 // Client-driven animation tick. Convert ms → Duration
                 // and ask the recorder to advance its thread-local
@@ -1808,6 +1813,9 @@ mod runtime {
             // Likewise: `device_frame` replies are fulfilled on the
             // reader thread, never routed to the (blocked) session thread.
             DeviceFrameResult { .. } => {}
+            // `AppToDev` is `#[non_exhaustive]`: a message newer than this
+            // server has nothing to act on.
+            _ => {}
         }
     }
 }

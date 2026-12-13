@@ -475,6 +475,12 @@ fn command_kind(c: &wire::Command) -> &'static str {
         ApplyNavigatorBodyStyle { .. } => "ApplyNavigatorBodyStyle",
         VirtualizerDataChanged { .. } => "VirtualizerDataChanged",
         VirtualizerAttachItem { .. } => "VirtualizerAttachItem",
+        ConfigureVirtualizerAnchor { .. } => "ConfigureVirtualizerAnchor",
+        SetVirtualizerContentInset { .. } => "SetVirtualizerContentInset",
+        VirtualizerScrollToIndex { .. } => "VirtualizerScrollToIndex",
+        VirtualizerScrollTo { .. } => "VirtualizerScrollTo",
+        VirtualizerScrollToEnd { .. } => "VirtualizerScrollToEnd",
+        VirtualizerHoldLeading { .. } => "VirtualizerHoldLeading",
         NavigatorSelect { .. } => "NavigatorSelect",
         Finish { .. } => "Finish",
         ReleaseNode { .. } => "ReleaseNode",
@@ -495,6 +501,8 @@ fn command_kind(c: &wire::Command) -> &'static str {
         SetScrollbarTheme { .. } => "SetScrollbarTheme",
         SetPageMetadata { .. } => "SetPageMetadata",
         RegisterRawCss { .. } => "RegisterRawCss",
+        // `Command` is `#[non_exhaustive]`.
+        _ => "Command",
     }
 }
 
