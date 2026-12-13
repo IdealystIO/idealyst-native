@@ -18,11 +18,15 @@
 //! - [`xcode`]: the app's manifest → the staticlib, `idealyst.xcconfig`,
 //!   Info.plist and the rest an Xcode target links and ships, and a ready
 //!   Xcode project whose Run Script phase calls it.
+//! - [`gradle`]: the app's manifest → the native library per ABI and a
+//!   Gradle library module with the Kotlin runtime, SDK sources, manifest
+//!   fragments, resources and dependencies, and a ready Gradle project.
 //!
 //! The binary is `idealyst-pack`; `docs/web-without-cli.md`,
-//! `docs/desktop-without-cli.md` and `docs/ios-without-cli.md` are the
-//! walkthroughs.
+//! `docs/desktop-without-cli.md`, `docs/ios-without-cli.md` and
+//! `docs/android-without-cli.md` are the walkthroughs.
 
+pub mod gradle;
 pub mod macos;
 pub mod premint;
 mod serve;

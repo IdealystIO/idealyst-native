@@ -35,7 +35,8 @@ default = []
 #   terminal  crossterm grid in the current TTY (any desktop OS)
 #   appkit    native AppKit window (macOS)
 #   gpu       the GPU renderer in a winit window, macOS native skin (macOS);
-#             on iOS, the GPU renderer in the host's view instead of UIKit
+#             on iOS and Android, the GPU renderer in the host's view
+#             instead of the native widgets
 #   gtk       native GTK4 window (Linux)
 #   win32     native Win32 window (Windows)
 #
@@ -46,7 +47,7 @@ default = []
 # `src/boot/mod.rs`.
 terminal = ["dep:host-terminal"]
 appkit = ["dep:host-appkit"]
-gpu = ["dep:host-winit", "dep:render-wgpu", "dep:host-ios-gpu"]
+gpu = ["dep:host-winit", "dep:render-wgpu", "dep:host-ios-gpu", "dep:host-android-gpu"]
 gtk = ["dep:host-gtk"]
 win32 = ["dep:host-win32"]
 
@@ -189,6 +190,18 @@ render-wgpu = { path = "../gpu-backend/engine", optional = true, version = "17.4
 backend-ios-mobile = { path = "../backend/ios/mobile", features = ["async-driver"], version = "16.2.0", registry = "idealyst" }
 host-ios-gpu = { path = "../gpu-backend/host/ios-gpu", optional = true, version = "16.0.0", registry = "idealyst" }
 render-wgpu = { path = "../gpu-backend/engine", optional = true, version = "17.4.0", registry = "idealyst" }
+
+# Android, likewise settled by the triple: `boot::android` mounts in the
+# `ViewGroup` the Activity hands over, with Android views, or with the GPU
+# renderer under `gpu` (whose host is built on this backend too).
+[target.'cfg(target_os = "android")'.dependencies]
+backend-android-mobile = { path = "../backend/android/mobile", features = ["async-driver"], version = "15.1.2", registry = "idealyst" }
+host-android-gpu = { path = "../gpu-backend/host/android-gpu", optional = true, version = "16.0.0", registry = "idealyst" }
+render-wgpu = { path = "../gpu-backend/engine", optional = true, version = "17.4.0", registry = "idealyst" }
+# `android_entry!`'s exports name JNI types; `boot::android` logs a
+# panic it caught at the JNI boundary to logcat.
+jni = "0.21"
+log = "0.4"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 host-gtk = { path = "../host/gtk", optional = true, version = "13.0.0", registry = "idealyst" }

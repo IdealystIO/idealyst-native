@@ -59,43 +59,21 @@ throttled_user_activity_report_queues_no_flush}` cover that half on the host.
 
 ## Using `backend-android` in an Android app
 
-Two ingredients:
+`idealyst-pack gradle` (crate `pack`) does this from the app's manifest
+and dependency graph: it builds the app per ABI with the NDK and writes a
+Gradle library module holding the Kotlin runtime, every SDK's Kotlin and
+Java sources, manifest fragments and resources, the AndroidX dependencies
+the runtime is tested against, and the native library. The app's Activity
+is `io.idealyst.runtime.IdealystActivity` (in this runtime), which calls
+the fixed-package `io.idealyst.runtime.NativeBridge` natives that
+`idealyst::android_entry!` emits. `docs/android-without-cli.md` is the
+walkthrough.
 
-### 1. The Rust crate
-
-Depend on `backend-android` as a normal Cargo crate. Build with
-`cargo ndk` for the ABIs you target. The resulting `.so` files land
-in your Android app's `jniLibs` directory.
-
-### 2. The Kotlin runtime
-
-Add `crates/backend/android/mobile/runtime/kotlin` as an additional Kotlin
-source root in your app's `build.gradle.kts`:
-
-```kotlin
-android {
-    sourceSets {
-        getByName("main") {
-            java.srcDirs(
-                "src/main/java",
-                "<path-to-idealyst-native>/crates/backend/android/mobile/runtime/kotlin",
-            )
-        }
-    }
-}
-```
-
-Relative paths resolve against the app module. (`idealyst build --android`
-generates a wrapper project that wires this up for you; this section is
-for embedding the backend in an existing Android app.)
-That's the entire integration: no separate AAR, no included Gradle
-build, no `local.properties` dance.
-
-If you'd rather depend on a published artifact instead of a source
-include, package the Kotlin sources into your own AAR module and
-depend on that. The shape of the file tree at `runtime/kotlin` is
-deliberately mirror-compatible with a Gradle Android library project
-(`src/main/java/...`).
+A source include of `runtime/kotlin` alone is not enough: the runtime
+imports AndroidX (fragment, drawerlayout, recyclerview and their
+closure), and SDKs add sources, manifest entries and resources of their
+own. The tree at `runtime/kotlin` is laid out by package
+(`io/idealyst/runtime/...`), so it drops into a Gradle source root as is.
 
 ## Versioning
 

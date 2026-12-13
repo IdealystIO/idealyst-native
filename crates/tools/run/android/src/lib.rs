@@ -41,6 +41,11 @@ use anyhow::{Context, Result};
 use build_ios::android_app::AndroidAppMetadata;
 use build_ios::{capabilities, FrameworkSource, Manifest};
 
+/// An app built from its own Gradle project with plain cargo: the shim
+/// cdylib per ABI and a Gradle library module with the Kotlin runtime, SDK
+/// sources, manifest fragments, resources and dependencies, and a ready
+/// project around it. What `idealyst-pack gradle` runs.
+pub mod gradle;
 mod kotlin_runtime;
 mod maven;
 pub mod provisioning;

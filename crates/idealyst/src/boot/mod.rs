@@ -83,6 +83,11 @@ pub use win32::run;
 #[cfg(target_os = "ios")]
 pub mod ios;
 
+// Android: no `run` either. The Activity owns the process and calls the
+// JNI exports `android_entry!` emits over `boot::android`.
+#[cfg(target_os = "android")]
+pub mod android;
+
 // Two shells active on one target. Cargo features unify across a
 // workspace, so this is how two apps asking for different shells meet:
 // failing here names the cause, where booting either shell would

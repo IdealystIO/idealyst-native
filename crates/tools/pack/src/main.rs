@@ -91,6 +91,12 @@ enum Step {
         #[command(subcommand)]
         action: XcodeAction,
     },
+    /// Android through Gradle: build the app's native library and write a
+    /// Gradle library module, or write a ready Gradle project.
+    Gradle {
+        #[command(subcommand)]
+        action: GradleAction,
+    },
     /// Build and run the app's premint-dump bin and write the stylesheet.
     Premint {
         /// The dump bin's name.
@@ -141,6 +147,43 @@ enum XcodeAction {
         #[arg(long)]
         out: Option<PathBuf>,
         /// Draw with the GPU renderer instead of UIKit widgets.
+        #[arg(long)]
+        gpu: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum GradleAction {
+    /// Build the native library per ABI and write the Gradle library module
+    /// (Kotlin runtime, SDK sources, manifest fragments, resources,
+    /// dependencies, jniLibs/) into --out. What the project's preBuild runs.
+    Build {
+        /// The app's directory.
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+        /// The module directory to write.
+        #[arg(long)]
+        out: PathBuf,
+        /// Android ABIs, comma-separated (default arm64-v8a).
+        #[arg(long, value_delimiter = ',')]
+        abis: Vec<String>,
+        /// Build the Rust side with --release.
+        #[arg(long)]
+        release: bool,
+        /// Draw with the GPU renderer instead of Android views.
+        #[arg(long)]
+        gpu: bool,
+    },
+    /// Write a Gradle project (settings, an app module launching
+    /// IdealystActivity, and a first idealyst module) into --out.
+    Project {
+        /// The app's directory.
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+        /// Where the Gradle project goes. Default: <project>/android.
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Draw with the GPU renderer instead of Android views.
         #[arg(long)]
         gpu: bool,
     },
@@ -205,6 +248,17 @@ fn main() -> Result<()> {
             let out = out.unwrap_or_else(|| project.join("ios"));
             let made = pack::xcode::new_project(&project, &out, gpu)?;
             eprintln!("wrote {} (target {})", made.xcodeproj.display(), made.target);
+        }
+        Step::Gradle { action: GradleAction::Build { project, out, abis, release, gpu } } => {
+            let report = pack::gradle::build(&project, &out, &pack::gradle::GradleOptions { abis, release, gpu })?;
+            for lib in &report.native_libs {
+                eprintln!("built {}", lib.display());
+            }
+        }
+        Step::Gradle { action: GradleAction::Project { project, out, gpu } } => {
+            let out = out.unwrap_or_else(|| project.join("android"));
+            let made = pack::gradle::new_project(&project, &out, gpu)?;
+            eprintln!("wrote {}", made.project_dir.display());
         }
         Step::Premint { bin, project, out } => {
             let css = pack::premint::run(&project, &bin)?;

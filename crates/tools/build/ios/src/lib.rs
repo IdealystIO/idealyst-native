@@ -59,6 +59,9 @@ pub mod nfc_app;
 /// Building an SDK-declared package (a plug-in, an extension, a DLL) as a
 /// product of its own for the app's target.
 pub mod sdk_products;
+/// The one-line crate a plain-cargo iOS or Android build links: the
+/// facade's entry macro over the app (`idealyst-pack xcode` / `gradle`).
+pub mod shim;
 pub mod source;
 pub mod splash;
 /// Pruning of the target dirs the CLI builds into: every build records

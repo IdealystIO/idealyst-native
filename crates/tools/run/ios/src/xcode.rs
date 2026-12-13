@@ -21,10 +21,9 @@
 //! ```
 //!
 //! The staticlib comes from a shim crate [`build`] generates under the
-//! app's target dir (`<target>/idealyst-pack/ios/<app>/`): a `staticlib`
-//! whose `src/lib.rs` is `idealyst::ios_entry!(<app>);`, depending on the
-//! app and on the `idealyst` the app itself resolves, its `Cargo.lock`
-//! seeded from the app's. So the app stays one crate.
+//! app's target dir (`<target>/idealyst-pack/ios/<app>/`, see
+//! [`build_ios::shim`]): a `staticlib` whose `src/lib.rs` is
+//! `idealyst::ios_entry!(<app>);`. So the app stays one crate.
 //!
 //! [`new_project`] writes a ready Xcode project around that directory:
 //! the Swift host (`host/`, the author's to edit) and a target whose first
@@ -40,8 +39,8 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{bail, Context, Result};
+use build_ios::shim::{self, ShimSpec};
 use build_ios::Manifest;
-use serde_json::Value;
 
 use crate::frameworks::{collect_ios_frameworks, Framework};
 use crate::{swift_sources, title_case_for_executable};
@@ -58,6 +57,17 @@ pub const XCCONFIG: &str = "idealyst.xcconfig";
 const DEPLOYMENT_TARGET: &str = "16.0";
 
 const PBXPROJ_TMPL: &str = include_str!("../templates/project.pbxproj.xcode.tmpl");
+
+/// The iOS shim: a staticlib whose one line is `idealyst::ios_entry!`.
+fn shim_spec(gpu: bool) -> ShimSpec<'static> {
+    ShimSpec {
+        platform: "ios",
+        crate_type: "staticlib",
+        entry_macro: "ios_entry",
+        features: if gpu { &["gpu"] } else { &[] },
+        generated_by: "idealyst-pack xcode",
+    }
+}
 
 /// Which SDK the staticlib is built for, by Xcode's `PLATFORM_NAME`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,7 +146,8 @@ pub struct Metadata {
 pub fn build(project_dir: &Path, out_dir: &Path, opts: &XcodeOptions) -> Result<XcodeReport> {
     let project_dir = canonical(project_dir)?;
     let manifest = build_ios::parse_manifest(&project_dir)?;
-    let shim = write_shim(&project_dir, &manifest, opts.gpu)?;
+    let spec = shim_spec(opts.gpu);
+    let shim = shim::write_shim(&project_dir, &manifest, &spec)?;
     let metadata = write_metadata(&project_dir, &manifest, &shim, out_dir)?;
 
     let archs: Vec<String> = if opts.archs.is_empty() {
@@ -147,8 +158,11 @@ pub fn build(project_dir: &Path, out_dir: &Path, opts: &XcodeOptions) -> Result<
     let mut built = Vec::new();
     for arch in &archs {
         let triple = opts.platform.triple(arch)?;
-        require_rust_target(triple, arch)?;
-        built.push(cargo_build_shim(&project_dir, &shim, &manifest, triple, opts.release)?);
+        shim::require_rust_target(
+            triple,
+            &format!("leave {arch} out of the build: pick a run destination, or set EXCLUDED_ARCHS"),
+        )?;
+        built.push(shim::build(&project_dir, &shim, &manifest, &spec, triple, opts.release, &[])?);
     }
     let lib_dir = out_dir.join("lib").join(opts.platform.xcode_name());
     fs::create_dir_all(&lib_dir).with_context(|| format!("create {}", lib_dir.display()))?;
@@ -160,7 +174,8 @@ pub fn build(project_dir: &Path, out_dir: &Path, opts: &XcodeOptions) -> Result<
 /// Write the outputs that come from the manifest and the dependency graph
 /// (no compiling): the xcconfig, Info.plist, entitlements, asset catalog,
 /// `assets/` and the SDK Swift files. `shim_dir` is the generated shim
-/// ([`write_shim`]), whose `cargo metadata` is the app's iOS closure.
+/// ([`build_ios::shim::write_shim`]), whose `cargo metadata` is the app's
+/// iOS closure.
 pub fn write_metadata(project_dir: &Path, manifest: &Manifest, shim_dir: &Path, out_dir: &Path) -> Result<Metadata> {
     fs::create_dir_all(out_dir).with_context(|| format!("create {}", out_dir.display()))?;
     let out_dir = canonical(out_dir)?;
@@ -266,226 +281,6 @@ pub fn render_xcconfig(i: &XcconfigInputs<'_>) -> String {
     out
 }
 
-// ---------------------------------------------------------------------------
-// The shim crate
-// ---------------------------------------------------------------------------
-
-/// Write the shim crate for the app at `project_dir` and return its
-/// directory: `<app target dir>/idealyst-pack/ios/<app>/`. Written only
-/// where its content changed, so an unchanged shim stays fresh to cargo.
-pub fn write_shim(project_dir: &Path, manifest: &Manifest, gpu: bool) -> Result<PathBuf> {
-    let metadata = cargo_metadata(&project_dir.join("Cargo.toml"))?;
-    let target_dir = metadata
-        .get("target_directory")
-        .and_then(Value::as_str)
-        .ok_or_else(|| anyhow::anyhow!("cargo metadata reported no target_directory"))?;
-    let shim_dir = Path::new(target_dir).join("idealyst-pack").join("ios").join(&manifest.name);
-    fs::create_dir_all(shim_dir.join("src")).with_context(|| format!("create {}", shim_dir.display()))?;
-
-    let features: &[&str] = if gpu { &["gpu"] } else { &[] };
-    let idealyst = idealyst_dep(&metadata, &project_dir.join("Cargo.toml"), features)?;
-    let patch = workspace_patch(&metadata)?;
-    let cargo_toml = shim_manifest(manifest, project_dir, &idealyst, &patch);
-    let cargo_toml = build_ios::with_app_profiles(&cargo_toml, &shim_dir, project_dir);
-    build_ios::write_if_changed(&shim_dir.join("Cargo.toml"), &cargo_toml)?;
-    build_ios::write_if_changed(
-        &shim_dir.join("src/lib.rs"),
-        &format!(
-            "//! GENERATED by `idealyst-pack xcode`: the iOS entry points the Swift\n\
-             //! host calls, over `idealyst::boot::ios`.\n\
-             idealyst::ios_entry!({});\n",
-            manifest.lib_name
-        ),
-    )?;
-    // Build exactly the versions the app locked. The shim builds into its
-    // own target dir (below), so re-seeding never invalidates another
-    // build's cache.
-    build_ios::seed_wrapper_lockfile(&shim_dir, project_dir)?;
-    Ok(shim_dir)
-}
-
-fn shim_manifest(manifest: &Manifest, project_dir: &Path, idealyst: &str, patch: &str) -> String {
-    format!(
-        r#"# GENERATED by `idealyst-pack xcode`. Rewritten on every build.
-#
-# The app's iOS entry point: a staticlib holding the C functions the Swift
-# host calls. Cargo.lock is seeded from the app's own.
-
-[workspace]
-
-[package]
-name = "{name}-ios-shim"
-version = "0.0.0"
-edition = "2021"
-publish = false
-
-[lib]
-crate-type = ["staticlib"]
-
-[dependencies]
-{name} = {{ path = {project:?} }}
-idealyst = {idealyst}
-
-# objc2 checks every message's encodings when built with debug
-# assertions, which dominates mounting views in a debug build. The checks
-# guard the backend's own signatures, which its tests keep.
-[profile.dev.package.objc2]
-debug-assertions = false
-{patch}"#,
-        name = manifest.name,
-        project = project_dir.display().to_string(),
-    )
-}
-
-/// The dependency spec for the `idealyst` package the app resolves, so the
-/// shim and the app share one framework (two would fail with "expected
-/// `Element`, found `Element`").
-fn idealyst_dep(metadata: &Value, app_manifest: &Path, features: &[&str]) -> Result<String> {
-    let packages = metadata["packages"].as_array().cloned().unwrap_or_default();
-    let app_manifest = app_manifest.display().to_string();
-    let app = packages
-        .iter()
-        .find(|p| p["manifest_path"].as_str() == Some(app_manifest.as_str()))
-        .ok_or_else(|| anyhow::anyhow!("cargo metadata does not list {app_manifest}"))?;
-    let app_id = app["id"].as_str().unwrap_or_default();
-    let node = metadata["resolve"]["nodes"]
-        .as_array()
-        .and_then(|nodes| nodes.iter().find(|n| n["id"].as_str() == Some(app_id)))
-        .ok_or_else(|| anyhow::anyhow!("cargo metadata has no resolve node for {app_id}"))?;
-    let facade = node["deps"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|d| d["pkg"].as_str())
-        .filter_map(|id| packages.iter().find(|p| p["id"].as_str() == Some(id)))
-        .find(|p| p["name"].as_str() == Some("idealyst"))
-        .ok_or_else(|| {
-            anyhow::anyhow!(
-                "{} does not depend on `idealyst`; the iOS shim reaches the app's boot \
-                 through it. Add `idealyst` to [dependencies]",
-                app_manifest
-            )
-        })?;
-    dep_spec(facade, features)
-}
-
-/// A dependency spec that resolves to `package` (one `cargo metadata`
-/// package entry).
-fn dep_spec(package: &Value, features: &[&str]) -> Result<String> {
-    let features = if features.is_empty() {
-        String::new()
-    } else {
-        let list: Vec<String> = features.iter().map(|f| format!("{f:?}")).collect();
-        format!(", features = [{}]", list.join(", "))
-    };
-    let version = package["version"].as_str().unwrap_or_default();
-    let Some(source) = package["source"].as_str() else {
-        let dir = package["manifest_path"]
-            .as_str()
-            .and_then(|m| Path::new(m).parent())
-            .ok_or_else(|| anyhow::anyhow!("path package without a manifest_path"))?;
-        return Ok(format!("{{ path = {:?}{features} }}", dir.display().to_string()));
-    };
-    if let Some(git) = source.strip_prefix("git+") {
-        let (url, rev) = git.split_once('#').ok_or_else(|| anyhow::anyhow!("git source without a commit: {source}"))?;
-        let url = url.split('?').next().unwrap_or(url);
-        return Ok(format!("{{ git = {url:?}, rev = {rev:?}{features} }}"));
-    }
-    let index = source.strip_prefix("registry+").unwrap_or(source);
-    if index == "https://github.com/rust-lang/crates.io-index" || index == "sparse+https://index.crates.io/" {
-        return Ok(format!("{{ version = \"={version}\"{features} }}"));
-    }
-    let idealyst_index = std::env::var("IDEALYST_REGISTRY_INDEX")
-        .unwrap_or_else(|_| "sparse+https://crates.idealyst.io/index/".to_string());
-    if index == idealyst_index || index == idealyst_index.trim_start_matches("sparse+") {
-        let registry =
-            std::env::var("IDEALYST_REGISTRY_NAME").unwrap_or_else(|_| build_ios::REGISTRY_NAME.to_string());
-        return Ok(format!("{{ version = \"={version}\", registry = {registry:?}{features} }}"));
-    }
-    bail!(
-        "`idealyst` resolves from {source}, which the iOS shim cannot name. \
-         Set IDEALYST_REGISTRY_INDEX and IDEALYST_REGISTRY_NAME to that registry's index and name"
-    )
-}
-
-/// The app workspace's `[patch]` tables, with relative paths made
-/// absolute. The shim is its own workspace, and cargo honours only the
-/// patches of the workspace it builds; without them the app's deps would
-/// resolve unpatched in the shim and stop unifying with the app's
-/// `idealyst`.
-fn workspace_patch(metadata: &Value) -> Result<String> {
-    let Some(root) = metadata["workspace_root"].as_str() else {
-        return Ok(String::new());
-    };
-    let root = Path::new(root);
-    let raw = fs::read_to_string(root.join("Cargo.toml")).with_context(|| format!("read {}/Cargo.toml", root.display()))?;
-    let doc: toml::Value = toml::from_str(&raw).with_context(|| format!("parse {}/Cargo.toml", root.display()))?;
-    let Some(patch) = doc.get("patch").and_then(toml::Value::as_table) else {
-        return Ok(String::new());
-    };
-    let mut patch = patch.clone();
-    for (_, crates) in patch.iter_mut() {
-        let Some(crates) = crates.as_table_mut() else { continue };
-        for (_, spec) in crates.iter_mut() {
-            if let Some(path) = spec.get_mut("path") {
-                if let Some(rel) = path.as_str() {
-                    *path = toml::Value::String(root.join(rel).display().to_string());
-                }
-            }
-        }
-    }
-    let mut wrapped = toml::map::Map::new();
-    wrapped.insert("patch".into(), toml::Value::Table(patch));
-    Ok(format!("\n{}", toml::to_string(&toml::Value::Table(wrapped))?))
-}
-
-/// `cargo build` the shim for `triple`; returns the staticlib.
-///
-/// Run from the app's directory: cargo reads `.cargo/config.toml` from the
-/// working directory up, and that is where an app names its registries.
-/// Xcode exports its build settings into a Run Script's environment, and
-/// `SDKROOT` among them names the iOS SDK: left in place, every host build
-/// script links against it and fails. It is removed for the cargo run.
-fn cargo_build_shim(project_dir: &Path, shim_dir: &Path, manifest: &Manifest, triple: &str, release: bool) -> Result<PathBuf> {
-    let target_dir = shim_dir.join("target");
-    let mut cmd = Command::new("cargo");
-    cmd.current_dir(project_dir)
-        .arg("build")
-        .arg("--manifest-path")
-        .arg(shim_dir.join("Cargo.toml"))
-        .args(["--target", triple])
-        .env("CARGO_TARGET_DIR", &target_dir)
-        .env_remove("SDKROOT");
-    if release {
-        cmd.arg("--release");
-    }
-    eprintln!("[idealyst-pack] cargo build --target {triple}{} ({})", if release { " --release" } else { "" }, shim_dir.display());
-    let status = cmd.status().context("spawn cargo")?;
-    if !status.success() {
-        bail!("cargo build of the iOS shim for {triple} failed ({status})");
-    }
-    let lib = format!("lib{}_ios_shim.a", manifest.name.replace('-', "_"));
-    Ok(target_dir.join(triple).join(if release { "release" } else { "debug" }).join(lib))
-}
-
-/// Fail early, and say what to do, when rustup lacks `triple`. Xcode
-/// builds every arch of the SDK when it has no run destination (an
-/// Intel simulator slice beside the Apple Silicon one), and rustc's own
-/// error for a missing target is a wall of "can't find crate for `core`".
-/// Without rustup there is nothing to ask; cargo reports it instead.
-fn require_rust_target(triple: &str, arch: &str) -> Result<()> {
-    let Ok(out) = Command::new("rustup").args(["target", "list", "--installed"]).output() else {
-        return Ok(());
-    };
-    if !out.status.success() || String::from_utf8_lossy(&out.stdout).lines().any(|l| l.trim() == triple) {
-        return Ok(());
-    }
-    bail!(
-        "the Rust target {triple} (Xcode arch {arch}) is not installed. Run `rustup target add {triple}`, \
-         or leave {arch} out of the build: pick a run destination, or set EXCLUDED_ARCHS"
-    )
-}
-
 /// Put the per-arch staticlibs at `dest`: one is copied (skipped when
 /// unchanged, since a debug staticlib runs to hundreds of MB), more are
 /// joined with `lipo`.
@@ -552,7 +347,7 @@ pub fn new_project(project_dir: &Path, ios_dir: &Path, gpu: bool) -> Result<NewP
         }
     }
 
-    let shim = write_shim(&project_dir, &manifest, gpu)?;
+    let shim = shim::write_shim(&project_dir, &manifest, &shim_spec(gpu))?;
     let metadata = write_metadata(&project_dir, &manifest, &shim, &ios_dir.join("idealyst"))?;
     let sdk_swift: Vec<String> = metadata
         .sdk_swift
@@ -626,26 +421,9 @@ fn canonical(p: &Path) -> Result<PathBuf> {
     fs::canonicalize(p).with_context(|| format!("resolve {}", p.display()))
 }
 
-/// `cargo metadata` for `manifest`, run from its directory (see
-/// [`cargo_build_shim`] for why).
-fn cargo_metadata(manifest: &Path) -> Result<Value> {
-    let output = Command::new("cargo")
-        .current_dir(manifest.parent().unwrap_or(Path::new(".")))
-        .args(["metadata", "--format-version", "1", "--manifest-path"])
-        .arg(manifest)
-        .env_remove("SDKROOT")
-        .output()
-        .with_context(|| format!("spawn cargo metadata for {}", manifest.display()))?;
-    if !output.status.success() {
-        bail!("cargo metadata failed for {}: {}", manifest.display(), String::from_utf8_lossy(&output.stderr));
-    }
-    serde_json::from_slice(&output.stdout).context("parse cargo metadata JSON")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     fn fw(name: &str, weak: bool) -> Framework {
         Framework { name: name.to_string(), weak }
@@ -698,24 +476,6 @@ mod tests {
         assert_eq!(Platform::from_xcode("iphoneos").unwrap().triple("arm64").unwrap(), "aarch64-apple-ios");
         assert!(Platform::Device.triple("x86_64").is_err());
         assert!(Platform::from_xcode("macosx").is_err());
-    }
-
-    /// The shim names the `idealyst` the app resolved, in each source form.
-    #[test]
-    fn dep_spec_mirrors_the_resolved_source() {
-        let path = json!({"name": "idealyst", "version": "15.0.1", "source": null,
-                          "manifest_path": "/fw/crates/idealyst/Cargo.toml"});
-        assert_eq!(dep_spec(&path, &["gpu"]).unwrap(), r#"{ path = "/fw/crates/idealyst", features = ["gpu"] }"#);
-        let reg = json!({"name": "idealyst", "version": "15.0.1",
-                         "source": "registry+sparse+https://crates.idealyst.io/index/"});
-        assert_eq!(dep_spec(&reg, &[]).unwrap(), r#"{ version = "=15.0.1", registry = "idealyst" }"#);
-        let sparse = json!({"name": "idealyst", "version": "15.0.1", "source": "sparse+https://crates.idealyst.io/index/"});
-        assert_eq!(dep_spec(&sparse, &[]).unwrap(), r#"{ version = "=15.0.1", registry = "idealyst" }"#);
-        let git = json!({"name": "idealyst", "version": "15.0.1",
-                         "source": "git+https://github.com/x/y?tag=v1#0123abc"});
-        assert_eq!(dep_spec(&git, &[]).unwrap(), r#"{ git = "https://github.com/x/y", rev = "0123abc" }"#);
-        let other = json!({"name": "idealyst", "version": "1.0.0", "source": "registry+https://example.com/index"});
-        assert!(dep_spec(&other, &[]).is_err());
     }
 
     #[test]

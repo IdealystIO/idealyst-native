@@ -77,9 +77,10 @@
 //!
 //! `cargo build` produces a runnable app for the web, the terminal and the
 //! desktop shells. iOS boots from a `staticlib` whose one line is
-//! [`ios_entry!`], which the `pack` crate's `xcode` step generates (or an
-//! author writes); Android still boots from a wrapper the CLI generates.
-//! And `cargo build` does not *package* an app: a web app needs its JS written from the `.wasm` (the
+//! [`ios_entry!`], and Android from a `cdylib` whose one line is
+//! [`android_entry!`]; the `pack` crate's `xcode` and `gradle` steps
+//! generate those crates (or an author writes them). And `cargo build`
+//! does not *package* an app: a web app needs its JS written from the `.wasm` (the
 //! web-glue pass; the `wasm-bindgen` CLI too, only for an app that still
 //! links wasm-bindgen), plus `index.html` and asset staging (and
 //! `wasm-split` + `wasm-opt` for release); iOS and Android need their bundles
@@ -97,6 +98,114 @@ pub mod alloc;
 
 /// The entry-point macro. See [`macro@entry`].
 pub use idealyst_macros::entry;
+
+/// The JNI types `android_entry!`'s expansion names. Not an API.
+#[cfg(target_os = "android")]
+#[doc(hidden)]
+pub use jni as __jni;
+
+/// The Android entry point: the natives of the framework's fixed-package
+/// bridge class, `io.idealyst.runtime.NativeBridge`, over
+/// [`boot::android`](crate::boot::android). Write it in a `cdylib` crate
+/// that depends on the app, naming the app's library crate:
+///
+/// ```ignore
+/// // src/lib.rs of a crate with `crate-type = ["cdylib"]`
+/// idealyst::android_entry!(my_app);
+/// ```
+///
+/// The app crate provides `pub fn app() -> Element` and
+/// `pub fn register_scene_extensions<H>(&mut Registry<H>)`, as for
+/// [`entry!`](macro@entry). The natives, which
+/// `io.idealyst.runtime.IdealystActivity` calls:
+///
+/// | `NativeBridge` native | Activity calls it | Forwards to |
+/// |---|---|---|
+/// | `attach(Context, ViewGroup)` | `onCreate`, with its content root | [`boot::android::attach`](crate::boot::android::attach) |
+/// | `detach(Context)` | `onDestroy` | [`boot::android::detach`](crate::boot::android::detach) |
+/// | `notifyConfigChanged()` | `onConfigurationChanged` | [`boot::android::notify_config_changed`](crate::boot::android::notify_config_changed) |
+/// | `setLaunchUrl(String)` | `onCreate`, before `attach` | [`boot::android::set_launch_url`](crate::boot::android::set_launch_url) |
+/// | `deliverLink(String)` | `onNewIntent` | [`boot::android::deliver_link`](crate::boot::android::deliver_link) |
+///
+/// The bridge's package is fixed, so the export names never carry the
+/// app's package: one Kotlin runtime serves every app. `idealyst-pack
+/// gradle` generates this crate under `target/`, so an app needs none of
+/// its own. Expands to nothing off Android.
+#[macro_export]
+macro_rules! android_entry {
+    ($($app:ident)::+) => {
+        #[cfg(target_os = "android")]
+        const _: () = {
+            use $crate::__jni::objects::{JClass, JObject, JString};
+            use $crate::__jni::JNIEnv;
+
+            /// The app's scene-registry seam as a type.
+            struct AndroidAppExtensions;
+
+            impl $crate::SceneExtensions for AndroidAppExtensions {
+                fn register<H>(registry: &mut $crate::runtime_scene::Registry<H>)
+                where
+                    H: $crate::SceneHost,
+                {
+                    $($app)::+::register_scene_extensions(registry);
+                }
+            }
+
+            #[unsafe(no_mangle)]
+            pub extern "system" fn Java_io_idealyst_runtime_NativeBridge_attach<'local>(
+                env: JNIEnv<'local>,
+                _class: JClass<'local>,
+                context: JObject<'local>,
+                root: JObject<'local>,
+            ) {
+                $crate::boot::android::attach::<AndroidAppExtensions>(env, context, root, $($app)::+::app);
+            }
+
+            #[unsafe(no_mangle)]
+            pub extern "system" fn Java_io_idealyst_runtime_NativeBridge_detach<'local>(
+                mut env: JNIEnv<'local>,
+                _class: JClass<'local>,
+                activity: JObject<'local>,
+            ) {
+                $crate::boot::android::detach(&mut env, &activity);
+            }
+
+            #[unsafe(no_mangle)]
+            pub extern "system" fn Java_io_idealyst_runtime_NativeBridge_notifyConfigChanged<'local>(
+                _env: JNIEnv<'local>,
+                _class: JClass<'local>,
+            ) {
+                $crate::boot::android::notify_config_changed();
+            }
+
+            #[unsafe(no_mangle)]
+            pub extern "system" fn Java_io_idealyst_runtime_NativeBridge_setLaunchUrl<'local>(
+                mut env: JNIEnv<'local>,
+                _class: JClass<'local>,
+                url: JString<'local>,
+            ) {
+                $crate::boot::android::guard_link("setLaunchUrl", || {
+                    if let Some(url) = $crate::boot::android::java_string(&mut env, &url) {
+                        $crate::boot::android::set_launch_url(&url);
+                    }
+                });
+            }
+
+            #[unsafe(no_mangle)]
+            pub extern "system" fn Java_io_idealyst_runtime_NativeBridge_deliverLink<'local>(
+                mut env: JNIEnv<'local>,
+                _class: JClass<'local>,
+                url: JString<'local>,
+            ) {
+                $crate::boot::android::guard_link("deliverLink", || {
+                    if let Some(url) = $crate::boot::android::java_string(&mut env, &url) {
+                        $crate::boot::android::deliver_link(&url);
+                    }
+                });
+            }
+        };
+    };
+}
 
 /// The iOS entry point: the four C functions a Swift host calls, over
 /// [`boot::ios`](crate::boot::ios). Write it in a `staticlib` crate that

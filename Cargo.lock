@@ -6682,9 +6682,11 @@ dependencies = [
 name = "idealyst"
 version = "15.0.1"
 dependencies = [
+ "backend-android-mobile",
  "backend-ios-mobile",
  "backend-web",
  "dev-client",
+ "host-android-gpu",
  "host-appkit",
  "host-gtk",
  "host-ios-gpu",
@@ -6692,6 +6694,8 @@ dependencies = [
  "host-win32",
  "host-winit",
  "idealyst-macros",
+ "jni 0.21.1",
+ "log",
  "lol_alloc",
  "render-wgpu",
  "runtime-core",
@@ -9451,6 +9455,7 @@ dependencies = [
  "build-windows",
  "clap",
  "dev-events",
+ "run-android",
  "run-ios",
  "run-macos",
  "serde_json",

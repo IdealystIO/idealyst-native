@@ -444,7 +444,7 @@ Filed or fixed separately; none of them waits on this proposal.
   for every platform"; true only for web and terminal today. Corrected
   in slice 1.
 - The Android views wrapper mounts `<lib>::scene_app`; iOS and both GPU
-  wrappers mount `<lib>::app`. One name.
+  wrappers mount `<lib>::app`. One name. Fixed in slice 7 (`app`).
 - `build-android`'s module docs say APK assembly is still to do;
   `run-android` builds signed APKs. `idealyst scaffold <platform>` is a
   stub (`todo("scaffold")`) that wrapper comments still point users to.
@@ -501,7 +501,14 @@ onto the same code path.
    step (which generates the shim crate under `target/`). **Proof:** an example built from the template with `xcodebuild`
    for the simulator and launched; a unit test that the generated
    `.xcconfig` carries an SDK's frameworks.
-7. **Android.** Fixed-package bridge, `IdealystActivity`, `run_in_root`,
+7. **Android.** *(Built: `idealyst::android_entry!` over the fixed-package
+   `io.idealyst.runtime.NativeBridge`, `idealyst::boot::android` (which
+   holds the install sequence `run_in_root` was to hold, so the backend
+   gained no entry point), `IdealystActivity`, `run_android::gradle`,
+   `idealyst-pack gradle build` / `project`, `docs/android-without-cli.md`;
+   the CLI's Android wrappers boot through `boot::android` and mount
+   `app()`. The CLI's own `MainActivity` and per-package `NativeBridge` are
+   unchanged.)* Fixed-package bridge, `IdealystActivity`, `run_in_root`,
    the Gradle template, the `gradle` step. **Proof:** an example built
    with `./gradlew assembleDebug` and launched on an emulator; the CLI's
    APK path still passing its own tests.

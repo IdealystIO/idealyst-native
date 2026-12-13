@@ -21,6 +21,10 @@ build-windows = { workspace = true }
 # (`run_ios::xcode`), from the same plist, framework and capability code
 # `idealyst run --ios` uses.
 run-ios = { workspace = true }
+# The `gradle` step: the Android shim and the Gradle module
+# (`run_android::gradle`), from the Kotlin runtime, manifest-fragment and
+# AndroidX code `idealyst run --android` uses.
+run-android = { workspace = true }
 # `parse_manifest`: the app's `[package.metadata.idealyst]` (title, web
 # assets, service worker, icons) that staging reads.
 build-ios = { workspace = true }

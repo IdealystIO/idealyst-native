@@ -2109,6 +2109,26 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   `cargo test -p window` (insets signal, drag region on host-mock), `macos_window` and
   `gtk_window` read-backs.
 
+- **Android without the CLI: `idealyst::android_entry!`, `boot::android`, `IdealystActivity` and
+  `idealyst-pack gradle`** (`idealyst` minor, `backend-android-mobile` minor, `run-android` minor,
+  `build-android` minor, `build-ios` minor, `pack` minor; #2865 slice 7).
+  `idealyst::android_entry!(my_app)` emits the natives of the framework's fixed-package
+  `io.idealyst.runtime.NativeBridge` (`attach`, `detach`, `notifyConfigChanged`, `setLaunchUrl`,
+  `deliverLink`) over the new `idealyst::boot::android`, which does the backend's install
+  sequence and mounts with Android views, or with the GPU renderer under the facade's `gpu`
+  feature; no export carries the app's package. The Kotlin runtime gains `NativeBridge` and
+  `IdealystActivity`, a `FragmentActivity` that loads the library named by its
+  `io.idealyst.native_lib` meta-data and forwards links, configuration changes and activity and
+  permission results. `idealyst-pack gradle project` writes a Gradle project whose app module
+  launches `IdealystActivity` and runs `idealyst-pack gradle build` before every build: it
+  generates a cdylib shim under the app's target dir, builds it per ABI with the NDK, and writes a
+  Gradle library module (Kotlin runtime, SDK Kotlin and Java, manifest fragments, resources, the
+  pinned AndroidX closure as Gradle dependencies, `jniLibs/`) (`run_android::gradle`). The iOS and
+  Android shims share `build_ios::shim`. The CLI's Android wrappers (views and `--gpu`) boot
+  through `boot::android` too, and mount `app()` like every other platform (they mounted
+  `scene_app()`); their per-package `NativeBridge` and `MainActivity` are unchanged.
+  `docs/android-without-cli.md` covers the path.
+
 - **iOS without the CLI: `idealyst::ios_entry!`, `boot::ios` and `idealyst-pack xcode`**
   (`idealyst` minor, `run-ios` minor, `build-ios` minor, `pack` minor; #2865 slice 6).
   `idealyst::ios_entry!(my_app)` emits the four C functions a Swift host calls (`ios_main`,

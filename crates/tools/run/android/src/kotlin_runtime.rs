@@ -302,6 +302,9 @@ pub fn cargo_metadata(wrapper_manifest: &Path) -> Result<Value> {
     }
 
     let output = Command::new("cargo")
+        // Cargo reads `.cargo/config.toml` (registries among it) from the
+        // working directory up, not from the manifest's.
+        .current_dir(wrapper_manifest.parent().unwrap_or(Path::new(".")))
         .args(["metadata", "--format-version", "1"])
         .arg("--manifest-path")
         .arg(wrapper_manifest)
@@ -751,6 +754,60 @@ fn stage_extension_sources(
         }
     }
     Ok(())
+}
+
+/// Stage what a Gradle module compiles from the dependency graph: the
+/// framework's Kotlin runtime and every SDK's `runtime_kotlin` under
+/// `kotlin_root`, every `runtime_java` under `java_root` (each at its
+/// package path, emptied first). Returns the Maven coordinates the module
+/// depends on: the pinned AndroidX closure plus every unpinned library an
+/// SDK declares. Gradle resolves and fetches them itself; listing the whole
+/// pinned closure keeps it on the versions the runtime is tested against.
+pub(crate) fn stage_for_gradle(metadata: &Value, kotlin_root: &Path, java_root: &Path) -> Result<Vec<String>> {
+    let extensions = extensions_from_metadata(metadata)?;
+    if extensions.backend_kotlin.is_empty() {
+        anyhow::bail!("the app does not depend on {BACKEND_PACKAGE}, so there is no Kotlin runtime to compile");
+    }
+    for root in [kotlin_root, java_root] {
+        if root.exists() {
+            fs::remove_dir_all(root).with_context(|| format!("clear {}", root.display()))?;
+        }
+    }
+    let kotlin: Vec<&ExtensionSource> = extensions.backend_kotlin.iter().chain(&extensions.kotlin).collect();
+    stage_extension_sources(&kotlin, kotlin_root, "kotlin")?;
+    let java: Vec<&ExtensionSource> = extensions.java.iter().collect();
+    stage_extension_sources(&java, java_root, "java")?;
+    // A Kotlin-multiplatform pin (`collection-jvm`) is listed under its
+    // umbrella name (`collection`): Gradle reads the umbrella's module
+    // metadata and picks the platform variant, and it relocates every other
+    // request for the umbrella onto the same artifact. Listing the `-jvm`
+    // artifact itself left a transitive `collection:1.1.0` beside it, and
+    // the build failed on duplicate classes. Only `-jvm`: an `-android`
+    // artifact here (`kotlinx-coroutines-android`) is a library of its own.
+    let mut coords: Vec<String> = PINNED_ANDROIDX
+        .iter()
+        .map(|p| format!("{}:{}:{}", p.group, p.artifact.strip_suffix("-jvm").unwrap_or(p.artifact), p.version))
+        .collect();
+    coords.extend(declared_roots(&extensions.androidx, PINNED_ANDROIDX)?.iter().map(|c| c.to_string()));
+    Ok(coords)
+}
+
+#[cfg(test)]
+#[test]
+fn regression_gradle_dependencies_name_multiplatform_umbrellas() {
+    let tmp = tempfile::tempdir().unwrap();
+    let backend = tmp.path().join("backend");
+    fs::create_dir_all(backend.join("runtime/kotlin/io/idealyst/runtime")).unwrap();
+    fs::write(backend.join("runtime/kotlin/io/idealyst/runtime/A.kt"), "package io.idealyst.runtime\n").unwrap();
+    let metadata = serde_json::json!({ "packages": [
+        { "name": BACKEND_PACKAGE, "manifest_path": backend.join("Cargo.toml").display().to_string() }
+    ] });
+    let coords = stage_for_gradle(&metadata, &tmp.path().join("kotlin"), &tmp.path().join("java")).unwrap();
+    assert!(coords.contains(&"androidx.collection:collection:1.4.0".to_string()), "{coords:?}");
+    assert!(coords.contains(&"org.jetbrains.kotlinx:kotlinx-coroutines-core:1.7.3".to_string()), "{coords:?}");
+    assert!(coords.contains(&"org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3".to_string()), "{coords:?}");
+    assert!(!coords.iter().any(|c| c.contains("-jvm:")), "no platform-variant artifact listed: {coords:?}");
+    assert!(tmp.path().join("kotlin/io/idealyst/runtime/A.kt").is_file(), "the runtime is staged");
 }
 
 /// Locate the Kotlin distribution we'll invoke. Tries (in order):
