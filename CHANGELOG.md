@@ -111,6 +111,14 @@ releases.
   `TextScaling::follow().max(1.5)`, or `font_scale: FontScale::Max(m)` on one text's style. See
   [docs/accessibility.md](docs/accessibility.md#text-size).
 
+- **Buttons follow the OS text size, and a label's first style re-measures it** (`runtime-layout`
+  patch, `runtime-vocabulary` minor, `backend-ios-mobile` minor, `backend-android-mobile` minor;
+  #2835). A `button` with no style, or a style without a size, kept its label size; it now scales
+  from the new `StyleOps::unstyled_button_font_size` (UIKit's 15pt title on iOS; Android's `Button`
+  is now 14dp, not 14sp). And a node measured with no style that got its first style later (an
+  unstyled label when the text size first changed) kept its old measured height, so its bigger
+  text was clipped: `LayoutTree` now compares a node's first style with no style, not with nothing.
+
 - **Text fields follow the OS text size too** (`runtime-vocabulary` minor, `backend-ios-mobile`
   minor, `backend-android-mobile` minor; #2835). A `text_input` or `text_area` with no style, or a
   style without a size, stayed at its designed size while the labels around it scaled. Fields now
@@ -1964,9 +1972,22 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Restyle slots in the catalog** (`mcp-catalog` minor, `runtime-macros-expand` minor,
+  `catalog-scan` minor, `runtime-shared` minor, `idealyst-cli` patch; #2785, phase 0 item 7). Each `component_styles!`
+  registers a `ComponentStylesEntry`, listed under `"component_styles"`: its vocabulary, its
+  `FieldStyles` / `FieldSlotStyles` types, its merged axes, and each slot (`StyleSlotSpec`) with
+  the axes it has arms for, the states it styles and the `StyleRules` properties it sets.
+  `ResolvedCatalog::component_styles_of(entry)` finds a component's slots from its `styles` prop.
+  `"style_properties"` lists every `StyleRules` property with the kind of value it takes (`Color`,
+  `Length`, `Number`, `Bool` or the value type's name), read off the field types by the new
+  `runtime_shared::style_properties::style_property_kinds()`, so a design model checks a token
+  restyle (a token's `value_type` against the property's) without a hand-kept list. The source
+  scan expands `component_styles!` too, so a scanned crate's axis value markers are now listed as
+  a compiled one's are.
+
 - **Stylesheets in the catalog** (`mcp-catalog` minor, `runtime-macros-expand` minor,
-  `catalog-scan` minor; #2785, phase 0 item 6). Each `stylesheet!` registers a `StylesheetEntry`,
-  listed under the catalog document's new `"stylesheets"` key and read with
+  `catalog-scan` minor, `idealyst-cli` patch; #2785, phase 0 item 6). Each `stylesheet!`
+  registers a `StylesheetEntry`, listed under the catalog document's new `"stylesheets"` key and read with
   `ResolvedCatalog::stylesheets()`: its token vocabulary (the `<…>` type's last segment, the name
   its tokens are listed under; empty for `<()>`), its variant axes (`StyleAxisSpec`: values, the
   `CardSize`-style type, the default), its `override` lines, the states it styles, and every
@@ -2087,6 +2108,33 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   bar that is a header bar of window controls only (a `toolbar` header bar is left alone). Checks:
   `cargo test -p window` (insets signal, drag region on host-mock), `macos_window` and
   `gtk_window` read-backs.
+
+- **app-icon, svg and webview declare their iOS frameworks** (`app-icon`, `svg`, `webview` patch;
+  #3039). Each linked an iOS framework (UserNotifications, ImageIO, WebKit) through
+  `#[link(kind = "framework")]` only, which a staticlib drops, so the framework reached the link
+  only through Swift autolinking, and `idealyst-pack xcode build`'s xcconfig left it out. Each now
+  lists it in `[package.metadata.idealyst.ios] frameworks`; run-ios's
+  `regression_sdk_framework_links_are_declared_for_ios` passes again.
+
+- **Android without the CLI: `idealyst::android_entry!`, `boot::android`, `IdealystActivity` and
+  `idealyst-pack gradle`** (`idealyst` minor, `backend-android-mobile` minor, `run-android` minor,
+  `build-android` minor, `build-ios` minor, `pack` minor; #2865 slice 7).
+  `idealyst::android_entry!(my_app)` emits the natives of the framework's fixed-package
+  `io.idealyst.runtime.NativeBridge` (`attach`, `detach`, `notifyConfigChanged`, `setLaunchUrl`,
+  `deliverLink`) over the new `idealyst::boot::android`, which does the backend's install
+  sequence and mounts with Android views, or with the GPU renderer under the facade's `gpu`
+  feature; no export carries the app's package. The Kotlin runtime gains `NativeBridge` and
+  `IdealystActivity`, a `FragmentActivity` that loads the library named by its
+  `io.idealyst.native_lib` meta-data and forwards links, configuration changes and activity and
+  permission results. `idealyst-pack gradle project` writes a Gradle project whose app module
+  launches `IdealystActivity` and runs `idealyst-pack gradle build` before every build: it
+  generates a cdylib shim under the app's target dir, builds it per ABI with the NDK, and writes a
+  Gradle library module (Kotlin runtime, SDK Kotlin and Java, manifest fragments, resources, the
+  pinned AndroidX closure as Gradle dependencies, `jniLibs/`) (`run_android::gradle`). The iOS and
+  Android shims share `build_ios::shim`. The CLI's Android wrappers (views and `--gpu`) boot
+  through `boot::android` too, and mount `app()` like every other platform (they mounted
+  `scene_app()`); their per-package `NativeBridge` and `MainActivity` are unchanged.
+  `docs/android-without-cli.md` covers the path.
 
 - **iOS without the CLI: `idealyst::ios_entry!`, `boot::ios` and `idealyst-pack xcode`**
   (`idealyst` minor, `run-ios` minor, `build-ios` minor, `pack` minor; #2865 slice 6).
@@ -5663,13 +5711,20 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
-- **A transform tweens over `transform_transition` on the GPU engine** (`render-wgpu` minor,
-  `idea-ui` patch; #3027). The engine drew a static `transform` but never read
-  `transform_transition`, so a changed transform jumped where web, iOS, Android and macOS tween it:
-  an Icon's `rotate`, or a style turning a chevron. Translate (px and percent), scale and rotation
-  now tween together from where the transform stands on screen, so a change mid-tween reverses
-  smoothly. Without a transition the transform still jumps. New: `AnimProperty::Transform`.
-  Linux and Windows still jump.
+- **Server-rendered styled text renders its runs once** (`backend-ssr` patch; #3036). Styled runs
+  re-apply from the theme cohort, which can run during a server render (a theme installed in the
+  app's build). The SSR backend had no `update_styled_text`, and the trait default wrote the plain
+  text into the outer `<span>` beside the runs, so every styled paragraph rendered twice. On the
+  website that was every page's prose. It now replaces the runs in place, as the web backend does.
+
+- **An empty text area is as tall as its placeholder** (`runtime-shared` minor,
+  `backend-ios-mobile` and `backend-macos` patch; #3035). An empty `text_area` measured one line,
+  so a placeholder that wraps (a long hint, a narrow phone, a larger OS text size) was cut off
+  below its first line. While the value is empty the box now takes the placeholder's wrapped
+  height, within `min_rows` / `max_rows`, through the new shared
+  `text_area_content_height`. On macOS the placeholder also wraps now; it was drawn as one line
+  that ran off the right edge. Android, the GPU engine and web already counted the placeholder.
+  Linux is #3041.
 
 - **SDKs work in an Android app on the GPU host** (`host-android-gpu` patch, `backend-android-mobile`
   minor; #3015). Under `--android --gpu` nothing published the activity to `ndk_context`. Only the
