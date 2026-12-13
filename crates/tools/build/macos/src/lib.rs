@@ -159,7 +159,19 @@ pub fn build(project_dir: &Path, opts: BuildOptions) -> Result<BuildArtifact> {
     let sdk = if opts.mode.is_runtime_server() {
         sdk_bundles::SdkBundles::default()
     } else {
-        build_sdk_bundles(&wrapper_dir, &cargo_target_dir, &project_dir, &manifest, &opts)?
+        let patch_block = opts.source.patch_block();
+        build_sdk_bundles(
+            &SdkSite {
+                graph_manifest: &wrapper_dir.join("Cargo.toml"),
+                work_dir: &wrapper_dir,
+                target_dir: &cargo_target_dir,
+                project_dir: &project_dir,
+                patch_block: &patch_block,
+                release: opts.release,
+                universal: opts.universal.then_some(manifest.app.macos.min_version.as_str()),
+            },
+            &manifest,
+        )?
     };
     Ok(BuildArtifact {
         binary,
@@ -168,16 +180,28 @@ pub fn build(project_dir: &Path, opts: BuildOptions) -> Result<BuildArtifact> {
     })
 }
 
-/// Discover the SDKs' macOS declarations in the wrapper's graph and build
-/// every declared bundle's package for the app's target(s).
-fn build_sdk_bundles(
-    wrapper_dir: &Path,
-    target_dir: &Path,
-    project_dir: &Path,
-    manifest: &Manifest,
-    opts: &BuildOptions,
-) -> Result<sdk_bundles::SdkBundles> {
-    let decls = sdk_bundles::discover(&wrapper_dir.join("Cargo.toml"))?;
+/// Where [`build_sdk_bundles`] reads and builds.
+pub struct SdkSite<'a> {
+    /// The manifest whose dependency graph declares the bundles: the app's
+    /// own `Cargo.toml` for a plain-cargo build, the CLI wrapper's for
+    /// `idealyst build --macos`.
+    pub graph_manifest: &'a Path,
+    /// Where each bundle's generated build crate goes.
+    pub work_dir: &'a Path,
+    pub target_dir: &'a Path,
+    pub project_dir: &'a Path,
+    /// `[patch]` tables for the generated crates (empty when the framework
+    /// comes from a registry).
+    pub patch_block: &'a str,
+    pub release: bool,
+    /// `Some(deployment target)` for a universal (lipo'd) build.
+    pub universal: Option<&'a str>,
+}
+
+/// Discover the SDKs' macOS declarations in `site.graph_manifest`'s graph
+/// and build every declared bundle's package for the app's target(s).
+pub fn build_sdk_bundles(site: &SdkSite<'_>, manifest: &Manifest) -> Result<sdk_bundles::SdkBundles> {
+    let decls = sdk_bundles::discover(site.graph_manifest)?;
     if decls.bundles.is_empty() {
         return Ok(sdk_bundles::SdkBundles { app_entitlements: decls.app_entitlements, bundles: Vec::new() });
     }
@@ -196,16 +220,15 @@ fn build_sdk_bundles(
         version: &manifest.app.version,
         team_id: None,
     };
-    let patch_block = opts.source.patch_block();
-    let site = sdk_bundles::BuildSite {
-        wrapper_dir,
-        target_dir,
-        project_dir,
-        patch_block: &patch_block,
-        release: opts.release,
-        universal: opts.universal.then_some(manifest.app.macos.min_version.as_str()),
+    let build_site = sdk_bundles::BuildSite {
+        wrapper_dir: site.work_dir,
+        target_dir: site.target_dir,
+        project_dir: site.project_dir,
+        patch_block: site.patch_block,
+        release: site.release,
+        universal: site.universal,
     };
-    sdk_bundles::build_all(decls, &app, &site)
+    sdk_bundles::build_all(decls, &app, &build_site)
 }
 
 /// Ship the app crate's `assets/` to `<exe dir>/assets/`, where the

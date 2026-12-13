@@ -13,6 +13,10 @@ path = "src/main.rs"
 # The CLI's own web pipeline, called the same way it calls it: the
 # packaging passes (`package_wasm`) and the staging (`stage_web_bundle`).
 build-web = { workspace = true }
+# The `macos` step: `.app` assembly and signing, as `idealyst run --macos`.
+run-macos = { workspace = true }
+# The `windows` step: runtime files and SDK artifacts beside the `.exe`.
+build-windows = { workspace = true }
 # `parse_manifest`: the app's `[package.metadata.idealyst]` (title, web
 # assets, service worker, icons) that staging reads.
 build-ios = { workspace = true }

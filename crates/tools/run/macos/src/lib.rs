@@ -153,67 +153,7 @@ pub fn run(project_dir: &Path, opts: RunOptions) -> Result<RunArtifact> {
     // uses the first Apple Development cert. With none installed the bundle is
     // signed ad hoc (see `dev_sign_identity`).
     if let Some(app) = &wrapped {
-        match &identity {
-            Some(identity) => {
-                // SDK-declared app entitlements; a dev signature has none
-                // of its own. Restricted ones need a provisioning profile.
-                let profile = std::env::var_os(DEV_PROFILE_ENV).map(PathBuf::from);
-                let manifest = parse_manifest(project_dir)?;
-                let executable = app.inner_binary.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-                let dev = dev_entitlements_for(
-                    &manifest.app,
-                    executable,
-                    &built.sdk.app_entitlements,
-                    profile.is_some(),
-                    team_id.as_deref(),
-                );
-                if !dev.dropped.is_empty() {
-                    eprintln!(
-                        "[run-macos] not signing with {} — restricted entitlements need a provisioning \
-                         profile, and macOS kills an app that claims them without one. The features \
-                         that need them report an error at runtime instead. Set {DEV_PROFILE_ENV} to a \
-                         macOS development .provisionprofile for this bundle id to include them.",
-                        dev.dropped.join(", "),
-                    );
-                }
-                if let Some(p) = &profile {
-                    let dest = app.app_dir.join("Contents").join("embedded.provisionprofile");
-                    fs::copy(p, &dest).with_context(|| format!("copy {} → {}", p.display(), dest.display()))?;
-                }
-                let entitlements = if dev.booleans.is_empty() && dev.strings.is_empty() {
-                    None
-                } else {
-                    let path = app.app_dir.with_extension("dev-entitlements.plist");
-                    fs::write(&path, publish::entitlements_plist(false, &dev.booleans, &dev.strings, &[]))
-                        .with_context(|| format!("write {}", path.display()))?;
-                    Some(path)
-                };
-                let plan = codesign_plan(
-                    &app.app_dir,
-                    identity,
-                    entitlements.as_deref(),
-                    &app.nested,
-                    SignFlags { timestamp: false, hardened_runtime: false },
-                );
-                run_codesign("run-macos", &plan)?;
-            }
-            None => {
-                eprintln!(
-                    "[run-macos] no Apple Development signing identity found — signing the bundle \
-                     ad hoc. macOS will re-prompt for Screen Recording / Camera permission on every \
-                     rebuild. Install an Apple Development certificate (or set DEVELOPMENT_TEAM) to \
-                     make grants stick."
-                );
-                let plan = codesign_plan(
-                    &app.app_dir,
-                    dev_sign_identity(None),
-                    None,
-                    &app.nested,
-                    SignFlags { timestamp: false, hardened_runtime: false },
-                );
-                run_codesign("run-macos", &plan)?;
-            }
-        }
+        sign_app(project_dir, app, &built.sdk.app_entitlements, identity.as_deref(), team_id.as_deref())?;
     }
 
     // A custom URL scheme only opens the app once LaunchServices knows the
@@ -275,6 +215,156 @@ pub fn run(project_dir: &Path, opts: RunOptions) -> Result<RunArtifact> {
         binary: spawn_target,
         child,
     })
+}
+
+/// Sign an assembled bundle for development: with `identity` (an Apple
+/// Development certificate) when there is one, so TCC grants persist
+/// across rebuilds, else ad hoc. SDK-declared `app_entitlements` are
+/// applied; restricted ones only with a provisioning profile (see
+/// `DEV_PROFILE_ENV`).
+fn sign_app(
+    project_dir: &Path,
+    app: &AssembledApp,
+    app_entitlements: &[String],
+    identity: Option<&str>,
+    team_id: Option<&str>,
+) -> Result<()> {
+    match identity {
+        Some(identity) => {
+            // SDK-declared app entitlements; a dev signature has none
+            // of its own. Restricted ones need a provisioning profile.
+            let profile = std::env::var_os(DEV_PROFILE_ENV).map(PathBuf::from);
+            let manifest = parse_manifest(project_dir)?;
+            let executable = app.inner_binary.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+            let dev = dev_entitlements_for(
+                &manifest.app,
+                executable,
+                app_entitlements,
+                profile.is_some(),
+                team_id,
+            );
+            if !dev.dropped.is_empty() {
+                eprintln!(
+                    "[run-macos] not signing with {} — restricted entitlements need a provisioning \
+                     profile, and macOS kills an app that claims them without one. The features \
+                     that need them report an error at runtime instead. Set {DEV_PROFILE_ENV} to a \
+                     macOS development .provisionprofile for this bundle id to include them.",
+                    dev.dropped.join(", "),
+                );
+            }
+            if let Some(p) = &profile {
+                let dest = app.app_dir.join("Contents").join("embedded.provisionprofile");
+                fs::copy(p, &dest).with_context(|| format!("copy {} → {}", p.display(), dest.display()))?;
+            }
+            let entitlements = if dev.booleans.is_empty() && dev.strings.is_empty() {
+                None
+            } else {
+                let path = app.app_dir.with_extension("dev-entitlements.plist");
+                fs::write(&path, publish::entitlements_plist(false, &dev.booleans, &dev.strings, &[]))
+                    .with_context(|| format!("write {}", path.display()))?;
+                Some(path)
+            };
+            let plan = codesign_plan(
+                &app.app_dir,
+                identity,
+                entitlements.as_deref(),
+                &app.nested,
+                SignFlags { timestamp: false, hardened_runtime: false },
+            );
+            run_codesign("run-macos", &plan)?;
+        }
+        None => {
+            eprintln!(
+                "[run-macos] no Apple Development signing identity found — signing the bundle \
+                 ad hoc. macOS will re-prompt for Screen Recording / Camera permission on every \
+                 rebuild. Install an Apple Development certificate (or set DEVELOPMENT_TEAM) to \
+                 make grants stick."
+            );
+            let plan = codesign_plan(
+                &app.app_dir,
+                dev_sign_identity(None),
+                None,
+                &app.nested,
+                SignFlags { timestamp: false, hardened_runtime: false },
+            );
+            run_codesign("run-macos", &plan)?;
+        }
+    }
+    Ok(())
+}
+
+/// How [`bundle_app`] signs the bundle.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Signing {
+    /// The first Apple Development certificate in the keychain (honouring
+    /// `IDEALYST_DEVELOPMENT_TEAM` / `DEVELOPMENT_TEAM`), else ad hoc: what
+    /// `idealyst run --macos` does.
+    #[default]
+    Development,
+    /// This identity (a certificate name or SHA-1).
+    Identity(String),
+    /// Ad hoc (`codesign --sign -`).
+    AdHoc,
+    /// Leave the bundle unsigned.
+    None,
+}
+
+/// What [`bundle_app`] built.
+#[derive(Clone, Debug)]
+pub struct BundledApp {
+    /// `<Name>.app`, beside the binary.
+    pub app_dir: PathBuf,
+    /// The executable inside it.
+    pub executable: PathBuf,
+}
+
+/// Wrap a macOS binary the app crate built with plain cargo in
+/// `<Name>.app`, as `idealyst run --macos` does: `Info.plist` (bundle keys,
+/// usage strings for the capabilities the dependency graph declares, URL
+/// types), the icon, `Contents/Resources/assets`, the SDKs' nested
+/// bundles, then signing. Capabilities and SDK bundles are read from the
+/// app's own `Cargo.toml`, the graph a plain cargo build links. SDK
+/// bundles are built with `release`'s profile into `<binary dir>/
+/// idealyst-pack/`.
+pub fn bundle_app(project_dir: &Path, binary: &Path, release: bool, signing: &Signing) -> Result<BundledApp> {
+    let manifest = parse_manifest(project_dir)?;
+    let graph = project_dir.join("Cargo.toml");
+    let (permissions, _) = macos_permission_pairs(&graph, &manifest.app.permissions);
+    let work_dir = binary
+        .parent()
+        .with_context(|| format!("{} has no parent directory", binary.display()))?
+        .join("idealyst-pack")
+        .join("macos");
+    let sdk = build_macos::build_sdk_bundles(
+        &build_macos::SdkSite {
+            graph_manifest: &graph,
+            work_dir: &work_dir,
+            target_dir: &work_dir.join("target"),
+            project_dir,
+            // The SDK crates resolve their own dependencies from their
+            // manifests: a registry app's from the registry, an in-tree
+            // one's by path.
+            patch_block: "",
+            release,
+            universal: None,
+        },
+        &manifest,
+    )?;
+    let identity = match signing {
+        Signing::Development => resolve_macos_signing_identity(),
+        Signing::Identity(id) => Some(id.clone()),
+        Signing::AdHoc | Signing::None => None,
+    };
+    let team_id = if sdk.is_empty() {
+        None
+    } else {
+        resolve_dev_team_id(manifest.app.links.apple_team_id.as_deref(), identity.as_deref())
+    };
+    let app = assemble_app_bundle(project_dir, binary, &permissions, &sdk, team_id.as_deref())?;
+    if *signing != Signing::None {
+        sign_app(project_dir, &app, &sdk.app_entitlements, identity.as_deref(), team_id.as_deref())?;
+    }
+    Ok(BundledApp { app_dir: app.app_dir, executable: app.inner_binary })
 }
 
 /// The `.app` bundle that contains `binary` (walking up the path), if any.

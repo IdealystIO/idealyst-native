@@ -54,6 +54,37 @@ enum Step {
         #[arg(long, value_name = "ADDR", num_args = 0..=1, default_missing_value = "127.0.0.1:8080")]
         serve: Option<String>,
     },
+    /// Wrap a macOS binary in a signed `<Name>.app` (plist, icon, assets,
+    /// SDK bundles), as `idealyst run --macos` does.
+    Macos {
+        /// The binary cargo built.
+        binary: PathBuf,
+        /// The app's directory.
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+        /// Build the SDKs' nested bundles with the release profile.
+        #[arg(long)]
+        release: bool,
+        /// `development` (the first Apple Development certificate, else ad
+        /// hoc), `adhoc`, `none`, or a certificate name / SHA-1.
+        #[arg(long, default_value = "development")]
+        sign: String,
+    },
+    /// Put the runtime files and SDK artifacts a Windows app needs beside
+    /// its `.exe`, with its assets.
+    Windows {
+        /// The `.exe` cargo built.
+        exe: PathBuf,
+        /// The app's directory.
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+        /// The target triple the exe was built for (default: this host).
+        #[arg(long)]
+        target: Option<String>,
+        /// Build SDK artifacts with the release profile.
+        #[arg(long)]
+        release: bool,
+    },
     /// Build and run the app's premint-dump bin and write the stylesheet.
     Premint {
         /// The dump bin's name.
@@ -95,6 +126,22 @@ fn main() -> Result<()> {
             );
             if let Some(addr) = serve {
                 pack::serve_dir(&report.dir, &addr, gzip)?;
+            }
+        }
+        Step::Macos { binary, project, release, sign } => {
+            let signing = match sign.as_str() {
+                "development" => pack::macos::Signing::Development,
+                "adhoc" => pack::macos::Signing::AdHoc,
+                "none" => pack::macos::Signing::None,
+                identity => pack::macos::Signing::Identity(identity.to_string()),
+            };
+            let app = pack::macos::bundle(&project, &binary, release, &signing)?;
+            eprintln!("bundled {}", app.app_dir.display());
+        }
+        Step::Windows { exe, project, target, release } => {
+            let shipped = pack::windows::ship(&project, &exe, target.as_deref(), release)?;
+            for file in shipped {
+                eprintln!("shipped {}", file.display());
             }
         }
         Step::Premint { bin, project, out } => {

@@ -2002,6 +2002,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   `cargo test -p window` (insets signal, drag region on host-mock), `macos_window` and
   `gtk_window` read-backs.
 
+- **`idealyst-pack macos` and `windows`: package a desktop app built with plain cargo** (`pack`,
+  `run-macos` minor, `build-macos` minor, `build-windows` minor; #2865 slice 5).
+  `idealyst-pack macos <binary>` wraps it in a signed `<Name>.app` (plist with the capabilities'
+  usage strings and URL types, icon, `Contents/Resources/assets`, the SDKs' nested bundles) through
+  the new `run_macos::bundle_app`, which shares its assembly and signing with `idealyst run
+  --macos` (`--sign development|adhoc|none|<identity>`). `idealyst-pack windows <exe>` puts the
+  assets, the runtime files the dependencies declare and the SDK-built artifacts beside it,
+  through the new `build_windows::ship_beside_exe`, which `idealyst build --windows` runs too.
+  `build_macos::build_sdk_bundles` takes any manifest's graph. `docs/desktop-without-cli.md`
+  covers the desktop path.
+
 - **`idealyst-pack`: package a web app built with plain cargo** (`pack` 1.0.0, new; `build-web`
   minor; #2865 slice 3). `idealyst-pack web <module>.wasm` turns the module `cargo build
   --target wasm32-unknown-unknown` wrote into a page that loads and a deployable bundle: the

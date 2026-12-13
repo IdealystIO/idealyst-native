@@ -4,7 +4,8 @@
 > every question that day (recorded under "Decisions"). Slices 1 (desktop
 > facade shells), 2 (server-side: `export_site`, the axum adapter, docs),
 > 3 (the packaging tool, `pack` / `idealyst-pack`, with its `web` and
-> `premint` steps) and 4 (premint published) are built; 5–7 are not. The per-target
+> `premint` steps), 4 (premint published) and 5 (its `macos` and `windows`
+> steps) are built; 6 and 7 are not. The per-target
 > notes below describe the code as audited, before those slices.
 
 Nicho, 2026-12-10: "to some extent I want to be able to build idealyst
@@ -487,7 +488,9 @@ onto the same code path.
    `premint_dump::run`.)* `premint-dump` published, `premint_dump::run`,
    the tool's `premint` step. Fixes the registry bug. **Proof:** a
    registry-mode premint build in the release checks.
-5. **macOS and Windows packaging steps.** The `run-macos` assembly and
+5. **macOS and Windows packaging steps.** *(Built: `run_macos::bundle_app`,
+   `build_windows::ship_beside_exe`, `idealyst-pack macos` / `windows`,
+   `docs/desktop-without-cli.md`.)* The `run-macos` assembly and
    `build-windows` runtime-files logic made public behind the tool.
    **Proof:** the tool's `.app` matches the CLI's for an example
    (plist, resources, signature verifies).

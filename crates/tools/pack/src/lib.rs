@@ -12,12 +12,17 @@
 //!   icons, compression). Also a cargo `runner`, with `--serve`.
 //! - [`premint`]: build and run the app's `premint-dump` bin, writing the
 //!   preminted stylesheet.
+//! - [`macos`]: the built binary → a signed `<Name>.app`.
+//! - [`windows`]: the built `.exe` → the runtime files and SDK artifacts
+//!   its dependencies need beside it.
 //!
 //! The binary is `idealyst-pack`; `docs/web-without-cli.md` is the
 //! walkthrough.
 
+pub mod macos;
 pub mod premint;
 mod serve;
 pub mod web;
+pub mod windows;
 
 pub use serve::serve_dir;

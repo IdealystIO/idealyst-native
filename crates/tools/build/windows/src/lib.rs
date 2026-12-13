@@ -178,15 +178,50 @@ pub fn build(project_dir: &Path, opts: BuildOptions) -> Result<BuildArtifact> {
             binary.display(),
         );
     }
-    ship_assets(&project_dir, &binary)?;
-    let metadata = runtime_files::metadata(&wrapper_dir.join("Cargo.toml"))?;
-    let mut declared = runtime_files::resolve(&metadata, runtime_files::arch_dir(triple))?;
-    for plan in runtime_files::resolve_artifacts(&metadata)? {
-        declared.push(build_artifact(&wrapper_dir, &cargo_target_dir, &project_dir, &plan, triple, opts.release)?);
-    }
-    let exe_dir = binary.parent().expect("the binary sits in a directory");
-    let runtime_files = runtime_files::ship(&declared, exe_dir)?;
+    let runtime_files = ship_beside_exe(&ShipSite {
+        graph_manifest: &wrapper_dir.join("Cargo.toml"),
+        project_dir: &project_dir,
+        exe: &binary,
+        triple,
+        release: opts.release,
+        work_dir: &wrapper_dir,
+        target_dir: &cargo_target_dir,
+    })?;
     Ok(BuildArtifact { binary, runtime_files, wrapper_dir })
+}
+
+/// Where [`ship_beside_exe`] reads and builds.
+pub struct ShipSite<'a> {
+    /// The manifest whose dependency graph declares the runtime files: the
+    /// app's own `Cargo.toml` for a plain-cargo build, the CLI wrapper's
+    /// for `idealyst build --windows`.
+    pub graph_manifest: &'a Path,
+    pub project_dir: &'a Path,
+    /// The built `.exe`.
+    pub exe: &'a Path,
+    /// The target triple, `None` for this host.
+    pub triple: Option<&'a str>,
+    pub release: bool,
+    /// Where SDK artifacts' generated build crates go.
+    pub work_dir: &'a Path,
+    /// The target dir they build into.
+    pub target_dir: &'a Path,
+}
+
+/// Put what a Windows app needs beside its `.exe`: the app's `assets/`,
+/// and every runtime file and SDK-built artifact its dependency graph
+/// declares (see [`runtime_files`]). Returns the runtime files shipped.
+/// `idealyst build --windows` runs this, and so does a plain `cargo build`
+/// through `idealyst-pack windows`.
+pub fn ship_beside_exe(site: &ShipSite<'_>) -> Result<Vec<PathBuf>> {
+    ship_assets(site.project_dir, site.exe)?;
+    let metadata = runtime_files::metadata(site.graph_manifest)?;
+    let mut declared = runtime_files::resolve(&metadata, runtime_files::arch_dir(site.triple))?;
+    for plan in runtime_files::resolve_artifacts(&metadata)? {
+        declared.push(build_artifact(site.work_dir, site.target_dir, site.project_dir, &plan, site.triple, site.release)?);
+    }
+    let exe_dir = site.exe.parent().context("the exe sits in a directory")?;
+    runtime_files::ship(&declared, exe_dir)
 }
 
 /// Build one SDK-declared artifact (`runtime_files::ArtifactPlan`) for the
