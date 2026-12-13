@@ -1968,13 +1968,20 @@ impl LayoutTree {
                 .expect("taffy set_style");
         }
         // A measured leaf whose font moved measures differently under the
-        // same box: drop its cached measurement. The first apply records
-        // only; a new node is dirty already.
+        // same box: drop its cached measurement. A node's first style is
+        // compared with no style, what it measured under until now: an
+        // unstyled label can be measured for a whole session and get its
+        // first style only when the OS text size changes, and treating that
+        // first apply as a new node kept its old height (a new node is
+        // dirty already, so marking it again costs nothing).
         // Recorded for every node: a measure fn can arrive after the
         // first style.
         let inputs = text_measure_inputs(rules);
-        let prev = self.measure_inputs.insert(node.0, inputs.clone());
-        let remeasure = self.measures.contains(node.0) && prev.is_some_and(|p| p != inputs);
+        let prev = self
+            .measure_inputs
+            .insert(node.0, inputs.clone())
+            .unwrap_or_else(|| text_measure_inputs(&StyleRules::default()));
+        let remeasure = self.measures.contains(node.0) && prev != inputs;
         if remeasure {
             self.tree.mark_dirty(node.0).expect("taffy mark_dirty");
         }
@@ -7484,6 +7491,38 @@ mod tests {
         let mut tinted = semibold.clone();
         tinted.color = Some(runtime_shared::Color("#ff0000".into()).into());
         assert!(!t.set_style(label, &tinted), "a colour change is not a layout change");
+    }
+
+    /// Regression (#2835, seen on the iOS Simulator and Android emulator):
+    /// an unstyled label is measured for its whole life with no style, and
+    /// gets its first style only when the OS text size changes. That first
+    /// apply was treated as a new node's (record, don't invalidate), so the
+    /// label drew at the new size inside its old, clipping frame.
+    #[test]
+    fn regression_a_measured_nodes_first_style_remeasures_it() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+        let mut t = LayoutTree::new();
+        let root = t.new_node();
+        let mut col = StyleRules::default();
+        col.align_items = Some(runtime_shared::AlignItems::FlexStart);
+        t.set_style(root, &col);
+        let label = t.new_node();
+        let font = Rc::new(Cell::new(17.0_f32));
+        let read = font.clone();
+        t.set_measure_fn(label, Rc::new(move |_, _| Size { width: read.get() * 3.0, height: read.get() * 1.2 }));
+        t.add_child(root, label);
+        t.compute(root, 300.0, 300.0);
+        assert!((t.frame_of(label).height - 20.4).abs() < 0.5);
+
+        // First style ever: a font size, the label's font grows with it.
+        let mut scaled = StyleRules::default();
+        scaled.font_size = Some(px(34.0));
+        font.set(34.0);
+        t.set_author_style(label, &scaled);
+        t.compute(root, 300.0, 300.0);
+        let h = t.frame_of(label).height;
+        assert!((h - 40.8).abs() < 0.5, "the first style re-measures the label, got {h}");
     }
 
     /// A text-size change reaches layout: the vocabulary re-applies a
