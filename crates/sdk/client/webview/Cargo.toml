@@ -159,3 +159,10 @@ objc2-ui-kit = { version = "0.2", features = [
 # pull in objc2 0.6 and conflict with backend-ios-mobile's 0.5. We
 # reach WKWebView via `class!()` + `msg_send` instead — equivalent
 # semantics at the Obj-C runtime layer, no dep upgrade required.
+
+# An iOS app links SDK code as a staticlib, which drops this crate's
+# `#[link(kind = "framework")]`; the iOS builds (the CLI's and
+# `idealyst-pack xcode`) link what is declared here. run-ios's
+# `regression_sdk_framework_links_are_declared_for_ios` checks the two match.
+[package.metadata.idealyst.ios]
+frameworks = ["WebKit"]

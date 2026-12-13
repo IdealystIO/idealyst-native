@@ -2109,6 +2109,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   `cargo test -p window` (insets signal, drag region on host-mock), `macos_window` and
   `gtk_window` read-backs.
 
+- **app-icon, svg and webview declare their iOS frameworks** (`app-icon`, `svg`, `webview` patch;
+  #3039). Each linked an iOS framework (UserNotifications, ImageIO, WebKit) through
+  `#[link(kind = "framework")]` only, which a staticlib drops, so the framework reached the link
+  only through Swift autolinking, and `idealyst-pack xcode build`'s xcconfig left it out. Each now
+  lists it in `[package.metadata.idealyst.ios] frameworks`; run-ios's
+  `regression_sdk_framework_links_are_declared_for_ios` passes again.
+
 - **Android without the CLI: `idealyst::android_entry!`, `boot::android`, `IdealystActivity` and
   `idealyst-pack gradle`** (`idealyst` minor, `backend-android-mobile` minor, `run-android` minor,
   `build-android` minor, `build-ios` minor, `pack` minor; #2865 slice 7).

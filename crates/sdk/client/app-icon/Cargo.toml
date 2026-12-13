@@ -72,3 +72,10 @@ harness = false
 [[test]]
 name = "linux_launcher"
 harness = false
+
+# An iOS app links SDK code as a staticlib, which drops this crate's
+# `#[link(kind = "framework")]`; the iOS builds (the CLI's and
+# `idealyst-pack xcode`) link what is declared here. run-ios's
+# `regression_sdk_framework_links_are_declared_for_ios` checks the two match.
+[package.metadata.idealyst.ios]
+frameworks = ["UserNotifications"]
