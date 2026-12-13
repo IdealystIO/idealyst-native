@@ -48,11 +48,99 @@ pub fn named_key(key: Key, code: &str) -> Vec<KeyEvent> {
     out
 }
 
+/// A hardware keyboard's press, by its USB HID usage (what iOS's
+/// `UIKey.keyCode` reports), with `modifiers` held: the keys a phone
+/// shell's text path can't carry. That is a named key with a modifier
+/// (Shift+arrow selects, Alt/Ctrl+arrow moves by word, Cmd+Backspace
+/// deletes the line), a bare arrow, Tab, Escape, Home, End, Page Up/Down
+/// or forward delete, and a letter with Command or Control (copy, paste,
+/// select all, undo). The letter's code is its physical key (`KeyC`), where
+/// the engine reads a chord's letter from. `None` for the rest (plain
+/// characters, and plain Return and Backspace), which the shell leaves to
+/// its text path (`insertText:` / `deleteBackward`), so the system's key
+/// repeat and autocorrection keep working there.
+pub fn hid_usage_key(usage: u32, modifiers: KeyModifiers) -> Option<Vec<KeyEvent>> {
+    use hid::*;
+    let chord = modifiers.ctrl || modifiers.meta || modifiers.alt || modifiers.shift;
+    let (key, code) = match usage {
+        LETTER_A..=LETTER_Z if modifiers.ctrl || modifiers.meta => {
+            let letter = char::from(b'A' + (usage - LETTER_A) as u8);
+            let mut out = Vec::new();
+            press_release(&mut out, Key::Character, None, &format!("Key{letter}"), modifiers);
+            return Some(out);
+        }
+        RETURN if chord => (Key::Enter, "Enter"),
+        BACKSPACE if chord => (Key::Backspace, "Backspace"),
+        ESCAPE => (Key::Escape, "Escape"),
+        TAB => (Key::Tab, "Tab"),
+        HOME => (Key::Home, "Home"),
+        PAGE_UP => (Key::PageUp, "PageUp"),
+        DELETE_FORWARD => (Key::Delete, "Delete"),
+        END => (Key::End, "End"),
+        PAGE_DOWN => (Key::PageDown, "PageDown"),
+        RIGHT => (Key::ArrowRight, "ArrowRight"),
+        LEFT => (Key::ArrowLeft, "ArrowLeft"),
+        DOWN => (Key::ArrowDown, "ArrowDown"),
+        UP => (Key::ArrowUp, "ArrowUp"),
+        _ => return None,
+    };
+    let mut out = Vec::new();
+    press_release(&mut out, key, None, code, modifiers);
+    Some(out)
+}
+
+/// The modifiers in a `UIKey.modifierFlags` (`UIKeyModifierFlags`). Caps
+/// Lock is not a modifier here.
+pub fn uikit_modifiers(flags: i64) -> KeyModifiers {
+    const SHIFT: i64 = 1 << 17;
+    const CONTROL: i64 = 1 << 18;
+    const ALTERNATE: i64 = 1 << 19;
+    const COMMAND: i64 = 1 << 20;
+    KeyModifiers {
+        shift: flags & SHIFT != 0,
+        ctrl: flags & CONTROL != 0,
+        alt: flags & ALTERNATE != 0,
+        meta: flags & COMMAND != 0,
+    }
+}
+
+/// USB HID keyboard usages (HID Usage Tables, page 0x07), as iOS reports
+/// them in `UIKeyboardHIDUsage`.
+mod hid {
+    pub const LETTER_A: u32 = 0x04;
+    pub const LETTER_Z: u32 = 0x1D;
+    pub const RETURN: u32 = 0x28;
+    pub const ESCAPE: u32 = 0x29;
+    pub const BACKSPACE: u32 = 0x2A;
+    pub const TAB: u32 = 0x2B;
+    pub const HOME: u32 = 0x4A;
+    pub const PAGE_UP: u32 = 0x4B;
+    pub const DELETE_FORWARD: u32 = 0x4C;
+    pub const END: u32 = 0x4D;
+    pub const PAGE_DOWN: u32 = 0x4E;
+    pub const RIGHT: u32 = 0x4F;
+    pub const LEFT: u32 = 0x50;
+    pub const DOWN: u32 = 0x51;
+    pub const UP: u32 = 0x52;
+}
+
+/// A named key, or a chord on one, as a press and a release with
+/// `modifiers` held.
+pub fn modified_key(key: Key, code: &str, modifiers: KeyModifiers) -> Vec<KeyEvent> {
+    let mut out = Vec::new();
+    press_release(&mut out, key, None, code, modifiers);
+    out
+}
+
 fn tap(out: &mut Vec<KeyEvent>, key: Key, text: Option<String>, code: &str) {
+    press_release(out, key, text, code, KeyModifiers::default());
+}
+
+fn press_release(out: &mut Vec<KeyEvent>, key: Key, text: Option<String>, code: &str, modifiers: KeyModifiers) {
     let press = KeyEvent {
         key,
         text,
-        modifiers: KeyModifiers::default(),
+        modifiers,
         pressed: true,
         code: code.to_string(),
         repeat: false,
@@ -106,6 +194,43 @@ mod tests {
     #[test]
     fn empty_insert_sends_nothing() {
         assert!(insert_text("").is_empty());
+    }
+
+    fn mods(spec: &str) -> KeyModifiers {
+        KeyModifiers { shift: spec.contains('S'), ctrl: spec.contains('C'), alt: spec.contains('A'), meta: spec.contains('M') }
+    }
+
+    /// #3015: a hardware keyboard's Cmd+C reached the iOS GPU host as a
+    /// typed "c" (`UIKeyInput` has no modifiers), so no shortcut worked.
+    /// A letter with Command or Control is a chord on its physical key.
+    #[test]
+    fn regression_hardware_shortcut_arrived_as_a_typed_letter() {
+        let events = hid_usage_key(0x06, mods("M")).expect("Cmd+C is the host's");
+        assert_eq!(events[0].key, Key::Character);
+        assert_eq!(events[0].code, "KeyC");
+        assert_eq!(events[0].text, None, "a chord types nothing");
+        assert!(events[0].modifiers.meta && events[0].pressed && !events[1].pressed);
+        assert_eq!(hid_usage_key(0x04, mods("C")).unwrap()[0].code, "KeyA", "Control too (Ctrl+A)");
+        assert!(hid_usage_key(0x06, mods("")).is_none(), "a plain letter is typed through insertText");
+        assert!(hid_usage_key(0x06, mods("S")).is_none(), "Shift+letter is typed through insertText");
+    }
+
+    #[test]
+    fn uikit_modifier_flags() {
+        let m = uikit_modifiers((1 << 20) | (1 << 17) | (1 << 16));
+        assert!(m.meta && m.shift && !m.ctrl && !m.alt, "Command+Shift, Caps Lock ignored");
+        assert!(uikit_modifiers(1 << 18).ctrl && uikit_modifiers(1 << 19).alt);
+    }
+
+    #[test]
+    fn hardware_named_keys_carry_their_modifiers() {
+        let shift_left = hid_usage_key(0x50, mods("S")).unwrap();
+        assert_eq!((shift_left[0].key, shift_left[0].modifiers.shift), (Key::ArrowLeft, true));
+        assert_eq!(hid_usage_key(0x2B, mods("S")).unwrap()[0].key, Key::Tab, "Shift+Tab");
+        assert_eq!(hid_usage_key(0x52, mods("")).unwrap()[0].key, Key::ArrowUp, "a bare arrow");
+        assert_eq!(hid_usage_key(0x2A, mods("A")).unwrap()[0].key, Key::Backspace, "Option+Backspace");
+        assert!(hid_usage_key(0x2A, mods("")).is_none(), "plain Backspace stays with deleteBackward (key repeat)");
+        assert!(hid_usage_key(0x28, mods("")).is_none(), "plain Return stays with insertText");
     }
 
     #[test]

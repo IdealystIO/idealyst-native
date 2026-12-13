@@ -351,6 +351,23 @@ fn on_insert_text(text: &str) {
     sync_keyboard();
 }
 
+/// A hardware keyboard press `UIKeyInput` can't carry, by its HID usage
+/// and `UIKeyModifierFlags`: delivered with its modifiers. Whether the
+/// shell took it (`false` leaves it to UIKit's text path).
+fn on_hardware_key(usage: u32, flags: i64) -> bool {
+    let Some(events) = key_input_policy::hid_usage_key(usage, key_input_policy::uikit_modifiers(flags)) else {
+        return false;
+    };
+    with_shell(|shell| {
+        for ev in &events {
+            shell.host.key(ev);
+        }
+    });
+    request_frame();
+    sync_keyboard();
+    true
+}
+
 fn on_delete_backward() {
     with_shell(|shell| {
         for ev in key_input_policy::delete_backward() {

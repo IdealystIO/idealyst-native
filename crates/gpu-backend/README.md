@@ -98,6 +98,14 @@ Checked on an iPhone 17 Simulator and a Pixel 7 API 34 emulator:
 On Android 11+ the window is laid out edge to edge; only then do the
 bar and IME insets reach the view.
 
+A hardware keyboard's modifiers reach the app too. Android passes each
+key event's meta state, and iOS takes the keys `UIKeyInput` can't carry
+in `pressesBegan:` (`phone-policy`'s `key_input_policy::hid_usage_key`).
+So Cmd/Ctrl shortcuts (copy, paste, select all, undo), Shift+arrow
+selection, word moves, Tab and Escape work as on a desktop. Plain typing
+and Backspace still go through the platform's text path, keeping its
+key repeat.
+
 A press on a text input that already has focus raises the keyboard
 again (`Host::input_press_count`, `phone-policy`'s `ime_raise_policy`),
 so a field whose keyboard the user closed (Android Back, the iPad's hide

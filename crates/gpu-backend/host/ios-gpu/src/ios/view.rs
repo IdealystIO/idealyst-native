@@ -3,12 +3,13 @@
 //! Its layer is a `CAMetalLayer` (`+layerClass`), which wgpu's Metal
 //! surface renders into directly. Every UIKit callback the shell needs
 //! lands here and is forwarded to [`super`]: layout (resize, rotation),
-//! safe-area changes, touches, the `UIKeyInput` edits, the display-link
+//! safe-area changes, touches, the `UIKeyInput` edits, a hardware
+//! keyboard's shortcuts and named keys (`pressesBegan:`), the display-link
 //! tick and the app-lifecycle notifications.
 
 use objc2::rc::Retained;
-use objc2::runtime::{AnyClass, NSObject, NSObjectProtocol};
-use objc2::{declare_class, msg_send_id, mutability, ClassType, DeclaredClass};
+use objc2::runtime::{AnyClass, AnyObject, NSObject, NSObjectProtocol};
+use objc2::{declare_class, msg_send, msg_send_id, mutability, ClassType, DeclaredClass};
 use objc2_foundation::{CGRect, MainThreadMarker, NSNotification, NSSet, NSString};
 use objc2_ui_kit::{UIEvent, UIKeyInput, UIResponder, UITextInputTraits, UITouch, UIView};
 
@@ -73,6 +74,30 @@ declare_class!(
 
         /// The shell makes this view first responder while a text input
         /// has focus, which brings up the software keyboard.
+        /// A hardware keyboard's presses. `UIKeyInput` only hears typed
+        /// text and Backspace, with no modifiers, so the keys it can't
+        /// carry (a Cmd/Ctrl shortcut, Shift+arrow, Tab, Escape…) are taken
+        /// here (`key_input_policy::hid_usage_key`) and the rest go on to
+        /// UIKit, which types them through `insertText:`.
+        #[method(pressesBegan:withEvent:)]
+        fn presses_began(&self, presses: &NSSet<AnyObject>, event: Option<&AnyObject>) {
+            let mut all_taken = presses.count() > 0;
+            for press in presses.iter() {
+                // `UIPress.key` (iOS 13.4): nil for a press that is not a
+                // keyboard key.
+                let key: Option<Retained<AnyObject>> = unsafe { msg_send_id![press, key] };
+                let taken = key.is_some_and(|key| {
+                    let usage: isize = unsafe { msg_send![&*key, keyCode] };
+                    let flags: isize = unsafe { msg_send![&*key, modifierFlags] };
+                    super::on_hardware_key(usage as u32, flags as i64)
+                });
+                all_taken &= taken;
+            }
+            if !all_taken {
+                unsafe { msg_send![super(self), pressesBegan: presses, withEvent: event] }
+            }
+        }
+
         #[method(canBecomeFirstResponder)]
         fn can_become_first_responder(&self) -> bool {
             true

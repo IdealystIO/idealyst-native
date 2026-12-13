@@ -193,8 +193,14 @@ class RustGpuView(context: Context) : SurfaceView(context), SurfaceHolder.Callba
 
     /** A key press from a hardware keyboard or the IME. */
     internal fun handleKeyDown(event: KeyEvent): Boolean {
-        if (nativeKeyCode(event.keyCode)) {
+        // The meta state carries a hardware keyboard's modifiers: Ctrl+C
+        // is a shortcut, Shift+arrow selects.
+        if (nativeKeyCode(event.keyCode, event.metaState)) {
             return true
+        }
+        // A shortcut the app didn't take types nothing.
+        if (event.isCtrlPressed || event.isMetaPressed) {
+            return false
         }
         val ch = event.unicodeChar
         if (ch != 0 && !Character.isISOControl(ch)) {
@@ -306,7 +312,7 @@ class RustGpuView(context: Context) : SurfaceView(context), SurfaceHolder.Callba
     external fun nativeTouch(action: Int, actionIndex: Int, ids: IntArray, xs: FloatArray, ys: FloatArray, density: Float)
     external fun nativeCommitText(text: String): Boolean
     external fun nativeDeleteSurrounding(before: Int, after: Int)
-    external fun nativeKeyCode(keyCode: Int): Boolean
+    external fun nativeKeyCode(keyCode: Int, metaState: Int): Boolean
     external fun nativeInsets(
         left: Int, top: Int, right: Int, bottom: Int,
         viewX: Int, viewY: Int, viewWidth: Int, viewHeight: Int,

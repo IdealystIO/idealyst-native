@@ -1933,6 +1933,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **A hardware keyboard's shortcuts work in phone GPU apps** (`host-phone-policy` minor,
+  `host-ios-gpu` minor, `host-android-gpu` minor; #3015). On `--ios --gpu` and `--android --gpu`
+  a hardware keyboard's modifiers were dropped: Cmd+C or Ctrl+C typed a "c", and Shift+arrow moved
+  without selecting. Android now passes each key event's meta state, and iOS takes the keys
+  `UIKeyInput` can't carry in `pressesBegan:`. A Command/Control letter is a shortcut (copy, cut,
+  paste, select all, undo), and named keys (arrows, Tab, Escape, Home/End, Page Up/Down, forward
+  delete, and Backspace/Return with a modifier) carry their modifiers. Plain typing and Backspace
+  still go through the platform's text path, keeping its key repeat. New in `host-phone-policy`:
+  `key_input_policy::hid_usage_key`, `uikit_modifiers` and `modified_key`.
+
 - **A read-only selection on the GPU host runs across texts** (`render-wgpu` minor; #2876). A
   selection couldn't leave the text it started in, and markdown draws one text per block, so a chat
   message copied one paragraph at a time. A drag now carries on into the selectable texts it

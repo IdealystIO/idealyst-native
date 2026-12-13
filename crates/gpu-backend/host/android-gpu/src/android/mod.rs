@@ -425,8 +425,9 @@ pub extern "system" fn Java_io_idealyst_gpu_RustGpuView_nativeKeyCode<'l>(
     _env: JNIEnv<'l>,
     _this: JObject<'l>,
     key_code: jint,
+    meta_state: jint,
 ) -> jboolean {
-    match ime_policy::key_code(key_code) {
+    match ime_policy::key_code(key_code, ime_policy::modifiers(meta_state)) {
         Some(events) => to_jboolean(send_keys(events)),
         None => JNI_FALSE,
     }
