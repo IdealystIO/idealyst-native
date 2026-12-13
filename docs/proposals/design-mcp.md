@@ -47,8 +47,18 @@ clean design and theme system without asking them to remember to.
 > `"component_styles"`, each slot with the properties it sets;
 > `ResolvedCatalog::component_styles_of`; `"style_properties"` gives each
 > `StyleRules` property's value kind, read off the field types). Phase 0
-> is complete; phase 1 waits for Nicho. The rest of this document was
-> written as a proposal; nothing else here is built yet. It was written after
+> is complete.
+>
+> **Phase 1 built** (Nicho's go, 2026-12-13), except the Arena comparison
+> (§8 item 5): `crates/design/{model,rules,host,codegen,mcp}`, the
+> `theme-only` lint rule, and `crates/design/fixture`, whose tests prove
+> §8 items 1-4 on the settings screen. Differences from the text below:
+> phase 1 has seven tools (no `design_guide`); the vocabulary is served
+> by the host in its own schema (`design_model::Vocabulary`), with each
+> crate's public import paths; a node's look in a PNG preview omits an
+> open overlay until backend-ssr draws one at its settled state (LumiTask
+> #3047), though the outline and HTML show it. The rest of this document
+> was written as a proposal. It was written after
 > reading `crates/mcp/design-server`, `crates/mcp/catalog`,
 > `crates/runtime/macros-parse`, `crates/runtime/template`,
 > `crates/runtime/vocabulary/src/previews.rs`, the SSR backend, idea-ui,
