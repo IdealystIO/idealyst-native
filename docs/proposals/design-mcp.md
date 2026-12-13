@@ -24,7 +24,7 @@ keeps them on the theme too (§2.2). That makes the model good for fast
 prototypes that already look like the product, and it keeps agents in a
 clean design and theme system without asking them to remember to.
 
-> **Status: phase 0 in progress** (Nicho's go, 2026-12-13). Built: §2.4
+> **Status: phase 0 built** (Nicho's go, 2026-12-13). Built: §2.4
 > item 1, the controls and defaults as catalog data (each component's
 > `"controls"` key in a `previews` build); item 2, region props
 > (`Control::Element { lazy }`, `PropControl::from_region`, and `Slot` /
@@ -42,7 +42,12 @@ clean design and theme system without asking them to remember to.
 > hover-card content as lazy regions; `Tooltip` and `HoverCard` preview as
 > their trigger, since only the pointer opens them); item 6, stylesheets
 > in the catalog (`StylesheetEntry` under `"stylesheets"`: vocabulary,
-> axes, overrides, states, properties; read by the source scan too). The rest of this document was
+> axes, overrides, states, properties; read by the source scan too); item
+> 7, restyle slots as data (`ComponentStylesEntry` under
+> `"component_styles"`, each slot with the properties it sets;
+> `ResolvedCatalog::component_styles_of`; `"style_properties"` gives each
+> `StyleRules` property's value kind, read off the field types). Phase 0
+> is complete; phase 1 waits for Nicho. The rest of this document was
 > written as a proposal; nothing else here is built yet. It was written after
 > reading `crates/mcp/design-server`, `crates/mcp/catalog`,
 > `crates/runtime/macros-parse`, `crates/runtime/template`,

@@ -120,6 +120,7 @@ pub mod sources;
 pub mod sticky;
 pub mod border_dash;
 pub mod style;
+pub mod style_properties;
 pub mod styled_text;
 pub mod text_defaults;
 pub mod text_scale;

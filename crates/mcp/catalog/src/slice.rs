@@ -22,6 +22,7 @@ use serde_json::{json, Value};
 use crate::{
     AnimationEntry, ComponentEntry, PropsSchemaEntry, GuideEntry, IconSetEntry, MacroEntry, MethodEntry,
     PrimitiveEntry, RecipeEntry, ScopeEntry, SdkEntry, StateEntry, StyleTokenEntry, StylesheetEntry, ToolEntry,
+    ComponentStylesEntry, StylePropertyEntry,
     TypeEntry, TypeShape,
     UtilityEntry, ValueEntry,
 };
@@ -343,6 +344,55 @@ impl CatalogSlice for StylesheetEntry {
             "states": self.states,
             "properties": self.properties,
         })
+    }
+}
+
+impl CatalogSlice for ComponentStylesEntry {
+    const KEY: &'static str = "component_styles";
+
+    fn registered() -> Vec<&'static Self> {
+        crate::component_styles().collect()
+    }
+
+    fn sort(v: &mut [&'static Self]) {
+        v.sort_by_key(|s| (s.module_path, s.name));
+    }
+
+    fn to_json(&self) -> Value {
+        json!({
+            "name": self.name,
+            "module_path": self.module_path,
+            "file": self.file,
+            "line": self.line,
+            "docs": self.docs,
+            "vocabulary": self.vocabulary,
+            "styles": self.styles,
+            "slot_styles": self.slot_styles,
+            "axes": style_axes_json(self.axes),
+            "slots": self.slots.iter().map(|s| json!({
+                "name": s.name,
+                "docs": s.docs,
+                "axes": s.axes,
+                "states": s.states,
+                "properties": s.properties,
+            })).collect::<Vec<_>>(),
+        })
+    }
+}
+
+impl CatalogSlice for StylePropertyEntry {
+    const KEY: &'static str = "style_properties";
+
+    fn registered() -> Vec<&'static Self> {
+        crate::style_properties().collect()
+    }
+
+    /// Declaration order, which groups them as `StyleRules` does: a
+    /// stable sort keeps it.
+    fn sort(_: &mut [&'static Self]) {}
+
+    fn to_json(&self) -> Value {
+        json!({ "name": self.name, "value_type": self.value_type })
     }
 }
 

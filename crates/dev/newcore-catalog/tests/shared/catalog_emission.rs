@@ -1303,6 +1303,21 @@ runtime_core::stylesheet! {
     }
 }
 
+// component_styles! — a component's restyle slots, with the properties
+// each sets, and its axes (each value also a marker).
+runtime_core::component_styles! {
+    /// A chip's slots.
+    pub DemoChip<()> {
+        /// The pill.
+        slot root {
+            base(_t) { padding: 4.0 }
+            variant size { #[default] sm(_t) {} lg(_t) { padding: 8.0 } }
+            state pressed(_t) { opacity: 0.8 }
+        }
+        slot label { base(_t) { opacity: 1.0 } }
+    }
+}
+
 /// A free function (not a component) that a recipe can target.
 #[allow(dead_code)]
 pub fn compute_thing(x: u32) -> u32 {
@@ -1708,6 +1723,8 @@ const EXPECTED_EMITTED_INVENTORY: &[&str] = &[
     "type registers_component::DemoSize enum[Small(),Medium(),Custom(),Named(width,height)]",
     "value registers_component::Calm of=DemoToneRef via=\"\"",
     "value registers_component::Hype of=DemoToneRef via=\"demo_ui::tone\"",
+    "value registers_component::Lg of=DemoChipSize via=\"DemoChipSize\"",
+    "value registers_component::Sm of=DemoChipSize via=\"DemoChipSize\"",
 ];
 
 #[test]

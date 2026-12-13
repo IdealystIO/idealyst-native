@@ -17,8 +17,8 @@ use std::collections::HashMap;
 
 use mcp_catalog::{
     AnimationEntry, CatalogParts, ComponentEntry, EdgeRef, MethodEntry, ParamSpec, PropFieldSpec, PropsSchemaEntry,
-    RecipeEntry, ScopeEntry, StyleAxisSpec, StyleOverrideSpec, StylesheetEntry, ToolEntry, TypeEntry, TypeShape,
-    ValueEntry, VariantSpec,
+    RecipeEntry, ScopeEntry, StyleAxisSpec, StyleOverrideSpec, StyleSlotSpec, StylesheetEntry, ToolEntry, TypeEntry,
+    TypeShape, ValueEntry, VariantSpec, ComponentStylesEntry,
 };
 
 /// Where an entry's `module_path!()` / `file!()` / `line!()` point: the
@@ -53,6 +53,7 @@ const SCANNED: &[&str] = &[
     "RecipeEntry",
     "ScopeEntry",
     "StylesheetEntry",
+    "ComponentStylesEntry",
     "ExternalEntry",
 ];
 
@@ -180,6 +181,26 @@ pub fn add_submission(expr: &syn::Expr, site: &Site, parts: &mut CatalogParts) -
             overrides: f.list("overrides", |mut o| Ok(StyleOverrideSpec { name: o.str("name")?, type_str: o.str("type_str")? }))?,
             states: f.str_list("states")?,
             properties: f.str_list("properties")?,
+        })),
+        "ComponentStylesEntry" => parts.component_styles.push(leak(ComponentStylesEntry {
+            name: f.str("name")?,
+            module_path: f.str("module_path")?,
+            file: f.str("file")?,
+            line: f.int("line")?,
+            docs: f.str("docs")?,
+            vocabulary: f.str("vocabulary")?,
+            styles: f.str("styles")?,
+            slot_styles: f.str("slot_styles")?,
+            axes: f.list("axes", style_axis)?,
+            slots: f.list("slots", |mut s| {
+                Ok(StyleSlotSpec {
+                    name: s.str("name")?,
+                    docs: s.str("docs")?,
+                    axes: s.str_list("axes")?,
+                    states: s.str_list("states")?,
+                    properties: s.str_list("properties")?,
+                })
+            })?,
         })),
         // `idealyst export`'s manifest, not part of the catalog document.
         "ExternalEntry" => {}

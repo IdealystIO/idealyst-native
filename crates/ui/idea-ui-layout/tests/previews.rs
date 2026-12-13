@@ -2,7 +2,8 @@
 //! `OptionalSlot` an optional one, and a region filled with content
 //! (`Preview::render_filled`) is what the layout builds. Overlays (idea-ui's
 //! and the kit's) preview closed or held open, with their content as
-//! regions.
+//! regions. A component's restyle slots are catalog data (a previews build
+//! is a catalog build).
 //!
 //!   cargo test -p idea-ui-layout --features previews --test previews
 
@@ -197,4 +198,39 @@ fn a_dialog_previews_held_open_with_its_body_and_footer() {
     for part in ["TITLE", "BODY", "FOOT"] {
         assert!(open.contains(part), "held open shows {part}:\n{open}");
     }
+}
+
+// ---------------------------------------------------------------------------
+// Restyle slots
+// ---------------------------------------------------------------------------
+
+/// A component's restyle slots are catalog data: idea-ui's `Button` is
+/// found from its props to its `component_styles!`, whose slots list the
+/// properties they draw, and every property says what kind of value a
+/// token restyle must have.
+#[test]
+fn a_components_restyle_slots_are_found_from_its_props() {
+    let cat = runtime_core::__mcp::ResolvedCatalog::build();
+    let button = cat
+        .entries()
+        .iter()
+        .find(|e| e.name == "Button" && e.module_path.starts_with("idea_ui::"))
+        .expect("idea-ui's Button is in the catalog");
+    let styles = cat.component_styles_of(button).expect("Button has restyle slots");
+    assert_eq!((styles.name, styles.styles, styles.slot_styles), ("Button", "ButtonStyles", "ButtonSlotStyles"));
+    assert_eq!(styles.vocabulary, "IdeaThemeRef");
+    let slots: Vec<&str> = styles.slots.iter().map(|s| s.name).collect();
+    assert_eq!(slots, ["root", "label", "icon"]);
+    let root = &styles.slots[0];
+    // Its colours come from an `extend` hook (per tone), so they are not
+    // among the properties its sheet sets.
+    assert!(root.properties.contains(&"padding_top"), "{:?}", root.properties);
+    assert!(styles.axes.iter().any(|a| a.name == "variant" && a.type_name == "ButtonVariant"), "{:?}", styles.axes);
+
+    let kind = |name: &str| cat.style_properties().iter().find(|p| p.name == name).map(|p| p.value_type);
+    assert_eq!(kind("background"), Some("Color"));
+    assert_eq!(kind("padding_top"), Some("Length"));
+    // A token's `value_type` is what a restyle checks against a property's.
+    let token = cat.style_tokens().iter().find(|t| t.vocabulary == "IdeaThemeRef" && t.value_type == "Color");
+    assert_eq!(token.map(|t| t.value_type), kind("background"));
 }

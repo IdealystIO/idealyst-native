@@ -12,7 +12,11 @@ extension's completions, and AI-assisted authoring. Design:
   file/line, props, `composes` edges), plus the tool, type, value, recipe
   and scope entries the other catalog macros emit, a `StylesheetEntry` per
   `stylesheet!` (its token vocabulary, axes, overrides, states and the
-  properties it sets, listed under `"stylesheets"`), and the locked
+  properties it sets, listed under `"stylesheets"`), a `ComponentStylesEntry`
+  per `component_styles!` (its restyle slots and the properties each sets,
+  under `"component_styles"`; `ResolvedCatalog::component_styles_of` finds
+  a component's), the `StyleRules` properties with the kind of value each
+  takes (`"style_properties"`), and the locked
   framework tables (primitives, utilities, macros, states, guides, SDKs)
   only this crate can construct.
 - **`inventory` distributed slices** — the catalog macros (under the

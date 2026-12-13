@@ -123,6 +123,8 @@ pub struct ResolvedCatalog {
     states: Vec<&'static crate::StateEntry>,
     style_tokens: Vec<&'static crate::StyleTokenEntry>,
     stylesheets: Vec<&'static crate::StylesheetEntry>,
+    component_styles: Vec<&'static crate::ComponentStylesEntry>,
+    style_properties: Vec<&'static crate::StylePropertyEntry>,
     guides: Vec<&'static crate::GuideEntry>,
     methods: Vec<&'static crate::MethodEntry>,
     animations: Vec<&'static crate::AnimationEntry>,
@@ -148,6 +150,8 @@ impl ResolvedCatalog {
         cat.states = crate::states().collect();
         cat.style_tokens = crate::style_tokens().collect();
         cat.stylesheets = crate::stylesheets().collect();
+        cat.component_styles = crate::component_styles().collect();
+        cat.style_properties = crate::style_properties().collect();
         cat.guides = crate::guides().collect();
         cat.methods = crate::methods().collect();
         cat.animations = crate::animations().collect();
@@ -202,6 +206,8 @@ impl ResolvedCatalog {
         cat.states = slice_vec::<StateEntry>(&value);
         cat.style_tokens = slice_vec::<StyleTokenEntry>(&value);
         cat.stylesheets = slice_vec::<crate::StylesheetEntry>(&value);
+        cat.component_styles = slice_vec::<crate::ComponentStylesEntry>(&value);
+        cat.style_properties = slice_vec::<crate::StylePropertyEntry>(&value);
         cat.guides = slice_vec::<GuideEntry>(&value);
         cat.methods = slice_vec::<MethodEntry>(&value);
         cat.animations = slice_vec::<AnimationEntry>(&value);
@@ -267,6 +273,44 @@ impl ResolvedCatalog {
     /// Every `stylesheet!` — see [`crate::StylesheetEntry`].
     pub fn stylesheets(&self) -> &[&'static crate::StylesheetEntry] {
         &self.stylesheets
+    }
+    /// Every `component_styles!` — see [`crate::ComponentStylesEntry`].
+    pub fn component_styles(&self) -> &[&'static crate::ComponentStylesEntry] {
+        &self.component_styles
+    }
+    /// Every `StyleRules` property with its kind — see
+    /// [`crate::StylePropertyEntry`].
+    pub fn style_properties(&self) -> &[&'static crate::StylePropertyEntry] {
+        &self.style_properties
+    }
+
+    /// The restyle slots of the component `entry`: the
+    /// `component_styles!` whose override set (`FieldSlotStyles`) is the
+    /// type of its `styles` prop (what `#[props(styles = FieldStyles)]`
+    /// adds). Looked up in its props struct, or among its own params for
+    /// an inline-props component. `None` for a component with no slots.
+    pub fn component_styles_of(&self, entry: &ComponentEntry) -> Option<&'static crate::ComponentStylesEntry> {
+        let last = |ty: &str| -> String {
+            let ty = ty.split('<').next().unwrap_or(ty);
+            ty.rsplit("::").next().unwrap_or(ty).trim().to_string()
+        };
+        let styles_type = entry.params.iter().find_map(|p| {
+            if p.name == "styles" {
+                return Some(last(p.type_str));
+            }
+            let props = crate::nearest_by_module(
+                self.types.iter().copied().filter(|t| t.short_name == p.type_short_name),
+                |t| t.module_path,
+                entry.module_path,
+            )?;
+            let crate::TypeShape::Struct { fields } = &props.shape else { return None };
+            fields.iter().find(|f| f.name == "styles").map(|f| last(f.type_str))
+        })?;
+        crate::nearest_by_module(
+            self.component_styles.iter().copied().filter(|s| s.slot_styles == styles_type),
+            |s| s.module_path,
+            entry.module_path,
+        )
     }
     pub fn guides(&self) -> &[&'static crate::GuideEntry] {
         &self.guides
@@ -833,6 +877,42 @@ fn leak_stylesheet_from_json(v: &serde_json::Value) -> Option<&'static crate::St
     })))
 }
 
+fn leak_component_styles_from_json(v: &serde_json::Value) -> Option<&'static crate::ComponentStylesEntry> {
+    let slots: Vec<crate::StyleSlotSpec> = v["slots"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|s| {
+            Some(crate::StyleSlotSpec {
+                name: leak_str(s["name"].as_str()?.to_string()),
+                docs: leak_str(s["docs"].as_str().unwrap_or("").to_string()),
+                axes: leak_str_slice(&s["axes"]),
+                states: leak_str_slice(&s["states"]),
+                properties: leak_str_slice(&s["properties"]),
+            })
+        })
+        .collect();
+    Some(Box::leak(Box::new(crate::ComponentStylesEntry {
+        name: leak_str(v["name"].as_str()?.to_string()),
+        module_path: leak_str(v["module_path"].as_str()?.to_string()),
+        file: leak_str(v["file"].as_str().unwrap_or("").to_string()),
+        line: v["line"].as_u64().unwrap_or(0) as u32,
+        docs: leak_str(v["docs"].as_str().unwrap_or("").to_string()),
+        vocabulary: leak_str(v["vocabulary"].as_str().unwrap_or("").to_string()),
+        styles: leak_str(v["styles"].as_str().unwrap_or("").to_string()),
+        slot_styles: leak_str(v["slot_styles"].as_str()?.to_string()),
+        axes: leak_style_axes(&v["axes"]),
+        slots: Box::leak(slots.into_boxed_slice()),
+    })))
+}
+
+fn leak_style_property_from_json(v: &serde_json::Value) -> Option<&'static crate::StylePropertyEntry> {
+    Some(Box::leak(Box::new(crate::StylePropertyEntry {
+        name: leak_str(v["name"].as_str()?.to_string()),
+        value_type: leak_str(v["value_type"].as_str().unwrap_or("").to_string()),
+    })))
+}
+
 fn leak_guide_from_json(v: &serde_json::Value) -> Option<&'static GuideEntry> {
     let slug = v["slug"].as_str()?.to_string();
     let title = v["title"].as_str().unwrap_or(&slug).to_string();
@@ -1164,6 +1244,16 @@ impl LeakFromJson for StyleTokenEntry {
 impl LeakFromJson for crate::StylesheetEntry {
     fn from_json(v: &serde_json::Value) -> Option<&'static Self> {
         leak_stylesheet_from_json(v)
+    }
+}
+impl LeakFromJson for crate::ComponentStylesEntry {
+    fn from_json(v: &serde_json::Value) -> Option<&'static Self> {
+        leak_component_styles_from_json(v)
+    }
+}
+impl LeakFromJson for crate::StylePropertyEntry {
+    fn from_json(v: &serde_json::Value) -> Option<&'static Self> {
+        leak_style_property_from_json(v)
     }
 }
 impl LeakFromJson for GuideEntry {

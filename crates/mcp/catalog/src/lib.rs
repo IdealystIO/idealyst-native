@@ -249,6 +249,8 @@ inventory::collect!(StateEntry);
 inventory::collect!(StyleTokenEntry);
 inventory::collect!(StyleTokenSetEntry);
 inventory::collect!(StylesheetEntry);
+inventory::collect!(ComponentStylesEntry);
+inventory::collect!(StylePropertySetEntry);
 inventory::collect!(GuideEntry);
 inventory::collect!(MethodEntry);
 inventory::collect!(AnimationEntry);
@@ -629,6 +631,76 @@ pub struct StylesheetEntry {
     /// Every `StyleRules` property the sheet sets in any block, shorthands
     /// expanded (`padding` → `padding_top`, …), sorted.
     pub properties: &'static [&'static str],
+}
+
+/// One slot of a `component_styles!`: a styled section of a component
+/// (a field's `input`, a button's `root`).
+#[derive(Debug)]
+pub struct StyleSlotSpec {
+    pub name: &'static str,
+    pub docs: &'static str,
+    /// The axes the slot has arms for, in declaration order.
+    pub axes: &'static [&'static str],
+    /// The interaction states the slot styles.
+    pub states: &'static [&'static str],
+    /// Every `StyleRules` property the slot's sheet sets, shorthands
+    /// expanded, sorted: what it draws. A per-instance override may set
+    /// any property ([`StylePropertyEntry`]); these are the ones the
+    /// component itself decided.
+    pub properties: &'static [&'static str],
+}
+
+/// A `component_styles!` declaration: a component's restyle slots,
+/// registered by the macro.
+///
+/// What a design model's `restyle` entry (`{"root": {"padding_top":
+/// {"token": …}}}`) is checked against and spelled from: the slot must be
+/// one of [`slots`](Self::slots), the property a [`StylePropertyEntry`]
+/// whose kind the token's [`StyleTokenEntry::value_type`] matches, and
+/// the code is `styles = FieldSlotStyles::default().input(…)`. A
+/// component's own declaration is found from its props with
+/// [`ResolvedCatalog::component_styles_of`](crate::ResolvedCatalog::component_styles_of).
+#[derive(Debug)]
+pub struct ComponentStylesEntry {
+    /// The declaration's name (`Field`).
+    pub name: &'static str,
+    pub module_path: &'static str,
+    pub file: &'static str,
+    pub line: u32,
+    pub docs: &'static str,
+    /// The token vocabulary its slots are written over, as
+    /// [`StylesheetEntry::vocabulary`] records it.
+    pub vocabulary: &'static str,
+    /// The registry key (`FieldStyles`): `#[props(styles = FieldStyles)]`,
+    /// `FieldStyles::restyle(…)`.
+    pub styles: &'static str,
+    /// The per-instance override set (`FieldSlotStyles`), the type of the
+    /// `styles` prop it adds: one setter per slot.
+    pub slot_styles: &'static str,
+    /// The component's axes, every slot's merged (`type_name` is the
+    /// key type, `FieldAppearance`).
+    pub axes: &'static [StyleAxisSpec],
+    pub slots: &'static [StyleSlotSpec],
+}
+
+/// A `StyleRules` property and the kind of value it takes: `Color`,
+/// `Length` or `Number` for the token-typed ones (a theme token of that
+/// [`StyleTokenEntry::value_type`] fits), `Number` / `Bool` for a plain
+/// value, otherwise the value type's name (`FlexDirection`). Read off the
+/// field types by `runtime_shared::style_properties`, which registers them
+/// as one [`StylePropertySetEntry`].
+#[derive(Debug)]
+pub struct StylePropertyEntry {
+    pub name: &'static str,
+    pub value_type: &'static str,
+}
+
+/// Every [`StylePropertyEntry`] as one registration: the kinds are
+/// computed from the field types at run time, so no literal can carry
+/// them. [`style_properties`] expands it.
+#[derive(Debug)]
+pub struct StylePropertySetEntry {
+    pub properties: fn() -> Vec<(&'static str, String)>,
 }
 
 /// A framework-defined interaction state — `hovered`, `pressed`,
@@ -1238,6 +1310,28 @@ pub fn style_tokens() -> impl Iterator<Item = &'static StyleTokenEntry> {
 /// Iterate every registered [`StylesheetEntry`].
 pub fn stylesheets() -> impl Iterator<Item = &'static StylesheetEntry> {
     inventory::iter::<StylesheetEntry>()
+}
+
+/// Iterate every registered [`ComponentStylesEntry`].
+pub fn component_styles() -> impl Iterator<Item = &'static ComponentStylesEntry> {
+    inventory::iter::<ComponentStylesEntry>()
+}
+
+/// Every [`StylePropertyEntry`]: each [`StylePropertySetEntry`] expanded,
+/// built and leaked once (the set is fixed at link time).
+pub fn style_properties() -> impl Iterator<Item = &'static StylePropertyEntry> {
+    static EXPANDED: std::sync::OnceLock<Vec<&'static StylePropertyEntry>> = std::sync::OnceLock::new();
+    EXPANDED
+        .get_or_init(|| {
+            inventory::iter::<StylePropertySetEntry>()
+                .flat_map(|set| (set.properties)())
+                .map(|(name, kind)| {
+                    &*Box::leak(Box::new(StylePropertyEntry { name, value_type: Box::leak(kind.into_boxed_str()) }))
+                })
+                .collect()
+        })
+        .iter()
+        .copied()
 }
 
 /// The entries of every [`StyleTokenSetEntry`], built and leaked once:

@@ -1972,6 +1972,19 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Restyle slots in the catalog** (`mcp-catalog` minor, `runtime-macros-expand` minor,
+  `catalog-scan` minor, `runtime-shared` minor, `idealyst-cli` patch; #2785, phase 0 item 7). Each `component_styles!`
+  registers a `ComponentStylesEntry`, listed under `"component_styles"`: its vocabulary, its
+  `FieldStyles` / `FieldSlotStyles` types, its merged axes, and each slot (`StyleSlotSpec`) with
+  the axes it has arms for, the states it styles and the `StyleRules` properties it sets.
+  `ResolvedCatalog::component_styles_of(entry)` finds a component's slots from its `styles` prop.
+  `"style_properties"` lists every `StyleRules` property with the kind of value it takes (`Color`,
+  `Length`, `Number`, `Bool` or the value type's name), read off the field types by the new
+  `runtime_shared::style_properties::style_property_kinds()`, so a design model checks a token
+  restyle (a token's `value_type` against the property's) without a hand-kept list. The source
+  scan expands `component_styles!` too, so a scanned crate's axis value markers are now listed as
+  a compiled one's are.
+
 - **Stylesheets in the catalog** (`mcp-catalog` minor, `runtime-macros-expand` minor,
   `catalog-scan` minor, `idealyst-cli` patch; #2785, phase 0 item 6). Each `stylesheet!`
   registers a `StylesheetEntry`, listed under the catalog document's new `"stylesheets"` key and read with

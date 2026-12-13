@@ -21,6 +21,7 @@ use crate::{
     AnimationEntry, ComponentEntry, GuideEntry, IconSetEntry, MacroEntry, MethodEntry, PreviewEntry,
     PreviewKind, PrimitiveEntry, PropFieldSpec, PropsSchemaEntry, RecipeEntry, ScopeEntry, SdkEntry, StateEntry,
     StyleTokenEntry, StylesheetEntry, ToolEntry, TypeEntry, TypeShape, UtilityEntry, ValueEntry,
+    ComponentStylesEntry, StylePropertyEntry,
 };
 
 /// Every catalog slice as a list of `&'static` entries. See the module
@@ -38,6 +39,8 @@ pub struct CatalogParts {
     pub states: Vec<&'static StateEntry>,
     pub style_tokens: Vec<&'static StyleTokenEntry>,
     pub stylesheets: Vec<&'static StylesheetEntry>,
+    pub component_styles: Vec<&'static ComponentStylesEntry>,
+    pub style_properties: Vec<&'static StylePropertyEntry>,
     pub guides: Vec<&'static GuideEntry>,
     pub methods: Vec<&'static MethodEntry>,
     pub animations: Vec<&'static AnimationEntry>,
@@ -109,6 +112,8 @@ impl CatalogParts {
             states: StateEntry::registered(),
             style_tokens: StyleTokenEntry::registered(),
             stylesheets: StylesheetEntry::registered(),
+            component_styles: ComponentStylesEntry::registered(),
+            style_properties: StylePropertyEntry::registered(),
             guides: GuideEntry::registered(),
             methods: MethodEntry::registered(),
             animations: AnimationEntry::registered(),
@@ -191,6 +196,8 @@ impl CatalogParts {
             states: read(value),
             style_tokens: read(value),
             stylesheets: read(value),
+            component_styles: read(value),
+            style_properties: read(value),
             guides: read(value),
             methods: read(value),
             animations: read(value),
@@ -217,6 +224,8 @@ impl CatalogParts {
             states,
             style_tokens,
             stylesheets,
+            component_styles,
+            style_properties,
             guides,
             methods,
             animations,
@@ -238,6 +247,8 @@ impl CatalogParts {
         self.states.extend(states);
         self.style_tokens.extend(style_tokens);
         self.stylesheets.extend(stylesheets);
+        self.component_styles.extend(component_styles);
+        self.style_properties.extend(style_properties);
         self.guides.extend(guides);
         self.methods.extend(methods);
         self.animations.extend(animations);
@@ -276,6 +287,8 @@ impl CatalogParts {
         drop_same(&mut self.values, &other.values, |e| (e.module_path, e.short_name, e.value_of));
         drop_same(&mut self.tools, &other.tools, |e| (e.module_path, e.name));
         drop_same(&mut self.stylesheets, &other.stylesheets, |e| (e.module_path, e.name));
+        drop_same(&mut self.component_styles, &other.component_styles, |e| (e.module_path, e.name));
+        drop_same(&mut self.style_properties, &other.style_properties, |e| e.name);
         drop_same(&mut self.recipes, &other.recipes, |e| (e.module_path, e.name));
         drop_same(&mut self.scopes, &other.scopes, |e| e.slug);
         drop_same(&mut self.previews, &other.previews, |e| (e.kind, e.module_path, e.name));
@@ -323,6 +336,8 @@ impl CatalogParts {
             "states": write(&self.states),
             "style_tokens": write(&self.style_tokens),
             "stylesheets": write(&self.stylesheets),
+            "component_styles": write(&self.component_styles),
+            "style_properties": write(&self.style_properties),
             "guides": write(&self.guides),
             "methods": write(&self.methods),
             "animations": write(&self.animations),
@@ -513,6 +528,86 @@ mod tests {
         let mut older = CatalogParts { stylesheets: vec![&CARD], ..Default::default() };
         older.extend_replacing(CatalogParts { stylesheets: vec![&CARD], ..Default::default() });
         assert_eq!(older.stylesheets.len(), 1, "the same sheet from two sources is listed once");
+    }
+
+    /// A `component_styles!` is listed under `"component_styles"` and the
+    /// property kinds under `"style_properties"`, both read back unchanged,
+    /// and a component finds its slots through its props struct's `styles`
+    /// field (or an inline `styles` param).
+    #[test]
+    fn component_styles_are_written_read_back_and_joined_to_their_component() {
+        use crate::{ComponentStylesEntry, PropFieldSpec, StyleAxisSpec, StylePropertyEntry, StyleSlotSpec};
+        static AXES: [StyleAxisSpec; 1] =
+            [StyleAxisSpec { name: "size", type_name: "ChipSize", values: &["sm", "lg"], default: "sm" }];
+        static SLOTS: [StyleSlotSpec; 1] = [StyleSlotSpec {
+            name: "root",
+            docs: "The pill.",
+            axes: &["size"],
+            states: &["pressed"],
+            properties: &["background", "padding_top"],
+        }];
+        static CHIP_STYLES: ComponentStylesEntry = ComponentStylesEntry {
+            name: "Chip",
+            module_path: "app::chip",
+            file: "src/chip.rs",
+            line: 3,
+            docs: "",
+            vocabulary: "IdeaThemeRef",
+            styles: "ChipStyles",
+            slot_styles: "ChipSlotStyles",
+            axes: &AXES,
+            slots: &SLOTS,
+        };
+        static BACKGROUND: StylePropertyEntry = StylePropertyEntry { name: "background", value_type: "Color" };
+        static CHIP_FIELDS: [PropFieldSpec; 1] =
+            [PropFieldSpec { name: "styles", type_str: "crate :: chip :: ChipSlotStyles", doc: "", constraint: "" }];
+        static CHIP_PROPS: TypeEntry = TypeEntry {
+            short_name: "ChipProps",
+            module_path: "app::chip",
+            docs: "",
+            shape: TypeShape::Struct { fields: &CHIP_FIELDS },
+        };
+        static CHIP_PARAMS: [ParamSpec; 1] = [ParamSpec { name: "props", type_str: "& ChipProps", type_short_name: "ChipProps" }];
+        static CHIP_SCHEMA: PropsSchemaEntry = PropsSchemaEntry { short_name: "ChipProps", module_path: "app::chip", fields: &CHIP_FIELDS };
+        static CHIP: ComponentEntry = ComponentEntry {
+            name: "Chip",
+            module_path: "app::chip",
+            file: "src/chip.rs",
+            line: 20,
+            docs: "",
+            composes: &[],
+            params: &CHIP_PARAMS,
+        };
+        static INLINE_PARAMS: [ParamSpec; 1] =
+            [ParamSpec { name: "styles", type_str: "ChipSlotStyles", type_short_name: "ChipSlotStyles" }];
+        static INLINE: ComponentEntry = ComponentEntry {
+            name: "MiniChip",
+            module_path: "app::chip",
+            file: "src/chip.rs",
+            line: 40,
+            docs: "",
+            composes: &[],
+            params: &INLINE_PARAMS,
+        };
+        let parts = CatalogParts {
+            components: vec![&CHIP, &INLINE, &BADGE],
+            types: vec![&CHIP_PROPS],
+            props_schemas: vec![&CHIP_SCHEMA],
+            component_styles: vec![&CHIP_STYLES],
+            style_properties: vec![&BACKGROUND],
+            ..Default::default()
+        };
+        let doc = parts.to_json();
+        assert_eq!(doc["component_styles"][0]["slots"][0]["properties"], serde_json::json!(["background", "padding_top"]));
+        assert_eq!(doc["style_properties"], serde_json::json!([{ "name": "background", "value_type": "Color" }]));
+        assert_eq!(CatalogParts::from_json(&doc).unwrap().to_json(), doc);
+
+        let cat = crate::ResolvedCatalog::build_from_json(&doc.to_string()).unwrap();
+        let find = |name: &str| *cat.entries().iter().find(|e| e.name == name).unwrap();
+        assert_eq!(cat.component_styles_of(find("Chip")).map(|s| s.styles), Some("ChipStyles"));
+        assert_eq!(cat.component_styles_of(find("MiniChip")).map(|s| s.styles), Some("ChipStyles"));
+        assert!(cat.component_styles_of(find("Badge")).is_none(), "no styles prop, no slots");
+        assert_eq!(cat.style_properties()[0].value_type, "Color");
     }
 
     /// A `previews` build's controls ride on their component as

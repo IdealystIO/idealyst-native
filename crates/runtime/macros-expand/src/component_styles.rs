@@ -211,6 +211,63 @@ struct MergedAxis {
     default: Option<Ident>,
 }
 
+/// The declaration's `ComponentStylesEntry` registration (`catalog`
+/// builds): its slots with the properties each sets, and its merged axes.
+#[cfg(feature = "catalog")]
+fn emit_catalog(decl: &ComponentStylesDecl, axes: &[MergedAxis]) -> TokenStream2 {
+    let name = decl.name.to_string();
+    let docs = crate::methods_block::method_docs(&decl.docs);
+    let vocabulary = stylesheet::vocabulary_name(&decl.theme_ty);
+    let styles = format!("{name}Styles");
+    let slot_styles = format!("{name}SlotStyles");
+    let axes = axes.iter().map(|axis| {
+        let axis_name = axis.name.to_string();
+        let type_name = format!("{}{}", decl.name, stylesheet::pascal(&axis.name));
+        let values = axis.values.iter().map(|(_, v)| v.to_string());
+        let default = axis.default.as_ref().map(|d| d.to_string()).unwrap_or_default();
+        quote! {
+            ::runtime_core::__mcp::StyleAxisSpec {
+                name: #axis_name,
+                type_name: #type_name,
+                values: &[#(#values),*],
+                default: #default,
+            }
+        }
+    });
+    let slots = decl.slots.iter().map(|slot| {
+        let slot_name = slot.name.to_string();
+        let slot_docs = crate::methods_block::method_docs(&slot.docs);
+        let slot_axes = slot.sheet.variants.iter().map(|v| v.axis.to_string());
+        let states = slot.sheet.states.iter().map(|s| s.name.to_string());
+        let properties = stylesheet::sheet_properties(&slot.sheet);
+        quote! {
+            ::runtime_core::__mcp::StyleSlotSpec {
+                name: #slot_name,
+                docs: #slot_docs,
+                axes: &[#(#slot_axes),*],
+                states: &[#(#states),*],
+                properties: &[#(#properties),*],
+            }
+        }
+    });
+    quote! {
+        ::runtime_core::__mcp::inventory::submit! {
+            ::runtime_core::__mcp::ComponentStylesEntry {
+                name: #name,
+                module_path: module_path!(),
+                file: file!(),
+                line: line!(),
+                docs: #docs,
+                vocabulary: #vocabulary,
+                styles: #styles,
+                slot_styles: #slot_styles,
+                axes: &[#(#axes),*],
+                slots: &[#(#slots),*],
+            }
+        }
+    }
+}
+
 fn merge_axes(decl: &ComponentStylesDecl) -> syn::Result<Vec<MergedAxis>> {
     let mut out: Vec<MergedAxis> = decl
         .axes
@@ -494,6 +551,11 @@ pub fn emit(decl: ComponentStylesDecl, content_hash: u64) -> TokenStream2 {
         });
     }
 
+    #[cfg(feature = "catalog")]
+    let catalog = emit_catalog(&decl, &axes);
+    #[cfg(not(feature = "catalog"))]
+    let catalog = TokenStream2::new();
+
     let styles_doc = format!(
         "The slot styles of `{name}`: the registry key its restyles, axis defaults and composed \
          sheets hang off. See `runtime_core::component_styles`."
@@ -552,6 +614,8 @@ pub fn emit(decl: ComponentStylesDecl, content_hash: u64) -> TokenStream2 {
         impl<'r, 'c> #restyle_ty<'r, 'c> {
             #(#restyle_methods)*
         }
+
+        #catalog
 
         #[doc = #overrides_doc]
         #[derive(::core::clone::Clone, ::core::default::Default)]

@@ -307,3 +307,33 @@ fn reads_a_stylesheet_and_skips_one_cfgd_off() {
     assert!(card.properties.contains(&"padding_left") && card.properties.contains(&"border_top_color"), "{:?}", card.properties);
     assert!(!card.properties.contains(&"padding"), "shorthands are expanded: {:?}", card.properties);
 }
+
+/// A `component_styles!` is read like the compiled macro registers it:
+/// its slots with the axes, states and properties of each, its merged
+/// axes, and the value markers of each axis.
+#[test]
+fn reads_a_component_styles_declaration() {
+    let root = tree(
+        "component-styles",
+        &[(
+            "src/lib.rs",
+            "component_styles! {\n    /// A field.\n    pub Field<AppTheme> {\n        axis appearance { #[default] contained, outlined }\n        /// The box.\n        slot input {\n            base(t) { background: t.color.surface(), padding: 4.0 }\n            variant size { #[default] sm(_t) {} md(_t) { padding: 8.0 } }\n            state focused(t) { border_color: t.color.primary() }\n        }\n        slot label { base(t) { color: t.color.text() } }\n    }\n}\n",
+        )],
+    );
+    let out = scan(&[krate("app", &root)], &[]);
+    assert!(out.refused.is_empty(), "{:?}", out.refused);
+    assert_eq!(out.parts.component_styles.len(), 1);
+    let field = out.parts.component_styles[0];
+    assert_eq!(
+        (field.name, field.docs, field.vocabulary, field.styles, field.slot_styles),
+        ("Field", "A field.", "AppTheme", "FieldStyles", "FieldSlotStyles")
+    );
+    let axes: Vec<(&str, &str, &str)> = field.axes.iter().map(|a| (a.name, a.type_name, a.default)).collect();
+    assert_eq!(axes, [("appearance", "FieldAppearance", "contained"), ("size", "FieldSize", "sm")]);
+    let input = &field.slots[0];
+    assert_eq!((input.name, input.docs, input.axes, input.states), ("input", "The box.", &["size"][..], &["focused"][..]));
+    assert!(input.properties.contains(&"padding_top") && input.properties.contains(&"border_left_color"), "{:?}", input.properties);
+    assert_eq!(field.slots[1].properties, ["color"]);
+    let values: Vec<&str> = out.parts.values.iter().filter(|v| v.value_of == "FieldAppearance").map(|v| v.short_name).collect();
+    assert_eq!(values, ["Contained", "Outlined"], "each axis value is a marker, as compiled");
+}
