@@ -89,6 +89,12 @@ pub use crate::host::install_flush_request;
 /// `install_env_services`.
 pub use crate::host::report_color_scheme;
 
+/// The OS text-size setting: report the platform's [`TextScaler`](crate::text_scale::TextScaler)
+/// at boot and on each change (then flush), and install the platform's
+/// curve for an arbitrary factor so the Robot's held setting looks real.
+/// See [`crate::text_scale`].
+pub use crate::text_scale::{install_text_scaler_for_factor, report_text_scale};
+
 // The values those installers carry, and the author-side readers they
 // feed — re-exported so a backend can name them without a second import.
 pub use crate::accessibility::LiveRegionPriority;

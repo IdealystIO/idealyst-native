@@ -230,3 +230,75 @@ fn an_unmounted_text_does_not_reapply() {
     assert!(styles(&h.take_log()).is_empty());
     ts::reset_text_scale_for_tests();
 }
+
+/// A text with no style draws at the backend's unstyled size, which the
+/// setting moves too: nothing is applied at the default setting, the
+/// scaled default is applied on a change, and empty rules put the node
+/// back on the platform's own font when the setting returns to default.
+#[test]
+fn an_unstyled_text_follows_the_setting() {
+    let h = harness();
+    let _r = h.mount(text().content("plain").build());
+    assert!(styles(&h.take_log()).is_empty(), "an unstyled text is untouched at the default setting");
+
+    ts::report_text_scale(TextScaler::linear(1.5));
+    h.flush();
+    // host-mock's `unstyled_font_size` is the trait default, 16.
+    assert_eq!(styles(&h.take_log()).iter().map(|l| l.split_once(' ').unwrap().1.split_once(' ').unwrap().1).collect::<Vec<_>>(), ["fs=24 lh=- ls=-"]);
+
+    ts::report_text_scale(TextScaler::NONE);
+    h.flush();
+    let back = styles(&h.take_log());
+    assert_eq!(back.len(), 1, "{back:#?}");
+    assert!(back[0].ends_with("fs=- lh=- ls=-"), "empty rules restore the platform font: {back:#?}");
+    ts::reset_text_scale_for_tests();
+}
+
+/// A text styled without a size (only a color) still draws text, at the
+/// backend's unstyled size: it scales from there.
+#[test]
+fn a_text_styled_without_a_size_scales_its_default() {
+    let h = harness();
+    let red = StyleRules { color: Some(Tokenized::Literal(runtime_shared::Color("#f00".into()))), ..Default::default() };
+    let _r = h.mount(text().content("red").style(red).build());
+    h.take_log();
+    ts::report_text_scale(TextScaler::linear(2.0));
+    h.flush();
+    let applied = styles(&h.take_log());
+    assert!(applied.iter().any(|l| l.ends_with("fs=32 lh=- ls=-")), "{applied:#?}");
+    // A box with the same rules has no text: it never scales.
+    ts::reset_text_scale_for_tests();
+}
+
+/// Styled runs scale their own sizes, under their text's cap, at mount
+/// and again on a change; a run without a size takes its node's.
+#[test]
+fn styled_runs_scale_their_sizes() {
+    use runtime_shared::{TextRun, TextRunStyle};
+    let run = |t: &str, size: Option<f32>| TextRun {
+        text: t.into(),
+        style: Some(TextRunStyle { font_size: size.and_then(|s| px(s)), ..Default::default() }),
+        link: None,
+    };
+    let h = harness();
+    ts::report_text_scale(TextScaler::linear(2.0));
+    let r = h.mount(
+        text()
+            .runs(vec![run("big", Some(20.0)), run("inherit", None)])
+            .style(StyleRules { font_scale: Some(FontScale::Max(1.5)), ..body(10.0) })
+            .build(),
+    );
+    let node = *r.collect_nodes().first().expect("one node");
+    let sizes = |h: &Harness| -> Vec<String> {
+        h.shared.live_runs.borrow()[&node]
+            .iter()
+            .map(|r| r.style.as_ref().map_or("-".into(), |s| s.font_size.as_ref().map_or("-".into(), |t| format!("{:?}", t.value()))))
+            .collect()
+    };
+    assert_eq!(sizes(&h), ["Px(30.0)", "-"], "mount scales the run under the node's 1.5 cap");
+
+    ts::report_text_scale(TextScaler::linear(1.2));
+    h.flush();
+    assert_eq!(sizes(&h), ["Px(24.0)", "-"], "a change re-realizes the runs from their designed sizes");
+    ts::reset_text_scale_for_tests();
+}

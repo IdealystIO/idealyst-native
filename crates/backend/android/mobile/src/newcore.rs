@@ -299,6 +299,14 @@ pub(crate) fn report_splash_dismissed(dismissed: bool) {
     schedule_flush();
 }
 
+/// Report the font scale `context` holds now, then flush: the
+/// `notify_config_changed` half of following the OS text size.
+#[cfg(target_os = "android")]
+pub(crate) fn report_text_scale(context: &jni::objects::GlobalRef) {
+    crate::imp::text_size::report_current(context);
+    schedule_flush();
+}
+
 /// The system's light / dark theme changed (or was re-read after a
 /// configuration change that left it alone, which reports nothing):
 /// report it and queue the flush that commits what its observers staged.
@@ -640,6 +648,8 @@ mod native {
         // the build: a component body may read `platform()` while
         // constructing. See `runtime_vocabulary::backend`.
         runtime_vocabulary::backend::install_env_services(&backend);
+        // The OS text size, before the build: the first styles apply at it.
+        crate::imp::text_size::install(&context);
         let mut registry: Registry<AndroidBackend> = Registry::new();
         runtime_vocabulary::register_builtins_with::<_, S>(&mut registry);
         register(&mut registry);
@@ -1829,6 +1839,13 @@ mod native {
 
         fn set_disabled(&mut self, node: &Self::Node, disabled: bool) {
             AndroidBackend::set_disabled_impl(self, node, disabled)
+        }
+
+        /// What text whose style sets no size draws at, in dp
+        /// (`RustViewFactory.UNSTYLED_TEXT_DP`): the size the OS text size
+        /// scales it from.
+        fn unstyled_font_size(&self) -> f32 {
+            crate::text_scale_policy::UNSTYLED_TEXT_DP
         }
     }
 

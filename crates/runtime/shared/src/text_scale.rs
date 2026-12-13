@@ -244,6 +244,18 @@ pub fn effective_font_size(size: f32, scaler: &TextScaler, scaling: &TextScaling
     out
 }
 
+/// What a node's rules describe, for [`scale_text_rules`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextNode {
+    /// Any node: only the text properties the rules carry are scaled.
+    Any,
+    /// A text node: it draws text even when its rules set no `font_size`
+    /// (at the backend's `default_size`), so a missing size is written in
+    /// at the scaled default. A label styled only with a color still
+    /// follows the setting.
+    Text,
+}
+
 /// One node's rules with the OS text size applied, or `None` when nothing
 /// changes (so the caller keeps its `Rc` and pays no allocation).
 ///
@@ -251,9 +263,10 @@ pub fn effective_font_size(size: f32, scaler: &TextScaler, scaling: &TextScaling
 /// - `line_height` and `letter_spacing` → × `effective / designed`, so
 ///   leading and tracking stay proportional to the glyphs (idea-ui states
 ///   line heights in px; scaling the size alone overlaps lines).
-/// - A node with a line height or spacing but no font size takes the ratio
-///   at `default_size`, the backend's size for unstyled text, which is the
-///   size that node draws at.
+/// - Rules with no font size take `default_size`, the backend's size for
+///   text whose style sets none, which is the size that node draws at: its
+///   line height and spacing scale by the ratio there, and a
+///   [`TextNode::Text`] node gets the scaled default written as its size.
 /// - A size in `%` (relative to the parent) is left alone.
 ///
 /// Token values resolve here (a reactive read, so the caller's effect
@@ -263,8 +276,10 @@ pub fn scale_text_rules(
     scaler: &TextScaler,
     scaling: &TextScaling,
     default_size: f32,
+    node: TextNode,
 ) -> Option<StyleRules> {
-    if rules.font_size.is_none() && rules.line_height.is_none() && rules.letter_spacing.is_none() {
+    let is_text = node == TextNode::Text;
+    if !is_text && rules.font_size.is_none() && rules.line_height.is_none() && rules.letter_spacing.is_none() {
         return None;
     }
     if !scaling.follow || matches!(rules.font_scale, Some(FontScale::Fixed)) {
@@ -288,7 +303,7 @@ pub fn scale_text_rules(
     }
     let ratio = effective / base;
     let mut out = rules.clone();
-    if designed.is_some() {
+    if designed.is_some() || is_text {
         out.font_size = Some(Tokenized::Literal(Length::Px(effective)));
     }
     if let Some(lh) = &rules.line_height {
@@ -298,6 +313,23 @@ pub fn scale_text_rules(
         out.letter_spacing = Some(Tokenized::Literal(ls.resolve() * ratio));
     }
     Some(out)
+}
+
+/// A styled run's size, scaled as its node's: [`effective_font_size`] on
+/// the run's own px size, under the node's `cap`. A run with no size, or a
+/// size in `%`, keeps it (it takes the node's size, which its style
+/// already scaled). `None` when nothing changes.
+pub fn scale_run_size(
+    run_size: Option<&Tokenized<Length>>,
+    scaler: &TextScaler,
+    scaling: &TextScaling,
+    cap: Option<FontScale>,
+) -> Option<Tokenized<Length>> {
+    let Some(Length::Px(px)) = run_size.map(Tokenized::<Length>::resolve) else {
+        return None;
+    };
+    let effective = effective_font_size(px, scaler, scaling, cap);
+    (effective != px).then_some(Tokenized::Literal(Length::Px(effective)))
 }
 
 // ---------------------------------------------------------------------------

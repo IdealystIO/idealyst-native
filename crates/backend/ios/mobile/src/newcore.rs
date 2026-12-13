@@ -1732,6 +1732,12 @@ mod ios_impl {
         fn set_disabled(&mut self, node: &Self::Node, disabled: bool) {
             IosBackend::set_disabled_impl(self, node, disabled)
         }
+
+        /// UIKit's default label size: what an unstyled label draws at, and
+        /// the size the OS text size scales it from.
+        fn unstyled_font_size(&self) -> f32 {
+            crate::text_scale_policy::UNSTYLED_LABEL_SIZE
+        }
     }
 
     impl caps::AssetOps for IosBackend {

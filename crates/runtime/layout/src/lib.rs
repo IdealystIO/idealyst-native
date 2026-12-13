@@ -7494,7 +7494,7 @@ mod tests {
     /// would keep its 1× measurement and clip its bigger glyphs.
     #[test]
     fn regression_text_scale_change_remeasures() {
-        use runtime_shared::text_scale::{scale_text_rules, TextScaler, TextScaling};
+        use runtime_shared::text_scale::{scale_text_rules, TextNode, TextScaler, TextScaling};
         use std::cell::Cell;
         use std::rc::Rc;
         let mut t = LayoutTree::new();
@@ -7516,7 +7516,7 @@ mod tests {
         t.compute(root, 300.0, 200.0);
         assert!((t.frame_of(label).width - 60.0).abs() < 0.5);
 
-        let scaled = scale_text_rules(&designed, &TextScaler::linear(2.0), &TextScaling::follow(), 16.0)
+        let scaled = scale_text_rules(&designed, &TextScaler::linear(2.0), &TextScaling::follow(), 16.0, TextNode::Any)
             .expect("2x scales a 15px label");
         font.set(30.0);
         assert!(t.set_style(label, &scaled), "a scaled font size is a layout change");

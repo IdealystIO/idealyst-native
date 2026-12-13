@@ -42,6 +42,7 @@ pub(crate) mod view_rect;
 pub(crate) mod native_key;
 pub(crate) mod content_sensitivity;
 pub(crate) mod text_focus;
+pub(crate) mod text_size;
 pub(crate) mod focus_within;
 
 use crate::phase_timer;

@@ -25,6 +25,7 @@ pub(crate) mod scroll_port;
 pub(crate) mod sticky;
 pub(crate) mod styled_text;
 pub(crate) mod text_inset;
+pub(crate) mod text_size;
 pub(crate) mod touch;
 pub(crate) mod virtual_grid;
 mod virtualizer;

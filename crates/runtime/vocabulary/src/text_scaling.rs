@@ -30,7 +30,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use runtime_shared::text_scale::{self as shared, FontScale, TextScaler, TextScaling};
+use runtime_shared::text_scale::{self as shared, FontScale, TextNode, TextScaler, TextScaling};
 use runtime_shared::StyleRules;
 use runtime_world::{inject, provide, signal, unscoped, untrack, ReadSignal, Signal};
 
@@ -45,6 +45,19 @@ runtime_tls::thread_local! {
     /// Handler fallback (as `app_input`'s): author code reading these from
     /// an event handler runs outside `World::enter`.
     static LAST_CTX: RefCell<Option<TextScaleCtx>> = const { RefCell::new(None) };
+    /// Set while the text handler attaches a text node's style
+    /// ([`attaching_text`]), so the [`TextHost`] each style path captures
+    /// knows the node draws text even when its rules set no size.
+    static ATTACHING_TEXT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Run `f` (a text node's `attach_style`) with every [`TextHost`] it
+/// captures marked [`TextNode::Text`].
+pub(crate) fn attaching_text<R>(f: impl FnOnce() -> R) -> R {
+    let was = ATTACHING_TEXT.with(|t| t.replace(true));
+    let out = f();
+    ATTACHING_TEXT.with(|t| t.set(was));
+    out
 }
 
 pub(crate) fn ctx() -> TextScaleCtx {
@@ -130,20 +143,52 @@ pub fn scaled_font_size(size: f32, cap: Option<FontScale>) -> f32 {
 }
 
 /// What [`scale_rules`] needs, captured once per attach: the backend's
-/// answers (`StyleOps::scales_text_itself`, `StyleOps::unstyled_font_size`)
-/// and the world's signals, so a style effect re-firing pays no
-/// world-context lookup.
+/// answers (`StyleOps::scales_text_itself`, `StyleOps::unstyled_font_size`),
+/// whether the node draws text, and the world's signals, so a style effect
+/// re-firing pays no world-context lookup.
 #[derive(Clone, Copy)]
 pub(crate) struct TextHost {
     pub scales_itself: bool,
+    /// `StyleOps::token_updates_propagate_via_cascade`: the theme driver
+    /// never fans the cohort out on such a backend, so a cohort entry
+    /// there would never run.
+    cascade: bool,
     pub unstyled_size: f32,
+    pub node: TextNode,
     ctx: TextScaleCtx,
 }
 
 impl TextHost {
+    /// For the node being attached: [`TextNode::Text`] inside
+    /// [`attaching_text`], else [`TextNode::Any`].
     pub(crate) fn of<H: crate::caps::StyleOps>(backend: &RefCell<H>) -> Self {
         let b = backend.borrow();
-        TextHost { scales_itself: b.scales_text_itself(), unstyled_size: b.unstyled_font_size(), ctx: ctx() }
+        let node = if ATTACHING_TEXT.with(|t| t.get()) { TextNode::Text } else { TextNode::Any };
+        TextHost {
+            scales_itself: b.scales_text_itself(),
+            cascade: b.token_updates_propagate_via_cascade(),
+            unstyled_size: b.unstyled_font_size(),
+            node,
+            ctx: ctx(),
+        }
+    }
+
+    /// Whether rules applied through this host can be moved by the
+    /// setting: a text node always can, any other node only when its rules
+    /// carry a text property.
+    pub(crate) fn may_scale(&self, rules: &StyleRules) -> bool {
+        !self.scales_itself && (self.node == TextNode::Text || has_text(rules))
+    }
+
+    /// Whether a static apply of `rules` should join the theme cohort to
+    /// follow a text-size change.
+    pub(crate) fn follows_in_cohort(&self, rules: &StyleRules) -> bool {
+        !self.cascade && self.may_scale(rules)
+    }
+
+    /// The scaler and scaling now, tracked.
+    pub(crate) fn current(&self) -> (TextScaler, TextScaling) {
+        (self.ctx.scale.get(), self.ctx.scaling.get())
     }
 }
 
@@ -153,12 +198,11 @@ impl TextHost {
 /// world's signals TRACKED: a style effect calling it re-runs on a change.
 /// A mount-time apply wraps it in `untrack` and relies on the cohort.
 pub(crate) fn scale_rules(rules: Rc<StyleRules>, host: TextHost) -> Rc<StyleRules> {
-    if host.scales_itself || !has_text(&rules) {
+    if !host.may_scale(&rules) {
         return rules;
     }
-    let scaler = host.ctx.scale.get();
-    let scaling = host.ctx.scaling.get();
-    match shared::scale_text_rules(&rules, &scaler, &scaling, host.unstyled_size) {
+    let (scaler, scaling) = host.current();
+    match shared::scale_text_rules(&rules, &scaler, &scaling, host.unstyled_size, host.node) {
         Some(scaled) => Rc::new(scaled),
         None => rules,
     }
@@ -166,10 +210,90 @@ pub(crate) fn scale_rules(rules: Rc<StyleRules>, host: TextHost) -> Rc<StyleRule
 
 /// [`scale_rules`] without subscribing the running effect.
 pub(crate) fn scale_rules_untracked(rules: Rc<StyleRules>, host: TextHost) -> Rc<StyleRules> {
-    if host.scales_itself || !has_text(&rules) {
+    if !host.may_scale(&rules) {
         return rules;
     }
     untrack(|| scale_rules(rules, host))
+}
+
+/// `runs` with each run's own px size scaled as its node's text, under
+/// the node's `cap` (its style's `font_scale`): the same list when nothing
+/// changes. Untracked; a styled node re-realizes from the theme cohort on
+/// a change, like any static style.
+pub(crate) fn scale_runs(
+    runs: &Rc<Vec<runtime_shared::TextRun>>,
+    host: TextHost,
+    cap: Option<FontScale>,
+) -> Rc<Vec<runtime_shared::TextRun>> {
+    if host.scales_itself {
+        return runs.clone();
+    }
+    let (scaler, scaling) = untrack(|| host.current());
+    let mut out: Option<Vec<runtime_shared::TextRun>> = None;
+    for (i, run) in runs.iter().enumerate() {
+        let Some(style) = &run.style else { continue };
+        if let Some(size) = shared::scale_run_size(style.font_size.as_ref(), &scaler, &scaling, cap) {
+            let list = out.get_or_insert_with(|| runs.as_ref().clone());
+            if let Some(s) = list[i].style.as_mut() {
+                s.font_size = Some(size);
+            }
+        }
+    }
+    out.map_or_else(|| runs.clone(), Rc::new)
+}
+
+/// The size cap a text's style sets, for its runs: read from static rules
+/// or a static sheet (resolved once, untracked). A reactive style's cap
+/// is not known before it first applies, so its runs follow the app's
+/// scaling alone.
+pub(crate) fn style_cap(style: Option<&crate::StyleProp>) -> Option<FontScale> {
+    match style? {
+        crate::StyleProp::Static(rules) => rules.font_scale,
+        crate::StyleProp::Sheet(app) => untrack(|| runtime_shared::resolve_style(app).font_scale),
+        _ => None,
+    }
+}
+
+/// Follow the OS text size on a text node whose element carries no style:
+/// it draws at the backend's unstyled size, which the setting moves like
+/// any other. While the scaled default differs from it, the node gets
+/// rules with that size; when it no longer does, it gets empty rules back,
+/// so it returns to the platform's own default font. Nothing is applied
+/// at the default setting, so an unstyled node is untouched until the user
+/// changes their text size.
+pub(crate) fn follow_unstyled_text<H: crate::style_attach::StyleServices>(backend: &Rc<RefCell<H>>, node: &H::Node) {
+    let host = attaching_text(|| TextHost::of(backend));
+    if !host.follows_in_cohort(&StyleRules::default()) {
+        return;
+    }
+    let applied = Rc::new(std::cell::Cell::new(false));
+    let apply = {
+        let b = backend.clone();
+        let n = node.clone();
+        let applied = applied.clone();
+        move || {
+            let empty = Rc::new(StyleRules::default());
+            let scaled = scale_rules_untracked(empty.clone(), host);
+            if !Rc::ptr_eq(&scaled, &empty) {
+                b.borrow_mut().apply_style(&n, &scaled);
+                applied.set(true);
+            } else if applied.replace(false) {
+                b.borrow_mut().apply_style(&n, &empty);
+            }
+        }
+    };
+    apply();
+    crate::theme::ensure_theme_driver(backend);
+    let ctx = crate::theme::theme_ctx();
+    let id = crate::theme::cohort_register(Rc::new(apply));
+    let b = backend.clone();
+    let n = node.clone();
+    crate::style_attach::on_teardown(move || {
+        ctx.cohort_unregister(id);
+        if applied.get() {
+            b.borrow_mut().on_node_unstyled(&n);
+        }
+    });
 }
 
 /// Whether `rules` carry a property the OS text size moves.

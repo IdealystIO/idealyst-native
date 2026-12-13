@@ -336,9 +336,17 @@ A backend that scales text in its own rendering opts out with
 
 | Platform | Setting followed |
 | --- | --- |
-| iOS, Android, web, Windows, Linux, GPU hosts | not reported yet: text draws at its designed size (#2835 phases 2 and 4) |
+| iOS | Dynamic Type: the content size category, live. Each size follows the `UIFontMetrics` curve of the Apple text style nearest it (11 caption 2 … 17 body … 34 large title), so headings grow less than body text. A held Robot factor takes the nearest category. |
+| Android | Font size (`Configuration.fontScale`), live. API 34+ follows the platform's nonlinear curve (`FontScaleConverterFactory`), older versions scale linearly. |
+| web, Windows, Linux, GPU hosts | not reported yet: text draws at its designed size (#2835 phase 4) |
 | macOS, terminal, SSR, email | none: the platform has no text-size setting for apps |
 | runtime-server (streamed apps) | the sidecar's value, which stays at 1× until app-state facts cross the wire |
+
+What scales: every `text`, styled or not (an unstyled one from the
+backend's own size, 17pt on iOS and 14dp on Android), and each styled
+run's own size, under its text's `font_scale` when the text's style is
+static. A text input or text area scales its styled size; one with no
+style keeps the platform's default font.
 
 Platform-drawn text (system alerts, the keyboard, a date picker's
 wheels, a WebView's page) follows the OS by itself and isn't capped.

@@ -39,6 +39,10 @@ where
     H: TextOps + StyleServices + IntrospectionOps,
 {
     let backend = cx.backend().clone();
+    // Styled runs scale their own sizes under the text's cap
+    // (`crate::text_scaling`), read before the style moves into its attach.
+    let run_cap = crate::text_scaling::style_cap(prim.style.as_ref());
+    let text_host = crate::text_scaling::attaching_text(|| crate::text_scaling::TextHost::of(&backend));
     // Robot label capture, per source arm: a mount-time snapshot for every source, plus a live
     // recompute for reactive content — the cached string would go
     // stale after the binding updates the backend (the registry entry
@@ -224,12 +228,14 @@ where
                     {
                         robot_label = Some(runtime_shared::styled_text::plain_text_of(&runs));
                     }
-                    let node = create_styled(&mut *backend.borrow_mut(), &runs, &prim.a11y, prim.selectable);
+                    let runs = Rc::new(runs);
+                    let scaled = crate::text_scaling::scale_runs(&runs, text_host, run_cap);
+                    let node = create_styled(&mut *backend.borrow_mut(), &scaled, &prim.a11y, prim.selectable);
                     // A static list without links never gets one.
                     if runtime_shared::styled_text::has_links(&runs) {
                         install_link_handler(&mut *backend.borrow_mut(), &node, prim.on_link.clone());
                     }
-                    (node, Rc::new(RefCell::new(Rc::new(runs))))
+                    (node, Rc::new(RefCell::new(runs)))
                 }
                 Value::Dyn(compute) => {
                     let compute: Rc<dyn Fn() -> Vec<TextRun>> = Rc::from(compute);
@@ -249,12 +255,14 @@ where
                     {
                         robot_label = Some(runtime_shared::styled_text::plain_text_of(&initial));
                     }
-                    let node = create_styled(&mut *backend.borrow_mut(), &initial, &prim.a11y, prim.selectable);
+                    let initial = Rc::new(initial);
+                    let scaled = crate::text_scaling::scale_runs(&initial, text_host, run_cap);
+                    let node = create_styled(&mut *backend.borrow_mut(), &scaled, &prim.a11y, prim.selectable);
                     // A live list can gain a link on any change, so it
                     // always gets the handler; the backend wires native
                     // link handling only while the runs carry one.
                     install_link_handler(&mut *backend.borrow_mut(), &node, prim.on_link.clone());
-                    let current = Rc::new(RefCell::new(Rc::new(initial)));
+                    let current = Rc::new(RefCell::new(initial));
                     let b = backend.clone();
                     let n = node.clone();
                     let cur = current.clone();
@@ -267,8 +275,10 @@ where
                         if std::mem::take(&mut first) {
                             return;
                         }
-                        b.borrow_mut().update_styled_text(&n, &runs);
-                        *cur.borrow_mut() = Rc::new(runs);
+                        let runs = Rc::new(runs);
+                        let scaled = crate::text_scaling::scale_runs(&runs, text_host, run_cap);
+                        b.borrow_mut().update_styled_text(&n, &scaled);
+                        *cur.borrow_mut() = runs;
                     });
                     (node, current)
                 }
@@ -283,9 +293,12 @@ where
             let ctx = crate::theme::theme_ctx();
             let b = backend.clone();
             let n = node.clone();
+            // The cohort's driver also follows the OS text size, so the runs
+            // re-scale here; `current` holds them at their designed sizes.
             let cohort_id = crate::theme::cohort_register(Rc::new(move || {
                 let runs = current.borrow().clone();
-                b.borrow_mut().update_styled_text(&n, &runs);
+                let scaled = crate::text_scaling::scale_runs(&runs, text_host, run_cap);
+                b.borrow_mut().update_styled_text(&n, &scaled);
             }));
             on_teardown(move || ctx.cohort_unregister(cohort_id));
             node
@@ -302,9 +315,13 @@ where
         crate::robot::MountActions::default(),
     );
     if let Some(style) = prim.style {
-        attach_style(&backend, &node, style);
+        // A text node: its style follows the OS text size even when it sets
+        // no size (`crate::text_scaling`).
+        crate::text_scaling::attaching_text(|| attach_style(&backend, &node, style));
         #[cfg(feature = "robot")]
         crate::robot::link_interaction(&_robot);
+    } else {
+        crate::text_scaling::follow_unstyled_text(&backend, &node);
     }
     if let Some(fill) = prim.ref_fill {
         let handle = backend.borrow().make_text_handle(&node);

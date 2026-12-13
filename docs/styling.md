@@ -783,9 +783,11 @@ the same ratio. A backend receives its text already at the size to draw
 and needs no scaling code; its layout key holds the font size, so a
 changed size re-measures. A backend that scales text in its own
 rendering (web's CSS `rem`) returns `true` from
-`StyleOps::scales_text_itself` and receives designed sizes; a style with
-a line height but no size scales by the ratio at
-`StyleOps::unstyled_font_size`, the size the backend draws unstyled text.
+`StyleOps::scales_text_itself` and receives designed sizes. A text node whose
+style sets no size draws at `StyleOps::unstyled_font_size` (17 on iOS,
+14 on Android), so it is scaled from there: the scaled size is written
+into its rules, and a text with no style at all gets rules carrying just
+that size while the setting is away from the default.
 
 A change of the platform setting or of the app's scaling re-applies
 every mounted text style against the same resolved rules: static styles

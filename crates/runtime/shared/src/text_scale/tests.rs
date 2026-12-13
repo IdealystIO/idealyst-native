@@ -125,7 +125,7 @@ fn rules_scale_line_height_and_spacing_by_the_size_ratio() {
         letter_spacing: Some(Tokenized::Literal(0.5)),
         ..Default::default()
     };
-    let out = scale_text_rules(&rules, &TextScaler::linear(1.4), &NO_CAP, 17.0).expect("scaled");
+    let out = scale_text_rules(&rules, &TextScaler::linear(1.4), &NO_CAP, 17.0, TextNode::Any).expect("scaled");
     assert_eq!(out.font_size, px(21.0));
     assert_eq!(out.line_height.unwrap().resolve(), 22.0 * 1.4);
     assert_eq!(out.letter_spacing.unwrap().resolve(), 0.5 * 1.4);
@@ -139,7 +139,7 @@ fn rules_ratio_follows_the_clamp_not_the_raw_setting() {
         font_scale: Some(FontScale::Max(1.3)),
         ..Default::default()
     };
-    let out = scale_text_rules(&rules, &TextScaler::linear(2.0), &TextScaling::follow(), 17.0).unwrap();
+    let out = scale_text_rules(&rules, &TextScaler::linear(2.0), &TextScaling::follow(), 17.0, TextNode::Any).unwrap();
     assert_eq!(out.font_size, px(13.0));
     assert!((out.line_height.unwrap().resolve() - 14.0 * 1.3).abs() < 1e-4);
 }
@@ -148,7 +148,7 @@ fn rules_ratio_follows_the_clamp_not_the_raw_setting() {
 fn rules_without_a_size_take_the_ratio_at_the_default_size() {
     let s = android14_like(2.0);
     let rules = StyleRules { line_height: Some(Tokenized::Literal(24.0)), ..Default::default() };
-    let out = scale_text_rules(&rules, &s, &NO_CAP, 17.0).unwrap();
+    let out = scale_text_rules(&rules, &s, &NO_CAP, 17.0, TextNode::Any).unwrap();
     assert!(out.font_size.is_none(), "the backend's default size scales itself");
     let ratio = s.scale(17.0) / 17.0;
     assert!((out.line_height.unwrap().resolve() - 24.0 * ratio).abs() < 1e-4);
@@ -158,20 +158,20 @@ fn rules_without_a_size_take_the_ratio_at_the_default_size() {
 fn rules_that_do_not_change_are_none() {
     let text = StyleRules { font_size: px(15.0), ..Default::default() };
     let s = TextScaler::linear(1.5);
-    assert!(scale_text_rules(&text, &TextScaler::NONE, &TextScaling::follow(), 17.0).is_none());
-    assert!(scale_text_rules(&text, &s, &TextScaling::fixed(), 17.0).is_none());
+    assert!(scale_text_rules(&text, &TextScaler::NONE, &TextScaling::follow(), 17.0, TextNode::Any).is_none());
+    assert!(scale_text_rules(&text, &s, &TextScaling::fixed(), 17.0, TextNode::Any).is_none());
     let fixed = StyleRules { font_scale: Some(FontScale::Fixed), ..text.clone() };
-    assert!(scale_text_rules(&fixed, &s, &TextScaling::follow(), 17.0).is_none());
+    assert!(scale_text_rules(&fixed, &s, &TextScaling::follow(), 17.0, TextNode::Any).is_none());
     let boxy = StyleRules { width: px(100.0), padding_top: px(8.0), ..Default::default() };
-    assert!(scale_text_rules(&boxy, &s, &TextScaling::follow(), 17.0).is_none(), "only text scales");
+    assert!(scale_text_rules(&boxy, &s, &TextScaling::follow(), 17.0, TextNode::Any).is_none(), "only text scales");
     let percent = StyleRules { font_size: Some(Tokenized::Literal(Length::Percent(120.0))), ..Default::default() };
-    assert!(scale_text_rules(&percent, &s, &TextScaling::follow(), 17.0).is_none());
+    assert!(scale_text_rules(&percent, &s, &TextScaling::follow(), 17.0, TextNode::Any).is_none());
 }
 
 #[test]
 fn rules_leave_everything_but_text_alone() {
     let rules = StyleRules { font_size: px(15.0), width: px(100.0), padding_top: px(8.0), ..Default::default() };
-    let out = scale_text_rules(&rules, &TextScaler::linear(2.0), &NO_CAP, 17.0).unwrap();
+    let out = scale_text_rules(&rules, &TextScaler::linear(2.0), &NO_CAP, 17.0, TextNode::Any).unwrap();
     assert_eq!(out.width, px(100.0));
     assert_eq!(out.padding_top, px(8.0));
 }
@@ -222,4 +222,31 @@ fn a_held_factor_follows_the_installed_curve() {
     assert_eq!(text_scale(), android14_like(1.5));
     assert!(text_scale().scale(40.0) < 60.0);
     reset_text_scale_for_tests();
+}
+
+#[test]
+fn a_text_node_without_a_size_gets_the_scaled_default() {
+    let color_only = StyleRules { color: Some(Tokenized::Literal(crate::Color("#f00".into()))), ..Default::default() };
+    let s = TextScaler::linear(1.5);
+    assert!(scale_text_rules(&color_only, &s, &NO_CAP, 17.0, TextNode::Any).is_none(), "a box has no text to scale");
+    let out = scale_text_rules(&color_only, &s, &NO_CAP, 17.0, TextNode::Text).expect("a label draws text");
+    assert_eq!(out.font_size, px(25.5));
+    assert_eq!(out.color, color_only.color);
+    // At the default setting nothing is written: an unstyled label keeps
+    // the platform's own default font.
+    assert!(scale_text_rules(&color_only, &TextScaler::NONE, &NO_CAP, 17.0, TextNode::Text).is_none());
+    let fixed = StyleRules { font_scale: Some(FontScale::Fixed), ..Default::default() };
+    assert!(scale_text_rules(&fixed, &s, &NO_CAP, 17.0, TextNode::Text).is_none());
+}
+
+#[test]
+fn runs_scale_their_own_px_size_under_the_cap() {
+    let s = TextScaler::linear(2.0);
+    assert_eq!(scale_run_size(px(10.0).as_ref(), &s, &NO_CAP, None), px(20.0));
+    assert_eq!(scale_run_size(px(10.0).as_ref(), &s, &NO_CAP, Some(FontScale::Max(1.3))), px(13.0));
+    assert_eq!(scale_run_size(px(10.0).as_ref(), &s, &NO_CAP, Some(FontScale::Fixed)), None);
+    assert_eq!(scale_run_size(None, &s, &NO_CAP, None), None);
+    let pct = Some(Tokenized::Literal(Length::Percent(120.0)));
+    assert_eq!(scale_run_size(pct.as_ref(), &s, &NO_CAP, None), None);
+    assert_eq!(scale_run_size(px(10.0).as_ref(), &TextScaler::NONE, &NO_CAP, None), None);
 }

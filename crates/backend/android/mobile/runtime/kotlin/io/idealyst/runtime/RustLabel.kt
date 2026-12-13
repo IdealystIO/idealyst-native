@@ -534,7 +534,9 @@ class RustLabel(context: Context) : View(context), LinkActivator {
     /**
      * What a label inherits from the theme, read once from a real
      * `TextView` for each theme and font scale. Copying them is what makes
-     * an unstyled label match the `TextView` it replaces.
+     * an unstyled label match the `TextView` it replaces, except its size:
+     * an unstyled label draws at `RustViewFactory.UNSTYLED_TEXT_DP` in dp,
+     * which the framework scales for the OS text size.
      */
     private class Defaults(
         val paint: TextPaint,
@@ -554,7 +556,16 @@ class RustLabel(context: Context) : View(context), LinkActivator {
                 byTheme[key]?.let { if (it.fontScale == scale) return it }
                 val tv = TextView(context)
                 val d = Defaults(
-                    paint = TextPaint().apply { set(tv.paint) },
+                    // The theme's face, at the framework's unstyled size in
+                    // dp (see `RustViewFactory.UNSTYLED_TEXT_DP`).
+                    paint = TextPaint().apply {
+                        set(tv.paint)
+                        textSize = TypedValue.applyDimension(
+                            TypedValue.COMPLEX_UNIT_DIP,
+                            RustViewFactory.UNSTYLED_TEXT_DP,
+                            context.resources.displayMetrics,
+                        )
+                    },
                     color = tv.currentTextColor,
                     breakStrategy = tv.breakStrategy,
                     hyphenationFrequency = tv.hyphenationFrequency,

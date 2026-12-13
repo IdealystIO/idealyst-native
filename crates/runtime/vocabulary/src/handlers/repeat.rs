@@ -453,6 +453,7 @@ fn register_static_cohort_batch<H: StyleServices>(
     theme::ensure_theme_driver(backend);
     let handles_states_natively = backend.borrow().handles_states_natively();
     let ctx = theme::theme_ctx();
+    let text_host = crate::text_scaling::TextHost::of(backend);
 
     // Single Rc-wrapped Vec shared between the cohort reapply closure
     // and the teardown probe (no per-row Rc wrapping; `apply_sheet` takes
@@ -476,6 +477,7 @@ fn register_static_cohort_batch<H: StyleServices>(
                 // A re-apply from the cohort's driver: no effect of its
                 // own (see `apply_sheet`).
                 false,
+                text_host,
             );
         }
     }));

@@ -119,6 +119,12 @@ mod border_dash_policy;
 /// tests run on the host; the JNI calls live in `imp/style.rs`.
 mod text_truncation_policy;
 
+/// Which curve Android's font scale takes (linear, or the API 34+
+/// converter). Un-gated so the tests run on the host; the JNI half lives
+/// in `imp/text_size.rs`.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod text_scale_policy;
+
 /// What a `.safe_area(...)` view still owes after the host root's own
 /// system-bar margins. Un-gated like `sticky_compute` so the regression
 /// tests run on the host; the JNI half lives in `imp/mod.rs`.
@@ -393,9 +399,11 @@ pub fn schedule_layout_pass() {}
 /// Schedules a layout pass against the host root's current dimensions;
 /// the existing retry loop covers the brief window where
 /// `getWidth/getHeight` still report the pre-change values. Re-reads the
-/// color scheme (`Configuration.uiMode`'s night bits) and reports it: the
-/// manifest lists `uiMode` under `configChanges`, so a dark-theme switch
-/// arrives here instead of recreating the Activity. Call from the JNI
+/// color scheme (`Configuration.uiMode`'s night bits) and the font scale
+/// (`Configuration.fontScale`, as a `TextScaler`) and reports them: the
+/// manifest lists `uiMode` and `fontScale` under `configChanges`, so a
+/// dark-theme switch or a text-size change arrives here instead of
+/// recreating the Activity. Call from the JNI
 /// bridge's `notifyConfigChanged` symbol (the generated wrapper crate
 /// routes MainActivity.onConfigurationChanged → here).
 #[cfg(target_os = "android")]
@@ -405,9 +413,12 @@ pub fn notify_config_changed() {
     let backend = imp::ANDROID_BACKEND_SELF.with(|s| s.borrow().clone()).and_then(|w| w.upgrade());
     // The read's borrow ends before the report: a theme that follows the
     // system re-tints from inside it, which reaches the backend again.
-    let scheme = backend.and_then(|b| b.try_borrow().ok().map(|b| b.color_scheme_impl()));
-    if let Some(scheme) = scheme {
+    let read = backend.and_then(|b| b.try_borrow().ok().map(|b| (b.color_scheme_impl(), b.context.clone())));
+    if let Some((scheme, context)) = read {
         newcore::report_color_scheme(scheme);
+        // Every styled text restyles at the new size on the flush the
+        // report schedules (`runtime_vocabulary::text_scaling`).
+        newcore::report_text_scale(&context);
     }
 }
 

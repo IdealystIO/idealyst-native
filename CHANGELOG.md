@@ -97,6 +97,20 @@ releases.
   update from now on, so later fields are additive. `plain` / `styled` are unchanged. The remote
   codec carries the field and a text's `on_link` (`CODEC_VERSION` 24).
 
+- **Text follows the OS text size on iOS and Android** (`runtime-shared` minor,
+  `runtime-vocabulary` minor, `backend-ios-mobile` minor, `backend-android-mobile` minor; #2835,
+  phase 2). Text drew at its designed size whatever the user had set in Dynamic Type or Android's
+  Font size, except Android's unstyled labels, which Android scaled by itself, so one screen scaled
+  half its text. Every `text` now follows the setting, live, with no rebuild: iOS through each
+  size's nearest Apple text style (`UIFontMetrics`), Android through `Configuration.fontScale` and
+  API 34's nonlinear curve. The default caps text at 2× its designed size with no floor; line height
+  and letter spacing scale with it, padding and sizes don't. An unstyled text scales from 17pt
+  (iOS) or 14dp (Android); Android's unstyled default is now dp, not sp, so only the framework
+  scales it. Styled runs scale their own sizes. **To opt out**, call
+  `set_text_scaling(TextScaling::fixed())` in the root component; to tighten the cap,
+  `TextScaling::follow().max(1.5)`, or `font_scale: FontScale::Max(m)` on one text's style. See
+  [docs/accessibility.md](docs/accessibility.md#text-size).
+
 - **iOS scroll views measure their offset from the top of the scroll range**
   (`backend-ios-mobile` minor; #2852). UIKit insets a scroll view that sits under the status bar
   by the safe area, so at its top `contentOffset.y` is minus that inset (-68 under a Dynamic
@@ -2055,9 +2069,9 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   receive text at the size to draw; a backend reports its platform's setting, curve included, with
   `report_text_scale` (`StyleOps::scales_text_itself` opts a backend out,
   `StyleOps::unstyled_font_size` names its default size). The Robot's `set_text_scale {factor}`
-  holds the setting, and `get_app_state` reports it. No backend reports a setting yet, so text
-  still draws at its designed size everywhere; iOS, Android, web, Windows, Linux and the GPU hosts
-  follow in the next phases. See [docs/accessibility.md](docs/accessibility.md#text-size).
+  holds the setting, and `get_app_state` reports it. iOS and Android report their setting (see
+  *Text follows the OS text size on iOS and Android* above); web, Windows, Linux and the GPU hosts
+  don't report one yet. See [docs/accessibility.md](docs/accessibility.md#text-size).
 
 - **An inline field for renaming in place** (`idea-ui` minor; #2879). `FieldAppearance::Inline`, on
   `Field` and `Textarea`: no padding, border or focus ring, Typography's line for the size's font

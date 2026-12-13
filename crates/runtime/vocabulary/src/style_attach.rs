@@ -594,7 +594,7 @@ pub fn attach_style<H: StyleServices>(
             // whose driver follows both (`crate::text_scaling`). Rules
             // without text, and backends that scale text themselves, stay
             // off it, as before.
-            let cohort = if !host.scales_itself && text_scaling::has_text(&rules) {
+            let cohort = if host.follows_in_cohort(&rules) {
                 theme::ensure_theme_driver(backend);
                 let ctx = theme::theme_ctx();
                 let b = backend.clone();
@@ -1194,7 +1194,10 @@ fn attach_sheet_static<H: StyleServices>(
     // run, minus the effect). No container ancestor tracking on the new
     // core yet, so container overlays resolve at width 0 (module docs).
     let style_rec = style_mirror::current();
-    apply_sheet(backend, node, &app, handles_states_natively, &ctx, &style_rec, true);
+    // Captured here, at attach: the cohort's re-applies run later, outside
+    // the attach that knows whether this node draws text.
+    let host = text_scaling::TextHost::of(backend);
+    apply_sheet(backend, node, &app, handles_states_natively, &ctx, &style_rec, true, host);
 
     // Enroll in the per-world cohort: ONE shared driver re-applies on
     // theme change instead of N per-node effects (`theme_cohort`
@@ -1214,6 +1217,7 @@ fn attach_sheet_static<H: StyleServices>(
             &ctx_for_cohort,
             &style_rec,
             false,
+            host,
         );
     }));
 
@@ -1641,6 +1645,7 @@ pub(crate) fn apply_sheet<H: StyleServices>(
     ctx: &theme::ThemeCtx,
     style_rec: &style_mirror::Record,
     follow_viewport: bool,
+    host: text_scaling::TextHost,
 ) {
     // Registration fast path (bulk-create hot spot): only pay the
     // sweep/flush prologue when the sheet is genuinely unregistered —
@@ -1662,7 +1667,6 @@ pub(crate) fn apply_sheet<H: StyleServices>(
         );
     } else {
         let default_font = ctx.default_text_font();
-        let host = text_scaling::TextHost::of(backend);
         // Scaled for the OS text size. Tracked where the caller tracks: the
         // responsive effect below re-runs on a text-size change; the
         // untracked mount and cohort applies rely on the cohort driver.

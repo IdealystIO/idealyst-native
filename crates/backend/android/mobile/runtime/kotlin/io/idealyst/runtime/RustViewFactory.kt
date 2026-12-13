@@ -12,6 +12,17 @@ import android.widget.TextView
  * a mounted list creates a view and a label per cell.
  */
 object RustViewFactory {
+    /**
+     * The size, in dp, of text whose style sets none: a `TextView`'s own
+     * 14sp default, in dp. Not sp: the framework follows the OS text size
+     * itself (`runtime_shared::text_scale`), under the app's clamp, by
+     * restyling such text at the scaled size. A default in sp would be
+     * scaled once more by Android, and an app that turned the setting off
+     * (`TextScaling::fixed()`) would still see it. Mirrors the backend's
+     * `StyleOps::unstyled_font_size`.
+     */
+    const val UNSTYLED_TEXT_DP = 14f
+
     /** A `view`: a `FrameLayout` the layout pass positions by its margins.
      *  Its children draw past its edges unless it states `overflow: hidden`
      *  ([RustViewStyle.unclipped]), as on iOS and web. */
@@ -54,6 +65,7 @@ object RustViewFactory {
         v.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         v.setPadding(0, 0, 0, 0)
         v.setTextIsSelectable(true)
+        v.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, UNSTYLED_TEXT_DP)
         v.text = content
         v.layoutParams = defaultLayoutParams()
         return v
