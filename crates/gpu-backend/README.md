@@ -94,6 +94,10 @@ Checked on an iPhone 17 Simulator and a Pixel 7 API 34 emulator:
   `Host::set_system_keyboard_height`, so `keyboard_avoiding_view` lifts
   the focused field clear. A hardware, hidden or floating keyboard covers
   nothing.
+- selecting by touch: a long press on a field selects the word with
+  handles and the platform's edit menu; Cut and Paste reach the OS
+  clipboard (Android). Selecting read-only text by touch is covered by
+  headless tests only.
 
 On Android 11+ the window is laid out edge to edge; only then do the
 bar and IME insets reach the view.
