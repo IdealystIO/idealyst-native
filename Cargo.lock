@@ -3586,6 +3586,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "design-codegen"
+version = "0.1.0"
+dependencies = [
+ "design-model",
+]
+
+[[package]]
 name = "design-host"
 version = "0.1.0"
 dependencies = [
@@ -3605,6 +3612,14 @@ name = "design-model"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "design-rules"
+version = "0.1.0"
+dependencies = [
+ "design-model",
  "serde_json",
 ]
 
