@@ -852,6 +852,10 @@ pub struct LinuxBackend {
     /// Only `PortalTarget::Anchor` portals get an entry; viewport-placed
     /// ones are fully positioned by their container's flex.
     portal_anchors: HashMap<u64, portal::AnchorSpec>,
+    /// Nodes whose `transform_transition` is tweening, stepped by
+    /// [`Self::pump`] each frame ([`Self::step_transform_tweens`]). A
+    /// `RefCell`: `pump` runs on `&self`.
+    transform_tweens: std::cell::RefCell<HashSet<u64>>,
     /// Per-node hover/press/focus controllers installed by
     /// `attach_states`, kept so `on_node_unstyled` can detach them when
     /// the node's style scope dies. See `states.rs` for why leaking them
@@ -917,6 +921,7 @@ impl LinuxBackend {
             portal_placements: HashMap::new(),
             state_controllers: HashMap::new(),
             portal_anchors: HashMap::new(),
+            transform_tweens: std::cell::RefCell::new(HashSet::new()),
             portal_anchor_child: HashMap::new(),
             app_keys: None,
             app_pointer: None,
@@ -1000,8 +1005,8 @@ impl LinuxBackend {
         self.self_ref.clone()
     }
 
-    /// Drive one animation frame: re-allocate + repaint the root. The
-    /// host calls this ~60 Hz. Per-frame `set_animated_*` writes update
+    /// Drive one animation frame: re-allocate + repaint the root, and step
+    /// any `transform_transition` tweens. The host calls this ~60 Hz. Per-frame `set_animated_*` writes update
     /// node state (transform slots, opacity, paint colors) but GTK's
     /// frame clock goes idle on Wayland and `queue_draw` alone doesn't
     /// reliably wake it; explicitly queueing an allocate (re-applies the
@@ -1025,6 +1030,22 @@ impl LinuxBackend {
         for id in self.portal_anchors.keys() {
             if let Some(st) = self.nodes.get(id) {
                 st.widget.queue_allocate();
+            }
+        }
+        self.step_transform_tweens();
+    }
+
+    /// One frame of the running `transform_transition` tweens: each node
+    /// is rebuilt with its tween's current transform, and one that has
+    /// finished is rebuilt at rest and dropped from the set.
+    pub fn step_transform_tweens(&self) {
+        let now = runtime_shared::time::now_micros();
+        let ids: Vec<u64> = self.transform_tweens.borrow().iter().copied().collect();
+        for id in ids {
+            let running = self.nodes.get(&id).is_some_and(|st| st.transform.transition.running(now));
+            self.rebuild_transform(id, false);
+            if !running {
+                self.transform_tweens.borrow_mut().remove(&id);
             }
         }
     }
@@ -2407,7 +2428,8 @@ impl LinuxBackend {
             return;
         };
         let (x, y, w, h) = st.frame;
-        let xf = transform::build_child_transform(&st.transform, (x, y), (w, h));
+        let shown = st.transform.at(runtime_shared::time::now_micros());
+        let xf = transform::build_child_transform(&shown, (x, y), (w, h));
         let widget = st.widget.clone();
         // The root's parent is the window (no transform slot — it fills
         // the window); every other node's parent is an IdealystView, or
@@ -2920,6 +2942,12 @@ impl LinuxBackend {
                 .as_ref()
                 .map(|v| transform::fold_static(v))
                 .unwrap_or_default();
+            // A changed transform tweens over `transform_transition` from
+            // where it stands, or jumps without one; `pump` steps it.
+            let now = runtime_shared::time::now_micros();
+            if st.transform.transition.restyle(st.transform.statik, style.transform_transition.as_ref(), now) {
+                self.transform_tweens.borrow_mut().insert(id);
+            }
         }
         self.rebuild_transform(id, false);
 

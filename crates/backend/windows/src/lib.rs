@@ -745,8 +745,14 @@ pub(crate) struct NodeMeta {
     pub style_opacity: f32,
     /// `AnimProp::Opacity` override; wins over `style_opacity`.
     pub anim_opacity: Option<f32>,
-    /// Author `transform:` chain from the style, resolved at paint.
+    /// The `transform:` chain paint draws, resolved at paint: the
+    /// style's own list, or while a `transform_transition` runs, the
+    /// tween's current transform as a list (`FoldedTransform::to_ops`).
     pub author_transform: Vec<Transform>,
+    /// The style's own `transform:` list, put back when a tween ends.
+    pub author_rest: Vec<Transform>,
+    /// The style transform's tween state (`transform_transition`).
+    pub transform_tween: runtime_shared::transform_transition::TransformTransition,
     /// Animated transform slots.
     pub anim: AnimTransform,
     /// Sibling stacking value: written from `StyleRules::stacking_z()` on
@@ -805,6 +811,8 @@ impl NodeMeta {
             style_opacity: 1.0,
             anim_opacity: None,
             author_transform: Vec::new(),
+            author_rest: Vec::new(),
+            transform_tween: Default::default(),
             anim: AnimTransform::default(),
             z: 0.0,
             overflow_hidden: false,
@@ -888,6 +896,12 @@ pub struct WindowsBackend {
     /// back into the shared `Rc<RefCell<Self>>`. Installed by the host
     /// via [`Self::set_self_ref`] right after construction.
     self_ref: Weak<RefCell<WindowsBackend>>,
+    /// Nodes whose `transform_transition` is tweening, stepped each
+    /// animation frame by [`Self::step_transform_tweens`].
+    transform_tweens: HashSet<u64>,
+    /// The next frame's tween step, while any tween runs (dropping it
+    /// cancels).
+    transform_tween_frame: Option<runtime_shared::scheduling::ScheduledTask>,
     next_id: u64,
     pub(crate) nodes: HashMap<u64, NodeMeta>,
     /// Parallel Taffy layout tree — same model as every other backend.
@@ -1116,6 +1130,8 @@ impl WindowsBackend {
         Self {
             host_hwnd,
             self_ref: Weak::new(),
+            transform_tweens: HashSet::new(),
+            transform_tween_frame: None,
             next_id: 1,
             nodes: HashMap::new(),
             layout: LayoutTree::new(),
@@ -1333,6 +1349,48 @@ impl WindowsBackend {
         let node = self.add_node(NodeKind::Code(visual));
         self.set_intrinsic(&node, w, h);
         node
+    }
+
+    /// Keep stepping `transform_transition` tweens each animation frame
+    /// while any runs. Called after a restyle started one.
+    fn drive_transform_tweens(&mut self) {
+        if self.transform_tweens.is_empty() || self.transform_tween_frame.is_some() {
+            return;
+        }
+        let me = self.self_ref.clone();
+        self.transform_tween_frame =
+            Some(runtime_shared::scheduling::after_animation_frame(move || Self::step_transform_tweens(&me)));
+    }
+
+    /// One frame of the running tweens: each node draws its tween's
+    /// current transform, a finished one goes back to its style's own
+    /// list, and the scene repaints. Schedules the next frame while any
+    /// runs.
+    fn step_transform_tweens(me: &Weak<RefCell<Self>>) {
+        let Some(rc) = me.upgrade() else { return };
+        let Ok(mut b) = rc.try_borrow_mut() else {
+            // Mid-dispatch: try again next frame.
+            let me = me.clone();
+            runtime_shared::scheduling::after_animation_frame(move || Self::step_transform_tweens(&me)).detach();
+            return;
+        };
+        b.transform_tween_frame = None;
+        let now = runtime_shared::time::now_micros();
+        let ids: Vec<u64> = b.transform_tweens.iter().copied().collect();
+        for id in ids {
+            let Some(meta) = b.nodes.get_mut(&id) else {
+                b.transform_tweens.remove(&id);
+                continue;
+            };
+            if meta.transform_tween.running(now) {
+                meta.author_transform = meta.transform_tween.shown(now).to_ops();
+            } else {
+                meta.author_transform = meta.author_rest.clone();
+                b.transform_tweens.remove(&id);
+            }
+        }
+        b.invalidate();
+        b.drive_transform_tweens();
     }
 
     /// Request a repaint of the scene. Cheap — Windows coalesces
@@ -3932,7 +3990,17 @@ impl WindowsBackend {
                 .as_ref()
                 .map(|t| t.resolve())
                 .unwrap_or(1.0);
-            meta.author_transform = style.transform.clone().unwrap_or_default();
+            // A changed transform tweens over `transform_transition` from
+            // where it stands, or jumps without one.
+            let rest = style.transform.clone().unwrap_or_default();
+            let now = runtime_shared::time::now_micros();
+            let folded = runtime_shared::transform_transition::FoldedTransform::of(Some(&rest));
+            let tweening = meta.transform_tween.restyle(folded, style.transform_transition.as_ref(), now);
+            meta.author_transform = if tweening { meta.transform_tween.shown(now).to_ops() } else { rest.clone() };
+            meta.author_rest = rest;
+            if tweening {
+                self.transform_tweens.insert(node.id);
+            }
             meta.overflow_hidden = matches!(style.overflow, Some(Overflow::Hidden));
             meta.pointer_events = style.pointer_events;
             meta.cursor = style.cursor;
@@ -4029,6 +4097,7 @@ impl WindowsBackend {
         if remeasure {
             self.set_text_measure(node.id);
         }
+        self.drive_transform_tweens();
         self.invalidate();
     }
 

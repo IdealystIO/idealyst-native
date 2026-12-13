@@ -860,7 +860,7 @@ pub struct NodeData {
     /// toward the current one (`render`), by the node's
     /// `AnimProperty::Transform` progress. `None` when the transform
     /// last changed without a transition.
-    pub(crate) transform_from: Option<crate::style_convert::StaticTransform>,
+    pub(crate) transform_from: Option<runtime_shared::transform_transition::FoldedTransform>,
 }
 
 impl NodeData {
@@ -870,8 +870,8 @@ impl NodeData {
         &self,
         animator: &crate::animation::Animator,
         now: crate::time::Instant,
-    ) -> crate::style_convert::StaticTransform {
-        let to = crate::style_convert::StaticTransform::of(&self.render);
+    ) -> runtime_shared::transform_transition::FoldedTransform {
+        let to = crate::style_convert::folded_transform(&self.render);
         match self.transform_from {
             Some(from) => {
                 let key = crate::animation::TweenKey::new(self.layout, crate::animation::AnimProperty::Transform);

@@ -100,7 +100,7 @@ pub enum AnimProperty {
     // --- Scalar (f32), continued ---
     /// Progress (`0.0` → `1.0`) from a node's previous static transform
     /// to its current one (`transform_transition`): the renderer blends
-    /// the two by it (`StaticTransform::lerp`), so translate, scale and
+    /// the two by it (`FoldedTransform::lerp`, `runtime_shared::transform_transition`), so translate, scale and
     /// rotation tween together, percents included.
     Transform,
 }

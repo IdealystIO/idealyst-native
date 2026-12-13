@@ -33,10 +33,8 @@
 //! A change tweens over `transition_ms` (150 by default, ease-out; `0`
 //! jumps), and jumps while `reduce_motion()` is on. A transform never moves
 //! layout: a turned chevron keeps its box. It lowers to the root slot's
-//! `transform` and `transform_transition`, so it draws on every backend;
-//! the tween runs where the backend animates `transform_transition` (web,
-//! iOS, Android, macOS and the GPU engine), and the others jump to the new
-//! value.
+//! `transform` and `transform_transition`, so it draws and tweens on every
+//! backend.
 
 use runtime_core::{
     component, component_styles, icon, Color, Easing, Element, IconData, IdealystSchema, IntoElement, Length,

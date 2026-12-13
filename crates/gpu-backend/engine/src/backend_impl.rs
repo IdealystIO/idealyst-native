@@ -2270,8 +2270,8 @@ impl WgpuBackend {
             // A changed transform tweens over `transform_transition` from
             // where it stands on screen, or jumps without one. An
             // unchanged one leaves a tween in flight to finish.
-            let target = crate::style_convert::StaticTransform::of(&new_render);
-            if target != crate::style_convert::StaticTransform::of(&old_render) {
+            let target = crate::style_convert::folded_transform(&new_render);
+            if target != crate::style_convert::folded_transform(&old_render) {
                 let from = style.transform_transition.as_ref().map(|t| {
                     self.animator.restart(TweenKey::new(layout, AnimProperty::Transform), t.duration_ms, t.easing, now);
                     shown_transform

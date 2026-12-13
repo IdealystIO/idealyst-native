@@ -24,6 +24,11 @@
 //! animation and vice-versa — the same separation the macOS backend
 //! keeps in its `AnimatedState`.
 //!
+//! The static transform tweens over `transform_transition`
+//! ([`NodeTransform::transition`], `runtime_shared::transform_transition`):
+//! while a tween runs, [`crate::LinuxBackend::pump`] rebuilds the node
+//! each frame with the tween's current transform.
+//!
 //! **Pivot**: scale + rotate always pivot around the node's geometric
 //! center (transform-origin is center-only, matching the macOS
 //! backend, which likewise doesn't honor `transform_origin`). GSK
@@ -32,35 +37,8 @@
 
 use gtk4::graphene;
 use gtk4::gsk;
-use runtime_shared::{Length, Transform};
-
-/// Folded author transform, resolved from a `Vec<Transform>`.
-///
-/// Translations keep their [`Length`] so a percent translate (the sun
-/// glare wrapper's `translate(50%, -50%)`) can be resolved against the
-/// node's *own* box size at build time — the box size isn't known when
-/// `apply_style` runs (before layout), so we defer the percent→px
-/// resolution to [`build_child_transform`].
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct StaticTransform {
-    pub translate_x: Length,
-    pub translate_y: Length,
-    pub scale_x: f32,
-    pub scale_y: f32,
-    pub rotate_deg: f32,
-}
-
-impl Default for StaticTransform {
-    fn default() -> Self {
-        Self {
-            translate_x: Length::Px(0.0),
-            translate_y: Length::Px(0.0),
-            scale_x: 1.0,
-            scale_y: 1.0,
-            rotate_deg: 0.0,
-        }
-    }
-}
+use runtime_shared::transform_transition::{FoldedTransform, TransformTransition};
+use runtime_shared::Transform;
 
 /// Per-frame animated transform, written by `set_animated_f32`.
 /// Translations are always device pixels here (the animation system
@@ -92,7 +70,13 @@ impl Default for AnimatedTransform {
 /// combined only at build time.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NodeTransform {
-    pub statik: StaticTransform,
+    /// The style's `transform: [...]`, folded. Percent translates are
+    /// kept as percents, resolved against the node's own box at build
+    /// time (the box isn't known when `apply_style` runs).
+    pub statik: FoldedTransform,
+    /// The tween from the previous static transform toward `statik`,
+    /// while a `transform_transition` runs.
+    pub transition: TransformTransition,
     pub animated: AnimatedTransform,
     /// `position: sticky` pin offset `(dx, dy)` in px (see
     /// [`crate::sticky`]). Kept apart from `statik`/`animated` because
@@ -102,65 +86,19 @@ pub struct NodeTransform {
     pub sticky: (f32, f32),
 }
 
-/// Fold a `transform: [...]` list into a single [`StaticTransform`].
-///
-/// Multiple entries of the same kind compose the CSS way: translates
-/// add, scales multiply, rotations add. `Skew*` is dropped (not
-/// representable in a `GskTransform` scale/rotate/translate chain — the
-/// macOS backend drops it too). Percent translates are preserved as
-/// [`Length::Percent`] for later resolution.
-pub fn fold_static(transforms: &[Transform]) -> StaticTransform {
-    let mut out = StaticTransform::default();
-    let mut tx_px = 0.0f32;
-    let mut ty_px = 0.0f32;
-    let mut tx_pct = 0.0f32;
-    let mut ty_pct = 0.0f32;
-    for t in transforms {
-        match *t {
-            Transform::TranslateX(Length::Px(v)) => tx_px += v,
-            Transform::TranslateX(Length::Percent(v)) => tx_pct += v,
-            Transform::TranslateX(Length::Auto | Length::Full | Length::FitContent) => {}
-            Transform::TranslateY(Length::Px(v)) => ty_px += v,
-            Transform::TranslateY(Length::Percent(v)) => ty_pct += v,
-            Transform::TranslateY(Length::Auto | Length::Full | Length::FitContent) => {}
-            Transform::Scale(s) => {
-                out.scale_x *= s;
-                out.scale_y *= s;
-            }
-            Transform::ScaleXY { x, y } => {
-                out.scale_x *= x;
-                out.scale_y *= y;
-            }
-            Transform::Rotate(deg) => out.rotate_deg += deg,
-            Transform::SkewX(_) | Transform::SkewY(_) => {}
-        }
-    }
-    // A node can't mix px and percent on the same axis in practice
-    // (welcome never does), but if it did we can only carry one
-    // Length; prefer percent when present (the meaningful case here is
-    // the sun-glare wrapper's pure `translate(50%, -50%)`), else px.
-    out.translate_x = if tx_pct != 0.0 {
-        Length::Percent(tx_pct)
-    } else {
-        Length::Px(tx_px)
-    };
-    out.translate_y = if ty_pct != 0.0 {
-        Length::Percent(ty_pct)
-    } else {
-        Length::Px(ty_px)
-    };
-    out
+/// Fold a `transform: [...]` list the CSS way: translates add per axis
+/// (px and percent apart), scales multiply, rotations add. `Skew*` is
+/// dropped (not representable in a `GskTransform` scale/rotate/translate
+/// chain; the macOS backend drops it too).
+pub fn fold_static(transforms: &[Transform]) -> FoldedTransform {
+    FoldedTransform::of(Some(transforms))
 }
 
-/// Resolve a [`Length`] translate against a basis (the node's own
-/// width for X, height for Y). `Auto` and percent-of-unknown collapse
-/// to 0.
-pub fn resolve_translate(len: Length, basis: f32) -> f32 {
-    match len {
-        Length::Px(v) => v,
-        Length::Percent(p) => basis * p / 100.0,
-        // `Full` is a corner-radius shape, not a translate distance.
-        Length::Auto | Length::Full | Length::FitContent => 0.0,
+impl NodeTransform {
+    /// This transform as drawn at `now_us`: the static part partway
+    /// through its `transform_transition` while one runs.
+    pub fn at(&self, now_us: u64) -> NodeTransform {
+        NodeTransform { statik: self.transition.shown(now_us), ..*self }
     }
 }
 
@@ -168,8 +106,8 @@ pub fn resolve_translate(len: Length, basis: f32) -> f32 {
 /// static percent resolved against `size`. Broken out for unit testing
 /// without a GTK context.
 pub fn effective_translate(nt: &NodeTransform, size: (f32, f32)) -> (f32, f32) {
-    let sx = resolve_translate(nt.statik.translate_x, size.0);
-    let sy = resolve_translate(nt.statik.translate_y, size.1);
+    let sx = nt.statik.translate.x.map_or(0.0, |a| a.resolve(size.0));
+    let sy = nt.statik.translate.y.map_or(0.0, |a| a.resolve(size.1));
     (sx + nt.animated.translate_x, sy + nt.animated.translate_y)
 }
 
@@ -178,8 +116,8 @@ pub fn effective_translate(nt: &NodeTransform, size: (f32, f32)) -> (f32, f32) {
 /// multiplicatively per the trait contract.
 pub fn effective_scale(nt: &NodeTransform) -> (f32, f32) {
     (
-        nt.statik.scale_x * nt.animated.scale * nt.animated.scale_x,
-        nt.statik.scale_y * nt.animated.scale * nt.animated.scale_y,
+        nt.statik.scale[0] * nt.animated.scale * nt.animated.scale_x,
+        nt.statik.scale[1] * nt.animated.scale * nt.animated.scale_y,
     )
 }
 
@@ -196,7 +134,7 @@ pub fn build_child_transform(
 ) -> gsk::Transform {
     let (tx, ty) = effective_translate(nt, size);
     let (sx, sy) = effective_scale(nt);
-    let rot = nt.statik.rotate_deg + nt.animated.rotate_deg;
+    let rot = nt.statik.rotate + nt.animated.rotate_deg;
     let (cx, cy) = (size.0 / 2.0, size.1 / 2.0);
 
     // Outermost: place the box at layout position + author/animated
@@ -224,6 +162,7 @@ pub fn build_child_transform(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use runtime_shared::{AxisTranslate, Easing, Length, StaticTranslate, Transition};
 
     #[test]
     fn translates_add_scales_multiply_rotations_add() {
@@ -235,16 +174,16 @@ mod tests {
             Transform::Rotate(30.0),
             Transform::Rotate(15.0),
         ]);
-        assert_eq!(folded.translate_x, Length::Px(15.0));
-        assert!((folded.scale_x - 3.0).abs() < 1e-4); // 2.0 * 1.5
-        assert!((folded.scale_y - 2.0).abs() < 1e-4);
-        assert!((folded.rotate_deg - 45.0).abs() < 1e-4);
+        assert_eq!(folded.translate.x, Some(AxisTranslate { px: 15.0, percent: 0.0 }));
+        assert!((folded.scale[0] - 3.0).abs() < 1e-4); // 2.0 * 1.5
+        assert!((folded.scale[1] - 2.0).abs() < 1e-4);
+        assert!((folded.rotate - 45.0).abs() < 1e-4);
     }
 
     #[test]
     fn skew_is_dropped() {
         let folded = fold_static(&[Transform::SkewX(20.0), Transform::Scale(2.0)]);
-        assert!((folded.scale_x - 2.0).abs() < 1e-4);
+        assert!((folded.scale[0] - 2.0).abs() < 1e-4);
     }
 
     #[test]
@@ -255,12 +194,8 @@ mod tests {
             Transform::TranslateX(Length::Percent(50.0)),
             Transform::TranslateY(Length::Percent(-50.0)),
         ]);
-        assert_eq!(folded.translate_x, Length::Percent(50.0));
-        let nt = NodeTransform {
-            statik: folded,
-            animated: AnimatedTransform::default(),
-            ..Default::default()
-        };
+        assert_eq!(folded.translate.x, Some(AxisTranslate { px: 0.0, percent: 50.0 }));
+        let nt = NodeTransform { statik: folded, ..Default::default() };
         // On a 200×200 box: +50% X = +100px, −50% Y = −100px.
         let (tx, ty) = effective_translate(&nt, (200.0, 200.0));
         assert!((tx - 100.0).abs() < 1e-4);
@@ -268,17 +203,18 @@ mod tests {
     }
 
     #[test]
+    fn mixed_px_and_percent_on_one_axis_both_count() {
+        let folded = fold_static(&[Transform::TranslateX(Length::Percent(100.0)), Transform::TranslateX(Length::Px(-24.0))]);
+        let nt = NodeTransform { statik: folded, ..Default::default() };
+        let (tx, _) = effective_translate(&nt, (200.0, 10.0));
+        assert!((tx - 176.0).abs() < 1e-4, "the box's width less 24: {tx}");
+    }
+
+    #[test]
     fn animated_scale_composes_with_static() {
         let nt = NodeTransform {
-            statik: StaticTransform {
-                scale_x: 2.0,
-                scale_y: 2.0,
-                ..Default::default()
-            },
-            animated: AnimatedTransform {
-                scale: 1.5,
-                ..Default::default()
-            },
+            statik: FoldedTransform { scale: [2.0, 2.0], ..FoldedTransform::IDENTITY },
+            animated: AnimatedTransform { scale: 1.5, ..Default::default() },
             ..Default::default()
         };
         let (sx, sy) = effective_scale(&nt);
@@ -289,17 +225,28 @@ mod tests {
     #[test]
     fn animated_translate_adds_to_resolved_static() {
         let nt = NodeTransform {
-            statik: StaticTransform {
-                translate_x: Length::Percent(50.0),
-                ..Default::default()
+            statik: FoldedTransform {
+                translate: StaticTranslate { x: Some(AxisTranslate { px: 0.0, percent: 50.0 }), y: None },
+                ..FoldedTransform::IDENTITY
             },
-            animated: AnimatedTransform {
-                translate_x: 12.0,
-                ..Default::default()
-            },
+            animated: AnimatedTransform { translate_x: 12.0, ..Default::default() },
             ..Default::default()
         };
         let (tx, _) = effective_translate(&nt, (100.0, 100.0));
         assert!((tx - 62.0).abs() < 1e-4); // 50% of 100 + 12
+    }
+
+    /// #3027: GTK drew a changed transform at once: it never read
+    /// `transform_transition`. A node built partway through the tween
+    /// draws the transform between.
+    #[test]
+    fn regression_gtk_transform_transition_jumped() {
+        let mut nt = NodeTransform::default();
+        nt.transition.restyle(fold_static(&[Transform::Rotate(0.0)]), None, 0);
+        let to = fold_static(&[Transform::Rotate(90.0)]);
+        nt.transition.restyle(to, Some(&Transition::new(100, Easing::Linear)), 0);
+        nt.statik = to;
+        assert_eq!(nt.at(50_000).statik.rotate, 45.0, "halfway, half turned");
+        assert_eq!(nt.at(200_000).statik.rotate, 90.0, "then at rest");
     }
 }

@@ -118,6 +118,7 @@ pub mod time;
 pub mod sources;
 #[doc(hidden)]
 pub mod sticky;
+pub mod transform_transition;
 pub mod border_dash;
 pub mod style;
 pub mod style_properties;
