@@ -1,5 +1,6 @@
 //! The app's icon where the system shows it, changed while the app runs: a
-//! **badge** on it, and a **replacement image**.
+//! **badge** on it, a **progress bar** across it, a **replacement image**,
+//! and a request for the reader's **attention**.
 //!
 //! ```ignore
 //! // From anywhere on the UI thread.
@@ -12,13 +13,14 @@
 //! app_icon::set_icon(Some(app_icon::Icon::from_rgba(64, 64, pixels)));
 //! ```
 //!
-//! | | Badge | Dot badge | Icon |
-//! |---|---|---|---|
-//! | macOS (AppKit and the GPU host) | dock badge | an empty dock badge | dock icon |
-//! | Windows | taskbar overlay the crate draws ([`set_badge_image`] replaces it) | overlay | window and taskbar icon |
-//! | iOS | home-screen count | — | — |
-//! | web | `navigator.setAppBadge` (installed web apps) | ✅ | favicon |
-//! | Android, Linux, others | — | — | — |
+//! | | Badge | Dot badge | Icon | Progress | Attention |
+//! |---|---|---|---|---|
+//! | macOS (AppKit and the GPU host) | dock badge | an empty dock badge | dock icon | a bar on the dock icon | dock bounce |
+//! | Windows | taskbar overlay the crate draws ([`set_badge_image`] replaces it) | overlay | window and taskbar icon | taskbar progress | taskbar flash |
+//! | Linux | launcher count (`LauncherEntry`: KDE, Plank, Dash to Dock) | — | — | launcher progress (same docks) | — |
+//! | iOS | home-screen count | — | — | — | — |
+//! | web | `navigator.setAppBadge` (installed web apps) | ✅ | favicon | — | — |
+//! | Android, others | — | — | — | — | — |
 //!
 //! Every call does nothing where the table has a dash, and [`is_supported`]
 //! says so, so an app never needs to know which platform it is on.
@@ -26,6 +28,11 @@
 //! - **A count of zero is no badge**, the same as `None`, on every platform.
 //! - **Badges stack.** The last mounted [`use_badge`] shows; when it
 //!   unmounts, the one before it does, and with none the [`set_badge`] value.
+//!   Progress stacks the same way.
+//! - **Attention** does nothing while the app is the one in front.
+//! - **Linux** shows the count and progress only on a dock that reads
+//!   `com.canonical.Unity.LauncherEntry`; stock GNOME shows neither, and no
+//!   dock can be detected, so [`is_supported`] cannot tell.
 //! - **iOS** shows a count only once the app has badge permission, which the
 //!   `notifications` SDK asks for.
 //! - **The icon** is not kept after the app quits; the next launch shows the
@@ -44,11 +51,14 @@ pub use labels::{app_icon_labels, install_app_icon_labels, AppIconLabels};
 
 use std::cell::RefCell;
 
-use policy::Policy;
+use policy::{Policy, Progress};
 use runtime_core::{effect, Reactive};
 
 // Tests record what the platform would be told, so they never touch a real
 // dock or taskbar.
+#[cfg(all(not(test), target_os = "linux"))]
+#[path = "linux.rs"]
+mod backend;
 #[cfg(test)]
 #[path = "recording.rs"]
 mod backend;
@@ -66,7 +76,13 @@ mod backend;
 mod backend;
 #[cfg(all(
     not(test),
-    not(any(target_os = "macos", target_os = "windows", target_os = "ios", target_arch = "wasm32"))
+    not(any(
+        target_os = "macos",
+        target_os = "windows",
+        target_os = "linux",
+        target_os = "ios",
+        target_arch = "wasm32"
+    ))
 ))]
 #[path = "unsupported.rs"]
 mod backend;
@@ -131,6 +147,7 @@ impl std::fmt::Debug for Icon {
 
 /// A capability [`is_supported`] answers for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Capability {
     /// [`Badge::Count`].
     Badge,
@@ -141,6 +158,19 @@ pub enum Capability {
     /// [`set_badge_image`]: the platform shows a badge as an image the app
     /// may replace (Windows).
     BadgeImage,
+    /// [`set_progress`] / [`use_progress`].
+    Progress,
+    /// [`request_attention`].
+    Attention,
+}
+
+/// How long [`request_attention`] asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Attention {
+    /// Once: the dock icon bounces once, the taskbar button flashes once.
+    Once,
+    /// Until the reader brings the app to the front.
+    UntilFocused,
 }
 
 /// Whether this run can show `capability`. `false` means the calls for it do
@@ -156,6 +186,7 @@ pub fn is_supported(capability: Capability) -> bool {
 
 runtime_tls::thread_local! {
     static POLICY: RefCell<Policy> = RefCell::new(Policy::default());
+    static PROGRESS: RefCell<Progress> = RefCell::new(Progress::default());
 }
 
 /// Run `f` on this thread's policy, then tell the platform what changed.
@@ -208,6 +239,64 @@ impl Drop for BadgeHold {
     }
 }
 
+/// Run `f` on this thread's progress, then tell the platform what changed.
+fn update_progress<R>(f: impl FnOnce(&mut Progress) -> R) -> R {
+    let (out, call) = PROGRESS.with(|p| {
+        let mut p = p.borrow_mut();
+        let out = f(&mut p);
+        (out, p.take_call())
+    });
+    if let Some(fraction) = call {
+        if !renders_on_a_server() {
+            backend::set_progress(fraction);
+        }
+    }
+    out
+}
+
+/// Show a progress bar on the app's icon at `fraction` (`0.0..=1.0`, clamped),
+/// or hide it with `None`. A mounted [`use_progress`] shows over it until it
+/// unmounts.
+pub fn set_progress(fraction: Option<f32>) {
+    update_progress(|p| p.set(fraction));
+}
+
+/// Show `fraction` on the app's icon while the calling component's scope is
+/// alive: an `Option<f32>`, a signal, a memo or an `rx!`.
+///
+/// Call it in a component body, like an effect.
+pub fn use_progress(fraction: impl Into<Reactive<Option<f32>>>) {
+    let fraction = fraction.into();
+    let hold: RefCell<Option<ProgressHold>> = RefCell::new(None);
+    effect!({
+        let fraction = fraction.get();
+        let mut hold = hold.borrow_mut();
+        match hold.as_ref() {
+            Some(h) => update_progress(|p| p.update(h.0, fraction)),
+            None => *hold = Some(ProgressHold(update_progress(|p| p.hold(fraction)))),
+        }
+    });
+}
+
+/// A [`use_progress`] hold; dropping it releases it.
+struct ProgressHold(u64);
+
+impl Drop for ProgressHold {
+    fn drop(&mut self) {
+        let id = self.0;
+        update_progress(|p| p.release(id));
+    }
+}
+
+/// Ask for the reader's attention: the dock icon bounces, the taskbar button
+/// flashes. Nothing happens while the app is the one in front.
+pub fn request_attention(kind: Attention) {
+    if renders_on_a_server() || backend::is_focused() {
+        return;
+    }
+    backend::request_attention(kind);
+}
+
 /// Draw every badge with `image` in place of the crate's own, or go back to
 /// the crate's with `None`. For a platform that shows a badge as an image
 /// laid over the icon (Windows, where it shows at the small-icon size, 16 px
@@ -244,6 +333,7 @@ mod tests {
     fn reset() {
         runtime_shared::backend::install_current_platform(runtime_shared::host::Platform::MacOs);
         POLICY.with(|p| *p.borrow_mut() = Policy::default());
+        PROGRESS.with(|p| *p.borrow_mut() = Progress::default());
         backend::reset();
     }
 
@@ -309,6 +399,57 @@ mod tests {
         assert_eq!(shown(), Some(Badge::Count(1)), "then the set badge");
         assert_eq!(POLICY.with(|p| p.borrow().holds()), 0, "every hold released");
         assert_eq!(backend::badges().last(), Some(&Some(Badge::Count(1))));
+    }
+
+    #[runtime_core::component]
+    fn Progressing(fraction: Signal<Option<f32>>) -> Element {
+        use_progress(fraction);
+        ui! { view {} }
+    }
+
+    /// The set progress shows until a mounted one does, which follows its
+    /// signal and gives the set one back when it unmounts.
+    #[test]
+    fn progress_tells_the_platform_and_a_mounted_one_owns_its_scope() {
+        reset();
+        host_mock::pump::install_scheduler();
+        set_progress(Some(0.1));
+        let h = Harness::new();
+        let out: Rc<Cell<Option<(Signal<bool>, Signal<Option<f32>>)>>> = Rc::default();
+        let tree = {
+            let out = out.clone();
+            h.world.enter(move || {
+                let (on, f) = (signal(true), signal(Some(0.5)));
+                out.set(Some((on, f)));
+                ui! {
+                    view {
+                        if on.get() {
+                            Progressing(fraction = f)
+                        }
+                    }
+                }
+            })
+        };
+        let _realized = h.mount(tree);
+        h.flush();
+        let (on, f) = out.get().expect("built");
+        h.world.enter(|| f.set(Some(0.75)));
+        h.flush();
+        h.world.enter(|| on.set(false));
+        h.flush();
+        assert_eq!(backend::progress(), vec![Some(0.1), Some(0.5), Some(0.75), Some(0.1)]);
+        assert_eq!(PROGRESS.with(|p| p.borrow().holds()), 0);
+    }
+
+    #[test]
+    fn attention_is_asked_for_only_while_the_app_is_behind() {
+        reset();
+        backend::set_focused(true);
+        request_attention(Attention::Once);
+        assert!(backend::attention().is_empty(), "in front: nothing to ask");
+        backend::set_focused(false);
+        request_attention(Attention::UntilFocused);
+        assert_eq!(backend::attention(), vec![Attention::UntilFocused]);
     }
 
     #[test]

@@ -577,7 +577,7 @@ sdk!(
     "app-icon",
     SdkCategory::Device,
     SdkKind::Api,
-    "The app's icon where the system shows it, changed at run time — `set_badge(Some(Badge::Count(n)))` / `Badge::Dot`, `use_badge(signal)` while a component is mounted, `set_icon(Some(Icon::from_rgba(w, h, pixels)))` (`None` restores the built icon), `set_badge_image` to override Windows' drawn overlay. Dock tile (macOS, any host) / taskbar overlay + WM_SETICON (Windows) / home-screen badge count (iOS) / `navigator.setAppBadge` + favicon (web). `is_supported(Capability)`; a no-op where unsupported."
+    "The app's icon where the system shows it, changed at run time — `set_badge(Some(Badge::Count(n)))` / `Badge::Dot`, `use_badge(signal)` while a component is mounted, `set_icon(Some(Icon::from_rgba(w, h, pixels)))` (`None` restores the built icon), `set_badge_image` to override Windows' drawn overlay, `set_progress(Some(0.4))` / `use_progress` (a bar on the icon), `request_attention(Attention::Once | UntilFocused)` (dock bounce, taskbar flash; nothing while in front). Dock tile (macOS, any host) / taskbar overlay, progress, flash + WM_SETICON (Windows) / LauncherEntry count + progress on the session bus (Linux docks that read it) / home-screen badge count (iOS) / `navigator.setAppBadge` + favicon (web). `is_supported(Capability)`; a no-op where unsupported."
 );
 sdk!(
     "window",

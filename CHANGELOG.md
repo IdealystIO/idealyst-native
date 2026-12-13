@@ -1947,6 +1947,19 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`app-icon` progress and attention, and Linux launcher counts** (`app-icon` major: `Capability`
+  gains `Progress` and `Attention` and is now `#[non_exhaustive]`; #2813, phase 5).
+  `set_progress(Option<f32>)` / `use_progress(fraction)` put a bar on the app's icon (clamped to
+  `0..=1`, not-a-number hides it; stacks like the badge): the dock tile drawn as the icon with an
+  `NSProgressIndicator` on macOS, `ITaskbarList3` progress on Windows. `request_attention(Attention::
+  Once | UntilFocused)` bounces the dock icon or flashes the taskbar button, and does nothing while
+  the app is in front. Linux gets a leg: the count badge and progress go out as
+  `com.canonical.Unity.LauncherEntry.Update` on the session bus for `<GApplication id>.desktop`
+  (KDE, Plank, Dash to Dock; stock GNOME shows nothing). *Migration:* a `match` on
+  `app_icon::Capability` needs a `_` arm. Checks: `cargo test -p app-icon` (progress stacking,
+  attention swallowed in front), `macos_dock` (the tile's bar read back), `linux_launcher` (the
+  signals read back off a real session bus, in Docker).
+
 - **`window` frames, drag regions and system-button insets** (`window` minor; #2813, phase 4).
   `set_frame(Frame::Standard | HiddenTitleBar | Frameless)`; `system_button_insets()`, a
   `ReadSignal<Insets>` of the space the system buttons take over the content (the macOS traffic

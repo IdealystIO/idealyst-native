@@ -47,6 +47,28 @@ fn main() {
     let size = icon_size();
     assert!((size.width, size.height) != (48.0, 32.0), "None puts the process's own icon back");
 
+    // Progress: the tile shows the app's icon with a bar at the fraction,
+    // and goes back to the dock's own drawing when hidden.
+    use app_icon::set_progress;
+    fn content_view() -> *mut AnyObject {
+        unsafe { msg_send![tile(), contentView] }
+    }
+    assert!(is_supported(Capability::Progress) && is_supported(Capability::Attention));
+    assert!(content_view().is_null(), "the dock draws the tile");
+    set_progress(Some(0.4));
+    let view = content_view();
+    assert!(!view.is_null(), "the app draws the tile while progress shows");
+    let bar: *mut AnyObject = unsafe {
+        let subviews: *mut AnyObject = msg_send![view, subviews];
+        msg_send![subviews, lastObject]
+    };
+    let value = || -> f64 { unsafe { msg_send![bar, doubleValue] } };
+    assert!((value() - 0.4).abs() < 1e-6, "the bar at 0.4");
+    set_progress(Some(2.0));
+    assert_eq!(value(), 1.0, "clamped");
+    set_progress(None);
+    assert!(content_view().is_null(), "hidden: the dock draws the tile again");
+
     println!("macos_dock: ok");
 }
 

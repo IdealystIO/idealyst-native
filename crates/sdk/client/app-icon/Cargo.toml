@@ -11,6 +11,8 @@ license.workspace = true
 #              macOS host: AppKit or the GPU host).
 #   - Windows: ITaskbarList3::SetOverlayIcon for the badge (an overlay the
 #              crate draws), WM_SETICON for the icon, on the main window.
+#   - Linux:   com.canonical.Unity.LauncherEntry over the session bus (count
+#              and progress, on docks that read it).
 #   - iOS:     UNUserNotificationCenter.setBadgeCount (a count only).
 #   - web:     navigator.setAppBadge (installed web apps), the favicon.
 #   - others:  nothing; `is_supported` says so.
@@ -46,6 +48,11 @@ windows = { version = "0.62", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+# The session bus (LauncherEntry) and the app id, through gtk4's gio, the
+# same gio the GTK host runs.
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk4 = "0.9"
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 web-glue = { workspace = true }
 
@@ -58,4 +65,10 @@ wasm-bindgen-test = "0.3"
 # Reads the dock back from AppKit on the main thread, so no test harness.
 [[test]]
 name = "macos_dock"
+harness = false
+
+# Reads LauncherEntry updates back off the session bus; run under
+# `dbus-run-session` (Docker on the Mac).
+[[test]]
+name = "linux_launcher"
 harness = false

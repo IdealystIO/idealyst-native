@@ -6,11 +6,13 @@
 //!   description is read to screen readers.
 //! - **Icon:** `WM_SETICON`, big and small, from `CreateIconIndirect`. The
 //!   window's own icons are kept and put back for `None`.
+//! - **Progress:** `ITaskbarList3::SetProgressValue` / `SetProgressState`.
+//! - **Attention:** `FlashWindowEx` on the taskbar button.
 //!
 //! The taskbar ignores overlay calls until it has made the window's button,
 //! and makes it again when Explorer restarts; it says so with the registered
 //! `TaskbarButtonCreated` message. The leg chains the window's procedure to
-//! hear it and shows the badge again then.
+//! hear it and shows the badge and the progress again then.
 
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
@@ -26,13 +28,14 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
-use windows::Win32::UI::Shell::{ITaskbarList3, TaskbarList};
+use windows::Win32::UI::Shell::{ITaskbarList3, TaskbarList, TBPF_NOPROGRESS, TBPF_NORMAL};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, CreateIconIndirect, DestroyIcon, RegisterWindowMessageW, SendMessageW, SetWindowLongPtrW,
+    CallWindowProcW, CreateIconIndirect, FlashWindowEx, GetForegroundWindow, FLASHWINFO, FLASHW_TIMERNOFG,
+    FLASHW_TRAY, DestroyIcon, RegisterWindowMessageW, SendMessageW, SetWindowLongPtrW,
     GWLP_WNDPROC, HICON, ICONINFO, SM_CXSMICON, WM_SETICON,
 };
 
-use crate::{overlay, Badge, Capability, Icon};
+use crate::{overlay, Attention, Badge, Capability, Icon};
 
 type WndProc = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT;
 
@@ -43,6 +46,8 @@ const ICON_BIG: usize = 1;
 runtime_tls::thread_local! {
     /// The badge to show, kept for `TaskbarButtonCreated`.
     static BADGE: Cell<Option<Badge>> = const { Cell::new(None) };
+    /// The progress to show, kept for `TaskbarButtonCreated`.
+    static PROGRESS: Cell<Option<f32>> = const { Cell::new(None) };
     /// The app's own overlay image, drawn in place of the crate's.
     static BADGE_IMAGE: RefCell<Option<Icon>> = const { RefCell::new(None) };
     static TASKBAR: RefCell<Option<ITaskbarList3>> = const { RefCell::new(None) };
@@ -140,6 +145,7 @@ unsafe extern "system" fn chained(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     let result = unsafe { CallWindowProcW(Some(previous), hwnd, msg, wparam, lparam) };
     if msg == button_created_message() {
         show_badge(hwnd);
+        show_progress(hwnd);
     }
     result
 }
@@ -280,6 +286,56 @@ pub(crate) fn set_icon(icon: Option<&Icon>) {
             let _ = DestroyIcon(HICON(old as *mut c_void));
         }
     }
+}
+
+/// The taskbar's progress is a count of steps: this many make the whole.
+const PROGRESS_STEPS: u64 = 10_000;
+
+pub(crate) fn set_progress(fraction: Option<f32>) {
+    PROGRESS.with(|p| p.set(fraction));
+    let Some(hwnd) = window() else { return };
+    hook(hwnd);
+    show_progress(hwnd);
+}
+
+fn show_progress(hwnd: HWND) {
+    let Some(taskbar) = taskbar() else { return };
+    unsafe {
+        // Before the button exists this fails; `TaskbarButtonCreated` retries.
+        match PROGRESS.with(Cell::get) {
+            None => {
+                let _ = taskbar.SetProgressState(hwnd, TBPF_NOPROGRESS);
+            }
+            Some(f) => {
+                let _ = taskbar.SetProgressState(hwnd, TBPF_NORMAL);
+                let done = (f64::from(f) * PROGRESS_STEPS as f64).round() as u64;
+                let _ = taskbar.SetProgressValue(hwnd, done, PROGRESS_STEPS);
+            }
+        }
+    }
+}
+
+pub(crate) fn request_attention(kind: Attention) {
+    let Some(hwnd) = window() else { return };
+    let (flags, count) = match kind {
+        Attention::Once => (FLASHW_TRAY, 1),
+        // Flashes until the window comes to the front.
+        Attention::UntilFocused => (FLASHW_TRAY | FLASHW_TIMERNOFG, 0),
+    };
+    let info = FLASHWINFO {
+        cbSize: std::mem::size_of::<FLASHWINFO>() as u32,
+        hwnd,
+        dwFlags: flags,
+        uCount: count,
+        dwTimeout: 0,
+    };
+    unsafe {
+        let _ = FlashWindowEx(&info);
+    }
+}
+
+pub(crate) fn is_focused() -> bool {
+    window().is_some_and(|hwnd| unsafe { GetForegroundWindow() } == hwnd)
 }
 
 pub(crate) fn supports(_capability: Capability) -> bool {

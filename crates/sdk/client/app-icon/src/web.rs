@@ -1,7 +1,7 @@
 //! Web: the Badging API (`navigator.setAppBadge`), which browsers show only
 //! for an installed web app, and the page's favicon.
 
-use crate::{Badge, Capability, Icon};
+use crate::{Attention, Badge, Capability, Icon};
 
 web_glue::import! {
     // 1 when the page has the Badging API.
@@ -65,6 +65,16 @@ pub(crate) fn supports(capability: Capability) -> bool {
     match capability {
         Capability::Badge | Capability::BadgeDot => unsafe { js_has_badging() != 0 },
         Capability::Icon => unsafe { js_has_document() != 0 },
-        Capability::BadgeImage => false,
+        Capability::BadgeImage | Capability::Progress | Capability::Attention => false,
     }
+}
+
+/// No progress bar on the icon here.
+pub(crate) fn set_progress(_fraction: Option<f32>) {}
+
+/// Nothing to ask the reader's attention with here.
+pub(crate) fn request_attention(_kind: Attention) {}
+
+pub(crate) fn is_focused() -> bool {
+    false
 }

@@ -355,6 +355,7 @@ checksum = "d301b3b94cb4b2f23d7917810addbbaff90738e0ca2be692bd027e70d7e0330c"
 name = "app-icon"
 version = "1.0.0"
 dependencies = [
+ "gtk4",
  "host-mock",
  "objc2 0.5.2",
  "objc2-foundation 0.2.2",

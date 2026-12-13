@@ -16,6 +16,9 @@
 > system-button insets (macOS hidden title bar and frameless on any host,
 > Windows frameless, GTK both); the Windows hidden title bar waits for a
 > run on Windows (see the item's comments for the three choices made).
+> Phase 5: `app-icon` progress and attention on macOS and Windows, and the
+> Linux LauncherEntry count and progress; `app_icon::Capability` is now
+> non-exhaustive (a major bump).
 
 Nicho, 2026-12-10: "I want desktop controls for things like menu bars, app
 icon updates, window frame styles, badges and such, and other things that
