@@ -1933,6 +1933,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Phone GPU apps copy and paste through the OS clipboard** (`render-wgpu` minor, `host-ios-gpu`,
+  `host-android-gpu` and `host-winit` patch; #3015). On `--ios --gpu` and `--android --gpu`, copy,
+  cut and paste used a clipboard inside the app, so nothing moved to or from other apps. The
+  `clipboard` SDK adapter that host-winit kept to itself is now `render_wgpu::SystemClipboard`
+  (feature `system-clipboard`), and all three shells install it: one copy over the SDK, which holds
+  each OS's pasteboard code. The headless screenshotter leaves it off.
+
 - **A hardware keyboard's shortcuts work in phone GPU apps** (`host-phone-policy` minor,
   `host-ios-gpu` minor, `host-android-gpu` minor; #3015). On `--ios --gpu` and `--android --gpu`
   a hardware keyboard's modifiers were dropped: Cmd+C or Ctrl+C typed a "c", and Shift+arrow moved

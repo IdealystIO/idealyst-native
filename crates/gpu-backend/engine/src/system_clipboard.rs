@@ -1,17 +1,20 @@
 //! The system clipboard a window's text fields copy to and paste from:
-//! the framework's `clipboard` SDK (`NSPasteboard` on macOS, `arboard`
-//! on Linux and Windows), handed to the engine at startup
-//! (`Host::set_clipboard`).
+//! the framework's `clipboard` SDK (`NSPasteboard` on macOS,
+//! `UIPasteboard` on iOS, `ClipboardManager` on Android, `arboard` on
+//! Linux and Windows), which a GPU shell hands to the engine at startup
+//! (`Host::set_clipboard`). One adapter for every shell, so the OS code
+//! stays in the SDK.
 //!
 //! A field's `on_paste` also reads the clipboard's images and files
 //! ([`render_api::Clipboard::read_files`]) through the SDK's
 //! `clipboard::files`, the same read every backend on the OS makes. It
-//! reads on macOS; Linux and Windows hand over no files yet.
+//! reads on macOS and iOS; elsewhere it hands over no files.
 
 use std::future::Future;
 use std::task::{Context, Poll, Waker};
 
-pub(crate) struct SystemClipboard;
+/// The OS clipboard, through the `clipboard` SDK.
+pub struct SystemClipboard;
 
 impl render_api::Clipboard for SystemClipboard {
     fn read_text(&self) -> Option<String> {
@@ -37,7 +40,7 @@ impl render_api::Clipboard for SystemClipboard {
 }
 
 /// A future's output if it is ready at its first poll. The SDK's API is
-/// async for the web's sake; its desktop backends do their work inside
+/// async for the web's sake; its native backends do their work inside
 /// the first poll, so a key press can read the clipboard while it is
 /// handled. `None` for a future that would wait.
 fn ready<F: Future>(future: F) -> Option<F::Output> {

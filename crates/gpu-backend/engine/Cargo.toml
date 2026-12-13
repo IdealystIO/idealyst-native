@@ -52,6 +52,13 @@ robot = ["runtime-vocabulary/robot", "runtime-shared/robot"]
 # timer reads skew the frame they measure. `examples/scroll_profile.rs`
 # prints them.
 debug-stats = ["runtime-shared/debug-stats"]
+# The OS clipboard behind a text field's copy, cut and paste:
+# `SystemClipboard`, an adapter over the `clipboard` SDK that a window
+# shell installs with `Host::set_clipboard`. Each GPU shell that reaches
+# the OS (host-winit, host-ios-gpu, host-android-gpu) turns it on; the
+# headless screenshotter leaves it off, so tests never touch the clipboard
+# of the person running them.
+system-clipboard = ["dep:clipboard"]
 
 [dependencies]
 render-api = { workspace = true }
@@ -76,6 +83,9 @@ bytemuck = { version = "1.18", features = ["derive"] }
 
 # Logging — lightweight; the shell wires up an env_logger or similar.
 log = "0.4"
+
+# The OS clipboard (feature `system-clipboard`, `src/system_clipboard.rs`).
+clipboard = { workspace = true, optional = true }
 
 # `RgbaImage` (the decoded-pixel type the image pipeline uploads) and
 # `imageops::resize` (downscaling past the GPU's max texture edge) on every

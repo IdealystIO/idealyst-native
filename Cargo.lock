@@ -6097,7 +6097,6 @@ dependencies = [
 name = "host-winit"
 version = "17.4.0"
 dependencies = [
- "clipboard",
  "host-wgpu-accesskit",
  "log",
  "notifications",
@@ -10826,6 +10825,7 @@ version = "17.4.0"
 dependencies = [
  "backend-image-source",
  "bytemuck",
+ "clipboard",
  "image",
  "log",
  "markdown",

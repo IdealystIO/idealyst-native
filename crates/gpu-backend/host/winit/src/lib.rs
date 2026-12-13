@@ -35,7 +35,6 @@
 mod app;
 mod async_executor;
 mod check_run;
-mod clipboard;
 mod gpu;
 mod pacing;
 mod scheduler;

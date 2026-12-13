@@ -73,6 +73,12 @@ pub mod widgets;
 #[cfg(feature = "headless")]
 pub mod headless;
 
+/// The OS clipboard for a shell to install (`Host::set_clipboard`).
+#[cfg(feature = "system-clipboard")]
+mod system_clipboard;
+#[cfg(feature = "system-clipboard")]
+pub use system_clipboard::SystemClipboard;
+
 /// Offscreen render + readback, shared by the headless screenshotter
 /// and a windowed host answering the Robot's `screenshot` verb.
 #[cfg(not(target_arch = "wasm32"))]

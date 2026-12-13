@@ -33,7 +33,9 @@ host-phone-policy = { workspace = true }
 render-api = { workspace = true }
 # Native shell: `face!` fonts are baked in and load synchronously at
 # `register_asset` (no async font fetcher off the web), as in host-winit.
-render-wgpu = { workspace = true, features = ["embed-font-bytes"] }
+# `system-clipboard`: the OS clipboard behind a text field's copy, cut
+# and paste (`render_wgpu::SystemClipboard`).
+render-wgpu = { workspace = true, features = ["embed-font-bytes", "system-clipboard"] }
 runtime-shared = { workspace = true }
 runtime-layout = { workspace = true }
 # `safe_area::push`: the per-world safe-area source that author

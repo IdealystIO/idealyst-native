@@ -1646,7 +1646,7 @@ impl ApplicationHandler<AppEvent> for App {
             });
         }
         // Text fields copy to and paste from the system clipboard.
-        self.host.set_clipboard(std::rc::Rc::new(crate::clipboard::SystemClipboard));
+        self.host.set_clipboard(std::rc::Rc::new(render_wgpu::SystemClipboard));
         // The OS appearance, read before the mount so the app's first
         // theme is right; `ThemeChanged` follows it from here.
         if let Some(scheme) = followed_scheme(self.profile.color_scheme, window.theme()) {

@@ -187,6 +187,9 @@ where
 
     let color_scheme = runtime_shared::ColorScheme::Light;
     let host = Host::new(skin, color_scheme);
+    // Copy, cut and paste reach the OS clipboard (the `clipboard` SDK),
+    // not only the app's own.
+    host.set_clipboard(Rc::new(render_wgpu::SystemClipboard));
     let mount: MountFn = Box::new(move |backend| {
         // The process ends with the app: leave the worlds in the
         // thread-locals rather than tearing them down in TLS destructors,
