@@ -425,6 +425,23 @@ pub fn notify_config_changed() {
 #[cfg(not(target_os = "android"))]
 pub fn notify_config_changed() {}
 
+/// Follow the OS text size from another Android host (the GPU shell): report
+/// `Configuration.fontScale` as a `TextScaler` through the platform's curve
+/// and teach the Robot's held factor the same curve. Call at boot, before
+/// the first build; call [`report_text_scale`] again on each configuration
+/// change, then flush. This backend does both itself. The one reader of the
+/// font scale on Android (CLAUDE.md §7a).
+#[cfg(target_os = "android")]
+pub fn install_text_scale(context: &jni::objects::GlobalRef) {
+    imp::text_size::install(context);
+}
+
+/// Report the font scale `context` holds now (see [`install_text_scale`]).
+#[cfg(target_os = "android")]
+pub fn report_text_scale(context: &jni::objects::GlobalRef) {
+    imp::text_size::report_current(context);
+}
+
 /// An SDK view sized by `AndroidBackend::install_intrinsic_size_measure`
 /// has a new intrinsic size: re-measure it on the next layout pass (and
 /// schedule one). Needs no backend borrow, so it is safe from an effect or

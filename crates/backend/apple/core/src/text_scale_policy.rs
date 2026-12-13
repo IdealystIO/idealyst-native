@@ -1,25 +1,26 @@
 //! Dynamic Type as a `runtime_shared::text_scale::TextScaler`: the
-//! host-testable half of `imp::text_size`.
+//! host-testable half of [`crate::text_size`].
 //!
 //! iOS grows each Apple text style along its own curve (body 17 → 53pt at
 //! the largest accessibility size, about 3.1×; large title 34 → 60pt,
 //! about 1.8×). An idealyst size has no text style, so it scales along the
 //! curve of the style whose default size is nearest ([`nearest_text_style`]):
 //! idea-ui's type ladder lands near Apple's, so a heading grows the way a
-//! UIKit heading does. `imp::text_size` asks that style's `UIFontMetrics`.
+//! UIKit heading does. [`crate::text_size`] asks that style's `UIFontMetrics`.
 //!
 //! The Robot holds a setting as a factor; [`nearest_category`] turns it
 //! into the content size category whose body size is closest, so a held
 //! 2.0 draws exactly what the user's own setting of that size draws.
 
 /// UIKit's default label point size, body's size: what a label whose
-/// style sets no size draws at (`StyleOps::unstyled_font_size`).
-pub(crate) const UNSTYLED_LABEL_SIZE: f32 = 17.0;
+/// style sets no size draws at (each UIKit host's
+/// `StyleOps::unstyled_font_size`).
+pub const UNSTYLED_LABEL_SIZE: f32 = 17.0;
 
 /// An Apple text style, by its default size at the Large content size
 /// category (Apple's Human Interface Guidelines, "Typography").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum AppleTextStyle {
+pub enum AppleTextStyle {
     Caption2,
     Caption1,
     Footnote,
@@ -47,7 +48,7 @@ impl AppleTextStyle {
     ];
 
     /// The style's size at the default (Large) category.
-    pub(crate) fn default_size(self) -> f32 {
+    pub fn default_size(self) -> f32 {
         match self {
             AppleTextStyle::Caption2 => 11.0,
             AppleTextStyle::Caption1 => 12.0,
@@ -67,7 +68,7 @@ impl AppleTextStyle {
 /// with the nearest default size, the smaller on a tie (14 follows
 /// footnote's curve, which grows more than subheadline's, as small text
 /// should). Past either end, the end style.
-pub(crate) fn nearest_text_style(size: f32) -> AppleTextStyle {
+pub fn nearest_text_style(size: f32) -> AppleTextStyle {
     let mut best = AppleTextStyle::Caption2;
     let mut best_d = f32::INFINITY;
     for style in AppleTextStyle::ALL {
@@ -83,7 +84,7 @@ pub(crate) fn nearest_text_style(size: f32) -> AppleTextStyle {
 /// A content size category (`UIContentSizeCategory`), by the body size it
 /// sets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ContentSizeCategory {
+pub enum ContentSizeCategory {
     ExtraSmall,
     Small,
     Medium,
@@ -99,7 +100,7 @@ pub(crate) enum ContentSizeCategory {
 }
 
 impl ContentSizeCategory {
-    pub(crate) const ALL: [ContentSizeCategory; 12] = [
+    pub const ALL: [ContentSizeCategory; 12] = [
         ContentSizeCategory::ExtraSmall,
         ContentSizeCategory::Small,
         ContentSizeCategory::Medium,
@@ -115,7 +116,7 @@ impl ContentSizeCategory {
     ];
 
     /// Body text's size at this category.
-    pub(crate) fn body_size(self) -> f32 {
+    pub fn body_size(self) -> f32 {
         match self {
             ContentSizeCategory::ExtraSmall => 14.0,
             ContentSizeCategory::Small => 15.0,
@@ -133,14 +134,14 @@ impl ContentSizeCategory {
     }
 
     /// The setting as one number: body size over the default 17.
-    pub(crate) fn factor(self) -> f32 {
+    pub fn factor(self) -> f32 {
         self.body_size() / AppleTextStyle::Body.default_size()
     }
 }
 
 /// The category whose body size is nearest `factor` × 17: what a Robot-held
 /// factor stands for on iOS.
-pub(crate) fn nearest_category(factor: f32) -> ContentSizeCategory {
+pub fn nearest_category(factor: f32) -> ContentSizeCategory {
     let want = factor * AppleTextStyle::Body.default_size();
     let mut best = ContentSizeCategory::Large;
     let mut best_d = f32::INFINITY;

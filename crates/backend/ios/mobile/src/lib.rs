@@ -76,11 +76,6 @@ mod field_key_policy;
 mod pointer_input_policy;
 /// How the layout pass treats a root that is a `virtual_grid` cell.
 mod root_box_policy;
-// Dynamic Type's text styles and content size categories. Un-gated so the
-// tests run from any host; the `UIFontMetrics` half is ios-only
-// (`imp::text_size`).
-#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
-mod text_scale_policy;
 // Which windows the `user_activity()` source observes. Un-gated so the
 // tests run from any host; the UIKit recognizer is ios-only
 // (`imp/activity.rs`).

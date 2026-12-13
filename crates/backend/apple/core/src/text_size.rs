@@ -1,6 +1,8 @@
-//! Dynamic Type for the iOS backend: the content size category as a
-//! `runtime_shared::text_scale::TextScaler`, reported at boot and on
-//! `UIContentSizeCategoryDidChangeNotification` (`app_state::install`).
+//! Dynamic Type: the content size category as a
+//! `runtime_shared::text_scale::TextScaler`. A UIKit host calls [`install`]
+//! at boot and [`report_current`] on
+//! `UIContentSizeCategoryDidChangeNotification` (the iOS backend does both
+//! from its app-state observer), then flushes.
 //!
 //! A size scales along the `UIFontMetrics` curve of its nearest Apple text
 //! style ([`crate::text_scale_policy::nearest_text_style`]), asked against
@@ -44,7 +46,8 @@ extern "C" {
     static UIContentSizeCategoryAccessibilityExtraExtraLarge: &'static NSString;
     static UIContentSizeCategoryAccessibilityExtraExtraExtraLarge: &'static NSString;
 
-    pub(crate) static UIContentSizeCategoryDidChangeNotification: &'static NSString;
+    /// Posted when the user changes their text size.
+    pub static UIContentSizeCategoryDidChangeNotification: &'static NSString;
 }
 
 fn style_name(style: AppleTextStyle) -> &'static NSString {
@@ -112,7 +115,7 @@ fn current_category() -> ContentSizeCategory {
 /// The scaler for `category`: identity at Large (the default, where every
 /// style is at its own size), else each size through its nearest style's
 /// `UIFontMetrics`, against a trait collection for `category`.
-pub(crate) fn scaler_for(category: ContentSizeCategory) -> TextScaler {
+pub fn scaler_for(category: ContentSizeCategory) -> TextScaler {
     if category == ContentSizeCategory::Large {
         return TextScaler::NONE;
     }
@@ -140,13 +143,13 @@ pub(crate) fn scaler_for(category: ContentSizeCategory) -> TextScaler {
 }
 
 /// Report the current setting (`runtime_shared::backend::report_text_scale`).
-pub(crate) fn report_current() {
+pub fn report_current() {
     runtime_shared::backend::report_text_scale(scaler_for(current_category()));
 }
 
 /// Boot: report the setting and teach the Robot's held factor the
 /// category curve.
-pub(crate) fn install() {
+pub fn install() {
     runtime_shared::backend::install_text_scaler_for_factor(|factor| scaler_for(nearest_category(factor)));
     report_current();
 }

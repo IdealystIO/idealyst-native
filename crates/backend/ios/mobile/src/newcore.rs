@@ -1736,7 +1736,7 @@ mod ios_impl {
         /// UIKit's default label size: what an unstyled label draws at, and
         /// the size the OS text size scales it from.
         fn unstyled_font_size(&self) -> f32 {
-            crate::text_scale_policy::UNSTYLED_LABEL_SIZE
+            backend_apple_core::text_scale_policy::UNSTYLED_LABEL_SIZE
         }
     }
 

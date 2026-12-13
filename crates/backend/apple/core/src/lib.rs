@@ -94,6 +94,18 @@ pub mod styled_text;
 #[cfg(any(target_os = "ios", target_os = "tvos", target_os = "macos"))]
 pub mod text_links;
 
+/// Dynamic Type's text styles and content size categories: which Apple
+/// text style's curve a size follows, which category a held factor stands
+/// for. NOT OS-gated: pure, host-tested. The `UIFontMetrics` half is
+/// [`text_size`].
+pub mod text_scale_policy;
+
+/// Dynamic Type as a `runtime_shared::text_scale::TextScaler`, for every
+/// UIKit host (the iOS backend and the iOS GPU shell): the one reader of
+/// the OS text size on iOS (CLAUDE.md §7a).
+#[cfg(any(target_os = "ios", target_os = "tvos"))]
+pub mod text_size;
+
 // The `accessibilityValue` a view's state flags announce (checked,
 // expanded, pressed), shared by UIKit and AppKit. Pure and host-tested.
 pub mod a11y_value;

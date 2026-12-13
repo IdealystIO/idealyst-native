@@ -17,7 +17,7 @@
 //! - **UserActivated**: not reported (native apps may play audio at once).
 //! - **Text size** (`runtime_shared::text_scale::report_text_scale`, not
 //!   `app_state`): the content size category as a `TextScaler`
-//!   (`imp::text_size`), re-read on `UIContentSizeCategoryDidChangeNotification`.
+//!   (`backend_apple_core::text_size`), re-read on `UIContentSizeCategoryDidChangeNotification`.
 //! - **Splash dismissed** (`runtime_shared::app_state::report_splash_dismissed`,
 //!   not `app_state::report`): `false` at boot, then `true` from
 //!   [`watch_first_frame`]. iOS has no public callback for the launch
@@ -178,7 +178,7 @@ declare_class!(
                 // restyles at the new size (`runtime_vocabulary::text_scaling`).
                 let after = self.ivars().after_report.clone();
                 runtime_shared::schedule_microtask(move || {
-                    crate::imp::text_size::report_current();
+                    backend_apple_core::text_size::report_current();
                     after();
                 });
             });
@@ -257,7 +257,7 @@ pub(crate) fn install(mtm: MainThreadMarker, after_report: Rc<dyn Fn()>) -> Reta
     report(AppStateChange::Visible(visible));
     report(AppStateChange::ReduceMotion(read_reduce_motion()));
     report(AppStateChange::PrimaryPointer(read_primary_pointer()));
-    crate::imp::text_size::install();
+    backend_apple_core::text_size::install();
 
     let this = mtm.alloc::<IdealystAppStateObserver>();
     let this = this.set_ivars(AppStateObserverIvars { after_report });
@@ -275,7 +275,7 @@ pub(crate) fn install(mtm: MainThreadMarker, after_report: Rc<dyn Fn()>) -> Reta
         add(objc2::sel!(reduceMotionChanged:), UIAccessibilityReduceMotionStatusDidChangeNotification);
         add(
             objc2::sel!(contentSizeCategoryChanged:),
-            crate::imp::text_size::UIContentSizeCategoryDidChangeNotification,
+            backend_apple_core::text_size::UIContentSizeCategoryDidChangeNotification,
         );
         add(objc2::sel!(miceChanged:), GCMouseDidConnectNotification);
         add(objc2::sel!(miceChanged:), GCMouseDidDisconnectNotification);
