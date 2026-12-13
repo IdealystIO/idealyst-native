@@ -258,9 +258,10 @@ impl DwText {
 }
 
 /// What DirectWrite resolved a [`FontKey`] to, for the introspection
-/// reader: the family [`matched_font`] found (the registered or system
-/// family, else the metric fallback that sizes the line box), the matched
-/// face's weight, and the size in logical px.
+/// reader and `font_metrics`: the family [`matched_font`] found (the
+/// registered or system family, else the metric fallback that sizes the
+/// line box), the matched face's weight, and the size in logical px.
+// `weight` and `size` are read only by the introspection reader.
 #[cfg_attr(not(any(test, feature = "robot")), allow(dead_code))]
 pub(crate) struct Realized {
     pub family: String,
@@ -269,7 +270,6 @@ pub(crate) struct Realized {
 }
 
 impl DwText {
-    #[cfg_attr(not(any(test, feature = "robot")), allow(dead_code))]
     pub(crate) fn realized(&self, key: &FontKey) -> Option<Realized> {
         let fmt = self.format(key)?;
         let style = if key.italic { DWRITE_FONT_STYLE_ITALIC } else { DWRITE_FONT_STYLE_NORMAL };

@@ -1867,12 +1867,29 @@ impl WindowsBackend {
         {
             return None;
         }
-        let size_px = match style.font_size.as_ref().map(|t| t.resolve()) {
-            Some(Length::Px(v)) if v >= 1.0 => v.round() as i32,
+        let size = match style.font_size.as_ref().map(|t| t.resolve()) {
+            Some(Length::Px(v)) => Some(v),
+            _ => None,
+        };
+        Some(self.font_key_for(style.font_family.as_ref(), size, style.font_weight.unwrap_or_default()))
+    }
+
+    /// The [`font::FontKey`] a text with this family, size (px) and weight
+    /// draws in. Italic is not drawn by this backend yet, so it is never
+    /// part of the key. Shared by `apply_style` and `font_metrics`, so the
+    /// metrics describe the font a text actually gets.
+    fn font_key_for(
+        &self,
+        family: Option<&runtime_shared::FontFamily>,
+        size: Option<f32>,
+        weight: runtime_shared::FontWeight,
+    ) -> font::FontKey {
+        let size_px = match size {
+            Some(v) if v >= 1.0 => v.round() as i32,
             _ => self.default_font_key.size_px,
         };
-        let weight = font::weight_to_gdi(style.font_weight.unwrap_or_default());
-        let family = match &style.font_family {
+        let weight = font::weight_to_gdi(weight);
+        let family = match family {
             // May be a CSS fallback STACK — resolve to a family GDI+
             // can actually draw, or text paints as invisible (see
             // `resolve_family_stack`).
@@ -1885,7 +1902,56 @@ impl WindowsBackend {
             Some(runtime_shared::FontFamily::Typeface(tf)) => tf.family_name.to_string(),
             None => self.default_font_key.family.clone(),
         };
-        Some(font::FontKey { family, size_px, weight, italic: false })
+        font::FontKey { family, size_px, weight, italic: false }
+    }
+
+    /// `TextOps::font_metrics`: `spec` measured with the wrap plan a
+    /// `text` in that font builds (`set_text_measure`): DirectWrite when
+    /// it is up, else GDI. `advance` is a 100-`M` plan's single-line width
+    /// over 100, and `line_height` is the plan's `font_height`, the line
+    /// box the text's measure fn stacks. The face counts as fixed-pitch
+    /// when `i` and `M` advance the same; ascent and descent are GDI's
+    /// `TEXTMETRICW` for the same `LOGFONTW`.
+    pub(crate) fn font_metrics_impl(&self, spec: &runtime_shared::FontSpec) -> runtime_shared::FontMetrics {
+        use windows::Win32::Graphics::Gdi::{GetTextMetricsW, TEXTMETRICW};
+        let key = self.font_key_for(Some(&spec.family), Some(spec.size), spec.weight);
+        let hundred = "M".repeat(100);
+        // A temporary HFONT: the shared cache needs `&mut self`, and this
+        // question comes in through `&self`.
+        let hfont = unsafe { CreateFontIndirectW(&font::build_logfont(&key)) };
+        let plan_of = |text: &str| match &self.dwrite {
+            Some(dw) => dw.build_plan(text, &key, self.line_height as f32),
+            None => wrap::build_gdi(text, if hfont.is_invalid() { self.ui_font } else { hfont }, self.line_height as f32),
+        };
+        let plan = plan_of(&hundred);
+        let monospace = (plan_of("i").single_line - plan_of("M").single_line).abs() < 0.01;
+        let mut tm = TEXTMETRICW::default();
+        unsafe {
+            let dc = GetDC(None);
+            if !dc.is_invalid() {
+                let prev = SelectObject(dc, HGDIOBJ(if hfont.is_invalid() { self.ui_font.0 } else { hfont.0 }));
+                let _ = GetTextMetricsW(dc, &mut tm);
+                SelectObject(dc, prev);
+                ReleaseDC(None, dc);
+            }
+            if !hfont.is_invalid() {
+                let _ = DeleteObject(HGDIOBJ(hfont.0));
+            }
+        }
+        let family = self
+            .dwrite
+            .as_ref()
+            .and_then(|dw| dw.realized(&key))
+            .map(|r| r.family)
+            .unwrap_or_else(|| key.family.clone());
+        runtime_shared::FontMetrics::new(
+            plan.single_line / 100.0,
+            plan.font_height,
+            tm.tmAscent as f32,
+            tm.tmDescent as f32,
+            monospace,
+            family,
+        )
     }
 
     /// Recursively drop node `id` and every descendant from the maps +
@@ -3890,6 +3956,9 @@ impl WindowsBackend {
                 }
             }
         }
+        // A `font_metrics` signal naming this family answered with the
+        // fallback face until now.
+        runtime_shared::backend::fonts_changed();
     }
 
     fn register_asset(&mut self, id: AssetId, _kind: AssetTag, source: &AssetSource) {
@@ -6037,5 +6106,59 @@ mod capability_tests {
         assert_eq!(cell.borrow().children[&list.id].len(), 3);
         VirtualizerOps::release_virtualizer(&mut *cell.borrow_mut(), &list);
         assert!(cell.borrow().virtualizers.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod font_metrics_tests {
+    use super::*;
+    use runtime_shared::{FontFamily, FontSpec, FontWeight, Tokenized};
+    use runtime_vocabulary::caps::{StyleOps, TextOps};
+
+    /// `font_metrics` (#3034) against the text this backend lays out: for
+    /// each spec, a `text` of 100 `M`s styled through `apply_style` has a
+    /// single-line width of 100 × `advance` (within 1 px) and a line box of
+    /// `line_height`. A terminal's grid stays in step with the rows it
+    /// draws only while these agree. Runs on a Windows host only (no
+    /// Windows VM in this repo's checks: cross-compiled, not run, on the
+    /// Mac).
+    #[test]
+    fn font_metrics_match_laid_out_text() {
+        let mut be = WindowsBackend::new(HWND(std::ptr::null_mut()));
+        let specs = [
+            FontSpec { family: FontFamily::Monospace, size: 13.0, ..FontSpec::default() },
+            FontSpec { family: FontFamily::System("Georgia, serif".into()), size: 16.0, ..FontSpec::default() },
+            FontSpec {
+                family: FontFamily::System("system-ui, sans-serif".into()),
+                size: 20.0,
+                weight: FontWeight::Bold,
+                ..FontSpec::default()
+            },
+        ];
+        for spec in specs {
+            let m = TextOps::font_metrics(&be, &spec).expect("an answer");
+            let node = TextOps::create_text(&mut be, &"M".repeat(100), &Default::default());
+            let style = Rc::new(StyleRules {
+                font_family: Some(spec.family.clone()),
+                font_size: Some(Tokenized::Literal(Length::Px(spec.size))),
+                font_weight: Some(spec.weight),
+                ..StyleRules::default()
+            });
+            StyleOps::apply_style(&mut be, &node, &style);
+            let plan = match &be.nodes[&node.id].kind {
+                NodeKind::Text(t) => t.plan.clone().expect("a measured text"),
+                _ => unreachable!("create_text makes a text node"),
+            };
+            assert!(
+                (100.0 * m.advance - plan.single_line).abs() <= 1.0,
+                "{spec:?}: 100 × advance {} vs a text of 100 Ms {}",
+                100.0 * m.advance,
+                plan.single_line
+            );
+            assert_eq!(m.line_height, plan.font_height, "{spec:?}: line height vs the text's line box");
+            assert!(!m.resolved_family.is_empty(), "{spec:?}: a resolved family");
+        }
+        let mono = TextOps::font_metrics(&be, &FontSpec { family: FontFamily::Monospace, ..FontSpec::default() }).unwrap();
+        assert!(mono.monospace, "the monospace family is fixed-pitch: {mono:?}");
     }
 }

@@ -733,6 +733,10 @@ impl caps::PressableOps for WindowsBackend {
 // ---------------------------------------------------------------------------
 
 impl caps::TextOps for WindowsBackend {
+    fn font_metrics(&self, spec: &runtime_shared::FontSpec) -> Option<runtime_shared::FontMetrics> {
+        Some(WindowsBackend::font_metrics_impl(self, spec))
+    }
+
     fn create_text(&mut self, content: &str, _a11y: &AccessibilityProps) -> Self::Node {
         // Delegates to the inherent painted body — text is a painted leaf
         // with real typography/measurement, not a STATIC control.
