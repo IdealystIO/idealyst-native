@@ -1395,7 +1395,7 @@ dependencies = [
 
 [[package]]
 name = "backend-android-mobile"
-version = "15.1.1"
+version = "15.1.2"
 dependencies = [
  "android_logger",
  "backend-android-core",
@@ -1559,7 +1559,7 @@ dependencies = [
 
 [[package]]
 name = "backend-macos"
-version = "16.1.1"
+version = "16.1.2"
 dependencies = [
  "backend-apple-core",
  "backend-image-source",
@@ -1637,7 +1637,7 @@ dependencies = [
 
 [[package]]
 name = "backend-web"
-version = "16.2.0"
+version = "16.2.1"
 dependencies = [
  "css",
  "dev-client",
@@ -1979,7 +1979,7 @@ dependencies = [
 
 [[package]]
 name = "build-ios"
-version = "5.3.0"
+version = "5.3.1"
 dependencies = [
  "anyhow",
  "semver",
@@ -2683,7 +2683,7 @@ checksum = "c8d4a3bb8b1e0c1050499d1815f5ab16d04f0959b233085fb31653fbfc9d98f9"
 
 [[package]]
 name = "clipboard"
-version = "13.1.0"
+version = "13.2.0"
 dependencies = [
  "arboard",
  "jni 0.21.1",
@@ -4390,7 +4390,7 @@ dependencies = [
 
 [[package]]
 name = "file-picker"
-version = "14.1.0"
+version = "14.2.0"
 dependencies = [
  "ashpd",
  "backend-android-mobile",
@@ -6021,7 +6021,7 @@ dependencies = [
 
 [[package]]
 name = "host-web"
-version = "17.1.0"
+version = "17.1.1"
 dependencies = [
  "backend-web",
  "js-sys",
@@ -6095,7 +6095,7 @@ dependencies = [
 
 [[package]]
 name = "host-winit"
-version = "17.3.0"
+version = "17.4.0"
 dependencies = [
  "clipboard",
  "host-wgpu-accesskit",
@@ -6559,7 +6559,7 @@ dependencies = [
 
 [[package]]
 name = "idea-ui"
-version = "29.1.0"
+version = "29.2.0"
 dependencies = [
  "backend-ssr",
  "dnd",
@@ -6642,7 +6642,7 @@ dependencies = [
 
 [[package]]
 name = "idea-ui-layout"
-version = "7.0.0"
+version = "7.1.0"
 dependencies = [
  "host-mock",
  "icons-lucide",
@@ -6678,7 +6678,7 @@ dependencies = [
 
 [[package]]
 name = "idealyst"
-version = "15.0.0"
+version = "15.0.1"
 dependencies = [
  "backend-web",
  "dev-client",
@@ -7862,7 +7862,7 @@ dependencies = [
 
 [[package]]
 name = "markdown"
-version = "18.0.0"
+version = "19.0.0"
 dependencies = [
  "backend-android-mobile",
  "backend-ios-core",
@@ -7924,7 +7924,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-catalog"
-version = "2.17.1"
+version = "2.17.2"
 dependencies = [
  "catalog-scan",
  "inventory",
@@ -7981,7 +7981,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-server"
-version = "7.5.2"
+version = "7.6.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -10802,7 +10802,7 @@ dependencies = [
 
 [[package]]
 name = "render-api"
-version = "11.2.0"
+version = "11.3.0"
 dependencies = [
  "runtime-shared",
  "runtime-tls",
@@ -10822,7 +10822,7 @@ dependencies = [
 
 [[package]]
 name = "render-wgpu"
-version = "17.3.3"
+version = "17.4.0"
 dependencies = [
  "backend-image-source",
  "bytemuck",
@@ -10932,7 +10932,7 @@ dependencies = [
 
 [[package]]
 name = "rich-text"
-version = "7.0.0"
+version = "7.1.0"
 dependencies = [
  "backend-android-mobile",
  "backend-ios-mobile",
@@ -11052,7 +11052,7 @@ dependencies = [
 
 [[package]]
 name = "robot-test"
-version = "3.8.0"
+version = "3.9.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -11189,7 +11189,7 @@ dependencies = [
 
 [[package]]
 name = "runtime-layout"
-version = "10.0.0"
+version = "10.0.1"
 dependencies = [
  "runtime-shared",
  "taffy",
@@ -11285,7 +11285,7 @@ version = "0.1.1"
 
 [[package]]
 name = "runtime-vocabulary"
-version = "14.2.0"
+version = "14.3.0"
 dependencies = [
  "dev-hot",
  "host-mock",
