@@ -764,9 +764,8 @@ field's width (`text_area_content_height`), within `min_rows` /
 `max_rows`, so a long placeholder isn't cut off at one line; once there is
 text, only the text's lines count. Android's hint and the GPU engine's
 buffer lay the placeholder out as the field's text, and a browser counts it
-in the `<textarea>`'s `scrollHeight`; iOS and macOS measure their drawn
-placeholder. Linux's overlay placeholder is still one line (#3041), and
-Windows draws no text area placeholder.
+in the `<textarea>`'s `scrollHeight`; iOS, macOS and Linux measure their
+drawn placeholder. Windows draws no text area placeholder.
 
 **Why controlled?** The rest of the framework's reactive shape
 assumes a single source of truth per piece of state. Uncontrolled
