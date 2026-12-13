@@ -63,6 +63,33 @@ impl WgpuBackend {
         AppliedEdit { handled: outcome.handled, changed }
     }
 
+    /// Run an input method's change `f` (an [`EditState::compose`] or
+    /// [`EditState::commit`]) on the field `node`, storing the value it
+    /// returns. The caller reports [`AppliedEdit::changed`] after
+    /// releasing the backend.
+    pub(crate) fn apply_composition(
+        &mut self,
+        node: &WgpuNode,
+        f: impl FnOnce(&str, &mut EditState) -> Option<String>,
+    ) -> AppliedEdit {
+        let (next, on_change) = {
+            let mut data = node.borrow_mut();
+            let (value, on_change, edit) = match &mut data.kind {
+                NodeKind::TextInput { value, on_change, edit, .. }
+                | NodeKind::TextArea { value, on_change, edit, .. } => (value, on_change.clone(), edit),
+                _ => return AppliedEdit { handled: false, changed: None },
+            };
+            (f(value, edit), on_change)
+        };
+        // The caret or the underline moved even when the text did not.
+        crate::scheduler::request_redraw();
+        let changed = next.map(|v| {
+            self.store_text_edit(node, &v);
+            (v, on_change)
+        });
+        AppliedEdit { handled: true, changed }
+    }
+
     /// Run `f` with the lines the caret moves through in a field holding
     /// `value`: a text area's laid-out lines while its buffer shows the
     /// value, else the whole value as one line (an input, a password's
@@ -195,6 +222,7 @@ pub(crate) fn field_key_event(
         meta: event.modifiers.meta,
         selection_start: crate::text_edit::utf16_offset(value, range.start),
         selection_end: crate::text_edit::utf16_offset(value, range.end),
+        composing: edit.composing(),
         ..Default::default()
     };
     Some((handler, ev))

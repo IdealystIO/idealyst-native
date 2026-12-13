@@ -30,7 +30,7 @@ use render_api::{
 use render_wgpu::newcore::SceneElement;
 use render_wgpu::{install_redraw_hook, Host, Painter, Renderer};
 use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalPosition, LogicalSize, PhysicalSize};
+use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
 
 // macOS-only: OS-level aspect-locked drag via a custom
 // `NSWindowDelegate`. Its `windowWillResize:toSize:` callback
@@ -254,7 +254,7 @@ mod mac {
 }
 use render_wgpu::PointerControl;
 use winit::event::{
-    DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent,
+    DeviceEvent, DeviceId, ElementState, Ime, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent,
 };
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::window::CursorGrabMode;
@@ -674,6 +674,17 @@ struct App {
     pacer: FramePacer,
     /// Set for a check run (`IDEALYST_SCREENSHOT`, [`crate::check_run`]).
     check: Option<crate::check_run::CheckRun>,
+    /// What the window's input method was last told: whether it is on,
+    /// and the caret area (physical px) its candidate window sits by.
+    ime: ImeSync,
+}
+
+/// The window's input method state as last sent to winit, so a frame only
+/// calls `set_ime_allowed` / `set_ime_cursor_area` when it changed.
+#[derive(Default, PartialEq)]
+struct ImeSync {
+    allowed: bool,
+    area: Option<(i32, i32, u32, u32)>,
 }
 
 impl App {
@@ -714,6 +725,7 @@ impl App {
             a11y_bridge: None,
             pacer: FramePacer::default(),
             check: None,
+            ime: ImeSync::default(),
         }
     }
 
@@ -758,6 +770,7 @@ impl App {
             a11y_bridge: None,
             pacer: FramePacer::default(),
             check: None,
+            ime: ImeSync::default(),
         }
     }
 
@@ -1055,9 +1068,41 @@ impl App {
         }
         let outcome = self.render_frame();
         self.frame_done(outcome);
+        self.sync_ime();
         // The frame's layout re-checked the hover: content that moved
         // under a still mouse may want another cursor.
         self.sync_cursor();
+    }
+
+    /// Turn the window's input method on while a field that takes one is
+    /// focused (`Host::ime_wanted`), and keep its candidate window by the
+    /// caret. With IME off, winit hands a dead key or a CJK input method's
+    /// keys over as plain key presses, so neither can compose. Run after
+    /// each frame: that is when focus and the caret's drawn place settle.
+    fn sync_ime(&mut self) {
+        let Some(window) = self.window.as_ref() else { return };
+        let allowed = self.host.ime_wanted();
+        let area = if allowed {
+            self.host.ime_cursor_area().map(|(x, y, w, h)| {
+                let to_phys = |p: (f32, f32)| (p.0 * self.viewport.phys.0 / self.viewport.logical.0.max(1.0), p.1 * self.viewport.phys.1 / self.viewport.logical.1.max(1.0));
+                let (px, py) = to_phys((x, y));
+                let (pw, ph) = to_phys((w, h));
+                (px.round() as i32, py.round() as i32, pw.ceil().max(1.0) as u32, ph.ceil().max(1.0) as u32)
+            })
+        } else {
+            None
+        };
+        let next = ImeSync { allowed, area };
+        if next == self.ime {
+            return;
+        }
+        if next.allowed != self.ime.allowed {
+            window.set_ime_allowed(next.allowed);
+        }
+        if let Some((x, y, w, h)) = next.area.filter(|_| next.area != self.ime.area) {
+            window.set_ime_cursor_area(PhysicalPosition::new(x, y), PhysicalSize::new(w, h));
+        }
+        self.ime = next;
     }
 
     /// Act on how a frame went. A frame that never reached the screen
@@ -1751,6 +1796,7 @@ impl ApplicationHandler<AppEvent> for App {
                 | WindowEvent::PinchGesture { .. }
                 | WindowEvent::RotationGesture { .. }
                 | WindowEvent::KeyboardInput { .. }
+                | WindowEvent::Ime(_)
                 | WindowEvent::Touch(_)
         ) {
             self.pacer.input(std::time::Instant::now());
@@ -1927,6 +1973,15 @@ impl ApplicationHandler<AppEvent> for App {
                 let ke = winit_key(&event, self.modifiers);
                 self.host.key(&ke);
             }
+            // The input method's composition and commit (on only while a
+            // field that takes one is focused, `sync_ime`).
+            WindowEvent::Ime(Ime::Preedit(text, cursor)) => {
+                self.host.ime_preedit(&text, cursor);
+            }
+            WindowEvent::Ime(Ime::Commit(text)) => {
+                self.host.ime_commit(&text);
+            }
+            WindowEvent::Ime(Ime::Enabled | Ime::Disabled) => {}
             // A check run's window is hidden and never key on purpose: the
             // app runs as if it were on screen and focused.
             WindowEvent::Focused(_) | WindowEvent::Occluded(_) if self.check.is_some() => {}

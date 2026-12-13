@@ -42,6 +42,10 @@ use crate::style_convert::{srgb_rgba_to_linear, ResolvedGradient, ResolvedGradie
 use crate::text::{StagedText, TextStore};
 use crate::text_draw::{draw_text, prepare_text_turned, turn_key, TextCtx, TextTurn, TextTurns};
 
+/// The thickness of the underline under an input method's composition in a
+/// field: a hairline, as AppKit and browsers draw marked text.
+const COMPOSITION_UNDERLINE_PX: f32 = 1.0;
+
 /// Zeroed `RectInstance` for the spread-syntax base in struct
 /// literals that don't paint a gradient. Lets call sites omit
 /// every gradient field instead of repeating the no-gradient
@@ -1990,6 +1994,30 @@ fn walk<'a>(
                     // text after it with the wrong shapes beneath. What
                     // the skin drew for the field goes beneath its text.
                     text_barriers.extend(std::iter::repeat_n(rects.len(), texts.len() - staged));
+                    // An input method's open composition draws underlined
+                    // in the text color, after the barrier so it lies over
+                    // the text, kept inside the field's content box.
+                    if is_focused {
+                        if let (Some(range), Some(t)) = (edit.composition_range(value), texts.get(staged)) {
+                            let (tx, ty) = (t.x, t.y);
+                            for [rx, ry, rw, rh] in entry.buffer.selection_rects(range) {
+                                let left = (tx + rx).max(content.0);
+                                let right = (tx + rx + rw).min(content.0 + content.2);
+                                if right > left {
+                                    rects.push(crate::widgets::rect_inst(
+                                        left,
+                                        ty + ry + rh - COMPOSITION_UNDERLINE_PX,
+                                        right - left,
+                                        COMPOSITION_UNDERLINE_PX,
+                                        r.color,
+                                        [0.0; 4],
+                                        [0.0; 4],
+                                        0.0,
+                                    ));
+                                }
+                            }
+                        }
+                    }
                 }
             }
             NodeKind::Image { src, alt, load } => {

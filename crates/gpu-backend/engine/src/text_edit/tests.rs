@@ -474,3 +474,65 @@ fn paragraph_at_picks_the_line_under_a_triple_click() {
 fn utf16_offsets_for_key_handlers() {
     assert_eq!(utf16_offset("é😀x", 6), 3, "é is 1 unit, 😀 is 2");
 }
+
+// ---- Input method composition (#2876) ----
+
+impl Ed {
+    fn compose(&mut self, text: &str, cursor: Option<Range<usize>>) {
+        if let Some(v) = self.state.compose(&self.value, text, cursor) {
+            self.value = v;
+        }
+    }
+
+    fn commit(&mut self, text: &str) {
+        if let Some(v) = self.state.commit(&self.value, text) {
+            self.value = v;
+        }
+    }
+}
+
+/// Each preedit replaces the last, inside the value; the commit replaces
+/// the composition and closes it; and the whole conversion is one undo
+/// step, even through the empty preedit winit sends before a commit.
+#[test]
+fn composition_replaces_itself_and_undoes_as_one_step() {
+    let mut ed = Ed::new("ab", MAC);
+    ed.compose("k", None);
+    assert_eq!((ed.value.as_str(), ed.state.composing()), ("abk", true));
+    ed.compose("かな", Some(0.."かな".len()));
+    assert_eq!(ed.value, "abかな");
+    assert_eq!(ed.state.composition_range(&ed.value), Some(2..2 + "かな".len()));
+    assert_eq!(ed.state.selection(), 2..2 + "かな".len(), "the IME's own selection inside its text");
+    ed.compose("", None);
+    ed.commit("仮名");
+    assert_eq!((ed.value.as_str(), ed.state.composing()), ("ab仮名", false));
+    assert_eq!(ed.state.caret, ed.value.len(), "the caret after the commit");
+    ed.run(Command::Undo);
+    assert_eq!(ed.value, "ab", "one undo takes the whole conversion back");
+}
+
+/// A composition opens over the selection, an empty preedit removes it
+/// again, and a commit with no composition types over the selection.
+#[test]
+fn composition_over_a_selection_and_cancel() {
+    let mut ed = Ed::new("hello", PC);
+    ed.state.select(1..4);
+    ed.compose("´", None);
+    assert_eq!(ed.value, "h´o");
+    ed.compose("", None);
+    assert_eq!((ed.value.as_str(), ed.state.composing(), ed.state.caret), ("ho", false, 1));
+    ed.commit("é");
+    assert_eq!(ed.value, "héo");
+}
+
+/// Any editing command ends the composition, leaving its text: the next
+/// preedit opens a new one rather than replacing the old.
+#[test]
+fn a_command_ends_the_composition() {
+    let mut ed = Ed::new("", MAC);
+    ed.compose("に", None);
+    ed.key(Key::ArrowLeft, "");
+    assert!(!ed.state.composing());
+    ed.compose("ほ", None);
+    assert_eq!(ed.value, "ほに");
+}

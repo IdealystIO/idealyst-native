@@ -49,6 +49,11 @@ pub struct EditState {
     /// Where the renderer last drew the field's text (its buffer's
     /// top-left), so a press can find the character under it.
     pub(crate) drawn_origin: Cell<Option<(f32, f32)>>,
+    /// An input method's open composition (marked text: a Japanese or
+    /// Chinese conversion, a dead key's accent) as a byte range of the
+    /// value. It is part of the value, as a browser's input holds its
+    /// composition, and draws underlined. `None` when none is open.
+    pub(crate) composition: Option<Range<usize>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -62,6 +67,9 @@ struct Snapshot {
 enum Run {
     Typing,
     Deleting,
+    /// An input method's composition: its undo step was taken when it
+    /// opened, and its commit belongs to the same step.
+    Composing,
 }
 
 /// Which way a move or a delete goes, in the text's logical order.
@@ -226,6 +234,7 @@ impl EditState {
 
     /// Select `range` with the caret at its end.
     pub fn select(&mut self, range: Range<usize>) {
+        self.composition = None;
         self.anchor = range.start;
         self.caret = range.end;
         self.preferred_x = None;
@@ -235,6 +244,7 @@ impl EditState {
     /// Place the caret at `index`, or with `extend` move only the
     /// selection's moving end there (a Shift+click).
     pub fn place(&mut self, index: usize, extend: bool) {
+        self.composition = None;
         self.caret = index;
         if !extend {
             self.anchor = index;
@@ -254,6 +264,9 @@ impl EditState {
         clipboard: &dyn Clipboard,
     ) -> Outcome {
         self.clamp_to(value);
+        // A command ends an open composition: its marked text stays as
+        // typed text, as a browser's does when a click or a key ends it.
+        self.end_composition();
         let before = (self.anchor, self.caret);
         let mut out = Outcome { handled: true, ..Default::default() };
         match cmd {
@@ -321,6 +334,92 @@ impl EditState {
         }
         out.moved = (self.anchor, self.caret) != before;
         out
+    }
+
+    /// Whether an input method's composition is open.
+    pub fn composing(&self) -> bool {
+        self.composition.is_some()
+    }
+
+    /// The open composition's range, if it still fits `value`.
+    pub fn composition_range(&self, value: &str) -> Option<Range<usize>> {
+        self.composition
+            .clone()
+            .filter(|r| r.end <= value.len() && value.is_char_boundary(r.start) && value.is_char_boundary(r.end))
+    }
+
+    /// Close an open composition, leaving its text in the value.
+    pub fn end_composition(&mut self) {
+        if self.composition.take().is_some() {
+            self.run = None;
+        }
+    }
+
+    /// An input method's marked text is now `text`, with its own
+    /// selection `cursor` (byte offsets into `text`; `None` puts the caret
+    /// after it). It replaces the open composition, or else the selection,
+    /// and opens one if none was. An empty `text` removes the composition
+    /// and closes it. The whole composition, with its commit, is one undo
+    /// step. Returns the new value, `None` when it is unchanged.
+    pub fn compose(&mut self, value: &str, text: &str, cursor: Option<Range<usize>>) -> Option<String> {
+        self.clamp_to(value);
+        let range = match self.composition_range(value) {
+            Some(range) => range,
+            None if text.is_empty() => {
+                self.composition = None;
+                return None;
+            }
+            None => self.selection(),
+        };
+        let next = self.splice_composed(value, range.clone(), text);
+        self.composition = None;
+        if text.is_empty() {
+            self.anchor = range.start;
+            self.caret = range.start;
+        } else {
+            let cursor = cursor.unwrap_or(text.len()..text.len());
+            self.composition = Some(range.start..range.start + text.len());
+            self.anchor = range.start + floor_boundary(text, cursor.start);
+            self.caret = range.start + floor_boundary(text, cursor.end);
+        }
+        (next != value).then_some(next)
+    }
+
+    /// The input method committed `text`: it replaces the open composition
+    /// (or else the selection), the composition closes, and the caret
+    /// goes after it. Returns the new value, `None` when it is unchanged.
+    pub fn commit(&mut self, value: &str, text: &str) -> Option<String> {
+        self.clamp_to(value);
+        let range = self.composition_range(value).unwrap_or_else(|| self.selection());
+        self.composition = None;
+        if text.is_empty() && range.is_empty() {
+            self.run = None;
+            return None;
+        }
+        let next = self.splice_composed(value, range.clone(), text);
+        self.anchor = range.start + text.len();
+        self.caret = self.anchor;
+        self.run = None;
+        (next != value).then_some(next)
+    }
+
+    /// `value` with `range` replaced by `text`, as part of a composition:
+    /// the undo step is taken only when the composition opens.
+    fn splice_composed(&mut self, value: &str, range: Range<usize>, text: &str) -> String {
+        if self.run != Some(Run::Composing) {
+            self.undo.push(self.snapshot(value));
+            if self.undo.len() > UNDO_LIMIT {
+                self.undo.remove(0);
+            }
+        }
+        self.redo.clear();
+        self.run = Some(Run::Composing);
+        self.preferred_x = None;
+        let mut next = String::with_capacity(value.len() + text.len());
+        next.push_str(&value[..range.start]);
+        next.push_str(text);
+        next.push_str(&value[range.end..]);
+        next
     }
 
     fn snapshot(&self, value: &str) -> Snapshot {
@@ -584,7 +683,7 @@ fn floor_boundary(value: &str, index: usize) -> usize {
 
 /// A single-line field's pasted text: line breaks dropped, as the HTML
 /// spec sanitizes an `<input type=text>` value.
-fn strip_line_breaks(text: &str) -> String {
+pub(crate) fn strip_line_breaks(text: &str) -> String {
     text.chars().filter(|c| *c != '\n' && *c != '\r').collect()
 }
 

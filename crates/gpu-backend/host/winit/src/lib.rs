@@ -8,6 +8,15 @@
 //! Variant crates (`variant-phone`, `-tablet`, `-tv`) call [`run`] /
 //! [`run_with`] with a [`DeviceProfile`].
 //!
+//! # Input methods
+//!
+//! While a text field that takes an input method is focused (any but a
+//! password, `render_wgpu::Host::ime_wanted`), the window's IME is on and
+//! its candidate window follows the caret. winit's `Ime::Preedit` and
+//! `Ime::Commit` go to `Host::ime_preedit` and `Host::ime_commit`. With the
+//! IME on, plain typing still arrives as key presses; dead keys and CJK
+//! input methods arrive as a composition.
+//!
 //! # Check runs
 //!
 //! For checking a build without the window getting in the user's way:

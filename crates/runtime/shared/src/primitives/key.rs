@@ -106,7 +106,8 @@ pub struct KeyEvent {
     /// this is `true`. Web: `isComposing`, or `keyCode` 229; macOS: the
     /// field editor's `hasMarkedText`; iOS: `markedTextRange`; Android: a
     /// composing span on the text; GTK: an open preedit; Windows:
-    /// `VK_PROCESSKEY`. The GPU host has no IME and reports `false`.
+    /// `VK_PROCESSKEY`; GPU host: an open composition from the shell's input
+    /// method (winit's preedit).
     pub composing: bool,
     /// Where the key came from: a physical keyboard or a soft one. A
     /// chat box sends on a physical Enter and lets the soft keyboard's

@@ -2055,6 +2055,74 @@ impl Host {
         true
     }
 
+    /// Whether the focused field takes an input method: a field is focused,
+    /// enabled, and not a password (an OS turns input methods off for
+    /// secure entry). A window shell turns its platform's IME on and off
+    /// by this (winit's `Window::set_ime_allowed`).
+    pub fn ime_wanted(&self) -> bool {
+        self.focused_input().is_some_and(|n| {
+            let data = n.borrow();
+            !data.disabled && matches!(data.kind, NodeKind::TextInput { secure: false, .. } | NodeKind::TextArea { .. })
+        })
+    }
+
+    /// The focused field's caret, as `(x, y, width, height)` in logical
+    /// px, for the shell to place the input method's candidate window by
+    /// (winit's `Window::set_ime_cursor_area`). `None` with no field
+    /// focused, or before the field has drawn.
+    pub fn ime_cursor_area(&self) -> Option<(f32, f32, f32, f32)> {
+        let node = self.focused_input()?;
+        let r = self.backend.borrow().field_caret_rect(&node)?;
+        Some((r.x, r.y, r.width, r.height))
+    }
+
+    /// An input method's marked text in the focused field is now `text`,
+    /// with its own selection `cursor` (byte offsets into `text`; `None`
+    /// puts the caret after it). It replaces the open composition, or the
+    /// selection when none is open, and draws underlined; an empty `text`
+    /// removes it. The value holds the composition and `on_change` hears
+    /// each step, as a browser's `input` event does, and the field's
+    /// `on_key_down` sees `composing` until it closes. The shell calls it
+    /// for its platform's preedit (winit's `Ime::Preedit`). Whether a
+    /// field took it.
+    pub fn ime_preedit(&mut self, text: &str, cursor: Option<(usize, usize)>) -> bool {
+        let Some(node) = self.focused_input().filter(|n| !n.borrow().disabled) else {
+            return false;
+        };
+        let text = self.ime_text(&node, text);
+        let cursor = cursor.map(|(a, b)| a.min(text.len())..b.min(text.len()));
+        self.run_composition(&node, |value, edit| edit.compose(value, &text, cursor))
+    }
+
+    /// The input method committed `text` into the focused field: it
+    /// replaces the open composition (or the selection), the composition
+    /// closes and the caret goes after it. The shell calls it for its
+    /// platform's commit (winit's `Ime::Commit`). Whether a field took it.
+    pub fn ime_commit(&mut self, text: &str) -> bool {
+        report_user_activity();
+        let Some(node) = self.focused_input().filter(|n| !n.borrow().disabled) else {
+            return false;
+        };
+        let text = self.ime_text(&node, text);
+        self.run_composition(&node, |value, edit| edit.commit(value, &text))
+    }
+
+    /// `text` as `node` takes it: a single-line input drops line breaks.
+    fn ime_text(&self, node: &WgpuNode, text: &str) -> String {
+        match self.backend.borrow().edit_field_of(node) {
+            Some(field) if !field.multiline => crate::text_edit::strip_line_breaks(text),
+            _ => text.to_string(),
+        }
+    }
+
+    fn run_composition(&mut self, node: &WgpuNode, f: impl FnOnce(&str, &mut crate::text_edit::EditState) -> Option<String>) -> bool {
+        let edit = self.backend.borrow_mut().apply_composition(node, f);
+        if let Some((value, on_change)) = edit.changed {
+            on_change(value);
+        }
+        edit.handled
+    }
+
     /// The copy and select-all shortcuts with no field focused: they act
     /// on the read-only text selection, if there is one. Whether the key
     /// was one of them and was used.
@@ -2794,6 +2862,12 @@ impl Host {
         let Some(node) = self.focused_input() else {
             return self.read_only_text_key(event);
         };
+        // While an input method's composition is open the key is the
+        // IME's (a shell that sends it anyway, after its `on_key_down`
+        // saw `composing`): the field's editing leaves it alone.
+        if field_composing(&node) {
+            return false;
+        }
         if event.key == Key::Escape {
             crate::backend_impl::dismiss_focus(&self.backend);
             self.sync_keyboard();
@@ -3283,6 +3357,11 @@ fn in_flow_children(node: &WgpuNode) -> Vec<WgpuNode> {
     let mut children = visible_children_for_input(node);
     children.retain(|c| portal_origin(c).is_none());
     children
+}
+
+/// Whether `node` is a field with an input method's composition open.
+fn field_composing(node: &WgpuNode) -> bool {
+    matches!(&node.borrow().kind, NodeKind::TextInput { edit, .. } | NodeKind::TextArea { edit, .. } if edit.composing())
 }
 
 /// The fields Tab moves among, in order. A stop is a `text_input` or

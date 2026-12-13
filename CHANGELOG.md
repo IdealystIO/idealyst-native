@@ -1933,6 +1933,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Input methods compose in GPU text fields** (`render-wgpu` minor, `host-winit` minor; #2876). The
+  GPU host had no IME path, so a Japanese or Chinese conversion, or a dead key's accent (Option+E,
+  E), couldn't reach a field. host-winit now turns the window's IME on while a non-password field is
+  focused, keeps the candidate window at the caret, and forwards its preedit and commit. As on web
+  and the native backends, the marked text is part of the value: `on_change` hears each step, it
+  draws underlined, `on_key_down` sees `KeyEvent::composing` while it is open, and keys leave it
+  alone. The commit replaces it, and the whole conversion is one undo step. A click, an editing key
+  or focus moving ends it, keeping its text. New on `render_wgpu::Host` for window shells:
+  `ime_wanted`, `ime_cursor_area`, `ime_preedit` and `ime_commit`. Not reachable through winit:
+  macOS spell check, Look Up and dictation.
+
 - **A list row can grow downward from under the pointer: `VirtualizerHandle::hold_leading(key)`**
   (`runtime-shared` minor, `runtime-vocabulary` minor, `backend-web`, `backend-macos`,
   `backend-ios-mobile`, `backend-android-mobile`, `backend-linux`, `backend-windows`,

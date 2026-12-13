@@ -2588,6 +2588,13 @@ pub(crate) fn move_focus(backend: &RefCell<WgpuBackend>, next: Option<WgpuNode>)
         .collect();
     let previous = std::mem::replace(&mut b.focused_input, next.clone());
     drop(b);
+    // Focus leaving a field ends its input method composition: the marked
+    // text stays, as a browser's does on blur.
+    if let Some(prev) = &previous {
+        if let NodeKind::TextInput { edit, .. } | NodeKind::TextArea { edit, .. } = &mut prev.borrow_mut().kind {
+            edit.end_composition();
+        }
+    }
     let in_chain = |chain: &[WgpuNode], n: &WgpuNode| chain.iter().any(|c| Rc::ptr_eq(c, n));
     let within = |n: &WgpuNode| n.borrow().focus_within_handler.clone();
     let handler = |n: &WgpuNode| n.borrow().focus_handler.clone();
