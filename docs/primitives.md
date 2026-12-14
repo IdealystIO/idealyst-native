@@ -835,8 +835,12 @@ backends get this from their text widget (`<textarea>`, `UITextView`,
 `EditText`, `NSTextView` in its `NSScrollView`); the GPU engine scrolls the
 area's text buffer itself, through the same wheel and drag chain as a
 `scroll_view` (a wheel or drag over an area whose lines fit, or that is at
-its end, goes on to the scroller around it), and clamps at the first and
-last line without overshoot.
+its end, goes on to the scroller around it), clamps at the first and last
+line without overshoot, and draws the `scroll_view`'s overlay scrollbar
+thumb along its trailing edge, sized to the share of its lines in view.
+Overflow under half a pixel is layout rounding (a box rounds to whole
+pixels, a line doesn't), so an area whose lines fit neither scrolls nor
+shows a thumb.
 
 **Why controlled?** The rest of the framework's reactive shape
 assumes a single source of truth per piece of state. Uncontrolled

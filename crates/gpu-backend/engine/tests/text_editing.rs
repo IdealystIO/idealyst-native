@@ -732,6 +732,53 @@ fn regression_wheel_scrolls_a_capped_text_area() {
     assert_eq!(wheel(&mut f, -10_000.0), 0.0, "and goes back to the first line");
 }
 
+/// The rows (window px, top to bottom) of the field's trailing edge,
+/// where the overlay scrollbar's 3 px thumb sits 1 px in, that show the
+/// thumb: its 35% black over the white page reads about 166 a channel,
+/// darker than the field's pale border curving through that column at
+/// its corners (about 200).
+fn scrollbar_rows(f: &mut Fixture) -> Vec<u32> {
+    let (fx, fy, fw, fh) = field_frame(f);
+    let (width, _) = f.shot.size();
+    let rgba = f.shot.capture_rgba();
+    let column = (fx + fw - 2.5) as u32;
+    (fy as u32..(fy + fh) as u32)
+        .filter(|&row| {
+            let i = ((row * width + column) * 4) as usize;
+            rgba[i..i + 3].iter().all(|&c| c < 185)
+        })
+        .collect()
+}
+
+/// Bug (#3277): a GPU text area held at its max height scrolled but drew
+/// no scrollbar, where a `<textarea>` shows one. It draws the scroll
+/// view's overlay thumb along its trailing edge: at the top unscrolled,
+/// at the bottom once its last line is in view, and none while its lines
+/// fit.
+#[test]
+fn regression_capped_text_area_draws_a_scrollbar() {
+    let Some(mut fits) = mount(Opts { kind: Kind::Area, value: "ab", width: 200.0, boxed: true, max_rows: Some(3), ..MAC_INPUT }) else {
+        return;
+    };
+    assert!(scrollbar_rows(&mut fits).is_empty(), "lines that fit draw no scrollbar");
+    let Some(mut f) = mount(capped_area()) else { return };
+    let (fx, fy, fw, fh) = field_frame(&f);
+    let top = scrollbar_rows(&mut f);
+    assert!(!top.is_empty(), "the overflowing area draws a thumb");
+    assert!(top[0] <= fy as u32 + 1 && *top.last().unwrap() < (fy + fh * 0.8) as u32, "at the top: rows {top:?} in {fy}..{}", fy + fh);
+    f.shot.host_mut().scroll(render_api::ScrollEvent {
+        position: (fx + fw * 0.5, fy + fh * 0.5),
+        delta: (0.0, 10_000.0),
+        phase: render_api::ScrollPhase::Unknown,
+    });
+    let bottom = scrollbar_rows(&mut f);
+    assert!(
+        bottom[0] > top[0] && *bottom.last().unwrap() + 2 >= (fy + fh) as u32,
+        "scrolled to the end, the thumb is at the bottom: rows {bottom:?} in {fy}..{}",
+        fy + fh
+    );
+}
+
 /// A wheel over a text area whose lines fit goes on to the scroller
 /// around it; nothing in the area moves.
 #[test]

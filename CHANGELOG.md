@@ -6015,6 +6015,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   it. The demo's credentials file is `crates/ota/demo/s3.env` (was `minio.env`) and its container
   `idealyst-ota-rustfs`; the RustFS console is at `http://localhost:9001/rustfs/console/`.
 
+- **A scrolling GPU text area draws a scrollbar** (`render-wgpu` patch; #3277). A text area held
+  at its max height scrolled (#3273) but showed no scrollbar, where a `<textarea>` does. It draws
+  the `scroll_view`'s overlay thumb along its trailing edge, sized to the share of its lines in
+  view, on every skin. An area whose lines overflow its box by under half a pixel (layout rounds
+  a box to whole pixels, a line height isn't) counts as fitting: it neither scrolls nor draws a
+  thumb.
+
 - **A GPU text area at its max height scrolls** (`render-wgpu` minor, `ios-sim`, `android-sim`
   patch; #3273). A text area that grew to `max_rows` stopped growing, but its lines ran on past the
   bottom edge, clipped, with the caret out of sight and nothing to scroll them. It now scrolls its

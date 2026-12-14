@@ -2004,8 +2004,8 @@ fn walk<'a>(
                         align - input_scroll(edit, is_focused, align + caret[0], line_w, content.2)
                     };
                     // A text area held at its max height scrolls its lines.
+                    let lines_h = crate::text_field::lines_height(&entry.buffer);
                     let text_offset_y = if multiline {
-                        let lines_h = crate::text_field::lines_height(&entry.buffer);
                         -area_scroll(edit, is_focused, value.len(), caret, lines_h, content.3)
                     } else {
                         0.0
@@ -2073,6 +2073,14 @@ fn walk<'a>(
                                 }
                             }
                         }
+                    }
+                    // A text area whose lines overflow it shows the overlay
+                    // scrollbar a scroll view does, over its text.
+                    if multiline {
+                        push_scrollbar_thumbs(
+                            rects,
+                            text_area_thumb((x, y, w, h), content.3, lines_h, -text_offset_y),
+                        );
                     }
                     // The focused field's selection (or caret), for its
                     // touch handles and the edit menu.
@@ -2657,14 +2665,33 @@ fn paint_scrollbars(
     rects: &mut Vec<RectInstance>,
 ) {
     let content = scrollview_content_extent(backend, node);
+    push_scrollbar_thumbs(rects, scrollbar_thumbs(axis, (x, y, w, h), content, (offset_x, offset_y)));
+}
 
+/// The overlay scrollbar thumb of a text area whose lines overflow it:
+/// [`scrollbar_thumbs`] along the field's `frame`, as a `<textarea>`
+/// draws its bar along its padding box. `room` is the content box's
+/// height, `lines_h` the lines' and `scroll` how far they are scrolled,
+/// so the thumb ends at the bottom exactly when the last line does.
+fn text_area_thumb(frame: (f32, f32, f32, f32), room: f32, lines_h: f32, scroll: f32) -> Vec<[f32; 4]> {
+    let overflow = crate::text_field::text_area_overflow(lines_h, room);
+    if overflow == 0.0 {
+        return Vec::new();
+    }
+    // The track's content: the frame plus what is out of view, so the
+    // thumb's range is the scroll's.
+    scrollbar_thumbs(runtime_shared::ScrollAxis::Vertical, frame, (frame.2, frame.3 + overflow), (0.0, scroll))
+}
+
+/// Push overlay scrollbar thumbs (`[x, y, w, h]`) as rects.
+fn push_scrollbar_thumbs(rects: &mut Vec<RectInstance>, thumbs: Vec<[f32; 4]>) {
     // Track color: translucent black overlay (works on light + dark
     // backgrounds without a theme-bound resolve). Drawn in sRGB
     // and linearized below.
     const THUMB_SRGB: [f32; 4] = [0.0, 0.0, 0.0, 0.35];
     let radius = SCROLLBAR_WIDTH * 0.5;
 
-    for rect in scrollbar_thumbs(axis, (x, y, w, h), content, (offset_x, offset_y)) {
+    for rect in thumbs {
         rects.push(RectInstance {
             rect,
             bg: srgb_rgba_to_linear(THUMB_SRGB),
@@ -4240,7 +4267,7 @@ fn area_scroll(
     lines_h: f32,
     room: f32,
 ) -> f32 {
-    let max = (lines_h - room).max(0.0);
+    let max = crate::text_field::text_area_overflow(lines_h, room);
     let mut scroll = edit.scroll_y.get();
     let drawn = Some((edit.caret, value_len));
     if focused && edit.caret_drawn.replace(drawn) != drawn {
@@ -4512,7 +4539,29 @@ mod fit_image_tests {
 
 #[cfg(test)]
 mod scrollbar_tests {
-    use super::{scrollbar_thumbs, SCROLLBAR_INSET, SCROLLBAR_MIN_THUMB, SCROLLBAR_WIDTH};
+    use super::{scrollbar_thumbs, text_area_thumb, SCROLLBAR_INSET, SCROLLBAR_MIN_THUMB, SCROLLBAR_WIDTH};
+
+    /// #3277: a text area's thumb runs along its frame, sized to the
+    /// share of its lines in view, at the top unscrolled and at the
+    /// bottom once its last line is; none while its lines fit.
+    #[test]
+    fn text_area_thumb_tracks_its_lines() {
+        // A 60 px field with 50 px of room (5 px padding each side) and
+        // 150 px of lines: 100 px to scroll.
+        let frame = (10.0, 20.0, 200.0, 60.0);
+        assert!(text_area_thumb(frame, 50.0, 40.0, 0.0).is_empty(), "lines that fit draw no thumb");
+        assert!(
+            text_area_thumb(frame, 50.0, 50.4, 0.0).is_empty(),
+            "lines a rounded box cut by under half a pixel fit"
+        );
+        let top = text_area_thumb(frame, 50.0, 150.0, 0.0);
+        let [x, y, w, h] = top[0];
+        assert_eq!((x, w), (10.0 + 200.0 - SCROLLBAR_WIDTH - SCROLLBAR_INSET, SCROLLBAR_WIDTH));
+        assert_eq!(y, 20.0, "unscrolled, at the top");
+        assert_eq!(h, (60.0 * 60.0 / 160.0_f32).max(SCROLLBAR_MIN_THUMB));
+        let bottom = text_area_thumb(frame, 50.0, 150.0, 100.0)[0];
+        assert!((bottom[1] + bottom[3] - 80.0).abs() < 0.01, "scrolled to the end, at the bottom: {bottom:?}");
+    }
     use runtime_shared::ScrollAxis;
 
     const FRAME: (f32, f32, f32, f32) = (10.0, 20.0, 100.0, 100.0);

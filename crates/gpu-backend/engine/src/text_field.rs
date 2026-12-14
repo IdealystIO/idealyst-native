@@ -26,6 +26,22 @@ pub(crate) fn lines_height(buffer: &Buffer) -> f32 {
     buffer.layout_runs().map(|run| run.line_top + run.line_height).fold(0.0f32, f32::max)
 }
 
+/// How far a text area's lines (`lines_h` tall) run past its content box
+/// (`room` tall): what it can scroll. Layout rounds each box to whole
+/// pixels while a line is fractional (a 16.49 px line gets a 16 px box),
+/// so an overflow under half a pixel is that rounding, not text out of
+/// view: it counts as 0, or every area that fits would scroll a fraction
+/// of a pixel and draw a scrollbar.
+pub(crate) fn text_area_overflow(lines_h: f32, room: f32) -> f32 {
+    const LAYOUT_ROUNDING: f32 = 0.5;
+    let over = lines_h - room;
+    if over < LAYOUT_ROUNDING {
+        0.0
+    } else {
+        over
+    }
+}
+
 impl WgpuBackend {
     /// How far the text area `node`'s lines can scroll up: their height
     /// past the room the field gives them (its content box,
@@ -40,7 +56,7 @@ impl WgpuBackend {
         let room = crate::renderer::text_field_room(&self.layout, data.layout, self.skin.draws_widget_frames()).3;
         let mut text = self.text.borrow_mut();
         text.ensure_shaped(&mut self.font_system.borrow_mut(), data.layout);
-        text.buffers.get(&data.layout).map_or(0.0, |e| (lines_height(&e.buffer) - room).max(0.0))
+        text.buffers.get(&data.layout).map_or(0.0, |e| text_area_overflow(lines_height(&e.buffer), room))
     }
 
     /// What `node` is as an editable field, or `None` for any other node.
