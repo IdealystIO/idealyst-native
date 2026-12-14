@@ -86,3 +86,36 @@ fn live_runs_gain_a_link_after_mount() {
     assert_eq!(runtime_shared::host::captured_url_opens(), vec!["https://example.com/late".to_string()]);
     runtime_shared::host::capture_url_opens(false);
 }
+
+/// Inside a sandboxed tree (`runtime_vocabulary::sandbox`), a link run
+/// opens only a URL the policy allows: the open-by-default rule never
+/// reaches `open_url` with one it refused, and `on_link` still runs first.
+#[test]
+fn sandboxed_text_link_opens_only_what_the_policy_allows() {
+    use runtime_vocabulary::sandbox::{provide, PrimPolicy};
+    for (allow, url, opens) in [(false, "https://example.com/docs", false), (true, "https://ok.example/docs", true), (true, "https://no.example/docs", false)] {
+        let h = Harness::new();
+        let seen: Rc<RefCell<Vec<String>>> = Rc::default();
+        let s = seen.clone();
+        let element = text()
+            .runs(runs_with_link(url))
+            .on_link(Rc::new(move |t: String| {
+                s.borrow_mut().push(t);
+                LinkAction::Open
+            }))
+            .build();
+        let policy = PrimPolicy {
+            open_url: allow.then(|| Rc::new(|u: &str| u.starts_with("https://ok.")) as Rc<dyn Fn(&str) -> bool>),
+            ..PrimPolicy::default()
+        };
+        let _r = h.world.enter(|| {
+            provide(Rc::new(policy));
+            realize(&h.backend, &h.registry, element)
+        });
+        runtime_shared::host::capture_url_opens(true);
+        h.activate_text_link(0, url);
+        assert_eq!(*seen.borrow(), vec![url.to_string()], "on_link runs first");
+        assert_eq!(runtime_shared::host::captured_url_opens().len(), usize::from(opens), "{url} allow={allow}");
+        runtime_shared::host::capture_url_opens(false);
+    }
+}

@@ -49,6 +49,18 @@ pub trait Link: 'static {
     fn bundle(&self) -> u64 {
         0
     }
+    /// What this bundle's trees may build, when it runs sandboxed
+    /// ([`super::sandbox`]). `None`: everything, as for the app's own
+    /// bundles.
+    fn sandbox(&self) -> Option<Rc<super::sandbox::TreeSandbox>> {
+        None
+    }
+    /// The bundle went over one of its sandbox's quotas (`"callbacks"`): a
+    /// real transport stops it, as [`fail`](Self::fail) does, with that
+    /// reason.
+    fn quota(&self, what: &'static str) {
+        self.fail(format!("remote bundle went over its {what} quota"))
+    }
 }
 
 /// Why a remote tree did not decode.
@@ -61,6 +73,11 @@ pub enum DecodeError {
     MissingImport(String),
     /// The app's component `name` rejected the props the bundle sent.
     BadProps { name: String, reason: String },
+    /// The bundle is sandboxed, and its sandbox doesn't let it build app
+    /// component `name` ([`super::sandbox::ComponentSet`]).
+    Denied(String),
+    /// The tree has more nodes than the bundle's sandbox allows in one tree.
+    TooLarge { limit: usize },
 }
 
 impl std::fmt::Display for DecodeError {
@@ -73,6 +90,12 @@ impl std::fmt::Display for DecodeError {
             DecodeError::BadProps { name, reason } => {
                 write!(f, "the remote component's props for app component `{name}` do not decode: {reason}")
             }
+            DecodeError::Denied(n) => {
+                write!(f, "the remote component uses app component `{n}`, which its sandbox doesn't allow")
+            }
+            DecodeError::TooLarge { limit } => {
+                write!(f, "the remote tree has more than {limit} nodes, its sandbox's limit for one tree")
+            }
         }
     }
 }
@@ -82,6 +105,8 @@ impl std::error::Error for DecodeError {}
 /// One bundle, as the decoded tree reaches it.
 struct Conn {
     link: Rc<dyn Link>,
+    /// The bundle's sandbox, read once from the link (`None`: unsandboxed).
+    sandbox: Option<Rc<super::sandbox::TreeSandbox>>,
     /// Proxy sheets by bundle sheet id, so every node styled by one bundle
     /// sheet shares one host sheet (and its variant cache).
     sheets: RefCell<HashMap<Cb, Weak<StyleSheet>>>,
@@ -110,12 +135,24 @@ struct CbRef {
 
 impl Drop for CbRef {
     fn drop(&mut self) {
+        if let Some(sandbox) = &self.conn.sandbox {
+            sandbox.release_callback();
+        }
         self.conn.link.release(self.id);
     }
 }
 
 impl CbRef {
     fn new(id: Cb, conn: Rc<Conn>) -> CbRef {
+        // A sandboxed bundle's callbacks are counted against its quota: each
+        // is a closure the app keeps for it, which its memory limit never
+        // sees. Over the quota stops the bundle; the copy is still made, so
+        // the count and the releases stay balanced.
+        if let Some(sandbox) = &conn.sandbox {
+            if !sandbox.hold_callback() {
+                conn.link.quota("callbacks");
+            }
+        }
         CbRef { id, conn, last: RefCell::new(None) }
     }
 
@@ -168,7 +205,15 @@ fn nothing() -> Element {
 /// Either way, what crossed with the tree is released.
 pub fn decode(link: Rc<dyn Link>, bytes: &[u8]) -> Result<Element, DecodeError> {
     let tree: Tree = from_bytes(bytes).map_err(|e| DecodeError::Malformed(e.to_string()))?;
-    let conn = Rc::new(Conn { link, sheets: RefCell::new(HashMap::new()) });
+    let sandbox = link.sandbox();
+    // Everything mounted inside this tree — the bundle's primitives and the
+    // app components it builds — is held to its primitive policy
+    // (`crate::sandbox`). Context follows the tree: the trees the bundle
+    // builds later (a `Dyn` hole, a keyed row) are inside this one.
+    if let Some(sandbox) = &sandbox {
+        crate::sandbox::provide(sandbox.prims.clone());
+    }
+    let conn = Rc::new(Conn { link, sandbox, sheets: RefCell::new(HashMap::new()) });
     LIVE_TREES.with(|n| n.set(n.get() + 1));
     let element = build_tree(&conn, tree)?;
     // The mounted tree owns its connection: the handles the app holds for
@@ -223,6 +268,23 @@ runtime_tls::thread_local! {
 struct Claims {
     ids: Vec<Cb>,
     scopes: Vec<u32>,
+    /// Nodes built so far, for a sandbox's one-tree limit.
+    nodes: usize,
+}
+
+/// Count one node of the tree being built against its sandbox's limit.
+fn count_node(conn: &Conn) -> Result<(), DecodeError> {
+    let Some(sandbox) = &conn.sandbox else { return Ok(()) };
+    let n = CLAIMS.with(|c| {
+        c.borrow_mut().last_mut().map_or(0, |top| {
+            top.nodes += 1;
+            top.nodes
+        })
+    });
+    if n > sandbox.max_tree_nodes {
+        return Err(DecodeError::TooLarge { limit: sandbox.max_tree_nodes });
+    }
+    Ok(())
 }
 
 /// Record that the tree being built took its copy of `id` (it now holds,
@@ -296,6 +358,7 @@ fn cb(conn: &Rc<Conn>, id: Cb) -> Rc<CbRef> {
 }
 
 fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
+    count_node(conn)?;
     Ok(match node {
         Node::View {
             common,
@@ -874,6 +937,9 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
             runtime_scene::owned(build(conn, *element)?, owned)
         }
         Node::Import { name, props, children } => {
+            if conn.sandbox.as_ref().is_some_and(|s| !s.components.contains(&name)) {
+                return Err(DecodeError::Denied(name));
+            }
             let children = build_all(conn, children)?;
             match IMPORTS.with(|m| m.borrow().get(name.as_str()).cloned()) {
                 Some(f) => f(&props, children).map_err(|reason| DecodeError::BadProps { name, reason })?,

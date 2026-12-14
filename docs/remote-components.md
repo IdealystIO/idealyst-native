@@ -365,7 +365,90 @@ remote.reload(&newer_bytes)?;            // every mounted remote component remou
   each of its components shows the panic message in its place. The rest of the
   app keeps running, and reloading a fixed bundle brings the components back.
   The same happens to a bundle that sends the app something invalid.
-- A bundle that loops forever blocks the UI thread: there is no time limit.
+  `remote.on_stopped(|bundle, reason| …)` hears about each one, with a
+  `StopReason`.
+- A bundle the app built itself has no time limit: one that loops forever
+  blocks the UI thread. A bundle from someone else runs sandboxed, with limits
+  (next section).
+
+## Bundles from someone else: sandboxes
+
+A plugin is a bundle the app didn't build: someone else's code, installed while
+the app runs. Load it with `set_sandboxed` and a `Sandbox`, which says what it
+may reach and how much it may run:
+
+```rust
+use remote_host::remote::{install_empty, ComponentSet, Limits, Options, PublicKey, Sandbox, Trust};
+
+let plugins = install_empty(Options::default());
+
+let sandbox = Sandbox::new()
+    // The host functions it may call. Nothing else, not even idea-ui's.
+    .host_fns(my_plugin_api::host_fns())
+    // The app components it may build: idea-ui and the layout kit.
+    .components(ComponentSet::crates(["idea_ui", "idea_ui_layout"]))
+    // No `inject` reaches the app's context (the default).
+    .contexts(ComponentSet::none())
+    // Its author's key, pinned when the user installed it.
+    .trust(Trust::default().key(PublicKey::from_hex(&key)?).require_signature())
+    .limits(Limits::default());
+
+plugins.set_sandboxed("acme.pulls", &wasm, sandbox)?;
+plugins.on_stopped(|bundle, reason| eprintln!("{bundle} was stopped: {reason}"));
+```
+
+`Sandbox::new()` reaches nothing. Each kind of reach opens on its own:
+
+| Reach | Default | How to open it |
+|---|---|---|
+| Host functions | none | `.host_fns(vec![…])`. A bundle calling another is refused at load, naming it. |
+| App components | none | `.components(ComponentSet::crates([..]))` or `ComponentSet::paths([..])`. Another one shows an error in that tree's place; a release bundle naming one is refused at load. |
+| Context (`inject`) | none | `.contexts(ComponentSet::paths(["my_app::Theme"]))`, by type path. Another finds nothing. |
+| Links | none open | `.open_url(\|url\| …)` is asked with each URL when a link is activated. In-app route links never navigate. |
+| Images | `asset:` and `data:` only | `.image_hosts(["avatars.example.com"])`. Any other source loads as a failed image: nothing is fetched and `on_error` fires. |
+| Overlays, popovers, modals | none show | `.overlays(true)`. |
+| Signing | any bundle | `.trust(..)`, per bundle. |
+
+The link, image and overlay rules hold for everything inside the plugin's
+tree, including the app components it is allowed to build: a plugin allowed
+idea-ui still can't open idea-ui's `Modal` without `.overlays(true)`. A denial
+degrades instead of stopping the plugin, so an older plugin asking for
+something the app stopped offering keeps running.
+
+**A sandboxed bundle never serves the app's own `#[component(remote)]`s.**
+A plugin that exports the name of one of them doesn't take it over: only
+bundles loaded with `install`, `set` or `reload` serve them.
+
+### Limits
+
+Every limit can be set on `Limits` (`Limits::default().fuel(..).signals(..)`):
+
+| Limit | Default | Over it |
+|---|---|---|
+| `fuel`: work in one call into the bundle | 120 million wasmi fuel (about 200 ms on an Apple M3 Max) | stopped: `OutOfFuel` |
+| `memory_bytes`: its linear memory | 64 MB | stopped: `Memory` |
+| `recursion_depth`: nested wasm calls | 1 000 (what the app's own bundles get) | stopped: `Stack` |
+| `signals`: signals, memos, effects and context provisions it holds in the app | 50 000 | stopped: `Quota("signals")` |
+| `callbacks`: handlers, getters and builders the app holds for it | 50 000 | stopped: `Quota("callbacks")` |
+| `tree_nodes`: nodes in one tree it builds | 20 000 | that tree shows an error |
+| `reply_bytes`: one reply or buffer it hands the app | 16 MB | stopped: `Fault` |
+| `async_calls`: async host calls in flight | 32 | stopped: `Quota("async calls")` |
+
+- **Fuel is per call into the bundle**: a mount, an effect, a handler, a
+  getter, an async result. A call the bundle makes back into itself through the
+  app shares the outer call's fuel, so a plugin can't save fuel up. Fuel counts
+  work, not time, so a limit behaves the same on every machine.
+- **A stopped plugin stays stopped**, as a panicked bundle does: its internal
+  state is half-updated. Its components show why in their place, its async host
+  calls are cancelled (the app's futures are dropped), and `on_stopped` is told
+  once. Loading it again starts it over.
+- **The app's own bundles pay nothing.** Plugins run on an interpreter that
+  meters fuel; bundles loaded with `install` or `set` keep one that doesn't.
+- **What a sandbox doesn't bound** is work the app does for the plugin in its
+  own code: a heavy app component it builds, a host function it calls. Offer
+  only what you want a stranger's code to run.
+- **Signing proves who wrote a plugin, not that it is safe.** The sandbox is
+  what keeps it in.
 
 ## Building bundles for release
 
@@ -545,7 +628,11 @@ file to serve and cache.
   components and its own bundle's.
 - **Large native results** (a photo, a video frame) cross as bytes. Keep them in
   the app and pass small values or ids to the bundle.
-- **No time or memory limit** on bundle code. Bundles are your own code, signed
-  by you. They're not a sandbox for untrusted third parties.
+- **Your own bundles have no time or memory limit.** A bundle from someone
+  else runs sandboxed ([above](#bundles-from-someone-else-sandboxes)).
+- **A plugin's components can't be mounted by an app yet.** A plugin is
+  reached through plugin points: the app declares a component signature and
+  the plugin implements it under its own names. Points are the next step
+  (#3191, `docs/proposals/plugins.md`); the sandbox they run in is here.
 - **Measured on a Mac only so far.** iPhone and Android numbers are still to
   come.

@@ -27,6 +27,8 @@ spike-ideaui = { path = "ideaui" }
 idea-ui = { workspace = true }
 stack-navigator = { path = "../../sdk/client/navigators/stack" }
 runtime-core = { workspace = true }
+# URL-open capture and the async driver (tests/sandbox.rs).
+runtime-shared = { workspace = true, features = ["async-driver"] }
 # Signing real bundles (tests/signed_bundles.rs).
 remote-bundle = { path = "../bundle-format" }
 # Fuel metering, to count the instructions a bundle runs (tests/bundle_cost.rs).

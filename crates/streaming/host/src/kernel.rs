@@ -27,7 +27,7 @@
 //! through that `Caller`; otherwise it borrows the bundle's `Store` directly
 //! (the host flushing from its own code, outside any bundle call).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
 use runtime_world::remote::{EffectClass, GuestHooks, Handle, Host, HostOps, Id, StageMode, WorldId};
@@ -35,7 +35,7 @@ use rustc_hash::FxHashMap;
 use runtime_vocabulary::remote::host_fn::{HostFnDef, HostFnKind, HOST_FN_MODULE};
 use wasmi::{AsContextMut, Caller, Engine, ExternType, Linker, Memory, Module, Store, TypedFunc, Val, ValType};
 
-use crate::LoadError;
+use crate::{LoadError, StopReason};
 
 /// The host side as the kernel imports see it.
 type H = Host<WasmGuest>;
@@ -49,6 +49,184 @@ pub struct KState {
     /// Set when the bundle is poisoned — the same flag `Inner` holds, so
     /// every import checks it with one read (see `kernel`).
     stopped: Rc<std::cell::Cell<bool>>,
+    /// A sandboxed bundle's limits and live counts; `None` for the app's own
+    /// bundles, which have none.
+    guard: Option<Rc<Guard>>,
+    /// Its linear-memory cap, as wasmi's limiter reads it (`Store::limiter`).
+    limits: wasmi::StoreLimits,
+}
+
+// ---------------------------------------------------------------------------
+// Sandboxed bundles
+// ---------------------------------------------------------------------------
+
+/// What a sandboxed bundle runs under on the engine side, and what it holds
+/// in the app right now. Built by [`KernelBundle::load_sandboxed`] from the
+/// loader's `Sandbox`.
+pub struct SandboxGuard {
+    /// Fuel for one outermost call into the bundle: refilled at each call
+    /// from the app's own code, shared by calls nested inside it.
+    pub fuel: u64,
+    /// The most linear memory it may grow to, in bytes.
+    pub memory_bytes: usize,
+    /// The most nested wasm calls ([`wasmi::Config::set_max_recursion_depth`]).
+    pub recursion_depth: usize,
+    /// The most signals, memos, effects and context provisions it may hold
+    /// in the app's graph.
+    pub max_slots: usize,
+    /// The largest reply or buffer it may hand the app, in bytes.
+    pub max_reply_bytes: usize,
+    /// The most async host calls it may have in flight.
+    pub max_async_calls: usize,
+    /// The app contexts its `inject` may read, by type path.
+    pub contexts: runtime_vocabulary::remote::sandbox::ComponentSet,
+    /// What its trees may build (the decoder's side).
+    pub tree: Rc<runtime_vocabulary::remote::sandbox::TreeSandbox>,
+}
+
+/// A [`SandboxGuard`] and the live counts checked against it.
+struct Guard {
+    limits: SandboxGuard,
+    /// Signals, effects and provisions it created that the app hasn't freed.
+    slots: Cell<usize>,
+    /// Async host calls whose app-side future hasn't finished.
+    in_flight: Cell<usize>,
+    /// Those calls' cancel flags, aborted when the bundle stops.
+    tasks: RefCell<Vec<Weak<Abort>>>,
+}
+
+/// A bundle trap carrying why it stopped: raised by an import that refuses
+/// a sandboxed bundle's request (a quota, an oversized buffer), and read
+/// back by [`stop_reason`].
+#[derive(Debug)]
+struct Halt(StopReason);
+
+impl std::fmt::Display for Halt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl wasmi::errors::HostError for Halt {}
+
+fn halt(reason: StopReason) -> wasmi::Error {
+    wasmi::Error::host(Halt(reason))
+}
+
+/// Why a trap stopped a bundle. Limits first: a bundle out of fuel or
+/// stack is not asked for its panic message (that would run more of it).
+fn stop_reason(e: wasmi::Error, c: &mut dyn GuestCall, hooks: Hooks) -> StopReason {
+    if let Some(Halt(reason)) = e.downcast_ref::<Halt>() {
+        return reason.clone();
+    }
+    match e.as_trap_code() {
+        Some(wasmi::TrapCode::OutOfFuel) => StopReason::OutOfFuel,
+        Some(wasmi::TrapCode::StackOverflow) => StopReason::Stack,
+        Some(wasmi::TrapCode::GrowthOperationLimited) => StopReason::Memory,
+        Some(_) => StopReason::Panic(with_panic(e, c, hooks)),
+        // Not a trap of the bundle's own code: an import refused it (an
+        // invalid kernel request, a bad buffer).
+        None => StopReason::Fault(with_panic(e, c, hooks)),
+    }
+}
+
+/// Give a sandboxed bundle's store its fuel for one outermost call. Every
+/// entry from the app's own code starts here (through its `Store`); a call
+/// back into a bundle made while one of its imports is in flight goes
+/// through that import's `Caller` and spends the outer call's fuel, so a
+/// bundle can neither save fuel up nor get more by calling the app.
+fn refill(store: &mut Store<KState>) {
+    if let Some(fuel) = store.data().guard.as_ref().map(|g| g.limits.fuel) {
+        store.set_fuel(fuel).expect("a sandboxed bundle's engine meters fuel");
+    }
+}
+
+/// Check a buffer a bundle hands the app against its sandbox's size limit.
+fn check_len(data: &KState, len: usize) -> Result<(), wasmi::Error> {
+    match &data.guard {
+        Some(g) if len > g.limits.max_reply_bytes => Err(halt(StopReason::Fault(format!(
+            "it handed the app {len} bytes at once, over its sandbox's {}-byte limit",
+            g.limits.max_reply_bytes
+        )))),
+        _ => Ok(()),
+    }
+}
+
+/// One more signal, effect or context provision a sandboxed bundle holds in
+/// the app's graph, refused (the bundle stops) over its quota. The app's
+/// arena holds a bundle's reactive state, so its memory limit doesn't bound
+/// it. (A collecting scope holds only these: an empty one takes no entry.)
+fn hold_slot(data: &KState) -> Result<(), wasmi::Error> {
+    if let Some(g) = &data.guard {
+        if g.slots.get() >= g.limits.max_slots {
+            return Err(halt(StopReason::Quota("signals")));
+        }
+        g.slots.set(g.slots.get() + 1);
+    }
+    Ok(())
+}
+
+/// Give back a [`hold_slot`] whose request the app refused (nothing was
+/// created).
+fn unhold_slot(data: &KState) {
+    if let Some(g) = &data.guard {
+        g.slots.set(g.slots.get().saturating_sub(1));
+    }
+}
+
+/// The app freed one of bundle `bundle`'s signals, effects or provisions.
+fn release_slot(bundle: u32) {
+    let guard = BUNDLES.try_with(|b| b.borrow().get(&bundle).and_then(Weak::upgrade)).ok().flatten().and_then(|i| i.guard.clone());
+    if let Some(g) = guard {
+        g.slots.set(g.slots.get().saturating_sub(1));
+    }
+}
+
+/// An async host call's cancel flag (see [`Abortable`]).
+#[derive(Default)]
+struct Abort {
+    aborted: Cell<bool>,
+    waker: RefCell<Option<std::task::Waker>>,
+}
+
+impl Abort {
+    fn abort(&self) {
+        self.aborted.set(true);
+        if let Some(w) = self.waker.borrow_mut().take() {
+            w.wake();
+        }
+    }
+}
+
+/// An async host call's app-side future, cancelled when its sandboxed
+/// bundle stops: it finishes at once with `None`, dropping the inner future
+/// (a request, a timer) instead of running it to an end nobody can use.
+struct Abortable {
+    inner: std::pin::Pin<Box<dyn std::future::Future<Output = Vec<u8>>>>,
+    abort: Rc<Abort>,
+}
+
+impl std::future::Future for Abortable {
+    type Output = Option<Vec<u8>>;
+    fn poll(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<Option<Vec<u8>>> {
+        if self.abort.aborted.get() {
+            return std::task::Poll::Ready(None);
+        }
+        let polled = self.inner.as_mut().poll(cx);
+        // Kept only while pending: the waker holds the task that holds this
+        // future, a cycle that must not outlive the call.
+        *self.abort.waker.borrow_mut() = polled.is_pending().then(|| cx.waker().clone());
+        polled.map(Some)
+    }
+}
+
+/// Counts an async call in flight until its future is done or dropped.
+struct InFlight(Rc<Guard>);
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        self.0.in_flight.set(self.0.in_flight.get().saturating_sub(1));
+    }
 }
 
 /// The element codec's exports (`runtime_vocabulary::remote::wasm`); only a
@@ -82,13 +260,15 @@ struct Inner {
     store: RefCell<Store<KState>>,
     instance: wasmi::Instance,
     hooks: Hooks,
-    /// Set by the bundle's first trap, with its panic message: the bundle is
-    /// POISONED and never called again (see [`poison`]).
-    poisoned: RefCell<Option<String>>,
+    /// Set by the bundle's first trap, with why: the bundle is POISONED and
+    /// never called again (see [`poison`]).
+    poisoned: RefCell<Option<StopReason>>,
     /// Mirrors `poisoned.is_some()` for the imports' hot check.
     stopped: Rc<std::cell::Cell<bool>>,
-    /// Told once, when the bundle is poisoned (`KernelBundle::on_poison`).
-    on_poison: RefCell<Vec<Rc<dyn Fn(&str)>>>,
+    /// Told once, when the bundle is poisoned (`KernelBundle::on_stop`).
+    on_poison: RefCell<Vec<Rc<dyn Fn(&StopReason)>>>,
+    /// The sandbox's limits and counts; `None` for an unsandboxed bundle.
+    guard: Option<Rc<Guard>>,
 }
 
 /// A trap ends a bundle. A Rust panic in wasm is `panic = "abort"`: the
@@ -105,17 +285,27 @@ struct Inner {
 /// (an entered world, `untrack`, a collecting scope) open, so every entry
 /// into a bundle marks them first and a trap unwinds back to the mark
 /// (`runtime_world::remote::unwind_bundle_frames`) before poisoning.
-fn poison(inner: &Inner, msg: String) {
+///
+/// A sandboxed bundle's async host calls are cancelled here too: their
+/// app-side futures are dropped rather than run to an end whose result
+/// has nowhere to go.
+fn poison(inner: &Inner, reason: StopReason) {
     if inner.poisoned.borrow().is_some() {
         return;
     }
-    eprintln!("[remote] bundle {} panicked and was stopped: {msg}", inner.id);
-    *inner.poisoned.borrow_mut() = Some(msg.clone());
+    eprintln!("[remote] bundle {} was stopped: {reason}", inner.id);
+    *inner.poisoned.borrow_mut() = Some(reason.clone());
     inner.stopped.set(true);
+    if let Some(g) = &inner.guard {
+        let tasks = std::mem::take(&mut *g.tasks.borrow_mut());
+        for task in tasks.iter().filter_map(Weak::upgrade) {
+            task.abort();
+        }
+    }
     // Listeners run outside the borrow: they may register more.
     let listeners = inner.on_poison.borrow().clone();
     for f in listeners {
-        f(&msg);
+        f(&reason);
     }
 }
 
@@ -231,8 +421,9 @@ impl<C: AsContextMut<Data = KState>> GuestCall for C {
 
 /// Copy a `ptr << 32 | len` result out of the bundle's memory.
 /// `Err` (the bundle is stopped) when the bundle's pointer is out of bounds.
-fn read_packed(ctx: impl wasmi::AsContext, memory: Memory, packed: i64) -> Result<Vec<u8>, wasmi::Error> {
+fn read_packed(ctx: impl wasmi::AsContext<Data = KState>, memory: Memory, packed: i64) -> Result<Vec<u8>, wasmi::Error> {
     let (ptr, len) = ((packed >> 32) as u32 as usize, packed as u32 as usize);
+    check_len(ctx.as_context().data(), len)?;
     let mut out = vec![0u8; len];
     memory
         .read(&ctx, ptr, &mut out)
@@ -262,7 +453,7 @@ fn route<R>(bundle: u32, f: impl FnOnce(&mut dyn GuestCall, Hooks) -> Result<R, 
             // inside the host call that led here, so nothing else is using
             // the `Caller` for the duration of this call.
             let caller = unsafe { &mut *(ptr as *mut Caller<'static, KState>) };
-            f(caller, inner.hooks).map_err(|e| with_panic(e, caller, inner.hooks))
+            f(caller, inner.hooks).map_err(|e| stop_reason(e, caller, inner.hooks))
         }
         None => {
             let mut store = inner.store.try_borrow_mut().unwrap_or_else(|_| {
@@ -271,14 +462,16 @@ fn route<R>(bundle: u32, f: impl FnOnce(&mut dyn GuestCall, Hooks) -> Result<R, 
                      host→bundle call re-entered the bundle without going through an import"
                 )
             });
-            f(&mut *store, inner.hooks).map_err(|e| with_panic(e, &mut *store, inner.hooks))
+            // An outermost entry: a sandboxed bundle gets its fuel for it.
+            refill(&mut store);
+            f(&mut *store, inner.hooks).map_err(|e| stop_reason(e, &mut *store, inner.hooks))
         }
     };
     match result {
         Ok(r) => Some(r),
-        Err(msg) => {
+        Err(reason) => {
             runtime_world::remote::unwind_bundle_frames(mark);
-            poison(&inner, msg);
+            poison(&inner, reason);
             None
         }
     }
@@ -302,6 +495,7 @@ impl GuestHooks for WasmGuest {
     }
     fn drop_value(value: Id) {
         let (bundle, local) = split(value);
+        release_slot(bundle);
         route(bundle, |c, h| c.call_i64(h.drop_value, local));
     }
     fn run_effect(effect: Id) {
@@ -310,6 +504,7 @@ impl GuestHooks for WasmGuest {
     }
     fn drop_effect(effect: Id) {
         let (bundle, local) = split(effect);
+        release_slot(bundle);
         route(bundle, |c, h| c.call_i64(h.drop_effect, local));
     }
     fn run_cleanup(cleanup: Id) {
@@ -322,6 +517,7 @@ impl GuestHooks for WasmGuest {
     }
     fn drop_context(ctx: Id) {
         let (bundle, local) = split(ctx);
+        release_slot(bundle);
         route(bundle, |c, h| c.call_i64(h.drop_context, local));
     }
     fn promote(value: Id, committed: &mut Vec<u8>, staged: &mut Vec<u8>) -> Option<bool> {
@@ -331,7 +527,7 @@ impl GuestHooks for WasmGuest {
             None => Ok(None),
         })??;
         let Some((flag, c, s)) = parse_promotion(&reply) else {
-            stop(bundle, format!("kernel bridge: a malformed promotion reply ({} bytes)", reply.len()));
+            stop(bundle, StopReason::Fault(format!("kernel bridge: a malformed promotion reply ({} bytes)", reply.len())));
             return None;
         };
         committed.extend_from_slice(c);
@@ -379,6 +575,7 @@ fn write_u32s(caller: &mut Caller<'_, KState>, ptr: u32, vals: &[u32]) -> Import
 }
 
 fn read_bytes(caller: &Caller<'_, KState>, ptr: u32, len: u32) -> Imported<Vec<u8>> {
+    check_len(caller.data(), len as usize)?;
     let mut buf = vec![0u8; len as usize];
     memory(caller)?
         .read(caller, ptr as usize, &mut buf)
@@ -455,7 +652,8 @@ pub fn define_imports(linker: &mut Linker<KState>) {
         .func_wrap(MODULE, "world_provide", |mut c: Caller<'_, KState>, w: u32, key: i64, ctx: i64| -> Imported<()> {
             let b = c.data().bundle;
             let (key, ctx) = (ns_checked(b, key)?, ns_checked(b, ctx)?);
-            kernel(&mut c, || H::world_provide(w, key, ctx))
+            hold_slot(c.data())?;
+            kernel(&mut c, || H::world_provide(w, key, ctx)).inspect_err(|_| unhold_slot(c.data()))
         })
         .expect("define world_provide");
     linker
@@ -507,7 +705,9 @@ pub fn define_imports(linker: &mut Linker<KState>) {
     linker
         .func_wrap(MODULE, "signal_create", |mut c: Caller<'_, KState>, world: i64, value: i64, out: u32| -> Imported<()> {
             let value = ns_checked(c.data().bundle, value)?;
-            let ((w, s, g), collected) = kernel(&mut c, || H::signal_create(opt_world(world), value))?;
+            hold_slot(c.data())?;
+            let ((w, s, g), collected) =
+                kernel(&mut c, || H::signal_create(opt_world(world), value)).inspect_err(|_| unhold_slot(c.data()))?;
             write_u32s(&mut c, out, &[w, s, g, collected as u32])
         })
         .expect("define signal_create");
@@ -529,7 +729,9 @@ pub fn define_imports(linker: &mut Linker<KState>) {
         .func_wrap(MODULE, "effect_create", |mut c: Caller<'_, KState>, world: i64, class: u32, effect: i64, out: u32| -> Imported<()> {
             let effect = ns_checked(c.data().bundle, effect)?;
             let class = if class == 0 { EffectClass::Derivation } else { EffectClass::Reaction };
-            let (w, s, g): Handle = kernel(&mut c, || H::effect_create(opt_world(world), class, effect))?;
+            hold_slot(c.data())?;
+            let (w, s, g): Handle =
+                kernel(&mut c, || H::effect_create(opt_world(world), class, effect)).inspect_err(|_| unhold_slot(c.data()))?;
             write_u32s(&mut c, out, &[w, s, g])
         })
         .expect("define effect_create");
@@ -559,7 +761,8 @@ pub fn define_imports(linker: &mut Linker<KState>) {
         .func_wrap(MODULE, "ctx_provide", |mut c: Caller<'_, KState>, key: i64, ctx: i64| -> Imported<()> {
             let b = c.data().bundle;
             let (key, ctx) = (ns_checked(b, key)?, ns_checked(b, ctx)?);
-            kernel(&mut c, || H::ctx_provide(key, ctx))
+            hold_slot(c.data())?;
+            kernel(&mut c, || H::ctx_provide(key, ctx)).inspect_err(|_| unhold_slot(c.data()))
         })
         .expect("define ctx_provide");
     linker
@@ -613,6 +816,12 @@ pub fn define_imports(linker: &mut Linker<KState>) {
             |mut c: Caller<'_, KState>, name: u32, name_len: u32, out: u32, cap: u32| -> Imported<i64> {
                 let name = String::from_utf8(read_bytes(&c, name, name_len)?)
                     .map_err(|_| refused("kernel bridge: a bundle's context name is not UTF-8"))?;
+                // A sandboxed bundle reads only the contexts its sandbox
+                // lists; any other `inject` finds nothing, as for context
+                // the app never offered.
+                if c.data().guard.as_ref().is_some_and(|g| !g.limits.contexts.contains(&name)) {
+                    return Ok(-1);
+                }
                 let mut buf = Vec::new();
                 if !kernel(&mut c, || H::ctx_fetch(&name, &mut buf))? {
                     return Ok(-1);
@@ -656,6 +865,29 @@ impl KernelBundle {
     /// signature changed since the app was built with
     /// [`LoadError::IncompatibleHostFunctions`].
     pub fn load_with(engine: &Engine, wasm: &[u8], host_fns: &[HostFnDef]) -> Result<KernelBundle, LoadError> {
+        Self::load_inner(engine, wasm, host_fns, None)
+    }
+
+    /// [`load_with`](Self::load_with), sandboxed: on an engine of its own
+    /// that meters fuel and caps recursion, with its linear memory capped,
+    /// and every call into it, reply from it and request it makes held to
+    /// `guard`. Over a limit it is stopped with the matching [`StopReason`].
+    ///
+    /// The metered engine is its own, never shared with unsandboxed
+    /// bundles: wasmi turns fuel on per `Engine`, and metering slows every
+    /// instruction, so the app's own bundles keep an engine without it.
+    pub fn load_sandboxed(wasm: &[u8], host_fns: &[HostFnDef], guard: SandboxGuard) -> Result<KernelBundle, LoadError> {
+        let mut config = wasmi::Config::default();
+        config
+            .compilation_mode(wasmi::CompilationMode::LazyTranslation)
+            .consume_fuel(true)
+            .set_max_recursion_depth(guard.recursion_depth);
+        let engine = Engine::new(&config);
+        let guard = Rc::new(Guard { limits: guard, slots: Cell::new(0), in_flight: Cell::new(0), tasks: RefCell::new(Vec::new()) });
+        Self::load_inner(&engine, wasm, host_fns, Some(guard))
+    }
+
+    fn load_inner(engine: &Engine, wasm: &[u8], host_fns: &[HostFnDef], guard: Option<Rc<Guard>>) -> Result<KernelBundle, LoadError> {
         // From here on a bundle's invalid kernel request stops that bundle
         // instead of panicking the app (`kernel`).
         runtime_world::remote::trap_faults();
@@ -670,10 +902,22 @@ impl KernelBundle {
             id
         });
         let stopped = Rc::new(std::cell::Cell::new(false));
-        let mut store = Store::new(engine, KState { bundle, memory: None, stopped: stopped.clone() });
+        // A grow past the cap traps (`GrowthOperationLimited`, read as
+        // `StopReason::Memory`) rather than answering -1: a Rust bundle
+        // answers a failed grow by aborting, which would read as a panic.
+        let limits = match &guard {
+            Some(g) => wasmi::StoreLimitsBuilder::new().memory_size(g.limits.memory_bytes).trap_on_grow_failure(true).build(),
+            None => wasmi::StoreLimits::default(),
+        };
+        let mut store = Store::new(engine, KState { bundle, memory: None, stopped: stopped.clone(), guard: guard.clone(), limits });
+        if guard.is_some() {
+            store.limiter(|k| &mut k.limits);
+        }
         let mut linker = Linker::new(engine);
         define_imports(&mut linker);
         link_host_fns(&module, host_fns, &mut linker)?;
+        // A start function is bundle code too: it runs on the first fuel.
+        refill(&mut store);
         let instance = linker.instantiate_and_start(&mut store, &module)?;
         // Required here, so every later `memory.expect` is an invariant,
         // not a bundle-controlled panic.
@@ -724,6 +968,7 @@ impl KernelBundle {
         // A trap here refuses the bundle; close any kernel frames it left
         // open first (see `route`).
         let mark = runtime_world::remote::bundle_frames_mark();
+        refill(&mut store);
         let started = (|| -> Result<(), wasmi::Error> {
             if let Ok(init) = instance.get_typed_func::<(), ()>(&store, "idealyst_ui_init") {
                 init.call(&mut store, ())?;
@@ -745,6 +990,7 @@ impl KernelBundle {
             poisoned: RefCell::new(None),
             stopped,
             on_poison: RefCell::new(Vec::new()),
+            guard,
         });
         BUNDLES.with(|b| b.borrow_mut().insert(bundle, Rc::downgrade(&inner)));
         Ok(KernelBundle { inner, components })
@@ -773,12 +1019,13 @@ impl KernelBundle {
             let mut store = self.inner.store.try_borrow_mut().unwrap_or_else(|_| {
                 panic!("kernel bridge: KernelBundle::call(`{export}`) re-entered a bundle that is already running")
             });
-            f.call(&mut *store, params).map_err(|e| with_panic(e, &mut *store, self.inner.hooks))
+            refill(&mut store);
+            f.call(&mut *store, params).map_err(|e| stop_reason(e, &mut *store, self.inner.hooks))
         };
-        called.unwrap_or_else(|msg| {
+        called.unwrap_or_else(|reason| {
             runtime_world::remote::unwind_bundle_frames(mark);
-            poison(&self.inner, msg.clone());
-            panic!("kernel bridge: `{export}` trapped: {msg}")
+            poison(&self.inner, reason.clone());
+            panic!("kernel bridge: `{export}` trapped: {reason}")
         })
     }
 }
@@ -864,6 +1111,8 @@ use runtime_vocabulary::remote::host::{decode, DecodeError, Link};
 /// `Caller` — so a host effect can run a bundle getter at any depth.
 struct UiLink {
     bundle: u32,
+    /// What a sandboxed bundle's trees may build; `None` when unsandboxed.
+    tree: Option<Rc<runtime_vocabulary::remote::sandbox::TreeSandbox>>,
 }
 
 impl Link for UiLink {
@@ -877,25 +1126,32 @@ impl Link for UiLink {
         route(bundle, |c, h| c.ui_release(ui_hooks(bundle, h), cb));
     }
     fn fail(&self, msg: String) {
-        stop(self.bundle, msg);
+        stop(self.bundle, StopReason::Fault(msg));
     }
     fn bundle(&self) -> u64 {
         self.bundle as u64
+    }
+    fn sandbox(&self) -> Option<Rc<runtime_vocabulary::remote::sandbox::TreeSandbox>> {
+        self.tree.clone()
+    }
+    fn quota(&self, what: &'static str) {
+        stop(self.bundle, StopReason::Quota(what));
     }
 }
 
 /// Stop bundle `bundle` for sending the app something it can't use: the
 /// same end as a panic in it ([`poison`]).
-fn stop(bundle: u32, msg: String) {
+fn stop(bundle: u32, reason: StopReason) {
     if let Some(inner) = BUNDLES.try_with(|b| b.borrow().get(&bundle).and_then(Weak::upgrade)).ok().flatten() {
-        poison(&inner, msg);
+        poison(&inner, reason);
     }
 }
 
 /// Why a remote component did not mount.
 #[derive(Debug)]
 pub enum MountError {
-    /// The bundle panicked building its tree; the bundle's panic message.
+    /// The bundle was stopped (it panicked building its tree, or earlier, or
+    /// ran past a sandbox limit): why.
     Panicked(String),
     /// The tree it built does not decode here (e.g. it uses an app
     /// component this app does not export).
@@ -908,7 +1164,7 @@ pub enum MountError {
 impl std::fmt::Display for MountError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            MountError::Panicked(m) => write!(f, "the remote component panicked: {m}"),
+            MountError::Panicked(m) => write!(f, "the remote component's bundle was stopped: {m}"),
             MountError::Decode(e) => write!(f, "{e}"),
             MountError::NoSuchComponent(export) => write!(f, "the bundle has no `{export}`"),
         }
@@ -944,13 +1200,41 @@ impl KernelBundle {
     /// panicked bundle is poisoned and every later mount fails the same way.
     /// The panic message that poisoned this bundle, if it has panicked.
     pub fn poisoned(&self) -> Option<String> {
+        self.inner.poisoned.borrow().as_ref().map(StopReason::to_string)
+    }
+
+    /// Why this bundle was stopped, if it was.
+    pub fn stop_reason(&self) -> Option<StopReason> {
         self.inner.poisoned.borrow().clone()
     }
 
-    /// Run `f` with the panic message when this bundle panics (once). The
-    /// remote loader uses it to replace the bundle's components.
+    /// Run `f` with the message when this bundle is stopped (once): its
+    /// [`StopReason`], as text. The remote loader uses [`on_stop`](Self::on_stop).
     pub fn on_poison(&self, f: impl Fn(&str) + 'static) {
+        self.on_stop(move |reason| f(&reason.to_string()));
+    }
+
+    /// Run `f` with why when this bundle is stopped (once).
+    pub fn on_stop(&self, f: impl Fn(&StopReason) + 'static) {
         self.inner.on_poison.borrow_mut().push(Rc::new(f));
+    }
+
+    /// Whether this bundle runs on a fuel-metered engine (only a sandboxed
+    /// one does).
+    pub fn fuel_metered(&self) -> bool {
+        self.inner.store.borrow().get_fuel().is_ok()
+    }
+
+    /// The signals, effects and context provisions this sandboxed bundle
+    /// holds in the app's graph right now (`0` for an unsandboxed bundle: it isn't counted).
+    pub fn live_slots(&self) -> usize {
+        self.inner.guard.as_ref().map_or(0, |g| g.slots.get())
+    }
+
+    /// Its async host calls whose app-side future hasn't finished (`0` for
+    /// an unsandboxed bundle: they aren't counted).
+    pub fn async_in_flight(&self) -> usize {
+        self.inner.guard.as_ref().map_or(0, |g| g.in_flight.get())
     }
 
     /// The remote components this bundle exports (`module_path::Name`).
@@ -980,7 +1264,8 @@ impl KernelBundle {
                 return Err(MountError::Panicked(msg));
             }
         };
-        decode(Rc::new(UiLink { bundle }), &bytes).map_err(MountError::Decode)
+        let tree = self.inner.guard.as_ref().map(|g| g.limits.tree.clone());
+        decode(Rc::new(UiLink { bundle, tree }), &bytes).map_err(MountError::Decode)
     }
 }
 
@@ -1100,13 +1385,39 @@ fn link_host_fns(module: &Module, host_fns: &[HostFnDef], linker: &mut Linker<KS
                 }
                 let then = params[2].i32().unwrap_or(0) as u32;
                 let bundle = caller.data().bundle;
+                // A sandboxed bundle's calls are counted (over the quota it
+                // is stopped) and cancelled when it stops.
+                let guard = caller.data().guard.clone();
+                let flight = match &guard {
+                    Some(g) if g.in_flight.get() >= g.limits.max_async_calls => {
+                        return Err(halt(StopReason::Quota("async calls")));
+                    }
+                    Some(g) => {
+                        g.in_flight.set(g.in_flight.get() + 1);
+                        Some(InFlight(g.clone()))
+                    }
+                    None => None,
+                };
                 let future = f(args).map_err(wasmi::Error::new)?;
+                // An unsandboxed bundle's call runs to its end as it always
+                // has (its result is dropped if the bundle stopped meanwhile).
+                let future: std::pin::Pin<Box<dyn std::future::Future<Output = Option<Vec<u8>>>>> = match &guard {
+                    Some(g) => {
+                        let abort = Rc::new(Abort::default());
+                        let mut tasks = g.tasks.borrow_mut();
+                        tasks.retain(|t| t.strong_count() > 0);
+                        tasks.push(Rc::downgrade(&abort));
+                        Box::pin(Abortable { inner: future, abort })
+                    }
+                    None => Box::pin(async move { Some(future.await) }),
+                };
                 // An executor may finish the future inside `spawn_detached`
                 // (pollster, or an already-ready future); the completion
                 // then re-enters this bundle through this import's `Caller`.
                 with_active(&mut caller, || {
                     runtime_shared::driver::spawn_detached(async move {
-                        let reply = future.await;
+                        let _flight = flight;
+                        let Some(reply) = future.await else { return };
                         route(bundle, |c, h| c.ui_invoke(ui_hooks(bundle, h), then, &reply));
                         route(bundle, |c, h| c.ui_release(ui_hooks(bundle, h), then));
                     })
@@ -1127,6 +1438,7 @@ fn link_host_fns(module: &Module, host_fns: &[HostFnDef], linker: &mut Linker<KS
 
 fn read_args(caller: &Caller<'_, KState>, params: &[Val]) -> Result<Vec<u8>, wasmi::Error> {
     let (ptr, len) = (params[0].i32().unwrap_or(0) as u32, params[1].i32().unwrap_or(0) as u32);
+    check_len(caller.data(), len as usize)?;
     let memory = caller.data().memory.expect("kernel bridge: bundle exports no memory");
     let mut buf = vec![0u8; len as usize];
     memory

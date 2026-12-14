@@ -1,7 +1,10 @@
 # Proposal: plugins (remote bundles from anyone, on every target)
 
-> **Status: proposal; questions answered, not yet approved to build.**
-> Nothing here is built. Written 2026-12-14 for four wants from Lumicode
+> **Status: approved; phase 1 (the sandbox, #3192) built.** Nicho approved
+> the proposal and its §9 answers on 2026-12-14. Phase 1 is in
+> `remote_host::remote::{Sandbox, Limits, StopReason}` and documented in
+> `docs/remote-components.md`; its decisions beyond this text are under
+> [Phase 1 as built](#phase-1-as-built). Written 2026-12-14 for four wants from Lumicode
 > (ade), filed for its approved design
 > `ade/docs/design/commands-plugins-artifacts.md` (Lumicode #3187). Nicho
 > chose "proposal first" the same day, and answered every question in §9 as
@@ -646,3 +649,30 @@ Nicho answered these on 2026-12-14, each as recommended.
    design-live**, as in §8.
 
 No questions are open.
+
+### Phase 1 as built
+
+Nicho answered three more on 2026-12-14, each as recommended:
+
+- **The link, image and overlay rules reach everything inside a plugin's
+  tree**, the app components it builds included: the decoder provides the
+  policy as context, and the `image`, `link`, text-link and `portal` mount
+  handlers check it. A plugin allowed idea-ui can't open its `Modal` without
+  `.overlays(true)`.
+- **Over the async-call limit the bundle is stopped** with
+  `Quota("async calls")`, rather than failing the call: the async host-function
+  ABI has no error channel, and adding one would change the codec.
+- **A denied image loads as a failed one**: nothing is fetched and `on_error`
+  fires (an avatar falls back to its initials).
+
+Differences from §3 worth knowing:
+
+- `StopReason` has no `Denied` variant: a denial never stops a bundle (§3.2),
+  so nothing would produce it. It is `#[non_exhaustive]`.
+- The signal quota counts signals, memos, effects and context provisions.
+  Scopes have no count of their own: a collecting scope holds only those
+  (an empty one takes no table entry).
+- Until points land, a sandboxed bundle is mounted only through the hidden
+  `RemoteApp::__mount_export`, which points will be built on.
+- The tests are in `crates/streaming/spike/tests/sandbox.rs` (native). Their
+  web run is phase 3's.

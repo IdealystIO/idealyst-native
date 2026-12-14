@@ -338,6 +338,21 @@ pub(crate) fn install_link_handler<H: TextOps>(
     node: &H::Node,
     on_link: Option<runtime_shared::styled_text::LinkHandler>,
 ) {
+    // Inside a sandboxed tree a run's link opens only when the app's
+    // policy says so ([`crate::sandbox`]); the default opener is never
+    // reached with a URL the policy refused.
+    let on_link = match crate::sandbox::current() {
+        None => on_link,
+        Some(policy) => Some(Rc::new(move |target: String| {
+            use runtime_shared::styled_text::LinkAction;
+            let action = on_link.as_ref().map_or(LinkAction::Open, |h| h(target.clone()));
+            if action == LinkAction::Open && !policy.may_open(&target) {
+                crate::sandbox::denied(&format!("opening `{target}` from a text link"));
+                return LinkAction::Handled;
+            }
+            action
+        }) as runtime_shared::styled_text::LinkHandler),
+    };
     backend.set_text_link_handler(
         node,
         Rc::new(move |target: &str| runtime_shared::styled_text::activate_link(target, on_link.as_ref())),

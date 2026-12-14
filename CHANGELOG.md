@@ -1972,6 +1972,35 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Sandboxed remote bundles: plugins from anyone, with limits** (`remote-host` minor,
+  `runtime-vocabulary` minor; #3192, phase 1 of `docs/proposals/plugins.md`).
+  `RemoteApp::set_sandboxed(name, &wasm, Sandbox)` loads a bundle the app didn't build under a
+  policy of its own: its host functions and `Trust` (each plugin pins its author's key), the
+  app components it may build (`ComponentSet::crates([..])` / `paths([..])`), the contexts its
+  `inject` may read, and whether its links open (`.open_url(|url| …)`), which hosts its images
+  load from (`.image_hosts([..])`) and whether it may draw overlays (`.overlays(true)`); all
+  closed by default. The link, image and overlay rules hold for everything inside the plugin's
+  tree, the app components it builds included, so an allowed idea-ui `Modal` stays hidden
+  without `.overlays(true)`; a denial degrades (a denied image loads as a failed one, a
+  denied link opens nothing) instead of stopping the plugin. `Limits` bound fuel per call
+  into the bundle (wasmi fuel on an engine of its own; the app's own bundles keep an
+  unmetered one), linear memory, recursion depth, the signals, effects, context provisions and
+  callbacks it holds in the app, nodes per tree, reply size and async calls in flight. Over a limit the bundle
+  is stopped as a panicked one is, with a `StopReason` (`OutOfFuel`, `Memory`, `Stack`,
+  `Quota(..)`, `Fault(..)`, `Panic(..)`), its async host calls are cancelled, and
+  `RemoteApp::on_stopped(|bundle, reason| …)` is told, for any bundle that stops. A sandboxed
+  bundle never serves the app's own `#[component(remote)]`s, so a plugin exporting one of
+  their names can't take it over. A release bundle naming an app component outside its
+  sandbox is refused at load (`LoadError::Denied`). Mounting a plugin's components is the next
+  phase (plugin points, #3191). New in `runtime-vocabulary`: `sandbox::PrimPolicy` (the
+  primitive policy the `image`, `link`, text-link and portal handlers check),
+  `remote::sandbox::{ComponentSet, TreeSandbox}`, `Link::sandbox` / `Link::quota` (defaulted),
+  and `DecodeError::Denied` / `DecodeError::TooLarge` (new variants of an exhaustive enum: a
+  `match` on `DecodeError` outside the framework needs an arm for them). A stopped bundle's
+  components now read "the remote component's bundle was stopped: …" instead of "…
+  panicked: …", and a trusted bundle that overflows wasmi's stack reports
+  `StopReason::Stack`. See [remote components](docs/remote-components.md#bundles-from-someone-else-sandboxes).
+
 - **Markdown code blocks take actions, such as a copy button on hover** (`markdown` minor;
   #3182). `Markdown(code_block = Some(Rc::new(|info: CodeBlockInfo, block: Element| …)))`
   renders each code block yourself: the override gets the block's code and fence language

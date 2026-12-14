@@ -14,6 +14,12 @@
 //!   ([`remote::install`], [`remote::install_with`], [`remote::RemoteApp`]).
 //! - [`fetch`]: a minimal HTTP GET for pulling a bundle from `stream-serve`.
 //!
+//! A bundle from someone else runs sandboxed
+//! ([`remote::RemoteApp::set_sandboxed`], [`remote::Sandbox`]): its own host
+//! functions, trust, components, context and primitives, and fuel, memory,
+//! stack and app-side limits; over a limit it is stopped with a
+//! [`StopReason`].
+//!
 //! See `crates/streaming/README.md` for the design and its measurements.
 
 pub mod fetch;
@@ -47,6 +53,9 @@ pub enum LoadError {
     /// host function, or one that crosses differently (its requires
     /// section, checked against [`remote::provides`]). Each problem named.
     Incompatible(Vec<remote_bundle::Problem>),
+    /// The bundle is loaded under a sandbox, and its release build names app
+    /// components the sandbox doesn't allow. Each one named.
+    Denied(Vec<String>),
 }
 
 impl std::fmt::Display for LoadError {
@@ -60,6 +69,9 @@ impl std::fmt::Display for LoadError {
             LoadError::Incompatible(problems) => {
                 let list: Vec<String> = problems.iter().map(|p| p.to_string()).collect();
                 write!(f, "bundle needs what this app doesn't have: {}", list.join("; "))
+            }
+            LoadError::Denied(components) => {
+                write!(f, "bundle builds app components its sandbox doesn't allow: {}", components.join(", "))
             }
             LoadError::IncompatibleCodec { app, bundle } => {
                 let bundle = bundle.map_or_else(|| "1 (unreported)".to_string(), |v| v.to_string());
@@ -84,6 +96,48 @@ impl std::error::Error for LoadError {}
 impl From<wasmi::Error> for LoadError {
     fn from(e: wasmi::Error) -> Self {
         LoadError::Wasm(e)
+    }
+}
+
+/// Why a bundle was stopped. A stopped bundle is never called again: its
+/// components show the reason in their place, its async host calls are
+/// dropped (cancelled, for a sandboxed bundle), and the app runs on.
+///
+/// Only a sandboxed bundle (`remote::RemoteApp::set_sandboxed`) has limits
+/// and quotas; any bundle can panic or send the app something it can't use.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum StopReason {
+    /// It panicked (or trapped): the bundle's panic message when it kept one.
+    Panic(String),
+    /// One call into it ran past its sandbox's fuel: a loop that doesn't end,
+    /// or work far bigger than the limit allows.
+    OutOfFuel,
+    /// It grew its linear memory past its sandbox's limit.
+    Memory,
+    /// It recursed past its sandbox's stack limit.
+    Stack,
+    /// It went over one of its sandbox's quotas on what it holds in the app:
+    /// `"signals"` (signals, memos, effects and context provisions),
+    /// `"callbacks"` (handlers,
+    /// getters and builders the app holds for it) or `"async calls"`
+    /// (host calls in flight).
+    Quota(&'static str),
+    /// It asked the app for something invalid, or sent what the app can't
+    /// read: a malformed reply, a handle that isn't its, a reply over the
+    /// sandbox's size limit.
+    Fault(String),
+}
+
+impl std::fmt::Display for StopReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            StopReason::Panic(msg) | StopReason::Fault(msg) => f.write_str(msg),
+            StopReason::OutOfFuel => f.write_str("it ran past its fuel limit (a loop that never ends?)"),
+            StopReason::Memory => f.write_str("it grew past its memory limit"),
+            StopReason::Stack => f.write_str("it recursed past its stack limit"),
+            StopReason::Quota(what) => write!(f, "it went over its {what} quota"),
+        }
     }
 }
 

@@ -575,3 +575,129 @@ pub fn NewerBundle() -> Element {
     let tree = ui! { text { "only a bundle build sends this" } };
     tree
 }
+
+/// Remote components that misbehave on purpose, for the sandbox tests
+/// (`tests/sandbox.rs`): each runs past one of a sandbox's limits, or
+/// reaches for something a sandbox denies.
+pub mod sandboxed {
+    use std::cell::RefCell;
+
+    use runtime_core::{component, signal, ui, Element};
+
+    /// A cheap handler (`tick`) and one that never returns (`spin forever`).
+    #[component(remote)]
+    pub fn Spinner() -> Element {
+        let ticks = signal(0i64);
+        ui! {
+            view() {
+                text { "ticks {ticks}" }
+                button(label = "tick", on_click = move || ticks.update(|t| t + 1))
+                button(label = "spin forever", on_click = move || {
+                    let mut i = 0u64;
+                    loop {
+                        i = std::hint::black_box(i.wrapping_add(1));
+                    }
+                })
+            }
+        }
+    }
+
+    thread_local! {
+        static HOARD: RefCell<Vec<Vec<u8>>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// Allocates a megabyte at a time and keeps it, without end.
+    #[component(remote)]
+    pub fn Hoarder() -> Element {
+        ui! {
+            button(label = "hoard", on_click = move || HOARD.with(|h| loop {
+                h.borrow_mut().push(vec![1u8; 1 << 20]);
+            }))
+        }
+    }
+
+    /// Recursion that can't be turned into a loop: the work after the
+    /// call keeps every frame alive.
+    #[inline(never)]
+    #[cfg_attr(not(idealyst_stream_guest), allow(dead_code))]
+    fn descend(n: u64) -> u64 {
+        if n == 0 {
+            return 0;
+        }
+        let below = descend(std::hint::black_box(n - 1));
+        std::hint::black_box(below) + 1
+    }
+
+    /// Recurses a million calls deep.
+    #[component(remote)]
+    pub fn Deep() -> Element {
+        ui! {
+            button(label = "recurse", on_click = move || {
+                std::hint::black_box(descend(std::hint::black_box(1_000_000)));
+            })
+        }
+    }
+
+    /// Makes 100 000 signals as it mounts.
+    #[component(remote)]
+    pub fn Flood() -> Element {
+        let all: Vec<_> = (0..100_000i64).map(signal).collect();
+        let n = all.len();
+        ui! { text { "flooded {n}" } }
+    }
+
+    /// Starts 40 photos at once (`burst`), or one (`one`).
+    #[component(remote)]
+    pub fn Burst() -> Element {
+        let done = signal(0i64);
+        let shoot = move |n: usize| {
+            for _ in 0..n {
+                runtime_vocabulary::scoped_spawn::spawn_then(
+                    spike_camera::take_photo(spike_camera::PhotoOptions { camera: "back".into() }),
+                    move |_| done.update(|d| d + 1),
+                )
+            }
+        };
+        ui! {
+            view() {
+                text { "photos {done}" }
+                button(label = "one", on_click = move || shoot(1))
+                button(label = "burst", on_click = move || shoot(40))
+            }
+        }
+    }
+
+    /// Every primitive that reaches outside the app's window: an external
+    /// link, an image on an allowed host and one on another, an overlay —
+    /// and the app's own [`super::AppSheet`], which draws one.
+    #[component(remote)]
+    pub fn Outside() -> Element {
+        use super::AppSheet;
+        let failed = signal(0i64);
+        ui! {
+            view() {
+                link(external = "https://example.com/out") {
+                    text { "out link" }
+                }
+                image(src = "https://img.example.com/a.png")
+                image(src = "https://evil.example.com/b.png", on_error = move || failed.update(|f| f + 1))
+                text { "images failed {failed}" }
+                overlay() {
+                    text { "bundle overlay content" }
+                }
+                AppSheet()
+            }
+        }
+    }
+}
+
+/// An APP component that draws over the app: a sandboxed bundle allowed to
+/// build it still may not show its overlay.
+#[component]
+pub fn AppSheet() -> Element {
+    ui! {
+        overlay() {
+            text { "app sheet content" }
+        }
+    }
+}

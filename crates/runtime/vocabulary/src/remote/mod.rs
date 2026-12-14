@@ -58,6 +58,9 @@ pub mod handles;
 #[cfg(not(idealyst_stream_guest))]
 pub mod host;
 pub mod host_fn;
+/// What a sandboxed bundle's trees may build ([`sandbox::ComponentSet`],
+/// [`sandbox::TreeSandbox`]).
+pub mod sandbox;
 pub use host_fn::HostFnDef;
 pub mod shape;
 pub mod site;

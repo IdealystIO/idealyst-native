@@ -20,6 +20,19 @@ where
     H: PortalOps + StyleServices,
 {
     let backend = cx.backend().clone();
+    // Inside a sandboxed tree that may not draw over the app
+    // ([`crate::sandbox`]): the portal mounts hidden and empty, so a
+    // plugin's dialog never covers the app (a fake sign-in sheet is the
+    // case this stops).
+    if crate::sandbox::current().is_some_and(|p| !p.overlays) {
+        crate::sandbox::denied("an overlay (portal)");
+        drop(children);
+        let node = backend.borrow_mut().create_portal(prim.target, None, false, &prim.a11y);
+        backend.borrow_mut().set_portal_hidden(&node, true);
+        let (backend_c, node_c) = (backend.clone(), node.clone());
+        on_teardown(move || release(backend_c, node_c));
+        return node;
+    }
     // `on_dismiss` is held by native chrome (an Escape controller, a
     // backdrop tap target) that can outlive the portal's scope.
     let alive = crate::callback_guard::ScopeAlive::current();

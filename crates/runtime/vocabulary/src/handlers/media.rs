@@ -34,6 +34,10 @@ where
             .borrow_mut()
             .register_asset(asset.id, asset.tag, &asset.source);
     }
+    let mut prim = prim;
+    if let Some(policy) = crate::sandbox::current() {
+        prim.src = sandboxed_src(prim.src, policy, prim.on_error.clone());
+    }
     let initial_src = initial_of(&prim.src);
     let (initial_alt, dyn_alt) = match prim.alt {
         Value::Const(alt) => (alt, None),
@@ -83,6 +87,32 @@ where
         fill(handle);
     }
     node
+}
+
+/// An image source inside a sandboxed tree ([`crate::sandbox`]): a source
+/// the policy denies becomes the empty source (nothing is fetched) and
+/// reports as a failed load, so a component falls back as it does for a
+/// broken URL (an avatar shows its initials). `on_error` runs on the next
+/// microtask, never inside the src binding's effect.
+fn sandboxed_src(
+    src: Value<String>,
+    policy: Rc<crate::sandbox::PrimPolicy>,
+    on_error: Option<runtime_shared::ImageErrorHandler>,
+) -> Value<String> {
+    let filter = move |url: String| -> String {
+        if policy.image_allowed(&url) {
+            return url;
+        }
+        crate::sandbox::denied(&format!("image source `{url}` (not on the sandbox's image hosts)"));
+        if let Some(on_error) = on_error.clone() {
+            runtime_shared::schedule_microtask(move || on_error());
+        }
+        String::new()
+    };
+    match src {
+        Value::Const(url) => Value::Const(filter(url)),
+        Value::Dyn(f) => Value::Dyn(Box::new(move || filter(f()))),
+    }
 }
 
 /// Mount an `icon`.
@@ -189,6 +219,54 @@ where
 /// attach_style → `Dyn` url binding (`update_link_url`, first fire at
 /// mount) → ref-fill.
 pub fn mount_link<H>(cx: &mut MountCx<'_, H>, prim: LinkPrim, children: Vec<Element>) -> H::Node
+where
+    H: LinkOps + StyleServices + IntrospectionOps,
+{
+    match crate::sandbox::current() {
+        Some(policy) => mount_link_inner(cx, sandboxed_link(prim, policy), children),
+        None => mount_link_inner(cx, prim, children),
+    }
+}
+
+/// A `link` inside a sandboxed tree ([`crate::sandbox`]). Every activation
+/// goes through the policy: a URL link opens only when the app's
+/// `open_url` says yes, a route link never navigates (a bundle reaches the
+/// app's navigators only through handles its props pass), and a link with
+/// its own `on_activate` runs it (bundle code, which opens nothing by
+/// itself). The link is mounted as an in-app link with an empty URL, so no
+/// backend opens anything natively (web's `<a href>` on a modified click,
+/// or `target="_blank"` for an external link).
+fn sandboxed_link(prim: LinkPrim, policy: Rc<crate::sandbox::PrimPolicy>) -> LinkPrim {
+    let url = Rc::new(std::cell::RefCell::new(initial_of(&prim.url)));
+    if let Value::Dyn(f) = prim.url {
+        let url = url.clone();
+        let _binding = effect(move || *url.borrow_mut() = f());
+    }
+    let on_activate: Rc<dyn Fn()> = match (prim.on_activate, prim.route_link) {
+        (Some(cb), _) => cb,
+        (None, Some(route)) => {
+            let name = route.name;
+            Rc::new(move || crate::sandbox::denied(&format!("navigation to route `{name}` from a link")))
+        }
+        (None, None) => Rc::new(move || {
+            let url = url.borrow().clone();
+            if policy.may_open(&url) {
+                runtime_shared::open_url(&url);
+            } else {
+                crate::sandbox::denied(&format!("opening `{url}` from a link"));
+            }
+        }),
+    };
+    LinkPrim {
+        url: Value::Const(String::new()),
+        external: false,
+        on_activate: Some(on_activate),
+        route_link: None,
+        ..prim
+    }
+}
+
+fn mount_link_inner<H>(cx: &mut MountCx<'_, H>, prim: LinkPrim, children: Vec<Element>) -> H::Node
 where
     H: LinkOps + StyleServices + IntrospectionOps,
 {

@@ -507,6 +507,9 @@ pub mod slots;
 #[cfg(feature = "ui-overlay")]
 pub mod overlay;
 pub mod style_attach;
+/// What a sandboxed remote bundle's tree may do with `link`, `image` and
+/// overlays: the policy the mount handlers check.
+pub mod sandbox;
 pub mod escape_dismiss;
 pub mod keyboard;
 pub mod safe_area;

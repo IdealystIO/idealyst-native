@@ -201,8 +201,9 @@ position and kind, so renaming one keeps old bundles loading.
 ## Several bundles
 
 The loader (`remote_host::remote`) holds named bundles. A remote component
-mounts from the first bundle whose exports include its mount function, so
-which bundle serves what is read from the bundles themselves, not configured.
+mounts from the first bundle not loaded sandboxed whose exports include its
+mount function, so which bundle serves what is read from the bundles
+themselves, not configured.
 
 A mounted remote component re-mounts when the number it follows changes
 (`Loader::generation_of`). Each bundle has its own number, bumped when it is
@@ -232,10 +233,72 @@ the bundle for good:
    so each component shows the bundle's panic message in its place.
 4. **The app carries on.** A reload brings the components back.
 
+A sandboxed bundle is also stopped when it runs past a limit (see
+[Sandboxed bundles](#sandboxed-bundles)); its async host calls are then
+cancelled. The loader tells the app about every stop, with its
+`StopReason` (`RemoteApp::on_stopped`).
+
 Release apps are built with `panic = "abort"`, so the app itself must never
 panic on the bundle's behalf. A bundle that sends something invalid (a kernel
 request out of order, a reply that doesn't decode, a pointer out of bounds,
 bad host-function arguments) is reported as a fault and stopped the same way.
+
+## Sandboxed bundles
+
+A bundle loaded with `set_sandboxed` carries its `Sandbox`, split between the
+two places a bundle's requests arrive.
+
+**The loader (`remote-host`'s `kernel.rs`)** holds the engine side, in a
+per-bundle guard on the store's data:
+
+- **Its own interpreter, metered.** wasmi turns fuel on per `Engine`, and
+  metering costs every instruction, so a sandboxed bundle gets an engine of its
+  own with `consume_fuel` and its recursion depth; the app's own bundles keep
+  an engine without fuel.
+- **Fuel per outermost call.** Every call from the app's own code into a bundle
+  goes through its `Store`, and that is where the fuel is refilled (`refill`).
+  A call made while one of the bundle's imports is in flight goes through that
+  import's `Caller` and spends the outer call's fuel, so nested calls share one
+  budget and nothing saves fuel up. Loading (the start function, init, context
+  registration) gets one budget too.
+- **Memory** is capped with wasmi's `StoreLimits`, set to trap on a failed
+  grow: a Rust bundle answers a failed grow by aborting, which would read as a
+  panic rather than as `Memory`.
+- **Why a bundle stopped** is read from the trap: `OutOfFuel`, `StackOverflow`
+  and `GrowthOperationLimited` trap codes map to `OutOfFuel`, `Stack` and
+  `Memory`, and are never followed by a call for the panic message (that would
+  run more of the bundle). An import refusing a request raises a `Halt` host
+  error carrying its reason (a quota, an oversized buffer).
+- **Quotas on what it holds in the app.** The bridged kernel puts a bundle's
+  signals, effects and context provisions in the app's arena, which its memory
+  cap never sees. `signal_create`, `effect_create` and the two `provide`
+  imports count them; the host proxies' drops (`drop_value`, `drop_effect`,
+  `drop_context`) count them back down, so the count follows the slots
+  exactly. A collecting scope holds only these (an empty one takes no entry),
+  so scopes need no count of their own. Async host calls are counted while their future runs, and each
+  is wrapped so that stopping the bundle drops it.
+- **Buffers it hands the app** (replies, arguments, handle calls) are checked
+  against the reply limit before the app copies them.
+- **Context** reaches it through the `ctx_fetch` import, which answers "none"
+  for a type path outside the sandbox's set.
+- **Host functions and trust** are the sandbox's own, checked exactly as the
+  loader's `Options` are for its own bundles.
+
+**The decoder (runtime-vocabulary's `remote::host`)** holds the tree side. A
+bundle's `Link` hands it a `TreeSandbox` (`remote::sandbox`): app components
+outside its `ComponentSet` fail the tree as `DecodeError::Denied`, a tree over
+its node limit as `DecodeError::TooLarge`, and every callback the app holds for
+the bundle is counted against its quota as the `CbRef` is made and released.
+
+**The primitives** read a `PrimPolicy` the decoder provides as context around
+every tree it decodes from a sandboxed bundle (`runtime_vocabulary::sandbox`).
+Context follows the tree, so the image, link, text-link and portal mount
+handlers see it for every node inside: the bundle's own and those of the app
+components it builds. Outside a sandboxed tree they see none; a thread-local
+flag skips the context lookup in apps that never decoded one.
+
+The loader never mounts a sandboxed bundle for one of the app's own remote
+components: `serving` skips sandboxed bundles.
 
 ## Release bundles and signatures
 
