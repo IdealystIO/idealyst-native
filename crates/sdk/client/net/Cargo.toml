@@ -46,6 +46,9 @@ thiserror = { workspace = true }
 # `Request::send` consults them before the transport. Dependency-free;
 # with no rule set it is one atomic load per request.
 test-net = { workspace = true }
+# Per-origin headers the app set (`origin_headers::set`): every request to
+# that origin carries them unless it sets the same header itself.
+origin-headers = { workspace = true }
 
 # reqwest with rustls (no native-tls, no OpenSSL). The async HTTP `transport`
 # uses it only on Linux/Windows (Apple/mobile have native stacks — see lib.rs),

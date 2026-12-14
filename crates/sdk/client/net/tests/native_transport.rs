@@ -234,6 +234,37 @@ async fn regression_default_headers_apply_to_every_request() {
     }
 }
 
+/// #3048: headers the app set for an origin (`origin_headers::set`) go
+/// with every request to it; a request's own header of the same name wins,
+/// and another origin gets nothing.
+#[tokio::test]
+async fn origin_headers_apply_to_their_origin_and_yield_to_the_request() {
+    let server = serve(Canned::ok("ok")).await;
+    let other = serve(Canned::ok("ok")).await;
+    origin_headers::set(&server.base_url, "Authorization", "Bearer origin");
+    let client = Client::new();
+    client.get(format!("{}/a", server.base_url)).send().await.unwrap();
+    client
+        .get(format!("{}/b", server.base_url))
+        .set_header("Authorization", "Bearer mine")
+        .send()
+        .await
+        .unwrap();
+    client.get(format!("{}/c", other.base_url)).send().await.unwrap();
+    origin_headers::clear(&server.base_url);
+
+    let auth = |cap: &common::Captured| {
+        cap.headers
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case("authorization"))
+            .map(|(_, v)| v.clone())
+    };
+    let caps = server.captured();
+    assert_eq!(auth(&caps[0]).as_deref(), Some("Bearer origin"));
+    assert_eq!(auth(&caps[1]).as_deref(), Some("Bearer mine"), "the request's own header wins");
+    assert_eq!(auth(&other.captured()[0]), None, "never to another origin");
+}
+
 #[tokio::test]
 async fn regression_response_headers_round_trip() {
     let server = serve(Canned {

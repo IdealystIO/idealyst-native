@@ -8547,6 +8547,7 @@ dependencies = [
  "ndk-context",
  "objc2 0.5.2",
  "objc2-foundation 0.2.2",
+ "origin-headers",
  "reqwest",
  "serde",
  "serde_json",

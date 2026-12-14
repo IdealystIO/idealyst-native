@@ -151,6 +151,13 @@ impl RequestBuilder {
             }
         }
         let url = resolve_url(self.client.inner.base_url.as_deref(), &self.url)?;
+        // The app's headers for this origin (`origin_headers::set`), under
+        // the request's and the client's own: a header of the same name
+        // set here wins.
+        let mut headers = self.headers;
+        for (name, value) in origin_headers::for_url(&url) {
+            headers.set_if_absent(name, value);
+        }
         // A test's rule for this request (the robot's `net.*` functions):
         // answer it without the network, or hold it until released.
         match test_net::intercept(self.method.as_str(), &url) {
@@ -169,7 +176,7 @@ impl RequestBuilder {
             &self.client.inner.transport,
             self.method,
             url,
-            self.headers,
+            headers,
             self.body,
             self.timeout,
             self.cancel,
