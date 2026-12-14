@@ -3982,22 +3982,25 @@ impl CatalogService {
         }
 
         let cat = self.catalog.read().await;
-        // (score, kind, name, fqn, excerpt-source-text, matched-terms)
-        let mut hits: Vec<(usize, &'static str, String, String, String, Vec<String>)> = Vec::new();
+        let mut hits: Vec<SearchHit> = Vec::new();
 
         // Push a hit if the entry matches at least one term. `fields` are
         // the searchable strings (name + invocation/title/etc.); `body` is
         // the longer text the excerpt is drawn from (docs / guide body).
         let consider =
-            |kind: &'static str,
-             name: String,
-             fqn: String,
-             fields: &[&str],
-             body: &str,
-             hits: &mut Vec<(usize, &'static str, String, String, String, Vec<String>)>| {
+            |kind: &'static str, name: String, fqn: String, fields: &[&str], body: &str, hits: &mut Vec<SearchHit>| {
                 let matched = matched_terms(&terms, fields, body);
                 if !matched.is_empty() {
-                    hits.push((matched.len(), kind, name, fqn, body.to_string(), matched));
+                    hits.push(SearchHit {
+                        score: matched.len(),
+                        phrase: phrase_hit(&terms, fields, body),
+                        name_hits: name_hits(&terms, fields),
+                        kind,
+                        name,
+                        fqn,
+                        body: body.to_string(),
+                        matched,
+                    });
                 }
             };
 
@@ -4046,14 +4049,11 @@ impl CatalogService {
             );
         }
         for g in cat.guides() {
-            consider(
-                "guide",
-                g.slug.to_string(),
-                g.slug.to_string(),
-                &[g.slug, g.title],
-                g.body,
-                &mut hits,
-            );
+            // A guide's front-matter `tags` are its curated keywords, so
+            // they rank with its slug and title, as name hits.
+            let mut fields = vec![g.slug, g.title];
+            fields.extend_from_slice(g.tags);
+            consider("guide", g.slug.to_string(), g.slug.to_string(), &fields, g.body, &mut hits);
         }
         for t in cat.types() {
             let fqn = format!("{}::{}", t.module_path, t.short_name);
@@ -4123,27 +4123,42 @@ impl CatalogService {
             );
         }
 
-        // Rank: most distinct query terms first, then a stable
-        // (kind, name) tie-break so output is deterministic.
-        hits.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| (a.1, &a.2).cmp(&(b.1, &b.2))));
+        // Rank: most distinct query terms first; among those, an entry
+        // holding the query as a phrase ("empty state", "no results"),
+        // then one whose name holds more of the terms; then a stable
+        // (kind, name) tie-break so output is deterministic. Without the
+        // phrase key every guide that says "empty" and "state" anywhere
+        // tied, and the alphabet put `charts` above the `layouts` guide
+        // that documents list states.
+        hits.sort_by(|a, b| {
+            b.score
+                .cmp(&a.score)
+                .then_with(|| b.phrase.cmp(&a.phrase))
+                .then_with(|| b.name_hits.cmp(&a.name_hits))
+                .then_with(|| (a.kind, &a.name).cmp(&(b.kind, &b.name)))
+        });
 
         let json: Vec<serde_json::Value> = hits
             .iter()
-            .map(|(score, kind, name, fqn, body, matched)| {
-                // Excerpt around the first matched term that actually
-                // occurs in the body (terms may match only the name).
-                let anchor = matched
-                    .iter()
-                    .find(|t| body.to_lowercase().contains(t.as_str()))
-                    .cloned()
+            .map(|h| {
+                // Excerpt around the query as a phrase where the body
+                // spells it plainly, else around the first matched term
+                // that occurs in the body (terms may match only the name).
+                let lower = h.body.to_lowercase();
+                let phrase = h
+                    .phrase
+                    .then(|| [" ", "-", "_"].map(|sep| terms.join(sep)))
+                    .and_then(|spellings| spellings.into_iter().find(|p| lower.contains(p.as_str())));
+                let anchor = phrase
+                    .or_else(|| h.matched.iter().find(|t| lower.contains(t.as_str())).cloned())
                     .unwrap_or_default();
                 serde_json::json!({
-                    "kind": kind,
-                    "name": name,
-                    "fqn": fqn,
-                    "score": score,
-                    "matched_terms": matched,
-                    "docs_excerpt": docs_excerpt_around(body, &anchor),
+                    "kind": h.kind,
+                    "name": h.name,
+                    "fqn": h.fqn,
+                    "score": h.score,
+                    "matched_terms": h.matched,
+                    "docs_excerpt": docs_excerpt_around(&h.body, &anchor),
                 })
             })
             .collect();
@@ -4405,6 +4420,67 @@ impl CatalogService {
 /// `body`. Returns the matched subset in query order; empty means the
 /// entry is not a hit. The OR + rank-by-count semantics of `search` are
 /// built on this — an entry's score is the length of this set.
+/// One `search` result before it is ranked and rendered.
+struct SearchHit {
+    /// How many distinct query terms the entry holds.
+    score: usize,
+    /// The entry holds the whole query as a phrase (see [`phrase_hit`]).
+    phrase: bool,
+    /// How many query terms its name or title holds.
+    name_hits: usize,
+    kind: &'static str,
+    name: String,
+    fqn: String,
+    /// The text the excerpt is drawn from.
+    body: String,
+    matched: Vec<String>,
+}
+
+/// `s` as lowercase words separated by single spaces, a camelCase or
+/// PascalCase name split at its humps and `-`/`_`/punctuation read as a
+/// space, so "ListStates", "list_states" and "list-states" all read
+/// "list states".
+fn search_words(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 8);
+    let mut prev_lower = false;
+    for c in s.chars() {
+        if c.is_alphanumeric() {
+            if c.is_uppercase() && prev_lower {
+                out.push(' ');
+            }
+            prev_lower = c.is_lowercase() || c.is_numeric();
+            out.extend(c.to_lowercase());
+        } else {
+            prev_lower = false;
+            if !out.ends_with(' ') {
+                out.push(' ');
+            }
+        }
+    }
+    out
+}
+
+/// A query of two or more terms appears, in order and adjacent, in the
+/// entry's name, title or body, read through [`search_words`]. One term is
+/// never a phrase.
+fn phrase_hit(terms: &[String], fields: &[&str], body: &str) -> bool {
+    if terms.len() < 2 {
+        return false;
+    }
+    let phrase = search_words(&terms.join(" "));
+    let phrase = phrase.trim();
+    if phrase.is_empty() {
+        return false;
+    }
+    fields.iter().any(|f| search_words(f).contains(phrase)) || search_words(body).contains(phrase)
+}
+
+/// How many query terms the entry's name or title fields hold.
+fn name_hits(terms: &[String], fields: &[&str]) -> usize {
+    let names: String = fields.iter().map(|f| f.to_lowercase()).collect::<Vec<_>>().join(" ");
+    terms.iter().filter(|t| names.contains(t.as_str())).count()
+}
+
 fn matched_terms(terms: &[String], fields: &[&str], body: &str) -> Vec<String> {
     let haystack: String = {
         let mut s = String::new();
@@ -5669,6 +5745,52 @@ mod tests {
             .filter_map(|h| h["name"].as_str())
             .collect();
         assert!(prims.contains(&"scroll_view"), "got {prims:?}");
+    }
+
+    /// #3282: in the #2785 challenge runs no agent used `ListStates`.
+    /// The words an agent building a list searches with tied every guide
+    /// that says "empty" and "state" somewhere, and the alphabet ranked
+    /// `charts` first. A phrase match and the guide's tags now rank the
+    /// `layouts` guide, which documents `ListStates`, above them.
+    #[tokio::test]
+    async fn regression_list_state_queries_rank_the_layouts_guide_first() {
+        let svc = CatalogService::new();
+        // `i18n` ("No results") and `lazy-loading` ("loading state") hold
+        // some of these as phrases too; the layouts guide's tags rank it
+        // above them.
+        for query in ["empty state", "no results", "loading state", "error state retry", "list states"] {
+            let r = svc
+                .search(Parameters(SearchRequest { query: query.into(), app: None }))
+                .await
+                .unwrap();
+            let v = parse_array(&r);
+            let guides: Vec<&str> = v
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|h| h["kind"] == "guide")
+                .filter_map(|h| h["name"].as_str())
+                .take(3)
+                .collect();
+            assert_eq!(guides.first(), Some(&"layouts"), "query {query:?}: first guides {guides:?}");
+        }
+    }
+
+    #[test]
+    fn search_words_split_names_and_separators() {
+        assert_eq!(search_words("ListStates").trim(), "list states");
+        assert_eq!(search_words("no-results state").trim(), "no results state");
+        assert_eq!(search_words("list_states").trim(), "list states");
+        assert_eq!(search_words("HTTPServer2").trim(), "httpserver2");
+    }
+
+    #[test]
+    fn a_phrase_needs_two_adjacent_terms_in_order() {
+        let terms = |q: &str| q.split_whitespace().map(str::to_string).collect::<Vec<_>>();
+        assert!(phrase_hit(&terms("list states"), &["ListStates"], ""));
+        assert!(phrase_hit(&terms("empty state"), &["x"], "the empty-state rule"));
+        assert!(!phrase_hit(&terms("empty state"), &["x"], "state is empty"));
+        assert!(!phrase_hit(&terms("state"), &["state"], "state"), "one term is never a phrase");
     }
 
     #[tokio::test]

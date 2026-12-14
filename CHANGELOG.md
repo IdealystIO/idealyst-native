@@ -6025,6 +6025,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **The MCP `search` ranks a phrase and a guide's tags** (`mcp-server` patch; #3282). Entries
+  that matched the same number of query words were ordered by kind and name, so "empty state"
+  put the `charts` guide above the `layouts` guide that documents list states. Among equal
+  matches an entry holding the query as a phrase (camelCase, `-` and `_` read as spaces) now
+  ranks first, then one whose name holds more of the words; a guide's front-matter `tags` count
+  as its name.
+
 - **design-mcp errors say what was expected** (`design-model`, `design-mcp`; #3282). A
   `design_edit` op that doesn't parse is answered with a whole example of that op (serde named
   one missing field per call, so an agent learned `add_state`'s shape in four calls); the
