@@ -2496,6 +2496,20 @@ impl Harness {
         drop(std::mem::take(&mut *self.shared.image_load_handlers.borrow_mut()));
         drop(std::mem::take(&mut *self.shared.image_error_handlers.borrow_mut()));
         drop(std::mem::take(&mut *self.shared.focus_handlers.borrow_mut()));
+        // The per-node maps the handle and paste helpers read are
+        // thread-local (a handle reaches the mock with only its node), so
+        // they outlive this harness. Drop this harness's nodes from them:
+        // a text area's model holds its `on_change`, and a remote tree's
+        // callback held there keeps the whole bundle connection alive.
+        let nodes: Vec<Node> = self.shared.kinds.borrow().keys().copied().collect();
+        let dropped_areas: Vec<TextAreaModel> =
+            TEXT_AREAS.with(|m| { let mut m = m.borrow_mut(); nodes.iter().filter_map(|n| m.remove(n)).collect() });
+        let dropped_pastes: Vec<runtime_shared::PasteHandler> =
+            PASTE_HANDLERS.with(|m| { let mut m = m.borrow_mut(); nodes.iter().filter_map(|n| m.remove(n)).collect() });
+        // Dropped outside the map borrows: a handler's captures may run
+        // drop code that reaches the mock again.
+        drop(dropped_areas);
+        drop(dropped_pastes);
     }
 
     /// Deliver one phase of a single-finger touch that landed on `hit`, the
@@ -2866,3 +2880,51 @@ const _: () = {
     const fn assert_all_caps<T: runtime_vocabulary::AllCaps>() {}
     assert_all_caps::<HostMock>()
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use runtime_vocabulary::builders::{text_area, text_input};
+
+    /// Regression: `forget_handlers` left each text area's model (which
+    /// holds its `on_change`) and each field's `on_paste` in the mock's
+    /// thread-local maps, so whatever they captured outlived the harness. A
+    /// remote Textarea's `on_change` is a callback into its bundle, so the
+    /// bundle's whole tree stayed alive after it unmounted (stream-spike's
+    /// `idea_ui::forms`).
+    #[test]
+    fn regression_forget_handlers_drops_text_area_and_paste_handlers() {
+        let owned = Rc::new(());
+        let h = Harness::new();
+        let (a, b, c) = (owned.clone(), owned.clone(), owned.clone());
+        let tree = h.world.enter(|| {
+            runtime_scene::component_scope(move || {
+                runtime_vocabulary::builders::view()
+                    .child(
+                        text_area()
+                            .on_change(move |_| {
+                                let _ = &a;
+                            })
+                            .on_paste(move |_| {
+                                let _ = &b;
+                            })
+                            .build(),
+                    )
+                    .child(
+                        text_input()
+                            .on_paste(move |_| {
+                                let _ = &c;
+                            })
+                            .build(),
+                    )
+                    .build()
+            })
+        });
+        let realized = h.mount(tree);
+        h.flush();
+        drop(realized);
+        h.flush();
+        h.forget_handlers();
+        assert_eq!(Rc::strong_count(&owned), 1, "a text area's or field's handler outlived forget_handlers");
+    }
+}
