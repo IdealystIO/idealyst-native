@@ -307,6 +307,7 @@ pub fn start(config: Config, options: Options) -> Result<Ota, String> {
     let remote = remote_host::remote::install_empty(remote_host::remote::Options {
         host_fns,
         trust: trust.clone(),
+        ..remote_host::remote::Options::default()
     });
     let cache = match options.cache_dir {
         Some(dir) => dir,

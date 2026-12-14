@@ -111,6 +111,22 @@ pub mod previews;
 #[cfg(all(feature = "remote", any(not(target_arch = "wasm32"), idealyst_stream_guest)))]
 pub mod remote;
 
+// `#[plugin_point]` / `#[implements]` where there is no remote module (a web
+// app build, or `remote` off): the props struct and the point's type stay,
+// with nothing to cross. The real expansions are in `remote::point`.
+#[cfg(not(all(feature = "remote", any(not(target_arch = "wasm32"), idealyst_stream_guest))))]
+#[macro_export]
+#[doc(hidden)]
+macro_rules! __plugin_point {
+    ($($t:tt)*) => {};
+}
+#[cfg(not(all(feature = "remote", any(not(target_arch = "wasm32"), idealyst_stream_guest))))]
+#[macro_export]
+#[doc(hidden)]
+macro_rules! __point_check {
+    ($($t:tt)*) => {};
+}
+
 /// `#[component]`'s emission for this build: a remote bundle build (the
 /// vocabulary's `idealyst_stream_guest`), where an app component's body is
 /// replaced by an import of the app's copy, or any other build. Chosen by

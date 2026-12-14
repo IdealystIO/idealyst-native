@@ -12576,6 +12576,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "spike-plugin"
+version = "0.1.0"
+dependencies = [
+ "runtime-core",
+ "runtime-scene",
+ "runtime-shared",
+ "runtime-vocabulary",
+ "runtime-world",
+ "spike-points",
+]
+
+[[package]]
+name = "spike-points"
+version = "0.1.0"
+dependencies = [
+ "runtime-core",
+ "runtime-vocabulary",
+ "runtime-world",
+]
+
+[[package]]
 name = "spike-remoteattr"
 version = "0.1.0"
 dependencies = [
@@ -12858,6 +12879,7 @@ dependencies = [
 name = "stream-spike"
 version = "0.1.0"
 dependencies = [
+ "build-remote",
  "host-mock",
  "idea-ui",
  "remote-abi",
@@ -12871,6 +12893,7 @@ dependencies = [
  "spike-camera",
  "spike-components",
  "spike-ideaui",
+ "spike-points",
  "spike-remoteattr",
  "stack-navigator",
  "wasmi",

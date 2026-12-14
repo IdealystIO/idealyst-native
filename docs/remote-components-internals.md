@@ -300,6 +300,45 @@ flag skips the context lookup in apps that never decoded one.
 The loader never mounts a sandboxed bundle for one of the app's own remote
 components: `serving` skips sandboxed bundles.
 
+## Plugin points
+
+`#[plugin_point]` (in a crate both sides compile) emits a unit type, its
+props struct, and a `PluginPoint` impl (`runtime_vocabulary::remote::point`):
+the point's `PATH` (`module_path::Name`, spelled where the point is declared,
+so the app and every bundle agree), its parameter names and shapes, how its
+props cross (each field through `RemoteProp`, as a remote component's
+parameters), and `into_args`, the props as a tuple of the parameters.
+
+`#[implements(Point, name = "…")]` keeps the function and adds:
+
+- **a compile-time check** (`__point_check!`): a never-called function that
+  takes the point's props apart with `into_args` and calls the implementation
+  with them, so a wrong type or count fails to compile; and a `const`
+  assertion that the parameter names are the point's in order, so two
+  parameters of the same type can't be swapped unnoticed;
+- **in a bundle build, two exports** (`__point_export!`), named after the
+  implementing function's own path so implementations never collide:
+  `__idealyst_point_info_<path>` answers a `PointInfo` (the point's path, the
+  name, the parameters' shapes), and `__idealyst_point_mount_<path>` is a mount
+  export with a remote component's ABI.
+
+Why the export isn't named after the point and name: an attribute macro can't
+resolve `PreviewTab` to its crate's path, and `export_name` takes only a
+literal. The point's path is a `const` the description export reads at run
+time instead.
+
+At load the loader calls every description export once (on the bundle's fuel,
+after `idealyst_ui_init`; a trap refuses the bundle) and keeps the answers
+(`KernelBundle::points`). Two implementations of one point under one name
+refuse the bundle. `RemoteApp::mount::<P>` encodes the props with
+`P::send`, keeps the exports for the calling scope's life, and returns a
+`dyn_keyed` over the bundle slot's generation, as `__mount_export` does. Each
+build looks the implementation up by `(P::PATH, name)`, checks the point is
+offered to that slot and that the bundle's parameters match the app's
+(`remote_bundle::manifest::params_match`), and only then calls the mount
+export. A mismatch never reaches the bundle: its decode would misread the
+props.
+
 ## Release bundles and signatures
 
 `idealyst build --remote` compiles each declared bundle crate's library with
@@ -357,7 +396,10 @@ keeps a 40-byte constant, a `Site` (`remote::site`), with a magic prefix:
   constant;
 - a host function's stub: its import name and signature shape;
 - a remote component's mount export: its parameters;
-- a `#[derive(Remote)]` type's context registration: its shape.
+- a `#[derive(Remote)]` type's context registration: its shape;
+- a plugin point's implementation (`#[implements]`, in its mount export): the
+  point's path as `key`, the implementation's name as `set`, and the point's
+  parameters.
 
 The code that uses each record also passes it to `core::hint::black_box`.
 Without that, the optimizer would read the fields it needs straight out of

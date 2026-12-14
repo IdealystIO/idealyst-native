@@ -26,7 +26,7 @@ fn release(key: &SigningKey) -> Vec<u8> {
 }
 
 fn strict(key: &SigningKey) -> Options {
-    Options { host_fns: camera(), trust: Trust::default().key(key.public()).require_signature() }
+    Options { host_fns: camera(), trust: Trust::default().key(key.public()).require_signature(), ..Options::default() }
 }
 
 /// The custom sections a release adds don't change what the module does:

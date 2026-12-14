@@ -24,6 +24,12 @@ host-mock = { workspace = true }
 spike-components = { path = "components" }
 spike-remoteattr = { path = "remoteattr" }
 spike-ideaui = { path = "ideaui" }
+# The plugin points `tests/points.rs` offers; never the plugin that
+# implements them (`spike-plugin`, built for wasm32 by build.rs).
+spike-points = { path = "points" }
+# Reading a bundle's requirements as `idealyst build --remote` does
+# (`tests/points.rs`).
+build-remote = { path = "../../tools/build/remote" }
 idea-ui = { workspace = true }
 stack-navigator = { path = "../../sdk/client/navigators/stack" }
 runtime-core = { workspace = true }

@@ -13,11 +13,11 @@ fn main() {
     let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into());
     let (libdir, wasm32) = wasm32_libdir(&rustc);
     if !wasm32 {
-        let files = ["spike_kernelguest.wasm", "spike_remoteguest.wasm", "spike_remoteattr.wasm", "spike_ideaui.wasm"];
+        let files = ["spike_kernelguest.wasm", "spike_remoteguest.wasm", "spike_remoteattr.wasm", "spike_ideaui.wasm", "spike_plugin.wasm"];
         return skip_bundles(&out, &files, libdir.as_deref());
     }
 
-    for package in ["spike-kernelguest", "spike-remoteguest", "spike-remoteattr", "spike-ideaui"] {
+    for package in ["spike-kernelguest", "spike-remoteguest", "spike-remoteattr", "spike-ideaui", "spike-plugin"] {
         let status = guest_build_command(&cargo, &manifest, &target_dir, package)
             .status()
             .unwrap_or_else(|e| panic!("spawn cargo for {package}: {e}"));
@@ -33,7 +33,7 @@ fn main() {
     }
     // And every source each bundle compiled (cargo's dep-info): a library
     // one of them uses that the list above doesn't name still reruns it.
-    for package in ["spike-kernelguest", "spike-remoteguest", "spike-remoteattr", "spike-ideaui"] {
+    for package in ["spike-kernelguest", "spike-remoteguest", "spike-remoteattr", "spike-ideaui", "spike-plugin"] {
         for source in bundle_sources(&target_dir, package) {
             println!("cargo:rerun-if-changed={}", source.display());
         }

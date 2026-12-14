@@ -31,6 +31,23 @@
 //! plugins.set_sandboxed("acme.pulls", &wasm, sandbox)?;
 //! plugins.on_stopped(|bundle, reason| eprintln!("{bundle} stopped: {reason}"));
 //! ```
+//!
+//! # Plugin points
+//!
+//! A plugin's components are reached through **points**: signatures the app
+//! declares with `#[plugin_point]` in a crate it shares with its plugins,
+//! which a bundle implements under names of its own (`#[implements]`). The
+//! app offers points per bundle ([`Sandbox::points`], [`Options::points`]),
+//! lists what a loaded bundle implements ([`RemoteApp::implementations`]),
+//! and mounts one by name ([`RemoteApp::mount`]):
+//!
+//! ```ignore
+//! plugins.set_sandboxed("acme.pulls", &wasm, sandbox.points([PreviewTab::def()]))?;
+//! for imp in plugins.implementations("acme.pulls") { /* imp.point, imp.name, imp.params */ }
+//! let tab: Element = plugins
+//!     .mount::<PreviewTab>("acme.pulls", "pr", PreviewTabProps { session, width })
+//!     .fallback(|why| ui! { text() { f"Plugin unavailable: {why}" } });
+//! ```
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -45,6 +62,7 @@ use crate::LoadError;
 pub use crate::StopReason;
 pub use remote_bundle::manifest::Param;
 pub use remote_bundle::{KeyId, Problem, Provides, PublicKey, Requires, Trust, TrustError};
+pub use runtime_vocabulary::remote::point::{PluginPoint, PointDef};
 pub use runtime_vocabulary::remote::sandbox::ComponentSet;
 
 /// How a loader loads bundles: what they may call, and which it accepts.
@@ -65,12 +83,17 @@ pub struct Options {
     /// Checked before the module is even parsed, at install and at every
     /// reload.
     pub trust: Trust,
+    /// The plugin points these bundles may implement (`Point::def()`): what
+    /// [`RemoteApp::implementations`] lists and [`RemoteApp::mount`]
+    /// mounts. A release bundle implementing any other point is refused at
+    /// load.
+    pub points: Vec<PointDef>,
 }
 
 /// Check `wasm` against `trust` and, when its release build recorded what
 /// it requires, against what this app [`provides`]; then load it.
 fn load(wasm: &[u8], options: &Options) -> Result<KernelBundle, LoadError> {
-    check_release(wasm, &options.trust, &options.host_fns, None)?;
+    check_release(wasm, &options.trust, &options.host_fns, &options.points, None)?;
     KernelBundle::load_with(&engine(), wasm, &options.host_fns)
 }
 
@@ -78,7 +101,7 @@ fn load(wasm: &[u8], options: &Options) -> Result<KernelBundle, LoadError> {
 /// release bundle naming an app component outside its allowlist is
 /// refused before any of its code runs.
 fn load_sandboxed(wasm: &[u8], sandbox: &Sandbox) -> Result<KernelBundle, LoadError> {
-    check_release(wasm, &sandbox.trust, &sandbox.host_fns, Some(&sandbox.components))?;
+    check_release(wasm, &sandbox.trust, &sandbox.host_fns, &sandbox.points, Some(&sandbox.components))?;
     let l = &sandbox.limits;
     let tree = runtime_vocabulary::remote::sandbox::TreeSandbox::new(
         sandbox.components.clone(),
@@ -101,11 +124,13 @@ fn load_sandboxed(wasm: &[u8], sandbox: &Sandbox) -> Result<KernelBundle, LoadEr
 
 /// The checks before a bundle is parsed: its signature against `trust`,
 /// then (a release bundle) what it requires against what the app provides
-/// with `host_fns`, and against `components` when it is sandboxed.
+/// with `host_fns` and `points`, and against `components` when it is
+/// sandboxed.
 fn check_release(
     wasm: &[u8],
     trust: &Trust,
     host_fns: &[runtime_vocabulary::remote::HostFnDef],
+    points: &[PointDef],
     components: Option<&ComponentSet>,
 ) -> Result<(), LoadError> {
     trust.check(wasm).map_err(LoadError::Untrusted)?;
@@ -117,7 +142,7 @@ fn check_release(
                 return Err(LoadError::Denied(denied));
             }
         }
-        let provides = provides(host_fns);
+        let provides = provides_with(host_fns, points);
         let codec = remote_bundle::metadata(wasm).map_err(bad)?.map_or(provides.codec, |m| m.codec);
         let errors: Vec<_> = remote_bundle::check(&requires, codec, &provides).into_iter().filter(|p| p.is_error()).collect();
         if !errors.is_empty() {
@@ -223,6 +248,7 @@ pub const DEFAULT_FUEL: u64 = 120_000_000;
 #[derive(Clone, Default)]
 pub struct Sandbox {
     host_fns: Vec<runtime_vocabulary::remote::HostFnDef>,
+    points: Vec<PointDef>,
     components: ComponentSet,
     contexts: ComponentSet,
     trust: Trust,
@@ -242,6 +268,16 @@ impl Sandbox {
     /// toasts, the theme) only if listed.
     pub fn host_fns(mut self, host_fns: Vec<runtime_vocabulary::remote::HostFnDef>) -> Sandbox {
         self.host_fns = host_fns;
+        self
+    }
+
+    /// The plugin points it may implement (none by default),
+    /// `[PreviewTab::def(), …]`: what [`RemoteApp::implementations`] lists
+    /// for it and [`RemoteApp::mount`] mounts from it. A release bundle
+    /// implementing any other point is refused at load; a development
+    /// bundle's other implementations are left out.
+    pub fn points(mut self, points: impl IntoIterator<Item = PointDef>) -> Sandbox {
+        self.points = points.into_iter().collect();
         self
     }
 
@@ -303,6 +339,13 @@ impl Sandbox {
 /// context types. What a bundle's requirements are checked against
 /// ([`remote_bundle::check`]) — at load, or before downloading one.
 pub fn provides(host_fns: &[runtime_vocabulary::remote::HostFnDef]) -> Provides {
+    provides_with(host_fns, &[])
+}
+
+/// [`provides`], offering the plugin points `points` too: what a bundle
+/// loaded under [`Options`] or a [`Sandbox`] listing them is checked
+/// against.
+pub fn provides_with(host_fns: &[runtime_vocabulary::remote::HostFnDef], points: &[PointDef]) -> Provides {
     use runtime_vocabulary::remote::{host, host_fn};
     let pairs = |list: Vec<(&'static str, String)>| list.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
     Provides {
@@ -317,7 +360,13 @@ pub fn provides(host_fns: &[runtime_vocabulary::remote::HostFnDef]) -> Provides 
             })
             .collect(),
         contexts: runtime_vocabulary::remote::REMOTE_CONTEXTS.iter().map(|c| (c.name.to_string(), (c.shape)())).collect(),
+        points: points.iter().map(|p| (p.path.to_string(), params_of(p))).collect(),
     }
+}
+
+/// A point's parameters as a manifest lists them.
+fn params_of(point: &PointDef) -> Vec<Param> {
+    (point.params)().into_iter().map(|(name, shape)| Param { name: name.to_string(), shape }).collect()
 }
 
 /// The bundle [`install`] and [`RemoteApp::reload`] manage. An app with
@@ -331,6 +380,9 @@ struct Slot {
     /// Loaded with [`RemoteApp::set_sandboxed`]: it never serves the app's
     /// own remote components.
     sandboxed: bool,
+    /// The plugin points the app offers it (its sandbox's, or the loader's
+    /// options').
+    points: Vec<PointDef>,
     /// What its components' mounts follow; bumped when it is replaced,
     /// removed, or stops. Created on first read, inside the app's world.
     generation: Rc<Lazy>,
@@ -419,28 +471,35 @@ impl BundleLoader {
 
     fn set(self: &Rc<Self>, name: &str, wasm: &[u8]) -> Result<(), String> {
         let bundle = Rc::new(load(wasm, &self.options).map_err(|e| e.to_string())?);
-        self.put(name, bundle, false);
+        self.put(name, bundle, false, self.options.points.clone());
         Ok(())
     }
 
     fn set_sandboxed(self: &Rc<Self>, name: &str, wasm: &[u8], sandbox: &Sandbox) -> Result<(), String> {
         let bundle = Rc::new(load_sandboxed(wasm, sandbox).map_err(|e| e.to_string())?);
-        self.put(name, bundle, true);
+        self.put(name, bundle, true, sandbox.points.clone());
         Ok(())
     }
 
     /// Make `bundle` bundle `name`'s, and remount what it serves.
-    fn put(self: &Rc<Self>, name: &str, bundle: Rc<KernelBundle>, sandboxed: bool) {
+    fn put(self: &Rc<Self>, name: &str, bundle: Rc<KernelBundle>, sandboxed: bool, points: Vec<PointDef>) {
         let generation = {
             let mut bundles = self.bundles.borrow_mut();
             match bundles.iter_mut().find(|s| s.name == name) {
                 Some(slot) => {
                     slot.bundle = bundle.clone();
                     slot.sandboxed = sandboxed;
+                    slot.points = points;
                     Some(slot.generation.clone())
                 }
                 None => {
-                    bundles.push(Slot { name: name.to_string(), bundle: bundle.clone(), sandboxed, generation: Rc::default() });
+                    bundles.push(Slot {
+                        name: name.to_string(),
+                        bundle: bundle.clone(),
+                        sandboxed,
+                        points,
+                        generation: Rc::default(),
+                    });
                     None
                 }
             }
@@ -470,6 +529,43 @@ impl BundleLoader {
         let bundle = self.bundles.borrow().iter().find(|s| s.name == name).map(|s| s.bundle.clone());
         let bundle = bundle.ok_or_else(|| format!("no bundle `{name}` is installed"))?;
         let element = bundle.mount_remote(export, args).map_err(|e| e.to_string())?;
+        // As `Loader::mount`: the tree keeps its bundle alive.
+        runtime_world::on_scope_drop(move || drop(bundle));
+        Ok(element)
+    }
+
+    /// Mount implementation `implementation` of point `P` from bundle
+    /// `name`, with encoded props `args`; why not, when it can't.
+    fn mount_point<P: PluginPoint>(&self, name: &str, implementation: &str, args: &[u8]) -> Result<Element, Unavailable> {
+        let found = self.bundles.borrow().iter().find(|s| s.name == name).map(|s| {
+            let offered = s.points.iter().any(|p| p.path == P::PATH);
+            let export = s.bundle.points().iter().find(|e| e.point == P::PATH && e.name == implementation).cloned();
+            (s.bundle.clone(), offered, export)
+        });
+        let Some((bundle, offered, export)) = found else {
+            return Err(Unavailable::NoBundle { bundle: name.to_string() });
+        };
+        if let Some(reason) = bundle.stop_reason() {
+            return Err(Unavailable::Stopped(reason));
+        }
+        if !offered {
+            return Err(Unavailable::NotOffered { point: P::PATH.to_string() });
+        }
+        let Some(export) = export else {
+            return Err(Unavailable::NoImplementation { point: P::PATH.to_string(), name: implementation.to_string() });
+        };
+        let app = params_of(&PointDef::of::<P>());
+        let theirs: Vec<Param> = export.params.iter().map(|(name, shape)| Param { name: name.clone(), shape: shape.clone() }).collect();
+        if !remote_bundle::manifest::params_match(&theirs, &app) {
+            return Err(Unavailable::Shape {
+                bundle: remote_bundle::manifest::param_list(&theirs),
+                app: remote_bundle::manifest::param_list(&app),
+            });
+        }
+        let element = bundle.mount_remote(&export.export, args).map_err(|e| match bundle.stop_reason() {
+            Some(reason) => Unavailable::Stopped(reason),
+            None => Unavailable::Failed(e.to_string()),
+        })?;
         // As `Loader::mount`: the tree keeps its bundle alive.
         runtime_world::on_scope_drop(move || drop(bundle));
         Ok(element)
@@ -555,6 +651,91 @@ impl Loader for BundleLoader {
         // current one while old trees tear down against their own.
         runtime_world::on_scope_drop(move || drop(bundle));
         Ok(element)
+    }
+}
+
+/// One plugin-point implementation a loaded bundle offers
+/// ([`RemoteApp::implementations`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Implementation {
+    /// The point's path (`module_path::Name`): compare with
+    /// [`PluginPoint::PATH`].
+    pub point: String,
+    /// Its name, the bundle's own: what [`RemoteApp::mount`] takes.
+    pub name: String,
+    /// The point's parameters as the bundle was compiled against them.
+    pub params: Vec<Param>,
+}
+
+/// Why a plugin point's implementation didn't mount: what a
+/// [`PointMount::fallback`] is given. Its `Display` is a sentence for the
+/// place it would have been.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Unavailable {
+    /// No bundle by that name is installed (it mounts once one is set).
+    NoBundle { bundle: String },
+    /// The app doesn't offer this point to that bundle
+    /// ([`Sandbox::points`], [`Options::points`]).
+    NotOffered { point: String },
+    /// The bundle has no implementation of the point by that name.
+    NoImplementation { point: String, name: String },
+    /// The bundle was compiled against other parameters for the point: it
+    /// takes `bundle`, the app sends `app`.
+    Shape { bundle: String, app: String },
+    /// The bundle was stopped: why.
+    Stopped(StopReason),
+    /// It failed to mount otherwise (its tree didn't decode).
+    Failed(String),
+}
+
+impl std::fmt::Display for Unavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Unavailable::NoBundle { bundle } => write!(f, "no bundle `{bundle}` is installed"),
+            Unavailable::NotOffered { point } => write!(f, "the app doesn't offer `{point}` to this bundle"),
+            Unavailable::NoImplementation { point, name } => write!(f, "the bundle has no `{name}` for `{point}`"),
+            Unavailable::Shape { bundle, app } => {
+                write!(f, "the bundle was built for another version of the point: it takes `{bundle}`, the app sends `{app}`")
+            }
+            Unavailable::Stopped(reason) => write!(f, "the bundle was stopped: {reason}"),
+            Unavailable::Failed(msg) => f.write_str(msg),
+        }
+    }
+}
+
+/// A plugin point's implementation, ready to place
+/// ([`RemoteApp::mount`]): an `Element` once given a
+/// [`fallback`](Self::fallback), or as it is (`IntoElement`, so a `ui!`
+/// child) with the standard error line where it can't mount.
+pub struct PointMount {
+    select: Rc<dyn Fn() -> u64>,
+    build: Rc<dyn Fn() -> Result<Element, Unavailable>>,
+    label: String,
+}
+
+impl PointMount {
+    /// The element, showing `fallback(why)` in its place whenever the
+    /// implementation can't mount: missing, not offered, built for another
+    /// version of the point, or its bundle stopped or removed.
+    pub fn fallback(self, fallback: impl Fn(&Unavailable) -> Element + 'static) -> Element {
+        let (select, build) = (self.select, self.build);
+        runtime_scene::dyn_keyed(move || select(), move |_| build().unwrap_or_else(|why| fallback(&why)))
+    }
+}
+
+impl runtime_vocabulary::glue::IntoElement for PointMount {
+    fn into_element(self) -> Element {
+        let label = self.label.clone();
+        self.fallback(move |why| runtime_vocabulary::builders::text().content(format!("⚠ plugin {label}: {why}")).build())
+    }
+}
+
+/// A `ui!` child as it is: [`IntoElement`](runtime_vocabulary::glue::IntoElement).
+impl runtime_vocabulary::glue::ChildList for PointMount {
+    fn append_to(self, out: &mut Vec<Element>) {
+        out.push(runtime_vocabulary::glue::IntoElement::into_element(self));
     }
 }
 
@@ -686,6 +867,58 @@ impl RemoteApp {
                 Err(msg) => runtime_vocabulary::builders::text().content(format!("⚠ bundle `{name}`: {msg}")).build(),
             },
         )
+    }
+
+    /// The plugin-point implementations bundle `name` offers this app: each
+    /// one of a point the app offers it ([`Sandbox::points`],
+    /// [`Options::points`]), with the parameters the bundle was compiled
+    /// against. Empty when there is no such bundle.
+    ///
+    /// One whose parameters differ from the app's point (built against an
+    /// older or newer version of it) is listed, and won't mount
+    /// ([`Unavailable::Shape`]): compare [`Implementation::params`] with
+    /// [`PluginPoint::params`] to leave it out of a menu.
+    pub fn implementations(&self, name: &str) -> Vec<Implementation> {
+        let bundles = self.loader.bundles.borrow();
+        let Some(slot) = bundles.iter().find(|s| s.name == name) else { return Vec::new() };
+        slot.bundle
+            .points()
+            .iter()
+            .filter(|e| slot.points.iter().any(|p| p.path == e.point))
+            .map(|e| Implementation {
+                point: e.point.clone(),
+                name: e.name.clone(),
+                params: e.params.iter().map(|(name, shape)| Param { name: name.clone(), shape: shape.clone() }).collect(),
+            })
+            .collect()
+    }
+
+    /// Mount implementation `implementation` of point `P` from bundle
+    /// `bundle`, with `props`. Call it where a tree is being built (inside
+    /// the app's world): the props' signals are handed to the bundle for as
+    /// long as that scope lives.
+    ///
+    /// The element follows the bundle: replaced, it remounts from the new
+    /// one with the same props (the app's signals keep their values); not
+    /// installed yet, it mounts when it is set; stopped or removed, it
+    /// shows why. Where it can't mount ([`Unavailable`]) it shows the
+    /// standard error line, or the [`fallback`](PointMount::fallback).
+    pub fn mount<P: PluginPoint>(&self, bundle: &str, implementation: &str, props: P::Props) -> PointMount {
+        let mut args = Vec::new();
+        let mut keep = runtime_vocabulary::remote::host::Keep::new();
+        P::send(&props, &mut args, &mut keep);
+        // The exports live exactly as long as the scope mounting it.
+        runtime_world::on_scope_drop(move || drop(keep));
+        let label = format!("`{bundle}` `{implementation}`");
+        let (loader, bundle, implementation) = (self.loader.clone(), bundle.to_string(), implementation.to_string());
+        PointMount {
+            select: {
+                let (loader, bundle) = (loader.clone(), bundle.clone());
+                Rc::new(move || loader.generation_of_slot(&bundle))
+            },
+            build: Rc::new(move || loader.mount_point::<P>(&bundle, &implementation, &args)),
+            label,
+        }
     }
 
     /// The bundle `name`, for tests that look inside it (its fuel, its

@@ -1,0 +1,19 @@
+# The plugin points of `tests/points.rs`: the crate an app and its plugins
+# both compile (`#[plugin_point]`). The test app links it natively; the
+# plugin bundle (`spike-plugin`) compiles it for wasm32. The app never links
+# the plugin.
+
+[package]
+name = "spike-points"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+runtime-core = { workspace = true }
+runtime-vocabulary = { workspace = true, features = ["remote"] }
+runtime-world = { workspace = true }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(idealyst_stream_guest)'] }

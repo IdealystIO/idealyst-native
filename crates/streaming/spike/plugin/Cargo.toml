@@ -1,0 +1,21 @@
+# A plugin: a bundle implementing `spike-points`' points, built for wasm32
+# by stream-spike's build script. The tests' app never links it: it knows
+# the points, not the plugin (`tests/points.rs`).
+
+[package]
+name = "spike-plugin"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+runtime-core = { workspace = true }
+runtime-vocabulary = { workspace = true, features = ["remote"] }
+runtime-world = { workspace = true }
+runtime-scene = { workspace = true }
+runtime-shared = { workspace = true }
+spike-points = { path = "../points" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(idealyst_stream_guest)'] }

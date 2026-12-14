@@ -839,15 +839,48 @@ pub fn define_imports(linker: &mut Linker<KState>) {
 // A loaded bundle
 // ---------------------------------------------------------------------------
 
+/// Implementations of one point under one name, after the first (`point
+/// \`name\``): which one a mount by that name meant can't be told, so a
+/// bundle with any is refused.
+fn duplicate_implementations(points: &[PointExport]) -> Vec<String> {
+    let mut seen = std::collections::BTreeSet::new();
+    points
+        .iter()
+        .filter(|p| !seen.insert((p.point.as_str(), p.name.as_str())))
+        .map(|p| format!("{} `{}`", p.point, p.name))
+        .collect()
+}
+
 /// What a remote component's mount export is named after:
 /// `__idealyst_remote_<module_path>::<Name>`.
 pub const REMOTE_EXPORT_PREFIX: &str = "__idealyst_remote_";
+
+use runtime_vocabulary::remote::point::{POINT_INFO_PREFIX, POINT_MOUNT_PREFIX};
 
 /// A bundle whose kernel runs on this app's graph.
 pub struct KernelBundle {
     inner: Rc<Inner>,
     /// The remote components it exports (`module_path::Name`).
     components: Vec<String>,
+    /// The plugin-point implementations it exports, as each described
+    /// itself at load.
+    points: Vec<PointExport>,
+}
+
+/// One plugin-point implementation a bundle exports
+/// (`#[implements]`): what its description export answered at load, and
+/// its mount export.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PointExport {
+    /// The point's path (`module_path::Name`).
+    pub point: String,
+    /// The implementation's name, the bundle's own.
+    pub name: String,
+    /// `(name, shape)` per parameter, in order, as the bundle was compiled
+    /// against the point.
+    pub params: Vec<(String, String)>,
+    /// Its mount export's full name.
+    pub export: String,
 }
 
 impl KernelBundle {
@@ -965,22 +998,46 @@ impl KernelBundle {
             .map(|e| e.name().to_string())
             .filter(|n| n.starts_with(runtime_vocabulary::remote::CONTEXT_EXPORT_PREFIX))
             .collect();
+        // Its plugin-point implementations describe themselves
+        // (`#[implements]`): one description export per implementation,
+        // beside its mount export of the same suffix.
+        let info_exports: Vec<String> = module
+            .exports()
+            .map(|e| e.name().to_string())
+            .filter(|n| n.starts_with(POINT_INFO_PREFIX))
+            .collect();
         // A trap here refuses the bundle; close any kernel frames it left
         // open first (see `route`).
         let mark = runtime_world::remote::bundle_frames_mark();
         refill(&mut store);
-        let started = (|| -> Result<(), wasmi::Error> {
+        let started = (|| -> Result<Vec<PointExport>, wasmi::Error> {
             if let Ok(init) = instance.get_typed_func::<(), ()>(&store, "idealyst_ui_init") {
                 init.call(&mut store, ())?;
             }
             for name in ctx_exports {
                 instance.get_typed_func::<(), ()>(&store, &name)?.call(&mut store, ())?;
             }
-            Ok(())
+            let mut points = Vec::new();
+            for name in info_exports {
+                let packed = instance.get_typed_func::<(), i64>(&store, &name)?.call(&mut store, ())?;
+                let bytes = read_packed(&store, memory, packed)?;
+                let info: runtime_vocabulary::remote::point::PointInfo = runtime_vocabulary::remote::from_bytes(&bytes)
+                    .map_err(|e| wasmi::Error::new(format!("plugin point `{name}`: its description doesn't decode ({e})")))?;
+                let export = format!("{POINT_MOUNT_PREFIX}{}", &name[POINT_INFO_PREFIX.len()..]);
+                points.push(PointExport { point: info.point, name: info.name, params: info.params, export });
+            }
+            Ok(points)
         })();
-        if let Err(e) = started {
-            runtime_world::remote::unwind_bundle_frames(mark);
-            return Err(e.into());
+        let points = match started {
+            Ok(points) => points,
+            Err(e) => {
+                runtime_world::remote::unwind_bundle_frames(mark);
+                return Err(e.into());
+            }
+        };
+        let duplicates = duplicate_implementations(&points);
+        if !duplicates.is_empty() {
+            return Err(LoadError::DuplicateImplementations(duplicates));
         }
         let inner = Rc::new(Inner {
             id: bundle,
@@ -993,7 +1050,7 @@ impl KernelBundle {
             guard,
         });
         BUNDLES.with(|b| b.borrow_mut().insert(bundle, Rc::downgrade(&inner)));
-        Ok(KernelBundle { inner, components })
+        Ok(KernelBundle { inner, components, points })
     }
 
     /// Call a bundle export of shape `(params) -> results` from host code
@@ -1242,6 +1299,12 @@ impl KernelBundle {
         &self.components
     }
 
+    /// The plugin-point implementations this bundle exports, in export
+    /// order.
+    pub fn points(&self) -> &[PointExport] {
+        &self.points
+    }
+
     pub fn mount_remote(&self, export: &str, args: &[u8]) -> Result<Element, MountError> {
         if let Some(msg) = self.poisoned() {
             return Err(MountError::Panicked(msg));
@@ -1449,7 +1512,7 @@ fn read_args(caller: &Caller<'_, KState>, params: &[Val]) -> Result<Vec<u8>, was
 
 #[cfg(test)]
 mod tests {
-    use super::{check_codec, parse_promotion};
+    use super::{check_codec, duplicate_implementations, parse_promotion, PointExport, POINT_MOUNT_PREFIX};
 
     /// Only the app's own codec version loads: an older bundle (none
     /// reported) or a newer one would misread the app's bytes.
@@ -1477,5 +1540,23 @@ mod tests {
         for bad in [&[][..], &[1][..], &[1, 0, 0][..], &[1, 9, 0, 0, 0, 1][..]] {
             assert_eq!(parse_promotion(bad), None, "{bad:?}");
         }
+    }
+
+    /// A bundle implementing one point twice under one name is refused,
+    /// naming each repeat; the same name under two points, or two names
+    /// under one point, is fine.
+    #[test]
+    fn regression_duplicate_implementation_names_are_found() {
+        let p = |point: &str, name: &str| PointExport {
+            point: point.into(),
+            name: name.into(),
+            params: Vec::new(),
+            export: format!("{POINT_MOUNT_PREFIX}x::{name}"),
+        };
+        assert!(duplicate_implementations(&[p("a::Tab", "pr"), p("a::Tab", "checks"), p("a::Row", "pr")]).is_empty());
+        assert_eq!(
+            duplicate_implementations(&[p("a::Tab", "pr"), p("a::Row", "pr"), p("a::Tab", "pr"), p("a::Tab", "pr")]),
+            ["a::Tab `pr`", "a::Tab `pr`"]
+        );
     }
 }

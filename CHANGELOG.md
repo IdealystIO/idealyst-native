@@ -11,6 +11,14 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **Every app's `Provides::id` changes once** (`remote-bundle` minor; #3191). The compatibility
+  rule gained plugin-point problems, so `remote_bundle::RULE` is 2. An OTA index answers per
+  rule and id, so an app built with this version asks for fresh answers; nothing else changes
+  for an app without points (`Provides::points` is left out of the id's JSON when empty).
+  `Problem` gains `MissingPoint` and `PointShape` (an exhaustive enum: a `match` on it outside
+  the framework needs arms for them), and `remote_host::remote::Options` gains `points`: an
+  `Options { host_fns, trust }` literal needs `..Options::default()`.
+
 - **Breaking: markdown is styled from theme-token slots, and `MdTheme` is gone** (`markdown`
   major; #2875, #2935). Markdown took a struct of literal hex colors and sizes, so an app
   restated its theme by hand, a theme switch didn't reach it, and spacing, line height and the
@@ -1972,6 +1980,27 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Plugin points: bundles the app has never seen implement components it declares**
+  (`runtime-macros`, `runtime-core`, `runtime-vocabulary`, `remote-host`, `remote-bundle`,
+  `build-remote` minor; #3191, phase 2 of `docs/proposals/plugins.md`). `#[plugin_point]` on a
+  body-less signature in a crate the app and its plugins share,
+  `pub fn PreviewTab(session: Head, title: ReadSignal<String>);`, makes the unit type
+  `PreviewTab` (a `PluginPoint`; `PreviewTab::def()`) and `PreviewTabProps`. In a plugin,
+  `#[implements(PreviewTab, name = "pr")]` on a function with the point's parameters (same
+  names, same order; a mismatch fails to compile) implements it under a name of its own, any
+  number of times. The app offers points per bundle (`Sandbox::points([..])`,
+  `Options::points`), lists a loaded bundle's implementations (`RemoteApp::implementations`:
+  point, name, parameters) and mounts one:
+  `plugins.mount::<PreviewTab>("acme", "pr", props).fallback(|why| …)`. The element follows its
+  bundle (reloaded, it remounts with the app's signals intact; installed later, it mounts then),
+  and falls back with an `Unavailable` (no bundle, point not offered, no such implementation,
+  built against other parameters, stopped). A release bundle lists the points it implements
+  (`Requires::points`, a new site record), and one implementing a point the app doesn't offer,
+  or offers with other parameters, is refused at load (`Provides::points`,
+  `remote_host::remote::provides_with(&host_fns, &points)`). A bundle implementing one point
+  twice under one name is refused (`LoadError::DuplicateImplementations`). See
+  [remote components](docs/remote-components.md#plugin-points).
+
 - **Sandboxed remote bundles: plugins from anyone, with limits** (`remote-host` minor,
   `runtime-vocabulary` minor; #3192, phase 1 of `docs/proposals/plugins.md`).
   `RemoteApp::set_sandboxed(name, &wasm, Sandbox)` loads a bundle the app didn't build under a
@@ -1991,8 +2020,8 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   `RemoteApp::on_stopped(|bundle, reason| …)` is told, for any bundle that stops. A sandboxed
   bundle never serves the app's own `#[component(remote)]`s, so a plugin exporting one of
   their names can't take it over. A release bundle naming an app component outside its
-  sandbox is refused at load (`LoadError::Denied`). Mounting a plugin's components is the next
-  phase (plugin points, #3191). New in `runtime-vocabulary`: `sandbox::PrimPolicy` (the
+  sandbox is refused at load (`LoadError::Denied`). A plugin's components are mounted through
+  plugin points (above). New in `runtime-vocabulary`: `sandbox::PrimPolicy` (the
   primitive policy the `image`, `link`, text-link and portal handlers check),
   `remote::sandbox::{ComponentSet, TreeSandbox}`, `Link::sandbox` / `Link::quota` (defaulted),
   and `DecodeError::Denied` / `DecodeError::TooLarge` (new variants of an exhaustive enum: a

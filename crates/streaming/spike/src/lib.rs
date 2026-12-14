@@ -19,3 +19,6 @@ pub const REMOTE_GUEST_WASM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/s
 pub const REMOTE_ATTR_WASM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/spike_remoteattr.wasm"));
 /// `spike-ideaui`: remote components using every idea-ui component.
 pub const IDEA_UI_WASM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/spike_ideaui.wasm"));
+/// `spike-plugin`: a plugin implementing `spike-points`' points, which the
+/// tests' app links without ever linking the plugin.
+pub const PLUGIN_WASM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/spike_plugin.wasm"));

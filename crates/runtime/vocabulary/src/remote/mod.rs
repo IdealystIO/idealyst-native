@@ -58,6 +58,9 @@ pub mod handles;
 #[cfg(not(idealyst_stream_guest))]
 pub mod host;
 pub mod host_fn;
+/// Plugin points: signatures an app declares that bundles implement
+/// ([`point::PluginPoint`]).
+pub mod point;
 /// What a sandboxed bundle's trees may build ([`sandbox::ComponentSet`],
 /// [`sandbox::TreeSandbox`]).
 pub mod sandbox;

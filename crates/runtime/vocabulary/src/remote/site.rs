@@ -3,7 +3,7 @@
 //!
 //! Each place a bundle reaches into the app (a `ui!` call of an app
 //! component, a host function's stub, a remote component's mount export,
-//! a context type) holds a [`Site`]: a constant in the bundle's data, with
+//! a context type, a plugin point's implementation) holds a [`Site`]: a constant in the bundle's data, with
 //! a magic prefix, naming what it uses and pointing at a function that
 //! writes the shapes involved ([`super::shape`]). The code that uses the
 //! thing also uses its record (`mark`), so the linker keeps exactly the
@@ -38,6 +38,10 @@ pub const HOST_FN: u32 = 2;
 pub const REMOTE: u32 = 3;
 /// A context type: `key` is its name, `shapes` its shape.
 pub const CONTEXT: u32 = 4;
+/// An implementation of a plugin point the bundle provides: `key` is the
+/// point's path, `set` the implementation's name, and `shapes` writes
+/// `param\tshape\n` for the point's parameters, in order.
+pub const POINT: u32 = 5;
 
 /// A `&'static str` as two words, laid out the same in every compiler
 /// version (a `&str`'s own layout isn't specified).

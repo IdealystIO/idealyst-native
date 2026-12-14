@@ -7,8 +7,9 @@
 //! (`remote_host::remote::provides`). [`check`] compares them, before a
 //! bundle runs or before an app downloads one.
 //!
-//! The rule is a subset: every component, prop, host function and remote
-//! component the bundle uses must be in the app, with the same shape. Shapes
+//! The rule is a subset: every component, prop, host function, remote
+//! component and plugin point the bundle uses must be in the app, with the
+//! same shape. Shapes
 //! are text (`runtime_vocabulary::remote::shape`), equal when the types
 //! cross the same way; `?` stands for a type whose shape isn't known, and
 //! matches anything. So an app that adds a component or a prop still runs
@@ -37,6 +38,11 @@ pub struct Requires {
     /// warning (see [`Problem::is_error`]).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub contexts: BTreeMap<String, String>,
+    /// Plugin points it implements: point path → implementation name →
+    /// the point's parameters in order, as the bundle was compiled against
+    /// them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub points: BTreeMap<String, BTreeMap<String, Vec<Param>>>,
 }
 
 /// What an app offers bundles. The same maps as [`Requires`], for
@@ -49,6 +55,11 @@ pub struct Provides {
     pub host_fns: BTreeMap<String, String>,
     pub remote: BTreeMap<String, Vec<Param>>,
     pub contexts: BTreeMap<String, String>,
+    /// The plugin points it offers: path → parameters in order. Left out of
+    /// the JSON when empty, so an app that offers none keeps the id it
+    /// had before points existed.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub points: BTreeMap<String, Vec<Param>>,
 }
 
 /// The version of the compatibility rule: what [`check`] decides for a
@@ -60,7 +71,9 @@ pub struct Provides {
 /// for some input — a new problem kind that is an error, a shape that
 /// matches where it didn't. A new field in [`Provides`] changes the ids by
 /// itself.
-pub const RULE: u32 = 1;
+///
+/// - 2: plugin points ([`Problem::MissingPoint`], [`Problem::PointShape`]).
+pub const RULE: u32 = 2;
 
 impl Provides {
     /// The manifest's id: the SHA-256 (hex) of its canonical JSON together
@@ -119,6 +132,11 @@ pub enum Problem {
     /// A context type crosses differently (a warning: the bundle may never
     /// read it).
     ContextShape { name: String, bundle: String, app: String },
+    /// The bundle implements a plugin point the app doesn't offer.
+    MissingPoint { point: String, name: String },
+    /// The bundle implements a point the app offers, compiled against other
+    /// parameters (an older or newer version of the point).
+    PointShape { point: String, name: String, bundle: String, app: String },
 }
 
 impl Problem {
@@ -154,6 +172,12 @@ impl fmt::Display for Problem {
             }
             Problem::ContextShape { name, bundle, app } => {
                 write!(f, "context `{name}`: the bundle reads `{bundle}`, the app provides `{app}`")
+            }
+            Problem::MissingPoint { point, name } => {
+                write!(f, "the bundle implements plugin point `{point}` (as `{name}`), which the app doesn't offer")
+            }
+            Problem::PointShape { point, name, bundle, app } => {
+                write!(f, "plugin point `{point}` (`{name}`): the app sends `{app}`, the bundle takes `{bundle}`")
             }
         }
     }
@@ -204,9 +228,7 @@ pub fn check(requires: &Requires, codec: u32, provides: &Provides) -> Vec<Proble
     // more, and the app may mount others from other bundles.
     for (component, params) in &requires.remote {
         let Some(app) = provides.remote.get(component) else { continue };
-        let fits = params.len() == app.len()
-            && params.iter().zip(app).all(|(b, a)| b.name == a.name && shapes_match(&b.shape, &a.shape));
-        if !fits {
+        if !params_match(params, app) {
             out.push(Problem::RemoteParams {
                 component: component.clone(),
                 bundle: param_list(params),
@@ -221,10 +243,34 @@ pub fn check(requires: &Requires, codec: u32, provides: &Provides) -> Vec<Proble
             }
         }
     }
+    // Every point a bundle implements must be one the app offers: an
+    // implementation of anything else could never be mounted, and a bundle
+    // the app installs for its points is refused whole rather than half.
+    for (point, implementations) in &requires.points {
+        for (name, params) in implementations {
+            match provides.points.get(point) {
+                None => out.push(Problem::MissingPoint { point: point.clone(), name: name.clone() }),
+                Some(app) if !params_match(params, app) => out.push(Problem::PointShape {
+                    point: point.clone(),
+                    name: name.clone(),
+                    bundle: param_list(params),
+                    app: param_list(app),
+                }),
+                Some(_) => {}
+            }
+        }
+    }
     out
 }
 
-fn param_list(params: &[Param]) -> String {
+/// Whether two parameter lists cross the same way: the same names in the
+/// same order, each pair of shapes matching ([`shapes_match`]).
+pub fn params_match(a: &[Param], b: &[Param]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.name == y.name && shapes_match(&x.shape, &y.shape))
+}
+
+/// `(name: shape, …)`, for problems and the app's own messages.
+pub fn param_list(params: &[Param]) -> String {
     let parts: Vec<String> = params.iter().map(|p| format!("{}: {}", p.name, p.shape)).collect();
     format!("({})", parts.join(", "))
 }
@@ -291,6 +337,49 @@ mod tests {
         p
     }
 
+    fn params(pairs: &[(&str, &str)]) -> Vec<Param> {
+        pairs.iter().map(|(n, s)| Param { name: n.to_string(), shape: s.to_string() }).collect()
+    }
+
+    /// A bundle's implementations are checked against the points the app
+    /// offers: one the app doesn't offer, or offers with other parameters,
+    /// is an error naming the point and the implementation.
+    #[test]
+    fn point_requires_checked_against_provides() {
+        let mut app = app();
+        app.points.insert("ui::Tab".into(), params(&[("title", "str"), ("width", "signal<f32>")]));
+        let mut r = Requires::default();
+        let tab = r.points.entry("ui::Tab".into()).or_default();
+        tab.insert("pr".into(), params(&[("title", "str"), ("width", "signal<f32>")]));
+        tab.insert("old".into(), params(&[("title", "str")]));
+        tab.insert("swapped".into(), params(&[("width", "signal<f32>"), ("title", "str")]));
+        r.points.entry("ui::Gone".into()).or_default().insert("x".into(), vec![]);
+        let text: Vec<String> = check(&r, 2, &app).iter().map(|p| p.to_string()).collect();
+        assert_eq!(
+            text,
+            [
+                "the bundle implements plugin point `ui::Gone` (as `x`), which the app doesn't offer",
+                "plugin point `ui::Tab` (`old`): the app sends `(title: str, width: signal<f32>)`, the bundle takes `(title: str)`",
+                "plugin point `ui::Tab` (`swapped`): the app sends `(title: str, width: signal<f32>)`, the bundle takes `(width: signal<f32>, title: str)`",
+            ]
+        );
+        assert!(check(&r, 2, &app).iter().all(Problem::is_error));
+        r.points.remove("ui::Gone");
+        r.points.get_mut("ui::Tab").unwrap().retain(|name, _| name == "pr");
+        assert_eq!(check(&r, 2, &app), vec![], "an implementation of an offered point, as offered, fits");
+    }
+
+    /// An app that offers no points keeps its id's JSON (the field is left
+    /// out); one that offers a point has another id.
+    #[test]
+    fn points_change_the_id_only_when_offered() {
+        let json = serde_json::to_string(&app()).unwrap();
+        assert!(!json.contains("points"), "{json}");
+        let mut p = app();
+        p.points.insert("ui::Tab".into(), vec![]);
+        assert_ne!(p.id(), app().id());
+    }
+
     #[test]
     fn a_bundle_using_a_subset_fits() {
         let mut r = Requires::default();
@@ -346,7 +435,7 @@ mod tests {
     /// and precomputed answer stops matching the apps that use them.
     #[test]
     fn the_id_is_stable() {
-        assert_eq!(app().id(), "3b21f6e3cd489890e248673b27699f6dd4dabd7cf9cee7ac24b48fa3c2e05308");
+        assert_eq!(app().id(), "4411cd89be0c2b980a881c176e08185c545bedcd0910dc3b148a4c5ff4d2d8a1");
         assert_eq!(app().id(), app().clone().id());
     }
 

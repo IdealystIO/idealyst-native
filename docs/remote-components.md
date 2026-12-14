@@ -450,6 +450,92 @@ Every limit can be set on `Limits` (`Limits::default().fuel(..).signals(..)`):
 - **Signing proves who wrote a plugin, not that it is safe.** The sandbox is
   what keeps it in.
 
+## Plugin points
+
+A plugin's components are reached through **points**. The app declares a
+point, a component signature without a body, in a crate it shares with its
+plugins. Any bundle implements it, as many times as it likes, under names of
+its own. The app lists what a loaded bundle implements and mounts one by name.
+It never names the plugin at build time.
+
+The point, in the shared crate:
+
+```rust
+// my-plugin-api/src/lib.rs
+use runtime_core::{plugin_point, ReadSignal, Remote, Signal};
+
+#[derive(Clone, Debug, PartialEq, Remote)]
+pub struct SessionHead { pub id: String, pub title: String }
+
+/// A tab in the preview pane.
+#[plugin_point]
+pub fn PreviewTab(session: SessionHead, title: ReadSignal<String>, state: Signal<String>);
+```
+
+`#[plugin_point]` makes the unit type `PreviewTab` and its props,
+`PreviewTabProps`, with one public field per parameter. Parameters cross as a
+remote component's do: values (copied at mount), `#[derive(Remote)]` types,
+`ReadSignal<T>` and `Signal<T>` (handles into the app's graph), navigator
+handles. No callbacks or children.
+
+An implementation, in the plugin's bundle crate:
+
+```rust
+use my_plugin_api::{PreviewTab, SessionHead};
+use runtime_core::{implements, ui, Element, ReadSignal, Signal};
+
+#[implements(PreviewTab, name = "pr")]
+fn PullRequestTab(session: SessionHead, title: ReadSignal<String>, state: Signal<String>) -> Element {
+    let id = session.id;
+    ui! { Card() { text { "Pull request {id}: {title}" } } }
+}
+
+#[implements(PreviewTab, name = "checks")]
+fn ChecksTab(session: SessionHead, title: ReadSignal<String>, state: Signal<String>) -> Element { … }
+```
+
+- The function takes the point's parameters with the point's names, in the
+  point's order. Anything else fails to compile, in the plugin.
+- `name` defaults to the function's name. Names are the bundle's own: two
+  bundles can each implement `PreviewTab` as `"pr"`. One bundle implementing a
+  point twice under one name is refused at load.
+- The body is an ordinary component body: `ui!`, signals, the app's
+  components its sandbox allows.
+
+The app offers points per bundle, lists them, and mounts them:
+
+```rust
+use remote_host::remote::Sandbox;
+use my_plugin_api::{PreviewTab, PreviewTabProps};
+
+plugins.set_sandboxed("acme.pulls", &wasm, sandbox.points([PreviewTab::def()]))?;
+
+for imp in plugins.implementations("acme.pulls") {
+    // imp.point: "my_plugin_api::PreviewTab", imp.name: "pr", imp.params
+}
+
+let tab: Element = plugins
+    .mount::<PreviewTab>("acme.pulls", "pr", PreviewTabProps { session, title, state })
+    .fallback(|why| ui! { text() { f"Plugin unavailable: {why}" } });
+```
+
+- **Only offered points count.** `Sandbox::points` (or `Options::points` for
+  bundles loaded with `set`) lists what a bundle may implement.
+  `implementations` lists only those, and `mount` mounts only those. A release
+  bundle implementing any other point is refused at load.
+- **The element follows the bundle.** Replaced, it remounts from the new one
+  with the same props, and the app's signals keep their values. Not installed
+  yet, it mounts once it is set. Stopped or removed, it shows the fallback.
+- **The fallback gets why** (`Unavailable`): no such bundle, the point isn't
+  offered to it, no implementation by that name, the bundle was built against
+  another version of the point (other parameters), or it was stopped. Without
+  `.fallback(..)`, the `PointMount` is a `ui!` child as it is, showing the
+  standard error line.
+- **Mount it where a tree is built.** The props' signals are handed to the
+  bundle for as long as that scope lives.
+- **A trusted bundle may implement points too,** beside the app's own remote
+  components. A sandboxed bundle is reached only through points.
+
 ## Building bundles for release
 
 Declare each bundle in the app's `Cargo.toml`. A bundle is a library crate in
@@ -504,6 +590,7 @@ checks the list before running any of the bundle. The list holds:
   type;
 - each host function it calls, with its argument and return types;
 - the parameters of each remote component it provides;
+- each plugin point it implements, by name, with the point's parameters;
 - the framework codec it was built with.
 
 So a bundle runs on every app that has at least those, with the same types. An
@@ -524,7 +611,8 @@ bundle needs what this app doesn't have:
 - **Types are compared by structure.** A `#[derive(Remote)]` struct that gained
   a field is a different type, even under the same name. Values cross in field
   order, so it would otherwise be misread.
-- **`remote_host::remote::provides(&host_fns)`** gives the app's side, and
+- **`remote_host::remote::provides(&host_fns)`** gives the app's side
+  (`provides_with(&host_fns, &points)` with the plugin points it offers), and
   `remote_bundle::check(&requires, codec, &provides)` compares them. That's how
   a server or an update client can pick a bundle an app can run before
   downloading it. `provides.id()` names an app's side by a hash, so an app
@@ -630,9 +718,7 @@ file to serve and cache.
   the app and pass small values or ids to the bundle.
 - **Your own bundles have no time or memory limit.** A bundle from someone
   else runs sandboxed ([above](#bundles-from-someone-else-sandboxes)).
-- **A plugin's components can't be mounted by an app yet.** A plugin is
-  reached through plugin points: the app declares a component signature and
-  the plugin implements it under its own names. Points are the next step
-  (#3191, `docs/proposals/plugins.md`); the sandbox they run in is here.
+- **Plugins load natively only, for now.** Loading a bundle at runtime in a
+  web app is the next step (#3190, `docs/proposals/plugins.md`).
 - **Measured on a Mac only so far.** iPhone and Android numbers are still to
   come.

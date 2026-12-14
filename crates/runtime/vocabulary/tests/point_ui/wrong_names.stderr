@@ -1,0 +1,7 @@
+error[E0080]: evaluation panicked: #[implements]: the function's parameters must have the point's names, in the point's order
+ --> tests/point_ui/wrong_names.rs:8:1
+  |
+8 | #[implements(Size, name = "swapped")]
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `_` failed here
+  |
+  = note: this error originates in the macro `$crate::panic::panic_2021` which comes from the expansion of the attribute macro `implements` (in Nightly builds, run with -Z macro-backtrace for more info)

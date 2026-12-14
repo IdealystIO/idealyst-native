@@ -220,6 +220,30 @@ pub fn host_fn(attr: TokenStream, item: TokenStream) -> TokenStream {
     expand::host_fn(attr.into(), item.into()).into()
 }
 
+/// `#[plugin_point]` — a point an app offers plugins: a component signature
+/// without a body, `pub fn PreviewTab(session: ReadSignal<Head>);`, in a
+/// crate the app and its plugins' bundles both compile. Emits the unit type
+/// `PreviewTab` (its `PluginPoint` impl, and `PreviewTab::def()` for the
+/// lists an app offers bundles) and `PreviewTabProps`, one public field per
+/// parameter. Parameters cross as a `#[component(remote)]`'s do: values,
+/// `#[derive(Remote)]` types, signals, navigator handles. See
+/// `plugin_point`.
+#[proc_macro_attribute]
+pub fn plugin_point(attr: TokenStream, item: TokenStream) -> TokenStream {
+    expand::plugin_point(attr.into(), item.into()).into()
+}
+
+/// `#[implements(Point, name = "…")]` — in a plugin's bundle, a function
+/// that implements a `#[plugin_point]` under a name of the bundle's own
+/// (the function's name without one). It takes the point's parameters, in
+/// order and by name, and returns an `Element`; a mismatch fails to
+/// compile. A bundle may implement a point any number of times. See
+/// `plugin_point`.
+#[proc_macro_attribute]
+pub fn implements(attr: TokenStream, item: TokenStream) -> TokenStream {
+    expand::implements(attr.into(), item.into()).into()
+}
+
 /// `#[robot_fn]` / `#[robot_fn(name = "…")]` — a function a test can call
 /// by name over the robot bridge. Keeps the function and adds
 /// `<name>::robot()`, its record for `runtime_vocabulary::robot_fn::register`;

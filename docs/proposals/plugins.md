@@ -1,10 +1,12 @@
 # Proposal: plugins (remote bundles from anyone, on every target)
 
-> **Status: approved; phase 1 (the sandbox, #3192) built.** Nicho approved
-> the proposal and its §9 answers on 2026-12-14. Phase 1 is in
-> `remote_host::remote::{Sandbox, Limits, StopReason}` and documented in
-> `docs/remote-components.md`; its decisions beyond this text are under
-> [Phase 1 as built](#phase-1-as-built). Written 2026-12-14 for four wants from Lumicode
+> **Status: approved; phases 1 (the sandbox, #3192) and 2 (points, #3191)
+> built.** Nicho approved the proposal and its §9 answers on 2026-12-14.
+> Phase 1 is in `remote_host::remote::{Sandbox, Limits, StopReason}`, phase 2
+> in `#[plugin_point]`, `#[implements]` and `RemoteApp::{implementations,
+> mount}`; both are documented in `docs/remote-components.md`. Decisions
+> beyond this text are under [Phase 1 as built](#phase-1-as-built) and
+> [Phase 2 as built](#phase-2-as-built). Written 2026-12-14 for four wants from Lumicode
 > (ade), filed for its approved design
 > `ade/docs/design/commands-plugins-artifacts.md` (Lumicode #3187). Nicho
 > chose "proposal first" the same day, and answered every question in §9 as
@@ -676,3 +678,32 @@ Differences from §3 worth knowing:
   `RemoteApp::__mount_export`, which points will be built on.
 - The tests are in `crates/streaming/spike/tests/sandbox.rs` (native). Their
   web run is phase 3's.
+
+### Phase 2 as built
+
+Differences from §4 worth knowing:
+
+- **Export names follow the implementing function, not the point.** An
+  implementation exports `__idealyst_point_mount_<its own path>` and a
+  description export, `__idealyst_point_info_<its own path>`, which the loader
+  calls once at load for the point's path, the name and the props' shape. An
+  attribute macro can't resolve the point's path, and `export_name` takes only
+  a literal.
+- **Parameter names are checked too**, not only types: two parameters of the
+  same type swapped would otherwise compile and cross into each other.
+- **`mount` checks the shape at run time** for every bundle, development or
+  release: a mismatch falls back before the bundle is called. The fallback is
+  given an `Unavailable` (no bundle, not offered, no implementation, shape,
+  stopped, failed), whose `Display` is the sentence.
+- **`implementations` lists an offered point's implementation even when its
+  shape differs**; `mount` then falls back with `Unavailable::Shape`.
+- **Points are offered per bundle on `Options` too** (`Options::points`), so
+  a trusted bundle's implementations are reached the same way.
+- **`remote_bundle::RULE` is 2**: `check` gained point problems, so every
+  `Provides::id` changed once. `Provides::points` is left out of the JSON when
+  empty.
+- `provides(&host_fns)` is unchanged; `provides_with(&host_fns, &points)`
+  adds the offered points.
+- The tests are in `crates/streaming/spike/tests/points.rs`, against a plugin
+  bundle (`spike-plugin`) the test app never links, and
+  `runtime-vocabulary`'s `tests/point_compile_fail.rs`.

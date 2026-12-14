@@ -121,6 +121,7 @@ use runtime_macros_parse::recovery;
 mod props_attr;
 mod reactivity;
 mod remote_component;
+mod plugin_point;
 mod remote_derive;
 mod host_fn;
 mod robot_fn;
@@ -428,6 +429,16 @@ pub fn host_fn(attr: TokenStream, item: TokenStream) -> TokenStream {
         Ok(out) => out,
         Err(e) => e.to_compile_error(),
     }
+}
+
+/// `#[plugin_point]`. See `plugin_point`.
+pub fn plugin_point(attr: TokenStream, item: TokenStream) -> TokenStream {
+    finish(plugin_point::plugin_point(attr, item))
+}
+
+/// `#[implements]`. See `plugin_point`.
+pub fn implements(attr: TokenStream, item: TokenStream) -> TokenStream {
+    finish(plugin_point::implements(attr, item))
 }
 
 /// `#[robot_fn]`. See [`robot_fn`].

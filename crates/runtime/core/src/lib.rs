@@ -59,7 +59,7 @@ pub use runtime_vocabulary::caps::{AllCaps, HostOutput};
 
 // The proc-macro set.
 pub use runtime_macros::{
-    axis_values, component, component_styles, doc_scope, host_fn, idealyst_tool, jsx, lazy_component, prop_control, props, PropControl, recipe, robot_fn, stylesheet, ui,
+    axis_values, component, component_styles, doc_scope, host_fn, idealyst_tool, implements, jsx, lazy_component, plugin_point, prop_control, props, PropControl, recipe, robot_fn, stylesheet, ui,
     Remote,
     IdealystSchema,
     Key,

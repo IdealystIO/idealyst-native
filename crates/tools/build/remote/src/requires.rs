@@ -31,6 +31,7 @@ const COMPONENT: u32 = 1;
 const HOST_FN: u32 = 2;
 const REMOTE: u32 = 3;
 const CONTEXT: u32 = 4;
+const POINT: u32 = 5;
 const RECORD_LEN: usize = 40;
 
 /// The table the shape functions are called through; exported because the
@@ -196,6 +197,11 @@ pub fn requires(wasm: &[u8]) -> Result<Requires> {
             }
             CONTEXT => {
                 req.contexts.insert(r.key.clone(), text.clone());
+            }
+            POINT => {
+                // `key` is the point, `set` the implementation's name.
+                let params = pairs(text).into_iter().map(|(name, shape)| Param { name, shape }).collect();
+                req.points.entry(r.key.clone()).or_default().insert(r.set.clone(), params);
             }
             other => bail!("a site record of unknown kind {other}: the bundle was built by a newer framework than this tool"),
         }

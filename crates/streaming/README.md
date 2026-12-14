@@ -4,7 +4,7 @@
 
 A remote component (`#[component(remote)]`) is ordinary Rust compiled to `wasm32`. An app downloads it as a **bundle**, runs it on-device in the [wasmi](https://github.com/wasmi-labs/wasmi) interpreter, and mounts it like any other component. The same mechanism covers server-driven UI (small bundles per screen) and OTA updates (one bundle per host build).
 
-Three crates in this directory are published: the loader `remote-host`, the release format `remote-bundle`, and `remote-abi`. The showcase, the example and the spike's fixtures and tests are not. The mechanism itself ships in the framework's own crates, all behind features an app opts into: runtime-world's `bridge`, runtime-vocabulary's `remote` (and `remote-inline`), runtime-shared's `remote-serde`, and the macros (`#[component(remote)]`, `#[derive(Remote)]`, `#[host_fn]`). An app that doesn't enable them gets none of it, and web builds never compile it.
+Three crates in this directory are published: the loader `remote-host`, the release format `remote-bundle`, and `remote-abi`. The showcase, the example and the spike's fixtures and tests are not. The mechanism itself ships in the framework's own crates, all behind features an app opts into: runtime-world's `bridge`, runtime-vocabulary's `remote` (and `remote-inline`), runtime-shared's `remote-serde`, and the macros (`#[component(remote)]`, `#[derive(Remote)]`, `#[host_fn]`, `#[plugin_point]`, `#[implements]`). An app that doesn't enable them gets none of it, and web builds never compile it.
 
 What runs inside a bundle is **the bridged design**: the bundle runs the same real framework code, but its reactive kernel is *bridged*: its signals, effects and scopes live in the app's own graph, and the tree it builds crosses to the app as data, to be realized by the app's own registry and backend. One graph, one backend; the bundle carries only its own code (147 KB for `RemoteCounter`). See [The bridged design](#the-bridged-design).
 
@@ -20,6 +20,7 @@ Two earlier designs were built and deleted; what they established is under [Hist
 | `spike/kernelguest` | Test bundle for the kernel bridge: plain `runtime-world` code whose graph is the app's. |
 | `spike/remoteguest` | `spike/components`' `RemoteCounter` as a bridged remote component, with a hand-written mount export. |
 | `spike/remoteattr` | `#[component(remote)]` end to end: a remote component using an app component. |
+| `spike/points`, `spike/plugin` | Plugin points: a crate declaring `#[plugin_point]`s, and a plugin bundle implementing them that the tests' app never links (`tests/points.rs`). |
 | `spike/camera` | A fake camera SDK: two `#[host_fn]`s (`battery_level`, async `take_photo`) the remote `Snapshot` calls. |
 | `spike/ideaui` | Remote components using every idea-ui component. |
 | `spike/demo` (`stream-demo`) | An AppKit window: `RemoteCounter` from a served bundle next to the same component compiled in. |

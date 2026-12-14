@@ -56,6 +56,10 @@ pub enum LoadError {
     /// The bundle is loaded under a sandbox, and its release build names app
     /// components the sandbox doesn't allow. Each one named.
     Denied(Vec<String>),
+    /// The bundle implements one plugin point twice under the same name
+    /// (`point \`name\``, each named): a mount by that name couldn't tell
+    /// which.
+    DuplicateImplementations(Vec<String>),
 }
 
 impl std::fmt::Display for LoadError {
@@ -72,6 +76,9 @@ impl std::fmt::Display for LoadError {
             }
             LoadError::Denied(components) => {
                 write!(f, "bundle builds app components its sandbox doesn't allow: {}", components.join(", "))
+            }
+            LoadError::DuplicateImplementations(list) => {
+                write!(f, "bundle implements a plugin point twice under one name: {}", list.join(", "))
             }
             LoadError::IncompatibleCodec { app, bundle } => {
                 let bundle = bundle.map_or_else(|| "1 (unreported)".to_string(), |v| v.to_string());

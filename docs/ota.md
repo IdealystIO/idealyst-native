@@ -198,7 +198,8 @@ To recover after an older CLI wrote to the location:
 
 **The id, for another language.** It is the SHA-256, in lowercase hex, of the
 compact JSON `{"rule":<RULE>,"provides":<manifest>}`. The manifest's fields
-come in this order: `codec`, `components`, `host_fns`, `remote`, `contexts`.
+come in this order: `codec`, `components`, `host_fns`, `remote`, `contexts`,
+`points`; `points` is left out when the app offers none.
 Map keys are sorted, and there's no whitespace. `RULE` is
 `remote_bundle::RULE`, the compatibility rule's version. It changes whenever
 the rule could decide differently, so ids never span two rules.

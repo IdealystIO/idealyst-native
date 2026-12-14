@@ -1,0 +1,20 @@
+error[E0080]: evaluation panicked: #[implements]: the function's parameters must have the point's names, in the point's order
+ --> tests/point_ui/wrong_count.rs:7:1
+  |
+7 | #[implements(Tab, name = "pr")]
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `_` failed here
+  |
+  = note: this error originates in the macro `$crate::panic::panic_2021` which comes from the expansion of the attribute macro `implements` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0308]: mismatched types
+ --> tests/point_ui/wrong_count.rs:7:1
+  |
+7 | #[implements(Tab, name = "pr")]
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  | |
+  | expected a tuple with 2 elements, found one with 1 element
+  | this expression has type `(std::string::String, i64)`
+  |
+  = note: expected tuple `(std::string::String, i64)`
+             found tuple `(_,)`
+  = note: this error originates in the macro `::runtime_vocabulary::__point_check` which comes from the expansion of the attribute macro `implements` (in Nightly builds, run with -Z macro-backtrace for more info)
