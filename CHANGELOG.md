@@ -1972,6 +1972,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **A table's current cell can skip columns and refuse to edit single cells** (`idea-ui` minor;
+  #3117, #3118). `TableCells::skip_column(column)` keeps a column out of the current cell: the
+  arrows, Home / End and Tab pass over it, its cells draw no ring, and a press on one is the
+  cell's and the row's own (a label column, a filler, the row actions). `TableCells::editable(|row,
+  column| …)` says which cells of the editor columns open their editor; a refused cell stays
+  selectable and behaves as a cell of a column with no editor. Both work in the built and the
+  virtualized table.
+
 - **The web canvas GPU host hears the keyboard** (`host-web` minor, `render-wgpu` minor; #3034).
   It had no key input at all, so neither its text fields nor a focusable view could be typed
   into. The canvas takes DOM focus on a press and forwards `keydown` / `keyup` to `Host::key`,

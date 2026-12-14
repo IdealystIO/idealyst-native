@@ -433,9 +433,9 @@
 //! - **Presses.** The first press on a body cell selects it and draws a
 //!   ring; a press on the selected cell opens its column's editor, so a
 //!   double-click edits too. On a touch screen that is a tap to select and a
-//!   second tap to edit. A press on a column with an editor is the cell's
-//!   alone and never opens the row (`on_row_click`); other columns still do,
-//!   and select the cell as well. Controls inside a cell (a checkbox, a
+//!   second tap to edit. A press on a cell that opens an editor is the
+//!   cell's alone and never opens the row (`on_row_click`); other cells
+//!   still do, and select the cell as well. Controls inside a cell (a checkbox, a
 //!   link) take their own presses first.
 //! - **Keys.** The arrows move the cell, Tab and Shift-Tab go right and left
 //!   and wrap to the next and previous row, Home and End go to the row's
@@ -447,6 +447,13 @@
 //!   `EnterMove::Stay`), Tab saves and moves right, and Escape closes the
 //!   editor without saving. Moves pass over rows without an id, a
 //!   collapsed group's rows and `VirtualRows::hidden` rows.
+//! - **Which cells.** `skip_column(column)` keeps a column out of the
+//!   current cell (a label column beside the values, a filler, the row
+//!   actions): the keys pass over it, its cells draw no ring, and a press on
+//!   one is the cell's and the row's own. `editable(|row, column| …)` says
+//!   which cells of the editor columns open their editor; a cell it refuses
+//!   stays selectable and acts as a cell of a column with no editor (Enter
+//!   calls `on_activate`, a press also opens the row).
 //! - **When keys count.** A table cell is not a focus stop, so the table
 //!   listens to the app's keys (`on_key`). They count only after a press
 //!   lands in the table, until a press lands outside it, and, while a cell
@@ -462,7 +469,9 @@
 //!   app's. An editor with a text field passes [`CellEdit::field_keys`]
 //!   as the field's `on_key_down`: a text field on iOS and Android keeps
 //!   its keys, Return included, from the app's key listener, so without it
-//!   the keyboard can't save there. An editor that registers no save (a
+//!   the keyboard can't save there. On the web and desktop the app's
+//!   listener hears the same press after the field, and the table lets
+//!   that copy pass. An editor that registers no save (a
 //!   menu of choices, a calendar) keeps Enter and Tab for itself and calls
 //!   [`CellEdit::finish`] once a value is picked.
 //! - **The look.** The ring and the editor's layer are the `cell_cursor`
@@ -1533,7 +1542,8 @@ pub fn Table(mut props: TableProps) -> Element {
                 _ => (None, None),
             })
             .collect();
-        let grid = BuiltCellGrid { columns: col_keys.iter().map(|(c, _)| c.clone()).collect(), rows };
+        let columns = col_keys.iter().map(|(c, _)| c.clone()).filter(|c| cells.holds(c)).collect();
+        let grid = BuiltCellGrid { columns, rows };
         let cursor = cursor::Cursor::new(cells, Rc::new(grid));
         cursor.listen();
         let mut row_i = 0usize;
@@ -1558,7 +1568,7 @@ pub fn Table(mut props: TableProps) -> Element {
                         }
                         ColSpan::Rest => break,
                     }
-                    if let Some((column, pin)) = col_keys.get(here).cloned() {
+                    if let Some((column, pin)) = col_keys.get(here).cloned().filter(|(c, _)| cursor.holds(c)) {
                         wire_cursor_cell(&cursor, cell, id.clone(), column, pin, &props.styles, &cell_frames);
                     }
                 }
@@ -2111,16 +2121,22 @@ fn wire_cursor_cell(
 ) {
     table::map_cell_application(cell, Rc::new(|app| app.with("anchor", "on")));
     let at = CellRef { row: row.clone(), column: column.clone() };
-    let editable = cursor.editable(&column);
     let press: Rc<dyn Fn()> = {
         let (cursor, at) = (cursor.clone(), at.clone());
         Rc::new(move || cursor.press(at.clone()))
     };
     if let Some(tap) = row_press::row_press(Some(press), None, |_| {}) {
+        let (cursor, at) = (cursor.clone(), at.clone());
         table::map_cell_touch(cell, move |own| {
-            Some(match own.filter(|_| !editable) {
+            Some(match own {
+                // The row's own press runs too, unless the cell opens an
+                // editor (asked per touch: the app's gate may change).
                 Some(own) => Rc::new(move |ev: &runtime_core::TouchEvent| {
-                    let (a, b) = (tap(ev), own(ev));
+                    let a = tap(ev);
+                    if cursor.editable(&at.row, &at.column) {
+                        return a;
+                    }
+                    let b = own(ev);
                     a.or(b)
                 }),
                 None => tap,

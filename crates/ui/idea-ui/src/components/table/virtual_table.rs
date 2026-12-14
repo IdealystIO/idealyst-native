@@ -804,7 +804,7 @@ pub(super) fn virtual_table(mut props: TableProps, rows: VirtualRows) -> Element
     // grid shows, so a row's place follows a reload.
     let cursor = props.cells.take().map(|cells| {
         let grid = VirtualCellGrid {
-            columns: props.columns.iter().map(|c| c.id.clone()).collect(),
+            columns: props.columns.iter().map(|c| c.id.clone()).filter(|c| cells.holds(c)).collect(),
             items,
             hidden: rows.hidden.clone(),
         };
@@ -1607,7 +1607,7 @@ fn body_cell(shared: &Rc<Shared>, col: usize, row: Memo<usize>) -> Element {
     };
     // The current cell's ring, or its editor over the content.
     let layer = match (shared.cursor.as_ref(), &shared.cols[col]) {
-        (Some(cursor), GridCol::Author(c)) => Some(cursor_layer(
+        (Some(cursor), GridCol::Author(c)) if cursor.holds(&c.id) => Some(cursor_layer(
             cursor,
             c.id.clone(),
             move || {
@@ -1691,11 +1691,15 @@ fn cell_tap(shared: &Rc<Shared>, row: Memo<usize>, col: usize) -> Option<Rc<dyn 
     let here = move || runtime_core::untrack(|| row.get());
     let click = shared.rows.on_row_click.clone().map(|cb| Rc::new(move || cb(here())) as Rc<dyn Fn()>);
     let (Some(cursor), GridCol::Author(c)) = (shared.cursor.clone(), &shared.cols[col]) else { return click };
+    if !cursor.holds(&c.id) {
+        return click;
+    }
     let column = c.id.clone();
-    let editable = cursor.editable(&column);
     let items = shared.items;
     Some(Rc::new(move || {
+        let mut editable = false;
         if let Some(id) = items.with_untracked(|v| v.get(here()).map(|(id, _)| id.clone())) {
+            editable = cursor.editable(&id, &column);
             cursor.press(CellRef { row: id, column: column.clone() });
         }
         if let (false, Some(click)) = (editable, click.as_ref()) {

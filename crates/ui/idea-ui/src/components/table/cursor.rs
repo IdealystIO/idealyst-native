@@ -194,6 +194,8 @@ pub struct TableCells {
     pub(super) editors: Vec<(ColumnId, CellEditor)>,
     pub(super) clears: Vec<(ColumnId, Rc<dyn Fn(&RowId)>)>,
     pub(super) activates: Vec<(ColumnId, Rc<dyn Fn(&RowId)>)>,
+    pub(super) gate: Option<Rc<dyn Fn(&RowId, &ColumnId) -> bool>>,
+    pub(super) skipped: Vec<ColumnId>,
 }
 
 impl TableCells {
@@ -201,7 +203,15 @@ impl TableCells {
     /// the reader is, set it to move them. Make it where the table's rows
     /// are not rebuilt, so the cell stays current across a reload.
     pub fn new(current: Signal<Option<CurrentCell>>) -> Self {
-        TableCells { current, enter_moves: EnterMove::Down, editors: Vec::new(), clears: Vec::new(), activates: Vec::new() }
+        TableCells {
+            current,
+            enter_moves: EnterMove::Down,
+            editors: Vec::new(),
+            clears: Vec::new(),
+            activates: Vec::new(),
+            gate: None,
+            skipped: Vec::new(),
+        }
     }
 
     /// Where Enter leaves the selection after saving an edit.
@@ -230,6 +240,40 @@ impl TableCells {
     pub fn on_activate(mut self, column: impl Into<ColumnId>, activate: impl Fn(&RowId) + 'static) -> Self {
         self.activates.push((column.into(), Rc::new(activate)));
         self
+    }
+
+    /// Which cells of the editor columns open their editor: `gate` answers
+    /// for one row's cell, read when an edit would open (Enter, F2, a typed
+    /// character, a second press). A cell it refuses stays selectable and
+    /// behaves as a cell of a column without an editor: Enter calls the
+    /// column's `on_activate`, a typed character does nothing, and a press
+    /// also runs the row's click. Without a gate every cell of an editor
+    /// column opens. An editor already open stays open if the answer
+    /// changes.
+    ///
+    /// ```ignore
+    /// TableCells::new(current)
+    ///     .editor("rate", rate_editor)
+    ///     .editable(move |row, _column| can_edit.with(|ids| ids.contains(row)))
+    /// ```
+    pub fn editable(mut self, gate: impl Fn(&RowId, &ColumnId) -> bool + 'static) -> Self {
+        self.gate = Some(Rc::new(gate));
+        self
+    }
+
+    /// Keep `column` out of the current cell: arrows, Home / End and Tab
+    /// pass over it, its cells draw no ring, and a press on one is the
+    /// cell's and the row's own (a ⋯ menu, the row's click) without moving
+    /// the current cell. For a label column beside the values, a filler,
+    /// the row-actions column.
+    pub fn skip_column(mut self, column: impl Into<ColumnId>) -> Self {
+        self.skipped.push(column.into());
+        self
+    }
+
+    /// Whether a cell of `column` can be current (not [`skip_column`](Self::skip_column)).
+    pub(super) fn holds(&self, column: &ColumnId) -> bool {
+        !self.skipped.contains(column)
     }
 
     fn editor_of(&self, column: &ColumnId) -> Option<CellEditor> {
@@ -408,9 +452,17 @@ impl Cursor {
         *self.reveal.borrow_mut() = Some(reveal);
     }
 
-    /// Whether `column`'s cells open an editor.
-    pub(super) fn editable(&self, column: &ColumnId) -> bool {
+    /// Whether `row`'s cell of `column` opens an editor: the column has
+    /// one and the app's gate ([`TableCells::editable`]) lets it. Untracked:
+    /// asked from presses and keys.
+    pub(super) fn editable(&self, row: &RowId, column: &ColumnId) -> bool {
         self.cells.editor_of(column).is_some()
+            && self.cells.gate.as_ref().is_none_or(|gate| runtime_core::untrack(|| gate(row, column)))
+    }
+
+    /// Whether a cell of `column` can be current ([`TableCells::skip_column`]).
+    pub(super) fn holds(&self, column: &ColumnId) -> bool {
+        self.cells.holds(column)
     }
 
     /// The cell's mode, tracked.
@@ -425,7 +477,7 @@ impl Cursor {
         self.engaged.set(true);
         match self.cells.current.peek() {
             Some(c) if c.cell == cell => {
-                if !c.editing && self.editable(&cell.column) {
+                if !c.editing && self.editable(&cell.row, &cell.column) {
                     self.begin_edit(None);
                 }
             }
@@ -452,7 +504,7 @@ impl Cursor {
     /// Open the current cell's editor, `seed` replacing its value.
     fn begin_edit(&self, seed: Option<String>) -> bool {
         let Some(c) = self.cells.current.peek() else { return false };
-        if c.editing || !self.editable(&c.cell.column) {
+        if c.editing || !self.editable(&c.cell.row, &c.cell.column) {
             return false;
         }
         self.save.borrow_mut().take();

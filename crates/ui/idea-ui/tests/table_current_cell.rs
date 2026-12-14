@@ -134,6 +134,11 @@ struct Virtual {
 }
 
 fn virtual_table(count: usize, enter: EnterMove) -> Virtual {
+    virtual_table_with(count, enter, |c| c)
+}
+
+/// [`virtual_table`], with `more` adding to its `TableCells`.
+fn virtual_table_with(count: usize, enter: EnterMove, more: impl FnOnce(TableCells) -> TableCells) -> Virtual {
     let h = host_mock::Harness::new();
     let heard = Rc::new(Heard { accept: Cell::new(true), ..Default::default() });
     let made = Cell::new(None);
@@ -145,7 +150,7 @@ fn virtual_table(count: usize, enter: EnterMove) -> Virtual {
         let clicks = heard.clone();
         Table(TableProps {
             columns: columns(),
-            cells: Some(cells(current, &heard, enter)),
+            cells: Some(more(cells(current, &heard, enter))),
             virtualized: Some(
                 VirtualRows::new(
                     move || rows.with(|r| r.len()),
@@ -384,6 +389,11 @@ struct Built {
 }
 
 fn built_table() -> Built {
+    built_table_with(|c| c)
+}
+
+/// [`built_table`], with `more` adding to its `TableCells`.
+fn built_table_with(more: impl FnOnce(TableCells) -> TableCells) -> Built {
     host_mock::pump::install_scheduler();
     let h = host_mock::Harness::new();
     let heard = Rc::new(Heard { accept: Cell::new(true), ..Default::default() });
@@ -395,7 +405,7 @@ fn built_table() -> Built {
         made.set(Some((current, collapsed)));
         Table(TableProps {
             columns: columns(),
-            cells: Some(cells(current, &heard, EnterMove::Down)),
+            cells: Some(more(cells(current, &heard, EnterMove::Down))),
             children: vec![
                 head(),
                 body("a", &["alpha", "hours-a", "", ""]),
@@ -518,8 +528,9 @@ fn regression_return_in_the_editors_field_saves_without_the_app_listener() {
     field_key(&t, "Enter");
     assert_eq!(t.heard.notes_saves.get(), 1);
     assert_eq!(t.current(), Some(CurrentCell::selected(at("r2", "notes"))));
-    // Escape from the field cancels. (A press reopens it: this host has no
-    // scheduler to end the field's Enter, see table_field_keys_next_task.)
+    // Escape from the field cancels. (A press reopens it: the field's Enter
+    // ends with its task, which this test doesn't run; see
+    // `a_key_the_field_took_stops_counting_once_its_press_is_over`.)
     tap_at(&t.h, below, 2_000);
     assert_eq!(t.current(), Some(CurrentCell::editing(at("r2", "notes"))));
     field_key(&t, "Escape");
@@ -579,4 +590,110 @@ fn regression_tab_in_the_field_then_its_app_level_copy_moves_once() {
     key(&t.h, "Tab");
     assert_eq!(t.heard.notes_saves.get(), 1);
     assert_eq!(t.current(), Some(CurrentCell::selected(at("r1", "done"))), "one step right");
+}
+
+/// Where the app-level listener never hears the field's keys (iOS,
+/// Android), the mark #3120 leaves for the listener's copy must end with
+/// the press: the reader's next Enter edits.
+#[test]
+fn a_key_the_field_took_stops_counting_once_its_press_is_over() {
+    host_mock::pump::install_scheduler();
+    let t = virtual_table(5, EnterMove::Stay);
+    let cell = t.cell(NOTES, 1);
+    tap_at(&t.h, cell, 0);
+    tap_at(&t.h, cell, 1_000);
+    field_key(&t, "Enter");
+    assert_eq!(t.current(), Some(CurrentCell::selected(at("r1", "notes"))));
+    t.h.world.enter(host_mock::pump::pump_timers);
+    t.h.flush();
+    key(&t.h, "Enter");
+    assert_eq!(t.current(), Some(CurrentCell::editing(at("r1", "notes"))), "the next Enter is not swallowed");
+}
+
+// ---- the per-cell editable gate (LumiTask #3117) ----------------------------
+
+/// CrewForge: a unit's field its type doesn't let it override sits in the
+/// same column as rows that can be edited. Nothing could keep one row's
+/// cell from opening its editor.
+#[test]
+fn regression_a_cell_the_gate_refuses_never_opens_its_editor() {
+    let t = virtual_table_with(5, EnterMove::Down, |c| c.editable(|row, _| row.as_str() != "r1"));
+    let locked = t.cell(HOURS, 1);
+    tap_at(&t.h, locked, 0);
+    assert_eq!(t.current(), Some(CurrentCell::selected(at("r1", "hours"))), "still selectable");
+    assert_eq!(*t.heard.clicks.borrow(), vec![1], "a refused cell's press is the row's too");
+    key(&t.h, "Enter");
+    key(&t.h, "F2");
+    key(&t.h, "5");
+    tap_at(&t.h, locked, 1_000);
+    assert_eq!(t.current(), Some(CurrentCell::selected(at("r1", "hours"))));
+    assert!(t.heard.opened.borrow().is_empty(), "no editor opened");
+    // The row below is editable.
+    key(&t.h, "ArrowDown");
+    key(&t.h, "Enter");
+    assert_eq!(t.current(), Some(CurrentCell::editing(at("r2", "hours"))));
+}
+
+#[test]
+fn a_built_table_asks_the_gate_too() {
+    let t = built_table_with(|c| c.editable(|row, column| !(row.as_str() == "a" && column.as_str() == "hours")));
+    let a = t.cell("hours-a");
+    tap_at(&t.h, a, 0);
+    tap_at(&t.h, a, 1_000);
+    key(&t.h, "Enter");
+    assert_eq!(t.current(), Some(CurrentCell::selected(at("a", "hours"))), "a's hours stay read-only");
+    let c = t.cell("hours-c");
+    tap_at(&t.h, c, 2_000);
+    tap_at(&t.h, c, 3_000);
+    assert_eq!(t.current(), Some(CurrentCell::editing(at("c", "hours"))));
+}
+
+// ---- columns kept out of the current cell (LumiTask #3118) -----------------
+
+/// CrewForge: in a label | value table, Tab from a value went to the next
+/// row's label and Left selected the label.
+#[test]
+fn regression_a_skipped_column_is_passed_over_by_the_keys() {
+    let t = virtual_table_with(5, EnterMove::Down, |c| c.skip_column("name").skip_column("done"));
+    tap_at(&t.h, t.cell(HOURS, 1), 0);
+    key(&t.h, "ArrowLeft");
+    assert_eq!(t.current(), Some(CurrentCell::selected(at("r1", "hours"))), "nothing left of hours");
+    key(&t.h, "ArrowRight");
+    assert_eq!(t.current(), Some(CurrentCell::selected(at("r1", "notes"))));
+    key(&t.h, "Tab");
+    assert_eq!(t.current(), Some(CurrentCell::selected(at("r2", "hours"))), "Tab wraps past done and name");
+    key_with(&t.h, "Tab", true);
+    assert_eq!(t.current(), Some(CurrentCell::selected(at("r1", "notes"))), "Shift-Tab back to the row above");
+    key(&t.h, "Home");
+    assert_eq!(t.current(), Some(CurrentCell::selected(at("r1", "hours"))));
+    key(&t.h, "End");
+    assert_eq!(t.current(), Some(CurrentCell::selected(at("r1", "notes"))));
+}
+
+#[test]
+fn a_skipped_columns_cell_draws_no_ring_and_its_press_leaves_the_current_cell() {
+    let t = virtual_table_with(5, EnterMove::Down, |c| c.skip_column("done"));
+    tap_at(&t.h, t.cell(HOURS, 1), 0);
+    let done = t.cell(DONE, 1);
+    tap_at(&t.h, done, 1_000);
+    assert_eq!(t.current(), Some(CurrentCell::selected(at("r1", "hours"))), "the press is the row's");
+    assert_eq!(*t.heard.clicks.borrow(), vec![1]);
+    // Even set from the app, a skipped cell draws nothing.
+    let resting = t.h.live_tree(done);
+    t.h.world.enter(|| t.current.set(Some(CurrentCell::selected(at("r1", "done")))));
+    t.h.flush();
+    assert_eq!(t.h.live_tree(done), resting, "no ring layer");
+    // And the next move starts from the first column the cursor holds.
+    key(&t.h, "ArrowRight");
+    assert_eq!(t.current(), Some(CurrentCell::selected(at("r1", "hours"))));
+}
+
+#[test]
+fn a_built_table_passes_over_a_skipped_column() {
+    let t = built_table_with(|c| c.skip_column("name"));
+    tap_at(&t.h, t.cell("hours-a"), 0);
+    key(&t.h, "ArrowLeft");
+    assert_eq!(t.current(), Some(CurrentCell::selected(at("a", "hours"))));
+    key(&t.h, "Home");
+    assert_eq!(t.current(), Some(CurrentCell::selected(at("a", "hours"))), "home is the first cursor column");
 }
