@@ -1,0 +1,49 @@
+# PUBLIC — a challenge of the design-mcp suite (arena/scenarios/DESIGN-SUITE.md),
+# difficulty HARD: a multi-step flow whose state crosses steps, with an
+# async check that can block a step, a rule that ties two steps together,
+# a review that jumps back, and a final call that fails once and must be
+# retried without losing anything. The kit's Flow draws the steps; the
+# rest is beyond what the kit decides. Ships `src/api.rs`.
+id = "design-setup"
+
+prompt = """
+Build the workspace setup of a workspace app with the idea-ui component
+kit (idea-ui and idea-ui-layout are already dependencies). It talks to
+`src/api.rs`, a stand-in backend that ships with the project: declare it
+with `mod api;`, use `api::check_address` and `api::create_workspace`,
+and don't edit it.
+
+Requirements:
+- Four steps, "Workspace", "Teammates", "Plan" and "Review", each showing
+  "Step N of 4". "Back" returns to the previous step and every step keeps
+  what was entered on it.
+- Workspace: a "Workspace name" field and an "Address" field. Until the
+  address is edited by hand, it follows the name: lowercase, spaces become
+  "-", and anything other than letters, digits and "-" is dropped
+  ("Acme Labs!" gives "acme-labs"). "Next" with an empty name shows "Name
+  your workspace.". Otherwise "Next" checks the address with
+  `api::check_address`, showing "Checking…" meanwhile; a taken address
+  shows "That address is taken." and stays on the step.
+- Teammates: an "Email" field and an "Add" button add an address to a
+  list; each listed address has a "Remove" button. An address needs text
+  before a single "@" and a dot after it ("Enter a valid email."), and
+  can't be added twice ("Already added."). No teammates is fine.
+- Plan: "Free" (picked first) or "Team". Free covers 3 people, you
+  included: with Free and more than 2 teammates, the step shows "Free
+  covers 3 people. Remove teammates or pick Team." and "Next" doesn't
+  move on.
+- Review: shows the name, the address, "<n> teammates" and the plan, each
+  with an "Edit" button that goes to its step. "Create workspace" calls
+  `api::create_workspace`, reading "Creating…" meanwhile. If it fails,
+  show "Couldn't create the workspace. Your setup is kept — try again."
+  and a "Try again" button. When it succeeds, show "<name> is ready" and
+  an "Open workspace" button.
+- It works at phone and desktop width, and stays on the app's theme: no
+  hard-coded colours or sizes.
+
+Target the web platform.
+"""
+
+platforms = ["web"]
+token_budget = 3_000_000
+runs = 3

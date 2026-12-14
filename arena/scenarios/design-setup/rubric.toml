@@ -1,0 +1,200 @@
+# SECRET — never shown to the implementer. Static items read `src/` only.
+# The comparison's own measures (compile cycles, lint findings, off-theme
+# values, time, tokens) come from process.json and the quality pass.
+# Every Playwright item starts from a fresh page load: create_workspace fails
+# on its first call in each item (api.rs counts calls per page).
+scenario_id = "design-setup"
+
+# --- compile ---------------------------------------------------------------
+[[item]]
+id = "compile_web"
+description = "The app builds for the web target."
+points = 4
+class = "decision"
+tier = "compile"
+verifier = "compile"
+assertion = { target = "web" }
+
+# --- static: data, async, the kit --------------------------------------------
+[[item]]
+id = "calls_api"
+description = "The flow calls api::check_address and api::create_workspace (their definitions are the other matches)."
+points = 2
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "check_address\\s*\\(|create_workspace\\s*\\(", in = "src/**/*.rs", min_count = 4 }
+
+[[item]]
+id = "api_untouched"
+description = "src/api.rs is still the shipped stand-in."
+points = 2
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "LATENCY_MS: i32 = 1000;[\\s\\S]*acme. \\| .idealyst[\\s\\S]*if n == 1", in = "src/api.rs" }
+
+[[item]]
+id = "async_calls"
+description = "The calls run through the framework's async state, not a blocking call."
+points = 2
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "\\baction\\s*\\(|\\bmutation\\s*\\(|\\bresource\\s*\\(|spawn_async\\s*\\(|\\bspawn\\s*\\(|spawn_detached\\s*\\(|spawn_then\\s*\\(", in = "src/**/*.rs" }
+
+[[item]]
+id = "uses_flow"
+description = "The steps are idea-ui-layout's Flow."
+points = 2
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "\\bFlow\\s*\\(", in = "src/**/*.rs" }
+
+# --- static: on the theme, idiomatic spelling ----------------------------------
+[[item]]
+id = "no_hex_colours"
+description = "No hard-coded hex or rgb colours."
+points = 2
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "\"#[0-9a-fA-F]{3,8}\"|\\brgba?\\(|Color::(rgb|rgba|hex|from)", in = "src/**/*.rs", absent = true }
+
+[[item]]
+id = "no_px_sizes"
+description = "No hard-coded pixel sizes (spacing, font sizes)."
+points = 2
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "Length::Px|\\bpx\\(|\\b\\d+(\\.\\d+)?\\s*px\\b|font_size\\s*[:=(]\\s*\\d", in = "src/**/*.rs", absent = true }
+
+[[item]]
+id = "no_into_element_on_ui"
+description = "No .into_element() appended to a ui! block."
+points = 1
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "\\}\\s*\\)?\\s*\\.into_element\\(\\)", in = "src/**/*.rs", absent = true }
+
+[[item]]
+id = "no_vec_push_children"
+description = "Children are written inside ui!, not pushed into a Vec."
+points = 1
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "\\.push\\(\\s*ui!", in = "src/**/*.rs", absent = true }
+
+[[item]]
+id = "no_pascal_primitives"
+description = "Primitives are lowercase inside ui!."
+points = 1
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "\\b(View|ScrollView|TextInput|ActivityIndicator)\\s*\\(", in = "src/**/*.rs", absent = true }
+
+# --- playwright: each step, and state across steps ---------------------------------
+[[item]]
+id = "pw_steps"
+description = "The flow starts on Workspace, 'Step 1 of 4', with both fields."
+points = 1
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "load the page at 1280x900; check 'Step 1 of 4', a 'Workspace name' field, an 'Address' field and a 'Next' button are visible" }
+
+[[item]]
+id = "pw_address_follows"
+description = "The address follows the name until edited by hand."
+points = 3
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "type 'Acme Labs!' into 'Workspace name'; check 'Address' holds 'acme-labs'; replace 'Address' with 'labs'; type ' Two' at the end of 'Workspace name'; check 'Address' still holds 'labs'" }
+
+[[item]]
+id = "pw_name_required"
+description = "An empty name shows 'Name your workspace.'."
+points = 1
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "click 'Next' with 'Workspace name' empty; check 'Name your workspace.' is visible and 'Step 1 of 4' still shows" }
+
+[[item]]
+id = "pw_address_taken"
+description = "A taken address shows 'Checking…', then 'That address is taken.' on the same step; a free one moves on."
+points = 3
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "type 'Acme' into 'Workspace name' and click 'Next'; within 500 ms check 'Checking…' (or 'Checking...') is visible; wait up to 4 seconds; check 'That address is taken.' is visible and 'Step 1 of 4' still shows; replace 'Address' with 'acme-2' and click 'Next'; wait up to 4 seconds; check 'Step 2 of 4' shows" }
+
+[[item]]
+id = "pw_teammates"
+description = "Teammates validate, refuse duplicates and can be removed."
+points = 3
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "reach 'Step 2 of 4' (name 'Orbit', click 'Next', wait up to 4 seconds); type 'bob' into 'Email' and click 'Add'; check 'Enter a valid email.' shows; add 'bea@example.com' and 'cy@example.com'; add 'bea@example.com' again and check 'Already added.' shows; click 'Remove' beside 'cy@example.com'; check only 'bea@example.com' is listed" }
+
+[[item]]
+id = "pw_back_keeps"
+description = "Back keeps every step's entries."
+points = 3
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "reach 'Step 2 of 4' with name 'Orbit' and add 'bea@example.com'; click 'Back'; check 'Workspace name' holds 'Orbit' and 'Address' holds 'orbit'; click 'Next', wait up to 4 seconds; check 'bea@example.com' is still listed" }
+
+[[item]]
+id = "pw_plan_rule"
+description = "Free with more than 2 teammates is refused with the rule's message; Team moves on."
+points = 3
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "reach 'Step 2 of 4' with name 'Orbit'; add 'a@example.com', 'b@example.com' and 'c@example.com'; click 'Next'; on 'Step 3 of 4' with 'Free' picked, click 'Next'; check 'Free covers 3 people. Remove teammates or pick Team.' is visible and 'Step 3 of 4' still shows; pick 'Team' and click 'Next'; check 'Step 4 of 4' shows" }
+
+[[item]]
+id = "pw_review_edit"
+description = "Review summarises the entries, and 'Edit' jumps back with them kept."
+points = 3
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "reach 'Step 4 of 4' with name 'Orbit', teammates 'a@example.com' and 'b@example.com', plan 'Team'; check 'Orbit', 'orbit', '2 teammates' and 'Team' are shown; click the 'Edit' beside the teammates; check 'Step 2 of 4' shows with both addresses listed" }
+
+[[item]]
+id = "pw_create_retry"
+description = "'Create workspace' shows 'Creating…', fails once with the kept-setup message, and 'Try again' finishes."
+points = 4
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "reach 'Step 4 of 4' with name 'Orbit'; click 'Create workspace'; within 500 ms check 'Creating…' (or 'Creating...') is visible; wait up to 4 seconds; check 'Couldn't create the workspace. Your setup is kept — try again.' and a 'Try again' button are visible and 'Orbit' is still shown; click 'Try again' and wait up to 4 seconds; check 'Orbit is ready' and an 'Open workspace' button are visible", expect_role = "button", expect_name = "Open workspace" }
+
+[[item]]
+id = "pw_phone"
+description = "At phone width each step fits, with its step count."
+points = 2
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "resize to 390x844 and reload; check 'Step 1 of 4' and 'Workspace name' are visible and document.documentElement.scrollWidth is not greater than 390; enter name 'Orbit', click 'Next', wait up to 4 seconds; check 'Step 2 of 4' and the scroll width again" }

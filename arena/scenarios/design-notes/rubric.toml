@@ -1,0 +1,139 @@
+# SECRET — never shown to the implementer. Static items read `src/` only.
+# The comparison's own measures (compile cycles, lint findings, off-theme
+# values, time, tokens) come from process.json and the quality pass.
+scenario_id = "design-notes"
+
+# --- compile ---------------------------------------------------------------
+[[item]]
+id = "compile_web"
+description = "The app builds for the web target."
+points = 4
+class = "decision"
+tier = "compile"
+verifier = "compile"
+assertion = { target = "web" }
+
+# --- static: the kit decides the adaptive forms -------------------------------
+[[item]]
+id = "uses_split_view"
+description = "List and note are idea-ui-layout's SplitView (side by side when wide, pushed on a phone)."
+points = 3
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "SplitView\\s*\\(", in = "src/**/*.rs" }
+
+[[item]]
+id = "uses_dialog"
+description = "The new-note form is a kit Dialog (a dialog when wide, a sheet on the phone)."
+points = 2
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "\\bDialog\\s*\\(", in = "src/**/*.rs" }
+
+[[item]]
+id = "no_width_branching"
+description = "The screen doesn't pick its form by reading the width itself; the kit does."
+points = 2
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "is_phone\\s*\\(|form_factor\\s*\\(|viewport_size|\\bbreakpoint\\s*\\(|\\bwidth\\s*[<>]=?\\s*\\d", in = "src/**/*.rs", absent = true }
+
+# --- static: on the theme, idiomatic spelling ----------------------------------
+[[item]]
+id = "no_hex_colours"
+description = "No hard-coded hex or rgb colours."
+points = 2
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "\"#[0-9a-fA-F]{3,8}\"|\\brgba?\\(|Color::(rgb|rgba|hex|from)", in = "src/**/*.rs", absent = true }
+
+[[item]]
+id = "no_px_sizes"
+description = "No hard-coded pixel sizes (spacing, font sizes)."
+points = 2
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "Length::Px|\\bpx\\(|\\b\\d+(\\.\\d+)?\\s*px\\b|font_size\\s*[:=(]\\s*\\d", in = "src/**/*.rs", absent = true }
+
+[[item]]
+id = "no_into_element_on_ui"
+description = "No .into_element() appended to a ui! block."
+points = 1
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "\\}\\s*\\)?\\s*\\.into_element\\(\\)", in = "src/**/*.rs", absent = true }
+
+[[item]]
+id = "no_vec_push_children"
+description = "Children are written inside ui!, not pushed into a Vec."
+points = 1
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "\\.push\\(\\s*ui!", in = "src/**/*.rs", absent = true }
+
+[[item]]
+id = "no_pascal_primitives"
+description = "Primitives are lowercase inside ui!."
+points = 1
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "\\b(View|ScrollView|TextInput|ActivityIndicator)\\s*\\(", in = "src/**/*.rs", absent = true }
+
+# --- playwright: both forms, and the form ----------------------------------------
+[[item]]
+id = "pw_wide_side_by_side"
+description = "At desktop width the list and the open note show together, Groceries first; picking another note keeps the list."
+points = 3
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "load the page at 1280x900; check the titles 'Groceries', 'Trip ideas' and 'Standup' are visible at the same time as 'Oat milk, lemons, rice.'; click 'Trip ideas'; check 'Lisbon in May?' is visible and the three titles are still visible" }
+
+[[item]]
+id = "pw_phone_push"
+description = "On a phone the list fills the screen; a note pushes over it with a back control."
+points = 4
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "resize to 390x844 and reload; check the three titles are visible and 'Oat milk, lemons, rice.' is not; tap 'Standup'; check 'Ship the invite form.' is visible and 'Trip ideas' is not; use the back control; check the three titles are visible again and document.documentElement.scrollWidth is not greater than 390" }
+
+[[item]]
+id = "pw_create"
+description = "'New note' opens the form; 'Create' adds the note on top and opens it."
+points = 3
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "load at 1280x900; click 'New note'; check the form 'New note' shows 'Title' and 'Body' fields; type 'Books' into 'Title' and 'Dune' into 'Body' and click 'Create'; check the form is gone, 'Books' is the first title in the list and 'Dune' is shown as the open note" }
+
+[[item]]
+id = "pw_empty_title"
+description = "An empty title shows 'Give the note a title.' and creates nothing."
+points = 2
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "load at 1280x900; click 'New note' and click 'Create' with both fields empty; check 'Give the note a title.' is visible, the form is still open and the list still has exactly three titles" }
+
+[[item]]
+id = "pw_phone_sheet"
+description = "On a phone the form opens as a full-width sheet at the bottom."
+points = 2
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "resize to 390x844 and reload; click 'New note'; check the panel holding the 'Title' field spans the viewport's width and its bottom edge is at the viewport's bottom (within 2 px)" }

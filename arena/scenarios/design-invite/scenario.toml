@@ -1,0 +1,42 @@
+# PUBLIC — a challenge of the design-mcp suite (arena/scenarios/DESIGN-SUITE.md),
+# difficulty MEDIUM: an async form with validation, a pending state, error
+# recovery that keeps the input, and a result that reaches the page behind
+# the form. Ships `src/api.rs`, a stand-in backend with a fixed latency.
+id = "design-invite"
+
+prompt = """
+Build the invitations screen of a workspace app with the idea-ui component
+kit (idea-ui and idea-ui-layout are already dependencies). Invites go out
+through `src/api.rs`, a stand-in backend that ships with the project:
+declare it with `mod api;`, use `api::pending_invites` and
+`api::send_invite`, and don't edit it.
+
+Requirements:
+- A page headed "Invitations" with a primary "Invite" action, and a
+  "Pending invites" list that starts with `api::pending_invites()`. Each
+  row shows the email and the role.
+- "Invite" opens a form titled "Invite a teammate": an "Email" field, a
+  "Role" choice of "Member" (picked first) or "Admin", and "Cancel" and
+  "Send invite" buttons. Each time it opens, it starts empty.
+- An email is valid when it has text before a single "@" and a dot in the
+  part after it. "Send invite" with an invalid email shows "Enter a valid
+  email." under the field and sends nothing.
+- While an invite is sending, the button reads "Sending…" and can't be
+  pressed, and the email and role can't be changed.
+- If the address is already a member, the field shows "Already a member."
+  and the form stays open with what was typed.
+- If the invite couldn't be sent, the form shows "Couldn't send the
+  invite." and a "Try again" button that sends it again; the form keeps
+  what was typed.
+- Once it is sent, the form closes, a toast says "Invite sent to
+  <email>.", and the invite appears at the top of "Pending invites" with
+  its role.
+- It works at phone and desktop width, and stays on the app's theme: no
+  hard-coded colours or sizes.
+
+Target the web platform.
+"""
+
+platforms = ["web"]
+token_budget = 2_500_000
+runs = 3

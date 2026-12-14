@@ -1,0 +1,39 @@
+# PUBLIC — a challenge of the design-mcp suite (arena/scenarios/DESIGN-SUITE.md),
+# difficulty MEDIUM: data loading and error recovery on one screen. Run with
+# this one prompt in both arms: the idealyst MCP alone, and with design-mcp.
+# Ships `src/api.rs`, a stand-in backend with a fixed latency, so loading is
+# observable and every state can be reached by picking a team.
+id = "design-members"
+
+prompt = """
+Build the team directory screen of a workspace app with the idea-ui
+component kit (idea-ui and idea-ui-layout are already dependencies). Its
+data comes from `src/api.rs`, a stand-in backend that ships with the
+project: declare it with `mod api;`, call `api::list_members`, and don't
+edit it.
+
+Requirements:
+- A page headed "Members" with a way to pick the team: "Design",
+  "Research" or "Ops". "Design" is picked first.
+- A team's members load from `api::list_members` when the team is picked.
+  Each member shows their name and role.
+- While a team's members load, show that they are loading; the header and
+  the team picker stay in place.
+- A team with no members shows "No one in Research yet." (with that
+  team's name).
+- When loading fails, show "Couldn't load the Ops team." (with that team's
+  name) and a "Try again" button that loads the team again.
+- A search field labelled "Search members" filters the loaded members by
+  name, ignoring case. When nothing matches, show "No members match
+  “<search text>”." and a "Clear search" button that empties the field
+  and shows everyone again.
+- Picking another team keeps the search text and applies it there.
+- It works at phone and desktop width, and stays on the app's theme: no
+  hard-coded colours or sizes.
+
+Target the web platform.
+"""
+
+platforms = ["web"]
+token_budget = 2_500_000
+runs = 3

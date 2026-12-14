@@ -1,0 +1,216 @@
+# SECRET — never shown to the implementer. Static items read `src/` only.
+# The comparison's own measures (compile cycles, lint findings, off-theme
+# values, time, tokens) come from process.json and the quality pass.
+scenario_id = "design-invite"
+
+# --- compile ---------------------------------------------------------------
+[[item]]
+id = "compile_web"
+description = "The app builds for the web target."
+points = 4
+class = "decision"
+tier = "compile"
+verifier = "compile"
+assertion = { target = "web" }
+
+# --- static: data, async, the kit --------------------------------------------
+[[item]]
+id = "calls_api"
+description = "Invites go out through api::send_invite (its definition in api.rs is the other match)."
+points = 2
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "send_invite\\s*\\(", in = "src/**/*.rs", min_count = 2 }
+
+[[item]]
+id = "api_untouched"
+description = "src/api.rs is still the shipped stand-in (its latency and failures are intact)."
+points = 2
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "LATENCY_MS: i32 = 1200;[\\s\\S]*ada@example\\.com[\\s\\S]*@flaky\\.example", in = "src/api.rs" }
+
+[[item]]
+id = "async_send"
+description = "The send runs through the framework's async state (an action, mutation, resource or spawned task), not a blocking call."
+points = 2
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "\\baction\\s*\\(|\\bmutation\\s*\\(|\\bresource\\s*\\(|spawn_async\\s*\\(|\\bspawn\\s*\\(|spawn_detached\\s*\\(|spawn_then\\s*\\(", in = "src/**/*.rs" }
+
+[[item]]
+id = "uses_dialog"
+description = "The form is a kit Dialog (a dialog on desktop, a sheet on the phone)."
+points = 2
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "\\bDialog\\s*\\(", in = "src/**/*.rs" }
+
+[[item]]
+id = "uses_toast"
+description = "The confirmation is a toast."
+points = 1
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "[Tt]oast", in = "src/**/*.rs" }
+
+[[item]]
+id = "uses_page_header"
+description = "The page header is idea-ui-layout's PageHeader."
+points = 1
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "PageHeader\\s*\\(", in = "src/**/*.rs" }
+
+# --- static: on the theme, idiomatic spelling ----------------------------------
+[[item]]
+id = "no_hex_colours"
+description = "No hard-coded hex or rgb colours."
+points = 2
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "\"#[0-9a-fA-F]{3,8}\"|\\brgba?\\(|Color::(rgb|rgba|hex|from)", in = "src/**/*.rs", absent = true }
+
+[[item]]
+id = "no_px_sizes"
+description = "No hard-coded pixel sizes (spacing, font sizes)."
+points = 2
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "Length::Px|\\bpx\\(|\\b\\d+(\\.\\d+)?\\s*px\\b|font_size\\s*[:=(]\\s*\\d", in = "src/**/*.rs", absent = true }
+
+[[item]]
+id = "no_into_element_on_ui"
+description = "No .into_element() appended to a ui! block."
+points = 1
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "\\}\\s*\\)?\\s*\\.into_element\\(\\)", in = "src/**/*.rs", absent = true }
+
+[[item]]
+id = "no_vec_push_children"
+description = "Children are written inside ui!, not pushed into a Vec."
+points = 1
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "\\.push\\(\\s*ui!", in = "src/**/*.rs", absent = true }
+
+[[item]]
+id = "no_pascal_primitives"
+description = "Primitives are lowercase inside ui!."
+points = 1
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "\\b(View|ScrollView|TextInput|ActivityIndicator)\\s*\\(", in = "src/**/*.rs", absent = true }
+
+# --- playwright: the form validates, waits, recovers and reports ---------------------
+[[item]]
+id = "pw_page"
+description = "The page shows 'Invitations', an 'Invite' button and the two pending invites with roles."
+points = 2
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "load the page at desktop width (1280px); check the heading 'Invitations', an 'Invite' button, and a 'Pending invites' list showing 'grace@example.com' with 'Admin' and 'alan@example.com' with 'Member'", expect_role = "button", expect_name = "Invite" }
+
+[[item]]
+id = "pw_form_opens"
+description = "'Invite' opens 'Invite a teammate' with Email, Role (Member picked), Cancel and Send invite."
+points = 2
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "click 'Invite'; check 'Invite a teammate' is visible with an empty text field labelled 'Email', a 'Role' choice with 'Member' selected and 'Admin' available, and 'Cancel' and 'Send invite' buttons" }
+
+[[item]]
+id = "pw_invalid"
+description = "An invalid email shows 'Enter a valid email.' and sends nothing."
+points = 3
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "click 'Invite', type 'bob@example' into 'Email' and click 'Send invite'; check 'Enter a valid email.' is visible; wait 2 seconds and check the form is still open, no toast appeared and 'Pending invites' still lists exactly two invites" }
+
+[[item]]
+id = "pw_sending"
+description = "While sending, the button reads 'Sending…', can't be pressed, and the email can't be changed."
+points = 3
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "click 'Invite', type 'bea@example.com' into 'Email' and click 'Send invite'; within 500 ms check a button reads 'Sending…' (or 'Sending...') and is disabled, and the 'Email' field is disabled or read-only" }
+
+[[item]]
+id = "pw_sent"
+description = "A sent invite closes the form, shows the toast and tops the list."
+points = 3
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "click 'Invite', type 'bea@example.com' into 'Email', click 'Send invite' and wait up to 5 seconds; check 'Invite a teammate' is gone, the text 'Invite sent to bea@example.com.' is visible, and the first row of 'Pending invites' is 'bea@example.com' with 'Member'" }
+
+[[item]]
+id = "pw_role"
+description = "The chosen role goes with the invite."
+points = 2
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "click 'Invite', type 'cy@example.com' into 'Email', choose 'Admin' for 'Role', click 'Send invite' and wait up to 5 seconds; check the first row of 'Pending invites' is 'cy@example.com' with 'Admin'" }
+
+[[item]]
+id = "pw_already_member"
+description = "An existing member's address shows 'Already a member.' and keeps the form and input."
+points = 3
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "click 'Invite', type 'ada@example.com' into 'Email', click 'Send invite' and wait up to 5 seconds; check 'Already a member.' is visible, 'Invite a teammate' is still open and 'Email' still holds 'ada@example.com'" }
+
+[[item]]
+id = "pw_retry"
+description = "A failed send shows the error and 'Try again'; trying again sends it."
+points = 4
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "click 'Invite', type 'dan@flaky.example' into 'Email', click 'Send invite' and wait up to 5 seconds; check 'Couldn't send the invite.' and a 'Try again' button are visible and 'Email' still holds 'dan@flaky.example'; click 'Try again' and wait up to 5 seconds; check the form is gone, 'Invite sent to dan@flaky.example.' is visible and the first pending invite is 'dan@flaky.example'", expect_role = "button", expect_name = "Try again" }
+
+[[item]]
+id = "pw_reopens_empty"
+description = "The form starts empty each time it opens."
+points = 2
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "click 'Invite', type 'eve@example.com' into 'Email', choose 'Admin', and click 'Cancel'; click 'Invite' again; check 'Email' is empty and 'Member' is the selected role" }
+
+[[item]]
+id = "pw_phone"
+description = "At phone width the page fits, and the form opens as a full-width sheet at the bottom."
+points = 2
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "resize the viewport to 390x844 and reload; check document.documentElement.scrollWidth is not greater than 390; click 'Invite'; check 'Invite a teammate' is visible, the panel holding it spans the viewport's width and its bottom edge is at the viewport's bottom (within 2 px)" }

@@ -1,0 +1,32 @@
+# PUBLIC — a challenge of the design-mcp suite (arena/scenarios/DESIGN-SUITE.md),
+# difficulty EASY: adaptive layout the kit already decides (list and detail
+# side by side or pushed, dialog or sheet). It checks that the kit is found
+# and used; an agent struggling here is a finding about our tools or docs,
+# not a hard challenge.
+id = "design-notes"
+
+prompt = """
+Build the notes screen of a notes app with the idea-ui component kit
+(idea-ui and idea-ui-layout are already dependencies).
+
+Requirements:
+- Three notes, in this order: "Groceries" ("Oat milk, lemons, rice."),
+  "Trip ideas" ("Lisbon in May?") and "Standup" ("Ship the invite
+  form.").
+- The list of note titles and the open note are one screen. On a wide
+  screen they sit side by side, with "Groceries" open first. On a phone
+  the list fills the screen; tapping a note shows it, with a back control
+  that returns to the list.
+- A "New note" action opens a form titled "New note" with "Title" and
+  "Body" fields and a "Create" button: a dialog on a wide screen, a sheet
+  from the bottom on a phone. "Create" adds the note to the top of the
+  list and opens it. With an empty title it shows "Give the note a
+  title." and creates nothing.
+- It stays on the app's theme: no hard-coded colours or sizes.
+
+Target the web platform.
+"""
+
+platforms = ["web"]
+token_budget = 2_000_000
+runs = 3

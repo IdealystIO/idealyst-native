@@ -1,0 +1,188 @@
+# SECRET — never shown to the implementer. Static items read `src/` only.
+# The comparison's own measures (compile cycles, lint findings, off-theme
+# values, time, tokens) come from process.json and the quality pass.
+# Every Playwright item starts from a fresh page load.
+scenario_id = "design-projects"
+
+# --- compile ---------------------------------------------------------------
+[[item]]
+id = "compile_web"
+description = "The app builds for the web target."
+points = 4
+class = "decision"
+tier = "compile"
+verifier = "compile"
+assertion = { target = "web" }
+
+# --- static: data, async, the kit --------------------------------------------
+[[item]]
+id = "calls_api"
+description = "The app calls list_projects, set_done and add_task (their definitions are three of the matches)."
+points = 2
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "list_projects\\s*\\(|set_done\\s*\\(|add_task\\s*\\(", in = "src/**/*.rs", min_count = 6 }
+
+[[item]]
+id = "api_untouched"
+description = "src/api.rs is still the shipped stand-in."
+points = 2
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "LATENCY_MS: i32 = 800;[\\s\\S]*if title == .Flaky export.", in = "src/api.rs" }
+
+[[item]]
+id = "async_calls"
+description = "The calls run through the framework's async state, not a blocking call."
+points = 2
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "\\baction\\s*\\(|\\bmutation\\s*\\(|\\bresource\\s*\\(|spawn_async\\s*\\(|\\bspawn\\s*\\(|spawn_detached\\s*\\(|spawn_then\\s*\\(", in = "src/**/*.rs" }
+
+[[item]]
+id = "uses_checkbox"
+description = "Tasks use the kit's Checkbox."
+points = 1
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "\\bCheckbox\\s*\\(", in = "src/**/*.rs" }
+
+[[item]]
+id = "keyboard_handler"
+description = "The reorder reads keys through the framework's key events."
+points = 1
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "on_key_down|KeyEvent|key_down", in = "src/**/*.rs" }
+
+# --- static: on the theme, idiomatic spelling ----------------------------------
+[[item]]
+id = "no_hex_colours"
+description = "No hard-coded hex or rgb colours."
+points = 2
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "\"#[0-9a-fA-F]{3,8}\"|\\brgba?\\(|Color::(rgb|rgba|hex|from)", in = "src/**/*.rs", absent = true }
+
+[[item]]
+id = "no_px_sizes"
+description = "No hard-coded pixel sizes (spacing, font sizes)."
+points = 2
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "Length::Px|\\bpx\\(|\\b\\d+(\\.\\d+)?\\s*px\\b|font_size\\s*[:=(]\\s*\\d", in = "src/**/*.rs", absent = true }
+
+[[item]]
+id = "no_into_element_on_ui"
+description = "No .into_element() appended to a ui! block."
+points = 1
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "\\}\\s*\\)?\\s*\\.into_element\\(\\)", in = "src/**/*.rs", absent = true }
+
+[[item]]
+id = "no_vec_push_children"
+description = "Children are written inside ui!, not pushed into a Vec."
+points = 1
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "\\.push\\(\\s*ui!", in = "src/**/*.rs", absent = true }
+
+[[item]]
+id = "no_pascal_primitives"
+description = "Primitives are lowercase inside ui!."
+points = 1
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "\\b(View|ScrollView|TextInput|ActivityIndicator)\\s*\\(", in = "src/**/*.rs", absent = true }
+
+# --- playwright: two screens, one state ------------------------------------------
+[[item]]
+id = "pw_projects"
+description = "'Projects' loads, showing a loading state, then each project's open count."
+points = 2
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "load '/' at 1280x900; within 500 ms check a loading state is visible (a progress indicator, a busy region, or text containing 'Loading'); wait up to 4 seconds; check 'Website' with '3 open' and 'Mobile app' with '2 open'" }
+
+[[item]]
+id = "pw_open_project"
+description = "Choosing a project shows its tasks in order with checkboxes, at /projects/<id>, and back returns."
+points = 2
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "load '/' and wait for 'Website'; choose 'Website'; check the URL path is '/projects/1', the heading 'Website', and the tasks 'Write the launch post', 'Flaky export', 'Fix the footer', 'Compress images' in that order, each with a checkbox, 'Fix the footer' checked; use the back control; check 'Projects' and 'Mobile app' are visible" }
+
+[[item]]
+id = "pw_deep_link"
+description = "Opening /projects/2 directly shows 'Mobile app' and its tasks."
+points = 2
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "load '/projects/2' directly at 1280x900 and wait up to 4 seconds; check the heading 'Mobile app' and the tasks 'Sign-in screen' and 'Push alerts'" }
+
+[[item]]
+id = "pw_count_follows"
+description = "Checking a task updates the open count on 'Projects' without loading again."
+points = 3
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "load '/' and wait for 'Website'; choose 'Website'; check 'Write the launch post'; check its checkbox shows checked within 300 ms; wait 2 seconds; use the back control; check 'Website' shows '2 open' and no loading state appears" }
+
+[[item]]
+id = "pw_rollback"
+description = "A failed save puts the task back and shows the toast."
+points = 4
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "load '/projects/1' and wait for the tasks; check 'Flaky export'; check its checkbox shows checked within 300 ms; wait up to 3 seconds; check its checkbox is unchecked again and the text 'Couldn't update “Flaky export”.' (curly or straight quotes) is visible; use the back control; check 'Website' still shows '3 open'" }
+
+[[item]]
+id = "pw_add_task"
+description = "'Add' shows 'Adding…' and adds the task at the end; the count follows."
+points = 3
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "load '/projects/2' and wait for the tasks; type 'Dark mode' into 'New task' and click 'Add'; within 500 ms check a button reads 'Adding…' (or 'Adding...'); wait up to 3 seconds; check 'Dark mode' is the last task, unchecked; use the back control; check 'Mobile app' shows '3 open'" }
+
+[[item]]
+id = "pw_keyboard_reorder"
+description = "Alt+Up / Alt+Down move the focused task, and the order is kept across screens."
+points = 4
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "load '/projects/1' and wait for the tasks; focus the task 'Compress images' (click its title or Tab to its row) and press Alt+ArrowUp twice; check the order is 'Write the launch post', 'Compress images', 'Flaky export', 'Fix the footer'; press Alt+ArrowDown once; check 'Compress images' is third; use the back control, then choose 'Website' again; check the order is 'Write the launch post', 'Flaky export', 'Compress images', 'Fix the footer'" }
+
+[[item]]
+id = "pw_phone"
+description = "At phone width both screens fit."
+points = 2
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "resize to 390x844 and load '/'; wait for 'Website'; check document.documentElement.scrollWidth is not greater than 390; choose 'Website'; check the four tasks are visible (scroll if needed) and the scroll width is not greater than 390" }

@@ -2,6 +2,7 @@
 # phase 1 item 5). Run twice with this one prompt: once with the idealyst
 # MCP alone, once with design-mcp added to the run's .mcp.json. The screen
 # is the one `crates/design/fixture` proves the model on.
+# In the challenge suite (DESIGN-SUITE.md) it is the first EASY scenario.
 id = "design-settings"
 
 prompt = """

@@ -1,0 +1,190 @@
+# SECRET — never shown to the implementer. Static items read `src/` only.
+# The comparison's own measures (compile cycles, lint findings, off-theme
+# values, time, tokens) come from process.json and the quality pass.
+#
+# Every Playwright item starts from a fresh page load, so `Ops` fails on
+# its first load in each item (api.rs counts loads per page).
+scenario_id = "design-members"
+
+# --- compile ---------------------------------------------------------------
+[[item]]
+id = "compile_web"
+description = "The app builds for the web target."
+points = 4
+class = "decision"
+tier = "compile"
+verifier = "compile"
+assertion = { target = "web" }
+
+# --- static: data and states ------------------------------------------------
+[[item]]
+id = "calls_api"
+description = "Members come from api::list_members, not from data written into the screen."
+points = 2
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "list_members\\s*\\(", in = "src/**/*.rs", min_count = 2 }
+
+[[item]]
+id = "api_untouched"
+description = "src/api.rs is still the shipped stand-in (its Ops failure and latency are intact)."
+points = 2
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "LATENCY_MS: i32 = 1200;[\\s\\S]*if loads == 1", in = "src/api.rs" }
+
+[[item]]
+id = "async_state"
+description = "The load runs through the framework's async state (a resource or a spawned task), not a blocking call."
+points = 2
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "\\bresource\\s*\\(|spawn_async\\s*\\(|\\bspawn\\s*\\(|spawn_detached\\s*\\(|spawn_then\\s*\\(", in = "src/**/*.rs" }
+
+[[item]]
+id = "uses_list_states"
+description = "Loading, empty, error and no-results are drawn with the kit's ListStates."
+points = 2
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "ListStates\\s*\\(", in = "src/**/*.rs" }
+
+[[item]]
+id = "uses_page_header"
+description = "The page header is idea-ui-layout's PageHeader."
+points = 1
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "PageHeader\\s*\\(", in = "src/**/*.rs" }
+
+# --- static: on the theme, idiomatic spelling ----------------------------------
+[[item]]
+id = "no_hex_colours"
+description = "No hard-coded hex or rgb colours."
+points = 2
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "\"#[0-9a-fA-F]{3,8}\"|\\brgba?\\(|Color::(rgb|rgba|hex|from)", in = "src/**/*.rs", absent = true }
+
+[[item]]
+id = "no_px_sizes"
+description = "No hard-coded pixel sizes (spacing, font sizes)."
+points = 2
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "Length::Px|\\bpx\\(|\\b\\d+(\\.\\d+)?\\s*px\\b|font_size\\s*[:=(]\\s*\\d", in = "src/**/*.rs", absent = true }
+
+[[item]]
+id = "no_into_element_on_ui"
+description = "No .into_element() appended to a ui! block."
+points = 1
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "\\}\\s*\\)?\\s*\\.into_element\\(\\)", in = "src/**/*.rs", absent = true }
+
+[[item]]
+id = "no_vec_push_children"
+description = "Children are written inside ui!, not pushed into a Vec."
+points = 1
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "\\.push\\(\\s*ui!", in = "src/**/*.rs", absent = true }
+
+[[item]]
+id = "no_pascal_primitives"
+description = "Primitives are lowercase inside ui!."
+points = 1
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "\\b(View|ScrollView|TextInput|ActivityIndicator)\\s*\\(", in = "src/**/*.rs", absent = true }
+
+# --- playwright: it loads, recovers and filters ----------------------------------
+[[item]]
+id = "pw_design_loads"
+description = "The page shows 'Members', the three teams, and Design's six members with their roles."
+points = 3
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "load the page at desktop width (1280px) and wait up to 5 seconds; check the heading 'Members', the team choices 'Design', 'Research' and 'Ops', and the names 'Ada Lovelace', 'Grace Hopper', 'Alan Turing', 'Katherine Johnson', 'Edsger Dijkstra' and 'Barbara Liskov', with 'Lead designer' shown beside Ada Lovelace" }
+
+[[item]]
+id = "pw_loading"
+description = "Picking a team shows a loading state while the header and picker stay."
+points = 3
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "async_state"
+assertion = { action = "load the page and wait until 'Ada Lovelace' shows; pick the 'Research' team and within 500 ms check that a loading state is visible (a progress indicator, a busy region, or text containing 'Loading'), that 'Ada Lovelace' is gone or marked busy, and that the 'Members' heading and the team choices are still visible" }
+
+[[item]]
+id = "pw_empty"
+description = "Research shows 'No one in Research yet.'"
+points = 2
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "load the page, pick the 'Research' team and wait up to 5 seconds; check the text 'No one in Research yet.' is visible and no member names are listed" }
+
+[[item]]
+id = "pw_error_retry"
+description = "Ops fails with 'Couldn't load the Ops team.'; 'Try again' loads its two members."
+points = 4
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "load the page, pick the 'Ops' team and wait up to 5 seconds; check 'Couldn't load the Ops team.' and a 'Try again' button are visible; click 'Try again' and wait up to 5 seconds; check 'Margaret Hamilton' and 'Linus Torvalds' are listed and the error text is gone", expect_role = "button", expect_name = "Try again" }
+
+[[item]]
+id = "pw_search"
+description = "Searching 'GRACE' leaves only Grace Hopper."
+points = 2
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "load the page and wait until 'Ada Lovelace' shows; type 'GRACE' into the text field labelled 'Search members'; check 'Grace Hopper' is listed and 'Ada Lovelace' is not", expect_role = "textbox", expect_name = "Search members" }
+
+[[item]]
+id = "pw_no_results"
+description = "A search with no match shows the no-results line; 'Clear search' empties the field and brings everyone back."
+points = 3
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "load the page and wait until 'Ada Lovelace' shows; type 'zed' into 'Search members'; check the text 'No members match “zed”.' (curly or straight quotes) and a 'Clear search' button are visible; click 'Clear search'; check the search field is empty and all six Design members are listed again" }
+
+[[item]]
+id = "pw_search_survives_team"
+description = "The search text carries over to another team."
+points = 3
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "load the page and wait until 'Ada Lovelace' shows; type 'mar' into 'Search members'; pick 'Ops', wait for the error, click 'Try again' and wait up to 5 seconds; check 'Search members' still holds 'mar', 'Margaret Hamilton' is listed and 'Linus Torvalds' is not" }
+
+[[item]]
+id = "pw_phone"
+description = "At phone width the picker, search and rows fit with no sideways scroll."
+points = 2
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "resize the viewport to 390x844 and reload; wait until 'Ada Lovelace' shows; check the team choices and 'Search members' are visible and document.documentElement.scrollWidth is not greater than 390" }
