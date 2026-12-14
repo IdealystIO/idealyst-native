@@ -86,10 +86,9 @@ the way.
 
 Per scenario, three runs per arm (`runs = 3`), both arms on one pinned
 framework snapshot, one run at a time (one heavy build on the machine).
-`arena-runs/design-settings/tools/run-arm.sh <plain|design> <index> <port>`
-does one run with `FW=<snapshot>`. It names `design-settings` in its
-`SCEN` and run-directory lines, so it has to take the scenario as an
-argument before the suite runs. Before the first run: rebuild
+`~/Development/arena-runs/design-settings/tools/run-arm.sh <plain|design>
+<index> <port> <scenario>` does one run with `FW=<snapshot>`, into
+`arena-runs/<scenario>/run-<index>`. Before the first run: rebuild
 the runner image so its `design-mcp` and `idealyst` match the snapshot,
 and check the disk (`~/Development/scripts/disk-guard --check`,
 `docker system df`). `arena record` stamps HEAD as the framework commit;
