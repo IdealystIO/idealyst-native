@@ -511,15 +511,17 @@ fn field_key(t: &Virtual, key: &str) {
 fn regression_return_in_the_editors_field_saves_without_the_app_listener() {
     let t = virtual_table(5, EnterMove::Down);
     let cell = t.cell(NOTES, 1);
-    t.cell(NOTES, 2);
+    let below = t.cell(NOTES, 2);
     tap_at(&t.h, cell, 0);
     tap_at(&t.h, cell, 1_000);
     assert_eq!(t.current(), Some(CurrentCell::editing(at("r1", "notes"))));
     field_key(&t, "Enter");
     assert_eq!(t.heard.notes_saves.get(), 1);
     assert_eq!(t.current(), Some(CurrentCell::selected(at("r2", "notes"))));
-    // Escape from the field cancels.
-    key(&t.h, "Enter");
+    // Escape from the field cancels. (A press reopens it: this host has no
+    // scheduler to end the field's Enter, see table_field_keys_next_task.)
+    tap_at(&t.h, below, 2_000);
+    assert_eq!(t.current(), Some(CurrentCell::editing(at("r2", "notes"))));
     field_key(&t, "Escape");
     assert_eq!(t.current(), Some(CurrentCell::selected(at("r2", "notes"))));
     assert_eq!(t.heard.notes_saves.get(), 1);
@@ -541,4 +543,40 @@ fn an_editor_wired_to_its_field_is_not_saved_twice_by_one_key() {
     field_key(&t, "Enter");
     assert_eq!(t.heard.notes_saves.get(), 1);
     assert_eq!(t.current(), Some(CurrentCell::selected(at("r2", "notes"))));
+}
+
+/// LumiTask #3120 (CrewForge, web): the field's handler runs first and the
+/// app-level listener hears the same keydown after it. Enter saved in the
+/// field, the cell went back to selected, and the listener's copy of that
+/// Enter reopened the editor (with `EnterMove::Down`, on the cell below).
+#[test]
+fn regression_enter_in_the_field_then_its_app_level_copy_saves_once_and_stays_closed() {
+    let t = virtual_table(5, EnterMove::Down);
+    let cell = t.cell(NOTES, 1);
+    t.cell(NOTES, 2);
+    tap_at(&t.h, cell, 0);
+    tap_at(&t.h, cell, 1_000);
+    assert_eq!(t.current(), Some(CurrentCell::editing(at("r1", "notes"))));
+    // One press, in the web's order.
+    field_key(&t, "Enter");
+    key(&t.h, "Enter");
+    assert_eq!(t.heard.notes_saves.get(), 1);
+    assert_eq!(t.current(), Some(CurrentCell::selected(at("r2", "notes"))), "saved, moved down, not reopened");
+    // The next Enter is the reader's own: it edits the selected cell.
+    key(&t.h, "Enter");
+    assert_eq!(t.current(), Some(CurrentCell::editing(at("r2", "notes"))));
+}
+
+/// The Tab shape of #3120: the field saved and moved right, then the
+/// listener's copy of the same Tab moved again.
+#[test]
+fn regression_tab_in_the_field_then_its_app_level_copy_moves_once() {
+    let t = virtual_table(5, EnterMove::Down);
+    let cell = t.cell(NOTES, 1);
+    tap_at(&t.h, cell, 0);
+    tap_at(&t.h, cell, 1_000);
+    field_key(&t, "Tab");
+    key(&t.h, "Tab");
+    assert_eq!(t.heard.notes_saves.get(), 1);
+    assert_eq!(t.current(), Some(CurrentCell::selected(at("r1", "done"))), "one step right");
 }

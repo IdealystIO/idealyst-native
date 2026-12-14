@@ -5899,6 +5899,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **Enter in a table cell editor's field saves once and leaves the editor closed** (`idea-ui`
+  patch; #3120). On the web and desktop a text field's `on_key_down` runs first and the
+  app-level key listener hears the same press after it. With `CellEdit::field_keys()` wired,
+  Enter saved in the field and the listener's copy then reopened the editor (on the cell below
+  with `EnterMove::Down`); Tab saved, moved, and moved again. The table now lets the listener's
+  copy of a key the field acted on pass. Apps that passed `field_keys()` only on iOS and Android
+  to dodge this can pass it everywhere.
+
 - **A native view on the GPU host no longer covers what is drawn above it** (`render-wgpu`
   patch, `render-api` minor, `webview` minor; #3098). The engine counted only a later pass
   (overlay, drawer, sliding screen, keyboard) as covering a native view, so a later or

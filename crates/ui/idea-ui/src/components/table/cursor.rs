@@ -21,9 +21,10 @@
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
+use runtime_core::scheduling::ScheduledTask;
 use runtime_core::{
-    memo, text_entry_focused, ui, AppKeyEvent, AppPointerEvent, Element, KeyEvent, KeyOutcome, PointerOutcome,
-    PointerPhase,
+    memo, text_entry_focused, ui, AppKeyEvent, AppPointerEvent, Element, KeyEvent, KeyOutcome, KeyPhase,
+    PointerOutcome, PointerPhase,
     Ref, Signal, StyleApplication, ViewHandle, WheelDefault,
 };
 
@@ -133,8 +134,9 @@ impl CellEdit {
     /// save, move and cancel from inside the field. A text field on iOS and
     /// Android keeps its keys (Return included) from the app-level key
     /// listener the table otherwise hears them through, so an editor with a
-    /// text field should always pass this; on the web and desktop it stops
-    /// the same key being handled twice.
+    /// text field should always pass this. On the web and desktop the
+    /// app-level listener hears the same press after the field: the table
+    /// lets that copy pass, so one Enter saves once and moves once.
     ///
     /// ```ignore
     /// ui! { Field(value = text, autofocus = true, on_key_down = Some(edit.field_keys())) }
@@ -145,7 +147,13 @@ impl CellEdit {
         }
         let cursor = self.cursor.clone();
         Rc::new(move |ev: &KeyEvent| match cursor.upgrade() {
-            Some(c) => c.edit_key(&ev.key, ev.shift, !ev.alt && !ev.ctrl && !ev.meta),
+            Some(c) => {
+                let out = c.edit_key(&ev.key, ev.shift, !ev.alt && !ev.ctrl && !ev.meta);
+                if out == KeyOutcome::PreventDefault {
+                    c.field_took(&ev.key);
+                }
+                out
+            }
             None => KeyOutcome::Default,
         })
     }
@@ -352,6 +360,13 @@ pub(super) struct Cursor {
     /// The open editor's field hands the table its keys
     /// ([`CellEdit::field_keys`]); the app-level listener stands down.
     field_keys: Cell<bool>,
+    /// The key the editor's field just acted on. On the web and desktop the
+    /// app-level listener hears that same press next (a field's handler
+    /// runs first and the app's still hear the key); by then the edit has
+    /// closed, so without this Enter would reopen the editor and Tab move
+    /// twice. Cleared by that copy, or on the next task where the
+    /// app-level listener never hears a field's keys (iOS, Android).
+    taken: RefCell<Option<(String, Option<ScheduledTask>)>>,
     /// Scrolls a cell into view; set by the table once it can measure.
     reveal: RefCell<Option<Rc<dyn Fn(&CellRef)>>>,
     /// The table's frame, for telling a press inside the table from one
@@ -368,6 +383,7 @@ impl Cursor {
             seed: RefCell::new(None),
             save: RefCell::new(None),
             field_keys: Cell::new(false),
+            taken: RefCell::new(None),
             reveal: RefCell::new(None),
             frame: Ref::new(),
         })
@@ -495,8 +511,35 @@ impl Cursor {
         }
     }
 
+    /// The editor's field acted on `key`: the app-level copy of the same
+    /// press is the field's, not the table's. A timer clears it where that
+    /// copy never comes: it fires after the whole dispatch of the press
+    /// (a microtask would not, since the web runs those between one
+    /// listener and the next). Without a scheduler (a test host) the copy
+    /// consumes it.
+    fn field_took(self: &Rc<Self>, key: &str) {
+        let task = runtime_core::scheduling::is_scheduler_installed().then(|| {
+            let weak = Rc::downgrade(self);
+            runtime_core::scheduling::after_ms(0, move || {
+                if let Some(c) = weak.upgrade() {
+                    c.taken.borrow_mut().take();
+                }
+            })
+        });
+        // The old timer drops (cancels) outside the borrow.
+        let old = self.taken.replace(Some((key.to_string(), task)));
+        drop(old);
+    }
+
     /// The table's keys — see the module docs.
     pub(super) fn key(&self, ev: &AppKeyEvent) -> KeyOutcome {
+        if ev.phase == KeyPhase::Down {
+            let taken = self.taken.borrow_mut().take();
+            if taken.is_some_and(|(key, _)| key == ev.key) {
+                // The field already handled this press and prevented it.
+                return KeyOutcome::PreventDefault;
+            }
+        }
         if !ev.is_press() || !self.engaged.get() {
             return KeyOutcome::Default;
         }
