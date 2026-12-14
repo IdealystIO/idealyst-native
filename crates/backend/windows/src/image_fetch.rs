@@ -270,6 +270,19 @@ impl Drop for Handle {
     }
 }
 
+/// The headers the app set for `url`'s origin (`origin_headers::set`,
+/// e.g. an API's `Authorization`) as WinHTTP's additional-headers block:
+/// `Name: value` lines, each ended by CRLF, UTF-16, no terminating NUL (the
+/// length is passed). `None` when there are none.
+fn header_block(url: &str) -> Option<Vec<u16>> {
+    let headers = origin_headers::for_url(url);
+    if headers.is_empty() {
+        return None;
+    }
+    let text: String = headers.iter().map(|(n, v)| format!("{n}: {v}\r\n")).collect();
+    Some(text.encode_utf16().collect())
+}
+
 /// One WinHTTP session per worker thread.
 struct Session(Handle);
 
@@ -310,7 +323,8 @@ impl Session {
                 "open request",
             )?;
             let net = |e: windows::core::Error| Failure::Network(e.to_string());
-            WinHttpSendRequest(request.0, None, None, 0, 0, 0).map_err(net)?;
+            let headers = header_block(url);
+            WinHttpSendRequest(request.0, headers.as_deref(), None, 0, 0, 0).map_err(net)?;
             WinHttpReceiveResponse(request.0, std::ptr::null_mut()).map_err(net)?;
             let mut status: u32 = 0;
             let mut len = std::mem::size_of::<u32>() as u32;
@@ -450,6 +464,46 @@ mod tests {
             }
         });
         base
+    }
+
+    /// #3048: an image from an API behind sign-in was a 401 — WinHTTP sent
+    /// no headers. With `Authorization` set for the server's origin, the
+    /// image loads; the server answers 401 to a request without it.
+    #[test]
+    fn image_fetch_sends_the_origins_headers() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let png = png_1x1();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut s) = stream else { return };
+                let mut req = Vec::new();
+                let mut buf = [0u8; 1024];
+                while !req.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match s.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => req.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let authed = String::from_utf8_lossy(&req)
+                    .lines()
+                    .any(|l| l.to_ascii_lowercase() == "authorization: bearer t");
+                let (status, body) = if authed { (200, png.clone()) } else { (401, Vec::new()) };
+                let head = format!(
+                    "HTTP/1.0 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = s.write_all(head.as_bytes());
+                let _ = s.write_all(&body);
+            }
+        });
+        origin_headers::set(&base, "Authorization", "Bearer t");
+        let b = backend();
+        let (_node, c) = mount(&b, &format!("{base}/img.png"));
+        pump_until(|| !c.loads.borrow().is_empty() || c.errors.get() > 0);
+        origin_headers::clear(&base);
+        assert_eq!(c.errors.get(), 0, "the server saw no Authorization");
+        assert_eq!(c.loads.borrow().len(), 1);
     }
 
     fn png_1x1() -> Vec<u8> {

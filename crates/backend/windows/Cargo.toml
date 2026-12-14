@@ -120,6 +120,9 @@ windows-core = "0.62"
 windows-numerics = "0.3"
 # `Element::Graphics` hands wgpu a `Win32WindowHandle` through this.
 raw-window-handle = "0.6"
+# Headers the app set per origin (`origin_headers::set`): a remote image
+# fetch sends them (`image_fetch::header_block`).
+origin-headers = { workspace = true }
 
 [target.'cfg(target_os = "windows")'.dev-dependencies]
 # `file_drop` tests build a real shell data object from file paths
