@@ -117,7 +117,7 @@ the same rules for the first paint.
 | Default | Why | Rule |
 | --- | --- | --- |
 | The document fills the visible viewport | `height: 100%` is the large viewport in iOS Safari. An app scrolls inside its own `scroll_view`, so the document never scrolls, the toolbar never collapses, and it covered the bottom of every screen. | `html, body { height: 100%; height: 100dvh; }`. The mount (`#app`, `height: 100%`) follows `body`. |
-| Two quick presses are two presses | iOS ignores `user-scalable=no` and zooms the page on a double tap. | `:where(*) { touch-action: manipulation; }`: panning and pinch zoom stay on. A node with a touch handler keeps its inline `touch-action: none`. |
+| Two quick presses are two presses | iOS ignores `user-scalable=no` and zooms the page on a double tap. | `:where(*) { touch-action: manipulation; }`: panning and pinch zoom stay on, on a node with a touch handler too: a handler that claims its gesture stops the pan through a cancelled `touchmove`, so a tappable list cell still scrolls. |
 | A focused field doesn't zoom the page | iOS Safari zooms when an input under 16px takes focus. | Not a CSS rule: the viewport meta in the default and scaffolded `index.html` carries `maximum-scale=1`, which iOS honours for that zoom while still letting the user pinch. An app with its own `index.html` writes `<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />`. Input font sizes are untouched. |
 
 ## Text input

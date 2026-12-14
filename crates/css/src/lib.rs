@@ -231,9 +231,10 @@ pub const HSCROLL_MARKER_ATTR: &str = "data-ihx";
 /// up to the nearest scroll container, and an app scrolls inside its own
 /// `scroll_view`s, so a value on `html` never reaches a button inside one.
 /// `manipulation` still allows panning (scroll views scroll) and pinch zoom
-/// (the user can zoom). Zero specificity, and the `touch-action: none` the
-/// web backend writes inline on a node with a touch handler (drag, pan,
-/// pinch gestures) beats it.
+/// (the user can zoom), on a node with a touch handler too: a handler that
+/// claims its gesture (drag, pan, pinch) stops the browser's pan through
+/// a cancelled `touchmove` instead (`backend_web::primitives::touch`), so
+/// a tap-only handler leaves a swipe to the scroller, as on native.
 pub const TOUCH_ACTION_RESET: &str = ":where(*) { touch-action: manipulation; }";
 
 /// The document fills the visible viewport: `100dvh`, which follows a phone

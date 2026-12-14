@@ -106,7 +106,7 @@ Per-platform delivery:
 | iOS      | `UIView` subclass, override `touchesBegan:withEvent:` etc. | `multipleTouchEnabled = YES`. DO NOT add `UIGestureRecognizer`s — they fight raw delivery via `delaysTouches*`. |
 | Android  | `View.setOnTouchListener` returning `MotionEvent` | Iterate `getPointerCount()`, dispatch per changed pointer index. |
 | wgpu     | Unify winit `Touch` + `CursorMoved` + `MouseInput` into a single `PointerEvent` stream. Hit-test in renderer (already happens for clicks). | Stable `TouchId` per mouse button or per OS touch id. |
-| web      | Pointer Events API (`pointerdown/move/up/cancel`), `setPointerCapture` on Began. | `touch-action: none` on subscribed nodes. |
+| web      | Pointer Events API (`pointerdown/move/up/cancel`), `setPointerCapture` on Began. | Page-wide `touch-action: manipulation`; a claimed pointer cancels the browser's pan via a non-passive `touchmove` `preventDefault`, so an unclaimed touch scrolls as on native. |
 
 Note on the web row: capture is bound to the handler CONSUMING the
 `Began`, not to `claim` — it is how the DOM is made to honor "the handler

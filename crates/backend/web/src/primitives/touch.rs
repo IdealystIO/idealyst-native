@@ -14,10 +14,23 @@
 //! today (`force` is filled when the device reports it; otherwise
 //! `None`).
 //!
-//! Native scroll / pinch on the subscribed element is suppressed via
-//! `touch-action: none`; the native text selection a press would
-//! otherwise anchor is suppressed via `selectstart` (see that listener
-//! for why not `preventDefault` and not `user-select`).
+//! **Native scroll and pinch yield only to a claim**, as on every native
+//! backend: a handler that consumes without claiming (a tap, a hold)
+//! leaves a swipe that starts on it to the scroller it sits in, which
+//! takes the touch and sends `pointercancel` (the handler hears
+//! `Cancelled`). So a subscribed element keeps the page's
+//! `touch-action: manipulation` (not `none`: that makes every tappable
+//! cell of a list a dead zone for scrolling, #3218). A claim is
+//! honoured through touch events instead: while any pointer is claimed
+//! (see [`CLAIMED`]) the element's non-passive `touchmove` listener calls
+//! `preventDefault`, which stops a pan or pinch the browser has not yet
+//! started. Browsers dispatch a touch's pointer event before its touch
+//! event, so a claim made in `pointermove` is in place for the
+//! `touchmove` of the same input; recognizers claim within their slop,
+//! before the browser's own pan slop lets a scroll start. The native text
+//! selection a press would otherwise anchor is suppressed via
+//! `selectstart` (see that listener for why not `preventDefault` and not
+//! `user-select`).
 //!
 //! **`setPointerCapture` runs when a handler CONSUMES the `Began`, not
 //! when it claims.** Consuming already means "this pointer is mine":
@@ -41,9 +54,8 @@
 //! activation slop on the size of any drag handle.
 //!
 //! Capture is delivery, not preemption — it cancels no native scroller
-//! by itself, and native scrolling from this element is already off via
-//! `touch-action: none` — so it is not a claim and must not wait for
-//! one. The `claim`-driven capture on a later `Moved` stays as a
+//! (the browser still takes a pan, and cancels the pointer) — so it is
+//! not a claim and must not wait for one. The `claim`-driven capture on a later `Moved` stays as a
 //! fallback (it is idempotent, and re-tries a press-time capture the
 //! browser refused).
 //!
@@ -83,14 +95,20 @@ pub(crate) fn install(node: &Node, handler: TouchHandler) {
         Err(_) => return,
     };
 
-    // Suppress native scroll/pinch so the browser doesn't preempt
-    // our events with pan-to-scroll or pinch-to-zoom. Touch-action:
-    // none is the Pointer Events knob for "I want all the events
-    // myself"; CSS-cascadable so existing stylesheet rules can
-    // override per-element if needed.
-    if let Ok(html) = element.clone().dyn_into::<web_glue::dom::HtmlElement>() {
-        let _ = html.style().set_property("touch-action", "none");
-    }
+    // No `touch-action: none` here: a pan or pinch that starts on this
+    // element belongs to the browser unless the handler claims it (module
+    // docs). The claim is enforced by this listener: it must be
+    // non-passive, or `preventDefault` is ignored.
+    crate::glue_dom::listen_for_element_lifetime(
+        &element,
+        "touchmove",
+        web_glue::dom::ListenerOptions { passive: Some(false), ..Default::default() },
+        move |ev| {
+            if any_claimed() {
+                ev.prevent_default();
+            }
+        },
+    );
 
     // `pointermove` fires for hover-only motion too — for mouse the
     // pointer can move over an element with no button down. We
@@ -146,6 +164,7 @@ pub(crate) fn install(node: &Node, handler: TouchHandler) {
             if !active.borrow_mut().remove(&pid) {
                 return;
             }
+            release_claim(pid);
             captured.borrow_mut().remove(&pid);
             unregister_gesture(pid);
             let origin = origins
@@ -227,7 +246,15 @@ pub(crate) fn install(node: &Node, handler: TouchHandler) {
             // to one rAF render and keeps only the LAST — which can be a no-op
             // (composite-at-origin) frame, so a pan appears frozen until the next
             // bake. Centralized in core so every backend gets it uniformly.
+            // A recognizer that commits off the touch stream (a hold's timer)
+            // claims through this closure; see `set_active_touch_claim`.
+            let pid = ev.pointer_id();
+            runtime_shared::set_active_touch_claim(Some(Rc::new(move || note_claim(pid))));
             let response = (handler)(&te);
+            runtime_shared::set_active_touch_claim(None);
+            if response.consumed && response.claim && button == PointerButton::Primary {
+                note_claim(pid);
+            }
             // Leave the note for the `contextmenu` listener, which fires next
             // for a secondary press: the `Began` already reached app code, so
             // it must only suppress the native menu, not re-deliver. Other
@@ -494,8 +521,11 @@ pub(crate) fn install(node: &Node, handler: TouchHandler) {
             if response.consumed {
                 ev.stop_propagation();
             }
-            if response.claim && !captured.borrow().contains(&pid) {
-                capture_pointer(&element_for_capture, pid, &captured);
+            if response.claim {
+                note_claim(pid);
+                if !captured.borrow().contains(&pid) {
+                    capture_pointer(&element_for_capture, pid, &captured);
+                }
             }
         });
     }
@@ -520,7 +550,7 @@ pub(crate) fn install(node: &Node, handler: TouchHandler) {
     //     a press on a gesture surface from focusing anything inside it and
     //     from blurring whatever was focused before, so a text input inside
     //     a draggable card would go dead.
-    //   - `user-select: none` written next to `touch-action: none` is an
+    //   - `user-select: none` written inline on the element is an
     //     INLINE declaration, so it would outrank the stylesheet rule the
     //     style system emits for the `user_select` prop — an author could no
     //     longer opt a gesture surface back into selection at all.
@@ -615,6 +645,35 @@ thread_local! {
     /// was dispatched into all of them, getting monotonically slower the
     /// longer the user scrolled.
     static WINDOW_NET: RefCell<WindowNet> = RefCell::new(WindowNet::new());
+}
+
+thread_local! {
+    /// Pointers whose handler claimed them (`claim: true` on any event, or
+    /// the off-stream claim closure), until their gesture finishes. While
+    /// one is held, every subscribed element's `touchmove` listener cancels
+    /// the browser's pan and pinch. Page-wide, not per element: touch
+    /// events go to the element the touch STARTED on and bubble from there,
+    /// while the claim may come from an ancestor that owns the pointer, and
+    /// a touch's `Touch.identifier` is not its `pointerId`, so the two
+    /// streams cannot be matched finger by finger. Bounded by the fingers
+    /// on the glass.
+    static CLAIMED: RefCell<SmallIdSet<i32>> = RefCell::new(SmallIdSet::new());
+}
+
+fn note_claim(pid: i32) {
+    CLAIMED.with(|c| {
+        c.borrow_mut().insert(pid);
+    });
+}
+
+fn release_claim(pid: i32) {
+    CLAIMED.with(|c| {
+        c.borrow_mut().remove(&pid);
+    });
+}
+
+fn any_claimed() -> bool {
+    CLAIMED.with(|c| !c.borrow().is_empty())
 }
 
 /// Arm the window safety net for `pid`, attaching the shared listeners on
@@ -823,6 +882,9 @@ fn ensure_observer_net() {
     // behind, cancelling them so their recognizers reset.
     crate::glue_dom::listen_for_element_lifetime(&win, "pointerdown", capture, move |ev| {
         let ev: PointerEvent = ev.unchecked_into();
+        // A claim a lost release left behind would block every later
+        // swipe on the page.
+        release_claim(ev.pointer_id());
         let stale = OBSERVERS.with(|o| o.borrow_mut().remove(&ev.pointer_id()));
         for o in stale.into_iter().flatten() {
             (o.deliver)(&ev, TouchPhase::Cancelled);
@@ -868,11 +930,11 @@ fn route_to_observers(ev: &PointerEvent, phase: TouchPhase) {
     for (k, o) in list.iter().enumerate() {
         let r = (o.deliver)(ev, phase);
         if r.consumed && phase != TouchPhase::Cancelled {
-            taker = Some(k);
+            taker = Some((k, r));
             break;
         }
     }
-    let Some(k) = taker else {
+    let Some((k, taken)) = taker else {
         if !ends {
             OBSERVERS.with(|o| o.borrow_mut().insert(pid, list));
         }
@@ -891,6 +953,9 @@ fn route_to_observers(ev: &PointerEvent, phase: TouchPhase) {
     }
     if !ends {
         (list[k].promote)(ev);
+        if taken.claim {
+            note_claim(pid);
+        }
     }
     ev.stop_propagation();
 }
@@ -976,7 +1041,9 @@ fn swallow_ancestor_press(el: &web_glue::dom::Element) {
 ///
 /// In practice on web, claims happen inline in the listener closure
 /// (where we have the live `PointerEvent` to pass to
-/// `setPointerCapture`). This method is a no-op fallback.
+/// `setPointerCapture`, and record the claim in [`CLAIMED`]), and an
+/// off-stream claim goes through the closure published with
+/// `set_active_touch_claim`. This method is a no-op fallback.
 #[allow(dead_code)]
 pub(crate) fn claim(_b: &mut WebBackend, _node: &Node, _touch_id: TouchId) {
     // No-op on web; see doc comment.
@@ -1126,8 +1193,8 @@ fn target_owns_its_selection(ev: &web_glue::dom::Event) -> bool {
 
 /// Call `Element.setPointerCapture(pointer_id)` and record the
 /// capture in `captured`. Suppresses the call on browsers that
-/// haven't implemented it (we fall back to whatever
-/// `add_event_listener` plus `touch-action: none` give us).
+/// haven't implemented it (we fall back to what the element's own
+/// listeners hear).
 fn capture_pointer(element: &Element, pointer_id: i32, captured: &Rc<RefCell<SmallIdSet<i32>>>) {
     #[cfg(test)]
     record_capture_attempt(pointer_id);

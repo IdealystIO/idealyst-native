@@ -5939,6 +5939,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A swipe that starts on a tappable node scrolls on web** (`backend-web` patch, `css` patch;
+  #3218). The web backend wrote inline `touch-action: none` on every node with an `on_touch`
+  handler, so a virtual table whose rows have a menu (every cell a tap-and-hold handler) could
+  not be scrolled on a phone by a swipe that started on a cell. As on every native backend, a
+  touch now goes to the scroller unless its handler claims it: such nodes keep the page's
+  `touch-action: manipulation`, the browser cancels the pointer when it pans (the handler hears
+  `Cancelled`), and a claimed pointer (`claim: true`, or the closure from `active_touch_claim`,
+  now published on web too) stops the browser's pan and pinch by cancelling `touchmove`. A raw
+  `on_touch` handler that must keep a swipe from scrolling the page has to claim it, as pan,
+  pinch, drag and the slider already do.
+
 - **`open_url` opens the browser from the GPU host and on Linux** (new `url-opener` 1.0.0;
   `render-wgpu` minor, `backend-linux` minor, `host-winit`, `host-ios-gpu`, `host-android-gpu`,
   `host-web`, `backend-macos`, `backend-ios-mobile`, `backend-android-mobile`, `backend-windows`

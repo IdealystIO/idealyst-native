@@ -2619,6 +2619,82 @@ fn dispatch_bubbling_pointer(target: &web_glue::dom::Element, kind: &str, pointe
     target.dispatch_event(&ev).expect("dispatch pointer event");
 }
 
+/// Dispatch the bubbling, cancelable `touchmove` a browser fires for a
+/// finger's move, and report whether a listener cancelled it (cancelling
+/// it is what stops the browser starting a pan or pinch).
+fn touchmove_was_cancelled(target: &web_glue::dom::Element) -> bool {
+    let init = web_glue::dom::EventInit::new();
+    init.set_bubbles(true);
+    init.set_cancelable(true);
+    let ev = web_glue::dom::Event::new_with_event_init_dict("touchmove", &init)
+        .expect("construct touchmove");
+    target.dispatch_event(&ev).expect("dispatch touchmove");
+    ev.default_prevented()
+}
+
+/// REGRESSION TEST (#3218): a virtual table whose rows have a menu gives
+/// every cell a tap-and-hold `on_touch`, and the web backend wrote inline
+/// `touch-action: none` on every node with a touch handler, so a phone
+/// could not scroll the table by a swipe that started on a cell. On every
+/// native backend an unclaimed touch goes to the scroller. Now a handler
+/// that consumes without claiming keeps `manipulation` (the browser may
+/// pan, and cancels the pointer when it does), and the browser's pan is
+/// stopped only while a handler has CLAIMED its pointer, by cancelling the
+/// `touchmove`.
+#[wasm_bindgen_test]
+fn regression_tap_cell_swipe_scrolls_unless_a_handler_claims() {
+    use runtime_shared::TouchResponse;
+    use std::rc::Rc;
+    install_mount();
+    let mut backend = WebBackend::new("#app");
+    // The resets (the page's `manipulation` among them) are seeded with the
+    // style sheet, which is created lazily by the first styled node.
+    backend.ensure_style_element();
+    let win = web_glue::dom::window().unwrap();
+    let touch_action = |node: &web_glue::dom::Node| {
+        let el: &web_glue::dom::Element = node.dyn_ref().unwrap();
+        win.get_computed_style(el).unwrap().unwrap().get_property_value("touch-action").unwrap()
+    };
+
+    // A tap cell: consumes its press, never claims (as `row_press` does).
+    let cell = backend.create_view_impl(&Default::default());
+    // A drag handle: claims once it moves (as a pan recognizer does).
+    let handle = backend.create_view_impl(&Default::default());
+    for n in [&cell, &handle] {
+        backend.mount.append_child(n).unwrap();
+    }
+    backend.install_touch_handler_impl(&cell, Rc::new(|_| TouchResponse::CONSUMED));
+    backend.install_touch_handler_impl(
+        &handle,
+        Rc::new(|ev: &runtime_shared::TouchEvent| match ev.phase {
+            runtime_shared::TouchPhase::Moved => TouchResponse::CLAIMED,
+            _ => TouchResponse::CONSUMED,
+        }),
+    );
+    let cell_el: web_glue::dom::Element = cell.clone().dyn_into().unwrap();
+    let handle_el: web_glue::dom::Element = handle.clone().dyn_into().unwrap();
+
+    assert_eq!(touch_action(&cell), "manipulation", "a tap cell must leave panning to the browser");
+
+    // A swipe on the tap cell: the pan is the browser's.
+    dispatch_bubbling_pointer(&cell_el, "pointerdown", 3218);
+    dispatch_bubbling_pointer(&cell_el, "pointermove", 3218);
+    assert!(!touchmove_was_cancelled(&cell_el), "an unclaimed touch must scroll");
+    dispatch_bubbling_pointer(&cell_el, "pointercancel", 3218);
+
+    // A drag on the handle: once it claims, the browser must not pan.
+    dispatch_bubbling_pointer(&handle_el, "pointerdown", 3219);
+    assert!(!touchmove_was_cancelled(&handle_el), "nothing claimed yet");
+    dispatch_bubbling_pointer(&handle_el, "pointermove", 3219);
+    assert!(touchmove_was_cancelled(&handle_el), "a claimed touch must stop the browser's pan");
+    dispatch_bubbling_pointer(&handle_el, "pointerup", 3219);
+    assert!(!touchmove_was_cancelled(&cell_el), "the claim ends with its gesture");
+
+    for n in [&cell, &handle] {
+        n.dyn_ref::<web_glue::dom::Element>().unwrap().remove();
+    }
+}
+
 /// Dispatch the bubbling, cancelable `selectstart` a browser fires when a
 /// press starts anchoring a highlight, and report whether it was cancelled.
 fn selectstart_was_suppressed(target: &web_glue::dom::Element) -> bool {
@@ -7586,12 +7662,16 @@ fn regression_683_web_observer_taking_the_release_cancels_the_rows_tap() {
 /// a button zoomed the page, because `touch-action` was `auto` on every
 /// element. A pressable, and a plain view beside it, now compute
 /// `manipulation` (pan and pinch stay on, double-tap zoom is off), and a node
-/// with a touch handler keeps the inline `none` its gestures need.
+/// with a touch handler keeps it too (a claim, not `touch-action`, stops the
+/// browser's pan there; see `regression_tap_cell_swipe_scrolls_*`).
 #[wasm_bindgen_test]
 fn regression_ios_double_tap_zoom_pressables_get_touch_action_manipulation() {
     use std::rc::Rc;
     install_mount();
     let mut backend = WebBackend::new("#app");
+    // The resets (the page's `manipulation` among them) are seeded with the
+    // style sheet, which is created lazily by the first styled node.
+    backend.ensure_style_element();
     let win = web_glue::dom::window().unwrap();
     let touch_action = |node: &web_glue::dom::Node| {
         let el: &web_glue::dom::Element = node.dyn_ref().unwrap();
@@ -7608,7 +7688,7 @@ fn regression_ios_double_tap_zoom_pressables_get_touch_action_manipulation() {
 
     assert_eq!(touch_action(&pressable), "manipulation");
     assert_eq!(touch_action(&view), "manipulation");
-    assert_eq!(touch_action(&gesture), "none", "a touch handler's inline none must win over the reset");
+    assert_eq!(touch_action(&gesture), "manipulation", "a touch handler leaves panning to the browser");
     for n in [&pressable, &view, &gesture] {
         n.dyn_ref::<web_glue::dom::Element>().unwrap().remove();
     }
