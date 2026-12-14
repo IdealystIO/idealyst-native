@@ -52,12 +52,15 @@ RUN curl -fsSL https://claude.ai/install.sh | bash
 # links wasm-bindgen (wgpu, web-sys: hybrid mode) and the Inspector.
 RUN rustup target add wasm32-unknown-unknown
 
-# Bake the idealyst CLI + arena spine from the build context (the repo).
+# Bake the idealyst CLI, design-mcp (the design-settings comparison's second
+# arm adds it to the run's .mcp.json) and the arena spine from the build
+# context (the repo).
 # The registry cache this warms also serves the agent's own builds at runtime.
 COPY --chown=vscode:vscode . /build/repo
 RUN WBG=$(grep -A1 'name = "wasm-bindgen"' /build/repo/Cargo.lock | grep version | head -1 | cut -d'"' -f2) \
     && cargo install wasm-bindgen-cli --version "$WBG" --locked \
     && cargo install --path /build/repo/crates/tools/cli \
+    && cargo install --path /build/repo/crates/design/mcp \
     && cd /build/repo/arena \
     && cargo build -p arena-spine --bin arena \
     && install target/debug/arena /usr/local/cargo/bin/arena \

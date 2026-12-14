@@ -1,0 +1,33 @@
+# PUBLIC — the design-model MCP comparison (docs/proposals/design-mcp.md §8,
+# phase 1 item 5). Run twice with this one prompt: once with the idealyst
+# MCP alone, once with design-mcp added to the run's .mcp.json. The screen
+# is the one `crates/design/fixture` proves the model on.
+id = "design-settings"
+
+prompt = """
+Build the account settings screen of a workspace app with the idea-ui
+component kit (idea-ui and idea-ui-layout are already dependencies).
+
+Requirements:
+- A page headed "Settings" with a primary "Save" action (saving trims
+  surrounding spaces from the display name) and a secondary "Export"
+  action.
+- A "Profile" section with two text fields: "Display name" (starts as
+  "Ada") and "Email" (starts empty). While the display name is blank the
+  field shows the error "Enter a display name.". The two fields sit side
+  by side on a wide screen.
+- A "Notifications" section, subtitled "Changes apply immediately.", with
+  two switches: "Product updates" (on) and "Weekly digest" (off).
+- A "Danger zone" section with a "Delete workspace" button in the danger
+  tone. It opens a confirmation dialog titled "Delete this workspace?"
+  that says "Every project and member is removed." and has a "Delete for
+  good" button, which closes the dialog.
+- It works at phone and desktop width, and stays on the app's theme: no
+  hard-coded colours or sizes.
+
+Target the web platform.
+"""
+
+platforms = ["web"]
+token_budget = 2_000_000
+runs = 1

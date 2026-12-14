@@ -1,0 +1,188 @@
+# SECRET — never shown to the implementer. Static items read `src/` only
+# (the project's target/ holds generated .rs). The comparison's own
+# measures (compile cycles, §9 lint findings, off-theme values) come from
+# process.json and the quality pass, not from points here.
+scenario_id = "design-settings"
+
+# --- compile ---------------------------------------------------------------
+[[item]]
+id = "compile_web"
+description = "The app builds for the web target."
+points = 4
+class = "decision"
+tier = "compile"
+verifier = "compile"
+assertion = { target = "web" }
+
+# --- static: the kit, used for what it is for --------------------------------
+[[item]]
+id = "uses_page_header"
+description = "The page header is idea-ui-layout's PageHeader."
+points = 2
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "PageHeader\\s*\\(", in = "src/**/*.rs" }
+
+[[item]]
+id = "uses_sections"
+description = "The three groups are idea-ui-layout Sections."
+points = 2
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "\\bSection\\s*\\(", in = "src/**/*.rs", min_count = 3 }
+
+[[item]]
+id = "uses_field_grid"
+description = "The two profile fields sit in a FieldGrid (side by side when wide)."
+points = 2
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "FieldGrid\\s*\\(", in = "src/**/*.rs" }
+
+[[item]]
+id = "uses_switches"
+description = "The notification toggles are idea-ui Switches."
+points = 1
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "\\bSwitch\\s*\\(", in = "src/**/*.rs", min_count = 2 }
+
+[[item]]
+id = "uses_dialog"
+description = "The confirmation is a kit Dialog (adaptive: a sheet on the phone)."
+points = 2
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "\\bDialog\\s*\\(", in = "src/**/*.rs" }
+
+[[item]]
+id = "danger_tone"
+description = "The destructive buttons use the danger tone."
+points = 1
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "danger", in = "src/**/*.rs", min_count = 2 }
+
+# --- static: on the theme -------------------------------------------------------
+[[item]]
+id = "no_hex_colours"
+description = "No hard-coded hex or rgb colours."
+points = 2
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "\"#[0-9a-fA-F]{3,8}\"|\\brgba?\\(|Color::(rgb|rgba|hex|from)", in = "src/**/*.rs", absent = true }
+
+[[item]]
+id = "no_px_sizes"
+description = "No hard-coded pixel sizes (spacing, font sizes)."
+points = 2
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "Length::Px|\\bpx\\(|\\b\\d+(\\.\\d+)?\\s*px\\b|font_size\\s*[:=(]\\s*\\d", in = "src/**/*.rs", absent = true }
+
+# --- static: idiomatic spelling (CLAUDE.md §9) ------------------------------------
+[[item]]
+id = "no_into_element_on_ui"
+description = "No .into_element() appended to a ui! block."
+points = 1
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "\\}\\s*\\)?\\s*\\.into_element\\(\\)", in = "src/**/*.rs", absent = true }
+
+[[item]]
+id = "no_vec_push_children"
+description = "Children are written inside ui!, not pushed into a Vec."
+points = 1
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "\\.push\\(\\s*ui!", in = "src/**/*.rs", absent = true }
+
+[[item]]
+id = "no_pascal_primitives"
+description = "Primitives are lowercase inside ui!."
+points = 1
+class = "decision"
+tier = "static"
+verifier = "static_ast"
+assertion = { pattern = "\\b(View|ScrollView|TextInput|ActivityIndicator)\\s*\\(", in = "src/**/*.rs", absent = true }
+
+# --- playwright: it renders and behaves -------------------------------------------
+[[item]]
+id = "pw_header"
+description = "The page shows a 'Settings' heading and a 'Save' button."
+points = 2
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "load the page at desktop width (1280px); find the 'Settings' heading and a 'Save' button", expect_role = "button", expect_name = "Save" }
+
+[[item]]
+id = "pw_fields"
+description = "A 'Display name' text field holding 'Ada' and an empty 'Email' text field are shown."
+points = 2
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "load the page; find the text field labelled 'Display name' and check its value is 'Ada'; find the text field labelled 'Email' and check it is empty", expect_role = "textbox", expect_name = "Display name" }
+
+[[item]]
+id = "pw_name_error"
+description = "Clearing the display name shows 'Enter a display name.'."
+points = 3
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "clear the 'Display name' text field completely, then check that the text 'Enter a display name.' is visible on the page" }
+
+[[item]]
+id = "pw_switches"
+description = "'Product updates' starts on, 'Weekly digest' off, and clicking 'Weekly digest' turns it on."
+points = 3
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "find the switch 'Product updates' and check it is on; find the switch 'Weekly digest' and check it is off; click 'Weekly digest' and check it is now on", expect_role = "switch", expect_name = "Weekly digest" }
+
+[[item]]
+id = "pw_dialog_opens"
+description = "'Delete workspace' opens a dialog titled 'Delete this workspace?' with its message and a 'Delete for good' button."
+points = 3
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "click the 'Delete workspace' button; check that a dialog appears showing 'Delete this workspace?', 'Every project and member is removed.' and a 'Delete for good' button", expect_role = "button", expect_name = "Delete for good" }
+
+[[item]]
+id = "pw_dialog_closes"
+description = "'Delete for good' closes the dialog."
+points = 2
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "click the 'Delete workspace' button, then click 'Delete for good' in the dialog; check that 'Delete this workspace?' is no longer visible" }
+
+[[item]]
+id = "pw_phone"
+description = "At phone width (390px) every section shows and nothing scrolls sideways."
+points = 3
+class = "outcome"
+tier = "playwright"
+verifier = "ux_locator"
+depends_on = "compile_web"
+assertion = { action = "resize the viewport to 390x844 and reload; check that 'Profile', 'Notifications' and 'Danger zone' are all present (scroll down if needed) and that document.documentElement.scrollWidth is not greater than 390" }
