@@ -2040,6 +2040,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   slowest first. New public module `robot_test::trace` (`TRACE_ENV`, `file_name`,
   `read_summaries`, `format_summaries`, `TraceSummary`). See `docs/robot.md`.
 
+- **`robot::with_test_id(element, id)`: a test id for an element built elsewhere**
+  (`runtime-vocabulary` minor; #3193). A component's built element can't take `.test_id(…)`
+  after the fact; wrapped, the first node registered inside it takes `id` (over an id of its
+  own). It adds no node or layout, and an id with nothing to land on is dropped rather than
+  handed to a sibling. Without the `robot` feature it returns the element unchanged. See
+  `docs/robot.md`.
+
 - **Design models: a `toast` action** (`design-model`, `design-codegen`, `design-mcp` minor;
   #3193). A handler's closed actions gain `{"toast": "Saved"}`, which the generated code runs
   as idea-ui's `push_toast("Saved", tone::Neutral)`; the check refuses a toast without a

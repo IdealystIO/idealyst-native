@@ -193,6 +193,35 @@ pub struct ElementState {
     pub native_keyboard: Option<runtime_shared::primitives::text_input::KeyboardKind>,
 }
 
+runtime_tls::thread_local! {
+    /// The id [`with_test_id`] hands to the next node registered.
+    static PENDING_TEST_ID: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+}
+
+/// `element` with `id` as the `test_id` of its first node: the node the
+/// Robot finds by `test_id = id`. For an element built elsewhere (a
+/// component's output) that can't take `.test_id(…)` itself. It adds no
+/// node and no layout: at mount it sets the id aside, the first node
+/// registered inside the subtree takes it (over an id of its own), and a
+/// region after the subtree clears it, so a subtree that registers nothing
+/// never hands it on to a sibling. Mount is pre-order, so the first node
+/// is the subtree's root.
+pub fn with_test_id(element: runtime_scene::Element, id: &'static str) -> runtime_scene::Element {
+    let element = RefCell::new(Some(element));
+    runtime_scene::fragment(vec![
+        runtime_scene::dyn_element(move || {
+            PENDING_TEST_ID.with(|p| p.set(Some(id)));
+            // Reads nothing reactive, so it runs once; a re-run would have
+            // nothing left to give.
+            element.borrow_mut().take().unwrap_or_else(|| runtime_scene::fragment(Vec::new()))
+        }),
+        runtime_scene::dyn_element(|| {
+            PENDING_TEST_ID.with(|p| p.set(None));
+            runtime_scene::fragment(Vec::new())
+        }),
+    ])
+}
+
 /// The robot's name for a keyboard kind (`"email"`, `"phone"`, …), as
 /// `state.keyboard` reports it.
 pub fn keyboard_name(kind: runtime_shared::primitives::text_input::KeyboardKind) -> &'static str {
@@ -552,7 +581,12 @@ impl Registry {
         }
     }
 
-    fn insert(&mut self, entry: RegistryEntry) -> ElementId {
+    fn insert(&mut self, mut entry: RegistryEntry) -> ElementId {
+        // A `with_test_id` around this node's subtree names it: the first
+        // node registered inside takes the id, over one of its own.
+        if let Some(pending) = PENDING_TEST_ID.with(|p| p.take()) {
+            entry.test_id = Some(pending);
+        }
         let id = if let Some(idx) = self.free.pop() {
             self.entries[idx as usize] = Some(entry);
             ElementId(idx)

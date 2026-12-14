@@ -48,6 +48,14 @@ test acts on — the text input, the pressable, a picker's trigger — never on
 a layout wrapper, and a component that rebuilds that primitive (a `Button`
 with a live `loading`) re-registers the id on each rebuild; the registry's
 remove only un-indexes an id it still owns, so one live element holds it.
+
+An element built elsewhere (a component's output, which can't take
+`.test_id(…)` after the fact) takes one with
+`runtime_vocabulary::robot::with_test_id(element, "id")`: the first node
+registered inside it gets the id, over an id of its own. It adds no node or
+layout, and an id with nothing inside to land on is dropped, never handed
+to a sibling. A live design model tags each component node with its model
+id this way. Without the `robot` feature it returns the element unchanged.
 Coverage list: the testing guide (`crates/mcp/catalog/guides/testing.md`,
 §1).
 

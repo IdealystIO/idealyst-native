@@ -39,6 +39,11 @@ where
 
 /// Whether an external test driver owns this app. Never, in a build
 /// without the robot: nothing can drive it.
+/// `element` unchanged: without the `robot` feature nothing reads test ids.
+pub fn with_test_id(element: runtime_scene::Element, _id: &'static str) -> runtime_scene::Element {
+    element
+}
+
 pub fn is_test_driven() -> bool {
     false
 }
