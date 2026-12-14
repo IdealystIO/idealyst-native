@@ -170,7 +170,7 @@ class = "outcome"
 tier = "playwright"
 verifier = "ux_locator"
 depends_on = "compile_web"
-assertion = { action = "reach 'Step 2 of 4' with name 'Orbit'; add 'a@example.com', 'b@example.com' and 'c@example.com'; click 'Next'; on 'Step 3 of 4' with 'Free' picked, click 'Next'; check 'Free covers 3 people. Remove teammates or pick Team.' is visible and 'Step 3 of 4' still shows; pick 'Team' and click 'Next'; check 'Step 4 of 4' shows" }
+assertion = { action = "reach 'Step 2 of 4' with name 'Orbit'; add 'a@example.com', 'b@example.com' and 'c@example.com'; click 'Next'; on 'Step 3 of 4' with 'Free' picked, click 'Next', or find 'Next' disabled; check 'Free covers 3 people. Remove teammates or pick Team.' is visible and 'Step 3 of 4' still shows; pick 'Team' and click 'Next'; check 'Step 4 of 4' shows" }
 
 [[item]]
 id = "pw_review_edit"
