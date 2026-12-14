@@ -316,7 +316,9 @@ pub fn start_with<S, R, B>(
 /// healthy tree — a silently blinded driver. `install_verb_router` routes to
 /// the vocabulary registry realize fills, falling back on the exact
 /// `unknown command:` marker so substrate-owned verbs (`get_logs`, host
-/// commands) still resolve. `install_driver_env` runs queries inside the
+/// commands) still resolve; `install_async_verb_router` takes the actions
+/// that wait until the app has settled (`route_settling`), which answer
+/// later. `install_driver_env` runs queries inside the
 /// mounted world (a reactive `label_fn` reads world signals) and settles
 /// actions through a flush so a `click` returns after its writes commit.
 #[cfg(feature = "robot")]
@@ -340,6 +342,15 @@ fn install_robot_env() {
             Err(e) if e.starts_with("unknown command:") => None,
             other => Some(other),
         }
+    });
+    // The actions that wait until the app has settled answer later.
+    runtime_shared::robot::bridge::install_async_verb_router(|cmd, args, reply| {
+        runtime_vocabulary::robot::bridge::route_settling(
+            cmd,
+            args,
+            reply,
+            runtime_shared::robot::bridge::CommandReply::send,
+        )
     });
 }
 

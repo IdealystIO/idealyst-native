@@ -457,6 +457,8 @@ pub fn start_with<S, R, B>(
 /// - `install_verb_router`: forward to the vocabulary's command table,
 ///   falling back on the exact `unknown command:` marker so verbs it
 ///   does not own (`get_logs`, `screenshot`) still resolve.
+/// - `install_async_verb_router`: the actions that wait until the app has
+///   settled (`route_settling`) answer later.
 #[cfg(feature = "robot")]
 pub(crate) fn install_robot_env() {
     runtime_vocabulary::robot::install_driver_env(
@@ -481,6 +483,15 @@ pub(crate) fn install_robot_env() {
             Err(e) if e.starts_with("unknown command:") => None,
             other => Some(other),
         }
+    });
+    // The actions that wait until the app has settled answer later.
+    runtime_shared::robot::bridge::install_async_verb_router(|cmd, args, reply| {
+        runtime_vocabulary::robot::bridge::route_settling(
+            cmd,
+            args,
+            reply,
+            runtime_shared::robot::bridge::CommandReply::send,
+        )
     });
 }
 
@@ -1845,6 +1856,7 @@ mod tests {
         )
         .expect("list_components");
         runtime_shared::robot::bridge::clear_verb_router();
+        runtime_shared::robot::bridge::clear_async_verb_router();
         assert!(
             out.contains("\"MacosProbe\""),
             "the bridge must list components from the vocabulary registry; got {out}"

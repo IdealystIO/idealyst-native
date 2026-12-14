@@ -140,10 +140,43 @@ pub(crate) fn dispatch_with_reply(
     done: impl FnOnce(Result<String, String>) + 'static,
 ) {
     let handler = ASYNC_COMMANDS.with(|c| c.borrow().get(cmd).cloned());
-    match handler {
-        Some(h) => h(args, CommandReply::new(done)),
-        None => done(dispatch(robot, cmd, args)),
+    if let Some(h) = handler {
+        return h(args, CommandReply::new(done));
     }
+    let reply = CommandReply::new(done);
+    let reply = match ASYNC_VERB_ROUTER.with(|slot| slot.borrow().clone()) {
+        Some(router) => match router(cmd, args, reply) {
+            Some(declined) => declined,
+            None => return,
+        },
+        None => reply,
+    };
+    reply.send(dispatch(robot, cmd, args));
+}
+
+/// A router for built-in verbs whose answer may come later: it takes the
+/// request's [`CommandReply`] and answers through it (returning `None`), or
+/// hands it back (`Some`) for the sync dispatch — [`VerbRouter`] included.
+/// The vocabulary installs one so its actions answer once the app has
+/// settled (`runtime_vocabulary::robot::bridge::install_settling_router`).
+pub type AsyncVerbRouter = Rc<dyn Fn(&str, &serde_json::Value, CommandReply) -> Option<CommandReply>>;
+
+runtime_tls::thread_local! {
+    static ASYNC_VERB_ROUTER: RefCell<Option<AsyncVerbRouter>> = const { RefCell::new(None) };
+}
+
+/// Install an [`AsyncVerbRouter`] on the thread that polls the bridge,
+/// replacing any prior one. Consulted after [`register_async_command`]
+/// verbs, before the sync dispatch.
+pub fn install_async_verb_router(
+    router: impl Fn(&str, &serde_json::Value, CommandReply) -> Option<CommandReply> + 'static,
+) {
+    ASYNC_VERB_ROUTER.with(|slot| *slot.borrow_mut() = Some(Rc::new(router)));
+}
+
+/// Remove the installed [`AsyncVerbRouter`] (teardown, tests).
+pub fn clear_async_verb_router() {
+    ASYNC_VERB_ROUTER.with(|slot| *slot.borrow_mut() = None);
 }
 
 /// Look up + invoke a registered custom verb, if any. Clones the
@@ -2040,6 +2073,37 @@ mod tests {
             invoke_command("ping", &serde_json::json!({})).as_deref(),
             Ok("\"pong\""),
         );
+    }
+
+    /// #3291: an [`AsyncVerbRouter`] answers the verbs it takes whenever
+    /// it is ready (the vocabulary's settling actions answer once the app
+    /// has settled), and hands every other verb back to the sync dispatch.
+    #[test]
+    fn async_verb_router_answers_later_and_hands_back_the_rest() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        let parked: Rc<RefCell<Option<CommandReply>>> = Rc::default();
+        let park = parked.clone();
+        install_async_verb_router(move |cmd, _args, reply| {
+            if cmd != "later_verb" {
+                return Some(reply);
+            }
+            *park.borrow_mut() = Some(reply);
+            None
+        });
+        let got: Rc<RefCell<Vec<Result<String, String>>>> = Rc::default();
+        let sink = got.clone();
+        dispatch_with_reply(&Robot::new(), "later_verb", &serde_json::json!({}), move |r| sink.borrow_mut().push(r));
+        assert!(got.borrow().is_empty(), "not answered until the router sends");
+        parked.borrow_mut().take().expect("the router kept the reply").send(Ok("\"done\"".into()));
+        assert_eq!(got.borrow().as_slice(), &[Ok("\"done\"".to_string())]);
+
+        assert_eq!(invoke_command("ping", &serde_json::json!({})).as_deref(), Ok("\"pong\""), "handed back");
+        assert!(
+            invoke_command("later_verb", &serde_json::json!({})).unwrap_err().contains("answers asynchronously"),
+            "in process, a later answer has no caller to reach"
+        );
+        clear_async_verb_router();
     }
 
     /// Regression: the `get_device_frame` verb routes through the

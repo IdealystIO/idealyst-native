@@ -193,6 +193,61 @@ These actions run inside the app, through the framework: they test the
 framework's logic and the backend's widget updates, not the OS's event
 delivery or hit testing. For that, use the native tier below.
 
+## Waiting until the app has settled
+
+A screen draws first and fills in its data a moment later, so a tap aimed
+where a control was can land on whatever slid into that spot. Before it
+acts, the robot waits **in the app** until the app has settled, the way
+Espresso waits for its idling resources and Playwright for a "stable"
+element:
+
+- **Named work.** App code holds a `robot::busy(id)` guard across work a
+  test may wait on by name. Hold it in the future that does the work, so a
+  cancelled future releases it too:
+
+  ```rust
+  let period = resource(month, move |m, _| async move {
+      let _b = robot::busy("sheet-period-load");
+      load_period(m).await
+  });
+  ```
+
+  An id is a name like a `test_id`: stable, saying what a person would call
+  the work. `busy(id).background()` leaves the work out of "everything"
+  below (one round of a poll, a socket's first sync): only a wait that
+  names it waits for it. Both compile to nothing in a build without the
+  robot.
+- **Everything** is no foreground `busy` guard, no `net` request on the
+  network (every `#[server]` call and resource fetch; not a request a test
+  holds with `net.intercept`, nor one sent with `RequestBuilder::background()`),
+  and no animation that finishes running (`AnimatedValue` tweens, springs,
+  sequences; a `Repeat::Forever` loop such as a spinner is left out).
+  Sockets, SSE, subscriptions and timers are never counted: they never
+  finish. Platform-run transitions (CSS, UIKit, Android animators) are not
+  counted either; the element check below catches one that moves the
+  element.
+
+The app has settled when two looks a frame apart both find nothing pending
+and nothing new started between them. An action also needs its element's
+frame to be the same on both looks, then works out its point from where
+the element rests. Each look first commits staged writes (the host's
+flush), so they are never waited on.
+
+| Verb | |
+|---|---|
+| `wait_settled {ids?, timeout_ms?}` | wait for the named work (`ids`), or for everything; answers `{waited_ms}` |
+| `click`, `tap_native`, `press_native`, `context_click`, `hover_native`, `drag_native`, `drag`, `key`, `type_text`, `set_toggle`, `set_slider`, `focus` | wait for everything (or `settle: [ids]`) and for the element to hold still, then act; `wait: false` acts at once (a test of the moment mid-load) |
+
+One wait lasts at most `timeout_ms` (3000 by default, capped at 4000: the
+relay and the TCP bridge hold a request open 5 s). When it runs out the app
+answers an error starting `not settled` that names what is still pending,
+and the action has **not** run, for example
+``not settled after 3000 ms: still pending: `sheet-period-load`, GET http://…/api/period, 1 animation``.
+robot-test sends the call again until the test's own timeout, then fails
+with that message: fix the test by waiting on a named id, or mark the work
+`background`. In process (`invoke_command`, with no transport to answer
+later) `wait_settled` is one look and the actions do not wait.
+
 ## Native input: `tap_native`, `drag_native`, `hover_native`, `press_native`, `context_click`, `key`
 
 `tap_native {element_id}` taps the element's center with real platform
@@ -672,7 +727,12 @@ fn sign_in(app: &mut App) {
   `drag_with_hold`, `drag_native`, `hover_native`, `press_native`,
   `release_native`, `context_click`, `long_press(hold)`,
   `secondary_click` (above); `.no_scroll()` before `click` / `tap_native` /
-  any other real-input action acts without scrolling first.
+  any other real-input action acts without scrolling first. Every action
+  waits until the app has settled (above); `.after_settled(&["id"])` waits
+  for that named work instead of everything, `.no_settle()` acts at once.
+- Settle: `app.wait_settled(&["sheet-period-load"])` waits for named work,
+  `app.wait_settled_all()` for everything; both ask again until the test's
+  timeout, then fail naming what is still pending.
 - Read: `state()` ([`ElementState`]), `is_visible()`, `label()`, `count()`.
 - Assert: `assert_visible`, `assert_hidden`, `assert_in_viewport`, `assert_text`,
   `assert_text_contains`, `assert_value`, `assert_checked`,

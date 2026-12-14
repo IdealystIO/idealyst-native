@@ -56,6 +56,30 @@ fn dispatch_verb(cmd: &str, args: &serde_json::Value) -> Result<String, String> 
     runtime_shared::robot::bridge::invoke_command(cmd, args)
 }
 
+/// `{"id":N,"ok":<value>}` / `{"id":N,"err":"…"}`: one verb's answer frame.
+fn response_frame(id: &serde_json::Value, result: Result<String, String>) -> String {
+    match result {
+        Ok(value) => format!("{{\"id\":{id},\"ok\":{value}}}"),
+        Err(msg) => format!(
+            "{{\"id\":{id},\"err\":{}}}",
+            serde_json::to_string(&msg).unwrap_or_else(|_| "\"unknown error\"".into())
+        ),
+    }
+}
+
+/// Answer one forwarded request through `send`, with its response frame.
+/// Same wrapping the native `BridgeHandle::poll` does, routed by running
+/// core (`dispatch_verb`). The actions that wait until the app has settled,
+/// and `wait_settled`, answer when the wait ends (the relay holds the
+/// request open): `runtime_vocabulary::robot::bridge::invoke_command_with_reply`.
+fn dispatch_request(id: serde_json::Value, cmd: &str, args: &serde_json::Value, send: impl FnOnce(String) + 'static) {
+    if crate::newcore::is_booted() && runtime_vocabulary::robot::bridge::answers_later(cmd, args) {
+        runtime_vocabulary::robot::bridge::invoke_command_with_reply(cmd, args, move |r| send(response_frame(&id, r)));
+        return;
+    }
+    send(response_frame(&id, dispatch_verb(cmd, args)));
+}
+
 /// The live-update revision for the push pump — the vocabulary registry's
 /// counter once an app is booted, the shared bridge's otherwise.
 fn robot_revision() -> u64 {
@@ -510,16 +534,10 @@ fn dial(dialer: &Rc<RefCell<Dialer>>, idx: usize) {
             return;
         }
 
-        // Same wrapping the native `BridgeHandle::poll` does. Routed by
-        // running core — see `dispatch_verb`.
-        let resp = match dispatch_verb(cmd, &args) {
-            Ok(value) => format!("{{\"id\":{id},\"ok\":{value}}}"),
-            Err(msg) => format!(
-                "{{\"id\":{id},\"err\":{}}}",
-                serde_json::to_string(&msg).unwrap_or_else(|_| "\"unknown error\"".into())
-            ),
-        };
-        let _ = socket_for_msg.send_with_str(&resp);
+        let socket = socket_for_msg.clone();
+        dispatch_request(id, cmd, &args, move |frame| {
+            let _ = socket.send_with_str(&frame);
+        });
     });
 
     let mut d = dialer.borrow_mut();
@@ -707,6 +725,73 @@ mod tests {
         );
         let _ = JsValue::global().set(ROBOT_STATUS_HOOK, &JsValue::UNDEFINED);
         drop(hook);
+    }
+
+    /// #3291 (CrewForge): a tap aimed while a screen was still loading its
+    /// data landed on whatever slid into that spot. A relay action now
+    /// waits in the app until it has settled: its answer comes once the
+    /// app's named work is done, and the click runs then, not before.
+    /// `wait_settled` names what is still pending when it runs out, and
+    /// `wait: false` acts at once.
+    #[wasm_bindgen_test]
+    async fn regression_a_relay_action_waits_until_the_app_has_settled() {
+        let _mount = setup_mount();
+        crate::newcore::start(|| {
+            let count = runtime_world::signal(0i32);
+            runtime_vocabulary::view()
+                .child(runtime_vocabulary::text().content(move || format!("n={}", count.get())).test_id("counter"))
+                .child(
+                    runtime_vocabulary::button().label("inc").test_id("inc").on_press(move || count.update(|n| n + 1)),
+                )
+                .build()
+        });
+        let label = || {
+            let v = dispatch_verb("find_element", &json!({"test_id": "counter"})).expect("find counter");
+            serde_json::from_str::<serde_json::Value>(&v).unwrap()["label"].as_str().unwrap().to_string()
+        };
+        let found = dispatch_verb("find_element", &json!({"test_id": "inc"})).expect("find inc");
+        let id = serde_json::from_str::<serde_json::Value>(&found).unwrap()["id"].as_u64().unwrap();
+        async fn answer(got: &Rc<RefCell<Option<String>>>) -> serde_json::Value {
+            for _ in 0..100 {
+                if let Some(frame) = got.borrow_mut().take() {
+                    return serde_json::from_str(&frame).unwrap();
+                }
+                sleep_ms(20).await;
+            }
+            panic!("no answer within 2 s");
+        }
+
+        let mut loading = Some(runtime_vocabulary::robot::busy("period-load"));
+        let got: Rc<RefCell<Option<String>>> = Rc::default();
+        let sink = got.clone();
+        dispatch_request(json!(7), "click", &json!({ "element_id": id }), move |f| *sink.borrow_mut() = Some(f));
+        sleep_ms(150).await;
+        assert!(got.borrow().is_none(), "still loading: not answered");
+        assert_eq!(label(), "n=0", "and not clicked");
+        drop(loading.take());
+        let frame = answer(&got).await;
+        assert_eq!((frame["id"].clone(), frame["ok"].clone()), (json!(7), json!("ok")), "{frame}");
+        assert_eq!(label(), "n=1", "clicked once settled");
+
+        let _again = runtime_vocabulary::robot::busy("period-load");
+        let sink = got.clone();
+        dispatch_request(
+            json!(8),
+            "wait_settled",
+            &json!({ "ids": ["period-load"], "timeout_ms": 60 }),
+            move |f| *sink.borrow_mut() = Some(f),
+        );
+        let frame = answer(&got).await;
+        let err = frame["err"].as_str().unwrap_or_else(|| panic!("timed out: {frame}"));
+        assert!(err.starts_with(runtime_vocabulary::robot::NOT_SETTLED) && err.contains("`period-load`"), "{err}");
+
+        let sink = got.clone();
+        dispatch_request(json!(9), "click", &json!({ "element_id": id, "wait": false }), move |f| {
+            *sink.borrow_mut() = Some(f)
+        });
+        assert!(got.borrow().is_some(), "wait: false answers at once");
+        assert_eq!(label(), "n=2");
+        crate::newcore::stop();
     }
 
     /// Regression: the relay verb loop resolves a booted app's node

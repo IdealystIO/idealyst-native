@@ -25,6 +25,19 @@
 //! the last error. Actions are the exception: an action the app did not
 //! answer may still run once the app is free, so it is never sent twice; it
 //! fails at once, naming which side timed out.
+//!
+//! # Settling
+//!
+//! The app waits too: before an action it waits in the app until it has
+//! settled (no `robot::busy` work, request or finite animation pending, and
+//! the element holding still), so a tap lands where the element rests, not
+//! where it was before the screen's data came in. One wait in the app is
+//! bounded under the relay's reply window; when it runs out the app answers
+//! "not settled" without acting, and the action is sent again until the
+//! test's timeout, then fails naming what was still pending.
+//! [`Locator::after_settled`] waits on named work instead of everything,
+//! [`Locator::no_settle`] acts at once, and [`App::wait_settled`] /
+//! [`App::wait_settled_all`] wait with no action.
 
 use crate::client::{CallError, RobotClient};
 
@@ -50,6 +63,10 @@ pub const LOAD_URL_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// How often a waiting action or assertion looks again.
 const POLL: Duration = Duration::from_millis(50);
+
+/// What the app's answer starts with when a wait in the app ran out
+/// (`runtime_vocabulary::robot::NOT_SETTLED`): the action did not run.
+const NOT_SETTLED: &str = "not settled";
 
 /// A connection to the running app under test — the handle a `#[idea_test]`
 /// body receives. Locate elements with [`App::test_id`] / [`App::text`] /
@@ -157,7 +174,7 @@ impl App {
     /// Locate by a detached [`Selector`] — one built without the app, e.g.
     /// kept in a variable or returned from a helper.
     pub fn locate(&mut self, selector: impl Into<Selector>) -> Locator<'_> {
-        Locator { app: self, sel: selector.into(), no_scroll: false }
+        Locator { app: self, sel: selector.into(), no_scroll: false, settle: Vec::new(), no_settle: false }
     }
 
     /// How many elements currently match `kind` (e.g. count every `Button`).
@@ -681,6 +698,40 @@ impl App {
     /// ([`Clock`](crate::Clock)).
     pub fn clock(&mut self) -> crate::Clock<'_> {
         crate::Clock { app: self }
+    }
+
+    /// Wait until the app's work named `ids` is done: every `robot::busy`
+    /// guard the app holds under one of them has dropped, and none started
+    /// again for a frame. Up to the test's timeout ([`App::set_timeout`]),
+    /// then panics naming the ids still pending.
+    ///
+    /// ```ignore
+    /// app.test_id("period").click();
+    /// app.wait_settled(&["sheet-period-load"]);
+    /// ```
+    pub fn wait_settled(&mut self, ids: &[&str]) {
+        self.settled(&format!("wait_settled({ids:?})"), json!({ "ids": ids }));
+    }
+
+    /// Wait until the app has settled: no foreground `robot::busy` work, no
+    /// request on the network and no animation that finishes running (a
+    /// forever loop, a socket or a subscription doesn't count), for a
+    /// frame. Every action already waits for this; call it before an
+    /// assertion that must see the screen at rest. Up to the test's
+    /// timeout, then panics naming what is still pending.
+    pub fn wait_settled_all(&mut self) {
+        self.settled("wait_settled_all", json!({}));
+    }
+
+    fn settled(&mut self, desc: &str, args: Value) {
+        self.wait(desc, |app| match app.client.call("wait_settled", args.clone()) {
+            Ok(_) => Ok(()),
+            Err(e) => match CallError::of(&e) {
+                Some(ce) if ce.is_transient() => Err(Failure::Busy(format!("wait_settled: {ce}"))),
+                Some(CallError::Verb(m)) if m.starts_with(NOT_SETTLED) => Err(Failure::NotYet(m.clone())),
+                _ => Err(Failure::Fatal(format!("wait_settled failed: {e}"))),
+            },
+        })
     }
 
     /// The app's HTTP: hold, delay or fail its requests by URL
@@ -1358,11 +1409,15 @@ pub struct Locator<'a> {
     sel: Selector,
     /// [`Locator::no_scroll`]: tap where the element is, scrolling nothing.
     no_scroll: bool,
+    /// [`Locator::after_settled`]: the ids the app waits on before acting.
+    settle: Vec<String>,
+    /// [`Locator::no_settle`]: act without waiting for the app to settle.
+    no_settle: bool,
 }
 
 impl<'a> Locator<'a> {
     fn new(app: &'a mut App, sel: Sel) -> Self {
-        Locator { app, sel: sel.into(), no_scroll: false }
+        Locator { app, sel: sel.into(), no_scroll: false, settle: Vec::new(), no_settle: false }
     }
 
     /// The `index`th (0-based, document order) of the elements the selector
@@ -1471,6 +1526,21 @@ impl<'a> Locator<'a> {
         })
     }
 
+    /// What the app waits for before the action: [`after_settled`]'s ids,
+    /// or nothing at all after [`no_settle`]. Everything when neither.
+    ///
+    /// [`after_settled`]: Self::after_settled
+    /// [`no_settle`]: Self::no_settle
+    fn settle_args(&self, args: &mut Value) {
+        if let Value::Object(map) = args {
+            if self.no_settle {
+                map.insert("wait".into(), json!(false));
+            } else if !self.settle.is_empty() {
+                map.insert("settle".into(), json!(self.settle));
+            }
+        }
+    }
+
     /// Run `verb` on the element, waiting until it exists and accepts it — a
     /// disabled control refuses, so this waits for it to be enabled.
     fn act(mut self, verb: &str, args: Value) {
@@ -1483,6 +1553,7 @@ impl<'a> Locator<'a> {
                 if let Value::Object(map) = &mut args {
                     map.insert("element_id".into(), json!(id));
                 }
+                self.settle_args(&mut args);
                 self.send_action(verb, args).map(|_| ())
             });
             match attempt {
@@ -1617,6 +1688,7 @@ impl<'a> Locator<'a> {
                 if let Value::Object(map) = &mut args {
                     map.insert("element_id".into(), json!(id));
                 }
+                self.settle_args(&mut args);
                 let mut sent = self.send_action(send, args.clone());
                 // In the window but clipped by its scroll view (the point
                 // lands on whatever is beside it) or past the window edge:
@@ -1701,6 +1773,27 @@ impl<'a> Locator<'a> {
     /// doesn't scroll can reach. See [`App::set_auto_scroll`].
     pub fn no_scroll(mut self) -> Self {
         self.no_scroll = true;
+        self
+    }
+
+    /// Before the action, wait for the app's work named `ids` (the
+    /// `robot::busy` guards it holds under them) rather than for
+    /// everything: the action waits only for what it depends on. The
+    /// element must still hold still for a frame.
+    ///
+    /// ```ignore
+    /// app.test_id("sheet-options").after_settled(&["sheet-period-load"]).click();
+    /// ```
+    pub fn after_settled(mut self, ids: &[&str]) -> Self {
+        self.settle = ids.iter().map(|s| s.to_string()).collect();
+        self
+    }
+
+    /// Act without waiting for the app to settle: tap while a load is still
+    /// in flight, to test that moment. The element must still exist,
+    /// be visible and be enabled.
+    pub fn no_settle(mut self) -> Self {
+        self.no_settle = true;
         self
     }
 

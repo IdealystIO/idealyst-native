@@ -78,6 +78,9 @@ struct Mock {
     loads_web: bool,
     /// `get_style` calls on "todo" (Text 60): struck through from the third.
     style_looks: u32,
+    /// `tap_native` / `wait_settled` calls still to answer "not settled" (a
+    /// wait in the app that ran out with `load` pending; the tap not run).
+    unsettled: u32,
 }
 
 /// A mock app:
@@ -174,8 +177,13 @@ fn respond(cmd: &str, args: &Value, m: &mut Mock) -> Result<Value, String> {
         m.no_app_replies -= 1;
         return Err("no app connected to the relay".into());
     }
+    if (cmd == "tap_native" || cmd == "wait_settled") && m.unsettled > 0 {
+        m.unsettled -= 1;
+        return Err("not settled after 3000 ms: still pending: `load`".into());
+    }
     Ok(match cmd {
         "ping" => json!("pong"),
+        "wait_settled" => json!({ "waited_ms": 16 }),
         "load_url" if !m.loads_web => {
             return Err("load_url is unsupported on ios: booting a native app at a URL relaunches it".into())
         }
@@ -1199,4 +1207,57 @@ fn a_device_class_test_is_not_applicable_where_the_app_is_another_class() {
     assert_eq!(line["test"], "kb::opens_the_number_pad");
     assert_eq!(line["outcome"], "na");
     let _ = std::fs::remove_file(&results);
+}
+
+/// #3291: a wait in the app that runs out answers "not settled" without
+/// acting; the client sends the action again until the test's timeout, so
+/// a first load slower than one wait (CrewForge's cold database) still
+/// passes, and the tap runs once.
+#[test]
+fn regression_a_not_settled_tap_is_sent_again_until_the_app_settles() {
+    let (addr, state) = spawn_mock_app_with(Mock { unsettled: 2, ..Mock::default() });
+    let mut app = App::connect(addr).unwrap();
+    app.test_id("cta").click();
+    let m = state.lock().unwrap();
+    assert_eq!((m.cta_taps, m.unsettled), (1, 0), "tapped once, after both not-settled answers");
+    let args = m.requests.last().unwrap().1.clone();
+    assert!(args.get("wait").is_none() && args.get("settle").is_none(), "everything, by default: {args}");
+}
+
+#[test]
+fn after_settled_and_no_settle_tell_the_app_what_to_wait_for() {
+    let (addr, state) = spawn_mock_app_with(Mock::default());
+    let mut app = App::connect(addr).unwrap();
+    app.test_id("cta").after_settled(&["sheet-period-load"]).click();
+    app.test_id("cta").no_settle().click();
+    let taps: Vec<Value> = state
+        .lock()
+        .unwrap()
+        .requests
+        .iter()
+        .filter(|(c, _)| c == "tap_native")
+        .map(|(_, a)| a.clone())
+        .collect();
+    let last = taps.last().unwrap();
+    assert_eq!(last["wait"], json!(false), "no_settle: {last}");
+    let first: Vec<&Value> = taps[..taps.len() - 1].iter().collect();
+    assert!(first.iter().all(|a| a["settle"] == json!(["sheet-period-load"])), "after_settled: {first:?}");
+}
+
+#[test]
+fn wait_settled_asks_again_until_settled_then_names_what_is_still_pending() {
+    let (addr, state) = spawn_mock_app_with(Mock { unsettled: 2, ..Mock::default() });
+    let mut app = App::connect(addr).unwrap();
+    app.wait_settled(&["load", "rows"]);
+    app.wait_settled_all();
+    let sent: Vec<Value> =
+        state.lock().unwrap().requests.iter().filter(|(c, _)| c == "wait_settled").map(|(_, a)| a.clone()).collect();
+    assert_eq!(sent.len(), 4, "two not settled, then settled, then everything");
+    assert_eq!(sent[0]["ids"], json!(["load", "rows"]));
+    assert_eq!(sent[3], json!({}));
+
+    state.lock().unwrap().unsettled = u32::MAX;
+    app.set_timeout(Duration::from_millis(200));
+    let msg = panic_message(|| app.wait_settled(&["load"]));
+    assert!(msg.contains("still pending: `load`"), "got: {msg}");
 }

@@ -59,4 +59,4 @@ pub use spring::{
     DEFAULT_SPRING_REST_DISPLACEMENT, DEFAULT_SPRING_REST_VELOCITY, DEFAULT_SPRING_STIFFNESS,
 };
 pub use tween::{Tween, TweenTo};
-pub use value::{AnimatedValue, Subscription};
+pub use value::{settling_count, AnimatedValue, Subscription};

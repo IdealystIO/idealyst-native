@@ -32,7 +32,7 @@
 //! a footgun.
 
 use std::cell::RefCell;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use super::animator::{Animator, AnimatorFactory};
 use super::clock::{register_guarded, TickRegistration};
@@ -47,6 +47,51 @@ const SETTLE_STEP: std::time::Duration = std::time::Duration::from_micros(16_667
 /// Upper bound on [`AnimatedValue::settle`]'s steps: one minute of frames.
 /// Every finite tween and spring settles long before it.
 const SETTLE_MAX_STEPS: u32 = 3_600;
+
+/// A value that may be running an animator, as [`settling_count`] asks it.
+trait Running {
+    /// Running an animator that finishes. A value mid-borrow (asked from
+    /// inside its own tick or listener) answers yes: it is animating.
+    fn settling(&self) -> bool;
+}
+
+impl<T: Animatable> Running for RefCell<Inner<T>> {
+    fn settling(&self) -> bool {
+        match self.try_borrow() {
+            Ok(inner) => inner.animator.as_ref().is_some_and(|a| !a.endless()),
+            Err(_) => true,
+        }
+    }
+}
+
+runtime_tls::thread_local! {
+    /// Every value that started an animator on this thread, by the address
+    /// of its shared state; dropped from here once it is gone or idle.
+    static RUNNING: RefCell<FxHashMap<usize, Weak<dyn Running>>> = RefCell::new(FxHashMap::default());
+}
+
+/// How many [`AnimatedValue`]s on this thread are running an animation
+/// that finishes: a tween, spring, decay, sequence or a loop of a fixed
+/// count. A [`Repeat::Forever`](super::Repeat::Forever) loop (a spinner, a
+/// skeleton's pulse) is left out, so is a value that settled or was
+/// stopped. The robot waits for this to reach zero before it acts (the
+/// app has settled). Ticks registered on the clock directly (a 3D scene's
+/// playback clock) are not animations of a value and are not counted.
+pub fn settling_count() -> usize {
+    let live: Vec<Rc<dyn Running>> = RUNNING.with(|r| {
+        let mut r = r.borrow_mut();
+        r.retain(|_, w| w.strong_count() > 0);
+        r.values().filter_map(Weak::upgrade).collect()
+    });
+    let settling = live.iter().filter(|v| v.settling()).count();
+    // Idle values leave the map; a later `animate` puts them back.
+    if settling < live.len() {
+        RUNNING.with(|r| {
+            r.borrow_mut().retain(|_, w| w.upgrade().is_some_and(|v| v.settling()));
+        });
+    }
+    settling
+}
 
 /// A reactive scalar (or compound) value that can be driven by
 /// [`Animator`]s. Cheap to clone — clones share state.
@@ -166,6 +211,9 @@ impl<T: Animatable> AnimatedValue<T> {
             inner.animator = Some(animator);
             inner.tick.is_none()
         };
+        let running: Rc<dyn Running> = self.inner.clone();
+        let key = Rc::as_ptr(&self.inner) as *const () as usize;
+        RUNNING.with(|r| r.borrow_mut().insert(key, Rc::downgrade(&running)));
         if needs_tick {
             let weak = Rc::downgrade(&self.inner);
             let registration = register_guarded(Box::new(move |dt| {
@@ -632,6 +680,55 @@ mod tests {
         v.set(1.0);
         assert!(armed.get());
         assert_eq!(v.get(), 0.0);
+    }
+
+    /// #3291: the robot waits until no animation that finishes is running.
+    /// A forever loop (a spinner) would keep a screen from ever settling,
+    /// so it isn't counted; a finite tween is, until it lands, is stopped
+    /// or its value is dropped.
+    #[test]
+    fn regression_settling_count_leaves_out_forever_loops_and_settled_values() {
+        use crate::animation::{LoopFactory, Repeat, SequenceFactory};
+        // Thread-local registry, own test thread: start from this thread's view.
+        let base = settling_count();
+        let spinner = AnimatedValue::new(0.0_f32);
+        spinner.animate(LoopFactory::new(TweenTo::new(1.0, Duration::from_millis(200)).linear(), Repeat::Forever));
+        tick_for_test(STEP);
+        assert!(spinner.is_animating());
+        assert_eq!(settling_count(), base, "a forever loop is not settling work");
+
+        let fade = AnimatedValue::new(0.0_f32);
+        fade.animate(TweenTo::new(1.0, Duration::from_millis(48)).linear());
+        assert_eq!(settling_count(), base + 1, "a tween counts from the moment it starts");
+        let twice = AnimatedValue::new(0.0_f32);
+        twice.animate(LoopFactory::new(TweenTo::new(1.0, Duration::from_millis(32)).linear(), Repeat::Times(2)));
+        assert_eq!(settling_count(), base + 2, "a counted loop finishes, so it counts");
+
+        // A finite step, then a forever loop: counts until the loop starts.
+        let intro = AnimatedValue::new(0.0_f32);
+        intro.animate(
+            SequenceFactory::<f32>::new()
+                .then(TweenTo::new(1.0, Duration::from_millis(32)).linear())
+                .then(LoopFactory::new(TweenTo::new(0.0, Duration::from_millis(200)).linear(), Repeat::Forever)),
+        );
+        assert_eq!(settling_count(), base + 3);
+
+        for _ in 0..10 {
+            tick_for_test(STEP);
+        }
+        assert!(!fade.is_animating() && !twice.is_animating(), "both finished");
+        assert!(intro.is_animating(), "the intro's loop runs on");
+        assert_eq!(settling_count(), base, "finished values and a running forever loop: settled");
+
+        let slow = AnimatedValue::new(0.0_f32);
+        slow.animate(TweenTo::new(1.0, Duration::from_secs(60)).linear());
+        assert_eq!(settling_count(), base + 1);
+        slow.cancel();
+        assert_eq!(settling_count(), base, "stopped");
+        slow.animate(TweenTo::new(0.0, Duration::from_secs(60)).linear());
+        assert_eq!(settling_count(), base + 1, "started again");
+        drop(slow);
+        assert_eq!(settling_count(), base, "dropped");
     }
 
     #[test]

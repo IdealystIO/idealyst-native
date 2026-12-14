@@ -374,6 +374,8 @@ pub fn start_with<S, R, B>(
 /// the shared one on the precise `unknown command:` marker so verbs the
 /// vocabulary does not own (`get_logs`, host-registered commands like
 /// `screenshot`) still resolve, and a REAL verb error is never masked.
+/// `install_async_verb_router` takes the actions that wait until the app has
+/// settled (`route_settling`), which answer later.
 ///
 /// `install_driver_env` supplies the two things vocabulary verbs need from the
 /// host: queries run INSIDE the mounted world (a reactive `label_fn` reads world
@@ -406,6 +408,15 @@ fn install_robot_env() {
             Err(e) if e.starts_with("unknown command:") => None,
             other => Some(other),
         }
+    });
+    // The actions that wait until the app has settled answer later.
+    runtime_shared::robot::bridge::install_async_verb_router(|cmd, args, reply| {
+        runtime_vocabulary::robot::bridge::route_settling(
+            cmd,
+            args,
+            reply,
+            runtime_shared::robot::bridge::CommandReply::send,
+        )
     });
 }
 

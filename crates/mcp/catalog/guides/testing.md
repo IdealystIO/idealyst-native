@@ -1,7 +1,7 @@
 +++
 title = "Testing apps (robot E2E)"
 order = 62
-tags = ["testing", "e2e", "robot", "idea_test", "robot_test", "suites", "workers", "parallel", "robot_fn", "tap_native", "call_function", "idealyst test", "mcp", "device matrix", "orientation", "firefox", "webkit", "clock", "net"]
+tags = ["testing", "e2e", "robot", "idea_test", "robot_test", "suites", "workers", "parallel", "robot_fn", "tap_native", "call_function", "idealyst test", "mcp", "device matrix", "orientation", "firefox", "webkit", "clock", "net", "wait_settled", "busy", "settle"]
 +++
 
 # Testing apps (robot E2E)
@@ -535,6 +535,43 @@ That last case is how a test catches an overlay or modal backdrop
 swallowing taps. An `overlay` with a `Dismiss` or `Opaque` backdrop covers
 the whole window on every backend. With `backdrop = None`, only the
 overlay's own content takes taps and the page stays usable.
+
+## Waiting until the app has settled
+
+A screen draws first and fills in its data a moment later, so a tap aimed
+where a control was lands on whatever slid into its place. Every action
+waits **in the app** until the app has settled: no `robot::busy` work, no
+`net` request on the network (`#[server]` calls and resource fetches) and
+no animation that finishes running (a forever loop like a spinner doesn't
+count), and the element holding still for a frame. Then it taps where the
+element rests. Sockets, subscriptions and timers never count. A test
+needs no `sleep` and no "read the frame twice" helper.
+
+Name the work a test waits on. Hold `robot::busy(id)` in the future that
+does it, so a cancelled future releases it:
+
+```rust
+let period = resource(month, move |m, _| async move {
+    let _b = robot::busy("sheet-period-load");
+    load_period(m).await
+});
+```
+
+```rust
+app.wait_settled(&["sheet-period-load"]);                  // wait, no action
+app.test_id("sheet-options").after_settled(&["sheet-period-load"]).click();
+app.wait_settled_all();                                    // everything
+app.test_id("refresh").no_settle().click();                // tap mid-load on purpose
+```
+
+`busy(id).background()` keeps recurring work (one round of a poll) out of
+"everything": only a wait that names it waits for it. A `net` request made
+with `.background()` never counts. One wait in the app lasts up to 3 s;
+robot-test sends it again until the test's timeout, then fails naming
+what is still pending (``not settled after 3000 ms: still pending:
+`sheet-period-load`, GET …/api/period``). A timeout means the test is
+missing a named wait, or some work never finishes and should be marked
+`background`.
 
 ## Keys
 

@@ -47,6 +47,27 @@ pub fn is_test_driven() -> bool {
 /// build without the robot.
 pub fn set_test_driven(_on: bool) {}
 
+/// Work a test may wait on by name. Holds nothing in a build without the
+/// robot.
+#[must_use = "the work counts as unsettled only while the guard is held"]
+pub struct Busy;
+
+/// Mark work as unsettled under `id` for the robot's waits. Does nothing
+/// in a build without the robot.
+#[inline(always)]
+pub fn busy(_id: impl Into<String>) -> Busy {
+    Busy
+}
+
+impl Busy {
+    /// Leave this work out of the robot's "everything" wait. Does nothing
+    /// in a build without the robot.
+    #[inline(always)]
+    pub fn background(self) -> Self {
+        self
+    }
+}
+
 /// Without `robot` there is no registry to mark: runs `f`.
 pub(crate) fn drawn_elsewhere<R>(f: impl FnOnce() -> R) -> R {
     f()

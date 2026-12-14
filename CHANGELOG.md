@@ -11,6 +11,20 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **Robot actions wait until the app has settled** (`runtime-vocabulary` minor, `runtime-shared`
+  minor, `net` minor, `test-net` minor, `robot-test` minor, every native backend patch; #3291). A
+  screen draws first and fills in its data later, so a tap aimed where a control was landed on
+  whatever slid into its place (CrewForge's `sheet_options_group_and_export_on_a_phone`). Over a
+  transport, `click`, `tap_native`, `press_native`, `context_click`, `hover_native`,
+  `drag_native`, `drag`, `key`, `type_text`, `set_toggle`, `set_slider` and `focus` now wait in
+  the app until no `robot::busy` work, `net` request or finite animation is pending and the
+  element held still for a frame, then act where it rests. Each action takes at least one frame
+  longer. A wait that runs out (3 s by default) answers `not settled …` naming what is pending,
+  without acting; robot-test sends it again until the test's timeout. **Migration:** a test that
+  taps mid-load on purpose adds `.no_settle()` (`"wait": false` over the bridge); work that
+  never finishes and is not a socket or a timer (a long-poll request, an app's own forever
+  loop) is marked `.background()`. See `docs/robot.md`, "Waiting until the app has settled".
+
 - **Breaking: `ListStates` and `StateMessage` lines are `Reactive<String>`** (`idea-ui-layout`
   major; #3282). `StateMessageProps::title`, `ListStatesProps::no_match` and
   `ListStatesProps::failed_title` were `String` and are now `Reactive<String>`, so a line can
@@ -1988,6 +2002,21 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   `scroll_y` from `Default`.
 
 ### Added
+
+- **Wait for named work, or for the whole app, to settle** (`runtime-vocabulary` minor,
+  `runtime-shared` minor, `net` minor, `test-net` minor, `robot-test` minor; #3291). App code
+  holds `robot::busy("sheet-period-load")` across work (an empty guard in a build without the
+  robot), `.background()` for work only a named wait waits on. New bridge verb
+  `wait_settled {ids?, timeout_ms?}`; actions take `settle: [ids]` and `wait: false`.
+  robot-test: `App::wait_settled(&[ids])`, `App::wait_settled_all()`,
+  `Locator::after_settled(&[ids])`, `Locator::no_settle()`. `net::RequestBuilder::background()`
+  leaves a request out of the count. `runtime_shared::animation::settling_count()` counts the
+  `AnimatedValue`s running an animation that finishes, and `Animator::endless()` (default
+  `false`; `LoopAnimator` with `Repeat::Forever` and a sequence running one answer `true`) tells
+  them apart. `test_net::{track_in_flight, begin, in_flight, started, InFlight}` count requests on the
+  network. `runtime_shared::robot::bridge::install_async_verb_router` lets a host answer a
+  built-in verb later; `runtime_vocabulary::robot::bridge::{invoke_command_with_reply,
+  answers_later, route_settling, SETTLING_VERBS}` are what the hosts install.
 
 - **`IDEALYST_ROBOT_TRACE`: where a robot test's time goes** (`robot-test` minor, `idealyst-cli`
   minor; #3287). With the variable set to a directory, robot-test writes each test's bridge

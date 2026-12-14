@@ -175,6 +175,8 @@ runtime-vocabulary = { path = ".", features = ["async-driver", "robot"] }
 # cycle (host-mock depends on this crate's lib) is fine — Cargo permits
 # dev-dependency cycles.
 host-mock = { path = "../../dev/host-mock" }
+# `tests/robot_settle.rs` puts a request in flight the way `net` does.
+test-net = { workspace = true }
 # `ui!` / `#[component]`, for the tests that must pin the AUTHOR-FACING
 # spelling of a feature this crate owns rather than its builder form
 # (`tests/slots.rs`). Safe as a dev-dep here: the macros always emit

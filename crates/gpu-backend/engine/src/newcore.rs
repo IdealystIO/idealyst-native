@@ -499,6 +499,8 @@ fn set_flush_world(world: Option<World>) {
 /// `install_verb_router` sends verbs to the vocabulary's dispatch,
 /// falling back on the precise `unknown command:` marker so verbs it
 /// does not own (`get_logs`, the host's `screenshot`) still resolve.
+/// `install_async_verb_router` takes the actions that wait until the app
+/// has settled (`route_settling`), which answer later.
 ///
 /// `install_driver_env` lets queries run inside the mounted world (a
 /// reactive label reads world signals) and settles actions with a flush,
@@ -525,6 +527,15 @@ fn install_robot_env() {
             Err(e) if e.starts_with("unknown command:") => None,
             other => Some(other),
         }
+    });
+    // The actions that wait until the app has settled answer later.
+    runtime_shared::robot::bridge::install_async_verb_router(|cmd, args, reply| {
+        runtime_vocabulary::robot::bridge::route_settling(
+            cmd,
+            args,
+            reply,
+            runtime_shared::robot::bridge::CommandReply::send,
+        )
     });
 }
 

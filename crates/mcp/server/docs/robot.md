@@ -209,6 +209,10 @@ Calls a `#[method]`-tagged method on a component instance, with `args` keyed by 
 
 Calls any bridge verb by name with JSON `args` and returns its raw result. It covers verbs no dedicated tool covers, such as custom verbs an SDK or host registered. The verb set is documented in `docs/robot.md` in the framework repo.
 
+### Waiting until the app has settled: `wait_settled`
+
+`click`, `pointer_native`, `drag`, `type_text`, `set_toggle`, `set_slider`, `focus` and `key` wait in the app before they act: until no `robot::busy` work, `net` request or finite animation is pending and the element has held still for a frame, up to 3 s. If the app is still busy then, the tool fails with `not settled after … ms: still pending: …` and the action did NOT run: call it again, or find out what never finishes. `call_verb` with `wait_settled` (`{"ids": ["sheet-period-load"]}` for named work, `{}` for everything, `timeout_ms` up to 4000) waits with no action. `call_verb` with an action verb and `"wait": false` acts at once. Details: `docs/robot.md`, "Waiting until the app has settled".
+
 ### Pressing keys: `key`
 
 `call_verb` with `key` and `{ "key": "Enter", "element_id"?: … }` presses a key as a user at the keyboard would: a key down and up, to whatever holds keyboard focus. With `element_id`, the element is focused first (Playwright's `locator.press`); without, the key goes to the current focus or the window. `key` uses Playwright's names: `Enter`, `Escape`, `Tab`, `Backspace`, `Delete`, `ArrowUp`/`Down`/`Left`/`Right`, `Home`, `End`, `PageUp`, `PageDown`, `Space`, `F1`–`F24`, any single character, joined to modifiers with `+` (`Shift+Tab`, `Meta+K`). `ControlOrMeta` is Command on Apple platforms and Control elsewhere. An unknown name is an error. A disabled field refuses.

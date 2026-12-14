@@ -1094,6 +1094,9 @@ impl caps::WireBindingOps for WireRecordingBackend {
 ///   for the registry-independent verbs the shared bridge serves:
 ///   `get_catalog` (the MCP catalog), `get_logs`, and custom commands
 ///   (the sidecar's `screenshot`).
+/// - **Async verb router**: the actions that wait until the app has
+///   settled (`route_settling`) answer later, through the bridge's
+///   held-open reply.
 ///
 /// The holder is `Rc<RefCell<Option<SceneSession>>>` so the closures
 /// track the CURRENT session across Rerender remounts; a `None` window
@@ -1120,12 +1123,22 @@ pub fn install_robot_env(session: &Rc<RefCell<Option<SceneSession>>>) {
             other => Some(other),
         }
     });
+    // The actions that wait until the app has settled answer later.
+    runtime_shared::robot::bridge::install_async_verb_router(|cmd, args, reply| {
+        runtime_vocabulary::robot::bridge::route_settling(
+            cmd,
+            args,
+            reply,
+            runtime_shared::robot::bridge::CommandReply::send,
+        )
+    });
 }
 
 /// Tear down what [`install_robot_env`] installed (session shutdown /
 /// tests that boot repeatedly on one thread).
 pub fn clear_robot_env() {
     runtime_shared::robot::bridge::clear_verb_router();
+    runtime_shared::robot::bridge::clear_async_verb_router();
     runtime_vocabulary::robot::clear_driver_env();
 }
 

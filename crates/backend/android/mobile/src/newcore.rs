@@ -733,7 +733,9 @@ mod native {
     /// Wire the Robot bridge to this backend's element registry: the
     /// driver env runs queries inside the mounted world and settles
     /// (flushes) after an action; the verb router hands each bridge verb
-    /// to the vocabulary's command table, `None` for the transport's own.
+    /// to the vocabulary's command table, `None` for the transport's own;
+    /// the async router takes the actions that wait until the app has
+    /// settled (`route_settling`), which answer later.
     /// Same as `backend_ios::newcore::install_robot_env`.
     #[cfg(feature = "robot")]
     fn install_robot_env() {
@@ -755,6 +757,15 @@ mod native {
                 Err(e) if e.starts_with("unknown command:") => None,
                 other => Some(other),
             }
+        });
+        // The actions that wait until the app has settled answer later.
+        runtime_shared::robot::bridge::install_async_verb_router(|cmd, args, reply| {
+            runtime_vocabulary::robot::bridge::route_settling(
+                cmd,
+                args,
+                reply,
+                runtime_shared::robot::bridge::CommandReply::send,
+            )
         });
     }
 

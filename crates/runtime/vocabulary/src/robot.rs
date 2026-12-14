@@ -95,6 +95,8 @@ use crate::caps::{
 
 mod key;
 pub use key::KeyMechanism;
+mod settle;
+pub use settle::{busy, Busy, Settle, DEFAULT_TIMEOUT_MS as SETTLE_DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS as SETTLE_MAX_TIMEOUT_MS, NOT_SETTLED};
 pub(crate) use key::KeyTarget;
 
 // The component `#[method]` registry + element link, and the signal
@@ -3456,6 +3458,9 @@ pub fn install_driver_env(
     enter: impl Fn(&mut dyn FnMut()) + 'static,
     settle: impl Fn() + 'static,
 ) {
+    // The robot waits for the app's requests before it acts (`settle`
+    // module): count them from boot, before the first screen loads.
+    test_net::track_in_flight();
     DRIVER_ENV.with(|slot| {
         *slot.borrow_mut() = Some(DriverEnv {
             enter: Rc::new(enter),
@@ -3614,6 +3619,13 @@ pub mod bridge {
         let robot = Robot::new();
         match cmd {
             "ping" => Ok("\"pong\"".into()),
+            // In process there is no later to answer at: one look, now.
+            // The transports wait ([`invoke_command_with_reply`]).
+            "wait_settled" => {
+                let what = settle::settle_of(args, "ids")?;
+                settle::check_now(&what)?;
+                Ok("{\"waited_ms\":0}".into())
+            }
             "find_element" => {
                 let query = parse_query(args)?;
                 match robot.find(query) {
@@ -4157,6 +4169,103 @@ pub mod bridge {
             }
             _ => Err(format!("unknown command: {cmd}")),
         }
+    }
+
+    /// The verbs that wait until the app has settled before they act
+    /// (`settle` module), unless called with `wait: false`. Each acts on an
+    /// element where it rests, or (`key`) on whatever has focus once the
+    /// app is quiet. `release_native` lifts a press already down, and the
+    /// scroll and query verbs read or move the app as it is now.
+    pub const SETTLING_VERBS: &[&str] = &[
+        "click",
+        "tap_native",
+        "press_native",
+        "context_click",
+        "hover_native",
+        "drag_native",
+        "drag",
+        "key",
+        "type_text",
+        "set_toggle",
+        "set_slider",
+        "focus",
+    ];
+
+    /// Whether a transport must answer `cmd` through
+    /// [`invoke_command_with_reply`]: `wait_settled`, and an action that
+    /// waits for the app to settle first.
+    pub fn answers_later(cmd: &str, args: &serde_json::Value) -> bool {
+        cmd == "wait_settled" || (SETTLING_VERBS.contains(&cmd) && args["wait"] != serde_json::Value::Bool(false))
+    }
+
+    /// Invoke one bridge verb and answer through `done`, now or after the
+    /// app has settled. A transport that can hold a request open (the TCP
+    /// bridge, the web relay client) dispatches through this:
+    ///
+    /// - `wait_settled {ids?, timeout_ms?}` answers `{"waited_ms": n}` once
+    ///   the named work (or, without `ids`, everything) has settled.
+    /// - An action in [`SETTLING_VERBS`] first waits for everything, or for
+    ///   `settle: [ids]` when given, and for its element to hold still;
+    ///   then it runs as [`invoke_command`] runs it. `wait: false` skips
+    ///   the wait (a test of the moment mid-load).
+    ///
+    /// A wait that runs out answers an error starting [`NOT_SETTLED`]
+    /// naming what is still pending, and the action has not run.
+    /// Everything else answers at once, as [`invoke_command`].
+    pub fn invoke_command_with_reply(
+        cmd: &str,
+        args: &serde_json::Value,
+        done: impl FnOnce(Result<String, String>) + 'static,
+    ) {
+        if !answers_later(cmd, args) {
+            return done(invoke_command(cmd, args));
+        }
+        let parsed = (|| {
+            let timeout = settle::timeout_of(args)?;
+            if cmd == "wait_settled" {
+                return Ok((settle::settle_of(args, "ids")?, None, timeout));
+            }
+            let target = match args["element_id"] {
+                serde_json::Value::Null => None,
+                _ => Some(resolve_element(args)?.id),
+            };
+            Ok::<_, String>((settle::settle_of(args, "settle")?, target, timeout))
+        })();
+        let (what, target, timeout) = match parsed {
+            Ok(p) => p,
+            Err(e) => return done(Err(e)),
+        };
+        let (cmd, args) = (cmd.to_string(), args.clone());
+        settle::wait(what, target, timeout, move |waited| match waited {
+            Err(e) => done(Err(e)),
+            Ok(ms) if cmd == "wait_settled" => done(Ok(format!("{{\"waited_ms\":{ms}}}"))),
+            Ok(_) => done(invoke_command(&cmd, &args)),
+        });
+    }
+
+    /// The router a TCP-bridge host installs so the settling verbs
+    /// ([`answers_later`]) answer once the app has settled: it takes the
+    /// request's reply and answers through `send` (`None`), or hands the
+    /// reply back (`Some`) for the host's sync router. Generic over the
+    /// reply because `runtime_shared::robot::bridge` is behind
+    /// runtime-shared's own `robot` feature, which only hosts turn on:
+    ///
+    /// ```ignore
+    /// runtime_shared::robot::bridge::install_async_verb_router(|cmd, args, reply| {
+    ///     runtime_vocabulary::robot::bridge::route_settling(cmd, args, reply, CommandReply::send)
+    /// });
+    /// ```
+    pub fn route_settling<R: 'static>(
+        cmd: &str,
+        args: &serde_json::Value,
+        reply: R,
+        send: impl FnOnce(R, Result<String, String>) + 'static,
+    ) -> Option<R> {
+        if !answers_later(cmd, args) {
+            return Some(reply);
+        }
+        invoke_command_with_reply(cmd, args, move |r| send(reply, r));
+        None
     }
 
     /// `points`: an array of `[x, y]` pairs.

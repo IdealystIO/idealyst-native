@@ -78,6 +78,17 @@ pub trait Animator<T: Animatable>: 'static {
     /// canonical implementations cap at
     /// [`MAX_FRAME_DT`].
     fn sample(&mut self, dt: Duration) -> Sample<T>;
+
+    /// Whether what this animator is running now never finishes (a
+    /// [`Repeat::Forever`](super::Repeat::Forever) loop, a sequence whose
+    /// current segment is one). An endless animation (a spinner, a
+    /// skeleton's pulse) doesn't keep the app from having settled
+    /// ([`settling_count`](super::settling_count)). Asked again each time,
+    /// so a sequence that reaches an endless loop after a finite tween
+    /// counts while the tween runs. Default: finishes.
+    fn endless(&self) -> bool {
+        false
+    }
 }
 
 /// Upper bound on a single integration slice. Animators that

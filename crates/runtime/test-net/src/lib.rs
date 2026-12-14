@@ -10,11 +10,17 @@
 //! which this crate (no threads, no clock: it runs on the web too) leaves
 //! to the robot.
 //!
+//! It also keeps the requests in flight ([`in_flight`]), for the robot's
+//! wait until the app has settled: `net` holds an [`InFlight`] from the
+//! moment a request goes to the platform until its answer (or until its
+//! future is dropped). Counting is off until a robot build calls
+//! [`track_in_flight`]; before that [`begin`] is one relaxed load.
+//!
 //! Process-wide: requests are sent from any thread.
 
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 
@@ -245,6 +251,59 @@ pub fn clear() {
     release(Which::All, None);
 }
 
+// ---------------------------------------------------------------------------
+// Requests in flight
+// ---------------------------------------------------------------------------
+
+/// Whether [`begin`] records requests. Set once by a robot build.
+static TRACKING: AtomicBool = AtomicBool::new(false);
+/// `(id, method, url)` of each request on the network now, oldest first.
+static FLIGHT: Mutex<Vec<(u64, String, String)>> = Mutex::new(Vec::new());
+/// Every request [`begin`] has recorded; it never goes down, so a caller
+/// can tell a new request started between two looks.
+static STARTED: AtomicU64 = AtomicU64::new(0);
+
+/// Start recording requests in flight. A robot build calls it at boot;
+/// requests sent before it are not counted.
+pub fn track_in_flight() {
+    TRACKING.store(true, Ordering::Release);
+}
+
+/// One request on the network, recorded until this drops.
+#[must_use = "the request counts as in flight only while this is held"]
+pub struct InFlight(Option<u64>);
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        if let Some(id) = self.0 {
+            lock(&FLIGHT).retain(|(i, _, _)| *i != id);
+        }
+    }
+}
+
+/// Record a request going to the network now (after any hold has let it
+/// go: a request a test parks is not in flight). Hold the result until the
+/// answer is in. Records nothing until [`track_in_flight`].
+#[inline]
+pub fn begin(method: &str, url: &str) -> InFlight {
+    if !TRACKING.load(Ordering::Relaxed) {
+        return InFlight(None);
+    }
+    let id = STARTED.fetch_add(1, Ordering::AcqRel) + 1;
+    lock(&FLIGHT).push((id, method.to_ascii_uppercase(), url.to_string()));
+    InFlight(Some(id))
+}
+
+/// The requests on the network now, oldest first, as `"METHOD url"`.
+pub fn in_flight() -> Vec<String> {
+    lock(&FLIGHT).iter().map(|(_, m, u)| format!("{m} {u}")).collect()
+}
+
+/// How many requests [`begin`] has recorded since the process started.
+pub fn started() -> u64 {
+    STARTED.load(Ordering::Acquire)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -323,5 +382,32 @@ mod tests {
         assert!(matches("search", "http://h/_srv/project_search?q=1"));
         assert!(!matches("/_srv/*search", "http://h/_srv/save"));
         assert!(matches("*", "anything"));
+    }
+
+    #[test]
+    fn requests_count_in_flight_once_tracking_is_on_until_their_guard_drops() {
+        let _s = lock(&SERIAL);
+        // Before a robot build turns tracking on, nothing is recorded.
+        if !TRACKING.load(Ordering::Relaxed) {
+            let before = started();
+            let untracked = begin("get", "http://h/early");
+            assert_eq!(started(), before);
+            assert!(!in_flight().iter().any(|r| r.ends_with("/early")));
+            drop(untracked);
+        }
+        track_in_flight();
+        let before = started();
+        let a = begin("get", "http://h/a");
+        let b = begin("POST", "http://h/b");
+        assert_eq!(started(), before + 2);
+        let now = in_flight();
+        assert!(now.contains(&"GET http://h/a".to_string()), "{now:?}");
+        assert!(now.contains(&"POST http://h/b".to_string()), "{now:?}");
+        drop(a);
+        let now = in_flight();
+        assert!(!now.contains(&"GET http://h/a".to_string()), "{now:?}");
+        assert!(now.contains(&"POST http://h/b".to_string()), "{now:?}");
+        drop(b);
+        assert!(!in_flight().iter().any(|r| r.ends_with("/a") || r.ends_with("/b")));
     }
 }

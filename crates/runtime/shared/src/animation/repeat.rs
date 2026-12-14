@@ -152,6 +152,10 @@ impl<T: Animatable> Animator<T> for LoopAnimator<T> {
             finished: false,
         }
     }
+
+    fn endless(&self) -> bool {
+        self.repeat == Repeat::Forever || self.active.as_ref().is_some_and(|a| a.endless())
+    }
 }
 
 #[cfg(test)]

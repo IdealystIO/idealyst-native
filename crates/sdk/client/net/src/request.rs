@@ -27,6 +27,8 @@ pub struct RequestBuilder {
     /// surfacing it until `.send().await` so users can use the
     /// fluent style without a `?` on every step.
     error: Option<Error>,
+    /// [`Self::background`]: left out of the robot's in-flight count.
+    background: bool,
 }
 
 impl RequestBuilder {
@@ -42,6 +44,7 @@ impl RequestBuilder {
             timeout,
             cancel: None,
             error: None,
+            background: false,
         }
     }
 
@@ -88,6 +91,18 @@ impl RequestBuilder {
     /// and the underlying transport drops the in-flight request.
     pub fn cancel_on(mut self, token: CancelToken) -> Self {
         self.cancel = Some(token);
+        self
+    }
+
+    /// Mark the request as background work: the robot's wait until the
+    /// app has settled (each action's wait, `wait_settled`) doesn't wait
+    /// for it. For a request that is meant to stay open (a long poll) or
+    /// that runs on its own clock (a heartbeat); every other request
+    /// counts while it is on the network. To let a test wait on one such
+    /// request by name, hold a `robot::busy(id).background()` guard
+    /// across it. Changes nothing outside a robot build.
+    pub fn background(mut self) -> Self {
+        self.background = true;
         self
     }
 
@@ -172,6 +187,10 @@ impl RequestBuilder {
                 }
             }
         }
+        // On the network from here until the answer is in, for the robot's
+        // wait until the app has settled. A held request was not counted
+        // while the test held it.
+        let _in_flight = (!self.background).then(|| test_net::begin(self.method.as_str(), &url));
         transport::send(
             &self.client.inner.transport,
             self.method,

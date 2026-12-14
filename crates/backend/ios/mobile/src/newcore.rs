@@ -722,6 +722,8 @@ mod ios_impl {
     /// - `install_verb_router` forwards a bridge verb to the vocabulary's
     ///   command table, passing `None` for commands it does not own so
     ///   the transport's own verbs still resolve.
+    /// - `install_async_verb_router` takes the actions that wait until the
+    ///   app has settled (`route_settling`), which answer later.
     #[cfg(feature = "robot")]
     fn install_robot_env() {
         runtime_vocabulary::robot::install_driver_env(
@@ -746,6 +748,15 @@ mod ios_impl {
                 Err(e) if e.starts_with("unknown command:") => None,
                 other => Some(other),
             }
+        });
+        // The actions that wait until the app has settled answer later.
+        runtime_shared::robot::bridge::install_async_verb_router(|cmd, args, reply| {
+            runtime_vocabulary::robot::bridge::route_settling(
+                cmd,
+                args,
+                reply,
+                runtime_shared::robot::bridge::CommandReply::send,
+            )
         });
     }
 

@@ -147,6 +147,12 @@ impl<T: Animatable> Animator<T> for SequenceAnimator<T> {
             finished: false,
         }
     }
+
+    /// The running segment's: a finite prefix before an endless loop
+    /// counts as settling until the loop starts.
+    fn endless(&self) -> bool {
+        self.active.as_ref().is_some_and(|a| a.endless())
+    }
 }
 
 #[cfg(test)]
