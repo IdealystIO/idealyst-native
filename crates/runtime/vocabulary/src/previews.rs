@@ -100,7 +100,8 @@ pub enum Control {
     Group(Vec<(String, Control)>),
     /// A callback. Only meaningful inside [`Control::Optional`], where it
     /// means "attach a handler or not"; the preview attaches a no-op.
-    /// Value: [`ControlValue::Handler`].
+    /// Value: [`ControlValue::Handler`], or [`ControlValue::HandlerId`] for
+    /// a handler a design model names.
     Handler,
     /// A region of content: an `Element` prop, or a builder the component
     /// calls each time it mounts the content (`lazy`, a layout's `Slot`).
@@ -139,6 +140,11 @@ pub enum ControlValue {
     Optional(Option<Box<ControlValue>>),
     Group(Vec<ControlValue>),
     Handler,
+    /// A handler a design model names by id ([`Control::Handler`]): built
+    /// as the handler [`with_handlers`]' resolver returns for the id, a
+    /// no-op outside one. What lets a live design's press run its model's
+    /// actions, including a handler inside a record (a header's `Action`).
+    HandlerId(String),
     /// One value per entry, each of the list's item control.
     List(Vec<ControlValue>),
     /// An anchor is set ([`Control::Anchor`]).
@@ -577,6 +583,10 @@ macro_rules! handler_controls {
             fn from_value(value: &ControlValue) -> Option<Self> {
                 match value {
                     ControlValue::Handler => Some(Rc::new(|$(_: $arg),*| {})),
+                    ControlValue::HandlerId(id) => Some(match resolve_handler(id) {
+                        Some(run) => Rc::new(move |$(_: $arg),*| run()),
+                        None => Rc::new(|$(_: $arg),*| {}),
+                    }),
                     _ => None,
                 }
             }
@@ -739,6 +749,38 @@ pub struct IconChoice {
     /// How the icon is written in a `ui!` call (`"icons_lucide::STAR"`).
     pub code: &'static str,
     pub icon: runtime_shared::IconData,
+}
+
+/// What a [`ControlValue::HandlerId`] builds: the handler for an id, `None`
+/// for an id the caller doesn't know (built as a no-op).
+pub type HandlerResolver = Rc<dyn Fn(&str) -> Option<Rc<dyn Fn()>>>;
+
+thread_local! {
+    static HANDLERS: std::cell::RefCell<Option<HandlerResolver>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Run `build` with `resolve` answering every [`ControlValue::HandlerId`] a
+/// handler prop is built from inside it, then put back the resolver that
+/// was installed before. A live design model wraps each component's build
+/// in it, so a press runs the handler its model names. A handler that
+/// takes arguments (`Fn(bool)`) calls the resolved one and drops them.
+pub fn with_handlers<R>(resolve: HandlerResolver, build: impl FnOnce() -> R) -> R {
+    struct Restore(Option<HandlerResolver>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let prior = self.0.take();
+            HANDLERS.with(|h| *h.borrow_mut() = prior);
+        }
+    }
+    let _restore = Restore(HANDLERS.with(|h| h.borrow_mut().replace(resolve)));
+    build()
+}
+
+/// The handler for `id` under the installed resolver; `None` outside
+/// [`with_handlers`] or for an id it doesn't know.
+fn resolve_handler(id: &str) -> Option<Rc<dyn Fn()>> {
+    let resolve = HANDLERS.with(|h| h.borrow().clone())?;
+    resolve(id)
 }
 
 thread_local! {

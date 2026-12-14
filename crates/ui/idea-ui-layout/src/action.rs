@@ -363,8 +363,9 @@ mod tests {
 }
 
 /// A design model and `idealyst docs` edit an action in a list (a header's
-/// actions, an action bar) as a record of its label, icon, emphasis and
-/// tone; its handler is the model's to bind (the preview's does nothing).
+/// actions, an action bar) as a record of its label, icon, emphasis, tone
+/// and handler (`on_press`: the model's handler in a live design, a no-op
+/// in a preview).
 /// The code is the builder chain. Compiled only in a previews build
 /// (`#[prop_control]`).
 #[runtime_core::prop_control]
@@ -378,6 +379,7 @@ impl runtime_core::previews::PropControl for Action {
             ("keep_on_phone".to_string(), Control::Bool),
             ("glyph".to_string(), Control::Bool),
             ("tone".to_string(), <Option<ToneRef> as PropControl>::control()),
+            ("on_press".to_string(), Control::Handler),
         ])
     }
     fn to_value(&self) -> runtime_core::previews::ControlValue {
@@ -389,17 +391,18 @@ impl runtime_core::previews::PropControl for Action {
             ControlValue::Bool(self.keep_on_phone),
             ControlValue::Bool(self.glyph),
             self.tone.to_value(),
+            ControlValue::Handler,
         ])
     }
     fn from_value(value: &runtime_core::previews::ControlValue) -> Option<Self> {
         use runtime_core::previews::{ControlValue, PropControl};
         let ControlValue::Group(parts) = value else { return None };
-        let [ControlValue::Text(label), icon, ControlValue::Bool(primary), ControlValue::Bool(keep), ControlValue::Bool(glyph), tone] =
+        let [ControlValue::Text(label), icon, ControlValue::Bool(primary), ControlValue::Bool(keep), ControlValue::Bool(glyph), tone, on_press] =
             parts.as_slice()
         else {
             return None;
         };
-        let mut action = Action::new(label.clone(), Rc::new(|| {}));
+        let mut action = Action::new(label.clone(), <Rc<dyn Fn()> as PropControl>::from_value(on_press)?);
         action.icon = <Option<IconData> as PropControl>::from_value(icon)?;
         action.primary = *primary;
         action.keep_on_phone = *keep;

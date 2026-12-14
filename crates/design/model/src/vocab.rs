@@ -39,6 +39,8 @@ pub enum ControlValue {
     Optional(Option<Box<ControlValue>>),
     Group(Vec<ControlValue>),
     Handler,
+    /// A handler the model names by id: a live render runs its actions.
+    HandlerId(String),
     List(Vec<ControlValue>),
     Anchor,
 }

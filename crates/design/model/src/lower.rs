@@ -13,10 +13,11 @@ use crate::vocab::{Control, ControlValue, Vocabulary};
 ///
 /// A plain value where the control is optional is that value present; a
 /// record is its control's group, parts in the control's order, a part the
-/// record leaves out at its control's [`zero`](Control::zero); a part
-/// holding a handler id is the record's callback and is not a part. A
-/// handler id lowers to [`ControlValue::Handler`] (the preview attaches a
-/// no-op). `read`, `bind` and `slot` have no literal and are an error.
+/// record leaves out at its control's [`zero`](Control::zero); a handler
+/// field a record's control has no part for is accepted and left out. A
+/// handler id lowers to [`ControlValue::HandlerId`]: a preview attaches a
+/// no-op, a live design the model's handler. `read`, `bind` and `slot` have
+/// no literal and are an error.
 pub fn to_control_value(value: &Value, control: &Control, vocab: &Vocabulary) -> Result<ControlValue, String> {
     match (control, value) {
         (Control::Optional { .. }, Value::None) => Ok(ControlValue::Optional(None)),
@@ -84,7 +85,7 @@ pub fn to_control_value(value: &Value, control: &Control, vocab: &Vocabulary) ->
             .map(|(i, v)| to_control_value(v, item, vocab).map_err(|e| format!("[{i}]: {e}")))
             .collect::<Result<_, _>>()
             .map(ControlValue::List),
-        (Control::Handler, Value::Handler(_)) => Ok(ControlValue::Handler),
+        (Control::Handler, Value::Handler(id)) => Ok(ControlValue::HandlerId(id.clone())),
         (_, Value::Read(_) | Value::Bind(_) | Value::Slot(_)) => {
             Err(format!("`{}` has no literal value; the caller wires it", value.kind()))
         }
@@ -129,6 +130,7 @@ pub fn from_control_value(value: &ControlValue) -> Value {
         ControlValue::Group(vs) => Value::Group(vs.iter().map(from_control_value).collect()),
         ControlValue::List(vs) => Value::List(vs.iter().map(from_control_value).collect()),
         ControlValue::Handler => Value::Handler(String::new()),
+        ControlValue::HandlerId(id) => Value::Handler(id.clone()),
         ControlValue::Anchor => Value::None,
     }
 }

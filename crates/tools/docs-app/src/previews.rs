@@ -367,7 +367,7 @@ fn value_label(value: &ControlValue) -> String {
         ControlValue::Optional(None) => "none".to_string(),
         ControlValue::Optional(Some(v)) => value_label(v),
         ControlValue::Group(_) => "…".to_string(),
-        ControlValue::Handler => "attached".to_string(),
+        ControlValue::Handler | ControlValue::HandlerId(_) => "attached".to_string(),
         ControlValue::List(items) if items.is_empty() => "empty".to_string(),
         ControlValue::List(items) => format!("{} entries", items.len()),
         ControlValue::Anchor => "open".to_string(),

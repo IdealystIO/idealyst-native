@@ -814,3 +814,55 @@ fn preview_setup_provides_the_context_the_component_injects() {
     });
     assert_eq!(take(), ["Hello demo-user", "Hi demo-user"]);
 }
+
+/// A handler a design model names (`ControlValue::HandlerId`) is built as
+/// the handler `with_handlers`' resolver returns for its id: inside an
+/// `Option`, for a handler that takes arguments (which it drops), and as a
+/// no-op for an id the resolver doesn't know or outside any resolver. The
+/// resolver installed before is back once the scope ends.
+#[test]
+fn a_named_handler_runs_what_the_resolver_returns_inside_its_scope() {
+    use runtime_core::previews::with_handlers;
+    let ran = Rc::new(RefCell::new(Vec::<String>::new()));
+    let resolver = |tag: &'static str| -> runtime_core::previews::HandlerResolver {
+        let ran = ran.clone();
+        Rc::new(move |id: &str| {
+            let ran = ran.clone();
+            let line = format!("{tag}:{id}");
+            (id != "unknown").then(|| Rc::new(move || ran.borrow_mut().push(line.clone())) as Rc<dyn Fn()>)
+        })
+    };
+    let named = |id: &str| ControlValue::HandlerId(id.to_string());
+
+    let outside = <Rc<dyn Fn()> as PropControl>::from_value(&named("save")).expect("builds");
+    outside();
+    assert!(ran.borrow().is_empty(), "no resolver: a no-op");
+
+    let (plain, with_arg, optional, unknown, inner) = with_handlers(resolver("outer"), || {
+        let plain = <Rc<dyn Fn()> as PropControl>::from_value(&named("save")).unwrap();
+        let with_arg = <Rc<dyn Fn(bool)> as PropControl>::from_value(&named("flip")).unwrap();
+        let optional =
+            <Option<Rc<dyn Fn()>> as PropControl>::from_value(&ControlValue::Optional(Some(Box::new(named("ask"))))).unwrap();
+        let unknown = <Rc<dyn Fn()> as PropControl>::from_value(&named("unknown")).unwrap();
+        let inner = with_handlers(resolver("inner"), || <Rc<dyn Fn()> as PropControl>::from_value(&named("deep")).unwrap());
+        // Back to the outer resolver once the inner scope ends.
+        let after = <Rc<dyn Fn()> as PropControl>::from_value(&named("after")).unwrap();
+        after();
+        (plain, with_arg, optional, unknown, inner)
+    });
+    plain();
+    with_arg(true);
+    optional.expect("an attached optional handler")();
+    unknown();
+    inner();
+    assert_eq!(*ran.borrow(), ["outer:after", "outer:save", "outer:flip", "outer:ask", "inner:deep"]);
+
+    let unnamed = <Rc<dyn Fn()> as PropControl>::from_value(&ControlValue::Handler).unwrap();
+    unnamed();
+    assert_eq!(ran.borrow().len(), 5, "a plain `Handler` stays a no-op");
+    assert_eq!(
+        serde_json::to_string(&named("save")).unwrap(),
+        r#"{"kind":"handler_id","of":"save"}"#,
+        "the design model's mirror reads the same shape"
+    );
+}

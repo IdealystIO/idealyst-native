@@ -26,6 +26,17 @@ releases.
   never finishes and is not a socket or a timer (a long-poll request, an app's own forever
   loop) is marked `.background()`. See `docs/robot.md`, "Waiting until the app has settled".
 
+- **Breaking: `ControlValue` gains `HandlerId`, and records carry their handler**
+  (`runtime-vocabulary` major, `idea-ui` and `idea-ui-layout` minor, `design-model` minor; Nicho's
+  call on 2026-12-14; #3193). A design model's handler lowers to `ControlValue::HandlerId(id)`,
+  which a handler prop builds as what `runtime_core::previews::with_handlers`' resolver returns
+  for the id (a no-op outside one), so a live design's press runs its model's actions.
+  `idea_ui_layout::Action` and `idea_ui::Crumb` gain an `on_press` handler part in their preview
+  control, so a handler inside a header's actions or a trail reaches them too. **Migration:** an
+  exhaustive `match` on `ControlValue` outside the framework needs a `HandlerId(_)` arm (treat it
+  as `Handler`); a `#[prop_control]` record that reads `Action`'s or `Crumb`'s group by position
+  gains the trailing part.
+
 - **Breaking: `ListStates` and `StateMessage` lines are `Reactive<String>`** (`idea-ui-layout`
   major; #3282). `StateMessageProps::title`, `ListStatesProps::no_match` and
   `ListStatesProps::failed_title` were `String` and are now `Reactive<String>`, so a line can
