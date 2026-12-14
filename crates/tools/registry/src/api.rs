@@ -159,6 +159,11 @@ impl Source {
     pub fn contains(&self, path: &str) -> bool {
         self.files.contains_key(path)
     }
+
+    /// Every file's contents, in no particular order.
+    pub fn contents(&self) -> impl Iterator<Item = &str> {
+        self.files.values().map(String::as_str)
+    }
 }
 
 // ---------------------------------------------------------------------------

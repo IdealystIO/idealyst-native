@@ -274,7 +274,11 @@ subject?
   on `cargo update` and stopped compiling, and it was yanked. Check
   `git diff <last> -- crates/runtime/macros-expand` for new emitted
   `glue::` / `__` names, and build a scratch consumer of the PREVIOUS
-  runtime-core line against the new macro crate before publishing.
+  runtime-core line against the new macro crate before publishing. The plan
+  now flags a new `::<workspace crate>::…` path in a `quote!` whose name the
+  workspace did not have at the last release (`emits …` under
+  `(API break)`; runtime-macros-expand 6.2.0 and #3334); interpolated
+  `#krate::X` paths still need the grep and the scratch consumer.
 - Which crates get published is separate from the requirement they carry: `apply_plan` moves the released
   crate's floor in `[workspace.dependencies]` for **every** bump, patch
   included, before anything is packaged — so a dependent in the same release

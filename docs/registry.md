@@ -337,6 +337,21 @@ is ignored (every module is read), and fn signature changes are not detected.
 For a false positive, `--skip-api-check <CRATE>` keeps the crate at its subject
 level; its findings still print, labelled `(API check waived)`.
 
+**Emitted names.** A macro crate breaks consumers through its output, not its
+own API: the consumer's lockfile picks the sibling its expansion names.
+runtime-macros-expand 6.2.0 went out as a minor whose `component_styles!`
+emitted `__mcp::ComponentStylesEntry`, which only mcp-catalog 3.0 defines, and
+a fresh resolve of the idealyst 15 line (mcp-catalog 2.17) stopped compiling
+(#3334). So the same pass reads every `quote!` / `quote_spanned!` body in the
+crate at both commits (`crates/tools/registry/src/emits.rs`), collects the
+leading-colon paths into workspace crates (`::runtime_core::…`), and for each
+path new at HEAD checks that its last segment is a word somewhere in the
+workspace, outside the macro crate, at the recorded release commit. One that
+is not is a finding under `(API break)` and makes the crate a major. Paths
+built from an interpolated prefix (`#krate::X`) or `crate::` are not followed.
+A path only a brand-new macro emits is flagged too though no existing call site
+reaches it; waive that with `--skip-api-check`.
+
 A crate whose recorded commit is not in the local clone (released from a
 machine that has not pushed) stops the plan: its history cannot be read.
 `--skip <CRATE>` leaves it out without reading it. It is never published

@@ -22,13 +22,14 @@
 
 mod api;
 mod deploy;
+mod emits;
 mod index;
 mod manifest;
 mod orphans;
 mod version;
 mod workspace;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -842,6 +843,9 @@ fn plan_from_state(
             bail!("--skip-api-check {name}: no such workspace member");
         }
     }
+    // Workspace crates by the name emitted code uses for them (`::runtime_core`).
+    let crate_idents: BTreeSet<String> =
+        ws.packages.keys().map(|n| n.replace('-', "_")).collect();
     let mut breaks = BTreeMap::new();
     for (name, rel) in plan.iter() {
         if rel.initial || rel.forced != Forced::No {
@@ -850,8 +854,14 @@ fn plan_from_state(
         let p = &ws.packages[name];
         let Some(lib) = &p.lib_path else { continue };
         let Some(prev) = state.crates.get(name) else { continue };
-        let found = api::check(&ws.root, &p.rel_dir, lib, &prev.commit)
+        let mut found = api::check(&ws.root, &p.rel_dir, lib, &prev.commit)
             .with_context(|| format!("API check for {name} (waive with --skip-api-check {name})"))?;
+        // A macro crate's output naming something only a newer sibling
+        // defines breaks every older line that resolves it (#3334).
+        found.extend(
+            emits::check(&ws.root, &p.rel_dir, &prev.commit, &crate_idents)
+                .with_context(|| format!("emitted-names check for {name} (waive with --skip-api-check {name})"))?,
+        );
         if !found.is_empty() {
             breaks.insert(name.clone(), found);
         }

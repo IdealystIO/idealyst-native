@@ -45,3 +45,5 @@ toml_edit = "0.22"
 # under-called.
 syn = { workspace = true }
 quote = { workspace = true }
+# `emits.rs` lexes each file to read the bodies of its `quote!` calls.
+proc-macro2 = { workspace = true }
