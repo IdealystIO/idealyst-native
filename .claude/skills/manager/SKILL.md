@@ -43,17 +43,17 @@ When Nicho believes something is running, check before agreeing.
   each session's latest note. A note is a report, not proof: read the
   commit before calling something done.
 - **Hearing from workers in ade:** while you have workers running, keep
-  `ade wait` running in the background (`run_in_background`). When it
+  `lumi wait` running in the background (`run_in_background`). When it
   exits, read what it printed (each notice says which session and why),
   act on it, then start it again. Filters: `--kinds turn,message,notice` (`platform` too, for a platform grant),
   `--from children`, and `--match source:lumitask` for LumiTask notices
   alone. Exit codes: 0 notices printed, 3 timed out (`--timeout`), 1 this
-  session ended. Run `ade wait --end` when you stop listening, so ade
+  session ended. Run `lumi wait --end` when you stop listening, so ade
   doesn't flag the session as not listening. It replaces polling and
   "check back later" loops for ade-hosted workers.
 - **LumiTask notifications on the Mac come through ade too:** each
   session's `lumitask-channel mcp` hands them to ade as notices, which
-  arrive at the next hook, through the channel, or by waking `ade wait`
+  arrive at the next hook, through the channel, or by waking `lumi wait`
   (kind `notice`). The `W watch` loop below is only for where ade doesn't
   run: cloud boxes, and devcontainer sessions without ade.
 - **LumiTask, `idealyst` workspace** (not `idealyst-2`):
@@ -119,7 +119,7 @@ manager:
   `idealyst-reactivity`, `release`), and what "done" means: tests that
   exercise the change (CLAUDE.md §1), docs updated in the same change
   (§2), a path-scoped commit, the item set done.
-- **Start every ade worker with auto-archive** (`ade start --auto-archive`,
+- **Start every ade worker with auto-archive** (`lumi start --auto-archive`,
   or `auto_archive: true` on `start_session`; Nicho's go, 2026-12-11). ade
   archives it at the end of a turn that leaves nothing pending: no open
   question, nothing queued, no running task. A worker that asks Nicho
