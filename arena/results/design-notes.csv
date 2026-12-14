@@ -1,0 +1,7 @@
+recorded_at_epoch,scenario_id,run_id,framework_commit,model,rubric_points,max_points,final_score,agent_total_tokens,mcp_payload_tokens,total_calls,duplicate_calls,mcp_calls,mcp_errors,mcp_tools_used,doc_bypass_reads,items_passed,items_failed,items_skipped,items_neutralized,lint_clean,lint_diagnostics,judge_visual_polish,judge_layout_sanity,judge_accessibility,judge_error_handling,judge_code_organization
+1797268055,design-notes,run-0,e48a2baf0,claude-opus-5-5,32,32,32.454,183651,13692,77,17,45,1,16,12,14,0,0,0,true,0,,,,,
+1797268663,design-notes,run-3,e48a2baf0,claude-opus-5-5,32,32,32.426,297366,1998,95,8,54,0,18,24,14,0,0,0,false,2,,,,,
+1797269131,design-notes,run-1,e48a2baf0,claude-opus-5-5,32,32,32.451,197245,20897,64,9,34,0,15,10,14,0,0,0,true,0,,,,,
+1797269999,design-notes,run-4,e48a2baf0,claude-opus-5-5,32,32,32.433,266869,2321,118,15,71,3,19,21,14,0,0,0,false,1,,,,,
+1797270419,design-notes,run-2,e48a2baf0,claude-opus-5-5,32,32,32.449,203464,14285,57,8,32,0,13,10,14,0,0,0,true,0,,,,,
+1797271248,design-notes,run-5,e48a2baf0,claude-opus-5-5,32,32,32.437,252654,4215,114,19,62,1,19,26,14,0,0,0,false,1,,,,,

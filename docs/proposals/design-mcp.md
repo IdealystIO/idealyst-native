@@ -943,6 +943,32 @@ and a `Dialog`, plus one project component.
    framework source less (1 read against 6) and cost less ($0.99
    against $1.29), with more turns.
 
+   `design-notes` (max 32 points; runs run-0, run-1, run-2 plain, run-3, run-4, run-5 design)
+
+   | | idealyst MCP only | + design-mcp |
+   |---|---|---|
+   | Rubric points, mean (each run) | 32 (32/32/32) | 32 (32/32/32) |
+   | `idealyst lint` findings | 0 (0/0/0) | 1 (2/1/1) |
+   | Off-theme items failed (hex, px) | 0 (0/0/0) | 0 (0/0/0) |
+   | Compile commands the agent ran | 4 (5/3/3) | 4 (2/6/4) |
+   | `design_generate` calls | 0 (0/0/0) | 2 (1/2/2) |
+   | Active time, min | 4.5 (4.6/4.6/4.3) | 8.6 (6.2/9.9/9.8) |
+   | Turns | 67 (78/65/58) | 110 (96/119/115) |
+   | Agent tokens, k | 195 (184/197/203) | 272 (297/267/253) |
+   | idealyst MCP payload, k | 16.3 (13.7/20.9/14.3) | 2.8 (2.0/2.3/4.2) |
+   | Cost, $ | 1.83 (1.90/1.94/1.65) | 2.79 (2.57/2.85/2.96) |
+   | MCP calls | 37 (45/34/32) | 62 (54/71/62) |
+   | MCP errors | 0 (1/0/0) | 1 (0/3/1) |
+   | Framework-source reads | 11 (12/10/10) | 24 (24/21/26) |
+
+   design-notes: both arms scored full marks on every run. With
+   design-mcp the agent took about twice as long, spent 50% more, and
+   read the framework source twice as often (24 reads against 11). Every
+   design run drew a `prefer-component` lint warning on its slot
+   function (`fn note_list(state: &State) -> Element`): the slot shape
+   design-mcp asks for trips the lint, so either the slot stub or the
+   lint should change.
+
 **Phase 2: apps and data.** App files with `AppFrame`, swap and stack
 navigators and routes; `SplitView` and `Flow` screens; the primitives
 tier with sheet references; `resource` bindings through `ListStates`;
