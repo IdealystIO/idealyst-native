@@ -47,6 +47,7 @@ fn french() -> LayoutLabels {
     fr.more_actions = "Plus d'actions".to_string();
     fr.nothing_here_yet = "Rien pour l'instant".to_string();
     fr.no_rows_match = "Aucune ligne ne correspond.".to_string();
+    fr.retry = "Réessayer".to_string();
     fr.flow.steps = "Étapes".to_string();
     fr
 }
@@ -85,7 +86,17 @@ fn regression_dialog_close_and_toolbar_search_draw_the_installed_labels() {
         ui! { ListStates(phase = ListPhase::Ready, is_empty = true, blank = Blank::default(), rows = || ui! { view {} }) }
     });
     assert!(Robot::new().find(Query::label("Rien pour l'instant")).is_some(), "the blank state's default title");
-    assert_eq!(in_world(|| ListStatesProps::default().no_match), "Aucune ligne ne correspond.");
+    assert_eq!(in_world(|| ListStatesProps::default().no_match.get()), "Aucune ligne ne correspond.");
+    let (_h, _r) = mount(|| {
+        ui! {
+            ListStates(
+                phase = ListPhase::Failed(String::new()),
+                on_retry = Some(Rc::new(|| {}) as Rc<dyn Fn()>),
+                rows = || ui! { view {} },
+            )
+        }
+    });
+    assert!(Robot::new().find(Query::label("Réessayer")).is_some(), "the retry button's default words");
     assert_eq!(FlowLabels::default().steps, "Étapes");
 }
 

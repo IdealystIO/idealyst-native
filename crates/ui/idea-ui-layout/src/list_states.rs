@@ -1,5 +1,6 @@
 //! [`ListStates`] — the four things a list shows when it has no rows to
-//! show (rules `blank-state`, `empty-state`, `loading-state`).
+//! show (rules `blank-state`, `empty-state`, `loading-state`,
+//! `failed-state`).
 
 use std::rc::Rc;
 
@@ -26,23 +27,44 @@ pub enum ListPhase {
     Ready,
 }
 
+impl ListPhase {
+    /// The phase of a load from its two facts, in a load's precedence: in
+    /// flight is `Loading` (a refetch after the screen's filter changed
+    /// too), else an error is `Failed` with its text, else `Ready`. Fits a
+    /// `resource` as it is:
+    ///
+    /// ```ignore
+    /// let members = resource(team, |team| api::list_members(team));
+    /// ListStates(phase = rx!(ListPhase::of(members.loading(), members.error())), …)
+    /// ```
+    pub fn of<E: std::fmt::Display>(loading: bool, error: Option<E>) -> Self {
+        match (loading, error) {
+            (true, _) => Self::Loading,
+            (false, Some(e)) => Self::Failed(e.to_string()),
+            (false, None) => Self::Ready,
+        }
+    }
+}
+
 /// What a list says when no records exist at all: a glyph over a
 /// message, with the one action that adds the first.
 ///
 /// ```ignore
 /// Blank::new("No materials yet").body("Add what your bids are priced with.").action(Action::new("Add a material", on_add))
+/// Blank::new(rx!(format!("No one in {} yet.", team.get())))
 /// ```
 #[derive(Clone)]
 pub struct Blank {
-    title: String,
+    title: Reactive<String>,
     body: Option<String>,
     icon: Option<IconData>,
     action: Option<Action>,
 }
 
 impl Blank {
-    /// The message: what is not here yet.
-    pub fn new(title: impl Into<String>) -> Self {
+    /// The message: what is not here yet. A signal or `rx!` keeps it
+    /// live, so it can name what the screen is showing.
+    pub fn new(title: impl Into<Reactive<String>>) -> Self {
         Self { title: title.into(), body: None, icon: None, action: None }
     }
 
@@ -107,17 +129,27 @@ pub struct ListStatesProps {
     /// The blank state's words, glyph and action.
     #[prop(static)]
     pub blank: Blank,
-    /// The empty state's line.
+    /// The empty (no results) state's line. A signal or `rx!` keeps it
+    /// live: `rx!(format!("No members match “{}”.", search.get()))`.
+    pub no_match: Reactive<String>,
+    /// The empty state's one action, which undoes the narrowing
+    /// ("Clear search", "Clear filters"). Never one that creates a
+    /// record: that belongs to the blank state. `None` leaves the
+    /// toolbar above as the way back.
     #[prop(static)]
-    pub no_match: String,
+    pub no_match_action: Option<Action>,
     /// The failed state's title, in the screen's words ("Couldn't load
     /// the materials"). The reason from [`ListPhase::Failed`] goes under
-    /// it.
-    #[prop(static)]
-    pub failed_title: String,
-    /// The failed state's Retry.
+    /// it; an empty reason draws the title alone. A signal or `rx!`
+    /// keeps it live, so it can name what failed.
+    pub failed_title: Reactive<String>,
+    /// The failed state's retry: the button shows only when this is set.
     #[prop(static)]
     pub on_retry: Option<Rc<dyn Fn()>>,
+    /// The retry button's words. Default: the installed labels' `retry`
+    /// ("Retry" in English).
+    #[prop(static)]
+    pub retry_label: String,
     /// Builds the loading state: placeholder rows in the table's own
     /// shape (the same columns, row height and phone form as the rows
     /// that will replace them). `None` draws a spinner.
@@ -137,9 +169,11 @@ impl Default for ListStatesProps {
             is_empty: Reactive::Static(true),
             narrowed: Reactive::Static(false),
             blank: Blank::default(),
-            no_match: crate::layout_labels().no_rows_match.clone(),
-            failed_title: crate::layout_labels().failed_to_load.clone(),
+            no_match: Reactive::Static(crate::layout_labels().no_rows_match.clone()),
+            no_match_action: None,
+            failed_title: Reactive::Static(crate::layout_labels().failed_to_load.clone()),
             on_retry: None,
+            retry_label: crate::layout_labels().retry.clone(),
             loading: OptionalSlot::default(),
             rows: Slot::default(),
         }
@@ -147,15 +181,22 @@ impl Default for ListStatesProps {
 }
 
 /// The room a list's rows stand in, holding the rows or the one state
-/// that explains their absence. The same four states on every list, at
+/// that explains their absence: the loading state, the error state with
+/// a retry button, the empty state of a list with no records yet, and
+/// the no-results state of a search or filter that matched nothing. Use
+/// it around any list, `Table`, `flat_list` or `for` loop of rows that
+/// loads or can be searched, instead of hand-built spinners and
+/// "nothing here" messages. The same four states on every list, at
 /// every width; a screen supplies the words and never draws a state.
 ///
-/// - **Loading**: the `loading` placeholder.
-/// - **Failed**: the title, the reason, and Retry.
-/// - **Blank**: no records exist. The glyph, the message, and the one
-///   action that adds the first.
-/// - **Empty**: the filters removed every record. The search-✕ glyph
-///   and the line, and no action: the toolbar above is the way back.
+/// - **Loading**: the `loading` placeholder, a spinner by default.
+/// - **Failed** (error): the title, the reason, and the retry button
+///   (`on_retry`, worded by `retry_label`).
+/// - **Blank** (empty, first run): no records exist. The glyph, the
+///   message, and the one action that adds the first.
+/// - **Empty** (no results, no matches): the search or filters removed
+///   every record. The search-✕ glyph, the line, and at most an action
+///   that clears the narrowing (`no_match_action`, "Clear search").
 ///
 /// The toolbar is not this component's and stays in every state: a
 /// screen never hides its search or filters because the list is blank.
@@ -166,8 +207,11 @@ impl Default for ListStatesProps {
 ///     is_empty = rx!(rows.get().is_empty()),
 ///     narrowed = rx!(!search.get().is_empty()),
 ///     blank = Blank::new("No materials yet").action(Action::new("Add a material", on_add)),
+///     no_match = rx!(format!("No materials match “{}”.", search.get())),
+///     no_match_action = Some(Action::new("Clear search", clear_search)),
 ///     failed_title = "Couldn't load the materials".to_string(),
 ///     on_retry = Some(reload),
+///     retry_label = "Try again".to_string(),
 ///     rows = move || ui! { Table(…) },
 /// )
 /// ```
@@ -181,8 +225,10 @@ pub fn ListStates(props: &ListStatesProps) -> Element {
     let state = memo(move || shown(&phase.get(), is_empty.get(), narrowed.get()));
     let blank = props.blank.clone();
     let no_match = props.no_match.clone();
+    let no_match_action = props.no_match_action.clone();
     let failed_title = props.failed_title.clone();
     let on_retry = props.on_retry.clone();
+    let retry_label = props.retry_label.clone();
     let loading = props.loading.clone();
     let rows = props.rows.clone();
     ui! {
@@ -199,13 +245,14 @@ pub fn ListStates(props: &ListStatesProps) -> Element {
             Shown::Failed(reason) => {
                 {
                     let retry = on_retry.clone().map(|run| ui! {
-                        Button(label = "Retry", variant = variant::Outlined, on_click = run, test_id = Some("list-retry"))
+                        Button(label = retry_label.clone(), variant = variant::Outlined, on_click = run, test_id = Some("list-retry"))
                     });
+                    let body = (!reason.is_empty()).then(|| reason.clone());
                     ui! {
                         StateMessage(
                             icon = Some(TRIANGLE_ALERT),
                             title = failed_title.clone(),
-                            body = Some(reason.clone()),
+                            body = body,
                             action = retry,
                             test_id = "list-failed",
                         )
@@ -214,23 +261,7 @@ pub fn ListStates(props: &ListStatesProps) -> Element {
             }
             Shown::Blank => {
                 {
-                    let action = blank.action.clone().map(|a| {
-                        let verb = a.clone();
-                        let trigger: Rc<dyn Fn(VerbPress) -> Element> = Rc::new(move |p: VerbPress| {
-                            let a = verb.clone();
-                            ui! {
-                                Button(
-                                    label = a.label.clone(),
-                                    on_click = p.on_click.clone(),
-                                    activation = p.activation,
-                                    bind_to = p.bind_to,
-                                    leading_icon = a.icon,
-                                    test_id = a.test_id,
-                                )
-                            }
-                        });
-                        ui! { VerbTrigger(action = a, trigger = trigger) }
-                    });
+                    let action = blank.action.clone().map(verb_button);
                     ui! {
                         StateMessage(
                             icon = Some(blank.icon.unwrap_or(INBOX)),
@@ -243,10 +274,35 @@ pub fn ListStates(props: &ListStatesProps) -> Element {
                 }
             }
             Shown::NoMatch => {
-                StateMessage(icon = Some(SEARCH_X), title = no_match.clone(), test_id = "list-no-match")
+                StateMessage(
+                    icon = Some(SEARCH_X),
+                    title = no_match.clone(),
+                    action = no_match_action.clone().map(verb_button),
+                    test_id = "list-no-match",
+                )
             }
         }
     }
+}
+
+/// A state's one action as a filled button, through the action's own
+/// trigger so a confirm or a menu on it behaves as it does in a header.
+fn verb_button(action: Action) -> Element {
+    let verb = action.clone();
+    let trigger: Rc<dyn Fn(VerbPress) -> Element> = Rc::new(move |p: VerbPress| {
+        let a = verb.clone();
+        ui! {
+            Button(
+                label = a.label.clone(),
+                on_click = p.on_click.clone(),
+                activation = p.activation,
+                bind_to = p.bind_to,
+                leading_icon = a.icon,
+                test_id = a.test_id,
+            )
+        }
+    });
+    ui! { VerbTrigger(action = action, trigger = trigger) }
 }
 
 /// The spinner's least room, so the list's seat does not collapse while
@@ -268,6 +324,13 @@ stylesheet! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_load_in_flight_is_loading_even_over_an_old_error() {
+        assert_eq!(ListPhase::of(true, Some("offline")), ListPhase::Loading);
+        assert_eq!(ListPhase::of(false, Some("offline")), ListPhase::Failed("offline".into()));
+        assert_eq!(ListPhase::of(false, None::<String>), ListPhase::Ready);
+    }
 
     #[test]
     fn no_rows_and_no_narrowing_is_blank() {

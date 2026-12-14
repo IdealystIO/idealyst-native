@@ -1,7 +1,7 @@
 +++
 title = "Screen Layouts: idea-ui-layout"
 order = 47
-tags = ["layout", "responsive", "screens", "idea-ui", "header", "toolbar", "sidebar", "sheet", "dialog"]
+tags = ["layout", "responsive", "screens", "idea-ui", "header", "toolbar", "sidebar", "sheet", "dialog", "list states", "empty state", "loading state", "error state", "no results", "retry"]
 +++
 
 # Screen Layouts: idea-ui-layout
@@ -208,7 +208,7 @@ toolbar leave, and the table inside owns the one scroller, so the toolbar
 and the column labels hold still.
 
 ```rust
-use idea_ui_layout::{Blank, BottomInset, ListPhase, ListStates, Page, PageVariant, Toolbar, ToolbarButton, ToolbarSearch};
+use idea_ui_layout::{Action, Blank, BottomInset, ListPhase, ListStates, Page, PageVariant, Toolbar, ToolbarButton, ToolbarSearch};
 
 ui! {
     Page(
@@ -234,9 +234,11 @@ ui! {
                 is_empty = rx!(rows.get().is_empty()),
                 narrowed = rx!(!search.get().is_empty() || !filters.get().is_empty()),
                 blank = Blank::new("No headings yet").action(add_heading.clone()),
-                no_match = "No headings match.".to_string(),
+                no_match = rx!(format!("No headings match “{}”.", search.get())),
+                no_match_action = Some(Action::new("Clear search", clear_search.clone())),
                 failed_title = "Couldn't load the headings".to_string(),
                 on_retry = Some(reload.clone()),
+                retry_label = "Try again".to_string(),
                 rows = move || ui! {
                     scroll_view(style = Rows()) {
                         // your table, or rows
@@ -250,9 +252,18 @@ ui! {
 ```
 
 - **`ListStates`** draws the four things a list shows when it has no rows:
-  loading, failed (with Retry), blank (no records exist; offers the action
-  that adds the first) and empty (the filters removed everything; no
-  action, since the toolbar is the way back). You supply the words.
+  the loading state, the error state (failed, with a retry button), the
+  empty state of a list with no records (blank; offers the action that
+  adds the first) and the no-results state (the search or filters removed
+  everything; at most a "Clear search" action, since the toolbar is the
+  way back). Use it for any list that loads or can be searched, `Table`,
+  `List`, `flat_list` or a `for` of rows alike, rather than drawing
+  spinners and "nothing here" lines by hand. You supply the words, and
+  every line takes a signal or `rx!`, so it can name the team or quote
+  the search: `Blank::new(rx!(format!("No one in {} yet.", team.get())))`.
+- **`phase`** is a `ListPhase` (`Loading`, `Failed(reason)`, `Ready`). From
+  a `resource`: `phase = rx!(ListPhase::of(members.loading(), members.error()))`
+  (an empty reason draws the failed title alone).
 - **`narrowed`** is what tells blank from empty. Pass whether any search or
   filter is on.
 - **`rows`** is a builder. It runs when the list goes from having no rows

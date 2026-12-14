@@ -534,7 +534,11 @@ screen.
 ## What a list shows when it has no rows
 
 `ListStates` draws all four. A screen supplies the words and never
-draws a state. The toolbar stays in every one: a screen never hides its
+draws a state: not a spinner of its own while the list loads, not a
+"nothing here" line, not an error message with a retry button. Every
+word is the screen's (`blank`, `no_match`, `failed_title`,
+`retry_label`), and a signal or `rx!` keeps it live, so a line can
+name the team or quote the search. The toolbar stays in every one: a screen never hides its
 search or filters because the list has nothing in it.
 
 ### blank-state
@@ -547,8 +551,10 @@ message as a filled button.
 ### empty-state
 **Empty: the filters removed every record.**
 
-The same shape with the search-✕ glyph and no action. The toolbar above
-is the way back.
+The same shape with the search-✕ glyph. The toolbar above is the way
+back; the one action it may carry (`no_match_action`) is the same way
+back held where the reader is looking: "Clear search", "Clear filters".
+Never an action that creates a record: that is the blank state's.
 
 ### loading-state
 **Loading: placeholder rows in the table's own shape.**
@@ -558,6 +564,10 @@ replace them, supplied by the screen through `loading`.
 
 ### failed-state
 **Failed: the screen's title for the failure, the reason, and Retry.**
+
+The title says what failed in the screen's words ("Couldn't load the
+Ops team."); an empty reason leaves the title alone. Retry is outlined,
+and `retry_label` words it ("Try again").
 
 ## Overlays
 

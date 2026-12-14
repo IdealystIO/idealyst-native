@@ -526,6 +526,73 @@ fn a_list_shows_its_rows_or_the_one_state_that_explains_their_absence() {
     assert!(!loading.contains("\"ROWS\"") && !loading.contains("\"No materials yet\""), "{loading}");
 }
 
+/// In the #2785 challenge runs every agent read `ListStates` and then
+/// hand-built the states, because the screen's words didn't fit: the
+/// retry button always said "Retry", the no-results state took no
+/// "Clear search", and the lines were fixed at build time, so they
+/// couldn't name the team or quote the search. Each now takes the
+/// screen's words, live.
+#[test]
+fn regression_list_states_take_the_screens_own_live_words() {
+    host_mock::pump::install_scheduler();
+    let h = Harness::new();
+    let cleared = Rc::new(Cell::new(0));
+    let clears = cleared.clone();
+    let (tree, phase, rows, search, team) = h.world.enter(|| {
+        install_idea_theme(light_theme());
+        let phase: Signal<ListPhase> = signal(ListPhase::Ready);
+        let rows: Signal<Vec<u32>> = signal(Vec::new());
+        let search: Signal<String> = signal("zed".to_string());
+        let team: Signal<String> = signal("Research".to_string());
+        let clear: Rc<dyn Fn()> = Rc::new(move || clears.set(clears.get() + 1));
+        let tree = ui! {
+            ListStates(
+                phase = phase,
+                is_empty = runtime_core::rx!(rows.get().is_empty()),
+                narrowed = runtime_core::rx!(!search.get().is_empty()),
+                blank = Blank::new(runtime_core::rx!(format!("No one in {} yet.", team.get()))),
+                no_match = runtime_core::rx!(format!("No members match “{}”.", search.get())),
+                no_match_action = Some(Action::new("Clear search", clear).test_id("clear-search")),
+                failed_title = runtime_core::rx!(format!("Couldn't load the {} team.", team.get())),
+                on_retry = Some(noop()),
+                retry_label = "Try again".to_string(),
+                rows = || ui! { Typography(content = "ROWS".to_string()) },
+            )
+        };
+        (tree, phase, rows, search, team)
+    });
+    let _realized = h.mount(tree);
+    h.flush();
+    let log = h.take_log().join("\n");
+    assert!(log.contains("\"No members match “zed”.\""), "{log}");
+    assert!(log.contains("\"Clear search\""), "the no-results state carries its action:\n{log}");
+    (h.press_handler(0))();
+    assert_eq!(cleared.get(), 1, "the action runs the screen's handler");
+
+    // The line follows the search without leaving the state.
+    h.world.enter(|| search.set("ze".to_string()));
+    h.flush();
+    let log = h.take_log().join("\n");
+    assert!(log.contains("\"No members match “ze”.\""), "{log}");
+
+    // The blank state names the team, and follows it.
+    h.world.enter(|| search.set(String::new()));
+    h.flush();
+    assert!(h.take_log().join("\n").contains("\"No one in Research yet.\""));
+    h.world.enter(|| team.set("Ops".to_string()));
+    h.flush();
+    assert!(h.take_log().join("\n").contains("\"No one in Ops yet.\""));
+
+    // Failed with no reason: the title alone and the screen's retry words.
+    h.world.enter(|| phase.set(ListPhase::Failed(String::new())));
+    h.flush();
+    let log = h.take_log().join("\n");
+    assert!(log.contains("\"Couldn't load the Ops team.\"") && log.contains("\"Try again\""), "{log}");
+    assert!(!log.contains("\"Retry\""), "{log}");
+
+    let _ = rows;
+}
+
 /// One row changing must not rebuild the list: the rows are built when
 /// the list goes from having none to having some, not on each write to
 /// what `is_empty` reads.

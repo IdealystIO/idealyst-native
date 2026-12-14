@@ -1981,6 +1981,19 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`ListStates` takes the screen's own words, live** (`idea-ui-layout` minor; #3282). In the
+  #2785 challenge runs every agent read `ListStates` and then drew the loading, empty, error and
+  no-results states by hand, because the screen's words didn't fit. New props: `retry_label`
+  (the failed state's button, default the new `LayoutLabels::retry`; it was a literal "Retry")
+  and `no_match_action` (one `Action` in the no-results state that clears the narrowing, "Clear
+  search"). `no_match` and `failed_title` are `Reactive<String>`, and `Blank::new` takes
+  `impl Into<Reactive<String>>`, so a line can follow a signal ("No members match “zed”.");
+  `StateMessage`'s `title` is `Reactive<String>` too. Call sites in `ui!` are unchanged; code
+  that read those fields as `String` calls `.get()`. A `ListPhase::Failed` with an empty reason
+  draws the title alone, and `ListPhase::of(loading, error)` maps a `resource` onto a phase
+  (`rx!(ListPhase::of(r.loading(), r.error()))`). Rule `empty-state` now allows that one
+  clearing action.
+
 - **Plugin points: bundles the app has never seen implement components it declares**
   (`runtime-macros`, `runtime-core`, `runtime-vocabulary`, `build-remote` minor; `remote-host`
   and `remote-bundle` major, see Behaviour changes; #3191, phase 2 of `docs/proposals/plugins.md`). `#[plugin_point]` on a

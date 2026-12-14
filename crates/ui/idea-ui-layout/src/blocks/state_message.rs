@@ -3,7 +3,7 @@
 use idea_ui::{tokens, typography_kind, Icon, Typography};
 use runtime_core::{
     component, stylesheet, ui, AlignItems, Element, FlexDirection, IconData, IdealystSchema, JustifyContent, Length,
-    TextAlign,
+    Reactive, TextAlign,
 };
 
 /// The glyph's size, in px.
@@ -21,9 +21,9 @@ pub struct StateMessageProps {
     /// The glyph over the message.
     #[prop(static)]
     pub icon: Option<IconData>,
-    /// The message: what is not here.
-    #[prop(static)]
-    pub title: String,
+    /// The message: what is not here. A signal or `rx!` keeps it live
+    /// ("No members match “{search}”.").
+    pub title: Reactive<String>,
     /// A second, quieter line.
     #[prop(static)]
     pub body: Option<String>,
@@ -36,7 +36,7 @@ pub struct StateMessageProps {
 
 impl Default for StateMessageProps {
     fn default() -> Self {
-        Self { icon: None, title: String::new(), body: None, action: None, test_id: "state-message" }
+        Self { icon: None, title: Reactive::Static(String::new()), body: None, action: None, test_id: "state-message" }
     }
 }
 
