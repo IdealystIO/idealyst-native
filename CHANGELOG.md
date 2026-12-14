@@ -1972,6 +1972,19 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Per-origin request headers: images and webviews from an API behind sign-in** (new
+  `origin-headers` crate; `net`, `webview`, `backend-apple-core`, `backend-android-mobile`,
+  `backend-linux`, `backend-windows`, `runtime-vocabulary` minor; #3048). An `image()` with an
+  http(s) source and a `webview` URL were fetched with no way to add `Authorization`, so on a
+  native host every picture from an API behind sign-in was a 401.
+  `origin_headers::set("https://api.example.com", "Authorization", "Bearer …")` (re-exported at
+  the author root; `remove`, `clear` for sign-out) now sends the header with every load the
+  framework makes for that exact origin: the image fetch on iOS, macOS, Android, Linux, Windows
+  and every GPU host; a webview's top-level URL load on iOS, macOS and Windows; every `net`
+  request (its own header of the same name wins). Web is unchanged: an `<img>` or `<iframe>`
+  can't carry headers, and the same-origin cookie covers it. Not yet for the Linux WebKitGTK
+  webview. See `docs/image-src.md`.
+
 - **`DeepLink::fragment`: the app reads a link's `#fragment`** (`deep-link` minor; #3046).
   `DeepLink::parse` dropped everything after `#`, so `current_url()` could not give a web app a
   code a link carried there (`https://example.com/pair#K7QM2XPA`, kept in the fragment so it never

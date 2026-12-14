@@ -1068,6 +1068,11 @@ pub use primitives::image::{image, image_asset};
 /// The base a root-relative `image()` src (`/uploads/x.png`) resolves
 /// against; `server::configure` sets it. See `docs/image-src.md`.
 pub use runtime_shared::image_src::set_base_url as set_image_base_url;
+/// Headers sent with every load the framework makes for one origin: an
+/// `image()` http(s) source on native hosts, a webview URL, a `net`
+/// request (`origin_headers::set("https://api.example.com",
+/// "Authorization", "Bearer …")`). See `docs/image-src.md`.
+pub use origin_headers;
 pub use primitives::link::{external_link, link};
 // The navigation data surface at the root (`use runtime_core::{Route,
 // Screen}` in app crates): `Route` is the runtime-shared type; `Screen`
@@ -1779,6 +1784,56 @@ impl GlueView {
     /// hardware keyboard). See `runtime_shared::focus`.
     pub fn on_focus(mut self, handler: impl Fn(bool) + 'static) -> Self {
         self.b = self.b.on_focus(handler);
+        self
+    }
+
+    /// Make this view a keyboard focus target: a tab stop, and a pointer
+    /// press on it takes focus. Without it the view can't be focused, so
+    /// `on_key_down`, `on_key_up`, `on_text` and `on_focus_change` never
+    /// fire. Reactive: turning it off while the view has focus blurs it.
+    /// Move focus from code with [`ViewHandle::focus`](runtime_shared::ViewHandle::focus)
+    /// (`bind = r`, then `r.with(|h| h.focus())`).
+    pub fn focusable(mut self, focusable: impl IntoValue<bool>) -> Self {
+        self.b = self.b.focusable(focusable);
+        self
+    }
+
+    /// Every key press (and auto-repeat) while this `focusable` view holds
+    /// focus, with the same [`KeyEvent`] a text field's `on_key_down` gets
+    /// (selection offsets are `0`). It runs before the app's `on_key`
+    /// listeners, which still hear the key. Return
+    /// [`KeyOutcome::PreventDefault`] to stop the platform's default: Tab
+    /// moving focus, Space and the arrows scrolling the page on web, Escape
+    /// closing an overlay, and the key becoming `on_text`.
+    pub fn on_key_down(mut self, handler: impl Fn(&KeyEvent) -> KeyOutcome + 'static) -> Self {
+        self.b = self.b.on_key_down(handler);
+        self
+    }
+
+    /// Every key release while this `focusable` view holds focus.
+    pub fn on_key_up(mut self, handler: impl Fn(&KeyEvent) -> KeyOutcome + 'static) -> Self {
+        self.b = self.b.on_key_up(handler);
+        self
+    }
+
+    /// Text put into this `focusable` view while it holds focus: a typed
+    /// character whose `on_key_down` didn't prevent it, an input method's
+    /// commit, dictation or a paste ([`TextEvent`](runtime_shared::TextEvent)).
+    /// Setting it makes the view a text client, so a phone raises its soft
+    /// keyboard when the view takes focus, and `text_entry_focused()` is
+    /// `true` while it has it. The view keeps no text: each event is only
+    /// the new text.
+    pub fn on_text(mut self, handler: impl Fn(&runtime_shared::TextEvent) + 'static) -> Self {
+        self.b = self.b.on_text(handler);
+        self
+    }
+
+    /// This `focusable` view's own focus, whatever moved it (a press, Tab,
+    /// [`ViewHandle::focus`](runtime_shared::ViewHandle::focus)): `true`
+    /// when it takes focus, `false` when it loses it. `on_focus` is
+    /// different: it is focus-within and counts keyboard focus only.
+    pub fn on_focus_change(mut self, handler: impl Fn(bool) + 'static) -> Self {
+        self.b = self.b.on_focus_change(handler);
         self
     }
 

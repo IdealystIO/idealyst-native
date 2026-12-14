@@ -116,6 +116,20 @@ right choice for small images, and `asset!` for large ones.
 
 ## Not a `src`
 
-Images a server serves behind authentication: `image()` sends no headers on
-any platform (a browser `<img>` can't either). Serve such images through
-signed URLs, or fetch the bytes yourself and pass a `data:` URI.
+Per-image headers: `image()` takes none. For an API behind sign-in, set the
+headers once for its origin and every native load sends them:
+
+```rust
+origin_headers::set("https://api.example.com", "Authorization", &format!("Bearer {token}"));
+// sign-out:
+origin_headers::clear("https://api.example.com");
+```
+
+The image fetch on iOS, macOS, Android, Linux, Windows and every GPU host
+sends them, as do a `webview`'s URL load (iOS, macOS, Windows; the top-level
+load only) and every `net` request (where the request's own header of the
+same name wins). A header goes to that exact origin (`scheme://host[:port]`)
+only. On web a browser `<img>` can't carry headers: there the same-origin
+cookie covers it, or serve such images through signed URLs, or fetch the
+bytes yourself and pass a `data:` URI. A change applies to loads that start
+after it; an image already showing is not fetched again.

@@ -124,6 +124,9 @@ runtime-tls = { workspace = true }
 # runtime-shared — the shared substrate. This crate has NO dependency
 # on the author-surface `runtime-core` root (which depends on it).
 runtime-shared = { workspace = true }
+# Re-exported at the author root (`origin_headers::set`): per-origin
+# request headers the image loaders, the webview and `net` send.
+origin-headers = { workspace = true }
 runtime-scene = { workspace = true }
 runtime-world = { workspace = true }
 # The wall-clock fake the robot's `clock.*` functions set (robot builds).

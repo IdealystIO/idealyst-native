@@ -37,7 +37,9 @@ let user: User = client
   `patch`/`delete`/`head`/`options`, `header`/`query`/`body`/`json`/`form`/
   `timeout`/`cancel_on`), and a buffered `Response` (`status`,
   `error_for_status`, `json`/`text`/`bytes`/`body`). A `ClientBuilder` sets
-  a base URL, default headers, and a default timeout.
+  a base URL, default headers, and a default timeout. Every request also
+  carries the app's headers for its URL's origin (`origin_headers::set`),
+  unless it sets a header of the same name itself.
 - **WebSocket** — `WebSocket::connect` with `send`/`recv`/`close`,
   close-on-drop, and a cloneable `WsSender` split so one task can `recv`
   while others `send`. Text and binary frames (`WsMessage::Text` /

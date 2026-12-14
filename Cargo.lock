@@ -11408,6 +11408,7 @@ dependencies = [
  "host-mock",
  "linkme",
  "mcp-catalog",
+ "origin-headers",
  "postcard",
  "runtime-layout",
  "runtime-macros",

@@ -69,6 +69,11 @@ The *mechanism* differs per platform:
   needs a `WebViewClient` subclass and a `@JavascriptInterface` bridge,
   which would ship as Kotlin shims from this crate via
   `[package.metadata.idealyst.android].runtime_kotlin`.
+- **Request headers**: a URL load carries the app's headers for its origin
+  (`origin_headers::set`, e.g. an API's `Authorization`) on iOS, macOS and
+  Windows, for the top-level load only (neither engine lets an app add
+  headers to the page's own subresource loads). Not on Linux (WebKitGTK)
+  yet, and not on web, where an `<iframe>` can't carry headers.
 - **`execute_js`** returns `Err` on backends that can't do synchronous
   JS eval, and on cross-origin content.
 - **`on_error`** on web only covers the iframe's own `error` event;
