@@ -53,7 +53,8 @@ pub enum ClickOutcome {
     /// Click landed on a clickable node. The handler is returned so
     /// the host can fire it once it's released its backend borrow.
     HandlerFired(Rc<dyn Fn()>),
-    /// Click landed on a TextInput; focus is now set on it.
+    /// Click landed on a TextInput or a focusable view (or on something
+    /// with no handler inside one); focus is now set on it.
     FocusedInput,
     /// Click landed somewhere with no handler / no input. Focus
     /// (if any) has been cleared.
@@ -94,9 +95,11 @@ pub struct TerminalBackend {
     /// Last-known terminal viewport size in cells. The host updates
     /// this whenever it observes a resize.
     pub(crate) viewport: (u16, u16),
-    /// Node id of the currently focused input, if any. Set by
-    /// [`dispatch_click`] on a TextInput hit and cleared on
-    /// clicks elsewhere or on `Escape` / `Tab` / `Enter`.
+    /// Node id of the focused TextInput or focusable view, if any. Set by
+    /// [`dispatch_click`] and `ViewHandle::focus`, cleared on clicks
+    /// elsewhere, `ViewHandle::blur`, and a TextInput's `Escape` / `Tab` /
+    /// `Enter`. Written only through [`Self::set_focus`], which tells a
+    /// view's own-focus handler.
     pub(crate) focused_id: Option<u32>,
     /// Conversion factor between layout px (what Taffy + author
     /// stylesheets speak) and terminal cells (what we paint to).
@@ -358,6 +361,8 @@ impl TerminalBackend {
                 scroll_x: 0.0,
                 scroll_y: 0.0,
                 on_scroll: None,
+                focusable: false,
+                view_input: node::ViewInput::default(),
             },
         );
         TermNode { id }
@@ -402,12 +407,14 @@ impl TerminalBackend {
     pub fn dispatch_click(&mut self, col: u16, row: u16) -> ClickOutcome {
         let Some(root) = self.find_root() else { return ClickOutcome::Unhandled };
         let mut hit: Option<HitTarget> = None;
-        self.hit_test_walk(root, 0.0, 0.0, None, col as f32, row as f32, &mut hit);
+        self.hit_test_walk(root, 0.0, 0.0, None, None, col as f32, row as f32, &mut hit);
         match hit {
-            Some(HitTarget::Handler(h)) => {
+            Some(HitTarget::Handler(h, view)) => {
                 // Clicking a button blurs any focused input — same
-                // posture as a browser focus-blur on outside-click.
-                self.focused_id = None;
+                // posture as a browser focus-blur on outside-click —
+                // unless the button sits inside a focusable view, which
+                // takes focus instead (a press inside a view focuses it).
+                self.set_focus(view);
                 // Hand the handler back to the host instead of
                 // firing it here: the host holds an `&mut` borrow on
                 // the backend across this call, and the handler's
@@ -416,7 +423,7 @@ impl TerminalBackend {
                 ClickOutcome::HandlerFired(h)
             }
             Some(HitTarget::FocusInput(id)) => {
-                self.focused_id = Some(id);
+                self.set_focus(Some(id));
                 // Place the cursor at the end of the value on click
                 // — best terminal-app default for short text inputs.
                 if let Some(d) = self.nodes.get_mut(&id) {
@@ -426,10 +433,19 @@ impl TerminalBackend {
                 }
                 ClickOutcome::FocusedInput
             }
+            Some(HitTarget::FocusView(id)) => {
+                self.set_focus(Some(id));
+                ClickOutcome::FocusedInput
+            }
             // A click on a disabled control is a click on something
-            // that can't take it: it blurs like a click on empty space.
-            Some(HitTarget::Inert) | None => {
-                self.focused_id = None;
+            // that can't take it: it blurs like a click on empty space
+            // (or focuses the focusable view it sits in).
+            Some(HitTarget::Inert(view)) => {
+                self.set_focus(view);
+                ClickOutcome::Unhandled
+            }
+            None => {
+                self.set_focus(None);
                 ClickOutcome::Unhandled
             }
         }
@@ -448,8 +464,59 @@ impl TerminalBackend {
         let Some(data) = self.nodes.get_mut(&node.id) else { return };
         data.disabled = disabled;
         if disabled && self.focused_id == Some(node.id) {
-            self.focused_id = None;
+            self.set_focus(None);
         }
+    }
+
+    /// Move keyboard focus to `id` (a TextInput or a focusable view) or to
+    /// nothing. A focusable view that loses or takes focus hears it through
+    /// its own-focus handler on a microtask: this runs under the host's
+    /// `borrow_mut` (a click, a key), and the handler writes signals whose
+    /// effects come back into the backend.
+    pub(crate) fn set_focus(&mut self, id: Option<u32>) {
+        let old = self.focused_id;
+        if old == id {
+            return;
+        }
+        self.focused_id = id;
+        for (nid, focused) in [(old, false), (id, true)] {
+            let handler = nid.and_then(|n| self.nodes.get(&n)).and_then(|d| d.view_input.own_focus.clone());
+            if let Some(h) = handler {
+                runtime_shared::scheduling::schedule_microtask(move || h(focused));
+            }
+        }
+    }
+
+    /// `InputOps::set_focusable`. Turning it off while the view holds
+    /// focus drops focus.
+    pub(crate) fn set_view_focusable(&mut self, id: u32, focusable: bool) {
+        let Some(data) = self.nodes.get_mut(&id) else { return };
+        data.focusable = focusable;
+        if !focusable && self.focused_id == Some(id) {
+            self.set_focus(None);
+        }
+    }
+
+    /// `ViewHandle::focus`: a no-op on a view that isn't focusable or is
+    /// disabled.
+    pub(crate) fn focus_view(&mut self, id: u32) {
+        if self.nodes.get(&id).is_some_and(|d| d.focusable && !d.disabled) {
+            self.set_focus(Some(id));
+        }
+    }
+
+    /// `ViewHandle::blur`: drops focus if this view holds it.
+    pub(crate) fn blur_view(&mut self, id: u32) {
+        if self.focused_id == Some(id) {
+            self.set_focus(None);
+        }
+    }
+
+    /// The focused view's handlers, when focus is on an enabled focusable
+    /// view.
+    fn focused_view_input(&self) -> Option<node::ViewInput> {
+        let data = self.nodes.get(&self.focused_id?)?;
+        (data.focusable && !data.disabled).then(|| data.view_input.clone())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -459,11 +526,14 @@ impl TerminalBackend {
         parent_x: f32,
         parent_y: f32,
         scroll: Option<scroll::EnclosingScroll>,
+        view: Option<u32>,
         col: f32,
         row: f32,
         out: &mut Option<HitTarget>,
     ) {
         let Some(data) = self.nodes.get(&id) else { return };
+        // The innermost enabled focusable view this node is in (or is).
+        let view = if data.focusable && !data.disabled { Some(id) } else { view };
         let frame = self.layout.frame_of(data.layout);
         let (cw, ch) = self.cell_size;
         // Static + animated translate compose the same way at hit-
@@ -542,6 +612,7 @@ impl TerminalBackend {
                 next_parent_x,
                 next_parent_y,
                 child_scroll,
+                view,
                 col,
                 row,
                 out,
@@ -554,11 +625,13 @@ impl TerminalBackend {
             return;
         }
         if data.disabled && (data.on_click.is_some() || matches!(data.kind, NodeKind::TextInput)) {
-            *out = Some(HitTarget::Inert);
+            *out = Some(HitTarget::Inert(view));
         } else if let Some(handler) = &data.on_click {
-            *out = Some(HitTarget::Handler(handler.clone()));
+            *out = Some(HitTarget::Handler(handler.clone(), view));
         } else if matches!(data.kind, NodeKind::TextInput) {
             *out = Some(HitTarget::FocusInput(id));
+        } else if view == Some(id) {
+            *out = Some(HitTarget::FocusView(id));
         }
     }
 
@@ -704,6 +777,9 @@ impl TerminalBackend {
     /// by the sink or taken by an input) — the host should suppress its
     /// `on_key` callback in that case.
     ///
+    /// While a focusable view holds focus, the view's handlers run first
+    /// and the sink after them (see [`Self::dispatch_key_to_view`]).
+    ///
     /// Hosts that hold the backend in a `RefCell` should call
     /// [`Self::dispatch_key_in`] instead: it runs the sink with the
     /// backend unborrowed. Through `&mut self` the sink runs while the
@@ -714,6 +790,9 @@ impl TerminalBackend {
     pub fn dispatch_key(&mut self, key: &TerminalKey) -> bool {
         if key_is_activity(key) {
             report_user_activity();
+        }
+        if let Some(view) = self.focused_view_input() {
+            return Self::dispatch_key_to_view(&view, self.keyboard_sink.clone(), key);
         }
         if let Some(sink) = self.keyboard_sink.clone() {
             if Self::run_sink(&sink, key) {
@@ -734,13 +813,105 @@ impl TerminalBackend {
         if key_is_activity(key) {
             report_user_activity();
         }
-        let sink = backend.borrow().keyboard_sink.clone();
+        let (view, sink) = {
+            let b = backend.borrow();
+            (b.focused_view_input(), b.keyboard_sink.clone())
+        };
+        if let Some(view) = view {
+            return Self::dispatch_key_to_view(&view, sink, key);
+        }
         if let Some(sink) = sink {
             if Self::run_sink(&sink, key) {
                 return true;
             }
         }
         backend.borrow_mut().dispatch_key_to_input(key)
+    }
+
+    /// A key while a focusable view holds focus: the view's `on_key_down`
+    /// (or `on_key_up` for a release), then the app sink, which hears the
+    /// key even when the view prevented it. A press neither prevented that
+    /// types one character with no Ctrl or Meta becomes the view's
+    /// `on_text` (`Typed`). `true` when the key was prevented or became
+    /// text. Every handler is called with no backend borrow held (from
+    /// [`Self::dispatch_key_in`]).
+    fn dispatch_key_to_view(
+        view: &node::ViewInput,
+        sink: Option<runtime_shared::primitives::key::KeyboardSink>,
+        key: &TerminalKey,
+    ) -> bool {
+        use runtime_shared::{KeyOutcome, TextEvent, TextEventSource};
+        let handler = if key.pressed { view.down.clone() } else { view.up.clone() };
+        let mut prevented = handler.is_some_and(|h| h(&view_key_event(key)) == KeyOutcome::PreventDefault);
+        if let Some(sink) = sink {
+            prevented |= Self::run_sink(&sink, key);
+        }
+        if prevented {
+            return true;
+        }
+        if !key.pressed || key.ctrl || key.meta {
+            return false;
+        }
+        let Some(on_text) = view.text.as_ref() else { return false };
+        let mut chars = key.key.chars();
+        match (chars.next(), chars.next()) {
+            (Some(c), None) if !c.is_control() => {
+                on_text(&TextEvent::new(key.key.clone(), TextEventSource::Typed));
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Text the terminal pasted (bracketed paste, crossterm
+    /// `Event::Paste`). A focused view with `on_text` gets it whole as
+    /// `Paste`; a focused TextInput inserts it at the caret, without line
+    /// breaks or other control characters (it is one line). `true` when
+    /// something took it. Same borrow discipline as
+    /// [`Self::dispatch_key_in`].
+    pub fn dispatch_paste_in(backend: &RefCell<Self>, text: &str) -> bool {
+        use runtime_shared::{TextEvent, TextEventSource};
+        report_user_activity();
+        if text.is_empty() {
+            return false;
+        }
+        let (has_focus, view) = {
+            let b = backend.borrow();
+            (b.focused_id.is_some(), b.focused_view_input())
+        };
+        if let Some(view) = view {
+            return match view.text {
+                Some(on_text) => {
+                    on_text(&TextEvent::new(text, TextEventSource::Paste));
+                    true
+                }
+                None => false,
+            };
+        }
+        has_focus && backend.borrow_mut().insert_into_input(text)
+    }
+
+    /// Insert `text` at the focused TextInput's caret and report the new
+    /// value through its `on_change` (on a microtask, as typing does).
+    fn insert_into_input(&mut self, text: &str) -> bool {
+        let Some(id) = self.focused_id else { return false };
+        let Some(data) = self.nodes.get_mut(&id) else { return false };
+        if data.disabled || !matches!(data.kind, NodeKind::TextInput) {
+            return false;
+        }
+        let Some(input) = data.input.as_mut() else { return false };
+        let insert: Vec<char> = text.chars().filter(|c| !c.is_control()).collect();
+        if insert.is_empty() {
+            return true;
+        }
+        let mut chars: Vec<char> = input.value.chars().collect();
+        let at = input.cursor.min(chars.len());
+        chars.splice(at..at, insert.iter().copied());
+        input.value = chars.into_iter().collect();
+        input.cursor = at + insert.len();
+        let (value, on_change) = (input.value.clone(), input.on_change.clone());
+        runtime_shared::scheduling::schedule_microtask(move || on_change(value));
+        true
     }
 
     /// The terminal stopped receiving keys (focus-out). Releases for keys
@@ -829,7 +1000,7 @@ impl TerminalBackend {
         // Belt to `set_disabled`'s focus release: a disabled input never
         // takes a keystroke, however it came to hold focus.
         if data.disabled {
-            self.focused_id = None;
+            self.set_focus(None);
             return false;
         }
         // Compute the proposed mutation against a local copy first
@@ -848,16 +1019,20 @@ impl TerminalBackend {
     }
 }
 
+/// What a click hit. The `Option<u32>` on `Handler` and `Inert` is the
+/// innermost enabled focusable view the hit sits in: the click focuses it.
 #[derive(Clone)]
 enum HitTarget {
-    Handler(Rc<dyn Fn()>),
+    Handler(Rc<dyn Fn()>, Option<u32>),
     FocusInput(u32),
+    /// A focusable view, hit where nothing inside it handles the click.
+    FocusView(u32),
     /// The click landed on a `disabled` control. It is still the hit —
     /// the walk stops here rather than falling through to an enabled
     /// ancestor's `on_click` (a disabled button inside a pressable card
     /// must not fire the card, matching a disabled `<button>` on web) —
-    /// but it does nothing: no handler, no focus.
-    Inert,
+    /// but it does nothing: no handler, no focus of its own.
+    Inert(Option<u32>),
 }
 
 /// Report an app-situation change from a host callback and queue the
@@ -1022,6 +1197,18 @@ pub fn code_for_key(key: &str) -> &'static str {
         "Alt" => "AltLeft",
         "Meta" => "MetaLeft",
         _ => "",
+    }
+}
+
+/// A focusable view's `KeyEvent`: no selection, the source a keyboard.
+fn view_key_event(key: &TerminalKey) -> runtime_shared::primitives::key::KeyEvent {
+    runtime_shared::primitives::key::KeyEvent {
+        key: key.key.clone(),
+        shift: key.shift,
+        ctrl: key.ctrl,
+        alt: key.alt,
+        meta: key.meta,
+        ..Default::default()
     }
 }
 
@@ -1894,7 +2081,7 @@ impl TerminalBackend {
             }
         }
         if blur {
-            self.focused_id = None;
+            self.set_focus(None);
         }
         if fire_change {
             // Defer the on_change fire to a microtask so we're not

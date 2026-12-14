@@ -154,6 +154,24 @@ pub(crate) struct NodeData {
     /// space" semantic (web pixels, iOS points, Android dp). Only
     /// meaningful on `NodeKind::ScrollView`.
     pub on_scroll: Option<std::rc::Rc<dyn Fn(f32, f32)>>,
+    /// `view(focusable = …)` (`InputOps::set_focusable`): a click on the
+    /// view, or on anything inside it that is not a text input, focuses
+    /// it, and `ViewHandle::focus` can. Only a focusable, enabled view
+    /// runs `view_input`'s handlers.
+    pub focusable: bool,
+    /// A focusable view's key, text and own-focus handlers.
+    pub view_input: ViewInput,
+}
+
+/// A focusable view's handlers (`InputOps::install_key_handlers`,
+/// `install_text_handler`, `install_own_focus_handler`). Each is already
+/// wrapped to queue a world flush after it runs.
+#[derive(Clone, Default)]
+pub(crate) struct ViewInput {
+    pub down: Option<KeyDownHandler>,
+    pub up: Option<runtime_shared::KeyUpHandler>,
+    pub text: Option<runtime_shared::TextHandler>,
+    pub own_focus: Option<runtime_shared::FocusWithinHandler>,
 }
 
 impl NodeData {

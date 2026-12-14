@@ -157,6 +157,7 @@ pub fn run_runtime_server(url: String, opts: RunOptions) -> Result<(), RunError>
                     }
                     Event::FocusLost => TerminalBackend::focus_lost_in(&backend),
                     Event::FocusGained => TerminalBackend::focus_gained_in(&backend),
+                    Event::Paste(text) => crate::dispatch_terminal_paste(&backend, &text),
                     _ => {}
                 }
             }

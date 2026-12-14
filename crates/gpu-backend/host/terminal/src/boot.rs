@@ -207,6 +207,7 @@ where
                         TerminalBackend::focus_lost_in(&backend);
                     }
                     Event::FocusGained => TerminalBackend::focus_gained_in(&backend),
+                    Event::Paste(text) => crate::dispatch_terminal_paste(&backend, &text),
                     _ => {}
                 }
             }

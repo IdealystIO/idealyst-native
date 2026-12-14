@@ -1980,6 +1980,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   arrive. New `Host::paste_text(text)`: the platform's pasted text into the focused field, or a
   focused view's `on_text` as `Paste` (a page can't read the clipboard on the shortcut).
 
+- **A focusable view on the terminal backend** (`backend-terminal` minor, `host-terminal` minor;
+  #3034). A focusable view shares the text inputs' focus slot: a click on it (or on anything in it
+  that isn't a text input) focuses it, `ViewHandle::focus` / `blur` move focus, and turning
+  `focusable` off drops it. Its `on_key_down` / `on_key_up` run before the app's keys, which still
+  hear a key the view prevented; an unprevented single character with no Ctrl or Meta becomes
+  `on_text` (`Typed`). The host now turns on bracketed paste, and the new
+  `TerminalBackend::dispatch_paste_in` delivers a paste whole: `Paste` to a focused view, inserted
+  on one line into a focused text input, dropped with nothing focused (it used to arrive as one
+  key per character, so a pasted `q` quit the app).
+
 - **A focusable view on the GPU engine** (`render-wgpu` minor; #3034). A focusable view takes the
   engine's focus slot, the one text fields use: a press on it (or on anything in it that isn't a
   field) focuses it, it is a Tab stop, `ViewHandle::focus` / `blur` move focus, and turning

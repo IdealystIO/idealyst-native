@@ -198,25 +198,25 @@ reason = "touch-first: no hover pointer (StyleOps::attach_states docs record the
 
 [[allow]]
 method = "InputOps::install_key_handlers"
-backends = ["ssr", "linux", "windows", "terminal", "cpu"]
+backends = ["ssr", "linux", "windows", "cpu"]
 status = "gap"
 reason = "a focusable view hears no keys (#3034)"
 
 [[allow]]
 method = "InputOps::install_own_focus_handler"
-backends = ["ssr", "linux", "windows", "terminal", "cpu"]
+backends = ["ssr", "linux", "windows", "cpu"]
 status = "gap"
 reason = "a focusable view's on_focus_change never fires (#3034)"
 
 [[allow]]
 method = "InputOps::install_text_handler"
-backends = ["ssr", "linux", "windows", "terminal", "cpu"]
+backends = ["ssr", "linux", "windows", "cpu"]
 status = "gap"
 reason = "a focusable view gets no on_text (#3034)"
 
 [[allow]]
 method = "InputOps::set_focusable"
-backends = ["ssr", "linux", "windows", "terminal", "cpu"]
+backends = ["ssr", "linux", "windows", "cpu"]
 status = "gap"
 reason = "a focusable view is not a tab stop and a press doesn't focus it (#3034)"
 

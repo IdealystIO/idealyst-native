@@ -19,7 +19,47 @@ use crate::GLOBAL_BACKEND;
 
 pub(crate) struct TermViewOps;
 
+thread_local! {
+    /// A `ViewHandle::focus` that found the backend busy and waits for its
+    /// microtask; a `blur` of the same view before then cancels it.
+    static PENDING_FOCUS: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
 impl ViewOps for TermViewOps {
+    /// Focus a focusable view. A terminal node is reachable as soon as it
+    /// exists, so this applies at once. Called while the backend is
+    /// borrowed (from inside a backend call), it finishes on a microtask.
+    fn focus(&self, node: &dyn Any) {
+        let Some(n) = node.downcast_ref::<TermNode>() else { return };
+        let id = n.id;
+        PENDING_FOCUS.with(|p| p.set(None));
+        if with_backend(|b| b.focus_view(id)).is_some() {
+            return;
+        }
+        PENDING_FOCUS.with(|p| p.set(Some(id)));
+        runtime_shared::scheduling::schedule_microtask(move || {
+            if PENDING_FOCUS.with(|p| p.get()) == Some(id) {
+                PENDING_FOCUS.with(|p| p.set(None));
+                with_backend(|b| b.focus_view(id));
+            }
+        });
+    }
+
+    fn blur(&self, node: &dyn Any) {
+        let Some(n) = node.downcast_ref::<TermNode>() else { return };
+        let id = n.id;
+        PENDING_FOCUS.with(|p| {
+            if p.get() == Some(id) {
+                p.set(None);
+            }
+        });
+        if with_backend(|b| b.blur_view(id)).is_none() {
+            runtime_shared::scheduling::schedule_microtask(move || {
+                with_backend(|b| b.blur_view(id));
+            });
+        }
+    }
+
     fn rect(&self, node: &dyn Any) -> ViewportRect {
         frame_of(node).unwrap_or(ViewportRect {
             x: 0.0,

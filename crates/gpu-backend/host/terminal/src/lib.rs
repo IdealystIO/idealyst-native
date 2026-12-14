@@ -500,11 +500,17 @@ fn dispatch_terminal_key(
 /// focus-out reaches the app keyboard / pointer as `focus_lost` and both
 /// directions reach `AppState::focused`; terminals that don't support it
 /// ignore the escape.
+///
+/// So is bracketed paste (`EnableBracketedPaste`): a paste then arrives
+/// whole as `Event::Paste` (see [`dispatch_terminal_paste`]) instead of as
+/// one key press per character, which would run every pasted `q` through
+/// the quit check and every line break as Enter.
 fn enable_key_reporting(out: &mut io::Stdout) -> (bool, bool) {
     use crossterm::event::{
-        EnableFocusChange, KeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+        EnableBracketedPaste, EnableFocusChange, KeyboardEnhancementFlags,
+        PushKeyboardEnhancementFlags,
     };
-    let _ = crossterm::execute!(out, EnableFocusChange);
+    let _ = crossterm::execute!(out, EnableFocusChange, EnableBracketedPaste);
     let pushed = matches!(crossterm::terminal::supports_keyboard_enhancement(), Ok(true))
         && crossterm::execute!(
             out,
@@ -519,11 +525,18 @@ fn enable_key_reporting(out: &mut io::Stdout) -> (bool, bool) {
 
 /// Undo [`enable_key_reporting`] on exit (`pushed` = its second value).
 fn disable_key_reporting(out: &mut io::Stdout, pushed: bool) {
-    use crossterm::event::{DisableFocusChange, PopKeyboardEnhancementFlags};
+    use crossterm::event::{DisableBracketedPaste, DisableFocusChange, PopKeyboardEnhancementFlags};
     if pushed {
         let _ = crossterm::execute!(out, PopKeyboardEnhancementFlags);
     }
-    let _ = crossterm::execute!(out, DisableFocusChange);
+    let _ = crossterm::execute!(out, DisableFocusChange, DisableBracketedPaste);
+}
+
+/// Deliver a bracketed paste to the focused view's `on_text` (`Paste`) or
+/// the focused TextInput. A paste with nothing focused to take it is
+/// dropped: it is text, not keys, so it never reaches `on_key` or quit.
+fn dispatch_terminal_paste(backend: &std::cell::RefCell<backend_terminal::TerminalBackend>, text: &str) {
+    backend_terminal::TerminalBackend::dispatch_paste_in(backend, text);
 }
 
 fn to_ct(c: Rgba) -> CtColor {

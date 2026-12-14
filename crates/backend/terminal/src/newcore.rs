@@ -619,7 +619,51 @@ impl caps::ViewOps for TerminalBackend {
     }
 }
 
-impl caps::InputOps for TerminalBackend {}
+/// A focusable view shares the TextInputs' focus slot
+/// (`TerminalBackend::focused_id`): a click focuses it, its handlers run
+/// from `dispatch_key_in` / `dispatch_paste_in` with the backend
+/// unborrowed, and each handler queues a flush after it runs.
+impl caps::InputOps for TerminalBackend {
+    fn set_focusable(&mut self, node: &Self::Node, focusable: bool) {
+        self.set_view_focusable(node.id, focusable);
+    }
+
+    fn install_key_handlers(
+        &mut self,
+        node: &Self::Node,
+        down: Option<primitives::key::KeyDownHandler>,
+        up: Option<runtime_shared::KeyUpHandler>,
+    ) {
+        let flushing = |f: primitives::key::KeyDownHandler| -> primitives::key::KeyDownHandler {
+            Rc::new(move |ev| {
+                let outcome = f(ev);
+                schedule_flush();
+                outcome
+            })
+        };
+        let Some(data) = self.nodes.get_mut(&node.id) else { return };
+        data.view_input.down = down.map(flushing);
+        data.view_input.up = up.map(flushing);
+    }
+
+    fn install_text_handler(&mut self, node: &Self::Node, handler: runtime_shared::TextHandler) {
+        let Some(data) = self.nodes.get_mut(&node.id) else { return };
+        data.view_input.text = Some(Rc::new(move |ev| {
+            handler(ev);
+            schedule_flush();
+        }));
+    }
+
+    /// Called by `TerminalBackend::set_focus` (on a microtask) as focus
+    /// arrives at and leaves the view.
+    fn install_own_focus_handler(&mut self, node: &Self::Node, handler: runtime_shared::FocusWithinHandler) {
+        let Some(data) = self.nodes.get_mut(&node.id) else { return };
+        data.view_input.own_focus = Some(Rc::new(move |focused| {
+            handler(focused);
+            schedule_flush();
+        }));
+    }
+}
 
 impl caps::PressableOps for TerminalBackend {
     fn create_pressable(&mut self, on_click: Rc<dyn Fn()>, _a11y: &AccessibilityProps) -> Self::Node {
