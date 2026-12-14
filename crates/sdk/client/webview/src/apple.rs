@@ -256,14 +256,35 @@ fn show(view: &AnyObject, source: &str) {
             let _: *mut AnyObject = msg_send![view, loadHTMLString: &*html, baseURL: nil];
             return;
         }
-        let text = NSString::from_str(source);
-        let url: *mut AnyObject = msg_send![class!(NSURL), URLWithString: &*text];
-        if url.is_null() {
+        let request = url_request(source);
+        if request.is_null() {
             eprintln!("[webview] not a URL: {source}");
             return;
         }
-        let request: *mut AnyObject = msg_send![class!(NSURLRequest), requestWithURL: url];
         let _: *mut AnyObject = msg_send![view, loadRequest: request];
+    }
+}
+
+/// The (autoreleased) `NSMutableURLRequest` a URL load sends, carrying the
+/// app's headers for `url`'s origin (`origin_headers::set`, e.g. an API's
+/// `Authorization`). They ride the top-level load only: WebKit has no hook
+/// to add headers to the page's own subresource loads or later navigations.
+/// Null when `NSURL` can't parse `url`.
+fn url_request(url: &str) -> *mut AnyObject {
+    unsafe {
+        let ns_url: *mut AnyObject = msg_send![class!(NSURL), URLWithString: &*NSString::from_str(url)];
+        if ns_url.is_null() {
+            return std::ptr::null_mut();
+        }
+        let request: *mut AnyObject = msg_send![class!(NSMutableURLRequest), requestWithURL: ns_url];
+        for (name, value) in origin_headers::for_url(url) {
+            let _: () = msg_send![
+                request,
+                setValue: &*NSString::from_str(&value),
+                forHTTPHeaderField: &*NSString::from_str(&name)
+            ];
+        }
+        request
     }
 }
 
@@ -309,4 +330,30 @@ fn shown_markup(web_view: &AnyObject) -> Option<String> {
     let delegate = unsafe { &*(delegate as *const IdealystWebViewDelegate) };
     let source = (delegate.ivars().props.url)();
     is_markup(&source).then_some(source)
+}
+
+#[cfg(test)]
+mod origin_header_tests {
+    use objc2::msg_send_id;
+    use objc2::rc::Retained;
+    use objc2_foundation::NSString;
+
+    /// #3048: a webview's URL load carries the app's headers for the URL's
+    /// origin (an API's `Authorization`), and only its own.
+    #[test]
+    fn url_request_carries_the_origins_headers() {
+        let header = |req: *mut objc2::runtime::AnyObject| -> Option<String> {
+            let v: Option<Retained<NSString>> = unsafe {
+                msg_send_id![&*req, valueForHTTPHeaderField: &*NSString::from_str("Authorization")]
+            };
+            v.map(|s| s.to_string())
+        };
+        origin_headers::set("https://wk-view.test", "Authorization", "Bearer t");
+        let mine = super::url_request("https://wk-view.test/page");
+        let other = super::url_request("https://elsewhere.test/page");
+        origin_headers::clear("https://wk-view.test");
+        assert_eq!(header(mine).as_deref(), Some("Bearer t"));
+        assert_eq!(header(other), None);
+        assert!(super::url_request("http://bad host/").is_null());
+    }
 }

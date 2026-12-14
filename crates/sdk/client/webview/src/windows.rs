@@ -55,7 +55,7 @@ use std::rc::{Rc, Weak};
 use backend_windows::{WindowsBackend, WindowsNode};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2, ICoreWebView2Controller, ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler,
-    ICoreWebView2Environment,
+    ICoreWebView2Environment, ICoreWebView2Environment2, ICoreWebView2_2,
 };
 use webview2_com::{
     CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
@@ -214,10 +214,37 @@ fn show(webview: &ICoreWebView2, source: &str) {
     let _ = unsafe {
         if source.trim_start().starts_with('<') {
             webview.NavigateToString(&s)
+        } else if navigate_with_origin_headers(webview, source).is_ok() {
+            Ok(())
         } else {
             webview.Navigate(&s)
         }
     };
+}
+
+/// Navigate to `url` carrying the app's headers for its origin
+/// (`origin_headers::set`, e.g. an API's `Authorization`), through
+/// `NavigateWithWebResourceRequest`. They ride this top-level load only;
+/// the page's own subresource loads don't get them. `Err` when there are
+/// none, or the runtime predates `ICoreWebView2_2`: the caller navigates
+/// plainly.
+fn navigate_with_origin_headers(webview: &ICoreWebView2, url: &str) -> windows::core::Result<()> {
+    let headers = origin_headers::for_url(url);
+    if headers.is_empty() {
+        return Err(windows::core::Error::empty());
+    }
+    let block: String = headers.iter().map(|(n, v)| format!("{n}: {v}\r\n")).collect();
+    unsafe {
+        let webview2: ICoreWebView2_2 = webview.cast()?;
+        let env: ICoreWebView2Environment2 = webview2.Environment()?.cast()?;
+        let request = env.CreateWebResourceRequest(
+            &HSTRING::from(url),
+            &HSTRING::from("GET"),
+            None,
+            &HSTRING::from(block),
+        )?;
+        webview2.NavigateWithWebResourceRequest(&request)
+    }
 }
 
 /// Run an author callback and commit the signal writes it made.

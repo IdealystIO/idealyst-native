@@ -40,6 +40,9 @@ runtime-scene = { workspace = true }
 runtime-shared = { workspace = true }
 runtime-vocabulary = { workspace = true }
 runtime-world = { workspace = true }
+# Headers the app set per origin (`origin_headers::set`): a URL load sends
+# them where the platform's webview can (iOS/macOS, Windows, Linux).
+origin-headers = { workspace = true }
 
 [dev-dependencies]
 # tests/webview.rs mounts `WebView(...)` through the scene registry
