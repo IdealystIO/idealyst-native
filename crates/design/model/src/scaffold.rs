@@ -50,7 +50,7 @@ pub fn scaffold(kind: ModelKind, name: &str, layout: Layout) -> Result<Model, St
     }
     let title = words(name.strip_suffix("Screen").filter(|s| !s.is_empty()).unwrap_or(name));
     let header = Node::component("header", "idea_ui_layout::PageHeader").with_prop("title", Value::Text(title));
-    let body = Node::component("body", "idea_ui::Stack").with_prop("gap", Value::Choice("Lg".into()));
+    let body = Node::component("body", "idea_ui::Stack").with_prop("gap", Value::Choice("lg".into()));
     let tree = Node::component("page", "idea_ui_layout::Page")
         .with_prop("variant", Value::Choice(layout.variant().into()))
         .with_region("header", header)

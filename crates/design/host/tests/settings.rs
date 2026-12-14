@@ -138,3 +138,17 @@ fn the_protocol_answers_by_id_and_reports_errors_as_data() {
     let broken = handle(&config, &v, "{not json");
     assert!(broken["error"].is_string());
 }
+
+/// `design_new` scaffolded the body `Stack` with `gap: "Lg"`, a key the
+/// check (rightly) rejects, so every new model started with an error.
+#[test]
+fn regression_every_scaffold_checks_clean_against_the_kit() {
+    let v = vocab();
+    for kind in [design_model::ModelKind::Screen, design_model::ModelKind::Component] {
+        for layout in [design_model::Layout::Content, design_model::Layout::Table, design_model::Layout::Blank] {
+            let Ok(model) = design_model::scaffold(kind, "Fresh", layout) else { continue };
+            let errors: Vec<_> = check(&model, &v).into_iter().filter(|d| d.severity == design_model::Severity::Error).collect();
+            assert!(errors.is_empty(), "{kind:?} on {layout:?}: {errors:#?}");
+        }
+    }
+}
