@@ -12,6 +12,7 @@ pub(crate) mod app_state;
 pub(crate) mod animated;
 pub(crate) mod border;
 pub(crate) mod callbacks;
+pub(crate) mod focus_view;
 pub(crate) mod gradient;
 pub(crate) mod graphics;
 pub(crate) mod handles;

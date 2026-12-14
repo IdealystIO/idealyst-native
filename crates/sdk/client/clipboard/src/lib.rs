@@ -158,6 +158,28 @@ pub async fn text() -> Result<Option<String>, ClipboardError> {
     backend::text().await
 }
 
+/// The clipboard's text, read now, for a paste a native view handles
+/// itself (a focusable `view`'s `on_text`): the same read as [`text`],
+/// without the future. `None` when the clipboard holds no text, when the
+/// read fails (logged nowhere; a paste that finds nothing does nothing), and
+/// on web, whose clipboard read can only be async: a web paste reads its
+/// text from the `paste` event instead.
+pub fn text_now() -> Option<String> {
+    #[cfg(target_arch = "wasm32")]
+    return None;
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        // The native backends do all their work inside the first poll; the
+        // API is async for the web's sake.
+        let mut future = std::pin::pin!(backend::text());
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        match std::future::Future::poll(future.as_mut(), &mut cx) {
+            std::task::Poll::Ready(Ok(text)) => text,
+            _ => None,
+        }
+    }
+}
+
 /// The clipboard's images and files, for a text field's paste: a copied
 /// file as its path, a copied image as its bytes
 /// ([`FileBytes`](runtime_shared::FileBytes) in `source`, named
@@ -228,13 +250,15 @@ pub fn html() -> Option<String> {
     return None;
 }
 
-/// Make the iOS reads ([`files`], [`has_files`], [`has_text`], [`html`]) go to
-/// `pasteboard` (a `UIPasteboard*`, retained by the caller for as long as
-/// it is set; null restores the general one), on this thread. For the
-/// simulator tests only: a read of the general pasteboard that isn't a
-/// user's Paste asks "Allow Paste", which a headless test process can't
-/// answer, so the read never returns. A named pasteboard never asks.
-#[cfg(all(not(target_arch = "wasm32"), any(target_os = "ios", target_os = "tvos")))]
+/// Make the Apple reads ([`files`], [`has_files`], [`has_text`], [`html`],
+/// and on macOS [`text`] and [`text_now`]) go to `pasteboard` (a
+/// `UIPasteboard*` or `NSPasteboard*`, retained by the caller for as long as
+/// it is set; null restores the general one), on this thread. For tests
+/// only. On iOS a read of the general pasteboard that isn't a user's Paste
+/// asks "Allow Paste", which a headless test process can't answer, so the
+/// read never returns; on macOS a test that pastes must not read or replace
+/// what the person running it copied. A named pasteboard does neither.
+#[cfg(all(not(target_arch = "wasm32"), any(target_os = "ios", target_os = "tvos", target_os = "macos")))]
 #[doc(hidden)]
 pub fn use_pasteboard_for_tests(pasteboard: *mut std::ffi::c_void) {
     apple::use_pasteboard_for_tests(pasteboard.cast());

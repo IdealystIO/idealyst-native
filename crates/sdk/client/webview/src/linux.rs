@@ -12,7 +12,8 @@
 //! URL closure touches re-fires it and re-navigates — one mechanism for a
 //! reactive URL. A string that looks like inline HTML markup (starts with
 //! `<`) is rendered via `load_html`; anything else is treated as a URI and
-//! passed to `load_uri`. This keeps the canonical case (a URL, matching
+//! loaded with the app's headers for its origin (`origin_headers::for_url`)
+//! on the request, as the other native leaves do. This keeps the canonical case (a URL, matching
 //! the web leaf) identical while still honoring an inline-HTML
 //! source on this backend.
 //!
@@ -46,7 +47,6 @@ use crate::{WebViewOps, WebViewProps};
 use backend_linux::{LinuxBackend, LinuxNode};
 use gtk4::gio;
 use gtk4::prelude::*;
-use javascriptcore6::prelude::*;
 use std::any::Any;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -169,15 +169,15 @@ pub(crate) fn build_web_view(props: &Rc<WebViewProps>, b: &mut LinuxBackend) -> 
     // re-fires when a signal the URL closure reads changes.
     let web_view_for_effect = web_view.clone();
     let props_for_effect = props.clone();
-    runtime_core::effect!({
+    runtime_world::effect(move || {
         let src = (props_for_effect.url)();
         load_source(&web_view_for_effect, &src);
     });
 
     // Tear the engine down when the WebView unmounts (screen pop /
     // navigation). Without this the entry leaks and the web process keeps
-    // running. Mirrors the Video leaf's `on_cleanup`.
-    runtime_core::on_cleanup(move || {
+    // running.
+    runtime_vocabulary::style_attach::on_teardown(move || {
         if let Some(wv) = WEBVIEWS.with(|m| m.borrow_mut().remove(&id)) {
             wv.stop_loading();
         }
@@ -199,8 +199,32 @@ fn load_source(web_view: &webkit6::WebView, src: &str) {
         // `about:blank`; authors embedding assets should use absolute URLs.
         web_view.load_html(src, None);
     } else {
-        web_view.load_uri(src);
+        load_url(web_view, src);
     }
+}
+
+/// Load `url` carrying the app's headers for its origin
+/// (`origin_headers::set`, e.g. an API's `Authorization`): a
+/// `URIRequest` with them added to its HTTP headers, loaded with
+/// `load_request`. They ride this top-level load only; the page's own
+/// subresource loads don't get them, as on WKWebView and WebView2. With
+/// none set, or a URI that has no HTTP headers (not `http(s)`), it is a
+/// plain `load_uri`.
+fn load_url(web_view: &webkit6::WebView, url: &str) {
+    let headers = origin_headers::for_url(url);
+    if headers.is_empty() {
+        web_view.load_uri(url);
+        return;
+    }
+    let request = webkit6::URIRequest::new(url);
+    let Some(http) = request.http_headers() else {
+        web_view.load_uri(url);
+        return;
+    };
+    for (name, value) in &headers {
+        http.replace(name, value);
+    }
+    web_view.load_request(&request);
 }
 
 // =========================================================================

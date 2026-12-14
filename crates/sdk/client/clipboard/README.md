@@ -24,6 +24,11 @@ Two `async` free functions over plain text:
 - `text() -> Option<String>` — read the clipboard's text; `None` when it's
   empty or holds only a non-text representation (e.g. an image).
 
+And one synchronous read, for a backend handling a paste itself (a
+focusable `view`'s `on_text`): `text_now() -> Option<String>`, the same
+read as `text()` without the future (native targets; `None` on web, where
+the paste event carries the text).
+
 Failures surface as `ClipboardError`:
 
 - `Backend(String)` — the platform clipboard API failed (a web
@@ -95,7 +100,8 @@ verified on a device/emulator. The crate links AppKit on macOS, so
 conversion (reads only; no test writes the clipboard of the person running
 it). On iOS the `files()` path runs in `backend-ios-mobile`'s simulator
 test `text_input_paste`, through a named pasteboard
-(`use_pasteboard_for_tests`).
+(`use_pasteboard_for_tests`); on macOS `text_now()` runs in
+`backend-macos`'s `focusable_view` test through a named `NSPasteboard`.
 
 The **Linux** backend (`arboard`) is runnable under a real desktop session
 (X11 or a Wayland compositor). A headless process — no `DISPLAY` /

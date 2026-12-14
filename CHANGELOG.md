@@ -1979,6 +1979,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   that takes focus, so typing, an input method's commit and a paste reach `on_text` (`Typed`,
   `Ime`, `Paste`); Enter stays a key. `on_focus_change` reports the view's own focus.
 
+- **A focusable view on macOS** (`backend-macos` minor, `clipboard` minor; #3034).
+  `view(focusable = true)` accepts first responder, is a tab stop (like a text field, not gated
+  on Full Keyboard Access), and a press on or inside it focuses it; `ViewHandle::focus` before
+  attach waits for the window. Its `on_key_down` / `on_key_up` run in the backend's one key
+  monitor, before the app's `on_key` listeners, and a prevented key is swallowed (no Escape
+  dismissal, no text). With `on_text` the view is an `NSTextInputClient`: unprevented keys go
+  through `interpretKeyEvents:`, so a character arrives as `Typed` and an input method's commit
+  as one `Ime` event (the composition is held, not drawn); the Edit menu's Paste reads the
+  pasteboard as `Paste`. A keys-only view has no input context. `clipboard::text_now()` is a
+  synchronous text read for a backend's own paste, and `use_pasteboard_for_tests` now covers
+  macOS.
 - **A view can take focus and hear keys and text: `focusable`, `on_key_down`, `on_key_up`,
   `on_text`, `on_focus_change`, `ViewHandle::focus`/`blur`** (`runtime-shared` minor,
   `runtime-vocabulary` minor, `runtime-macros-expand` minor, `host-mock` minor; #3034). A

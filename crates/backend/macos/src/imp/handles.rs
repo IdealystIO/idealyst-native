@@ -44,6 +44,22 @@ pub(crate) fn fire_layout_for_view(view_key: usize, w: f32, h: f32) {
 pub(crate) struct MacosViewOps;
 
 impl ViewOps for MacosViewOps {
+    fn focus(&self, node: &dyn Any) {
+        if let Some(MacosNode::View(view)) = node.downcast_ref::<MacosNode>() {
+            if let Some(view) = crate::imp::focus_view::flipped(view) {
+                crate::imp::focus_view::focus(view);
+            }
+        }
+    }
+
+    fn blur(&self, node: &dyn Any) {
+        if let Some(MacosNode::View(view)) = node.downcast_ref::<MacosNode>() {
+            if let Some(view) = crate::imp::focus_view::flipped(view) {
+                crate::imp::focus_view::blur(view);
+            }
+        }
+    }
+
     fn subscribe_layout(
         &self,
         node: &dyn Any,

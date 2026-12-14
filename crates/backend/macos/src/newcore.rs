@@ -834,6 +834,15 @@ impl caps::ViewOps for MacosBackend {
     }
 }
 
+/// A `view` node's `IdealystFlippedView`, the one a focusable view's state
+/// lives on.
+fn focusable_view(node: &MacosNode) -> Option<&crate::imp::view::FlippedView> {
+    match node {
+        MacosNode::View(view) => crate::imp::focus_view::flipped(view),
+        _ => None,
+    }
+}
+
 impl caps::InputOps for MacosBackend {
     fn install_touch_handler(&mut self, node: &Self::Node, handler: TouchHandler) {
         // Dispatch-site glue (module docs): flush after author code.
@@ -870,6 +879,39 @@ impl caps::InputOps for MacosBackend {
 
     fn mark_preserves_focus(&mut self, node: &Self::Node) {
         MacosBackend::mark_preserves_focus_impl(self, node)
+    }
+
+    fn set_focusable(&mut self, node: &Self::Node, focusable: bool) {
+        if let Some(view) = focusable_view(node) {
+            crate::imp::focus_view::set_focusable(view, focusable);
+        }
+    }
+
+    fn install_key_handlers(
+        &mut self,
+        node: &Self::Node,
+        down: Option<primitives::key::KeyDownHandler>,
+        up: Option<runtime_shared::KeyUpHandler>,
+    ) {
+        if let Some(view) = focusable_view(node) {
+            crate::imp::focus_view::set_key_handlers(view, down.map(flushing_key), up.map(flushing_key));
+        }
+    }
+
+    fn install_text_handler(&mut self, node: &Self::Node, handler: runtime_shared::TextHandler) {
+        if let Some(view) = focusable_view(node) {
+            let handler: runtime_shared::TextHandler = Rc::new(move |ev: &runtime_shared::TextEvent| {
+                handler(ev);
+                schedule_flush();
+            });
+            crate::imp::focus_view::set_text_handler(view, handler);
+        }
+    }
+
+    fn install_own_focus_handler(&mut self, node: &Self::Node, handler: runtime_shared::FocusWithinHandler) {
+        if let Some(view) = focusable_view(node) {
+            crate::imp::focus_view::set_own_focus_handler(view, flushing1(handler));
+        }
     }
 
     fn install_file_drop_handler(&mut self, node: &Self::Node, handler: FileDropHandler) {

@@ -34,7 +34,7 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{declare_class, msg_send, msg_send_id, mutability, ClassType, DeclaredClass};
 use objc2_app_kit::{
-    NSColor, NSCursor, NSEvent, NSSecureTextField, NSSecureTextFieldCell, NSText, NSTextAlignment,
+    NSColor, NSCursor, NSEvent, NSSecureTextField, NSSecureTextFieldCell, NSText, NSTextAlignment, NSTextInputClient,
     NSTextField, NSTextFieldCell,
     NSTextView, NSTrackingArea, NSTrackingAreaOptions, NSView,
 };
@@ -207,6 +207,9 @@ pub struct FlippedViewIvars {
     /// (`makeBackingLayer`), so `z_index` on its children stacks against
     /// its siblings exactly as web stacks a `display: contents` node's.
     layout_transparent: Cell<bool>,
+    /// `view(focusable = …)` and its key, text and own-focus handlers
+    /// (`imp::focus_view`). Defaults on every view that never sets them.
+    focus_keys: super::focus_view::FocusKeys,
 }
 
 declare_class!(
@@ -381,7 +384,10 @@ declare_class!(
             // hand first responder back to the window so the field resigns and
             // its `controlTextDidEndEditing:` fires → StateBits::FOCUSED clears.
             // The macOS analogue of web's blur-on-outside-click.
-            unsafe {
+            // A focusable view (or one inside it, whose unhandled press
+            // reaches it up the responder chain) takes focus on a press,
+            // which also ends any field editing. Otherwise:
+            if !super::focus_view::press_focuses(self) { unsafe {
                 let window: *mut AnyObject = msg_send![self, window];
                 if !window.is_null() {
                     let fr: *mut AnyObject = msg_send![window, firstResponder];
@@ -410,7 +416,7 @@ declare_class!(
                         }
                     }
                 }
-            }
+            } }
             // Pressed-state feedback (no-op for views without a state setter).
             // Independent of touch dispatch so a styled button dims on press
             // whether or not it also carries an `on_touch` handler.
@@ -661,7 +667,7 @@ declare_class!(
         // must never steal focus or become a tab stop.
         #[method(acceptsFirstResponder)]
         fn accepts_first_responder(&self) -> bool {
-            self.is_keyboard_interactive()
+            self.is_keyboard_interactive() || self.focus_keys().is_focusable()
         }
 
         // Join the Tab ring with the SAME Full-Keyboard-Access gating `NSButton`
@@ -674,7 +680,10 @@ declare_class!(
             // Single tail expression (no early `return`): a `#[method] -> bool`
             // only converts the tail bool→ObjC `Bool`, so an early `return false`
             // would type-mismatch.
-            self.is_keyboard_interactive()
+            // A focusable view is a tab stop the way a text field is, not
+            // gated on Full Keyboard Access.
+            self.focus_keys().is_focusable()
+                || self.is_keyboard_interactive()
                 && unsafe {
                     let app: *mut AnyObject =
                         msg_send![objc2::class!(NSApplication), sharedApplication];
@@ -716,6 +725,8 @@ declare_class!(
                     self.fire_focus_state(true);
                 }
                 report_focus_within(self, keyboard);
+                // Own focus counts a press too (`on_focus_change`).
+                super::focus_view::report_own_focus(self, true);
             }
             ok
         }
@@ -725,6 +736,7 @@ declare_class!(
             if ok {
                 self.fire_focus_state(false);
                 report_focus_within(self, false);
+                super::focus_view::report_own_focus(self, false);
             }
             ok
         }
@@ -753,6 +765,12 @@ declare_class!(
         // key-view navigation.
         #[method(keyDown:)]
         fn key_down(&self, event: &NSEvent) {
+            // A focusable view with `on_text`: the input method gets the key
+            // (`focus_view::interpret_key`). Its handlers already ran in the
+            // key monitor.
+            if super::focus_view::interpret_key(self, event as *const NSEvent as *mut AnyObject) {
+                return;
+            }
             const KEY_SPACE: u16 = 49;
             const KEY_RETURN: u16 = 36;
             let key_code: u16 = unsafe { msg_send![event, keyCode] };
@@ -779,6 +797,140 @@ declare_class!(
         fn accessibility_perform_press(&self) -> bool {
             self.fire_activate()
                 || unsafe { msg_send![super(self), accessibilityPerformPress] }
+        }
+
+        // Attach notification for `ViewHandle::focus` before attach (see
+        // `pending_focus`).
+        #[method(viewDidMoveToWindow)]
+        fn view_did_move_to_window(&self) {
+            let _: () = unsafe { msg_send![super(self), viewDidMoveToWindow] };
+            crate::imp::pending_focus::view_moved_to_window(self);
+        }
+
+        // Only a focusable view with `on_text` is a text client: every other
+        // view answers nil, so taking first responder (a pressable, a
+        // keys-only view) never activates an input method.
+        #[method(inputContext)]
+        fn input_context(&self) -> *mut AnyObject {
+            let keys = self.focus_keys();
+            if keys.is_focusable() && keys.has_text() {
+                unsafe { msg_send![super(self), inputContext] }
+            } else {
+                std::ptr::null_mut()
+            }
+        }
+
+        // The Edit menu's Paste (and ⌘V through it) reaches the first
+        // responder that answers `paste:`. Only a text-taking view does, so
+        // on any other view Paste stays disabled and the responder chain
+        // goes on past it.
+        #[method(respondsToSelector:)]
+        fn responds_to_selector(&self, sel: objc2::runtime::Sel) -> bool {
+            if sel == objc2::sel!(paste:) {
+                let keys = self.focus_keys();
+                keys.is_focusable() && keys.has_text()
+            } else {
+                unsafe { msg_send![super(self), respondsToSelector: sel] }
+            }
+        }
+
+        #[method(paste:)]
+        fn paste(&self, _sender: *mut AnyObject) {
+            super::focus_view::paste(self);
+        }
+    }
+
+    // A focusable view with `on_text` is the input method's client
+    // (`focus_view`). Commit-only: a composition is held, not drawn, so the
+    // geometry answers are the view's own box and the document is empty.
+    unsafe impl NSTextInputClient for FlippedView {
+        #[method(insertText:replacementRange:)]
+        fn insert_text(&self, string: &AnyObject, _range: objc2_foundation::NSRange) {
+            let text = unsafe { super::focus_view::string_of(string as *const AnyObject as *mut AnyObject) };
+            super::focus_view::insert_text(self, text);
+        }
+
+        // Commands the key bindings map an unprevented key to (Enter →
+        // `insertNewline:`, arrows → `moveLeft:`): the view's `on_key_down`
+        // already heard the key, so nothing more happens, and no beep.
+        #[method(doCommandBySelector:)]
+        fn do_command_by_selector(&self, _sel: objc2::runtime::Sel) {}
+
+        #[method(setMarkedText:selectedRange:replacementRange:)]
+        fn set_marked_text(
+            &self,
+            string: &AnyObject,
+            _selected: objc2_foundation::NSRange,
+            _replacement: objc2_foundation::NSRange,
+        ) {
+            let text = unsafe { super::focus_view::string_of(string as *const AnyObject as *mut AnyObject) };
+            super::focus_view::set_marked(self, text);
+        }
+
+        #[method(unmarkText)]
+        fn unmark_text(&self) {
+            super::focus_view::unmark(self);
+        }
+
+        #[method(selectedRange)]
+        fn selected_range(&self) -> objc2_foundation::NSRange {
+            objc2_foundation::NSRange { location: self.focus_keys().marked_len_utf16(), length: 0 }
+        }
+
+        #[method(markedRange)]
+        fn marked_range(&self) -> objc2_foundation::NSRange {
+            let len = self.focus_keys().marked_len_utf16();
+            if len == 0 {
+                // `{NSNotFound, 0}`: no composition.
+                objc2_foundation::NSRange { location: isize::MAX as usize, length: 0 }
+            } else {
+                objc2_foundation::NSRange { location: 0, length: len }
+            }
+        }
+
+        #[method(hasMarkedText)]
+        fn has_marked_text(&self) -> bool {
+            self.focus_keys().has_marked_text()
+        }
+
+        #[method(attributedSubstringForProposedRange:actualRange:)]
+        fn attributed_substring(
+            &self,
+            _range: objc2_foundation::NSRange,
+            _actual: *mut objc2_foundation::NSRange,
+        ) -> *mut AnyObject {
+            std::ptr::null_mut()
+        }
+
+        #[method(validAttributesForMarkedText)]
+        fn valid_attributes_for_marked_text(&self) -> *mut AnyObject {
+            unsafe { msg_send![objc2::class!(NSArray), array] }
+        }
+
+        // Where the input method puts its candidate window: under the view,
+        // in screen coordinates.
+        #[method(firstRectForCharacterRange:actualRange:)]
+        fn first_rect_for_character_range(
+            &self,
+            _range: objc2_foundation::NSRange,
+            _actual: *mut objc2_foundation::NSRange,
+        ) -> CGRect {
+            unsafe {
+                let bounds: CGRect = msg_send![self, bounds];
+                let nil: *mut AnyObject = std::ptr::null_mut();
+                let in_window: CGRect = msg_send![self, convertRect: bounds, toView: nil];
+                let window: *mut AnyObject = msg_send![self, window];
+                if window.is_null() {
+                    in_window
+                } else {
+                    msg_send![window, convertRectToScreen: in_window]
+                }
+            }
+        }
+
+        #[method(characterIndexForPoint:)]
+        fn character_index_for_point(&self, _point: CGPoint) -> usize {
+            0
         }
     }
 );
@@ -1037,8 +1189,14 @@ impl FlippedView {
             pointer_events: Cell::new(None),
             preserves_focus: Cell::new(false),
             layout_transparent: Cell::new(false),
+            focus_keys: Default::default(),
         });
         unsafe { msg_send_id![super(this), init] }
+    }
+
+    /// `view(focusable = …)`'s state (`imp::focus_view`).
+    pub(crate) fn focus_keys(&self) -> &super::focus_view::FocusKeys {
+        &self.ivars().focus_keys
     }
 
     /// Flag this view as a focus-preserving press region. Called by

@@ -9,9 +9,11 @@
 //! [`KeyboardSink`]. Drives `MacosBackend::set_keyboard_sink_impl`.
 //!
 //! Per key-down the monitor runs the DOM's order: the focused field's
-//! `on_key_down` (`newcore::field_keys`), then the app-level sinks — ALWAYS,
-//! even for a key the field prevented, as a `document` keydown listener
-//! hears it on web — then Escape's topmost-overlay dismissal. It is one
+//! `on_key_down` (`newcore::field_keys`) or the focused focusable view's
+//! (`imp::focus_view`, which also hears key-ups), then the app-level sinks —
+//! ALWAYS, even for a key the field or view prevented, as a `document`
+//! keydown listener hears it on web — then Escape's topmost-overlay
+//! dismissal. It is one
 //! monitor, not one per concern, because AppKit does not define the order
 //! local monitors run in: with a separate field monitor that swallowed a
 //! prevented key, the app sinks lost that key-down whenever the field
@@ -430,8 +432,9 @@ pub(crate) fn ensure_key_monitor() {
 
 /// The monitor body; `true` swallows the event (returns `nil` to AppKit).
 ///
-/// A key-down/up is swallowed when the field's `on_key_down` prevented it
-/// (the field must not type it), when an app-level listener claimed it
+/// A key-down/up is swallowed when the field's `on_key_down` (or the
+/// focusable view's `on_key_down` / `on_key_up`) prevented it (the field
+/// must not type it, the view's input method must not see it), when an app-level listener claimed it
 /// (`PreventDefault` — so AppKit doesn't `NSBeep` on an unhandled key), or
 /// when Escape dismissed an overlay (the field editor would otherwise run
 /// `cancelOperation:`, which pops up completions). `flagsChanged` is NEVER
@@ -445,10 +448,13 @@ unsafe fn on_key_event(event: *mut NSObject) -> bool {
     let Some(raw) = read_raw(event) else { return false };
     let Some(ev) = translate(&raw) else { return false };
     let key_down = raw.kind == RawKind::KeyDown;
-    let window = if key_down { crate::newcore::field_keys::event_window(event) } else { std::ptr::null_mut() };
+    let key_up = raw.kind == RawKind::KeyUp;
+    let window =
+        if key_down || key_up { crate::newcore::field_keys::event_window(event) } else { std::ptr::null_mut() };
 
-    // 1. The focused field's own handler.
-    let field_prevented = key_down && crate::newcore::field_keys::field_prevents(window, &ev);
+    // 1. The focused field's or focusable view's own handler.
+    let field_prevented = (key_down && crate::newcore::field_keys::field_prevents(window, &ev))
+        || ((key_down || key_up) && super::focus_view::view_prevents(window, &ev, key_down));
 
     // 2. The app-level sinks, which hear every key whatever the field did.
     let sinks: Vec<KeyboardSink> = KEY_MONITOR.with(|m| {

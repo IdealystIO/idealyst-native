@@ -114,8 +114,7 @@ pub(crate) async fn set_text(text: &str) -> Result<(), ClipboardError> {
 #[cfg(target_os = "macos")]
 pub(crate) async fn text() -> Result<Option<String>, ClipboardError> {
     unsafe {
-        let pasteboard: *mut AnyObject =
-            msg_send![class!(NSPasteboard), generalPasteboard];
+        let pasteboard: *mut AnyObject = mac_files::general();
         if pasteboard.is_null() {
             return Err(ClipboardError::Backend(
                 "NSPasteboard generalPasteboard was nil".into(),
@@ -169,7 +168,7 @@ unsafe fn file_paths_of(urls: *mut AnyObject) -> Vec<std::path::PathBuf> {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) use mac_files::{files, has_files, has_text, html};
+pub(crate) use mac_files::{files, has_files, has_text, html, use_pasteboard_for_tests};
 
 /// `NSPasteboard`'s images and files, through the Obj-C runtime. Which
 /// flavour wins is [`crate::pasted::pasted_items`].
@@ -190,8 +189,23 @@ pub(crate) mod mac_files {
     /// `[NSPasteboard generalPasteboard]`, read at each call.
     pub(crate) struct GeneralPasteboard;
 
-    unsafe fn general() -> *mut AnyObject {
+    thread_local! {
+        /// The pasteboard a test reads instead of the general one
+        /// ([`use_pasteboard_for_tests`]).
+        static TEST_PASTEBOARD: std::cell::Cell<*mut AnyObject> = const { std::cell::Cell::new(std::ptr::null_mut()) };
+    }
+
+    /// The pasteboard the reads go to: the general one, or a test's.
+    pub(crate) unsafe fn general() -> *mut AnyObject {
+        let test = TEST_PASTEBOARD.with(|p| p.get());
+        if !test.is_null() {
+            return test;
+        }
         msg_send![class!(NSPasteboard), generalPasteboard]
+    }
+
+    pub(crate) fn use_pasteboard_for_tests(pasteboard: *mut AnyObject) {
+        TEST_PASTEBOARD.with(|p| p.set(pasteboard));
     }
 
     /// Whether the general pasteboard offers one of `utis`

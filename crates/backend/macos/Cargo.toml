@@ -66,6 +66,9 @@ runtime-vocabulary = { workspace = true }
 # worker-thread `RuntimeServerShell` from the shared native-shell crate
 # (also consumed by iOS, Android).
 runtime-server-shell-native = { workspace = true, optional = true }
+# The pasteboard read every backend on macOS shares: a focusable view's
+# Paste (`src/imp/focus_view.rs`).
+clipboard = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.5"
@@ -124,6 +127,9 @@ objc2-app-kit = { version = "0.2", features = [
     "NSFont",
     "NSAppearance",
     "NSAccessibilityConstants",
+    # A focusable `view` with `on_text` is the input method's client
+    # (`src/imp/focus_view.rs`).
+    "NSTextInputClient",
 ] }
 raw-window-handle = "0.6"
 
@@ -281,6 +287,14 @@ harness = false
 # app-level key source hears shortcuts with their modifiers. Main-thread only.
 [[test]]
 name = "robot_native_key"
+harness = false
+
+# Real-AppKit test of a focusable `view` (`src/imp/focus_view.rs`): attach-safe
+# focus, a press focusing it, its key handlers in the key monitor, typed text
+# and an input method's commit through the input context, Paste down the
+# responder chain (a named pasteboard), and a keys-only view. Main-thread only.
+[[test]]
+name = "focusable_view"
 harness = false
 
 # Real-AppKit test of sibling `z_index`: `apply_style` writes
