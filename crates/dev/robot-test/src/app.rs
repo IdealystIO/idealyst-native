@@ -34,7 +34,9 @@
 //! where it was before the screen's data came in. One wait in the app is
 //! bounded under the relay's reply window; when it runs out the app answers
 //! "not settled" without acting, and the action is sent again until the
-//! test's timeout, then fails naming what was still pending.
+//! test's timeout, then fails naming what was still pending. Each call
+//! bounds the wait by what is left of the test's timeout and by the call's
+//! I/O timeout, so the app always answers before the client gives up.
 //! [`Locator::after_settled`] waits on named work instead of everything,
 //! [`Locator::no_settle`] acts at once, and [`App::wait_settled`] /
 //! [`App::wait_settled_all`] wait with no action.
@@ -67,6 +69,10 @@ const POLL: Duration = Duration::from_millis(50);
 /// What the app's answer starts with when a wait in the app ran out
 /// (`runtime_vocabulary::robot::NOT_SETTLED`): the action did not run.
 const NOT_SETTLED: &str = "not settled";
+
+/// The shortest wait the app is asked for: two looks a frame apart, the
+/// least that can find it settled.
+const SETTLE_FLOOR: Duration = Duration::from_millis(50);
 
 /// A connection to the running app under test — the handle a `#[idea_test]`
 /// body receives. Locate elements with [`App::test_id`] / [`App::text`] /
@@ -724,7 +730,8 @@ impl App {
     }
 
     fn settled(&mut self, desc: &str, args: Value) {
-        self.wait(desc, |app| match app.client.call("wait_settled", args.clone()) {
+        let deadline = Instant::now() + self.timeout;
+        self.wait(desc, |app| match app.client.call("wait_settled", app.with_settle_bound(args.clone(), deadline)) {
             Ok(_) => Ok(()),
             Err(e) => match CallError::of(&e) {
                 Some(ce) if ce.is_transient() => Err(Failure::Busy(format!("wait_settled: {ce}"))),
@@ -732,6 +739,24 @@ impl App {
                 _ => Err(Failure::Fatal(format!("wait_settled failed: {e}"))),
             },
         })
+    }
+
+    /// `args` with `timeout_ms`: how long one wait in the app may last.
+    /// At most what is left of the test's timeout, so a test fails near its
+    /// own timeout rather than an in-app wait later; and short enough that
+    /// the app answers before the relay gives up on this call (the client's
+    /// I/O timeout less its relay margin, less one margin more for the
+    /// answer to travel). An action the relay gave up on could still run in
+    /// the app once it settled, after the test had already failed it. The
+    /// app caps it again at its own maximum (4 s).
+    fn with_settle_bound(&self, mut args: Value, deadline: Instant) -> Value {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let window = self.client.io_timeout().saturating_sub(crate::client::RELAY_MARGIN * 2);
+        let bound = left.min(window).max(SETTLE_FLOOR);
+        if let Value::Object(map) = &mut args {
+            map.insert("timeout_ms".into(), json!(bound.as_millis() as u64));
+        }
+        args
     }
 
     /// The app's HTTP: hold, delay or fail its requests by URL
@@ -1531,11 +1556,18 @@ impl<'a> Locator<'a> {
     ///
     /// [`after_settled`]: Self::after_settled
     /// [`no_settle`]: Self::no_settle
-    fn settle_args(&self, args: &mut Value) {
-        if let Value::Object(map) = args {
-            if self.no_settle {
+    /// The wait is bounded by `deadline`, the action's own timeout
+    /// ([`App::with_settle_bound`]).
+    fn settle_args(&self, args: &mut Value, deadline: Instant) {
+        if self.no_settle {
+            if let Value::Object(map) = args {
                 map.insert("wait".into(), json!(false));
-            } else if !self.settle.is_empty() {
+            }
+            return;
+        }
+        *args = self.app.with_settle_bound(std::mem::take(args), deadline);
+        if let Value::Object(map) = args {
+            if !self.settle.is_empty() {
                 map.insert("settle".into(), json!(self.settle));
             }
         }
@@ -1553,7 +1585,7 @@ impl<'a> Locator<'a> {
                 if let Value::Object(map) = &mut args {
                     map.insert("element_id".into(), json!(id));
                 }
-                self.settle_args(&mut args);
+                self.settle_args(&mut args, deadline);
                 self.send_action(verb, args).map(|_| ())
             });
             match attempt {
@@ -1688,7 +1720,7 @@ impl<'a> Locator<'a> {
                 if let Value::Object(map) = &mut args {
                     map.insert("element_id".into(), json!(id));
                 }
-                self.settle_args(&mut args);
+                self.settle_args(&mut args, deadline);
                 let mut sent = self.send_action(send, args.clone());
                 // In the window but clipped by its scroll view (the point
                 // lands on whatever is beside it) or past the window edge:

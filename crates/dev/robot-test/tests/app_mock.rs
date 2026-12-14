@@ -1036,15 +1036,22 @@ fn context_click_right_clicks_on_desktop_and_long_presses_on_a_phone() {
     app.test_id("cta").context_click();
     assert!(started.elapsed() >= robot_test::LONG_PRESS, "held for {:?}", started.elapsed());
     let m = state.lock().unwrap();
-    let presses: Vec<(&str, &Value)> = m
+    let presses: Vec<(&str, Value)> = m
         .requests
         .iter()
         .filter(|(c, _)| c.ends_with("_native"))
-        .map(|(c, a)| (c.as_str(), a))
+        .map(|(c, a)| {
+            // The press waits for the app to settle (bounded); the release
+            // lifts a press already down and doesn't.
+            let mut a = a.clone();
+            let bounded = a.as_object_mut().unwrap().remove("timeout_ms").is_some();
+            assert_eq!(bounded, c == "press_native", "{c}");
+            (c.as_str(), a)
+        })
         .collect();
     assert_eq!(
         presses,
-        [("press_native", &json!({ "element_id": 30 })), ("release_native", &json!({ "element_id": 30 }))]
+        [("press_native", json!({ "element_id": 30 })), ("release_native", json!({ "element_id": 30 }))]
     );
 }
 
@@ -1076,7 +1083,8 @@ fn every_native_pointer_action_scrolls_its_element_into_view_first() {
     fresh(&state);
     app.test_id("tab").drag_native(&[(1.0, 2.0), (30.0, 2.0)]);
     assert_eq!(verbs(&state), ["scroll_into_view", "drag_native"]);
-    let drag = state.lock().unwrap().requests.iter().find(|(c, _)| c == "drag_native").unwrap().1.clone();
+    let mut drag = state.lock().unwrap().requests.iter().find(|(c, _)| c == "drag_native").unwrap().1.clone();
+    assert!(drag.as_object_mut().unwrap().remove("timeout_ms").is_some(), "a settling action bounds its wait");
     assert_eq!(drag, json!({ "points": [[1.0, 2.0], [30.0, 2.0]], "element_id": 50 }));
 
     fresh(&state);
@@ -1254,10 +1262,52 @@ fn wait_settled_asks_again_until_settled_then_names_what_is_still_pending() {
         state.lock().unwrap().requests.iter().filter(|(c, _)| c == "wait_settled").map(|(_, a)| a.clone()).collect();
     assert_eq!(sent.len(), 4, "two not settled, then settled, then everything");
     assert_eq!(sent[0]["ids"], json!(["load", "rows"]));
-    assert_eq!(sent[3], json!({}));
+    assert!(sent[3].get("ids").is_none(), "everything: {}", sent[3]);
 
     state.lock().unwrap().unsettled = u32::MAX;
     app.set_timeout(Duration::from_millis(200));
     let msg = panic_message(|| app.wait_settled(&["load"]));
     assert!(msg.contains("still pending: `load`"), "got: {msg}");
+}
+
+/// #3291, found driving a live app: each wait in the app ran its default
+/// 3 s whatever the test had left, so a 2 s test failed after 3 s; and
+/// with an I/O timeout under ~3 s the relay gave up on an action while the
+/// app still waited, so the tap could land after the test had failed it.
+/// Every settling call now carries `timeout_ms` bounded by both.
+#[test]
+fn regression_a_wait_in_the_app_is_bounded_by_the_test_timeout_and_the_reply_window() {
+    let sent = |state: &Arc<Mutex<Mock>>, verb: &str| -> Vec<u64> {
+        let m = state.lock().unwrap();
+        m.requests.iter().filter(|(c, _)| c == verb).map(|(_, a)| a["timeout_ms"].as_u64().expect("timeout_ms sent")).collect()
+    };
+
+    // The test's time left bounds it.
+    let (addr, state) = spawn_mock_app_with(Mock::default());
+    let mut app = App::connect(addr).unwrap();
+    app.set_timeout(Duration::from_millis(1_500));
+    app.wait_settled_all();
+    app.test_id("cta").click();
+    for ms in sent(&state, "wait_settled").into_iter().chain(sent(&state, "tap_native")) {
+        assert!((50..=1_500).contains(&ms), "bounded by the 1.5 s test timeout: {ms}");
+    }
+
+    // The reply window bounds it: under the relay's wait for this call.
+    let (addr, state) = spawn_mock_app_with(Mock::default());
+    let mut app = App::connect(addr).unwrap();
+    app.set_timeout(Duration::from_secs(20));
+    app.set_io_timeout(Duration::from_secs(2));
+    app.test_id("cta").click();
+    app.wait_settled(&["load"]);
+    for ms in sent(&state, "tap_native").into_iter().chain(sent(&state, "wait_settled")) {
+        assert!(ms <= 1_000, "under a 2 s I/O timeout's relay window: {ms}");
+    }
+
+    // An action that doesn't wait sends no bound.
+    let (addr, state) = spawn_mock_app_with(Mock::default());
+    let mut app = App::connect(addr).unwrap();
+    app.test_id("cta").no_settle().click();
+    let m = state.lock().unwrap();
+    let tap = &m.requests.iter().rev().find(|(c, _)| c == "tap_native").unwrap().1;
+    assert!(tap.get("timeout_ms").is_none(), "{tap}");
 }

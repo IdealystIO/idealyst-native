@@ -15,7 +15,7 @@ pub const DEFAULT_IO_TIMEOUT: Duration = Duration::from_secs(8);
 /// How much sooner than the client the relay is asked to give up (the
 /// envelope's `timeout_ms`), so a busy app is reported by the relay — which
 /// knows the app is the slow side — before the client's own read times out.
-const RELAY_MARGIN: Duration = Duration::from_millis(500);
+pub(crate) const RELAY_MARGIN: Duration = Duration::from_millis(500);
 
 /// Why a [`RobotClient::call`] failed. Carried inside the `anyhow::Error`
 /// it returns; [`CallError::of`] finds it.

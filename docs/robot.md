@@ -244,9 +244,12 @@ answers an error starting `not settled` that names what is still pending,
 and the action has **not** run, for example
 ``not settled after 3000 ms: still pending: `sheet-period-load`, GET http://…/api/period, 1 animation``.
 robot-test sends the call again until the test's own timeout, then fails
-with that message: fix the test by waiting on a named id, or mark the work
-`background`. In process (`invoke_command`, with no transport to answer
-later) `wait_settled` is one look and the actions do not wait.
+with that message. It asks each wait for no longer than the test has left,
+and short enough to answer inside the call's I/O timeout (less a second),
+so an action the client gave up on never runs late. When a test fails,
+fix it by waiting on a named id, or mark the work `background`. In
+process (`invoke_command`, with no transport to answer later)
+`wait_settled` is one look and the actions do not wait.
 
 ## Native input: `tap_native`, `drag_native`, `hover_native`, `press_native`, `context_click`, `key`
 

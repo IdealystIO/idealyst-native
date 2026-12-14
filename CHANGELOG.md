@@ -20,7 +20,8 @@ releases.
   the app until no `robot::busy` work, `net` request or finite animation is pending and the
   element held still for a frame, then act where it rests. Each action takes at least one frame
   longer. A wait that runs out (3 s by default) answers `not settled …` naming what is pending,
-  without acting; robot-test sends it again until the test's timeout. **Migration:** a test that
+  without acting; robot-test sends it again until the test's timeout, asking each wait for no
+  longer than the test has left and the call's I/O timeout allows. **Migration:** a test that
   taps mid-load on purpose adds `.no_settle()` (`"wait": false` over the bridge); work that
   never finishes and is not a socket or a timer (a long-poll request, an app's own forever
   loop) is marked `.background()`. See `docs/robot.md`, "Waiting until the app has settled".
