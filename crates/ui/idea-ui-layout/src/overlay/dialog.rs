@@ -209,6 +209,11 @@ pub fn Dialog(props: &DialogProps) -> Element {
     let fill = props.height == DialogHeight::Fill;
     let presentation = dialog_presentation_for(props.phone.clone(), props.height);
     let max_height = props.max_height.clone();
+    // The title names the dialog for assistive tech, read at each open.
+    let name = {
+        let title = title.clone();
+        Reactive::derive(move || Some(title.get()).filter(|t| !t.is_empty()))
+    };
     if props.frame == DialogFrame::Bare {
         return ui! {
             Modal(
@@ -220,6 +225,7 @@ pub fn Dialog(props: &DialogProps) -> Element {
                 scrolls = false,
                 fill = fill,
                 max_height = max_height,
+                accessibility_label = name,
                 content = move || body.build(),
             )
         };
@@ -256,6 +262,7 @@ pub fn Dialog(props: &DialogProps) -> Element {
             scrolls = !fill,
             fill = fill,
             max_height = max_height,
+            accessibility_label = name,
         )
     }
 }

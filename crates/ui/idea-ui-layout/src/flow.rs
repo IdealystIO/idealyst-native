@@ -553,6 +553,7 @@ fn step_sheet(
             open = open,
             presentation = dialog_presentation(),
             on_dismiss = Some(close.clone()),
+            accessibility_label = Some(labels.steps.clone()),
             content = move || {
                 let key = key.clone();
                 let jump = on_step.clone();

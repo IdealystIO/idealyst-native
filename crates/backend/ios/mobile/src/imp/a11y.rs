@@ -92,7 +92,11 @@ pub(crate) fn apply(node: &IosNode, props: &AccessibilityProps, inferred_role: O
     let role_forces_element = resolved_role
         .map(role_forces_accessibility_element)
         .unwrap_or(false);
-    if props.label.is_some() || role_forces_element {
+    // A labelled overlay (a dialog) stays a container: its label names it,
+    // and VoiceOver still walks into what it holds.
+    let label_makes_element =
+        props.label.is_some() && !resolved_role.is_some_and(|r| r.labels_a_container());
+    if label_makes_element || role_forces_element {
         let _: () = unsafe { msg_send![view, setIsAccessibilityElement: true] };
     }
 

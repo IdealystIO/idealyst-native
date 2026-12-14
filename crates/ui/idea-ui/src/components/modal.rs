@@ -115,8 +115,8 @@ use runtime_core::primitives::portal::ViewportPlacement;
 use runtime_core::{
     component, component_styles, effect, presence, EdgeInsets, safe_area_insets, stylesheet, viewport_size, AlignItems, Color,
     Easing, Element, FlexDirection, IdealystSchema, IntoElement, JustifyContent, Length, Overflow,
-    PointerEvents, Position, PresenceAnim, PresenceState, Reactive, Ref, StyleApplication, StyleRules, StyleSheet,
-    Tokenized, ViewHandle
+    PointerEvents, Position, PresenceAnim, PresenceState, Reactive, Ref, Role, StyleApplication, StyleRules,
+    StyleSheet, Tokenized, ViewHandle
 };
 
 use crate::theme::IdeaThemeRef;
@@ -486,6 +486,11 @@ pub struct ModalProps {
     /// (the default) keeps the viewport's cap. Read live. Ignored by
     /// `Sheet` and `FullScreen`.
     pub max_height: Option<f32>,
+    /// The dialog's name for assistive tech: the surface is a dialog
+    /// (`Role::Dialog`, modal on the web) and this is what a screen reader
+    /// calls it, usually the title. Read at each open. `Dialog` passes its
+    /// `title`.
+    pub accessibility_label: Option<String>,
 }
 
 /// The modal body builder. A newtype over `Rc<dyn Fn() -> Element>` whose
@@ -613,6 +618,7 @@ impl Default for ModalProps {
             scrolls: true,
             fill: false,
             max_height: Reactive::Static(None),
+            accessibility_label: Reactive::Static(None),
             styles: Default::default(),
         }
     }
@@ -1180,6 +1186,7 @@ pub fn Modal(props: ModalProps) -> Element {
     let scrolls = props.scrolls;
     let fill = props.fill;
     let max_height = props.max_height;
+    let accessibility_label = props.accessibility_label;
     let styles = props.styles;
 
     // `presence` keeps the portal mounted through the EXIT window, then truly
@@ -1204,6 +1211,7 @@ pub fn Modal(props: ModalProps) -> Element {
                 scrolls,
                 fill,
                 max_height: max_height.clone(),
+                label: accessibility_label.get(),
             },
             open.clone(),
             on_dismiss.clone(),
@@ -1376,13 +1384,23 @@ struct ModalParts {
     fill: bool,
     /// The author's lower cap ([`ModalProps::max_height`]).
     max_height: Reactive<Option<f32>>,
+    /// The dialog's accessible name ([`ModalProps::accessibility_label`]).
+    label: Option<String>,
 }
 
 impl ModalParts {
     /// Just a scrolling body, no fixed sections.
     #[cfg(test)]
     fn body(content: Element) -> Self {
-        Self { header: None, content, footer: None, scrolls: true, fill: false, max_height: Reactive::Static(None) }
+        Self {
+            header: None,
+            content,
+            footer: None,
+            scrolls: true,
+            fill: false,
+            max_height: Reactive::Static(None),
+            label: None,
+        }
     }
 }
 
@@ -1423,6 +1441,9 @@ fn assemble_overlay(
             }
         })
         .with_style(StyleApplication::new(backdrop_hit_sheet()))
+        // Not a button to assistive tech: Escape, back and the dialog's
+        // own close dismiss it there.
+        .a11y_hidden(true)
         .into_element();
         runtime_core::view(vec![hit])
             .with_style(ModalStyles::backdrop().overridden(styles.backdrop.as_ref()))
@@ -1450,7 +1471,7 @@ fn assemble_overlay(
     // blocks are view-wrapped by the macro). Wrap it in the padded, column body
     // view. Inter-item spacing is the content's own concern (wrap it in a
     // `Stack` for a gap); the body supplies padding + scroll behavior.
-    let ModalParts { header, content, footer, scrolls, fill, max_height } = parts;
+    let ModalParts { header, content, footer, scrolls, fill, max_height, label } = parts;
     let body_look = ModalStyles::body().overridden(styles.body.as_ref());
     let body = if scrolls {
         runtime_core::view(vec![content]).with_style(body_look).into_element()
@@ -1625,7 +1646,14 @@ fn assemble_overlay(
     // It is the SURFACE, not a wrapper, because the wrappers span the
     // viewport under a sheet: the consuming box must be exactly the visible
     // one, or the scrim beside a centered sheet goes dead.
-    let surface = runtime_core::pressable(surface_children, || {}).with_style(surface_style).into_element();
+    //
+    // To assistive tech it is the dialog, named by `label`: without the
+    // role a pressable reads as a button.
+    let mut surface = runtime_core::pressable(surface_children, || {}).with_style(surface_style).a11y_role(Role::Dialog);
+    if let Some(label) = label {
+        surface = surface.a11y_label(label);
+    }
+    let surface = surface.into_element();
 
     // Animation wrapper: the fade + translateY slide live on this real
     // `view` (`ViewHandle`), driven by `card_opacity`/`card_slide` (bound +
@@ -2369,6 +2397,7 @@ mod tests {
                 scrolls: true,
                 fill: false,
                 max_height: Reactive::Static(None),
+                label: None,
             },
             Ref::new(),
             Ref::new(),
@@ -2460,6 +2489,7 @@ mod tests {
                         scrolls: false,
                         fill: false,
                         max_height: Reactive::Static(None),
+                        label: None,
                     },
                     Ref::new(),
                     Ref::new(),
@@ -2521,6 +2551,7 @@ mod tests {
                         scrolls: true,
                         fill: false,
                         max_height: Reactive::Static(None),
+                        label: None,
                     },
                     Ref::new(),
                     Ref::new(),

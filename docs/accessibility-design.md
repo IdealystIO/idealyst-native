@@ -129,8 +129,8 @@ uses the underlying NSString constants
 | `Status`         | (announce on update)                   | `setLiveRegion(POLITE)`                            | `status`          | `.staticText` + announce        |
 | `ProgressBar`    | `.updatesFrequently` + value          | `android.widget.ProgressBar`                       | `progressbar`     | `.progressIndicator`            |
 | `Spinner`        | `.updatesFrequently` + `.image`        | `android.widget.ProgressBar` (indeterminate)       | `progressbar`+ `aria-valuetext` | `.busyIndicator`        |
-| `Dialog`         | (post `screenChanged`)                 | `setPaneTitle(label)`                              | `dialog`          | `.window` + `subrole=AXDialog`  |
-| `AlertDialog`    | (post `screenChanged`)                 | `setPaneTitle` + assertive live region             | `alertdialog`     | `.window` + `subrole=AXSystemDialog` |
+| `Dialog`         | (post `screenChanged`)                 | `setPaneTitle(label)`                              | `dialog` + `aria-modal=true` | `.window` + `subrole=AXDialog`  |
+| `AlertDialog`    | (post `screenChanged`)                 | `setPaneTitle` + assertive live region             | `alertdialog` + `aria-modal=true` | `.window` + `subrole=AXSystemDialog` |
 | `Drawer`         | (none — same as `Dialog`)              | `setPaneTitle`                                     | `dialog`          | `.drawer`                       |
 | `Popover`        | (none)                                 | `setPaneTitle`                                     | `dialog` + `aria-modal=false` | `.popover` (no first-class) |
 | `Tooltip`        | (helper text via `accessibilityHint`)  | `setRoleDescription("tooltip")`                    | `tooltip`         | `.helpTag`                      |
@@ -152,6 +152,13 @@ uses the underlying NSString constants
 - **`Drawer` / `Popover`** — macOS has a first-class `drawer` role.
   Other platforms map to `Dialog` semantics; the visual chrome diverges
   but the AX behavior is the same (modal-ish, has a label, dismissable).
+- **A labelled overlay stays a container** (`Role::labels_a_container`:
+  `Dialog`, `AlertDialog`, `Drawer`, `Popover`). iOS and Android read a
+  labelled view as one element and stop there, so a labelled dialog would
+  hide its own content. For these roles iOS doesn't make the label force
+  `isAccessibilityElement`, and Android puts the label in the pane title,
+  not `contentDescription`. idea-ui's `Modal` surface is a `Dialog` named
+  by `ModalProps::accessibility_label` (`Dialog` passes its title).
 - **`Separator`** — visual on iOS / Android (no AX node). Web emits
   `<hr role="separator">`. macOS uses `.splitter`. None of these are
   focusable unless paired with `Slider`-like behavior, which we leave to

@@ -268,6 +268,17 @@ impl Role {
             _ => return None,
         })
     }
+
+    /// Whether an element of this role is an overlay that holds other
+    /// elements (a dialog, a drawer, a popover), whose label NAMES it
+    /// rather than replacing what it holds. iOS and Android read a
+    /// labelled view as one element and stop walking into it, so a
+    /// labelled dialog would hide its own content from VoiceOver and
+    /// TalkBack; for these roles they keep the view a container and use
+    /// the label as its name (Android: the pane title).
+    pub fn labels_a_container(self) -> bool {
+        matches!(self, Role::Dialog | Role::AlertDialog | Role::Drawer | Role::Popover)
+    }
 }
 
 /// What assistive tech is told about a checkable element.
@@ -401,12 +412,15 @@ impl AccessibilityProps {
     pub fn dom_attributes(
         &self,
         inferred_role: Option<Role>,
-    ) -> [(&'static str, Option<&str>); 15] {
+    ) -> [(&'static str, Option<&str>); 16] {
         let flag = |trait_: AccessibilityTraits| self.traits.contains(trait_).then_some("true");
         let t = self.traits;
         let role = self.role.or(inferred_role);
         [
             ("role", role.and_then(Role::aria)),
+            // A dialog blocks the page under it. Drawer and popover share
+            // the `dialog` role but needn't be modal.
+            ("aria-modal", matches!(role, Some(Role::Dialog | Role::AlertDialog)).then_some("true")),
             ("aria-label", self.label.as_deref()),
             // A free-form hint has no node for `aria-describedby` to point
             // at. Screen readers announce `title` as the description.
@@ -713,6 +727,32 @@ mod tests {
         // ARIA has no spinner: it is an indeterminate progressbar.
         assert_eq!(Role::Spinner.aria(), Some("progressbar"));
         assert_eq!(Role::Text.aria(), None, "ARIA has no first-class text role");
+    }
+
+    /// LumiTask #3114: an open idea-ui Modal read as a button, with no
+    /// dialog role and no modal state.
+    #[test]
+    fn regression_a_dialog_is_modal_and_a_popover_is_not() {
+        let dialog = AccessibilityProps { role: Some(Role::Dialog), label: Some("Settings".into()), ..Default::default() };
+        assert_eq!(attr(&dialog, "role").as_deref(), Some("dialog"));
+        assert_eq!(attr(&dialog, "aria-modal").as_deref(), Some("true"));
+        assert_eq!(attr(&dialog, "aria-label").as_deref(), Some("Settings"));
+        let alert = AccessibilityProps { role: Some(Role::AlertDialog), ..Default::default() };
+        assert_eq!(attr(&alert, "aria-modal").as_deref(), Some("true"));
+        let popover = AccessibilityProps { role: Some(Role::Popover), ..Default::default() };
+        assert_eq!(attr(&popover, "role").as_deref(), Some("dialog"));
+        assert_eq!(attr(&popover, "aria-modal"), None);
+        assert_eq!(attr(&AccessibilityProps::default(), "aria-modal"), None);
+    }
+
+    #[test]
+    fn only_overlay_roles_are_named_containers() {
+        for role in [Role::Dialog, Role::AlertDialog, Role::Drawer, Role::Popover] {
+            assert!(role.labels_a_container(), "{role:?}");
+        }
+        for role in [Role::Group, Role::Button, Role::Region, Role::Text] {
+            assert!(!role.labels_a_container(), "{role:?}");
+        }
     }
 
     use super::*;

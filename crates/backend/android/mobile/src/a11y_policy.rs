@@ -63,10 +63,16 @@ impl A11yWrites {
     /// `inferred_role`. An explicit `props.role` wins.
     pub(crate) fn of(props: &AccessibilityProps, inferred_role: Option<Role>) -> Self {
         let role = props.role.or(inferred_role);
+        // A labelled overlay (a dialog) keeps its content readable: a
+        // `contentDescription` on it would be all TalkBack reads, so its
+        // label is the pane title instead.
+        let names_container = role.is_some_and(Role::labels_a_container);
         // Important-for-accessibility: hidden > labelled/role-forced > auto.
         let important = if props.hidden {
             IMPORTANT_NO_HIDE_DESCENDANTS
-        } else if props.label.is_some() || role.map(role_forces_focus).unwrap_or(false) {
+        } else if (props.label.is_some() && !names_container)
+            || role.map(role_forces_focus).unwrap_or(false)
+        {
             IMPORTANT_YES
         } else {
             IMPORTANT_AUTO
@@ -83,9 +89,9 @@ impl A11yWrites {
             None => LIVE_REGION_NONE,
         };
         Self {
-            content_description: compose_label(props),
+            content_description: if names_container { None } else { compose_label(props) },
             tooltip: props.hint.clone(),
-            pane_title: props.identifier.clone(),
+            pane_title: if names_container { props.label.clone() } else { props.identifier.clone() },
             important,
             live_region,
             heading: matches!(role, Some(Role::Header)),
@@ -292,6 +298,22 @@ mod tests {
     #[test]
     fn compose_label_default_props_is_none() {
         assert!(compose_label(&AccessibilityProps::default()).is_none());
+    }
+
+    /// LumiTask #3114: a labelled dialog would have read as its label
+    /// alone, hiding the dialog's content from TalkBack.
+    #[test]
+    fn regression_a_labelled_dialog_is_named_by_its_pane_title() {
+        let props = AccessibilityProps { role: Some(Role::Dialog), label: Some("Settings".into()), ..Default::default() };
+        let w = A11yWrites::of(&props, Some(Role::Button));
+        assert_eq!(w.content_description, None);
+        assert_eq!(w.pane_title.as_deref(), Some("Settings"));
+        assert_eq!(w.important, IMPORTANT_AUTO);
+        // A labelled group still reads as one element.
+        let group = AccessibilityProps { role: Some(Role::Group), label: Some("Card".into()), ..Default::default() };
+        let w = A11yWrites::of(&group, None);
+        assert_eq!(w.content_description.as_deref(), Some("Card"));
+        assert_eq!(w.important, IMPORTANT_YES);
     }
 
     #[test]

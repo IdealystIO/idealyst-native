@@ -5907,6 +5907,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **An open `Modal` (and so `Dialog`, `Sheet`) is a named modal dialog to assistive tech**
+  (`idea-ui` minor, `idea-ui-layout` patch, `runtime-shared` minor, `backend-ios-mobile` and
+  `backend-android-mobile` patch; #3114). The surface is a pressable (it swallows taps on the
+  card), so it read as a button, and the backdrop's tap target was a second, unnamed button. The
+  surface now has `Role::Dialog`, named by the new `ModalProps::accessibility_label` (`Dialog`
+  passes its title), and the backdrop's tap target is hidden from assistive tech. The web writes
+  `aria-modal="true"` for `Dialog` and `AlertDialog`. New `Role::labels_a_container()`: a
+  labelled dialog, drawer or popover stays a container on iOS (the label no longer forces
+  `isAccessibilityElement`) and Android (the label is the pane title, not the
+  `contentDescription`), so its content stays readable.
+
 - **Enter in a table cell editor's field saves once and leaves the editor closed** (`idea-ui`
   patch; #3120). On the web and desktop a text field's `on_key_down` runs first and the
   app-level key listener hears the same press after it. With `CellEdit::field_keys()` wired,
