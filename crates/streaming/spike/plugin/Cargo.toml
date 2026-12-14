@@ -16,6 +16,8 @@ runtime-world = { workspace = true }
 runtime-scene = { workspace = true }
 runtime-shared = { workspace = true }
 spike-points = { path = "../points" }
+# `Panel`'s implementation builds the app's idea-ui components.
+idea-ui = { workspace = true }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(idealyst_stream_guest)'] }

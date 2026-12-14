@@ -1,0 +1,45 @@
+# stream-spike-web — one signed plugin bundle mounted on web and on the GPU
+# backend host-winit drives, the scene trees compared against one golden
+# (`tests/panel.tree`). The web half runs under wasm-bindgen-test in headless
+# Chrome; the GPU half headless (render-wgpu's offscreen `Screenshotter`).
+# A spike test crate: not published, not depended on.
+
+[package]
+name = "stream-spike-web"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+# The embedded spike bundles (`PLUGIN_WASM`), built by stream-spike's build
+# script.
+stream-spike = { path = ".." }
+remote-host = { path = "../../host" }
+remote-bundle = { path = "../../bundle-format" }
+spike-points = { path = "../points" }
+# The app components the plugin builds (Card, Tag, Button) and their theme.
+idea-ui = { workspace = true }
+runtime-core = { workspace = true }
+runtime-vocabulary = { workspace = true, features = ["remote", "robot"] }
+runtime-world = { workspace = true }
+runtime-shared = { workspace = true, features = ["robot"] }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+backend-web = { workspace = true, features = ["robot"] }
+# The sandbox tests' bundle (`spike-remoteattr`) and the host functions it
+# imports, for the limits rerun in the browser.
+spike-remoteattr = { path = "../remoteattr" }
+spike-camera = { path = "../camera" }
+web-glue = { workspace = true }
+wasm-bindgen-test = "0.3"
+# The test reads its own module's exports (`tests/web.rs`): a plain `cargo
+# test` build has no generated component table.
+wasm-bindgen = "0.2"
+js-sys = "0.3"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+render-wgpu = { workspace = true, features = ["headless", "robot"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(idealyst_stream_guest)'] }

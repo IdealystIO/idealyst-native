@@ -12580,6 +12580,7 @@ dependencies = [
 name = "spike-plugin"
 version = "0.1.0"
 dependencies = [
+ "idea-ui",
  "runtime-core",
  "runtime-scene",
  "runtime-shared",
@@ -12898,6 +12899,29 @@ dependencies = [
  "spike-remoteattr",
  "stack-navigator",
  "wasmi",
+]
+
+[[package]]
+name = "stream-spike-web"
+version = "0.1.0"
+dependencies = [
+ "backend-web",
+ "idea-ui",
+ "js-sys",
+ "remote-bundle",
+ "remote-host",
+ "render-wgpu",
+ "runtime-core",
+ "runtime-shared",
+ "runtime-vocabulary",
+ "runtime-world",
+ "spike-camera",
+ "spike-points",
+ "spike-remoteattr",
+ "stream-spike",
+ "wasm-bindgen",
+ "wasm-bindgen-test",
+ "web-glue",
 ]
 
 [[package]]

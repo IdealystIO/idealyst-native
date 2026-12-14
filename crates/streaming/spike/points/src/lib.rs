@@ -29,3 +29,16 @@ pub fn Changed(title: String, extra: i64);
 /// A point the tests' app never offers.
 #[plugin_point]
 pub fn Unoffered(title: String);
+
+/// Context the app offers its plugins: `Panel`'s implementation reads it
+/// with `inject`, which reaches the app through the component table on web.
+#[derive(Clone, Debug, PartialEq, Remote)]
+pub struct Accent {
+    pub name: String,
+}
+
+/// A panel built from the app's idea-ui components: the point the
+/// host-winit and web twins (`stream-spike-web`) mount, the same bundle on
+/// both. Not offered by `tests/points.rs`, so its listings don't change.
+#[plugin_point]
+pub fn Panel(title: String);

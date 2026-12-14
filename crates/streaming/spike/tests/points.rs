@@ -6,8 +6,12 @@
 
 use std::rc::Rc;
 
+// The plugin's `Panel` builds idea-ui's components: link them, so the app
+// this test plays has them to offer (nothing here names idea-ui otherwise).
+extern crate idea_ui as _;
+
 use host_mock::Harness;
-use remote_host::remote::{install_empty, provides_with, Options, PluginPoint, RemoteApp, Sandbox, StopReason, Unavailable};
+use remote_host::remote::{install_empty, provides_with, ComponentSet, Options, PluginPoint, RemoteApp, Sandbox, StopReason, Unavailable};
 use runtime_core::{ui, Element, IntoElement};
 use runtime_scene::Realized;
 use spike_points::{Changed, ChangedProps, Head, Tab, TabProps, Unoffered, UnofferedProps};
@@ -160,7 +164,12 @@ fn point_requires_checked_against_provides() {
 
     let release = remote_bundle::with_requires(PLUGIN_WASM, &requires).unwrap();
     let plugins = install_empty(Options::default());
-    let err = plugins.set_sandboxed("acme", &release, sandbox()).expect_err("implements points the app doesn't offer as built");
+    // The plugin also builds idea-ui's components (its `Panel`), which its
+    // release lists: each sandbox here allows them, so only points refuse.
+    let idea_ui = || ComponentSet::crates(["idea_ui"]);
+    let err = plugins
+        .set_sandboxed("acme", &release, sandbox().components(idea_ui()))
+        .expect_err("implements points the app doesn't offer as built");
     assert!(err.contains("plugin point `spike_points::Unoffered` (as `u`), which the app doesn't offer"), "{err}");
     assert!(err.contains("plugin point `spike_points::Changed` (`Old`): the app sends `(title: str, extra: i64)`, the bundle takes `(title: str)`"), "{err}");
     assert!(plugins.bundles().is_empty(), "nothing loaded");
@@ -168,7 +177,9 @@ fn point_requires_checked_against_provides() {
     let mut only_tab = requires.clone();
     only_tab.points.retain(|point, _| point == "spike_points::Tab");
     let release = remote_bundle::with_requires(PLUGIN_WASM, &only_tab).unwrap();
-    plugins.set_sandboxed("acme", &release, Sandbox::new().points([Tab::def()])).expect("implements only what is offered");
+    plugins
+        .set_sandboxed("acme", &release, Sandbox::new().points([Tab::def()]).components(idea_ui()))
+        .expect("implements only what is offered");
     // Trusted bundles are held to the loader's offered points the same way.
     let own = install_empty(Options { points: vec![Tab::def()], ..Options::default() });
     own.set("acme", &release).expect("loads under the loader's points");

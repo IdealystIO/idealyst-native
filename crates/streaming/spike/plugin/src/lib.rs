@@ -1,9 +1,11 @@
 //! A plugin implementing `spike-points`' points under its own names: `Tab`
-//! twice, `Changed` against the older version of its parameters, and the
-//! point the app never offers.
+//! twice, `Changed` against the older version of its parameters, the point
+//! the app never offers, and `Panel` from the app's idea-ui components.
 
-use runtime_core::{implements, signal, ui, Element, ReadSignal, Signal};
-use spike_points::{Changed, Head, Tab, Unoffered};
+use idea_ui::components::card;
+use idea_ui::{tone, Button, Card, Tag};
+use runtime_core::{handle, implements, inject, signal, ui, Element, ReadSignal, Signal};
+use spike_points::{Accent, Changed, Head, Panel, Tab, Unoffered};
 
 /// A tab with state of its own, the app's live `title`, and a button that
 /// writes the app's `picks`.
@@ -43,4 +45,22 @@ fn Old(title: String) -> Element {
 #[implements(Unoffered, name = "u")]
 fn Stray(title: String) -> Element {
     ui! { text { "stray {title}" } }
+}
+
+/// The app's idea-ui components (each an import of the app's copy), keyed
+/// values (a card variant, tones) and context (`Accent`): everything a
+/// bundle reaches through the app's component table, which on web is the
+/// table the build generates.
+#[implements(Panel, name = "card")]
+fn CardPanel(title: String) -> Element {
+    let accent = inject::<Accent>().map(|a| a.name).unwrap_or_else(|| "none".to_string());
+    let presses = signal(0i64);
+    ui! {
+        Card(variant = card::variant::Elevated, tone = Some(tone::Info.into())) {
+            text { "{title}" }
+            Tag(label = format!("accent {accent}"), tone = tone::Success)
+            Button(label = "card press".to_string(), tone = tone::Primary, on_click = handle(move || presses.update(|p| p + 1)))
+            text { "presses {presses}" }
+        }
+    }
 }

@@ -130,6 +130,7 @@ members = [
     "crates/streaming/spike/ideaui",
     "crates/streaming/spike/points",
     "crates/streaming/spike/plugin",
+    "crates/streaming/spike/web",
     "crates/streaming/example/app",
     "crates/streaming/example/bundle",
     "crates/streaming/showcase/app",
