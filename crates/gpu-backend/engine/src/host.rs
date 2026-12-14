@@ -2418,6 +2418,32 @@ impl Host {
         self.run_composition(&node, |value, edit| edit.commit(value, &text))
     }
 
+    /// The shell's platform pasted `text` (a browser's `paste` event, which
+    /// a page can't read ahead of time from a shortcut): into the focused
+    /// field as an edit that fires `on_change`, or into a focused view's
+    /// `on_text` as `Paste`. Whether anything took it.
+    pub fn paste_text(&mut self, text: &str) -> bool {
+        report_user_activity();
+        if text.is_empty() {
+            return false;
+        }
+        if let Some(view) = self.focused_view() {
+            let handler = view.borrow().view_input.text.clone();
+            return match handler {
+                Some(h) if !view.borrow().disabled => {
+                    h(&runtime_shared::TextEvent::new(text, runtime_shared::TextEventSource::Paste));
+                    true
+                }
+                _ => false,
+            };
+        }
+        let Some(node) = self.focused_input().filter(|n| !n.borrow().disabled) else {
+            return false;
+        };
+        let text = self.ime_text(&node, text);
+        self.run_edit(&node, crate::text_edit::Command::Insert(text))
+    }
+
     /// `text` as `node` takes it: a single-line input drops line breaks.
     fn ime_text(&self, node: &WgpuNode, text: &str) -> String {
         match self.backend.borrow().edit_field_of(node) {

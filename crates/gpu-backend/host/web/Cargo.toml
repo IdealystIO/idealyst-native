@@ -65,7 +65,10 @@ raw-window-handle = "0.6"
 log = "0.4"
 web-sys = { version = "0.3", features = [
     "console",
+    "ClipboardEvent",
+    "CompositionEvent",
     "CssStyleDeclaration",
+    "DataTransfer",
     "Document",
     "Element",
     "EventTarget",
@@ -73,6 +76,9 @@ web-sys = { version = "0.3", features = [
     "Event",
     "HtmlCanvasElement",
     "HtmlElement",
+    "HtmlTextAreaElement",
+    "InputEvent",
+    "KeyboardEvent",
     "MouseEvent",
     "Node",
     "PointerEvent",

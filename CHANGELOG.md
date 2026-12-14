@@ -1972,6 +1972,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **The web canvas GPU host hears the keyboard** (`host-web` minor, `render-wgpu` minor; #3034).
+  It had no key input at all, so neither its text fields nor a focusable view could be typed
+  into. The canvas takes DOM focus on a press and forwards `keydown` / `keyup` to `Host::key`,
+  and a hidden `<textarea>` beside it holds focus while the engine wants text, so an input
+  method's composition (`Host::ime_preedit` / `ime_commit`), a paste and a phone keyboard's text
+  arrive. New `Host::paste_text(text)`: the platform's pasted text into the focused field, or a
+  focused view's `on_text` as `Paste` (a page can't read the clipboard on the shortcut).
+
 - **A focusable view on the GPU engine** (`render-wgpu` minor; #3034). A focusable view takes the
   engine's focus slot, the one text fields use: a press on it (or on anything in it that isn't a
   field) focuses it, it is a Tab stop, `ViewHandle::focus` / `blur` move focus, and turning

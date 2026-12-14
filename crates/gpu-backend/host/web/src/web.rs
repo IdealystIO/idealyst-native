@@ -256,6 +256,7 @@ async fn finish_mount(
         host.invalidate_text_layout();
     }
 
+    let text_sink = create_text_sink(&canvas);
     let inner = Rc::new(RefCell::new(HostInner {
         surface,
         device,
@@ -265,6 +266,7 @@ async fn finish_mount(
         host,
         logical,
         canvas: canvas.clone(),
+        text_sink,
         _session_scope: session_scope,
     }));
 
@@ -444,6 +446,11 @@ struct HostInner {
     /// stays accurate even as the page reflows (a sidebar opening,
     /// a window resize, etc.).
     canvas: web_sys::HtmlCanvasElement,
+    /// The hidden text sink: the element holding DOM focus while the
+    /// engine wants text (a focused field, a focusable view with
+    /// `on_text`), so the browser's input method, soft keyboard and paste
+    /// have somewhere to go. See [`sync_text_sink`].
+    text_sink: web_sys::HtmlTextAreaElement,
 
     /// RAII guard for this host's `session::REGISTRY` scope. Pushed
     /// in `mount(…)` so the embedded app's `keyed(…)` AVs and
@@ -453,6 +460,14 @@ struct HostInner {
     /// surface, etc. drop — same ordering rationale as the iOS
     /// host.
     _session_scope: runtime_shared::session::ScopeGuard,
+}
+
+impl Drop for HostInner {
+    /// The text sink lives beside the canvas, outside the app's tree:
+    /// take it out of the page with the host.
+    fn drop(&mut self) {
+        self.text_sink.remove();
+    }
 }
 
 /// One installed JS event listener. Drop = `removeEventListener` +
@@ -592,13 +607,172 @@ fn install_listeners(
     inner: Rc<RefCell<HostInner>>,
 ) -> Vec<EventListener> {
     let target: web_sys::EventTarget = canvas.clone().into();
-    vec![
+    // The canvas takes DOM focus so it hears keys (a press focuses it in
+    // `pointer_listener`: its `preventDefault` stops the browser's own).
+    let _ = canvas.set_attribute("tabindex", "0");
+    let sink: web_sys::EventTarget = inner.borrow().text_sink.clone().into();
+    let mut keys = Vec::new();
+    for t in [&target, &sink] {
+        keys.push(key_listener(t.clone(), "keydown", inner.clone(), true));
+        keys.push(key_listener(t.clone(), "keyup", inner.clone(), false));
+        keys.push(paste_listener(t.clone(), inner.clone()));
+    }
+    keys.extend(text_sink_listeners(sink, inner.clone()));
+    let mut listeners = vec![
         pointer_listener(target.clone(), "pointerdown", inner.clone(), PointerPhase::Down),
         pointer_listener(target.clone(), "pointermove", inner.clone(), PointerPhase::Move),
         pointer_listener(target.clone(), "pointerup", inner.clone(), PointerPhase::Up),
         pointer_cancel_listener(target.clone(), inner.clone()),
         pointer_leave_listener(target.clone(), inner.clone()),
         wheel_listener(target, inner),
+    ];
+    listeners.extend(keys);
+    listeners
+}
+
+/// The hidden `<textarea>` for text input, beside the canvas. Fixed, 1×1,
+/// transparent and never hit, so focusing it scrolls nothing;
+/// [`sync_text_sink`] moves it to the focused field's caret so an input
+/// method's candidate window opens there.
+fn create_text_sink(canvas: &web_sys::HtmlCanvasElement) -> web_sys::HtmlTextAreaElement {
+    let doc = canvas.owner_document().expect("a canvas in a document");
+    let sink: web_sys::HtmlTextAreaElement = doc
+        .create_element("textarea")
+        .expect("create textarea")
+        .unchecked_into();
+    let _ = sink.set_attribute(
+        "style",
+        "position:fixed;left:0;top:0;width:1px;height:1px;margin:0;padding:0;border:0;opacity:0;\
+         pointer-events:none;resize:none;overflow:hidden;white-space:pre;",
+    );
+    for (k, v) in [("autocomplete", "off"), ("autocorrect", "off"), ("autocapitalize", "off"), ("spellcheck", "false"), ("tabindex", "-1")] {
+        let _ = sink.set_attribute(k, v);
+    }
+    let parent = canvas.parent_node().or_else(|| doc.body().map(Into::into));
+    if let Some(parent) = parent {
+        let _ = parent.append_child(&sink);
+    }
+    sink
+}
+
+/// Hand DOM focus between the canvas and the text sink to match what the
+/// engine wants: the sink while it takes text (`Host::ime_wanted`), placed
+/// at the caret (`Host::ime_cursor_area`); the canvas otherwise, if the
+/// sink had it. Focus elsewhere on the page is left alone.
+fn sync_text_sink(inner: &HostInner) {
+    let Some(doc) = inner.canvas.owner_document() else { return };
+    let active = doc.active_element();
+    let is = |el: &web_sys::Element| active.as_ref().is_some_and(|a| a == el);
+    let sink: &web_sys::Element = inner.text_sink.as_ref();
+    let canvas: &web_sys::Element = inner.canvas.as_ref();
+    if inner.host.ime_wanted() {
+        if let Some((x, y, _, h)) = inner.host.ime_cursor_area() {
+            let rect = inner.canvas.get_bounding_client_rect();
+            let sx = rect.width() as f32 / inner.logical.0.max(1.0);
+            let sy = rect.height() as f32 / inner.logical.1.max(1.0);
+            let style = inner.text_sink.style();
+            let _ = style.set_property("left", &format!("{}px", rect.left() as f32 + x * sx));
+            let _ = style.set_property("top", &format!("{}px", rect.top() as f32 + (y + h) * sy));
+        }
+        if is(canvas) {
+            let _ = inner.text_sink.focus();
+        }
+    } else if is(sink) {
+        let _ = inner.canvas.focus();
+    }
+}
+
+/// `keydown` / `keyup` on the canvas or the sink → `Host::key`. A key in an
+/// input method's composition goes to the input method only (its result
+/// comes through `compositionend`).
+fn key_listener(target: web_sys::EventTarget, event: &'static str, inner: Rc<RefCell<HostInner>>, pressed: bool) -> EventListener {
+    let closure: Closure<dyn FnMut(JsValue)> = Closure::new(move |jsv: JsValue| {
+        let Ok(ev) = jsv.dyn_into::<web_sys::KeyboardEvent>() else { return };
+        let Ok(mut inner) = inner.try_borrow_mut() else { return };
+        let (key, code) = (ev.key(), ev.code());
+        let dom = crate::keys::DomKey {
+            key: &key,
+            code: &code,
+            shift: ev.shift_key(),
+            ctrl: ev.ctrl_key(),
+            alt: ev.alt_key(),
+            meta: ev.meta_key(),
+            repeat: ev.repeat(),
+        };
+        let composing = pressed && crate::keys::is_composing(ev.is_composing(), ev.key_code());
+        if !crate::keys::keeps_default(&dom, composing) {
+            ev.prevent_default();
+        }
+        if !composing {
+            inner.host.key(&crate::keys::key_event(&dom, pressed));
+        }
+        sync_text_sink(&inner);
+    });
+    let _ = target.add_event_listener_with_callback(event, closure.as_ref().unchecked_ref());
+    EventListener { target, event, closure }
+}
+
+/// A paste on the canvas or the sink → `Host::paste_text` (the paste
+/// shortcut's `keydown` keeps its default so this event fires).
+fn paste_listener(target: web_sys::EventTarget, inner: Rc<RefCell<HostInner>>) -> EventListener {
+    let closure: Closure<dyn FnMut(JsValue)> = Closure::new(move |jsv: JsValue| {
+        let Ok(ev) = jsv.dyn_into::<web_sys::ClipboardEvent>() else { return };
+        let text = ev.clipboard_data().and_then(|d| d.get_data("text").ok()).unwrap_or_default();
+        ev.prevent_default();
+        let Ok(mut inner) = inner.try_borrow_mut() else { return };
+        inner.host.paste_text(&text);
+        sync_text_sink(&inner);
+    });
+    let _ = target.add_event_listener_with_callback("paste", closure.as_ref().unchecked_ref());
+    EventListener { target, event: "paste", closure }
+}
+
+/// The sink's input method and stray text: a composition step →
+/// `Host::ime_preedit`, its end → `Host::ime_commit`; text that lands in
+/// the sink outside a key the canvas handled (a phone's soft keyboard,
+/// dictation, autocorrect) is committed the same way. The sink is emptied
+/// after each, so it never holds text of its own.
+fn text_sink_listeners(target: web_sys::EventTarget, inner: Rc<RefCell<HostInner>>) -> Vec<EventListener> {
+    let on = |event: &'static str, f: Box<dyn Fn(&mut HostInner, JsValue)>| {
+        let inner = inner.clone();
+        let closure: Closure<dyn FnMut(JsValue)> = Closure::new(move |jsv: JsValue| {
+            let Ok(mut inner) = inner.try_borrow_mut() else { return };
+            f(&mut inner, jsv);
+            sync_text_sink(&inner);
+        });
+        let _ = target.add_event_listener_with_callback(event, closure.as_ref().unchecked_ref());
+        EventListener { target: target.clone(), event, closure }
+    };
+    vec![
+        on(
+            "compositionupdate",
+            Box::new(|inner, jsv| {
+                let Ok(ev) = jsv.dyn_into::<web_sys::CompositionEvent>() else { return };
+                inner.host.ime_preedit(&ev.data().unwrap_or_default(), None);
+            }),
+        ),
+        on(
+            "compositionend",
+            Box::new(|inner, jsv| {
+                let Ok(ev) = jsv.dyn_into::<web_sys::CompositionEvent>() else { return };
+                inner.text_sink.set_value("");
+                inner.host.ime_commit(&ev.data().unwrap_or_default());
+            }),
+        ),
+        on(
+            "input",
+            Box::new(|inner, jsv| {
+                let Ok(ev) = jsv.dyn_into::<web_sys::InputEvent>() else { return };
+                if ev.is_composing() {
+                    return;
+                }
+                let text = inner.text_sink.value();
+                inner.text_sink.set_value("");
+                if !text.is_empty() {
+                    inner.host.ime_commit(&text);
+                }
+            }),
+        ),
     ]
 }
 
@@ -635,6 +809,17 @@ fn pointer_listener(
         // nothing to undo on `Up`.
         if matches!(phase, PointerPhase::Down) {
             let _ = inner.canvas.set_pointer_capture(ev.pointer_id());
+            // The `preventDefault` above also stops the press focusing
+            // the canvas; focus it here (the sink, if it has focus,
+            // keeps it: `sync_text_sink` settles which after the press).
+            let doc = inner.canvas.owner_document();
+            let active = doc.and_then(|d| d.active_element());
+            let ours = active.as_ref().is_some_and(|a| {
+                a == AsRef::<web_sys::Element>::as_ref(&inner.canvas) || a == AsRef::<web_sys::Element>::as_ref(&inner.text_sink)
+            });
+            if !ours {
+                let _ = inner.canvas.focus();
+            }
         }
         let pos = canvas_to_logical(&inner, ev.client_x() as f64, ev.client_y() as f64);
         let pe = PointerEvent {
@@ -646,6 +831,9 @@ fn pointer_listener(
             PointerPhase::Down => inner.host.pointer_down(pe),
             PointerPhase::Move => inner.host.pointer_move(pe),
             PointerPhase::Up => inner.host.pointer_up(pe),
+        }
+        if !matches!(phase, PointerPhase::Move) {
+            sync_text_sink(&inner);
         }
     });
     let _ = target

@@ -47,6 +47,8 @@ mod pointer_ids;
 
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 mod wheel;
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+mod keys;
 
 #[cfg(target_arch = "wasm32")]
 pub use web::{mount, MountError, WebHostHandle};

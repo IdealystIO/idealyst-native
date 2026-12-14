@@ -254,3 +254,17 @@ fn handle_focus_blur_and_focusable_off() {
     f.frame();
     assert_eq!(f.log.focus.borrow().len(), 4, "focus() on a view that isn't focusable does nothing");
 }
+
+/// `Host::paste_text` (a browser's `paste` event, from the web canvas
+/// host) reaches a focused view's `on_text` as `Paste`; with nothing
+/// focused nothing takes it.
+#[test]
+fn paste_text_reaches_a_focused_view() {
+    let Some(mut f) = Fixture::start(true) else { return };
+    assert!(!f.shot.host_mut().paste_text("nothing focused"));
+    f.click(ON_VIEW);
+    assert!(f.shot.host_mut().paste_text("echo hi\n"));
+    assert!(!f.shot.host_mut().paste_text(""), "an empty paste is nothing");
+    f.frame();
+    assert_eq!(f.texts(), [("echo hi\n".to_string(), TextEventSource::Paste)]);
+}
