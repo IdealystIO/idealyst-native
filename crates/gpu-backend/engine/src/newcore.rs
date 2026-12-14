@@ -924,6 +924,50 @@ impl caps::InputOps for WgpuBackend {
             schedule_flush();
         }));
     }
+
+    /// A focusable view shares the text fields' focus slot; see
+    /// `node::WgpuNodeData::focusable`. Turning it off while it holds
+    /// focus is reconciled by the host on its next input or frame
+    /// (`Host::drop_inert_focus`): this runs under the backend borrow
+    /// that `move_focus` needs.
+    fn set_focusable(&mut self, node: &Self::Node, focusable: bool) {
+        node.borrow_mut().focusable = focusable;
+        crate::scheduler::request_redraw();
+    }
+
+    fn install_key_handlers(
+        &mut self,
+        node: &Self::Node,
+        down: Option<primitives::key::KeyDownHandler>,
+        up: Option<runtime_shared::KeyUpHandler>,
+    ) {
+        let flushing = |f: primitives::key::KeyDownHandler| -> primitives::key::KeyDownHandler {
+            Rc::new(move |ev| {
+                let outcome = f(ev);
+                schedule_flush();
+                outcome
+            })
+        };
+        let mut n = node.borrow_mut();
+        n.view_input.down = down.map(flushing);
+        n.view_input.up = up.map(flushing);
+    }
+
+    fn install_text_handler(&mut self, node: &Self::Node, handler: runtime_shared::TextHandler) {
+        node.borrow_mut().view_input.text = Some(Rc::new(move |ev| {
+            handler(ev);
+            schedule_flush();
+        }));
+    }
+
+    /// The view's own focus: `backend_impl::move_focus` calls a focused
+    /// node's `focus_handler` as focus arrives and leaves.
+    fn install_own_focus_handler(&mut self, node: &Self::Node, handler: runtime_shared::FocusWithinHandler) {
+        node.borrow_mut().focus_handler = Some(Rc::new(move |focused| {
+            handler(focused);
+            schedule_flush();
+        }));
+    }
 }
 
 impl caps::PressableOps for WgpuBackend {

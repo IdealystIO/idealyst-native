@@ -45,6 +45,26 @@ pub(crate) struct WgpuViewOps;
 pub(crate) static WGPU_VIEW_OPS: WgpuViewOps = WgpuViewOps;
 
 impl ViewOps for WgpuViewOps {
+    /// A focusable view takes the backend's focus slot at once: a GPU node
+    /// is reachable as soon as it exists, so attach-safety needs nothing
+    /// pending (as for a text field's `focus`).
+    fn focus(&self, node: &dyn Any) {
+        let Some(n) = node.downcast_ref::<WgpuNode>() else { return };
+        if !n.borrow().focusable || n.borrow().disabled {
+            return;
+        }
+        if let Some(rc) = crate::backend_impl::global_self().and_then(|w| w.upgrade()) {
+            crate::backend_impl::move_focus(&rc, Some(n.clone()));
+        }
+    }
+    fn blur(&self, node: &dyn Any) {
+        let Some(n) = node.downcast_ref::<WgpuNode>() else { return };
+        let Some(rc) = crate::backend_impl::global_self().and_then(|w| w.upgrade()) else { return };
+        let focused = rc.try_borrow().is_ok_and(|b| b.focused_input.as_ref().is_some_and(|f| std::rc::Rc::ptr_eq(f, n)));
+        if focused {
+            crate::backend_impl::move_focus(&rc, None);
+        }
+    }
     fn rect(&self, node: &dyn Any) -> ViewportRect {
         absolute_frame_of(node).unwrap_or_default()
     }

@@ -1972,6 +1972,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **A focusable view on the GPU engine** (`render-wgpu` minor; #3034). A focusable view takes the
+  engine's focus slot, the one text fields use: a press on it (or on anything in it that isn't a
+  field) focuses it, it is a Tab stop, `ViewHandle::focus` / `blur` move focus, and turning
+  `focusable` off drops it. Its `on_key_down` / `on_key_up` run before the app's keys; an
+  unprevented key's text becomes `on_text` (`Typed`), `Host::ime_commit` becomes `Ime` (a
+  preedit is taken and not drawn), and the platform's paste shortcut reads the clipboard into it
+  (`Paste`). `Host::ime_wanted` and `Host::focused_input_layout` count a view with `on_text`, so
+  winit turns its input method on and the iOS and Android shells raise their keyboard; a
+  keys-only view raises none.
+
 - **A focusable view under runtime-server** (`wire` major, `dev-server` minor, `dev-client` minor;
   #3034). New commands `SetFocusable`, `InstallViewKeyHandlers`, `InstallViewTextHandler`,
   `InstallOwnFocusHandler`, `FocusView`, `BlurView`, and `EventArgs::{Key, Text}` (with

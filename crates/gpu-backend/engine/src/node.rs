@@ -779,6 +779,15 @@ pub struct NodeData {
     /// (`InputOps::mark_preserves_focus`): a combobox's option menu and its
     /// chevron, whose presses must not close-on-blur the menu they belong to.
     pub preserves_focus: bool,
+    /// `view(focusable = …)` (`InputOps::set_focusable`): the view takes
+    /// keyboard focus in the slot a text field uses
+    /// (`WgpuBackend::focused_input`), is a tab stop, and a press on it
+    /// focuses it. Its own-focus handler is `focus_handler`. Turned off
+    /// while focused, it loses focus (`Host::drop_inert_focus`).
+    pub focusable: bool,
+    /// A focusable view's key and text handlers, run by the host's key
+    /// dispatch and input-method commit while it holds focus.
+    pub view_input: ViewInput,
     /// Set when this node is the root of a screen mounted into a
     /// `Navigator`. Forces the node to fill its navigator's rect
     /// regardless of what styles the screen author set on the
@@ -934,6 +943,8 @@ pub fn new_node(kind: NodeKind, layout: LayoutNode) -> WgpuNode {
         blur_handler: None,
         focus_within_handler: None,
         preserves_focus: false,
+        focusable: false,
+        view_input: ViewInput::default(),
         animated: None,
         keyboard_lift: 0.0,
         accessibility: AccessibilityProps::default(),
@@ -974,4 +985,13 @@ pub(crate) fn fire_on_scroll(node: &WgpuNode) {
 /// (`PortalOps::set_portal_hidden`): neither drawn nor hit-tested.
 pub(crate) fn is_hidden_portal(node: &WgpuNode) -> bool {
     matches!(&node.borrow().kind, NodeKind::Portal { hidden, .. } if hidden.get())
+}
+
+/// A focusable view's handlers (`InputOps::install_key_handlers`,
+/// `install_text_handler`), already flush-wrapped.
+#[derive(Clone, Default)]
+pub struct ViewInput {
+    pub down: Option<runtime_shared::primitives::key::KeyDownHandler>,
+    pub up: Option<runtime_shared::KeyUpHandler>,
+    pub text: Option<runtime_shared::TextHandler>,
 }

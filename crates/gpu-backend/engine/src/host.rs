@@ -131,6 +131,9 @@ pub struct Host {
     /// (`InputOps::mark_preserves_focus`), so it never blurs the focused
     /// field, as on web and AppKit: a combobox's option row or chevron.
     press_keeps_focus: bool,
+    /// The press went down on the focused view (or inside it): its
+    /// release is not a tap outside that blurs it.
+    press_in_focused_view: bool,
     /// The current press hit nothing that acts on it and no scroll view:
     /// plain page. Released where it went down, it is a tap outside the
     /// focused field and blurs it, as a tap on a pressable does.
@@ -589,6 +592,7 @@ impl Host {
             press_chain: Vec::new(),
             press_start: (0.0, 0.0),
             press_keeps_focus: false,
+            press_in_focused_view: false,
             plain_press: false,
             touch_hold: None,
             edit_menu: None,
@@ -640,7 +644,7 @@ impl Host {
     /// [`Host::sample_keyboard`]; this method is a coarse
     /// "should I paint anything at all" check.
     pub fn keyboard_visible(&self) -> bool {
-        self.simulated_keyboard && (self.focused_input().is_some() || self.keyboard_anim.is_some())
+        self.simulated_keyboard && (self.keyboard_target().is_some() || self.keyboard_anim.is_some())
     }
 
     /// The shell reports the operating system keyboard: the `height` it
@@ -798,9 +802,13 @@ impl Host {
     /// Mirrors the other backends dropping first responder / DOM focus
     /// the moment a control goes inert.
     pub(crate) fn drop_inert_focus(&mut self) -> bool {
-        let inert = self
-            .focused_input()
-            .is_some_and(|n| n.borrow().disabled);
+        // Disabled, or a view whose `focusable` was turned off (a text
+        // field is never `focusable`; any other kind holds focus only
+        // while it is).
+        let inert = self.focused_input().is_some_and(|n| {
+            let n = n.borrow();
+            n.disabled || (!n.focusable && !matches!(n.kind, NodeKind::TextInput { .. } | NodeKind::TextArea { .. }))
+        });
         if inert {
             self.set_focused_input(None);
             self.sync_keyboard();
@@ -822,12 +830,12 @@ impl Host {
             // shell reports its height, `set_system_keyboard_height`
             // scrolls the input clear. A keyboard already up when focus
             // moves to another input does the same here.
-            if self.focused_input().is_some() && self.system_keyboard_height > 0.0 {
+            if self.keyboard_target().is_some() && self.system_keyboard_height > 0.0 {
                 self.auto_scroll_focused_into_view(Instant::now());
             }
             return;
         }
-        let desired: f32 = if self.focused_input().is_some() {
+        let desired: f32 = if self.keyboard_target().is_some() {
             1.0
         } else {
             0.0
@@ -1016,8 +1024,26 @@ impl Host {
         crate::backend_impl::move_focus(&self.backend, node);
     }
 
+    /// The layout of the node that wants the keyboard: a focused text
+    /// field, or a focused view with `on_text`. A mobile shell raises its
+    /// soft keyboard by this; a keys-only focusable view does not (a game
+    /// board needs no keyboard).
     pub fn focused_input_layout(&self) -> Option<LayoutNode> {
-        self.focused_input().map(|n| n.borrow().layout)
+        self.keyboard_target().map(|n| n.borrow().layout)
+    }
+
+    /// The focused node, when it takes text: a text field, or a focusable
+    /// view with `on_text`.
+    pub(crate) fn keyboard_target(&self) -> Option<WgpuNode> {
+        self.focused_input().filter(|n| {
+            let n = n.borrow();
+            !n.focusable || n.view_input.text.is_some()
+        })
+    }
+
+    /// The focused node when it is a focusable view.
+    pub(crate) fn focused_view(&self) -> Option<WgpuNode> {
+        self.focused_input().filter(|n| n.borrow().focusable)
     }
 
     /// Advance the per-frame state that the renderer samples:
@@ -1903,6 +1929,21 @@ impl Host {
         // A finger held on it instead selects a word once the hold
         // becomes a long press; until then the press goes on as usual
         // (a scroll, a tap).
+        // A press on a focusable view (or on anything inside it that is not
+        // a text field) focuses the view, as a press on a field focuses the
+        // field.
+        let hits_field = hit
+            .as_ref()
+            .is_some_and(|h| matches!(h.0.borrow().kind, NodeKind::TextInput { .. } | NodeKind::TextArea { .. }));
+        if !hits_field {
+            if let Some(view) = self.focusable_view_at(ev.position) {
+                if !self.focused_input().is_some_and(|f| Rc::ptr_eq(&f, &view)) {
+                    self.set_focused_input(Some(view));
+                    self.sync_keyboard();
+                }
+            }
+        }
+        self.press_in_focused_view = self.focused_view().is_some_and(|v| self.point_in(&v, ev.position));
         let selectable = if hit.is_none() { self.selectable_text_at(ev.position) } else { None };
         match selectable {
             Some((text, how)) if !touch => {
@@ -2307,7 +2348,9 @@ impl Host {
     pub fn ime_wanted(&self) -> bool {
         self.focused_input().is_some_and(|n| {
             let data = n.borrow();
-            !data.disabled && matches!(data.kind, NodeKind::TextInput { secure: false, .. } | NodeKind::TextArea { .. })
+            !data.disabled
+                && (matches!(data.kind, NodeKind::TextInput { secure: false, .. } | NodeKind::TextArea { .. })
+                    || (data.focusable && data.view_input.text.is_some()))
         })
     }
 
@@ -2317,6 +2360,14 @@ impl Host {
     /// focused, or before the field has drawn.
     pub fn ime_cursor_area(&self) -> Option<(f32, f32, f32, f32)> {
         let node = self.focused_input()?;
+        // A focusable view has no caret of its own: the candidate window
+        // opens at its top-left corner.
+        if node.borrow().focusable {
+            let backend = self.backend.borrow();
+            let (x, y) = absolute_origin(&backend, &node);
+            let frame = backend.layout.frame_of(node.borrow().layout);
+            return Some((x, y, 1.0, frame.height.min(MAX_VIEW_IME_LINE)));
+        }
         let r = self.backend.borrow().field_caret_rect(&node)?;
         Some((r.x, r.y, r.width, r.height))
     }
@@ -2331,6 +2382,11 @@ impl Host {
     /// for its platform's preedit (winit's `Ime::Preedit`). Whether a
     /// field took it.
     pub fn ime_preedit(&mut self, text: &str, cursor: Option<(usize, usize)>) -> bool {
+        // A focusable view takes commits only: its composition is not
+        // drawn, and its result arrives through `ime_commit`.
+        if self.focused_view().is_some_and(|v| v.borrow().view_input.text.is_some()) {
+            return true;
+        }
         let Some(node) = self.focused_input().filter(|n| !n.borrow().disabled) else {
             return false;
         };
@@ -2345,6 +2401,16 @@ impl Host {
     /// platform's commit (winit's `Ime::Commit`). Whether a field took it.
     pub fn ime_commit(&mut self, text: &str) -> bool {
         report_user_activity();
+        if let Some(view) = self.focused_view() {
+            let handler = view.borrow().view_input.text.clone();
+            return match handler {
+                Some(h) if !text.is_empty() && !view.borrow().disabled => {
+                    h(&runtime_shared::TextEvent::new(text, runtime_shared::TextEventSource::Ime));
+                    true
+                }
+                _ => false,
+            };
+        }
         let Some(node) = self.focused_input().filter(|n| !n.borrow().disabled) else {
             return false;
         };
@@ -2366,6 +2432,36 @@ impl Host {
             on_change(value);
         }
         edit.handled
+    }
+
+    /// The default of a key a focused view didn't prevent: a character
+    /// becomes `on_text` (`Typed`), and the platform's paste shortcut reads
+    /// the clipboard into it (`Paste`). A view without `on_text` takes no
+    /// text. Escape doesn't blur a view (a terminal's programs use it).
+    fn view_text_key(&mut self, view: &WgpuNode, event: &KeyEvent) -> bool {
+        let Some(on_text) = view.borrow().view_input.text.clone() else {
+            return false;
+        };
+        let m = event.modifiers;
+        let mac = self.backend.borrow().platform_impl().is_apple();
+        let shortcut = if mac { m.meta && !m.ctrl } else { m.ctrl && !m.meta };
+        if shortcut && !m.alt && !m.shift && web_key_name(event).eq_ignore_ascii_case("v") {
+            let pasted = self.backend.borrow().clipboard.read_text().filter(|t| !t.is_empty());
+            if let Some(text) = pasted {
+                on_text(&runtime_shared::TextEvent::new(text, runtime_shared::TextEventSource::Paste));
+            }
+            return true;
+        }
+        if m.ctrl || m.meta {
+            return false;
+        }
+        match event.text.as_deref().filter(|t| !t.is_empty() && !t.chars().any(char::is_control)) {
+            Some(text) => {
+                on_text(&runtime_shared::TextEvent::new(text, runtime_shared::TextEventSource::Typed));
+                true
+            }
+            None => false,
+        }
     }
 
     /// The copy and select-all shortcuts with no field focused: they act
@@ -2555,11 +2651,29 @@ impl Host {
     /// on-screen keyboard goes), unless the press went down in a
     /// focus-preserving subtree or the field's `on_blur` keeps it.
     fn blur_on_tap_outside(&mut self) {
-        if self.press_keeps_focus || self.focused_input().is_none() {
+        if self.press_keeps_focus || self.press_in_focused_view || self.focused_input().is_none() {
             return;
         }
         crate::backend_impl::dismiss_focus(&self.backend);
         self.sync_keyboard();
+    }
+
+    /// The innermost enabled focusable view under `point`.
+    fn focusable_view_at(&self, point: (f32, f32)) -> Option<WgpuNode> {
+        let backend = self.backend.borrow();
+        let root = backend.root()?;
+        pointer_path_at(&backend, &root, point)
+            .into_iter()
+            .rev()
+            .find(|e| e.pointer_events != PointerEvents::None && e.node.borrow().focusable && !e.node.borrow().disabled)
+            .map(|e| e.node)
+    }
+
+    /// Whether `node` is on the pointer path at `point`.
+    fn point_in(&self, node: &WgpuNode, point: (f32, f32)) -> bool {
+        let backend = self.backend.borrow();
+        let Some(root) = backend.root() else { return false };
+        pointer_path_at(&backend, &root, point).iter().any(|e| Rc::ptr_eq(&e.node, node))
     }
 
     /// Whether a press at `point` lands in a focus-preserving subtree.
@@ -3057,7 +3171,16 @@ impl Host {
         // The focused field's own `on_key_down` first, as a key reaches
         // the focused control before it bubbles to the app.
         let mut prevented = false;
-        if event.pressed {
+        // A focusable view's `on_key_down` / `on_key_up`, before the sink.
+        let view = self.focused_view().filter(|n| !n.borrow().disabled);
+        if let Some(view) = &view {
+            let input = view.borrow().view_input.clone();
+            let handler = if event.pressed { input.down } else { input.up };
+            if let Some(handler) = handler {
+                prevented = handler(&view_key_event(event, web_key_name(event)))
+                    == runtime_shared::primitives::key::KeyOutcome::PreventDefault;
+            }
+        } else if event.pressed {
             let field = self.focused_input().filter(|n| !n.borrow().disabled);
             if let Some((handler, ev)) = field.as_ref().and_then(|n| crate::text_field::field_key_event(n, event, web_key_name(event))) {
                 prevented = handler(&ev) == runtime_shared::primitives::key::KeyOutcome::PreventDefault;
@@ -3116,6 +3239,9 @@ impl Host {
         let Some(node) = self.focused_input() else {
             return self.read_only_text_key(event);
         };
+        if node.borrow().focusable {
+            return self.view_text_key(&node, event);
+        }
         // While an input method's composition is open the key is the
         // IME's (a shell that sends it anyway, after its `on_key_down`
         // saw `composing`): the field's editing leaves it alone.
@@ -3775,6 +3901,13 @@ pub(crate) fn tab_stops(backend: &WgpuBackend) -> Vec<WgpuNode> {
     fn collect(backend: &WgpuBackend, node: &WgpuNode, inherited: PointerEvents, out: &mut Vec<WgpuNode>) {
         let pointer_events = effective_pointer_events(node, inherited);
         let field = matches!(node.borrow().kind, NodeKind::TextInput { .. } | NodeKind::TextArea { .. });
+        // A focusable view is a stop, and so are the fields inside it.
+        if node.borrow().focusable {
+            let frame = backend.layout.frame_of(node.borrow().layout);
+            if !node.borrow().disabled && pointer_events != PointerEvents::None && frame.width > 0.0 && frame.height > 0.0 {
+                out.push(node.clone());
+            }
+        }
         if field {
             let frame = backend.layout.frame_of(node.borrow().layout);
             if !node.borrow().disabled && pointer_events != PointerEvents::None && frame.width > 0.0 && frame.height > 0.0 {
@@ -7876,5 +8009,21 @@ mod keyboard_band_tests {
         assert!(running && (mid - 50.0).abs() < 0.5, "halfway at half time: {mid}");
         let (end, running) = tween.sample(tween.started + Duration::from_millis(300));
         assert!(!running && end == 100.0, "all the way once it has run: {end}");
+    }
+}
+
+/// The tallest candidate-window anchor a focusable view reports
+/// (`Host::ime_cursor_area`): one line of text, not the whole view.
+const MAX_VIEW_IME_LINE: f32 = 24.0;
+
+/// A focusable view's `KeyEvent`: no selection, the source a keyboard.
+fn view_key_event(event: &KeyEvent, key_name: String) -> runtime_shared::primitives::key::KeyEvent {
+    runtime_shared::primitives::key::KeyEvent {
+        key: key_name,
+        shift: event.modifiers.shift,
+        ctrl: event.modifiers.ctrl,
+        alt: event.modifiers.alt,
+        meta: event.modifiers.meta,
+        ..Default::default()
     }
 }
