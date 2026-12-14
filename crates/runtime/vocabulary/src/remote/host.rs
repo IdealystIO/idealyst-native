@@ -1422,6 +1422,10 @@ impl ImportCx {
     pub(crate) fn callback(&self, id: Cb) -> CallbackRef {
         CallbackRef(cb(&self.0, id))
     }
+    /// A bundle's paste handler, as the primitives' `on_paste` decodes it.
+    pub(crate) fn paste_handler(&self, id: Cb) -> runtime_shared::PasteHandler {
+        paste_handler(&self.0, id)
+    }
     pub(crate) fn sheet(&self, r: SheetRef) -> Rc<StyleSheet> {
         sheet(&self.0, r)
     }

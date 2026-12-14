@@ -6008,6 +6008,20 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A remote component can set `Button(activation)`, `Field(leading_when / trailing_when)` and
+  `on_paste`** (`runtime-vocabulary` minor, `host-mock` patch; #3269). idea-ui's
+  `PressActivation`, a `Fn() -> bool` predicate and a `Fn(&PasteEvent)` handler had no crossing,
+  so a bundle that set one showed an error in the component's place. The activation crosses as
+  a value, the predicate as a live getter into the bundle (the app re-reads it as the signals it
+  reads change), and the paste handler runs in the bundle as the primitives' `on_paste` does,
+  its `skip_text` coming back. `CODEC_VERSION` is 28: an app refuses a bundle built before this.
+  The virtualized `Table`'s model props (rows, cells, current cell, scroller, row drag, phone
+  cards) stay app-side by decision, since the column model they hang off can't cross; a bundle
+  builds a `Table` from `TableRow` / `TableCell` children. Separately, host-mock's
+  `forget_handlers` now drops its harness's text-area models and paste handlers, which kept
+  whatever their handlers captured alive after a test unmounted (a remote `Textarea`'s whole
+  bundle tree, in stream-spike's `idea_ui::forms`).
+
 - **The OTA guide and demo start a store that can be pulled** (docs and the unpublished
   `ota-demo`; #3267). `docs/ota.md` and `crates/ota/demo/setup.sh` still ran `minio/minio`, which
   left Docker Hub in 2026-09. Both now start `rustfs/rustfs:1.0.7`, the store

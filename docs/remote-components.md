@@ -169,8 +169,14 @@ asks the app for its own copy, by name, and the app renders it natively. So:
   `&'static str` test ids, re-created app-side as interned strings, and
   `ImageSource` — a URL stays live, an asset's bytes cross with it),
   callbacks, `Reactive`, signals, children, refs and `#[derive(Remote)]`
-  types. A prop that can't cross (a slot style override, a shared model like
-  idea-ui's table columns) shows an error in that component's place. Every
+  types. A predicate (`Field(trailing_when)`, a `Fn() -> bool`) crosses as a
+  live getter, so the app re-reads it as the signals it reads change; a
+  paste handler (`Field(on_paste)`, `Textarea(on_paste)`) runs in the bundle
+  with the pasted files, and its `skip_text` reaches the field. A prop that
+  can't cross (a slot style override, a shared model like idea-ui's table
+  columns and the virtualized `Table` built on them) shows an error in that
+  component's place: build a remote table from `TableRow` / `TableCell`
+  children instead. Every
   app component's props are checked up front by
   `remote::host::uncrossable_app_props()`; a component library asserts on it
   in a test (idea-ui's is in `crates/streaming/spike/tests/idea_ui.rs`) so a

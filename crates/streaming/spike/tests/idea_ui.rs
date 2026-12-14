@@ -185,6 +185,15 @@ fn a_bundles_own_stylesheet_uses_the_apps_theme_tokens() {
 /// Every `*SlotStyles` (per-instance slot overrides) is in the same state:
 /// a bundle restyles through its own `stylesheet!`s instead. Fixing one
 /// means deleting its line here; ADDING one is a decision, not a test fix.
+///
+/// The model-driven `Table` is one such decision: its virtualized rows
+/// (`virtualized: VirtualRows`, `cells: TableCells`), its scroller, row
+/// drag and phone cards are all driven by the column model
+/// (`columns: Vec<TableColumn>`), which can't cross, and their callbacks
+/// borrow ids (`Fn(&ColumnId)`) or build elements per cell. A crossing for
+/// any one of them alone would carry nothing a bundle could use, so the
+/// whole group stays app-side: a bundle builds a `Table` from `TableRow` /
+/// `TableCell` children, which cross (the `data` area).
 const KNOWN_UNCROSSABLE: &[(&str, &str)] = &[
     ("autocomplete::Autocomplete", "alloc::rc::Rc<dyn core::ops::function::Fn(idea_ui::components::autocomplete::AutocompleteSlotCx) -> runtime_scene::element::Element>"),
     ("calendar::Calendar", "core::option::Option<alloc::rc::Rc<idea_ui::date::DateLabels>>"),
@@ -213,6 +222,35 @@ const KNOWN_UNCROSSABLE: &[(&str, &str)] = &[
     ("table::columns::ColumnResizeHandle", "runtime_world::Signal<alloc::collections::btree::map::BTreeMap<idea_ui::components::table::columns::ColumnId, f32>>"),
     ("table::columns::ColumnResizeHandle", "core::option::Option<alloc::rc::Rc<dyn core::ops::function::Fn(idea_ui::components::table::columns::ColumnId, core::option::Option<f32>)>>"),
     ("table::group::TableGroup", "core::option::Option<idea_ui::components::table::rows::RowId>"),
+    // The model-driven Table (see above): virtualized rows, current cell,
+    // scroller, row drag, phone cards.
+    ("table::Table", "alloc::rc::Rc<idea_ui::components::table::scroller::TableScrollerInner>"),
+    ("table::Table", "core::option::Option<alloc::rc::Rc<dyn core::ops::function::Fn(idea_ui::components::table::columns::ColumnId, usize)>>"),
+    ("table::Table", "core::option::Option<alloc::rc::Rc<dyn core::ops::function::Fn(&'_ idea_ui::components::table::rows::RowId) -> alloc::string::String>>"),
+    ("table::Table", "core::option::Option<idea_ui::components::table::row_drag::RowDrag>"),
+    ("table::Table", "alloc::rc::Rc<dyn core::ops::function::Fn() -> usize>"),
+    ("table::Table", "alloc::rc::Rc<dyn core::ops::function::Fn(usize) -> idea_ui::components::table::rows::RowId>"),
+    ("table::Table", "idea_ui::components::table::virtual_table::CellSource"),
+    ("table::Table", "core::option::Option<alloc::rc::Rc<dyn core::ops::function::Fn(&'_ idea_ui::components::table::columns::ColumnId) -> core::option::Option<idea_ui::components::table::SortState>>>"),
+    ("table::Table", "core::option::Option<alloc::rc::Rc<dyn core::ops::function::Fn(&'_ idea_ui::components::table::columns::ColumnId, idea_ui::components::table::SortState)>>"),
+    ("table::Table", "core::option::Option<alloc::rc::Rc<dyn core::ops::function::Fn(&'_ idea_ui::components::table::columns::ColumnId) -> core::option::Option<idea_ui::components::table::styles::TableSlotStyles>>>"),
+    ("table::Table", "core::option::Option<alloc::rc::Rc<dyn core::ops::function::Fn(&'_ idea_ui::components::table::columns::ColumnId) -> core::option::Option<runtime_scene::element::Element>>>"),
+    ("table::Table", "core::option::Option<alloc::rc::Rc<dyn core::ops::function::Fn(usize, &'_ idea_ui::components::table::columns::ColumnId) -> bool>>"),
+    ("table::Table", "core::option::Option<alloc::rc::Rc<dyn core::ops::function::Fn(usize, &'_ idea_ui::components::table::columns::ColumnId) -> core::option::Option<alloc::string::String>>>"),
+    ("table::Table", "runtime_world::Signal<core::option::Option<idea_ui::components::table::cursor::CurrentCell>>"),
+    ("table::Table", "idea_ui::components::table::cursor::EnterMove"),
+    ("table::Table", "alloc::vec::Vec<(idea_ui::components::table::columns::ColumnId, alloc::rc::Rc<dyn core::ops::function::Fn(&'_ idea_ui::components::table::cursor::CellEdit) -> runtime_scene::element::Element>)>"),
+    ("table::Table", "alloc::vec::Vec<(idea_ui::components::table::columns::ColumnId, alloc::rc::Rc<dyn core::ops::function::Fn(&'_ idea_ui::components::table::rows::RowId)>)>"),
+    ("table::Table", "core::option::Option<alloc::rc::Rc<dyn core::ops::function::Fn(&'_ idea_ui::components::table::rows::RowId, &'_ idea_ui::components::table::columns::ColumnId) -> bool>>"),
+    ("table::Table", "alloc::vec::Vec<idea_ui::components::table::columns::ColumnId>"),
+    ("table::Table", "core::option::Option<runtime_shared::breakpoint::Breakpoint>"),
+    ("table::Table", "idea_ui::components::table::cards::CardPresentation"),
+    ("table::cards::TableCardRow", "alloc::rc::Rc<idea_ui::components::table::cards::CardsModel>"),
+    ("table::cards::TableCards", "idea_ui::components::table::cards::CardPresentation"),
+    ("table::cards::TableCards", "core::option::Option<alloc::rc::Rc<dyn core::ops::function::Fn(usize, &'_ idea_ui::components::table::columns::ColumnId) -> bool>>"),
+    ("table::cards::TableCards", "core::option::Option<alloc::rc::Rc<dyn core::ops::function::Fn(usize, &'_ idea_ui::components::table::columns::ColumnId) -> core::option::Option<alloc::string::String>>>"),
+    ("table::cards::TableCards", "core::option::Option<alloc::rc::Rc<dyn core::ops::function::Fn(&'_ idea_ui::components::table::rows::RowId) -> alloc::string::String>>"),
+    ("table::cards::TableCards", "alloc::rc::Rc<idea_ui::components::table::scroller::TableScrollerInner>"),
     ("typography::Typography", "runtime_vocabulary::glue::Reactive<core::option::Option<runtime_shared::style::FontFamily>>"),
 ];
 

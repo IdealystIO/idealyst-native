@@ -290,3 +290,123 @@ fn every_registered_app_component_reports_its_uncrossable_props() {
     assert!(failed[0].contains("alloc::rc::Rc<remote_props::Opaque>") && !failed[0].contains(" (in "), "{failed:?}");
     assert!(failed[1].contains("in remote_props::WithOpaque"), "{failed:?}");
 }
+
+// ---- Field's and Button's prop types (stream-spike `idea_ui`) ----
+
+/// Shaped like idea-ui's `ButtonProps.activation` and `FieldProps`'
+/// `trailing_when` / `on_paste`.
+pub struct FieldLikeProps {
+    pub activation: runtime_shared::PressActivation,
+    pub trailing_when: Option<Rc<dyn Fn() -> bool>>,
+    pub on_paste: Option<Rc<dyn Fn(&runtime_shared::PasteEvent)>>,
+}
+
+runtime_vocabulary::__remote_props!(FieldLikeProps {
+    activation: runtime_shared::PressActivation,
+    trailing_when: Option<Rc<dyn Fn() -> bool>>,
+    on_paste: Option<Rc<dyn Fn(&runtime_shared::PasteEvent)>>,
+});
+
+thread_local! {
+    static ACTIVATION: std::cell::Cell<Option<runtime_shared::PressActivation>> = const { std::cell::Cell::new(None) };
+}
+
+fn field_like(p: FieldLikeProps) -> Element {
+    use runtime_vocabulary::builders::text_area;
+    ACTIVATION.with(|a| a.set(Some(p.activation)));
+    let when = p.trailing_when;
+    let mut area = text_area();
+    if let Some(on_paste) = p.on_paste {
+        area = area.on_paste(move |e| on_paste(e));
+    }
+    view()
+        .child(text().content(move || match &when {
+            Some(when) if when() => "clear shown".to_string(),
+            Some(_) => "clear hidden".to_string(),
+            None => "no predicate".to_string(),
+        }))
+        .child(area.build())
+        .build()
+}
+
+runtime_vocabulary::__remote_app_component!(
+    "remote_props::FieldLike",
+    FieldLikeProps,
+    FieldLikeProps { activation: runtime_shared::PressActivation::default(), trailing_when: None, on_paste: None },
+    |p| field_like(p)
+);
+
+/// Regression: idea-ui's `Button` / `IconButton` gained `activation:
+/// PressActivation`, and `Field` gained `leading_when` / `trailing_when`
+/// (`Fn() -> bool`) and `on_paste` (`Fn(&PasteEvent)`) — none could cross,
+/// so a remote component setting one showed an error in the component's
+/// place. Each now crosses: the activation as a value, the predicate as a
+/// getter the app's text follows as the app signal it reads changes, and
+/// the paste handler runs in the bundle with the event's files, its
+/// `skip_text` coming back to the field. All three tear down with the tree.
+#[test]
+fn regression_activation_predicate_and_paste_props_cross_from_a_bundle() {
+    use runtime_shared::{DroppedFile, FileBytes, PasteEvent, PressActivation};
+    for ty in [
+        uncrossable_import::<PressActivation>(),
+        uncrossable_import::<Option<Rc<dyn Fn() -> bool>>>(),
+        uncrossable_import::<Option<Rc<dyn Fn(&PasteEvent)>>>(),
+    ] {
+        assert_eq!(ty, Vec::<String>::new());
+    }
+    let h = Harness::new();
+    let query = h.world.enter(|| runtime_world::signal(String::new()));
+    let pasted: Rc<RefCell<Vec<(String, Option<Vec<u8>>, bool)>>> = Rc::default();
+    let seen = pasted.clone();
+    let tree = h.world.enter(|| {
+        runtime_vocabulary::__remote_import!(
+            "remote_props::FieldLike",
+            FieldLikeProps,
+            FieldLikeProps {
+                activation: PressActivation::Down,
+                trailing_when: Some(Rc::new(move || !query.get().is_empty())),
+                on_paste: Some(Rc::new(move |e: &PasteEvent| {
+                    for f in &e.files {
+                        let bytes = f.source.as_ref().and_then(|s| s.downcast_ref::<FileBytes>()).map(|b| b.0.as_ref().clone());
+                        seen.borrow_mut().push((f.name.clone(), bytes, e.has_text()));
+                    }
+                    e.skip_text();
+                })),
+            },
+            Some(&["activation", "trailing_when", "on_paste"])
+        )
+    });
+    let realized = h.mount(cross(tree));
+    h.flush();
+    let root = realized.collect_nodes()[0];
+    let shown = h.live_tree(root);
+    assert!(!shown.contains('⚠'), "{shown}");
+    assert!(shown.contains(r#"text "clear hidden""#), "{shown}");
+    assert_eq!(ACTIVATION.with(|a| a.get()), Some(PressActivation::Down));
+
+    h.world.enter(|| query.set("ab".into()));
+    h.flush();
+    assert!(h.live_tree(root).contains(r#"text "clear shown""#), "the predicate didn't follow the app signal:\n{}", h.live_tree(root));
+
+    // `h.tree` lines are `n<id> <kind …>`.
+    let area: u32 = h
+        .tree(root)
+        .lines()
+        .find_map(|l| l.trim_start().strip_prefix('n')?.split_once(" text_area").map(|(id, _)| id.parse().ok())?)
+        .expect("a text area mounted");
+    let shot = DroppedFile {
+        name: "shot.png".into(),
+        mime: "image/png".into(),
+        size: Some(2),
+        path: None,
+        source: Some(Rc::new(FileBytes(std::sync::Arc::new(vec![7, 9])))),
+    };
+    let insert = host_mock::paste_into(area, vec![shot], true);
+    assert!(!insert, "the bundle's skip_text reached the field");
+    assert_eq!(*pasted.borrow(), vec![("shot.png".to_string(), Some(vec![7, 9]), true)]);
+
+    drop(realized);
+    h.flush();
+    h.forget_handlers();
+    assert_eq!(runtime_vocabulary::remote::host::live_trees(), 0, "the tree was torn down");
+}

@@ -858,12 +858,11 @@ fn val_map<T: 'static, W: Serialize + 'static>(v: Value<T>, map: fn(T) -> W) -> 
     }
 }
 
-/// A file drop as the bundle's handler sees it. Native files carry a
-/// path; the web-only opaque `source` never crosses.
-/// The bundle side of `on_paste`: rebuild the event (a pasted item's bytes
-/// as [`FileBytes`](runtime_shared::FileBytes)), run the author's handler,
-/// and reply whether it skipped the text.
-fn paste_handler(f: runtime_shared::PasteHandler) -> Cb {
+/// The bundle side of `on_paste` (the primitives', and an app component's
+/// `on_paste` prop): rebuild the event (a pasted item's bytes as
+/// [`FileBytes`](runtime_shared::FileBytes)), run the author's handler, and
+/// reply whether it skipped the text.
+pub(crate) fn paste_handler(f: runtime_shared::PasteHandler) -> Cb {
     handler(move |w: &WirePaste| {
         let files = w
             .files
@@ -884,6 +883,8 @@ fn paste_handler(f: runtime_shared::PasteHandler) -> Cb {
     })
 }
 
+/// A file drop as the bundle's handler sees it. Native files carry a
+/// path; the web-only opaque `source` never crosses.
 fn file_drop(e: &WireFileDrop) -> runtime_shared::file_drop::FileDropEvent {
     use runtime_shared::file_drop::{DroppedFile, FileDropEvent, FileDropPhase};
     let phase = match &e.phase {

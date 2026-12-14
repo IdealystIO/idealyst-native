@@ -183,6 +183,8 @@ named_shape!(
     runtime_shared::primitives::portal::ViewportRect => "ViewportRect",
     runtime_shared::primitives::key::KeyEvent => "KeyEvent",
     runtime_shared::primitives::key::KeyOutcome => "KeyOutcome",
+    runtime_shared::primitives::pressable::PressActivation => "PressActivation",
+    runtime_shared::PasteEvent => "PasteEvent",
     runtime_shared::primitives::image::ImageLoadEvent => "ImageLoadEvent",
     runtime_shared::primitives::image::ImageSource => "ImageSource",
     runtime_shared::primitives::text_input::KeyboardKind => "KeyboardKind",
@@ -276,6 +278,12 @@ impl RemoteShape for std::rc::Rc<dyn Fn()> {
     }
 }
 
+impl RemoteShape for std::rc::Rc<dyn Fn() -> bool> {
+    fn shape(s: &mut Shaper) {
+        s.push("fn()->bool")
+    }
+}
+
 impl RemoteShape for std::rc::Rc<dyn Fn() -> runtime_scene::Element> {
     fn shape(s: &mut Shaper) {
         s.push("fn()->Element")
@@ -301,7 +309,8 @@ impl<A: RemoteShape, R: RemoteShape> RemoteShape for std::rc::Rc<dyn Fn(A) -> R>
     }
 }
 
-// `Fn(&KeyEvent) -> KeyOutcome` is the one above: `&T` crosses as `T`.
+// `Fn(&KeyEvent) -> KeyOutcome` and `Fn(&PasteEvent)` are the one above:
+// `&T` crosses as `T`.
 
 #[cfg(test)]
 mod tests {

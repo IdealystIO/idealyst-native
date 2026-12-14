@@ -127,7 +127,12 @@ pub mod wasm;
 /// - 27: [`Node::View`] carries `focusable`, `on_key_down`, `on_key_up`,
 ///   `on_text` (a [`TextEvent`](runtime_shared::TextEvent)) and
 ///   `on_focus_change`; a view handle takes `Focus` and `Blur`.
-pub const CODEC_VERSION: u32 = 27;
+/// - 28: a [`PressActivation`](runtime_shared::PressActivation), a
+///   `Fn() -> bool` predicate and a `Fn(&PasteEvent)` handler cross as app
+///   component props (`Button(activation)`, `Field(trailing_when)`,
+///   `Field(on_paste)`): a field of one of those types, which a bundle used
+///   to send as nothing, now carries its value.
+pub const CODEC_VERSION: u32 = 28;
 
 /// A bundle-side callback id. Local to one bundle: a host serving several
 /// bundles holds one [`host::Link`] per bundle.
@@ -1312,6 +1317,7 @@ remote_value!(
     runtime_shared::primitives::text_input::KeyboardKind,
     runtime_shared::primitives::text_input::ContentSensitivity,
     runtime_shared::primitives::text_input::ReturnKey,
+    runtime_shared::primitives::pressable::PressActivation,
     runtime_shared::touch::TouchPoint,
     runtime_shared::host::ColorScheme,
 );
@@ -2196,6 +2202,47 @@ impl ImportArg for std::rc::Rc<dyn Fn(&runtime_shared::primitives::key::KeyEvent
                 .and_then(|reply| KeyOutcome::decode(&mut &reply[..]).ok())
                 .unwrap_or(KeyOutcome::Default)
         }))
+    }
+}
+
+/// A predicate prop the app reads reactively (`Field(trailing_when)`: show
+/// the clear button while the query isn't empty). It crosses as a getter,
+/// like a live `Reactive<bool>`: the app's effect calls into the bundle, and
+/// the bundle's closure reads the app's signals, so the effect subscribes to
+/// them. A bundle that can't be called answers its last reply (`false`
+/// before any). Concrete, not `Fn() -> R`: that would overlap `Fn()`
+/// (`R = ()`).
+impl ImportArg for std::rc::Rc<dyn Fn() -> bool> {
+    #[cfg(any(idealyst_stream_guest, feature = "remote-loopback"))]
+    fn send(self, out: &mut Vec<u8>) {
+        __send_value(&bundle::register_getter(move || encode_args(|out| self().encode(out))), out)
+    }
+    #[cfg(not(idealyst_stream_guest))]
+    fn receive(input: &mut &[u8], cx: &host::ImportCx) -> Result<Self, String> {
+        let get = cx.callback(__try_receive_value(input)?);
+        let cx = cx.clone();
+        Ok(std::rc::Rc::new(move || {
+            let Some(reply) = get.get_bytes(&[]) else { return false };
+            bool::decode(&mut &reply[..]).unwrap_or_else(|e| {
+                cx.fail(format!("remote codec: a predicate's reply does not decode: {e}"));
+                false
+            })
+        }))
+    }
+}
+
+/// A paste handler prop (`Field(on_paste)`, `Textarea(on_paste)`): it runs
+/// in the bundle exactly as the `text_input` / `text_area` primitive's own
+/// `on_paste` does — the event crosses as a [`WirePaste`] (paths, and the
+/// bytes of an in-memory item), and the handler's `skip_text` comes back.
+impl ImportArg for std::rc::Rc<dyn Fn(&runtime_shared::PasteEvent)> {
+    #[cfg(any(idealyst_stream_guest, feature = "remote-loopback"))]
+    fn send(self, out: &mut Vec<u8>) {
+        __send_value(&bundle::paste_handler(self), out)
+    }
+    #[cfg(not(idealyst_stream_guest))]
+    fn receive(input: &mut &[u8], cx: &host::ImportCx) -> Result<Self, String> {
+        Ok(cx.paste_handler(__try_receive_value(input)?))
     }
 }
 
