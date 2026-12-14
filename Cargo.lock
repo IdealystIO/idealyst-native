@@ -3632,6 +3632,7 @@ name = "design-host"
 version = "1.0.0"
 dependencies = [
  "backend-ssr",
+ "design-live",
  "design-model",
  "idea-ui",
  "idea-ui-layout",

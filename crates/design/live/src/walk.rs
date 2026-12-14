@@ -27,12 +27,14 @@ use runtime_world::Owned;
 
 use crate::state;
 
-/// One piece of the model's state, the signal it lives in, and what owns
-/// that signal (dropped when the state leaves the model).
+/// One piece of the model's state, the signal it lives in, and (live)
+/// what owns that signal, dropped when the state leaves the model. A still
+/// walker's signals belong to the render that builds them, as any
+/// component's do: the walker may be gone before that render reads them.
 struct Held {
     ty: String,
     state: State,
-    _owned: Owned,
+    _owned: Option<Owned>,
 }
 
 /// Builds a model's elements.
@@ -108,7 +110,7 @@ impl Walker {
             let same = states.get(&s.id).is_some_and(|h| normalize_type(&h.ty) == normalize_type(&s.ty));
             if !same {
                 let value = forced.get(&s.id).unwrap_or(&s.init);
-                match hold(&s.ty, Some(value)) {
+                match self.hold(&s.ty, Some(value)) {
                     Some(held) => {
                         states.insert(s.id.clone(), held);
                     }
@@ -130,7 +132,7 @@ impl Walker {
                 ));
             }
             if !states.get(&d.id).is_some_and(|h| normalize_type(&h.ty) == normalize_type(&d.ty)) {
-                match hold(&d.ty, forced.get(&d.id)) {
+                match self.hold(&d.ty, forced.get(&d.id)) {
                     Some(held) => {
                         states.insert(d.id.clone(), held);
                     }
@@ -413,9 +415,14 @@ impl Walker {
     }
 }
 
-fn hold(ty: &str, value: Option<&Value>) -> Option<Held> {
-    let (state, owned) = runtime_world::collect_owned(|| state::make(ty, value));
-    Some(Held { ty: ty.to_string(), state: state?, _owned: owned })
+impl Walker {
+    fn hold(&self, ty: &str, value: Option<&Value>) -> Option<Held> {
+        if self.live.is_none() {
+            return Some(Held { ty: ty.to_string(), state: state::make(ty, value)?, _owned: None });
+        }
+        let (state, owned) = runtime_world::collect_owned(|| state::make(ty, value));
+        Some(Held { ty: ty.to_string(), state: state?, _owned: Some(owned) })
+    }
 }
 
 /// A model control value as the preview layer's (the two share one serde

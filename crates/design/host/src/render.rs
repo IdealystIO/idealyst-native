@@ -1,20 +1,19 @@
 //! Render a model with the real components and theme, over SSR.
 //!
-//! Each node builds through its component's preview (`Preview::render_filled`):
-//! literal props as control values, regions and children as subtrees, and
-//! `read` / `bind` props bound to the model's state, made once per render
-//! as real signals. Handlers attach no-ops; a slot has no preview value and
-//! keeps the prop's default; a `code` node draws its slot's name.
+//! The model's nodes are built by design-live's walker in its still mode
+//! (`design_live::walk::Walker::still`), the same walker a live design in
+//! an app uses: each node through its component's preview, state made once
+//! per render as real signals, handlers attaching no-ops, a slot keeping
+//! the prop's default and a `code` node drawing its slot's name. Here that
+//! tree renders over SSR.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
-use design_model::lower::to_control_value;
-use design_model::vocab::normalize_type;
 use design_model::{Model, Node, NodeKind, Value, Vocabulary};
-use runtime_core::previews::{ControlValue, Fill, State};
-use runtime_core::{fragment, signal, ui, Element};
+use design_live::walk::Walker;
+use runtime_core::previews::ControlValue;
 use serde::{Deserialize, Serialize};
 
 /// Which theme a render installs.
@@ -133,16 +132,16 @@ pub(crate) fn ssr(
                 if request.theme == ThemeChoice::Probe {
                     crate::probe::install_probe_tokens();
                 }
-                let builder = Rc::new(Builder::new(Rc::new(model), Rc::new(vocab), &request.state, out));
+                let walker = Walker::still(Rc::new(model), Rc::new(vocab), &request.state, out);
                 match only {
                     Some(id) => {
-                        let node = builder.model.tree.find(&id).cloned().expect("the node exists");
+                        let node = walker.model().tree.find(&id).cloned().expect("the node exists");
                         let bare = Node { regions: Default::default(), children: Vec::new(), otherwise: Vec::new(), ..node };
-                        builder.node(&bare, &HashMap::new())
+                        walker.node(&bare, &HashMap::new())
                     }
                     None => {
-                        let tree = builder.model.tree.clone();
-                        builder.node(&tree, &HashMap::new())
+                        let tree = walker.model().tree.clone();
+                        walker.node(&tree, &HashMap::new())
                     }
                 }
             });
@@ -175,202 +174,10 @@ fn culprit(model: &Model, vocab: &Vocabulary, install_theme: fn(), request: &Ren
     ids.into_iter().rev().find(|id| ssr(model, vocab, install_theme, request, Some(id.clone())).is_err())
 }
 
-/// Builds a model's elements in the render's world.
-pub(crate) struct Builder {
-    pub(crate) model: Rc<Model>,
-    vocab: Rc<Vocabulary>,
-    states: HashMap<String, (String, State)>,
-    notes: Rc<RefCell<Vec<String>>>,
-}
-
-impl Builder {
-    pub(crate) fn new(
-        model: Rc<Model>,
-        vocab: Rc<Vocabulary>,
-        forced: &BTreeMap<String, Value>,
-        notes: Rc<RefCell<Vec<String>>>,
-    ) -> Builder {
-        let mut states = HashMap::new();
-        for s in &model.state {
-            let value = forced.get(&s.id).unwrap_or(&s.init);
-            match make_state(&s.ty, Some(value)) {
-                Some(state) => {
-                    states.insert(s.id.clone(), (s.ty.clone(), state));
-                }
-                None => notes.borrow_mut().push(format!("state `{}` ({}) has no preview value", s.id, s.ty)),
-            }
-        }
-        for d in &model.derived {
-            if !forced.contains_key(&d.id) {
-                notes.borrow_mut().push(format!(
-                    "derived `{}` comes from slot `{}`, which only runs in the app; previewed as its type's default",
-                    d.id, d.slot
-                ));
-            }
-            match make_state(&d.ty, forced.get(&d.id)) {
-                Some(state) => {
-                    states.insert(d.id.clone(), (d.ty.clone(), state));
-                }
-                None => notes.borrow_mut().push(format!("derived `{}` ({}) has no preview value", d.id, d.ty)),
-            }
-        }
-        Builder { model, vocab, states, notes }
-    }
-
-    fn note(&self, s: String) {
-        let mut notes = self.notes.borrow_mut();
-        if !notes.contains(&s) {
-            notes.push(s);
-        }
-    }
-
-    fn state(&self, id: &str, items: &HashMap<String, (String, State)>) -> Option<(String, State)> {
-        items.get(id).or_else(|| self.states.get(id)).cloned()
-    }
-
-    pub(crate) fn node(self: &Rc<Self>, node: &Node, items: &HashMap<String, (String, State)>) -> Element {
-        match node.kind() {
-            Some(NodeKind::Component(path)) => self.component(node, path, items),
-            Some(NodeKind::If) => {
-                let shown = match &node.cond {
-                    Some(Value::Read(r)) => self.state(r, items).is_some_and(|(ty, s)| truthy(&ty, &s)),
-                    _ => false,
-                };
-                let branch = if shown { &node.children } else { &node.otherwise };
-                fragment(branch.iter().map(|c| self.node(c, items)).collect())
-            }
-            Some(NodeKind::For) => {
-                let each = node.each.as_deref().unwrap_or_default();
-                let item = node.item.clone().unwrap_or_default();
-                let entries: Vec<String> = match self.state(each, items) {
-                    Some((ty, s)) if normalize_type(&ty) == "Vec<String>" => s.reader::<Vec<String>>().map(|r| r()).unwrap_or_default(),
-                    Some((ty, _)) => {
-                        self.note(format!("`for` over `{each}` ({ty}) previews only a Vec<String>"));
-                        Vec::new()
-                    }
-                    None => Vec::new(),
-                };
-                let mut out = Vec::new();
-                for entry in entries {
-                    let mut scope = items.clone();
-                    scope.insert(item.clone(), ("String".to_string(), State::new(signal(entry))));
-                    out.extend(node.children.iter().map(|c| self.node(c, &scope)));
-                }
-                fragment(out)
-            }
-            Some(NodeKind::Code(slot)) => {
-                self.note(format!("`code` node `{}` draws slot `{slot}`, which only runs in the app", node.id));
-                let label = format!("⟨{slot}⟩");
-                ui! { text { label } }
-            }
-            None => fragment(Vec::new()),
-        }
-    }
-
-    fn component(self: &Rc<Self>, node: &Node, path: &str, items: &HashMap<String, (String, State)>) -> Element {
-        let spec = self.vocab.component(path).unwrap_or_else(|| panic!("node `{}`: no component `{path}`", node.id));
-        let preview = runtime_core::previews::preview_fn(&spec.module_path, &spec.name)
-            .unwrap_or_else(|| panic!("node `{}`: `{path}` has no preview in this host", node.id))();
-        let index = |name: &str| preview.fields.iter().position(|f| f.name == name);
-        // Unset props are at the component's default, as in the generated
-        // call, not at the docs page's example values.
-        let mut values: Vec<ControlValue> = preview.fields.iter().map(|f| f.default.clone()).collect();
-        let mut fills: Vec<(usize, Fill)> = Vec::new();
-        for (name, value) in &node.props {
-            let (Some(i), Some(field)) = (index(name), spec.field(name)) else {
-                panic!("node `{}`: {} has no prop `{name}`", node.id, spec.name);
-            };
-            match value {
-                Value::Read(r) | Value::Bind(r) => match self.state(r, items) {
-                    Some((_, state)) => fills.push((i, Fill::Bound(state))),
-                    None => self.note(format!("`{r}` has no preview value; `{}.{name}` is at its default", node.id)),
-                },
-                Value::Slot(s) => self.note(format!("slot `{s}` only runs in the app; `{}.{name}` is at its default", node.id)),
-                literal => match to_control_value(literal, &field.control, &self.vocab) {
-                    Ok(v) => values[i] = runtime_value(&v),
-                    Err(e) => panic!("node `{}`: `{name}`: {e}", node.id),
-                },
-            }
-        }
-        for (name, child) in &node.regions {
-            let Some(i) = index(name) else { panic!("node `{}`: {} has no region `{name}`", node.id, spec.name) };
-            let this = self.clone();
-            let child = child.clone();
-            let scope = items.clone();
-            fills.push((i, Fill::Region(Rc::new(move || this.node(&child, &scope)))));
-        }
-        if !node.children.is_empty() {
-            let i = preview.fields.iter().position(|f| f.children).unwrap_or_else(|| panic!("node `{}`: {} takes no children", node.id, spec.name));
-            let this = self.clone();
-            let children = node.children.clone();
-            let scope = items.clone();
-            fills.push((i, Fill::Region(Rc::new(move || fragment(children.iter().map(|c| this.node(c, &scope)).collect())))));
-        }
-        if !node.restyle.is_empty() {
-            self.note(format!("`{}`'s restyle shows in generated code; the preview draws the theme's look", node.id));
-        }
-        preview.render_filled(&values, &fills)
-    }
-}
-
-/// A model control value as the preview layer's (the two share one serde
-/// shape, pinned by this crate's tests).
+/// A model control value as the preview layer's: the walker's, shared so
+/// the spelling path lowers values exactly as a render does.
 pub(crate) fn runtime_value(v: &design_model::ControlValue) -> ControlValue {
-    serde_json::from_value(serde_json::to_value(v).expect("serializes")).expect("the preview layer reads a model control value")
-}
-
-/// Whether an `if` over a state of type `ty` shows its branch.
-fn truthy(ty: &str, s: &State) -> bool {
-    match normalize_type(ty).as_str() {
-        "bool" => s.reader::<bool>().is_some_and(|r| r()),
-        "Option<String>" => s.reader::<Option<String>>().is_some_and(|r| r().is_some()),
-        _ => false,
-    }
-}
-
-/// State of type `ty` holding `value` (its type's default when `None`).
-/// `None` for a type the preview can't make.
-fn make_state(ty: &str, value: Option<&Value>) -> Option<State> {
-    macro_rules! number {
-        ($t:ty) => {
-            Some(State::new(signal(match value {
-                Some(Value::Number(n)) => *n as $t,
-                _ => <$t>::default(),
-            })))
-        };
-    }
-    match normalize_type(ty).as_str() {
-        "bool" => Some(State::new(signal(matches!(value, Some(Value::Bool(true)))))),
-        "String" => Some(State::new(signal(match value {
-            Some(Value::Text(s)) => s.clone(),
-            _ => String::new(),
-        }))),
-        "Option<String>" => Some(State::new(signal(match value {
-            Some(Value::Text(s)) => Some(s.clone()),
-            Some(Value::Some(inner)) => match &**inner {
-                Value::Text(s) => Some(s.clone()),
-                _ => None,
-            },
-            _ => None,
-        }))),
-        "Vec<String>" => Some(State::new(signal(match value {
-            Some(Value::List(items)) => items
-                .iter()
-                .filter_map(|v| match v {
-                    Value::Text(s) => Some(s.clone()),
-                    _ => None,
-                })
-                .collect(),
-            _ => Vec::new(),
-        }))),
-        "f64" => number!(f64),
-        "f32" => number!(f32),
-        "i32" => number!(i32),
-        "i64" => number!(i64),
-        "u32" => number!(u32),
-        "usize" => number!(usize),
-        _ => None,
-    }
+    design_live::walk::runtime_value(v)
 }
 
 /// HTML text with tags stripped and the common entities decoded.
