@@ -97,6 +97,11 @@ fn an_untyped_argument_infers_from_the_body() {
 /// The handlers of one build share one owner list: five `handle` calls add
 /// one slot to the component's scope, not five. A second build gets its
 /// own, and each frees what its handlers made.
+///
+/// A bridged engine (`loopback-engine`, a remote guest) can't see the
+/// host's collector stack, so `collector_id()` is `None` there and each
+/// `handle` keeps a list of its own: one slot per handler, and the same
+/// freeing. The test holds each engine to its half.
 #[test]
 fn handlers_of_one_build_share_one_owner() {
     let world = World::new();
@@ -108,8 +113,13 @@ fn handlers_of_one_build_share_one_owner() {
             (hs, base)
         })
     });
-    assert!(base.is_some());
-    assert_eq!(owned.len(), 2, "the component's signal plus one shared owner list");
+    if bridged_engine() {
+        assert_eq!(base, None, "a guest sees no collector ids");
+        assert_eq!(owned.len(), 6, "the component's signal plus one list per handler");
+    } else {
+        assert!(base.is_some());
+        assert_eq!(owned.len(), 2, "the component's signal plus one shared owner list");
+    }
 
     let (made, other) = world.enter(|| {
         collect_owned(|| {
@@ -122,10 +132,19 @@ fn handlers_of_one_build_share_one_owner() {
     h();
     world.flush();
     let item = world.enter(|| made.get())[0];
+    assert!(item.is_alive());
     for h in &hs { h(); }
     drop(other);
     assert!(!item.is_alive(), "the second build's list freed its handler's signal");
     drop(owned);
+}
+
+/// Whether the kernel runs on the bridged engine: `remote-loopback` (or
+/// `--features runtime-world/loopback-engine`) swaps it in, and an
+/// integration test can't see a dependency's features.
+fn bridged_engine() -> bool {
+    let world = World::new();
+    world.enter(|| collect_owned(runtime_world::collector_id).0.is_none())
 }
 
 /// A `Handler` is accepted where a primitive takes a closure action

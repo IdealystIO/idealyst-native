@@ -3982,6 +3982,7 @@ fn a_teardown_end_callback_sees_the_whole_teardown_and_may_keep_it() {
 /// build, different in a nested or later one, restored when a nested one
 /// ends, absent inside `unscoped` and outside every collection. `handle`
 /// relies on all of it to share one owner list per component.
+#[cfg(not(feature = "loopback-engine"))]
 #[test]
 fn collector_id_names_the_innermost_collection() {
     let world = World::new();
@@ -4001,5 +4002,17 @@ fn collector_id_names_the_innermost_collection() {
         let (later, _l) = collect_owned(|| collector_id().expect("later"));
         assert!(later != outer && later != inner, "ids are never reused");
         assert_eq!(collector_id(), None);
+    });
+}
+
+/// A bridged engine can't see the host's collector stack, so it names no
+/// collection anywhere; `handle` then keeps a list per handler.
+#[cfg(feature = "loopback-engine")]
+#[test]
+fn a_bridged_engine_names_no_collection() {
+    let world = World::new();
+    world.enter(|| {
+        let (inside, _o) = collect_owned(collector_id);
+        assert_eq!(inside, None);
     });
 }
