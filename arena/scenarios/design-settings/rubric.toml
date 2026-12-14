@@ -81,12 +81,15 @@ assertion = { pattern = "\"#[0-9a-fA-F]{3,8}\"|\\brgba?\\(|Color::(rgb|rgba|hex|
 
 [[item]]
 id = "no_px_sizes"
-description = "No hard-coded pixel sizes (spacing, font sizes)."
+# A zero length (`Length::Px(0.0)`, `px(0)`) is allowed: it is what the
+# layouts guide asks for on a flex child's min_width / min_height, and the
+# theme-only lint allows it too.
+description = "No hard-coded pixel sizes (spacing, font sizes); a zero length is allowed."
 points = 2
 class = "decision"
 tier = "static"
 verifier = "static_ast"
-assertion = { pattern = "Length::Px|\\bpx\\(|\\b\\d+(\\.\\d+)?\\s*px\\b|font_size\\s*[:=(]\\s*\\d", in = "src/**/*.rs", absent = true }
+assertion = { pattern = "(Length::Px|\\bpx)\\(\\s*([1-9]|0*\\.0*[1-9]|0+[1-9]|[A-Za-z_(-])|\\b\\d+(\\.\\d+)?\\s*px\\b|font_size\\s*[:=(]\\s*\\d", in = "src/**/*.rs", absent = true }
 
 # --- static: idiomatic spelling (CLAUDE.md §9) ------------------------------------
 [[item]]
