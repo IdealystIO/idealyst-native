@@ -297,6 +297,9 @@ plan names, on the targets they actually ship to:
 cargo test -q -p runtime-shared
 cargo test -q -p runtime-vocabulary
 cargo test -q -p idea-ui
+# Every backend's capability gaps are listed (reads source, no build of the
+# backends). Nothing else runs it: it went red for a month, unnoticed (#3264).
+cargo test -q -p capability-coverage
 cargo build -q -p idea-ui --example design_sync --features style-dump,catalog
 cargo check -q -p backend-web --target wasm32-unknown-unknown
 # The runtime-server transport is feature-gated and nothing in the workspace

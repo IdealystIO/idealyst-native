@@ -5949,6 +5949,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **The capability-coverage gate is green again** (`capability-coverage`, unpublished dev
+  crate; #3264). Nothing runs `cargo test -p capability-coverage` automatically, so since
+  2026-11-13 new default-bodied caps methods (placeholder ink, content sensitivity, return
+  key, `open_url_in_place`, `set_orientation`, paste, text-area selection, portal focus
+  release, the layout-pass hook, the unstyled font sizes) landed without entries, and gaps
+  closed since (fullscreen on Linux, Windows and the GPU backend, the GPU backend's handles,
+  focus and robot keys, portal hiding, Android's robot scroll, Linux styled text) left stale
+  ones. `coverage.toml` lists each new flag as `na` or `gap` and drops what is implemented;
+  the release skill's verify step now runs the gate, and the `caps` module docs and
+  `docs/system-check.md` say when to run it.
+
 - **A code block inside a list item or a quote is drawn where it sits** (`markdown` patch;
   #3263). A list was pushed as one block when the whole list closed, and a quote when the quote
   closed, but a code block inside either was pushed at its own end, so `- step one` with a

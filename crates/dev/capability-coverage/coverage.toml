@@ -242,7 +242,7 @@ reason = "the default reads the platform, which is right off the web; only a bro
 
 [[allow]]
 method = "IntrospectionOps::move_focus"
-backends = ["web", "macos", "android", "windows"]
+backends = ["web", "macos", "android", "windows", "gpu"]
 status = "na"
 reason = "native_key delivers Tab through the platform's own focus path; the robot calls move_focus only on a backend without native_key"
 
@@ -319,6 +319,54 @@ status = "na"
 reason = "only SSR stops lazy boundaries at their placeholder"
 
 [[allow]]
+method = "AppEnvOps::url_in_place_opener"
+backends = ["macos", "ios", "android", "linux", "windows"]
+status = "na"
+reason = "trait docs: no tab to replace; open_url_in_place falls back to url_opener"
+
+[[allow]]
+method = "IntrospectionOps::set_orientation"
+backends = ["web", "macos", "android", "linux", "windows"]
+status = "na"
+reason = "trait docs: a desktop window or a browser tab resizes instead, and an Android app can only request an orientation (idealyst test turns the display over adb)"
+
+[[allow]]
+method = "LifecycleOps::after_next_layout_pass"
+backends = ["web"]
+status = "na"
+reason = "trait docs: web lays out synchronously when asked, so the microtask default runs after the pass"
+
+[[allow]]
+method = "StyleOps::unstyled_font_size"
+backends = ["web"]
+status = "na"
+reason = "web scales text itself (scales_text_itself, CSS rem), so the vocabulary never scales from an unstyled size"
+
+[[allow]]
+method = "StyleOps::unstyled_input_font_size"
+backends = ["web"]
+status = "na"
+reason = "web scales text itself (scales_text_itself, CSS rem), so the vocabulary never scales from an unstyled size"
+
+[[allow]]
+method = "StyleOps::unstyled_button_font_size"
+backends = ["web"]
+status = "na"
+reason = "web scales text itself (scales_text_itself, CSS rem), so the vocabulary never scales from an unstyled size"
+
+[[allow]]
+method = "TextInputOps::update_text_input_content_sensitivity"
+backends = ["web", "macos", "ios", "linux", "windows"]
+status = "na"
+reason = "trait docs: no per-field setting; a screen share is kept out per window there, if at all (Android 15+ marks a sensitive view)"
+
+[[allow]]
+method = "TextInputOps::update_text_input_return_key"
+backends = ["macos", "linux", "windows"]
+status = "na"
+reason = "trait docs: no soft keyboard"
+
+[[allow]]
 method = "StyleOps::install_theme_palettes"
 backends = ["web"]
 status = "na"
@@ -375,12 +423,6 @@ status = "gap"
 reason = "live-region announcements are dropped"
 
 [[allow]]
-method = "AppEnvOps::fullscreen_setter"
-backends = ["linux", "windows", "gpu"]
-status = "gap"
-reason = "set_fullscreen does nothing"
-
-[[allow]]
 method = "AppEnvOps::set_app_background"
 backends = ["ios", "gpu"]
 status = "gap"
@@ -406,7 +448,7 @@ reason = "typefaces are never released"
 
 [[allow]]
 method = "ButtonOps::make_button_handle"
-backends = ["windows", "gpu"]
+backends = ["windows"]
 status = "gap"
 reason = "button refs are inert"
 
@@ -484,7 +526,7 @@ reason = "a live stroke width is ignored"
 
 [[allow]]
 method = "IconOps::update_icon_data"
-backends = ["macos", "ios", "android", "gpu"]
+backends = ["macos", "ios", "android"]
 status = "gap"
 reason = "swapping an icon reactively keeps the old glyph"
 
@@ -513,20 +555,14 @@ status = "gap"
 reason = "on_file_drop is inert (iPadOS and Android support drag and drop)"
 
 [[allow]]
-method = "InputOps::install_focus_handler"
-backends = ["gpu"]
-status = "gap"
-reason = "on_focus is inert (focus is a tapped TextInput only; no keyboard traversal to report)"
-
-[[allow]]
 method = "InputOps::install_wheel_handler"
-backends = ["linux", "gpu"]
+backends = ["linux"]
 status = "gap"
 reason = "on_wheel is inert"
 
 [[allow]]
 method = "InputOps::mark_preserves_focus"
-backends = ["linux", "windows", "gpu"]
+backends = ["linux", "windows"]
 status = "gap"
 reason = "a press inside a combobox blurs its text input"
 
@@ -556,7 +592,7 @@ reason = "robot visibility checks unsupported"
 
 [[allow]]
 method = "IntrospectionOps::native_pointer"
-backends = ["ios", "linux", "gpu"]
+backends = ["ios", "linux"]
 status = "gap"
 reason = "robot tap_native falls back to actions (Linux needs XTest)"
 
@@ -566,57 +602,39 @@ backends = ["linux"]
 status = "gap"
 reason = "robot key presses run the framework's key paths: GTK4 has no key synthesis, and XTest (X11 only) would have to carry it, as for native_pointer"
 
-# The GPU hosts boot no robot bridge (`install_robot_env`), so nothing can drive
-# these until one does. Each needs that first; `is_focused` also needs a way to
-# the focused input, which the winit Host owns and the backend can't reach.
+# Robot reads and injections the GPU backend doesn't answer yet. Its hosts boot
+# the robot bridge (`install_robot_env`, feature `robot`), so these are what the
+# robot can't do there.
 
 [[allow]]
 method = "IntrospectionOps::content_clip"
 backends = ["gpu"]
 status = "gap"
-reason = "no robot bridge on the GPU hosts: visible_frame ignores clipping"
-
-[[allow]]
-method = "IntrospectionOps::is_focused"
-backends = ["gpu"]
-status = "gap"
-reason = "no robot bridge on the GPU hosts, and focus lives on Host, out of the backend's reach"
+reason = "the robot's visible_frame ignores clipping"
 
 [[allow]]
 method = "IntrospectionOps::keyboard_kind"
 backends = ["gpu"]
 status = "gap"
-reason = "no robot bridge on the GPU hosts; the phone hosts have a soft keyboard, and update_text_input_keyboard is missing too"
-
-[[allow]]
-method = "IntrospectionOps::move_focus"
-backends = ["gpu"]
-status = "gap"
-reason = "no robot bridge on the GPU hosts, and no keyboard traversal to call"
-
-[[allow]]
-method = "IntrospectionOps::native_key"
-backends = ["gpu"]
-status = "gap"
-reason = "no robot bridge on the GPU hosts; Host::key is the real path, and an injection would go through it"
+reason = "the phone hosts have a soft keyboard the robot can't see, and update_text_input_keyboard is missing too"
 
 [[allow]]
 method = "IntrospectionOps::resize_window"
 backends = ["gpu"]
 status = "gap"
-reason = "no robot bridge on the GPU hosts; the desktop hosts have a window to resize"
+reason = "the robot can't resize the desktop hosts' window"
 
 [[allow]]
 method = "IntrospectionOps::scroll_port"
 backends = ["gpu"]
 status = "gap"
-reason = "no robot bridge on the GPU hosts"
+reason = "the robot can't find a node's scroller"
 
 [[allow]]
 method = "IntrospectionOps::set_scroll_offset"
 backends = ["gpu"]
 status = "gap"
-reason = "no robot bridge on the GPU hosts, and make_scroll_view_handle is inert too"
+reason = "the robot can't scroll a scroller directly"
 
 [[allow]]
 method = "AppEnvOps::set_system_back_wanted"
@@ -655,12 +673,6 @@ status = "gap"
 reason = "portal state is not torn down"
 
 [[allow]]
-method = "PortalOps::set_portal_hidden"
-backends = ["web", "ios", "android", "gpu"]
-status = "gap"
-reason = "verify: overlays on an inactive navigator screen may stay visible"
-
-[[allow]]
 method = "PresenceOps::apply_presence"
 backends = ["linux", "windows"]
 status = "gap"
@@ -668,7 +680,7 @@ reason = "enter/exit transitions snap"
 
 [[allow]]
 method = "PressableOps::make_pressable_handle"
-backends = ["windows", "gpu"]
+backends = ["windows"]
 status = "gap"
 reason = "pressable refs are inert"
 
@@ -685,26 +697,8 @@ status = "gap"
 reason = "verify: mobile browsers expose env(safe-area-inset-*)"
 
 [[allow]]
-method = "SafeAreaOps::mark_keyboard_avoiding"
-backends = ["gpu"]
-status = "gap"
-reason = "the gpu backend also runs on phones"
-
-[[allow]]
-method = "ScrollOps::make_scroll_view_handle"
-backends = ["gpu"]
-status = "gap"
-reason = "scroll_to and other scroll refs are inert"
-
-[[allow]]
-method = "ScrollOps::node_scroll"
-backends = ["android", "gpu"]
-status = "gap"
-reason = "robot scroll state unsupported"
-
-[[allow]]
 method = "ScrollOps::set_node_scroll"
-backends = ["android", "gpu"]
+backends = ["gpu"]
 status = "gap"
 reason = "robot scroll unsupported"
 
@@ -721,26 +715,8 @@ status = "gap"
 reason = "verify: per-node style state may not be freed"
 
 [[allow]]
-method = "TextInputOps::make_text_input_handle"
-backends = ["gpu"]
-status = "gap"
-reason = "text input refs (focus, select) are inert"
-
-[[allow]]
-method = "TextInputOps::make_text_area_handle"
-backends = ["gpu"]
-status = "gap"
-reason = "text area refs are inert"
-
-[[allow]]
-method = "TextInputOps::set_text_input_focus_handler"
-backends = ["gpu"]
-status = "gap"
-reason = "on_focus never fires"
-
-[[allow]]
 method = "TextInputOps::update_text_input_placeholder"
-backends = ["ios", "android", "gpu"]
+backends = ["android", "gpu"]
 status = "gap"
 reason = "a live placeholder is ignored"
 
@@ -752,12 +728,66 @@ reason = "the gpu backend also runs on phones"
 
 [[allow]]
 method = "TextOps::create_styled_text"
-backends = ["linux", "windows"]
+backends = ["windows"]
 status = "gap"
 reason = "styled runs render as plain text"
 
 [[allow]]
 method = "TextOps::update_styled_text"
-backends = ["linux", "windows"]
+backends = ["windows"]
 status = "gap"
 reason = "styled runs render as plain text"
+
+[[allow]]
+method = "AppEnvOps::url_in_place_opener"
+backends = ["gpu"]
+status = "gap"
+reason = "the GPU backend also runs in a browser tab, where open_url_in_place opens a new tab instead of replacing this one"
+
+[[allow]]
+method = "IntrospectionOps::set_orientation"
+backends = ["gpu"]
+status = "gap"
+reason = "the iOS GPU shell could turn its screen as the UIKit backend does; the robot reports the verb unsupported"
+
+[[allow]]
+method = "PortalOps::portal_focus_release"
+backends = ["gpu"]
+status = "gap"
+reason = "a field in a portal whose screen went behind keeps keyboard focus, so keys land in a field nobody can see"
+
+[[allow]]
+method = "TextInputOps::set_text_area_selection_listener"
+backends = ["gpu"]
+status = "gap"
+reason = "a text area's on_selection_change never fires"
+
+[[allow]]
+method = "TextInputOps::set_text_input_paste_handler"
+backends = ["macos", "linux", "windows"]
+status = "gap"
+reason = "on_paste is inert: a pasted image or file is lost"
+
+[[allow]]
+method = "TextInputOps::update_text_input_placeholder_color"
+backends = ["linux", "windows", "gpu"]
+status = "gap"
+reason = "the placeholder ink from the theme is ignored (Windows' EM_SETCUEBANNER draws in the system gray, so it needs an owner-drawn cue)"
+
+[[allow]]
+method = "TextInputOps::update_text_area_placeholder_color"
+backends = ["linux", "windows", "gpu"]
+status = "gap"
+reason = "the placeholder ink from the theme is ignored"
+
+[[allow]]
+method = "TextInputOps::update_text_input_content_sensitivity"
+backends = ["gpu"]
+status = "gap"
+reason = "the Android GPU shell could mark a field sensitive as the Android backend does"
+
+[[allow]]
+method = "TextInputOps::update_text_input_return_key"
+backends = ["gpu"]
+status = "gap"
+reason = "the gpu backend also runs on phones"

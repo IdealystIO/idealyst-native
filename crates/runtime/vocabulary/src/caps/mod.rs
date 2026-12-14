@@ -13,6 +13,13 @@
 //! imperative-ref surfaces (`.bind()` handles); these are the backend
 //! capability traits the design names. Different crates, different jobs —
 //! call sites disambiguate by path.
+//!
+//! A method with a default body that one backend overrides is a
+//! capability the others may silently lack. `crates/dev/capability-coverage`
+//! checks every backend's source for those: after adding such a method,
+//! overriding one, or implementing a listed gap, run
+//! `cargo test -p capability-coverage` and bring its `coverage.toml` in
+//! line (see `docs/system-check.md`).
 
 mod a11y;
 mod app;
