@@ -1975,16 +1975,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 - **`font_metrics(spec)`: a face's advance and line height as `text` lays it out** (`runtime-shared`
   minor, `runtime-vocabulary` minor, `backend-apple-core` minor, `backend-macos` minor,
   `backend-ios-mobile` minor, `backend-web` minor, `render-wgpu` minor, `backend-terminal` minor,
-  `backend-linux` minor, `backend-windows` minor, `wire` minor, `dev-server` minor, `dev-client`
-  minor, `host-mock` minor; #3034). `font_metrics(FontSpec { family, size, weight, style })` returns
+  `backend-linux` minor, `backend-windows` minor, `backend-android-mobile` minor, `wire` minor,
+  `dev-server` minor, `dev-client` minor, `host-mock` minor; #3034). `font_metrics(FontSpec { family, size, weight, style })` returns
   a `ReadSignal<Option<FontMetrics>>` (`advance` of one `M`, `line_height`, `ascent`, `descent`,
   `monospace`, `resolved_family`), `None` until the backend answers and updated when its fonts
   change, for a grid of fixed-width cells (a terminal). The size is scaled like a `text`'s
   `font_size`. New backend seam `TextOps::font_metrics` (default `None`), installed by
   `install_env_services`, which now also requires `TextOps`;
   `runtime_shared::backend::{fonts_changed, report_font_metrics}` for answers that change or arrive
-  late. Answered on web, iOS, macOS, Linux (GTK4), Windows, the GPU engine, the terminal backend and
-  runtime-server. Android answers `None` for now. Over runtime-server the client's own backend
+  late. Answered on web, iOS, macOS, Android, Linux (GTK4), Windows, the GPU engine, the terminal
+  backend and runtime-server; registering a typeface on Android asks again. Over runtime-server the client's own backend
   measures: the session's recorder sends `Command::QueryFontMetrics { id, spec }`, the client
   answers `AppToDev::FontMetrics`, and every scene snapshot asks again, so a client that joins or
   reconnects re-measures. These are new wire variants: `PROTOCOL_VERSION` must be bumped in the

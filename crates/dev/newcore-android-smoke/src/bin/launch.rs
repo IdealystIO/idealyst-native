@@ -46,6 +46,6 @@ fn main() -> anyhow::Result<()> {
         artifact.apk.display(),
         artifact.serial,
     );
-    eprintln!("self-test: adb logcat -s idealyst | grep SMOKE-SELFTEST");
+    eprintln!("self-test: adb logcat -s idealyst | grep -E 'SMOKE-(SELFTEST|FONT-METRICS)'");
     Ok(())
 }

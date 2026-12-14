@@ -2,6 +2,7 @@ package io.idealyst.runtime
 
 import android.text.Layout
 import android.text.TextPaint
+import android.view.View
 import android.widget.TextView
 import kotlin.math.ceil
 
@@ -32,6 +33,42 @@ object RustTextMeasure {
     @JvmStatic
     fun minContentWidth(view: TextView): Int =
         widestWord(view.text ?: "", view.paint, view.maxLines, view.compoundPaddingLeft + view.compoundPaddingRight)
+
+    /**
+     * The font metrics of [view]'s font, as the label lays text out
+     * (`TextOps::font_metrics`), in dp: `[advance, lineHeight, ascent,
+     * descent, monospace (1 or 0)]`.
+     *
+     * The backend gives a fresh label the family, weight, style and size
+     * a `text` with that font gets; this measures it. `advance` is the
+     * paint's width of one `M` (averaged over 100, as a run of `M`s lays
+     * out); `lineHeight` is the height [RustLabel.measureSize] gives one
+     * unwrapped line, so it is exactly a one-line `text`'s height. The
+     * face counts as fixed-pitch when `i` and `M` advance the same.
+     * The label's text is left as it was.
+     */
+    @JvmStatic
+    fun fontMetrics(view: RustLabel): FloatArray {
+        val density = view.resources.displayMetrics.density
+        val paint = view.paint
+        val before = view.getText()
+        val unspecified = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        view.setText("M")
+        val line = view.measureSize(unspecified, unspecified).toInt()
+        view.setText(before)
+        val advance = paint.measureText(HUNDRED_M) / 100f
+        val mono = kotlin.math.abs(paint.measureText("i") - paint.measureText("M")) < 0.01f
+        val fm = paint.fontMetrics
+        return floatArrayOf(
+            advance / density,
+            line / density,
+            -fm.ascent / density,
+            fm.descent / density,
+            if (mono) 1f else 0f,
+        )
+    }
+
+    private val HUNDRED_M = "M".repeat(100)
 
     private fun widestWord(text: CharSequence, paint: TextPaint, maxLines: Int, padding: Int): Int {
         if (maxLines == 1) return 0

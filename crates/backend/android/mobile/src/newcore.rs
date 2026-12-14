@@ -843,6 +843,64 @@ mod native {
         imp::with_env(|env| count_views(env, root.as_obj()))
     }
 
+    /// Font metrics parity on a real device (#3034): for each spec, a
+    /// `text` of 20 `M`s built and styled through the backend, as the
+    /// vocabulary does, must measure 20 × `advance` wide (within 1 dp:
+    /// the label rounds its width up to a pixel) and `line_height` tall
+    /// (within 0.5 dp). `font_metrics` measures a detached label of its
+    /// own, so this holds it to the text an app actually lays out.
+    ///
+    /// Returns `(pass, report)`, or `None` when no backend is mounted or
+    /// it is busy. The smoke app logs it as `[SMOKE-FONT-METRICS]`; a
+    /// tighter host test isn't possible because the numbers come from
+    /// the device's `Paint` and `StaticLayout`.
+    pub fn font_metrics_parity() -> Option<(bool, String)> {
+        use runtime_shared::{FontSpec, FontWeight, Length};
+        let rc = imp::backend_self_weak()?.upgrade()?;
+        let mut b = rc.try_borrow_mut().ok()?;
+        let specs = [
+            FontSpec { family: FontFamily::Monospace, size: 14.0, ..FontSpec::default() },
+            FontSpec { family: FontFamily::System("serif".into()), size: 16.0, ..FontSpec::default() },
+            FontSpec {
+                family: FontFamily::System("system-ui, sans-serif".into()),
+                size: 20.0,
+                weight: FontWeight::Bold,
+                ..FontSpec::default()
+            },
+        ];
+        let mut pass = true;
+        let mut report = String::new();
+        for spec in specs {
+            let m = caps::TextOps::font_metrics(&*b, &spec)?;
+            let node = caps::TextOps::create_text(&mut *b, &"M".repeat(20), &Default::default());
+            let style = Rc::new(StyleRules {
+                font_family: Some(spec.family.clone()),
+                font_size: Some(Tokenized::Literal(Length::Px(spec.size))),
+                font_weight: Some(spec.weight),
+                font_style: Some(spec.style),
+                ..StyleRules::default()
+            });
+            caps::StyleOps::apply_style(&mut *b, &node, &style);
+            let (w, h) = AndroidBackend::label_unconstrained_size_dp(&node);
+            Host::release_subtree(&mut *b, &node);
+            let ok = (20.0 * m.advance - w).abs() <= 1.0 && (m.line_height - h).abs() <= 0.5;
+            pass &= ok;
+            report.push_str(&format!(
+                "[{} {}: advance={:.3} 20x={:.2} text_w={:.2} line_height={:.2} text_h={:.2} mono={} {}] ",
+                m.resolved_family,
+                spec.size,
+                m.advance,
+                20.0 * m.advance,
+                w,
+                m.line_height,
+                h,
+                m.monospace,
+                if ok { "ok" } else { "MISMATCH" },
+            ));
+        }
+        Some((pass, report))
+    }
+
     fn count_views(env: &mut jni::JNIEnv, view: &JObject) -> usize {
         let mut total = 1usize;
         let is_group = env
@@ -1054,6 +1112,10 @@ mod native {
     // -----------------------------------------------------------------------
 
     impl caps::TextOps for AndroidBackend {
+        fn font_metrics(&self, spec: &runtime_shared::FontSpec) -> Option<runtime_shared::FontMetrics> {
+            AndroidBackend::font_metrics_impl(self, spec)
+        }
+
         fn create_text(&mut self, content: &str, a11y: &AccessibilityProps) -> Self::Node {
             let _t = crate::phase_timer::PhaseTimer::start("host_create_text");
             AndroidBackend::create_text_impl(self, content, a11y, false)
@@ -2007,7 +2069,8 @@ mod native {
 
 #[cfg(target_os = "android")]
 pub use native::{
-    detach_activity, live_view_count, start, stop, with_realized, with_world, SceneElement, SceneRegistry,
+    detach_activity, font_metrics_parity, live_view_count, start, stop, with_realized, with_world,
+    SceneElement, SceneRegistry,
 };
 
 // ===========================================================================

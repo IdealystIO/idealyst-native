@@ -58,6 +58,8 @@ pub fn scene_app() -> Element {
     // to prove realize/finish attached real widgets. The verdict line
     // is greppable in logcat:
     //   adb logcat -s idealyst | grep SMOKE-SELFTEST
+    // The same timer logs `[SMOKE-FONT-METRICS] … verdict=PASS`: the
+    // backend's `font_metrics` against a `text` laid out in each font.
     // The process does NOT exit (Android apps don't); the harness
     // greps for `verdict=PASS`. The static tree alone mounts well
     // over 10 views (column + texts + buttons + toggle + dyn hole +
@@ -93,6 +95,14 @@ pub fn scene_app() -> Element {
                     log::info!(
                         "[SMOKE-SELFTEST] committed={committed} views={views} verdict={verdict}"
                     );
+                    // `font_metrics` against laid-out text (#3034).
+                    match backend_android::newcore::font_metrics_parity() {
+                        Some((pass, report)) => log::info!(
+                            "[SMOKE-FONT-METRICS] {report}verdict={}",
+                            if pass { "PASS" } else { "FAIL" }
+                        ),
+                        None => log::info!("[SMOKE-FONT-METRICS] no answer verdict=FAIL"),
+                    }
                 });
                 chain.borrow_mut().push(t2);
             });

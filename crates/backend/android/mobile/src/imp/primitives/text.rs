@@ -507,3 +507,97 @@ pub(crate) fn set_link_handler(view: &GlobalRef, on_activate: std::rc::Rc<dyn Fn
         }
     });
 }
+
+/// `TextOps::font_metrics`: a detached label given the font a `text` with
+/// `spec` gets (its size in dp, then the same typeface resolution as the
+/// style path, `apply_resolved_font_to_textview`), measured by
+/// `RustTextMeasure.fontMetrics`, which reads the label's own paint and
+/// `measureSize`. The label is never attached, so it costs one view
+/// allocation per question; answers are asked once per live spec.
+pub(crate) fn font_metrics(
+    b: &AndroidBackend,
+    spec: &runtime_shared::FontSpec,
+) -> Option<runtime_shared::FontMetrics> {
+    with_env(|env| {
+        let measured = (|| -> jni::errors::Result<(Vec<f32>, String)> {
+            let empty = env.new_string("")?;
+            let label = env
+                .call_static_method(
+                    "io/idealyst/runtime/RustViewFactory",
+                    "text",
+                    "(Landroid/content/Context;Ljava/lang/String;)Lio/idealyst/runtime/RustLabel;",
+                    &[JValue::Object(b.context.as_obj()), JValue::Object(&empty)],
+                )?
+                .l()?;
+            label_font_size(env, &label, spec.size)?;
+            crate::imp::font::apply_resolved_font_to_textview(
+                env,
+                &label,
+                &b.font_registry,
+                Some(&spec.family),
+                spec.weight,
+                spec.style,
+            );
+            let family = resolved_family(env, b, spec);
+            let array = env
+                .call_static_method(
+                    "io/idealyst/runtime/RustTextMeasure",
+                    "fontMetrics",
+                    "(Lio/idealyst/runtime/RustLabel;)[F",
+                    &[JValue::Object(&label)],
+                )?
+                .l()?;
+            let array = jni::objects::JFloatArray::from(array);
+            let mut out = vec![0f32; 5];
+            env.get_float_array_region(&array, 0, &mut out)?;
+            Ok((out, family))
+        })();
+        match measured {
+            Ok((m, family)) => Some(runtime_shared::FontMetrics::new(m[0], m[1], m[2], m[3], m[4] != 0.0, family)),
+            Err(_) => {
+                let _ = env.exception_clear();
+                None
+            }
+        }
+    })
+}
+
+/// `setTextSize(COMPLEX_UNIT_DIP, size)`: a style's `font_size` is dp, and
+/// `spec.size` already carries the OS and app text scaling.
+fn label_font_size(env: &mut jni::JNIEnv, label: &jni::objects::JObject, size: f32) -> jni::errors::Result<()> {
+    /// `TypedValue.COMPLEX_UNIT_DIP`.
+    const COMPLEX_UNIT_DIP: i32 = 1;
+    env.call_method(label, "setTextSize", "(IF)V", &[JValue::Int(COMPLEX_UNIT_DIP), JValue::Float(size)])?;
+    Ok(())
+}
+
+/// The family `spec` resolves to on the text path: a registered
+/// typeface's family name, the Android family a stack walks to, or the
+/// default `sans-serif` when neither applies.
+fn resolved_family(env: &mut jni::JNIEnv, b: &AndroidBackend, spec: &runtime_shared::FontSpec) -> String {
+    use runtime_shared::FontFamily;
+    match &spec.family {
+        FontFamily::Typeface(t)
+            if b.font_registry.resolve_typeface_ref(Some(&spec.family), spec.weight, spec.style).is_some() =>
+        {
+            t.family_name.to_string()
+        }
+        f @ (FontFamily::System(_) | FontFamily::Monospace) => crate::imp::font::resolve_family_name(env, f.as_stack())
+            .unwrap_or("sans-serif")
+            .to_string(),
+        _ => "sans-serif".to_string(),
+    }
+}
+
+/// The size a label's `onMeasure` gives with no constraint, in dp: one
+/// unwrapped line of its text. The font metrics parity check compares
+/// this with `font_metrics`.
+pub(crate) fn unconstrained_size_dp(view: &GlobalRef) -> (f32, f32) {
+    with_env(|env| {
+        let view_obj = view.as_obj();
+        let density = super::super::cached_density(env, view_obj);
+        // `MeasureSpec.UNSPECIFIED` with size 0 is the int 0.
+        let (w, h) = label_measure(env, view_obj, 0, 0);
+        (w as f32 / density, h as f32 / density)
+    })
+}

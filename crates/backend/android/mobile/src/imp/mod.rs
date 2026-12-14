@@ -4251,10 +4251,29 @@ impl AndroidBackend {
     ) {
         self.font_registry
             .register_typeface(id, family_name, faces, fallback);
+        // A `font_metrics` signal for this family answered with the
+        // fallback face until now. The backend is borrowed here, so the
+        // re-ask lands on the next microtask.
+        runtime_shared::backend::fonts_changed();
+    }
+
+    /// A label's unconstrained one-line size in dp
+    /// (`primitives::text::unconstrained_size_dp`).
+    pub(crate) fn label_unconstrained_size_dp(node: &GlobalRef) -> (f32, f32) {
+        primitives::text::unconstrained_size_dp(node)
+    }
+
+    /// `TextOps::font_metrics`; see `primitives::text::font_metrics`.
+    pub(crate) fn font_metrics_impl(
+        &self,
+        spec: &runtime_shared::FontSpec,
+    ) -> Option<runtime_shared::FontMetrics> {
+        primitives::text::font_metrics(self, spec)
     }
 
     pub(crate) fn unregister_typeface_impl(&mut self, id: runtime_shared::assets::TypefaceId) {
         self.font_registry.unregister_typeface(id);
+        runtime_shared::backend::fonts_changed();
     }
 
     pub(crate) fn apply_style_impl(&mut self, node: &GlobalRef, style: &Rc<StyleRules>) {

@@ -251,12 +251,15 @@ by `install_env_services`. A backend calls
 | Terminal | one cell: `advance` and `line_height` are 1 |
 | SSR | `None` (the client hydrates and answers) |
 | runtime-server | the client's own backend: the session's recorder sends `Command::QueryFontMetrics { id, spec }` and the signal holds `None` until the client's `AppToDev::FontMetrics` answers. Every scene snapshot asks again, so a client that joins or reconnects re-measures. A web font that finishes loading on the client after it answered is not re-sent |
-| Android | no answer yet: the signal stays `None` (LumiTask #3034) |
+| Android | a detached `RustLabel` given the text path's size (dp) and typeface (`apply_resolved_font_to_textview`), measured by `RustTextMeasure.fontMetrics`: the paint's width of 100 `M`s over 100 (advance), the label's `measureSize` for one line (line height), the paint's font metrics (ascent, descent), in dp. Registering a typeface asks again |
 
 Each backend's test holds it to its own text: 100 × `advance` against a
 laid-out run of 100 `M`s (on macOS, the width 50 more `M`s add, since a
-label adds a fixed 2 pt inset a side), and `line_height` against one
-line's height.
+label adds a fixed 2 pt inset a side; on Android, 20 `M`s, so the run
+fits a phone's width unwrapped), and `line_height` against one line's
+height. Android's check runs on a device, in `newcore-android-smoke`'s
+self-test (`[SMOKE-FONT-METRICS] … verdict=PASS` in logcat); Windows'
+runs only on a Windows host.
 
 ---
 
