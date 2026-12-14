@@ -784,9 +784,12 @@ fn regression_wgpu_exit_held_subtree_never_left() {
     open.set(false);
     newcore::schedule_flush();
     drain();
+    // The region splices: the new branch goes in at the region's start
+    // and the held one stays after it until its exit ends, as on every
+    // splicing backend.
     assert_eq!(
         texts_of(&root),
-        vec!["leaving".to_string(), "closed".to_string()],
+        vec!["closed".to_string(), "leaving".to_string()],
         "the held subtree stays attached for its exit"
     );
 
@@ -796,15 +799,17 @@ fn regression_wgpu_exit_held_subtree_never_left() {
     app.stop();
 }
 
-/// Keyed lists on this backend take the ANCHORED driver: wgpu's
-/// `supports_splice()` is `false`, so every items change is a full
-/// rebuild into the anchor (the `crates/dev/scene-parity`
-/// `each_append.anchored.golden` contract). Content order tracks every
-/// edit; node identity is NOT preserved (that requires splice support).
+/// idealyst #3104: keyed lists on this backend took the anchored driver
+/// (`supports_splice()` was `false`), which rebuilt every row on any
+/// change, so row-local state and running animations reset (ade's fold
+/// chevron never turned). With splicing, a kept key keeps its row: its
+/// render does not run again and its nodes are the same nodes, moved.
 #[test]
-fn keyed_list_anchored_rebuild_tracks_edits() {
+fn regression_3104_keyed_list_keeps_rows_whose_key_survives() {
     let slot: Rc<Cell<Option<runtime_world::Signal<Vec<u32>>>>> = Rc::new(Cell::new(None));
+    let renders = Rc::new(Cell::new(0usize));
     let s = slot.clone();
+    let r = renders.clone();
     let app = boot(move || {
         let rows = signal(vec![1u32, 2, 3]);
         s.set(Some(rows));
@@ -812,7 +817,10 @@ fn keyed_list_anchored_rebuild_tracks_edits() {
             .child(keyed(
                 move || rows.get(),
                 |n| *n,
-                |n| text().content(format!("row #{n}")).build(),
+                move |n| {
+                    r.set(r.get() + 1);
+                    text().content(format!("row #{n}")).build()
+                },
             ))
             .build()
     });
@@ -842,9 +850,9 @@ fn keyed_list_anchored_rebuild_tracks_edits() {
         vec!["row #1", "row #2", "row #3"]
     );
 
-    // Reverse: content order flips; the anchored driver rebuilt every
-    // row fresh (old scopes dropped first, anchor cleared, new nodes) —
-    // no stale node may survive in the live tree.
+    assert_eq!(renders.get(), 3);
+
+    // Reverse: content order flips, every row is the node it was.
     rows.update(|r| r.iter().rev().copied().collect());
     newcore::schedule_flush();
     drain();
@@ -858,16 +866,10 @@ fn keyed_list_anchored_rebuild_tracks_edits() {
             .iter()
             .find(|(t, _)| t == content)
             .expect("same key set");
-        assert!(
-            !Rc::ptr_eq(node, &original.1),
-            "{content}: anchored keyed rebuilds rows (old-core no-splice contract)"
-        );
+        assert!(Rc::ptr_eq(node, &original.1), "{content}: a kept key keeps its row");
     }
-    assert_eq!(
-        reversed.len(),
-        3,
-        "exactly the three rebuilt rows are attached — old rows detached"
-    );
+    assert_eq!(reversed.len(), 3, "each row is attached once");
+    assert_eq!(renders.get(), 3, "a reorder renders nothing");
 
     // Remove head, add tail.
     rows.update(|r| r.iter().copied().skip(1).collect());
@@ -895,6 +897,9 @@ fn keyed_list_anchored_rebuild_tracks_edits() {
             .collect::<Vec<_>>(),
         vec!["row #2", "row #1", "row #4"]
     );
+    assert_eq!(renders.get(), 4, "only the new row rendered");
+    let kept = row_nodes(&root);
+    assert!(Rc::ptr_eq(&kept[0].1, &reversed[1].1), "row #2 survived the removal and the append");
     app.stop();
 }
 
@@ -1323,28 +1328,22 @@ fn embedded_start_in_world_does_not_clobber_the_page_viewport() {
 }
 
 // ===========================================================================
-// Host structural seam — append-only defaults
+// Host structural seam
 // ===========================================================================
 
 /// `insert_at`, `remove_child`, `supports_splice` and `create_anchor` are
-/// REQUIRED on `runtime_scene::Host`; this backend implements the
-/// append-only shape (no splice, index ignored) with a real
-/// `remove_child`, which exit holds and presence call on anchored
-/// backends too. This pins each
-/// one's behavior so a future "improvement" to any of them is a
-/// deliberate, visible change rather than a silent one.
+/// REQUIRED on `runtime_scene::Host`; this backend splices (a moving
+/// `insert_at`, a real `remove_child`). This pins each one's behavior so
+/// a change to any of them is deliberate and visible.
 #[test]
-fn newcore_host_seam_reproduces_the_deleted_backend_defaults() {
+fn newcore_host_seam_splices() {
     use runtime_scene::Host;
 
     let backend = make_backend();
     let mut b = backend.borrow_mut();
 
-    // Anchored regions only.
-    assert!(
-        !Host::supports_splice(&*b),
-        "wgpu has no remove_child/insert_at, so regions must stay anchored"
-    );
+    // Regions splice into their parent.
+    assert!(Host::supports_splice(&*b), "wgpu splices: remove_child and insert_at are real");
 
     // `create_anchor` has a real implementation
     // (`NodeKind::ReactiveAnchor`, a control-flow container).
@@ -1354,7 +1353,7 @@ fn newcore_host_seam_reproduces_the_deleted_backend_defaults() {
         "wgpu overrides the anchor with its own transparent container kind"
     );
 
-    // insert_at APPENDS and ignores the index.
+    // insert_at places at the index.
     let mut parent = Host::create_anchor(&mut *b);
     let first = Host::create_anchor(&mut *b);
     let second = Host::create_anchor(&mut *b);
@@ -1362,13 +1361,9 @@ fn newcore_host_seam_reproduces_the_deleted_backend_defaults() {
     Host::insert_at(&mut *b, &mut parent, second.clone(), 0);
     let children = parent.borrow().children.clone();
     assert_eq!(children.len(), 2, "both children landed");
-    assert!(
-        Rc::ptr_eq(&children[1], &second),
-        "index 0 was ignored — insert_at appended, exactly as the default did"
-    );
+    assert!(Rc::ptr_eq(&children[0], &second), "insert_at put it at index 0");
 
-    // remove_child detaches exactly that child (an exit hold's teardown
-    // calls it even though regions stay anchored).
+    // remove_child detaches exactly that child.
     Host::remove_child(&mut *b, &parent, &first);
     let children = parent.borrow().children.clone();
     assert_eq!(children.len(), 1, "remove_child detached the child");

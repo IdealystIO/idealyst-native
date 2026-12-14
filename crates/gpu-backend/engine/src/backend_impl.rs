@@ -1457,6 +1457,30 @@ impl WgpuBackend {
     }
 
     pub(crate) fn insert_impl(&mut self, parent: &mut WgpuNode, child: WgpuNode) {
+        let end = parent.borrow().children.len();
+        self.insert_at_impl(parent, child, end);
+    }
+
+    /// Insert `child` among `parent`'s children at `index` (clamped to the
+    /// child count). A `child` already among them is MOVED, with DOM
+    /// `insertBefore` semantics: the reference sibling is the one at
+    /// `index` before the move, as `LayoutTree::add_child_at_index`
+    /// resolves it, so the node list and the layout tree agree. The keyed
+    /// reconciler's reorder pass depends on it. Moves are within one
+    /// parent: a node mounted under another parent is detached from
+    /// there first (`remove_child`), as the scene does.
+    pub(crate) fn insert_at_impl(&mut self, parent: &mut WgpuNode, child: WgpuNode, index: usize) {
+        let reference = parent.borrow().children.get(index).cloned();
+        if reference.as_ref().is_some_and(|r| Rc::ptr_eq(r, &child)) {
+            return; // before itself: already there
+        }
+        parent.borrow_mut().children.retain(|c| !Rc::ptr_eq(c, &child));
+        let at = {
+            let p = parent.borrow();
+            reference
+                .and_then(|r| p.children.iter().position(|c| Rc::ptr_eq(c, &r)))
+                .unwrap_or(p.children.len())
+        };
         let parent_layout = parent.borrow().layout;
         let child_layout = child.borrow().layout;
         // An anchor's children lay out as its real ancestor's, so a child
@@ -1475,8 +1499,8 @@ impl WgpuBackend {
         // reserve inline space for them. The actual screen
         // position is computed in the renderer's top-z pass.
         let child_is_portal = matches!(child.borrow().kind, NodeKind::Portal { .. });
-        self.layout.add_child(parent_layout, child_layout);
-        parent.borrow_mut().children.push(child.clone());
+        self.layout.add_child_at_index(parent_layout, child_layout, index);
+        parent.borrow_mut().children.insert(at, child.clone());
         // The child is no longer orphaned — drop it from `roots`.
         self.roots.retain(|n| !Rc::ptr_eq(n, &child));
         // A sticky node styled before this subtree was attached under
@@ -3215,6 +3239,48 @@ mod a11y_tests {
         let text = Rc::new(RefCell::new(crate::text::TextStore::new()));
         let fs = Rc::new(RefCell::new(render_text::FontSystem::new()));
         WgpuBackend::new(text, fs, ColorScheme::Light, Rc::new(TestPainter))
+    }
+
+    /// `insert_at` is the keyed reconciler's move (idealyst #3104): the
+    /// node list and the layout tree must take the same order, with DOM
+    /// `insertBefore` semantics for a child already mounted.
+    #[test]
+    fn insert_at_moves_a_child_in_the_node_list_and_the_layout_alike() {
+        let mut b = make_backend();
+        let mut parent = b.create_view_impl(&Default::default());
+        let kids: Vec<WgpuNode> = (0..3).map(|_| b.create_view_impl(&Default::default())).collect();
+        for k in &kids {
+            b.insert_impl(&mut parent, k.clone());
+        }
+        let order = |b: &WgpuBackend, parent: &WgpuNode| -> (Vec<usize>, Vec<usize>) {
+            let index_of = |n: &WgpuNode| kids.iter().position(|k| Rc::ptr_eq(k, n)).unwrap();
+            let nodes = parent.borrow().children.iter().map(index_of).collect();
+            let layouts = b
+                .layout
+                .children_of(parent.borrow().layout)
+                .iter()
+                .map(|l| kids.iter().position(|k| k.borrow().layout == *l).unwrap())
+                .collect();
+            (nodes, layouts)
+        };
+        assert_eq!(order(&b, &parent), (vec![0, 1, 2], vec![0, 1, 2]));
+        // Move the last to the front.
+        b.insert_at_impl(&mut parent, kids[2].clone(), 0);
+        assert_eq!(order(&b, &parent), (vec![2, 0, 1], vec![2, 0, 1]));
+        // Move the first before the one at index 2 (insertBefore: lands
+        // before node 1, resolved before the move).
+        b.insert_at_impl(&mut parent, kids[2].clone(), 2);
+        assert_eq!(order(&b, &parent), (vec![0, 2, 1], vec![0, 2, 1]));
+        // An index past the end appends; inserting before itself is a no-op.
+        b.insert_at_impl(&mut parent, kids[0].clone(), 9);
+        assert_eq!(order(&b, &parent), (vec![2, 1, 0], vec![2, 1, 0]));
+        b.insert_at_impl(&mut parent, kids[1].clone(), 1);
+        assert_eq!(order(&b, &parent), (vec![2, 1, 0], vec![2, 1, 0]));
+        // A fresh node lands at the index.
+        let fresh = b.create_view_impl(&Default::default());
+        b.insert_at_impl(&mut parent, fresh.clone(), 1);
+        assert!(Rc::ptr_eq(&parent.borrow().children[1], &fresh));
+        assert_eq!(b.layout.children_of(parent.borrow().layout)[1], fresh.borrow().layout);
     }
 
     /// Regression test: a `Bundled { path }` font asset must be loaded

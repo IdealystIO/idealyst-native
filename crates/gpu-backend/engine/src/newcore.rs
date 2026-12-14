@@ -759,20 +759,15 @@ impl Host for WgpuBackend {
         WgpuBackend::insert_impl(self, parent, child)
     }
 
+    /// A mounted `child` moves (DOM `insertBefore`): the keyed
+    /// reconciler reorders rows this way.
     fn insert_at(&mut self, parent: &mut Self::Node, child: Self::Node, index: usize) {
-        // Appends and ignores the index — legitimate because
-        // `supports_splice` is `false`, so the scene drivers only ever
-        // mount anchored (append-only) and no caller can observe the
-        // index. See docs/runtime-v2-deletion-baseline.md §2.2.
-        let _ = index;
-        WgpuBackend::insert_impl(self, parent, child)
+        WgpuBackend::insert_at_impl(self, parent, child, index)
     }
 
-    /// Called on this anchored backend too: an exit hold detaches the
-    /// held subtree with it when the hold runs out, and presence's retire
-    /// and the overlay host do the same. As a no-op it left every Modal
-    /// that animated out mounted, invisible but still painted in part and
-    /// still taking clicks.
+    /// Detach only: a spliced region removes exactly the nodes it
+    /// inserted, and an exit hold, presence's retire and the overlay host
+    /// detach a held subtree with it when the hold runs out.
     fn remove_child(&mut self, parent: &Self::Node, child: &Self::Node) {
         WgpuBackend::remove_child_impl(self, parent, child)
     }
@@ -795,12 +790,13 @@ impl Host for WgpuBackend {
         WgpuBackend::create_reactive_anchor_impl(self)
     }
 
+    /// `remove_child` and a moving `insert_at` are real, so reactive
+    /// regions splice into their parent and a keyed list keeps the rows
+    /// whose key survives (their render does not run again, so row state
+    /// and running animations live on), as on web and the native
+    /// backends.
     fn supports_splice(&self) -> bool {
-        // Anchored (rebuild) regions only.
-        // Splicing needs `remove_child` + `insert_at`, which the wgpu scene
-        // tree does not implement — pinned by
-        // `tests/newcore.rs::newcore_host_seam_reproduces_the_deleted_backend_defaults`.
-        false
+        true
     }
 }
 

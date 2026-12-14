@@ -5926,6 +5926,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   copy of a key the field acted on pass. Apps that passed `field_keys()` only on iOS and Android
   to dodge this can pass it everywhere.
 
+- **Keyed lists on the GPU host keep the rows whose key survives** (`render-wgpu` minor; #3104).
+  The engine's scene tree could not splice (its `insert_at` appended and ignored the index), so
+  every reactive region nested under an anchor and a keyed list rebuilt every row on any change:
+  row-local signals, hover state and running animations reset. `insert_at` now places at the
+  index and moves a mounted child (DOM `insertBefore`), in the node list and the layout tree
+  alike, and `supports_splice()` is `true`: regions splice into their parent, and a kept key keeps
+  its row without rendering it again, as on web, iOS, macOS and Android.
+
 - **A control inside an `on_touch` view owns its press on the GPU host** (`render-wgpu` patch;
   #3097). Only a `PressActivation::Down` pressable kept an ancestor's consuming `on_touch` from
   taking its press, so a release-mode pressable (a fold chevron in a clickable row), a button,
