@@ -67,7 +67,8 @@ The *mechanism* differs per platform:
 | Android, GPU shell (`--gpu`) | the same web view in a clip (`RustNativeClip`) the engine places over the `SurfaceView` through `render_api::native_view`, cut to its scrollers; what the engine painted over the page is cut out of it and takes its own touches |
 | Windows, GPU host (`--gpu`, host-winit) | the same WebView2 host window, a child of the GPU window placed through `render_api::native_view` (`windows.rs`): at the part of the node its scrollers leave visible, the page at its whole frame inside, and what the engine painted over the page cut out of the window region so the surface shows and takes the clicks there. Same callbacks, ops and per-origin headers as the Win32 backend |
 | Web, GPU canvas host (`host-web`, the in-page simulator) | the web leaf's `<iframe>` (same listeners and ops), laid over the canvas through `render_api::native_view` (`web_canvas.rs`): a `position: fixed` clip `<div>` at the part its scrollers leave visible, re-placed after every frame and on page scroll and resize, with what the engine painted over it cut out by a `clip-path`. The host must pass `webview::register` (`host_web::mount_with`) |
-| Other (the GPU host on other platforms, terminal, …) | the backend's "not supported" placeholder (`ExternalOps::create_external`) |
+| Linux, GPU host (`--gpu`, host-winit) | the "not supported" placeholder, by design: WebKitGTK is a GTK widget, and a GTK widget cannot be placed inside another client's Wayland surface; on X11 it would take reparenting a GTK4 window into winit's window and running GLib's main loop inside winit's. The native GTK backend (`linux-webkit`) has the real web view |
+| Other (terminal, SSR, …) | the backend's "not supported" placeholder (`ExternalOps::create_external`) |
 
 ### Backend caveats
 
@@ -148,11 +149,15 @@ verification note above). Tick each item as you exercise it.
 - [x] **macOS, AppKit backend** — `tests/macos_webview.rs` (a windowless host view): the node is a
   `WKWebView` sized by the author's style; `on_load`, the page's `postMessage`, `post_message` to the
   page and `reload` of markup.
-- [ ] **iOS, GPU shell** — compiles (`--target aarch64-apple-ios`); the placement, mask and hole math is
-  covered on the host (`placement.rs`). Not yet run on a simulator or device.
-- [ ] **Android, native backend and GPU shell** — compiles (`--target aarch64-linux-android`); the
-  placement math and the shim's place in markup are covered on the host (`placement.rs`, `script.rs`).
-  Not yet run on an emulator or device.
+- [x] **iOS, GPU shell** — by hand in `examples/sdk-gallery` (`idealyst dev --ios --gpu`, iOS 26.5
+  simulator): example.com loads at the panel's frame (`on_load`), follows the scroll and is cut at
+  the scroller's edge, `post_message` reaches the inline page. The placement, mask and hole math is
+  covered on the host (`placement.rs`). Not yet checked by hand: the page's `postMessage` (the same
+  `apple.rs` shim the AppKit test covers), a panel drawn over the page.
+- [x] **Android, native backend** — by hand in `examples/sdk-gallery` (API 34 emulator): example.com
+  loads (`on_load`), the inline page's `postMessage` reaches `on_message`, `post_message` reaches the
+  page, `reload` shows the markup again. The shim's place in markup is covered on the host
+  (`script.rs`).
 - [x] **Web, GPU canvas host** — `web_canvas::tests` (`cargo test -p webview --lib --target wasm32-unknown-unknown`): the iframe sits over the canvas at the node's frame scaled to the canvas's CSS size, a covering panel is cut out, a page scroll re-places it, and it hides off screen and goes at release; `canvas_css` tests the CSS on the host.
 - [ ] **Windows, GPU host** — cross-compiles (`--target x86_64-pc-windows-gnu`, `--lib --tests`); the
   placement math is covered on the host (`placement.rs`). `windows::gpu_tests` (a real parent window: the host
