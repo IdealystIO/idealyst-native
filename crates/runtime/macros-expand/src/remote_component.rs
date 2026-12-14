@@ -197,6 +197,7 @@ pub(crate) fn import_split(
     };
     let name = item_fn.sig.ident.clone();
     let name_str = name.to_string();
+    let sym = table_symbol("component", &name_str, name.span());
 
     let (stub, registration, explicit) = if inline {
         let props = format_ident!("{}Props", name);
@@ -219,7 +220,7 @@ pub(crate) fn import_split(
             quote! { ::runtime_vocabulary::__remote_import!(#key, #props, #props { #(#fields),* }) },
             quote! {
                 ::runtime_vocabulary::__remote_app_component!(
-                    #key, #props, <#props as ::runtime_core::BuildElement>::defaults(), |__p| #name(#(__p.#fields),*)
+                    @table #sym, #key, #props, <#props as ::runtime_core::BuildElement>::defaults(), |__p| #name(#(__p.#fields),*)
                 );
             },
             false,
@@ -227,7 +228,7 @@ pub(crate) fn import_split(
     } else if item_fn.sig.inputs.is_empty() {
         (
             quote! { ::runtime_vocabulary::__remote_import!(#key, (), ()) },
-            quote! { ::runtime_vocabulary::__remote_app_component!(#key, (), (), |__p| { let () = __p; #name() }); },
+            quote! { ::runtime_vocabulary::__remote_app_component!(@table #sym, #key, (), (), |__p| { let () = __p; #name() }); },
             false,
         )
     } else {
@@ -250,7 +251,7 @@ pub(crate) fn import_split(
             stub,
             quote! {
                 ::runtime_vocabulary::__remote_app_component!(
-                    #key, #path, <#path as ::runtime_core::BuildElement>::defaults(), |__p| #name(#amp __p)
+                    @table #sym, #key, #path, <#path as ::runtime_core::BuildElement>::defaults(), |__p| #name(#amp __p)
                 );
             },
             true,
@@ -290,6 +291,57 @@ pub(crate) fn import_key(
     }
     let name_str = item_fn.sig.ident.to_string();
     Some(quote! { ::core::concat!(::core::module_path!(), "::", #name_str) })
+}
+
+/// The name of an app item's wasm32 registration export
+/// (`runtime_vocabulary::remote::table`):
+/// `__idealyst_table_<kind>__<crate>__<name>__<hash>`. The table a web build
+/// installs names these, read back from the linked module's exports, so the
+/// name only has to be unique within one link and stable from one build to
+/// the next. The hash covers the file `at` is in, not its line: a table
+/// names the previous build's exports, and moving an item down a line must
+/// not rename it (the table would name a symbol that no longer exists). Two
+/// items of one name in one file (in two inline modules) would export one
+/// symbol twice, a duplicate-symbol link error that names it.
+pub(crate) fn table_symbol(kind: &str, name: &str, at: proc_macro2::Span) -> syn::Ident {
+    table_symbol_salted(kind, name, at, "")
+}
+
+/// [`table_symbol`] with `salt` in the hash too: for a registration made
+/// inside a `macro_rules!` expansion, where the name says little and the
+/// arguments' text tells two registrations apart.
+pub(crate) fn table_symbol_salted(kind: &str, name: &str, at: proc_macro2::Span, salt: &str) -> syn::Ident {
+    let krate = std::env::var("CARGO_CRATE_NAME").unwrap_or_default();
+    // FNV-1a: stable across toolchains and runs, unlike `DefaultHasher`.
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in format!("{}:{salt}", at.file()).bytes() {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format_ident!("__idealyst_table_{}__{}__{}__{:016x}", kind, krate, name, hash)
+}
+
+/// `__remote_key_table!(path::to::__remote_key; $ty, |v| $key, $value)`:
+/// the call `path::to::__remote_key!(@table <symbol>, $ty, |v| $key, $value)`,
+/// with a registration export name minted here. For a keyed value declared
+/// by a `macro_rules!` (idea-theme's `tone!`), which can't make an
+/// identifier of its own; the symbol is salted with the arguments' text,
+/// so two values registered from one macro call get two names.
+pub(crate) fn remote_key_table(input: TokenStream2) -> syn::Result<TokenStream2> {
+    let mut tokens = input.into_iter();
+    let mut path = TokenStream2::new();
+    for tt in tokens.by_ref() {
+        if matches!(&tt, proc_macro2::TokenTree::Punct(p) if p.as_char() == ';') {
+            break;
+        }
+        path.extend([tt]);
+    }
+    let args: TokenStream2 = tokens.collect();
+    let at = args.clone().into_iter().last().map(|t| t.span()).ok_or_else(|| {
+        syn::Error::new(proc_macro2::Span::call_site(), "expected `path::to::__remote_key; ty, |v| key, value`")
+    })?;
+    let sym = table_symbol_salted("keyed", "key", at, &args.to_string());
+    Ok(quote! { #path!(@table #sym, #args); })
 }
 
 /// The `BuildElement` overrides a bundle build gives an imported app
@@ -340,6 +392,37 @@ pub(crate) fn export_name(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A registration export's name is an identifier, carries its kind and
+    /// item name, and depends on the file and salt alone: the same item
+    /// gets the same name on every build, so the previous build's table
+    /// still links after an edit that moves it.
+    #[test]
+    fn table_symbols_are_stable_identifiers_named_by_kind_and_item() {
+        let at = proc_macro2::Span::call_site();
+        let a = table_symbol("component", "Card", at).to_string();
+        assert!(a.starts_with("__idealyst_table_component__") && a.contains("__Card__"), "{a}");
+        assert!(a.chars().all(|c| c == '_' || c.is_ascii_alphanumeric()), "{a}");
+        assert_eq!(a, table_symbol("component", "Card", at).to_string());
+        assert_ne!(a, table_symbol("component", "Tag", at).to_string());
+        assert_ne!(
+            table_symbol_salted("keyed", "key", at, "ToneRef::from(Primary)").to_string(),
+            table_symbol_salted("keyed", "key", at, "ToneRef::from(Danger)").to_string(),
+            "two values one macro call registers get two names"
+        );
+    }
+
+    /// `__remote_key_table!(path; args)` calls `path!` with a minted
+    /// `@table` name and the arguments as they came.
+    #[test]
+    fn remote_key_table_forwards_with_a_minted_name() {
+        let out = remote_key_table(quote! { crate::__vocab::__remote_key; Ref, |v| v.0.key(), Ref::from(Primary) })
+            .unwrap()
+            .to_string();
+        assert!(out.starts_with("crate :: __vocab :: __remote_key ! (@ table __idealyst_table_keyed__"), "{out}");
+        assert!(out.ends_with(", Ref , | v | v . 0 . key () , Ref :: from (Primary)) ;"), "{out}");
+        assert!(remote_key_table(quote! { path; }).is_err(), "no arguments");
+    }
 
     #[test]
     fn emits_a_body_fn_a_stub_and_an_export() {

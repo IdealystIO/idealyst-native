@@ -1300,9 +1300,20 @@ pub fn export_contexts() {
     EXPORTED_CONTEXTS.with(|e| {
         let mut e = e.borrow_mut();
         if e.is_none() {
-            *e = Some(super::REMOTE_CONTEXTS.iter().map(|c| (c.export)()).collect());
+            *e = Some(super::table::contexts().into_iter().map(|c| (c.export)()).collect());
         }
     });
+}
+
+/// The context types changed (a component table installed on wasm32): if
+/// they were already offered, withdraw the old set and offer the new one.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn reexport_contexts() {
+    let old = EXPORTED_CONTEXTS.with(|e| e.borrow_mut().take());
+    if old.is_some() {
+        drop(old);
+        export_contexts();
+    }
 }
 
 /// The app-side body of a `#[component(remote)]` component (macro-emitted):
@@ -1355,16 +1366,14 @@ pub struct AppComponent {
 }
 
 /// Filled at link time: no startup work, and nothing in apps without
-/// `remote`.
+/// `remote`. Native builds only; read through [`super::table`], which
+/// covers wasm32 too.
+#[cfg(not(target_arch = "wasm32"))]
 #[linkme::distributed_slice]
 pub static APP_COMPONENTS: [AppComponent];
 
 fn app_component(name: &str) -> Option<&'static AppComponent> {
-    runtime_tls::thread_local! {
-        static BY_NAME: HashMap<&'static str, &'static AppComponent> =
-            APP_COMPONENTS.iter().map(|c| (c.name, c)).collect();
-    }
-    BY_NAME.with(|m| m.get(name).copied())
+    super::table::app_component(name)
 }
 
 /// A remote component the app mounts from a bundle: every
@@ -1378,12 +1387,14 @@ pub struct RemoteMount {
     pub params: fn() -> Vec<(&'static str, String)>,
 }
 
+/// Native builds only (see [`super::table::remote_mounts`]).
+#[cfg(not(target_arch = "wasm32"))]
 #[linkme::distributed_slice]
 pub static REMOTE_MOUNTS: [RemoteMount];
 
 /// The names of the app components bundles may import.
 pub fn app_component_names() -> Vec<&'static str> {
-    APP_COMPONENTS.iter().map(|c| c.name).collect()
+    super::table::app_components().into_iter().map(|c| c.name).collect()
 }
 
 /// Every app component with a prop type that can't cross from a bundle,
@@ -1391,8 +1402,8 @@ pub fn app_component_names() -> Vec<&'static str> {
 /// it, so a test asserting this is empty (for a component library's
 /// prefix) is what catches a new prop type before a bundle does.
 pub fn uncrossable_app_props() -> Vec<(&'static str, Vec<String>)> {
-    let mut out: Vec<_> = APP_COMPONENTS
-        .iter()
+    let mut out: Vec<_> = super::table::app_components()
+        .into_iter()
         .filter_map(|c| {
             let failed = (c.uncrossable)();
             (!failed.is_empty()).then_some((c.name, failed))
@@ -1463,18 +1474,15 @@ pub struct KeyedEntry {
     pub make: fn() -> Box<dyn std::any::Any>,
 }
 
-/// Every `__remote_key!` in the app. Filled at link time.
+/// Every `__remote_key!` in the app. Filled at link time; native builds
+/// only (see [`super::table::keyed`]).
+#[cfg(not(target_arch = "wasm32"))]
 #[linkme::distributed_slice]
 pub static KEYED: [KeyedEntry];
 
 /// The app's `T` registered under `key`, if any.
 pub fn by_key<T: 'static>(key: &str) -> Option<T> {
-    type Make = fn() -> Box<dyn std::any::Any>;
-    runtime_tls::thread_local! {
-        static BY_KEY: HashMap<(std::any::TypeId, &'static str), Make> =
-            KEYED.iter().map(|e| (((e.ty)(), (e.key)()), e.make)).collect();
-    }
-    let make = BY_KEY.with(|m| m.get(&(std::any::TypeId::of::<T>(), key)).copied())?;
+    let make = super::table::keyed_make(std::any::TypeId::of::<T>(), key)?;
     Some(*make().downcast::<T>().expect("a keyed entry builds the type it is registered under"))
 }
 

@@ -175,6 +175,11 @@ pub fn derive_remote(input: TokenStream) -> TokenStream {
     }
 }
 
+/// `__remote_key_table!`. See `remote_component::remote_key_table`.
+pub fn remote_key_table(input: TokenStream) -> TokenStream {
+    remote_component::remote_key_table(input).unwrap_or_else(|e| e.to_compile_error())
+}
+
 /// `#[derive(Key)]`. See `key_derive`.
 pub fn derive_key(input: TokenStream) -> TokenStream {
     let parsed = parse_or_return!(input => syn::DeriveInput);

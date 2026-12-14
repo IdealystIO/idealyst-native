@@ -83,7 +83,9 @@ fn generated_code_per_use_stays_within_its_budget() {
     assert!(failures.is_empty(), "macro output grew:\n{}", failures.join("\n"));
 }
 
-const BUDGET_ZERO_ARG: usize = 1085;
+// Includes the wasm32 registration export's name (`@table
+// __idealyst_table_component__…`), about 70 characters per component.
+const BUDGET_ZERO_ARG: usize = 1150;
 const BUDGET_INLINE: usize = 2360;
 const BUDGET_PROPS: usize = 465;
 const BUDGET_SHEET_PLAIN: usize = 2095;

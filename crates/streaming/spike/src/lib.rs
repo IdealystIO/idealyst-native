@@ -3,6 +3,7 @@
 
 /// Fetching a bundle over HTTP (moved to `remote-host`; re-exported for the
 /// spike's callers).
+#[cfg(not(target_arch = "wasm32"))]
 pub use remote_host::fetch;
 pub mod guest_build;
 

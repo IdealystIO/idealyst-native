@@ -346,20 +346,20 @@ pub fn provides(host_fns: &[runtime_vocabulary::remote::HostFnDef]) -> Provides 
 /// loaded under [`Options`] or a [`Sandbox`] listing them is checked
 /// against.
 pub fn provides_with(host_fns: &[runtime_vocabulary::remote::HostFnDef], points: &[PointDef]) -> Provides {
-    use runtime_vocabulary::remote::{host, host_fn};
+    use runtime_vocabulary::remote::{host_fn, table};
     let pairs = |list: Vec<(&'static str, String)>| list.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
     Provides {
         codec: runtime_vocabulary::remote::CODEC_VERSION,
-        components: host::APP_COMPONENTS.iter().map(|c| (c.name.to_string(), pairs((c.props)()))).collect(),
+        components: table::app_components().into_iter().map(|c| (c.name.to_string(), pairs((c.props)()))).collect(),
         host_fns: host_fns.iter().map(|f| (host_fn::import_name(f.path, f.schema), (f.shape)())).collect(),
-        remote: host::REMOTE_MOUNTS
-            .iter()
+        remote: table::remote_mounts()
+            .into_iter()
             .map(|m| {
                 let params = (m.params)().into_iter().map(|(name, shape)| Param { name: name.to_string(), shape }).collect();
                 (m.name.to_string(), params)
             })
             .collect(),
-        contexts: runtime_vocabulary::remote::REMOTE_CONTEXTS.iter().map(|c| (c.name.to_string(), (c.shape)())).collect(),
+        contexts: table::contexts().into_iter().map(|c| (c.name.to_string(), (c.shape)())).collect(),
         points: points.iter().map(|p| (p.path.to_string(), params_of(p))).collect(),
     }
 }

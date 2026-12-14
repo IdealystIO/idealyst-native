@@ -101,8 +101,12 @@ pub fn entry(input: TokenStream) -> TokenStream {
         const _: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"));
     };
 
+    let (remote_table, install_remote_table) = remote_table(std::env::var(REMOTE_TABLE_ENV).ok().as_deref());
+
     quote! {
         #manifest_dep
+
+        #remote_table
 
         #builtin_decl
 
@@ -129,6 +133,7 @@ pub fn entry(input: TokenStream) -> TokenStream {
         }
 
         fn main() {
+            #install_remote_table
             ::idealyst::boot::run::<__IdealystExtensions, #builtin_ty>(
                 // Through the hot-reload table, so a patch reaches the root
                 // and the plain functions it calls (`glue::__hot_root`).
@@ -143,6 +148,39 @@ pub fn entry(input: TokenStream) -> TokenStream {
         }
     }
     .into()
+}
+
+/// The variable `idealyst build/dev --web` names the app's component table
+/// in (`build_web::remote_table`).
+const REMOTE_TABLE_ENV: &str = "IDEALYST_REMOTE_TABLE";
+
+/// The component table of a web app that loads remote bundles: the items
+/// to emit, and the statement `main` runs first to install it.
+///
+/// With `IDEALYST_REMOTE_TABLE` set, the table file it names is included
+/// (on wasm32 only) and `main` calls the function it defines. Without it,
+/// nothing is installed, and the variable is still read through
+/// `option_env!` so rustc records it: a later build that sets it recompiles
+/// this crate rather than reusing the expansion that had no table.
+fn remote_table(path: Option<&str>) -> (proc_macro2::TokenStream, proc_macro2::TokenStream) {
+    match path {
+        Some(path) if !path.is_empty() => (
+            quote! {
+                #[cfg(target_arch = "wasm32")]
+                include!(env!(#REMOTE_TABLE_ENV));
+            },
+            quote! {
+                #[cfg(target_arch = "wasm32")]
+                __idealyst_remote_table();
+            },
+        ),
+        _ => (
+            quote! {
+                const _: ::core::option::Option<&str> = ::core::option_env!(#REMOTE_TABLE_ENV);
+            },
+            proc_macro2::TokenStream::new(),
+        ),
+    }
 }
 
 /// `entry!(my_app)` — the app's library crate.
@@ -398,6 +436,31 @@ mod tests {
 
     fn config(body: &str) -> AppConfigTokens {
         parse_app_config(&manifest(body)).expect("manifest should parse")
+    }
+
+    /// With a table named, `entry!` includes it on wasm32 and `main` calls
+    /// it first; the include goes through `env!`, so rustc records the
+    /// variable and the file.
+    #[test]
+    fn a_named_component_table_is_included_and_installed_on_wasm32() {
+        let (items, call) = remote_table(Some("/t/app.remote-table.rs"));
+        let items = items.to_string();
+        assert!(items.contains("target_arch = \"wasm32\""), "{items}");
+        assert!(items.contains("include ! (env ! (\"IDEALYST_REMOTE_TABLE\"))"), "{items}");
+        let call = call.to_string();
+        assert!(call.contains("target_arch = \"wasm32\"") && call.contains("__idealyst_remote_table ()"), "{call}");
+    }
+
+    /// Without one, nothing is installed, but the variable is still read
+    /// (`option_env!`): otherwise rustc wouldn't know the expansion depends
+    /// on it, and the first build that sets it would reuse this one.
+    #[test]
+    fn without_a_table_the_variable_is_still_tracked() {
+        for unset in [None, Some("")] {
+            let (items, call) = remote_table(unset);
+            assert!(items.to_string().contains("option_env ! (\"IDEALYST_REMOTE_TABLE\")"), "{items}");
+            assert!(call.is_empty());
+        }
     }
 
     #[test]

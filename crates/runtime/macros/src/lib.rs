@@ -23,6 +23,16 @@ pub fn derive_remote(input: TokenStream) -> TokenStream {
     expand::derive_remote(input.into()).into()
 }
 
+/// `__remote_key_table!(path::to::__remote_key; ty, |v| key, value)` —
+/// `runtime_vocabulary::__remote_key!` with the name of its wasm32
+/// registration export minted, for a keyed value a `macro_rules!` declares
+/// (idea-theme's `tone!`). Not an API. See `remote_component`.
+#[doc(hidden)]
+#[proc_macro]
+pub fn __remote_key_table(input: TokenStream) -> TokenStream {
+    expand::remote_key_table(input.into()).into()
+}
+
 /// `#[derive(Key)]` — a struct or enum a generic `#[host_fn]` can compare,
 /// hash and clone without knowing its type
 /// (`runtime_vocabulary::host_types::Key`). Also emits `PartialEq`, `Eq`,

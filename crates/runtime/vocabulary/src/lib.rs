@@ -108,19 +108,19 @@ pub mod prims;
 /// `previews` feature only (see the module docs).
 #[cfg(feature = "previews")]
 pub mod previews;
-#[cfg(all(feature = "remote", any(not(target_arch = "wasm32"), idealyst_stream_guest)))]
+#[cfg(feature = "remote")]
 pub mod remote;
 
-// `#[plugin_point]` / `#[implements]` where there is no remote module (a web
-// app build, or `remote` off): the props struct and the point's type stay,
-// with nothing to cross. The real expansions are in `remote::point`.
-#[cfg(not(all(feature = "remote", any(not(target_arch = "wasm32"), idealyst_stream_guest))))]
+// `#[plugin_point]` / `#[implements]` where there is no remote module
+// (`remote` off): the props struct and the point's type stay, with nothing
+// to cross. The real expansions are in `remote::point`.
+#[cfg(not(feature = "remote"))]
 #[macro_export]
 #[doc(hidden)]
 macro_rules! __plugin_point {
     ($($t:tt)*) => {};
 }
-#[cfg(not(all(feature = "remote", any(not(target_arch = "wasm32"), idealyst_stream_guest))))]
+#[cfg(not(feature = "remote"))]
 #[macro_export]
 #[doc(hidden)]
 macro_rules! __point_check {
@@ -275,8 +275,10 @@ macro_rules! __remote_site {
 }
 
 /// `#[component(remote)]`'s emission for this build: where the body is
-/// compiled (a remote bundle, or a web app — remote is a native mechanism)
-/// `body`, else `native` (an app that mounts the component from a bundle).
+/// compiled (a remote bundle, or a web app, which is itself downloaded, so
+/// it has no use for shipping its own component later) `body`, else
+/// `native` (an app that mounts the component from a bundle). A web app
+/// still loads bundles at runtime: plugins, through points.
 /// The vocabulary's flags decide, so the component's crate declares no cfg.
 #[cfg(any(idealyst_stream_guest, target_arch = "wasm32"))]
 #[macro_export]
@@ -293,7 +295,7 @@ macro_rules! __remote_component {
 
 /// A native app mounting a remote component needs the vocabulary's
 /// `remote` feature (the real macro lives in `remote`): without it, say so.
-#[cfg(not(all(feature = "remote", any(not(target_arch = "wasm32"), idealyst_stream_guest))))]
+#[cfg(not(feature = "remote"))]
 #[macro_export]
 #[doc(hidden)]
 macro_rules! __remote_native_body {
@@ -407,13 +409,13 @@ macro_rules! __inspect_enabled {
 /// `#[derive(Remote)]`'s output: kept in a build that hosts or is a remote
 /// bundle, dropped (unexpanded) everywhere else — so a library can derive
 /// it unconditionally and cost nothing in apps without remote components.
-#[cfg(all(feature = "remote", any(not(target_arch = "wasm32"), idealyst_stream_guest)))]
+#[cfg(feature = "remote")]
 #[macro_export]
 #[doc(hidden)]
 macro_rules! __remote_enabled {
     ($($t:tt)*) => { $($t)* };
 }
-#[cfg(not(all(feature = "remote", any(not(target_arch = "wasm32"), idealyst_stream_guest))))]
+#[cfg(not(feature = "remote"))]
 #[macro_export]
 #[doc(hidden)]
 macro_rules! __remote_enabled {
@@ -423,43 +425,54 @@ macro_rules! __remote_enabled {
 // What `#[component]` / `#[props]` emit for remote components, as no-ops in
 // every build that neither hosts nor is a remote bundle (the real ones live
 // in `remote`). Each pair's cfgs are exact complements.
-#[cfg(not(all(feature = "remote", any(not(target_arch = "wasm32"), idealyst_stream_guest))))]
+#[cfg(not(feature = "remote"))]
 #[macro_export]
 #[doc(hidden)]
 macro_rules! __remote_nav_handle {
     ($($t:tt)*) => {};
 }
-#[cfg(not(all(feature = "remote", any(not(target_arch = "wasm32"), idealyst_stream_guest))))]
+#[cfg(not(feature = "remote"))]
 #[macro_export]
 #[doc(hidden)]
 macro_rules! __remote_props {
     ($($t:tt)*) => {};
 }
-#[cfg(not(all(feature = "remote", any(not(target_arch = "wasm32"), idealyst_stream_guest))))]
+#[cfg(not(feature = "remote"))]
 #[macro_export]
 #[doc(hidden)]
 macro_rules! __remote_keyed {
     ($($t:tt)*) => {};
 }
-#[cfg(not(all(feature = "remote", not(target_arch = "wasm32"), not(idealyst_stream_guest))))]
+#[cfg(not(all(feature = "remote", not(idealyst_stream_guest))))]
 #[macro_export]
 #[doc(hidden)]
 macro_rules! __remote_key {
     ($($t:tt)*) => {};
 }
-#[cfg(not(all(feature = "remote", not(target_arch = "wasm32"), not(idealyst_stream_guest))))]
+#[cfg(not(all(feature = "remote", not(idealyst_stream_guest))))]
 #[macro_export]
 #[doc(hidden)]
 macro_rules! __remote_app_component {
     ($($t:tt)*) => {};
 }
-#[cfg(not(all(feature = "remote", not(target_arch = "wasm32"), not(idealyst_stream_guest))))]
+#[cfg(not(all(feature = "remote", not(idealyst_stream_guest), not(target_arch = "wasm32"))))]
 #[macro_export]
 #[doc(hidden)]
 macro_rules! __remote_mount_entry {
     ($($t:tt)*) => {};
 }
-#[cfg(not(all(feature = "remote", any(not(target_arch = "wasm32"), idealyst_stream_guest), any(idealyst_stream_guest, feature = "remote-loopback"))))]
+/// The table `idealyst build/dev --web` writes for an app without remote
+/// components on (or a bundle build): nothing to install. The real one is
+/// in `remote::table`.
+#[cfg(not(all(feature = "remote", not(idealyst_stream_guest), target_arch = "wasm32")))]
+#[macro_export]
+#[doc(hidden)]
+macro_rules! __remote_table {
+    ($($t:tt)*) => {
+        fn __idealyst_remote_table() {}
+    };
+}
+#[cfg(not(all(feature = "remote", any(idealyst_stream_guest, feature = "remote-loopback"))))]
 #[macro_export]
 #[doc(hidden)]
 macro_rules! __remote_import {

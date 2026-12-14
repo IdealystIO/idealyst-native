@@ -116,8 +116,8 @@ mod native;
 // bridge's (unused) code in the crate shifted the size optimizer's outlining
 // on hot paths in the web release profile (opt "z", no LTO) — fan-out +3.3%
 // with it, -2.0% without.
-#[cfg(any(test, all(feature = "bridge", any(not(target_arch = "wasm32"), idealyst_stream_guest)), feature = "loopback-engine", idealyst_stream_guest))]
-#[cfg_attr(not(any(all(feature = "bridge", any(not(target_arch = "wasm32"), idealyst_stream_guest)), feature = "loopback-engine", idealyst_stream_guest)), allow(dead_code))]
+#[cfg(any(test, feature = "bridge", feature = "loopback-engine", idealyst_stream_guest))]
+#[cfg_attr(not(any(feature = "bridge", feature = "loopback-engine", idealyst_stream_guest)), allow(dead_code))]
 mod bridge;
 
 use engine::{Access, AnySignal, EffectClass, Engine, WorldId};
@@ -139,8 +139,8 @@ type Active = bridge::guest::Bridged<bridge::wasm::Imports>;
 /// Typed halves of the bridge's host-owned-value machinery: the sync that
 /// mirrors an imported value in a bundle, and the exporter that serves a
 /// host signal to bundles. Here because both need `T` and `SignalData<T>`.
-#[cfg(any(test, all(feature = "bridge", any(not(target_arch = "wasm32"), idealyst_stream_guest)), feature = "loopback-engine", idealyst_stream_guest))]
-#[cfg_attr(not(any(all(feature = "bridge", any(not(target_arch = "wasm32"), idealyst_stream_guest)), feature = "loopback-engine", idealyst_stream_guest)), allow(dead_code))]
+#[cfg(any(test, feature = "bridge", feature = "loopback-engine", idealyst_stream_guest))]
+#[cfg_attr(not(any(feature = "bridge", feature = "loopback-engine", idealyst_stream_guest)), allow(dead_code))]
 mod bridge_typed {
     use std::rc::Rc;
 
@@ -271,7 +271,7 @@ mod bridge_typed {
     /// runs — the promotion costs native paths nothing. What the wrapper
     /// adds is teardown: when the slot is freed it withdraws the bundle's
     /// export and releases the bundle's (now mirroring) entry.
-    #[cfg(all(feature = "bridge", any(not(target_arch = "wasm32"), idealyst_stream_guest)))]
+    #[cfg(feature = "bridge")]
     #[cfg_attr(idealyst_stream_guest, allow(dead_code))]
     pub(crate) struct Promoted<T> {
         pub(crate) data: SignalData<T>,
@@ -280,7 +280,7 @@ mod bridge_typed {
         pub(crate) release: fn(crate::bridge::Id),
     }
 
-    #[cfg(all(feature = "bridge", any(not(target_arch = "wasm32"), idealyst_stream_guest)))]
+    #[cfg(feature = "bridge")]
     impl<T: PartialEq + 'static> AnySignal for Promoted<T> {
         fn commit(&mut self, forced: bool) -> bool {
             self.data.commit(forced)
@@ -301,7 +301,7 @@ mod bridge_typed {
         }
     }
 
-    #[cfg(all(feature = "bridge", any(not(target_arch = "wasm32"), idealyst_stream_guest)))]
+    #[cfg(feature = "bridge")]
     impl<T> Drop for Promoted<T> {
         fn drop(&mut self) {
             crate::bridge::host::unregister_export(self.handle);
@@ -310,7 +310,7 @@ mod bridge_typed {
     }
 
     // Host side: used by `remote::export_*` (feature `bridge`).
-    #[cfg_attr(not(all(feature = "bridge", any(not(target_arch = "wasm32"), idealyst_stream_guest))), allow(dead_code))]
+    #[cfg_attr(not(feature = "bridge"), allow(dead_code))]
     pub(crate) fn exporter<T: PartialEq + 'static>(
         handle: (WorldId, u32, u32),
         codec: Codec<T>,
@@ -326,7 +326,7 @@ mod bridge_typed {
 /// [`remote::Host`]'s [`remote::HostOps`], and hand host state to bundles
 /// with [`remote::export_signal`] / [`remote::export_read_signal`] (props)
 /// and [`remote::export_context`] (context). See `bridge/mod.rs`.
-#[cfg(all(feature = "bridge", any(not(target_arch = "wasm32"), idealyst_stream_guest)))]
+#[cfg(feature = "bridge")]
 pub mod remote {
     use std::rc::Rc;
 
@@ -569,7 +569,7 @@ pub mod remote_guest {
 }
 
 /// Compile-time parity: the bridged engine implements the full contract.
-#[cfg(any(test, all(feature = "bridge", any(not(target_arch = "wasm32"), idealyst_stream_guest)), feature = "loopback-engine", idealyst_stream_guest))]
+#[cfg(any(test, feature = "bridge", feature = "loopback-engine", idealyst_stream_guest))]
 const _: fn() = || {
     fn implements_engine<E: Engine>() {}
     implements_engine::<bridge::Loopback>();

@@ -57,6 +57,10 @@ pub mod bulk;
 pub mod handles;
 #[cfg(not(idealyst_stream_guest))]
 pub mod host;
+/// The app's registrations bundles reach by name, on every target
+/// ([`table::app_components`], [`table::install`] on wasm32).
+#[cfg(not(idealyst_stream_guest))]
+pub mod table;
 pub mod host_fn;
 /// Plugin points: signatures an app declares that bundles implement
 /// ([`point::PluginPoint`]).
@@ -2313,7 +2317,7 @@ impl ImportArg for std::rc::Rc<runtime_shared::StyleSheet> {
 // ---- or is a remote bundle) ----
 
 /// `impl ImportArg` for a props struct, field by field.
-#[cfg(all(feature = "remote", any(not(target_arch = "wasm32"), idealyst_stream_guest)))]
+#[cfg(feature = "remote")]
 #[macro_export]
 #[doc(hidden)]
 macro_rules! __remote_props {
@@ -2530,20 +2534,23 @@ impl<T> ViaNoKeyDefault<T> for &Arg<T> {
 }
 
 /// Register `$value` (an expression building it) as the app's `$ty` under
-/// its own key, for bundles to name (`__remote_keyed!`). Native app builds
-/// only.
-#[cfg(all(feature = "remote", not(target_arch = "wasm32"), not(idealyst_stream_guest)))]
+/// its own key, for bundles to name (`__remote_keyed!`). App builds only.
+#[cfg(all(feature = "remote", not(idealyst_stream_guest)))]
 #[macro_export]
 #[doc(hidden)]
 macro_rules! __remote_key {
-    ($ty:ty, |$v:ident| $key:expr, $value:expr) => {
+    // `@table`: the name of its wasm32 registration export
+    // ([`table`](crate::remote::table)). An older `runtime-macros` emits the
+    // call without one: such an entry registers natively only.
+    (@table $sym:ident, $ty:ty, |$v:ident| $key:expr, $value:expr) => {
+        $crate::__remote_key!(@entry [$sym] $ty, |$v| $key, $value);
+    };
+    (@entry [$($sym:ident)?] $ty:ty, |$v:ident| $key:expr, $value:expr) => {
         const _: () = {
             fn __make() -> $ty {
                 $value
             }
-            #[$crate::remote::__linkme::distributed_slice($crate::remote::host::KEYED)]
-            #[linkme(crate = $crate::remote::__linkme)]
-            static __ENTRY: $crate::remote::host::KeyedEntry = $crate::remote::host::KeyedEntry {
+            $crate::__remote_table_entry!(keyed [$($sym)?] $crate::remote::host::KeyedEntry {
                 ty: ::core::any::TypeId::of::<$ty>,
                 key: || {
                     let $v = &__make();
@@ -2551,17 +2558,74 @@ macro_rules! __remote_key {
                     key
                 },
                 make: || ::std::boxed::Box::new(__make()),
-            };
+            });
         };
+    };
+    ($ty:ty, |$v:ident| $key:expr, $value:expr) => {
+        $crate::__remote_key!(@entry [] $ty, |$v| $key, $value);
     };
 }
 
-/// Register an app component for bundles to import (native app builds).
-#[cfg(all(feature = "remote", not(target_arch = "wasm32"), not(idealyst_stream_guest)))]
+/// One registration of the app's ([`table`](crate::remote::table)): a
+/// `linkme` element natively, and on wasm32 a static plus the exported
+/// function `$sym` returning it (none without a `$sym`: a call from an
+/// older `runtime-macros`). `$kind` picks the slice and type.
+#[cfg(all(feature = "remote", not(idealyst_stream_guest), not(target_arch = "wasm32")))]
+#[macro_export]
+#[doc(hidden)]
+macro_rules! __remote_table_entry {
+    (component [$($sym:ident)?] $value:expr) => {
+        #[$crate::remote::__linkme::distributed_slice($crate::remote::host::APP_COMPONENTS)]
+        #[linkme(crate = $crate::remote::__linkme)]
+        static __ENTRY: $crate::remote::host::AppComponent = $value;
+    };
+    (keyed [$($sym:ident)?] $value:expr) => {
+        #[$crate::remote::__linkme::distributed_slice($crate::remote::host::KEYED)]
+        #[linkme(crate = $crate::remote::__linkme)]
+        static __ENTRY: $crate::remote::host::KeyedEntry = $value;
+    };
+    (context [$($sym:ident)?] $value:expr) => {
+        #[$crate::remote::__linkme::distributed_slice($crate::remote::REMOTE_CONTEXTS)]
+        #[linkme(crate = $crate::remote::__linkme)]
+        static __ENTRY: $crate::remote::ContextEntry = $value;
+    };
+}
+#[cfg(all(feature = "remote", not(idealyst_stream_guest), target_arch = "wasm32"))]
+#[macro_export]
+#[doc(hidden)]
+macro_rules! __remote_table_entry {
+    ($kind:ident [] $value:expr) => {};
+    (component [$sym:ident] $value:expr) => {
+        $crate::__remote_table_entry!(@export $sym, $crate::remote::host::AppComponent, $value);
+    };
+    (keyed [$sym:ident] $value:expr) => {
+        $crate::__remote_table_entry!(@export $sym, $crate::remote::host::KeyedEntry, $value);
+    };
+    (context [$sym:ident] $value:expr) => {
+        $crate::__remote_table_entry!(@export $sym, $crate::remote::ContextEntry, $value);
+    };
+    (@export $sym:ident, $ty:ty, $value:expr) => {
+        static __ENTRY: $ty = $value;
+        /// A registration export: the generated table names it
+        /// (`__remote_table!`).
+        #[doc(hidden)]
+        #[unsafe(no_mangle)]
+        pub fn $sym() -> &'static $ty {
+            &__ENTRY
+        }
+    };
+}
+
+/// Register an app component for bundles to import (app builds).
+#[cfg(all(feature = "remote", not(idealyst_stream_guest)))]
 #[macro_export]
 #[doc(hidden)]
 macro_rules! __remote_app_component {
-    ($name:expr, $props:ty, $defaults:expr, |$p:ident| $call:expr) => {
+    // `@table`: see `__remote_key!`.
+    (@table $sym:ident, $name:expr, $props:ty, $defaults:expr, |$p:ident| $call:expr) => {
+        $crate::__remote_app_component!(@entry [$sym] $name, $props, $defaults, |$p| $call);
+    };
+    (@entry [$($sym:ident)?] $name:expr, $props:ty, $defaults:expr, |$p:ident| $call:expr) => {
         const _: () = {
             fn __build(
                 __in: &mut &[u8],
@@ -2586,15 +2650,16 @@ macro_rules! __remote_app_component {
                 (&$crate::remote::Arg::<$props>::new()).check_props(&mut __c);
                 __c.into_failures()
             }
-            #[$crate::remote::__linkme::distributed_slice($crate::remote::host::APP_COMPONENTS)]
-            #[linkme(crate = $crate::remote::__linkme)]
-            static __ENTRY: $crate::remote::host::AppComponent = $crate::remote::host::AppComponent {
+            $crate::__remote_table_entry!(component [$($sym)?] $crate::remote::host::AppComponent {
                 name: $name,
                 build: __build,
                 props: __props,
                 uncrossable: __uncrossable,
-            };
+            });
         };
+    };
+    ($name:expr, $props:ty, $defaults:expr, |$p:ident| $call:expr) => {
+        $crate::__remote_app_component!(@entry [] $name, $props, $defaults, |$p| $call);
     };
 }
 
@@ -2640,7 +2705,7 @@ macro_rules! __remote_mount_site {
 
 /// Register a remote component the app mounts from a bundle
 /// (`host::REMOTE_MOUNTS`): its parameters, in the order it sends them.
-#[cfg(all(feature = "remote", not(target_arch = "wasm32"), not(idealyst_stream_guest)))]
+#[cfg(all(feature = "remote", not(idealyst_stream_guest), not(target_arch = "wasm32")))]
 #[macro_export]
 #[doc(hidden)]
 macro_rules! __remote_mount_entry {
@@ -2907,14 +2972,16 @@ pub struct ContextEntry {
     pub shape: fn() -> String,
 }
 
-#[cfg(not(idealyst_stream_guest))]
+/// Native builds only; read through [`table::contexts`], which covers
+/// wasm32 too.
+#[cfg(all(not(idealyst_stream_guest), not(target_arch = "wasm32")))]
 #[linkme::distributed_slice]
 pub static REMOTE_CONTEXTS: [ContextEntry];
 
-/// The names of the contexts that cross (native builds).
+/// The names of the contexts that cross.
 #[cfg(not(idealyst_stream_guest))]
 pub fn remote_context_names() -> Vec<&'static str> {
-    REMOTE_CONTEXTS.iter().map(|e| e.name).collect()
+    table::contexts().into_iter().map(|e| e.name).collect()
 }
 
 /// The prefix of a bundle's per-context registration exports.
@@ -3010,6 +3077,10 @@ pub fn register_contexts() {
 #[macro_export]
 #[doc(hidden)]
 macro_rules! __remote_context_entry {
+    // A bundle registers through its own exports, not the app's table.
+    (@table $sym:ident, $name:ident) => {
+        $crate::__remote_context_entry!($name);
+    };
     ($name:ident) => {
         impl $crate::remote::RemoteContext for $name {
             const NAME: &'static str = ::core::concat!(::core::module_path!(), "::", ::core::stringify!($name));
@@ -3037,23 +3108,28 @@ macro_rules! __remote_context_entry {
     };
 }
 
-#[cfg(all(feature = "remote", not(target_arch = "wasm32"), not(idealyst_stream_guest)))]
+#[cfg(all(feature = "remote", not(idealyst_stream_guest)))]
 #[macro_export]
 #[doc(hidden)]
 macro_rules! __remote_context_entry {
+    // `@table`: see `__remote_key!`.
+    (@table $sym:ident, $name:ident) => {
+        $crate::__remote_context_entry!(@entry [$sym] $name);
+    };
     ($name:ident) => {
+        $crate::__remote_context_entry!(@entry [] $name);
+    };
+    (@entry [$($sym:ident)?] $name:ident) => {
         impl $crate::remote::RemoteContext for $name {
             const NAME: &'static str = ::core::concat!(::core::module_path!(), "::", ::core::stringify!($name));
         }
         const _: () = {
-            #[$crate::remote::__linkme::distributed_slice($crate::remote::REMOTE_CONTEXTS)]
-            #[linkme(crate = $crate::remote::__linkme)]
-            static __ENTRY: $crate::remote::ContextEntry = $crate::remote::ContextEntry {
+            $crate::__remote_table_entry!(context [$($sym)?] $crate::remote::ContextEntry {
                 name: <$name as $crate::remote::RemoteContext>::NAME,
                 export: __export,
                 register: __register,
                 shape: __shape,
-            };
+            });
             fn __shape() -> ::std::string::String {
                 $crate::__shape_of!($name)
             }
@@ -3154,7 +3230,7 @@ macro_rules! __remote_receive_side {
 /// can't rule out `String` implementing `NavHandleType`). And a plain impl
 /// written in the SDK crate can't follow the vocabulary's build flags. So
 /// the SDK invokes this once per type, and the expansion is gated here.
-#[cfg(all(feature = "remote", any(not(target_arch = "wasm32"), idealyst_stream_guest)))]
+#[cfg(feature = "remote")]
 #[macro_export]
 #[doc(hidden)]
 macro_rules! __remote_nav_handle {

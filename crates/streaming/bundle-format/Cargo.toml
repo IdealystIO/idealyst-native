@@ -15,7 +15,12 @@ description = "The signed release format of idealyst remote-component bundles"
 [dependencies]
 ed25519-dalek = "2"
 sha2 = { workspace = true }
-# Key generation only (`SigningKey::generate`).
-getrandom = "0.2"
 serde = { workspace = true }
 serde_json = { workspace = true }
+
+# Key generation only (`SigningKey::generate`), which signing tools run
+# natively. Not on wasm32, where a web app only checks signatures:
+# getrandom needs its `js` feature there, which links wasm-bindgen into an
+# app that otherwise has none.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+getrandom = "0.2"

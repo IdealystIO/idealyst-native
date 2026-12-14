@@ -315,7 +315,9 @@ impl PublicKey {
 pub struct SigningKey(ed25519_dalek::SigningKey);
 
 impl SigningKey {
-    /// A new random key, from the OS's random source.
+    /// A new random key, from the OS's random source. Native builds only:
+    /// keys are made by signing tools, not by apps.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn generate() -> Result<SigningKey, String> {
         let mut seed = [0u8; 32];
         getrandom::getrandom(&mut seed).map_err(|e| format!("no random source: {e}"))?;

@@ -464,7 +464,8 @@ pub fn emit(decl: ComponentStylesDecl, content_hash: u64) -> TokenStream2 {
         });
         let remote_keys = axis.values.iter().map(|(_, v)| {
             let c = stylesheet::pascal(v);
-            quote! { ::runtime_vocabulary::__remote_key!(#ty, |v| v.0, #ty::#c); }
+            let sym = crate::remote_component::table_symbol("keyed", &format!("{ty}__{c}"), ty.span());
+            quote! { ::runtime_vocabulary::__remote_key!(@table #sym, #ty, |v| v.0, #ty::#c); }
         });
         #[cfg(feature = "catalog")]
         let catalog = {

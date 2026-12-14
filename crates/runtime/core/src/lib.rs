@@ -66,6 +66,10 @@ pub use runtime_macros::{
     Tokens,
 };
 
+/// Not an API: idea-theme's `tone!` registers keyed values through it.
+#[doc(hidden)]
+pub use runtime_macros::__remote_key_table;
+
 // Generic `#[host_fn]` bounds (`Key` above is its derive, this the trait).
 pub use runtime_vocabulary::host_types::{Key, KeyBytes, Numeric, Opaque, OpaqueBytes};
 

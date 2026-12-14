@@ -216,7 +216,12 @@ pub(crate) fn derive_with(input: DeriveInput, context: bool) -> syn::Result<Toke
     let check_imports = field_types.iter().map(|t| quote! { (&#v::Arg::<#t>::new()).check_import(__c); });
     let check_values = field_types.iter().map(|t| quote! { (&#v::Arg::<#t>::new()).check_value(__c); });
 
-    let context_entry = if context { quote! { ::runtime_vocabulary::__remote_context_entry!(#name); } } else { quote!() };
+    let context_entry = if context {
+        let sym = crate::remote_component::table_symbol("context", &name.to_string(), name.span());
+        quote! { ::runtime_vocabulary::__remote_context_entry!(@table #sym, #name); }
+    } else {
+        quote!()
+    };
 
     Ok(quote! {
         ::runtime_vocabulary::__remote_enabled! {

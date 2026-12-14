@@ -50,6 +50,8 @@ pub mod extensible;
 
 #[doc(hidden)]
 pub use runtime_vocabulary as __vocab;
+#[doc(hidden)]
+pub use runtime_core as __core;
 
 /// Let a remote bundle name the tone `$marker` by its key: registers the
 /// app's own `$ref` built from it. Emitted next to every tone marker's
@@ -59,7 +61,7 @@ pub use runtime_vocabulary as __vocab;
 #[macro_export]
 macro_rules! __remote_marker {
     ($ref:ty, $marker:expr) => {
-        $crate::__vocab::__remote_key!($ref, |v| v.0.key(), <$ref>::from($marker));
+        $crate::__core::__remote_key_table!($crate::__vocab::__remote_key; $ref, |v| v.0.key(), <$ref>::from($marker));
     };
 }
 pub mod intent;

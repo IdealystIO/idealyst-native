@@ -28,7 +28,7 @@ pub(crate) struct Native;
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) enum CtxKey {
     Type(TypeId),
-    #[cfg_attr(not(any(test, all(feature = "bridge", any(not(target_arch = "wasm32"), idealyst_stream_guest)))), allow(dead_code))]
+    #[cfg_attr(not(any(test, feature = "bridge")), allow(dead_code))]
     Foreign(u64),
 }
 
@@ -634,7 +634,7 @@ fn effect_is_alive(world: WorldId, slot: u32, gen: u32) -> bool {
 /// bridge's copy of the diagnostic `with_signal_data` expands inline (same
 /// slug, same text; kept identical so `should_panic` tests hold on both
 /// engines).
-#[cfg_attr(not(any(test, all(feature = "bridge", any(not(target_arch = "wasm32"), idealyst_stream_guest)))), allow(dead_code))]
+#[cfg_attr(not(any(test, feature = "bridge")), allow(dead_code))]
 pub(crate) fn reentrant_signal_panic(world: WorldId, slot: u32) -> ! {
     diag_panic!(
         "reentrant-signal-read",
@@ -735,7 +735,7 @@ fn with_signal_data<R>(
 /// native one (`remote::receive_signal`). Subscribers, queue state and
 /// ownership stay with the slot. `Err(data)` when the slot is not live and
 /// occupied. Not a hot path: bridge-only, once per promoted signal.
-#[cfg(all(feature = "bridge", any(not(target_arch = "wasm32"), idealyst_stream_guest)))]
+#[cfg(feature = "bridge")]
 #[cfg_attr(idealyst_stream_guest, allow(dead_code))]
 pub(crate) fn swap_signal_data(
     world: WorldId,

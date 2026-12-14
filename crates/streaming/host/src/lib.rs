@@ -12,7 +12,12 @@
 //!   imports, `#[host_fn]` linking, mounting a remote component.
 //! - [`remote`]: the loader `#[component(remote)]` mounts from
 //!   ([`remote::install`], [`remote::install_with`], [`remote::RemoteApp`]).
-//! - [`fetch`]: a minimal HTTP GET for pulling a bundle from `stream-serve`.
+//! - [`fetch`]: a minimal HTTP GET for pulling a bundle from `stream-serve`
+//!   (native only; a web app fetches with its own client).
+//!
+//! The same loader runs on every target, web included: wasmi is compiled
+//! into the app, so a bundle is interpreted the same way, under the same
+//! limits, in a browser as on a phone or desktop.
 //!
 //! A bundle from someone else runs sandboxed
 //! ([`remote::RemoteApp::set_sandboxed`], [`remote::Sandbox`]): its own host
@@ -22,6 +27,9 @@
 //!
 //! See `crates/streaming/README.md` for the design and its measurements.
 
+/// A plain `http://` GET for development servers. Native only: a web app
+/// fetches a bundle's bytes with its own HTTP client.
+#[cfg(not(target_arch = "wasm32"))]
 pub mod fetch;
 /// The kernel bridge over wasm (host side): a bundle's reactive kernel on
 /// this app's graph.
