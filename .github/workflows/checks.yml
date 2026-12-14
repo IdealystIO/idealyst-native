@@ -1,0 +1,36 @@
+# Fast checks that read the source without building the framework.
+#
+# capability-coverage parses every backend's source with syn and fails when a
+# backend leaves a capability default unimplemented that its coverage.toml
+# doesn't list, or when the list names something implemented since. A
+# backend's own tests never mention the methods it leaves out, so without a
+# job here the gate went red for a month unnoticed (#3264). It builds syn,
+# serde and toml only, never a backend. See docs/system-check.md.
+name: checks
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  capability-coverage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+          key: capability-coverage
+
+      - name: Capability coverage
+        run: cargo test -p capability-coverage

@@ -34,11 +34,12 @@ deleting its line, and a new silent no-op can't land unnoticed.
 In the matrix, `✓` = implemented, `—` = not applicable, `✗` = known gap,
 `?` = unlisted.
 
-**When to run it.** No CI job runs the gate, and a backend's own tests
-never mention the methods it leaves out, so it is run by hand: after
+**When to run it.** A backend's own tests never mention the methods it
+leaves out, so the gate runs on its own: the `checks` workflow
+(`.github/workflows/checks.yml`) on every push and pull request, and the
+release check (the `release` skill's verify step). Run it yourself after
 adding a default-bodied method to a `caps` trait, overriding one in a
-backend, or implementing a listed gap, and by the release check (the
-`release` skill's verify step). A new method usually needs entries for
+backend, or implementing a listed gap. A new method usually needs entries for
 the backends that leave it at its default: `na` where the trait docs say
 the default is right there, `gap` otherwise.
 

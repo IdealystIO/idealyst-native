@@ -5974,7 +5974,8 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   closed since (fullscreen on Linux, Windows and the GPU backend, the GPU backend's handles,
   focus and robot keys, portal hiding, Android's robot scroll, Linux styled text) left stale
   ones. `coverage.toml` lists each new flag as `na` or `gap` and drops what is implemented;
-  the release skill's verify step now runs the gate, and the `caps` module docs and
+  a `checks` GitHub Actions workflow runs the gate on every push and pull request, the
+  release skill's verify step runs it too, and the `caps` module docs and
   `docs/system-check.md` say when to run it.
 
 - **A code block inside a list item or a quote is drawn where it sits** (`markdown` patch;
