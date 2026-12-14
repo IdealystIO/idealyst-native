@@ -247,7 +247,9 @@ The parts:
   model does not grow an expression language.
 - **Handlers.** Either a short list of closed **actions** (`set`,
   `toggle`, `navigate`, `toast`, and in phase 2 `call` for a `#[server]`
-  function) or a slot. The action list is what lets a no-code builder
+  function) or a slot. Built so far: `{"set": state, "to": value}`,
+  `{"toggle": state}` and `{"toast": "message"}` (idea-ui's `push_toast` in
+  the neutral tone); `navigate` waits for models with routes. The action list is what lets a no-code builder
   wire simple behaviour later; anything more is a slot. This closed set
   is a first pass. A builder will need a fuller low-code action system
   (sequences, conditions, results of a call feeding state), designed as

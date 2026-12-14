@@ -2029,6 +2029,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   slowest first. New public module `robot_test::trace` (`TRACE_ENV`, `file_name`,
   `read_summaries`, `format_summaries`, `TraceSummary`). See `docs/robot.md`.
 
+- **Design models: a `toast` action** (`design-model`, `design-codegen`, `design-mcp` minor;
+  #3193). A handler's closed actions gain `{"toast": "Saved"}`, which the generated code runs
+  as idea-ui's `push_toast("Saved", tone::Neutral)`; the check refuses a toast without a
+  message. The fixture's settings screen uses it for its Export action. `navigate` stays out
+  until models have routes.
+
 - **Plugins on web: name the components plugins may build, and the rest drops out of the wasm**
   (`build-web`, `build-ios`, `idealyst-cli`, `runtime-vocabulary`, `runtime-macros-expand`
   minor; #3300). A web app that loads plugins compiled every component it linked into its wasm,

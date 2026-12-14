@@ -66,7 +66,8 @@ fn settings() -> Model {
         "derived": [{"id": "name_error", "type": "Option<String>", "slot": "name_error"}],
         "handlers": [
             {"id": "save", "slot": "save_profile"},
-            {"id": "ask", "do": [{"set": "confirm", "to": {"bool": true}}]}
+            {"id": "ask", "do": [{"set": "confirm", "to": {"bool": true}}]},
+            {"id": "saved", "do": [{"toast": "Saved"}]}
         ],
         "tree": {"id": "page", "c": "idea_ui_layout::Page", "props": {"variant": {"choice": "Content"}},
           "regions": {
@@ -177,4 +178,18 @@ fn control_flow_needs_a_condition_and_a_keyed_list() {
     .unwrap();
     assert_eq!(codes(&m), ["unkeyed-for@loop", "bad-condition@when"]);
     assert!(has_errors(&check(&m, &vocab())));
+}
+
+/// `toast` is a closed action with a message and no state to check; one
+/// without a message is an error, and it saves as `{"toast": "…"}`.
+#[test]
+fn a_toast_action_needs_a_message_and_round_trips() {
+    let model = settings();
+    let saved = model.handlers.iter().find(|h| h.id == "saved").unwrap();
+    assert_eq!(saved.actions, [design_model::Action::Toast { toast: "Saved".into() }]);
+    assert!(model.save().contains("\"toast\": \"Saved\""), "{}", model.save());
+    let mut m = settings();
+    m.handlers.iter_mut().find(|h| h.id == "saved").unwrap().actions = vec![design_model::Action::Toast { toast: " ".into() }];
+    let found = check(&m, &vocab());
+    assert!(found.iter().any(|d| d.code == "bad-action" && d.message.contains("needs a message")), "{found:#?}");
 }

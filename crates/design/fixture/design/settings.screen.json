@@ -53,6 +53,14 @@
       "slot": "save_profile"
     },
     {
+      "id": "export",
+      "do": [
+        {
+          "toast": "Export started"
+        }
+      ]
+    },
+    {
       "id": "digest_changed",
       "slot": "digest_changed"
     },
@@ -119,7 +127,7 @@
                   "text": "Export"
                 },
                 "on_press": {
-                  "handler": "save"
+                  "handler": "export"
                 }
               }
             ]

@@ -175,6 +175,12 @@ impl Cx<'_> {
 
     fn action(&mut self, handler: &str, action: &Action) {
         let (target, check): (&str, TypeCheck<'_>) = match action {
+            Action::Toast { toast } => {
+                if toast.trim().is_empty() {
+                    self.out.push(Diagnostic::error("bad-action", None, Some(handler), format!("handler `{handler}`: `toast` needs a message")));
+                }
+                return;
+            }
             Action::Set { set, to } => (set, Box::new(move |ty: &str| literal_fits(to, ty))),
             Action::Toggle { toggle } => (
                 toggle,

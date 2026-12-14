@@ -570,6 +570,10 @@ impl<'a> Gen<'a> {
                 }
                 None => {
                     let unused = if args.is_empty() { String::new() } else { format!("let _ = ({}); ", (0..args.len()).map(|i| format!("arg{i}")).collect::<Vec<_>>().join(", ")) };
+                    if h.actions.iter().any(|a| matches!(a, Action::Toast { .. })) {
+                        self.imports.insert("idea_ui::push_toast".to_string());
+                        self.imports.insert("idea_ui::tone".to_string());
+                    }
                     let steps: Vec<String> = h.actions.iter().map(|a| action_code(model, a)).collect();
                     format!("{{ {unused}{} }}", steps.join(" "))
                 }
@@ -707,6 +711,7 @@ fn action_code(model: &Model, action: &Action) -> String {
             format!("{set}.set({});", literal(to, ty))
         }
         Action::Toggle { toggle } => format!("{toggle}.update(|on| !*on);"),
+        Action::Toast { toast } => format!("push_toast({toast:?}, tone::Neutral);"),
     }
 }
 
@@ -741,6 +746,12 @@ mod tests {
         assert_eq!(literal(&Value::Number(2.0), "usize"), "2_usize");
         assert_eq!(literal(&Value::None, "Option<String>"), "None::<String>");
         assert_eq!(literal(&Value::Text("Ada".into()), "String"), "String::from(\"Ada\")");
+    }
+
+    #[test]
+    fn a_toast_action_pushes_a_neutral_toast() {
+        let model = Model::load(r#"{"format": 1, "kind": "screen", "name": "S", "tree": {"id": "r", "c": "x::Y"}}"#).unwrap();
+        assert_eq!(action_code(&model, &Action::Toast { toast: "Saved \"now\"".into() }), r#"push_toast("Saved \"now\"", tone::Neutral);"#);
     }
 
     #[test]

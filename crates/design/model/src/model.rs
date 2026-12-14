@@ -97,6 +97,9 @@ pub enum Action {
     Set { set: String, to: Value },
     /// Flip a `bool` state.
     Toggle { toggle: String },
+    /// Show a toast with this message, in the kit's neutral tone
+    /// (idea-ui's `push_toast`).
+    Toast { toast: String },
 }
 
 /// What a node is.
