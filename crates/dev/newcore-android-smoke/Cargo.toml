@@ -8,7 +8,7 @@
 #
 # This is a normal idealyst PROJECT: the CLI-generated JNI wrapper hosts
 # it, routing `attach` through `newcore::start(backend,
-# register_scene_extensions, scene_app)`. Build + install + launch on an
+# register_scene_extensions, app)`. Build + install + launch on an
 # emulator/device with the checked-in driver (needs ANDROID_HOME +
 # ANDROID_NDK_HOME):
 #

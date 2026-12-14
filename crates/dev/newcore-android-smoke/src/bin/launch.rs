@@ -2,7 +2,7 @@
 //! Android tooling (`build-android` wrapper generation → NDK cargo
 //! build → `run-android`'s javac/aapt2/d8/apksigner APK assembly →
 //! `adb install` + launch). The generated wrapper's `NativeBridge.attach`
-//! mounts [`newcore_android_smoke::scene_app`] through
+//! mounts [`newcore_android_smoke::app`] through
 //! `backend_android::newcore::start`, passing the crate's
 //! `register_scene_extensions` seam alongside it.
 //!
@@ -39,6 +39,8 @@ fn main() -> anyhow::Result<()> {
             user_features: vec![],
             robot_relay_url: None,
             env_vars: Vec::new(),
+            // The native Android backend under test, not the GPU shell.
+            gpu: false,
         },
     )?;
     eprintln!(

@@ -16,7 +16,7 @@
 //! Android Views), and one literal `StyleRules` (the `StyleOps`
 //! delegation on the native apply-style path).
 //!
-//! Hosted by the CLI-generated JNI wrapper: [`scene_app`] is the entry
+//! Hosted by the CLI-generated JNI wrapper: [`app`] is the entry
 //! its `attach` mounts, and [`register_scene_extensions`] is the
 //! SDK-registration seam it passes alongside.
 
@@ -41,7 +41,7 @@ fn padded_column() -> StyleRules {
 /// The app tree. Runs inside `World::enter` (the boot path
 /// wraps it), so the free `signal()` constructor works; these
 /// top-level signals are world-root-owned and live for the app.
-pub fn scene_app() -> Element {
+pub fn app() -> Element {
     let count = signal(0i32);
     let on = signal(false);
     let rows = signal(vec![1u32, 2, 3]);
