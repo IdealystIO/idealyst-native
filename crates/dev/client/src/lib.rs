@@ -120,6 +120,20 @@ fn warn_replay_skip(err: &ReplayError) {
 /// `StyleRules` — hundreds of lines for one op, which is why nothing
 /// logged the command before. This is the short form: enough to find
 /// the op in the recorder's log, nothing that floods a console.
+/// What a runtime-server client does with a key down on a focusable view
+/// that has `on_key_down` (`Command::InstallViewKeyHandlers`): it prevents
+/// the key's default, except Tab (focus still moves), a chord with Ctrl or
+/// Meta (the platform's shortcuts: copy, paste, quit) and a key inside an
+/// input method's composition (the input method needs it). The app types an
+/// unprevented character into the view's `on_text` on its side.
+pub fn view_key_policy(ev: &runtime_shared::KeyEvent) -> runtime_shared::KeyOutcome {
+    if ev.key == "Tab" || ev.ctrl || ev.meta || ev.composing {
+        runtime_shared::KeyOutcome::Default
+    } else {
+        runtime_shared::KeyOutcome::PreventDefault
+    }
+}
+
 fn describe_command(cmd: &Command) -> String {
     let full = format!("{cmd:?}");
     let name = full
@@ -1099,6 +1113,44 @@ where
                 let n = self.nodes.get(&node).ok_or(ReplayError::UnknownNode(node))?.clone();
                 self.backend.borrow_mut().set_disabled(&n, disabled);
             }
+            Command::SetFocusable { node, focusable } => {
+                let n = self.lookup_node(node)?;
+                self.backend.borrow_mut().set_focusable(&n, focusable);
+            }
+            Command::InstallViewKeyHandlers { node, down, up } => {
+                let n = self.lookup_node(node)?;
+                let down = down.map(|id| self.handler_key(id, true));
+                let up = up.map(|id| self.handler_key(id, false));
+                self.backend.borrow_mut().install_key_handlers(&n, down, up);
+            }
+            Command::InstallViewTextHandler { node, handler } => {
+                let n = self.lookup_node(node)?;
+                let outbound = self.outbound.clone();
+                let h: runtime_shared::TextHandler = Rc::new(move |ev| {
+                    let _ = outbound.send(AppToDev::Event {
+                        handler,
+                        args: EventArgs::Text(convert::text_event_to_wire(ev)),
+                    });
+                });
+                self.backend.borrow_mut().install_text_handler(&n, h);
+            }
+            Command::InstallOwnFocusHandler { node, handler } => {
+                let n = self.lookup_node(node)?;
+                let h = self.handler_bool(handler);
+                self.backend.borrow_mut().install_own_focus_handler(&n, h);
+            }
+            // The handle is made under a short borrow and used after it:
+            // focusing runs the backend's focus listeners synchronously.
+            Command::FocusView { node } => {
+                let n = self.lookup_node(node)?;
+                let handle = self.backend.borrow().make_view_handle(&n);
+                handle.focus();
+            }
+            Command::BlurView { node } => {
+                let n = self.lookup_node(node)?;
+                let handle = self.backend.borrow().make_view_handle(&n);
+                handle.blur();
+            }
             Command::ApplySafeAreaPadding { node, sides } => {
                 self.register_safe_area(node, sides, false)?;
             }
@@ -1741,6 +1793,24 @@ where
                 handler: id,
                 args: EventArgs::Bool(v),
             });
+        })
+    }
+
+    /// A focusable view's key handler: sends the key to the app and
+    /// answers the client's default from [`view_key_policy`] (the app's
+    /// own answer can't come back in time). A release's default is left.
+    fn handler_key(&self, id: HandlerId, down: bool) -> runtime_shared::primitives::key::KeyDownHandler {
+        let outbound = self.outbound.clone();
+        Rc::new(move |ev| {
+            let _ = outbound.send(AppToDev::Event {
+                handler: id,
+                args: EventArgs::Key(convert::key_event_to_wire(ev)),
+            });
+            if down {
+                view_key_policy(ev)
+            } else {
+                runtime_shared::KeyOutcome::Default
+            }
         })
     }
 

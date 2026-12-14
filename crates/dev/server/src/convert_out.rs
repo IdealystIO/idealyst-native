@@ -1038,3 +1038,32 @@ mod definition_tests {
         assert!(w.z_index.is_none());
     }
 }
+
+/// A focusable view's key event from the client ([`wire::EventArgs::Key`]).
+/// A view's key events carry no selection, so the offsets are `0`.
+pub fn key_event_from_wire(e: wire::WireKeyEvent) -> runtime_shared::KeyEvent {
+    use runtime_shared::primitives::key::KeySource;
+    runtime_shared::KeyEvent {
+        key: e.key,
+        shift: e.shift,
+        ctrl: e.ctrl,
+        alt: e.alt,
+        meta: e.meta,
+        selection_start: 0,
+        selection_end: 0,
+        composing: e.composing,
+        source: if e.soft_keyboard { KeySource::SoftKeyboard } else { KeySource::Keyboard },
+    }
+}
+
+/// A focusable view's text event from the client ([`wire::EventArgs::Text`]).
+pub fn text_event_from_wire(e: wire::WireTextEvent) -> runtime_shared::TextEvent {
+    use runtime_shared::TextEventSource as S;
+    let source = match e.source {
+        wire::WireTextEventSource::Typed => S::Typed,
+        wire::WireTextEventSource::Ime => S::Ime,
+        wire::WireTextEventSource::Paste => S::Paste,
+        wire::WireTextEventSource::Dictation => S::Dictation,
+    };
+    runtime_shared::TextEvent::new(e.text, source)
+}

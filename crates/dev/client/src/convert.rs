@@ -1141,3 +1141,30 @@ mod definition_tests {
         }
     }
 }
+
+/// A focusable view's key event, for [`wire::EventArgs::Key`].
+pub fn key_event_to_wire(e: &runtime_shared::KeyEvent) -> wire::WireKeyEvent {
+    wire::WireKeyEvent {
+        key: e.key.clone(),
+        shift: e.shift,
+        ctrl: e.ctrl,
+        alt: e.alt,
+        meta: e.meta,
+        composing: e.composing,
+        soft_keyboard: e.source == runtime_shared::primitives::key::KeySource::SoftKeyboard,
+    }
+}
+
+/// A focusable view's text event, for [`wire::EventArgs::Text`].
+pub fn text_event_to_wire(e: &runtime_shared::TextEvent) -> wire::WireTextEvent {
+    use runtime_shared::TextEventSource as S;
+    let source = match e.source {
+        S::Ime => wire::WireTextEventSource::Ime,
+        S::Paste => wire::WireTextEventSource::Paste,
+        S::Dictation => wire::WireTextEventSource::Dictation,
+        // `TextEventSource` is `#[non_exhaustive]`; a source newer than
+        // this wire is reported as typed text.
+        _ => wire::WireTextEventSource::Typed,
+    };
+    wire::WireTextEvent { text: e.text.clone(), source }
+}

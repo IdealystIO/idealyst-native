@@ -404,11 +404,26 @@ impl caps::ViewOps for WireRecordingBackend {
 }
 
 impl caps::InputOps for WireRecordingBackend {
+    fn set_focusable(&mut self, node: &Self::Node, focusable: bool) {
+        WireRecordingBackend::set_focusable(self, node, focusable)
+    }
 
+    fn install_key_handlers(
+        &mut self,
+        node: &Self::Node,
+        down: Option<primitives::key::KeyDownHandler>,
+        up: Option<runtime_shared::KeyUpHandler>,
+    ) {
+        WireRecordingBackend::install_key_handlers(self, node, down, up)
+    }
 
+    fn install_text_handler(&mut self, node: &Self::Node, handler: runtime_shared::TextHandler) {
+        WireRecordingBackend::install_text_handler(self, node, handler)
+    }
 
-
-
+    fn install_own_focus_handler(&mut self, node: &Self::Node, handler: runtime_shared::FocusWithinHandler) {
+        WireRecordingBackend::install_own_focus_handler(self, node, handler)
+    }
 }
 
 impl caps::PressableOps for WireRecordingBackend {

@@ -140,6 +140,12 @@ enum Handler {
     Float(Rc<dyn Fn(f32)>),
     StringFn(Rc<dyn Fn(String)>),
     States(Rc<dyn Fn(StateBits, bool)>),
+    /// A focusable view's key down (`typed_into: Some(view)`) or up.
+    Key {
+        f: runtime_shared::primitives::key::KeyDownHandler,
+        typed_into: Option<NodeId>,
+    },
+    Text(runtime_shared::TextHandler),
 }
 
 impl HandlerTable {
@@ -183,6 +189,18 @@ impl HandlerTable {
     pub fn register_string(&mut self, f: Rc<dyn Fn(String)>) -> HandlerId {
         let id = self.mint();
         self.put(id, Handler::StringFn(f));
+        id
+    }
+
+    fn register_key(&mut self, f: runtime_shared::primitives::key::KeyDownHandler, typed_into: Option<NodeId>) -> HandlerId {
+        let id = self.mint();
+        self.put(id, Handler::Key { f, typed_into });
+        id
+    }
+
+    fn register_text(&mut self, f: runtime_shared::TextHandler) -> HandlerId {
+        let id = self.mint();
+        self.put(id, Handler::Text(f));
         id
     }
 
@@ -473,9 +491,24 @@ enum HandlerSlot {
     Accessibility,
     /// `attach_states`' setter.
     States,
+    /// A focusable view's `install_key_handlers`.
+    ViewKeys,
+    /// A focusable view's `install_text_handler`.
+    ViewText,
+    /// A focusable view's `install_own_focus_handler`.
+    OwnFocus,
 }
 
 impl RecorderState {
+    /// `view`'s `on_text`, when it has one (its `ViewText` slot).
+    fn view_text_handler(&self, view: NodeId) -> Option<runtime_shared::TextHandler> {
+        let id = self.node_handlers.get(&view)?.get(&HandlerSlot::ViewText)?.first()?;
+        match self.handlers.closures.get(id)? {
+            Handler::Text(f) => Some(f.clone()),
+            _ => None,
+        }
+    }
+
     /// Single emit point: the scene model interprets the command to
     /// stay in sync, then the command lands in the broadcast log.
     /// Every Backend method should funnel through here instead of
@@ -883,6 +916,11 @@ impl WireRecordingBackend {
                 Handler::Float(f) => HandlerSnapshot::Float(f.clone()),
                 Handler::StringFn(f) => HandlerSnapshot::StringFn(f.clone()),
                 Handler::States(f) => HandlerSnapshot::States(f.clone()),
+                Handler::Key { f, typed_into } => HandlerSnapshot::Key {
+                    f: f.clone(),
+                    text: typed_into.and_then(|view| state.view_text_handler(view)),
+                },
+                Handler::Text(f) => HandlerSnapshot::Text(f.clone()),
             })
         };
         let Some(handler) = handler_ref else {
@@ -903,6 +941,24 @@ impl WireRecordingBackend {
             }
             (HandlerSnapshot::StringFn(f), EventArgs::String(v)) => {
                 f(v);
+                true
+            }
+            (HandlerSnapshot::Key { f, text }, EventArgs::Key(ev)) => {
+                let ev = convert_out::key_event_from_wire(ev);
+                let outcome = f(&ev);
+                // The client prevented this key's default by policy
+                // (`Command::InstallViewKeyHandlers`), so a character the
+                // app did not prevent is typed here, as the robot's
+                // dispatch types it.
+                if let (Some(text), runtime_shared::KeyOutcome::Default) = (text, outcome) {
+                    if let Some(c) = typed_char(&ev) {
+                        text(&runtime_shared::TextEvent::new(c.to_string(), runtime_shared::TextEventSource::Typed));
+                    }
+                }
+                true
+            }
+            (HandlerSnapshot::Text(f), EventArgs::Text(ev)) => {
+                f(&convert_out::text_event_from_wire(ev));
                 true
             }
             _ => false,
@@ -1209,6 +1265,28 @@ enum HandlerSnapshot {
     StringFn(Rc<dyn Fn(String)>),
     #[allow(dead_code)]
     States(Rc<dyn Fn(StateBits, bool)>),
+    Key {
+        f: runtime_shared::primitives::key::KeyDownHandler,
+        /// The view's `on_text`, for a key down whose character the app
+        /// didn't prevent.
+        text: Option<runtime_shared::TextHandler>,
+    },
+    Text(runtime_shared::TextHandler),
+}
+
+/// The character a key down types when nothing prevents it: one
+/// character, no Ctrl or Meta, outside an input method's composition (its
+/// result arrives as an `Ime` text event instead). Named keys (`Enter`,
+/// `Tab`, `ArrowUp`) are not text.
+fn typed_char(ev: &runtime_shared::KeyEvent) -> Option<char> {
+    if ev.ctrl || ev.meta || ev.composing {
+        return None;
+    }
+    let mut chars = ev.key.chars();
+    match (chars.next(), chars.next()) {
+        (Some(c), None) => Some(c),
+        _ => None,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1308,6 +1386,39 @@ impl ViewOps for RecordingViewOps {
             value,
         });
     }
+
+    /// `ViewHandle::focus`: the client's backend focuses its view (and
+    /// holds the request until the view is attached).
+    fn focus(&self, node: &dyn std::any::Any) {
+        if let Some(node) = node.downcast_ref::<NodeId>() {
+            emit_from_handle(Command::FocusView { node: *node });
+        }
+    }
+
+    fn blur(&self, node: &dyn std::any::Any) {
+        if let Some(node) = node.downcast_ref::<NodeId>() {
+            emit_from_handle(Command::BlurView { node: *node });
+        }
+    }
+}
+
+/// Emit `cmd` from a handle method, which holds no recorder. A handle may
+/// be called while the recorder is mid-op (an `on_handle` fill during
+/// mount): then the command goes out on the next microtask instead of
+/// being lost, as `focus`'s attach-safe contract requires.
+fn emit_from_handle(cmd: Command) {
+    let Some(rc) = RECORDER_HANDLE.with(|slot| slot.borrow().as_ref().cloned()).and_then(|w| w.upgrade()) else {
+        return;
+    };
+    if let Ok(mut state) = rc.try_borrow_mut() {
+        state.emit(cmd);
+        return;
+    }
+    runtime_shared::scheduling::schedule_microtask(move || {
+        if let Ok(mut state) = rc.try_borrow_mut() {
+            state.emit(cmd);
+        }
+    });
 }
 
 thread_local! {
@@ -2341,6 +2452,41 @@ impl WireRecordingBackend {
         let handler_id = state.handlers.register_states(setter);
         state.state_handlers.insert(*node, handler_id);
         state.emit_owned(*node, HandlerSlot::States, Command::AttachStates { node: *node });
+    }
+
+    /// `InputOps::set_focusable`.
+    pub fn set_focusable(&mut self, node: &NodeId, focusable: bool) {
+        self.inner.borrow_mut().emit(Command::SetFocusable { node: *node, focusable });
+    }
+
+    /// `InputOps::install_key_handlers`. The down handler also types an
+    /// unprevented character into the view's `on_text` (see
+    /// [`Self::dispatch_event`]): the client prevents keys by policy and
+    /// so never types them itself.
+    pub fn install_key_handlers(
+        &mut self,
+        node: &NodeId,
+        down: Option<runtime_shared::primitives::key::KeyDownHandler>,
+        up: Option<runtime_shared::KeyUpHandler>,
+    ) {
+        let mut state = self.inner.borrow_mut();
+        let down = down.map(|f| state.handlers.register_key(f, Some(*node)));
+        let up = up.map(|f| state.handlers.register_key(f, None));
+        state.emit_owned(*node, HandlerSlot::ViewKeys, Command::InstallViewKeyHandlers { node: *node, down, up });
+    }
+
+    /// `InputOps::install_text_handler`.
+    pub fn install_text_handler(&mut self, node: &NodeId, handler: runtime_shared::TextHandler) {
+        let mut state = self.inner.borrow_mut();
+        let handler = state.handlers.register_text(handler);
+        state.emit_owned(*node, HandlerSlot::ViewText, Command::InstallViewTextHandler { node: *node, handler });
+    }
+
+    /// `InputOps::install_own_focus_handler`.
+    pub fn install_own_focus_handler(&mut self, node: &NodeId, handler: runtime_shared::FocusWithinHandler) {
+        let mut state = self.inner.borrow_mut();
+        let handler = state.handlers.register_bool(handler);
+        state.emit_owned(*node, HandlerSlot::OwnFocus, Command::InstallOwnFocusHandler { node: *node, handler });
     }
 
     pub fn set_disabled(&mut self, node: &NodeId, disabled: bool) {

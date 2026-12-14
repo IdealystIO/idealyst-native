@@ -1972,6 +1972,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **A focusable view under runtime-server** (`wire` major, `dev-server` minor, `dev-client` minor;
+  #3034). New commands `SetFocusable`, `InstallViewKeyHandlers`, `InstallViewTextHandler`,
+  `InstallOwnFocusHandler`, `FocusView`, `BlurView`, and `EventArgs::{Key, Text}` (with
+  `WireKeyEvent`, `WireTextEvent`, `WireTextEventSource`). `EventArgs` is not
+  `#[non_exhaustive]`, so the new variants make `wire` a major; `PROTOCOL_VERSION` must be bumped
+  in the release. The client prevents a focusable view's keys by policy
+  (`dev_client::view_key_policy`: all but Tab, Ctrl/Meta chords and composing keys), and the
+  sidecar types a character the app's `on_key_down` didn't prevent into its `on_text`. The
+  scene snapshot replays a view's handlers and focusability; focus moves are not replayed.
+
 - **A focusable view on web** (`backend-web` minor; #3034). `view(focusable = true)` is a tab
   stop that a press focuses, its `on_key_down` / `on_key_up` run from listeners on its `<div>`
   (before the app's `on_key`, which still hears a prevented key), and `ViewHandle::focus` /

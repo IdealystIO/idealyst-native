@@ -466,6 +466,40 @@ pub enum EventArgs {
     Bool(bool),
     Float(f32),
     String(String),
+    /// A focusable view's key down or up ([`Command::InstallViewKeyHandlers`]).
+    Key(WireKeyEvent),
+    /// Text put into a focusable view ([`Command::InstallViewTextHandler`]).
+    Text(WireTextEvent),
+}
+
+/// Wire mirror of `runtime_shared::KeyEvent` as a focusable view hears it
+/// (its selection offsets are always `0`, so they don't cross).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireKeyEvent {
+    pub key: String,
+    pub shift: bool,
+    pub ctrl: bool,
+    pub alt: bool,
+    pub meta: bool,
+    pub composing: bool,
+    /// `runtime_shared::primitives::key::KeySource::SoftKeyboard`.
+    pub soft_keyboard: bool,
+}
+
+/// Wire mirror of `runtime_shared::TextEvent`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireTextEvent {
+    pub text: String,
+    pub source: WireTextEventSource,
+}
+
+/// Wire mirror of `runtime_shared::TextEventSource`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WireTextEventSource {
+    Typed,
+    Ime,
+    Paste,
+    Dictation,
 }
 
 // ---------------------------------------------------------------------------
@@ -875,6 +909,48 @@ pub enum Command {
     SetDisabled {
         node: NodeId,
         disabled: bool,
+    },
+
+    // --- A focusable view (`view(focusable, on_key_down, on_key_up,
+    // on_text, on_focus_change)`, `ViewHandle::focus` / `blur`) ---
+    /// `InputOps::set_focusable`, latest-wins per node.
+    SetFocusable {
+        node: NodeId,
+        focusable: bool,
+    },
+    /// `InputOps::install_key_handlers`. Each handler takes
+    /// [`EventArgs::Key`]. The outcome can't cross back in time to stop
+    /// the client's default, so the client prevents by policy: while a
+    /// view with a `down` handler holds focus, every key's default is
+    /// prevented except Tab, a chord with Ctrl or Meta (the platform's
+    /// shortcuts: copy, paste, …), and a key inside an input method's
+    /// composition. A typed character therefore reaches `on_text` from the
+    /// app side, when the app's `on_key_down` does not prevent it.
+    InstallViewKeyHandlers {
+        node: NodeId,
+        down: Option<HandlerId>,
+        up: Option<HandlerId>,
+    },
+    /// `InputOps::install_text_handler`; the handler takes
+    /// [`EventArgs::Text`].
+    InstallViewTextHandler {
+        node: NodeId,
+        handler: HandlerId,
+    },
+    /// `InputOps::install_own_focus_handler`; the handler takes
+    /// [`EventArgs::Bool`].
+    InstallOwnFocusHandler {
+        node: NodeId,
+        handler: HandlerId,
+    },
+    /// `ViewHandle::focus` on a view. Transient: not replayed in a
+    /// snapshot.
+    FocusView {
+        node: NodeId,
+    },
+    /// `ViewHandle::blur` on a view. Transient.
+    BlurView {
+        node: NodeId,
     },
 
     // --- Safe area ---
@@ -2695,6 +2771,37 @@ mod tests {
         .expect("encode");
         match codec::decode::<Command>(&bytes).expect("decode") {
             Command::RegisterRawCss { css } => assert_eq!(css, ".x{color:red}"),
+            other => panic!("wrong variant: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn focusable_view_commands_and_events_roundtrip() {
+        let cmd = Command::InstallViewKeyHandlers { node: NodeId(4), down: Some(HandlerId(7)), up: None };
+        match codec::decode::<Command>(&codec::encode(&cmd).unwrap()).unwrap() {
+            Command::InstallViewKeyHandlers { node, down, up } => {
+                assert_eq!((node, down, up), (NodeId(4), Some(HandlerId(7)), None));
+            }
+            other => panic!("wrong variant: {other:?}"),
+        }
+        let key = WireKeyEvent {
+            key: "c".into(),
+            shift: false,
+            ctrl: true,
+            alt: false,
+            meta: false,
+            composing: false,
+            soft_keyboard: false,
+        };
+        let ev = AppToDev::Event { handler: HandlerId(7), args: EventArgs::Key(key.clone()) };
+        match codec::decode::<AppToDev>(&codec::encode(&ev).unwrap()).unwrap() {
+            AppToDev::Event { args: EventArgs::Key(k), .. } => assert_eq!(k, key),
+            other => panic!("wrong variant: {other:?}"),
+        }
+        let text = WireTextEvent { text: "日本".into(), source: WireTextEventSource::Ime };
+        let ev = AppToDev::Event { handler: HandlerId(8), args: EventArgs::Text(text.clone()) };
+        match codec::decode::<AppToDev>(&codec::encode(&ev).unwrap()).unwrap() {
+            AppToDev::Event { args: EventArgs::Text(t), .. } => assert_eq!(t, text),
             other => panic!("wrong variant: {other:?}"),
         }
     }

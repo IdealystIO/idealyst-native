@@ -63,6 +63,11 @@ pub struct SceneModel {
     node_attach_states: HashSet<NodeId>,
     /// Per-node `SetDisabled` value.
     node_disabled: HashMap<NodeId, bool>,
+    /// A focusable view's latest `InstallOwnFocusHandler`,
+    /// `InstallViewKeyHandlers`, `InstallViewTextHandler` and
+    /// `SetFocusable`, replayed after the create in that order (the
+    /// vocabulary's mount order). `FocusView` / `BlurView` are transient.
+    node_focus: HashMap<NodeId, FocusCmds>,
     /// Per-node `ApplyPresence` command.
     node_presence: HashMap<NodeId, Command>,
     /// Per-icon-node static stroke progress.
@@ -168,6 +173,21 @@ pub struct SceneModel {
     /// deduped by content (navigator chrome registers the same layout sheet
     /// on every navigator).
     raw_css: Vec<String>,
+}
+
+/// A focusable view's retained commands (see `SceneModel::node_focus`).
+#[derive(Default)]
+struct FocusCmds {
+    keys: Option<Command>,
+    text: Option<Command>,
+    own_focus: Option<Command>,
+    focusable: Option<Command>,
+}
+
+impl FocusCmds {
+    fn in_order(&self) -> impl Iterator<Item = &Command> {
+        [&self.own_focus, &self.keys, &self.text, &self.focusable].into_iter().flatten()
+    }
 }
 
 /// One entry in a navigator's mounted-screen stack.
@@ -364,6 +384,18 @@ impl SceneModel {
                 {
                     *v = *value;
                 }
+            }
+            Command::SetFocusable { node, .. } => {
+                self.node_focus.entry(*node).or_default().focusable = Some(cmd.clone());
+            }
+            Command::InstallViewKeyHandlers { node, .. } => {
+                self.node_focus.entry(*node).or_default().keys = Some(cmd.clone());
+            }
+            Command::InstallViewTextHandler { node, .. } => {
+                self.node_focus.entry(*node).or_default().text = Some(cmd.clone());
+            }
+            Command::InstallOwnFocusHandler { node, .. } => {
+                self.node_focus.entry(*node).or_default().own_focus = Some(cmd.clone());
             }
             Command::SetDisabled { node, disabled } => {
                 self.node_disabled.insert(*node, *disabled);
@@ -669,6 +701,9 @@ impl SceneModel {
             // data-changed is skipped (a fresh client doesn't need to
             // re-hear past announcements).
             Command::AnnounceForAccessibility { .. } => {}
+            // A focus move is the client's state at that moment; a client
+            // joining later starts unfocused, as a fresh page does.
+            Command::FocusView { .. } | Command::BlurView { .. } => {}
 
             // -- Host surface / document chrome. Single-latest each (the
             //    theme SDK re-emits on swap); raw CSS accumulates, deduped
@@ -733,6 +768,7 @@ impl SceneModel {
         self.node_container.remove(&node);
         self.node_attach_states.remove(&node);
         self.node_disabled.remove(&node);
+        self.node_focus.remove(&node);
         self.node_presence.remove(&node);
         self.node_icon_stroke.remove(&node);
         self.node_icon_anim.remove(&node);
@@ -963,6 +999,12 @@ impl SceneModel {
                     node: *id,
                     disabled: d,
                 });
+            }
+        }
+        // 4c'. A focusable view's handlers, then its focusability.
+        for id in &node_ids {
+            if let Some(f) = self.node_focus.get(id) {
+                out.extend(f.in_order().cloned());
             }
         }
         // 4d. Presence.
