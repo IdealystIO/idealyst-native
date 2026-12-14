@@ -12,6 +12,15 @@
 //! (`register_external_view`: laid out by the flex tree, moved with
 //! `SetWindowPos`). The host window's `WM_SIZE` resizes the controller.
 //!
+//! Over the GPU host (host-winit), the same host window is a child of the
+//! GPU window (`NativeParent::Win32`), built through
+//! `render_api::native_view` ([`install`]) and placed after every frame:
+//! the host window stands at the part of the node its scrollers leave
+//! visible, the controller at the node's whole frame inside it, and what
+//! the engine painted over the page (a panel, a menu) is cut out of the
+//! host's window region, so the surface shows and takes clicks there.
+//! Logical px become physical px by `native_scale` and the window's DPI.
+//!
 //! # The loader
 //!
 //! WebView2 starts through Microsoft's loader. Its static form links only
@@ -105,6 +114,13 @@ struct Leaf {
     webview: Option<ICoreWebView2>,
     /// The source to show once the controller is ready.
     pending: Option<String>,
+    /// Commits what an author callback wrote: the backend's or the GPU
+    /// engine's flush.
+    flush: fn(),
+    /// Where the page stands in the host window, when that is not the
+    /// host's whole client area (over the GPU surface, a page cut by its
+    /// scroller is offset inside its clip).
+    page: Option<RECT>,
 }
 
 runtime_tls::thread_local! {
@@ -120,10 +136,17 @@ pub(crate) fn build(props: &Rc<WebViewProps>, backend: &Rc<RefCell<WindowsBacken
     // (S_FALSE, or the STA OLE drag-drop set up) is fine.
     let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
     let parent = backend.borrow().host_hwnd();
-    let host = create_host(parent);
+    let host = create_host(parent, true);
     let node = backend.borrow_mut().register_external_view(host);
     let id = node.id();
-    let leaf = Rc::new(RefCell::new(Leaf { host, controller: None, webview: None, pending: None }));
+    let leaf = Rc::new(RefCell::new(Leaf {
+        host,
+        controller: None,
+        webview: None,
+        pending: None,
+        flush: backend_windows::newcore::schedule_flush,
+        page: None,
+    }));
     LEAVES.with(|m| m.borrow_mut().insert(id, leaf.clone()));
     HOSTS.with(|m| m.borrow_mut().insert(host.0 as isize, Rc::downgrade(&leaf)));
 
@@ -148,7 +171,8 @@ pub(crate) fn build(props: &Rc<WebViewProps>, backend: &Rc<RefCell<WindowsBacken
     node
 }
 
-fn create_host(parent: HWND) -> HWND {
+/// A child window of `parent` to hold one WebView2 controller.
+fn create_host(parent: HWND, visible: bool) -> HWND {
     static REGISTER: std::sync::Once = std::sync::Once::new();
     unsafe {
         let instance = GetModuleHandleW(None).unwrap_or_default();
@@ -166,7 +190,7 @@ fn create_host(parent: HWND) -> HWND {
             WINDOW_EX_STYLE(0),
             HOST_CLASS,
             PCWSTR::null(),
-            WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN,
+            if visible { WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN } else { WS_CHILD | WS_CLIPCHILDREN },
             0,
             0,
             0,
@@ -189,14 +213,16 @@ unsafe extern "system" fn host_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
 }
 
-/// Size the controller to its host window's client area.
+/// Size the controller to where its page stands: the host window's
+/// client area, unless a placement said otherwise.
 fn fit(leaf: &Leaf) {
     let Some(controller) = &leaf.controller else { return };
-    let mut rc = RECT::default();
-    unsafe {
-        let _ = GetClientRect(leaf.host, &mut rc);
-        let _ = controller.SetBounds(rc);
-    }
+    let rc = leaf.page.unwrap_or_else(|| {
+        let mut rc = RECT::default();
+        let _ = unsafe { GetClientRect(leaf.host, &mut rc) };
+        rc
+    });
+    let _ = unsafe { controller.SetBounds(rc) };
 }
 
 fn navigate(leaf: &Rc<RefCell<Leaf>>, source: String) {
@@ -248,15 +274,15 @@ fn navigate_with_origin_headers(webview: &ICoreWebView2, url: &str) -> windows::
 }
 
 /// Run an author callback and commit the signal writes it made.
-fn deliver(f: impl FnOnce()) {
+fn deliver(flush: fn(), f: impl FnOnce()) {
     f();
-    backend_windows::newcore::schedule_flush();
+    flush();
 }
 
-fn fail(props: &WebViewProps, why: &str) {
+fn fail(props: &WebViewProps, flush: fn(), why: &str) {
     eprintln!("[webview] {why}");
     if let Some(cb) = &props.on_error {
-        deliver(|| cb());
+        deliver(flush, || cb());
     }
 }
 
@@ -293,9 +319,10 @@ fn user_data_folder() -> Option<HSTRING> {
 
 /// Create the environment, then the controller, then wire the events.
 fn start(leaf: &Rc<RefCell<Leaf>>, props: &Rc<WebViewProps>) {
+    let flush = leaf.borrow().flush;
     let create = match loader() {
         Ok(f) => f,
-        Err(why) => return fail(props, &why),
+        Err(why) => return fail(props, flush, &why),
     };
     let weak = Rc::downgrade(leaf);
     let props_env = props.clone();
@@ -304,8 +331,8 @@ fn start(leaf: &Rc<RefCell<Leaf>>, props: &Rc<WebViewProps>) {
             let Some(leaf) = weak.upgrade() else { return Ok(()) };
             match (result, environment) {
                 (Ok(()), Some(env)) => create_controller(&leaf, env, props_env),
-                (Err(e), _) => fail(&props_env, &format!("WebView2 environment: {e}")),
-                (Ok(()), None) => fail(&props_env, "WebView2 environment: none returned"),
+                (Err(e), _) => fail(&props_env, flush, &format!("WebView2 environment: {e}")),
+                (Ok(()), None) => fail(&props_env, flush, "WebView2 environment: none returned"),
             }
             Ok(())
         }));
@@ -320,12 +347,12 @@ fn start(leaf: &Rc<RefCell<Leaf>>, props: &Rc<WebViewProps>) {
     };
     if let Err(e) = hr.ok() {
         // No WebView2 runtime installed is the common cause.
-        fail(props, &format!("WebView2 could not start ({e}) — is the WebView2 runtime installed?"));
+        fail(props, flush, &format!("WebView2 could not start ({e}) — is the WebView2 runtime installed?"));
     }
 }
 
 fn create_controller(leaf: &Rc<RefCell<Leaf>>, env: ICoreWebView2Environment, props: Rc<WebViewProps>) {
-    let host = leaf.borrow().host;
+    let (host, flush) = (leaf.borrow().host, leaf.borrow().flush);
     let weak = Rc::downgrade(leaf);
     let props_ctl = props.clone();
     let handler = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(move |result, controller| {
@@ -338,16 +365,16 @@ fn create_controller(leaf: &Rc<RefCell<Leaf>>, env: ICoreWebView2Environment, pr
         let controller = match (result, controller) {
             (Ok(()), Some(c)) => c,
             (Err(e), _) => {
-                fail(&props_ctl, &format!("WebView2 controller: {e}"));
+                fail(&props_ctl, flush, &format!("WebView2 controller: {e}"));
                 return Ok(());
             }
             (Ok(()), None) => {
-                fail(&props_ctl, "WebView2 controller: none returned");
+                fail(&props_ctl, flush, "WebView2 controller: none returned");
                 return Ok(());
             }
         };
         let webview = unsafe { controller.CoreWebView2()? };
-        wire_events(&webview, &props_ctl)?;
+        wire_events(&webview, &props_ctl, flush)?;
         unsafe {
             webview.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(SHIM_JS), None)?;
             controller.SetIsVisible(true)?;
@@ -365,11 +392,11 @@ fn create_controller(leaf: &Rc<RefCell<Leaf>>, env: ICoreWebView2Environment, pr
         Ok(())
     }));
     if let Err(e) = unsafe { env.CreateCoreWebView2Controller(host, &handler) } {
-        fail(&props, &format!("WebView2 controller: {e}"));
+        fail(&props, flush, &format!("WebView2 controller: {e}"));
     }
 }
 
-fn wire_events(webview: &ICoreWebView2, props: &Rc<WebViewProps>) -> windows::core::Result<()> {
+fn wire_events(webview: &ICoreWebView2, props: &Rc<WebViewProps>, flush: fn()) -> windows::core::Result<()> {
     let mut token = 0i64;
     let p = props.clone();
     let on_nav = NavigationCompletedEventHandler::create(Box::new(move |_, args| {
@@ -378,7 +405,7 @@ fn wire_events(webview: &ICoreWebView2, props: &Rc<WebViewProps>) -> windows::co
         unsafe { args.IsSuccess(&mut ok)? };
         let cb = if ok.as_bool() { p.on_load.clone() } else { p.on_error.clone() };
         if let Some(cb) = cb {
-            deliver(|| cb());
+            deliver(flush, || cb());
         }
         Ok(())
     }));
@@ -397,17 +424,143 @@ fn wire_events(webview: &ICoreWebView2, props: &Rc<WebViewProps>) -> windows::co
             CoTaskMemFree(Some(raw.0 as *const _));
             s
         };
-        deliver(|| cb(text));
+        deliver(flush, || cb(text));
         Ok(())
     }));
     unsafe { webview.add_WebMessageReceived(&on_message, &mut token)? };
     Ok(())
 }
 
+// ---------------------------------------------------------------------------
+// Over the GPU host's surface (host-winit), through `render_api::native_view`
+// ---------------------------------------------------------------------------
+
+/// Register the native-view factory for `WebView` payloads, for a GPU host
+/// that set a `NativeParent::Win32` parent. Safe to call more than once.
+pub(crate) fn install() {
+    render_api::native_view::register_native_view(std::any::TypeId::of::<WebViewProps>(), Rc::new(build_over_surface));
+}
+
+/// The same host window and WebView2 as [`build`], as a child of the GPU
+/// window, hidden until the engine places it.
+fn build_over_surface(
+    payload: &Rc<dyn std::any::Any>,
+    cx: &render_api::native_view::NativeViewCx,
+) -> Rc<dyn render_api::native_view::NativeView> {
+    let props = payload.clone().downcast::<WebViewProps>().expect("the factory is registered for WebViewProps");
+    crate::native_leaf::set_flush(cx.flush.clone());
+    let render_api::native_view::NativeParent::Win32 { hwnd } = cx.parent else {
+        panic!("webview: a Windows host set a {:?} parent", cx.parent);
+    };
+    let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+    let parent = HWND(hwnd.as_ptr());
+    let host = create_host(parent, false);
+    let leaf = Rc::new(RefCell::new(Leaf {
+        host,
+        controller: None,
+        webview: None,
+        pending: None,
+        flush: crate::native_leaf::flush,
+        page: Some(RECT::default()),
+    }));
+    HOSTS.with(|m| m.borrow_mut().insert(host.0 as isize, Rc::downgrade(&leaf)));
+    start(&leaf, &props);
+    // Created while the payload mounts (world entered): dies with the node.
+    let source = props.clone();
+    let for_effect = leaf.clone();
+    runtime_world::effect(move || navigate(&for_effect, (source.url)()));
+    let gpu = Rc::new(GpuLeaf { parent, leaf, last: RefCell::new(None) });
+    crate::native_leaf::built(&props, gpu.clone());
+    gpu
+}
+
+/// A WebView2 host window placed over the GPU surface each frame.
+struct GpuLeaf {
+    parent: HWND,
+    leaf: Rc<RefCell<Leaf>>,
+    /// The layout last applied, in the window's physical px.
+    last: RefCell<Option<Option<crate::placement::Layout>>>,
+}
+
+impl render_api::native_view::NativeView for GpuLeaf {
+    fn place(&self, at: Option<render_api::native_view::NativePlacement>) {
+        self.place_covered(at, &[]);
+    }
+
+    /// The host window stands at the visible part of the node, the page at
+    /// its whole frame inside it; what the engine painted over the page is
+    /// cut out of the host's window region, so the surface shows (and
+    /// takes the clicks) there.
+    fn place_covered(&self, at: Option<render_api::native_view::NativePlacement>, covered: &[render_api::native_view::NativeRect]) {
+        use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, SetWindowRgn, HRGN, RGN_OR};
+        use windows::Win32::UI::HiDpi::GetDpiForWindow;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            SetWindowPos, ShowWindow, HWND_TOP, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE,
+        };
+        // Logical px → window points (`native_scale`) → physical px.
+        let dpi = unsafe { GetDpiForWindow(self.parent) }.max(96) as f32 / 96.0;
+        let (sx, sy) = render_api::native_view::native_scale();
+        let layout = crate::placement::layout(at, covered, (sx * dpi, sy * dpi));
+        if self.last.borrow().as_ref() == Some(&layout) {
+            return;
+        }
+        *self.last.borrow_mut() = Some(layout.clone());
+        let host = self.leaf.borrow().host;
+        let Some(layout) = layout else {
+            let _ = unsafe { ShowWindow(host, SW_HIDE) };
+            return;
+        };
+        let r = |v: f64| v.round() as i32;
+        let c = layout.clip;
+        unsafe {
+            let _ = SetWindowPos(
+                host,
+                Some(HWND_TOP),
+                r(c.x),
+                r(c.y),
+                r(c.width),
+                r(c.height),
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            );
+            let region = layout.shown.as_ref().map(|pieces| {
+                let region = CreateRectRgn(0, 0, 0, 0);
+                for p in pieces {
+                    let piece = CreateRectRgn(r(p.x), r(p.y), r(p.x + p.width), r(p.y + p.height));
+                    CombineRgn(Some(region), Some(region), Some(piece), RGN_OR);
+                    let _ = DeleteObject(piece.into());
+                }
+                region
+            });
+            // The system owns a region once it is set.
+            SetWindowRgn(host, region.unwrap_or(HRGN::default()).into(), true);
+        }
+        let p = layout.page;
+        self.leaf.borrow_mut().page = Some(RECT { left: r(p.x), top: r(p.y), right: r(p.x + p.width), bottom: r(p.y + p.height) });
+        fit(&self.leaf.borrow());
+    }
+
+    fn release(&self) {
+        let (host, controller) = {
+            let mut leaf = self.leaf.borrow_mut();
+            (leaf.host, leaf.controller.take())
+        };
+        HOSTS.with(|m| m.borrow_mut().remove(&(host.0 as isize)));
+        if let Some(c) = controller {
+            let _ = unsafe { c.Close() };
+        }
+        let _ = unsafe { DestroyWindow(host) };
+    }
+}
+
 struct WindowsWebViewOps;
 
 impl WindowsWebViewOps {
+    /// The web view behind a handle's node: a Win32 backend node, or the
+    /// leaf the GPU host placed ([`GpuLeaf`]).
     fn webview(node: &dyn std::any::Any) -> Option<ICoreWebView2> {
+        if let Some(gpu) = node.downcast_ref::<GpuLeaf>() {
+            return gpu.leaf.borrow().webview.clone();
+        }
         let id = node.downcast_ref::<WindowsNode>()?.id();
         LEAVES.with(|m| m.borrow().get(&id).and_then(|l| l.borrow().webview.clone()))
     }
@@ -424,5 +577,84 @@ impl WebViewOps for WindowsWebViewOps {
         if let Some(w) = Self::webview(node) {
             let _ = unsafe { w.Reload() };
         }
+    }
+}
+
+/// The GPU-host leaf on real windows (no WebView2 runtime needed: the host
+/// window is placed whether or not the controller ever arrives). Run on
+/// Windows with `cargo test -p webview --lib`.
+#[cfg(test)]
+mod gpu_tests {
+    use super::*;
+    use render_api::native_view::{NativeParent, NativePlacement, NativeRect, NativeViewCx};
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::{GetWindowRgnBox, MapWindowPoints};
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, IsWindowVisible, WS_OVERLAPPEDWINDOW};
+
+    fn top_level() -> HWND {
+        unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                windows::core::w!("STATIC"),
+                PCWSTR::null(),
+                WS_OVERLAPPEDWINDOW,
+                0,
+                0,
+                640,
+                480,
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("a top-level window")
+        }
+    }
+
+    /// The host window's rectangle in its parent's client coordinates.
+    fn in_parent(host: HWND, parent: HWND) -> RECT {
+        let mut rc = RECT::default();
+        unsafe {
+            let _ = GetWindowRect(host, &mut rc);
+            let mut pts = [POINT { x: rc.left, y: rc.top }, POINT { x: rc.right, y: rc.bottom }];
+            MapWindowPoints(None, Some(parent), &mut pts);
+            RECT { left: pts[0].x, top: pts[0].y, right: pts[1].x, bottom: pts[1].y }
+        }
+    }
+
+    #[test]
+    fn the_host_window_follows_its_placement_and_goes_at_release() {
+        let parent = top_level();
+        render_api::native_view::set_native_scale((1.0, 1.0));
+        let props = Rc::new(WebViewProps { url: crate::url("about:blank"), ..Default::default() });
+        let payload: Rc<dyn std::any::Any> = props.clone();
+        let cx = NativeViewCx {
+            parent: NativeParent::Win32 { hwnd: std::ptr::NonNull::new(parent.0).unwrap() },
+            flush: Rc::new(|| {}),
+        };
+        let view = runtime_world::World::new().enter(|| build_over_surface(&payload, &cx));
+        let gpu = crate::native_leaf::take_built(&props).expect("the mount gets the leaf");
+        let host = gpu.downcast_ref::<GpuLeaf>().unwrap().leaf.borrow().host;
+        let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(parent) }.max(96) as f32 / 96.0;
+        let px = |v: f32| (v * dpi).round() as i32;
+
+        assert!(!unsafe { IsWindowVisible(host) }.as_bool(), "hidden until placed");
+        let at = NativeRect::new(10.0, 20.0, 100.0, 50.0);
+        view.place_covered(Some(NativePlacement { frame: at, visible: at }), &[]);
+        assert!(unsafe { IsWindowVisible(host) }.as_bool());
+        assert_eq!(in_parent(host, parent), RECT { left: px(10.0), top: px(20.0), right: px(110.0), bottom: px(70.0) });
+
+        // A panel over the right half: the window region keeps the left.
+        view.place_covered(Some(NativePlacement { frame: at, visible: at }), &[NativeRect::new(60.0, 20.0, 50.0, 50.0)]);
+        let mut rgn = RECT::default();
+        unsafe { GetWindowRgnBox(host, &mut rgn) };
+        assert_eq!(rgn, RECT { left: 0, top: 0, right: px(50.0), bottom: px(50.0) });
+
+        view.place_covered(None, &[]);
+        assert!(!unsafe { IsWindowVisible(host) }.as_bool(), "off screen: hidden");
+
+        view.release();
+        assert!(!unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(host)) }.as_bool(), "destroyed");
+        let _ = unsafe { DestroyWindow(parent) };
     }
 }

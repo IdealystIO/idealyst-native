@@ -1544,6 +1544,14 @@ impl ApplicationHandler<AppEvent> for App {
         render_api::native_view::set_native_parent(
             mac::surface_view(&window).map(|ns_view| render_api::native_view::NativeParent::AppKit { ns_view }),
         );
+        // Windows: child windows of the window itself, which the surface
+        // fills.
+        #[cfg(target_os = "windows")]
+        render_api::native_view::set_native_parent(match native_window(&window) {
+            Some(runtime_shared::backend::NativeWindow::Win32(hwnd)) => std::ptr::NonNull::new(hwnd as *mut std::ffi::c_void)
+                .map(|hwnd| render_api::native_view::NativeParent::Win32 { hwnd }),
+            _ => None,
+        });
         // The adapter and device come on a worker: the first request in a
         // process can take seconds, and the window must stay live
         // meanwhile. Everything below (the mount, the a11y bridge, the

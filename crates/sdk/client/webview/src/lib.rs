@@ -28,7 +28,7 @@
 //! - **Android** — `android.webkit.WebView` with this crate's Kotlin client
 //!   and message bridge (`android.rs`, `runtime/kotlin`): a view the native
 //!   backend lays out, or placed over the GPU shell's surface.
-//! - **GPU hosts** (macOS, iOS, Android, the browser canvas host) — the
+//! - **GPU hosts** (macOS, iOS, Android, Windows, the browser canvas host) — the
 //!   backend draws every pixel and cannot draw a page, so the OS web view
 //!   (in a browser, the web leaf's `<iframe>`, `web_canvas.rs`) goes through
 //!   `render_api::native_view`: the engine builds it through this crate's
@@ -106,9 +106,9 @@ mod android;
 mod script;
 // The GPU hosts' hand-off of a built view to its mount, and the phone GPU
 // shells' placement math. Built for the host's tests.
-#[cfg(any(target_os = "ios", target_os = "macos", target_os = "android", target_arch = "wasm32", test))]
+#[cfg(any(target_os = "ios", target_os = "macos", target_os = "android", target_os = "windows", target_arch = "wasm32", test))]
 mod native_leaf;
-#[cfg(any(target_os = "ios", target_os = "android", target_arch = "wasm32", test))]
+#[cfg(any(target_os = "ios", target_os = "android", target_os = "windows", target_arch = "wasm32", test))]
 mod placement;
 // Browser: the DOM leaf's `<iframe>` over the GPU canvas host's canvas,
 // and the CSS that places it (built for the host's tests).
@@ -483,7 +483,7 @@ where
 #[allow(unused_variables)]
 fn native_handle(props: &Rc<WebViewProps>) -> Option<Rc<dyn Any>> {
     // macOS, iOS, Android: the GPU hosts (`render_api::native_view`).
-    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "android", target_arch = "wasm32"))]
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "android", target_os = "windows", target_arch = "wasm32"))]
     if let Some(leaf) = crate::native_leaf::take_built(props) {
         return Some(leaf);
     }
@@ -637,6 +637,8 @@ where
     crate::android::install();
     #[cfg(target_arch = "wasm32")]
     crate::web_canvas::install();
+    #[cfg(all(target_os = "windows", not(target_arch = "wasm32")))]
+    crate::windows::install();
     // Feature off (or no WebKitGTK): fall through to the placeholder — the
     // same graceful degradation an unsupported target gets.
     registry.register::<WebViewPrim, _>(mount_placeholder::<H>);

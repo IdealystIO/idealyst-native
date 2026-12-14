@@ -1997,6 +1997,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   native-view parent set when it was made, so embedded apps over several canvases on one page each
   place their views over their own canvas.
 
+- **`WebView` over the Windows GPU host** (`webview` minor, `host-winit` minor; #3127). On
+  host-winit (`--gpu`) a web view showed the "not supported" placeholder. host-winit now sets its
+  window as the `NativeParent::Win32` parent, and the webview places the same WebView2 host window
+  the Win32 backend uses over the surface through `render_api::native_view`: cut to its scrollers,
+  with what the engine painted over the page cut out of the window region. Same callbacks, ops and
+  per-origin headers as the Win32 backend. Cross-compiled; not yet run on Windows.
+
 - **A table's current cell can skip columns and refuse to edit single cells** (`idea-ui` minor;
   #3117, #3118). `TableCells::skip_column(column)` keeps a column out of the current cell: the
   arrows, Home / End and Tab pass over it, its cells draw no ring, and a press on one is the

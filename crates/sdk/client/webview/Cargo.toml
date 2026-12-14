@@ -98,7 +98,7 @@ javascriptcore6 = { version = "0.4", optional = true }
 [target.'cfg(all(target_os = "windows", not(target_arch = "wasm32")))'.dependencies]
 backend-windows = { workspace = true }
 webview2-com = "0.39"
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_Graphics_Gdi"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_Graphics_Gdi", "Win32_UI_HiDpi"] }
 windows-core = "0.62"
 
 # The WebView2 loader ships beside the Windows `.exe` (its static form links

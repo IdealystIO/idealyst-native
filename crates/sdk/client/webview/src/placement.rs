@@ -32,7 +32,7 @@ impl Frame {
 
     /// `(x, y)` lies inside the rectangle (left and top edges in, right and
     /// bottom edges out). (Android's clip tests its holes in Kotlin.)
-    #[cfg_attr(any(target_os = "android", target_arch = "wasm32"), allow(dead_code))]
+    #[cfg_attr(any(target_os = "android", target_os = "windows", target_arch = "wasm32"), allow(dead_code))]
     pub fn contains(&self, x: f64, y: f64) -> bool {
         x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
     }

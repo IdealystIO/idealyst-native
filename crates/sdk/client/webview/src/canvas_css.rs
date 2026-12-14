@@ -20,6 +20,7 @@ pub(crate) struct Styles {
 }
 
 /// The style of a clip `<div>` that shows nothing.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub(crate) const HIDDEN: &str = "position: fixed; overflow: hidden; display: none";
 
 /// Lay `layout` (in CSS px from the canvas's top left) out over a canvas
