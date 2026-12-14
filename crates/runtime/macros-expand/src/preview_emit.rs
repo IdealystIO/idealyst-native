@@ -194,19 +194,11 @@ pub(crate) fn registration(kind: &str, name: &str, symbol: &str) -> TokenStream2
         return TokenStream2::new();
     }
     // A component's controls as data, read off its exported preview fn
-    // (a recipe's preview has no controls).
-    // Beside them, the preview fn itself, for a native host's lookup
-    // (`PreviewFn`).
+    // (a recipe's preview has no controls). The preview fn's own lookup
+    // entry is `live_registration`'s.
     let controls = (kind == "Component").then(|| {
         let preview_fn = Ident::new(symbol, proc_macro2::Span::call_site());
         quote! {
-            ::runtime_core::__mcp::inventory::submit! {
-                ::runtime_core::previews::PreviewFn {
-                    module_path: module_path!(),
-                    name: #name,
-                    preview: #preview_fn,
-                }
-            }
             ::runtime_core::__mcp::inventory::submit! {
                 ::runtime_core::__mcp::PreviewControlsEntry {
                     module_path: module_path!(),
@@ -236,22 +228,19 @@ pub(crate) fn registration(kind: &str, name: &str, symbol: &str) -> TokenStream2
 }
 
 /// A component's [`PreviewFn`](runtime_vocabulary::previews::PreviewFn)
-/// registration in a `design-live` build without the catalog: what a live
-/// design looks a component up by. A catalog build registers it beside the
-/// catalog's entries instead ([`registration`]), so this is empty there.
-pub(crate) fn live_registration(name: &str, symbol: &str) -> TokenStream2 {
-    if !cfg!(feature = "design-live") || cfg!(feature = "catalog") || symbol.is_empty() {
+/// registration in a `design-live` build (a `previews` build is one): what
+/// a live design and a preview host look a component up by.
+/// `__preview_fn_entry!` makes it an `inventory` submission natively and a
+/// path-named table export on wasm32; `at` places the export's name hash
+/// ([`crate::remote_component::table_symbol`]).
+pub(crate) fn live_registration(name: &str, symbol: &str, at: proc_macro2::Span) -> TokenStream2 {
+    if !cfg!(feature = "design-live") || symbol.is_empty() {
         return TokenStream2::new();
     }
     let preview_fn = Ident::new(symbol, proc_macro2::Span::call_site());
+    let sym = crate::remote_component::table_symbol("preview", name, at);
     quote! {
-        ::runtime_core::previews::__inventory::submit! {
-            ::runtime_core::previews::PreviewFn {
-                module_path: module_path!(),
-                name: #name,
-                preview: #preview_fn,
-            }
-        }
+        ::runtime_core::previews::__preview_fn_entry!(#sym, #preview_fn);
     }
 }
 
@@ -447,20 +436,22 @@ mod tests {
     }
 }
 
-/// A `design-live` build without the catalog registers a component's
-/// preview fn on its own, and emits its props impl and preview export: what
-/// a live design needs and nothing of the docs.
-#[cfg(all(test, feature = "design-live", not(feature = "catalog")))]
+/// A `design-live` build registers a component's preview fn through the
+/// vocabulary's `__preview_fn_entry!` (an inventory submission natively, a
+/// table export on wasm32) and exports its preview: what a live design
+/// needs and nothing of the docs.
+#[cfg(all(test, feature = "design-live"))]
 mod design_live_tests {
     use super::*;
 
     #[test]
     fn a_slim_build_registers_the_preview_fn_without_the_catalog() {
-        let out = live_registration("Card", "__idealyst_preview__app__Card__3_4").to_string();
-        assert!(out.contains(":: runtime_core :: previews :: __inventory :: submit !"), "{out}");
-        assert!(out.contains("PreviewFn") && out.contains("__idealyst_preview__app__Card__3_4"), "{out}");
+        let at = proc_macro2::Span::call_site();
+        let out = live_registration("Card", "__idealyst_preview__app__Card__3_4", at).to_string();
+        assert!(out.contains(":: runtime_core :: previews :: __preview_fn_entry !"), "{out}");
+        assert!(out.contains("\"__idealyst_table_preview__") && out.contains("\"Card\" , __idealyst_preview__app__Card__3_4"), "{out}");
         assert!(!out.contains("__mcp"), "nothing of the catalog: {out}");
-        assert!(live_registration("Card", "").is_empty(), "no symbol, nothing to register");
+        assert!(live_registration("Card", "", at).is_empty(), "no symbol, nothing to register");
         let tag: Ident = syn::parse_quote!(Card);
         let (export, symbol) = component_symbol(&tag, None);
         assert!(!symbol.is_empty() && export.to_string().contains(&symbol), "the preview fn is exported");

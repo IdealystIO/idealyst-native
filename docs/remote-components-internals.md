@@ -462,6 +462,13 @@ every target:
 - Keyed values a `macro_rules!` declares (idea-theme's `tone!`) get their
   names from `runtime_core::__remote_key_table!`, a proc macro that mints one
   the `macro_rules!` can't.
+- **Preview builders ride the same table.** With `design-live` on, each
+  `#[component]`'s preview registration is a fourth kind,
+  `__idealyst_table_preview__<hash>__<path>` (`__preview_fn_entry!`), listed
+  as `previews` and installed into `runtime_vocabulary::previews` (a live
+  design model builds components through them; `docs/design-live.md`).
+  `__remote_table!` installs the remote lists under `remote` and the
+  previews under `design-live`, so an app with either uses the one table.
 - **Only what the table names ships.** An export is a root for LLD's
   `--gc-sections`, so every registration export keeps its component's whole
   build path, whatever the table names. Dropping the exports after the link

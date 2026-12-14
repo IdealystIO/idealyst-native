@@ -1175,9 +1175,65 @@ pub struct PreviewFn {
 #[doc(hidden)]
 pub use ::inventory as __inventory;
 
-/// Every linked component's [`PreviewFn`].
+/// Register a component's [`PreviewFn`] where [`preview_fns`] finds it:
+/// natively an `inventory` submission; on wasm32, where a bundle drops
+/// those, an exported function returning it, named `$sym`, the module the
+/// component is declared in, `::`, `$name`. `idealyst build/dev --web`
+/// reads those exports and installs them with the app's component table
+/// ([`install_table`]). `runtime-macros` mints `$sym`
+/// (`__idealyst_table_preview__<hash>__`).
+#[macro_export]
+#[doc(hidden)]
+macro_rules! __preview_fn_entry {
+    ($sym:literal $name:literal, $preview:ident) => {
+        const _: () = {
+            #[cfg(not(target_arch = "wasm32"))]
+            $crate::previews::__inventory::submit! {
+                $crate::previews::PreviewFn { module_path: ::core::module_path!(), name: $name, preview: $preview }
+            }
+            #[cfg(target_arch = "wasm32")]
+            static __ENTRY: $crate::previews::PreviewFn =
+                $crate::previews::PreviewFn { module_path: ::core::module_path!(), name: $name, preview: $preview };
+            /// A preview registration export: the generated table names it.
+            #[cfg(target_arch = "wasm32")]
+            #[doc(hidden)]
+            #[unsafe(export_name = ::core::concat!($sym, ::core::module_path!(), "::", $name))]
+            pub fn __idealyst_table_export() -> &'static $crate::previews::PreviewFn {
+                &__ENTRY
+            }
+        };
+    };
+}
+
+// `#[macro_export]` puts it at the crate root; the emission names it here.
+#[doc(hidden)]
+pub use crate::__preview_fn_entry;
+
+#[cfg(target_arch = "wasm32")]
+std::thread_local! {
+    static TABLE: std::cell::RefCell<Vec<&'static PreviewFn>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Install the previews a wasm32 app links: what each preview registration
+/// export returned. `idealyst::entry!` calls it from the table the web
+/// build writes; a host booting without `entry!` (a test) calls it itself.
+/// Replaces any table installed before.
+#[cfg(target_arch = "wasm32")]
+pub fn install_table(previews: &[&'static PreviewFn]) {
+    TABLE.with(|t| *t.borrow_mut() = previews.to_vec());
+}
+
+/// Every linked component's [`PreviewFn`]. On wasm32, the installed table's
+/// ([`install_table`]): empty until one is.
 pub fn preview_fns() -> impl Iterator<Item = &'static PreviewFn> {
-    ::inventory::iter::<PreviewFn>.into_iter()
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        ::inventory::iter::<PreviewFn>.into_iter()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        TABLE.with(|t| t.borrow().clone()).into_iter()
+    }
 }
 
 /// The preview function of the component `name` declared in `module_path`.

@@ -223,6 +223,7 @@ fn generated_table_installs_the_named_registrations() {
         components: ["__idealyst_table_component__0000000000000000__web::local::Local"],
         keyed: [],
         contexts: [],
+        previews: [],
     }
     __idealyst_remote_table();
     assert_eq!(runtime_vocabulary::remote::host::app_component_names(), ["web::local::Local"]);

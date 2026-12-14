@@ -3664,6 +3664,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "design-live-web"
+version = "0.1.0"
+dependencies = [
+ "backend-web",
+ "design-host",
+ "design-live",
+ "design-model",
+ "idea-ui",
+ "idea-ui-layout",
+ "js-sys",
+ "runtime-core",
+ "runtime-shared",
+ "runtime-vocabulary",
+ "serde_json",
+ "wasm-bindgen",
+ "wasm-bindgen-test",
+ "web-glue",
+]
+
+[[package]]
 name = "design-mcp"
 version = "0.1.1"
 dependencies = [

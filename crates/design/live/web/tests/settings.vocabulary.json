@@ -1,0 +1,3527 @@
+{
+  "format": 1,
+  "project": "demo",
+  "crates": {},
+  "components": [
+    {
+      "path": "idea_ui::Button",
+      "name": "Button",
+      "module_path": "idea_ui::components::button",
+      "file": "crates/ui/idea-ui/src/components/button.rs",
+      "tier": "kit",
+      "doc": "Renders a styled, clickable button whose appearance is driven by\nthe tone × variant × size × shape axes of [`ButtonStyles`].",
+      "fields": [
+        {
+          "name": "label",
+          "type": "Reactive < String >",
+          "control": {
+            "kind": "text"
+          },
+          "initial": {
+            "kind": "text",
+            "of": "Save changes"
+          },
+          "default": {
+            "kind": "text",
+            "of": ""
+          },
+          "children": false
+        },
+        {
+          "name": "on_click",
+          "type": "Rc < dyn Fn() >",
+          "control": {
+            "kind": "handler"
+          },
+          "initial": {
+            "kind": "handler"
+          },
+          "default": {
+            "kind": "handler"
+          },
+          "children": false
+        },
+        {
+          "name": "tone",
+          "type": ":: runtime_core :: Reactive < ToneRef >",
+          "control": {
+            "kind": "choice",
+            "of": [
+              "primary",
+              "secondary",
+              "neutral",
+              "success",
+              "danger",
+              "warning",
+              "info"
+            ]
+          },
+          "initial": {
+            "kind": "choice",
+            "of": "primary"
+          },
+          "default": {
+            "kind": "choice",
+            "of": "primary"
+          },
+          "children": false
+        },
+        {
+          "name": "variant",
+          "type": ":: runtime_core :: Reactive < ButtonVariant >",
+          "control": {
+            "kind": "choice",
+            "of": [
+              "filled",
+              "soft",
+              "outlined",
+              "ghost"
+            ]
+          },
+          "initial": {
+            "kind": "choice",
+            "of": "filled"
+          },
+          "default": {
+            "kind": "choice",
+            "of": "filled"
+          },
+          "children": false
+        },
+        {
+          "name": "size",
+          "type": ":: runtime_core :: Reactive < ButtonSize >",
+          "control": {
+            "kind": "choice",
+            "of": [
+              "sm",
+              "md",
+              "lg"
+            ]
+          },
+          "initial": {
+            "kind": "choice",
+            "of": "md"
+          },
+          "default": {
+            "kind": "choice",
+            "of": "md"
+          },
+          "children": false
+        },
+        {
+          "name": "shape",
+          "type": ":: runtime_core :: Reactive < ButtonShape >",
+          "control": {
+            "kind": "choice",
+            "of": [
+              "sm",
+              "md",
+              "lg",
+              "pill"
+            ]
+          },
+          "initial": {
+            "kind": "choice",
+            "of": "pill"
+          },
+          "default": {
+            "kind": "choice",
+            "of": "pill"
+          },
+          "children": false
+        },
+        {
+          "name": "disabled",
+          "type": ":: runtime_core :: Reactive < bool >",
+          "control": {
+            "kind": "bool"
+          },
+          "initial": {
+            "kind": "bool",
+            "of": false
+          },
+          "default": {
+            "kind": "bool",
+            "of": false
+          },
+          "children": false
+        },
+        {
+          "name": "loading",
+          "type": ":: runtime_core :: Reactive < bool >",
+          "control": {
+            "kind": "bool"
+          },
+          "initial": {
+            "kind": "bool",
+            "of": false
+          },
+          "default": {
+            "kind": "bool",
+            "of": false
+          },
+          "children": false
+        },
+        {
+          "name": "leading_icon",
+          "type": ":: runtime_core :: Reactive < Option < IconData > >",
+          "control": {
+            "kind": "optional",
+            "of": {
+              "inner": {
+                "kind": "choice",
+                "of": []
+              },
+              "example": null
+            }
+          },
+          "initial": {
+            "kind": "optional",
+            "of": null
+          },
+          "default": {
+            "kind": "optional",
+            "of": null
+          },
+          "children": false
+        },
+        {
+          "name": "trailing_icon",
+          "type": ":: runtime_core :: Reactive < Option < IconData > >",
+          "control": {
+            "kind": "optional",
+            "of": {
+              "inner": {
+                "kind": "choice",
+                "of": []
+              },
+              "example": null
+            }
+          },
+          "initial": {
+            "kind": "optional",
+            "of": null
+          },
+          "default": {
+            "kind": "optional",
+            "of": null
+          },
+          "children": false
+        },
+        {
+          "name": "block",
+          "type": ":: runtime_core :: Reactive < bool >",
+          "control": {
+            "kind": "bool"
+          },
+          "initial": {
+            "kind": "bool",
+            "of": false
+          },
+          "default": {
+            "kind": "bool",
+            "of": false
+          },
+          "children": false
+        },
+        {
+          "name": "accessibility_label",
+          "type": "Option < String >",
+          "control": {
+            "kind": "optional",
+            "of": {
+              "inner": {
+                "kind": "text"
+              },
+              "example": null
+            }
+          },
+          "initial": {
+            "kind": "optional",
+            "of": null
+          },
+          "default": {
+            "kind": "optional",
+            "of": null
+          },
+          "children": false
+        }
+      ],
+      "styles": {
+        "slot_styles": "ButtonSlotStyles",
+        "module_path": "idea_ui::components::button",
+        "slots": [
+          {
+            "name": "root",
+            "properties": [
+              "align_items",
+              "align_self",
+              "border_bottom_left_radius",
+              "border_bottom_right_radius",
+              "border_top_left_radius",
+              "border_top_right_radius",
+              "cursor",
+              "flex_direction",
+              "font_size",
+              "font_weight",
+              "gap",
+              "height",
+              "justify_content",
+              "letter_spacing",
+              "opacity",
+              "padding_bottom",
+              "padding_left",
+              "padding_right",
+              "padding_top",
+              "text_align",
+              "user_select",
+              "width"
+            ]
+          },
+          {
+            "name": "label",
+            "properties": [
+              "font_size",
+              "font_weight",
+              "letter_spacing",
+              "text_align"
+            ]
+          },
+          {
+            "name": "icon",
+            "properties": [
+              "flex_shrink",
+              "height",
+              "width"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "path": "idea_ui::Field",
+      "name": "Field",
+      "module_path": "idea_ui::components::field",
+      "file": "crates/ui/idea-ui/src/components/field.rs",
+      "tier": "kit",
+      "doc": "Renders a labeled text input with optional helper/error text. Composes\nan optional label, a `text_input` styled by the size × appearance × tone\naxes of [`FieldStyles::input`], and a helper/error line (error takes\nprecedence) into a column.",
+      "fields": [
+        {
+          "name": "label",
+          "type": "Reactive < Option < String > >",
+          "control": {
+            "kind": "optional",
+            "of": {
+              "inner": {
+                "kind": "text"
+              },
+              "example": null
+            }
+          },
+          "initial": {
+            "kind": "optional",
+            "of": {
+              "kind": "text",
+              "of": "Email"
+            }
+          },
+          "default": {
+            "kind": "optional",
+            "of": null
+          },
+          "children": false
+        },
+        {
+          "name": "label_hint",
+          "type": ":: runtime_core :: Reactive < Option < String > >",
+          "control": {
+            "kind": "optional",
+            "of": {
+              "inner": {
+                "kind": "text"
+              },
+              "example": null
+            }
+          },
+          "initial": {
+            "kind": "optional",
+            "of": null
+          },
+          "default": {
+            "kind": "optional",
+            "of": null
+          },
+          "children": false
+        },
+        {
+          "name": "value",
+          "type": "Signal < String >",
+          "control": {
+            "kind": "text"
+          },
+          "initial": {
+            "kind": "text",
+            "of": ""
+          },
+          "default": {
+            "kind": "text",
+            "of": ""
+          },
+          "children": false
+        },
+        {
+          "name": "on_change",
+          "type": "Rc < dyn Fn(String) >",
+          "control": {
+            "kind": "handler"
+          },
+          "initial": {
+            "kind": "handler"
+          },
+          "default": {
+            "kind": "handler"
+          },
+          "children": false
+        },
+        {
+          "name": "placeholder",
+          "type": ":: runtime_core :: Reactive < Option < String > >",
+          "control": {
+            "kind": "optional",
+            "of": {
+              "inner": {
+                "kind": "text"
+              },
+              "example": null
+            }
+          },
+          "initial": {
+            "kind": "optional",
+            "of": {
+              "kind": "text",
+              "of": "you@example.com"
+            }
+          },
+          "default": {
+            "kind": "optional",
+            "of": null
+          },
+          "children": false
+        },
+        {
+          "name": "help",
+          "type": "Reactive < Option < String > >",
+          "control": {
+            "kind": "optional",
+            "of": {
+              "inner": {
+                "kind": "text"
+              },
+              "example": null
+            }
+          },
+          "initial": {
+            "kind": "optional",
+            "of": null
+          },
+          "default": {
+            "kind": "optional",
+            "of": null
+          },
+          "children": false
+        },
+        {
+          "name": "error",
+          "type": "Reactive < Option < String > >",
+          "control": {
+            "kind": "optional",
+            "of": {
+              "inner": {
+                "kind": "text"
+              },
+              "example": null
+            }
+          },
+          "initial": {
+            "kind": "optional",
+            "of": null
+          },
+          "default": {
+            "kind": "optional",
+            "of": null
+          },
+          "children": false
+        },
+        {
+          "name": "tone",
+          "type": ":: runtime_core :: Reactive < Option < ToneRef > >",
+          "control": {
+            "kind": "optional",
+            "of": {
+              "inner": {
+                "kind": "choice",
+                "of": [
+                  "primary",
+                  "secondary",
+                  "neutral",
+                  "success",
+                  "danger",
+                  "warning",
+                  "info"
+                ]
+              },
+              "example": null
+            }
+          },
+          "initial": {
+            "kind": "optional",
+            "of": null
+          },
+          "default": {
+            "kind": "optional",
+            "of": null
+          },
+          "children": false
+        },
+        {
+          "name": "size",
+          "type": ":: runtime_core :: Reactive < FieldSize >",
+          "control": {
+            "kind": "choice",
+            "of": [
+              "sm",
+              "md",
+              "lg"
+            ]
+          },
+          "initial": {
+            "kind": "choice",
+            "of": "md"
+          },
+          "default": {
+            "kind": "choice",
+            "of": "md"
+          },
+          "children": false
+        },
+        {
+          "name": "variant",
+          "type": ":: runtime_core :: Reactive < FieldAppearance >",
+          "control": {
+            "kind": "choice",
+            "of": [
+              "outline",
+              "contained",
+              "bare",
+              "inline"
+            ]
+          },
+          "initial": {
+            "kind": "choice",
+            "of": "outline"
+          },
+          "default": {
+            "kind": "choice",
+            "of": "outline"
+          },
+          "children": false
+        },
+        {
+          "name": "secure",
+          "type": "Reactive < bool >",
+          "control": {
+            "kind": "bool"
+          },
+          "initial": {
+            "kind": "bool",
+            "of": false
+          },
+          "default": {
+            "kind": "bool",
+            "of": false
+          },
+          "children": false
+        },
+        {
+          "name": "min_height",
+          "type": ":: runtime_core :: Reactive < Option < f32 > >",
+          "control": {
+            "kind": "optional",
+            "of": {
+              "inner": {
+                "kind": "number",
+                "of": {
+                  "min": null,
+                  "max": null,
+                  "step": 0.1,
+                  "integer": false
+                }
+              },
+              "example": null
+            }
+          },
+          "initial": {
+            "kind": "optional",
+            "of": null
+          },
+          "default": {
+            "kind": "optional",
+            "of": null
+          },
+          "children": false
+        },
+        {
+          "name": "width",
+          "type": ":: runtime_core :: Reactive < Option < f32 > >",
+          "control": {
+            "kind": "optional",
+            "of": {
+              "inner": {
+                "kind": "number",
+                "of": {
+                  "min": null,
+                  "max": null,
+                  "step": 0.1,
+                  "integer": false
+                }
+              },
+              "example": null
+            }
+          },
+          "initial": {
+            "kind": "optional",
+            "of": null
+          },
+          "default": {
+            "kind": "optional",
+            "of": null
+          },
+          "children": false
+        },
+        {
+          "name": "on_focus_change",
+          "type": "Option < Rc < dyn Fn(bool) > >",
+          "control": {
+            "kind": "optional",
+            "of": {
+              "inner": {
+                "kind": "handler"
+              },
+              "example": {
+                "kind": "handler"
+              }
+            }
+          },
+          "initial": {
+            "kind": "optional",
+            "of": null
+          },
+          "default": {
+            "kind": "optional",
+            "of": null
+          },
+          "children": false
+        },
+        {
+          "name": "autofocus",
+          "type": "bool",
+          "control": {
+            "kind": "bool"
+          },
+          "initial": {
+            "kind": "bool",
+            "of": false
+          },
+          "default": {
+            "kind": "bool",
+            "of": false
+          },
+          "children": false
+        },
+        {
+          "name": "disabled",
+          "type": ":: runtime_core :: Reactive < bool >",
+          "control": {
+            "kind": "bool"
+          },
+          "initial": {
+            "kind": "bool",
+            "of": false
+          },
+          "default": {
+            "kind": "bool",
+            "of": false
+          },
+          "children": false
+        },
+        {
+          "name": "text_align",
+          "type": ":: runtime_core :: Reactive < FieldAlign >",
+          "control": {
+            "kind": "choice",
+            "of": [
+              "natural",
+              "left",
+              "center",
+              "right"
+            ]
+          },
+          "initial": {
+            "kind": "choice",
+            "of": "natural"
+          },
+          "default": {
+            "kind": "choice",
+            "of": "natural"
+          },
+          "children": false
+        },
+        {
+          "name": "accessibility_label",
+          "type": "Option < String >",
+          "control": {
+            "kind": "optional",
+            "of": {
+              "inner": {
+                "kind": "text"
+              },
+              "example": null
+            }
+          },
+          "initial": {
+            "kind": "optional",
+            "of": null
+          },
+          "default": {
+            "kind": "optional",
+            "of": null
+          },
+          "children": false
+        }
+      ],
+      "styles": {
+        "slot_styles": "FieldSlotStyles",
+        "module_path": "idea_ui::components::field",
+        "slots": [
+          {
+            "name": "group",
+            "properties": [
+              "align_self",
+              "flex_direction",
+              "gap"
+            ]
+          },
+          {
+            "name": "label",
+            "properties": [
+              "color",
+              "font_size",
+              "font_weight"
+            ]
+          },
+          {
+            "name": "label_row",
+            "properties": [
+              "align_items",
+              "flex_direction",
+              "gap"
+            ]
+          },
+          {
+            "name": "label_hint",
+            "properties": [
+              "color",
+              "font_size"
+            ]
+          },
+          {
+            "name": "input",
+            "properties": [
+              "align_items",
+              "background",
+              "border_bottom_color",
+              "border_bottom_left_radius",
+              "border_bottom_right_radius",
+              "border_bottom_width",
+              "border_left_color",
+              "border_left_width",
+              "border_right_color",
+              "border_right_width",
+              "border_top_color",
+              "border_top_left_radius",
+              "border_top_right_radius",
+              "border_top_width",
+              "color",
+              "flex_direction",
+              "flex_grow",
+              "flex_shrink",
+              "font_size",
+              "gap",
+              "line_height",
+              "min_width",
+              "opacity",
+              "padding_bottom",
+              "padding_left",
+              "padding_right",
+              "padding_top",
+              "text_align",
+              "width"
+            ]
+          },
+          {
+            "name": "help",
+            "properties": [
+              "color",
+              "font_size"
+            ]
+          },
+          {
+            "name": "edge_adornment",
+            "properties": [
+              "align_items",
+              "align_self",
+              "flex_direction",
+              "padding_bottom",
+              "padding_top"
+            ]
+          },
+          {
+            "name": "adornment",
+            "properties": [
+              "align_items",
+              "cursor",
+              "justify_content",
+              "opacity"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "path": "idea_ui::Stack",
+      "name": "Stack",
+      "module_path": "idea_ui::components::stack",
+      "file": "crates/ui/idea-ui/src/components/stack.rs",
+      "tier": "kit",
+      "doc": "A flex container that lays out `children` along `axis` with token-\ndriven `gap`/`padding` and the chosen `align`/`justify`.",
+      "fields": [
+        {
+          "name": "gap",
+          "type": ":: runtime_core :: Reactive < StackGap >",
+          "control": {
+            "kind": "choice",
+            "of": [
+              "none",
+              "xs",
+              "sm",
+              "md",
+              "lg",
+              "xl"
+            ]
+          },
+          "initial": {
+            "kind": "choice",
+            "of": "md"
+          },
+          "default": {
+            "kind": "choice",
+            "of": "md"
+          },
+          "children": false
+        },
+        {
+          "name": "padding",
+          "type": ":: runtime_core :: Reactive < StackPadding >",
+          "control": {
+            "kind": "choice",
+            "of": [
+              "none",
+              "xs",
+              "sm",
+              "md",
+              "lg",
+              "xl"
+            ]
+          },
+          "initial": {
+            "kind": "choice",
+            "of": "none"
+          },
+          "default": {
+            "kind": "choice",
+            "of": "none"
+          },
+          "children": false
+        },
+        {
+          "name": "axis",
+          "type": ":: runtime_core :: Reactive < StackAxis >",
+          "control": {
+            "kind": "choice",
+            "of": [
+              "column",
+              "row"
+            ]
+          },
+          "initial": {
+            "kind": "choice",
+            "of": "column"
+          },
+          "default": {
+            "kind": "choice",
+            "of": "column"
+          },
+          "children": false
+        },
+        {
+          "name": "align",
+          "type": ":: runtime_core :: Reactive < StackAlign >",
+          "control": {
+            "kind": "choice",
+            "of": [
+              "stretch",
+              "start",
+              "center",
+              "end",
+              "baseline"
+            ]
+          },
+          "initial": {
+            "kind": "choice",
+            "of": "stretch"
+          },
+          "default": {
+            "kind": "choice",
+            "of": "stretch"
+          },
+          "children": false
+        },
+        {
+          "name": "justify",
+          "type": ":: runtime_core :: Reactive < StackJustify >",
+          "control": {
+            "kind": "choice",
+            "of": [
+              "start",
+              "center",
+              "end",
+              "between",
+              "around"
+            ]
+          },
+          "initial": {
+            "kind": "choice",
+            "of": "start"
+          },
+          "default": {
+            "kind": "choice",
+            "of": "start"
+          },
+          "children": false
+        },
+        {
+          "name": "wrap",
+          "type": ":: runtime_core :: Reactive < bool >",
+          "control": {
+            "kind": "bool"
+          },
+          "initial": {
+            "kind": "bool",
+            "of": false
+          },
+          "default": {
+            "kind": "bool",
+            "of": false
+          },
+          "children": false
+        },
+        {
+          "name": "children",
+          "type": "Vec<Element>",
+          "control": {
+            "kind": "element",
+            "of": {
+              "lazy": false
+            }
+          },
+          "initial": {
+            "kind": "text",
+            "of": ""
+          },
+          "default": {
+            "kind": "text",
+            "of": ""
+          },
+          "children": true
+        }
+      ],
+      "styles": {
+        "slot_styles": "StackSlotStyles",
+        "module_path": "idea_ui::components::stack",
+        "slots": [
+          {
+            "name": "root",
+            "properties": [
+              "align_items",
+              "flex_direction",
+              "flex_wrap",
+              "gap",
+              "justify_content",
+              "padding_bottom",
+              "padding_left",
+              "padding_right",
+              "padding_top"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "path": "idea_ui::Switch",
+      "name": "Switch",
+      "module_path": "idea_ui::components::switch",
+      "file": "crates/ui/idea-ui/src/components/switch.rs",
+      "tier": "kit",
+      "doc": "Renders a controlled slide-toggle: a tone-colored pill track with a\nthumb that animates between off (left) and on (right), with an\noptional inline label.",
+      "fields": [
+        {
+          "name": "label",
+          "type": "Reactive < Option < String > >",
+          "control": {
+            "kind": "optional",
+            "of": {
+              "inner": {
+                "kind": "text"
+              },
+              "example": null
+            }
+          },
+          "initial": {
+            "kind": "optional",
+            "of": {
+              "kind": "text",
+              "of": "Notifications"
+            }
+          },
+          "default": {
+            "kind": "optional",
+            "of": null
+          },
+          "children": false
+        },
+        {
+          "name": "value",
+          "type": "Signal < bool >",
+          "control": {
+            "kind": "bool"
+          },
+          "initial": {
+            "kind": "bool",
+            "of": false
+          },
+          "default": {
+            "kind": "bool",
+            "of": false
+          },
+          "children": false
+        },
+        {
+          "name": "on_change",
+          "type": "Rc < dyn Fn(bool) >",
+          "control": {
+            "kind": "handler"
+          },
+          "initial": {
+            "kind": "handler"
+          },
+          "default": {
+            "kind": "handler"
+          },
+          "children": false
+        },
+        {
+          "name": "tone",
+          "type": ":: runtime_core :: Reactive < ToneRef >",
+          "control": {
+            "kind": "choice",
+            "of": [
+              "primary",
+              "secondary",
+              "neutral",
+              "success",
+              "danger",
+              "warning",
+              "info"
+            ]
+          },
+          "initial": {
+            "kind": "choice",
+            "of": "primary"
+          },
+          "default": {
+            "kind": "choice",
+            "of": "primary"
+          },
+          "children": false
+        },
+        {
+          "name": "variant",
+          "type": ":: runtime_core :: Reactive < SwitchVariant >",
+          "control": {
+            "kind": "choice",
+            "of": [
+              "filled",
+              "soft",
+              "outlined",
+              "ghost"
+            ]
+          },
+          "initial": {
+            "kind": "choice",
+            "of": "filled"
+          },
+          "default": {
+            "kind": "choice",
+            "of": "filled"
+          },
+          "children": false
+        },
+        {
+          "name": "size",
+          "type": ":: runtime_core :: Reactive < SwitchSize >",
+          "control": {
+            "kind": "choice",
+            "of": [
+              "sm",
+              "md",
+              "lg"
+            ]
+          },
+          "initial": {
+            "kind": "choice",
+            "of": "md"
+          },
+          "default": {
+            "kind": "choice",
+            "of": "md"
+          },
+          "children": false
+        },
+        {
+          "name": "disabled",
+          "type": ":: runtime_core :: Reactive < bool >",
+          "control": {
+            "kind": "bool"
+          },
+          "initial": {
+            "kind": "bool",
+            "of": false
+          },
+          "default": {
+            "kind": "bool",
+            "of": false
+          },
+          "children": false
+        },
+        {
+          "name": "icon",
+          "type": ":: runtime_core :: Reactive < Option < IconData > >",
+          "control": {
+            "kind": "optional",
+            "of": {
+              "inner": {
+                "kind": "choice",
+                "of": []
+              },
+              "example": null
+            }
+          },
+          "initial": {
+            "kind": "optional",
+            "of": null
+          },
+          "default": {
+            "kind": "optional",
+            "of": null
+          },
+          "children": false
+        },
+        {
+          "name": "accessibility_label",
+          "type": "Option < String >",
+          "control": {
+            "kind": "optional",
+            "of": {
+              "inner": {
+                "kind": "text"
+              },
+              "example": null
+            }
+          },
+          "initial": {
+            "kind": "optional",
+            "of": null
+          },
+          "default": {
+            "kind": "optional",
+            "of": null
+          },
+          "children": false
+        }
+      ],
+      "styles": {
+        "slot_styles": "SwitchSlotStyles",
+        "module_path": "idea_ui::components::switch",
+        "slots": [
+          {
+            "name": "track",
+            "properties": [
+              "align_items",
+              "background",
+              "border_bottom_left_radius",
+              "border_bottom_right_radius",
+              "border_bottom_width",
+              "border_left_width",
+              "border_right_width",
+              "border_top_left_radius",
+              "border_top_right_radius",
+              "border_top_width",
+              "flex_direction",
+              "flex_shrink",
+              "height",
+              "opacity",
+              "padding_bottom",
+              "padding_left",
+              "padding_right",
+              "padding_top",
+              "width"
+            ]
+          },
+          {
+            "name": "thumb",
+            "properties": [
+              "align_items",
+              "background",
+              "border_bottom_left_radius",
+              "border_bottom_right_radius",
+              "border_top_left_radius",
+              "border_top_right_radius",
+              "flex_shrink",
+              "height",
+              "justify_content",
+              "shadow",
+              "width"
+            ]
+          },
+          {
+            "name": "thumb_icon",
+            "properties": [
+              "flex_shrink",
+              "height",
+              "width"
+            ]
+          },
+          {
+            "name": "row",
+            "properties": [
+              "align_items",
+              "cursor",
+              "flex_direction",
+              "gap"
+            ]
+          },
+          {
+            "name": "label",
+            "properties": [
+              "color",
+              "font_size",
+              "font_weight"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "path": "idea_ui::Typography",
+      "name": "Typography",
+      "module_path": "idea_ui::components::typography",
+      "file": "crates/ui/idea-ui/src/components/typography.rs",
+      "tier": "kit",
+      "doc": "Themed text. Renders `content` at the given `kind` (H1…H6, Body,\nCaption, …) using the theme's type scale — the standard way to put\ntext on screen with consistent typography.\n\n**Accessibility**: a heading `kind` (`display`, `h1`…`h6`) automatically\ngets `Role::Header`, so screen readers, locators, and platform a11y\ntrees treat it as a real heading — the visual scale and the semantics\nstay in sync by default. Override with the `a11y_role` prop:\n`a11y_role = Some(Role::Text)` opts a heading kind OUT (large text that\nisn't a section title); `a11y_role = Some(other)` forces a specific\nrole. A reactive `kind` that changes heading-ness after build does NOT\nre-derive the role (the role is resolved once at build) — pass an\nexplicit `a11y_role` if you animate between heading and body kinds.",
+      "fields": [
+        {
+          "name": "content",
+          "type": "Reactive < String >",
+          "control": {
+            "kind": "text"
+          },
+          "initial": {
+            "kind": "text",
+            "of": "The quick brown fox jumps over the lazy dog."
+          },
+          "default": {
+            "kind": "text",
+            "of": ""
+          },
+          "children": false
+        },
+        {
+          "name": "kind",
+          "type": ":: runtime_core :: Reactive < TypographyKind >",
+          "control": {
+            "kind": "choice",
+            "of": [
+              "display",
+              "h1",
+              "h2",
+              "h3",
+              "h4",
+              "h5",
+              "h6",
+              "body_xl",
+              "body_lg",
+              "body",
+              "body_sm",
+              "caption",
+              "overline"
+            ]
+          },
+          "initial": {
+            "kind": "choice",
+            "of": "body"
+          },
+          "default": {
+            "kind": "choice",
+            "of": "body"
+          },
+          "children": false
+        },
+        {
+          "name": "tone",
+          "type": ":: runtime_core :: Reactive < Option < ToneRef > >",
+          "control": {
+            "kind": "optional",
+            "of": {
+              "inner": {
+                "kind": "choice",
+                "of": [
+                  "primary",
+                  "secondary",
+                  "neutral",
+                  "success",
+                  "danger",
+                  "warning",
+                  "info"
+                ]
+              },
+              "example": null
+            }
+          },
+          "initial": {
+            "kind": "optional",
+            "of": null
+          },
+          "default": {
+            "kind": "optional",
+            "of": null
+          },
+          "children": false
+        },
+        {
+          "name": "muted",
+          "type": ":: runtime_core :: Reactive < bool >",
+          "control": {
+            "kind": "bool"
+          },
+          "initial": {
+            "kind": "bool",
+            "of": false
+          },
+          "default": {
+            "kind": "bool",
+            "of": false
+          },
+          "children": false
+        },
+        {
+          "name": "weight",
+          "type": ":: runtime_core :: Reactive < Option < FontWeight > >",
+          "control": {
+            "kind": "optional",
+            "of": {
+              "inner": {
+                "kind": "choice",
+                "of": [
+                  "Thin",
+                  "ExtraLight",
+                  "Light",
+                  "Normal",
+                  "Medium",
+                  "SemiBold",
+                  "Bold",
+                  "ExtraBold",
+                  "Black"
+                ]
+              },
+              "example": null
+            }
+          },
+          "initial": {
+            "kind": "optional",
+            "of": null
+          },
+          "default": {
+            "kind": "optional",
+            "of": null
+          },
+          "children": false
+        },
+        {
+          "name": "align",
+          "type": ":: runtime_core :: Reactive < TextAlign >",
+          "control": {
+            "kind": "choice",
+            "of": [
+              "Left",
+              "Right",
+              "Center",
+              "Justify"
+            ]
+          },
+          "initial": {
+            "kind": "choice",
+            "of": "Left"
+          },
+          "default": {
+            "kind": "choice",
+            "of": "Left"
+          },
+          "children": false
+        },
+        {
+          "name": "lines",
+          "type": ":: runtime_core :: Reactive < Option < u32 > >",
+          "control": {
+            "kind": "optional",
+            "of": {
+              "inner": {
+                "kind": "number",
+                "of": {
+                  "min": null,
+                  "max": null,
+                  "step": 1.0,
+                  "integer": true
+                }
+              },
+              "example": null
+            }
+          },
+          "initial": {
+            "kind": "optional",
+            "of": null
+          },
+          "default": {
+            "kind": "optional",
+            "of": null
+          },
+          "children": false
+        }
+      ],
+      "styles": {
+        "slot_styles": "TypographySlotStyles",
+        "module_path": "idea_ui::components::typography",
+        "slots": [
+          {
+            "name": "text",
+            "properties": [
+              "color",
+              "font_size",
+              "font_weight",
+              "letter_spacing",
+              "line_height",
+              "text_align"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "path": "idea_ui_layout::Dialog",
+      "name": "Dialog",
+      "module_path": "idea_ui_layout::overlay::dialog",
+      "file": "crates/ui/idea-ui-layout/src/overlay/dialog.rs",
+      "tier": "kit",
+      "doc": "A form dialog: the title and ✕ pinned at the top, the verbs pinned at\nthe foot, and only the body between them scrolling (rule `dialogs`).\nContent-sized below the modal's cap, so a short form is a short card.\n\nA bottom sheet on a phone, or with `phone = DialogPhone::FullScreen`\nthe whole screen: the header at the top, the body scrolling, the verbs\nat the bottom edge. With `height = DialogHeight::Fill` the card is as\ntall as the window allows and the body fills it unscrolled, for panes\nthat scroll themselves (a settings dialog's categories beside the open\none):\n\n```ignore\nDialog(\n    open = open,\n    title = \"Settings\".to_string(),\n    height = DialogHeight::Fill,\n    max_height = Some(640.0),\n    on_close = close.clone(),\n    body = move || ui! { SplitView(mode = SplitMode::Nav, nav = …, main = …) },\n)\n```\n\nThe rest of the forms: From `Sm` a TOP-anchored card rather than a centred\none: a form that grows as it is filled would re-centre on every change\nand move the field being typed in; anchored at the top it grows\ndownward and nothing above moves.\n\n```ignore\nDialog(\n    open = open,\n    title = \"Edit check-in\".to_string(),\n    phone = DialogPhone::FullScreen,\n    on_close = dismiss.clone(),\n    body = move || ui! { FieldGrid(columns = 2_usize) { … } },\n    footer = move || ui! {\n        DialogFooter {\n            Button(label = \"Cancel\", variant = variant::Ghost, block = dialog_block(), on_click = dismiss.clone())\n            Button(label = \"Save\", block = dialog_block(), on_click = save.clone())\n        }\n    },\n)\n```",
+      "fields": [
+        {
+          "name": "open",
+          "type": ":: runtime_core :: Reactive < bool >",
+          "control": {
+            "kind": "bool"
+          },
+          "initial": {
+            "kind": "bool",
+            "of": false
+          },
+          "default": {
+            "kind": "bool",
+            "of": false
+          },
+          "children": false
+        },
+        {
+          "name": "title",
+          "type": ":: runtime_core :: Reactive < String >",
+          "control": {
+            "kind": "text"
+          },
+          "initial": {
+            "kind": "text",
+            "of": ""
+          },
+          "default": {
+            "kind": "text",
+            "of": ""
+          },
+          "children": false
+        },
+        {
+          "name": "on_back",
+          "type": "Option < Rc < dyn Fn() > >",
+          "control": {
+            "kind": "optional",
+            "of": {
+              "inner": {
+                "kind": "handler"
+              },
+              "example": {
+                "kind": "handler"
+              }
+            }
+          },
+          "initial": {
+            "kind": "optional",
+            "of": null
+          },
+          "default": {
+            "kind": "optional",
+            "of": null
+          },
+          "children": false
+        },
+        {
+          "name": "show_back",
+          "type": "Reactive < bool >",
+          "control": {
+            "kind": "bool"
+          },
+          "initial": {
+            "kind": "bool",
+            "of": false
+          },
+          "default": {
+            "kind": "bool",
+            "of": false
+          },
+          "children": false
+        },
+        {
+          "name": "on_close",
+          "type": "Rc < dyn Fn() >",
+          "control": {
+            "kind": "handler"
+          },
+          "initial": {
+            "kind": "handler"
+          },
+          "default": {
+            "kind": "handler"
+          },
+          "children": false
+        },
+        {
+          "name": "body",
+          "type": "Slot",
+          "control": {
+            "kind": "element",
+            "of": {
+              "lazy": true
+            }
+          },
+          "initial": {
+            "kind": "text",
+            "of": ""
+          },
+          "default": {
+            "kind": "text",
+            "of": ""
+          },
+          "children": false
+        },
+        {
+          "name": "footer",
+          "type": "OptionalSlot",
+          "control": {
+            "kind": "optional",
+            "of": {
+              "inner": {
+                "kind": "element",
+                "of": {
+                  "lazy": true
+                }
+              },
+              "example": {
+                "kind": "text",
+                "of": "Region"
+              }
+            }
+          },
+          "initial": {
+            "kind": "optional",
+            "of": null
+          },
+          "default": {
+            "kind": "optional",
+            "of": null
+          },
+          "children": false
+        },
+        {
+          "name": "width",
+          "type": "f32",
+          "control": {
+            "kind": "number",
+            "of": {
+              "min": null,
+              "max": null,
+              "step": 0.1,
+              "integer": false
+            }
+          },
+          "initial": {
+            "kind": "number",
+            "of": 520.0
+          },
+          "default": {
+            "kind": "number",
+            "of": 520.0
+          },
+          "children": false
+        },
+        {
+          "name": "phone",
+          "type": ":: runtime_core :: Reactive < DialogPhone >",
+          "control": {
+            "kind": "choice",
+            "of": [
+              "Sheet",
+              "FullScreen"
+            ]
+          },
+          "initial": {
+            "kind": "choice",
+            "of": "Sheet"
+          },
+          "default": {
+            "kind": "choice",
+            "of": "Sheet"
+          },
+          "children": false
+        },
+        {
+          "name": "frame",
+          "type": "DialogFrame",
+          "control": {
+            "kind": "choice",
+            "of": [
+              "Framed",
+              "Bare"
+            ]
+          },
+          "initial": {
+            "kind": "choice",
+            "of": "Framed"
+          },
+          "default": {
+            "kind": "choice",
+            "of": "Framed"
+          },
+          "children": false
+        },
+        {
+          "name": "height",
+          "type": "DialogHeight",
+          "control": {
+            "kind": "choice",
+            "of": [
+              "Content",
+              "Fill"
+            ]
+          },
+          "initial": {
+            "kind": "choice",
+            "of": "Content"
+          },
+          "default": {
+            "kind": "choice",
+            "of": "Content"
+          },
+          "children": false
+        },
+        {
+          "name": "max_height",
+          "type": ":: runtime_core :: Reactive < Option < f32 > >",
+          "control": {
+            "kind": "optional",
+            "of": {
+              "inner": {
+                "kind": "number",
+                "of": {
+                  "min": null,
+                  "max": null,
+                  "step": 0.1,
+                  "integer": false
+                }
+              },
+              "example": null
+            }
+          },
+          "initial": {
+            "kind": "optional",
+            "of": null
+          },
+          "default": {
+            "kind": "optional",
+            "of": null
+          },
+          "children": false
+        }
+      ],
+      "styles": null
+    },
+    {
+      "path": "idea_ui_layout::FieldGrid",
+      "name": "FieldGrid",
+      "module_path": "idea_ui_layout::blocks::field_grid",
+      "file": "crates/ui/idea-ui-layout/src/blocks/field_grid.rs",
+      "tier": "kit",
+      "doc": "Fields in `columns` columns on a tablet or desktop and in one on a\nphone, `md` apart both ways. Reading order is source order at every\nwidth, so a form reads the same on both.\n\n```ignore\nFieldGrid(columns = 2_usize) {\n    Field(label = Some(\"First name\".to_string()), …)\n    Field(label = Some(\"Last name\".to_string()), …)\n    FieldGridRow { Textarea(label = Some(\"Notes\".to_string()), …) }\n}\n```",
+      "fields": [
+        {
+          "name": "columns",
+          "type": "usize",
+          "control": {
+            "kind": "number",
+            "of": {
+              "min": null,
+              "max": null,
+              "step": 1.0,
+              "integer": true
+            }
+          },
+          "initial": {
+            "kind": "number",
+            "of": 2.0
+          },
+          "default": {
+            "kind": "number",
+            "of": 2.0
+          },
+          "children": false
+        },
+        {
+          "name": "children",
+          "type": "Vec<Element>",
+          "control": {
+            "kind": "text"
+          },
+          "initial": {
+            "kind": "text",
+            "of": "Child content"
+          },
+          "default": {
+            "kind": "text",
+            "of": "Child content"
+          },
+          "children": true
+        }
+      ],
+      "styles": null
+    },
+    {
+      "path": "idea_ui_layout::Page",
+      "name": "Page",
+      "module_path": "idea_ui_layout::page::page",
+      "file": "crates/ui/idea-ui-layout/src/page/page.rs",
+      "tier": "kit",
+      "doc": "The frame of a screen: `header` and `toolbar` pinned at the top,\n`body` under them in the seat `variant` names. It owns the page\ngutter, the one-scroller invariant, and the top and side safe areas,\nso nothing inside pads to the screen's edge or adds a page scroller\nof its own. Content runs under the bottom safe area and is padded\nclear of it (rule `safe-areas`): a `Content` page does that itself;\nin a `Table` or `Blank` page the body's own scroller ends with a\n[`BottomInset`](crate::BottomInset). It paints the page's surface: a screen a\nnavigator pushes must be opaque, or the transition shows through it.\n\nEvery screen mounts its own, a tab of a tabbed record included: the\nheader is the screen's to compose, not something a shell above it\nholds (rule `header-per-screen`).\n\n```ignore\nui! {\n    Page(header = header, body = ui! {\n        Stack(gap = StackGap::Lg) {\n            Section(title = \"Shift\".to_string()) { … }\n            Section(title = \"Crew\".to_string()) { … }\n        }\n    }) {\n        EditShiftDialog(…)\n    }\n}\n```",
+      "fields": [
+        {
+          "name": "variant",
+          "type": "PageVariant",
+          "control": {
+            "kind": "choice",
+            "of": [
+              "Content",
+              "Table",
+              "Blank"
+            ]
+          },
+          "initial": {
+            "kind": "choice",
+            "of": "Content"
+          },
+          "default": {
+            "kind": "choice",
+            "of": "Content"
+          },
+          "children": false
+        },
+        {
+          "name": "header",
+          "type": "Element",
+          "control": {
+            "kind": "element",
+            "of": {
+              "lazy": false
+            }
+          },
+          "initial": {
+            "kind": "text",
+            "of": ""
+          },
+          "default": {
+            "kind": "text",
+            "of": ""
+          },
+          "children": false
+        },
+        {
+          "name": "toolbar",
+          "type": "Option < Element >",
+          "control": {
+            "kind": "optional",
+            "of": {
+              "inner": {
+                "kind": "element",
+                "of": {
+                  "lazy": false
+                }
+              },
+              "example": {
+                "kind": "text",
+                "of": "Action"
+              }
+            }
+          },
+          "initial": {
+            "kind": "optional",
+            "of": null
+          },
+          "default": {
+            "kind": "optional",
+            "of": null
+          },
+          "children": false
+        },
+        {
+          "name": "body",
+          "type": "Element",
+          "control": {
+            "kind": "element",
+            "of": {
+              "lazy": false
+            }
+          },
+          "initial": {
+            "kind": "text",
+            "of": ""
+          },
+          "default": {
+            "kind": "text",
+            "of": ""
+          },
+          "children": false
+        },
+        {
+          "name": "bleed",
+          "type": "bool",
+          "control": {
+            "kind": "bool"
+          },
+          "initial": {
+            "kind": "bool",
+            "of": false
+          },
+          "default": {
+            "kind": "bool",
+            "of": false
+          },
+          "children": false
+        },
+        {
+          "name": "on_scroll",
+          "type": "Option < Rc < dyn Fn(f32, f32) > >",
+          "control": {
+            "kind": "optional",
+            "of": {
+              "inner": {
+                "kind": "handler"
+              },
+              "example": {
+                "kind": "handler"
+              }
+            }
+          },
+          "initial": {
+            "kind": "optional",
+            "of": null
+          },
+          "default": {
+            "kind": "optional",
+            "of": null
+          },
+          "children": false
+        },
+        {
+          "name": "children",
+          "type": "Vec<Element>",
+          "control": {
+            "kind": "text"
+          },
+          "initial": {
+            "kind": "text",
+            "of": "Child content"
+          },
+          "default": {
+            "kind": "text",
+            "of": "Child content"
+          },
+          "children": true
+        }
+      ],
+      "styles": null
+    },
+    {
+      "path": "idea_ui_layout::PageHeader",
+      "name": "PageHeader",
+      "module_path": "idea_ui_layout::page::header",
+      "file": "crates/ui/idea-ui-layout/src/page/header.rs",
+      "tier": "kit",
+      "doc": "A screen's title row (rules `header-slots`, `header-actions`,\n`record-menu`). The header is slots in a fixed order; a screen fills\nthem and the header arranges them for the width.\n\n```text\nwide   [leading] [nav] Title  ⋮ [status]   [trailing] ◧ [Search] [Export] [Add heading]\nphone  [leading] [nav] Title                                           ◧  (+)  ⋮\n```\n\n- What goes in a slot is the app's. The header decides only where\n  each slot stands, which ones a phone has room for, and that the\n  title gives ground first.\n- The verbs are labelled buttons from 640 up, the primary last, with\n  any [`glyph`](Action::glyph) verb (a panel's toggle, showing it is\n  on with [`selected`](Action::selected)) as its glyph before them.\n  On a phone the primary is its glyph alone and every other verb\n  folds into ONE ⋮ with the record's menu — except the glyph verbs,\n  then the ones marked [`keep_on_phone`](Action::keep_on_phone) (and\n  given an icon), which stay as glyphs before the primary, the row\n  holding at most [`HEADER_MAX_PHONE_GLYPHS`] with the primary's. A\n  label is never shortened.\n- The `status` and `trailing` slots are drawn from 640 up.\n- The verbs (buttons, glyphs, ⋮) keep their size. When the row is too\n  narrow, the title truncates; nothing else gives.\n\nThe menus are [`ActionMenu`]s, so on a phone they open as action\nsheets.\n\n```ignore\nPageHeader(\n    title = rx!(project.get().name),\n    leading = Some(ui! { SidebarToggle(sidebar = sidebar) }),\n    nav = Some(ui! { HeaderWayBack(crumbs = vec![Crumb::linked(\"Projects\", to_projects)], on_back = Some(pop)) }),\n    status = || ui! { Tag(label = \"Active\") },\n    actions = vec![\n        Action::new(\"Add heading\", on_add).icon(PLUS).primary(),\n        Action::new(\"Export\", on_export).icon(DOWNLOAD),\n    ],\n    menu = vec![Action::new(\"Archive\", on_archive).icon(ARCHIVE)],\n)\n```",
+      "fields": [
+        {
+          "name": "title",
+          "type": ":: runtime_core :: Reactive < String >",
+          "control": {
+            "kind": "text"
+          },
+          "initial": {
+            "kind": "text",
+            "of": ""
+          },
+          "default": {
+            "kind": "text",
+            "of": ""
+          },
+          "children": false
+        },
+        {
+          "name": "title_content",
+          "type": "Option < Element >",
+          "control": {
+            "kind": "optional",
+            "of": {
+              "inner": {
+                "kind": "element",
+                "of": {
+                  "lazy": false
+                }
+              },
+              "example": {
+                "kind": "text",
+                "of": "Action"
+              }
+            }
+          },
+          "initial": {
+            "kind": "optional",
+            "of": null
+          },
+          "default": {
+            "kind": "optional",
+            "of": null
+          },
+          "children": false
+        },
+        {
+          "name": "leading",
+          "type": "Option < Element >",
+          "control": {
+            "kind": "optional",
+            "of": {
+              "inner": {
+                "kind": "element",
+                "of": {
+                  "lazy": false
+                }
+              },
+              "example": {
+                "kind": "text",
+                "of": "Action"
+              }
+            }
+          },
+          "initial": {
+            "kind": "optional",
+            "of": null
+          },
+          "default": {
+            "kind": "optional",
+            "of": null
+          },
+          "children": false
+        },
+        {
+          "name": "nav",
+          "type": "Option < Element >",
+          "control": {
+            "kind": "optional",
+            "of": {
+              "inner": {
+                "kind": "element",
+                "of": {
+                  "lazy": false
+                }
+              },
+              "example": {
+                "kind": "text",
+                "of": "Action"
+              }
+            }
+          },
+          "initial": {
+            "kind": "optional",
+            "of": null
+          },
+          "default": {
+            "kind": "optional",
+            "of": null
+          },
+          "children": false
+        },
+        {
+          "name": "status",
+          "type": "OptionalSlot",
+          "control": {
+            "kind": "optional",
+            "of": {
+              "inner": {
+                "kind": "element",
+                "of": {
+                  "lazy": true
+                }
+              },
+              "example": {
+                "kind": "text",
+                "of": "Region"
+              }
+            }
+          },
+          "initial": {
+            "kind": "optional",
+            "of": null
+          },
+          "default": {
+            "kind": "optional",
+            "of": null
+          },
+          "children": false
+        },
+        {
+          "name": "trailing",
+          "type": "OptionalSlot",
+          "control": {
+            "kind": "optional",
+            "of": {
+              "inner": {
+                "kind": "element",
+                "of": {
+                  "lazy": true
+                }
+              },
+              "example": {
+                "kind": "text",
+                "of": "Region"
+              }
+            }
+          },
+          "initial": {
+            "kind": "optional",
+            "of": null
+          },
+          "default": {
+            "kind": "optional",
+            "of": null
+          },
+          "children": false
+        },
+        {
+          "name": "actions",
+          "type": "Vec < Action >",
+          "control": {
+            "kind": "list",
+            "of": {
+              "item": {
+                "kind": "group",
+                "of": [
+                  [
+                    "label",
+                    {
+                      "kind": "text"
+                    }
+                  ],
+                  [
+                    "icon",
+                    {
+                      "kind": "optional",
+                      "of": {
+                        "inner": {
+                          "kind": "choice",
+                          "of": []
+                        },
+                        "example": null
+                      }
+                    }
+                  ],
+                  [
+                    "primary",
+                    {
+                      "kind": "bool"
+                    }
+                  ],
+                  [
+                    "keep_on_phone",
+                    {
+                      "kind": "bool"
+                    }
+                  ],
+                  [
+                    "glyph",
+                    {
+                      "kind": "bool"
+                    }
+                  ],
+                  [
+                    "tone",
+                    {
+                      "kind": "optional",
+                      "of": {
+                        "inner": {
+                          "kind": "choice",
+                          "of": [
+                            "primary",
+                            "secondary",
+                            "neutral",
+                            "success",
+                            "danger",
+                            "warning",
+                            "info"
+                          ]
+                        },
+                        "example": null
+                      }
+                    }
+                  ],
+                  [
+                    "on_press",
+                    {
+                      "kind": "handler"
+                    }
+                  ]
+                ]
+              }
+            }
+          },
+          "initial": {
+            "kind": "list",
+            "of": []
+          },
+          "default": {
+            "kind": "list",
+            "of": []
+          },
+          "children": false
+        },
+        {
+          "name": "menu",
+          "type": "Vec < Action >",
+          "control": {
+            "kind": "list",
+            "of": {
+              "item": {
+                "kind": "group",
+                "of": [
+                  [
+                    "label",
+                    {
+                      "kind": "text"
+                    }
+                  ],
+                  [
+                    "icon",
+                    {
+                      "kind": "optional",
+                      "of": {
+                        "inner": {
+                          "kind": "choice",
+                          "of": []
+                        },
+                        "example": null
+                      }
+                    }
+                  ],
+                  [
+                    "primary",
+                    {
+                      "kind": "bool"
+                    }
+                  ],
+                  [
+                    "keep_on_phone",
+                    {
+                      "kind": "bool"
+                    }
+                  ],
+                  [
+                    "glyph",
+                    {
+                      "kind": "bool"
+                    }
+                  ],
+                  [
+                    "tone",
+                    {
+                      "kind": "optional",
+                      "of": {
+                        "inner": {
+                          "kind": "choice",
+                          "of": [
+                            "primary",
+                            "secondary",
+                            "neutral",
+                            "success",
+                            "danger",
+                            "warning",
+                            "info"
+                          ]
+                        },
+                        "example": null
+                      }
+                    }
+                  ],
+                  [
+                    "on_press",
+                    {
+                      "kind": "handler"
+                    }
+                  ]
+                ]
+              }
+            }
+          },
+          "initial": {
+            "kind": "list",
+            "of": []
+          },
+          "default": {
+            "kind": "list",
+            "of": []
+          },
+          "children": false
+        }
+      ],
+      "styles": null
+    },
+    {
+      "path": "idea_ui_layout::Section",
+      "name": "Section",
+      "module_path": "idea_ui_layout::blocks::section",
+      "file": "crates/ui/idea-ui-layout/src/blocks/section.rs",
+      "tier": "kit",
+      "doc": "A named group of controls: a [`SectionHeading`], then the body, `md`\napart. The children of a page's `lg` stack are these.\n\n```ignore\nSection(title = \"Shift\".to_string()) {\n    FieldGrid(columns = 2_usize) {\n        TimeInput(label = Some(\"Starts\".to_string()), …)\n        TimeInput(label = Some(\"Ends\".to_string()), …)\n    }\n}\n```",
+      "fields": [
+        {
+          "name": "title",
+          "type": "String",
+          "control": {
+            "kind": "text"
+          },
+          "initial": {
+            "kind": "text",
+            "of": ""
+          },
+          "default": {
+            "kind": "text",
+            "of": ""
+          },
+          "children": false
+        },
+        {
+          "name": "subtitle",
+          "type": "Option < String >",
+          "control": {
+            "kind": "optional",
+            "of": {
+              "inner": {
+                "kind": "text"
+              },
+              "example": null
+            }
+          },
+          "initial": {
+            "kind": "optional",
+            "of": null
+          },
+          "default": {
+            "kind": "optional",
+            "of": null
+          },
+          "children": false
+        },
+        {
+          "name": "kind",
+          "type": "TypographyKind",
+          "control": {
+            "kind": "choice",
+            "of": [
+              "display",
+              "h1",
+              "h2",
+              "h3",
+              "h4",
+              "h5",
+              "h6",
+              "body_xl",
+              "body_lg",
+              "body",
+              "body_sm",
+              "caption",
+              "overline"
+            ]
+          },
+          "initial": {
+            "kind": "choice",
+            "of": "h3"
+          },
+          "default": {
+            "kind": "choice",
+            "of": "h3"
+          },
+          "children": false
+        },
+        {
+          "name": "hint",
+          "type": "Option < String >",
+          "control": {
+            "kind": "optional",
+            "of": {
+              "inner": {
+                "kind": "text"
+              },
+              "example": null
+            }
+          },
+          "initial": {
+            "kind": "optional",
+            "of": null
+          },
+          "default": {
+            "kind": "optional",
+            "of": null
+          },
+          "children": false
+        },
+        {
+          "name": "action",
+          "type": "Option < Element >",
+          "control": {
+            "kind": "optional",
+            "of": {
+              "inner": {
+                "kind": "element",
+                "of": {
+                  "lazy": false
+                }
+              },
+              "example": {
+                "kind": "text",
+                "of": "Action"
+              }
+            }
+          },
+          "initial": {
+            "kind": "optional",
+            "of": null
+          },
+          "default": {
+            "kind": "optional",
+            "of": null
+          },
+          "children": false
+        },
+        {
+          "name": "children",
+          "type": "Vec<Element>",
+          "control": {
+            "kind": "text"
+          },
+          "initial": {
+            "kind": "text",
+            "of": "Child content"
+          },
+          "default": {
+            "kind": "text",
+            "of": "Child content"
+          },
+          "children": true
+        }
+      ],
+      "styles": null
+    }
+  ],
+  "tokens": [
+    {
+      "path": "color.background",
+      "name": "color-background",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "color.surface",
+      "name": "color-surface",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "color.surface_alt",
+      "name": "color-surface-alt",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "color.control",
+      "name": "color-control",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "color.text",
+      "name": "color-text",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "color.text_muted",
+      "name": "color-text-muted",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "color.text_inverse",
+      "name": "color-text-inverse",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "color.border",
+      "name": "color-border",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "color.border_hover",
+      "name": "color-border-hover",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "color.border_strong",
+      "name": "color-border-strong",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "color.focus_ring",
+      "name": "color-focus-ring",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "color.overlay",
+      "name": "color-overlay",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "color.table_header",
+      "name": "color-table-header",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "color.table_surface",
+      "name": "color-table-surface",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "color.table_row_highlight",
+      "name": "color-table-row-highlight",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "color.table_row_highlight_hover",
+      "name": "color-table-row-highlight-hover",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "color.table_row_warning",
+      "name": "color-table-row-warning",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "color.table_row_warning_hover",
+      "name": "color-table-row-warning-hover",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "color.table_row_danger",
+      "name": "color-table-row-danger",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "color.table_row_danger_hover",
+      "name": "color-table-row-danger-hover",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "intent.primary.solid_bg",
+      "name": "intent-primary-solid-bg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "intent.primary.solid_text",
+      "name": "intent-primary-solid-text",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "intent.primary.soft_bg",
+      "name": "intent-primary-soft-bg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "intent.primary.soft_text",
+      "name": "intent-primary-soft-text",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "intent.primary.fg",
+      "name": "intent-primary-fg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "intent.primary.border",
+      "name": "intent-primary-border",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "intent.secondary.solid_bg",
+      "name": "intent-secondary-solid-bg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "intent.secondary.solid_text",
+      "name": "intent-secondary-solid-text",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "intent.secondary.soft_bg",
+      "name": "intent-secondary-soft-bg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "intent.secondary.soft_text",
+      "name": "intent-secondary-soft-text",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "intent.secondary.fg",
+      "name": "intent-secondary-fg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "intent.secondary.border",
+      "name": "intent-secondary-border",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "intent.neutral.solid_bg",
+      "name": "intent-neutral-solid-bg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "intent.neutral.solid_text",
+      "name": "intent-neutral-solid-text",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "intent.neutral.soft_bg",
+      "name": "intent-neutral-soft-bg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "intent.neutral.soft_text",
+      "name": "intent-neutral-soft-text",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "intent.neutral.fg",
+      "name": "intent-neutral-fg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "intent.neutral.border",
+      "name": "intent-neutral-border",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "intent.success.solid_bg",
+      "name": "intent-success-solid-bg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "intent.success.solid_text",
+      "name": "intent-success-solid-text",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "intent.success.soft_bg",
+      "name": "intent-success-soft-bg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "intent.success.soft_text",
+      "name": "intent-success-soft-text",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "intent.success.fg",
+      "name": "intent-success-fg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "intent.success.border",
+      "name": "intent-success-border",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "intent.danger.solid_bg",
+      "name": "intent-danger-solid-bg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "intent.danger.solid_text",
+      "name": "intent-danger-solid-text",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "intent.danger.soft_bg",
+      "name": "intent-danger-soft-bg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "intent.danger.soft_text",
+      "name": "intent-danger-soft-text",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "intent.danger.fg",
+      "name": "intent-danger-fg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "intent.danger.border",
+      "name": "intent-danger-border",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "intent.warning.solid_bg",
+      "name": "intent-warning-solid-bg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "intent.warning.solid_text",
+      "name": "intent-warning-solid-text",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "intent.warning.soft_bg",
+      "name": "intent-warning-soft-bg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "intent.warning.soft_text",
+      "name": "intent-warning-soft-text",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "intent.warning.fg",
+      "name": "intent-warning-fg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "intent.warning.border",
+      "name": "intent-warning-border",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "intent.info.solid_bg",
+      "name": "intent-info-solid-bg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "intent.info.solid_text",
+      "name": "intent-info-solid-text",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "intent.info.soft_bg",
+      "name": "intent-info-soft-bg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "intent.info.soft_text",
+      "name": "intent-info-soft-text",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "intent.info.fg",
+      "name": "intent-info-fg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "intent.info.border",
+      "name": "intent-info-border",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.red.solid_bg",
+      "name": "palette-red-solid-bg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.red.solid_text",
+      "name": "palette-red-solid-text",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.red.soft_bg",
+      "name": "palette-red-soft-bg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.red.soft_text",
+      "name": "palette-red-soft-text",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.red.fg",
+      "name": "palette-red-fg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.red.border",
+      "name": "palette-red-border",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.orange.solid_bg",
+      "name": "palette-orange-solid-bg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.orange.solid_text",
+      "name": "palette-orange-solid-text",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.orange.soft_bg",
+      "name": "palette-orange-soft-bg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.orange.soft_text",
+      "name": "palette-orange-soft-text",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.orange.fg",
+      "name": "palette-orange-fg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.orange.border",
+      "name": "palette-orange-border",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.amber.solid_bg",
+      "name": "palette-amber-solid-bg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.amber.solid_text",
+      "name": "palette-amber-solid-text",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.amber.soft_bg",
+      "name": "palette-amber-soft-bg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.amber.soft_text",
+      "name": "palette-amber-soft-text",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.amber.fg",
+      "name": "palette-amber-fg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.amber.border",
+      "name": "palette-amber-border",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.yellow.solid_bg",
+      "name": "palette-yellow-solid-bg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.yellow.solid_text",
+      "name": "palette-yellow-solid-text",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.yellow.soft_bg",
+      "name": "palette-yellow-soft-bg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.yellow.soft_text",
+      "name": "palette-yellow-soft-text",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.yellow.fg",
+      "name": "palette-yellow-fg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.yellow.border",
+      "name": "palette-yellow-border",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.lime.solid_bg",
+      "name": "palette-lime-solid-bg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.lime.solid_text",
+      "name": "palette-lime-solid-text",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.lime.soft_bg",
+      "name": "palette-lime-soft-bg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.lime.soft_text",
+      "name": "palette-lime-soft-text",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.lime.fg",
+      "name": "palette-lime-fg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.lime.border",
+      "name": "palette-lime-border",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.green.solid_bg",
+      "name": "palette-green-solid-bg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.green.solid_text",
+      "name": "palette-green-solid-text",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.green.soft_bg",
+      "name": "palette-green-soft-bg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.green.soft_text",
+      "name": "palette-green-soft-text",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.green.fg",
+      "name": "palette-green-fg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.green.border",
+      "name": "palette-green-border",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.teal.solid_bg",
+      "name": "palette-teal-solid-bg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.teal.solid_text",
+      "name": "palette-teal-solid-text",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.teal.soft_bg",
+      "name": "palette-teal-soft-bg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.teal.soft_text",
+      "name": "palette-teal-soft-text",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.teal.fg",
+      "name": "palette-teal-fg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.teal.border",
+      "name": "palette-teal-border",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.cyan.solid_bg",
+      "name": "palette-cyan-solid-bg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.cyan.solid_text",
+      "name": "palette-cyan-solid-text",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.cyan.soft_bg",
+      "name": "palette-cyan-soft-bg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.cyan.soft_text",
+      "name": "palette-cyan-soft-text",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.cyan.fg",
+      "name": "palette-cyan-fg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.cyan.border",
+      "name": "palette-cyan-border",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.blue.solid_bg",
+      "name": "palette-blue-solid-bg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.blue.solid_text",
+      "name": "palette-blue-solid-text",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.blue.soft_bg",
+      "name": "palette-blue-soft-bg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.blue.soft_text",
+      "name": "palette-blue-soft-text",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.blue.fg",
+      "name": "palette-blue-fg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.blue.border",
+      "name": "palette-blue-border",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.indigo.solid_bg",
+      "name": "palette-indigo-solid-bg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.indigo.solid_text",
+      "name": "palette-indigo-solid-text",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.indigo.soft_bg",
+      "name": "palette-indigo-soft-bg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.indigo.soft_text",
+      "name": "palette-indigo-soft-text",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.indigo.fg",
+      "name": "palette-indigo-fg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.indigo.border",
+      "name": "palette-indigo-border",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.violet.solid_bg",
+      "name": "palette-violet-solid-bg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.violet.solid_text",
+      "name": "palette-violet-solid-text",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.violet.soft_bg",
+      "name": "palette-violet-soft-bg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.violet.soft_text",
+      "name": "palette-violet-soft-text",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.violet.fg",
+      "name": "palette-violet-fg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.violet.border",
+      "name": "palette-violet-border",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.pink.solid_bg",
+      "name": "palette-pink-solid-bg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.pink.solid_text",
+      "name": "palette-pink-solid-text",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.pink.soft_bg",
+      "name": "palette-pink-soft-bg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.pink.soft_text",
+      "name": "palette-pink-soft-text",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.pink.fg",
+      "name": "palette-pink-fg",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "palette.pink.border",
+      "name": "palette-pink-border",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "effect.shadow",
+      "name": "effect-shadow",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "effect.glow_primary",
+      "name": "effect-glow-primary",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "effect.glow_secondary",
+      "name": "effect-glow-secondary",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "effect.glow_neutral",
+      "name": "effect-glow-neutral",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "effect.glow_success",
+      "name": "effect-glow-success",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "effect.glow_danger",
+      "name": "effect-glow-danger",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "effect.glow_warning",
+      "name": "effect-glow-warning",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "effect.glow_info",
+      "name": "effect-glow-info",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "effect.gradient_start",
+      "name": "effect-gradient-start",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "effect.gradient_mid",
+      "name": "effect-gradient-mid",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "effect.gradient_end",
+      "name": "effect-gradient-end",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "effect.gradient_text",
+      "name": "effect-gradient-text",
+      "value_type": "Color",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "spacing.xs",
+      "name": "spacing-xs",
+      "value_type": "Length",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "spacing.sm",
+      "name": "spacing-sm",
+      "value_type": "Length",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "spacing.md",
+      "name": "spacing-md",
+      "value_type": "Length",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "spacing.lg",
+      "name": "spacing-lg",
+      "value_type": "Length",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "spacing.xl",
+      "name": "spacing-xl",
+      "value_type": "Length",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "spacing.xxl",
+      "name": "spacing-xxl",
+      "value_type": "Length",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "radius.sm",
+      "name": "radius-sm",
+      "value_type": "Length",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "radius.md",
+      "name": "radius-md",
+      "value_type": "Length",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "radius.lg",
+      "name": "radius-lg",
+      "value_type": "Length",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "radius.pill",
+      "name": "radius-pill",
+      "value_type": "Length",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "typography.display_size",
+      "name": "typography-display-size",
+      "value_type": "Length",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "typography.h1_size",
+      "name": "typography-h1-size",
+      "value_type": "Length",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "typography.h2_size",
+      "name": "typography-h2-size",
+      "value_type": "Length",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "typography.h3_size",
+      "name": "typography-h3-size",
+      "value_type": "Length",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "typography.body_xl_size",
+      "name": "typography-body-xl-size",
+      "value_type": "Length",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "typography.body_lg_size",
+      "name": "typography-body-lg-size",
+      "value_type": "Length",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "typography.body_size",
+      "name": "typography-body-size",
+      "value_type": "Length",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "typography.body_sm_size",
+      "name": "typography-body-sm-size",
+      "value_type": "Length",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "typography.caption_size",
+      "name": "typography-caption-size",
+      "value_type": "Length",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "typography.overline_size",
+      "name": "typography-overline-size",
+      "value_type": "Length",
+      "vocabulary": "IdeaThemeRef"
+    },
+    {
+      "path": "gutter.phone",
+      "name": "layout-gutter-phone",
+      "value_type": "Length",
+      "vocabulary": "LayoutTheme"
+    },
+    {
+      "path": "gutter.tablet",
+      "name": "layout-gutter-tablet",
+      "value_type": "Length",
+      "vocabulary": "LayoutTheme"
+    },
+    {
+      "path": "gutter.desktop",
+      "name": "layout-gutter-desktop",
+      "value_type": "Length",
+      "vocabulary": "LayoutTheme"
+    }
+  ],
+  "icons": [],
+  "style_properties": {
+    "align_content": "AlignContent",
+    "align_items": "AlignItems",
+    "align_self": "AlignSelf",
+    "aspect_ratio": "Number",
+    "background": "Color",
+    "background_gradient": "Gradient",
+    "background_transition": "Transition",
+    "border_bottom_color": "Color",
+    "border_bottom_color_transition": "Transition",
+    "border_bottom_left_radius": "Length",
+    "border_bottom_left_radius_transition": "Transition",
+    "border_bottom_right_radius": "Length",
+    "border_bottom_right_radius_transition": "Transition",
+    "border_bottom_width": "Number",
+    "border_bottom_width_transition": "Transition",
+    "border_left_color": "Color",
+    "border_left_color_transition": "Transition",
+    "border_left_width": "Number",
+    "border_left_width_transition": "Transition",
+    "border_right_color": "Color",
+    "border_right_color_transition": "Transition",
+    "border_right_width": "Number",
+    "border_right_width_transition": "Transition",
+    "border_style": "BorderStyle",
+    "border_top_color": "Color",
+    "border_top_color_transition": "Transition",
+    "border_top_left_radius": "Length",
+    "border_top_left_radius_transition": "Transition",
+    "border_top_right_radius": "Length",
+    "border_top_right_radius_transition": "Transition",
+    "border_top_width": "Number",
+    "border_top_width_transition": "Transition",
+    "bottom": "Length",
+    "bottom_transition": "Transition",
+    "caret_color": "Color",
+    "caret_color_transition": "Transition",
+    "color": "Color",
+    "color_transition": "Transition",
+    "column_gap": "Length",
+    "cursor": "Cursor",
+    "display": "DisplayKind",
+    "flex_basis": "Length",
+    "flex_direction": "FlexDirection",
+    "flex_grow": "Number",
+    "flex_shrink": "Number",
+    "flex_wrap": "FlexWrap",
+    "font_family": "FontFamily",
+    "font_scale": "FontScale",
+    "font_size": "Length",
+    "font_style": "FontStyle",
+    "font_weight": "FontWeight",
+    "gap": "Length",
+    "grid_column": "GridPlacement",
+    "grid_row": "GridPlacement",
+    "grid_template_columns": "Vec<TrackSize>",
+    "height": "Length",
+    "height_transition": "Transition",
+    "justify_content": "JustifyContent",
+    "left": "Length",
+    "left_transition": "Transition",
+    "letter_spacing": "Number",
+    "line_height": "Number",
+    "margin_bottom": "Length",
+    "margin_bottom_transition": "Transition",
+    "margin_left": "Length",
+    "margin_left_transition": "Transition",
+    "margin_right": "Length",
+    "margin_right_transition": "Transition",
+    "margin_top": "Length",
+    "margin_top_transition": "Transition",
+    "max_height": "Length",
+    "max_height_transition": "Transition",
+    "max_lines": "Number",
+    "max_width": "Length",
+    "max_width_transition": "Transition",
+    "min_height": "Length",
+    "min_height_transition": "Transition",
+    "min_width": "Length",
+    "min_width_transition": "Transition",
+    "object_fit": "ObjectFit",
+    "opacity": "Number",
+    "opacity_transition": "Transition",
+    "overflow": "Overflow",
+    "overscroll_behavior": "OverscrollBehavior",
+    "padding_bottom": "Length",
+    "padding_bottom_transition": "Transition",
+    "padding_left": "Length",
+    "padding_left_transition": "Transition",
+    "padding_right": "Length",
+    "padding_right_transition": "Transition",
+    "padding_top": "Length",
+    "padding_top_transition": "Transition",
+    "pointer_events": "PointerEvents",
+    "position": "Position",
+    "right": "Length",
+    "right_transition": "Transition",
+    "row_gap": "Length",
+    "scrollbar": "ScrollbarVisibility",
+    "shadow": "Shadow",
+    "shadow_transition": "Transition",
+    "strikethrough": "Bool",
+    "text_align": "TextAlign",
+    "text_shadow": "Shadow",
+    "text_transform": "TextTransform",
+    "top": "Length",
+    "top_transition": "Transition",
+    "transform": "Vec<Transform>",
+    "transform_origin": "(Length, Length)",
+    "transform_transition": "Transition",
+    "underline": "Bool",
+    "user_select": "UserSelect",
+    "width": "Length",
+    "width_transition": "Transition",
+    "z_index": "Number"
+  }
+}

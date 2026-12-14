@@ -464,16 +464,96 @@ macro_rules! __remote_app_component {
 macro_rules! __remote_mount_entry {
     ($($t:tt)*) => {};
 }
-/// The table `idealyst build/dev --web` writes for an app without remote
-/// components on (or a bundle build): nothing to install. The real one is
-/// in `remote::table`.
-#[cfg(not(all(feature = "remote", not(idealyst_stream_guest), target_arch = "wasm32")))]
+/// The table `idealyst build/dev --web` writes, and the function
+/// `idealyst::entry!` calls from `main` to install it:
+///
+/// ```ignore
+/// runtime_vocabulary::__remote_table! {
+///     components: ["__idealyst_table_component__1a2b3c4d5e6f7a8b__app::Card"],
+///     keyed: [],
+///     contexts: [],
+///     previews: ["__idealyst_table_preview__1a2b3c4d5e6f7a8b__app::Card"],
+/// }
+/// ```
+///
+/// declares each name as an `extern "Rust"` function (a registration export:
+/// `__remote_table_entry!` for the first three, `__preview_fn_entry!` for
+/// previews; a string, since the name holds the item's path) and defines
+/// `fn __idealyst_remote_table()` installing what they return: the remote
+/// component table (`remote::table::install`) with `remote` on, the
+/// preview table (`previews::install_table`) with `design-live` on. A list
+/// whose feature is off is never written non-empty (nothing exports into
+/// it). A name no linked crate exports is a link error, which is why the
+/// build writes the table from the linked module's own exports.
+#[cfg(all(target_arch = "wasm32", not(idealyst_stream_guest)))]
+#[macro_export]
+#[doc(hidden)]
+macro_rules! __remote_table {
+    (
+        components: [$($c:literal),* $(,)?],
+        keyed: [$($k:literal),* $(,)?],
+        contexts: [$($x:literal),* $(,)?],
+        previews: [$($p:literal),* $(,)?] $(,)?
+    ) => {
+        fn __idealyst_remote_table() {
+            $crate::__table_install_remote!([$($c),*], [$($k),*], [$($x),*]);
+            $crate::__table_install_previews!([$($p),*]);
+        }
+    };
+    // One registration: its export, imported under a local name.
+    (@get $name:literal, $ty:ty) => {{
+        #[allow(improper_ctypes)]
+        unsafe extern "Rust" {
+            #[link_name = $name]
+            fn __registration() -> &'static $ty;
+        }
+        // SAFETY: each name is a registration export defined with exactly
+        // this signature; the build read the names from the module it
+        // linked.
+        unsafe { __registration() }
+    }};
+}
+/// Off wasm32 (or in a bundle build) there is no table: registrations are
+/// link-time slices and `inventory` there.
+#[cfg(not(all(target_arch = "wasm32", not(idealyst_stream_guest))))]
 #[macro_export]
 #[doc(hidden)]
 macro_rules! __remote_table {
     ($($t:tt)*) => {
         fn __idealyst_remote_table() {}
     };
+}
+#[cfg(all(feature = "remote", target_arch = "wasm32", not(idealyst_stream_guest)))]
+#[macro_export]
+#[doc(hidden)]
+macro_rules! __table_install_remote {
+    ([$($c:literal),*], [$($k:literal),*], [$($x:literal),*]) => {
+        $crate::remote::table::install(
+            &[$( $crate::__remote_table!(@get $c, $crate::remote::host::AppComponent) ),*],
+            &[$( $crate::__remote_table!(@get $k, $crate::remote::host::KeyedEntry) ),*],
+            &[$( $crate::__remote_table!(@get $x, $crate::remote::ContextEntry) ),*],
+        );
+    };
+}
+#[cfg(not(all(feature = "remote", target_arch = "wasm32", not(idealyst_stream_guest))))]
+#[macro_export]
+#[doc(hidden)]
+macro_rules! __table_install_remote {
+    ($($t:tt)*) => {};
+}
+#[cfg(all(feature = "design-live", target_arch = "wasm32", not(idealyst_stream_guest)))]
+#[macro_export]
+#[doc(hidden)]
+macro_rules! __table_install_previews {
+    ([$($p:literal),*]) => {
+        $crate::previews::install_table(&[$( $crate::__remote_table!(@get $p, $crate::previews::PreviewFn) ),*]);
+    };
+}
+#[cfg(not(all(feature = "design-live", target_arch = "wasm32", not(idealyst_stream_guest))))]
+#[macro_export]
+#[doc(hidden)]
+macro_rules! __table_install_previews {
+    ($($t:tt)*) => {};
 }
 #[cfg(not(all(feature = "remote", any(idealyst_stream_guest, feature = "remote-loopback"))))]
 #[macro_export]

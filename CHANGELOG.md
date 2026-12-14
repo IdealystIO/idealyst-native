@@ -2040,6 +2040,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   slowest first. New public module `robot_test::trace` (`TRACE_ENV`, `file_name`,
   `read_summaries`, `format_summaries`, `TraceSummary`). See `docs/robot.md`.
 
+- **Live designs on web: preview builders in the generated table** (`runtime-vocabulary`,
+  `runtime-macros-expand`, `build-web` minor; #3193). A wasm bundle drops `inventory`, so with
+  `design-live` on each component's preview builder is also a path-named export
+  (`__idealyst_table_preview__…`, `__preview_fn_entry!`), and `idealyst build/dev --web` lists
+  them in the app's table (`previews: [...]`, table format 3), which `__remote_table!` installs
+  into `runtime_vocabulary::previews` (`install_table`) with or without `remote`. Measured on the
+  settings fixture (release main wasm): generated code 1.80 MB, drawn live 4.92 MB, drawn live
+  with all of `previews` 6.26 MB. Test: `crates/design/live/web` (wasm-bindgen-test, headless
+  Chrome) draws the fixture and opens its dialog on a press.
+
 - **A slim `design-live` feature: build components from values without the catalog**
   (`runtime-core`, `runtime-vocabulary`, `runtime-macros`, `runtime-macros-expand` minor; #3193,
   decision 5 of `docs/proposals/plugins.md`). The builder half of `previews`: props structs'

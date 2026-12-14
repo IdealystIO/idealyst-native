@@ -728,7 +728,7 @@ fn emit_component_fn(
         } else {
             preview_emit::component_symbol(&item_fn.sig.ident, attr.preview_setup.as_ref())
         };
-    let live_registration = preview_emit::live_registration(&item_fn.sig.ident.to_string(), &preview_symbol);
+    let live_registration = preview_emit::live_registration(&item_fn.sig.ident.to_string(), &preview_symbol, item_fn.sig.ident.span());
     #[cfg(not(feature = "catalog"))]
     let _ = &preview_symbol;
 

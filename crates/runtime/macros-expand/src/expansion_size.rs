@@ -37,10 +37,11 @@ fn sheet(input: TokenStream2) -> TokenStream2 {
     crate::stylesheet::emit(decl, 0)
 }
 
-// `catalog`, `debug-stats`, `hot-reload`, `strict-docs` and `ui-overlay` each add
+// `catalog`, `design-live`, `debug-stats`, `hot-reload`, `strict-docs` and `ui-overlay` each add
 // emission of their own, as in `component_golden`.
 #[cfg(not(any(
     feature = "catalog",
+    feature = "design-live",
     feature = "debug-stats",
     feature = "hot-reload",
     feature = "strict-docs",

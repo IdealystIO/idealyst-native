@@ -775,3 +775,49 @@ function table), so a listed app links through a linker shim
 all, and the table's references are what keep the listed ones. Measured on
 the test app: 5.84 MB → 3.26 MB main wasm (brotli 1.21 → 0.83 MB). The
 export names now carry the item's path so the build can match the list.
+
+### Phase 4 as built: design-live
+
+Nicho answered these on 2026-12-14, each as recommended:
+
+- **`Palette::new(ComponentSet, Vocabulary)`.** An app can't build the
+  vocabulary itself (the export map comes from crate sources), so the
+  palette takes the build-time JSON and the set narrows it.
+- **`idealyst design vocabulary --project <dir> [--out <file>]`**, not
+  `--crates`: a preview host is built per project, and its vocabulary is
+  exactly what that app links.
+- **Node ids reach the Robot as `test_id`s**, interned once per distinct
+  id, through a new mount-time `robot::with_test_id(element, id)`: `NodeTag`
+  is dev-only (`ui-overlay`) and the Robot never read it, and a component's
+  built element can't take `.test_id` afterwards.
+- **`toast` is `{"toast": "message"}`** (idea-ui's `push_toast`, neutral
+  tone), added to the model, its check and codegen. `navigate` waits for
+  models with routes.
+- **Handlers reach the builder as `ControlValue::HandlerId(id)`**, resolved
+  through `previews::with_handlers` while a node builds, so handlers inside
+  records (a header's `Action`s) run too. `Action` and `Crumb` gained an
+  `on_press` part. A runtime-vocabulary major.
+
+Differences from §6 worth knowing:
+
+- **`on_select` is not built.** Each node carries its id for an editor to
+  map an element back; selecting by press needs an edit mode that takes
+  presses from the components, which is the visual editor's work.
+- **Children are guarded by their id list, not a keyed list.** A host
+  without splicing (render-wgpu, SSR, the test host) rebuilds a keyed list
+  whole whenever its items re-run, which rebuilt every child on every
+  revision.
+- **A `bind` on a controlled prop also fills its `on_change`**
+  (`PropControl::from_bound` for a one-argument handler, `State::writer`),
+  as generated code does: idea-ui's `Switch` and `Field` report edits there.
+- **On web**, builders are a fourth kind in the generated table
+  (`previews`); `__remote_table!` installs them under `design-live` with or
+  without `remote`.
+- **Limits:** 2000 nodes and depth 64 per revision.
+- **Sizes (decision 5)** were measured on the settings fixture rather than
+  Lumicode's build, which belongs to Lumicode: generated code 1.80 MB,
+  live with `design-live` 4.92 MB, live with `previews` 6.26 MB (main wasm,
+  release; `docs/design-live.md`).
+- The tests are in `crates/design/live/tests` (host-mock and render-wgpu
+  headless) and `crates/design/live/web` (wasm-bindgen-test, headless
+  Chrome, with a committed vocabulary kept in step with the kit).

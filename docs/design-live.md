@@ -84,6 +84,31 @@ impls. The catalog, the docs and the controls JSON stay out. `previews`
 features, so in an app that links `design-live` every component in the
 graph gets its builder.
 
+Measured on the settings fixture (`idealyst build --web --release`), main
+wasm:
+
+| | Raw | Brotli |
+|---|---|---|
+| The screen as generated code | 1.80 MB | 0.44 MB |
+| Drawn live (`design-live`) | 4.92 MB | 0.97 MB |
+| Drawn live with all of `previews` | 6.26 MB | 1.32 MB |
+
+Drawing live costs every linked component's builder (133 here) and the
+model's data and checks; the slim feature keeps the catalog and docs out.
+
+## On web
+
+A wasm bundle drops `inventory` registrations, so on web each component's
+builder is an exported function, and `idealyst build --web` / `dev --web`
+writes a table naming them that `idealyst::entry!` installs from `main`.
+This is the same table remote plugins use. A plain `cargo build` of the web
+app has no table, and every node shows that its component has no preview
+in the build. A host that boots without `entry!` (a test) installs one with
+`runtime_vocabulary::previews::install_table`.
+
+A crate nothing in the app names is not linked, so its components can't
+be drawn, on web or natively. An app links its kit by using it.
+
 ## Where it is used
 
 design-host's SSR previews use the same walker

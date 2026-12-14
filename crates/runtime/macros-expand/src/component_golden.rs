@@ -150,6 +150,7 @@ fn corpus() -> Vec<(&'static str, TokenStream2, TokenStream2)> {
 // Same gate as the only test that reads it.
 #[cfg(not(any(
     feature = "catalog",
+    feature = "design-live",
     feature = "debug-stats",
     feature = "hot-reload",
     feature = "strict-docs",
@@ -165,7 +166,7 @@ fn golden_path(name: &str) -> std::path::PathBuf {
 /// golden, character for character.
 ///
 /// Frozen against the crate's DEFAULT feature set. `catalog`,
-/// `debug-stats`, `hot-reload` (its impl scopes), `strict-docs` and
+/// `design-live`, `debug-stats`, `hot-reload` (its impl scopes), `strict-docs` and
 /// `ui-overlay` each add emission of their own, so the freeze is skipped when one of them is on rather
 /// than carrying a golden per feature power set — those features have
 /// their own targeted tests, and the invariant this one exists for
@@ -173,6 +174,7 @@ fn golden_path(name: &str) -> std::path::PathBuf {
 /// orthogonal to all of them.
 #[cfg(not(any(
     feature = "catalog",
+    feature = "design-live",
     feature = "debug-stats",
     feature = "hot-reload",
     feature = "strict-docs",
