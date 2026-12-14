@@ -238,6 +238,13 @@ mod native_key_policy;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod text_focus_policy;
 
+/// A focusable `view`'s keys: the order of its handlers and the app's,
+/// which unprevented keys are its text, dead keys, the paste chord, and
+/// which releases it swallows. Un-gated so the tests run on the host; the
+/// JNI half lives in `imp/focus_view.rs`.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod focus_view_policy;
+
 /// Where a text field's caret goes after the app writes its value: the
 /// end, as on web and iOS. Un-gated for host tests; the JNI call is in
 /// `imp/primitives/text_input.rs`.

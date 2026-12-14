@@ -28,12 +28,13 @@ object RustViewFactory {
      *  `StyleOps::unstyled_input_font_size`. */
     const val UNSTYLED_INPUT_DP = 18f
 
-    /** A `view`: a `FrameLayout` the layout pass positions by its margins.
+    /** A `view`: a [RustView], the `FrameLayout` the layout pass positions
+     *  by its margins (and that can take focus, keys and text when asked).
      *  Its children draw past its edges unless it states `overflow: hidden`
      *  ([RustViewStyle.unclipped]), as on iOS and web. */
     @JvmStatic
     fun view(context: Context): FrameLayout {
-        val v = FrameLayout(context)
+        val v = RustView(context)
         RustViewStyle.unclipped(v)
         v.layoutParams = defaultLayoutParams()
         return v

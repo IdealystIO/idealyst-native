@@ -76,7 +76,7 @@ mod tests {
     fn regression_2842_a_view_lets_its_children_overhang() {
         let factory = flat(FACTORY_KT);
         assert!(
-            factory.contains("val v = FrameLayout(context) RustViewStyle.unclipped(v)"),
+            factory.contains("val v = RustView(context) RustViewStyle.unclipped(v)"),
             "RustViewFactory.view must build an unclipped container"
         );
         let style = flat(VIEW_STYLE_KT);

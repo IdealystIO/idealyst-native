@@ -71,6 +71,9 @@ runtime-scene = { workspace = true }
 runtime-vocabulary = { workspace = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
+# A focusable view's paste (`imp/focus_view.rs`) reads the clipboard through
+# the clipboard SDK, the read every backend on Android shares.
+clipboard = { workspace = true }
 jni = "0.21"
 log = "0.4"
 android_logger = "0.13"

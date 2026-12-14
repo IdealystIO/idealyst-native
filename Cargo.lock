@@ -1401,6 +1401,7 @@ dependencies = [
  "android_logger",
  "backend-android-core",
  "backend-image-source",
+ "clipboard",
  "inventory",
  "jni 0.21.1",
  "log",

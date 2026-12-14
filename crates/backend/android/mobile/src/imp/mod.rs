@@ -44,6 +44,7 @@ pub(crate) mod content_sensitivity;
 pub(crate) mod text_focus;
 pub(crate) mod text_size;
 pub(crate) mod focus_within;
+pub(crate) mod focus_view;
 
 use crate::phase_timer;
 use runtime_shared::primitives::navigator::NavigatorOps;
@@ -2251,6 +2252,18 @@ pub(crate) fn fire_layout_for_view(view_key: usize, w: f32, h: f32) {
 
 pub(crate) struct AndroidViewOps;
 impl runtime_shared::ViewOps for AndroidViewOps {
+    fn focus(&self, node: &dyn std::any::Any) {
+        if let Some(view) = node.downcast_ref::<GlobalRef>() {
+            focus_view::focus(view);
+        }
+    }
+
+    fn blur(&self, node: &dyn std::any::Any) {
+        if let Some(view) = node.downcast_ref::<GlobalRef>() {
+            focus_view::blur(view);
+        }
+    }
+
     /// Viewport-relative rect in dp — what an anchored portal targeting a
     /// `Ref<ViewHandle>` places against (the trait default's zero rect
     /// left a view-anchored popover pinned to the top-left).

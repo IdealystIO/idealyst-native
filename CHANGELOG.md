@@ -2007,6 +2007,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   that takes focus, so typing, an input method's commit and a paste reach `on_text` (`Typed`,
   `Ime`, `Paste`); Enter stays a key. `on_focus_change` reports the view's own focus.
 
+- **A focusable view on Android** (`backend-android-mobile` minor; #3034). Every `view` is now
+  a `RustView` (a `FrameLayout` that acts as before until a view asks for focus).
+  `view(focusable = true)` is focusable in touch mode, a press on or inside it focuses it, and
+  `ViewHandle::focus` before attach waits for the window. While it holds focus its key downs and
+  releases run its `on_key_down` / `on_key_up`, then the app's `on_key` listeners; a prevented
+  key is swallowed with its release, and an unprevented Escape still closes the modal around it.
+  With `on_text` the view is a `TYPE_NULL` text editor to the input method: focus raises the
+  soft keyboard, unprevented characters arrive as `Typed` (a dead key's accented letter as
+  `Ime`), a commit that ends a composition as `Ime`, the keyboard's return and delete as
+  `Enter` / `Backspace` keys, and Ctrl+V or the input method's Paste as `Paste`.
 - **A focusable view on iOS** (`backend-ios-mobile` minor, `clipboard` patch; #3034).
   `view(focusable = true)` can become first responder, a touch on it (or bubbling up to it)
   focuses it, and `ViewHandle::focus` before attach waits for the window. While it holds focus

@@ -39,6 +39,18 @@ pub(crate) struct AppKeySource {
     listener: GlobalRef,
 }
 
+runtime_tls::thread_local! {
+    /// The installed sink, for a focusable `view` that holds focus: the root
+    /// hears no keys then, so the view delivers to the sink itself
+    /// (`imp/focus_view.rs`).
+    static APP_SINK: std::cell::RefCell<Option<KeyboardSink>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The app-level keyboard sink, when an `on_key` listener is live.
+pub(crate) fn app_sink() -> Option<KeyboardSink> {
+    APP_SINK.with(|s| s.borrow().clone())
+}
+
 /// Install (or, with `None`, remove) the app-level keyboard source on the
 /// root view. Replacing first detaches + frees the previous source.
 ///
@@ -48,6 +60,7 @@ pub(crate) struct AppKeySource {
 /// before calling it, and `detach()` zeroes the Kotlin-side pointer before we
 /// free the box, so no later JVM callback can reach the freed memory.
 pub(crate) fn set_keyboard_sink(backend: &mut AndroidBackend, sink: Option<KeyboardSink>) {
+    APP_SINK.with(|s| *s.borrow_mut() = sink.clone());
     if let Some(prev) = backend.app_key.take() {
         with_env(|env| {
             // `detach()` removes the key + focus listeners and zeroes the

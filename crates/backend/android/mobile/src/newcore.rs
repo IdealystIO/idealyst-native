@@ -1083,6 +1083,31 @@ mod native {
         fn install_focus_handler(&mut self, node: &Self::Node, handler: runtime_shared::FocusWithinHandler) {
             crate::imp::focus_within::install(node, flushing1(handler))
         }
+
+        fn set_focusable(&mut self, node: &Self::Node, focusable: bool) {
+            crate::imp::focus_view::set_focusable(node, focusable)
+        }
+
+        fn install_key_handlers(
+            &mut self,
+            node: &Self::Node,
+            down: Option<primitives::key::KeyDownHandler>,
+            up: Option<runtime_shared::KeyUpHandler>,
+        ) {
+            crate::imp::focus_view::set_key_handlers(node, down.map(flushing_key), up.map(flushing_key))
+        }
+
+        fn install_text_handler(&mut self, node: &Self::Node, handler: runtime_shared::TextHandler) {
+            let handler: runtime_shared::TextHandler = Rc::new(move |ev: &runtime_shared::TextEvent| {
+                handler(ev);
+                schedule_flush();
+            });
+            crate::imp::focus_view::set_text_handler(node, handler)
+        }
+
+        fn install_own_focus_handler(&mut self, node: &Self::Node, handler: runtime_shared::FocusWithinHandler) {
+            crate::imp::focus_view::set_own_focus_handler(node, flushing1(handler))
+        }
     }
 
     impl caps::PressableOps for AndroidBackend {

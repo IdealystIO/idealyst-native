@@ -1641,3 +1641,113 @@ pub unsafe extern "system" fn Java_io_idealyst_runtime_RustFocusWithinListener_n
     let handler = slot.handler.clone();
     run_void_callback("focus-within", std::panic::AssertUnwindSafe(|| handler(focused != 0)));
 }
+
+// ---------------------------------------------------------------------------
+// A focusable `view` (`RustView`, `imp/focus_view.rs`).
+//
+// JVM descriptors are `RustView.kt`'s `external fun`s; JNI binds by NAME
+// only, so keep the parameter lists in step.
+// ---------------------------------------------------------------------------
+
+/// `RustView.nativeFocusKey`: a key down or up while the view holds focus.
+/// Returns whether to swallow it.
+///
+/// # Safety
+/// `ptr` must be a `*const FocusSlot` leaked by `focus_view::slot_of`
+/// (never freed).
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "system" fn Java_io_idealyst_runtime_RustView_nativeFocusKey(
+    mut env: JNIEnv,
+    _this: JObject,
+    ptr: jlong,
+    up: jboolean,
+    repeat: jboolean,
+    key_code: jint,
+    scan_code: jint,
+    meta_state: jint,
+    unicode_char: jint,
+    soft: jboolean,
+) -> jboolean {
+    if ptr == 0 {
+        return 0;
+    }
+    let slot = &*(ptr as *const crate::imp::focus_view::FocusSlot);
+    let event = crate::app_key_policy::app_key_event(up != 0, repeat != 0, key_code, scan_code, meta_state, unicode_char);
+    let swallowed = run_returning_callback(
+        "focus-view-key",
+        std::panic::AssertUnwindSafe(|| {
+            crate::imp::focus_view::key(&mut env, slot, event, key_code, unicode_char, soft != 0)
+        }),
+    );
+    swallowed as jboolean
+}
+
+/// `RustView.nativeFocusText`: text from the input method (`source` is
+/// `RustView.SOURCE_*`), or characters with no key behind them.
+///
+/// # Safety
+/// As [`Java_io_idealyst_runtime_RustView_nativeFocusKey`].
+#[no_mangle]
+pub unsafe extern "system" fn Java_io_idealyst_runtime_RustView_nativeFocusText<'l>(
+    mut env: JNIEnv<'l>,
+    _this: JObject<'l>,
+    ptr: jlong,
+    text: jni::objects::JString<'l>,
+    source: jint,
+) {
+    if ptr == 0 {
+        return;
+    }
+    let slot = &*(ptr as *const crate::imp::focus_view::FocusSlot);
+    let s: String = match env.get_string(&text) {
+        Ok(js) => js.into(),
+        Err(_) => {
+            let _ = env.exception_clear();
+            return;
+        }
+    };
+    let source = crate::focus_view_policy::text_source(source);
+    run_void_callback(
+        "focus-view-text",
+        std::panic::AssertUnwindSafe(|| crate::imp::focus_view::text(slot, s, source)),
+    );
+}
+
+/// `RustView.nativeFocusPaste`: the input method's Paste.
+///
+/// # Safety
+/// As [`Java_io_idealyst_runtime_RustView_nativeFocusKey`].
+#[no_mangle]
+pub unsafe extern "system" fn Java_io_idealyst_runtime_RustView_nativeFocusPaste(
+    _env: JNIEnv,
+    _this: JObject,
+    ptr: jlong,
+) {
+    if ptr == 0 {
+        return;
+    }
+    let slot = &*(ptr as *const crate::imp::focus_view::FocusSlot);
+    run_void_callback("focus-view-paste", std::panic::AssertUnwindSafe(|| crate::imp::focus_view::paste(slot)));
+}
+
+/// `RustView.nativeFocusChanged`: the view's own focus.
+///
+/// # Safety
+/// As [`Java_io_idealyst_runtime_RustView_nativeFocusKey`].
+#[no_mangle]
+pub unsafe extern "system" fn Java_io_idealyst_runtime_RustView_nativeFocusChanged(
+    _env: JNIEnv,
+    _this: JObject,
+    ptr: jlong,
+    focused: jboolean,
+) {
+    if ptr == 0 {
+        return;
+    }
+    let slot = &*(ptr as *const crate::imp::focus_view::FocusSlot);
+    run_void_callback(
+        "focus-view-focus",
+        std::panic::AssertUnwindSafe(|| crate::imp::focus_view::focus_changed(slot, focused != 0)),
+    );
+}
