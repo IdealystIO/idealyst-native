@@ -57,7 +57,12 @@
 
 use std::path::PathBuf;
 
+/// Compile-checked usage recipes (docs / MCP catalog). Present only under
+/// this crate's `catalog` feature, which also turns on the async driver
+/// they spawn on: `runtime-core`'s `catalog` on its own (a docs build, or
+/// any dev build) compiles `recipe!` bodies but brings no driver.
 #[doc(hidden)]
+#[cfg(feature = "catalog")]
 mod recipes;
 
 // ---------------------------------------------------------------------------

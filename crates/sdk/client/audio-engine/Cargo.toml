@@ -89,7 +89,7 @@ runtime-shared = { workspace = true }
 objc2 = "0.5"
 objc2-foundation = { version = "0.2", features = ["NSString"] }
 
-# Recipes compile only under `catalog`; `async-driver` for `spawn_async`
+# Recipes compile only under `catalog`; `async-driver` for `spawn_detached`
 # (`AudioEngine::start` is async). `synth/catalog` is forwarded because
 # `runtime-core/catalog` switches `recipe!` on for EVERY crate in the build,
 # synth's included, and synth's recipes need its catalog-only deps.

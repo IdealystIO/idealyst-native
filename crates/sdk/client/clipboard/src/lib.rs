@@ -51,7 +51,11 @@
 #![deny(missing_docs)]
 
 
-// Compile-checked usage recipes (catalog feature only).
+/// Compile-checked usage recipes (docs / MCP catalog). Present only under
+/// this crate's `catalog` feature, which also turns on the async driver
+/// they spawn on: `runtime-core`'s `catalog` on its own (a docs build, or
+/// any dev build) compiles `recipe!` bodies but brings no driver.
+#[cfg(feature = "catalog")]
 pub mod recipes;
 
 // The macOS pasteboard's flavour order, apart from the Obj-C so it is

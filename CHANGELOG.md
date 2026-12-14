@@ -2040,6 +2040,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   slowest first. New public module `robot_test::trace` (`TRACE_ENV`, `file_name`,
   `read_summaries`, `format_summaries`, `TraceSummary`). See `docs/robot.md`.
 
+- **SDK recipes compile only with their crate's `catalog` feature** (`clipboard`, `audio`,
+  `audio-engine`, `location`, `permissions`, `notifications`, `synth`, `share` patch; #3346).
+  `recipe!` bodies compile whenever `runtime-core`'s `catalog` is on anywhere in the graph, but
+  the recipes that spawn async work need `runtime-core/async-driver`, which only the SDK's own
+  `catalog` turns on: `cargo check -p docs-app` failed on `runtime_core::driver` in clipboard's
+  recipe. Each `mod recipes` is now under its crate's `catalog`, as accessibility-service's and
+  device-admin's already were; `mcp-catalog`'s `tests/sdk_recipes_gate.rs` holds every SDK to it.
+
 - **Design models set a `Flow`'s steps and a `RadioGroup`'s, `Select`'s and `SegmentedControl`'s
   options** (`idea-ui`, `idea-ui-layout` minor; #3345). `FlowStep`, `RadioOption`, `SelectOption`
   and `SegmentOption` gain a preview control (`#[prop_control]`), so `Flow.steps` and each

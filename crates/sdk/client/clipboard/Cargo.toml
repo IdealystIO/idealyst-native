@@ -84,7 +84,7 @@ gtk4 = { version = "0.9", features = ["v4_14"] }
 [features]
 # Compile + register the `recipe!` usage examples (off in production builds).
 # Pulls `async-driver` too: the recipe spawns the async clipboard work via
-# `runtime_core::driver::spawn_async`, which lives behind that feature.
+# `runtime_core::driver::spawn_detached`, which lives behind that feature.
 catalog = ["runtime-core/catalog", "runtime-core/async-driver"]
 
 [dev-dependencies]
