@@ -5949,6 +5949,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **`idealyst dev` finds a Playwright Chromium on arm64 Linux and under `PLAYWRIGHT_BROWSERS_PATH`**
+  (`idealyst-cli` patch; #3150). The headless web client's last-resort probe looked only in
+  `~/.cache/ms-playwright` and only for the x86-64 `chrome-linux/` layout, so an arm64
+  devcontainer (any on an Apple Silicon Mac) with Playwright's Chromium installed, or one
+  installed under `PLAYWRIGHT_BROWSERS_PATH`, logged "no headless browser found". It now searches
+  `$PLAYWRIGHT_BROWSERS_PATH` first, then `~/.cache/ms-playwright`, and matches the per-arch
+  directories (`chrome-linux-arm64/chrome`,
+  `chrome-headless-shell-linux-arm64/chrome-headless-shell`) as well as the x86-64 ones.
+
 - **`configure devcontainer --minio` writes a store that can be pulled** (`configure` patch,
   shipped in the `idealyst` CLI; #3149). It named `minio/minio`, which left Docker Hub in
   2026-09, so a devcontainer built on a machine without the image cached failed to start. The

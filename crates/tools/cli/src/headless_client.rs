@@ -12,7 +12,9 @@
 //! Browser discovery mirrors the arena harness (`ARENA_CHROME` there):
 //! `IDEALYST_BROWSER` env wins outright — and fails loudly when the path is
 //! wrong rather than silently running a different browser — else fixed
-//! install locations, else a Playwright-managed Chromium.
+//! install locations, else a Playwright-managed Chromium (under
+//! `$PLAYWRIGHT_BROWSERS_PATH`, then `~/.cache/ms-playwright`; x86-64 and
+//! arm64 layouts).
 //!
 //! The host-dependent launch arguments (Linux's `--no-sandbox` /
 //! `--disable-dev-shm-usage`, the user's `IDEALYST_CHROME_ARGS`) live here
@@ -301,32 +303,113 @@ fn resolve_browser(env: Option<String>, candidates: &[&str]) -> Option<String> {
     playwright_chromium()
 }
 
-/// Last resort: a Playwright-managed Chromium under `~/.cache/ms-playwright/`.
-/// Newest revision wins (numeric suffix ⇒ lexicographic order matches recency
-/// for same-width revisions).
+/// Last resort: a Playwright-managed Chromium. Playwright installs into
+/// `$PLAYWRIGHT_BROWSERS_PATH` when it is set (`0` means "inside
+/// node_modules", which we cannot find), else `~/.cache/ms-playwright`.
 fn playwright_chromium() -> Option<String> {
-    let home = std::env::var("HOME").ok()?;
-    let root = Path::new(&home).join(".cache/ms-playwright");
-    let mut hits: Vec<(String, std::path::PathBuf)> = Vec::new();
-    for entry in std::fs::read_dir(&root).ok()?.flatten() {
-        let dir_name = entry.file_name().to_string_lossy().to_string();
-        let bin = if dir_name.starts_with("chromium_headless_shell-") {
-            entry.path().join("chrome-linux/headless_shell")
-        } else if dir_name.starts_with("chromium-") {
-            entry.path().join("chrome-linux/chrome")
-        } else {
-            continue;
-        };
-        if bin.exists() {
-            hits.push((dir_name, bin));
+    let mut roots = Vec::new();
+    if let Ok(p) = std::env::var("PLAYWRIGHT_BROWSERS_PATH") {
+        if !p.is_empty() && p != "0" {
+            roots.push(std::path::PathBuf::from(p));
         }
     }
-    hits.sort_by(|a, b| b.0.cmp(&a.0));
-    hits.into_iter().next().map(|(_, p)| p.to_string_lossy().to_string())
+    if let Ok(home) = std::env::var("HOME") {
+        roots.push(Path::new(&home).join(".cache/ms-playwright"));
+    }
+    playwright_chromium_in(&roots)
+}
+
+/// The newest Playwright Chromium under the first of `roots` that has one.
+/// Newest revision wins (numeric suffix, so lexicographic order matches
+/// recency for same-width revisions), and the headless shell sorts first.
+///
+/// The platform directory inside a revision is named per architecture:
+/// `chrome-linux` on x86-64, `chrome-linux-arm64` on arm64 (every
+/// devcontainer on an Apple Silicon Mac), and the newer headless shell
+/// ships as `chrome-headless-shell-linux64` / `-linux-arm64` with a
+/// `chrome-headless-shell` binary. So the probe matches the prefix.
+fn playwright_chromium_in(roots: &[std::path::PathBuf]) -> Option<String> {
+    roots.iter().find_map(|root| {
+        let mut hits: Vec<(String, std::path::PathBuf)> = Vec::new();
+        for entry in std::fs::read_dir(root).ok()?.flatten() {
+            let dir_name = entry.file_name().to_string_lossy().to_string();
+            // (platform-directory prefix, binary) pairs to try in this revision.
+            let layouts: &[(&str, &str)] = if dir_name.starts_with("chromium_headless_shell-") {
+                &[("chrome-headless-shell-linux", "chrome-headless-shell"), ("chrome-linux", "headless_shell")]
+            } else if dir_name.starts_with("chromium-") {
+                &[("chrome-linux", "chrome")]
+            } else {
+                continue;
+            };
+            let Ok(platforms) = std::fs::read_dir(entry.path()) else { continue };
+            let mut platforms: Vec<std::path::PathBuf> = platforms.flatten().map(|e| e.path()).collect();
+            platforms.sort();
+            let bin = layouts.iter().find_map(|(prefix, bin)| {
+                platforms
+                    .iter()
+                    .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(prefix)))
+                    .map(|p| p.join(bin))
+                    .find(|b| b.is_file())
+            });
+            if let Some(bin) = bin {
+                hits.push((dir_name, bin));
+            }
+        }
+        hits.sort_by(|a, b| b.0.cmp(&a.0));
+        hits.into_iter().next().map(|(_, p)| p.to_string_lossy().to_string())
+    })
 }
 
 #[cfg(test)]
 mod tests {
+    fn touch(path: &std::path::Path) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"").unwrap();
+    }
+
+    /// Regression (#3150): on linux-arm64 Playwright installs
+    /// `chrome-linux-arm64/chrome` and
+    /// `chrome-headless-shell-linux-arm64/chrome-headless-shell`, and the probe
+    /// knew only the x86-64 `chrome-linux/` layout, so `idealyst dev` found no
+    /// browser in an arm64 devcontainer with Playwright's Chromium installed.
+    #[test]
+    fn regression_playwright_probe_finds_arm64_chromium() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().to_path_buf();
+        let chrome = root.join("chromium-1200/chrome-linux-arm64/chrome");
+        touch(&chrome);
+        assert_eq!(playwright_chromium_in(&[root.clone()]).as_deref(), chrome.to_str());
+        let shell = root.join("chromium_headless_shell-1200/chrome-headless-shell-linux-arm64/chrome-headless-shell");
+        touch(&shell);
+        assert_eq!(playwright_chromium_in(&[root]).as_deref(), shell.to_str(), "the headless shell sorts first");
+    }
+
+    #[test]
+    fn playwright_probe_keeps_the_x86_64_layouts_and_takes_the_newest() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().to_path_buf();
+        touch(&root.join("chromium-1100/chrome-linux/chrome"));
+        let newer = root.join("chromium-1200/chrome-linux/chrome");
+        touch(&newer);
+        assert_eq!(playwright_chromium_in(&[root.clone()]).as_deref(), newer.to_str());
+        let shell = root.join("chromium_headless_shell-1200/chrome-linux/headless_shell");
+        touch(&shell);
+        assert_eq!(playwright_chromium_in(&[root]).as_deref(), shell.to_str());
+    }
+
+    /// Regression (#3150): browsers installed under `PLAYWRIGHT_BROWSERS_PATH`
+    /// (`/opt/ms-playwright` in many images) were never looked at. The first
+    /// root with a Chromium wins, and an empty or missing root is passed over.
+    #[test]
+    fn regression_playwright_probe_searches_each_root_in_order() {
+        let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let in_b = b.path().join("chromium-1200/chrome-linux/chrome");
+        touch(&in_b);
+        let missing = a.path().join("nope");
+        let roots = [missing, a.path().to_path_buf(), b.path().to_path_buf()];
+        assert_eq!(playwright_chromium_in(&roots).as_deref(), in_b.to_str());
+    }
+
     #[test]
     fn regression_linux_launch_passes_no_sandbox() {
         // A Linux host that restricts unprivileged user namespaces aborts
