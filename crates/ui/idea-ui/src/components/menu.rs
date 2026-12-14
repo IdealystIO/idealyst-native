@@ -53,8 +53,10 @@
 //! its menu) acts. While a text field holds the keyboard (a search header)
 //! Home, End and Space stay the field's; the arrows and Enter still drive
 //! the rows. `Select`'s menu works the same way. A `SubMenu`'s own row is
-//! not reached by the keys; hover or press it to open its flyout, whose rows
-//! then are. The mechanism is `components/menu_keys.rs`.
+//! one of the rows: ArrowRight, Enter or Space opens its flyout with the
+//! flyout's first row highlighted, and ArrowLeft or Escape closes the flyout
+//! and puts the highlight back on the row. The mechanism is
+//! `components/menu_keys.rs`.
 //!
 //! A `SubMenu` flyout mounts conditionally, so its contents are passed
 //! as reconstructable [`MenuEntry`] data (mirroring `Select`'s menu),
@@ -1061,7 +1063,7 @@ impl Default for SubMenuProps {
 /// the end — the same shape as a [`MenuItem`]. A checkable row keeps the
 /// flyout open — multi-select toggles stack without re-hovering (the
 /// checkbox itself re-marks reactively).
-fn flyout_row(entry: MenuEntry, close: Rc<dyn Fn()>, styles: &MenuSlotStyles) -> Element {
+fn flyout_row(entry: MenuEntry, close: Rc<dyn Fn()>, styles: &MenuSlotStyles, lit: Signal<bool>) -> Element {
     let on_select = entry.on_select;
     let keep_open = entry.checked.is_some();
     let test_id = entry.test_id;
@@ -1090,7 +1092,6 @@ fn flyout_row(entry: MenuEntry, close: Rc<dyn Fn()>, styles: &MenuSlotStyles) ->
     });
     // Press-drag-release reaches flyout rows too (see `press_drag`).
     let handle: Ref<PressableHandle> = Ref::new();
-    let lit = signal(false);
     follow_press(move || handle.with(|h| h.rect()), lit, pick.clone());
     crate::components::menu_keys::key_row(move || handle.with(|h| h.rect()), lit, pick.clone());
     let row = runtime_core::pressable(kids, move || (pick)());
@@ -1115,17 +1116,20 @@ fn flyout_rows(
     items: &Reactive<Vec<MenuEntry>>,
     close: Rc<dyn Fn()>,
     styles: &MenuSlotStyles,
+    keys: &Rc<KeyOpen>,
 ) -> Vec<Element> {
     if items.is_static() {
         return items
             .get_untracked()
             .into_iter()
-            .map(|e| flyout_row(e, close.clone(), styles))
+            .enumerate()
+            .map(|(i, e)| flyout_row(e, close.clone(), styles, keys.row_lit(i)))
             .collect();
     }
     let styles = styles.clone();
     let identity = items.clone();
     let build = items.clone();
+    let keys = keys.clone();
     // idealyst-lint-disable-next-line prefer-ui-control-flow -- keyed rebuild of one shape (see `components/mod.rs`)
     vec![runtime_core::switch(
         // The row list's identity: its labels, in order. Cheap to compare,
@@ -1143,7 +1147,8 @@ fn flyout_rows(
                 build
                     .get_untracked()
                     .into_iter()
-                    .map(|e| flyout_row(e, close.clone(), &styles))
+                    .enumerate()
+                    .map(|(i, e)| flyout_row(e, close.clone(), &styles, keys.row_lit(i)))
                     .collect(),
             )
         },
@@ -1164,11 +1169,29 @@ fn flyout_panel(
     max_width: Option<f32>,
     close: Rc<dyn Fn()>,
     styles: &MenuSlotStyles,
+    keys: &Rc<KeyOpen>,
+    back: Rc<dyn Fn()>,
 ) -> Element {
     let cx = SubMenuSlotCx { dismiss: close.clone() };
     let header = header.map(|s| s.build(cx.clone()));
     let footer = footer.map(|s| s.build(cx));
-    slotted_panel(flyout_rows(items, close, styles), header, footer, max_width)
+    crate::components::menu_panel::flyout_menu_panel(flyout_rows(items, close, styles, keys), header, footer, max_width, back)
+}
+
+/// A flyout opened from the keyboard lights its first row, so the keys carry
+/// on inside it (`menu_keys`): a key open marks `pending`, and the flyout's
+/// first row is built lit. Only a closed flyout can be opened by a key: an
+/// open one is the topmost panel, so its menu hears no keys.
+#[derive(Default)]
+struct KeyOpen {
+    pending: Cell<bool>,
+}
+
+impl KeyOpen {
+    /// The `lit` signal for flyout row `i`.
+    fn row_lit(&self, i: usize) -> Signal<bool> {
+        signal(i == 0 && self.pending.replace(false))
+    }
 }
 
 /// A [`SubMenu`]'s entries when its `Menu` is a phone sheet: a second sheet
@@ -1187,6 +1210,7 @@ fn submenu_sheet(
     footer: Option<&SubMenuSlot>,
     close: Rc<dyn Fn()>,
     styles: &MenuSlotStyles,
+    keys: &Rc<KeyOpen>,
 ) -> Element {
     let cx = SubMenuSlotCx { dismiss: close.clone() };
     let head: super::picker_sheet::SheetHead = {
@@ -1210,8 +1234,9 @@ fn submenu_sheet(
     let items = items.clone();
     let styles = styles.clone();
     let rows_close = close.clone();
+    let keys = keys.clone();
     super::picker_sheet::picker_sheet_framed(Some(close), Some(head), foot, move || {
-        vec![runtime_core::view(flyout_rows(&items, rows_close.clone(), &styles))
+        vec![runtime_core::view(flyout_rows(&items, rows_close.clone(), &styles, &keys))
             .with_style(MenuSheetRowsSheet::sheet())
             .into_element()]
     })
@@ -1286,6 +1311,11 @@ pub fn SubMenu(props: SubMenuProps) -> Element {
     let dragged_over = signal(false);
     let flyout_over = signal(false);
 
+    // The keyboard: the row's highlight among its menu's rows, and the
+    // flyout's first row lit when a key opened it (`menu_keys`).
+    let key_lit = signal(false);
+    let keys = Rc::new(KeyOpen::default());
+
     // Pending hover-out close. Stored (not detached) so a re-hover of the
     // trigger OR the flyout cancels it — the "hover intent" bridge. Owned by
     // this component scope; drops (cancelling any pending close) on unmount.
@@ -1297,10 +1327,12 @@ pub fn SubMenu(props: SubMenuProps) -> Element {
     let close: Rc<dyn Fn()> = {
         let ct = close_task.clone();
         let latch = latch.clone();
+        let keys = keys.clone();
         Rc::new(move || {
             if let Some(mut t) = ct.borrow_mut().take() {
                 t.cancel();
             }
+            keys.pending.set(false);
             latch.reset();
             release_flyout_level(level_id);
             // The flyout's rect is gone with it.
@@ -1406,6 +1438,17 @@ pub fn SubMenu(props: SubMenuProps) -> Element {
         // press belongs to the control that took it — see `press_drag`).
         // Releasing on the row opens it too, as a press on it does.
         let row_handle: Ref<PressableHandle> = Ref::new();
+        // ArrowRight, Enter or Space on the highlighted row opens it as a
+        // press does, and lights the flyout's first row.
+        {
+            let open_as = open_as.clone();
+            let keys = keys.clone();
+            let key_open: Rc<dyn Fn()> = Rc::new(move || {
+                keys.pending.set(true);
+                open_as(menu_sheet_open());
+            });
+            crate::components::menu_keys::key_submenu_row(move || row_handle.with(|h| h.rect()), key_lit, key_open);
+        }
         // A release ON the row ends the drag with the pointer still there:
         // it must not read as the pointer leaving, or the flyout it just
         // opened would collapse after the hover grace.
@@ -1442,7 +1485,7 @@ pub fn SubMenu(props: SubMenuProps) -> Element {
         let row = with_test_id!(row, props.test_id)
             .with_style(
                 MenuStyles::item()
-                    .set(Reactive::Dynamic(Rc::new(move || MenuActive::from(open.get()))))
+                    .set(Reactive::Dynamic(Rc::new(move || MenuActive::from(open.get() || key_lit.get()))))
                     .overridden(styles.item.as_ref()),
             )
             .bind(row_handle)
@@ -1472,12 +1515,30 @@ pub fn SubMenu(props: SubMenuProps) -> Element {
         let open_now = open_now.clone();
         let schedule_close = schedule_close.clone();
         let label = props.label.clone();
+        let keys = keys.clone();
+        // ArrowLeft or Escape in the flyout: close it, and the highlight is
+        // back on this row whichever way the flyout was opened.
+        let back: Rc<dyn Fn()> = {
+            let close = close.clone();
+            Rc::new(move || {
+                (close)();
+                key_lit.set(true);
+            })
+        };
         move || {
             if as_sheet.get() {
-                return submenu_sheet(label.clone(), &items, header.as_ref(), footer.as_ref(), close.clone(), &styles);
+                return submenu_sheet(label.clone(), &items, header.as_ref(), footer.as_ref(), close.clone(), &styles, &keys);
             }
-            let panel =
-                flyout_panel(&items, header.as_ref(), footer.as_ref(), max_width, close.clone(), &styles);
+            let panel = flyout_panel(
+                &items,
+                header.as_ref(),
+                footer.as_ref(),
+                max_width,
+                close.clone(),
+                &styles,
+                &keys,
+                back.clone(),
+            );
             let on_enter = open_now.clone();
             let on_leave = schedule_close.clone();
             let latch = latch.clone();
@@ -1508,7 +1569,8 @@ pub fn SubMenu(props: SubMenuProps) -> Element {
                 .on_hover(move |entering| crossing(entering))
                 .bind(area)
                 .into_element();
-            let dismiss = close.clone();
+            // Escape: like ArrowLeft, back to the row.
+            let dismiss = back.clone();
             runtime_core::anchored_overlay(AnchorTarget::from(trigger_ref), vec![panel_view])
                 .side(side)
                 .align(ElementAlign::Start)
@@ -1710,6 +1772,8 @@ mod tests {
                 None,
                 noop,
                 &MenuSlotStyles::default(),
+                &Rc::default(),
+                Rc::new(|| {}),
             );
 
             let P::View { preserves_focus, mut children, .. } = classify(panel) else {
@@ -1746,7 +1810,8 @@ mod tests {
 
             let noop: Rc<dyn Fn()> = Rc::new(|| {});
             let items = Reactive::Static(vec![MenuEntry::new("Inbox", noop.clone())]);
-            let panel = flyout_panel(&items, None, None, None, noop, &MenuSlotStyles::default());
+            let panel =
+                flyout_panel(&items, None, None, None, noop, &MenuSlotStyles::default(), &Rc::default(), Rc::new(|| {}));
 
             let P::View { preserves_focus, children, .. } = classify(panel) else {
                 panic!("the flyout panel is a View (the SelectMenu surface)");
@@ -1783,6 +1848,8 @@ mod tests {
                 None,
                 close,
                 &MenuSlotStyles::default(),
+                &Rc::default(),
+                Rc::new(|| {}),
             );
 
             let P::View { mut children, .. } = classify(panel) else {
@@ -1815,7 +1882,7 @@ mod tests {
                 counted.set(counted.get() + 1);
                 vec![MenuEntry::new("Inbox", entry.clone())]
             });
-            let rows = flyout_rows(&live, noop.clone(), &MenuSlotStyles::default());
+            let rows = flyout_rows(&live, noop.clone(), &MenuSlotStyles::default(), &Rc::default());
             assert_eq!(rows.len(), 1, "a live list contributes one reactive region");
             assert!(
                 matches!(classify(rows.into_iter().next().expect("one region")), P::Other(_)),
@@ -1831,7 +1898,7 @@ mod tests {
                 MenuEntry::new("Inbox", noop.clone()),
                 MenuEntry::new("Archive", noop.clone()),
             ]);
-            let rows = flyout_rows(&stat, noop, &MenuSlotStyles::default());
+            let rows = flyout_rows(&stat, noop, &MenuSlotStyles::default(), &Rc::default());
             assert_eq!(rows.len(), 2, "a static list still builds its rows directly");
     });
     }
@@ -1849,7 +1916,7 @@ mod tests {
             let noop: Rc<dyn Fn()> = Rc::new(|| {});
 
             let P::Pressable { on_click, .. } =
-                classify(flyout_row(MenuEntry::checkable("Starred", true, noop.clone()), close.clone(), &MenuSlotStyles::default()))
+                classify(flyout_row(MenuEntry::checkable("Starred", true, noop.clone()), close.clone(), &MenuSlotStyles::default(), signal(false)))
             else {
                 panic!("a flyout row is a pressable");
             };
@@ -1857,7 +1924,7 @@ mod tests {
             assert!(!closed.get(), "a checkable row keeps the flyout open for the next toggle");
 
             let P::Pressable { on_click, .. } =
-                classify(flyout_row(MenuEntry::new("Inbox", noop), close, &MenuSlotStyles::default()))
+                classify(flyout_row(MenuEntry::new("Inbox", noop), close, &MenuSlotStyles::default(), signal(false)))
             else {
                 panic!("a flyout row is a pressable");
             };
@@ -2063,7 +2130,16 @@ mod tests {
             let items = Reactive::Static(vec![MenuEntry::new("Inbox", noop.clone())]);
             let panel_max = |max_width| {
                 let P::View { style, .. } =
-                    classify(flyout_panel(&items, None, None, max_width, noop.clone(), &MenuSlotStyles::default()))
+                    classify(flyout_panel(
+                        &items,
+                        None,
+                        None,
+                        max_width,
+                        noop.clone(),
+                        &MenuSlotStyles::default(),
+                        &Rc::default(),
+                        Rc::new(|| {}),
+                    ))
                 else {
                     panic!("the flyout panel is a View");
                 };
@@ -2090,7 +2166,7 @@ mod tests {
             let entry = MenuEntry::checkable("Daily report", false, noop.clone())
                 .leading(|| runtime_core::text("L".to_string()).into_element())
                 .trailing(|| runtime_core::text("Active".to_string()).into_element());
-            let P::Pressable { children, .. } = classify(flyout_row(entry, noop, &MenuSlotStyles::default())) else {
+            let P::Pressable { children, .. } = classify(flyout_row(entry, noop, &MenuSlotStyles::default(), signal(false))) else {
                 panic!("a flyout row is a Pressable");
             };
             assert_eq!(children.len(), 5, "checkbox, leading, label, spacer, trailing");

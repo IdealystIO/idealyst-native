@@ -5978,6 +5978,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A `SubMenu` opens from the keyboard** (`idea-ui` patch; #3266). The keys that drive an open
+  menu (#3184) passed over a `SubMenu`'s own row, so a keyboard user could not open the submenu.
+  The row is now one of the menu's rows: the arrows highlight it, ArrowRight, Enter or Space
+  opens its flyout with the flyout's first entry highlighted, and ArrowLeft (or Escape, which
+  already closed the topmost overlay) closes the flyout with the highlight back on the row. While
+  a search field in the flyout's header holds the keyboard, ArrowLeft and ArrowRight stay the
+  field's.
+
 - **A gesture press suppresses text selection in Safari too** (`backend-web` patch; #3265).
   While an `on_touch` handler owns a press, the web backend cancels `selectstart` unless the
   press landed on something that owns its selection: a field, or a subtree the author opted

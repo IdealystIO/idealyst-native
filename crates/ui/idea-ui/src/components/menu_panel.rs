@@ -160,6 +160,29 @@ pub(crate) fn slotted_menu_panel(
     footer: Option<Element>,
     max_width: Option<f32>,
 ) -> Element {
+    menu_panel(rows, header, footer, max_width, None)
+}
+
+/// [`slotted_menu_panel`] for a `SubMenu` flyout: from the keyboard,
+/// ArrowLeft runs `back`, which closes the flyout and returns the highlight
+/// to the row that opened it (`menu_keys::key_flyout_panel`).
+pub(crate) fn flyout_menu_panel(
+    rows: Vec<Element>,
+    header: Option<Element>,
+    footer: Option<Element>,
+    max_width: Option<f32>,
+    back: Rc<dyn Fn()>,
+) -> Element {
+    menu_panel(rows, header, footer, max_width, Some(back))
+}
+
+fn menu_panel(
+    rows: Vec<Element>,
+    header: Option<Element>,
+    footer: Option<Element>,
+    max_width: Option<f32>,
+    back: Option<Rc<dyn Fn()>>,
+) -> Element {
     let slotted = header.is_some() || footer.is_some();
     // The panel's on-screen area bounds press-drag-release picking: a row
     // scrolled out of the capped scroller is not under the pointer just
@@ -171,9 +194,12 @@ pub(crate) fn slotted_menu_panel(
     let scroller = RowScroller::default();
     {
         let scroller = scroller.clone();
-        crate::components::menu_keys::key_panel(move || area.with(|h| h.absolute_frame()).flatten(), move |row| {
-            scroller.reveal(row)
-        });
+        let rect = move || area.with(|h| h.absolute_frame()).flatten();
+        let reveal = move |row| scroller.reveal(row);
+        match back {
+            Some(back) => crate::components::menu_keys::key_flyout_panel(rect, reveal, back),
+            None => crate::components::menu_keys::key_panel(rect, reveal),
+        }
     }
     let panel = runtime_core::view(slotted_panel_children(rows, header, footer, &scroller)).bind(area);
     let panel = if slotted { panel.preserves_focus(true) } else { panel };

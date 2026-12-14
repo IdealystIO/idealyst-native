@@ -190,3 +190,134 @@ fn regression_a_select_menu_is_picked_from_the_keyboard() {
     assert_eq!(*picked.borrow(), ["holes"]);
     drop(realized);
 }
+
+// ---- A SubMenu's own row (#3266) --------------------------------------------
+
+const FLYOUT: ViewportRect = ViewportRect { x: PANEL.x + PANEL.width, y: PANEL.y, width: 200.0, height: 300.0 };
+
+/// Place a mounted flyout beside the menu: every view from its rows up to
+/// where its tree meets the menu's goes to [`FLYOUT`], and its rows top to
+/// bottom inside it.
+fn place_flyout(h: &Harness, menu_row: &str, labels: &[&str]) {
+    let parent = |n: Node| h.shared.parent.borrow().get(&n).copied();
+    let mut menus = std::collections::HashSet::new();
+    let mut n = Some(row(h, menu_row));
+    while let Some(node) = n {
+        menus.insert(node);
+        n = parent(node);
+    }
+    for (i, label) in labels.iter().enumerate() {
+        let r = row(h, label);
+        h.place(r, ViewportRect { x: FLYOUT.x, y: FLYOUT.y + i as f32 * ROW_H, width: FLYOUT.width, height: ROW_H });
+        let mut n = parent(r);
+        while let Some(node) = n.filter(|n| !menus.contains(n)) {
+            if h.kind_of(node).is_some_and(|k| k == "view") {
+                h.place(node, FLYOUT);
+            }
+            n = parent(node);
+        }
+    }
+}
+
+fn menu_with_submenu(pick: &impl Fn(&'static str) -> Rc<dyn Fn()>) -> Element {
+    use idea_ui::{MenuEntry, SubMenu};
+    let trigger: Ref<PressableHandle> = Ref::new();
+    let (rename, delete) = (pick("Rename"), pick("Delete"));
+    let entries = vec![MenuEntry::new("Inbox", pick("Inbox")), MenuEntry::new("Archive", pick("Archive"))];
+    ui! {
+        Menu(target = Some(AnchorTarget::from(trigger))) {
+            MenuItem(label = "Rename", on_select = rename)
+            SubMenu(label = "Move to", items = entries)
+            MenuItem(label = "Delete", on_select = delete)
+        }
+    }
+}
+
+/// Before #3266 the arrows passed over a SubMenu's row (it registered no key
+/// row), so a keyboard user could never open the submenu: ArrowDown twice
+/// lit "Delete", and ArrowRight did nothing.
+#[test]
+fn regression_arrow_right_opens_a_submenu_row_into_its_first_entry() {
+    let (log, pick) = recorder();
+    let (h, realized) = mount(|| menu_with_submenu(&pick));
+    place_rows(&h, &["Rename", "Move to", "Delete"]);
+
+    key(&h, "ArrowDown");
+    key(&h, "ArrowDown"); // the SubMenu row
+    key(&h, "ArrowRight");
+    place_flyout(&h, "Rename", &["Inbox", "Archive"]);
+    key(&h, "ArrowDown"); // the first entry was lit by the open: on to the second
+    key(&h, "Enter");
+    assert_eq!(*log.borrow(), ["Archive"]);
+    drop(realized);
+}
+
+#[test]
+fn enter_and_space_open_a_submenu_row_too() {
+    for open in ["Enter", " "] {
+        let (log, pick) = recorder();
+        let (h, realized) = mount(|| menu_with_submenu(&pick));
+        place_rows(&h, &["Rename", "Move to", "Delete"]);
+        key(&h, "ArrowDown");
+        key(&h, "ArrowDown");
+        key(&h, open);
+        assert!(log.borrow().is_empty(), "{open:?} on a SubMenu row opens it, it picks nothing");
+        place_flyout(&h, "Rename", &["Inbox", "Archive"]);
+        key(&h, "Enter");
+        assert_eq!(*log.borrow(), ["Inbox"], "{open:?} opened the flyout with its first entry lit");
+        drop(realized);
+    }
+}
+
+/// ArrowLeft closes the flyout and the highlight is back on the SubMenu
+/// row: the next ArrowDown goes on from there, to "Delete".
+#[test]
+fn arrow_left_closes_the_flyout_and_returns_to_its_row() {
+    let (log, pick) = recorder();
+    let (h, realized) = mount(|| menu_with_submenu(&pick));
+    place_rows(&h, &["Rename", "Move to", "Delete"]);
+    key(&h, "ArrowDown");
+    key(&h, "ArrowDown");
+    key(&h, "ArrowRight");
+    place_flyout(&h, "Rename", &["Inbox", "Archive"]);
+    key(&h, "ArrowDown");
+    key(&h, "ArrowLeft");
+    key(&h, "ArrowDown");
+    key(&h, "Enter");
+    assert_eq!(*log.borrow(), ["Delete"]);
+    drop(realized);
+}
+
+/// In the menu itself ArrowLeft is not a key the menu takes, and ArrowRight
+/// on a plain row does nothing.
+#[test]
+fn the_side_arrows_do_nothing_on_a_plain_menu_row() {
+    let (log, pick) = recorder();
+    let (h, realized) = mount(|| menu(&pick, false));
+    place_rows(&h, &["Rename", "Archive", "Delete"]);
+    key(&h, "ArrowDown");
+    key(&h, "ArrowRight");
+    key(&h, "ArrowLeft");
+    key(&h, "Enter");
+    assert_eq!(*log.borrow(), ["Rename"]);
+    drop(realized);
+}
+
+/// Escape closes the topmost overlay on every backend (the flyout's
+/// `on_dismiss`, the last one host-mock recorded), and the highlight lands
+/// on the SubMenu row even when the pointer opened the flyout.
+#[test]
+fn escape_closes_a_pointer_opened_flyout_and_returns_to_its_row() {
+    let (log, pick) = recorder();
+    let (h, realized) = mount(|| menu_with_submenu(&pick));
+    place_rows(&h, &["Rename", "Move to", "Delete"]);
+    h.press_labelled("Move to");
+    h.flush();
+    let escape = h.shared.portal_dismissals.borrow().iter().rev().find_map(|d| d.clone()).expect("the flyout is dismissable");
+    escape();
+    h.flush();
+    key(&h, "ArrowDown");
+    key(&h, "Enter");
+    assert_eq!(*log.borrow(), ["Delete"], "the highlight was on the SubMenu row");
+    drop(realized);
+}

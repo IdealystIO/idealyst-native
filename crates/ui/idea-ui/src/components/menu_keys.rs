@@ -3,6 +3,14 @@
 //! Enter or Space picks the highlighted row. `Menu`, its `SubMenu` flyouts
 //! and `Select` share it.
 //!
+//! A `SubMenu`'s own row ([`key_submenu_row`]) is one of its menu's rows:
+//! ArrowRight, Enter or Space opens its flyout, which lights its first row.
+//! In a flyout ([`key_flyout_panel`]) ArrowLeft closes it, and the highlight
+//! is back on the row that opened it. Escape does the same through the
+//! flyout's `on_dismiss`, which every backend calls for the topmost overlay;
+//! it is not handled here as well, since doing it twice would close the menu
+//! under the flyout too wherever the backend flushes between the two.
+//!
 //! A menu row is not a focus stop and a menu panel takes no focus (it must
 //! not blur a field it was opened from, such as a table cell's editor), so
 //! the keys come through the app-level `on_key`, as the table's current cell
@@ -32,12 +40,17 @@ struct KeyRow {
     rect: RectFn,
     lit: Signal<bool>,
     pick: Rc<dyn Fn()>,
+    /// A `SubMenu`'s row: `pick` opens its flyout, ArrowRight does too, and
+    /// the row keeps its highlight while the flyout is open.
+    opens: bool,
 }
 
 struct KeyPanel {
     rect: RectFn,
     /// Scroll the panel so a row's rect is in view.
     reveal: Rc<dyn Fn(ViewportRect)>,
+    /// A flyout's way back to its menu (ArrowLeft); `None` for a menu.
+    back: Option<Rc<dyn Fn()>>,
 }
 
 runtime_tls::thread_local! {
@@ -84,8 +97,19 @@ impl Drop for Entry {
 /// scope lives: `lit` is its highlight, `pick` what Enter and Space do on
 /// it, `rect` where it is (`None` while it can't be picked).
 pub(crate) fn key_row(rect: impl Fn() -> Option<ViewportRect> + 'static, lit: Signal<bool>, pick: Rc<dyn Fn()>) {
+    add_row(KeyRow { rect: Rc::new(rect), lit, pick, opens: false });
+}
+
+/// [`key_row`] for a `SubMenu`'s own row: `open` opens its flyout (on
+/// ArrowRight, Enter or Space), and the row stays lit while it is open, so
+/// closing the flyout puts the highlight back on it.
+pub(crate) fn key_submenu_row(rect: impl Fn() -> Option<ViewportRect> + 'static, lit: Signal<bool>, open: Rc<dyn Fn()>) {
+    add_row(KeyRow { rect: Rc::new(rect), lit, pick: open, opens: true });
+}
+
+fn add_row(row: KeyRow) {
     let id = next_id();
-    ROWS.with(|r| r.borrow_mut().push((id, Rc::new(KeyRow { rect: Rc::new(rect), lit, pick }))));
+    ROWS.with(|r| r.borrow_mut().push((id, Rc::new(row))));
     let entry = Entry { id, panel: false };
     on_scope_drop(move || drop(entry));
 }
@@ -94,8 +118,22 @@ pub(crate) fn key_row(rect: impl Fn() -> Option<ViewportRect> + 'static, lit: Si
 /// calling scope lives. `reveal` scrolls the panel's rows so a row's rect is
 /// in view.
 pub(crate) fn key_panel(rect: impl Fn() -> Option<ViewportRect> + 'static, reveal: impl Fn(ViewportRect) + 'static) {
+    add_panel(KeyPanel { rect: Rc::new(rect), reveal: Rc::new(reveal), back: None });
+}
+
+/// [`key_panel`] for a `SubMenu` flyout: ArrowLeft runs `back`, which closes
+/// the flyout and lights the row that opened it.
+pub(crate) fn key_flyout_panel(
+    rect: impl Fn() -> Option<ViewportRect> + 'static,
+    reveal: impl Fn(ViewportRect) + 'static,
+    back: Rc<dyn Fn()>,
+) {
+    add_panel(KeyPanel { rect: Rc::new(rect), reveal: Rc::new(reveal), back: Some(back) });
+}
+
+fn add_panel(panel: KeyPanel) {
     let id = next_id();
-    PANELS.with(|p| p.borrow_mut().push((id, Rc::new(KeyPanel { rect: Rc::new(rect), reveal: Rc::new(reveal) }))));
+    PANELS.with(|p| p.borrow_mut().push((id, Rc::new(panel))));
     let entry = Entry { id, panel: true };
     on_scope_drop(move || drop(entry));
     on_key(move |ev| panel_key(id, ev));
@@ -112,13 +150,17 @@ pub(crate) enum KeyStep {
     Move(usize),
     /// Pick the row at this index.
     Pick(usize),
+    /// Open the row at this index, if it is a `SubMenu`'s (ArrowRight).
+    Open(usize),
+    /// Back out of a flyout to the menu it opened from (ArrowLeft).
+    Back,
     /// Not a menu key here.
     None,
 }
 
 /// The highlight step for `key` over `count` rows, `current` lit. Pure.
 /// `typing` is true while a text field holds the keyboard (a menu's search
-/// header): Home, End and Space are the field's then.
+/// header): Home, End, Space and the side arrows are the field's then.
 pub(crate) fn key_step(key: &str, count: usize, current: Option<usize>, typing: bool) -> KeyStep {
     if count == 0 {
         return KeyStep::None;
@@ -131,6 +173,8 @@ pub(crate) fn key_step(key: &str, count: usize, current: Option<usize>, typing: 
         "End" if !typing => KeyStep::Move(last),
         "Enter" => current.map_or(KeyStep::None, KeyStep::Pick),
         " " if !typing => current.map_or(KeyStep::None, KeyStep::Pick),
+        "ArrowRight" if !typing => current.map_or(KeyStep::None, KeyStep::Open),
+        "ArrowLeft" if !typing => KeyStep::Back,
         _ => KeyStep::None,
     }
 }
@@ -171,12 +215,29 @@ fn panel_key(id: u64, ev: &AppKeyEvent) -> KeyOutcome {
             KeyOutcome::PreventDefault
         }
         KeyStep::Pick(i) => {
-            let pick = rows[i].1.pick.clone();
-            rows[i].1.lit.set(false);
-            pick();
+            let row = rows[i].1.clone();
+            // A submenu row keeps its highlight: focus comes back to it when
+            // its flyout closes.
+            if !row.opens {
+                row.lit.set(false);
+            }
+            (row.pick)();
             KeyOutcome::PreventDefault
         }
-        KeyStep::None => KeyOutcome::Default,
+        KeyStep::Open(i) if rows[i].1.opens => {
+            let open = rows[i].1.pick.clone();
+            open();
+            KeyOutcome::PreventDefault
+        }
+        KeyStep::Back => match &panel.back {
+            Some(back) => {
+                let back = back.clone();
+                back();
+                KeyOutcome::PreventDefault
+            }
+            None => KeyOutcome::Default,
+        },
+        KeyStep::Open(_) | KeyStep::None => KeyOutcome::Default,
     }
 }
 
@@ -218,6 +279,15 @@ mod tests {
         // The arrows and Enter still drive the rows from a search field.
         assert_eq!(key_step("ArrowDown", 3, Some(1), true), KeyStep::Move(2));
         assert_eq!(key_step("Enter", 3, Some(1), true), KeyStep::Pick(1));
+    }
+
+    #[test]
+    fn the_side_arrows_open_and_back_out_unless_a_field_is_typing() {
+        assert_eq!(key_step("ArrowRight", 3, Some(1), false), KeyStep::Open(1));
+        assert_eq!(key_step("ArrowRight", 3, None, false), KeyStep::None);
+        assert_eq!(key_step("ArrowLeft", 3, None, false), KeyStep::Back);
+        assert_eq!(key_step("ArrowRight", 3, Some(1), true), KeyStep::None);
+        assert_eq!(key_step("ArrowLeft", 3, Some(1), true), KeyStep::None);
     }
 
     #[test]
