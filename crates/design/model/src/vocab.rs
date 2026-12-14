@@ -196,6 +196,41 @@ impl ComponentSpec {
     }
 }
 
+/// A value-type record a prop takes (`idea_ui_layout::Action`), as
+/// [`Vocabulary::record`] finds it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecordSpec {
+    /// What a model's `{"record": …}` names.
+    pub path: String,
+    /// Its parts, in order, each with its control.
+    pub parts: Vec<(String, Control)>,
+    /// The props that take it (`idea_ui_layout::PageHeader.actions`).
+    pub used_by: Vec<String>,
+}
+
+/// A record control's parts: a group, or the group a list, an optional
+/// or a list of optionals holds.
+fn record_parts(control: &Control) -> Option<&Vec<(String, Control)>> {
+    match control {
+        Control::Group(parts) => Some(parts),
+        Control::List { item } => record_parts(item),
+        Control::Optional { inner, .. } => record_parts(inner),
+        _ => None,
+    }
+}
+
+/// The record type a prop type carries: `Vec<idea_ui_layout::Action>` →
+/// `Action`, `Option<Crumb>` → `Crumb`.
+pub fn record_name(type_name: &str) -> Option<String> {
+    let mut t = normalize_type(type_name);
+    for wrapper in ["Reactive<", "Vec<", "Option<"] {
+        while let Some(inner) = t.strip_prefix(wrapper).and_then(|r| r.strip_suffix('>')) {
+            t = inner.to_string();
+        }
+    }
+    (!t.is_empty() && t.chars().all(|c| c.is_alphanumeric() || c == '_')).then_some(t)
+}
+
 /// One controlled prop (the preview layer's `FieldSpec`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FieldSpec {
@@ -307,6 +342,34 @@ impl Vocabulary {
 
     pub fn icon(&self, path: &str) -> Option<&IconSpec> {
         self.icons.iter().find(|i| i.path == path)
+    }
+
+    /// The value-type record `path` names (`idea_ui_layout::Action`, or
+    /// just `Action`): a type a model writes as `{"record": path, part:
+    /// value…}`. Records aren't components; they are known by the props
+    /// that take them, a group control or a list of one, so the parts come
+    /// from the first such prop and the path from its component's crate.
+    pub fn record(&self, path: &str) -> Option<RecordSpec> {
+        let name = path.rsplit("::").next().unwrap_or(path);
+        let mut found: Option<RecordSpec> = None;
+        for c in &self.components {
+            for f in &c.fields {
+                let Some(parts) = record_parts(&f.control) else { continue };
+                if record_name(&f.type_name).as_deref() != Some(name) {
+                    continue;
+                }
+                let krate = c.path.split("::").next().unwrap_or_default();
+                let spec = found.get_or_insert_with(|| RecordSpec {
+                    path: format!("{krate}::{name}"),
+                    parts: parts.clone(),
+                    used_by: Vec::new(),
+                });
+                spec.used_by.push(format!("{}.{}", c.path, f.name));
+            }
+        }
+        // A path names its crate first (`idea_ui_layout::action::Action`
+        // too): another crate's record of the same name is not this one.
+        found.filter(|r| !path.contains("::") || path.split("::").next() == r.path.split("::").next())
     }
 
     /// Component paths close to `path` (same name in another crate, or a
@@ -481,6 +544,33 @@ mod tests {
         let two = spec(&[("value", "Signal<bool>"), ("open", "Signal<bool>"), ("on_change", "Rc<dyn Fn(bool)>")]);
         assert_eq!(two.edits_through("value"), None);
         assert_eq!(field.edits_through("on_change"), None, "only a two-way prop has a writer");
+    }
+
+    /// The design arena's agent asked `vocabulary` for
+    /// `idea_ui_layout::Action`, the record `PageHeader.actions` takes,
+    /// and got "no component": a record had no description of its own.
+    #[test]
+    fn regression_a_record_type_is_found_by_the_props_that_take_it() {
+        let parts = vec![("label".to_string(), Control::Text), ("primary".to_string(), Control::Bool)];
+        let mut header = spec(&[("title", "Reactive<String>")]);
+        header.path = "idea_ui_layout::PageHeader".into();
+        header.fields.push(FieldSpec {
+            name: "actions".into(),
+            type_name: "Vec<idea_ui_layout::action::Action>".into(),
+            control: Control::List { item: Box::new(Control::Group(parts.clone())) },
+            initial: ControlValue::List(Vec::new()),
+            default: ControlValue::List(Vec::new()),
+            children: false,
+        });
+        let vocab = Vocabulary { components: vec![header], ..Default::default() };
+        for name in ["idea_ui_layout::Action", "Action"] {
+            let record = vocab.record(name).unwrap_or_else(|| panic!("{name} not found"));
+            assert_eq!(record.path, "idea_ui_layout::Action");
+            assert_eq!(record.parts, parts);
+            assert_eq!(record.used_by, ["idea_ui_layout::PageHeader.actions"]);
+        }
+        assert_eq!(vocab.record("other_crate::Action"), None, "another crate's Action is not this one");
+        assert_eq!(vocab.record("PageHeader"), None, "a component is not a record");
     }
 
     #[test]

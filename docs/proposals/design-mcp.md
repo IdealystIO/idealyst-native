@@ -898,8 +898,9 @@ and a `Dialog`, plus one project component.
    `runtime_core`, the `rlib` library and `.cargo/config.toml` weren't
    found, `design_new` scaffolded a gap its check rejects); `design_edit`
    didn't show handler action shapes, now documented; and `vocabulary`
-   can't describe a record type such as `idea_ui_layout::Action`. Two
-   more, fixed after the runs: a `bind` on a kit control left its
+   couldn't describe a record type such as `idea_ui_layout::Action`, now
+   fixed (it lists the record's parts, what each accepts, and the props
+   that take it). Two more, fixed after the runs: a `bind` on a kit control left its
    `on_change` at the no-op default, so a generated `Field` or `Switch`
    ignored input (the design agent wrote a setter slot per control
    around it; `crates/design/fixture/tests/input.rs` now types and

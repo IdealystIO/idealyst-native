@@ -206,6 +206,49 @@ impl DesignService {
     }
 }
 
+/// A record type in model terms: its parts and what each accepts, its
+/// callback, the props that take it, and an example value.
+fn describe_record(record: &design_model::vocab::RecordSpec) -> String {
+    let parts: Vec<Json> = record
+        .parts
+        .iter()
+        .map(|(name, control)| {
+            let field = design_model::FieldSpec {
+                name: name.clone(),
+                type_name: String::new(),
+                control: control.clone(),
+                initial: control.zero(),
+                default: control.zero(),
+                children: false,
+            };
+            json!({
+                "name": name,
+                // Bindings and slots go on the prop, never inside a record.
+                "accepts": design_model::check::accepts(&field).into_iter().filter(|a| !matches!(*a, "read" | "bind" | "slot")).collect::<Vec<_>>(),
+                "default": from_control_value(&control.zero()).to_json(),
+            })
+        })
+        .collect();
+    let mut example = serde_json::Map::new();
+    example.insert("record".into(), json!(record.path));
+    if let Some((name, control)) = record.parts.first() {
+        let sample = match control {
+            design_model::Control::Text => json!({"text": "Save"}),
+            other => from_control_value(&other.zero()).to_json(),
+        };
+        example.insert(name.clone(), sample);
+    }
+    let out = json!({
+        "record": record.path,
+        "parts": parts,
+        "callback": "a handler id under a key that is not a part (\"on_press\": {\"handler\": id}) is the record's callback, for a record whose type takes one",
+        "left_out": "a part the record leaves out takes its default",
+        "used_by": record.used_by,
+        "example": example,
+    });
+    serde_json::to_string_pretty(&out).unwrap()
+}
+
 fn lines(found: &[Diagnostic]) -> String {
     found
         .iter()
@@ -260,6 +303,9 @@ impl DesignService {
         }
         if let Some(name) = &req.name {
             let Some(c) = vocab.component(name) else {
+                if let Some(record) = vocab.record(name) {
+                    return ok(describe_record(&record));
+                }
                 return fail(format!("no component `{name}`; did you mean {}?", vocab.suggest(name).join(" or ")));
             };
             let mut props = Vec::new();
@@ -305,6 +351,9 @@ impl DesignService {
                     if let design_model::Control::Group(parts) = &**item {
                         p["record_parts"] = json!(parts.iter().map(|(n, _)| n).collect::<Vec<_>>());
                     }
+                }
+                if let Some(record) = design_model::vocab::record_name(&f.type_name).and_then(|n| vocab.record(&n)) {
+                    p["record"] = json!(format!("{} (vocabulary with this name shows its parts)", record.path));
                 }
                 props.push(p);
             }
@@ -620,3 +669,27 @@ design_edit (ops) → design_check → design_preview (phone and desktop, real t
 (write=true, check=true), then fill in the slot functions it names. Logic the model can't hold (a \
 validation, a save) is a slot: a named hand-written function. Project components and code nodes are \
 off until the model's palette lists \"project\" / \"code\".";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `vocabulary` answered "no component" for `idea_ui_layout::Action`,
+    /// so an agent had no way to learn the record's parts in model terms.
+    #[test]
+    fn regression_vocabulary_describes_a_record_in_model_terms() {
+        let record = design_model::vocab::RecordSpec {
+            path: "idea_ui_layout::Action".into(),
+            parts: vec![("label".into(), design_model::Control::Text), ("primary".into(), design_model::Control::Bool)],
+            used_by: vec!["idea_ui_layout::PageHeader.actions".into()],
+        };
+        let out: Json = serde_json::from_str(&describe_record(&record)).unwrap();
+        assert_eq!(out["record"], "idea_ui_layout::Action");
+        assert_eq!(out["parts"][0]["name"], "label");
+        assert_eq!(out["parts"][0]["accepts"], json!(["text"]));
+        assert_eq!(out["parts"][1]["accepts"], json!(["bool"]));
+        assert_eq!(out["used_by"], json!(["idea_ui_layout::PageHeader.actions"]));
+        assert_eq!(out["example"], json!({"record": "idea_ui_layout::Action", "label": {"text": "Save"}}));
+        assert!(out["callback"].as_str().unwrap().contains("handler"));
+    }
+}
