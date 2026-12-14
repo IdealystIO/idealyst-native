@@ -3720,9 +3720,16 @@ fn stroke_polyline(points: &[(f32, f32)], stroke_w: f32, color: [f32; 4], rects:
 /// line segments in path-space coordinates. Supports the
 /// command subset used by Lucide and similar icon packs:
 /// `M`/`m` move, `L`/`l` line, `H`/`h` / `V`/`v` axis-aligned
-/// lines, `C`/`c` cubic bezier (subdivided), `Q`/`q` quadratic
-/// bezier (subdivided), `A`/`a` elliptical arc (subdivided),
-/// `Z`/`z` close-subpath.
+/// lines, `C`/`c` cubic bezier (subdivided), `S`/`s` smooth cubic,
+/// `Q`/`q` quadratic bezier (subdivided), `T`/`t` smooth quadratic,
+/// `A`/`a` elliptical arc (subdivided), `Z`/`z` close-subpath.
+///
+/// A smooth curve's first control point is the previous curve's last
+/// control point reflected through the current point, when the previous
+/// command was a cubic (`C`/`S`) for `S`, or a quadratic (`Q`/`T`) for
+/// `T`; after any other command it is the current point (SVG 1.1
+/// §8.3.6, §8.3.7). Brand marks use `s` (Qwen's has four), and a
+/// reader that stops at the first one draws a sliver of the shape.
 ///
 /// Arc-flag tokens (`large-arc-flag`, `sweep-flag`) are scanned
 /// as single chars rather than greedy numbers — SVG allows
@@ -3736,8 +3743,19 @@ fn path_segments(d: &str) -> Vec<((f32, f32), (f32, f32))> {
     let mut cursor = (0.0_f32, 0.0_f32);
     let mut subpath_start = (0.0_f32, 0.0_f32);
     let mut last_cmd: Option<u8> = None;
+    // The last control point of the previous segment, kept only while
+    // the previous command was a cubic / quadratic: `take()`n at the top
+    // of every command, so any other command clears it.
+    let mut cubic_ctrl: Option<(f32, f32)> = None;
+    let mut quad_ctrl: Option<(f32, f32)> = None;
 
     loop {
+        let prev_cubic_ctrl = cubic_ctrl.take();
+        let prev_quad_ctrl = quad_ctrl.take();
+        let reflect = |ctrl: Option<(f32, f32)>, cursor: (f32, f32)| match ctrl {
+            Some(c) => (2.0 * cursor.0 - c.0, 2.0 * cursor.1 - c.1),
+            None => cursor,
+        };
         scanner.skip_separators();
         if scanner.peek().is_none() {
             break;
@@ -3830,9 +3848,21 @@ fn path_segments(d: &str) -> Vec<((f32, f32), (f32, f32))> {
                     };
                     sample_cubic(cursor, c1, c2, end, &mut segments);
                     cursor = end;
+                    cubic_ctrl = Some(c2);
                     Some(())
                 }
             }
+            b'S' | b's' => scanner.read_pair().zip(scanner.read_pair()).map(|(c2, end)| {
+                let (c2, end) = if cmd == b'S' {
+                    (c2, end)
+                } else {
+                    ((cursor.0 + c2.0, cursor.1 + c2.1), (cursor.0 + end.0, cursor.1 + end.1))
+                };
+                let c1 = reflect(prev_cubic_ctrl, cursor);
+                sample_cubic(cursor, c1, c2, end, &mut segments);
+                cursor = end;
+                cubic_ctrl = Some(c2);
+            }),
             b'Q' | b'q' => {
                 let mut nums = [0.0_f32; 4];
                 let mut got = true;
@@ -3858,9 +3888,17 @@ fn path_segments(d: &str) -> Vec<((f32, f32), (f32, f32))> {
                     };
                     sample_quadratic(cursor, c1, end, &mut segments);
                     cursor = end;
+                    quad_ctrl = Some(c1);
                     Some(())
                 }
             }
+            b'T' | b't' => scanner.read_pair().map(|end| {
+                let end = if cmd == b'T' { end } else { (cursor.0 + end.0, cursor.1 + end.1) };
+                let c1 = reflect(prev_quad_ctrl, cursor);
+                sample_quadratic(cursor, c1, end, &mut segments);
+                cursor = end;
+                quad_ctrl = Some(c1);
+            }),
             b'A' | b'a' => {
                 let rx = scanner.next_number();
                 let ry = scanner.next_number();
@@ -4732,5 +4770,54 @@ mod clip_tests {
         let card = ((0.0, 0.0, 200.0, 100.0), [12.0; 4]);
         let inner = narrow_clip(card, (20.0, 20.0, 50.0, 50.0), [0.0; 4]);
         assert_eq!(inner, ((20.0, 20.0, 50.0, 50.0), [0.0; 4]));
+    }
+}
+
+#[cfg(test)]
+mod path_segments_tests {
+    use super::path_segments;
+
+    fn assert_same(a: &str, b: &str) {
+        let (sa, sb) = (path_segments(a), path_segments(b));
+        assert_eq!(sa.len(), sb.len(), "segment count: {a:?} vs {b:?}");
+        for (x, y) in sa.iter().zip(&sb) {
+            let close = |p: (f32, f32), q: (f32, f32)| (p.0 - q.0).abs() < 1e-3 && (p.1 - q.1).abs() < 1e-3;
+            assert!(close(x.0, y.0) && close(x.1, y.1), "{x:?} vs {y:?}");
+        }
+    }
+
+    /// The reader stopped at the first `s`, so a filled brand mark
+    /// (Qwen's uses four) drew as a sliver on the GPU host (#3288).
+    /// Each `s` reflects the previous cubic's second control point, so
+    /// it reads exactly as the `c` it abbreviates.
+    #[test]
+    fn regression_smooth_cubic_is_read_not_dropped() {
+        // c1 of each `s` = cursor + (cursor - previous c2), relative.
+        assert_same(
+            "M10 10 c5 -5 15 -5 20 0 s15 5 20 0 s10 -10 5 -12 z",
+            "M10 10 c5 -5 15 -5 20 0 c5 5 15 5 20 0 c5 -5 10 -10 5 -12 z",
+        );
+        // Absolute `S`, and an implicit repeat of it.
+        assert_same(
+            "M0 0 C0 10 10 10 10 0 S20 -10 20 0 30 10 30 0",
+            "M0 0 C0 10 10 10 10 0 C10 -10 20 -10 20 0 C20 10 30 10 30 0",
+        );
+    }
+
+    /// With no cubic before it, an `S`'s first control point is the
+    /// current point; a quadratic before it does not count.
+    #[test]
+    fn smooth_cubic_without_a_previous_cubic_starts_at_the_cursor() {
+        assert_same("M0 0 L10 0 S20 10 30 0", "M0 0 L10 0 C10 0 20 10 30 0");
+        assert_same("M0 0 Q5 5 10 0 S20 10 30 0", "M0 0 Q5 5 10 0 C10 0 20 10 30 0");
+    }
+
+    #[test]
+    fn regression_smooth_quadratic_is_read_not_dropped() {
+        assert_same("M0 0 Q5 10 10 0 T20 0 t10 0", "M0 0 Q5 10 10 0 Q15 -10 20 0 Q25 10 30 0");
+        // No quadratic before it: the control point is the cursor (a line).
+        assert_same("M0 0 L10 0 T20 0", "M0 0 L10 0 Q10 0 20 0");
+        // A cubic before it does not count either.
+        assert_same("M0 0 C0 5 5 5 10 0 T20 0", "M0 0 C0 5 5 5 10 0 Q10 0 20 0");
     }
 }

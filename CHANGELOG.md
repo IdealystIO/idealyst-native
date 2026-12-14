@@ -6202,6 +6202,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **GPU icon paths read smooth curves** (`render-wgpu` patch; #3288). The icon path reader
+  handled `M L H V C Q A Z` and stopped at the first `S`/`s` or `T`/`t`, so a filled mark
+  using a smooth curve (Qwen's uses `s` four times) drew as a sliver on the GPU host while
+  web drew it whole. `S`/`s` now reflect the previous cubic's second control point and
+  `T`/`t` the previous quadratic's control point through the current point, per the SVG
+  spec. When the previous command was not a curve of the same kind, the current point is
+  the control point.
+
 - **The robot relay forwards a request the moment it is queued** (`robot-relay` patch,
   `idealyst-cli` patch; #3284). The relay's app connection was one thread alternating a
   20 ms WebSocket read with draining the request queue, so a request queued during the read
