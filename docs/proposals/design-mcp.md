@@ -1087,6 +1087,51 @@ and a `Dialog`, plus one project component.
    paths while the agent's own slot code didn't compile (quoted since
    #3282).
 
+   **Rulings (Nicho, 2026-12-14), from design-setup:** a failed browser
+   check counts against the agent. Every result here is out of the full
+   maximum. The arena spine neutralizes a failed outcome whose
+   `depends_on` decision passed, and every browser item in these rubrics
+   depends on `compile_web`, so a run's own `scored.json` drops such a
+   failure from both its score and its maximum; the tables don't. Before
+   design-setup run-3, no suite run had failed a browser check. And
+   design-setup's `pw_plan_rule` accepts a disabled Next: the prompt says
+   only that Next "doesn't move on" with Free and more than two
+   teammates. Run-3 disabled it and was re-judged from its saved
+   evidence (42 of 45 to 45).
+
+   `design-setup` (max 45 points; runs run-0, run-1, run-2 plain, run-3, run-4, run-5 design)
+
+   | | idealyst MCP only | + design-mcp |
+   |---|---|---|
+   | Rubric points, mean (each run) | 45 (45/45/45) | 45 (45/45/45) |
+   | `idealyst lint` findings | 0 (0/0/0) | 4 (0/9/4) |
+   | Off-theme items failed (hex, px) | 0 (0/0/0) | 0 (0/0/0) |
+   | Compile commands the agent ran | 6 (5/6/6) | 9 (10/8/8) |
+   | `design_generate` calls | 0 (0/0/0) | 2 (0/0/7) |
+   | Active time, min | 10.8 (16.6/7.2/8.7) | 10.7 (11.5/10.4/10.2) |
+   | Turns | 139 (173/95/149) | 172 (182/182/152) |
+   | Agent tokens, k | 359 (393/276/407) | 352 (371/334/350) |
+   | idealyst MCP payload, k | 26.9 (28.9/15.4/36.3) | 11.0 (16.2/11.1/5.8) |
+   | Cost, $ | 4.22 (4.81/2.92/4.93) | 4.38 (4.46/4.67/4.02) |
+   | MCP calls | 97 (132/58/100) | 116 (118/128/101) |
+   | MCP errors | 1 (0/1/1) | 4 (3/2/7) |
+   | Framework-source reads | 14 (9/13/19) | 17 (16/18/17) |
+
+   design-setup: all six runs scored full marks. The design arm mostly
+   didn't design: the model couldn't hold `Flow`'s `steps` or
+   `RadioGroup`'s `options` (`FlowStep` and `RadioOption` had no
+   `PropControl`, so `design_check` said "Flow has no prop `steps`").
+   Run-3 read the vocabulary and hand-wrote the screen; run-4 started a
+   model, hit that check and hand-wrote it; only run-5 generated, with the
+   steps in code slots. So the arms cost the same, and design-mcp
+   bought nothing here but more turns. Its lint findings are
+   `prefer-component`: run-5's on slot functions (before #3271), run-4's on
+   hand-written positional helpers that the plain arm never wrote.
+   run-0's 16.6 active minutes ran while the machine was loaded by
+   other sessions' builds. Fixed after the runs: `FlowStep`,
+   `RadioOption`, `SelectOption` and `SegmentOption` are records a model
+   can set (LumiTask #3345, ad814ec5d).
+
 **Phase 2: apps and data.** App files with `AppFrame`, swap and stack
 navigators and routes; `SplitView` and `Flow` screens; the primitives
 tier with sheet references; `resource` bindings through `ListStates`;
