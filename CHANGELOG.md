@@ -5978,6 +5978,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **The OTA guide and demo start a store that can be pulled** (docs and the unpublished
+  `ota-demo`; #3267). `docs/ota.md` and `crates/ota/demo/setup.sh` still ran `minio/minio`, which
+  left Docker Hub in 2026-09. Both now start `rustfs/rustfs:1.0.7`, the store
+  `configure devcontainer --minio` generates (#3149), and the `ota-publish` S3 tests pass against
+  it. The demo's credentials file is `crates/ota/demo/s3.env` (was `minio.env`) and its container
+  `idealyst-ota-rustfs`; the RustFS console is at `http://localhost:9001/rustfs/console/`.
+
 - **A GPU text area at its max height scrolls** (`render-wgpu` minor, `ios-sim`, `android-sim`
   patch; #3273). A text area that grew to `max_rows` stopped growing, but its lines ran on past the
   bottom edge, clipped, with the caret out of sight and nothing to scroll them. It now scrolls its

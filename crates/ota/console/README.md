@@ -65,10 +65,10 @@ The keys need `s3:GetObject`, `s3:PutObject` and `s3:ListBucket` on the
 location (listing finds the builds reported from the field). The console
 reads the location at startup and logs a warning if it can't.
 
-**Against the demo's MinIO** (`crates/ota/demo/setup.sh`):
+**Against the demo's S3 store** (`crates/ota/demo/setup.sh`):
 
 ```sh
-. crates/ota/demo/minio.env
+. crates/ota/demo/s3.env
 OTA_CONSOLE_LOCATION=s3://ota-demo/demo cargo run -p ota-console --features server --bin server
 ```
 
@@ -84,13 +84,13 @@ with every kind of mismatch.
 **Developing the console** (it rebuilds the page and the server on save):
 
 ```sh
-crates/ota/console/dev.sh                 # against the demo's MinIO, on :3100
+crates/ota/console/dev.sh                 # against the demo's S3 store, on :3100
 crates/ota/console/dev.sh --port 3001     # any `idealyst dev` arguments pass through
 ```
 
-`dev.sh` sets the demo's MinIO variables. Plain `idealyst dev --web` works too,
+`dev.sh` sets the demo's S3 store variables. Plain `idealyst dev --web` works too,
 with the variables above exported first.
 
-If the location isn't set, or the store can't be read (MinIO stopped, wrong
+If the location isn't set, or the store can't be read (the store stopped, wrong
 keys), the console still starts. The page says what's wrong, and **Refresh**
 retries.

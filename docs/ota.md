@@ -96,7 +96,7 @@ state:
 - what it's doing (downloading, ready for the next launch, failed).
 
 `ota.checks()` gives when the last check ended and when the next starts.
-`crates/ota/demo` shows all of it live, against a local MinIO.
+`crates/ota/demo` shows all of it live, against a local S3 store.
 
 ## Publish
 
@@ -276,13 +276,16 @@ bundles are immutable. `bucket` can also be a local directory, with
 
 ## Testing against S3
 
-MinIO speaks the S3 API, including the conditional writes publishing relies
-on, so a local container stands in for S3 and the CDN:
+RustFS speaks the S3 API, including the conditional writes publishing relies
+on, so a local container stands in for S3 and the CDN. It is the store
+`idealyst configure devcontainer --minio` generates; the `minio/minio` image
+left Docker Hub in 2026-09.
 
 ```sh
-docker run -d --name ota-minio -p 9000:9000 -p 9001:9001 \
-  -e MINIO_ROOT_USER=otatest -e MINIO_ROOT_PASSWORD=otatest-secret \
-  minio/minio server /data --console-address :9001
+docker run -d --name ota-rustfs -p 9000:9000 -p 9001:9001 \
+  -e RUSTFS_ACCESS_KEY=otatest -e RUSTFS_SECRET_KEY=otatest-secret \
+  -e RUSTFS_CONSOLE_ENABLE=true \
+  rustfs/rustfs:1.0.7
 
 export AWS_ACCESS_KEY_ID=otatest AWS_SECRET_ACCESS_KEY=otatest-secret \
        AWS_DEFAULT_REGION=us-east-1 AWS_ENDPOINT_URL=http://localhost:9000

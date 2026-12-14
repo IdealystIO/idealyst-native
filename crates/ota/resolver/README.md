@@ -82,10 +82,10 @@ reports it stored. A manifest it answered but didn't store (reports ignored,
 or past `OTA_RESOLVE_MAX_REPORTED`) is forgotten, so clients posting many
 manifests can't grow its memory.
 
-## Locally, with the demo's MinIO
+## Locally, with the demo's S3 store
 
 ```sh
-. crates/ota/demo/minio.env
+. crates/ota/demo/s3.env
 OTA_LOCATION=s3://ota-demo/demo cargo run -p ota-resolver
 IDEALYST_OTA_RESOLVER=http://127.0.0.1:3200 cargo run -p ota-demo
 ```

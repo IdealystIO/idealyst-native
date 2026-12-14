@@ -399,6 +399,28 @@ fn regression_object_store_is_a_pullable_pinned_rustfs() {
     assert!(m.contains("MINIO_ENDPOINT") && m.contains("http://minio:9000"), "apps keep their env:\n{m}");
 }
 
+/// Regression (#3267): after #3149 the OTA guide and the OTA demo's setup
+/// script still ran `minio/minio`, which can no longer be pulled. Every
+/// local S3 store the repo tells a reader to start is the image `configure`
+/// generates, pin included, so the two cannot drift apart again.
+#[test]
+fn regression_ota_docs_start_the_store_configure_generates() {
+    let tmp = tempfile::tempdir().unwrap();
+    devcontainer::apply(tmp.path(), &req(vec![enable("minio")])).unwrap();
+    let m = managed(tmp.path());
+    let image = m
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("image: rustfs/rustfs:"))
+        .map(|tag| format!("rustfs/rustfs:{tag}"))
+        .unwrap_or_else(|| panic!("the store's image:\n{m}"));
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    for file in ["docs/ota.md", "crates/ota/demo/setup.sh"] {
+        let text = std::fs::read_to_string(repo.join(file)).unwrap();
+        assert!(!text.contains("minio/minio server"), "{file} still runs minio/minio");
+        assert!(text.contains(&image), "{file} does not start {image}");
+    }
+}
+
 #[test]
 fn fresh_init_scaffolds_base_and_managed_files() {
     let tmp = tempfile::tempdir().unwrap();

@@ -1,6 +1,6 @@
 # The over-the-air demo: a macOS window whose top half is native (the
 # updater's state, live) and whose bottom half is a remote component
-# downloaded from a local MinIO bucket. Edit `Panel` in src/lib.rs, run
+# downloaded from a local S3 bucket (RustFS). Edit `Panel` in src/lib.rs, run
 # ./publish.sh, and the window picks it up within seconds. See README.md.
 
 [package]
@@ -42,7 +42,7 @@ host-appkit = { workspace = true }
 [package.metadata.idealyst.remote]
 bundles = [{ name = "panel", package = "ota-demo" }]
 
-# Where releases live: the local MinIO that ./setup.sh starts.
+# Where releases live: the local S3 store that ./setup.sh starts.
 [package.metadata.idealyst.ota]
 url = "http://localhost:9000/ota-demo/demo"
 bucket = "s3://ota-demo/demo"

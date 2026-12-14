@@ -1,5 +1,5 @@
 //! The demo's window, against the mock backend, reading the live release
-//! location in Cargo.toml (the local MinIO from ./setup.sh, with a release
+//! location in Cargo.toml (the local S3 store from ./setup.sh, with a release
 //! published by ./publish.sh). `#[ignore]`d, so a plain `cargo test` lists
 //! it as ignored instead of passing it unrun: run ./setup.sh and
 //! ./publish.sh, then `cargo test -p ota-demo --test live -- --ignored`.
@@ -7,7 +7,7 @@
 use host_mock::{pump, Harness};
 
 #[test]
-#[ignore = "needs the demo's MinIO with a release: run ./setup.sh and ./publish.sh, then cargo test -p ota-demo --test live -- --ignored"]
+#[ignore = "needs the demo's S3 store with a release: run ./setup.sh and ./publish.sh, then cargo test -p ota-demo --test live -- --ignored"]
 fn the_window_shows_the_updater_and_the_downloaded_panel() {
     let cache = tempfile::tempdir().unwrap();
     pump::install_executor();
