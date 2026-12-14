@@ -1,7 +1,7 @@
 recorded_at_epoch,scenario_id,run_id,framework_commit,model,rubric_points,max_points,final_score,agent_total_tokens,mcp_payload_tokens,total_calls,duplicate_calls,mcp_calls,mcp_errors,mcp_tools_used,doc_bypass_reads,items_passed,items_failed,items_skipped,items_neutralized,lint_clean,lint_diagnostics,judge_visual_polish,judge_layout_sanity,judge_accessibility,judge_error_handling,judge_code_organization
-1797271967,design-members,run-0,e48a2baf0,claude-opus-5-5,38,42,38.427,367222,33432,88,14,55,2,20,12,17,2,0,0,true,0,,,,,
-1797272911,design-members,run-3,e48a2baf0,claude-opus-5-5,40,42,40.448,257902,9538,93,6,54,1,23,20,18,1,0,0,false,2,,,,,
-1797273469,design-members,run-1,e48a2baf0,claude-opus-5-5,38,42,38.448,259190,26123,77,11,49,1,16,9,17,2,0,0,true,0,,,,,
-1797274324,design-members,run-4,e48a2baf0,claude-opus-5-5,40,42,40.442,292317,4820,108,10,66,5,23,15,18,1,0,0,false,2,,,,,
-1797274846,design-members,run-2,e48a2baf0,claude-opus-5-5,38,42,38.433,334425,37337,74,5,46,1,21,10,17,2,0,0,true,0,,,,,
-1797275672,design-members,run-5,e48a2baf0,claude-opus-5-5,40,42,40.433,332826,9507,115,9,72,9,23,14,18,1,0,0,false,3,,,,,
+1797278970,design-members,run-0,e48a2baf0,claude-opus-5-5,40,42,40.427,367222,33432,88,14,55,2,20,12,18,1,0,0,true,0,,,,,
+1797278970,design-members,run-1,e48a2baf0,claude-opus-5-5,40,42,40.448,259190,26123,77,11,49,1,16,9,18,1,0,0,true,0,,,,,
+1797278970,design-members,run-2,e48a2baf0,claude-opus-5-5,38,42,38.433,334425,37337,74,5,46,1,21,10,17,2,0,0,true,0,,,,,
+1797278970,design-members,run-3,e48a2baf0,claude-opus-5-5,40,42,40.448,257902,9538,93,6,54,1,23,20,18,1,0,0,false,2,,,,,
+1797278970,design-members,run-4,e48a2baf0,claude-opus-5-5,40,42,40.442,292317,4820,108,10,66,5,23,15,18,1,0,0,false,2,,,,,
+1797278970,design-members,run-5,e48a2baf0,claude-opus-5-5,40,42,40.433,332826,9507,115,9,72,9,23,14,18,1,0,0,false,3,,,,,

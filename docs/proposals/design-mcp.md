@@ -989,9 +989,9 @@ and a `Dialog`, plus one project component.
 
    | | idealyst MCP only | + design-mcp |
    |---|---|---|
-   | Rubric points, mean (each run) | 38 (38/38/38) | 40 (40/40/40) |
+   | Rubric points, mean (each run) | 39 (40/40/38) | 40 (40/40/40) |
    | `idealyst lint` findings | 0 (0/0/0) | 2 (2/2/3) |
-   | Off-theme items failed (hex, px) | 1 (1/1/1) | 0 (0/0/0) |
+   | Off-theme items failed (hex, px) | 0 (0/0/1) | 0 (0/0/0) |
    | Compile commands the agent ran | 3 (4/2/3) | 4 (4/2/5) |
    | `design_generate` calls | 0 (0/0/0) | 4 (1/6/5) |
    | Active time, min | 5.6 (6.9/5.6/4.3) | 9.3 (10.2/8.9/8.8) |
@@ -1006,16 +1006,27 @@ and a `Dialog`, plus one project component.
    design-members: no run in either arm used `ListStates` (every run
    lost those 2 points), though all eight browser checks, the loading,
    empty, error-with-retry and no-results states among them, passed in
-   all six. The plain arm also lost the px item every time, writing
-   `Length::Px(0.0)` for a `min_width` / `min_height` in a hand-made
-   stylesheet; the design arm wrote no stylesheet. So design-mcp came out
-   2 points ahead, in more time (9.3 against 5.6 min) and slightly more
-   cost. Its slot functions drew `prefer-component` again (2 to 3 per
-   run; the suite stays on the pinned `e48a2baf0`, before #3271). Its
-   MCP errors were mostly `design_edit` ops missing a field, and in one
-   run `design_generate` and `vocabulary` failed with "the preview host
+   all six. Scored under the zero-length rule (below): the plain arm's
+   stylesheets set `min_width` / `min_height` to `Length::Px(0.0)`, which
+   now passes; plain run-2 still fails the px item for
+   `Length::Px(SEARCH_FIELD_MAX_WIDTH)`. The design arm wrote no
+   stylesheet. So the arms tie but for that one run, and design-mcp took
+   more time (9.3 against 5.6 min) at slightly more cost. Its slot
+   functions drew `prefer-component` again (2 to 3 per run; the suite
+   stays on the pinned `e48a2baf0`, before #3271). Its MCP errors were
+   mostly `design_edit` ops missing a field, and in one run
+   `design_generate` and `vocabulary` failed with "the preview host
    didn't build" followed by framework file paths, which point the agent
    away from its own code.
+
+   **Rubric change (Nicho, 2026-12-14):** `no_px_sizes` lets a zero
+   length through (`Length::Px(0.0)`, `px(0)`) in all six scenarios; the
+   layouts guide asks for it on a flex child's min size, and the
+   `theme-only` lint already allows it. Any nonzero literal, constant or
+   expression still fails. design-members and design-invite run-0 were
+   rescored from their saved locator verdicts (plain runs 0 and 1 went
+   from 38 to 40, nothing else changed); design-settings and
+   design-notes had no run that failed on a zero.
 
    The transcripts show every run *did* read `ListStates` (all six
    described it) and turned it down because the screen's words didn't
