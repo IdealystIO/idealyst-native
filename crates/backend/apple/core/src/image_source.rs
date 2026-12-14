@@ -173,10 +173,7 @@ pub fn fetch_image(
     use objc2::{msg_send, msg_send_id};
     use std::sync::Mutex;
 
-    let ns_url_str = objc2_foundation::NSString::from_str(url);
-    let ns_url: Option<Retained<AnyObject>> =
-        unsafe { msg_send_id![objc2::class!(NSURL), URLWithString: &*ns_url_str] };
-    let Some(ns_url) = ns_url else {
+    let Some(request) = url_request(url) else {
         done(Err(SrcFailure::UnstartableFetch));
         return;
     };
@@ -221,7 +218,7 @@ pub fn fetch_image(
         },
     );
     let task: *mut AnyObject = unsafe {
-        msg_send![session, dataTaskWithURL: &*ns_url, completionHandler: &*completion]
+        msg_send![session, dataTaskWithRequest: &*request, completionHandler: &*completion]
     };
     if task.is_null() {
         let done = slot.lock().ok().and_then(|mut s| s.take());
@@ -231,6 +228,34 @@ pub fn fetch_image(
         return;
     }
     let _: () = unsafe { msg_send![task, resume] };
+}
+
+/// The `NSMutableURLRequest` an image fetch sends: `url`, carrying the
+/// headers the app set for its origin (`origin_headers::set`, e.g. an API's
+/// `Authorization`). `None` when `NSURL` can't parse `url`.
+#[cfg(any(target_os = "ios", target_os = "tvos", target_os = "macos"))]
+pub fn url_request(url: &str) -> Option<objc2::rc::Retained<objc2::runtime::AnyObject>> {
+    use objc2::rc::Retained;
+    use objc2::runtime::AnyObject;
+    use objc2::{msg_send, msg_send_id};
+    use objc2_foundation::NSString;
+
+    let ns_url: Option<Retained<AnyObject>> =
+        unsafe { msg_send_id![objc2::class!(NSURL), URLWithString: &*NSString::from_str(url)] };
+    let ns_url = ns_url?;
+    let request: Option<Retained<AnyObject>> =
+        unsafe { msg_send_id![objc2::class!(NSMutableURLRequest), requestWithURL: &*ns_url] };
+    let request = request?;
+    for (name, value) in origin_headers::for_url(url) {
+        let _: () = unsafe {
+            msg_send![
+                &*request,
+                setValue: &*NSString::from_str(&value),
+                forHTTPHeaderField: &*NSString::from_str(&name)
+            ]
+        };
+    }
+    Some(request)
 }
 
 /// `NSHTTPURLResponse.statusCode`, or `None` for a nil / non-HTTP response.
@@ -306,4 +331,31 @@ pub fn read_bundled_asset(path: &str) -> Option<Vec<u8>> {
     crate::image_load_policy::asset_candidates(resource_dir.as_deref(), path)?
         .iter()
         .find_map(|file| std::fs::read(file).ok())
+}
+
+#[cfg(all(test, any(target_os = "ios", target_os = "tvos", target_os = "macos")))]
+mod origin_header_tests {
+    use objc2::msg_send_id;
+    use objc2::rc::Retained;
+    use objc2_foundation::NSString;
+
+    fn header(request: &objc2::runtime::AnyObject, name: &str) -> Option<String> {
+        let v: Option<Retained<NSString>> =
+            unsafe { msg_send_id![request, valueForHTTPHeaderField: &*NSString::from_str(name)] };
+        v.map(|s| s.to_string())
+    }
+
+    /// #3048: an image fetch from an API behind sign-in was a 401, because
+    /// the request carried no way to add `Authorization`. The request now
+    /// carries the app's headers for the URL's origin, and only its own.
+    #[test]
+    fn image_request_carries_the_origins_headers() {
+        origin_headers::set("https://apple-img.test", "Authorization", "Bearer t");
+        let mine = super::url_request("https://apple-img.test/files/1.png").expect("parses");
+        let other = super::url_request("https://elsewhere.test/1.png").expect("parses");
+        origin_headers::clear("https://apple-img.test");
+        assert_eq!(header(&mine, "Authorization").as_deref(), Some("Bearer t"));
+        assert_eq!(header(&other, "Authorization"), None);
+        assert!(super::url_request("http://bad host/x").is_none());
+    }
 }

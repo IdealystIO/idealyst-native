@@ -68,6 +68,9 @@ runtime-shared = { workspace = true, features = ["embed-font-bytes"] }
 # `image_source`'s CoreGraphics wrapper takes the platform-neutral
 # `SvgRaster` (data:-URI + SVG decoding shared with Android).
 backend-image-source = { workspace = true }
+# Headers the app set per origin (`origin_headers::set`): an image fetch
+# sends them (`image_source::url_request`).
+origin-headers = { workspace = true }
 
 [target.'cfg(any(target_os = "ios", target_os = "tvos", target_os = "macos"))'.dependencies]
 objc2 = "0.5"
