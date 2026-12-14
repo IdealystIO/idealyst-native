@@ -381,6 +381,24 @@ fn agent_enable_is_idempotent_byte_stable() {
     );
 }
 
+/// Regression (#3149): the object store was `minio/minio`, which left Docker
+/// Hub in 2026-09, so a devcontainer built on a machine without it cached
+/// failed to pull. It is a pinned RustFS now, under the same `minio`
+/// service and `MINIO_*` env, with no MinIO `command` and its own volume.
+#[test]
+fn regression_object_store_is_a_pullable_pinned_rustfs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    devcontainer::apply(dir, &req(vec![enable("minio")])).unwrap();
+    let m = managed(dir);
+    assert!(!m.contains("minio/minio"), "{m}");
+    assert!(m.contains("image: rustfs/rustfs:1."), "pinned, not latest:\n{m}");
+    assert!(!m.contains("server /data"), "MinIO's command would be RustFS's arguments:\n{m}");
+    assert!(m.contains("RUSTFS_ACCESS_KEY") && m.contains("RUSTFS_SECRET_KEY"), "{m}");
+    assert!(m.contains("idealyst-rustfs-data"), "{m}");
+    assert!(m.contains("MINIO_ENDPOINT") && m.contains("http://minio:9000"), "apps keep their env:\n{m}");
+}
+
 #[test]
 fn fresh_init_scaffolds_base_and_managed_files() {
     let tmp = tempfile::tempdir().unwrap();
@@ -403,7 +421,7 @@ fn fresh_init_scaffolds_base_and_managed_files() {
     // Managed file carries both services + the dev override env.
     let m = managed(dir);
     assert!(m.contains("postgres:16"));
-    assert!(m.contains("minio/minio"));
+    assert!(m.contains("rustfs/rustfs:"));
     assert!(m.contains("DATABASE_URL"));
     assert!(m.contains("MINIO_ENDPOINT"));
     assert!(m.contains("MANAGED BY IDEALYST"));

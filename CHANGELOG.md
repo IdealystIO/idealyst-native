@@ -5949,6 +5949,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **`configure devcontainer --minio` writes a store that can be pulled** (`configure` patch,
+  shipped in the `idealyst` CLI; #3149). It named `minio/minio`, which left Docker Hub in
+  2026-09, so a devcontainer built on a machine without the image cached failed to start. The
+  service is now RustFS (`rustfs/rustfs:1.0.7`, health-checked), still named `minio` with the same
+  `MINIO_*` env. RustFS does not read MinIO's data: it starts from a new `idealyst-rustfs-data`
+  volume, and a project upgrading keeps its old `idealyst-minio-data` volume until it removes it.
+
 - **A Menu or Select is driven from the keyboard** (`idea-ui` minor; #3184). An open menu took
   no focus and handled no key, so one opened from the keyboard (a table cell's pick editor,
   opened by Enter) could only be picked with a pointer. Now ArrowDown and ArrowUp move a

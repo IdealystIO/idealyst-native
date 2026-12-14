@@ -8,8 +8,7 @@
 //! (inspected 2026-08 — the image only ships headless Chromium), and compose
 //! `command:` args *append* to the entrypoint, so we pass only the transport
 //! flags and inherit the browser setup. The image publishes no stable major
-//! tag (only fast-moving `v0.0.x` patch tags), so like `minio/minio` it is
-//! used untagged rather than pinned to a patch that would go stale.
+//! tag (only fast-moving `v0.0.x` patch tags), so it is used untagged rather than pinned to a patch that would go stale.
 //!
 //! The MCP endpoint is streamable HTTP at `/mcp` (legacy SSE at `/sse`);
 //! `PLAYWRIGHT_MCP_URL` on the app service points at it. Inside the dev

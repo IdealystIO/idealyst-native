@@ -56,6 +56,13 @@ enabled — that's how a re-run knows what to preselect.
 | `minio` | — | `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY` |
 | `playwright` | — | `PLAYWRIGHT_MCP_URL` |
 
+The `minio` service is an S3-compatible store, RustFS (`rustfs/rustfs`,
+pinned), under the `minio` name, host name and env: `minio/minio` can no
+longer be pulled from Docker Hub. Its console is on 9001 at
+`/rustfs/console/`. RustFS does not read MinIO's data, so it starts from an
+empty volume (`idealyst-rustfs-data`); a project upgrading from the MinIO
+service keeps its old `idealyst-minio-data` volume until it removes it.
+
 Each data-bearing service also declares a named volume so its data survives
 container rebuilds. No host ports are published — the dev container reaches
 each sidecar by service name on the compose network.
