@@ -19,7 +19,7 @@ use runtime_shared::style::{
     Transition, UserSelect,
 };
 use runtime_shared::{
-    AlignItems, Color, Easing, FlexDirection, FontFamily, FontStyle, FontWeight, Gradient,
+    AlignItems, Color, Easing, FlexDirection, FontFamily, FontScale, FontStyle, FontWeight, Gradient,
     GradientKind, GradientStop, JustifyContent, Length, ObjectFit, Overflow, Position,
     RadialExtent, StyleRules, TextAlign, Tokenized, Transform,
 };
@@ -141,6 +141,7 @@ fn every_property_set() -> StyleRules {
         font_style: Some(FontStyle::Italic),
         line_height: n(1.4),
         letter_spacing: n(0.5),
+        font_scale: Some(FontScale::Max(1.25)),
         text_align: Some(TextAlign::Justify),
         underline: Some(true),
         strikethrough: Some(true),
@@ -224,7 +225,10 @@ fn every_property_set() -> StyleRules {
     }
 }
 
-/// Every `StyleRules` property survives the wire.
+/// Every `StyleRules` property survives the wire, except `font_scale`,
+/// which is resolved before it: the sidecar's vocabulary has already
+/// applied the OS text size and the cap to `font_size` / `line_height` /
+/// `letter_spacing`, so the client receives `None` and never scales twice.
 ///
 /// Regression: `WireStyleRules` mirrored only a subset, so a wire-mode
 /// app silently dropped the rest — a button's `align_self: FlexStart`
@@ -235,7 +239,7 @@ fn every_property_set() -> StyleRules {
 fn regression_every_style_property_round_trips_the_wire() {
     let sent = every_property_set();
     let received = over_the_wire(&sent);
-    assert_eq!(received, sent);
+    assert_eq!(received, StyleRules { font_scale: None, ..sent });
 }
 
 /// An empty style stays empty — nothing on the client side invents a
@@ -297,6 +301,10 @@ fn every_enum_variant_maps_to_its_twin() {
         TextTransform::Capitalize,
     );
     sweep!(font_style: FontStyle::Normal, FontStyle::Italic);
+    for scale in [FontScale::Max(1.5), FontScale::Fixed] {
+        let rules = StyleRules { font_scale: Some(scale), ..StyleRules::default() };
+        assert_eq!(over_the_wire(&rules), StyleRules::default(), "font_scale is applied before the wire: {scale:?}");
+    }
     sweep!(
         overscroll_behavior: OverscrollBehavior::Auto,
         OverscrollBehavior::Contain,
