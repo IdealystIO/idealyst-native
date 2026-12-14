@@ -97,7 +97,13 @@ mcp = ["catalog"]
 # to nothing — `#[prop(example = …)]` is accepted and dropped, and a
 # `#[prop_control]` impl disappears. Implies `catalog` (the symbols live
 # in catalog entries).
-previews = ["catalog"]
+previews = ["catalog", "design-live"]
+
+# The part of `previews` that builds a component from control values, for a
+# live design model in an app: each props struct's `PreviewProps` impl, the
+# component's preview fn and its `PreviewFn` registration, and
+# `#[prop_control]` impls. No catalog, no docs, no recipe exports.
+design-live = []
 
 # Compile-time documentation enforcement. When on, `#[component]` errors
 # if the component fn has no `///` doc comment, and

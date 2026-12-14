@@ -104,9 +104,10 @@ pub mod handlers;
 /// remote components.
 pub mod host_types;
 pub mod prims;
-/// Component previews with prop controls for generated docs — the
-/// `previews` feature only (see the module docs).
-#[cfg(feature = "previews")]
+/// Component previews with prop controls: the builder path under
+/// `design-live`, the docs' catalog parts under `previews` too (see the
+/// module docs).
+#[cfg(feature = "design-live")]
 pub mod previews;
 pub mod component_set;
 pub use component_set::ComponentSet;

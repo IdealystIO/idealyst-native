@@ -45,7 +45,11 @@ mcp = ["catalog"]
 # `#[prop_control]` impls compile. Only the `idealyst docs` build turns it
 # on — `dev` deliberately does not, so dev and release builds never
 # compile a preview or a `PropControl` impl.
-previews = ["catalog", "runtime-vocabulary/previews", "runtime-macros/previews"]
+previews = ["catalog", "runtime-vocabulary/previews", "runtime-macros/previews", "design-live"]
+# The builder half of `previews` for an app that draws design models live
+# (the `design-live` crate): components build from control values, with no
+# catalog or docs compiled in. `previews` implies it.
+design-live = ["runtime-vocabulary/design-live", "runtime-macros/design-live"]
 # What a dev-session wrapper turns on: the automation registry AND the
 # MCP catalog. NOTE: `runtime-vocabulary/robot` does not forward
 # `runtime-shared/robot`, so a native dev wrapper that also needs the

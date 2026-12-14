@@ -30,6 +30,8 @@ catalog = ["runtime-macros-expand/catalog"]
 # Backward-compatible alias for `catalog`.
 mcp = ["catalog"]
 previews = ["runtime-macros-expand/previews"]
+# See runtime-macros-expand's `design-live`.
+design-live = ["runtime-macros-expand/design-live"]
 strict-docs = ["runtime-macros-expand/strict-docs"]
 strict-naming = ["runtime-macros-expand/strict-naming"]
 

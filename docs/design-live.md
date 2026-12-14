@@ -73,6 +73,17 @@ Each component node's first element has its model node id as its
 finds `test_id = "del"`, and an editor can map an element back to its node.
 Each distinct id is kept once for the life of the thread.
 
+## What it compiles
+
+Building a component from values needs each component's preview builder.
+`design-live` turns on `runtime-core`'s `design-live` feature, which is
+the builder half of `previews`: each props struct's `PreviewProps`, the
+component's preview fn and its registration, and `#[prop_control]`
+impls. The catalog, the docs and the controls JSON stay out. `previews`
+(what `idealyst docs` and design-host use) implies it. Cargo unifies
+features, so in an app that links `design-live` every component in the
+graph gets its builder.
+
 ## Where it is used
 
 design-host's SSR previews use the same walker

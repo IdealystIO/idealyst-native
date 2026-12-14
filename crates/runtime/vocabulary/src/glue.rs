@@ -241,7 +241,7 @@ pub use ::mcp_catalog as __mcp;
 // Preview anchor: the `previews`-gated emissions spell
 // `::runtime_core::previews::…`, retargeted to here; authors reach it as
 // `runtime_core::previews` for their `#[prop_control]` impls.
-#[cfg(feature = "previews")]
+#[cfg(feature = "design-live")]
 pub use crate::previews;
 
 // Hot-reload dispatch anchor, the `__mcp` of the subsecond split. The

@@ -2040,6 +2040,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   slowest first. New public module `robot_test::trace` (`TRACE_ENV`, `file_name`,
   `read_summaries`, `format_summaries`, `TraceSummary`). See `docs/robot.md`.
 
+- **A slim `design-live` feature: build components from values without the catalog**
+  (`runtime-core`, `runtime-vocabulary`, `runtime-macros`, `runtime-macros-expand` minor; #3193,
+  decision 5 of `docs/proposals/plugins.md`). The builder half of `previews`: props structs'
+  `PreviewProps`, each component's preview fn and its `PreviewFn` registration, and
+  `#[prop_control]` impls, with no catalog, docs or controls JSON. `previews` implies it;
+  the `design-live` crate turns on only this. `runtime_vocabulary::previews` builds under it, and
+  `controls_json` stays `previews`-only.
+
 - **`idealyst design vocabulary`** (`idealyst-cli` minor, `design-mcp` minor; #3193). Writes a
   project's design vocabulary as JSON (`--project <dir>`, `--out <file>`): its preview host is
   built as design-mcp builds it and asked for every component the project links. A live design

@@ -7,8 +7,9 @@ description = "Renders a design model live in an app, on any backend: real state
 
 [dependencies]
 # Each node builds through its component's preview builder
-# (`Preview::render_filled`).
-runtime-core = { workspace = true, features = ["previews"] }
+# (`Preview::render_filled`): the slim `design-live` half of `previews`,
+# with no catalog or docs.
+runtime-core = { workspace = true, features = ["design-live"] }
 runtime-vocabulary = { workspace = true }
 runtime-scene = { workspace = true }
 runtime-world = { workspace = true }

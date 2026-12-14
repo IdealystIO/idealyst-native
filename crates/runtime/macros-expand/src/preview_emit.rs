@@ -36,7 +36,7 @@ const CHILDREN_PLACEHOLDER: &str = "Child content";
 /// `impl PreviewProps for #props`. Empty for a generic props struct (no
 /// single type to preview) and with the feature off.
 pub(crate) fn props_impl(props: &Ident, generic: bool, fields: &[FieldIn<'_>]) -> TokenStream2 {
-    if !cfg!(feature = "previews") || generic {
+    if !cfg!(feature = "design-live") || generic {
         return TokenStream2::new();
     }
     let pushes = fields.iter().map(|f| {
@@ -235,6 +235,26 @@ pub(crate) fn registration(kind: &str, name: &str, symbol: &str) -> TokenStream2
     }
 }
 
+/// A component's [`PreviewFn`](runtime_vocabulary::previews::PreviewFn)
+/// registration in a `design-live` build without the catalog: what a live
+/// design looks a component up by. A catalog build registers it beside the
+/// catalog's entries instead ([`registration`]), so this is empty there.
+pub(crate) fn live_registration(name: &str, symbol: &str) -> TokenStream2 {
+    if !cfg!(feature = "design-live") || cfg!(feature = "catalog") || symbol.is_empty() {
+        return TokenStream2::new();
+    }
+    let preview_fn = Ident::new(symbol, proc_macro2::Span::call_site());
+    quote! {
+        ::runtime_core::previews::__inventory::submit! {
+            ::runtime_core::previews::PreviewFn {
+                module_path: module_path!(),
+                name: #name,
+                preview: #preview_fn,
+            }
+        }
+    }
+}
+
 /// The exported symbol for an item named `name` declared at `ident`.
 ///
 /// Crate name + item name + the declaring ident's line and column: unique
@@ -258,7 +278,7 @@ fn symbol_name(kind: &str, ident: &Ident) -> String {
 /// `setup` is `#[component(preview_setup = …)]`: a `Fn()` the preview runs
 /// before each build of the component (`Preview::with_setup`).
 pub(crate) fn component_symbol(tag: &Ident, setup: Option<&Expr>) -> (TokenStream2, String) {
-    if !cfg!(feature = "previews") {
+    if !cfg!(feature = "design-live") {
         // No preview, but the setup is still type-checked: a fixture that
         // rots is caught by an ordinary build, and the items only it names
         // aren't reported unused. Never called, so nothing is generated.
@@ -424,5 +444,25 @@ mod tests {
         let with_args: syn::ItemFn = syn::parse_quote!(fn custom(label: String) -> Element { todo!() });
         let (tokens, symbol) = recipe_symbol(&with_args);
         assert!(tokens.is_empty() && symbol.is_empty());
+    }
+}
+
+/// A `design-live` build without the catalog registers a component's
+/// preview fn on its own, and emits its props impl and preview export: what
+/// a live design needs and nothing of the docs.
+#[cfg(all(test, feature = "design-live", not(feature = "catalog")))]
+mod design_live_tests {
+    use super::*;
+
+    #[test]
+    fn a_slim_build_registers_the_preview_fn_without_the_catalog() {
+        let out = live_registration("Card", "__idealyst_preview__app__Card__3_4").to_string();
+        assert!(out.contains(":: runtime_core :: previews :: __inventory :: submit !"), "{out}");
+        assert!(out.contains("PreviewFn") && out.contains("__idealyst_preview__app__Card__3_4"), "{out}");
+        assert!(!out.contains("__mcp"), "nothing of the catalog: {out}");
+        assert!(live_registration("Card", "").is_empty(), "no symbol, nothing to register");
+        let tag: Ident = syn::parse_quote!(Card);
+        let (export, symbol) = component_symbol(&tag, None);
+        assert!(!symbol.is_empty() && export.to_string().contains(&symbol), "the preview fn is exported");
     }
 }

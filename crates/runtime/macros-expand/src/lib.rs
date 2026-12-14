@@ -259,7 +259,7 @@ pub fn prop_control(attr: TokenStream, item: TokenStream) -> TokenStream {
         )
         .to_compile_error();
     }
-    if cfg!(feature = "previews") {
+    if cfg!(feature = "design-live") {
         quote! { #item_impl }
     } else {
         TokenStream::new()
@@ -287,7 +287,7 @@ pub fn derive_prop_control(input: TokenStream) -> TokenStream {
         )
         .to_compile_error();
     }
-    if !cfg!(feature = "previews") {
+    if !cfg!(feature = "design-live") {
         return TokenStream::new();
     }
     let ty = &input.ident;
@@ -728,6 +728,7 @@ fn emit_component_fn(
         } else {
             preview_emit::component_symbol(&item_fn.sig.ident, attr.preview_setup.as_ref())
         };
+    let live_registration = preview_emit::live_registration(&item_fn.sig.ident.to_string(), &preview_symbol);
     #[cfg(not(feature = "catalog"))]
     let _ = &preview_symbol;
 
@@ -790,6 +791,7 @@ fn emit_component_fn(
         #item_fn
         #invocation
         #preview_export
+        #live_registration
         #mcp_registration
         #external_registration
         #import_registration

@@ -11445,6 +11445,7 @@ version = "15.1.0"
 dependencies = [
  "dev-hot",
  "host-mock",
+ "inventory",
  "linkme",
  "mcp-catalog",
  "origin-headers",

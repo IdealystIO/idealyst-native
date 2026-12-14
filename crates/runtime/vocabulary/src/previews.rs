@@ -1132,6 +1132,7 @@ pub trait PreviewProps: BuildElement + 'static {
 /// What `#[component]` registers as its `PreviewControlsEntry` in a
 /// `previews` build, so a design model validates prop values against a
 /// component's own types without linking it.
+#[cfg(feature = "previews")]
 pub fn controls_json(preview: fn() -> Preview) -> String {
     let fields = crate::glue::__with_fresh_world(|| {
         preview()
@@ -1153,10 +1154,10 @@ pub fn controls_json(preview: fn() -> Preview) -> String {
 }
 
 /// A component's preview function, registered by `#[component]` in a
-/// `previews` build beside its catalog `PreviewEntry`: how a native process
-/// (a design model's preview host) builds any linked component from data
-/// by its `(module_path, name)`, in the same build that records the
-/// catalog. The docs app reaches previews by their exported symbols
+/// `design-live` build (a `previews` build too, beside its catalog
+/// `PreviewEntry`): how a native process (a design model's preview host, a
+/// live design in an app) builds any linked component from data by its
+/// `(module_path, name)`. The docs app reaches previews by their exported symbols
 /// instead, because inventory registrations are pruned from a wasm bundle.
 #[derive(Debug)]
 pub struct PreviewFn {
@@ -1168,11 +1169,15 @@ pub struct PreviewFn {
     pub preview: fn() -> Preview,
 }
 
-crate::glue::__mcp::inventory::collect!(PreviewFn);
+::inventory::collect!(PreviewFn);
+
+/// The registry `#[component]` submits its [`PreviewFn`] to.
+#[doc(hidden)]
+pub use ::inventory as __inventory;
 
 /// Every linked component's [`PreviewFn`].
 pub fn preview_fns() -> impl Iterator<Item = &'static PreviewFn> {
-    crate::glue::__mcp::inventory::iter::<PreviewFn>.into_iter()
+    ::inventory::iter::<PreviewFn>.into_iter()
 }
 
 /// The preview function of the component `name` declared in `module_path`.

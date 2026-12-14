@@ -69,7 +69,13 @@ catalog = ["dep:mcp-catalog", "runtime-shared/catalog"]
 # `runtime-macros/previews`. Only the `idealyst docs` build enables it
 # (through `runtime-core/previews`); dev and release builds compile none
 # of it.
-previews = ["catalog", "dep:serde_json"]
+previews = ["catalog", "dep:serde_json", "design-live"]
+
+# The part of `previews` an app needs to build a component from control
+# values (a live design model, `design-live`): the `previews` module's
+# `PropControl`, `Preview`, `State` and the `PreviewFn` registry, without
+# the catalog, its docs or its controls JSON. `previews` implies it.
+design-live = ["dep:inventory"]
 
 # `hot-reload`: the subsecond dispatch anchor for the `#[component]`
 # split. Links `dev-hot` (with its own `hot` feature, i.e. the real
@@ -147,6 +153,9 @@ runtime-template = { workspace = true }
 serde = { workspace = true }
 # The preview controls as catalog data (`previews::controls_json`).
 serde_json = { workspace = true, optional = true }
+# The `PreviewFn` registry of a `design-live` build that has no catalog
+# (the catalog re-exports the same crate).
+inventory = { version = "0.3", optional = true }
 # The remote element codec's wire format (feature `remote`).
 postcard = { version = "1", default-features = false, features = ["alloc"], optional = true }
 # The app's table of components bundles may import, filled at link time by
