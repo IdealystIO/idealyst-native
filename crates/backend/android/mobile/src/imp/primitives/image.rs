@@ -689,6 +689,20 @@ mod fetch {
             .map_err(e)?;
         env.call_method(&conn, "setReadTimeout", "(I)V", &[JValue::Int(FETCH_TIMEOUT_MS)])
             .map_err(e)?;
+        // The app's headers for this origin (`origin_headers::set`, e.g. an
+        // API's `Authorization`), the same headers `net`'s Android
+        // transport sends.
+        for (name, value) in origin_headers::for_url(url) {
+            let jname = env.new_string(&name).map_err(e)?;
+            let jvalue = env.new_string(&value).map_err(e)?;
+            env.call_method(
+                &conn,
+                "setRequestProperty",
+                "(Ljava/lang/String;Ljava/lang/String;)V",
+                &[JValue::Object(&jname), JValue::Object(&jvalue)],
+            )
+            .map_err(e)?;
+        }
         let status = env
             .call_method(&conn, "getResponseCode", "()I", &[])
             .and_then(|v| v.i())

@@ -59,6 +59,9 @@ runtime-layout = { workspace = true }
 # `image()` decoding shared with iOS/macOS: `data:` URIs, SVG sniffing, and
 # resvg rasterization (BitmapFactory reads neither SVG nor data: URIs).
 backend-image-source = { workspace = true }
+# Headers the app set per origin (`origin_headers::set`): a remote image
+# fetch sends them (`imp/primitives/image.rs`, `http_get`).
+origin-headers = { workspace = true }
 # Used by the Graphics primitive to expose the SurfaceView's
 # `Surface` as a standard raw-window-handle so any GPU library
 # (wgpu, etc.) can plug in. Tiny dep; trait + enum definitions only.
