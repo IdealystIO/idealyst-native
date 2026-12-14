@@ -3554,6 +3554,16 @@ impl Host {
         self.backend.borrow_mut().fullscreen = Some(Rc::new(hook));
     }
 
+    /// Install the platform's URL opener: what `open_url` (and, on a
+    /// backend with no in-place opener, `open_url_in_place`) runs on this
+    /// backend. A shell that reaches the OS passes the `url-opener` SDK's
+    /// `open`, the same opener the native backends on that OS use. Call it
+    /// before the app mounts: `start` hands it to `open_url` once. Without
+    /// one, `open_url` does nothing (the headless screenshotter, tests).
+    pub fn set_url_opener(&self, opener: impl Fn(&str) + 'static) {
+        self.backend.borrow_mut().url_opener = Some(Rc::new(opener));
+    }
+
     /// The shell's answer to a lock request, or a platform-side loss.
     /// Forwarded to the app-level pointer sink on change. While locked,
     /// the current mouse position is the lock point.
@@ -7008,6 +7018,26 @@ mod tests {
         runtime_shared::host::set_fullscreen(false);
         assert_eq!(*requests.borrow(), vec![true, false]);
         runtime_shared::host::install_fullscreen_setter(None);
+    }
+
+    /// `WgpuBackend` reported no URL opener, so `open_url` was a logged
+    /// no-op on every GPU shell (#3181: "Open in browser" did nothing on
+    /// macOS). The shell's opener now reaches `open_url`, and without one
+    /// `can_open_urls()` stays false.
+    #[test]
+    fn regression_3181_open_url_reaches_the_shell_opener() {
+        let host = Host::new(Rc::new(TestPainter), ColorScheme::Light);
+        runtime_vocabulary::backend::install_env_services(host.backend());
+        assert!(!runtime_shared::host::can_open_urls(), "no opener without a shell");
+        let opened: Rc<RefCell<Vec<String>>> = Rc::default();
+        let o = opened.clone();
+        host.set_url_opener(move |url| o.borrow_mut().push(url.to_owned()));
+        runtime_vocabulary::backend::install_env_services(host.backend());
+        assert!(runtime_shared::host::can_open_urls());
+        runtime_shared::host::open_url("https://example.com/a");
+        runtime_shared::host::open_url_in_place("https://example.com/b");
+        assert_eq!(*opened.borrow(), ["https://example.com/a", "https://example.com/b"]);
+        runtime_shared::host::install_url_opener(None);
     }
 
     /// Lock / cursor requests reach the shell hook; the shell's answer

@@ -1,0 +1,41 @@
+[package]
+name = "url-opener"
+version = "1.0.0"
+edition.workspace = true
+license.workspace = true
+
+# Hand a URL to the system's default handler: the browser for http(s), the
+# mail client for mailto:, the app registered for a custom scheme.
+#
+# The OS service behind `open_url` (`runtime_shared::host::open_url`). Every
+# backend's `AppEnvOps::url_opener` calls `open`, so the native widget
+# backends and the GPU shells on the same OS share one implementation:
+#
+#   - macOS:     NSWorkspace openURL:
+#   - iOS/tvOS:  UIApplication openURL:options:completionHandler:
+#   - Android:   an ACTION_VIEW intent on the ndk-context Context
+#   - Windows:   ShellExecuteW "open"
+#   - Linux:     xdg-open
+#   - web:       window.open(url, "_blank", "noopener")
+#   - others:    nothing; `is_supported()` is false.
+#
+# Apps call `open_url` (or `open_url_in_place`), not this crate.
+
+[dependencies]
+# The framework logger, for an open that did not happen.
+runtime-shared = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-glue = { workspace = true }
+
+[target.'cfg(any(target_os = "ios", target_os = "macos", target_os = "tvos"))'.dependencies]
+block2 = "0.5"
+objc2 = "0.5"
+objc2-foundation = { version = "0.2", features = ["NSString"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+ndk-context = "0.1"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.62", features = ["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }

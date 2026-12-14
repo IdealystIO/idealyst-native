@@ -574,6 +574,12 @@ sdk!(
     "Keep the display on at its normal brightness (no dimming, no sleep) while the app needs it — `keep_screen_on()` returns a counted guard that releases on drop; `use_keep_screen_on(on)` (a bool, signal or `rx!`) holds while `on` is true and the calling component is mounted. Only while the app is on screen; the power button still works. No permission. Survives Android Activity recreation and works under lock task. FLAG_KEEP_SCREEN_ON / isIdleTimerDisabled / Screen Wake Lock / IOKit assertion / power request / Inhibit portal. `is_supported()`. Display only: not the CPU or network, not the brightness. `install_keep_awake_labels` translates the reason a desktop may show."
 );
 sdk!(
+    "url-opener",
+    SdkCategory::Device,
+    SdkKind::Api,
+    "The OS service behind `open_url`: `open(url)` hands a URL to the system's default handler (NSWorkspace on macOS, UIApplication on iOS, an ACTION_VIEW intent on Android, ShellExecuteW on Windows, xdg-open on Linux, a `noopener` new tab on web), fire-and-forget; `is_supported()`. Every native backend and GPU shell installs it as its opener. Apps call `open_url` / `open_url_in_place` instead, which also honour a test's capture of external opens."
+);
+sdk!(
     "app-icon",
     SdkCategory::Device,
     SdkKind::Api,

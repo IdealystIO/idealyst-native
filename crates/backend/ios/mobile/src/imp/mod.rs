@@ -1753,38 +1753,8 @@ impl IosBackend {
     }
 
     pub(crate) fn url_opener_impl(&self) -> Option<std::rc::Rc<dyn Fn(&str)>> {
-        Some(std::rc::Rc::new(|url: &str| {
-            // [[UIApplication sharedApplication]
-            // openURL:options:completionHandler:] hands the URL to the
-            // system (Safari, Mail, the app registered for the scheme —
-            // including this app's own deep-link scheme). Raw msg_send +
-            // class!() — same style as `color_scheme` below — so no extra
-            // objc2-ui-kit typed feature is needed.
-            //
-            // NOT the single-arg `openURL:`: it is deprecated, and since
-            // iOS 18 UIKit refuses it outright ("BUG IN CLIENT OF UIKIT …
-            // Force returning false") — every `open_url` silently did
-            // nothing. Empty options, nil completion (there is no success
-            // signal on any backend). Must run on the main thread;
-            // `open_url` is only invoked from main-thread event handlers.
-            let ns_url_str = NSString::from_str(url);
-            let url_obj: *mut NSObject =
-                unsafe { msg_send![objc2::class!(NSURL), URLWithString: &*ns_url_str] };
-            if url_obj.is_null() {
-                return;
-            }
-            let app: *mut NSObject =
-                unsafe { msg_send![objc2::class!(UIApplication), sharedApplication] };
-            if app.is_null() {
-                return;
-            }
-            let options: *mut NSObject =
-                unsafe { msg_send![objc2::class!(NSDictionary), dictionary] };
-            let completion = Option::<&block2::Block<dyn Fn(objc2::runtime::Bool)>>::None;
-            let _: () = unsafe {
-                msg_send![app, openURL: url_obj, options: options, completionHandler: completion]
-            };
-        }))
+        // The OS service, shared with the GPU shells on this OS.
+        Some(std::rc::Rc::new(url_opener::open))
     }
 
     pub(crate) fn fullscreen_setter_impl(&self) -> Option<std::rc::Rc<dyn Fn(bool)>> {

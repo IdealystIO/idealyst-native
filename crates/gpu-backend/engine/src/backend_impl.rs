@@ -213,6 +213,10 @@ pub struct WgpuBackend {
     /// `AppEnvOps::fullscreen_setter`. `None` = this shell has no window
     /// to make full-screen; `set_fullscreen` does nothing.
     pub(crate) fullscreen: Option<Rc<dyn Fn(bool)>>,
+    /// The platform shell's URL opener (`Host::set_url_opener`), handed to
+    /// `open_url` through `AppEnvOps::url_opener`. `None` = this shell
+    /// cannot reach a browser; `open_url` does nothing.
+    pub(crate) url_opener: Option<Rc<dyn Fn(&str)>>,
     /// Last lock state the app asked for (forwarded to the hook).
     pub(crate) pointer_lock_requested: bool,
     /// Platform views placed over the surface, and where this frame's
@@ -321,6 +325,7 @@ impl WgpuBackend {
             pointer_sink: None,
             pointer_control: None,
             fullscreen: None,
+            url_opener: None,
             pointer_lock_requested: false,
             pointer_locked: false,
             cursor_hidden: false,

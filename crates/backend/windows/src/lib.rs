@@ -304,21 +304,6 @@ pub fn enable_visual_styles() -> bool {
     ok
 }
 
-/// Hand `url` to the shell (`ShellExecuteW` "open"): the default browser
-/// for web URLs, the registered handler for `mailto:` and the like.
-pub(crate) fn open_url_with_shell(url: &str) {
-    use windows::Win32::UI::Shell::ShellExecuteW;
-    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-    let wide: Vec<u16> = url.encode_utf16().chain(std::iter::once(0)).collect();
-    let verb: Vec<u16> = "open".encode_utf16().chain(std::iter::once(0)).collect();
-    // Fire-and-forget like every backend's opener; a value <= 32 is an
-    // error (no handler for the scheme), logged for the developer.
-    let r = unsafe { ShellExecuteW(None, PCWSTR(verb.as_ptr()), PCWSTR(wide.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
-    if (r.0 as isize) <= 32 {
-        eprintln!("[backend-windows] open_url: no handler for {url} (ShellExecuteW {})", r.0 as isize);
-    }
-}
-
 /// Initialize the comctl32 trackbar + progress window classes once per
 /// process. Required before `CreateWindowExW` on `msctls_*` classes.
 fn ensure_common_controls() {

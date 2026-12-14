@@ -1660,6 +1660,8 @@ impl ApplicationHandler<AppEvent> for App {
         }
         // Text fields copy to and paste from the system clipboard.
         self.host.set_clipboard(std::rc::Rc::new(render_wgpu::SystemClipboard));
+        // `open_url` reaches the system browser or the scheme's handler.
+        self.host.set_url_opener(url_opener::open);
         // The OS appearance, read before the mount so the app's first
         // theme is right; `ThemeChanged` follows it from here.
         if let Some(scheme) = followed_scheme(self.profile.color_scheme, window.theme()) {

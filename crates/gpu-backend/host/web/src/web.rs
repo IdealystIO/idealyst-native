@@ -210,6 +210,10 @@ pub async fn mount_with(
         profile.logical_size.1 as f32,
     );
     host.set_viewport(logical.0, logical.1);
+    // `start_in_world` installs this backend's environment over the page's:
+    // without an opener there, `open_url` went dead on the whole page once
+    // a canvas mounted. A new tab, as the page's own opener does.
+    host.set_url_opener(url_opener::open);
     let app = render_wgpu::newcore::start_in_world(
         host.backend().clone(),
         register,

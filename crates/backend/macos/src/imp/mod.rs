@@ -3516,33 +3516,15 @@ impl MacosBackend {
     }
 
     pub(crate) fn url_opener_impl(&self) -> Option<std::rc::Rc<dyn Fn(&str)>> {
-        Some(std::rc::Rc::new(|url: &str| {
-            // NSWorkspace.sharedWorkspace.openURL: hands the URL to the
-            // user's default handler (browser, mail client, …). Raw
-            // msg_send + class!() to avoid pulling NSWorkspace/NSURL
-            // typed bindings — same style as `color_scheme` below. The
-            // autoreleased NSURL is consumed by `openURL:` immediately,
-            // within the same autorelease scope.
-            let ns_url_str = NSString::from_str(url);
-            let url_obj: *mut NSObject =
-                unsafe { msg_send![objc2::class!(NSURL), URLWithString: &*ns_url_str] };
-            if url_obj.is_null() {
-                return;
-            }
-            let workspace: *mut NSObject =
-                unsafe { msg_send![objc2::class!(NSWorkspace), sharedWorkspace] };
-            if workspace.is_null() {
-                return;
-            }
-            let _: bool = unsafe { msg_send![workspace, openURL: url_obj] };
-        }))
+        // The OS service, shared with the GPU shells on this OS.
+        Some(std::rc::Rc::new(url_opener::open))
     }
 
     pub(crate) fn fullscreen_setter_impl(&self) -> Option<std::rc::Rc<dyn Fn(bool)>> {
         Some(std::rc::Rc::new(|enabled: bool| {
             // NSApp.mainWindow.toggleFullScreen: — raw msg_send + class!()
             // to avoid pulling typed NSApplication/NSWindow bindings,
-            // matching `url_opener` / `color_scheme`. `toggleFullScreen:`
+            // matching `color_scheme`. `toggleFullScreen:`
             // FLIPS state, so read the current state first
             // (NSWindowStyleMaskFullScreen = 1 << 14) and only toggle when
             // it differs from the requested one — keeps `set_fullscreen`

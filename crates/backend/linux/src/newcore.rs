@@ -704,6 +704,12 @@ impl caps::AppEnvOps for LinuxBackend {
         LinuxBackend::set_cursor_hidden_impl(self, hidden)
     }
 
+    /// `open_url`: the desktop's default handler (`xdg-open`, through the
+    /// `url-opener` SDK the GPU shell on Linux uses too).
+    fn url_opener(&self) -> Option<Rc<dyn Fn(&str)>> {
+        Some(Rc::new(url_opener::open))
+    }
+
     /// `set_fullscreen`: `gtk_window_fullscreen` on the host window. GTK
     /// asks the window manager and keeps the request for a window not
     /// shown yet.

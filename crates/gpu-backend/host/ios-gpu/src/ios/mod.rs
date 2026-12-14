@@ -221,6 +221,8 @@ where
     // Copy, cut and paste reach the OS clipboard (the `clipboard` SDK),
     // not only the app's own.
     host.set_clipboard(Rc::new(render_wgpu::SystemClipboard));
+    // `open_url` reaches the system browser or the scheme's handler.
+    host.set_url_opener(url_opener::open);
     let mount: MountFn = Box::new(move |backend| {
         // The process ends with the app: leave the worlds in the
         // thread-locals rather than tearing them down in TLS destructors,

@@ -78,6 +78,8 @@ debug-node-ids = []
 robot = ["runtime-shared/robot", "runtime-vocabulary/robot"]
 
 [dependencies]
+# `open_url`: the OS service, shared with the GPU shells on this OS.
+url-opener = { workspace = true }
 runtime-shared = { workspace = true }
 # The runtime the backend renders: world (signal arenas), scene (Host +
 # Registry) and vocabulary (the capability traits + builtin handlers).

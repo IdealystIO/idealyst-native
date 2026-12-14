@@ -5939,6 +5939,18 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **`open_url` opens the browser from the GPU host and on Linux** (new `url-opener` 1.0.0;
+  `render-wgpu` minor, `backend-linux` minor, `host-winit`, `host-ios-gpu`, `host-android-gpu`,
+  `host-web`, `backend-macos`, `backend-ios-mobile`, `backend-android-mobile`, `backend-windows`
+  and `backend-web` patch; #3181). `WgpuBackend` and the GTK backend had no URL opener, so
+  `open_url` was a logged no-op and `can_open_urls()` false there. The opener is now one OS
+  service, the new `url-opener` SDK (NSWorkspace, UIApplication, an `ACTION_VIEW` intent,
+  `ShellExecuteW`, `xdg-open`, a `noopener` tab on web), which every native backend uses in
+  place of its own copy. A GPU shell installs it with the new `Host::set_url_opener` (host-winit,
+  host-ios-gpu and host-android-gpu do); a canvas mounted by host-web no longer leaves the
+  page's `open_url` dead. Apps keep calling `open_url`; a workaround that installs its own
+  opener after boot can go.
+
 - **`connectivity::watch` calls back on the main thread on iOS and macOS** (`connectivity`
   patch; #3221). The `NWPathMonitor` handler ran the callback on the monitor's dispatch queue,
   so a callback that read or wrote a signal panicked (`dead-world-read`), right at launch: the

@@ -44,6 +44,9 @@ render-api = { workspace = true }
 # `system-clipboard`: the OS clipboard behind a text field's copy, cut
 # and paste (`render_wgpu::SystemClipboard`).
 render-wgpu = { workspace = true, features = ["embed-font-bytes", "system-clipboard"] }
+# `open_url`: the system browser or the scheme's handler, through the
+# `url-opener` SDK the native backends use too (`Host::set_url_opener`).
+url-opener = { workspace = true }
 # Style/scheduling/a11y vocabulary substrate. `runtime-core` (the
 # author surface) is NOT a dependency — the host mounts scene elements through `render_wgpu::newcore::start`.
 # `async-driver` brings in `runtime_shared::driver`, where the host

@@ -310,6 +310,7 @@ members = [
     "crates/sdk/client/window",
     "crates/sdk/client/keep-awake",
     "crates/sdk/client/keep-awake/examples/keep-awake-demo",
+    "crates/sdk/client/url-opener",
     # The maps SDK on web (own mode) and iOS.
     "crates/sdk/client/maps/examples/maps-demo",
     "crates/sdk/client/pull-refresh",
@@ -758,6 +759,7 @@ accessibility-service = { path = "crates/sdk/client/accessibility-service", vers
 video-codec = { path = "crates/sdk/client/video-codec", version = "0.1.0", registry = "idealyst" }
 haptics = { path = "crates/sdk/client/haptics", version = "13.0.0", registry = "idealyst" }
 keep-awake = { path = "crates/sdk/client/keep-awake", version = "5.0.0", registry = "idealyst" }
+url-opener = { path = "crates/sdk/client/url-opener", version = "1.0.0", registry = "idealyst" }
 app-icon = { path = "crates/sdk/client/app-icon", version = "1.0.0", registry = "idealyst" }
 window = { path = "crates/sdk/client/window", version = "1.0.0", registry = "idealyst" }
 pull-refresh = { path = "crates/sdk/client/pull-refresh", version = "7.0.0", registry = "idealyst" }

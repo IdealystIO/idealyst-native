@@ -1416,6 +1416,7 @@ dependencies = [
  "runtime-tls",
  "runtime-vocabulary",
  "runtime-world",
+ "url-opener",
 ]
 
 [[package]]
@@ -1513,6 +1514,7 @@ dependencies = [
  "runtime-shared",
  "runtime-vocabulary",
  "runtime-world",
+ "url-opener",
 ]
 
 [[package]]
@@ -1559,6 +1561,7 @@ dependencies = [
  "runtime-vocabulary",
  "runtime-world",
  "serde_json",
+ "url-opener",
  "wgpu",
  "wgpu-hal",
  "wgpu-types",
@@ -1583,6 +1586,7 @@ dependencies = [
  "runtime-shared",
  "runtime-vocabulary",
  "runtime-world",
+ "url-opener",
 ]
 
 [[package]]
@@ -1667,6 +1671,7 @@ dependencies = [
  "serde_json",
  "subsecond-types",
  "table",
+ "url-opener",
  "wasm-bindgen-test",
  "web-glue",
  "wire",
@@ -1686,6 +1691,7 @@ dependencies = [
  "runtime-shared",
  "runtime-vocabulary",
  "runtime-world",
+ "url-opener",
  "windows 0.62.2",
  "windows-core 0.62.2",
  "windows-numerics",
@@ -5966,6 +5972,7 @@ dependencies = [
  "runtime-shared",
  "runtime-vocabulary",
  "runtime-world",
+ "url-opener",
  "wgpu",
 ]
 
@@ -6028,6 +6035,7 @@ dependencies = [
  "runtime-shared",
  "runtime-vocabulary",
  "runtime-world",
+ "url-opener",
  "wgpu",
 ]
 
@@ -6123,6 +6131,7 @@ dependencies = [
  "render-wgpu",
  "runtime-scene",
  "runtime-shared",
+ "url-opener",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
@@ -6205,6 +6214,7 @@ dependencies = [
  "runtime-shared",
  "runtime-vocabulary",
  "runtime-world",
+ "url-opener",
  "wgpu",
  "winit",
 ]
@@ -14484,6 +14494,20 @@ dependencies = [
  "percent-encoding",
  "serde",
  "serde_derive",
+]
+
+[[package]]
+name = "url-opener"
+version = "1.0.0"
+dependencies = [
+ "block2 0.5.1",
+ "jni 0.21.1",
+ "ndk-context",
+ "objc2 0.5.2",
+ "objc2-foundation 0.2.2",
+ "runtime-shared",
+ "web-glue",
+ "windows 0.62.2",
 ]
 
 [[package]]

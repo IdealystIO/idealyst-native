@@ -37,6 +37,9 @@ render-api = { workspace = true }
 # `system-clipboard`: the OS clipboard behind a text field's copy, cut
 # and paste (`render_wgpu::SystemClipboard`).
 render-wgpu = { workspace = true, features = ["embed-font-bytes", "system-clipboard", "bundled-mono"] }
+# `open_url`: the system browser or the scheme's handler, through the
+# `url-opener` SDK the native backends use too (`Host::set_url_opener`).
+url-opener = { workspace = true }
 runtime-shared = { workspace = true }
 runtime-layout = { workspace = true }
 # `safe_area::push`: the per-world safe-area source that author

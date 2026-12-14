@@ -375,12 +375,6 @@ status = "gap"
 reason = "live-region announcements are dropped"
 
 [[allow]]
-method = "AppEnvOps::url_opener"
-backends = ["linux", "gpu"]
-status = "gap"
-reason = "open_url (external links) does nothing"
-
-[[allow]]
 method = "AppEnvOps::fullscreen_setter"
 backends = ["linux", "windows", "gpu"]
 status = "gap"

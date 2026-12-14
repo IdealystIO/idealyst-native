@@ -30,6 +30,8 @@ crate-type = ["rlib"]
 robot = ["runtime-vocabulary/robot", "runtime-shared/robot"]
 
 [dependencies]
+# `open_url`: the OS service, shared with the GPU shells on this OS.
+url-opener = { workspace = true }
 # The shared substrate (style engine, tokens, prop/handle structs,
 # scheduling, viewport). Backends never depend on `runtime-core` (the
 # author surface).

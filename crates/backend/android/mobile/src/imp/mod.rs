@@ -1172,57 +1172,6 @@ fn apply_frames_batch(env: &mut JNIEnv, views: &[&GlobalRef], packed: &[i32]) {
     );
 }
 
-/// Build `Intent(ACTION_VIEW, Uri.parse(url))` and hand it to
-/// `context.startActivity(...)`, opening `url` in the system handler
-/// (browser, mail app, dialer). Split out so the `url_opener` closure
-/// can use `?` and report a single Result.
-fn start_view_intent(
-    env: &mut JNIEnv,
-    context: &GlobalRef,
-    url: &str,
-) -> jni::errors::Result<()> {
-    // Uri.parse(url)
-    let j_url = env.new_string(url)?;
-    let uri = env
-        .call_static_method(
-            "android/net/Uri",
-            "parse",
-            "(Ljava/lang/String;)Landroid/net/Uri;",
-            &[JValue::Object(&j_url)],
-        )?
-        .l()?;
-
-    // new Intent(Intent.ACTION_VIEW, uri)
-    let action = env.new_string("android.intent.action.VIEW")?;
-    let intent_class = env.find_class("android/content/Intent")?;
-    let intent = env.new_object(
-        &intent_class,
-        "(Ljava/lang/String;Landroid/net/Uri;)V",
-        &[JValue::Object(&action), JValue::Object(&uri)],
-    )?;
-
-    // FLAG_ACTIVITY_NEW_TASK — required when `context` isn't an
-    // Activity (e.g. the Application context), or startActivity throws.
-    const FLAG_ACTIVITY_NEW_TASK: jint = 0x1000_0000;
-    env.call_method(
-        &intent,
-        "addFlags",
-        "(I)Landroid/content/Intent;",
-        &[JValue::Int(FLAG_ACTIVITY_NEW_TASK)],
-    )?;
-
-    // context.startActivity(intent)
-    env.call_method(
-        context,
-        "startActivity",
-        "(Landroid/content/Intent;)V",
-        &[JValue::Object(&intent)],
-    )?;
-    Ok(())
-}
-
-
-
 /// Make the host root the window's resting focus: focusable in touch mode,
 /// taking focus before its descendants.
 ///
@@ -2910,28 +2859,12 @@ impl AndroidBackend {
     }
 
     pub(crate) fn url_opener_impl(&self) -> Option<std::rc::Rc<dyn Fn(&str)>> {
-        // Clone the Context's GlobalRef into the closure — the JVM
-        // keeps the object alive as long as the ref lives, and the
-        // closure outlives this borrow of `self`.
-        let context = self.context.clone();
-        Some(std::rc::Rc::new(move |url: &str| {
-            with_env(|env| {
-                if let Err(e) = start_view_intent(env, &context, url) {
-                    // A thrown Java exception (e.g. ActivityNotFound)
-                    // stays pending and would poison the next JNI call
-                    // — clear it before returning.
-                    let _ = env.exception_clear();
-                    runtime_shared::log(
-                        runtime_shared::LogLevel::Warn,
-                        &format!("open_url: ACTION_VIEW intent failed: {e:?}"),
-                    );
-                }
-            });
-        }))
+        // The OS service, shared with the GPU shells on this OS.
+        Some(std::rc::Rc::new(url_opener::open))
     }
 
     pub(crate) fn fullscreen_setter_impl(&self) -> Option<std::rc::Rc<dyn Fn(bool)>> {
-        // Same capture pattern as `url_opener`: the Activity Context's
+        // The Activity Context's
         // GlobalRef rides into the closure (JVM keeps it alive). The
         // closure calls the static Kotlin helper `RustSystemUi`, which
         // owns the per-API-level WindowInsetsController dance.

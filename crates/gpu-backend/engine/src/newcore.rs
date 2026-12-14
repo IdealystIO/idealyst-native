@@ -843,6 +843,13 @@ impl caps::AppEnvOps for WgpuBackend {
         // once, by `install_env_services` in `start`.
         self.fullscreen.clone()
     }
+
+    fn url_opener(&self) -> Option<Rc<dyn Fn(&str)>> {
+        // The shell's opener (`Host::set_url_opener`, the `url-opener`
+        // SDK on every shell that reaches the OS); read once, like the
+        // full-screen switch.
+        self.url_opener.clone()
+    }
 }
 
 impl caps::LifecycleOps for WgpuBackend {

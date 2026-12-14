@@ -617,7 +617,7 @@ impl caps::AppEnvOps for WindowsBackend {
     /// `open_url`: the shell's default handler for the URL (the default
     /// browser for `http(s)`, the mail client for `mailto:`, …).
     fn url_opener(&self) -> Option<Rc<dyn Fn(&str)>> {
-        Some(Rc::new(|url: &str| crate::open_url_with_shell(url)))
+        Some(Rc::new(url_opener::open))
     }
 
     fn set_cursor_hidden(&mut self, hidden: bool) {

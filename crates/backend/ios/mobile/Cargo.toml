@@ -59,6 +59,8 @@ async-driver = ["runtime-shared/async-driver", "backend-ios-core/async-driver"]
 frameworks = ["GameController"]
 
 [dependencies]
+# `open_url`: the OS service, shared with the GPU shells on this OS.
+url-opener = { workspace = true }
 runtime-shared = { workspace = true }
 runtime-layout = { workspace = true }
 inventory = "0.3"
