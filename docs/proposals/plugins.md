@@ -1,10 +1,11 @@
 # Proposal: plugins (remote bundles from anyone, on every target)
 
-> **Status: proposal.** Nothing here is built. Written 2026-12-14 for four
-> wants from Lumicode (ade), filed for its approved design
+> **Status: proposal; questions answered, not yet approved to build.**
+> Nothing here is built. Written 2026-12-14 for four wants from Lumicode
+> (ade), filed for its approved design
 > `ade/docs/design/commands-plugins-artifacts.md` (Lumicode #3187). Nicho
-> chose "proposal first" the same day. The open questions are at the end,
-> each with a recommendation.
+> chose "proposal first" the same day, and answered every question in §9 as
+> recommended on 2026-12-14 (see [Decisions](#9-decisions)).
 
 | Want | What | Lumicode slice waiting on it |
 |---|---|---|
@@ -618,39 +619,30 @@ treats as a new app build).
 
 ---
 
-## 9. Open questions
+## 9. Decisions
 
-1. **The engine on web.** (a) wasmi compiled into the app's wasm: one loader
-   and one fuel meter everywhere, a few hundred KB more wasm, slower than the
-   browser's own engine. (b) The browser's `WebAssembly`, with fuel counters
-   inserted at load: faster, but a second loader through JS, different stack
-   and memory behaviour, and a second implementation of every limit.
-   **Recommend (a)**, with the loader's engine behind a seam so (b) can come
-   later if phase 3's measurements say web is too slow.
-2. **The component registry on web.** (a) A table generated from the
-   catalog by the CLI (the docs app's exported-symbol path). (b) Make
-   `inventory` work in wasm (constructors), which wasm-split has broken
-   before. **Recommend (a).**
-3. **`#[component(remote)]` on web.** (a) Unchanged: it compiles in; runtime
-   loading on web is for points and bundles the app installs by name.
-   (b) Make web match native: the body is left out and loaded from a bundle.
-   **Recommend (a)**: Lumicode needs only points on web, and (b) would make
-   every web app with a remote component need a loader.
-4. **Limits.** Out of fuel, memory or stack: (a) stop the bundle, as a panic
-   does (what Lumicode asked); (b) fail only the call. Trusted bundles:
-   unlimited as today, or limits always on? **Recommend: stop the bundle
-   (its state is half-updated, the same reason a panic stops it), and limits
-   only on sandboxed bundles** so trusted ones pay no fuel cost.
-5. **design-live and `previews`.** (a) A slim `design-live` feature that
-   compiles only each component's build-from-values path; `previews`
-   implies it. (b) Turn `previews` on in the app (simpler, larger app,
-   catalog data the app never reads). **Recommend (a)**, with the size of
-   each measured on Lumicode's web build in phase 4.
-6. **Primitives a sandbox can't reach by default.** `link`, `image` URLs
-   outside a host list, and overlays (`overlay`, `anchored_overlay`, a
-   `Modal`). **Recommend all three denied by default**, opened per bundle;
-   overlays are how a plugin would draw a fake dialog over the app.
-7. **Order.** **Recommend sandbox, then points, then the web table and web
-   loader, then design-live**, as in §8. Alternative: design-live first,
-   since it is independent and Lumicode's R-slices may land before its
-   P-slices.
+Nicho answered these on 2026-12-14, each as recommended.
+
+1. **The engine on web: wasmi compiled into the app's wasm.** One loader
+   and one fuel meter everywhere. The loader's engine sits behind a seam, so
+   the browser's own `WebAssembly` (with fuel counters inserted at load) can
+   come later if phase 3's measurements say web is too slow.
+2. **The component registry on web: a table generated from the catalog**
+   by `idealyst build/dev --web`, the docs app's exported-symbol path, not
+   `inventory` in wasm.
+3. **`#[component(remote)]` on web is unchanged**: it compiles its body in.
+   Runtime loading on web is for points and bundles the app installs by
+   name.
+4. **Over a limit, the bundle is stopped**, as a panic stops it (its state
+   is half-updated). **Limits apply only to sandboxed bundles**, which run
+   on a metered engine; trusted bundles pay no fuel cost.
+5. **design-live gets a slim `design-live` feature** that compiles only each
+   component's build-from-values path; `previews` implies it. Both sizes are
+   measured on Lumicode's web build in phase 4.
+6. **`link`, image URLs outside a host list, and overlays are denied by
+   default** in a sandbox, and opened per bundle (`.open_url`,
+   `.image_hosts`, `.overlays`).
+7. **Order: sandbox, then points, then the web table and web loader, then
+   design-live**, as in §8.
+
+No questions are open.
