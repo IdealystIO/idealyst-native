@@ -6851,6 +6851,7 @@ dependencies = [
  "clap",
  "configure",
  "ctrlc",
+ "design-mcp",
  "dev-events",
  "dev-http",
  "dev-reload",

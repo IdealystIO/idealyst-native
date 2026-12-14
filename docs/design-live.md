@@ -24,8 +24,16 @@ ui! { DesignView(model = model.read_only(), palette = palette) }
 
 - `vocabulary` describes your component crates in model terms: each
   component's public path, props and controls. An app can't work it out
-  itself (it needs the crates' sources), so it comes from the build. It is
-  the same JSON design-mcp's `vocabulary` tool serves.
+  itself (it needs the crates' sources), so you write it at build time:
+
+  ```sh
+  idealyst design vocabulary --project path/to/app --out vocabulary.json
+  ```
+
+  This builds the app's preview host, as design-mcp does (the first run
+  takes a cargo build), and writes every component the app links. It is
+  the same JSON design-mcp's `vocabulary` tool serves, so a service that
+  checks models for the app can read the same file.
 - `components` limits it, with the same entries a plugin sandbox's
   `ComponentSet` takes (`ComponentSet::crates([..])` or `paths([..])`).
 

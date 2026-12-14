@@ -2040,6 +2040,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   slowest first. New public module `robot_test::trace` (`TRACE_ENV`, `file_name`,
   `read_summaries`, `format_summaries`, `TraceSummary`). See `docs/robot.md`.
 
+- **`idealyst design vocabulary`** (`idealyst-cli` minor, `design-mcp` minor; #3193). Writes a
+  project's design vocabulary as JSON (`--project <dir>`, `--out <file>`): its preview host is
+  built as design-mcp builds it and asked for every component the project links. A live design
+  palette (`design_live::Palette`) and anything that checks models for that app read it.
+  design-mcp gains a library target (`design_mcp::vocabulary`, `host`, `project`).
+
 - **`design-live`: a design model drawn live in an app** (new crate `design-live`;
   `runtime-vocabulary` minor; #3193, phase 4 of `docs/proposals/plugins.md`). `DesignView(model,
   palette, state)` draws a design model with the components the app links, on any backend: real

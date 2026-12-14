@@ -6,6 +6,7 @@ pub mod catalog_scan;
 pub mod scan_plan;
 pub mod catalog_wrapper;
 pub mod check;
+pub mod design;
 pub mod clean;
 pub mod configure;
 pub mod dev;

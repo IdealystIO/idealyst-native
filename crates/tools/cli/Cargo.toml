@@ -171,6 +171,8 @@ dialoguer = "0.11"
 mcp-server = { workspace = true }
 # `idealyst mcp design` — the idea-ui design guidance server.
 mcp-design-server = { workspace = true }
+# `idealyst design vocabulary` — the design-model host machinery.
+design-mcp = { workspace = true }
 mcp-catalog = { workspace = true }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 

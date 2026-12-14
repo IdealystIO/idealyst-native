@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 description = "Stdio MCP server for designing idealyst screens as data: edit a model in idea-ui's own vocabulary, check it against the project's catalog and design rules, preview it with the real components and theme, and generate its ui! code."
 
+[lib]
+path = "src/lib.rs"
+
 [[bin]]
 name = "design-mcp"
 path = "src/main.rs"

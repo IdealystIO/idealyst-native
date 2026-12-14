@@ -9,9 +9,9 @@
 //! directory). Its preview host is built on first use, under the project's
 //! target directory.
 
-mod host;
-mod project;
 mod service;
+
+use design_mcp::{host, project};
 
 use anyhow::Result;
 use rmcp::ServiceExt;

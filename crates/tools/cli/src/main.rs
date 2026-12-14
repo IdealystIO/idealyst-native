@@ -134,6 +134,9 @@ enum Command {
     /// `command` for an MCP client (Claude Desktop, claude.ai/code).
     /// Robot tools are on by default — pass `--no-robot` to omit them.
     Mcp(cmd::mcp::Args),
+    /// Design-model tooling: `vocabulary` writes the project's design
+    /// vocabulary (what a live design palette and model checks read).
+    Design(cmd::design::Args),
     // Hidden — cargo invokes this when the binary is used as a
     // RUSTC_WORKSPACE_WRAPPER for the runtime-server hot-patch fat build.
     // Users never call it directly.
@@ -233,6 +236,7 @@ fn main() -> anyhow::Result<()> {
         Command::Remote(args) => cmd::remote::run(args),
         Command::Ota(args) => cmd::ota::run(args),
         Command::Mcp(args) => cmd::mcp::run(args),
+        Command::Design(args) => cmd::design::run(args),
         Command::RustcCapture(args) => cmd::rustc_capture::run(args),
         Command::RunLinked(args) => cmd::run_linked::run(args),
     }
