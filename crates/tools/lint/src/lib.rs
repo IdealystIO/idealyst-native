@@ -17,6 +17,8 @@
 //! 3. Non-PascalCase `#[component]` functions (`component-pascal-case`),
 //!    and free fns that compose an `Element` tree without `#[component]`
 //!    at all (`prefer-component`).
+//! 3a. A list's loading / empty / error states drawn by hand where
+//!    idea-ui-layout's `ListStates` draws them (`prefer-list-states`).
 //! 4. Frozen-snapshot reactivity traps — a hoisted `.get()` used as a
 //!    `ui!` condition or loop source (`snapshot-condition`,
 //!    `snapshot-loop`).

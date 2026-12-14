@@ -1981,6 +1981,10 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Lint rule `prefer-list-states`** (`lint` minor; #3282). Warns when one `ui!` / `jsx!` body
+  draws a list's states by hand (two `StateMessage`s, or one beside a `Spinner`) without
+  `ListStates`: the shape every #2785 challenge run wrote.
+
 - **`ListStates` takes the screen's own words, live** (`idea-ui-layout` minor; #3282). In the
   #2785 challenge runs every agent read `ListStates` and then drew the loading, empty, error and
   no-results states by hand, because the screen's words didn't fit. New props: `retry_label`

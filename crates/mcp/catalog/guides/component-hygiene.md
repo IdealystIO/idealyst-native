@@ -179,6 +179,10 @@ command checks them over your source:
   Annotate it and call `UserRow(name = …)` inside `ui!`. Not flagged: a fn
   used as a value (the `app` entry fn, a screen, a render callback), a
   zero-arg helper called from one place, methods, and tests.
+- `prefer-list-states` — flags a list's loading, empty, error or
+  no-results states drawn by hand in one `ui!` tree (two `StateMessage`s,
+  or one beside a `Spinner`). idea-ui-layout's `ListStates` draws all of
+  them in the screen's own words; see the [[layouts]] guide.
 - `snapshot-condition` — flags the hoisted-snapshot trap: a `let` whose
   initializer does a bare `.get()` used later as a `ui!` `if` condition
   (the branch silently never updates). Fix with `memo(move || …)`, inline

@@ -28,6 +28,7 @@ mod component_case;
 mod create_in_handler;
 mod keyed_list;
 mod prefer_component;
+mod prefer_list_states;
 mod prefer_macros;
 mod prefer_ui;
 mod premint_crawl;
@@ -90,6 +91,11 @@ pub fn all_rules() -> &'static [RuleInfo] {
             id: prefer_component::RULE,
             default_level: Level::Warn,
             summary: "a free fn returning `Element` without `#[component]` — likely a component outside the paradigm; annotate it so call sites use `ui!` dispatch",
+        },
+        RuleInfo {
+            id: prefer_list_states::RULE,
+            default_level: Level::Warn,
+            summary: "a list's loading / empty / error states drawn by hand (`StateMessage`s, a `Spinner`) — idea-ui-layout's `ListStates` draws them in the screen's words",
         },
         RuleInfo {
             id: snapshot_condition::RULE,
@@ -247,6 +253,7 @@ impl<'ast> Visit<'ast> for Linter {
     fn visit_macro(&mut self, node: &'ast syn::Macro) {
         prefer_macros::check_macro(node, &mut self.diags);
         snapshot_loop::check_ui_macro(node, &mut self.diags);
+        prefer_list_states::check_ui_macro(node, &mut self.diags);
         create_in_handler::check_ui_macro(node, &self.create_cx, &mut self.diags);
         theme_only::check_macro(node, &mut self.diags);
         visit_vec_elements(self, node);
