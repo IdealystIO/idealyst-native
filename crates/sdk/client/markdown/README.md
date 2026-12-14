@@ -174,6 +174,60 @@ ui! {
 
 The low-level builder takes it too: `markdown(src, theme).on_link(handler)`.
 
+## Code block actions
+
+`code_block` renders each code block yourself: it gets the block's code
+and language (`CodeBlockInfo`) and the block markdown draws, and returns
+what goes in the block's place. A copy button on hover, shown always on a
+touch screen:
+
+```rust
+use markdown::{CodeBlockInfo, Markdown};
+
+ui! {
+    Markdown(
+        source = text,
+        code_block = Some(Rc::new(|info: CodeBlockInfo, block: Element| ui! {
+            CodeWithCopy(code = info.code, block = block)
+        })),
+    )
+}
+
+#[component]
+fn CodeWithCopy(code: String, #[prop(required)] block: Element) -> Element {
+    let hovered = signal(false);
+    let pointer = primary_pointer();
+    ui! {
+        // `corner_host` is `position: relative`; `corner` places the
+        // button over the block's top-right corner, absolutely.
+        view(style = corner_host(), on_hover = move |h| hovered.set(h)) {
+            block
+            if pointer.get() == PointerKind::Coarse || hovered.get() {
+                view(style = corner()) {
+                    IconButton(icon = copy_icon(), label = copy_label(), on_click = {
+                        let code = code.clone();
+                        handle(move || {
+                            let code = code.clone();
+                            spawn_detached(async move {
+                                let _ = clipboard::set_text(&code).await;
+                            });
+                        })
+                    })
+                }
+            }
+        }
+    }
+}
+```
+
+The override runs while the document builds, in the component's scope
+like any child, so the element it returns keeps its own state. Every
+code block gets it, a block inside a list or quote too, and the document
+stays one: reference links resolve across it and a selection runs across
+the blocks. `info.lang` is the fence's language (` ```rust ` is `rust`),
+`None` for an indented block. Markdown draws no button and no words of
+its own here.
+
 ## The Robot sees the document
 
 The handler registers what it builds with the Robot

@@ -20,8 +20,12 @@ use pulldown_cmark::{
 
 use crate::ir::{MarkdownDoc, MdAlign, MdBlock, MdListItem, MdRun};
 
-/// Parse `source` into a [`MarkdownDoc`].
-pub fn parse(source: &str) -> MarkdownDoc {
+/// Parse `source`, and with it each code block's language, in the order
+/// the code blocks appear in the document's blocks: a fence's info string,
+/// first word (```` ```rust ```` is `rust`), `None` for an indented block
+/// or a bare fence. Kept beside the IR, not in `MdBlock::CodeBlock`, whose
+/// fields are public.
+pub(crate) fn parse_with_langs(source: &str) -> (MarkdownDoc, Vec<Option<String>>) {
     let mut opts = Options::empty();
     opts.insert(Options::ENABLE_STRIKETHROUGH);
     opts.insert(Options::ENABLE_TABLES);
@@ -32,7 +36,7 @@ pub fn parse(source: &str) -> MarkdownDoc {
         st.event(ev);
     }
     st.finish();
-    MarkdownDoc { blocks: st.blocks }
+    (MarkdownDoc { blocks: st.blocks }, st.code_langs)
 }
 
 /// One open list level: whether it's ordered and the next number to emit.
@@ -77,6 +81,8 @@ struct Builder {
     // Code block accumulation.
     in_code: bool,
     code_text: String,
+    // Each code block's language, in document order.
+    code_langs: Vec<Option<String>>,
 
     // The table being built, while one is open.
     table: Option<TableState>,
@@ -118,12 +124,14 @@ impl Builder {
                 self.in_quote = true;
                 self.runs.clear();
             }
-            Tag::CodeBlock(_kind) => {
+            Tag::CodeBlock(kind) => {
                 self.in_code = true;
                 self.code_text.clear();
-                // `_kind` carries the fence info string (language); v1
-                // does not syntax-highlight, so it's intentionally unused.
-                let _ = CodeBlockKind::Indented;
+                let lang = match kind {
+                    CodeBlockKind::Fenced(info) => info.split_whitespace().next().map(str::to_string),
+                    CodeBlockKind::Indented => None,
+                };
+                self.code_langs.push(lang);
             }
             Tag::List(first) => {
                 let ordered = first.is_some();
@@ -379,7 +387,7 @@ mod tests {
     use super::*;
 
     fn doc(src: &str) -> Vec<MdBlock> {
-        parse(src).blocks
+        parse_with_langs(src).0.blocks
     }
 
     #[test]
@@ -441,6 +449,16 @@ mod tests {
         let b = doc("```\nfn main() {}\n```");
         let MdBlock::CodeBlock { text } = &b[0] else { panic!("not code") };
         assert_eq!(text, "fn main() {}");
+    }
+
+    #[test]
+    fn code_block_languages_follow_the_code_blocks() {
+        let (doc, langs) = super::parse_with_langs(
+            "```rust title=x\nfn main() {}\n```\n\ntext\n\n    indented\n\n```\nbare\n```",
+        );
+        let code = doc.blocks.iter().filter(|b| matches!(b, MdBlock::CodeBlock { .. })).count();
+        assert_eq!(code, 3);
+        assert_eq!(langs, [Some("rust".to_string()), None, None]);
     }
 
     #[test]

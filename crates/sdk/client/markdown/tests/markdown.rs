@@ -627,3 +627,75 @@ fn regression_rule_has_no_auto_side_margins() {
     assert_eq!(rs.margin_left, zero);
     assert_eq!(rs.margin_right, zero);
 }
+
+/// #3182: a code block had no seam for the app (a copy button on hover
+/// meant re-parsing the source and splitting the document). A
+/// `code_block` override gets each block's code and language and the
+/// block markdown draws, and what it returns is mounted in the block's
+/// place, between the blocks around it.
+#[test]
+fn regression_3182_a_code_block_override_takes_the_blocks_place() {
+    use markdown::{CodeBlockInfo, CodeBlockRender};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let h = harness();
+    let seen: Rc<RefCell<Vec<CodeBlockInfo>>> = Rc::default();
+    let s = seen.clone();
+    let render: CodeBlockRender = Rc::new(move |info, block| {
+        s.borrow_mut().push(info);
+        runtime_vocabulary::view().child(block).build()
+    });
+    let source = "before\n\n```rust\nlet x = 1;\n```\n\nafter\n\n    indented";
+    let _realized: Realized<u32> = h.mount(markdown(source).code_block(render).into_element());
+
+    let seen: Vec<(String, Option<String>)> = seen.borrow().iter().map(|i| (i.code.clone(), i.lang.clone())).collect();
+    assert_eq!(
+        seen,
+        [("let x = 1;".to_string(), Some("rust".to_string())), ("indented".to_string(), None)],
+        "called once per code block, in order"
+    );
+
+    let root = 0;
+    let blocks = h.children_of(root);
+    let kinds: Vec<String> = blocks.iter().map(|n| h.kind_of(*n).unwrap_or_default()).collect();
+    assert_eq!(kinds.len(), 4, "{}", h.tree(root));
+    assert_eq!(kinds[0], "element \"p\"", "{}", h.tree(root));
+    assert_eq!(kinds[2], "element \"p\"", "the override sits between the paragraphs: {}", h.tree(root));
+    for wrapper in [blocks[1], blocks[3]] {
+        assert_ne!(h.kind_of(wrapper).as_deref(), Some("scroll_view"), "the override's view, not the bare block");
+        let inner = h.children_of(wrapper);
+        assert_eq!(inner.len(), 1, "{}", h.tree(root));
+        assert_eq!(h.kind_of(inner[0]).as_deref(), Some("scroll_view"), "the default block inside it: {}", h.tree(root));
+    }
+    let pre = h.children_of(h.children_of(blocks[1])[0])[0];
+    assert_eq!(h.kind_of(h.children_of(pre)[0]), Some("text \"let x = 1;\"".to_string()));
+    assert!(
+        h.ops().iter().any(|op| op.starts_with(&format!("style n{pre}"))),
+        "the default block is styled from the document's slots"
+    );
+}
+
+/// The `Markdown` tag hands its `code_block` override to the document,
+/// and without one a code block is drawn as before.
+#[test]
+fn markdown_tag_passes_its_code_block_override() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    let h = harness();
+    let calls = Rc::new(Cell::new(0));
+    let c = calls.clone();
+    let element = Markdown {
+        source: Reactive::Static("```\ncode\n```".to_string()),
+        code_block: Some(Rc::new(move |_, block| {
+            c.set(c.get() + 1);
+            block
+        })),
+        ..Markdown::defaults()
+    }
+    .build();
+    let _realized: Realized<u32> = h.mount(element);
+    assert_eq!(calls.get(), 1);
+    assert!(h.ops().iter().any(|op| op.contains("text \"code\"")), "{:?}", h.ops());
+}

@@ -49,6 +49,9 @@
 //! markdown::markdown("# Hi").styles(MarkdownSlotStyles::default().root(my_root_rules()))
 //! ```
 //!
+//! [`MarkdownProps::code_block`] renders each code block yourself, as the
+//! block it would draw plus anything around it (a copy button on hover).
+//!
 //! An UNREGISTERED payload panics at realize (the scene contract), so a
 //! missed `register` fails loud.
 #![deny(missing_docs)]
@@ -137,7 +140,30 @@ pub struct MarkdownProps {
     /// let the platform open it (a new tab on web, the system's URL
     /// handler on native). `None`, the default, opens every link.
     pub on_link: Option<LinkHandler>,
+    /// Render each code block yourself: called with the block's code and
+    /// language and the block markdown would draw, it returns what goes in
+    /// the block's place, such as that block in a `view` with a copy
+    /// button over its corner. It runs while the document builds, like
+    /// any child, so the element it returns can hold its own state (a
+    /// hover flag). `None`, the default, draws every code block as is.
+    pub code_block: Option<CodeBlockRender>,
 }
+
+/// A code block, as a [`MarkdownProps::code_block`] override receives it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CodeBlockInfo {
+    /// The block's code, verbatim, without the fence lines.
+    pub code: String,
+    /// The fence's language: the first word of its info string
+    /// (```` ```rust ```` is `rust`). `None` for an indented block or a
+    /// fence without one.
+    pub lang: Option<String>,
+}
+
+/// A [`MarkdownProps::code_block`] override: the block's code and the
+/// block markdown would draw, to what goes in its place.
+pub type CodeBlockRender = Rc<dyn Fn(CodeBlockInfo, Element) -> Element>;
 
 impl Default for MarkdownProps {
     fn default() -> Self {
@@ -146,6 +172,7 @@ impl Default for MarkdownProps {
             styles: MarkdownSlotStyles::default(),
             line_height: None,
             on_link: None,
+            code_block: None,
         }
     }
 }
@@ -162,7 +189,7 @@ impl BuildElement for MarkdownProps {
     /// so a static source builds exactly once. Styles need no rebuild: a
     /// theme switch re-applies them in place.
     fn build(self) -> Element {
-        let MarkdownProps { source, styles, line_height, on_link } = self;
+        let MarkdownProps { source, styles, line_height, on_link, code_block } = self;
         // idealyst-lint-disable-next-line prefer-ui-control-flow -- keyed rebuild of one shape: the rendered document per source
         switch(
             move || source.get(),
@@ -173,6 +200,9 @@ impl BuildElement for MarkdownProps {
                 }
                 if let Some(handler) = &on_link {
                     md = md.on_link(handler.clone());
+                }
+                if let Some(render) = &code_block {
+                    md = md.code_block(render.clone());
                 }
                 md.into_element()
             },
@@ -192,15 +222,30 @@ struct MarkdownPrim {
     styles: SharedStyles,
     line_height: Option<f32>,
     on_link: Option<LinkHandler>,
+    /// Whether the item's children are the code blocks' overrides, one
+    /// per `MdBlock::CodeBlock` in document order.
+    code_blocks_overridden: bool,
     ref_fill: RefCell<Option<Box<dyn FnOnce(Rc<dyn Any>)>>>,
+}
+
+/// Scene payload for one code block drawn on its own: the block a
+/// [`MarkdownProps::code_block`] override receives, styled from its
+/// document's slots.
+struct CodeBlockPrim {
+    text: String,
+    styles: SharedStyles,
+    line_height: Option<f32>,
 }
 
 /// Author-side builder returned by [`markdown`].
 pub struct MarkdownBound {
     doc: MarkdownDoc,
+    /// Each code block's language, in document order.
+    code_langs: Vec<Option<String>>,
     styles: MarkdownSlotStyles,
     line_height: Option<f32>,
     on_link: Option<LinkHandler>,
+    code_block: Option<CodeBlockRender>,
     ref_fill: Option<Box<dyn FnOnce(Rc<dyn Any>)>>,
 }
 
@@ -209,11 +254,14 @@ pub struct MarkdownBound {
 /// Prefer the [`Markdown`] tag for a reactive source; this is the escape
 /// hatch for one-shot rendering or custom plumbing.
 pub fn markdown(source: impl Into<String>) -> MarkdownBound {
+    let (doc, code_langs) = crate::parse::parse_with_langs(&source.into());
     MarkdownBound {
-        doc: crate::parse::parse(&source.into()),
+        doc,
+        code_langs,
         styles: MarkdownSlotStyles::default(),
         line_height: None,
         on_link: None,
+        code_block: None,
         ref_fill: None,
     }
 }
@@ -239,6 +287,12 @@ impl MarkdownBound {
         self
     }
 
+    /// Render each code block yourself — see [`MarkdownProps::code_block`].
+    pub fn code_block(mut self, render: CodeBlockRender) -> Self {
+        self.code_block = Some(render);
+        self
+    }
+
     /// Bind a `Ref<MarkdownHandle>` for imperative access. At mount
     /// time the handler wraps the native node in a [`MarkdownHandle`]
     /// and fills the ref.
@@ -251,16 +305,39 @@ impl MarkdownBound {
 }
 
 impl IntoElement for MarkdownBound {
+    /// With a [`MarkdownBound::code_block`] override, the override runs
+    /// here, at build time, once per code block: its elements become the
+    /// item's children, which the mount realizes in the blocks' places.
     fn into_element(self) -> Element {
+        let styles: SharedStyles = Rc::new(self.styles);
+        let line_height = self.line_height;
+        let code_blocks: Vec<Element> = match &self.code_block {
+            None => Vec::new(),
+            Some(render) => {
+                let texts = self.doc.blocks.iter().filter_map(|block| match block {
+                    MdBlock::CodeBlock { text } => Some(text),
+                    _ => None,
+                });
+                texts
+                    .zip(self.code_langs.iter().cloned().chain(std::iter::repeat(None)))
+                    .map(|(text, lang)| {
+                        let block =
+                            item(CodeBlockPrim { text: text.clone(), styles: styles.clone(), line_height }, Vec::new());
+                        render(CodeBlockInfo { code: text.clone(), lang }, block)
+                    })
+                    .collect()
+            }
+        };
         item(
             MarkdownPrim {
                 doc: self.doc,
-                styles: Rc::new(self.styles),
-                line_height: self.line_height,
+                styles,
+                line_height,
                 on_link: self.on_link,
+                code_blocks_overridden: self.code_block.is_some(),
                 ref_fill: RefCell::new(self.ref_fill),
             },
-            Vec::new(),
+            code_blocks,
         )
     }
 }
@@ -287,6 +364,7 @@ where
     H: StyleServices + TextOps + ScrollOps + IntrospectionOps + 'static,
 {
     registry.register::<MarkdownPrim, _>(mount_markdown::<H>);
+    registry.register::<CodeBlockPrim, _>(mount_code_block::<H>);
 }
 
 /// Declare this SDK's payload kind **late-bound** instead of installing
@@ -306,6 +384,7 @@ where
     #[cfg(target_arch = "wasm32")]
     {
         registry.defer::<MarkdownPrim>();
+        registry.defer::<CodeBlockPrim>();
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -328,6 +407,7 @@ where
     {
         runtime_scene::defer_registration::<H, _>(|registry| {
             registry.register_deferred::<MarkdownPrim, _>(mount_markdown::<H>);
+            registry.register_deferred::<CodeBlockPrim, _>(mount_code_block::<H>);
         });
     }
 }
@@ -351,7 +431,7 @@ struct Build<'a, H: Host> {
 /// teardown — the root comes from `create_element`, so teardown is the
 /// ordinary node removal (the codeblock posture for the caps-generic
 /// class).
-fn mount_markdown<H>(cx: &mut MountCx<'_, H>, prim: &Rc<MarkdownPrim>, _children: Vec<Element>) -> H::Node
+fn mount_markdown<H>(cx: &mut MountCx<'_, H>, prim: &Rc<MarkdownPrim>, children: Vec<Element>) -> H::Node
 where
     H: StyleServices + TextOps + ScrollOps + IntrospectionOps + 'static,
 {
@@ -374,7 +454,15 @@ where
     b.looks.push((root.clone(), Look::new(column, vec![(Slot::Root, Part::Whole)])));
 
     let mut root = root;
+    // A code block's override, realized where the block would be.
+    let mut overrides = children.into_iter();
     for block in &prim.doc.blocks {
+        if prim.code_blocks_overridden && matches!(block, MdBlock::CodeBlock { .. }) {
+            if let Some(element) = overrides.next() {
+                cx.realize_children_into(&mut root, vec![element]);
+            }
+            continue;
+        }
         let node = build_block(&mut b, block);
         backend.borrow_mut().insert(&mut root, node);
     }
@@ -387,6 +475,29 @@ where
         fill(any_node);
     }
     root
+}
+
+/// Mount handler for a code block drawn on its own (the block a
+/// `code_block` override receives): the same nodes and looks as a code
+/// block inside a document, styled by its own effect.
+fn mount_code_block<H>(cx: &mut MountCx<'_, H>, prim: &Rc<CodeBlockPrim>, _children: Vec<Element>) -> H::Node
+where
+    H: StyleServices + TextOps + ScrollOps + IntrospectionOps + 'static,
+{
+    let backend = cx.backend().clone();
+    let on_link = None;
+    let mut b = Build {
+        backend: &backend,
+        a11y: AccessibilityProps::default(),
+        on_link: &on_link,
+        inline: InlineLooks::resolve(&prim.styles),
+        looks: Vec::new(),
+        texts: Vec::new(),
+    };
+    let node = build_code_block(&mut b, &prim.text);
+    let Build { looks, texts, .. } = b;
+    apply_styles(&backend, prim.styles.clone(), prim.line_height, looks, texts);
+    node
 }
 
 /// Style every node from its look, from ONE effect for the document. Its
@@ -449,42 +560,7 @@ where
             append_runs(b, &node, runs, &[Slot::Root, Slot::Paragraph], StyleRules::default());
             node
         }
-        MdBlock::CodeBlock { text } => {
-            // A horizontal `scroll_view` holding the `<pre>`, so a long
-            // line scrolls inside the block instead of widening it past
-            // its parent. `Overflow` has no scroll value: scrolling is
-            // the `scroll_view` primitive's job, and every backend gives
-            // its X-scrolling content `width: max-content` (web
-            // `HSCROLL_CONTENT_RESET`, native `runtime_layout`) while the
-            // scroller itself has no min-content width, so it keeps to
-            // its parent on every host.
-            //
-            // The scroller carries the panel (background, radius, which
-            // its own clipping rounds); the `<pre>` carries the padding,
-            // so the padding scrolls WITH the text and a scrolled line
-            // reaches the panel's edge, like the `codeblock` SDK.
-            let scroller = backend.borrow_mut().create_scroll_view(ScrollAxis::Horizontal, None, &b.a11y);
-            let _robot = ExtensionElement::view().role(Role::Group).register(backend, &scroller);
-            b.looks.push((scroller.clone(), Look::new(StyleRules::default(), vec![(Slot::CodeBlock, Part::NoPadding)])));
-
-            let mut pre = backend.borrow_mut().create_element("pre");
-            // Short code still fills the panel's width.
-            let pre_rules = StyleRules { min_width: Some(Tokenized::Literal(Length::Percent(100.0))), ..no_margins() };
-            b.looks.push((
-                pre.clone(),
-                Look::new(pre_rules, vec![(Slot::Root, Part::Text), (Slot::CodeBlock, Part::PaddingAndText)]),
-            ));
-            let txt = backend.borrow_mut().create_text(text, &b.a11y);
-            drop(ExtensionElement::text(text.clone()).register(backend, &txt));
-            b.looks.push((
-                txt.clone(),
-                Look::new(StyleRules::default(), vec![(Slot::Root, Part::Text), (Slot::CodeBlock, Part::Text)]),
-            ));
-            backend.borrow_mut().insert(&mut pre, txt);
-            let mut scroller = scroller;
-            backend.borrow_mut().insert(&mut scroller, pre);
-            scroller
-        }
+        MdBlock::CodeBlock { text } => build_code_block(b, text),
         MdBlock::Quote { runs } => {
             let node = backend.borrow_mut().create_element("blockquote");
             let _robot = ExtensionElement::view().role(Role::Group).register(backend, &node);
@@ -580,6 +656,49 @@ where
             node
         }
     }
+}
+
+/// A code block: a horizontal `scroll_view` holding a `<pre>` with the
+/// code's text.
+fn build_code_block<H>(b: &mut Build<'_, H>, text: &str) -> H::Node
+where
+    H: StyleServices + TextOps + ScrollOps + IntrospectionOps,
+{
+    let backend = b.backend;
+    // A horizontal `scroll_view` holding the `<pre>`, so a long
+    // line scrolls inside the block instead of widening it past
+    // its parent. `Overflow` has no scroll value: scrolling is
+    // the `scroll_view` primitive's job, and every backend gives
+    // its X-scrolling content `width: max-content` (web
+    // `HSCROLL_CONTENT_RESET`, native `runtime_layout`) while the
+    // scroller itself has no min-content width, so it keeps to
+    // its parent on every host.
+    //
+    // The scroller carries the panel (background, radius, which
+    // its own clipping rounds); the `<pre>` carries the padding,
+    // so the padding scrolls WITH the text and a scrolled line
+    // reaches the panel's edge, like the `codeblock` SDK.
+    let scroller = backend.borrow_mut().create_scroll_view(ScrollAxis::Horizontal, None, &b.a11y);
+    let _robot = ExtensionElement::view().role(Role::Group).register(backend, &scroller);
+    b.looks.push((scroller.clone(), Look::new(StyleRules::default(), vec![(Slot::CodeBlock, Part::NoPadding)])));
+
+    let mut pre = backend.borrow_mut().create_element("pre");
+    // Short code still fills the panel's width.
+    let pre_rules = StyleRules { min_width: Some(Tokenized::Literal(Length::Percent(100.0))), ..no_margins() };
+    b.looks.push((
+        pre.clone(),
+        Look::new(pre_rules, vec![(Slot::Root, Part::Text), (Slot::CodeBlock, Part::PaddingAndText)]),
+    ));
+    let txt = backend.borrow_mut().create_text(text, &b.a11y);
+    drop(ExtensionElement::text(text.to_string()).register(backend, &txt));
+    b.looks.push((
+        txt.clone(),
+        Look::new(StyleRules::default(), vec![(Slot::Root, Part::Text), (Slot::CodeBlock, Part::Text)]),
+    ));
+    backend.borrow_mut().insert(&mut pre, txt);
+    let mut scroller = scroller;
+    backend.borrow_mut().insert(&mut scroller, pre);
+    scroller
 }
 
 /// Where a table cell places its text node: a column's alignment as the

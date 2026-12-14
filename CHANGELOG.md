@@ -1972,6 +1972,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Markdown code blocks take actions, such as a copy button on hover** (`markdown` minor;
+  #3182). `Markdown(code_block = Some(Rc::new(|info: CodeBlockInfo, block: Element| …)))`
+  renders each code block yourself: the override gets the block's code and fence language
+  (`info.code`, `info.lang`) and the block markdown draws, and returns what goes in its place,
+  such as that block in a `view` with an `on_hover` and a copy button over its corner. It runs
+  while the document builds, so its element keeps its own state. Every code block gets it, one
+  in a list or quote too, and the document stays one (reference links resolve across it, a
+  selection runs across the blocks). The builder form is `markdown(src).code_block(render)`.
+  Apps that split the source around code blocks to add a button can drop that.
+
 - **`WebView` on the macOS AppKit backend, on Android, and over the iOS and Android GPU shells**
   (`webview` minor, `render-api` major, `host-ios-gpu` minor, `host-android-gpu` minor; #3127).
   These showed the "not supported" placeholder. The AppKit backend lays out the same `WKWebView`
