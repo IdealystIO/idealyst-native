@@ -279,7 +279,15 @@ static OPS: &dyn WebViewOps = crate::windows::OPS;
 static OPS: &dyn WebViewOps = crate::ios::OPS;
 #[cfg(target_os = "macos")]
 static OPS: &dyn WebViewOps = crate::macos::OPS;
-#[cfg(not(any(target_arch = "wasm32", target_os = "windows", target_os = "ios", target_os = "macos")))]
+#[cfg(all(target_os = "linux", feature = "linux-webkit", not(target_arch = "wasm32")))]
+static OPS: &dyn WebViewOps = crate::linux::OPS;
+#[cfg(not(any(
+    target_arch = "wasm32",
+    target_os = "windows",
+    target_os = "ios",
+    target_os = "macos",
+    all(target_os = "linux", feature = "linux-webkit"),
+)))]
 static OPS: &dyn WebViewOps = &UnsupportedOps;
 
 // ============================================================================
