@@ -111,21 +111,16 @@ pub(crate) struct PortalInstance {
 pub(crate) type PortalInstances = FxHashMap<u32, PortalInstance>;
 
 /// Base inline style applied to every portal root before the
-/// target-specific positioning rules are layered on top.
+/// target-specific positioning rules are layered on top
+/// ([`css::PORTAL_ROOT_BASE_STYLE`], shared with SSR).
 ///
-/// We deliberately do NOT hardcode `pointer-events` here. The CSS
-/// initial value is `auto`, so a portal with no `style` (modals,
-/// popovers, dropdowns) still hit-tests exactly as before — its
-/// content and any backdrop child receive clicks. What the old
-/// hardcoded `pointer-events: auto` prevented was a *composition*
-/// making its portal click-through: an inline declaration wins over
-/// the class `attach_style` mints, so a `pointer-events: none` in the
-/// portal's `style` field could never take effect. A non-modal
-/// overlay (e.g. `ToastHost`, which fills a viewport strip but must
-/// not swallow clicks in the empty band) now sets
-/// `pointer-events: none` on the portal root via its `style` and has
-/// its interactive descendants (the toast cards) opt back into
-/// `pointer-events: auto`.
+/// `pointer-events` is not hardcoded: its initial value is `auto`, so a
+/// portal with no `style` (modals, popovers, dropdowns) hit-tests as
+/// usual, while a non-modal overlay (e.g. `ToastHost`, which fills a
+/// viewport strip but must not swallow clicks in the empty band) can set
+/// `pointer-events: none` through its `style` (an inline declaration
+/// would beat that minted class) and have its interactive descendants
+/// opt back into `pointer-events: auto`.
 ///
 /// `z-index` is not inline either, for the same reason: the root's base
 /// `z-index` (above the app's own content) is the zero-specificity
@@ -133,7 +128,7 @@ pub(crate) type PortalInstances = FxHashMap<u32, PortalInstance>;
 /// a [`PortalLayer::Topmost`](runtime_shared::primitives::portal::PortalLayer)
 /// portal's [`TOPMOST_PORTAL_Z`](runtime_shared::primitives::portal::TOPMOST_PORTAL_Z)
 /// — orders it among the portals as it does on every native backend.
-const PORTAL_ROOT_BASE_STYLE: &str = "position: fixed;";
+const PORTAL_ROOT_BASE_STYLE: &str = css::PORTAL_ROOT_BASE_STYLE;
 
 /// Gutter (CSS px) between the portal and the viewport edges when
 /// the anchor-positioning clamp kicks in.
@@ -444,40 +439,17 @@ fn position_styles_for_target(target: &PortalTarget) -> String {
     }
 }
 
-/// CSS for the six viewport placements. The `Center` case uses
-/// `top: 50%; left: 50%; transform: translate(-50%, -50%)` instead of
-/// the `inset: 0; margin: auto` centering trick because the trick
-/// requires explicit `width` / `height` and the portal root has
-/// neither — we let it auto-size to its content.
-///
-/// `width: max-content; max-width: 100vw` on `Center`: without it the
-/// root shrink-to-fits against the space RIGHT of `left: 50%`, so content
-/// wrapped at half the viewport (640px in a 1280px window) while every
-/// native backend centers it at natural width up to the full viewport.
-/// The native containers share one placement mapping
-/// (`runtime_shared::primitives::portal::viewport_container_rules`); its
-/// table is the contract this function and that one both implement.
+/// CSS for the six viewport placements: the shared table in
+/// [`css::portal_viewport_placement_css`], which SSR writes too.
 fn viewport_placement_styles(placement: ViewportPlacement) -> &'static str {
-    match placement {
-        ViewportPlacement::Center => {
-            "top: 50%; left: 50%; right: auto; bottom: auto; transform: translate(-50%, -50%); width: max-content; max-width: 100vw;"
-        }
-        ViewportPlacement::Top => "top: 0; left: 0; right: 0;",
-        ViewportPlacement::Bottom => "bottom: 0; left: 0; right: 0;",
-        ViewportPlacement::Left => "top: 0; bottom: 0; left: 0;",
-        ViewportPlacement::Right => "top: 0; bottom: 0; right: 0;",
-        // A one-column grid stretches its content over the whole root —
-        // the same box the native containers give it (see the table on
-        // `viewport_container_rules`).
-        ViewportPlacement::FullScreen => "inset: 0; display: grid; grid-template-columns: 1fr;",
-    }
+    css::portal_viewport_placement_css(placement)
 }
 
 /// Fallback when the anchor's ref isn't filled yet at create time.
 /// Matches the `Center` viewport placement so the portal lands
 /// somewhere sensible until the first-paint rAF re-measures.
 fn centered_fallback_styles() -> &'static str {
-    "top: 50%; left: 50%; right: auto; bottom: auto; transform: translate(-50%, -50%); width: max-content; max-width: 100vw;"
+    css::PORTAL_CENTER_CSS
 }
 
 /// Initial-mount anchor styles. We don't know the portal's rendered

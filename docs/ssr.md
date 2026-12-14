@@ -75,6 +75,15 @@ async fn main() -> std::io::Result<()> {
 Drop `server::router()` (use `Router::new().fallback_service(pages)`, or
 `pages` alone) when the app has no server functions.
 
+## Overlays and animation on the server
+
+The server runs no frames, so the page shows every animation where it
+settles: a Modal open at render time is drawn at full opacity, not at its
+enter fade's first frame. Its portal root is placed as the browser's is
+(`position: fixed` plus the overlay's placement, marked
+`data-ssr-portal`), so it covers the page instead of sitting in document
+flow. Tests: `crates/backend/ssr/tests/open_overlay.rs`.
+
 ## Static export
 
 `export_site` crawls every literal route the app's navigators declare and

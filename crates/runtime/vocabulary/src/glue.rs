@@ -422,8 +422,17 @@ pub mod animation {
     /// slots are never freed/recycled under a world (the documented
     /// `Ref::new` leak rule), so a post-teardown fire writes through a
     /// stale handle at worst, a visual no-op on a detached node.
+    ///
+    /// On a host that runs no frames (SSR) timers are dropped, so the
+    /// re-apply rides a microtask instead: SSR drains those after the
+    /// mount, when the ref is filled. Without it the settled value an
+    /// effect animated to before the mount never reached the node.
     fn reapply_after_mount(apply: impl FnOnce() + 'static) {
-        runtime_shared::scheduling::after_ms_detached(0, apply);
+        if runtime_shared::scheduling::frames_run() {
+            runtime_shared::scheduling::after_ms_detached(0, apply);
+        } else {
+            runtime_shared::scheduling::schedule_microtask(apply);
+        }
     }
 
     impl AnimatedValue<f32> {

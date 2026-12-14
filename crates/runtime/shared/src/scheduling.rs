@@ -74,6 +74,24 @@ pub trait Scheduler: Send + Sync {
     /// only the web backend buffers, during the SSR hydration window —
     /// see [`drain_buffered_microtasks`].
     fn drain_buffered_microtasks(&self) {}
+
+    /// Whether this scheduler ever runs animation frames. `false` for a
+    /// host that renders one static document (SSR): its `raf_loop` and
+    /// `after_animation_frame` never fire, so an animation started there
+    /// would stay at its first frame in the output. [`frames_run`] reads
+    /// it; `AnimatedValue::animate` settles at the target at once when
+    /// it is `false`.
+    fn runs_frames(&self) -> bool {
+        true
+    }
+}
+
+/// Whether the installed scheduler runs animation frames
+/// ([`Scheduler::runs_frames`]). `true` when none is installed: tests
+/// without a scheduler drive the animation clock by hand
+/// (`animation::clock::tick_for_test`).
+pub fn frames_run() -> bool {
+    SCHEDULER.get().map_or(true, |s| s.runs_frames())
 }
 
 /// Opaque handle returned by cancellable scheduler methods. Its

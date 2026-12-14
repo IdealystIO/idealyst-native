@@ -500,6 +500,12 @@ impl caps::ViewOps for SsrBackend {
         node.attrs.push((css::VIEW_MARKER_ATTR, String::new()));
         nref(node)
     }
+
+    /// Carries `AnimatedValue::bind` writes onto the node (see
+    /// `crate::animated`).
+    fn make_view_handle(&self, node: &Self::Node) -> runtime_shared::ViewHandle {
+        crate::animated::view_handle(node)
+    }
 }
 
 impl caps::InputOps for SsrBackend {}
@@ -979,14 +985,34 @@ impl caps::GraphicsOps for SsrBackend {
 }
 
 impl caps::PortalOps for SsrBackend {
+    /// The portal root the web backend mounts under `<body>`, placed the
+    /// same way (`position: fixed` plus the target's placement, z-index
+    /// from `css::PORTAL_ROOT_RESET`), so an overlay open at render time
+    /// covers the page instead of sitting in document flow. It stays
+    /// where the tree put it: a fixed box is placed against the viewport
+    /// wherever it is, unless an ancestor sets a `transform`.
+    ///
+    /// An anchored portal sits centered, as the live one does until it
+    /// first measures its anchor (nothing is measured here). A named
+    /// portal has no placement on any backend yet and stays a plain div.
     fn create_portal(
         &mut self,
-        _target: runtime_shared::primitives::portal::PortalTarget,
+        target: runtime_shared::primitives::portal::PortalTarget,
         _on_dismiss: Option<Rc<dyn Fn()>>,
         _trap_focus: bool,
         _a11y: &AccessibilityProps,
     ) -> Self::Node {
-        nref(HtmlNode::new("div"))
+        use runtime_shared::primitives::portal::PortalTarget;
+        let placement = match &target {
+            PortalTarget::Viewport(p) => css::portal_viewport_placement_css(*p),
+            PortalTarget::Anchor { .. } => css::PORTAL_CENTER_CSS,
+            PortalTarget::Named(_) => return nref(HtmlNode::new("div")),
+        };
+        let mut node = HtmlNode::new("div");
+        node.attrs.push((css::SSR_PORTAL_ATTR, String::new()));
+        node.style = Some(format!("{} {}", css::PORTAL_ROOT_BASE_STYLE, placement));
+        self.has_portal = true;
+        nref(node)
     }
 }
 

@@ -282,16 +282,10 @@ fn write_scale(element: &web_glue::dom::HtmlElement, state: &AnimatedNodeState) 
         .set_property("scale", &format!("{} {}", css_num(sx), css_num(sy)));
 }
 
-/// `[f32;4]` sRGB → CSS `rgba(r, g, b, a)`. Channels are clamped
-/// to `0..=1` and the RGB triplet expanded to `0..=255` so the
-/// resulting string is in the canonical sRGB byte form most
-/// developers expect. Alpha stays in `0..=1` floating-point.
+/// `[f32;4]` sRGB → CSS `rgba(r, g, b, a)` ([`css::rgba_css`], shared
+/// with SSR).
 fn rgba_css(value: [f32; 4]) -> String {
-    let r = (runtime_shared::num::clamp_f32(value[0], 0.0, 1.0) * 255.0).round() as u8;
-    let g = (runtime_shared::num::clamp_f32(value[1], 0.0, 1.0) * 255.0).round() as u8;
-    let b = (runtime_shared::num::clamp_f32(value[2], 0.0, 1.0) * 255.0).round() as u8;
-    let a = runtime_shared::num::clamp_f32(value[3], 0.0, 1.0);
-    format!("rgba({}, {}, {}, {})", r, g, b, css_num(a))
+    css::rgba_css(value)
 }
 
 /// Per-node animation state map. Stored on the backend so it can

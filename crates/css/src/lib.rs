@@ -120,10 +120,55 @@ pub const GRAPHICS_FILL_RESET: &str =
 /// `z_index` in the portal's style (a minted class) replaces it — how a
 /// `PortalLayer::Topmost` portal (`TOPMOST_PORTAL_Z`) stays above the
 /// normal portals mounted after it. Keyed on the `data-portal-id` the web
-/// backend stamps on every portal root.
+/// backend stamps on every portal root, and on [`SSR_PORTAL_ATTR`], which
+/// marks a portal root in a server-rendered page.
 ///
-/// Web-only: NOT part of [`base_reset_css`]. SSR emits no portal roots.
-pub const PORTAL_ROOT_RESET: &str = ":where([data-portal-id]) { z-index: 1000; }";
+/// NOT part of [`base_reset_css`]: the web backend installs it with its
+/// stylesheet, and SSR adds it to `<head>` only when the page holds a portal.
+pub const PORTAL_ROOT_RESET: &str =
+    ":where([data-portal-id], [data-ssr-portal]) { z-index: 1000; }";
+
+/// The attribute SSR stamps on a portal root. Not `data-portal-id`: the live
+/// web backend reads that as its own portal's mount order and instance key,
+/// and a server-rendered root is neither.
+pub const SSR_PORTAL_ATTR: &str = "data-ssr-portal";
+
+/// Inline style every portal root starts from: pinned to the viewport,
+/// outside document flow. `pointer-events` and `z-index` stay off it so the
+/// portal's own style (a minted class) can set them; the base `z-index` is
+/// [`PORTAL_ROOT_RESET`].
+pub const PORTAL_ROOT_BASE_STYLE: &str = "position: fixed;";
+
+/// Inline placement CSS for a viewport portal root, written after
+/// [`PORTAL_ROOT_BASE_STYLE`]. The web backend and SSR both use it, so a
+/// server-rendered overlay sits where the live one will.
+///
+/// `Center` uses `top: 50%; left: 50%; transform: translate(-50%, -50%)`
+/// rather than `inset: 0; margin: auto`, which needs an explicit size the
+/// root does not have. `width: max-content; max-width: 100vw` keeps the
+/// root from shrink-fitting against the space right of `left: 50%`
+/// (content wrapped at half the viewport, where every native backend
+/// centers it at natural width). The native containers implement the same
+/// table (`runtime_shared::primitives::portal::viewport_container_rules`).
+pub fn portal_viewport_placement_css(
+    placement: runtime_shared::primitives::portal::ViewportPlacement,
+) -> &'static str {
+    use runtime_shared::primitives::portal::ViewportPlacement;
+    match placement {
+        ViewportPlacement::Center => PORTAL_CENTER_CSS,
+        ViewportPlacement::Top => "top: 0; left: 0; right: 0;",
+        ViewportPlacement::Bottom => "bottom: 0; left: 0; right: 0;",
+        ViewportPlacement::Left => "top: 0; bottom: 0; left: 0;",
+        ViewportPlacement::Right => "top: 0; bottom: 0; right: 0;",
+        // A one-column grid stretches its content over the whole root,
+        // the box the native containers give it.
+        ViewportPlacement::FullScreen => "inset: 0; display: grid; grid-template-columns: 1fr;",
+    }
+}
+
+/// `Center` placement, also where an anchored portal sits before its
+/// anchor has been measured.
+pub const PORTAL_CENTER_CSS: &str = "top: 50%; left: 50%; right: auto; bottom: auto; transform: translate(-50%, -50%); width: max-content; max-width: 100vw;";
 
 /// A portal whose screen is behind the one shown (`PortalOps::set_portal_hidden`)
 /// is neither drawn nor hit-tested, and stays mounted. The web backend marks
@@ -132,7 +177,8 @@ pub const PORTAL_ROOT_RESET: &str = ":where([data-portal-id]) { z-index: 1000; }
 /// and an author class may set one; a marker rule, not an inline
 /// `display: none`, so showing it again restores whatever was there.
 ///
-/// Web-only: NOT part of [`base_reset_css`]. SSR emits no portal roots.
+/// Web-only: NOT part of [`base_reset_css`]. A server-rendered page never
+/// hides a portal.
 pub const PORTAL_HIDDEN_RESET: &str = "[data-portal-hidden] { display: none !important; }";
 
 /// Every framework container (`view`, `pressable`, `scroll_view` content,
@@ -721,6 +767,15 @@ pub fn css_num(v: f32) -> CssNum {
 
 /// See [`css_num`].
 pub struct CssNum(pub f32);
+
+/// sRGB `[r, g, b, a]` (channels `0..=1`) as CSS `rgba(r, g, b, a)`: the
+/// channels clamped, RGB expanded to `0..=255`, alpha left in `0..=1`. The
+/// form an animated color is written inline in, by the web backend and SSR.
+pub fn rgba_css(value: [f32; 4]) -> String {
+    let byte = |c: f32| (runtime_shared::num::clamp_f32(c, 0.0, 1.0) * 255.0).round() as u8;
+    let a = runtime_shared::num::clamp_f32(value[3], 0.0, 1.0);
+    format!("rgba({}, {}, {}, {})", byte(value[0]), byte(value[1]), byte(value[2]), css_num(a))
+}
 
 impl core::fmt::Display for CssNum {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {

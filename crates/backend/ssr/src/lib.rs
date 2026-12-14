@@ -38,6 +38,7 @@ pub use serve::{resolve_bundle_module, ServeConfig};
 /// Production SSR on axum (feature `axum`): see [`axum::router`].
 #[cfg(feature = "axum")]
 pub mod axum;
+mod animated;
 
 // ===========================================================================
 // Premint (build-time CSS) support. A premint build stamps deterministic
@@ -198,6 +199,9 @@ pub struct HtmlNode {
     /// stamped via `attach_html_class` (structural markers,
     /// `ui-cq-container`) live outside this slot and are never removed.
     styled_class: Option<String>,
+    /// The transform components animated values have written
+    /// ([`animated`]), so a `TranslateY` write keeps a `TranslateX`.
+    anim: animated::AnimatedState,
     children: Vec<NodeRef>,
 }
 
@@ -211,6 +215,7 @@ impl HtmlNode {
             scroll: false,
             is_text: false,
             styled_class: None,
+            anim: animated::AnimatedState::default(),
             children: Vec::new(),
         }
     }
@@ -373,6 +378,25 @@ fn add_inline_style(node: &NodeRef, prop: &str, value: &str) {
     }
 }
 
+/// Set (or replace) one inline declaration, keeping the others in place.
+/// For values written more than once per render (an animated property);
+/// [`add_inline_style`] appends.
+fn set_inline_style(node: &NodeRef, prop: &str, value: &str) {
+    let mut n = node.borrow_mut();
+    let decl = format!("{prop}:{value}");
+    let Some(existing) = n.style.as_mut().filter(|s| !s.is_empty()) else {
+        n.style = Some(decl);
+        return;
+    };
+    let prefix = format!("{prop}:");
+    let mut parts: Vec<String> = existing.split("; ").map(str::to_string).collect();
+    match parts.iter_mut().find(|p| p.starts_with(&prefix)) {
+        Some(slot) => *slot = decl,
+        None => parts.push(decl),
+    }
+    *existing = parts.join("; ");
+}
+
 /// `text(selectable = true)`: the inline `user-select: text` the web
 /// backend's `mark_selectable` sets live.
 pub(crate) fn mark_selectable(node: &NodeRef) {
@@ -526,6 +550,10 @@ pub struct SsrBackend {
         runtime_shared::Tokenized<runtime_shared::Color>,
         runtime_shared::Tokenized<runtime_shared::Color>,
     )>,
+    /// Whether the render created a portal root. `head_css` then carries
+    /// `css::PORTAL_ROOT_RESET` (the root's base z-index); a page without
+    /// one is byte-identical to a render that never knew about portals.
+    has_portal: bool,
 }
 
 impl SsrBackend {
@@ -595,6 +623,8 @@ impl SsrBackend {
     ///    — without it a dark-preferring visitor sees the light palette
     ///    until the bundle boots. Empty unless the app declares
     ///    palettes, so single-theme output is byte-unchanged;
+    /// 4. the portal root's base z-index (`css::PORTAL_ROOT_RESET`), only
+    ///    when the render created a portal;
     /// 5. registered stylesheets (navigator layout, etc.);
     /// 6. the content-keyed per-node style classes (`apply_style`);
     /// 7. responsive `@media (min-width: …)` breakpoint overlays — LAST,
@@ -650,6 +680,11 @@ impl SsrBackend {
                  ::-webkit-scrollbar-track {{ background: {track_v}; }}\
                  ::-webkit-scrollbar-thumb {{ background: {thumb_v}; border-radius: 5px; }}",
             ));
+        }
+        if self.has_portal {
+            // Zero specificity, ahead of the minted classes, so a portal's
+            // own `z_index` still wins (see the constant).
+            out.push_str(css::PORTAL_ROOT_RESET);
         }
         out.push_str(&self.raw_css.concat());
         for (class, body) in &self.style_rules {
@@ -750,7 +785,13 @@ mod scheduler {
             QUEUE.with(|q| q.borrow_mut().push_back(f));
         }
         // A static first paint has no frames or timers: drop these
-        // callbacks (the live bundle drives animation on hydration).
+        // callbacks (the live bundle drives animation on hydration), and
+        // say so, so an animation settles at its target at once
+        // (`AnimatedValue::animate`) instead of staying at its first
+        // frame in the document.
+        fn runs_frames(&self) -> bool {
+            false
+        }
         fn after_animation_frame(
             &self,
             _f: Box<dyn FnOnce() + 'static>,

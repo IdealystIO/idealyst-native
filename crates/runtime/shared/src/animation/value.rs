@@ -39,6 +39,15 @@ use super::clock::{register_guarded, TickRegistration};
 use super::Animatable;
 use rustc_hash::FxHashMap;
 
+/// Frame step [`AnimatedValue::settle`] samples with: one 60 Hz frame, the
+/// step the animators are tuned for (a spring integrated in coarser steps
+/// can overshoot where the live one would not).
+const SETTLE_STEP: std::time::Duration = std::time::Duration::from_micros(16_667);
+
+/// Upper bound on [`AnimatedValue::settle`]'s steps: one minute of frames.
+/// Every finite tween and spring settles long before it.
+const SETTLE_MAX_STEPS: u32 = 3_600;
+
 /// A reactive scalar (or compound) value that can be driven by
 /// [`Animator`]s. Cheap to clone — clones share state.
 pub struct AnimatedValue<T: Animatable> {
@@ -136,7 +145,16 @@ impl<T: Animatable> AnimatedValue<T> {
             let inner = self.inner.borrow();
             (inner.value.clone(), inner.velocity.clone())
         };
-        let animator = factory.build(current, velocity);
+        let mut animator = factory.build(current, velocity);
+
+        // A host that never runs frames (SSR) would leave the value at
+        // its first frame in the rendered document, where an entering
+        // overlay is still invisible. Play it through now and land on
+        // where it settles.
+        if !crate::scheduling::frames_run() {
+            self.settle(&mut *animator);
+            return;
+        }
 
         // Replace the animator, then ensure a tick is registered.
         // The clock-ticking closure captures a Weak<RefCell<Inner>>
@@ -161,6 +179,22 @@ impl<T: Animatable> AnimatedValue<T> {
             // is built.
             self.inner.borrow_mut().tick = Some(registration);
         }
+    }
+
+    /// Run `animator` to completion synchronously in fixed frame steps,
+    /// then set the value where it settled (velocity zero) and notify once.
+    /// Bounded: an animator that never reports finished stops after
+    /// [`SETTLE_MAX_STEPS`] frames at whatever value it reached.
+    fn settle(&self, animator: &mut dyn Animator<T>) {
+        let mut value = self.get();
+        for _ in 0..SETTLE_MAX_STEPS {
+            let sample = animator.sample(SETTLE_STEP);
+            value = sample.value;
+            if sample.finished {
+                break;
+            }
+        }
+        self.set(value);
     }
 
     /// Stop the running animator without changing the current

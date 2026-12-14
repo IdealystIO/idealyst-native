@@ -164,6 +164,12 @@ dropped — the system idles to zero per-frame work.
 For tests there's `tick_for_test(dt)` that synchronously drives
 the closures without a scheduler installed.
 
+A host that renders one static document (SSR) runs no frames: its
+scheduler answers `Scheduler::runs_frames() == false`. There
+`animate(...)` plays the animator through at once and lands on where it
+settles, so the page shows an entering overlay at its end state, not its
+first frame; the live bundle animates from there after hydration.
+
 ---
 
 ## Built-in animators
