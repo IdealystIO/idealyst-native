@@ -11,6 +11,14 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
+- **Breaking: `ListStates` and `StateMessage` lines are `Reactive<String>`** (`idea-ui-layout`
+  major; #3282). `StateMessageProps::title`, `ListStatesProps::no_match` and
+  `ListStatesProps::failed_title` were `String` and are now `Reactive<String>`, so a line can
+  follow a signal. A retyped pub field breaks code that builds or reads the props struct
+  directly. Call sites in `ui!` (`StateMessage(title = "…")`, `ListStates(no_match = …)`) are
+  unchanged. **Migration:** code that reads one of those fields as a `String` calls `.get()`; a
+  struct literal that sets one passes `"…".into()` or a `Reactive`.
+
 - **Breaking: every app's `Provides::id` changes once** (`remote-host` and `remote-bundle`
   major, Nicho's call on 2026-12-14; #3191). The compatibility
   rule gained plugin-point problems, so `remote_bundle::RULE` is 2. An OTA index answers per
@@ -1985,7 +1993,8 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   draws a list's states by hand (two `StateMessage`s, or one beside a `Spinner`) without
   `ListStates`: the shape every #2785 challenge run wrote.
 
-- **`ListStates` takes the screen's own words, live** (`idea-ui-layout` minor; #3282). In the
+- **`ListStates` takes the screen's own words, live** (`idea-ui-layout` major, see Behaviour changes;
+  #3282). In the
   #2785 challenge runs every agent read `ListStates` and then drew the loading, empty, error and
   no-results states by hand, because the screen's words didn't fit. New props: `retry_label`
   (the failed state's button, default the new `LayoutLabels::retry`; it was a literal "Retry")
