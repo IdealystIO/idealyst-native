@@ -26,6 +26,9 @@
 //! the wrapper, so the tests cannot load under it. Tests don't run as part
 //! of plain `cargo test` because `backend-web` only compiles for
 //! `wasm32-unknown-unknown`.
+//!
+//! Without `CHROMEDRIVER` the runner takes the first driver on `PATH`, on
+//! macOS Safari's, where the Chrome-only tests fail (see the crate README).
 
 use wasm_bindgen_test::*;
 
@@ -48,6 +51,62 @@ pub(crate) fn install_mount() {
         .expect("body")
         .append_child(&div)
         .expect("append #app to body");
+}
+
+/// Collect the page's garbage and let the finalizers run, so a closure
+/// count read next is not moved by a collection that lands mid-test.
+///
+/// Every test in this binary shares one page and one closure registry. An
+/// element-lifetime listener (`glue_dom::listen_for_element_lifetime`) is
+/// unregistered by the runtime's `FinalizationRegistry` once JS collects
+/// its function, and earlier tests leave elements that were dropped
+/// without `release_subtree`. Their closures stay counted until a
+/// collection, which V8 starts when allocation calls for one, and the
+/// finalizers run a task later. A leak test that read
+/// `Closure::live_count()` as its baseline and then allocated (realized
+/// screens) saw those earlier closures leave between its two reads, and
+/// failed in a full run but not alone. Call this BEFORE taking the
+/// baseline only: collecting again before the last read would also take
+/// any closure the test's own release failed to free, which is the leak
+/// the test exists to catch.
+///
+/// Needs `window.gc` (`webdriver.json` starts Chrome with
+/// `--js-flags=--expose-gc`); without it this panics rather than leaving
+/// the count to chance.
+pub(crate) async fn collect_earlier_garbage() {
+    let collect = web_glue::js::Function::new_no_args(
+        "if (typeof gc !== 'function') throw new Error('window.gc is missing: run Chrome with --js-flags=--expose-gc (webdriver.json)');\
+         const turn = () => new Promise(r => setTimeout(r, 0));\
+         return (async () => { await turn(); gc(); await turn(); gc(); await turn(); })();",
+    );
+    let promise: web_glue::js::Promise =
+        collect.call0(&web_glue::JsValue::NULL).expect("window.gc").unchecked_into();
+    web_glue::JsFuture::new(&promise).await.expect("garbage collected");
+}
+
+/// REGRESSION TEST (#3265): the backend-web leak tests
+/// (`regression_released_subtree_frees_its_element_handles_and_listeners`,
+/// `regression_leaving_a_virtualized_table_screen_frees_its_cells`) passed
+/// alone and failed in the full run, with FEWER closures at the end than
+/// at the start: listener closures of elements earlier tests dropped were
+/// still counted at the baseline, and a collection during the test freed
+/// them. `collect_earlier_garbage` must take exactly those out before a
+/// baseline is read.
+#[wasm_bindgen_test]
+async fn regression_collect_earlier_garbage_frees_dropped_elements_listeners() {
+    use web_glue::Closure;
+    collect_earlier_garbage().await;
+    let before = Closure::live_count();
+    {
+        let doc = web_glue::dom::window().unwrap().document().unwrap();
+        for _ in 0..8 {
+            let el = doc.create_element("div").unwrap();
+            crate::glue_dom::listen_for_element_lifetime(&el, "click", Default::default(), |_| {});
+        }
+    }
+    assert_eq!(Closure::live_count(), before + 8, "a dropped element's listener stays counted until a collection");
+    collect_earlier_garbage().await;
+    assert_eq!(Closure::live_count(), before, "the collection took every dropped element's listener out of the count");
 }
 
 // ---------------------------------------------------------------------------
@@ -2871,6 +2930,66 @@ fn web_gesture_press_leaves_owned_selections_alone() {
     );
 
     dispatch_bubbling_pointer(&card, "pointerup", 44);
+}
+
+/// REGRESSION TEST (#3265): WebKit computes `-webkit-user-select: text` for
+/// every element, where Blink computes `auto`, and the selection owner check
+/// took any computed `text` for an author opt-in. In Safari every plain
+/// label under a gesture press therefore "owned" its selection, and the
+/// press swept a highlight as if nothing suppressed it. Chrome is made to
+/// compute WebKit's default here with a `*` rule, so the test runs where the
+/// suite runs.
+#[wasm_bindgen_test]
+fn regression_web_gesture_press_suppresses_selection_under_webkit_defaults() {
+    use runtime_shared::TouchResponse;
+    use std::rc::Rc;
+
+    install_mount();
+    let mut backend = WebBackend::new("#app");
+    let doc = web_glue::dom::window().unwrap().document().unwrap();
+    let sheet = doc.create_element("style").unwrap();
+    sheet.set_text_content(Some(
+        "* { -webkit-user-select: text; user-select: text } \
+         [data-webkit-none] { -webkit-user-select: none; user-select: none }",
+    ));
+    doc.head().unwrap().append_child(&sheet).unwrap();
+
+    // A default surface: its plain label is not an opt-in, a `selectable`
+    // text (inline) and a field are.
+    let handle = doc.create_element("div").unwrap();
+    let label = doc.create_element("span").unwrap();
+    label.set_text_content(Some("drag me"));
+    let selectable = doc.create_element("span").unwrap();
+    selectable.set_attribute("style", "user-select: text; -webkit-user-select: text").unwrap();
+    let field = doc.create_element("input").unwrap();
+    handle.append_child(&label).unwrap();
+    handle.append_child(&selectable).unwrap();
+    handle.append_child(&field).unwrap();
+    doc.body().unwrap().append_child(&handle).unwrap();
+    backend.install_touch_handler_impl(&handle.clone().unchecked_into(), Rc::new(move |_| TouchResponse::CONSUMED));
+
+    dispatch_bubbling_pointer(&handle, "pointerdown", 45);
+    assert!(selectstart_was_suppressed(&label), "a label that only computes the default is not an opt-in");
+    assert!(!selectstart_was_suppressed(&selectable), "an inline opt-in survives the press");
+    assert!(!selectstart_was_suppressed(&field), "a field owns its selection");
+    dispatch_bubbling_pointer(&handle, "pointerup", 45);
+
+    // A surface the author made unselectable, with a child opted back in by
+    // a style rule: the child differs from its surface.
+    let card = doc.create_element("div").unwrap();
+    card.set_attribute("data-webkit-none", "").unwrap();
+    let opted = doc.create_element("span").unwrap();
+    opted.set_text_content(Some("copy me"));
+    card.append_child(&opted).unwrap();
+    doc.body().unwrap().append_child(&card).unwrap();
+    backend.install_touch_handler_impl(&card.clone().unchecked_into(), Rc::new(move |_| TouchResponse::CONSUMED));
+    dispatch_bubbling_pointer(&card, "pointerdown", 46);
+    assert!(!selectstart_was_suppressed(&opted), "a rule opting a child of an unselectable surface back in survives");
+    dispatch_bubbling_pointer(&card, "pointerup", 46);
+
+    handle.remove();
+    card.remove();
+    sheet.remove();
 }
 
 /// REGRESSION TEST.

@@ -558,8 +558,8 @@ pub(crate) fn install(node: &Node, handler: TouchHandler) {
     // Gated on a live consumed press so ordinary selection through this
     // element (no gesture in flight) is untouched, and skipped when the
     // press landed somewhere that owns its own selection — an editable
-    // field, or a subtree whose computed `user-select` is an explicit
-    // opt-in.
+    // field, or a subtree the author opted back in
+    // (`target_owns_its_selection`).
     {
         let active = active.clone();
         let observing = observing.clone();
@@ -1152,11 +1152,29 @@ fn pressure_to_force(pressure: f32) -> Option<f32> {
 }
 
 /// Whether the node a `selectstart` fired on owns its own text selection, and
-/// so must keep it even while this element has a gesture press in flight:
-/// an editable field (its caret / drag-select IS the selection), or a subtree
-/// carrying an explicit `user-select` opt-in from the author's `user_select`
-/// prop. Everything else — plain labels, the gesture surface itself — has no
-/// business anchoring a highlight off a press the handler took.
+/// so must keep it even while `surface` (the element whose listener heard it)
+/// has a gesture press in flight: an editable field (its caret / drag-select
+/// IS the selection), or a subtree the author opted back in, through the
+/// `user_select` prop or `text(selectable = true)`. Everything else — plain
+/// labels, the gesture surface itself — has no business anchoring a
+/// highlight off a press the handler took.
+///
+/// An opt-in is read three ways, because the computed value alone does not
+/// tell one apart from the browser's default:
+/// - an inline `user-select: text | all` on the target or an ancestor up to
+///   `surface` (`text(selectable = true)` writes it inline);
+/// - a computed `text | all` that is not what the page computes by default,
+///   read off the root element. Blink's default is `auto`, so there any
+///   `text` is the author's. WebKit computes `-webkit-user-select: text` for
+///   every element, so there a plain label reads `text` too, and taking
+///   that for an opt-in left Safari selecting text under every gesture
+///   press (#3265);
+/// - a computed `text | all` under a surface that is not selectable itself
+///   (`user_select: None` on the card, `Text` on a child): the child differs
+///   from its surface, in every engine.
+///
+/// A WebKit author `Text` on a child of a default surface is the one opt-in
+/// this cannot see: it computes exactly as the default does.
 ///
 /// `getComputedStyle` forces a style recalc, which is why this runs on
 /// `selectstart` (once per press) and never on the `pointermove` hot path.
@@ -1164,9 +1182,16 @@ fn target_owns_its_selection(ev: &web_glue::dom::Event) -> bool {
     let Some(target) = ev.target() else {
         return false;
     };
-    let Some(el) = target.dyn_ref::<web_glue::dom::Element>() else {
-        return false;
+    // A selection that starts in text fires on the Text node: its element is
+    // the parent.
+    let el = match target.dyn_ref::<web_glue::dom::Element>() {
+        Some(el) => el.clone(),
+        None => match target.dyn_ref::<web_glue::dom::Node>().and_then(|n| n.parent_element()) {
+            Some(el) => el,
+            None => return false,
+        },
     };
+    let surface: Option<web_glue::dom::Element> = ev.current_target().and_then(|t| t.dyn_into().ok());
     if let Some(html) = el.dyn_ref::<web_glue::dom::HtmlElement>() {
         if html.is_content_editable() {
             return true;
@@ -1175,19 +1200,46 @@ fn target_owns_its_selection(ev: &web_glue::dom::Event) -> bool {
     if matches!(el.tag_name().as_str(), "INPUT" | "TEXTAREA") {
         return true;
     }
+    // Inline opt-in on the path from the target up to the surface.
+    let mut node = Some(el.clone());
+    while let Some(n) = node {
+        if let Some(html) = n.dyn_ref::<web_glue::dom::HtmlElement>() {
+            if selects(&html.style()) {
+                return true;
+            }
+        }
+        if surface.as_ref().is_some_and(|s| AsRef::<web_glue::JsValue>::as_ref(s) == AsRef::<web_glue::JsValue>::as_ref(&n)) {
+            break;
+        }
+        node = n.parent_element();
+    }
     let Some(win) = web_glue::dom::window() else {
         return false;
     };
-    let Ok(Some(style)) = win.get_computed_style(&el) else {
+    let computed = |e: &web_glue::dom::Element| win.get_computed_style(e).ok().flatten();
+    let Some(style) = computed(&el) else {
         return false;
     };
-    // Safari only landed the unprefixed property recently; the style system
-    // emits both (see `css::rules_to_css`), so read both.
+    if !selects(&style) {
+        return false;
+    }
+    let page_default_selects = win
+        .document()
+        .and_then(|d| d.document_element())
+        .and_then(|root| computed(&root))
+        .is_some_and(|s| selects(&s));
+    if !page_default_selects {
+        return true;
+    }
+    surface.and_then(|s| computed(&s)).is_some_and(|s| !selects(&s))
+}
+
+/// Whether a style declaration says `user-select: text | all`, in either
+/// spelling: Safari only landed the unprefixed property recently, and the
+/// style system emits both (see `css::rules_to_css`).
+fn selects(style: &web_glue::dom::CssStyleDeclaration) -> bool {
     ["user-select", "-webkit-user-select"].iter().any(|prop| {
-        matches!(
-            style.get_property_value(prop).unwrap_or_default().as_str(),
-            "text" | "all"
-        )
+        matches!(style.get_property_value(prop).unwrap_or_default().as_str(), "text" | "all")
     })
 }
 

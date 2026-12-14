@@ -4243,6 +4243,9 @@ mod tests {
         // Once to load what is created on first use (shims, style rules).
         cycle();
         wait_ms(50).await;
+        // Earlier tests' dropped elements are freed by GC finalizers, which
+        // must not land between the two reads (`collect_earlier_garbage`).
+        crate::tests::collect_earlier_garbage().await;
         let (handles, closures) = (JsValue::live_count(), web_glue::Closure::live_count());
         for _ in 0..5 {
             cycle();

@@ -5978,6 +5978,19 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A gesture press suppresses text selection in Safari too** (`backend-web` patch; #3265).
+  While an `on_touch` handler owns a press, the web backend cancels `selectstart` unless the
+  press landed on something that owns its selection: a field, or a subtree the author opted
+  back in. That opt-in was read from the computed `user-select`, and WebKit computes
+  `-webkit-user-select: text` for every element (Blink computes `auto`), so in Safari every
+  label counted as opted in and a press that failed to become a drag swept a highlight. An
+  opt-in is now an inline `user-select` on the path to the gesture element
+  (`text(selectable = true)`), a computed `text`/`all` that differs from the page root's, or one
+  under a gesture element that is not selectable itself. A selection that starts in a text node
+  is judged by its element. The backend-web leak tests collect garbage before reading their
+  closure baseline, so a collection freeing earlier tests' listeners no longer fails them in a
+  full run.
+
 - **`idealyst dev` finds a Playwright Chromium on arm64 Linux and under `PLAYWRIGHT_BROWSERS_PATH`**
   (`idealyst-cli` patch; #3150). The headless web client's last-resort probe looked only in
   `~/.cache/ms-playwright` and only for the x86-64 `chrome-linux/` layout, so an arm64

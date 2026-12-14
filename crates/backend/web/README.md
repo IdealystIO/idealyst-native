@@ -49,6 +49,16 @@ runner (`scripts/wasm-glue-test-runner.sh`, `.cargo/config.toml`) supplies
 `__idealyst_glue.js` to the test page; `wasm-pack test` bypasses it and the
 tests cannot load.
 
+The suite runs in Chrome. Without `CHROMEDRIVER`, `wasm-bindgen-test-runner`
+takes the first driver it finds, which on macOS is `/usr/bin/safaridriver`,
+and in Safari some tests fail by design: the leak tests collect garbage
+through `window.gc` (Chrome's `--js-flags=--expose-gc`, from `webdriver.json`),
+the scrollport tests force 15px bars with `::-webkit-scrollbar`, and the
+breakpoint test overrides `window.innerWidth`, which WebKit ignores. A
+chromedriver must match Chrome's major version; one that doesn't refuses to
+start unless it is run with `--disable-build-check` (a two-line wrapper
+script named by `CHROMEDRIVER` does it).
+
 ## Bootstrap: every web host must do this
 
 Before constructing a `WebBackend` or booting a tree, the host **must**

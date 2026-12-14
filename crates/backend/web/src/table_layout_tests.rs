@@ -421,6 +421,9 @@ async fn regression_leaving_a_virtualized_table_screen_frees_its_cells() {
     // The first trip loads what is created once (shims, style rules).
     round_trip(&world).await;
     assert!(cells(&host) > 6, "back on the table");
+    // Earlier tests' dropped elements are freed by GC finalizers, which
+    // must not land between the two reads (`collect_earlier_garbage`).
+    crate::tests::collect_earlier_garbage().await;
     let (handles, closures) = (web_glue::JsValue::live_count(), web_glue::Closure::live_count());
     for _ in 0..4 {
         round_trip(&world).await;
