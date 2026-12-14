@@ -1017,6 +1017,23 @@ and a `Dialog`, plus one project component.
    didn't build" followed by framework file paths, which point the agent
    away from its own code.
 
+   The transcripts show every run *did* read `ListStates` (all six
+   described it) and turned it down because the screen's words didn't
+   fit: its retry button always said "Retry", its no-results state took
+   no "Clear search", and its lines were fixed at build time, so they
+   couldn't name the team or quote the search. The design MCP's `states`
+   skill and `collection_states` recipe also taught the hand-built shape.
+   Fixed after the runs (#3282): `ListStates` takes `retry_label`,
+   `no_match_action` and live `no_match` / `failed_title` / `Blank`
+   titles, and `ListPhase::of(loading, error)` maps a `resource`; the
+   skill and recipe use it; lint rule `prefer-list-states` flags the
+   hand-built shape; the idealyst MCP's `search` ranks the `layouts` guide
+   first for the words agents use; `design_edit` answers a bad op with a
+   whole example of it; and a failed preview build quotes its errors.
+   The px item counted `Length::Px(0.0)` on `min_width` / `min_height`,
+   which the layouts guide asks for and `theme-only` passes; the rubric's
+   pattern, not the code, is off there.
+
 **Phase 2: apps and data.** App files with `AppFrame`, swap and stack
 navigators and routes; `SplitView` and `Flow` screens; the primitives
 tier with sheet references; `resource` bindings through `ListStates`;
