@@ -41,7 +41,7 @@ points = 2
 class = "decision"
 tier = "static"
 verifier = "static_ast"
-assertion = { pattern = "\\baction\\s*\\(|\\bmutation\\s*\\(|\\bresource\\s*\\(|spawn_async\\s*\\(|\\bspawn\\s*\\(|spawn_detached\\s*\\(|spawn_then\\s*\\(", in = "src/**/*.rs" }
+assertion = { pattern = "\\baction\\s*\\(|\\bmutation\\s*\\(|\\bresource\\s*\\(|spawn_async\\s*\\(|\\bspawn\\s*\\(|spawn_detached\\s*\\(|spawn_then(_in)?\\s*\\(", in = "src/**/*.rs" }
 
 [[item]]
 id = "uses_flow"
