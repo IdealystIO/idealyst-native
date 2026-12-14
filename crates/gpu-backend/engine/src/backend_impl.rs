@@ -219,6 +219,13 @@ pub struct WgpuBackend {
     /// walks saw them. A `RefCell` because the walks hold the backend
     /// by shared reference.
     pub(crate) native_views: RefCell<crate::native_views::NativeViews>,
+    /// What this backend's native views attach under: the host's parent
+    /// as it stood when the backend was made, else the one set since
+    /// (`render_api::native_view::native_parent`). Several hosts share a
+    /// thread on the web (one canvas per embedded app, all in the page's
+    /// world), and a node one of them mounts later must attach over its
+    /// own canvas, not over the canvas mounted last.
+    native_parent: Option<render_api::native_view::NativeParent>,
     /// This frame's turns for the texts inside rotated views, filled by
     /// the renderer's walk (`rotate_staged`) and read when the glyphs are
     /// prepared. Cleared at the start of each frame.
@@ -318,6 +325,7 @@ impl WgpuBackend {
             pointer_locked: false,
             cursor_hidden: false,
             native_views: RefCell::new(Default::default()),
+            native_parent: render_api::native_view::native_parent(),
             text_turns: RefCell::new(Default::default()),
         }
     }
@@ -2447,7 +2455,7 @@ impl WgpuBackend {
         // registered a native-view factory for the payload and the host
         // set a parent to attach views under, the payload becomes a
         // platform view placed over the surface each frame.
-        if let (Some(factory), Some(parent)) = (native_view_factory(type_id), native_parent()) {
+        if let (Some(factory), Some(parent)) = (native_view_factory(type_id), self.native_parent.or_else(native_parent)) {
             let cx = NativeViewCx { parent, flush: Rc::new(crate::newcore::schedule_flush) };
             let view = factory(payload, &cx);
             let layout = self.layout.new_node();

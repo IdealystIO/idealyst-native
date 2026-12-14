@@ -21,8 +21,8 @@
 //!   ([`NativeView::place_covered`]) or hides while it is covered,
 //!   rather than cover a panel, a menu or a dialog.
 //!
-//! A host that sets no parent (a browser canvas, a phone's GPU host)
-//! keeps every payload on the backend's placeholder.
+//! A host that sets no parent keeps every payload on the backend's
+//! placeholder.
 
 use std::any::{Any, TypeId};
 use std::cell::{Cell, RefCell};
@@ -56,6 +56,21 @@ pub enum NativeParent {
         /// A JNI global reference (`jobject`) to the group, alive while
         /// the app is attached. Use it on the main thread only.
         view_group: NonNull<c_void>,
+    },
+    /// The window the GPU surface is drawn in, on Windows: views are
+    /// child windows of it (`WS_CHILD`), placed in its client area's
+    /// physical pixels and drawn above the surface.
+    Win32 {
+        /// The `HWND`, alive while the window is open.
+        hwnd: NonNull<c_void>,
+    },
+    /// The `<canvas>` the GPU surface is drawn in, in a browser: views
+    /// are elements laid over it, placed in CSS px from its top left.
+    /// The canvas carries `data-native-parent="<id>"`, which is how a
+    /// view finds it (a canvas is a JS object, not a pointer).
+    WebCanvas {
+        /// The canvas's `data-native-parent` id, unique in the page.
+        id: u32,
     },
 }
 
@@ -180,7 +195,10 @@ pub fn native_view_factory(type_id: TypeId) -> Option<NativeViewFactory> {
 }
 
 /// Set (or, with `None`, clear) what native views attach under. A host
-/// sets it once its window exists, before it mounts the app.
+/// sets it once its window exists, before it mounts the app. A render
+/// backend made while a parent is set keeps that one for its views, so
+/// hosts sharing a thread (embedded apps over several canvases) each set
+/// theirs before making their backend.
 pub fn set_native_parent(parent: Option<NativeParent>) {
     PARENT.with(|p| p.set(parent));
 }

@@ -269,3 +269,45 @@ fn a_native_view_under_an_overlay_hides_and_releases_with_its_node() {
     shot.capture_rgba();
     assert!(log.borrow().released, "its node went, so the view is released");
 }
+
+/// Several hosts on one thread (embedded apps on a web page, one canvas
+/// each): a backend's native views attach under the parent set when that
+/// backend was made, not under whichever host set one last. A backend made
+/// before any parent was set (a desktop host sets it once its window
+/// exists) takes the one set since.
+#[test]
+fn regression_each_backend_keeps_the_parent_it_was_made_under() {
+    let seen: Rc<RefCell<Vec<NativeParent>>> = Rc::default();
+    let s = seen.clone();
+    register_native_view(
+        TypeId::of::<MapProps>(),
+        Rc::new(move |_payload, cx| {
+            s.borrow_mut().push(cx.parent);
+            Rc::new(Recorder(Rc::default()))
+        }),
+    );
+    let mount = |shot: &Screenshotter| {
+        let payload: Rc<dyn Any> = Rc::new(MapProps);
+        shot.backend().borrow_mut().create_external(
+            TypeId::of::<MapProps>(),
+            "MapProps",
+            &payload,
+            &runtime_shared::accessibility::AccessibilityProps::default(),
+        );
+    };
+    set_native_parent(None);
+    let Some(late) = try_screenshotter(50, 50) else { return };
+    set_native_parent(Some(NativeParent::WebCanvas { id: 1 }));
+    let Some(first) = try_screenshotter(50, 50) else { return };
+    set_native_parent(Some(NativeParent::WebCanvas { id: 2 }));
+    let Some(second) = try_screenshotter(50, 50) else { return };
+
+    mount(&first);
+    mount(&second);
+    mount(&late);
+    set_native_parent(None);
+    assert_eq!(
+        *seen.borrow(),
+        vec![NativeParent::WebCanvas { id: 1 }, NativeParent::WebCanvas { id: 2 }, NativeParent::WebCanvas { id: 2 }]
+    );
+}
