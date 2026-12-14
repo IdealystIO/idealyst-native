@@ -5926,6 +5926,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   copy of a key the field acted on pass. Apps that passed `field_keys()` only on iOS and Android
   to dodge this can pass it everywhere.
 
+- **A control inside an `on_touch` view owns its press on the GPU host** (`render-wgpu` patch;
+  #3097). Only a `PressActivation::Down` pressable kept an ancestor's consuming `on_touch` from
+  taking its press, so a release-mode pressable (a fold chevron in a clickable row), a button,
+  a toggle or a link inside such a view never acted. Any enabled one of them now owns a primary
+  press, as on web and the native backends; handlers inside it still respond first.
+
 - **Images and graphics on the GPU host draw in paint order** (`render-wgpu` patch; #3093).
   Every image and `graphics` node drew after all of its layer's rects, so a picture in a list
   showed through an absolutely positioned dock or panel that came after the list. A layer now

@@ -1371,7 +1371,7 @@ impl Host {
     /// [`Self::dispatch_touch_began`] with the responder chain cut to
     /// `scope`'s subtree (`scope` included) when `scope` is `Some`:
     /// handlers on its ancestors never see the `Began`. Used for a
-    /// primary press on a `PressActivation::Down` pressable, which owns
+    /// primary press on a control ([`Self::press_owner_at`]), which owns
     /// the press — handlers inside it still get first refusal (deepest
     /// responder wins, as on every backend), the ones above it don't.
     fn dispatch_touch_began_within(&mut self, ev: &PointerEvent, scope: Option<&WgpuNode>) -> bool {
@@ -1505,20 +1505,26 @@ impl Host {
         }
     }
 
-    /// The enabled `PressActivation::Down` pressable a primary press at
-    /// `position` would act on, if any — the same `hit_test_node`
-    /// `pointer_down`'s widget-action step resolves, so the two always
-    /// agree on the node.
-    fn down_pressable_at(&self, position: (f32, f32)) -> Option<WgpuNode> {
+    /// The enabled control a primary press at `position` would act on,
+    /// if any: a pressable (either activation), a button, a toggle or a
+    /// link. It owns the press, so no `on_touch` handler above it may
+    /// take it, as on web (`swallow_ancestor_touch` on each of these)
+    /// and the native backends (the control is the touch's view). The
+    /// same `hit_test_at` `pointer_down`'s widget-action step resolves,
+    /// so the two always agree on the node.
+    fn press_owner_at(&self, position: (f32, f32)) -> Option<WgpuNode> {
         let backend = self.backend.borrow();
         let root = backend.root()?;
         let (node, ..) = hit_test_at(&backend, &root, position)?;
-        let is_down = {
+        let owns = {
             let n = node.borrow();
             !n.disabled
-                && matches!(n.kind, NodeKind::Pressable { activation: PressActivation::Down, .. })
+                && matches!(
+                    n.kind,
+                    NodeKind::Pressable { .. } | NodeKind::Button { .. } | NodeKind::Toggle { .. } | NodeKind::Link { .. }
+                )
         };
-        is_down.then_some(node)
+        owns.then_some(node)
     }
 
     /// A non-primary press (right / middle / extra button). Delivered to
@@ -1801,14 +1807,14 @@ impl Host {
         // this pointer's lifecycle. Once the future Rust tap /
         // long-press recognizers replace Pressable's native path,
         // this short-circuit becomes the only branch.
-        // A primary press whose interactive hit is a down-mode pressable
-        // belongs to that pressable: it fires below, at the widget-action
-        // step, and no `on_touch` handler above it may take the press
-        // (the `create_pressable_on_down` contract). Without the scope an
-        // ancestor's consuming `Began` would run first and the pressable
-        // would never fire.
-        let down_owner = self.down_pressable_at(ev.position);
-        if self.dispatch_touch_began_within(&ev, down_owner.as_ref()) {
+        // A primary press whose interactive hit is a control (a
+        // pressable of either activation, a button, a toggle, a link)
+        // belongs to that control: it acts below, at the widget-action
+        // step, and no `on_touch` handler above it may take the press.
+        // Without the scope an ancestor's consuming `Began` would run
+        // first and the control would never act.
+        let owner = self.press_owner_at(ev.position);
+        if self.dispatch_touch_began_within(&ev, owner.as_ref()) {
             return;
         }
 
@@ -5791,6 +5797,75 @@ mod tests {
         host.pointer_up(press_at(PointerButton::Primary));
         assert_eq!(log.borrow().as_slice(), &["inner"], "only the pressable fires");
         assert!(host.active_touches.is_empty(), "the ancestor never captured the press");
+    }
+
+    /// idealyst #3097: the same shape with a release-mode pressable (a
+    /// fold chevron in a sidebar row whose `on_touch` opens the row). Only
+    /// down-mode pressables scoped the touch chain, so the row consumed
+    /// `Began` and the chevron never fired. Web lets the pressable win.
+    #[test]
+    fn regression_3097_release_pressable_press_reached_ancestor_on_touch() {
+        let log: PressLog = Rc::default();
+        let (mut host, _root) = press_host(|b| {
+            let mut row = b.create_view_impl(&Default::default());
+            b.install_touch_handler_impl(&row, logging_touch(&log, "row on_touch"));
+            let chevron = b.create_pressable_impl(logging(&log, "chevron"), &Default::default());
+            b.insert_impl(&mut row, chevron);
+            row
+        });
+        host.pointer_down(press_at(PointerButton::Primary));
+        host.pointer_up(press_at(PointerButton::Primary));
+        assert_eq!(log.borrow().as_slice(), &["chevron"], "only the pressable fires");
+        assert!(host.active_touches.is_empty(), "the ancestor never captured the press");
+    }
+
+    /// The other controls web shields the same way: a button and a link
+    /// inside a consuming row act, and the row never hears the press.
+    #[test]
+    fn a_button_or_link_in_a_consuming_row_owns_its_press() {
+        let log: PressLog = Rc::default();
+        let (mut host, _root) = press_host(|b| {
+            let mut row = b.create_view_impl(&Default::default());
+            b.install_touch_handler_impl(&row, logging_touch(&log, "row on_touch"));
+            let l = log.clone();
+            let action = runtime_shared::IntoAction::into_action(move || l.borrow_mut().push("button"));
+            let button = b.create_button_impl("Go", &action, None, None, &Default::default());
+            b.insert_impl(&mut row, button);
+            row
+        });
+        host.pointer_down(press_at(PointerButton::Primary));
+        host.pointer_up(press_at(PointerButton::Primary));
+        assert_eq!(log.borrow().as_slice(), &["button"]);
+
+        let log: PressLog = Rc::default();
+        let (mut host, _root) = press_host(|b| {
+            let mut row = b.create_view_impl(&Default::default());
+            b.install_touch_handler_impl(&row, logging_touch(&log, "row on_touch"));
+            let link = link(b, logging(&log, "link"));
+            b.insert_impl(&mut row, link);
+            row
+        });
+        host.pointer_down(press_at(PointerButton::Primary));
+        host.pointer_up(press_at(PointerButton::Primary));
+        assert_eq!(log.borrow().as_slice(), &["link"]);
+    }
+
+    /// A disabled control owns nothing: the row's `on_touch` keeps the
+    /// press, as before.
+    #[test]
+    fn a_disabled_pressable_leaves_the_press_to_the_row() {
+        let log: PressLog = Rc::default();
+        let (mut host, _root) = press_host(|b| {
+            let mut row = b.create_view_impl(&Default::default());
+            b.install_touch_handler_impl(&row, logging_touch(&log, "row on_touch"));
+            let chevron = b.create_pressable_impl(logging(&log, "chevron"), &Default::default());
+            b.set_disabled_impl(&chevron, true);
+            b.insert_impl(&mut row, chevron);
+            row
+        });
+        host.pointer_down(press_at(PointerButton::Primary));
+        host.pointer_up(press_at(PointerButton::Primary));
+        assert_eq!(log.borrow().as_slice(), &["row on_touch"]);
     }
 
     /// A child that observes its presses (as the stock long-press does)
