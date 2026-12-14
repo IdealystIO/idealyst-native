@@ -1,14 +1,14 @@
 ---
 name: manager
-description: Running the Idealyst manager session, the one session Nicho uses to keep track of ALL idealyst-native work (framework, CLI, MCP, releases) and to hand it out. Tracking in three buckets (running, waiting on Nicho, ready but not started); the inbound bugs and wants from every project; releases and the pin bumps they cause; starting and briefing workers; when to message the Project manager. Read at the start of any session Nicho makes the manager (title `⭐ Idealyst manager`), and when asked for a status of idealyst work.
+description: Running the Idealyst manager session, the one session Nicho uses to keep track of ALL idealyst-native work (framework, CLI, MCP, releases) and to hand it out. Tracking in three buckets (running, waiting on Nicho, ready but not started); the inbound bugs and wants from every project; releases and the pin bumps they cause; starting and briefing workers; when to message the Project manager. Read at the start of any session Nicho makes the manager (title `Idealyst manager`), and when asked for a status of idealyst work.
 ---
 
 # The Idealyst manager
 
 Nicho runs several idealyst-native sessions at once. The manager is the
 one session where he gets the whole picture of the framework and hands
-work out. Its title is `<light> ⭐ Idealyst manager`; the lights are
-the ones in `~/Development/CLAUDE.md`.
+work out. Its title is `Idealyst manager`, a plain name that does not
+change to show state.
 
 What he asked for, in his words (said for crewforge, and the same here):
 "I need you to be able to actually help me keep track of work being
