@@ -14,7 +14,8 @@
 //!
 //! Keys come through the app-level `on_key`, since a table cell is not a
 //! focusable node. They count only while the table is ENGAGED — the last
-//! pointer press landed inside it (or on one of its cells) — and, while a
+//! pointer press landed inside it (or on one of its cells), which a table
+//! rebuilt over the same current-cell signal inherits — and, while a
 //! cell is merely selected, only while no text field holds the keyboard:
 //! otherwise arrows pressed in a search box elsewhere would move the table.
 
@@ -391,12 +392,22 @@ impl CellMode {
     }
 }
 
+runtime_tls::thread_local! {
+    /// The current-cell signal of the table the last press landed in: its
+    /// keys count, every other table's don't. Keyed by the signal, not by
+    /// a `Cursor`, because a table rebuilt over a surviving current cell (a
+    /// reload under an app that keeps `current` above the rebuild) makes a
+    /// new cursor, and the reader's last press is still in that table: a
+    /// flag on the cursor started the rebuilt table deaf to Enter and typing
+    /// until the next press (#3214). One slot: a press lands in at most one
+    /// table.
+    static KEYS_OWNER: Cell<Option<Signal<Option<CurrentCell>>>> = const { Cell::new(None) };
+}
+
 /// The controller — see the module docs. One per table.
 pub(super) struct Cursor {
     cells: TableCells,
     grid: Rc<dyn CellGrid>,
-    /// The last press landed in the table, so its keys count.
-    engaged: Cell<bool>,
     /// The character that opened the editor, for its [`CellEdit::seed`].
     seed: RefCell<Option<String>>,
     /// The open editor's save ([`CellEdit::on_save`]).
@@ -423,7 +434,6 @@ impl Cursor {
         Rc::new(Cursor {
             cells,
             grid,
-            engaged: Cell::new(false),
             seed: RefCell::new(None),
             save: RefCell::new(None),
             field_keys: Cell::new(false),
@@ -431,6 +441,22 @@ impl Cursor {
             reveal: RefCell::new(None),
             frame: Ref::new(),
         })
+    }
+
+    /// Whether the last press landed in this table, so its keys count.
+    fn engaged(&self) -> bool {
+        KEYS_OWNER.with(|o| o.get() == Some(self.cells.current))
+    }
+
+    /// A press landed in this table (`true`) or outside it (`false`).
+    fn engage(&self, inside: bool) {
+        KEYS_OWNER.with(|o| {
+            if inside {
+                o.set(Some(self.cells.current));
+            } else if o.get() == Some(self.cells.current) {
+                o.set(None);
+            }
+        });
     }
 
     /// Listen to the app's keys and presses while the calling component
@@ -474,7 +500,7 @@ impl Cursor {
     /// cell edits it (so a double-click edits too). A press elsewhere while
     /// editing saves first, and stays put when the save refuses.
     pub(super) fn press(&self, cell: CellRef) {
-        self.engaged.set(true);
+        self.engage(true);
         match self.cells.current.peek() {
             Some(c) if c.cell == cell => {
                 if !c.editing && self.editable(&cell.row, &cell.column) {
@@ -555,12 +581,7 @@ impl Cursor {
         let inside = self.frame.with(|h| h.absolute_frame()).flatten().is_some_and(|r| {
             x >= r.x && x <= r.x + r.width && y >= r.y && y <= r.y + r.height
         });
-        // A press on a cell engages it as well; this only disengages.
-        if !inside {
-            self.engaged.set(false);
-        } else {
-            self.engaged.set(true);
-        }
+        self.engage(inside);
     }
 
     /// The editor's field acted on `key`: the app-level copy of the same
@@ -592,7 +613,7 @@ impl Cursor {
                 return KeyOutcome::PreventDefault;
             }
         }
-        if !ev.is_press() || !self.engaged.get() {
+        if !ev.is_press() || !self.engaged() {
             return KeyOutcome::Default;
         }
         let Some(cur) = self.cells.current.peek() else { return KeyOutcome::Default };

@@ -456,7 +456,8 @@
 //!   calls `on_activate`, a press also opens the row).
 //! - **When keys count.** A table cell is not a focus stop, so the table
 //!   listens to the app's keys (`on_key`). They count only after a press
-//!   lands in the table, until a press lands outside it, and, while a cell
+//!   lands in the table, until a press lands outside it (a table rebuilt
+//!   over the same `current` signal, as on a reload, keeps them), and, while a cell
 //!   is merely selected, only while no text field holds the keyboard
 //!   (`text_entry_focused()`). Otherwise the arrows in a search box would
 //!   move the table.

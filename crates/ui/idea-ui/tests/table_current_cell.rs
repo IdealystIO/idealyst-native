@@ -697,3 +697,104 @@ fn a_built_table_passes_over_a_skipped_column() {
     key(&t.h, "Home");
     assert_eq!(t.current(), Some(CurrentCell::selected(at("a", "hours"))), "home is the first cursor column");
 }
+
+// ---- a table rebuilt over a surviving current cell (#3214) ----------------
+
+struct Rebuilt {
+    h: host_mock::Harness,
+    _realized: runtime_scene::Realized<host_mock::Node>,
+    current: Signal<Option<CurrentCell>>,
+    /// Which data the table shows; changing it rebuilds the table.
+    data: Signal<u32>,
+    heard: Rc<Heard>,
+}
+
+/// A built table inside a reactive branch on `data`, its `TableCells` (and
+/// so its current cell) made above the branch, as an app keeps the
+/// reader's place across a reload.
+fn rebuilt_table() -> Rebuilt {
+    host_mock::pump::install_scheduler();
+    let h = host_mock::Harness::new();
+    let heard = Rc::new(Heard { accept: Cell::new(true), ..Default::default() });
+    let made = Cell::new(None);
+    let tree = h.world.enter(|| {
+        install_idea_theme(light_theme());
+        let current = signal(None::<CurrentCell>);
+        let data = signal(0u32);
+        made.set(Some((current, data)));
+        let cells = cells(current, &heard, EnterMove::Down);
+        let table = move |v: u32| {
+            let suffix = if v == 0 { "" } else { "'" };
+            Table(TableProps {
+                columns: columns(),
+                cells: Some(cells.clone()),
+                children: vec![
+                    head(),
+                    body("a", &[&format!("alpha{suffix}"), &format!("hours-a{suffix}"), "", ""]),
+                    body("b", &[&format!("bravo{suffix}"), &format!("hours-b{suffix}"), "", ""]),
+                    body("c", &[&format!("charlie{suffix}"), &format!("hours-c{suffix}"), "", ""]),
+                ],
+                ..Default::default()
+            })
+        };
+        ui! {
+            view {
+                match data.get() {
+                    v => { table(*v) }
+                }
+            }
+        }
+    });
+    h.flush();
+    let realized = h.mount(tree);
+    h.flush();
+    let (current, data) = made.take().unwrap();
+    Rebuilt { h, _realized: realized, current, data, heard }
+}
+
+impl Rebuilt {
+    fn current(&self) -> Option<CurrentCell> {
+        self.current.with_untracked(|c| c.clone())
+    }
+
+    fn cell(&self, text: &str) -> host_mock::Node {
+        let nodes: Vec<host_mock::Node> = self.h.shared.touch_handlers.borrow().iter().map(|(n, _)| *n).collect();
+        *nodes
+            .iter()
+            .find(|n| self.h.live_tree(**n) == text || self.h.live_tree(**n).contains(&format!("\"{text}\"")))
+            .unwrap_or_else(|| panic!("no pressable cell shows {text:?}"))
+    }
+
+    fn reload(&self) {
+        self.h.world.enter(|| self.data.set(self.data.peek() + 1));
+        self.h.flush();
+    }
+}
+
+#[test]
+fn regression_a_rebuilt_table_keeps_the_keys_of_its_surviving_current_cell() {
+    let t = rebuilt_table();
+    tap_at(&t.h, t.cell("hours-a"), 0);
+    assert_eq!(t.current(), Some(CurrentCell::selected(at("a", "hours"))));
+    t.reload();
+    assert!(t.h.live_tree(t.cell("hours-a'")).contains("hours-a'"), "the table was rebuilt");
+    key(&t.h, "Enter");
+    assert_eq!(
+        t.current(),
+        Some(CurrentCell::editing(at("a", "hours"))),
+        "Enter on the surviving current cell opens its editor without another press"
+    );
+    assert_eq!(t.heard.opened.borrow().len(), 1);
+}
+
+#[test]
+fn regression_a_rebuilt_tables_old_cursor_stops_hearing_keys() {
+    let t = rebuilt_table();
+    tap_at(&t.h, t.cell("hours-a"), 0);
+    t.reload();
+    t.reload();
+    // One cursor hears the key: the ring moves one row, not one per table
+    // ever built.
+    key(&t.h, "ArrowDown");
+    assert_eq!(t.current(), Some(CurrentCell::selected(at("b", "hours"))));
+}

@@ -5939,6 +5939,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A Table rebuilt over a surviving current cell keeps its keys** (`idea-ui` patch; #3214).
+  A table's keys count only after a press lands in it, and that was a flag on the table's
+  cursor, which every build makes anew. So a table rebuilt over a current cell kept above the
+  rebuild (a reload) showed the ring but ignored Enter and typing until the next press. The
+  table the last press landed in is now known by its `current` signal, so a rebuilt table over
+  the same signal keeps the keys, and a press outside still takes them away.
+
 - **A swipe that starts on a tappable node scrolls on web** (`backend-web` patch, `css` patch;
   #3218). The web backend wrote inline `touch-action: none` on every node with an `on_touch`
   handler, so a virtual table whose rows have a menu (every cell a tap-and-hold handler) could
