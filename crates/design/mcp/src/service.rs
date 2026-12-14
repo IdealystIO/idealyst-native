@@ -141,7 +141,9 @@ impl DesignService {
         let (json, note) = self.host_request(json!({"op": "vocabulary"}))?;
         let mut cache = self.vocab.lock().unwrap();
         if note.is_some() || cache.is_none() {
-            *cache = Some(serde_json::from_value(json)?);
+            let mut vocab: Vocabulary = serde_json::from_value(json)?;
+            vocab.surface = self.host.lock().unwrap().project().surface.clone();
+            *cache = Some(vocab);
         }
         Ok(cache.clone().expect("set"))
     }

@@ -52,7 +52,8 @@ pub struct SlotFn {
 }
 
 /// `runtime_core` items a spelling may name, merged into the module's one
-/// `use runtime_core::{…}`.
+/// use of the author surface (`use idealyst::{…}` or `use runtime_core::{…}`,
+/// [`Vocabulary::surface`]).
 const CORE_ITEMS: &[&str] = &["ui", "Element", "Rc", "Reactive", "Signal", "StyleRules", "Tokenized", "Length", "Color"];
 
 /// The first line of a generated module.
@@ -222,7 +223,7 @@ impl<'a> Gen<'a> {
 
     fn import(&mut self, defining: &str) {
         let krate = defining.split("::").next().unwrap_or(defining);
-        // The framework's author surface goes in the one `runtime_core` use.
+        // The framework's author surface goes in the module's one use of it.
         if let Some(item) = defining.strip_prefix("runtime_core::") {
             if let Some(core) = CORE_ITEMS.iter().find(|c| **c == item) {
                 self.core.insert(core);
@@ -231,6 +232,10 @@ impl<'a> Gen<'a> {
         }
         let path = if krate == self.vocab.project && !self.vocab.project.is_empty() {
             format!("crate{}", &defining[krate.len()..])
+        } else if krate == "runtime_core" {
+            // `idealyst` re-exports all of `runtime_core`, and an
+            // `idealyst new` app depends on nothing else.
+            format!("{}{}", self.vocab.surface(), &defining[krate.len()..])
         } else {
             self.vocab.public_path(defining)
         };
@@ -490,7 +495,7 @@ impl<'a> Gen<'a> {
             body.push(format!("    let {} = handle({head} {call});", h.id));
         }
         let slots_mod = format!("{}_slots", snake_case(&model.name));
-        let mut uses = vec![format!("use runtime_core::{{{}}};", self.core.iter().copied().collect::<Vec<_>>().join(", "))];
+        let mut uses = vec![format!("use {}::{{{}}};", self.vocab.surface(), self.core.iter().copied().collect::<Vec<_>>().join(", "))];
         uses.extend(use_lines(&self.imports));
         uses.sort();
         let slots_use = if self.slots.is_empty() && !needs_state { String::new() } else { format!("\nuse super::{slots_mod} as slots;\n") };
@@ -516,8 +521,8 @@ impl<'a> Gen<'a> {
         }
         let uses = match core.into_iter().collect::<Vec<_>>().as_slice() {
             [] => String::new(),
-            [one] => format!("use runtime_core::{one};\n\n"),
-            many => format!("use runtime_core::{{{}}};\n\n", many.join(", ")),
+            [one] => format!("use {}::{one};\n\n", self.vocab.surface()),
+            many => format!("use {}::{{{}}};\n\n", self.vocab.surface(), many.join(", ")),
         };
         let fields: String = model.state.iter().map(|s| format!("    pub {}: Signal<{}>,\n", s.id, s.ty)).collect();
         let fns: Vec<String> = self.slots.iter().map(|s| s.stub.clone()).collect();

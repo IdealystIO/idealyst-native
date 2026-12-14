@@ -117,6 +117,13 @@ pub struct Vocabulary {
     /// the `project` tier and are imported through `crate::`).
     #[serde(default)]
     pub project: String,
+    /// The crate the project's code takes the framework's author surface
+    /// from (`component`, `ui`, `signal`, `Element`…): `idealyst` for an
+    /// app made by `idealyst new`, which depends on nothing else, or
+    /// `runtime_core`. The host can't see the project's manifest, so the
+    /// MCP sets it; empty means `runtime_core`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub surface: String,
     /// Version of each component crate, by crate name.
     #[serde(default)]
     pub crates: BTreeMap<String, String>,
@@ -256,6 +263,15 @@ impl Vocabulary {
     /// The defining crate's own name for it wins; otherwise a crate that
     /// re-exports it (idea-ui re-exports idea-theme's `tone`), kit crates
     /// first.
+    /// The crate generated code imports the author surface from.
+    pub fn surface(&self) -> &str {
+        if self.surface.is_empty() {
+            "runtime_core"
+        } else {
+            &self.surface
+        }
+    }
+
     pub fn public_path(&self, defining: &str) -> String {
         let krate = defining.split("::").next().unwrap_or(defining);
         let own = self.exports.get(krate).and_then(|e| e.get(defining));

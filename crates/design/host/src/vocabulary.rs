@@ -73,6 +73,7 @@ pub fn build(project: &str) -> Vocabulary {
     Vocabulary {
         format: VOCABULARY_FORMAT,
         project: project.to_string(),
+        surface: String::new(),
         crates: BTreeMap::new(),
         components,
         tokens,

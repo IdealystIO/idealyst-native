@@ -24,6 +24,11 @@ pub struct Project {
     pub framework: Framework,
     /// The theme install a preview runs (`settings_demo::brand::install`).
     pub install_theme: String,
+    /// The crate its code imports the framework's author surface from:
+    /// `idealyst` when it depends on that directly (an `idealyst new`
+    /// app), else `runtime_core`. Generated code must name a crate the
+    /// project actually depends on.
+    pub surface: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -94,7 +99,10 @@ impl Project {
             // until it brands.
             "design_host_default_theme".to_string()
         };
-        Ok(Project { dir: dir.to_path_buf(), package, lib, target, lock, framework, install_theme })
+        let depends_on_idealyst =
+            own["dependencies"].as_array().is_some_and(|deps| deps.iter().any(|d| d["name"] == "idealyst" && d["kind"].is_null()));
+        let surface = if depends_on_idealyst { "idealyst" } else { "runtime_core" }.to_string();
+        Ok(Project { dir: dir.to_path_buf(), package, lib, target, lock, framework, install_theme, surface })
     }
 
     /// Where this project's preview host crate is generated.
@@ -167,7 +175,11 @@ mod tests {
             "target_directory": "/w/target",
             "packages": [
                 {"name": "settings-demo", "manifest_path": "/w/app/Cargo.toml", "source": null,
-                 "targets": [{"kind": ["lib"], "name": "settings-demo"}]},
+                 "targets": [{"kind": ["lib"], "name": "settings-demo"}],
+                 "dependencies": [{"name": "runtime-core", "kind": null}]},
+                {"name": "made-by-new", "manifest_path": "/w/new/Cargo.toml", "source": null,
+                 "targets": [{"kind": ["lib"], "name": "made_by_new"}],
+                 "dependencies": [{"name": "idealyst", "kind": null}]},
                 {"name": "runtime-core", "version": "13.1.0", "manifest_path": "/fw/crates/runtime/core/Cargo.toml", "source": core_source}
             ]
         })
@@ -185,6 +197,16 @@ mod tests {
         assert!(manifest.contains("[workspace]"));
         let main = p.host_main();
         assert!(main.contains("use settings_demo as _;") && main.contains("idea_ui::light_theme()"), "{main}");
+    }
+
+    /// An `idealyst new` app depends only on `idealyst`, so generated code
+    /// that imported `runtime_core` didn't compile there.
+    #[test]
+    fn regression_an_idealyst_new_app_imports_the_author_surface_from_idealyst() {
+        let new_app = Project::from_metadata(Path::new("/w/new"), &meta(serde_json::Value::Null)).unwrap();
+        assert_eq!(new_app.surface, "idealyst");
+        let direct = Project::from_metadata(Path::new("/w/app"), &meta(serde_json::Value::Null)).unwrap();
+        assert_eq!(direct.surface, "runtime_core");
     }
 
     #[test]

@@ -139,6 +139,21 @@ fn four_the_committed_module_is_what_the_model_generates_and_renders_the_same_te
     }
 }
 
+/// An `idealyst new` app depends only on `idealyst`; generated code that
+/// named `runtime_core` didn't compile there. With the surface set (the
+/// MCP sets it from the project's dependencies), nothing names it.
+#[test]
+fn regression_generated_code_for_an_idealyst_new_app_imports_only_idealyst() {
+    let mut v = vocab();
+    v.surface = "idealyst".to_string();
+    let out = design_codegen::generate(&model(), &v, &Host(v.clone()), MODEL).unwrap();
+    for (name, code) in [("module", &out.module), ("slot stub", &out.slots_stub)] {
+        assert!(!code.contains("runtime_core"), "the {name} names runtime_core:\n{code}");
+    }
+    assert!(out.module.contains("use idealyst::{"), "{}", out.module);
+    assert!(out.slots_stub.contains("use idealyst::Signal;"), "{}", out.slots_stub);
+}
+
 fn words(s: &str) -> Vec<&str> {
     s.split_whitespace().collect()
 }
