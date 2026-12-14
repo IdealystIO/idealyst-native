@@ -818,6 +818,42 @@ impl caps::InputOps for LinuxBackend {
         };
         crate::states::install_focus_within(&node.widget(), handler)
     }
+
+    fn set_focusable(&mut self, node: &Self::Node, focusable: bool) {
+        crate::focus_view::set_focusable(node.widget(), focusable)
+    }
+
+    fn install_key_handlers(
+        &mut self,
+        node: &Self::Node,
+        down: Option<primitives::key::KeyDownHandler>,
+        up: Option<runtime_shared::KeyUpHandler>,
+    ) {
+        let flushing = |f: primitives::key::KeyDownHandler| -> primitives::key::KeyDownHandler {
+            Rc::new(move |ev| {
+                let outcome = f(ev);
+                schedule_flush();
+                outcome
+            })
+        };
+        crate::focus_view::set_key_handlers(node.widget(), down.map(flushing), up.map(flushing))
+    }
+
+    fn install_text_handler(&mut self, node: &Self::Node, handler: runtime_shared::TextHandler) {
+        let handler: runtime_shared::TextHandler = Rc::new(move |ev: &runtime_shared::TextEvent| {
+            handler(ev);
+            schedule_flush();
+        });
+        crate::focus_view::set_text_handler(node.widget(), handler)
+    }
+
+    fn install_own_focus_handler(&mut self, node: &Self::Node, handler: runtime_shared::FocusWithinHandler) {
+        let handler: runtime_shared::FocusWithinHandler = Rc::new(move |focused| {
+            handler(focused);
+            schedule_flush();
+        });
+        crate::focus_view::set_own_focus_handler(node.widget(), handler)
+    }
 }
 
 impl caps::PressableOps for LinuxBackend {

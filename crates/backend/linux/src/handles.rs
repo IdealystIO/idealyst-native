@@ -59,6 +59,29 @@ struct LinuxViewOps;
 static LINUX_VIEW_OPS: LinuxViewOps = LinuxViewOps;
 
 impl ViewOps for LinuxViewOps {
+    fn focus(&self, node: &dyn Any) {
+        if let Some(state) = node.downcast_ref::<HandleState>() {
+            let w = &state.node.widget;
+            // Attach-safe like a field's; a view that isn't focusable
+            // takes no focus.
+            if crate::focus_view::is_focusable(w) {
+                pending_focus::request_focus(w);
+            }
+        }
+    }
+
+    fn blur(&self, node: &dyn Any) {
+        if let Some(state) = node.downcast_ref::<HandleState>() {
+            let w = &state.node.widget;
+            pending_focus::cancel(w);
+            if w.has_focus() {
+                if let Some(root) = w.root() {
+                    root.set_focus(None::<&gtk4::Widget>);
+                }
+            }
+        }
+    }
+
     fn set_animated_f32(&self, node: &dyn Any, prop: AnimProp, value: f32) {
         if let Some(state) = node.downcast_ref::<HandleState>() {
             state.with_backend_mut(|b, n| b.set_animated_f32(n, prop, value));

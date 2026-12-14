@@ -93,6 +93,9 @@ origin-headers = { workspace = true }
 # Not referenced by this crate's source: SDK handlers register on a
 # `runtime_scene::Registry` at boot, not through a link-time registrar.
 inventory = "0.3"
+# A focusable view's paste (`src/focus_view.rs`) reads the clipboard through
+# the clipboard SDK, the read every backend on Linux shares.
+clipboard = { workspace = true }
 
 # Proof that the `GlTarget` this backend hands out is actually adoptable by a
 # real GPU library — `tests/gl_target_adoption.rs` stands up a live GtkGLArea,
@@ -103,6 +106,9 @@ inventory = "0.3"
 # `wgpu-hal` is a direct dep because `wgpu::hal` re-exports only the generic
 # API, not the `gles::Adapter::new_external` constructor.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
+# `tests/focusable_view.rs` owns the X selection it pastes from (Xvfb runs no
+# clipboard manager to keep the clipboard SDK's text after `set_text`).
+arboard = "3"
 wgpu = { version = "29", default-features = false, features = ["gles", "wgsl"] }
 wgpu-hal = { version = "29", features = ["gles"] }
 wgpu-types = "29"

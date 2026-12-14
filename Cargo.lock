@@ -1541,8 +1541,10 @@ dependencies = [
 name = "backend-linux"
 version = "13.0.2"
 dependencies = [
+ "arboard",
  "backend-image-source",
  "base64",
+ "clipboard",
  "gtk4",
  "image",
  "inventory",

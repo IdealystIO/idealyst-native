@@ -23,6 +23,11 @@
 //! no return value, so a release cannot be swallowed — there is no native
 //! default to suppress on release anyway.
 //!
+//! A focusable `view` that is the focus widget is the exception: the
+//! controller leaves its keys alone and the view's own controller runs its
+//! `on_key_down` first, then this sink (`focus_view.rs`), the framework's
+//! order on every backend.
+//!
 //! ## Focus loss
 //!
 //! A window that stops being the active toplevel receives no further key
@@ -106,11 +111,21 @@ impl AppKeySource {
         controller.set_propagation_phase(gtk4::PropagationPhase::Capture);
 
         let down_sink = sink.clone();
+        let down_window = window.downgrade();
         controller.connect_key_pressed(move |_, keyval, keycode, state| {
+            // A focusable view that holds focus runs its own handler first
+            // and delivers to the sink itself (`focus_view.rs`).
+            if down_window.upgrade().is_some_and(|w| crate::focus_view::holds_focus(&w)) {
+                return glib::Propagation::Proceed;
+            }
             deliver(&down_sink, KeyPhase::Down, keyval, keycode, state)
         });
         let up_sink = sink.clone();
+        let up_window = window.downgrade();
         controller.connect_key_released(move |_, keyval, keycode, state| {
+            if up_window.upgrade().is_some_and(|w| crate::focus_view::holds_focus(&w)) {
+                return;
+            }
             // No return value: GTK cannot cancel a release.
             let _ = deliver(&up_sink, KeyPhase::Up, keyval, keycode, state);
         });

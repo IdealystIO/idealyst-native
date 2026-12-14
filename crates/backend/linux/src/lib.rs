@@ -117,6 +117,8 @@ mod border_stroke;
 mod color;
 mod cursor;
 mod file_drop;
+#[doc(hidden)]
+pub mod focus_view;
 mod fonts;
 mod gl_loader;
 mod graphics;
@@ -976,6 +978,7 @@ impl LinuxBackend {
         &mut self,
         sink: Option<runtime_shared::primitives::key::KeyboardSink>,
     ) {
+        focus_view::set_app_sink(sink.clone());
         if let Some(old) = self.app_keys.take() {
             old.remove(&self.host_window);
         }

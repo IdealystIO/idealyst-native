@@ -2017,6 +2017,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   that takes focus, so typing, an input method's commit and a paste reach `on_text` (`Typed`,
   `Ime`, `Paste`); Enter stays a key. `on_focus_change` reports the view's own focus.
 
+- **A focusable view on Linux** (`backend-linux` minor; #3034). `view(focusable = true)` is a
+  focusable GTK widget (a Tab stop), a primary press on or inside it grabs focus, and
+  `ViewHandle::focus` before the window maps waits for it. While it is the focus widget its
+  capture-phase key controller runs `on_key_down` / `on_key_up`, then the app's `on_key`
+  listeners (the window's own key controller steps aside for it), and a prevented key stops
+  there. With `on_text` the view has its own input method context: unprevented characters
+  arrive as `Typed`, a dead key's letter or an input method's commit as `Ime`, and Ctrl+V,
+  Ctrl+Shift+V or Shift+Insert as `Paste`; text copied from a field of the same app pastes too
+  (from GTK's own selection, which a read through another display connection would wait on).
 - **A focusable view on Android** (`backend-android-mobile` minor; #3034). Every `view` is now
   a `RustView` (a `FrameLayout` that acts as before until a view asks for focus).
   `view(focusable = true)` is focusable in touch mode, a press on or inside it focuses it, and
