@@ -6075,6 +6075,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **The robot relay forwards a request the moment it is queued** (`robot-relay` patch,
+  `idealyst-cli` patch; #3284). The relay's app connection was one thread alternating a
+  20 ms WebSocket read with draining the request queue, so a request queued during the read
+  waited for it to time out: every robot call through the relay (web apps, and native apps
+  that dial it) paid up to ~20 ms before the app saw it. A writer thread now sends each
+  request as it is queued while the session thread reads the app's replies. A ping through
+  the relay to an app that answers at once went from a 21 ms median to 0.13 ms.
+
 - **The MCP `search` ranks a phrase and a guide's tags** (`mcp-server` patch; #3282). Entries
   that matched the same number of query words were ordered by kind and name, so "empty state"
   put the `charts` guide above the `layouts` guide that documents list states. Among equal

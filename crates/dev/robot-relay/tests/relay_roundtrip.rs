@@ -497,3 +497,39 @@ fn regression_an_unwritable_registration_is_reported_not_swallowed() {
     drop(relay);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The median round trip of `n` pings through the relay, `gap` apart.
+fn median_ping(bridge: &mut TcpBridge, n: usize, gap: Duration) -> (Duration, Vec<Duration>) {
+    let mut times: Vec<Duration> = (0..n)
+        .map(|_| {
+            std::thread::sleep(gap);
+            let t = std::time::Instant::now();
+            assert_eq!(bridge.call("ping", json!({}))["ok"], "pong");
+            t.elapsed()
+        })
+        .collect();
+    times.sort();
+    (times[n / 2], times)
+}
+
+/// Regression (#3284): the relay sent a queued request to the app only once
+/// its WebSocket read slice (20 ms) ran out, so a call made just after the
+/// previous reply waited out the whole slice — a ~20 ms floor on every
+/// robot call, whatever the app did. A request goes out as it is queued.
+#[test]
+fn regression_relay_forwards_a_request_without_waiting_out_its_read_poll() {
+    let relay = start_relay();
+    spawn_fake_app(relay.ws_addr);
+    let mut bridge = TcpBridge::connect(relay.tcp_addr);
+    eventually("the app connects", || bridge.call("ping", json!({}))["ok"] == "pong");
+
+    // Back to back (a chain of calls), and 50 ms apart (robot-test's poll
+    // between a wait's attempts). The fake app answers at once, so what is
+    // left is the relay's own latency: well under a millisecond on loopback;
+    // 5 ms leaves room for a loaded machine and still fails the 20 ms floor.
+    for gap in [Duration::ZERO, Duration::from_millis(50)] {
+        let (median, all) = median_ping(&mut bridge, 30, gap);
+        eprintln!("ping through the relay, {gap:?} apart: median {median:?}");
+        assert!(median < Duration::from_millis(5), "{gap:?} apart: median {median:?}, all {all:?}");
+    }
+}

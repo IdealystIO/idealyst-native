@@ -112,8 +112,6 @@ const APP_WAIT: Duration = Duration::from_secs(3);
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(5);
 /// The longest `timeout_ms` a request may ask for.
 const MAX_RESPONSE_TIMEOUT: Duration = Duration::from_secs(600);
-/// WS read poll slice — bounds outbound-frame latency to the app.
-const WS_POLL: Duration = Duration::from_millis(20);
 /// How long a `screenshot` with source `auto` gives the CDP capture before
 /// falling back to the app's own.
 const AUTO_CDP_WAIT: Duration = Duration::from_secs(3);
@@ -452,11 +450,7 @@ pub fn start(config: RelayConfig) -> anyhow::Result<RelayHandle> {
         std::thread::spawn(move || {
             for stream in ws_listener.incoming().flatten() {
                 let inner = inner.clone();
-                std::thread::spawn(move || {
-                    if let Ok(ws) = tungstenite::accept(stream) {
-                        app_session(ws, &inner);
-                    }
-                });
+                std::thread::spawn(move || app_connection(stream, &inner));
             }
         });
     }
@@ -506,13 +500,84 @@ pub fn start(config: RelayConfig) -> anyhow::Result<RelayHandle> {
     })
 }
 
-/// Drive one app's WebSocket connection: pump forwarded requests out, route the
-/// app's responses + pushes back.
-fn app_session(mut ws: tungstenite::WebSocket<TcpStream>, inner: &Arc<Inner>) {
-    let _ = ws.get_ref().set_read_timeout(Some(WS_POLL));
+/// One app connection's socket as one of its two WebSocket halves sees it:
+/// reads go to the socket, writes go through the lock both halves share.
+///
+/// The connection is driven by two threads so that neither waits on the
+/// other: the session thread blocks reading the app's frames, and a writer
+/// thread blocks on the queue of forwarded requests and sends each the
+/// moment it is queued. Not one thread alternating a timed read with
+/// draining the queue: a request queued during the read waits out the
+/// read's timeout, a fixed delay on every call. Each half is its own tungstenite
+/// `WebSocket` over this stream. tungstenite hands `write` whole frames
+/// (it formats a frame into its buffer, then writes the buffer), and
+/// `write` writes the whole buffer under the lock, so the writer's
+/// requests and the reader's own control replies (a pong, the close
+/// handshake) never interleave on the wire.
+struct AppStream {
+    read: TcpStream,
+    write: Arc<Mutex<TcpStream>>,
+}
+
+impl std::io::Read for AppStream {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        std::io::Read::read(&mut self.read, buf)
+    }
+}
+
+impl Write for AppStream {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.write.lock().unwrap_or_else(|p| p.into_inner()).write_all(buf)?;
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.write.lock().unwrap_or_else(|p| p.into_inner()).flush()
+    }
+}
+
+/// Accept one app's WebSocket and serve it until it closes.
+fn app_connection(stream: TcpStream, inner: &Arc<Inner>) {
+    let halves = (|| Some((stream.try_clone().ok()?, stream.try_clone().ok()?)))();
+    let Some((reader_read, writer_read)) = halves else { return };
+    let shared = Arc::new(Mutex::new(stream));
+    // The handshake runs on the reading half. The app sends nothing before
+    // the relay's `101` reply, so no frame bytes sit in its buffer that the
+    // writing half would need.
+    let reading = AppStream { read: reader_read, write: shared.clone() };
+    let Ok(ws) = tungstenite::accept(reading) else { return };
+    let writing = tungstenite::WebSocket::from_raw_socket(
+        AppStream { read: writer_read, write: shared },
+        tungstenite::protocol::Role::Server,
+        None,
+    );
+    app_session(ws, writing, inner);
+}
+
+/// Drive one app's WebSocket connection: forwarded requests go out on
+/// `writing` from a thread of their own as they are queued; the app's
+/// responses and pushes are read from `ws` and routed back.
+fn app_session(
+    mut ws: tungstenite::WebSocket<AppStream>,
+    mut writing: tungstenite::WebSocket<AppStream>,
+    inner: &Arc<Inner>,
+) {
     let (out_tx, out_rx) = channel::<String>();
     static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
     let session = NEXT_SESSION.fetch_add(1, Ordering::SeqCst);
+
+    // Ends when every sender is gone (the session closed and the requests
+    // in flight let go of theirs) or the socket fails; a failed socket is
+    // shut down so the reading half sees it too.
+    std::thread::spawn(move || {
+        for frame in out_rx {
+            if writing.send(Message::Text(frame.into())).is_err() {
+                let _ = writing.get_ref().read.shutdown(std::net::Shutdown::Both);
+                return;
+            }
+        }
+    });
+
     inner.set_app(session, out_tx);
     // A redialing app inherits the subscribers its predecessor had: tell it
     // to push, or they would go quiet.
@@ -521,19 +586,6 @@ fn app_session(mut ws: tungstenite::WebSocket<TcpStream>, inner: &Arc<Inner>) {
     }
 
     loop {
-        // Send any queued forwarded requests.
-        let mut wrote = false;
-        while let Ok(frame) = out_rx.try_recv() {
-            if ws.send(Message::Text(frame.into())).is_err() {
-                close_session(inner, session);
-                return;
-            }
-            wrote = true;
-        }
-        if wrote {
-            let _ = ws.flush();
-        }
-
         match ws.read() {
             Ok(Message::Text(t)) => route_from_app(t.as_str(), inner, session),
             Ok(Message::Binary(b)) => {
@@ -543,15 +595,12 @@ fn app_session(mut ws: tungstenite::WebSocket<TcpStream>, inner: &Arc<Inner>) {
             }
             Ok(Message::Close(_)) => break,
             Ok(_) => {} // ping/pong/frame
-            Err(tungstenite::Error::Io(e))
-                if matches!(
-                    e.kind(),
-                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                ) => {}
             Err(_) => break,
         }
     }
     close_session(inner, session);
+    // Requests queued after this fail at the socket, not by hanging.
+    let _ = ws.get_ref().read.shutdown(std::net::Shutdown::Both);
 }
 
 /// An app's socket closed. If requests now go to an older connection,
