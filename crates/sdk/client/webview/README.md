@@ -158,6 +158,11 @@ verification note above). Tick each item as you exercise it.
   loads (`on_load`), the inline page's `postMessage` reaches `on_message`, `post_message` reaches the
   page, `reload` shows the markup again. The shim's place in markup is covered on the host
   (`script.rs`).
+- [x] **Android, GPU shell** — by hand in `examples/sdk-gallery` (`idealyst dev --android --gpu`, API 34
+  emulator): example.com loads at the panel's frame (`on_load`) and is cut at the scroller's edge, a tap
+  on the inline page's button reaches the page and its `postMessage` reaches `on_message`,
+  `post_message` reaches the page, and a tap outside the page still reaches the engine (Reload).
+  Not yet checked by hand: a panel drawn over the page.
 - [x] **Web, GPU canvas host** — `web_canvas::tests` (`cargo test -p webview --lib --target wasm32-unknown-unknown`): the iframe sits over the canvas at the node's frame scaled to the canvas's CSS size, a covering panel is cut out, a page scroll re-places it, and it hides off screen and goes at release; `canvas_css` tests the CSS on the host.
 - [ ] **Windows, GPU host** — cross-compiles (`--target x86_64-pc-windows-gnu`, `--lib --tests`); the
   placement math is covered on the host (`placement.rs`). `windows::gpu_tests` (a real parent window: the host
