@@ -76,7 +76,9 @@ fn build(payload: &Rc<dyn Any>, cx: &NativeViewCx) -> Rc<dyn NativeView> {
     let props = payload.clone().downcast::<WebViewProps>().expect("the factory is registered for WebViewProps");
     let mtm = MainThreadMarker::new().expect("a native view is built on the main thread");
     FLUSH.with(|f| *f.borrow_mut() = Some(cx.flush.clone()));
-    let NativeParent::AppKit { ns_view } = cx.parent;
+    let NativeParent::AppKit { ns_view } = cx.parent else {
+        panic!("webview: a macOS host set a {:?} parent", cx.parent);
+    };
     // SAFETY: the host keeps its surface view alive while the window is
     // open, which outlives every node mounted in it.
     let parent: Retained<AnyObject> =

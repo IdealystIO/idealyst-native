@@ -31,13 +31,31 @@ use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::rc::Rc;
 
-/// What a host's native views attach under.
+/// What a host's native views attach under. A factory matches the
+/// variants of the platforms it supports and keeps the placeholder
+/// view for any other (new hosts add variants).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum NativeParent {
     /// The `NSView` the GPU surface is drawn in, on macOS.
     AppKit {
         /// The view, alive while the window is open.
         ns_view: NonNull<c_void>,
+    },
+    /// The `UIView` the GPU surface is drawn in, on iOS. Views added to
+    /// it sit above the surface and take the touches that land on them.
+    UiKit {
+        /// The view, alive while the app is running.
+        ui_view: NonNull<c_void>,
+    },
+    /// The `android.view.ViewGroup` holding the GPU `SurfaceView`, on
+    /// Android: a `FrameLayout`, so a child is placed by its layout
+    /// params' margins, and draws above the surface (a `SurfaceView`
+    /// draws behind its window).
+    Android {
+        /// A JNI global reference (`jobject`) to the group, alive while
+        /// the app is attached. Use it on the main thread only.
+        view_group: NonNull<c_void>,
     },
 }
 
