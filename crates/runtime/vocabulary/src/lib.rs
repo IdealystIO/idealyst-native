@@ -108,6 +108,8 @@ pub mod prims;
 /// `previews` feature only (see the module docs).
 #[cfg(feature = "previews")]
 pub mod previews;
+pub mod component_set;
+pub use component_set::ComponentSet;
 #[cfg(feature = "remote")]
 pub mod remote;
 
