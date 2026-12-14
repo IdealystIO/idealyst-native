@@ -30,3 +30,11 @@ pub fn save_profile(state: &State) {
 pub fn delete_workspace(state: &State) {
     state.confirm_delete.set(false);
 }
+
+/// Handler `digest_changed`: the weekly digest is a digest of product
+/// updates, so turning it on turns them on too.
+pub fn digest_changed(state: &State, arg0: bool) {
+    if arg0 {
+        state.product_updates.set(true);
+    }
+}

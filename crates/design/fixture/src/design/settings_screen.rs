@@ -18,6 +18,7 @@ pub fn SettingsScreen() -> Element {
     let state = slots::State { display_name, email, product_updates, weekly_digest, confirm_delete };
     let name_error = memo(move || slots::name_error(&state));
     let save = handle(move || slots::save_profile(&state));
+    let digest_changed = handle(move |arg0: bool| slots::digest_changed(&state, arg0));
     let ask_delete = handle(move || { confirm_delete.set(true); });
     let close_delete = handle(move || { confirm_delete.set(false); });
     let delete = handle(move || slots::delete_workspace(&state));
@@ -37,17 +38,36 @@ pub fn SettingsScreen() -> Element {
                             Field(
                                 label = Some(String::from("Display name")),
                                 value = display_name,
+                                on_change = handle(move |v: String| display_name.set(v)),
                                 error = name_error,
                             )
-                            Field(label = Some(String::from("Email")), value = email)
+                            Field(
+                                label = Some(String::from("Email")),
+                                value = email,
+                                on_change = handle(move |v: String| email.set(v)),
+                            )
                         }
                     }
                     Section(
                         title = "Notifications",
                         subtitle = Some(String::from("Changes apply immediately.")),
                     ) {
-                        Switch(label = Some(String::from("Product updates")), value = product_updates)
-                        Switch(label = Some(String::from("Weekly digest")), value = weekly_digest)
+                        Switch(
+                            label = Some(String::from("Product updates")),
+                            value = product_updates,
+                            on_change = handle(move |v: bool| product_updates.set(v)),
+                        )
+                        Switch(
+                            label = Some(String::from("Weekly digest")),
+                            value = weekly_digest,
+                            on_change = {
+                                let then = digest_changed.clone();
+                                handle(move |v: bool| {
+                                    weekly_digest.set(v);
+                                    then(v)
+                                })
+                            },
+                        )
                     }
                     Section(title = "Usage") {
                         UsageChart(range = UsageRange::Month)

@@ -235,7 +235,7 @@ The parts:
   | `{"token": "spacing.md"}` | a style token by path, from the catalog's token slice |
   | `{"icon": "lucide::pencil"}` | an icon from a registered icon set |
   | `{"read": id}` | read-only binding to state or derived |
-  | `{"bind": id}` | two-way binding: the prop must be a `Signal<T>` of the state's type |
+  | `{"bind": id}` | two-way binding: the prop must be a `Signal<T>` of the state's type. A kit control (`Field`, `Switch`, `Select`, …) only reads its `value` and reports edits through `on_change: Fn(T)`, so codegen writes the state from `on_change`; a model's own `on_change` handler runs after that write |
   | `{"handler": id}` | a handler entry |
   | `{"responsive": {"base": v, "md": v, …}}` | a value per breakpoint, any of the above inside |
   | `{"prop": name}` | pass one of the component's own props through |
@@ -898,7 +898,12 @@ and a `Dialog`, plus one project component.
    `runtime_core`, the `rlib` library and `.cargo/config.toml` weren't
    found, `design_new` scaffolded a gap its check rejects); `design_edit`
    didn't show handler action shapes, now documented; and `vocabulary`
-   can't describe a record type such as `idea_ui_layout::Action`. Both
+   can't describe a record type such as `idea_ui_layout::Action`. One
+   more, fixed after the runs: a `bind` on a kit control left its
+   `on_change` at the no-op default, so a generated `Field` or `Switch`
+   ignored input (the design agent wrote a setter slot per control
+   around it; `crates/design/fixture/tests/input.rs` now types and
+   presses). Both
    arms' confirmation dialogs render without `role=dialog`, a kit or web
    backend finding (LumiTask #3114).
 

@@ -5,7 +5,7 @@
 //!     Field(
 //!         label = "Email",
 //!         value = email,
-//!         on_change = move |v: String| email.set(v),
+//!         on_change = handle(move |v: String| email.set(v)),
 //!         placeholder = "you@example.com",
 //!         help = "We'll never share your email.",
 //!         keyboard = KeyboardKind::Email,
@@ -30,7 +30,7 @@
 //! ui! {
 //!     Field(
 //!         value = name,
-//!         on_change = move |v: String| name.set(v),
+//!         on_change = handle(move |v: String| name.set(v)),
 //!         variant = FieldAppearance::Inline,
 //!         styles = FieldSlotStyles::default().input(StyleRules {
 //!             font_weight: Some(FontWeight::SemiBold),

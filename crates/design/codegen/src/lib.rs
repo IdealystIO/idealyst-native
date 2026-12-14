@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use design_model::lower::to_control_value;
 use design_model::spell::{SpellItem, Spelled};
-use design_model::vocab::{normalize_type, Binding, ComponentSpec, Control, ControlValue, FieldSpec};
+use design_model::vocab::{fn_args, normalize_type, Binding, ComponentSpec, Control, ControlValue, FieldSpec};
 use design_model::{check, has_errors, snake_case, Action, Model, Node, NodeKind, Value, Vocabulary};
 
 /// Spells control values as `ui!` code: the preview host, or a stand-in
@@ -311,12 +311,28 @@ impl<'a> Gen<'a> {
         let pad = "    ".repeat(depth);
         let spec = self.spec(path);
         self.import(&format!("{}::{}", spec.module_path, spec.name));
+        // A `bind` on a controlled prop writes its state through the
+        // component's `on_change`, and then runs the model's own handler
+        // for it, if any.
+        let writer = node.props.iter().find_map(|(name, value)| match value {
+            Value::Bind(state) => spec.edits_through(name).map(|through| (through.name.clone(), state.clone())),
+            _ => None,
+        });
         let mut props: Vec<String> = Vec::new();
         for field in &spec.fields {
+            let writes = writer.as_ref().filter(|(through, _)| *through == field.name).map(|(_, state)| state);
             if let Some(value) = node.props.get(&field.name) {
                 if let Some(code) = self.prop(node, field, value)? {
+                    let code = match writes {
+                        Some(state) => self.write_then(state, &field.type_name, &code, depth + 1),
+                        None => code,
+                    };
                     props.push(format!("{} = {code}", field.name));
                 }
+            } else if let Some(state) = writes {
+                let ty = normalize_type(self.model.value_type(state).expect("checked"));
+                self.core.insert("handle");
+                props.push(format!("{} = handle(move |v: {ty}| {state}.set(v))", field.name));
             } else if let Some(region) = node.regions.get(&field.name) {
                 props.push(format!("{} = {}", field.name, self.region(node, field, region, depth, closure)?));
             }
@@ -343,6 +359,24 @@ impl<'a> Gen<'a> {
         }
         out += &format!("{pad}}}");
         Ok(out)
+    }
+
+    /// `on_change` for a bound prop the model also handles: write the
+    /// state, then run `then` (the model's handler or slot) with the value.
+    /// `depth` is the prop line's indent.
+    fn write_then(&mut self, state: &str, type_name: &str, then: &str, depth: usize) -> String {
+        self.core.insert("handle");
+        let ty = fn_args(type_name).remove(0);
+        let copy = matches!(
+            ty.as_str(),
+            "bool" | "char" | "u8" | "u16" | "u32" | "u64" | "usize" | "i8" | "i16" | "i32" | "i64" | "isize" | "f32" | "f64"
+        );
+        let written = if copy { "v" } else { "v.clone()" };
+        let [p1, p2] = [1, 2].map(|d| "    ".repeat(depth + d));
+        let p0 = "    ".repeat(depth);
+        format!(
+            "{{\n{p1}let then = {then};\n{p1}handle(move |v: {ty}| {{\n{p2}{state}.set({written});\n{p2}then(v)\n{p1}}})\n{p0}}}"
+        )
     }
 
     /// A prop's code, or `None` when it is left out (at its default).
@@ -557,47 +591,6 @@ fn captures(model: &Model, region: &Node) -> Vec<String> {
         }
     }
     out.into_iter().collect()
-}
-
-/// `Rc<dyn Fn(String, bool)>` → `["String", "bool"]`.
-fn fn_args(type_name: &str) -> Vec<String> {
-    let t: String = type_name.chars().filter(|c| !c.is_whitespace()).collect();
-    let Some(start) = t.find("Fn(") else { return Vec::new() };
-    let rest = &t[start + 3..];
-    let mut depth = 0;
-    let mut end = rest.len();
-    for (i, c) in rest.char_indices() {
-        match c {
-            '(' | '<' => depth += 1,
-            ')' if depth == 0 => {
-                end = i;
-                break;
-            }
-            ')' | '>' => depth -= 1,
-            _ => {}
-        }
-    }
-    let inner = &rest[..end];
-    if inner.is_empty() {
-        return Vec::new();
-    }
-    let mut args = Vec::new();
-    let mut cur = String::new();
-    let mut depth = 0;
-    for c in inner.chars() {
-        match c {
-            '<' | '(' => depth += 1,
-            '>' | ')' => depth -= 1,
-            ',' if depth == 0 => {
-                args.push(std::mem::take(&mut cur));
-                continue;
-            }
-            _ => {}
-        }
-        cur.push(c);
-    }
-    args.push(cur);
-    args.into_iter().map(|a| normalize_type(&a)).collect()
 }
 
 fn sig(args: &[String]) -> String {

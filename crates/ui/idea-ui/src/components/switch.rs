@@ -7,7 +7,7 @@
 //!     Switch(
 //!         label = Some("Notifications".into()),
 //!         value = on,
-//!         on_change = move |v: bool| on.set(v),
+//!         on_change = handle(move |v: bool| on.set(v)),
 //!         tone = tone::Success,
 //!     )
 //! }

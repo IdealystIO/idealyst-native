@@ -25,3 +25,5 @@ design-host = { workspace = true }
 backend-ssr = { workspace = true }
 runtime-shared = { workspace = true }
 lint = { workspace = true }
+# Drives the generated screen's controls (typing, pressing) in process.
+host-mock = { path = "../../dev/host-mock" }

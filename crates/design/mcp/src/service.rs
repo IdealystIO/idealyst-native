@@ -272,6 +272,9 @@ impl DesignService {
                 }
                 let (binding, carries) = binding_of(&f.type_name);
                 let binding = match binding {
+                    Binding::TwoWay if c.edits_through(&f.name).is_some() => {
+                        "bind (two-way state: the generated code writes the state from `on_change`; set `on_change` only for work beyond that, and it runs after the write)"
+                    }
                     Binding::TwoWay => "bind (two-way state)",
                     Binding::Read => "read (follows state)",
                     Binding::Reactive => "value or read",

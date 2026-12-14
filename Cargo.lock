@@ -3610,6 +3610,7 @@ dependencies = [
  "design-host",
  "design-model",
  "design-rules",
+ "host-mock",
  "idea-ui",
  "idea-ui-layout",
  "lint",

@@ -177,6 +177,23 @@ impl ComponentSpec {
     pub fn children_field(&self) -> Option<&FieldSpec> {
         self.fields.iter().find(|f| f.children)
     }
+
+    /// The handler a controlled component reports edits of its two-way
+    /// prop `bound` through: `on_change: Fn(T)` beside the component's one
+    /// `Signal<T>` prop. The kit's controls (`Field`, `Switch`, `Select`,
+    /// `Checkbox`, …) read `value` and never write it; each edit comes
+    /// back through `on_change`, whose default does nothing. So a `bind`
+    /// writes its state from here, or the control ignores input. `None`
+    /// when the component has no such pair (its `Signal` is written by the
+    /// component itself, or two props carry the same type).
+    pub fn edits_through(&self, bound: &str) -> Option<&FieldSpec> {
+        let (Binding::TwoWay, carried) = self.field(bound)?.binding() else { return None };
+        let same_type = self.fields.iter().filter(|f| f.binding() == (Binding::TwoWay, carried.clone())).count();
+        let on_change = self.field("on_change")?;
+        let plain = normalize_type(&on_change.type_name);
+        let is_fn = plain.starts_with("Rc<dynFn(") || plain.starts_with("Handler<dynFn(");
+        (same_type == 1 && is_fn && fn_args(&on_change.type_name) == [carried]).then_some(on_change)
+    }
 }
 
 /// One controlled prop (the preview layer's `FieldSpec`).
@@ -352,6 +369,48 @@ pub fn binding_of(type_name: &str) -> (Binding, String) {
     (Binding::Plain, t)
 }
 
+/// A handler type's argument types: `Rc<dyn Fn(String, bool)>` →
+/// `["String", "bool"]`, each [`normalize_type`]d.
+pub fn fn_args(type_name: &str) -> Vec<String> {
+    let t: String = type_name.chars().filter(|c| !c.is_whitespace()).collect();
+    let Some(start) = t.find("Fn(") else { return Vec::new() };
+    let rest = &t[start + 3..];
+    let mut depth = 0;
+    let mut end = rest.len();
+    for (i, c) in rest.char_indices() {
+        match c {
+            '(' | '<' => depth += 1,
+            ')' if depth == 0 => {
+                end = i;
+                break;
+            }
+            ')' | '>' => depth -= 1,
+            _ => {}
+        }
+    }
+    let inner = &rest[..end];
+    if inner.is_empty() {
+        return Vec::new();
+    }
+    let mut args = Vec::new();
+    let mut cur = String::new();
+    let mut depth = 0;
+    for c in inner.chars() {
+        match c {
+            '<' | '(' => depth += 1,
+            '>' | ')' => depth -= 1,
+            ',' if depth == 0 => {
+                args.push(std::mem::take(&mut cur));
+                continue;
+            }
+            _ => {}
+        }
+        cur.push(c);
+    }
+    args.push(cur);
+    args.into_iter().map(|a| normalize_type(&a)).collect()
+}
+
 /// A Rust type with whitespace removed and every path cut to its last
 /// segment (`::std::option::Option < String >` → `Option<String>`), so two
 /// spellings of one type compare equal.
@@ -387,6 +446,41 @@ mod tests {
         assert_eq!(binding_of("Reactive<Option<String>>"), (Binding::Reactive, "Option<String>".into()));
         assert_eq!(binding_of("usize"), (Binding::Plain, "usize".into()));
         assert_eq!(normalize_type("::std::option::Option < ::std::string::String >"), "Option<String>");
+    }
+
+    fn spec(fields: &[(&str, &str)]) -> ComponentSpec {
+        let field = |(name, ty): &(&str, &str)| FieldSpec {
+            name: name.to_string(),
+            type_name: ty.to_string(),
+            control: Control::Text,
+            initial: ControlValue::Text(String::new()),
+            default: ControlValue::Text(String::new()),
+            children: false,
+        };
+        ComponentSpec {
+            path: "kit::C".into(),
+            name: "C".into(),
+            module_path: "kit".into(),
+            file: String::new(),
+            tier: Tier::Kit,
+            doc: String::new(),
+            fields: fields.iter().map(field).collect(),
+            styles: None,
+        }
+    }
+
+    #[test]
+    fn a_controlled_prop_reports_its_edits_through_on_change() {
+        let field = spec(&[("value", "Signal<String>"), ("on_change", "Rc<dyn Fn(String)>")]);
+        assert_eq!(field.edits_through("value").map(|f| f.name.as_str()), Some("on_change"));
+        // A `Calendar` takes `Option<CivilDate>` and reports a `CivilDate`:
+        // not a writer for the bound state.
+        let calendar = spec(&[("value", "Signal<Option<CivilDate>>"), ("on_change", "Rc<dyn Fn(CivilDate)>")]);
+        assert_eq!(calendar.edits_through("value"), None);
+        // Two props of one type: which one `on_change` reports is unknown.
+        let two = spec(&[("value", "Signal<bool>"), ("open", "Signal<bool>"), ("on_change", "Rc<dyn Fn(bool)>")]);
+        assert_eq!(two.edits_through("value"), None);
+        assert_eq!(field.edits_through("on_change"), None, "only a two-way prop has a writer");
     }
 
     #[test]

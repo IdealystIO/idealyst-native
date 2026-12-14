@@ -53,6 +53,10 @@
       "slot": "save_profile"
     },
     {
+      "id": "digest_changed",
+      "slot": "digest_changed"
+    },
+    {
       "id": "ask_delete",
       "do": [
         {
@@ -210,6 +214,9 @@
                 "props": {
                   "label": {
                     "text": "Weekly digest"
+                  },
+                  "on_change": {
+                    "handler": "digest_changed"
                   },
                   "value": {
                     "bind": "weekly_digest"
