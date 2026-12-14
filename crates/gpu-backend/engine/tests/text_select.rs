@@ -48,7 +48,12 @@ enum How {
     /// between them, each the page's width, as markdown lays out a chat
     /// message's blocks.
     Paragraphs,
+    /// [`MARKDOWN`] rendered by the `markdown` SDK under `user_select: Text`.
+    Markdown,
 }
+
+/// Two paragraphs, as a chat reply in markdown.
+const MARKDOWN: &str = "para one\n\npara two";
 
 const PARAGRAPHS: [&str; 3] = ["one two", "three four", "five six"];
 /// The space between two paragraphs.
@@ -100,7 +105,16 @@ fn mount(how: How) -> Option<Fixture> {
             return None;
         }
     };
-    let app = render_wgpu::newcore::start(shot.backend(), |_| {}, move || match how {
+    let register = move |registry: &mut _| {
+        if matches!(how, How::Markdown) {
+            markdown::register(registry);
+        }
+    };
+    let app = render_wgpu::newcore::start(shot.backend(), register, move || match how {
+        How::Markdown => page(Some(UserSelect::Text), {
+            use runtime_vocabulary::glue::IntoElement;
+            markdown::markdown(MARKDOWN.to_string()).into_element()
+        }),
         How::Plain => page(None, label(false)),
         How::Prop => page(None, label(true)),
         How::AncestorText => page(Some(UserSelect::Text), label(false)),
@@ -322,4 +336,14 @@ fn a_selection_across_texts_draws_in_each() {
     for (i, y) in [y0, y1, y2].into_iter().enumerate() {
         assert!(blueish_rows(&rgba, y) > 20, "paragraph {i} is highlighted");
     }
+}
+
+/// #3185, as reported: under `user_select: Text`, a drag from the first
+/// paragraph of real `markdown` output to below the last (the reply's
+/// end) selects both paragraphs, and copying joins them by a line break.
+#[test]
+fn regression_3185_a_drag_selects_across_markdown_paragraphs() {
+    let Some(mut f) = mount(How::Markdown) else { return };
+    f.drag((0.5, 4.0), (390.0, 96.0));
+    assert_eq!(f.copied().as_deref(), Some("para one\npara two"));
 }
