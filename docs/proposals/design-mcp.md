@@ -819,14 +819,15 @@ phase 1:
   person dragging things around can't leave the design system either.
 - **`design-model` builds for wasm32.** The builder validates in the
   browser with the same code the MCP runs.
-- **A web build of the host.** `idealyst docs` already links a
-  project's preview symbols into a wasm bundle (`docs-app`, the
-  exported-symbol path that survives wasm dead-code removal). The same
-  approach renders a model live in the builder, with real signals, so a
-  toggle in the canvas toggles.
-- **Node-to-element mapping.** The host tags each rendered element with
-  its node id (the `NodeTag` mechanism `ui!` hot reload already uses), so
-  a click on the canvas selects a node and the Robot can find it.
+- **A live renderer: built, as `design-live`** (#3193,
+  `docs/design-live.md`). It draws a model live in an app on any backend
+  (web included, through the generated table), with real signals and the
+  closed actions, so a toggle in the canvas toggles. A builder uses it.
+- **Node-to-element mapping: built.** `design-live` tags each component
+  node's first element with its node id as its `test_id`
+  (`robot::with_test_id`), so the Robot finds it and an editor can map an
+  element back to its node. Selecting by a press on the canvas still needs
+  an edit mode that takes presses from the components.
 - **Property panels from `Control`.** `docs-app` already draws an
   editor for each `Control` kind. A builder's property panel is that,
   plus token, icon and binding pickers.
