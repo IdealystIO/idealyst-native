@@ -49,8 +49,8 @@ clean design and theme system without asking them to remember to.
 > `StyleRules` property's value kind, read off the field types). Phase 0
 > is complete.
 >
-> **Phase 1 built** (Nicho's go, 2026-12-13), except the Arena comparison
-> (§8 item 5): `crates/design/{model,rules,host,codegen,mcp}`, the
+> **Phase 1 built** (Nicho's go, 2026-12-13), including the Arena
+> comparison (§8 item 5, results under it): `crates/design/{model,rules,host,codegen,mcp}`, the
 > `theme-only` lint rule, and `crates/design/fixture`, whose tests prove
 > §8 items 1-4 on the settings screen. Differences from the text below:
 > phase 1 has seven tools (no `design_guide`); the vocabulary is served
@@ -868,6 +868,39 @@ and a `Dialog`, plus one project component.
    run with and without `design-mcp`, shows fewer compile cycles, fewer
    §9 lint findings and no off-theme values. If it doesn't, we learn
    that before building more.
+
+   **Result (2026-12-14, one run per arm).** Scenario
+   `arena/scenarios/design-settings`, Opus, both arms on framework
+   `3e8e71b0c` (a pinned snapshot) with the same prompt; ledger in
+   `arena/results/design-settings.csv`.
+
+   | | idealyst MCP only | + design-mcp |
+   |---|---|---|
+   | Rubric (compile, kit use, theme, §9 spelling, 7 browser checks) | 39 / 39 | 39 / 39 |
+   | `idealyst lint` findings | 0 | 0 |
+   | Off-theme values (hex, rgb, px) | 0 | 0 |
+   | Compile commands the agent ran | 4 | 4, plus 2 `design_generate` |
+   | Active time / turns | 14.3 min / 52 | 6.1 min / 87 |
+   | Agent tokens / MCP payload | 178k / 19k | 255k / 12k |
+   | Cost | $1.58 | $1.77 |
+   | MCP calls (errors) / framework-source reads | 24 (0) / 10 | 60 (2) / 11 |
+
+   The prediction didn't hold on this screen: a naive agent with the
+   idealyst MCP alone already built it correctly, on the kit and the
+   theme, with no lint findings, so design-mcp had nothing to remove.
+   With design-mcp the agent finished in less than half the time, but
+   spent more turns and tokens editing the model in small ops, and its
+   hand-written code shrank to the slot functions (83 lines beside 109
+   generated). Neither arm's result separates them; one run each is
+   anecdote, and a screen the plain agent gets wrong is the test that
+   would. What the run found in design-mcp: four bugs against an
+   `idealyst new` app, fixed before the runs (generated code imported
+   `runtime_core`, the `rlib` library and `.cargo/config.toml` weren't
+   found, `design_new` scaffolded a gap its check rejects); `design_edit`
+   didn't show handler action shapes, now documented; and `vocabulary`
+   can't describe a record type such as `idea_ui_layout::Action`. Both
+   arms' confirmation dialogs render without `role=dialog`, a kit or web
+   backend finding (LumiTask #3114).
 
 **Phase 2: apps and data.** App files with `AppFrame`, swap and stack
 navigators and routes; `SplitView` and `Flow` screens; the primitives

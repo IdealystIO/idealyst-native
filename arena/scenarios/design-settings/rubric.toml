@@ -67,7 +67,7 @@ points = 1
 class = "decision"
 tier = "static"
 verifier = "static_ast"
-assertion = { pattern = "danger", in = "src/**/*.rs", min_count = 2 }
+assertion = { pattern = "tone\\s*[=:(]\\s*[\\w:]*[Dd]anger", in = "src/**/*.rs", min_count = 2 }
 
 # --- static: on the theme -------------------------------------------------------
 [[item]]

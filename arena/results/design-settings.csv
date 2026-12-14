@@ -1,0 +1,3 @@
+recorded_at_epoch,scenario_id,run_id,framework_commit,model,rubric_points,max_points,final_score,agent_total_tokens,mcp_payload_tokens,total_calls,duplicate_calls,mcp_calls,mcp_errors,mcp_tools_used,doc_bypass_reads,items_passed,items_failed,items_skipped,items_neutralized,lint_clean,lint_diagnostics,judge_visual_polish,judge_layout_sanity,judge_accessibility,judge_error_handling,judge_code_organization
+1797260587,design-settings,run-0,3e8e71b0c,claude-opus-5-5,39,39,39.456,177907,19118,51,2,24,0,12,10,19,0,0,0,true,0,,,,,
+1797261342,design-settings,run-1,3e8e71b0c,claude-opus-5-5,39,39,39.436,254980,11539,86,9,60,2,23,11,19,0,0,0,true,0,,,,,
