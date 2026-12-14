@@ -111,7 +111,7 @@ impl Host {
             if cold { " (first build: this compiles the framework with previews on and can take minutes)" } else { "" }
         );
         let started = std::time::Instant::now();
-        let out = Command::new("cargo")
+        let out = crate::project::cargo_in(&self.project.dir)
             .arg("build")
             .arg("--manifest-path")
             .arg(dir.join("Cargo.toml"))

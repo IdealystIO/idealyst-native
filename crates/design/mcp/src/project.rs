@@ -6,6 +6,21 @@ use std::process::Command;
 
 use anyhow::{bail, Context, Result};
 
+/// `cargo`, run from `dir`. Cargo reads `.cargo/config.toml` from the
+/// working directory up, not from the manifest's, and an `idealyst new`
+/// app defines the `idealyst` registry there: run from anywhere else,
+/// every framework manifest fails to parse.
+pub fn cargo_in(dir: &Path) -> Command {
+    let mut cargo = Command::new("cargo");
+    cargo.current_dir(dir);
+    cargo
+}
+
+/// A library target's kinds in cargo metadata: `lib`, or the crate types
+/// it names (`idealyst new` writes `crate-type = ["rlib"]`, listed as
+/// `rlib`).
+const LIB_KINDS: &[&str] = &["lib", "rlib", "dylib", "cdylib", "staticlib"];
+
 /// A project crate that builds idealyst UI.
 #[derive(Clone, Debug)]
 pub struct Project {
@@ -49,7 +64,7 @@ impl Project {
             .find(|d| std::fs::read_to_string(d.join("Cargo.toml")).is_ok_and(|t| t.contains("[package]")))
             .with_context(|| format!("no crate at or above {}", start.display()))?
             .to_path_buf();
-        let out = Command::new("cargo")
+        let out = cargo_in(&dir)
             .args(["metadata", "--format-version", "1", "--manifest-path"])
             .arg(dir.join("Cargo.toml"))
             .output()
@@ -71,7 +86,7 @@ impl Project {
         let package = own["name"].as_str().unwrap_or_default().to_string();
         let lib = own["targets"]
             .as_array()
-            .and_then(|t| t.iter().find(|t| t["kind"].as_array().is_some_and(|k| k.iter().any(|k| k == "lib"))))
+            .and_then(|t| t.iter().find(|t| t["kind"].as_array().is_some_and(|k| k.iter().any(|k| LIB_KINDS.iter().any(|l| k == *l)))))
             .and_then(|t| t["name"].as_str())
             .map(|n| n.replace('-', "_"))
             .with_context(|| format!("`{package}` has no library target: the design host links the project as a library"))?;
@@ -178,7 +193,7 @@ mod tests {
                  "targets": [{"kind": ["lib"], "name": "settings-demo"}],
                  "dependencies": [{"name": "runtime-core", "kind": null}]},
                 {"name": "made-by-new", "manifest_path": "/w/new/Cargo.toml", "source": null,
-                 "targets": [{"kind": ["lib"], "name": "made_by_new"}],
+                 "targets": [{"kind": ["rlib"], "name": "made_by_new"}, {"kind": ["bin"], "name": "made-by-new"}],
                  "dependencies": [{"name": "idealyst", "kind": null}]},
                 {"name": "runtime-core", "version": "13.1.0", "manifest_path": "/fw/crates/runtime/core/Cargo.toml", "source": core_source}
             ]
@@ -200,13 +215,46 @@ mod tests {
     }
 
     /// An `idealyst new` app depends only on `idealyst`, so generated code
-    /// that imported `runtime_core` didn't compile there.
+    /// that imported `runtime_core` didn't compile there; and its library
+    /// wasn't found at all.
     #[test]
     fn regression_an_idealyst_new_app_imports_the_author_surface_from_idealyst() {
         let new_app = Project::from_metadata(Path::new("/w/new"), &meta(serde_json::Value::Null)).unwrap();
         assert_eq!(new_app.surface, "idealyst");
+        // Its `crate-type = ["rlib"]` library is listed as kind `rlib`, which
+        // read as "no library target".
+        assert_eq!(new_app.lib, "made_by_new");
         let direct = Project::from_metadata(Path::new("/w/app"), &meta(serde_json::Value::Null)).unwrap();
         assert_eq!(direct.surface, "runtime_core");
+    }
+
+    /// A server started away from the project (`--project <dir>`) ran
+    /// cargo where the project's `.cargo/config.toml` isn't seen, so a
+    /// framework manifest naming the `idealyst` registry didn't parse.
+    #[test]
+    fn regression_discover_reads_the_projects_own_cargo_config() {
+        let root = std::env::temp_dir().join(format!("design-mcp-cfg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let write = |rel: &str, text: &str| {
+            let path = root.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write("app/.cargo/config.toml", "[registries.only-here]\nindex = \"sparse+https://example.invalid/index/\"\n");
+        write(
+            "app/Cargo.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n\
+             [dependencies]\ndep = { path = \"../dep\", version = \"0.1.0\", registry = \"only-here\" }\n",
+        );
+        write("app/src/lib.rs", "");
+        write("dep/Cargo.toml", "[package]\nname = \"dep\"\nversion = \"0.1.0\"\nedition = \"2021\"\n");
+        write("dep/src/lib.rs", "");
+        // The test runs from this crate's directory, where `only-here`
+        // isn't defined; it gets past metadata and stops at the missing
+        // runtime-core.
+        let err = Project::discover(&root.join("app")).unwrap_err().to_string();
+        std::fs::remove_dir_all(&root).ok();
+        assert!(err.contains("runtime-core"), "cargo metadata ran outside the project: {err}");
     }
 
     #[test]

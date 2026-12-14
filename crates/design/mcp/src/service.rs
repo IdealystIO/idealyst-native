@@ -470,10 +470,7 @@ impl DesignService {
         text += &register_modules(&root, &module_file, &slots_file);
         if req.check.unwrap_or(false) {
             let package = self.host.lock().unwrap().project().package.clone();
-            let out = tri!(std::process::Command::new("cargo")
-                .args(["check", "--message-format", "short", "-p", &package])
-                .current_dir(&root)
-                .output());
+            let out = tri!(crate::project::cargo_in(&root).args(["check", "--message-format", "short", "-p", &package]).output());
             let stderr = String::from_utf8_lossy(&out.stderr);
             let errors: Vec<&str> = stderr.lines().filter(|l| l.contains("error")).take(40).collect();
             text += &if out.status.success() { "cargo check: ok.\n".to_string() } else { format!("cargo check failed:\n{}\n", errors.join("\n")) };
