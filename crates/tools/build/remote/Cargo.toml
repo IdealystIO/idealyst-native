@@ -1,13 +1,13 @@
 [package]
 name = "build-remote"
-version = "1.5.2"
+version = "2.0.0"
 edition.workspace = true
 license.workspace = true
 description = "Release builds of remote-component bundles (`idealyst build --remote`): each bundle crate the app declares, compiled to wasm, checked, stamped with its metadata and optionally signed."
 
 [dependencies]
 anyhow = "1"
-remote-bundle = { path = "../../../streaming/bundle-format", version = "1.2.0", registry = "idealyst" }
+remote-bundle = { path = "../../../streaming/bundle-format", version = "2.0.0", registry = "idealyst" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 toml = "0.8"
