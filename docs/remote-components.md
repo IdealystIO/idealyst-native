@@ -23,8 +23,10 @@ This guide shows how to use the feature. How it works inside is in
 ## Where it runs
 
 - **iOS, Android, macOS, Linux, Windows:** remote components load from bundles.
-- **Web:** `remote` does nothing. A remote component compiles into the web
-  build like any other component, since the web app is itself downloaded.
+- **Web:** a `#[component(remote)]` compiles into the web build like any other
+  component, since the web app is itself downloaded. Bundles the app didn't
+  build (plugins, through [points](#plugin-points)) load at runtime on web
+  too: see [Plugins in a web app](#plugins-in-a-web-app).
 
 Bundles run in [wasmi](https://github.com/wasmi-labs/wasmi), an interpreter, so
 they work where native code can't be downloaded and generated code can't run
@@ -542,6 +544,35 @@ let tab: Element = plugins
 - **A trusted bundle may implement points too,** beside the app's own remote
   components. A sandboxed bundle is reached only through points.
 
+## Plugins in a web app
+
+A web app loads and mounts plugins with the same calls as a native one. The
+loader and its interpreter (wasmi) are compiled into the app's wasm, so a
+bundle runs the same way, under the same sandbox and limits, in a browser as
+on a phone. One signed `.wasm` serves both.
+
+```rust
+let bytes = my_http_client.get(&plugin.ui_url).await?;   // the app's own client
+plugins.set_sandboxed(&plugin.id, &bytes, sandbox)?;      // same checks as native
+let tab = plugins.mount::<PreviewTab>(&plugin.id, "pr", props);
+```
+
+- **Fetch the bytes yourself.** `remote_host::fetch` (a plain `http://` GET
+  for development servers) is native-only.
+- **Build with `idealyst build --web` or `idealyst dev --web`.** A bundle
+  builds the app's components by name, and on web the app finds them through
+  a table the build writes into the app: it reads the component, keyed-value
+  and context registrations the linked module exports, and relinks when they
+  changed (usually only on the first build, or after you add or remove a
+  component). `idealyst::entry!` installs the table from `main`. A plain
+  `cargo build` of the web app has no table, and each app component a
+  plugin asks for shows why in its place.
+- **Booting without `entry!`** (a test, an embedder), install the table
+  yourself with `runtime_vocabulary::remote::table::install`.
+- **It costs** wasmi's code in the app's wasm and interpretation in the
+  browser: see "What it costs" in
+  [remote-components-internals.md](remote-components-internals.md).
+
 ## Building bundles for release
 
 Declare each bundle in the app's `Cargo.toml`. A bundle is a library crate in
@@ -724,7 +755,7 @@ file to serve and cache.
   the app and pass small values or ids to the bundle.
 - **Your own bundles have no time or memory limit.** A bundle from someone
   else runs sandboxed ([above](#bundles-from-someone-else-sandboxes)).
-- **Plugins load natively only, for now.** Loading a bundle at runtime in a
-  web app is the next step (#3190, `docs/proposals/plugins.md`).
+- **A web app's own remote components don't load from bundles.** On web,
+  `#[component(remote)]` compiles its body in; only plugins load at runtime.
 - **Measured on a Mac only so far.** iPhone and Android numbers are still to
   come.

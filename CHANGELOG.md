@@ -1989,6 +1989,31 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **Plugins on web: a web app loads signed bundles at runtime and mounts them through points**
+  (`runtime-vocabulary`, `runtime-world`, `runtime-macros`, `runtime-core`, `remote-host`,
+  `remote-bundle`, `idealyst`, `idealyst-macros`, `idea-theme`, `build-web`, `dev-events`
+  minor; #3190, phase 3 of `docs/proposals/plugins.md`). remote-host and wasmi compile into the
+  app's wasm, so `install_empty`, `set_sandboxed`, `implementations` and `mount::<Point>` work in
+  a web build as they do natively: the same signed `.wasm`, the same trust and `requires` checks,
+  the same sandbox and limits (wasmi's fuel, `StoreLimits` and quotas run in the app's wasm). The
+  app fetches the bytes with its own HTTP client; `remote_host::fetch` stays native-only. On
+  wasm32 every app component, keyed value and `#[derive(Remote)]` context registers as an
+  exported function (`__idealyst_table_<kind>__…`), and `idealyst build/dev --web` writes the
+  table naming them from the module it just linked: `idealyst::entry!` includes it
+  (`IDEALYST_REMOTE_TABLE`) and installs it from `main`; when the table changed, only the bin
+  relinks; a table naming a registration since deleted is dropped and the link retried. An app
+  without `remote` on exports nothing and gets no table. A host booting without `entry!` installs
+  one with `runtime_vocabulary::remote::table::install`; until it does, a bundle asking for an app
+  component shows why in that place. `remote::table::{app_components, keyed, contexts,
+  remote_mounts}` read the app's registrations on every target (natively still the `linkme`
+  slices). `#[component(remote)]` on web is unchanged: its body compiles in. Also:
+  `remote_bundle::SigningKey::generate` is native-only (getrandom would need wasm-bindgen on
+  web); `dev_events::process::CargoSummary` gains `error_texts`. Tests:
+  `crates/streaming/spike/web` mounts one signed plugin on web (headless Chrome) and on the GPU
+  backend host-winit drives (headless), and both must produce the tree in `tests/panel.tree`;
+  it also reruns the fuel and memory limits in the browser. Costs measured in
+  `docs/remote-components-internals.md`.
+
 - **Lint rule `prefer-list-states`** (`lint` minor; #3282). Warns when one `ui!` / `jsx!` body
   draws a list's states by hand (two `StateMessage`s, or one beside a `Spinner`) without
   `ListStates`: the shape every #2785 challenge run wrote.

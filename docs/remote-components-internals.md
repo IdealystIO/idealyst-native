@@ -40,8 +40,10 @@ A bundle crate's source compiles differently depending on the build:
   function sends the props to the installed loader and mounts whatever the
   bundle builds. Every `#[component]` registers itself, so bundles can ask for
   it by name.
-- **Web build**: `remote` does nothing, and the body compiles like any
-  component's.
+- **Web build**: a `#[component(remote)]`'s body compiles like any
+  component's. The host side is the native app's (a web app loads plugins at
+  runtime), except how the app's components are found: see
+  [The component table](#the-component-table).
 
 The bundle flag is a compiler `--cfg`, not a cargo feature, so it can never reach
 an app build through cargo's feature unification. The macros don't emit the cfg
@@ -429,6 +431,37 @@ as context at load, so there is no call site to tie a record to, and the list
 holds every one compiled in. A context mismatch is therefore a warning, not an
 error.
 
+## The component table
+
+A bundle asks for app components, keyed values and contexts by name, so the
+app needs a table of them. `runtime_vocabulary::remote::table` reads it on
+every target:
+
+- **Natively** each `#[component]`, keyed axis value and `#[derive(Remote)]`
+  context is a `linkme` element, so the link builds the table.
+- **On wasm32** `linkme` has no support. Each registration is an exported
+  function instead, `__idealyst_table_<kind>__<crate>__<name>__<hash>`,
+  returning its entry. Exports survive dead-code removal, LTO and
+  wasm-split, but code inside a module can't list the module's exports, so
+  the app installs a table that names them (`table::install`).
+  `idealyst build/dev --web` writes that table from the linked module's own
+  exports (`build_web::remote_table`): cargo builds with
+  `IDEALYST_REMOTE_TABLE` naming the table file, `idealyst::entry!` includes
+  it and calls it from `main`, and when the exports differ from the table
+  compiled in, the file is rewritten and only the bin crate recompiles and
+  relinks. The names come from the module itself, not the catalog: the
+  catalog is extracted natively and would name components a web build
+  leaves out (a `cfg`, a native-only feature), each one a link error.
+- **The names are stable across edits.** The hash covers the declaring file,
+  not the line, so moving a component doesn't rename its export (the table
+  would name a symbol that no longer exists). A component deleted or renamed
+  since the last build does leave the table stale: that link fails on the
+  undefined `__idealyst_table_` symbol, and the build drops the table,
+  links without it, and writes the new one.
+- Keyed values a `macro_rules!` declares (idea-theme's `tone!`) get their
+  names from `runtime_core::__remote_key_table!`, a proc macro that mints one
+  the `macro_rules!` can't.
+
 ## What it costs
 
 Measured on an Apple M3 Max with the showcase app, against the same component
@@ -452,6 +485,46 @@ code compiled natively:
 - **The interpreter runs in a loop that never grows the native stack.** Its
   faster default mode can overflow a thread's stack, depending on how the app is
   compiled; the loop costs about 1.8× on UI work.
+
+**On web**, measured with `crates/streaming/spike/web`'s cost tests (release
+builds, Apple M3 Max, Chrome 158; the same signed plugin, a Card with a Tag and
+a Button from the app's idea-ui):
+
+| | Web (DOM backend) | Native (GPU backend, headless) |
+|---|---|---|
+| Load the signed plugin (verify, validate, instantiate) | ~6.9 ms | ~2.8 ms |
+| A press handled by plugin code | ~75 µs | ~19 µs |
+| First mount of the panel | ~35 ms | ~5 ms |
+
+- The interpreter is wasmi compiled to wasm and run by the browser: loading,
+  which is almost all wasmi work, is about 2.5× slower than native, and a
+  press about 4×. A press stays far inside a frame.
+- The web mount includes the web backend's first boot of the page (styles,
+  the theme's first resolution), so it overstates the plugin's share.
+- If web interpretation becomes the bottleneck, the browser's own
+  WebAssembly (with fuel counters inserted at load) can replace wasmi there:
+  the loader's engine is the place for it.
+
+**What remote adds to a web app's download.** Two release builds by
+`idealyst build --web --release`: one app that mounts the plugin above, and
+one that builds the same card from idea-ui directly, without `remote`:
+
+| | Without remote | With remote |
+|---|---|---|
+| Main wasm | 1.15 MB | 5.82 MB |
+| Brotli (q 11) | 0.35 MB | 1.21 MB |
+
+Before wasm-opt, the extra code splits roughly into:
+- **~1.4 MB: every idea-ui component.** The component table names every
+  registration in the app's dependencies, since any bundle may build any of
+  them, so none of them is dropped as dead code. Native builds keep them
+  too.
+- **~1.0 MB: wasmi and wasmparser.**
+- **~1.6 MB: the bridged kernel and the element codec** in the runtime
+  crates.
+
+The test app also embeds the 0.37 MB plugin bundle. A real app downloads its
+plugins separately.
 
 The full measurement tables, and the history of the designs that came before
 this one, are in [`crates/streaming/README.md`](../crates/streaming/README.md).
