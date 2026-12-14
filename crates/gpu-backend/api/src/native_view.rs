@@ -67,10 +67,15 @@ pub enum NativeParent {
     /// The `<canvas>` the GPU surface is drawn in, in a browser: views
     /// are elements laid over it, placed in CSS px from its top left.
     /// The canvas carries `data-native-parent="<id>"`, which is how a
-    /// view finds it (a canvas is a JS object, not a pointer).
+    /// view finds it (a canvas is a JS object, not a pointer). A page can
+    /// show the canvas at any CSS size, so a view scales by the canvas's
+    /// CSS size over `logical_size` when it places itself (not
+    /// [`native_scale`], which is one per thread).
     WebCanvas {
         /// The canvas's `data-native-parent` id, unique in the page.
         id: u32,
+        /// The size, in logical px, the app is laid out at in the canvas.
+        logical_size: (u32, u32),
     },
 }
 

@@ -28,8 +28,9 @@
 //! - **Android** — `android.webkit.WebView` with this crate's Kotlin client
 //!   and message bridge (`android.rs`, `runtime/kotlin`): a view the native
 //!   backend lays out, or placed over the GPU shell's surface.
-//! - **GPU hosts** (macOS, iOS, Android) — the backend draws every pixel and
-//!   cannot draw a page, so the OS web view goes through
+//! - **GPU hosts** (macOS, iOS, Android, the browser canvas host) — the
+//!   backend draws every pixel and cannot draw a page, so the OS web view
+//!   (in a browser, the web leaf's `<iframe>`, `web_canvas.rs`) goes through
 //!   `render_api::native_view`: the engine builds it through this crate's
 //!   factory and places it at the node's frame each frame, cut to its
 //!   scrollers, with what the engine painted over it (a panel, a menu)
@@ -105,10 +106,16 @@ mod android;
 mod script;
 // The GPU hosts' hand-off of a built view to its mount, and the phone GPU
 // shells' placement math. Built for the host's tests.
-#[cfg(any(target_os = "ios", target_os = "macos", target_os = "android", test))]
+#[cfg(any(target_os = "ios", target_os = "macos", target_os = "android", target_arch = "wasm32", test))]
 mod native_leaf;
-#[cfg(any(target_os = "ios", target_os = "android", test))]
+#[cfg(any(target_os = "ios", target_os = "android", target_arch = "wasm32", test))]
 mod placement;
+// Browser: the DOM leaf's `<iframe>` over the GPU canvas host's canvas,
+// and the CSS that places it (built for the host's tests).
+#[cfg(target_arch = "wasm32")]
+mod web_canvas;
+#[cfg(any(target_arch = "wasm32", test))]
+mod canvas_css;
 
 use std::any::Any;
 use std::cell::RefCell;
@@ -445,11 +452,11 @@ where
     });
 }
 
-/// Placeholder handler for hosts with no real webview renderer — the
-/// External degradation path (`create_external` renders each backend's
-/// "not supported" box; SSR renders a bare `<div>`). Compiled on wasm32
-/// too: a wasm host that is not the DOM backend (the wgpu simulator) has
-/// no `<iframe>` to make and degrades the same way.
+/// Handler for hosts with no leg of their own: the payload goes through
+/// `create_external`. A GPU backend whose host set a native-view parent
+/// builds the web view through this crate's factory there (on wasm32, the
+/// canvas host's `<iframe>`); any other backend renders its "not
+/// supported" box (SSR a bare `<div>`).
 fn mount_placeholder<H>(
     cx: &mut MountCx<'_, H>,
     prim: &Rc<WebViewPrim>,
@@ -476,7 +483,7 @@ where
 #[allow(unused_variables)]
 fn native_handle(props: &Rc<WebViewProps>) -> Option<Rc<dyn Any>> {
     // macOS, iOS, Android: the GPU hosts (`render_api::native_view`).
-    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "android", target_arch = "wasm32"))]
     if let Some(leaf) = crate::native_leaf::take_built(props) {
         return Some(leaf);
     }
@@ -562,9 +569,9 @@ fn mount_webview_linux(
 /// Generic on every target, and the real renderer is picked by REGISTRY
 /// TYPE, not by `cfg` alone: the DOM `<iframe>` handler needs
 /// `Registry<WebBackend>`, but a wasm32 build can also mount through
-/// another host (the wgpu simulator), and an app's
+/// another host (the GPU canvas host), and an app's
 /// `register_scene_extensions<H>` names no backend at all. A registry
-/// that matches no real leg gets the placeholder.
+/// that matches no leg of its own mounts through `create_external`.
 pub fn register<H>(registry: &mut Registry<H>)
 where
     H: ExternalOps + StyleServices + 'static,
@@ -628,6 +635,8 @@ where
     crate::ios::install();
     #[cfg(target_os = "android")]
     crate::android::install();
+    #[cfg(target_arch = "wasm32")]
+    crate::web_canvas::install();
     // Feature off (or no WebKitGTK): fall through to the placeholder — the
     // same graceful degradation an unsupported target gets.
     registry.register::<WebViewPrim, _>(mount_placeholder::<H>);

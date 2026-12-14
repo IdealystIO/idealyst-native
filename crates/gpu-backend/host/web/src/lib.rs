@@ -20,6 +20,11 @@
 //!    WebGPU code path entirely.
 //! 3. Builds the `render_wgpu::Host` + `Renderer` and realizes the
 //!    caller's `build_ui` closure into the embedding page's world.
+//!    [`mount_with`] first installs the app's scene extensions (an SDK's
+//!    `register`, as a boot entry's `register` argument does). The
+//!    canvas gets a `data-native-parent` id, and the backend is made
+//!    with it as its `render_api::native_view` parent, so an SDK can lay
+//!    a platform element over the canvas (`webview`'s `<iframe>`).
 //! 4. Starts a `runtime_shared::driver::render_loop` that draws one
 //!    frame per `rAF` tick + advances the host's tween / momentum
 //!    / caret state via `Host::tick`.
@@ -51,7 +56,7 @@ mod wheel;
 mod keys;
 
 #[cfg(target_arch = "wasm32")]
-pub use web::{mount, MountError, WebHostHandle};
+pub use web::{mount, mount_with, MountError, WebHostHandle};
 
 /// Alias of [`mount`] under its former name; kept so external call
 /// sites spelling `mount_newcore` keep resolving.

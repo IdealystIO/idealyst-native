@@ -65,7 +65,8 @@ The *mechanism* differs per platform:
 | iOS, GPU shell (`--gpu`) | the same `WKWebView`, placed over the surface view through `render_api::native_view` (`ios.rs`), as on the macOS GPU host: cut to its scrollers, and what the engine painted over the page is masked out of it and takes its own touches |
 | Android | `android.webkit.WebView` (`android.rs`, with the Kotlin `RustWebView` in `runtime/kotlin`): a view the native backend lays out. `on_load` / `on_error` from its `WebViewClient` (main-frame errors only), `window.postMessage` routed to a `@JavascriptInterface` bridge, `post_message` replayed as a `message` event; `execute_js` → error (async-only API) |
 | Android, GPU shell (`--gpu`) | the same web view in a clip (`RustNativeClip`) the engine places over the `SurfaceView` through `render_api::native_view`, cut to its scrollers; what the engine painted over the page is cut out of it and takes its own touches |
-| Other (the GPU host on other platforms, terminal, …) | the framework's `External` "not supported" placeholder |
+| Web, GPU canvas host (`host-web`, the in-page simulator) | the web leaf's `<iframe>` (same listeners and ops), laid over the canvas through `render_api::native_view` (`web_canvas.rs`): a `position: fixed` clip `<div>` at the part its scrollers leave visible, re-placed after every frame and on page scroll and resize, with what the engine painted over it cut out by a `clip-path`. The host must pass `webview::register` (`host_web::mount_with`) |
+| Other (the GPU host on other platforms, terminal, …) | the backend's "not supported" placeholder (`ExternalOps::create_external`) |
 
 ### Backend caveats
 
@@ -151,5 +152,6 @@ verification note above). Tick each item as you exercise it.
 - [ ] **Android, native backend and GPU shell** — compiles (`--target aarch64-linux-android`); the
   placement math and the shim's place in markup are covered on the host (`placement.rs`, `script.rs`).
   Not yet run on an emulator or device.
-- [ ] **Other** — no handler registered; verify the framework's `External`
-  "not supported" placeholder renders cleanly (no layout artifact or crash).
+- [x] **Web, GPU canvas host** — `web_canvas::tests` (`cargo test -p webview --lib --target wasm32-unknown-unknown`): the iframe sits over the canvas at the node's frame scaled to the canvas's CSS size, a covering panel is cut out, a page scroll re-places it, and it hides off screen and goes at release; `canvas_css` tests the CSS on the host.
+- [ ] **Other** — verify the backend's "not supported" placeholder
+  (`ExternalOps::create_external`) renders cleanly (no layout artifact or crash).

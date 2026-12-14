@@ -1986,6 +1986,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   URL page's `window.postMessage` is heard from the moment the page starts, so one posted by an
   inline script before that is missed (shown markup is heard from the start).
 
+- **`WebView` over the web canvas GPU host** (`webview` minor, `host-web` minor, `render-api`
+  minor, `render-wgpu` patch; #3127). A web view in an app running on the in-page canvas host
+  showed the "not supported" placeholder. It is now the web leaf's `<iframe>` (same callbacks and
+  ops) laid over the canvas, at the node's frame scaled to the canvas's CSS size, cut to its
+  scrollers, with what the engine painted over it cut out by a `clip-path`, and re-placed on page
+  scroll and resize. `host_web::mount_with` takes the embedded app's scene extensions (pass
+  `webview::register`); `mount` installs none, as before. `NativeParent` gains `WebCanvas` (the
+  canvas's `data-native-parent` id and logical size) and `Win32`. A render backend keeps the
+  native-view parent set when it was made, so embedded apps over several canvases on one page each
+  place their views over their own canvas.
+
 - **A table's current cell can skip columns and refuse to edit single cells** (`idea-ui` minor;
   #3117, #3118). `TableCells::skip_column(column)` keeps a column out of the current cell: the
   arrows, Home / End and Tab pass over it, its cells draw no ring, and a press on one is the

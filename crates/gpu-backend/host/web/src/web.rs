@@ -142,6 +142,23 @@ pub async fn mount(
     skin: Rc<dyn Painter>,
     build_ui: Rc<dyn Fn() -> runtime_scene::Element + 'static>,
 ) -> Result<WebHostHandle, MountError> {
+    mount_with(surface_handle, size, profile, skin, |_| {}, build_ui).await
+}
+
+/// [`mount`], installing the embedded app's scene extensions first:
+/// `register` gets the app's registry, as the `register` argument of a
+/// boot entry does (`webview::register`, one line per SDK). An SDK that
+/// places a platform element over the canvas (a web view as an
+/// `<iframe>`) finds the canvas through the parent this host sets
+/// (`render_api::native_view::NativeParent::WebCanvas`).
+pub async fn mount_with(
+    surface_handle: GraphicsSurface,
+    size: (u32, u32),
+    profile: DeviceProfile,
+    skin: Rc<dyn Painter>,
+    register: impl FnOnce(&mut runtime_scene::Registry<render_wgpu::WgpuBackend>),
+    build_ui: Rc<dyn Fn() -> runtime_scene::Element + 'static>,
+) -> Result<WebHostHandle, MountError> {
     // The page's world must exist BEFORE the async wgpu init runs —
     // fail fast on a mis-sequenced boot.
     let world = backend_web::newcore::mounted_world().ok_or(MountError::NoHostWorld)?;
@@ -173,7 +190,21 @@ pub async fn mount(
     // replays from initial state instead of resuming mid-animation.
     let session_scope = runtime_shared::session::push_scope();
     let renderer = Renderer::new(&device, &queue, config.format);
+    // Elements an SDK lays over the canvas find it by this id. Set while
+    // the backend is made, which keeps it (other embedded apps on the
+    // page set their own), then cleared.
+    let parent_id = NEXT_NATIVE_PARENT.with(|n| {
+        let id = n.get();
+        n.set(id + 1);
+        id
+    });
+    let _ = canvas.set_attribute(NATIVE_PARENT_ATTR, &parent_id.to_string());
+    render_api::native_view::set_native_parent(Some(render_api::native_view::NativeParent::WebCanvas {
+        id: parent_id,
+        logical_size: profile.logical_size,
+    }));
     let mut host = Host::new(skin, profile.color_scheme);
+    render_api::native_view::set_native_parent(None);
     let logical = (
         profile.logical_size.0 as f32,
         profile.logical_size.1 as f32,
@@ -181,7 +212,7 @@ pub async fn mount(
     host.set_viewport(logical.0, logical.1);
     let app = render_wgpu::newcore::start_in_world(
         host.backend().clone(),
-        |_| {},
+        register,
         move || (&*build_ui)(),
         world,
     );
@@ -492,6 +523,15 @@ impl Drop for EventListener {
             self.closure.as_ref().unchecked_ref(),
         );
     }
+}
+
+/// The attribute naming a canvas to the elements laid over it
+/// (`NativeParent::WebCanvas`).
+const NATIVE_PARENT_ATTR: &str = "data-native-parent";
+
+thread_local! {
+    /// The next canvas's `data-native-parent` id: unique in the page.
+    static NEXT_NATIVE_PARENT: std::cell::Cell<u32> = const { std::cell::Cell::new(1) };
 }
 
 /// Pull the underlying `HtmlCanvasElement` out of the framework's

@@ -297,9 +297,9 @@ fn regression_each_backend_keeps_the_parent_it_was_made_under() {
     };
     set_native_parent(None);
     let Some(late) = try_screenshotter(50, 50) else { return };
-    set_native_parent(Some(NativeParent::WebCanvas { id: 1 }));
+    set_native_parent(Some(NativeParent::WebCanvas { id: 1, logical_size: (50, 50) }));
     let Some(first) = try_screenshotter(50, 50) else { return };
-    set_native_parent(Some(NativeParent::WebCanvas { id: 2 }));
+    set_native_parent(Some(NativeParent::WebCanvas { id: 2, logical_size: (50, 50) }));
     let Some(second) = try_screenshotter(50, 50) else { return };
 
     mount(&first);
@@ -308,6 +308,6 @@ fn regression_each_backend_keeps_the_parent_it_was_made_under() {
     set_native_parent(None);
     assert_eq!(
         *seen.borrow(),
-        vec![NativeParent::WebCanvas { id: 1 }, NativeParent::WebCanvas { id: 2 }, NativeParent::WebCanvas { id: 2 }]
+        vec![NativeParent::WebCanvas { id: 1, logical_size: (50, 50) }, NativeParent::WebCanvas { id: 2, logical_size: (50, 50) }, NativeParent::WebCanvas { id: 2, logical_size: (50, 50) }]
     );
 }
