@@ -1,10 +1,8 @@
 //! iOS / macOS / tvOS reachability via **`NWPathMonitor`** (the Network
 //! framework).
 //!
-//! ⚠️ **Compile-checked only — not device-verified.** The C bindings,
-//! lifetime handling, and block bridge are written against Apple's public
-//! `network/path_monitor.h` / `network/path.h` contract, but this hasn't been
-//! exercised on a real iOS/macOS run loop in this change.
+//! Exercised by the macOS unit tests (`cargo test -p connectivity`) and on
+//! the iOS Simulator; not yet on a device.
 //!
 //! ## Why the C API, not an Obj-C class
 //!
@@ -25,12 +23,12 @@
 //!
 //! ## `watch()` — the monitor lives inside the subscription
 //!
-//! For [`watch`] we keep the monitor running: its update handler bridges each
-//! path change to the SDK callback. The retained monitor + queue + the boxed
-//! callback all live inside [`Subscription`]; its `Drop` calls
-//! `nw_path_monitor_cancel` and releases the retained handles, so the OS stops
-//! delivering and the callback is freed exactly when the caller drops the
-//! guard. No `mem::forget`.
+//! For [`watch`] we keep the monitor running. Its update handler runs on the
+//! monitor's queue, a dispatch worker thread, so it only hands each path to
+//! the main thread (see [`watch`]). The retained monitor and queue live
+//! inside [`Subscription`]; its `Drop` calls `nw_path_monitor_cancel` and
+//! releases them, so the OS stops delivering and the handler is freed
+//! exactly when the caller drops the guard. No `mem::forget`.
 
 #![allow(non_camel_case_types)]
 
@@ -205,32 +203,58 @@ pub(crate) fn current() -> Connectivity {
     }
 }
 
-/// Start a long-lived monitor whose every path update bridges to `callback`.
+/// Start a long-lived monitor whose every path change reaches `callback`.
+///
+/// The monitor reports on its own serial queue, a dispatch worker thread.
+/// The callback's documented use writes a signal, which panics there
+/// (`dead-world-read`: the world lives on the main thread). So with a host
+/// executor installed (every Apple host installs one at boot), the update
+/// handler only sends the snapshot to a task on the main thread, which runs
+/// the callback and is followed by a flush (`ui_thread.rs`). A bare process
+/// with no executor (a test, a CLI tool) gets the callback on the queue.
+///
+/// Either way only changes are delivered: the monitor reports the current
+/// path once when it starts, and [`crate::watch`] does not call back with
+/// the current state.
 pub(crate) fn watch(callback: WatchCallback) -> Subscription {
+    let deliver: Box<dyn Fn(Connectivity)> = if runtime_core::driver::async_executor_installed() {
+        let tx = crate::ui_thread::ui_thread_sink(callback, None);
+        Box::new(move |net| {
+            let _ = tx.try_send(net);
+        })
+    } else {
+        // The monitor's queue is serial, so the cell is never entered twice.
+        let last = std::cell::Cell::new(None::<Connectivity>);
+        Box::new(move |net| {
+            if last.replace(Some(net)).is_some_and(|prev| prev != net) {
+                callback(net);
+            }
+        })
+    };
+    #[cfg(test)]
+    let updates = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    #[cfg(test)]
+    let updates_in = updates.clone();
     unsafe {
         let monitor = nw_path_monitor_create();
         if monitor.is_null() {
-            // Inert subscription — nothing to cancel; still owns the callback.
+            // Inert subscription: nothing to cancel.
             return Subscription {
                 monitor: None,
                 queue: None,
-                _callback_owner: Arc::new(()),
+                #[cfg(test)]
+                updates,
             };
         }
         let queue = make_queue(b"com.idealyst.connectivity.watch\0");
 
-        // The callback is shared into the (repeatedly-invoked) update block.
-        // Box it behind an Arc so the block holds one owner and the
-        // subscription holds another for symmetry of teardown.
-        let cb: Arc<WatchCallback> = Arc::new(callback);
-        let cb_in = cb.clone();
-
         let handler = RcBlock::new(move |path: nw_path_t| {
             // FFI boundary: catch + swallow; the monitor stays live.
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let conn = path_to_connectivity(path);
-                (cb_in)(conn);
+                deliver(path_to_connectivity(path));
             }));
+            #[cfg(test)]
+            updates_in.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         });
 
         nw_path_monitor_set_update_handler(monitor, &*handler as *const _);
@@ -239,29 +263,31 @@ pub(crate) fn watch(callback: WatchCallback) -> Subscription {
             nw_path_monitor_start(monitor);
         }
 
-        // Retain the monitor for the subscription's lifetime; the `RcBlock`
-        // `handler` is held by the monitor itself (set_update_handler copies
-        // it), and also by the framework, so we don't store it here — but the
-        // Arc'd callback must outlive the block, which it does via `cb`.
-        let _kept_block = handler; // dropped here; the framework copy persists.
+        // `set_update_handler` copies the block, so the monitor owns
+        // `deliver` (and through it the callback or the channel sender)
+        // until it is cancelled and released; our handle can go. Releasing
+        // the monitor drops the sender, which ends the main-thread task.
+        drop(handler);
 
         Subscription {
             monitor: NonNull::new(monitor),
             queue: NonNull::new(queue),
-            _callback_owner: cb,
+            #[cfg(test)]
+            updates,
         }
     }
 }
 
-/// Apple subscription: holds the running monitor + its queue and the callback
-/// owner. `Drop` cancels the monitor (the OS stops delivering) and releases
-/// the retained handles. Cancelling before releasing is required so no
-/// in-flight update touches freed state.
+/// Apple subscription: holds the running monitor and its queue. `Drop`
+/// cancels the monitor (the OS stops delivering) and releases the retained
+/// handles. Cancelling before releasing is required so no in-flight update
+/// touches freed state.
 pub(crate) struct Subscription {
     monitor: Option<NonNull<c_void>>,
     queue: Option<NonNull<c_void>>,
-    // Keeps the boxed callback alive for as long as the monitor can fire.
-    _callback_owner: Arc<dyn std::any::Any>,
+    /// Path updates the handler has finished handling.
+    #[cfg(test)]
+    updates: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Drop for Subscription {
@@ -279,5 +305,39 @@ impl Drop for Subscription {
 }
 
 // The monitor + queue handles are only ever touched from `Drop` (and the OS's
-// own serial queue, which we cancel first). The callback owner is `!Send` in
-// general, matching the SDK contract that `watch` is not `Send`.
+// own serial queue, which we cancel first).
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::Ordering;
+    use std::time::{Duration, Instant};
+
+    /// The update handler ran the author's callback on the monitor's
+    /// dispatch queue. The callback reads and writes signals, which panic off
+    /// the main thread (`dead-world-read`, seen at launch in sdk-gallery on
+    /// the iOS GPU shell: the monitor reports the current path as soon as it
+    /// starts). Now nothing runs on the queue: the start report seeds the
+    /// state without a callback, and changes reach the executor's thread.
+    #[test]
+    fn regression_watch_never_calls_back_on_the_monitor_queue() {
+        crate::ui_thread::test_executor::install();
+        let seen: Arc<Mutex<Vec<std::thread::ThreadId>>> = Arc::default();
+        let s = seen.clone();
+        let sub = watch(Box::new(move |_| s.lock().unwrap().push(std::thread::current().id())));
+        assert!(sub.monitor.is_some(), "NWPathMonitor created");
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while sub.updates.load(Ordering::SeqCst) == 0 {
+            assert!(Instant::now() < deadline, "the monitor reports the current path on start");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        crate::ui_thread::test_executor::poll_all();
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [],
+            "the start report is not a change, and no callback runs on the monitor's queue"
+        );
+        drop(sub);
+    }
+}

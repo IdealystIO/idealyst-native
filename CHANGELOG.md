@@ -5939,6 +5939,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **`connectivity::watch` calls back on the main thread on iOS and macOS** (`connectivity`
+  patch; #3221). The `NWPathMonitor` handler ran the callback on the monitor's dispatch queue,
+  so a callback that read or wrote a signal panicked (`dead-world-read`), right at launch: the
+  monitor reports the current path when it starts, and that report was delivered too, against
+  `watch`'s contract. Changes now go to a task on the host's executor, which runs the callback
+  on the main thread and flushes after it (the path Windows already took), and the start report
+  is not delivered.
+
 - **A GTK app reads its own copied text from the clipboard at once** (`clipboard` patch,
   `backend-linux` patch; #3112). When this process's GTK owned the selection (text copied from
   one of the app's fields), a read on GTK's thread (`text_now()`, `text().await` polled there,

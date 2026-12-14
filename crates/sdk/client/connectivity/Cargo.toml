@@ -73,6 +73,11 @@ wasm-bindgen-test = "0.3"
 [target.'cfg(any(target_os = "ios", target_os = "macos", target_os = "tvos"))'.dependencies]
 objc2 = "0.5"
 block2 = "0.5"
+# `watch` delivers on the main thread: the monitor's update handler (a
+# dispatch worker thread) sends over a channel to a task on the host's
+# executor (`driver::spawn_detached`, behind `async-driver`).
+runtime-core = { workspace = true, features = ["async-driver"] }
+async-channel = "2"
 
 # Android: ConnectivityManager via JNI on the host Activity context.
 [target.'cfg(target_os = "android")'.dependencies]

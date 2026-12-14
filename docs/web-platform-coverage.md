@@ -85,7 +85,7 @@ the call this change removes.
 
 | Capability | Needed by | Framework API | Web | Native | Status |
 | --- | --- | --- | --- | --- | --- |
-| Is the device online right now (`navigator.onLine`) | `app-checkin/src/clock.rs` | `connectivity::current().online`. Use `connectivity::watch()` for change events | `navigator.onLine`, plus `online` / `offline` events | NWPathMonitor (Apple), ConnectivityManager (Android), NetworkManager (Linux); Windows reports "assume online" | covered |
+| Is the device online right now (`navigator.onLine`) | `app-checkin/src/clock.rs` | `connectivity::current().online`. Use `connectivity::watch()` for change events | `navigator.onLine`, plus `online` / `offline` events | NWPathMonitor (Apple), ConnectivityManager (Android), NetworkManager (Linux), WinRT `NetworkInformation` (Windows) | covered |
 
 ## Timers and clock
 

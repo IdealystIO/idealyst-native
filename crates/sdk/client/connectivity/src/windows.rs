@@ -23,8 +23,8 @@
 //! when the network state changes; each event re-reads the snapshot. The
 //! callback is then run ON THE UI THREAD: the handler sends the snapshot over
 //! a channel to a task spawned on the host's async executor (the Win32 host
-//! polls it from its message pump), which delivers it if it differs from the
-//! last one delivered — the event also fires for changes this crate does not
+//! polls it from its message pump; see `ui_thread.rs`), which delivers it if
+//! it differs from the last one delivered — the event also fires for changes this crate does not
 //! report (cost, a second adapter). A callback that writes a signal (the
 //! documented use) must run there: signals belong to the UI thread's world.
 //!
@@ -94,7 +94,7 @@ pub(crate) fn watch(callback: WatchCallback) -> Subscription {
 }
 
 fn watch_on_ui_thread(callback: WatchCallback) -> Subscription {
-    let tx = ui_thread_sink(callback, current());
+    let tx = crate::ui_thread::ui_thread_sink(callback, Some(current()));
     let handler = NetworkStatusChangedEventHandler::new(move |_| {
         if let Ok(net) = snapshot() {
             let _ = tx.try_send(net);
@@ -102,22 +102,6 @@ fn watch_on_ui_thread(callback: WatchCallback) -> Subscription {
         Ok(())
     });
     Subscription { token: NetworkInformation::NetworkStatusChanged(&handler).ok() }
-}
-
-/// A sender usable from any thread whose snapshots reach `callback` on the
-/// executor's thread (the UI thread), changes only (starting from `last`).
-/// The delivering task ends when every sender is dropped.
-fn ui_thread_sink(callback: WatchCallback, mut last: Connectivity) -> async_channel::Sender<Connectivity> {
-    let (tx, rx) = async_channel::unbounded::<Connectivity>();
-    runtime_core::driver::spawn_detached(async move {
-        while let Ok(net) = rx.recv().await {
-            if net != last {
-                last = net;
-                callback(net);
-            }
-        }
-    });
-    tx
 }
 
 fn watch_on_pool(callback: WatchCallback) -> Subscription {
@@ -151,65 +135,6 @@ impl Drop for Subscription {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::RefCell;
-    use std::future::Future;
-    use std::pin::Pin;
-    use std::rc::Rc;
-    use std::sync::Arc;
-    use std::task::{Context, Wake, Waker};
-
-    type Task = Pin<Box<dyn Future<Output = ()>>>;
-
-    runtime_tls::thread_local! {
-        static TASKS: RefCell<Vec<Task>> = RefCell::new(Vec::new());
-    }
-
-    /// A hand-polled executor standing in for the host's: tasks wait on the
-    /// test thread until [`poll_all`] runs them.
-    struct TestExecutor;
-    impl runtime_core::driver::AsyncExecutor for TestExecutor {
-        fn spawn(&self, future: Task) {
-            TASKS.with(|t| t.borrow_mut().push(future));
-            poll_all();
-        }
-    }
-
-    struct Noop;
-    impl Wake for Noop {
-        fn wake(self: Arc<Self>) {}
-    }
-
-    fn poll_all() {
-        let waker = Waker::from(Arc::new(Noop));
-        let mut tasks = TASKS.with(|t| std::mem::take(&mut *t.borrow_mut()));
-        tasks.retain_mut(|t| t.as_mut().poll(&mut Context::from_waker(&waker)).is_pending());
-        TASKS.with(|t| t.borrow_mut().extend(tasks));
-    }
-
-    /// `watch` ran the callback on WinRT's thread pool. The documented use
-    /// writes a signal from it, and signals belong to the UI thread's world,
-    /// so a real network change would have written one from the wrong
-    /// thread. A snapshot sent from another thread now reaches the callback
-    /// on the executor's (UI) thread, and only when it changed.
-    #[test]
-    fn regression_watch_delivers_on_the_executor_thread() {
-        runtime_core::driver::install_async_executor(Box::new(TestExecutor));
-        let seen: Rc<RefCell<Vec<(Connectivity, std::thread::ThreadId)>>> = Rc::default();
-        let s = seen.clone();
-        let tx = ui_thread_sink(
-            Box::new(move |net| s.borrow_mut().push((net, std::thread::current().id()))),
-            Connectivity::ASSUME_ONLINE,
-        );
-        let pool = std::thread::spawn(move || {
-            tx.try_send(Connectivity::ASSUME_ONLINE).unwrap(); // unchanged: not delivered
-            tx.try_send(Connectivity::OFFLINE).unwrap();
-        });
-        pool.join().unwrap();
-        assert!(seen.borrow().is_empty(), "nothing runs off the executor's thread");
-        poll_all();
-        assert_eq!(*seen.borrow(), [(Connectivity::OFFLINE, std::thread::current().id())]);
-        assert!(TASKS.with(|t| t.borrow().is_empty()), "the task ends once the sender is gone");
-    }
 
     /// Windows used the inert fallback: `current()` was always the
     /// ASSUME_ONLINE guess and `watch` registered nothing. Now the snapshot

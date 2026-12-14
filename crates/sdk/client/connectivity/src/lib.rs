@@ -43,9 +43,9 @@
 //!   where the browser exposes it (else [`Transport::Other`]).
 //! - **iOS / macOS / tvOS** — `NWPathMonitor` from the Network framework:
 //!   `currentPath.status == .satisfied` is online, and `usesInterfaceType:`
-//!   picks the transport. The path-update block bridges to the [`watch`]
-//!   callback; the monitor lives inside the subscription and is `cancel`led
-//!   on drop. *Compile-checked only — not device-verified.*
+//!   picks the transport. The path-update block sends each change to the
+//!   main thread, where the [`watch`] callback runs; the monitor lives
+//!   inside the subscription and is `cancel`led on drop.
 //! - **Android** — `ConnectivityManager`: `getActiveNetwork` +
 //!   `getNetworkCapabilities` answer [`current`]; the transport comes from
 //!   `hasTransport(TRANSPORT_WIFI/CELLULAR/ETHERNET)` and online-ness from
@@ -125,6 +125,14 @@ mod imp;
 ))]
 #[path = "fallback.rs"]
 mod imp;
+
+// Apple and Windows report changes on a thread of their own; this carries
+// them to the UI thread.
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(target_os = "ios", target_os = "macos", target_os = "tvos", target_os = "windows")
+))]
+mod ui_thread;
 
 #[doc(hidden)]
 #[cfg(feature = "catalog")]
@@ -227,10 +235,13 @@ pub fn current() -> Connectivity {
 ///
 /// ## Threading
 ///
-/// The callback runs wherever the platform delivers the change: the main
-/// thread / run loop on web and Apple, a `ConnectivityManager` callback
-/// thread on Android, a watcher thread on Linux, the UI thread on Windows
-/// (a thread-pool thread when no async executor is installed). Keep it fast and non-blocking; copy out what you need.
+/// The callback runs on the UI thread on web, Apple and Windows, so it may
+/// read and write signals; Apple and Windows carry each change there through
+/// the host's async executor (with none installed, as in a bare test
+/// process, it runs on the platform's own thread: the monitor's dispatch
+/// queue, WinRT's thread pool). It runs on a `ConnectivityManager` callback
+/// thread on Android and a watcher thread on Linux. Keep it fast and
+/// non-blocking; copy out what you need.
 ///
 /// ## Android seam
 ///
@@ -268,8 +279,8 @@ pub fn register_robot_controls() {
 
 /// The boxed callback shape backends receive from [`watch`].
 ///
-/// Not `Send` — change delivery happens on the platform's own thread/run
-/// loop (main thread on web/Apple), and the web backend captures non-`Send`
+/// Not `Send` — change delivery happens on the UI thread on web, Apple and
+/// Windows (see [`watch`]), and the web backend captures non-`Send`
 /// JS values, so a `Send` bound would be both unnecessary and unsatisfiable.
 pub(crate) type WatchCallback = Box<dyn Fn(Connectivity) + 'static>;
 
