@@ -39,6 +39,7 @@ members = [
     "crates/runtime/zone-offset",
     "crates/runtime/test-clock",
     "crates/runtime/test-net",
+    "crates/runtime/origin-headers",
 
     # Shared StyleRules → CSS conversion (used by web + ssr backends).
     "crates/css",
@@ -584,6 +585,7 @@ web-glue = { path = "crates/runtime/web-glue", version = "2.10.0", registry = "i
 zone-offset = { path = "crates/runtime/zone-offset", version = "1.6.1", registry = "idealyst" }
 test-clock = { path = "crates/runtime/test-clock", version = "0.1.0", registry = "idealyst" }
 test-net = { path = "crates/runtime/test-net", version = "0.1.0", registry = "idealyst" }
+origin-headers = { path = "crates/runtime/origin-headers", version = "0.1.0", registry = "idealyst" }
 wire = { path = "crates/dev/wire", version = "6.0.0", registry = "idealyst" }
 dev-client = { path = "crates/dev/client", version = "15.0.0", registry = "idealyst" }
 dev-server = { path = "crates/dev/server", version = "19.0.0", registry = "idealyst" }

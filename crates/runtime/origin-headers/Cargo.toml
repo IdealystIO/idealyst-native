@@ -1,0 +1,18 @@
+# origin-headers — request headers an app attaches to every load the
+# framework makes for one origin (an image's http(s) source, a webview's
+# URL, a `net` request): `Authorization: Bearer …` for an API behind
+# sign-in.
+#
+# Why a crate of its own: the `net` SDK must stay free of the framework
+# (servers use it), and the backends' own image fetchers and the webview
+# SDK read the same store. All reach this dependency-free leaf, the
+# `test-net` shape.
+
+[package]
+name = "origin-headers"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Per-origin request headers the framework's image, webview and net loads send."
+
+[dependencies]
