@@ -63,9 +63,11 @@ pub struct EditRequest {
     /// Applied in order, all or none. Each is `{"op": …}`: insert {parent,
     /// region?, index?, else?, node}, remove {id}, move {id, parent, region?,
     /// index?}, wrap {ids, node}, set {id, prop, value}, unset {id, prop},
-    /// restyle {id, slot, property, value?}, add_state {state},
-    /// remove_state {id}, add_derived {derived}, add_handler {handler},
-    /// remove_handler {id}, rename {id, to}, set_file {field, value}.
+    /// restyle {id, slot, property, value?}, add_state {state: {id, type,
+    /// init}}, remove_state {id}, add_derived {derived: {id, type, slot}},
+    /// remove_derived {id}, add_handler {handler: {id, do | slot}},
+    /// remove_handler {id}, rename {id, to}, set_file {field, value}. An
+    /// op that doesn't parse is answered with a whole example of it.
     #[schemars(with = "Vec<serde_json::Value>")]
     pub ops: Vec<Json>,
 }
@@ -419,9 +421,9 @@ impl DesignService {
         let (file, model) = tri!(self.load(&req.path));
         let mut ops = Vec::new();
         for (i, raw) in req.ops.into_iter().enumerate() {
-            match serde_json::from_value::<Op>(raw) {
+            match serde_json::from_value::<Op>(raw.clone()) {
                 Ok(op) => ops.push(op),
-                Err(e) => return fail(format!("op {i}: {e}")),
+                Err(e) => return fail(format!("op {i}: {}", design_model::op_parse_error(&raw, &e))),
             }
         }
         let next = match apply(&model, &ops) {

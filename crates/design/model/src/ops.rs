@@ -52,12 +52,58 @@ pub enum Op {
     AddState { state: StateDecl },
     RemoveState { id: String },
     AddDerived { derived: Derived },
+    RemoveDerived { id: String },
     AddHandler { handler: HandlerDecl },
     RemoveHandler { id: String },
     /// Rename a node id.
     Rename { id: String, to: String },
     /// Set a file-level field: `name`, `doc`, `strict_theme`, `palette`.
     SetFile { field: String, value: serde_json::Value },
+}
+
+/// `prefix` + the ids + `)`, or nothing when there are none: the ids an
+/// agent could have meant, so a miss says what is there.
+fn known<'a>(prefix: &str, ids: impl Iterator<Item = &'a str>) -> String {
+    let ids: Vec<String> = ids.map(|i| format!("`{i}`")).collect();
+    if ids.is_empty() {
+        String::new()
+    } else {
+        format!("{prefix}{})", ids.join(", "))
+    }
+}
+
+/// A whole, valid example of the op named `op` (its `"op"` tag), for the
+/// error an agent gets when one it sent doesn't parse. Serde names only
+/// the first missing field, so without the example an agent learns an
+/// op's shape one failed call per field.
+pub fn op_example(op: &str) -> Option<&'static str> {
+    Some(match op {
+        "insert" => r#"{"op": "insert", "parent": "body", "node": {"id": "s1", "c": "idea_ui_layout::Section", "props": {"title": {"text": "Profile"}}}} (optional: "region", "index", "else": true)"#,
+        "remove" => r#"{"op": "remove", "id": "s1"}"#,
+        "move" => r#"{"op": "move", "id": "s1", "parent": "body", "index": 0} (optional: "region", "else": true)"#,
+        "wrap" => r#"{"op": "wrap", "ids": ["a", "b"], "node": {"id": "row", "c": "idea_ui::Stack"}}"#,
+        "set" => r#"{"op": "set", "id": "s1", "prop": "title", "value": {"text": "Profile"}}"#,
+        "unset" => r#"{"op": "unset", "id": "s1", "prop": "title"}"#,
+        "restyle" => r#"{"op": "restyle", "id": "s1", "slot": "root", "property": "gap", "value": {"token": "spacing.md"}}"#,
+        "add_state" => r#"{"op": "add_state", "state": {"id": "team", "type": "String", "init": {"text": "Design"}}}"#,
+        "remove_state" => r#"{"op": "remove_state", "id": "team"}"#,
+        "add_derived" => r#"{"op": "add_derived", "derived": {"id": "visible", "type": "Vec<String>", "slot": "visible_members"}}"#,
+        "remove_derived" => r#"{"op": "remove_derived", "id": "visible"}"#,
+        "add_handler" => r#"{"op": "add_handler", "handler": {"id": "clear", "do": [{"set": "search", "to": {"text": ""}}]}} (or "slot": fn in place of "do")"#,
+        "remove_handler" => r#"{"op": "remove_handler", "id": "clear"}"#,
+        "rename" => r#"{"op": "rename", "id": "s1", "to": "profile"}"#,
+        "set_file" => r#"{"op": "set_file", "field": "doc", "value": "The team directory."} (fields: name, doc, strict_theme, palette)"#,
+        _ => return None,
+    })
+}
+
+/// The error for an op that didn't parse: serde's reason, then a whole
+/// example of the op it names.
+pub fn op_parse_error(raw: &serde_json::Value, e: &serde_json::Error) -> String {
+    match raw.get("op").and_then(|o| o.as_str()).and_then(|name| op_example(name).map(|ex| (name, ex))) {
+        Some((name, ex)) => format!("{e}. A `{name}` op looks like: {ex}"),
+        None => e.to_string(),
+    }
 }
 
 /// Apply `ops` in order, all or none. The error is `(index of the failing
@@ -175,7 +221,21 @@ fn apply_one(model: &mut Model, op: &Op) -> Result<(), String> {
             let before = model.state.len();
             model.state.retain(|s| &s.id != id);
             if model.state.len() == before {
-                return Err(format!("no state `{id}`"));
+                if model.derived.iter().any(|d| &d.id == id) {
+                    return Err(format!("`{id}` is a derived value, not a state: remove it with `remove_derived`"));
+                }
+                return Err(format!("no state `{id}`{}", known(" (states: ", model.state.iter().map(|s| s.id.as_str()))));
+            }
+            Ok(())
+        }
+        Op::RemoveDerived { id } => {
+            let before = model.derived.len();
+            model.derived.retain(|d| &d.id != id);
+            if model.derived.len() == before {
+                if model.state.iter().any(|s| &s.id == id) {
+                    return Err(format!("`{id}` is a state, not a derived value: remove it with `remove_state`"));
+                }
+                return Err(format!("no derived value `{id}`{}", known(" (derived: ", model.derived.iter().map(|d| d.id.as_str()))));
             }
             Ok(())
         }
@@ -225,6 +285,45 @@ mod tests {
     use super::*;
     use crate::scaffold::{scaffold, Layout};
     use crate::model::ModelKind;
+
+    /// Every example parses as the op it names, so the error never
+    /// teaches a wrong shape; the `(optional: …)` tail is prose.
+    #[test]
+    fn every_op_example_parses_as_its_op() {
+        let names = [
+            "insert", "remove", "move", "wrap", "set", "unset", "restyle", "add_state", "remove_state", "add_derived",
+            "remove_derived", "add_handler", "remove_handler", "rename", "set_file",
+        ];
+        for name in names {
+            let ex = op_example(name).unwrap_or_else(|| panic!("no example for `{name}`"));
+            let json = ex.split(" (").next().unwrap();
+            let op: Op = serde_json::from_str(json).unwrap_or_else(|e| panic!("`{name}`: {e}\n{json}"));
+            let back = serde_json::to_value(&op).unwrap();
+            assert_eq!(back["op"], name);
+        }
+    }
+
+    /// In the #2785 challenge runs an agent learned `add_state`'s shape one
+    /// field per failed call: serde names only the first missing field.
+    #[test]
+    fn regression_a_missing_field_error_shows_the_whole_op() {
+        let raw = serde_json::json!({"op": "add_state", "state": {"id": "team"}});
+        let e = serde_json::from_value::<Op>(raw.clone()).unwrap_err();
+        let msg = op_parse_error(&raw, &e);
+        assert!(msg.contains("missing field `type`"), "{msg}");
+        assert!(msg.contains(r#""init": {"text": "Design"}"#), "{msg}");
+    }
+
+    #[test]
+    fn removing_a_derived_value_as_a_state_says_which_it_is() {
+        let model = scaffold(ModelKind::Screen, "S", Layout::Content).unwrap();
+        let derived = Derived { id: "visible".into(), ty: "bool".into(), slot: "is_visible".into() };
+        let m = apply(&model, &[Op::AddDerived { derived }]).unwrap();
+        let (_, e) = apply(&m, &[Op::RemoveState { id: "visible".into() }]).unwrap_err();
+        assert!(e.contains("remove_derived"), "{e}");
+        let m = apply(&m, &[Op::RemoveDerived { id: "visible".into() }]).unwrap();
+        assert!(m.derived.is_empty());
+    }
 
     #[test]
     fn ops_apply_all_or_none() {

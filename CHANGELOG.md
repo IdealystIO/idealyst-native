@@ -6025,6 +6025,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **design-mcp errors say what was expected** (`design-model`, `design-mcp`; #3282). A
+  `design_edit` op that doesn't parse is answered with a whole example of that op (serde named
+  one missing field per call, so an agent learned `add_state`'s shape in four calls); the
+  `remove_derived` op exists, and `remove_state` on a derived value says to use it. A preview
+  host that doesn't build quotes the errors and their locations, not every warning's location
+  in framework files.
+
 - **A remote component can set `Button(activation)`, `Field(leading_when / trailing_when)` and
   `on_paste`** (`runtime-vocabulary` minor, `host-mock` patch; #3269). idea-ui's
   `PressActivation`, a `Fn() -> bool` predicate and a `Fn(&PasteEvent)` handler had no crossing,

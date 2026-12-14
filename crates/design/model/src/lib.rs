@@ -28,7 +28,7 @@ pub mod vocab;
 
 pub use check::{check, has_errors, outside_kit, Diagnostic, Severity};
 pub use model::{snake_case, Action, Derived, HandlerDecl, Model, ModelKind, Node, NodeKind, StateDecl, FORMAT};
-pub use ops::{apply, Op};
+pub use ops::{apply, op_example, op_parse_error, Op};
 pub use scaffold::{scaffold, Layout};
 pub use value::Value;
 pub use vocab::{Binding, ComponentSpec, Control, ControlValue, FieldSpec, Tier, Vocabulary};

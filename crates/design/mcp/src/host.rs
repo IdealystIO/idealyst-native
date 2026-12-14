@@ -122,8 +122,7 @@ impl Host {
             .context("run cargo build for the preview host")?;
         if !out.status.success() {
             let stderr = String::from_utf8_lossy(&out.stderr);
-            let errors: Vec<&str> = stderr.lines().filter(|l| l.starts_with("error") || l.trim_start().starts_with("-->")).take(30).collect();
-            bail!("the preview host didn't build (the project's Rust doesn't compile?):\n{}", errors.join("\n"));
+            bail!("the preview host didn't build (the project's Rust doesn't compile?):\n{}", build_errors(&stderr));
         }
         Ok(format!("Preview host built in {:.0}s.", started.elapsed().as_secs_f32()))
     }
@@ -152,4 +151,65 @@ fn newest_source(dir: &Path) -> Option<SystemTime> {
         }
     }
     newest
+}
+
+/// The errors of a failed cargo build, each with the location under it:
+/// an `error` line and the `-->` lines that follow it, up to the next
+/// diagnostic. A warning's `-->` stays out: the framework's own warnings
+/// point into framework files, and quoting them sent an agent looking for
+/// its mistake there. With no error line (the build was killed), the
+/// stderr's tail.
+fn build_errors(stderr: &str) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    let mut in_error = false;
+    for line in stderr.lines() {
+        if line.starts_with("error") {
+            in_error = true;
+            out.push(line);
+        } else if line.starts_with("warning") {
+            in_error = false;
+        } else if in_error && line.trim_start().starts_with("-->") {
+            out.push(line);
+        }
+        if out.len() >= 30 {
+            break;
+        }
+    }
+    if out.is_empty() {
+        let lines: Vec<&str> = stderr.lines().collect();
+        return lines[lines.len().saturating_sub(10)..].join("\n");
+    }
+    out.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_errors;
+
+    /// In the #2785 challenge runs a failed preview build answered with the
+    /// framework's warning locations (`runtime/world/src/native.rs:252`)
+    /// and no error, so the agent looked in the framework for its mistake.
+    #[test]
+    fn regression_a_build_failure_quotes_errors_not_warnings() {
+        let stderr = "\
+warning: unused variable: `x`
+   --> /fw/crates/runtime/world/src/native.rs:252:15
+    |
+error[E0425]: cannot find value `members` in this scope
+  --> src/members.rs:40:9
+   |
+warning: unused import
+   --> /fw/crates/css/src/lib.rs:1783:9
+error: could not compile `app` (lib) due to 1 previous error
+";
+        let got = build_errors(stderr);
+        assert!(got.contains("cannot find value `members`") && got.contains("src/members.rs:40:9"), "{got}");
+        assert!(!got.contains("native.rs") && !got.contains("css/src"), "{got}");
+    }
+
+    #[test]
+    fn a_build_killed_without_an_error_quotes_the_tail() {
+        let got = build_errors("   Compiling app v0.1.0\nKilled: 9\n");
+        assert!(got.contains("Killed: 9"), "{got}");
+    }
 }
