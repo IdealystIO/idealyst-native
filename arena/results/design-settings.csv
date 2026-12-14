@@ -1,3 +1,9 @@
 recorded_at_epoch,scenario_id,run_id,framework_commit,model,rubric_points,max_points,final_score,agent_total_tokens,mcp_payload_tokens,total_calls,duplicate_calls,mcp_calls,mcp_errors,mcp_tools_used,doc_bypass_reads,items_passed,items_failed,items_skipped,items_neutralized,lint_clean,lint_diagnostics,judge_visual_polish,judge_layout_sanity,judge_accessibility,judge_error_handling,judge_code_organization
 1797260587,design-settings,run-0,3e8e71b0c,claude-opus-5-5,39,39,39.456,177907,19118,51,2,24,0,12,10,19,0,0,0,true,0,,,,,
 1797261342,design-settings,run-1,3e8e71b0c,claude-opus-5-5,39,39,39.436,254980,11539,86,9,60,2,23,11,19,0,0,0,true,0,,,,,
+1797264716,design-settings,run-2,e48a2baf0,claude-opus-5-5,39,39,39.463,146947,20022,42,2,23,0,12,7,19,0,0,0,true,0,,,,,
+1797265291,design-settings,run-5,e48a2baf0,claude-opus-5-5,35,39,35.457,171224,1060,57,1,43,0,19,1,17,2,0,0,false,7,,,,,
+1797265701,design-settings,run-3,e48a2baf0,claude-opus-5-5,39,39,39.461,154166,12050,44,2,24,0,13,8,19,0,0,0,true,0,,,,,
+1797266481,design-settings,run-6,e48a2baf0,claude-opus-5-5,39,39,39.463,146044,825,51,1,40,2,15,0,19,0,0,0,true,0,,,,,
+1797266942,design-settings,run-4,e48a2baf0,claude-opus-5-5,39,39,39.410,360795,33125,51,2,35,0,16,3,19,0,0,0,true,0,,,,,
+1797267611,design-settings,run-7,e48a2baf0,claude-opus-5-5,39,39,39.459,165235,704,56,2,39,0,16,1,19,0,0,0,true,0,,,,,

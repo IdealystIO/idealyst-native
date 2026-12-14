@@ -911,6 +911,38 @@ and a `Dialog`, plus one project component.
    arms' confirmation dialogs render without `role=dialog`, a kit or web
    backend finding (LumiTask #3114).
 
+   **Challenge suite (approved 2026-12-14).** Six scenarios
+   (`arena/scenarios/DESIGN-SUITE.md`), three runs per arm, Opus, every
+   run on framework `e48a2baf0` (a pinned snapshot). Each cell is the
+   mean, with each run's value in brackets. "idealyst MCP payload" counts
+   the idealyst server's answers only, not design-mcp's.
+
+   `design-settings` (max 39 points; runs run-2, run-3, run-4 plain, run-5, run-6, run-7 design)
+
+   | | idealyst MCP only | + design-mcp |
+   |---|---|---|
+   | Rubric points, mean (each run) | 39 (39/39/39) | 38 (35/39/39) |
+   | `idealyst lint` findings | 0 (0/0/0) | 2 (7/0/0) |
+   | Off-theme items failed (hex, px) | 0 (0/0/0) | 1 (2/0/0) |
+   | Compile commands the agent ran | 2 (3/2/2) | 2 (1/3/2) |
+   | `design_generate` calls | 0 (0/0/0) | 2 (2/1/2) |
+   | Active time, min | 4.8 (8.3/3.2/3.0) | 4.9 (3.9/4.7/6.1) |
+   | Turns | 47 (43/45/52) | 56 (58/52/57) |
+   | Agent tokens, k | 221 (147/154/361) | 161 (171/146/165) |
+   | idealyst MCP payload, k | 21.7 (20.0/12.1/33.1) | 0.9 (1.1/0.8/0.7) |
+   | Cost, $ | 1.29 (1.22/1.22/1.42) | 0.99 (1.02/0.94/1.01) |
+   | MCP calls | 27 (23/24/35) | 41 (43/40/39) |
+   | MCP errors | 0 (0/0/0) | 1 (0/2/0) |
+   | Framework-source reads | 6 (7/8/3) | 1 (1/0/1) |
+
+   design-settings: the arms tie on the rubric except one design run
+   (35/39), which left the `idealyst new` template's demo components
+   (`planet`, `sun_glare`, …) in `src/`; their hex colours and px sizes
+   failed both off-theme items and gave its 7 lint findings. The plain
+   agent deleted them every time. With design-mcp the agent read the
+   framework source less (1 read against 6) and cost less ($0.99
+   against $1.29), with more turns.
+
 **Phase 2: apps and data.** App files with `AppFrame`, swap and stack
 navigators and routes; `SplitView` and `Flow` screens; the primitives
 tier with sheet references; `resource` bindings through `ListStates`;
