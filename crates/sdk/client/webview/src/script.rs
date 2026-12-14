@@ -44,6 +44,20 @@ pub(crate) fn dispatch_message_script(msg: &str) -> String {
     )
 }
 
+/// `markup` with `shim` as its first script, so it runs before the page's
+/// own (a leaf with no document-start script hook). After a leading
+/// doctype, which must stay first or the page renders in quirks mode.
+#[cfg_attr(not(any(target_os = "android", test)), allow(dead_code))]
+pub(crate) fn with_shim(markup: &str, shim: &str) -> String {
+    let script = format!("<script>{shim}</script>");
+    let body = markup.trim_start();
+    let doctype = body.get(..9).is_some_and(|head| head.eq_ignore_ascii_case("<!doctype"));
+    match body.find('>').filter(|_| doctype) {
+        Some(end) => format!("{}{script}{}", &body[..=end], &body[end + 1..]),
+        None => format!("{script}{body}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -62,6 +76,17 @@ mod tests {
         assert_eq!(js_string_literal("one\ntwo\r\tthree"), r#""one\ntwo\r\tthree""#);
         assert_eq!(js_string_literal("\u{2028}\u{2029}\u{0001}"), "\"\\u2028\\u2029\\u0001\"");
         assert_eq!(js_string_literal("café 🚀"), "\"café 🚀\"");
+    }
+
+    /// The Android leaf's shim runs before the page's own scripts, and a
+    /// doctype stays first.
+    #[test]
+    fn the_shim_is_the_first_script_and_a_doctype_stays_first() {
+        assert_eq!(with_shim("<h1>hi</h1>", "S"), "<script>S</script><h1>hi</h1>");
+        assert_eq!(
+            with_shim("  <!DOCTYPE html><html><script>post()</script>", "S"),
+            "<!DOCTYPE html><script>S</script><html><script>post()</script>"
+        );
     }
 
     /// A message that tries to close the string and run its own code stays

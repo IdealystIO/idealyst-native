@@ -138,6 +138,7 @@ impl GpuApp {
         if shell.ime.wanted() {
             let _: bool = unsafe { msg_send![&shell.view, resignFirstResponder] };
         }
+        render_api::native_view::set_native_parent(None);
         unsafe { shell.view.removeFromSuperview() };
         // The menu interaction belongs to the view going away.
         MENU.with(|m| *m.borrow_mut() = MenuState::default());
@@ -200,6 +201,12 @@ where
         let _: () = msg_send![&layer, setOpaque: true];
     }
     root.addSubview(&view);
+    // Platform views an SDK places over the surface (a web view,
+    // `render_api::native_view`) go in the surface view, above its layer,
+    // and hit-test before it. Logical px are UIKit points: no scale.
+    render_api::native_view::set_native_parent(Some(render_api::native_view::NativeParent::UiKit {
+        ui_view: NonNull::from(&*view).cast(),
+    }));
     observe_lifecycle(&view);
     let awaiting = match request_device(&view) {
         Ok(a) => Some(a),

@@ -108,6 +108,9 @@ struct Shell {
     /// draws through are still alive.
     app: Option<NewCoreApp>,
     view: GlobalRef,
+    /// The `FrameLayout` over the view that SDKs' platform views (a web
+    /// view, `render_api::native_view`) are placed in.
+    native_layer: GlobalRef,
     host: Host,
     instance: wgpu::Instance,
     /// The device request while the device is on its way
@@ -155,6 +158,8 @@ impl GpuApp {
         if let Some(app) = shell.app.take() {
             app.stop();
         }
+        render_api::native_view::set_native_parent(None);
+        remove_from_parent(env, &shell.native_layer);
         shell.target = None;
         let parent = env
             .call_method(shell.view.as_obj(), "getParent", "()Landroid/view/ViewParent;", &[])
@@ -226,6 +231,7 @@ where
     )
     .expect("host-android-gpu: add the GPU view to the root");
     let view = env.new_global_ref(&view).expect("host-android-gpu: global ref to the view");
+    let native_layer = add_native_layer(env, context, root);
     *VIEW.lock().unwrap_or_else(|e| e.into_inner()) = Some(view.clone());
 
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
@@ -259,6 +265,7 @@ where
         *s.borrow_mut() = Some(Shell {
             app: None,
             view,
+            native_layer,
             host,
             instance,
             awaiting,
@@ -279,6 +286,41 @@ where
     GpuApp { _not_send: std::marker::PhantomData }
 }
 
+/// Add the layer SDKs place platform views in (`render_api::native_view`):
+/// a `FrameLayout` filling `root`, above the GPU view, so a child placed by
+/// its margins draws over the surface (a `SurfaceView` draws behind its
+/// window). Touches that land on no child fall through to the GPU view: a
+/// `FrameLayout` takes none itself. Set as the native parent.
+fn add_native_layer(env: &mut JNIEnv, context: &JObject, root: &JObject) -> GlobalRef {
+    let layer = env
+        .new_object("android/widget/FrameLayout", "(Landroid/content/Context;)V", &[JValue::Object(context)])
+        .expect("host-android-gpu: construct the native-view layer");
+    env.call_method(
+        root,
+        "addView",
+        "(Landroid/view/View;II)V",
+        &[JValue::Object(&layer), JValue::Int(-1), JValue::Int(-1)],
+    )
+    .expect("host-android-gpu: add the native-view layer to the root");
+    let layer = env.new_global_ref(&layer).expect("host-android-gpu: global ref to the native-view layer");
+    let raw = NonNull::new(layer.as_obj().as_raw().cast::<std::ffi::c_void>()).expect("a live global ref");
+    render_api::native_view::set_native_parent(Some(render_api::native_view::NativeParent::Android {
+        view_group: raw,
+    }));
+    layer
+}
+
+/// Take `view` out of its parent, if it has one.
+fn remove_from_parent(env: &mut JNIEnv, view: &GlobalRef) {
+    let parent = env.call_method(view.as_obj(), "getParent", "()Landroid/view/ViewParent;", &[]).and_then(|p| p.l());
+    if let Ok(parent) = parent {
+        if !parent.is_null() {
+            let _ = env.call_method(&parent, "removeView", "(Landroid/view/View;)V", &[JValue::Object(view.as_obj())]);
+        }
+    }
+    clear_exception(env);
+}
+
 // ---------------------------------------------------------------------------
 // Natives of io.idealyst.gpu.RustGpuView
 // ---------------------------------------------------------------------------
@@ -293,6 +335,8 @@ pub extern "system" fn Java_io_idealyst_gpu_RustGpuView_nativeSurfaceChanged<'l>
     density: jfloat,
 ) {
     let scale = if density.is_finite() && density > 0.0 { density as f64 } else { 1.0 };
+    // Platform views are placed in the layer's pixels.
+    render_api::native_view::set_native_scale((scale as f32, scale as f32));
     let bounds = (width as f64 / scale, height as f64 / scale);
     let Some(next) = viewport_policy::viewport(bounds, scale) else { return };
     // SAFETY: `surface` is the live `android.view.Surface` the callback

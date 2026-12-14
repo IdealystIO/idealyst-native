@@ -15,17 +15,6 @@ license.workspace = true
 # justifiable as a proof-of-concept; this is the simpler model future
 # SDKs should follow unless they genuinely have independent owners
 # per backend.
-#
-# # Android Kotlin contributions
-#
-# When an Android renderer lands and grows a `WebViewClient` shim (for
-# `onPageFinished`/`onReceivedError`) or a `@JavascriptInterface`
-# bridge (for `postMessage`), declare the source files under
-# `[package.metadata.idealyst.android]` and they'll get picked up
-# automatically by `idealyst run android`. The `run-android` CLI's
-# Kotlin/Java discovery walks `cargo metadata` against the wrapper
-# manifest and stages every declared file alongside the framework's
-# own runtime sources.
 
 [dependencies]
 # `thread_local!` that costs Android one pthread key per process
@@ -43,6 +32,11 @@ runtime-world = { workspace = true }
 # Headers the app set per origin (`origin_headers::set`): a URL load sends
 # them where the platform's webview can (iOS/macOS, Windows, Linux).
 origin-headers = { workspace = true }
+# The native-view seam (`render_api::native_view`): a GPU backend builds the
+# OS web view through this crate's factory and places it over its surface.
+# The light contract crate (no wgpu). Unconditional: the placement math is
+# built for the host's tests.
+render-api = { workspace = true }
 
 [dev-dependencies]
 # tests/webview.rs mounts `WebView(...)` through the scene registry
@@ -75,6 +69,13 @@ wasm-bindgen-test = "0.3"
 backend-android-mobile = { workspace = true }
 backend-android-core = { workspace = true }
 jni = "0.21"
+
+# The JVM half of the Android leaf (`src/android.rs`): the web view with its
+# client and message bridge, and the clip it sits in over the GPU shell's
+# surface. `idealyst build android` compiles these into the APK of any app
+# that depends on this crate.
+[package.metadata.idealyst.android]
+runtime_kotlin = ["runtime/kotlin/io/idealyst/webview/RustWebView.kt"]
 
 # Linux (GTK4): a real embedded browser via WebKitGTK 6 (`webkit6::WebView`),
 # behind the OFF-by-default `linux-webkit` feature — see `[features]` below for
@@ -130,18 +131,19 @@ linux-webkit = [
     "dep:javascriptcore6",
 ]
 
-# macOS: the shared `WKWebView` (`apple.rs`) placed over the GPU desktop
-# host's surface through render-api's native-view seam (`macos.rs`).
-# render-api is the light contract crate (no wgpu). objc2 0.5 matches the
-# GPU host's AppKit code.
+# macOS: the shared `WKWebView` (`apple.rs`), a view on the AppKit backend
+# and placed over the GPU desktop host's surface through render-api's
+# native-view seam (`macos.rs`). objc2 0.5 matches backend-macos and the GPU
+# host's AppKit code.
 [target.'cfg(target_os = "macos")'.dependencies]
-render-api = { workspace = true }
+backend-macos = { workspace = true }
 objc2 = "0.5"
 objc2-foundation = { version = "0.2", features = [
     "NSString",
     "NSGeometry",
     "NSThread",
 ] }
+objc2-app-kit = { version = "0.2", features = ["NSResponder", "NSView"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 backend-ios-mobile = { workspace = true }
@@ -169,3 +171,10 @@ objc2-ui-kit = { version = "0.2", features = [
 # `regression_sdk_framework_links_are_declared_for_ios` checks the two match.
 [package.metadata.idealyst.ios]
 frameworks = ["WebKit"]
+
+# A `WebView` on the AppKit backend: a real `WKWebView` in a windowless host
+# view. AppKit and WebKit's callbacks want the main thread and its run loop,
+# so `main` is the test binary's own.
+[[test]]
+name = "macos_webview"
+harness = false

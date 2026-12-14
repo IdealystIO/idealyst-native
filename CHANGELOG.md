@@ -1972,6 +1972,20 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`WebView` on the macOS AppKit backend, on Android, and over the iOS and Android GPU shells**
+  (`webview` minor, `render-api` major, `host-ios-gpu` minor, `host-android-gpu` minor; #3127).
+  These showed the "not supported" placeholder. The AppKit backend lays out the same `WKWebView`
+  iOS uses. Android gets `android.webkit.WebView` with a Kotlin client and message bridge
+  (`runtime/kotlin`, staged by `idealyst build android`), laid out by the native backend. The
+  GPU shells place the OS web view over their surface through `render_api::native_view`, as the
+  macOS GPU host does: cut to its scrollers, with what the engine painted over the page cut out
+  of it and taking its own touches. Every one has the same callbacks and ops (`on_load`,
+  `on_error`, `on_message`, `post_message`, `reload`) and sends the app's per-origin headers with
+  a URL load. `render_api::native_view::NativeParent` gains `UiKit` and `Android` and is
+  `#[non_exhaustive]`: a factory matches the parents of the platforms it supports. On Android a
+  URL page's `window.postMessage` is heard from the moment the page starts, so one posted by an
+  inline script before that is missed (shown markup is heard from the start).
+
 - **A table's current cell can skip columns and refuse to edit single cells** (`idea-ui` minor;
   #3117, #3118). `TableCells::skip_column(column)` keeps a column out of the current cell: the
   arrows, Home / End and Tab pass over it, its cells draw no ring, and a press on one is the

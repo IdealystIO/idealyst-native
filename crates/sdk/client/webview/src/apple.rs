@@ -288,6 +288,36 @@ fn url_request(url: &str) -> *mut AnyObject {
     }
 }
 
+/// `CGColorRef`, encoded as `^{CGColor=}`: `setBackgroundColor:` declares
+/// that, and objc2's debug encoding check aborts on a plain `^v`.
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub(crate) struct CGColorRef(*const std::ffi::c_void);
+
+unsafe impl objc2::encode::Encode for CGColorRef {
+    const ENCODING: objc2::encode::Encoding =
+        objc2::encode::Encoding::Pointer(&objc2::encode::Encoding::Struct("CGColor", &[]));
+}
+
+/// A layer mask over `bounds` that shows its receiver at `pieces` only. A
+/// mask shows its receiver where the mask's own content and sublayers are
+/// opaque, so it is a clear layer holding one `opaque` sublayer per piece.
+/// The GPU hosts mask a web view's clip view with it, cutting out what the
+/// engine painted over the page.
+pub(crate) fn mask_layer(bounds: CGRect, pieces: &[CGRect], opaque: CGColorRef) -> Retained<AnyObject> {
+    unsafe {
+        let mask: Retained<AnyObject> = msg_send_id![class!(CALayer), layer];
+        let _: () = msg_send![&mask, setFrame: bounds];
+        for piece in pieces {
+            let sub: Retained<AnyObject> = msg_send_id![class!(CALayer), layer];
+            let _: () = msg_send![&sub, setFrame: *piece];
+            let _: () = msg_send![&sub, setBackgroundColor: opaque];
+            let _: () = msg_send![&mask, addSublayer: &*sub];
+        }
+        mask
+    }
+}
+
 /// `object` is a `WKWebView` (the platform's node holds one when it is a
 /// mounted `WebView`).
 pub(crate) fn is_web_view(object: &AnyObject) -> bool {

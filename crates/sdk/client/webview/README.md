@@ -60,18 +60,23 @@ The *mechanism* differs per platform:
 | iOS | `WKWebView` (`apple.rs`, hosted by `ios.rs` as a view the backend lays out); `on_load` / `on_error` from its navigation delegate (a superseded navigation is not an error), `window.postMessage` routed to a `WKScriptMessageHandler` by a document-start shim, `post_message` replayed as a `message` event; `execute_js` → error (async-only API) |
 | Linux (`linux-webkit` feature) | WebKitGTK 6 (`webkit6::WebView`) |
 | Windows | Microsoft Edge WebView2 in a child window the backend frames; `window.postMessage` routed to `chrome.webview` by an injected shim, `post_message` replayed as a `message` event; `execute_js` → error (async-only API). Needs the WebView2 runtime (in Windows 10/11) and `WebView2Loader.dll` beside the `.exe` — `idealyst build/run --windows` copies it (declared under `[package.metadata.idealyst.windows] runtime-files`); without it the app still starts and the webview reports `on_error` |
+| macOS, AppKit backend | the same `WKWebView` (`apple.rs`), a view the backend lays out (`macos.rs`). Same callbacks and ops as iOS |
 | macOS, GPU desktop host (`--gpu`) | the same `WKWebView` (`apple.rs`), placed over the GPU surface by `macos.rs` through `render_api::native_view`: the engine sets its frame after every frame, cuts it to its scrolling ancestors, and tells it what it painted over it (a higher-`z_index` sibling panel, a menu, a dialog, a drawer, a sliding screen); the clip view's layer is masked so those show through the page, as on web. Same callbacks and ops as iOS |
-| Other (Android, the macOS AppKit backend, the GPU host on other platforms, terminal, …) | the framework's `External` "not supported" placeholder |
+| iOS, GPU shell (`--gpu`) | the same `WKWebView`, placed over the surface view through `render_api::native_view` (`ios.rs`), as on the macOS GPU host: cut to its scrollers, and what the engine painted over the page is masked out of it and takes its own touches |
+| Android | `android.webkit.WebView` (`android.rs`, with the Kotlin `RustWebView` in `runtime/kotlin`): a view the native backend lays out. `on_load` / `on_error` from its `WebViewClient` (main-frame errors only), `window.postMessage` routed to a `@JavascriptInterface` bridge, `post_message` replayed as a `message` event; `execute_js` → error (async-only API) |
+| Android, GPU shell (`--gpu`) | the same web view in a clip (`RustNativeClip`) the engine places over the `SurfaceView` through `render_api::native_view`, cut to its scrollers; what the engine painted over the page is cut out of it and takes its own touches |
+| Other (the GPU host on other platforms, terminal, …) | the framework's `External` "not supported" placeholder |
 
 ### Backend caveats
 
-- **Android** has no leaf yet: a `WebView` renders the placeholder. One
-  needs a `WebViewClient` subclass and a `@JavascriptInterface` bridge,
-  which would ship as Kotlin shims from this crate via
-  `[package.metadata.idealyst.android].runtime_kotlin`.
+- **Android's message shim** runs as a URL's page starts (Android has no
+  document-start script without AndroidX WebKit), so a page that calls
+  `window.postMessage` from an inline script before that is not heard.
+  Shown markup carries the shim as its first script, so it is heard from
+  the start.
 - **Request headers**: a URL load carries the app's headers for its origin
-  (`origin_headers::set`, e.g. an API's `Authorization`) on iOS, macOS and
-  Windows, for the top-level load only (neither engine lets an app add
+  (`origin_headers::set`, e.g. an API's `Authorization`) on iOS, macOS,
+  Android and Windows, for the top-level load only (neither engine lets an app add
   headers to the page's own subresource loads). Not on Linux (WebKitGTK)
   yet, and not on web, where an `<iframe>` can't carry headers.
 - **`execute_js`** returns `Err` on backends that can't do synchronous
@@ -138,5 +143,13 @@ verification note above). Tick each item as you exercise it.
   headlessly (`render-wgpu` `tests/native_view.rs`), and the frame and mask math by
   `macos.rs`'s unit tests (the mask on real windowless views). Not yet checked by hand:
   following a scroll, a panel or menu showing through the page, both message directions.
-- [ ] **Android, macOS AppKit backend / other** — no handler registered; verify the framework's `External`
+- [x] **macOS, AppKit backend** — `tests/macos_webview.rs` (a windowless host view): the node is a
+  `WKWebView` sized by the author's style; `on_load`, the page's `postMessage`, `post_message` to the
+  page and `reload` of markup.
+- [ ] **iOS, GPU shell** — compiles (`--target aarch64-apple-ios`); the placement, mask and hole math is
+  covered on the host (`placement.rs`). Not yet run on a simulator or device.
+- [ ] **Android, native backend and GPU shell** — compiles (`--target aarch64-linux-android`); the
+  placement math and the shim's place in markup are covered on the host (`placement.rs`, `script.rs`).
+  Not yet run on an emulator or device.
+- [ ] **Other** — no handler registered; verify the framework's `External`
   "not supported" placeholder renders cleanly (no layout artifact or crash).

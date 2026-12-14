@@ -1,5 +1,8 @@
-//! macOS hosting of the WebView SDK's `WKWebView` ([`crate::apple`]) over
-//! the GPU desktop host.
+//! macOS hosting of the WebView SDK's `WKWebView` ([`crate::apple`]): on
+//! the AppKit backend, and over the GPU desktop host.
+//!
+//! On the AppKit backend the view is a plain `NSView` the backend lays out
+//! ([`build_appkit`]), as on iOS.
 //!
 //! The GPU backend draws every pixel itself and cannot draw a web page, so
 //! the view goes through `render_api::native_view`: [`install`] registers a
@@ -32,32 +35,18 @@ use std::rc::Rc;
 
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::AnyObject;
-use objc2::encode::{Encode, Encoding};
 use objc2::{class, msg_send, msg_send_id};
 use objc2_foundation::{CGPoint, CGRect, CGSize, MainThreadMarker};
 use render_api::native_view::{
     native_scale, register_native_view, NativeParent, NativePlacement, NativeRect, NativeView, NativeViewCx,
 };
 
-use crate::{apple, WebViewOps, WebViewProps};
+use backend_macos::{MacosBackend, MacosNode};
+use objc2_app_kit::NSView;
+
+use crate::{apple, native_leaf, WebViewOps, WebViewProps};
 
 pub(crate) static OPS: &dyn WebViewOps = &MacWebViewOps;
-
-runtime_tls::thread_local! {
-    /// The engine's flush, for [`flush`]: `apple::attach` takes a `fn()`.
-    static FLUSH: RefCell<Option<Rc<dyn Fn()>>> = RefCell::new(None);
-    /// The leaf the factory built last, keyed by its props, until the mount
-    /// that asked for it takes it as the handle's node ([`take_built`]).
-    static BUILT: RefCell<Option<(*const WebViewProps, Rc<Leaf>)>> = RefCell::new(None);
-}
-
-/// Run the engine's flush: commits what an author callback wrote.
-fn flush() {
-    let f = FLUSH.with(|f| f.borrow().clone());
-    if let Some(f) = f {
-        f();
-    }
-}
 
 /// Register the native-view factory for `WebView` payloads. Safe to call
 /// more than once: a later registration replaces the earlier one.
@@ -65,17 +54,10 @@ pub(crate) fn install() {
     register_native_view(TypeId::of::<WebViewProps>(), Rc::new(build));
 }
 
-/// The leaf just built for `props`, if the engine built one while mounting
-/// it: the node a bound handle's ops reach.
-pub(crate) fn take_built(props: &Rc<WebViewProps>) -> Option<Rc<dyn Any>> {
-    let built = BUILT.with(|b| b.borrow_mut().take())?;
-    (built.0 == Rc::as_ptr(props)).then(|| built.1 as Rc<dyn Any>)
-}
-
 fn build(payload: &Rc<dyn Any>, cx: &NativeViewCx) -> Rc<dyn NativeView> {
     let props = payload.clone().downcast::<WebViewProps>().expect("the factory is registered for WebViewProps");
     let mtm = MainThreadMarker::new().expect("a native view is built on the main thread");
-    FLUSH.with(|f| *f.borrow_mut() = Some(cx.flush.clone()));
+    native_leaf::set_flush(cx.flush.clone());
     let NativeParent::AppKit { ns_view } = cx.parent else {
         panic!("webview: a macOS host set a {:?} parent", cx.parent);
     };
@@ -83,7 +65,7 @@ fn build(payload: &Rc<dyn Any>, cx: &NativeViewCx) -> Rc<dyn NativeView> {
     // open, which outlives every node mounted in it.
     let parent: Retained<AnyObject> =
         unsafe { Retained::retain(ns_view.as_ptr().cast::<AnyObject>()) }.expect("the host's parent view");
-    let web_view = apple::attach(&props, mtm, flush);
+    let web_view = apple::attach(&props, mtm, native_leaf::flush);
     let clip: Retained<AnyObject> = unsafe {
         let zero = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(0.0, 0.0));
         let clip: Allocated<AnyObject> = msg_send_id![class!(NSView), alloc];
@@ -101,7 +83,7 @@ fn build(payload: &Rc<dyn Any>, cx: &NativeViewCx) -> Rc<dyn NativeView> {
         clip
     };
     let leaf = Rc::new(Leaf { parent, clip, web_view, last: RefCell::new(None) });
-    BUILT.with(|b| *b.borrow_mut() = Some((Rc::as_ptr(&props), leaf.clone())));
+    native_leaf::built(&props, leaf.clone());
     leaf
 }
 
@@ -121,16 +103,6 @@ struct Applied {
     at: Option<NativePlacement>,
     covered: Vec<NativeRect>,
     scale: (f32, f32),
-}
-
-/// `CGColorRef`, encoded as `^{CGColor=}`: `setBackgroundColor:` declares
-/// that, and objc2's debug encoding check aborts on a plain `^v`.
-#[repr(transparent)]
-#[derive(Clone, Copy)]
-struct CGColorRef(*const std::ffi::c_void);
-
-unsafe impl Encode for CGColorRef {
-    const ENCODING: Encoding = Encoding::Pointer(&Encoding::Struct("CGColor", &[]));
 }
 
 impl NativeView for Leaf {
@@ -193,16 +165,9 @@ impl Leaf {
             return;
         }
         let bounds: CGRect = msg_send![&self.clip, bounds];
-        let mask: Retained<AnyObject> = msg_send_id![class!(CALayer), layer];
-        let _: () = msg_send![&mask, setFrame: bounds];
         let black: *mut AnyObject = msg_send![class!(NSColor), blackColor];
-        let opaque: CGColorRef = msg_send![black, CGColor];
-        for piece in pieces(at.visible, covered, scale) {
-            let sub: Retained<AnyObject> = msg_send_id![class!(CALayer), layer];
-            let _: () = msg_send![&sub, setFrame: piece];
-            let _: () = msg_send![&sub, setBackgroundColor: opaque];
-            let _: () = msg_send![&mask, addSublayer: &*sub];
-        }
+        let opaque: apple::CGColorRef = msg_send![black, CGColor];
+        let mask = apple::mask_layer(bounds, &pieces(at.visible, covered, scale), opaque);
         let _: () = msg_send![layer, setMask: &*mask];
     }
 }
@@ -249,9 +214,30 @@ fn frames(at: NativePlacement, scale: (f32, f32), parent_height: f64, flipped: b
     }
 }
 
-/// The handle's node is the [`Leaf`] (see [`take_built`]).
+/// Build the `WKWebView` for one `WebView` payload on the AppKit backend:
+/// a plain `NSView` to it, laid out by the flex tree like any view
+/// (`register_external_view`). Author callbacks are committed with the
+/// backend's `newcore::schedule_flush`.
+pub(crate) fn build_appkit(props: &Rc<WebViewProps>, backend: &Rc<RefCell<MacosBackend>>) -> MacosNode {
+    let mtm = backend.borrow().mtm();
+    let web_view = apple::attach(props, mtm, backend_macos::newcore::schedule_flush);
+    // A `WKWebView` is an `NSView` subclass: the cast is the type system's,
+    // not a conversion.
+    let view: Retained<NSView> = unsafe { Retained::cast(web_view) };
+    backend.borrow_mut().register_external_view(&view);
+    MacosNode::View(view)
+}
+
+/// The `WKWebView` behind a handle's node: the GPU host's [`Leaf`] (see
+/// `native_leaf::take_built`) or the AppKit backend's view.
 fn web_view_of(node: &dyn Any) -> Option<&AnyObject> {
-    let view = &*node.downcast_ref::<Leaf>()?.web_view;
+    let view: &AnyObject = if let Some(leaf) = node.downcast_ref::<Leaf>() {
+        &leaf.web_view
+    } else if let Some(MacosNode::View(view)) = node.downcast_ref::<MacosNode>() {
+        view
+    } else {
+        return None;
+    };
     apple::is_web_view(view).then_some(view)
 }
 

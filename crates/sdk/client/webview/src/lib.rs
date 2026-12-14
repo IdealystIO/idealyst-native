@@ -23,16 +23,21 @@
 //!   WebKit code is shared by the Apple platforms (`apple.rs`); `ios.rs`
 //!   hosts it. `execute_js` is unsupported there, as on Linux and Windows:
 //!   WebKit runs scripts asynchronously.
-//! - **macOS, GPU desktop host** — the same `WKWebView`, placed over the
-//!   GPU surface through `render_api::native_view` (`macos.rs`): the engine
-//!   places it at the node's frame each frame, and the page is masked
-//!   where the engine painted over it (a panel, a menu). The AppKit
-//!   backend keeps the placeholder.
-//! - **Everywhere else** — [`register`] installs the External-placeholder
-//!   degradation path ([`ExternalOps::create_external`]): the host's
-//!   "not supported" box (a bare `<div>` on SSR), with author style +
-//!   ref fill + `release_external` teardown still flowing. Android's
-//!   `android.webkit.WebView` renderer is NOT implemented.
+//! - **macOS** — the same `WKWebView`: a view the AppKit backend lays out,
+//!   or placed over the GPU desktop host's surface (`macos.rs`).
+//! - **Android** — `android.webkit.WebView` with this crate's Kotlin client
+//!   and message bridge (`android.rs`, `runtime/kotlin`): a view the native
+//!   backend lays out, or placed over the GPU shell's surface.
+//! - **GPU hosts** (macOS, iOS, Android) — the backend draws every pixel and
+//!   cannot draw a page, so the OS web view goes through
+//!   `render_api::native_view`: the engine builds it through this crate's
+//!   factory and places it at the node's frame each frame, cut to its
+//!   scrollers, with what the engine painted over it (a panel, a menu)
+//!   masked out of the page.
+//! - **Everywhere else** — [`register`] installs the placeholder path
+//!   ([`ExternalOps::create_external`]): the host's "not supported" box (a
+//!   bare `<div>` on SSR), with author style + ref fill +
+//!   `release_external` teardown still flowing.
 //!
 //! # Usage
 //!
@@ -86,13 +91,24 @@ mod windows;
 mod apple;
 #[cfg(target_os = "ios")]
 mod ios;
-// What the native leaves share that names no platform (how a source is
-// shown, how a message reaches page script). Built for the host's tests.
-// macOS: the same view over the GPU desktop host's surface.
+// macOS: the same view on the AppKit backend and over the GPU desktop
+// host's surface.
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(any(target_os = "ios", target_os = "macos", test))]
+// Android: `android.webkit.WebView`, on the native backend and over the GPU
+// shell's surface.
+#[cfg(target_os = "android")]
+mod android;
+// What the native leaves share that names no platform (how a source is
+// shown, how a message reaches page script). Built for the host's tests.
+#[cfg(any(target_os = "ios", target_os = "macos", target_os = "android", test))]
 mod script;
+// The GPU hosts' hand-off of a built view to its mount, and the phone GPU
+// shells' placement math. Built for the host's tests.
+#[cfg(any(target_os = "ios", target_os = "macos", target_os = "android", test))]
+mod native_leaf;
+#[cfg(any(target_os = "ios", target_os = "android", test))]
+mod placement;
 
 use std::any::Any;
 use std::cell::RefCell;
@@ -282,11 +298,14 @@ static OPS: &dyn WebViewOps = crate::ios::OPS;
 static OPS: &dyn WebViewOps = crate::macos::OPS;
 #[cfg(all(target_os = "linux", feature = "linux-webkit", not(target_arch = "wasm32")))]
 static OPS: &dyn WebViewOps = crate::linux::OPS;
+#[cfg(target_os = "android")]
+static OPS: &dyn WebViewOps = crate::android::OPS;
 #[cfg(not(any(
     target_arch = "wasm32",
     target_os = "windows",
     target_os = "ios",
     target_os = "macos",
+    target_os = "android",
     all(target_os = "linux", feature = "linux-webkit"),
 )))]
 static OPS: &dyn WebViewOps = &UnsupportedOps;
@@ -451,16 +470,16 @@ where
     node
 }
 
-/// The platform view a backend built for `props` through this crate's
-/// native-view factory, when it built one (the GPU desktop host on macOS).
-#[cfg(target_os = "macos")]
+/// The platform view a GPU backend built for `props` through this crate's
+/// native-view factory, when it built one. One cfg block per target that
+/// has a factory.
+#[allow(unused_variables)]
 fn native_handle(props: &Rc<WebViewProps>) -> Option<Rc<dyn Any>> {
-    crate::macos::take_built(props)
-}
-
-/// No native-view factory on this target.
-#[cfg(not(target_os = "macos"))]
-fn native_handle(_props: &Rc<WebViewProps>) -> Option<Rc<dyn Any>> {
+    // macOS, iOS, Android: the GPU hosts (`render_api::native_view`).
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]
+    if let Some(leaf) = crate::native_leaf::take_built(props) {
+        return Some(leaf);
+    }
     None
 }
 
@@ -488,6 +507,34 @@ fn mount_webview_ios(
 ) -> backend_ios::IosNode {
     let backend = cx.backend().clone();
     let node = crate::ios::build(&prim.props, &backend);
+    finish_mount(&backend, &node, prim, None);
+    node
+}
+
+/// macOS AppKit mount handler — `Registry<MacosBackend>`-concrete. The
+/// same `WKWebView` as iOS, laid out as a view.
+#[cfg(target_os = "macos")]
+fn mount_webview_appkit(
+    cx: &mut MountCx<'_, backend_macos::MacosBackend>,
+    prim: &Rc<WebViewPrim>,
+    _children: Vec<Element>,
+) -> backend_macos::MacosNode {
+    let backend = cx.backend().clone();
+    let node = crate::macos::build_appkit(&prim.props, &backend);
+    finish_mount(&backend, &node, prim, None);
+    node
+}
+
+/// Android mount handler — `Registry<AndroidBackend>`-concrete. A real
+/// embedded browser via `android.webkit.WebView`, laid out as a view.
+#[cfg(target_os = "android")]
+fn mount_webview_android(
+    cx: &mut MountCx<'_, backend_android::AndroidBackend>,
+    prim: &Rc<WebViewPrim>,
+    _children: Vec<Element>,
+) -> backend_android::AndroidNode {
+    let backend = cx.backend().clone();
+    let node = crate::android::build(&prim.props, &mut backend.borrow_mut());
     finish_mount(&backend, &node, prim, None);
     node
 }
@@ -554,11 +601,33 @@ where
             return;
         }
     }
-    // macOS: a backend that places platform views over its own drawing
-    // (the GPU desktop host) builds a `WKWebView` through this factory from
-    // the placeholder path below; any other keeps the placeholder.
+    #[cfg(target_os = "macos")]
+    {
+        let any: &mut dyn Any = registry;
+        if let Some(reg) = any.downcast_mut::<Registry<backend_macos::MacosBackend>>() {
+            reg.register::<WebViewPrim, _>(mount_webview_appkit);
+            return;
+        }
+    }
+    #[cfg(target_os = "android")]
+    {
+        let any: &mut dyn Any = registry;
+        if let Some(reg) = any.downcast_mut::<Registry<backend_android::AndroidBackend>>() {
+            reg.register::<WebViewPrim, _>(mount_webview_android);
+            return;
+        }
+    }
+    // A GPU backend, which places platform views over its own drawing
+    // (`render_api::native_view`), builds the OS web view through this
+    // crate's factory from the placeholder path below once its host has
+    // set a parent; any other host keeps the placeholder. One line per OS
+    // with a factory.
     #[cfg(target_os = "macos")]
     crate::macos::install();
+    #[cfg(target_os = "ios")]
+    crate::ios::install();
+    #[cfg(target_os = "android")]
+    crate::android::install();
     // Feature off (or no WebKitGTK): fall through to the placeholder — the
     // same graceful degradation an unsupported target gets.
     registry.register::<WebViewPrim, _>(mount_placeholder::<H>);
