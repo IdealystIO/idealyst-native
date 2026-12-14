@@ -130,7 +130,8 @@ pub struct MdListItem {
     pub runs: Vec<MdRun>,
     /// Nesting depth (0 = top level); drives indentation.
     pub depth: u8,
-    /// The resolved leading marker glyph (`•` or `1.`).
+    /// The resolved leading marker glyph (`•` or `1.`). Empty on the row
+    /// that carries an item's text after a nested block split it.
     pub marker: String,
 }
 

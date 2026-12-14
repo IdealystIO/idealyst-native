@@ -7,6 +7,12 @@
 //! `depth`; block quotes and list items flatten their inner paragraphs
 //! into a single line of runs.
 //!
+//! A block the IR can't hold inside a list item or a quote (a code block,
+//! a table, a rule) splits its container: the items or quote text before
+//! it are emitted first, then the block, then a new `List` (numbering and
+//! depth carried on) or `Quote` for what follows. So blocks always come
+//! out in source order.
+//!
 //! GFM tables become an [`MdBlock::Table`], one run list per cell.
 //!
 //! Deliberately out of scope for v1 (documented in the README): images,
@@ -77,6 +83,9 @@ struct Builder {
     item_runs: Vec<MdRun>,
     item_depth: u8,
     item_marker: String,
+    // Set when a nested block split the open item: its text after the
+    // block resumes as a row with no marker at the same depth.
+    item_resume: bool,
 
     // Code block accumulation.
     in_code: bool,
@@ -107,7 +116,10 @@ impl Builder {
             Event::Code(t) => self.inline_code(&t),
             Event::SoftBreak => self.text(" "),
             Event::HardBreak => self.text("\n"),
-            Event::Rule => self.blocks.push(MdBlock::Rule),
+            Event::Rule => {
+                self.split_container();
+                self.blocks.push(MdBlock::Rule);
+            }
             // HTML, math, footnotes, task markers: ignored in v1.
             _ => {}
         }
@@ -125,6 +137,7 @@ impl Builder {
                 self.runs.clear();
             }
             Tag::CodeBlock(kind) => {
+                self.split_container();
                 self.in_code = true;
                 self.code_text.clear();
                 let lang = match kind {
@@ -146,6 +159,7 @@ impl Builder {
                     // re-push it.
                     self.flush_item();
                 }
+                self.item_resume = false;
                 self.lists.push(ListFrame {
                     ordered,
                     next_no: first.unwrap_or(1),
@@ -154,6 +168,7 @@ impl Builder {
             }
             Tag::Item => {
                 self.item_open = true;
+                self.item_resume = false;
                 self.item_runs.clear();
                 let frame = self.lists.last_mut();
                 if let Some(f) = frame {
@@ -174,6 +189,7 @@ impl Builder {
             Tag::Table(aligns) => {
                 // Anything still in the run buffer belongs to the text
                 // before the table, never to its first cell.
+                self.split_container();
                 self.flush_paragraph();
                 self.table = Some(TableState {
                     align: aligns.iter().map(md_align).collect(),
@@ -211,8 +227,11 @@ impl Builder {
             }
             TagEnd::BlockQuote(_) => {
                 self.in_quote = false;
-                let runs = std::mem::take(&mut self.runs);
-                self.blocks.push(MdBlock::Quote { runs: trim_runs(runs) });
+                let runs = trim_runs(std::mem::take(&mut self.runs));
+                // Empty when a nested block split the quote at its end.
+                if !runs.is_empty() {
+                    self.blocks.push(MdBlock::Quote { runs });
+                }
             }
             TagEnd::CodeBlock => {
                 self.in_code = false;
@@ -221,6 +240,7 @@ impl Builder {
                 self.blocks.push(MdBlock::CodeBlock { text });
             }
             TagEnd::Item => {
+                self.item_resume = false;
                 // Only push if this item wasn't already flushed by a
                 // nested list starting inside it.
                 if self.item_open {
@@ -230,11 +250,7 @@ impl Builder {
             TagEnd::List(_) => {
                 self.lists.pop();
                 if self.lists.is_empty() {
-                    let items = std::mem::take(&mut self.list_items);
-                    self.blocks.push(MdBlock::List {
-                        ordered: self.list_ordered_root,
-                        items,
-                    });
+                    self.flush_list();
                 }
             }
             TagEnd::Emphasis => self.italic = self.italic.saturating_sub(1),
@@ -302,10 +318,48 @@ impl Builder {
 
     /// Route a run to whichever block is currently open.
     fn push_run(&mut self, run: MdRun) {
+        if self.item_resume && self.table.is_none() {
+            self.item_resume = false;
+            self.item_open = true;
+            self.item_runs.clear();
+            self.item_marker.clear();
+        }
         if self.item_open && self.table.is_none() {
             self.item_runs.push(run);
         } else {
             self.runs.push(run);
+        }
+    }
+
+    /// Before a block that can't live inside a list item or a quote is
+    /// pushed, emit what the open list or quote holds so far, so the block
+    /// lands after it rather than ahead of it. The list frames stay open:
+    /// items after the block start a new `List` with the numbering and
+    /// depth carried on (the split item's own text after the block is a
+    /// row with an empty marker), and quote text after it a new `Quote`.
+    fn split_container(&mut self) {
+        if !self.lists.is_empty() {
+            if self.item_open {
+                self.flush_item();
+                self.item_resume = true;
+            }
+            self.flush_list();
+        } else if self.in_quote {
+            let runs = trim_runs(std::mem::take(&mut self.runs));
+            if !runs.is_empty() {
+                self.blocks.push(MdBlock::Quote { runs });
+            }
+        }
+    }
+
+    /// Emit the items gathered so far as one `List` block, if any.
+    fn flush_list(&mut self) {
+        let items = std::mem::take(&mut self.list_items);
+        if !items.is_empty() {
+            self.blocks.push(MdBlock::List {
+                ordered: self.list_ordered_root,
+                items,
+            });
         }
     }
 
@@ -553,5 +607,65 @@ After the table.";
             unreachable!()
         };
         assert_eq!(cell_text(&items[0].runs), "item");
+        let list = b.iter().position(|x| matches!(x, MdBlock::List { .. })).unwrap();
+        let table = b.iter().position(|x| matches!(x, MdBlock::Table { .. })).unwrap();
+        assert!(list < table, "the item comes before its table: {b:#?}");
+    }
+
+    /// REGRESSION (#3263): a code block nested in a list item was pushed
+    /// at its own end, while the list was pushed only when the whole list
+    /// closed, so the block was drawn above the item that holds it.
+    #[test]
+    fn regression_code_block_in_a_list_item_follows_the_item() {
+        let b = doc("- step one\n\n  ```\n  nested\n  ```\n");
+        assert_eq!(b.len(), 2, "{b:#?}");
+        let MdBlock::List { items, .. } = &b[0] else { panic!("list first: {b:#?}") };
+        assert_eq!(items.len(), 1);
+        assert_eq!(cell_text(&items[0].runs), "step one");
+        let MdBlock::CodeBlock { text } = &b[1] else { panic!("code second: {b:#?}") };
+        assert_eq!(text, "nested");
+    }
+
+    /// The list split around a nested block keeps its numbering, depth and
+    /// the item's own text after the block.
+    #[test]
+    fn list_split_by_a_code_block_carries_on() {
+        let b = doc("1. one\n\n   ```\n   x\n   ```\n\n   still one\n2. two\n   - child\n");
+        assert_eq!(b.len(), 3, "{b:#?}");
+        let MdBlock::List { ordered: true, items } = &b[0] else { panic!("{b:#?}") };
+        assert_eq!(items.len(), 1);
+        assert_eq!((items[0].marker.as_str(), cell_text(&items[0].runs).as_str()), ("1.", "one"));
+        assert!(matches!(&b[1], MdBlock::CodeBlock { text } if text == "x"));
+        let MdBlock::List { ordered: true, items } = &b[2] else { panic!("{b:#?}") };
+        let rows: Vec<(&str, String, u8)> =
+            items.iter().map(|i| (i.marker.as_str(), cell_text(&i.runs), i.depth)).collect();
+        assert_eq!(
+            rows,
+            [("", "still one".to_string(), 0), ("2.", "two".to_string(), 0), ("•", "child".to_string(), 1)]
+        );
+    }
+
+    /// A code block as an item's first content still draws the item's
+    /// marker first, and leaves no empty list behind it.
+    #[test]
+    fn code_block_opening_a_list_item() {
+        let b = doc("- ```\n  x\n  ```\n");
+        assert_eq!(b.len(), 2, "{b:#?}");
+        let MdBlock::List { items, .. } = &b[0] else { panic!("{b:#?}") };
+        assert_eq!(items[0].marker, "•");
+        assert!(matches!(&b[1], MdBlock::CodeBlock { .. }));
+    }
+
+    /// The quote form of #3263: a quote holding a code block drew the block
+    /// above the quote's text.
+    #[test]
+    fn regression_code_block_in_a_quote_stays_in_order() {
+        let b = doc("> before\n>\n> ```\n> x\n> ```\n>\n> after\n");
+        assert_eq!(b.len(), 3, "{b:#?}");
+        let MdBlock::Quote { runs } = &b[0] else { panic!("{b:#?}") };
+        assert_eq!(cell_text(runs), "before");
+        assert!(matches!(&b[1], MdBlock::CodeBlock { text } if text == "x"));
+        let MdBlock::Quote { runs } = &b[2] else { panic!("{b:#?}") };
+        assert_eq!(cell_text(runs), "after");
     }
 }

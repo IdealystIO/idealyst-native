@@ -5949,6 +5949,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A code block inside a list item or a quote is drawn where it sits** (`markdown` patch;
+  #3263). A list was pushed as one block when the whole list closed, and a quote when the quote
+  closed, but a code block inside either was pushed at its own end, so `- step one` with a
+  fenced block under it drew the block first and the item after it. A code block, table or rule
+  inside a list or quote now splits it: the items (or quote text) before the block, the block,
+  then the rest, with numbering and depth carried on. The item's own text after the block is a
+  row with an empty marker at the item's depth.
+
 - **A Table rebuilt over a surviving current cell keeps its keys** (`idea-ui` patch; #3214).
   A table's keys count only after a press lands in it, and that was a flag on the table's
   cursor, which every build makes anew. So a table rebuilt over a current cell kept above the

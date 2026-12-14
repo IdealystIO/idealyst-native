@@ -142,6 +142,11 @@ every host resolves the new values.
 (including nesting via indentation), block quotes, fenced/indented code
 blocks, thematic breaks.
 
+A code block, table or rule inside a list item or a block quote is drawn
+where it sits in the source: the list (or quote) is split around it, and
+the item's text after the block continues as an unmarked row at the
+item's depth. Numbering carries on across the split.
+
 **Inline:** bold, italic, bold+italic, inline code, links (link color +
 underline, and openable — see below), strikethrough (GFM), soft/hard breaks.
 
