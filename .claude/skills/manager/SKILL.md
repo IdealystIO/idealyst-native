@@ -131,6 +131,38 @@ manager:
   commit with `git commit -- <paths>`; no AI attribution; name the other
   active workers and the files they own, so two never write one file.
 
+## Build disk: workers and their target dirs
+
+idealyst-native's `target/` reached 110 GB on 2026-12-14 (69 GB of it
+`target/debug`, ~50 GB of that `target/debug/incremental`). Incremental
+stays on: hot patching needs it. What keeps the disk in check is how
+workers build.
+
+- **Shared-tree workers build into the main `target/`.** Its incremental
+  cache is reused across them; don't start a worker with a private
+  `CARGO_TARGET_DIR` inside the repo "to keep out of the way".
+- **A worktree builds into its own `target/`, never the main one.**
+  Pointing a worktree at the main `target/` makes cargo mark main-tree
+  crates fresh against the worktree's files and link its code (a release
+  worktree did this on 2026-12-11, and workers' edits were silently
+  ignored for an hour). Two worktrees don't share one either, for the
+  same reason.
+- **A worktree's target is a cold build** (tens of GB). The brief says to
+  run `~/Development/scripts/disk-guard --check` first, and to wait when
+  another cold build is running (`pgrep -xl rustc`, and which project
+  each `cargo` is in).
+- **When a worktree's work is merged, remove the worktree and its
+  target** in the same step (`git worktree remove --force <path>`,
+  `git branch -D <branch>`, and its `target/` if it lives outside the
+  worktree). A worker whose worktree was merged does this before it
+  finishes; the brief says so.
+- **Measurement and probe builds go under `/tmp`** with their own
+  `CARGO_TARGET_DIR`, and the worker deletes it when done.
+- **Trimming a target:** `cargo sweep --time 2` from the repo root drops
+  artifacts unused for two days; run it when no worker is building.
+  Deleting a whole `target/` is Nicho's go: every worker's next build is
+  then cold.
+
 ## The Project manager, and when to message it
 
 The **Project manager** is the session in `~/Development/manager`
