@@ -74,6 +74,9 @@ mod apple;
 mod android;
 #[cfg(all(not(target_arch = "wasm32"), any(target_os = "linux", target_os = "windows")))]
 mod desktop;
+// Linux: the text this process's own GTK holds, read in-process.
+#[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
+mod gtk_local;
 #[cfg(all(
     not(target_arch = "wasm32"),
     not(any(target_os = "ios", target_os = "macos", target_os = "tvos")),

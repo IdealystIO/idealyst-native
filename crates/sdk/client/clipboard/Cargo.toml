@@ -71,6 +71,16 @@ ndk-context = "0.1"
 [target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]
 arboard = "3"
 
+# Linux: `dlsym` finds GDK in a process that has GTK loaded, so a selection
+# this process's GTK owns is read in-process (`src/gtk_local.rs`).
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+# `tests/linux_gtk_selection.rs` owns the selection through GTK, as a GTK app
+# does when its user copies from one of its fields.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+gtk4 = { version = "0.9", features = ["v4_14"] }
+
 [features]
 # Compile + register the `recipe!` usage examples (off in production builds).
 # Pulls `async-driver` too: the recipe spawns the async clipboard work via

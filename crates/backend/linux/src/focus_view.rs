@@ -26,8 +26,7 @@
 //!   key press it is `Ime`. A preedit is held, not drawn (commit-only), and
 //!   sets `KeyEvent::composing`. A line break is a key, never text. The
 //!   paste chords (Ctrl+V, Ctrl+Shift+V, Shift+Insert) read the clipboard
-//!   through the clipboard SDK as `Paste`, or from GTK itself when this
-//!   process owns the selection ([`clipboard_text`]).
+//!   through the clipboard SDK as `Paste`.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -254,7 +253,7 @@ fn key_pressed(
         return glib::Propagation::Proceed;
     }
     if is_paste_chord(keyval, state) {
-        paste(s, w);
+        paste(s);
         return glib::Propagation::Stop;
     }
     let im = s.im.borrow().clone();
@@ -308,25 +307,13 @@ fn commit(s: &FocusSlot, text: &str) {
     deliver(s, text, source);
 }
 
-/// The clipboard's text as `Paste`.
-fn paste(s: &FocusSlot, w: &gtk4::Widget) {
-    if let Some(text) = clipboard_text(w) {
+/// The clipboard's text as `Paste`, through the clipboard SDK (which reads
+/// a selection this process's GTK owns in-process, so a paste on GTK's
+/// loop never waits on that loop).
+fn paste(s: &FocusSlot) {
+    if let Some(text) = clipboard::text_now() {
         deliver(s, text, TextEventSource::Paste);
     }
-}
-
-/// The clipboard's text, through the clipboard SDK, unless this process's
-/// GTK owns the selection (text copied from a field in this app). GTK
-/// serves its selection from the main loop this key press is blocking, so a
-/// read through the SDK's own display connection would wait for an answer
-/// that can't come (24 s under Xvfb, then nothing). GTK holds that text
-/// in-process: read it from its content provider.
-fn clipboard_text(w: &gtk4::Widget) -> Option<String> {
-    let cb = w.display().clipboard();
-    if cb.is_local() {
-        return cb.content()?.value(String::static_type()).ok()?.get::<String>().ok();
-    }
-    clipboard::text_now()
 }
 
 fn deliver(s: &FocusSlot, text: String, source: TextEventSource) {

@@ -119,6 +119,15 @@ and a later `text()` reads `None`. (We intentionally don't use arboard's
 `SetExtLinux::wait()`, which would block the call until another client
 claims the clipboard.)
 
+When **this process's own GTK** owns the selection (the user copied from a
+GtkEntry or label of the app), a read on GTK's thread takes GTK's
+in-process copy (its clipboard's content provider) rather than asking
+through arboard: GTK serves the selection from the main loop the read is
+blocking, so arboard's request would wait ~24 s and read nothing. The SDK
+finds GDK at run time (`dlsym`), so it links no GTK; a process without GTK,
+a read off GTK's thread, or another client's selection goes through
+arboard. `tests/linux_gtk_selection.rs` checks it under Xvfb.
+
 On **macOS**, a write must `clearContents` first (this bumps the change
 count and drops the prior owner's representations) or `setString:forType:`
 is a no-op — that's the documented `NSPasteboard` contract. The empty
@@ -165,3 +174,4 @@ verification note above). Tick each item as you exercise it.
 - [ ] **macOS** — copy in-app, ⌘V into TextEdit — matches; a second `set_text` after `clearContents` overwrites (not a no-op).
 - [x] **Windows** — `regression_windows_clipboard_round_trips_text` (`tests/portable.rs`) round-trips text (including non-ASCII) and reads an empty clipboard as `None`, on a real Windows 11 VM.
 - [ ] **Linux** — under a desktop session, `cargo test -p clipboard --test portable -- --ignored` (the `linux_round_trip` test); or copy in-app and Ctrl-V into another app — matches. Headless (no `DISPLAY`/`WAYLAND_DISPLAY`) surfaces as `Backend`.
+- [x] **Linux, GTK's own selection** — `regression_gtk_owned_selection_reads_without_waiting` (`tests/linux_gtk_selection.rs`): text set on GTK's clipboard reads back at once on GTK's thread through `text_now()`, `text()` and `has_text()`, under Xvfb in the `idealyst-linux-gtk-test:xtst` image.

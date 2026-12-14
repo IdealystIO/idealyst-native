@@ -5907,6 +5907,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A GTK app reads its own copied text from the clipboard at once** (`clipboard` patch,
+  `backend-linux` patch; #3112). When this process's GTK owned the selection (text copied from
+  one of the app's fields), a read on GTK's thread (`text_now()`, `text().await` polled there,
+  `has_text()`) went through arboard's own display connection and waited for GTK to answer from
+  the main loop the read was blocking: 24 s under Xvfb, then nothing. The clipboard SDK's Linux
+  arm now reads GTK's in-process copy there; it finds GDK at run time, so it links no GTK. A
+  focusable view's paste on Linux reads through the SDK again, with no GTK case of its own.
+
 - **An open `Modal` (and so `Dialog`, `Sheet`) is a named modal dialog to assistive tech**
   (`idea-ui` minor, `idea-ui-layout` patch, `runtime-shared` minor, `backend-ios-mobile` and
   `backend-android-mobile` patch; #3114). The surface is a pressable (it swallows taps on the

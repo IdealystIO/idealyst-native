@@ -38,6 +38,13 @@
 //! `SetExtLinux::wait()` to hold ownership: it blocks the calling thread
 //! until another client claims the clipboard, which would hang a quick
 //! async op indefinitely.
+//!
+//! # A selection this process's GTK owns (Linux only)
+//!
+//! When GTK in this same process owns the selection, a read on GTK's
+//! thread is answered from GTK's in-process copy instead of through
+//! arboard, whose request GTK could only serve once the read returned
+//! (see `gtk_local`).
 
 use arboard::{Clipboard, Error as ArboardError};
 
@@ -59,6 +66,12 @@ pub(crate) async fn set_text(text: &str) -> Result<(), ClipboardError> {
 }
 
 pub(crate) async fn text() -> Result<Option<String>, ClipboardError> {
+    // This process's GTK owns the selection and this is its thread: arboard
+    // would wait on GTK's blocked main loop, so read GTK's copy.
+    #[cfg(target_os = "linux")]
+    if let Some(local) = crate::gtk_local::text() {
+        return Ok(local);
+    }
     let mut clipboard = Clipboard::new().map_err(map_err)?;
     match clipboard.get_text() {
         Ok(s) if s.is_empty() => Ok(None),
@@ -74,5 +87,9 @@ pub(crate) async fn text() -> Result<Option<String>, ClipboardError> {
 /// Whether the clipboard holds text. Reading is the only way arboard
 /// tells, and a desktop read prompts nothing.
 pub(crate) fn has_text() -> bool {
+    #[cfg(target_os = "linux")]
+    if let Some(local) = crate::gtk_local::text() {
+        return local.is_some();
+    }
     Clipboard::new().ok().and_then(|mut c| c.get_text().ok()).is_some_and(|s| !s.is_empty())
 }
