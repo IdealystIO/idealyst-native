@@ -2040,6 +2040,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   slowest first. New public module `robot_test::trace` (`TRACE_ENV`, `file_name`,
   `read_summaries`, `format_summaries`, `TraceSummary`). See `docs/robot.md`.
 
+- **Design models set a `Flow`'s steps and a `RadioGroup`'s, `Select`'s and `SegmentedControl`'s
+  options** (`idea-ui`, `idea-ui-layout` minor; #3345). `FlowStep`, `RadioOption`, `SelectOption`
+  and `SegmentOption` gain a preview control (`#[prop_control]`), so `Flow.steps` and each
+  `options` prop reach the catalog and a design model's vocabulary as a list of records, and the
+  generated code spells their builder chains. Before, the check answered "Flow has no prop steps"
+  and design-model users hand-wrote those screens. A test id, a segment's adornments and the
+  like stay the app's to set in code.
+
 - **Live designs on web: preview builders in the generated table** (`runtime-vocabulary`,
   `runtime-macros-expand`, `build-web` minor; #3193). A wasm bundle drops `inventory`, so with
   `design-live` on each component's preview builder is also a path-named export

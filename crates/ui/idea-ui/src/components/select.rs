@@ -486,6 +486,58 @@ impl PartialEq for SelectOption {
     }
 }
 
+/// A design model and `idealyst docs` edit an option in a select as a
+/// record of its id, label, description and group heading; the code is the
+/// builder chain. A test id is the app's to set in code. Compiled only in a
+/// previews build (`#[prop_control]`).
+#[runtime_core::prop_control]
+impl runtime_core::previews::PropControl for SelectOption {
+    fn control() -> runtime_core::previews::Control {
+        use runtime_core::previews::{Control, PropControl};
+        Control::Group(vec![
+            ("id".to_string(), Control::Text),
+            ("label".to_string(), Control::Text),
+            ("description".to_string(), <Option<String> as PropControl>::control()),
+            ("group".to_string(), <Option<String> as PropControl>::control()),
+        ])
+    }
+    fn to_value(&self) -> runtime_core::previews::ControlValue {
+        use runtime_core::previews::{ControlValue, PropControl};
+        ControlValue::Group(vec![
+            ControlValue::Text(self.id.clone()),
+            ControlValue::Text(self.label.get_untracked()),
+            self.description.as_ref().map(|d| d.get_untracked()).to_value(),
+            self.group.to_value(),
+        ])
+    }
+    fn from_value(value: &runtime_core::previews::ControlValue) -> Option<Self> {
+        use runtime_core::previews::{ControlValue, PropControl};
+        let ControlValue::Group(parts) = value else { return None };
+        let [ControlValue::Text(id), ControlValue::Text(label), description, group] = parts.as_slice() else { return None };
+        let mut option = SelectOption::new(id.clone(), label.clone());
+        if let Some(description) = <Option<String> as PropControl>::from_value(description)? {
+            option = option.with_description(description);
+        }
+        if let Some(group) = <Option<String> as PropControl>::from_value(group)? {
+            option = option.group(group);
+        }
+        Some(option)
+    }
+    fn code(&self) -> Option<String> {
+        let mut code = format!("SelectOption::new({:?}, {:?})", self.id, self.label.get_untracked());
+        if let Some(description) = &self.description {
+            code += &format!(".with_description({:?})", description.get_untracked());
+        }
+        if let Some(group) = &self.group {
+            code += &format!(".group({group:?})");
+        }
+        Some(code)
+    }
+    fn imports(_: &runtime_core::previews::ControlValue) -> Vec<String> {
+        vec![concat!(module_path!(), "::SelectOption").to_string()]
+    }
+}
+
 impl SelectOption {
     /// A row with an id and a label, and no description.
     pub fn new(id: impl Into<String>, label: impl Into<Reactive<String>>) -> Self {

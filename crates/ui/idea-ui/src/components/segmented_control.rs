@@ -345,6 +345,34 @@ pub struct SegmentOption {
     pub test_id: Option<&'static str>,
 }
 
+/// A design model and `idealyst docs` edit a segment as a record of its id
+/// and label; the code is `SegmentOption::new(id, label)`. Adornments and a
+/// test id are the app's to set in code. Compiled only in a previews build
+/// (`#[prop_control]`).
+#[runtime_core::prop_control]
+impl runtime_core::previews::PropControl for SegmentOption {
+    fn control() -> runtime_core::previews::Control {
+        use runtime_core::previews::Control;
+        Control::Group(vec![("id".to_string(), Control::Text), ("label".to_string(), Control::Text)])
+    }
+    fn to_value(&self) -> runtime_core::previews::ControlValue {
+        use runtime_core::previews::ControlValue;
+        ControlValue::Group(vec![ControlValue::Text(self.id.clone()), ControlValue::Text(self.label.get_untracked())])
+    }
+    fn from_value(value: &runtime_core::previews::ControlValue) -> Option<Self> {
+        use runtime_core::previews::ControlValue;
+        let ControlValue::Group(parts) = value else { return None };
+        let [ControlValue::Text(id), ControlValue::Text(label)] = parts.as_slice() else { return None };
+        Some(SegmentOption::new(id.clone(), label.clone()))
+    }
+    fn code(&self) -> Option<String> {
+        Some(format!("SegmentOption::new({:?}, {:?})", self.id, self.label.get_untracked()))
+    }
+    fn imports(_: &runtime_core::previews::ControlValue) -> Vec<String> {
+        vec![concat!(module_path!(), "::SegmentOption").to_string()]
+    }
+}
+
 impl SegmentOption {
     pub fn new(id: impl Into<String>, label: impl Into<Reactive<String>>) -> Self {
         Self {

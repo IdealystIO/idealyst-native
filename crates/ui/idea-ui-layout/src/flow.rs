@@ -74,6 +74,61 @@ impl FlowStep {
     }
 }
 
+/// A design model and `idealyst docs` edit a step in a flow's list as a
+/// record of its title, subtitle, status and whether it is optional. The
+/// code is the builder chain. Compiled only in a previews build
+/// (`#[prop_control]`).
+#[runtime_core::prop_control]
+impl runtime_core::previews::PropControl for FlowStep {
+    fn control() -> runtime_core::previews::Control {
+        use runtime_core::previews::{Control, PropControl};
+        Control::Group(vec![
+            ("title".to_string(), Control::Text),
+            ("subtitle".to_string(), <Option<String> as PropControl>::control()),
+            ("status".to_string(), <Option<String> as PropControl>::control()),
+            ("optional".to_string(), Control::Bool),
+        ])
+    }
+    fn to_value(&self) -> runtime_core::previews::ControlValue {
+        use runtime_core::previews::{ControlValue, PropControl};
+        ControlValue::Group(vec![
+            ControlValue::Text(self.title.clone()),
+            self.subtitle.to_value(),
+            self.status.to_value(),
+            ControlValue::Bool(self.optional),
+        ])
+    }
+    fn from_value(value: &runtime_core::previews::ControlValue) -> Option<Self> {
+        use runtime_core::previews::{ControlValue, PropControl};
+        let ControlValue::Group(parts) = value else { return None };
+        let [ControlValue::Text(title), subtitle, status, ControlValue::Bool(optional)] = parts.as_slice() else {
+            return None;
+        };
+        Some(FlowStep {
+            title: title.clone(),
+            subtitle: <Option<String> as PropControl>::from_value(subtitle)?,
+            status: <Option<String> as PropControl>::from_value(status)?,
+            optional: *optional,
+        })
+    }
+    fn code(&self) -> Option<String> {
+        let mut code = format!("FlowStep::new({:?})", self.title);
+        if let Some(subtitle) = &self.subtitle {
+            code += &format!(".subtitle({subtitle:?})");
+        }
+        if let Some(status) = &self.status {
+            code += &format!(".status(Some(String::from({status:?})))");
+        }
+        if self.optional {
+            code += ".optional()";
+        }
+        Some(code)
+    }
+    fn imports(_: &runtime_core::previews::ControlValue) -> Vec<String> {
+        vec![concat!(module_path!(), "::FlowStep").to_string()]
+    }
+}
+
 /// Where a [`Flow`] stands: a screen of its own, or inside a dialog.
 #[derive(Clone, Default)]
 pub enum FlowHost {

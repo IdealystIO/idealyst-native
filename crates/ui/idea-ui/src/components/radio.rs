@@ -461,6 +461,34 @@ impl RadioOption {
     }
 }
 
+/// A design model and `idealyst docs` edit an option in a group as a record
+/// of its id and label; the code is `RadioOption::new(id, label)`. A test
+/// id is the app's to set in code. Compiled only in a previews build
+/// (`#[prop_control]`).
+#[runtime_core::prop_control]
+impl runtime_core::previews::PropControl for RadioOption {
+    fn control() -> runtime_core::previews::Control {
+        use runtime_core::previews::Control;
+        Control::Group(vec![("id".to_string(), Control::Text), ("label".to_string(), Control::Text)])
+    }
+    fn to_value(&self) -> runtime_core::previews::ControlValue {
+        use runtime_core::previews::ControlValue;
+        ControlValue::Group(vec![ControlValue::Text(self.id.clone()), ControlValue::Text(self.label.get_untracked())])
+    }
+    fn from_value(value: &runtime_core::previews::ControlValue) -> Option<Self> {
+        use runtime_core::previews::ControlValue;
+        let ControlValue::Group(parts) = value else { return None };
+        let [ControlValue::Text(id), ControlValue::Text(label)] = parts.as_slice() else { return None };
+        Some(RadioOption::new(id.clone(), label.clone()))
+    }
+    fn code(&self) -> Option<String> {
+        Some(format!("RadioOption::new({:?}, {:?})", self.id, self.label.get_untracked()))
+    }
+    fn imports(_: &runtime_core::previews::ControlValue) -> Vec<String> {
+        vec![concat!(module_path!(), "::RadioOption").to_string()]
+    }
+}
+
 // Reactive-by-default: `#[props]` wraps the scalar-DATA style props
 // (tone/variant/size/disabled). The controlled `value` `Signal` stays bare,
 // `on_change` is a handler, and `options` is a `Vec` (auto-skipped — bare).
