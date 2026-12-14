@@ -5765,6 +5765,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A server-rendered page draws an overlay that is open at render time** (`backend-ssr`,
+  `runtime-shared`, `runtime-vocabulary`, `css` minor; `backend-web` patch; #3047). A Modal held
+  open during SSR was in the HTML but invisible: its portal root sat in document flow, and its
+  backdrop and card kept `opacity: 0`, the enter fade's first frame, because the server runs no
+  frames. The SSR portal root is now placed as the web one is (`position: fixed` plus its
+  placement, marked `data-ssr-portal`), and on a scheduler that runs no frames
+  (`Scheduler::runs_frames`, new, `false` on SSR) `AnimatedValue::animate` lands on where the
+  animation settles, written inline through the SSR view's handle
+  (`tests/open_overlay.rs`).
+
 - **An empty Linux text area is as tall as its placeholder, and the placeholder wraps**
   (`backend-linux` patch; #3041). The placeholder overlay didn't wrap, so a long one ran off the
   box's right edge, and the measure laid out only the empty buffer, so the box stayed one line
