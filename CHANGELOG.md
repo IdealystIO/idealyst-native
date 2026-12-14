@@ -11,7 +11,8 @@ releases.
 
 ### Behaviour changes — read before upgrading
 
-- **Every app's `Provides::id` changes once** (`remote-bundle` minor; #3191). The compatibility
+- **Breaking: every app's `Provides::id` changes once** (`remote-host` and `remote-bundle`
+  major, Nicho's call on 2026-12-14; #3191). The compatibility
   rule gained plugin-point problems, so `remote_bundle::RULE` is 2. An OTA index answers per
   rule and id, so an app built with this version asks for fresh answers; nothing else changes
   for an app without points (`Provides::points` is left out of the id's JSON when empty).
@@ -1981,8 +1982,8 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 ### Added
 
 - **Plugin points: bundles the app has never seen implement components it declares**
-  (`runtime-macros`, `runtime-core`, `runtime-vocabulary`, `remote-host`, `remote-bundle`,
-  `build-remote` minor; #3191, phase 2 of `docs/proposals/plugins.md`). `#[plugin_point]` on a
+  (`runtime-macros`, `runtime-core`, `runtime-vocabulary`, `build-remote` minor; `remote-host`
+  and `remote-bundle` major, see Behaviour changes; #3191, phase 2 of `docs/proposals/plugins.md`). `#[plugin_point]` on a
   body-less signature in a crate the app and its plugins share,
   `pub fn PreviewTab(session: Head, title: ReadSignal<String>);`, makes the unit type
   `PreviewTab` (a `PluginPoint`; `PreviewTab::def()`) and `PreviewTabProps`. In a plugin,
