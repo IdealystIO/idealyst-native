@@ -90,7 +90,7 @@ gio = "0.20"
 
 # Recipes (compile-checked usage examples) compile only under `catalog`.
 # Forwards `async-driver` so the recipe can use the real
-# `runtime_core::driver::spawn_async` pattern (load() is async). Off in
+# `runtime_core::driver::spawn_detached` pattern (load() is async). Off in
 # production: `recipe!` expands to nothing.
 [features]
 catalog = ["runtime-core/catalog", "runtime-core/async-driver"]
