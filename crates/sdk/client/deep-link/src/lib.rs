@@ -93,6 +93,10 @@ pub mod recipes;
 ///   string when absent.
 /// - [`query`](Self::query) — the raw query string without the leading `?`,
 ///   or `None`. Decode it into pairs with [`query_pairs`](Self::query_pairs).
+/// - [`fragment`](Self::fragment) — the raw fragment without the leading
+///   `#`, or `None`. Browsers never send it to a server, so it is the place
+///   for a one-time code that must stay out of proxy logs
+///   (`https://example.com/pair#K7QM2XPA`). It never routes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeepLink {
     /// The URL scheme, lowercased (`"myapp"`, `"https"`, …).
@@ -103,6 +107,10 @@ pub struct DeepLink {
     pub path: String,
     /// The raw query string without the leading `?`, if present.
     pub query: Option<String>,
+    /// The raw fragment without the leading `#`, if present (not
+    /// percent-decoded). Every target delivers it: the web address, the
+    /// iOS / macOS `NSURL`, the Android intent's data URI.
+    pub fragment: Option<String>,
 }
 
 /// An error parsing a raw URL into a [`DeepLink`].
@@ -138,6 +146,7 @@ impl DeepLink {
             host,
             path: url.path().to_string(),
             query: url.query().map(|q| q.to_string()),
+            fragment: url.fragment().map(|f| f.to_string()),
         })
     }
 
@@ -190,6 +199,10 @@ impl DeepLink {
         if let Some(q) = &self.query {
             out.push('?');
             out.push_str(q);
+        }
+        if let Some(f) = &self.fragment {
+            out.push('#');
+            out.push_str(f);
         }
         out
     }
@@ -423,6 +436,55 @@ mod tests {
         assert_eq!(l.host.as_deref(), Some("example.com"));
         assert_eq!(l.path, "/path/to");
         assert_eq!(l.query.as_deref(), Some("a=b"));
+    }
+
+    /// Regression (#3046): the fragment was dropped, so an app could not
+    /// read a code a link carried after `#` (kept there so it never reaches
+    /// a server's logs).
+    #[test]
+    fn regression_parse_keeps_the_fragment() {
+        let l = DeepLink::parse("https://example.com/pair#K7QM2XPA").unwrap();
+        assert_eq!(l.path, "/pair");
+        assert_eq!(l.query, None);
+        assert_eq!(l.fragment.as_deref(), Some("K7QM2XPA"));
+
+        let l = DeepLink::parse("myapp://open/x?y=1#a%20b").unwrap();
+        assert_eq!(l.query.as_deref(), Some("y=1"));
+        assert_eq!(l.fragment.as_deref(), Some("a%20b"), "raw, not decoded");
+
+        assert_eq!(DeepLink::parse("myapp://open/x").unwrap().fragment, None);
+        // `#` with nothing after it is an empty fragment, not none.
+        assert_eq!(DeepLink::parse("https://e.com/p#").unwrap().fragment.as_deref(), Some(""));
+    }
+
+    /// The fragment rides along but never routes.
+    #[test]
+    fn fragment_does_not_route() {
+        let l = DeepLink::parse("https://example.com/pair?x=1#K7QM2XPA").unwrap();
+        assert_eq!(l.route_path(), "/pair?x=1");
+        let l = DeepLink::parse("myapp://pair#code").unwrap();
+        assert_eq!(l.route_path(), "/pair");
+    }
+
+    /// Every host hands the framework the whole URL, fragment included, so
+    /// observers, interceptors and the launch link all see it.
+    #[test]
+    fn fragment_reaches_on_link_intercept_and_initial_link() {
+        fresh(|| {
+            let seen = Rc::new(RefCell::new(Vec::<Option<String>>::new()));
+            let s = Rc::clone(&seen);
+            let _sub = on_link(move |link| s.borrow_mut().push(link.fragment));
+            let s = Rc::clone(&seen);
+            let _gate = intercept(move |link| {
+                s.borrow_mut().push(link.fragment.clone());
+                false
+            });
+            feed_link("myapp://pair#warm");
+            assert_eq!(*seen.borrow(), vec![Some("warm".into()), Some("warm".into())]);
+
+            inbound_link::launch("https://example.com/pair#cold");
+            assert_eq!(initial_link().unwrap().fragment.as_deref(), Some("cold"));
+        });
     }
 
     #[test]

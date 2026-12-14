@@ -27,8 +27,8 @@ let _sub = on_link(|link| log::info!("opened {}", link.route_path()));
 
 - `DeepLink::parse(raw) -> Result<DeepLink, ParseError>` parses any custom
   or web URL. Fields: `scheme` (lowercased), `host: Option<String>`, `path`,
-  `query: Option<String>`. `query_pairs()` returns the query
-  percent-decoded and in order. `route_path()` is the app path the
+  `query: Option<String>`, `fragment: Option<String>` (after `#`, raw).
+  `query_pairs()` returns the query percent-decoded and in order. `route_path()` is the app path the
   framework routes the link to.
 - `initial_link() -> Option<DeepLink>` is the URL that launched the app.
   The host records it before the first mount and it never changes.
@@ -91,6 +91,14 @@ let link = match deep_link::origin() {
 if let Some(here) = deep_link::current_url() {
     deep_link::replace_url(&format!("{}?date=2026-09-30", here.path));
 }
+
+// Read a one-time code from the fragment (`/pair#K7QM2XPA`; browsers never
+// send a fragment to the server, so it stays out of proxy logs), then take
+// it out of the address bar.
+if let Some(code) = deep_link::current_url().and_then(|u| u.fragment) {
+    deep_link::replace_url("/pair");
+    // …redeem `code`
+}
 ```
 
 | Target | `current_url` | `origin` | `replace_url` |
@@ -128,7 +136,7 @@ filters and the web build's `.well-known` verification files. See
 ## Testing checklist
 
 **Automated**
-- [x] `cargo test -p deep-link`: parsing, `query_pairs`, `route_path`,
+- [x] `cargo test -p deep-link`: parsing (the fragment too), `query_pairs`, `route_path`,
   the launch link, observe / intercept / route, unsubscribe on drop,
   re-entrancy.
 - [x] `cargo test -p runtime-shared --lib inbound_link`: the ingress, the
@@ -137,7 +145,8 @@ filters and the web build's `.well-known` verification files. See
   arrive while running move swap and stack navigators, nested navigators
   resolve from the link, and a query-only change updates the screen.
 - [x] `cargo test -p deep-link --target wasm32-unknown-unknown`
-  (`tests/location_web.rs`): `replace_url`, `current_url`, `origin`.
+  (`tests/location_web.rs`): `replace_url`, `current_url` (with its
+  fragment), `origin`.
 
 **On a device or simulator**
 - [x] iOS simulator: a link delivered while running

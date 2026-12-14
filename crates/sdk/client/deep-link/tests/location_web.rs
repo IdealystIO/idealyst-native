@@ -104,3 +104,18 @@ fn replace_url_to_another_origin_is_ignored() {
     deep_link::replace_url("https://example.invalid/elsewhere");
     assert_eq!(page_str("location", "pathname"), "/before-cross-origin");
 }
+
+/// Regression (#3046): `current_url()` dropped the address's `#fragment`,
+/// so an app could not read a code a pairing link carried there. Then
+/// `replace_url` to the bare path clears it from the address bar.
+#[wasm_bindgen_test]
+fn regression_current_url_reads_the_fragment_and_replace_url_clears_it() {
+    deep_link::replace_url("/pair#K7QM2XPA");
+    let url = deep_link::current_url().expect("a browser always has an address");
+    assert_eq!(url.path, "/pair");
+    assert_eq!(url.fragment.as_deref(), Some("K7QM2XPA"));
+
+    deep_link::replace_url("/pair");
+    assert_eq!(page_str("location", "hash"), "");
+    assert_eq!(deep_link::current_url().unwrap().fragment, None);
+}

@@ -1972,6 +1972,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`DeepLink::fragment`: the app reads a link's `#fragment`** (`deep-link` minor; #3046).
+  `DeepLink::parse` dropped everything after `#`, so `current_url()` could not give a web app a
+  code a link carried there (`https://example.com/pair#K7QM2XPA`, kept in the fragment so it never
+  reaches a server's logs). `DeepLink` now has `fragment: Option<String>` (raw, not decoded), set
+  on every link `on_link`, `intercept`, `initial_link` and `current_url` hand out, on every
+  target; it never routes. `replace_url("/pair")` clears it from the address bar. Code that builds
+  a `DeepLink` by struct literal adds `fragment: None`.
+
 - **`font_metrics(spec)`: a face's advance and line height as `text` lays it out** (`runtime-shared`
   minor, `runtime-vocabulary` minor, `backend-apple-core` minor, `backend-macos` minor,
   `backend-ios-mobile` minor, `backend-web` minor, `render-wgpu` minor, `backend-terminal` minor,

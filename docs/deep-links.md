@@ -92,8 +92,10 @@ The navigators route on the URL's path:
 | `myapp:///projects/42` | `/projects/42` |
 | `myapp://` | `/` |
 
-The fragment is dropped and nothing is percent-decoded, the same as web's
-`location.pathname`. Routes match by prefix exactly as at cold start. A path
+The fragment never routes and nothing is percent-decoded, the same as web's
+`location.pathname`. The app still gets the fragment: `DeepLink::fragment`
+on the link `on_link`, `intercept`, `initial_link` and `current_url` hand
+it, on every target. Routes match by prefix exactly as at cold start. A path
 no screen fully matches resolves the way the same URL would at launch,
 usually to the index screen.
 
