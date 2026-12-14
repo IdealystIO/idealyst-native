@@ -299,6 +299,7 @@ pub mod list;
 pub mod menu;
 /// Shared scrolling panel for the anchored-menu family (Select/Menu/SubMenu/
 /// Autocomplete). Internal — not a component; see `menu_panel::scrolling_menu_panel`.
+pub(crate) mod menu_keys;
 pub(crate) mod menu_panel;
 /// Press-drag-release picking for menu rows. Internal — see the module docs.
 pub(crate) mod press_drag;

@@ -5949,6 +5949,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A Menu or Select is driven from the keyboard** (`idea-ui` minor; #3184). An open menu took
+  no focus and handled no key, so one opened from the keyboard (a table cell's pick editor,
+  opened by Enter) could only be picked with a pointer. Now ArrowDown and ArrowUp move a
+  highlight over the open menu's rows (wrapping; on-screen order; disabled rows passed over),
+  Home and End jump to the ends, and Enter or Space picks the highlighted row, scrolling a capped
+  list to keep it in view. Only the topmost open menu acts, and the panel still takes no focus.
+  In `Menu`, `SubMenu` flyouts and `Select`. A `SubMenu`'s own row is not reached by the keys
+  yet. Apps that drove a menu's rows with their own `on_key` (CrewForge's `PickEditor`) should
+  drop it, or each key moves twice.
+
 - **The capability-coverage gate is green again** (`capability-coverage`, unpublished dev
   crate; #3264). Nothing runs `cargo test -p capability-coverage` automatically, so since
   2026-11-13 new default-bodied caps methods (placeholder ink, content sensitivity, return

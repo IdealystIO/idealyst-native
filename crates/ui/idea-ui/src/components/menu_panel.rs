@@ -12,6 +12,7 @@
 //! the modal scroller's "content-sized up to a cap, then scroll" shape (see
 //! [`crate::components::modal::modal_scroll_sheet`]).
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use runtime_core::primitives::portal::AnchorTarget;
@@ -121,6 +122,7 @@ fn slotted_panel_children(
     rows: Vec<Element>,
     header: Option<Element>,
     footer: Option<Element>,
+    scroller: &RowScroller,
 ) -> Vec<Element> {
     // Received-elements plumbing (the panel's children arrive as params),
     // not ad-hoc child authoring — the legitimate Vec<Element> shape.
@@ -128,7 +130,7 @@ fn slotted_panel_children(
     if let Some(h) = header {
         children.push(h);
     }
-    children.push(capped_scroller(rows));
+    children.push(capped_scroller(rows, scroller));
     if let Some(f) = footer {
         children.push(f);
     }
@@ -164,7 +166,16 @@ pub(crate) fn slotted_menu_panel(
     // because its rect is (see `press_drag`).
     let area: runtime_core::Ref<runtime_core::ViewHandle> = runtime_core::Ref::new();
     crate::components::press_drag::register_panel(move || area.with(|h| h.absolute_frame()).flatten());
-    let panel = runtime_core::view(slotted_panel_children(rows, header, footer)).bind(area);
+    // The keys drive its rows too (`menu_keys`), scrolling a highlighted
+    // row into the capped scroller's view.
+    let scroller = RowScroller::default();
+    {
+        let scroller = scroller.clone();
+        crate::components::menu_keys::key_panel(move || area.with(|h| h.absolute_frame()).flatten(), move |row| {
+            scroller.reveal(row)
+        });
+    }
+    let panel = runtime_core::view(slotted_panel_children(rows, header, footer, &scroller)).bind(area);
     let panel = if slotted { panel.preserves_focus(true) } else { panel };
     // The panel fades and scales in (`pop_in`). Its style is static, which
     // is what lets the start-transparent rule live on it.
@@ -203,7 +214,7 @@ pub(crate) fn combobox_menu_panel(
     max_width: Option<f32>,
 ) -> Element {
     let viewport = viewport_size();
-    runtime_core::view(slotted_panel_children(rows, header, footer))
+    runtime_core::view(slotted_panel_children(rows, header, footer, &RowScroller::default()))
         .preserves_focus(true)
         .with_style(SelectStyles::menu().inline_with(move || {
             // Reading the viewport subscribes this style: a window resize
@@ -224,18 +235,53 @@ pub(crate) fn combobox_menu_panel(
         .into_element()
 }
 
+/// The capped row scroller's handles, for scrolling a row into view from
+/// the keyboard (`menu_keys`).
+#[derive(Clone)]
+pub(crate) struct RowScroller {
+    body: runtime_core::Ref<runtime_core::ViewHandle>,
+    scroll: runtime_core::Ref<runtime_core::ScrollViewHandle>,
+    /// The scroller's offset, as its last `on_scroll` reported it.
+    offset: Rc<Cell<f32>>,
+}
+
+impl Default for RowScroller {
+    fn default() -> Self {
+        RowScroller { body: runtime_core::Ref::new(), scroll: runtime_core::Ref::new(), offset: Rc::default() }
+    }
+}
+
+impl RowScroller {
+    fn reveal(&self, row: runtime_core::ViewportRect) {
+        let Some(body) = self.body.with(|h| h.absolute_frame()).flatten() else { return };
+        // On screen the body starts `offset` above the scroller's top, and
+        // the scroller shows the body up to the cap.
+        let visible = body.height.min(menu_max_height(viewport_size().peek().height));
+        let offset = self.offset.get();
+        let content_top = body.y;
+        if let Some(to) = crate::components::menu_keys::reveal_offset(row, content_top, offset, visible) {
+            self.offset.set(to);
+            self.scroll.with(|h| h.scroll_to(0.0, to));
+        }
+    }
+}
+
 /// The shared "content-sized up to a viewport-aware cap, then scroll" row
 /// scroller both panel shapes wrap (see the module docs for why the cap
 /// exists). Reactive height cap: re-resolves the `max_height` when the
 /// viewport changes. `with_computed`'s cache key folds identical caps across
 /// menu instances onto one backend class (mirrors `modal.rs`'s scroller).
-fn capped_scroller(rows: Vec<Element>) -> Element {
+fn capped_scroller(rows: Vec<Element>, scroller: &RowScroller) -> Element {
     let body = runtime_core::view(rows)
         .with_style(|| StyleApplication::new(menu_body_sheet()))
+        .bind(scroller.body)
         .into_element();
 
     let viewport = viewport_size();
+    let offset = scroller.offset.clone();
     runtime_core::primitives::scroll_view::scroll_view(vec![body])
+        .bind(scroller.scroll)
+        .on_scroll(move |_, y| offset.set(y))
         .with_style(move || {
             let max_h = menu_max_height(viewport.get().height);
             StyleApplication::new(menu_scroll_sheet()).with_inline(StyleRules {

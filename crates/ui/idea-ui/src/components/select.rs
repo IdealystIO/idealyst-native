@@ -819,12 +819,17 @@ fn menu_row(
         }
     });
     let selected_id = opt_id.clone();
+    // The keys reach the row in an open menu (`menu_keys`); `lit` is their
+    // highlight, drawn with the selected row's wash.
+    let handle: Ref<PressableHandle> = Ref::new();
+    let lit = runtime_core::signal(false);
+    crate::components::menu_keys::key_row(move || handle.with(|h| runtime_core::primitives::portal::AnchorableHandle::rect(h)), lit, on_click.clone());
     let row_style = SelectStyles::option()
-        .set(Reactive::Dynamic(Rc::new(move || option_active(value.get() == opt_id))))
+        .set(Reactive::Dynamic(Rc::new(move || option_active(value.get() == opt_id || lit.get()))))
         .overridden(styles.option.as_ref());
     let text_child =
         option_text(opt_label, opt_description, move || value.get() == selected_id);
-    let row = runtime_core::pressable(vec![text_child], move || (on_click)()).with_style(row_style);
+    let row = runtime_core::pressable(vec![text_child], move || (on_click)()).with_style(row_style).bind(handle);
     with_test_id!(row, opt_test_id).into_element()
 }
 

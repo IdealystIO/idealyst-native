@@ -43,6 +43,19 @@
 //! (`runtime_shared::held_press` — iOS and Android today). The mechanism is
 //! `components/press_drag.rs`.
 //!
+//! # The keyboard
+//!
+//! An open menu takes the keys without taking focus (so a field it was
+//! opened from keeps it): ArrowDown and ArrowUp move a highlight over the
+//! rows, wrapping, Home and End jump to the first and last, and Enter or
+//! Space picks the highlighted row. Rows go in on-screen order and a
+//! disabled row is passed over. Only the topmost open menu (a flyout over
+//! its menu) acts. While a text field holds the keyboard (a search header)
+//! Home, End and Space stay the field's; the arrows and Enter still drive
+//! the rows. `Select`'s menu works the same way. A `SubMenu`'s own row is
+//! not reached by the keys; hover or press it to open its flyout, whose rows
+//! then are. The mechanism is `components/menu_keys.rs`.
+//!
 //! A `SubMenu` flyout mounts conditionally, so its contents are passed
 //! as reconstructable [`MenuEntry`] data (mirroring `Select`'s menu),
 //! whereas top-level `Menu` contents are composed children. See the
@@ -641,14 +654,15 @@ pub fn MenuItem(props: MenuItemProps) -> Element {
     });
     let row: Ref<PressableHandle> = Ref::new();
     let lit = signal(false);
-    // A disabled row is never under a dragged press: it neither lights
-    // nor picks on release.
+    // A disabled row is never under a dragged press, nor reached by the
+    // keys: it neither lights nor picks.
     let drag_off = disabled.clone();
-    follow_press(
-        move || if runtime_core::untrack(|| drag_off.get()) { None } else { row.with(|h| h.rect()) },
-        lit,
-        on_select.clone(),
-    );
+    let rect = Rc::new(move || if runtime_core::untrack(|| drag_off.get()) { None } else { row.with(|h| h.rect()) });
+    {
+        let rect = rect.clone();
+        follow_press(move || rect(), lit, on_select.clone());
+    }
+    crate::components::menu_keys::key_row(move || rect(), lit, on_select.clone());
 
     // A live `active` re-styles the row in place; so do the drag and a
     // live `disabled`. A disabled row never reads as active.
@@ -1078,6 +1092,7 @@ fn flyout_row(entry: MenuEntry, close: Rc<dyn Fn()>, styles: &MenuSlotStyles) ->
     let handle: Ref<PressableHandle> = Ref::new();
     let lit = signal(false);
     follow_press(move || handle.with(|h| h.rect()), lit, pick.clone());
+    crate::components::menu_keys::key_row(move || handle.with(|h| h.rect()), lit, pick.clone());
     let row = runtime_core::pressable(kids, move || (pick)());
     with_test_id!(row, test_id)
         .with_style(
