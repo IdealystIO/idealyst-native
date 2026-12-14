@@ -91,6 +91,8 @@ pub struct CargoStream {
     seen: HashSet<String>,
     current: Option<String>,
     errors: u32,
+    /// Each error-level diagnostic's plain rendered text.
+    error_texts: Vec<String>,
     executable: Option<String>,
     unit_messages: Vec<String>,
     /// When each package's `Compiling` line arrived, by (name, version).
@@ -125,6 +127,13 @@ impl CargoStream {
     /// Error-level diagnostics seen so far.
     pub fn errors(&self) -> u32 {
         self.errors
+    }
+
+    /// The text of each error-level diagnostic seen so far (rendered,
+    /// without colour): for a caller that recognises one failure by what
+    /// it says, as the web build does a stale component table's link.
+    pub fn error_texts(&self) -> &[String] {
+        &self.error_texts
     }
 
     /// The last executable cargo reported building (a `compiler-artifact`
@@ -201,6 +210,7 @@ impl CargoStream {
                 let Some(diagnostic) = diagnostic(&msg) else { return Vec::new() };
                 if diagnostic.is_error() {
                     self.errors += 1;
+                    self.error_texts.push(diagnostic.rendered.clone());
                 }
                 vec![DevEvent::Diagnostic { target: self.target.clone(), diagnostic }]
             }

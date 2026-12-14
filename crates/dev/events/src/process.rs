@@ -86,6 +86,8 @@ pub fn explain_rebuilds() -> bool {
 pub struct CargoSummary {
     /// Error-level rustc diagnostics.
     pub errors: u32,
+    /// Their rendered text, without colour.
+    pub error_texts: Vec<String>,
     /// Distinct packages compiled or found fresh.
     pub compiled: u32,
     /// The last executable the build produced (or found fresh) — the
@@ -203,6 +205,7 @@ pub fn run_cargo(
         .lock()
         .map(|s| CargoSummary {
             errors: s.errors(),
+            error_texts: s.error_texts().to_vec(),
             compiled: s.compiled(),
             executable: s.executable().map(PathBuf::from),
             unit_messages: s.unit_messages().to_vec(),
@@ -468,6 +471,7 @@ mod tests {
             run_cargo(Command::new("sh").args(["-c", script, "sh"]), &r, "web", None).unwrap();
         assert_eq!(status.code(), Some(101));
         assert_eq!(summary.errors, 1);
+        assert_eq!(summary.error_texts, ["error: boom\n"], "each error's text, for a caller that reads it");
         assert_eq!(summary.compiled, 1);
         let events: Vec<DevEvent> = q.drain().into_iter().map(|e| e.event).collect();
         assert!(events.iter().any(|e| matches!(e,

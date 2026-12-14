@@ -47,6 +47,7 @@ use build_ios::{
 };
 
 mod premint;
+pub mod remote_table;
 pub mod service_worker;
 pub use premint::PREMINT_CSS_NAME;
 
@@ -3523,27 +3524,75 @@ fn cargo_build_wasm(
             project_dir.display(),
         ),
     );
-    // Captured, not inherited: every line cargo writes becomes an event
-    // (the plain sink prints it exactly as cargo would have), and its
-    // JSON messages become progress and structured diagnostics.
-    let (status, summary) =
-        dev_events::process::run_cargo(&mut cmd, reporter, TARGET, Some(closure))
-            .with_context(|| "exec cargo")?;
-    if !status.success() {
-        if strip_panics {
-            anyhow::bail!(
-                "cargo exited with {status}\n\n\
-                 `--strip-panics` recompiles std on nightly via `-Z build-std`, which needs:\n  \
-                 * a *recent* nightly (an old rolling `nightly` may fail to parse the workspace manifest — `rustup update nightly`)\n  \
-                 * the `rust-src` component for that nightly (`rustup component add rust-src --toolchain <nightly>`)\n\
-                 Pin a specific known-good nightly with `IDEALYST_NIGHTLY=nightly-YYYY-MM-DD`.\n\
-                 Or drop `--strip-panics` to build on the default stable toolchain."
-            );
+    // The component table of an app that loads remote bundles: compiled in
+    // when one exists, rewritten from the linked module's exports, and the
+    // bin relinked when it changed. See `remote_table`.
+    let module = target_dir
+        .join("wasm32-unknown-unknown")
+        .join(if release { "release" } else { "debug" })
+        .join(format!("{bin_name}.wasm"));
+    let table = remote_table::table_path(&module);
+    let mut use_table = table.is_file();
+    let mut stale_retried = false;
+    let mut unit_messages = Vec::new();
+    // At most: a stale table's failed link, the link without it, and the
+    // link with the rewritten one.
+    for _ in 0..3 {
+        // A copy per pass: `run_cargo` appends its own flags to the
+        // command it is given, and cargo refuses `--color` twice.
+        let mut pass = remote_table::command_copy(&cmd);
+        if use_table {
+            pass.env(remote_table::TABLE_ENV, &table);
+        } else {
+            pass.env_remove(remote_table::TABLE_ENV);
         }
-        anyhow::bail!("cargo exited with {status}");
+        // Captured, not inherited: every line cargo writes becomes an event
+        // (the plain sink prints it exactly as cargo would have), and its
+        // JSON messages become progress and structured diagnostics.
+        let (status, summary) =
+            dev_events::process::run_cargo(&mut pass, reporter, TARGET, Some(closure.clone()))
+                .with_context(|| "exec cargo")?;
+        unit_messages.extend(summary.unit_messages);
+        if !status.success() {
+            if use_table && !stale_retried && remote_table::stale_table_failure(&summary.error_texts) {
+                reporter.log(
+                    "build-web",
+                    "the component table names a registration that no longer exists: linking without it",
+                );
+                let _ = fs::remove_file(&table);
+                use_table = false;
+                stale_retried = true;
+                continue;
+            }
+            return Err(cargo_failure(status, strip_panics));
+        }
+        let compiled = if use_table { fs::read_to_string(&table).ok() } else { None };
+        let wasm = fs::read(&module).with_context(|| format!("read {}", module.display()))?;
+        match remote_table::next_step(compiled.as_deref(), &remote_table::registrations(&wasm)?) {
+            remote_table::Next::Done => return Ok(unit_messages),
+            remote_table::Next::Rebuild(source) => {
+                fs::write(&table, source).with_context(|| format!("write {}", table.display()))?;
+                reporter.log("build-web", "the component table changed: relinking with the new one");
+                use_table = true;
+            }
+        }
     }
-    // The build's units, for the post-build prune (`target_gc`).
-    Ok(summary.unit_messages)
+    anyhow::bail!("the component table at {} did not settle after three links", table.display())
+}
+
+/// The error for a failed `cargo build` of the app's wasm.
+fn cargo_failure(status: std::process::ExitStatus, strip_panics: bool) -> anyhow::Error {
+    if strip_panics {
+        return anyhow::anyhow!(
+            "cargo exited with {status}\n\n\
+             `--strip-panics` recompiles std on nightly via `-Z build-std`, which needs:\n  \
+             * a *recent* nightly (an old rolling `nightly` may fail to parse the workspace manifest — `rustup update nightly`)\n  \
+             * the `rust-src` component for that nightly (`rustup component add rust-src --toolchain <nightly>`)\n\
+             Pin a specific known-good nightly with `IDEALYST_NIGHTLY=nightly-YYYY-MM-DD`.\n\
+             Or drop `--strip-panics` to build on the default stable toolchain."
+        );
+    }
+    anyhow::anyhow!("cargo exited with {status}")
 }
 
 /// The flags `wasm-bindgen --target web` gets beyond the target, by
