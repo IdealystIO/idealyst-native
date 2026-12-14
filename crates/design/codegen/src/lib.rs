@@ -41,11 +41,17 @@ pub struct Output {
     pub slots_path: String,
 }
 
-/// One hand-written function the generated module calls.
+/// One hand-written function the generated module calls: a plain fn for
+/// a value, derived or handler slot, a `#[component]` for a `code` node.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SlotFn {
+    /// The slot's name in the model (`note_list`).
     pub name: String,
-    /// `pub fn name(state: &State) -> Option<String>`
+    /// The Rust fn the slot module defines: the model's name, or for a
+    /// `code` node its PascalCase component (`NoteList`).
+    pub item: String,
+    /// `pub fn name(state: &State) -> Option<String>`, or
+    /// `#[component]\npub fn NoteList(#[prop(required)] state: State) -> Element`.
     pub signature: String,
     /// The stub: the signature with a `todo!` body.
     pub stub: String,
@@ -82,6 +88,7 @@ pub fn generate(model: &Model, vocab: &Vocabulary, speller: &dyn Speller, source
     }
     gen.spelled = spelled;
     let tree = gen.node(&model.tree, 2, &BTreeSet::new())?;
+    gen.check_slot_names()?;
     Ok(gen.finish(source, tree))
 }
 
@@ -254,7 +261,27 @@ impl<'a> Gen<'a> {
         let unused: Vec<String> = std::iter::once("state".to_string()).chain((0..args.len()).map(|i| format!("arg{i}"))).collect();
         let unused = if unused.len() == 1 { unused[0].clone() } else { format!("({})", unused.join(", ")) };
         let stub = format!("/// {what}\n{signature} {{\n    let _ = {unused};\n    todo!(\"{name}\")\n}}\n");
-        self.slots.push(SlotFn { name: name.to_string(), signature, stub });
+        self.slots.push(SlotFn { name: name.to_string(), item: name.to_string(), signature, stub });
+    }
+
+    /// A `code` node's slot: a `#[component]` taking the screen's state as
+    /// a required prop, which the generated module imports by name and
+    /// calls through `ui!` (a `ui!` tag is one identifier: a
+    /// `slots::NoteList(…)` path would parse as a plain fn call). A
+    /// plain `fn(&State) -> Element` would be a component outside
+    /// `#[component]` (CLAUDE.md §9.5), and `idealyst lint`'s
+    /// `prefer-component` flags it in every app that fills one. Returns
+    /// the component's name.
+    fn element_slot(&mut self, name: &str, what: &str) -> String {
+        let item = pascal_case(name);
+        if self.slots.iter().any(|s| s.name == name) {
+            return item;
+        }
+        self.uses_state = true;
+        let signature = format!("#[component]\npub fn {item}(#[prop(required)] state: State) -> Element");
+        let stub = format!("/// {what}\n{signature} {{\n    let _ = state;\n    todo!(\"{name}\")\n}}\n");
+        self.slots.push(SlotFn { name: name.to_string(), item: item.clone(), signature, stub });
+        item
     }
 
     /// One node as `ui!` source at `depth` (in units of four spaces).
@@ -265,8 +292,8 @@ impl<'a> Gen<'a> {
         match node.kind().expect("checked") {
             NodeKind::Component(path) => self.component(node, path, depth, closure),
             NodeKind::Code(slot) => {
-                self.slot(slot, &[], Some("Element"), &format!("The `{}` node: content the kit can't draw.", node.id));
-                Ok(format!("{pad}{{ slots::{slot}(&state) }}"))
+                let item = self.element_slot(slot, &format!("The `{}` node: content the kit can't draw.", node.id));
+                Ok(format!("{pad}{item}(state = state)"))
             }
             NodeKind::If => {
                 let Some(Value::Read(r)) = &node.cond else { unreachable!("checked") };
@@ -491,6 +518,27 @@ impl<'a> Gen<'a> {
         code
     }
 
+    /// A `code` slot's component is imported by its name, so that name
+    /// must not already be taken in the generated module.
+    fn check_slot_names(&self) -> Result<(), String> {
+        let taken: BTreeSet<&str> = self
+            .imports
+            .iter()
+            .map(|p| p.rsplit("::").next().unwrap_or(p))
+            .chain(self.core.iter().copied())
+            .chain([self.model.name.as_str()])
+            .collect();
+        for s in self.slots.iter().filter(|s| s.item != s.name) {
+            if taken.contains(s.item.as_str()) {
+                return Err(format!(
+                    "the `code` slot `{}` becomes the component `{}`, a name the screen already uses; rename the slot",
+                    s.name, s.item
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn finish(mut self, source: &str, tree: String) -> Output {
         let model = self.model;
         let mut body = Vec::new();
@@ -532,7 +580,13 @@ impl<'a> Gen<'a> {
         let mut uses = vec![format!("use {}::{{{}}};", self.vocab.surface(), self.core.iter().copied().collect::<Vec<_>>().join(", "))];
         uses.extend(use_lines(&self.imports));
         uses.sort();
-        let slots_use = if self.slots.is_empty() && !needs_state { String::new() } else { format!("\nuse super::{slots_mod} as slots;\n") };
+        let components: Vec<&str> =
+            self.slots.iter().filter(|s| s.item != s.name).map(|s| s.item.as_str()).collect();
+        let slots_use = match components.as_slice() {
+            _ if self.slots.is_empty() && !needs_state => String::new(),
+            [] => format!("\nuse super::{slots_mod} as slots;\n"),
+            items => format!("\nuse super::{slots_mod}::{{self as slots, {}}};\n", items.join(", ")),
+        };
         let doc: String = model.doc.lines().map(|l| format!("/// {l}\n")).collect();
         let lets = if body.is_empty() { String::new() } else { format!("{}\n\n", body.join("\n")) };
         let module = format!(
@@ -552,6 +606,9 @@ impl<'a> Gen<'a> {
         }
         if self.slots.iter().any(|s| s.signature.contains("Element")) {
             core.insert("Element");
+        }
+        if self.slots.iter().any(|s| s.signature.starts_with("#[component]")) {
+            core.insert("component");
         }
         let uses = match core.into_iter().collect::<Vec<_>>().as_slice() {
             [] => String::new(),
@@ -591,6 +648,18 @@ fn captures(model: &Model, region: &Node) -> Vec<String> {
         }
     }
     out.into_iter().collect()
+}
+
+/// `note_list` → `NoteList`: a snake_case slot name as its component's.
+fn pascal_case(snake: &str) -> String {
+    snake
+        .split('_')
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let mut c = w.chars();
+            c.next().map(|f| f.to_ascii_uppercase().to_string() + c.as_str()).unwrap_or_default()
+        })
+        .collect()
 }
 
 fn sig(args: &[String]) -> String {
@@ -672,5 +741,12 @@ mod tests {
         assert_eq!(literal(&Value::Number(2.0), "usize"), "2_usize");
         assert_eq!(literal(&Value::None, "Option<String>"), "None::<String>");
         assert_eq!(literal(&Value::Text("Ada".into()), "String"), "String::from(\"Ada\")");
+    }
+
+    #[test]
+    fn a_code_slot_is_named_as_its_component() {
+        assert_eq!(pascal_case("note_list"), "NoteList");
+        assert_eq!(pascal_case("chart2_panel"), "Chart2Panel");
+        assert_eq!(pascal_case("usage"), "Usage");
     }
 }

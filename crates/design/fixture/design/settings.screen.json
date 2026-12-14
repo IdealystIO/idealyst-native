@@ -181,6 +181,10 @@
                     }
                   }
                 ]
+              },
+              {
+                "id": "n1",
+                "code": "name_note"
               }
             ]
           },
@@ -323,6 +327,7 @@
   },
   "palette": [
     "kit",
-    "project"
+    "project",
+    "code"
   ]
 }

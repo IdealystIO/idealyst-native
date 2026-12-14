@@ -5,7 +5,7 @@ use idea_ui::{Button, ButtonVariant, Field, Stack, StackGap, Switch, Typography,
 use idea_ui_layout::{Action, Dialog, FieldGrid, Page, PageHeader, Section};
 use runtime_core::{Element, component, handle, memo, signal, ui};
 
-use super::settings_screen_slots as slots;
+use super::settings_screen_slots::{self as slots, NameNote};
 
 /// Profile, notifications and the danger zone.
 #[component]
@@ -47,6 +47,7 @@ pub fn SettingsScreen() -> Element {
                                 on_change = handle(move |v: String| email.set(v)),
                             )
                         }
+                        NameNote(state = state)
                     }
                     Section(
                         title = "Notifications",

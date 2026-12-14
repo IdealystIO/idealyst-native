@@ -3,7 +3,8 @@
 //! generated module calls each function here, and rustc names any
 //! that is missing or mistyped.
 
-use runtime_core::Signal;
+use idea_ui::{Typography, TypographyKind};
+use runtime_core::{component, rx, ui, Element, Signal};
 
 /// `SettingsScreen`'s state, as the generated module makes it.
 #[derive(Clone, Copy)]
@@ -36,5 +37,16 @@ pub fn delete_workspace(state: &State) {
 pub fn digest_changed(state: &State, arg0: bool) {
     if arg0 {
         state.product_updates.set(true);
+    }
+}
+
+/// The `n1` node: how teammates see the display name, as it is typed.
+#[component]
+pub fn NameNote(#[prop(required)] state: State) -> Element {
+    ui! {
+        Typography(
+            content = rx!(format!("Teammates see you as {}.", state.display_name.get().trim())),
+            kind = TypographyKind::Caption,
+        )
     }
 }

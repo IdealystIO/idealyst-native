@@ -216,8 +216,8 @@ The parts:
   - `if` / `match` / `for`: control flow, as the `ui!` macro has it.
     `if` and `match` take a state or derived ref as the condition; `for`
     takes a list state, an `as` name and a required `key` field.
-  - `code`: an element slot, a named hand-written function returning
-    `Element` (§2.2).
+  - `code`: an element slot, a named hand-written `#[component]` the
+    generated module calls through `ui!` (§2.2, §4.2).
 - **Regions.** Layouts take most of their content through named props,
   not children: `Page.header` and `Page.body`, `SplitView.first` and
   `second`, `PageHeader.leading` and `status`, `Dialog.body` and
@@ -254,8 +254,8 @@ The parts:
   its own piece of work on top of the same handler entries.
 - **Slots** are the boundary with hand-written Rust. A slot has a name
   and a type the generator derives from where it is used (`Fn()` for a
-  handler, `Option<String>` for `name_error`, `Element` for a `code`
-  node). §4.2 shows the code they become.
+  handler, `Option<String>` for `name_error`, a `#[component]` for a
+  `code` node). §4.2 shows the code they become.
 
 ### 2.2 The palette: design system first, with a themed escape hatch
 
@@ -267,7 +267,7 @@ the first tier alone.
 | `kit` | idea-ui components and `idea-ui-layout` (layouts, header, toolbar, blocks, adaptive overlays) | yes | choice props (tone, variant, size, gap keys), and a token-only `restyle` per instance |
 | `project` | the app's own `#[component]`s from the catalog | opt in | whatever its props are; its insides are code and get the theme lint |
 | `primitives` | `view`, `text`, `image`, `icon`, `scroll_view`, … | opt in | only `{"sheet": path}`: a reference to a `stylesheet!` written in code over the theme's token vocabulary |
-| `code` | a slot function returning `Element` | opt in | none in the model; its code gets the theme lint |
+| `code` | a slot `#[component]` taking the screen's state | opt in | none in the model; its code gets the theme lint |
 
 **The kit tier is the design system.** `vocabulary` lists it first, and
 `design_new` builds every new screen on a kit layout. Two things keep it
@@ -631,6 +631,21 @@ pub fn save_profile(s: &State) { todo!("save_profile") }
 pub fn delete_workspace(s: &State) { todo!("delete_workspace") }
 ```
 
+A `code` node's slot is the one that draws, so it is a component, not a
+function: the slot `usage_note` becomes
+
+```rust
+#[component]
+pub fn UsageNote(#[prop(required)] state: State) -> Element { todo!("usage_note") }
+```
+
+and the generated module imports it by name and calls it inside its
+`ui!` as `UsageNote(state = state)` (a `ui!` tag is one identifier, so a
+code slot can't share a name with a component the screen uses). The model keeps the snake_case slot
+name; only the Rust is PascalCase. A plain `fn usage_note(state: &State)
+-> Element` would be a component outside `#[component]` (CLAUDE.md §9.5),
+which `idealyst lint`'s `prefer-component` rule flags.
+
 Rules the generator follows, and how each is checked:
 
 - **CLAUDE.md §9.** `#[component]` with inline props (an explicit
@@ -967,7 +982,8 @@ and a `Dialog`, plus one project component.
    design run drew a `prefer-component` lint warning on its slot
    function (`fn note_list(state: &State) -> Element`): the slot shape
    design-mcp asks for trips the lint, so either the slot stub or the
-   lint should change.
+   lint should change. The stub changed: a `code` slot is now a
+   `#[component]` (§4.2, LumiTask #3271).
 
 **Phase 2: apps and data.** App files with `AppFrame`, swap and stack
 navigators and routes; `SplitView` and `Flow` screens; the primitives

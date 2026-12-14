@@ -512,7 +512,7 @@ impl DesignService {
         match std::fs::read_to_string(&slots_file) {
             Ok(existing) => {
                 let missing: Vec<&design_codegen::SlotFn> =
-                    out.slot_fns.iter().filter(|s| !existing.contains(&format!("fn {}(", s.name))).collect();
+                    out.slot_fns.iter().filter(|s| !existing.contains(&format!("fn {}(", s.item))).collect();
                 if !missing.is_empty() {
                     text += &format!("{} is missing these slot functions; add them:\n", out.slots_path);
                     for s in missing {
@@ -667,8 +667,11 @@ in the framework's own vocabulary; it holds no Rust and no raw colours or sizes,
 it stays on the app's theme. Workflow: design_new (pick a layout) → vocabulary (props of a component) → \
 design_edit (ops) → design_check → design_preview (phone and desktop, real theme) → design_generate \
 (write=true, check=true), then fill in the slot functions it names. Logic the model can't hold (a \
-validation, a save) is a slot: a named hand-written function. Project components and code nodes are \
-off until the model's palette lists \"project\" / \"code\".";
+validation, a save) is a slot: a named hand-written function taking the screen's `&State`. A code \
+node's slot is a `#[component]` instead (slot `note_list` → `#[component] pub fn NoteList(#[prop(required)] \
+state: State) -> Element`, built with `ui!`), which the generated module imports and calls in its `ui!` as `NoteList(state = \
+state)`; keep that shape, since a plain `fn(&State) -> Element` trips `idealyst lint`. Project components \
+and code nodes are off until the model's palette lists \"project\" / \"code\".";
 
 #[cfg(test)]
 mod tests {

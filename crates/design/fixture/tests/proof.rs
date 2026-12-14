@@ -64,7 +64,10 @@ fn one_the_model_checks_clean_with_no_rule_warnings() {
     assert!(found.is_empty(), "{found:#?}");
     let warnings = design_rules::rules(&m, &v);
     assert!(warnings.is_empty(), "{warnings:#?}");
-    assert_eq!(design_model::outside_kit(&m, &v), [("u1".to_string(), design_model::Tier::Project)]);
+    assert_eq!(
+        design_model::outside_kit(&m, &v),
+        [("n1".to_string(), design_model::Tier::Code), ("u1".to_string(), design_model::Tier::Project)]
+    );
 }
 
 #[test]
@@ -135,7 +138,49 @@ fn four_the_committed_module_is_what_the_model_generates_and_renders_the_same_te
             .join()
             .unwrap();
         let app = design_host::render::visible_text(&html);
-        assert_eq!(words(&app), words(&preview.text), "at {width}: the app shows what the preview showed");
+        // The preview draws a `code` node as its slot's name; the app runs
+        // the filled-in slot.
+        let previewed = preview.text.replace("⟨name_note⟩", "Teammates see you as Ada.");
+        assert_eq!(words(&app), words(&previewed), "at {width}: the app shows what the preview showed");
+    }
+}
+
+/// LumiTask #3271: a `code` node's slot was stubbed as `pub fn
+/// name_note(state: &State) -> Element`, a component outside
+/// `#[component]` that `prefer-component` flagged in every app that filled
+/// one. The stub is a `#[component]` the generated module calls through
+/// `ui!`, and a filled-in one lints clean.
+#[test]
+fn regression_a_filled_code_slot_lints_clean() {
+    let v = vocab();
+    let out = design_codegen::generate(&model(), &v, &Host(v.clone()), MODEL).unwrap();
+    let slot = out.slot_fns.iter().find(|s| s.name == "name_note").expect("the code node's slot");
+    assert_eq!(slot.item, "NameNote");
+    assert!(slot.signature.starts_with("#[component]\npub fn NameNote(#[prop(required)] state: State) -> Element"), "{}", slot.signature);
+    assert!(out.module.contains("NameNote(state = state)") && out.module.contains("settings_screen_slots::{self as slots, NameNote}"), "{}", out.module);
+    assert!(out.slots_stub.contains("use runtime_core::{Element, Signal, component};"), "{}", out.slots_stub);
+
+    // The committed slot module fills the slot in; the stub as written
+    // lints clean too.
+    let slots = std::fs::read_to_string(root().join(&out.slots_path)).unwrap();
+    for (name, code) in [("filled", slots.as_str()), ("stub", out.slots_stub.as_str())] {
+        let found = lint::lint_source(code, std::path::Path::new(&out.slots_path), &lint::Config::default()).unwrap();
+        assert!(found.is_empty(), "the {name} slot module has lint findings: {found:#?}");
+    }
+}
+
+/// A `code` slot's component is imported into the generated module by
+/// name, so a slot whose component name is already taken there (the
+/// screen's own, or a kit component it uses) is refused with a message
+/// naming the slot, not left to a confusing rustc error.
+#[test]
+fn a_code_slot_named_like_a_component_the_screen_uses_is_refused() {
+    let v = vocab();
+    for taken in ["settings_screen", "typography"] {
+        let renamed = std::fs::read_to_string(root().join(MODEL)).unwrap().replace("\"name_note\"", &format!("\"{taken}\""));
+        let model = Model::load(&renamed).unwrap();
+        let err = design_codegen::generate(&model, &v, &Host(v.clone()), MODEL).unwrap_err();
+        assert!(err.contains(&format!("`{taken}`")) && err.contains("rename the slot"), "{err}");
     }
 }
 
@@ -151,7 +196,7 @@ fn regression_generated_code_for_an_idealyst_new_app_imports_only_idealyst() {
         assert!(!code.contains("runtime_core"), "the {name} names runtime_core:\n{code}");
     }
     assert!(out.module.contains("use idealyst::{"), "{}", out.module);
-    assert!(out.slots_stub.contains("use idealyst::Signal;"), "{}", out.slots_stub);
+    assert!(out.slots_stub.contains("use idealyst::{Element, Signal, component};"), "{}", out.slots_stub);
 }
 
 fn words(s: &str) -> Vec<&str> {
