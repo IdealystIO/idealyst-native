@@ -8061,6 +8061,7 @@ dependencies = [
  "backend-ssr",
  "icons-lucide",
  "idea-ui",
+ "idea-ui-layout",
  "idea-ui-nav",
  "lint",
  "mcp-design-server",

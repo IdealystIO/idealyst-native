@@ -1998,6 +1998,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   (`rx!(ListPhase::of(r.loading(), r.error()))`). Rule `empty-state` now allows that one
   clearing action.
 
+- **The design MCP teaches `ListStates`** (`mcp-design-server` minor; #3282). The `states` skill
+  and the `collection_states` recipe drew a list's states by hand (a `match` on
+  `network_state()`, an `Alert`, a recipe-local `EmptyState`); both now use `ListStates`, and
+  `search_design` for "empty state", "loading", "no results", "error retry" or "list" lands on
+  them. The recipe checker compiles against idea-ui-layout.
+
 - **Plugin points: bundles the app has never seen implement components it declares**
   (`runtime-macros`, `runtime-core`, `runtime-vocabulary`, `build-remote` minor; `remote-host`
   and `remote-bundle` major, see Behaviour changes; #3191, phase 2 of `docs/proposals/plugins.md`). `#[plugin_point]` on a

@@ -1,22 +1,27 @@
 +++
 title = "Loading, empty, error and success states"
-summary = "The five states of a data screen and the states of an action — what to show for each with idea-ui (Skeleton, Spinner, Alert, EmptyState, Toast) and how to drive them from resource/mutation."
+summary = "The five states of a data screen and the states of an action. A list's loading, error-with-retry, empty and no-results states come from idea-ui-layout's ListStates; the rest from idea-ui (Skeleton, Spinner, Alert, Toast), driven from resource/mutation."
 when = "Any screen that loads data or any action that can be slow or fail."
 order = 50
-tags = ["states", "loading", "empty", "error", "skeleton", "toast", "resource", "feedback"]
+tags = ["states", "loading", "empty", "error", "retry", "no results", "list", "ListStates", "skeleton", "toast", "resource", "feedback"]
 +++
 # Loading, empty, error and success states
 
 ## Data screens: five states
 
-| State | Show | idea-ui |
+**A list or table: use `idea_ui_layout::ListStates`.** It draws the
+loading, error (with retry), first-run empty and no-results states in
+the room the rows stand in, in the screen's own words. Don't hand-build
+them; the `collection_states` recipe is the whole screen.
+
+| State | Show | Built by |
 | --- | --- | --- |
-| loading (first load) | skeleton rows/tiles in the data's shape | `Skeleton(width, height)` in the real layout |
+| loading (first load) | placeholder rows in the data's shape | `ListStates(loading = …)`, a spinner by default; `Skeleton` rows for a custom placeholder |
 | refreshing (data already shown) | keep the data; a small inline indicator | `Spinner(size = Small)` by the title, or `Progress(Indeterminate)` at the top |
-| error | what failed + retry, where the data would be | `Alert(tone = Danger, variant = Soft, action = Retry)` |
-| empty — first run | what belongs here + the action that adds it | an `EmptyState` (the `collection_states` recipe) |
-| empty — no results | which filter/search matched nothing + "Clear" | the same `EmptyState`, different copy |
-| data | the content | — |
+| error | what failed + retry, where the data would be | `ListStates(failed_title, on_retry, retry_label)`; off a list, `Alert(tone = Danger, variant = Soft, action = Retry)` |
+| empty — first run | what belongs here + the action that adds it | `ListStates(blank = Blank::new(…).action(…))` |
+| empty — no results | which filter/search matched nothing + "Clear" | `ListStates(no_match, no_match_action)`, told apart by `narrowed` |
+| data | the content | `ListStates(rows = …)` |
 
 - **The frame stays put.** Header, actions, search and filters render in
   every state; only the region below them changes, so nothing jumps.
@@ -32,22 +37,32 @@ tags = ["states", "loading", "empty", "error", "skeleton", "toast", "resource", 
 ```rust
 let customers = resource(query, move |q, _cancel| api::customers(q));
 ui! {
-    match customers.network_state() {
-        NetworkState::Success(rows) => { CustomerResults(rows = rows.clone(), query = query, …) }
-        NetworkState::Error(e) => { Alert(title = "Couldn't load customers", body = Some(e.clone()), … ) }
-        _ => { ListSkeleton() }
-    }
+    ListStates(
+        phase = rx!(ListPhase::of(customers.loading(), customers.error())),
+        is_empty = rx!(customers.data().is_none_or(|rows| rows.is_empty())),
+        narrowed = rx!(!query.get().is_empty()),
+        blank = Blank::new("No customers yet").action(Action::new("Add customer", add.clone())),
+        no_match = rx!(format!("No customers match “{}”.", query.get())),
+        no_match_action = Some(Action::new("Clear search", clear.clone())),
+        failed_title = "Couldn't load customers".to_string(),
+        on_retry = Some(Rc::new(move || customers.refetch())),
+        retry_label = "Try again".to_string(),
+        rows = move || ui! { List { for c in customers.data().unwrap_or_default(), key = c.id { … } } },
+    )
 }
 ```
 
-- `match` inside `ui!` on `network_state()` is reactive; bound values are
-  references — `.clone()` what you pass on.
-- Give each state its own component when it has branches of its own
-  (empty vs no-results): nested reactive branches inside a match arm can't
-  move their captures.
-- `resource` keeps the last data during a refetch (`data()` stays `Some`
-  while `loading()` is true) — show "refreshing", not the skeleton again.
+- `ListPhase::of(loading, error)` maps a `resource` onto the phase.
+- `narrowed` is what tells first-run empty from no results: whether any
+  search or filter is on.
+- Every line (`Blank::new`, `no_match`, `failed_title`) takes a signal or
+  `rx!`, so it can name the team or quote the search.
+- `rows` is built when the list goes from no rows to some; keep the rows
+  inside it reactive (`for …, key = …`).
 - Retry is `customers.refetch()`.
+- Off a list (a dashboard tile, a detail page), `match` on
+  `customers.network_state()` inside `ui!` and draw `Alert` /
+  `Skeleton` yourself.
 
 ## Actions: four states
 

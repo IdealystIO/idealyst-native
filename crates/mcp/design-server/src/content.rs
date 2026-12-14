@@ -33,7 +33,7 @@ include!(concat!(env!("OUT_DIR"), "/content_generated.rs"));
 /// The idea-ui version the recipes are compiled against
 /// (`mcp-design-recipes-check` depends on the workspace idea-ui; a test there
 /// fails when this falls out of step with it).
-pub const CHECKED_AGAINST_IDEA_UI: &str = "13";
+pub const CHECKED_AGAINST_IDEA_UI: &str = "30";
 
 pub struct Skill {
     pub slug: &'static str,
@@ -457,5 +457,25 @@ mod tests {
         assert!(!hits.is_empty());
         assert!(hits.iter().any(|h| h.name == "app_shell_sidebar"));
         assert!(search("zzzqqq", 5).is_empty());
+    }
+
+    /// #3282: in the #2785 challenge runs no agent used `ListStates`; the
+    /// `states` skill and the `collection_states` recipe taught a
+    /// hand-built `match` and `EmptyState`. The words an agent building a
+    /// list's states uses must now land on guidance that names it.
+    #[test]
+    fn regression_list_state_queries_lead_to_list_states() {
+        for query in ["empty state", "loading", "no results", "error retry", "list"] {
+            let hits = search(query, 3);
+            let named = hits.iter().any(|h| {
+                let text = match h.kind {
+                    "recipe" => recipe(h.name).map(|r| r.source).unwrap_or_default(),
+                    _ => skill(h.name).map(|s| s.body).unwrap_or_default(),
+                };
+                text.contains("ListStates")
+            });
+            let top: Vec<_> = hits.iter().map(|h| (h.kind, h.name, h.label.as_str())).collect();
+            assert!(named, "query {query:?}: top hits {top:?} never name ListStates");
+        }
     }
 }

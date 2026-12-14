@@ -16,6 +16,8 @@ runtime-core = { workspace = true, features = ["async-driver"] }
 runtime-vocabulary = { workspace = true }
 runtime-scene = { workspace = true }
 idea-ui = { workspace = true }
+# The screen-layout kit: `ListStates` and the rest of the blocks.
+idea-ui-layout = { workspace = true }
 idea-ui-nav = { workspace = true }
 icons-lucide = { workspace = true }
 swap-navigator = { workspace = true }
