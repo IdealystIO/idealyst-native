@@ -110,8 +110,8 @@ impl Project {
         let install_theme = if std::fs::read_to_string(&brand).is_ok_and(|t| t.contains("pub fn install()")) {
             format!("{lib}::brand::install")
         } else {
-            // No `brand.rs` yet: idea-ui's own theme, as the app would have
-            // until it brands.
+            // No `brand.rs` yet: previews show idea-ui's light theme. The
+            // app has none until it installs one ([`theme_install_gap`]).
             "design_host_default_theme".to_string()
         };
         let depends_on_idealyst =
@@ -178,6 +178,50 @@ impl Project {
             root = self.dir.display().to_string(),
         )
     }
+}
+
+/// What the app at `dir` is missing to look like its previews, if
+/// anything: previews install `brand::install` (or idea-ui's light theme
+/// when there is no `src/brand.rs`), but the app draws only what its own
+/// code installs. Without an install, idea-ui components draw their token
+/// fallbacks, follow no colour scheme, and an `Icon` with a `tone` panics
+/// reading the theme. Read from the source each time: the app changes
+/// between checks.
+pub fn theme_install_gap(dir: &Path) -> Option<String> {
+    const INSTALLS: &[&str] = &["install_idea_theme", "install_theme(", "install_themes(", "set_idea_theme(", "brand::install("];
+    let src = dir.join("src");
+    let brand = src.join("brand.rs");
+    let mut files = Vec::new();
+    let mut stack = vec![src.clone()];
+    while let Some(d) = stack.pop() {
+        for entry in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|e| e == "rs") && path != brand {
+                files.push(path);
+            }
+        }
+    }
+    let installs = files.iter().any(|f| {
+        let text = std::fs::read_to_string(f).unwrap_or_default();
+        text.lines().map(|l| l.split("//").next().unwrap_or("")).any(|code| INSTALLS.iter().any(|i| code.contains(i)))
+    });
+    if installs {
+        return None;
+    }
+    let has_brand = std::fs::read_to_string(&brand).is_ok_and(|t| t.contains("pub fn install()"));
+    Some(if has_brand {
+        "src/brand.rs defines `install()`, but nothing calls it, so the app runs with no theme while previews use it. \
+         Call `crate::brand::install();` first in `app()`, before any idea-ui component renders."
+            .to_string()
+    } else {
+        "The app never installs a theme. Previews use idea-ui's light theme, but the app draws the kit's token \
+         fallbacks, follows no colour scheme, and a toned `Icon` panics. Put the theme in src/brand.rs \
+         (`pub fn install() { idea_ui::install_idea_theme(idea_ui::light_theme()); }`, with the brand's tokens there), \
+         declare `mod brand;` in src/lib.rs, and call `crate::brand::install();` first in `app()`."
+            .to_string()
+    })
 }
 
 #[cfg(test)]
@@ -255,6 +299,36 @@ mod tests {
         let err = Project::discover(&root.join("app")).unwrap_err().to_string();
         std::fs::remove_dir_all(&root).ok();
         assert!(err.contains("runtime-core"), "cargo metadata ran outside the project: {err}");
+    }
+
+    /// The design arena's app rendered the generated screen with no theme
+    /// installed: previews showed idea-ui's light theme, and nothing said
+    /// the app had none.
+    #[test]
+    fn regression_an_app_that_never_installs_a_theme_is_told() {
+        let root = std::env::temp_dir().join(format!("design-mcp-theme-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let write = |rel: &str, text: &str| {
+            let path = root.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write("src/lib.rs", "mod app;\npub mod design;\n");
+        write("src/app.rs", "// install_idea_theme(light_theme()) is in a comment only\npub fn app() -> Element { ui! { SettingsScreen() } }\n");
+        write("src/design/mod.rs", "pub mod settings_screen;\n");
+        let gap = theme_install_gap(&root).expect("no install anywhere");
+        assert!(gap.contains("never installs a theme"), "{gap}");
+
+        write("src/brand.rs", "pub fn install() {\n    idea_ui::install_idea_theme(idea_ui::light_theme());\n}\n");
+        let gap = theme_install_gap(&root).expect("brand.rs alone installs nothing");
+        assert!(gap.contains("nothing calls it"), "{gap}");
+
+        write("src/app.rs", "pub fn app() -> Element {\n    crate::brand::install();\n    ui! { SettingsScreen() }\n}\n");
+        assert_eq!(theme_install_gap(&root), None);
+
+        write("src/app.rs", "pub fn app() -> Element {\n    install_idea_theme(light_theme());\n    ui! { SettingsScreen() }\n}\n");
+        assert_eq!(theme_install_gap(&root), None, "an install without brand.rs counts too");
+        std::fs::remove_dir_all(&root).ok();
     }
 
     #[test]

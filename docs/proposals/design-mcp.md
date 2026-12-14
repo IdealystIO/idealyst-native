@@ -898,12 +898,15 @@ and a `Dialog`, plus one project component.
    `runtime_core`, the `rlib` library and `.cargo/config.toml` weren't
    found, `design_new` scaffolded a gap its check rejects); `design_edit`
    didn't show handler action shapes, now documented; and `vocabulary`
-   can't describe a record type such as `idea_ui_layout::Action`. One
+   can't describe a record type such as `idea_ui_layout::Action`. Two
    more, fixed after the runs: a `bind` on a kit control left its
    `on_change` at the no-op default, so a generated `Field` or `Switch`
    ignored input (the design agent wrote a setter slot per control
    around it; `crates/design/fixture/tests/input.rs` now types and
-   presses). Both
+   presses); and the design arm's app never installed a theme while its
+   previews ran under idea-ui's light theme, with nothing saying so
+   (`design_check`, `design_preview` and `design_generate` now warn
+   `theme-install`). Both
    arms' confirmation dialogs render without `role=dialog`, a kit or web
    backend finding (LumiTask #3114).
 

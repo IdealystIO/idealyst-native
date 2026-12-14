@@ -159,6 +159,9 @@ impl DesignService {
         let mut found = check(model, vocab);
         found.extend(design_rules::rules(model, vocab));
         found.extend(self.theme_only(model, vocab));
+        if let Some(gap) = crate::project::theme_install_gap(&self.root()) {
+            found.push(Diagnostic::warning("theme-install", None, None, gap));
+        }
         let escapes = outside_kit(model, vocab);
         let errors = found.iter().filter(|d| d.severity == Severity::Error).count();
         let mut out = if found.is_empty() {
@@ -404,6 +407,9 @@ impl DesignService {
             }
             return ok(text);
         }
+        if let Some(gap) = crate::project::theme_install_gap(&self.root()) {
+            text += &format!("warning [theme-install]: {gap}\n");
+        }
         let preview_dir = self.host.lock().unwrap().project().preview_dir();
         let _ = std::fs::create_dir_all(&preview_dir);
         for w in widths {
@@ -471,6 +477,9 @@ impl DesignService {
             }
         }
         text += &register_modules(&root, &module_file, &slots_file);
+        if let Some(gap) = crate::project::theme_install_gap(&root) {
+            text += &format!("{gap}\n");
+        }
         if req.check.unwrap_or(false) {
             let package = self.host.lock().unwrap().project().package.clone();
             let out = tri!(crate::project::cargo_in(&root).args(["check", "--message-format", "short", "-p", &package]).output());
