@@ -1045,6 +1045,45 @@ and a `Dialog`, plus one project component.
    which the layouts guide asks for and `theme-only` passes; the rubric's
    pattern, not the code, is off there.
 
+   **Rubric change (Nicho, 2026-12-14):** the async item (`async_send` in
+   design-invite, and the same pattern in design-members, design-setup
+   and design-projects) counts `spawn_then_in(` as well as `spawn_then(`.
+   `spawn_then_in(&alive, task, then)` is the scoped form of `spawn_then`
+   and sends through the same async path; a blocking call still fails.
+   design-invite runs 0, 1 and 4 used it and were rescored from their
+   saved locator verdicts (45 to 47 each). No design-members run had
+   failed the item.
+
+   `design-invite` (max 47 points; runs run-0, run-1, run-2 plain, run-3, run-4, run-5 design)
+
+   | | idealyst MCP only | + design-mcp |
+   |---|---|---|
+   | Rubric points, mean (each run) | 47 (47/47/47) | 47 (47/47/47) |
+   | `idealyst lint` findings | 0 (0/0/0) | 3 (3/2/3) |
+   | Off-theme items failed (hex, px) | 0 (0/0/0) | 0 (0/0/0) |
+   | Compile commands the agent ran | 4 (4/4/4) | 6 (7/6/5) |
+   | `design_generate` calls | 0 (0/0/0) | 7 (7/4/9) |
+   | Active time, min | 7.7 (7.7/5.6/9.7) | 11.6 (11.2/11.6/12.0) |
+   | Turns | 95 (106/94/86) | 120 (119/112/130) |
+   | Agent tokens, k | 287 (292/265/303) | 309 (331/303/295) |
+   | idealyst MCP payload, k | 29.3 (22.3/31.0/34.6) | 5.0 (7.1/1.7/6.4) |
+   | Cost, $ | 2.84 (3.11/2.75/2.65) | 3.01 (2.98/2.86/3.19) |
+   | MCP calls | 58 (66/57/52) | 80 (87/64/88) |
+   | MCP errors | 0 (0/0/1) | 9 (9/5/12) |
+   | Framework-source reads | 12 (12/16/8) | 8 (1/16/8) |
+
+   design-invite: both arms scored full marks on every run; all ten
+   browser checks (validation, sending, already-a-member, retry, the
+   phone sheet) passed in all six. With design-mcp the agent took half
+   as long again (11.6 against 7.7 min) at slightly more cost, and read
+   the framework source a little less. Its lint findings are again
+   `prefer-component` on slot functions (the snapshot predates #3271).
+   Its MCP errors were `design_edit` ops that named a missing state or a
+   used id, or set `imports`, which a model doesn't own, and, in every
+   design run, "the preview host didn't build" followed by framework file
+   paths while the agent's own slot code didn't compile (quoted since
+   #3282).
+
 **Phase 2: apps and data.** App files with `AppFrame`, swap and stack
 navigators and routes; `SplitView` and `Flow` screens; the primitives
 tier with sheet references; `resource` bindings through `ListStates`;
