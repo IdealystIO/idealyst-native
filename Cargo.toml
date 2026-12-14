@@ -866,8 +866,23 @@ design-mcp = { path = "crates/design/mcp", version = "0.1.0", registry = "idealy
 # minimal optimization. Until that's tracked down, keep dev builds
 # at "z" so `wasm-pack build --dev` and `idealyst dev --web`
 # produce working bundles.
+#
+# Debuginfo is the bulk of a debug target after the incremental cache
+# (which stays on: hot patching needs it). Workspace crates keep line
+# tables, enough for panic backtraces with file:line; dependencies
+# carry none; `split-debuginfo = "unpacked"` leaves DWARF in the .o
+# files rather than packing it per link. Measured on idealyst-cli +
+# idea-ui tests + render-wgpu headless tests + a backend-web wasm32
+# check: 14.7 GB clean at full debuginfo, 9.8 GB with this. Native
+# wrappers the CLI generates copy these settings; `idealyst dev --web`
+# sets its own debuginfo level through `--config`.
 [profile.dev]
 opt-level = "z"
+debug = "line-tables-only"
+split-debuginfo = "unpacked"
+
+[profile.dev.package."*"]
+debug = false
 
 # Size-tuned release profile. We optimize for size rather than speed —
 # UI workloads aren't CPU-bound, but bytes-over-the-wire matter for the
