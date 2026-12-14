@@ -1061,6 +1061,31 @@ impl caps::InputOps for WebBackend {
         WebBackend::mark_preserves_focus_impl(self, node)
     }
 
+    fn set_focusable(&mut self, node: &Self::Node, focusable: bool) {
+        crate::primitives::focusable::set_focusable(node, focusable)
+    }
+
+    fn install_key_handlers(
+        &mut self,
+        node: &Self::Node,
+        down: Option<primitives::key::KeyDownHandler>,
+        up: Option<runtime_shared::KeyUpHandler>,
+    ) {
+        crate::primitives::focusable::install_key_handlers(node, down.map(flushing_key), up.map(flushing_key))
+    }
+
+    fn install_text_handler(&mut self, node: &Self::Node, handler: runtime_shared::TextHandler) {
+        let handler: runtime_shared::TextHandler = Rc::new(move |ev| {
+            handler(ev);
+            schedule_flush();
+        });
+        crate::primitives::focusable::install_text_handler(&self.doc, node, handler)
+    }
+
+    fn install_own_focus_handler(&mut self, node: &Self::Node, handler: runtime_shared::FocusWithinHandler) {
+        crate::primitives::focusable::install_own_focus_handler(node, flushing1(handler))
+    }
+
     fn install_file_drop_handler(&mut self, node: &Self::Node, handler: FileDropHandler) {
         let handler: FileDropHandler = {
             let f = handler;
@@ -4308,5 +4333,226 @@ mod tests {
         let div = doc.create_element("div").unwrap();
         doc.get_element_by_id("app").unwrap().append_child(&div).unwrap();
         div.unchecked_into()
+    }
+
+    // ---- focusable view (`primitives::focusable`) ----
+
+    /// What a focusable view's handlers saw.
+    #[derive(Default)]
+    struct FocusLog {
+        keys: RefCell<Vec<String>>,
+        texts: RefCell<Vec<(String, runtime_shared::TextEventSource)>>,
+        focus: RefCell<Vec<bool>>,
+    }
+
+    /// Realize a focusable view (with `on_text` when `text`) holding one
+    /// child, attach it under `#app`, and return its div, its handle and
+    /// the log. The handler prevents Tab and `x`.
+    #[allow(clippy::type_complexity)]
+    fn focusable_view(
+        text: bool,
+    ) -> (web_glue::dom::Node, runtime_shared::ViewHandle, Rc<FocusLog>, (Realized<web_glue::dom::Node>, Rc<RefCell<WebBackend>>, World)) {
+        let (backend, registry, world) = focus_harness();
+        let log = Rc::new(FocusLog::default());
+        let slot: Rc<RefCell<Option<runtime_shared::ViewHandle>>> = Rc::new(RefCell::new(None));
+        let realized = world.enter(|| {
+            let (l1, l2, l3, s) = (log.clone(), log.clone(), log.clone(), slot.clone());
+            let mut b = view()
+                .focusable(true)
+                .on_key_down(move |ev| {
+                    l1.keys.borrow_mut().push(ev.key.clone());
+                    if ev.key == "Tab" || ev.key == "x" {
+                        primitives::key::KeyOutcome::PreventDefault
+                    } else {
+                        primitives::key::KeyOutcome::Default
+                    }
+                })
+                .on_focus_change(move |f| l2.focus.borrow_mut().push(f))
+                .on_handle(move |h| *s.borrow_mut() = Some(h))
+                .child(text_el("row"));
+            if text {
+                b = b.on_text(move |ev| l3.texts.borrow_mut().push((ev.text.clone(), ev.source)));
+            }
+            realize(&backend, &registry, b.build())
+        });
+        let root = realized.collect_nodes().pop().expect("one root");
+        setup_mount_append(&root);
+        let handle = slot.borrow_mut().take().expect("handle filled");
+        (root, handle, log, (realized, backend, world))
+    }
+
+    fn text_el(s: &str) -> Element {
+        text().content(s.to_string()).build()
+    }
+
+    fn el(n: &web_glue::dom::Node) -> web_glue::dom::Element {
+        n.clone().unchecked_into()
+    }
+
+    /// Dispatch a cancelable, bubbling key event; `true` when not prevented.
+    fn fire_key(target: &web_glue::dom::Node, ty: &str, key: &str) -> bool {
+        let init = web_glue::dom::KeyboardEventInit::new();
+        init.set_bubbles(true);
+        init.set_cancelable(true);
+        init.set_key(key);
+        let ev = web_glue::dom::KeyboardEvent::new_with_keyboard_event_init_dict(ty, &init).unwrap();
+        target.dispatch_event(&ev).unwrap()
+    }
+
+    /// Put `value` in the sink and fire the `input` the browser would, with
+    /// its `inputType` and `isComposing`.
+    fn fire_input(sink: &web_glue::dom::HtmlTextAreaElement, value: &str, input_type: &str, composing: bool) {
+        sink.set_value(value);
+        let init = web_glue::dom::EventInit::new();
+        init.set_bubbles(true);
+        let ev = web_glue::dom::Event::new_with_event_init_dict("input", &init).unwrap();
+        let v: &JsValue = ev.as_ref();
+        v.set("inputType", &JsValue::from_str(input_type)).unwrap();
+        v.set("isComposing", &JsValue::from_bool(composing)).unwrap();
+        sink.dispatch_event(&ev).unwrap();
+    }
+
+    /// REGRESSION (ade's terminal, #3034): a plain view could not take
+    /// focus, so ade kept a 1×1 transparent `text_area` inside its terminal
+    /// to hear keys. A focusable view is itself a tab stop, `focus()` lands
+    /// on it with no extra element, and its key handler runs first and can
+    /// stop Tab's default.
+    #[wasm_bindgen_test]
+    async fn regression_keys_only_focusable_view_takes_focus_without_an_extra_element() {
+        let (root, handle, log, realized) = focusable_view(false);
+        assert_eq!(el(&root).get_attribute("tabindex").as_deref(), Some("0"), "a tab stop");
+        assert_eq!(root.child_nodes().length(), 1, "no sink without on_text");
+        handle.focus();
+        settle().await;
+        assert!(active_is(&root), "the view's own div holds focus");
+        assert!(!fire_key(&root, "keydown", "Tab"), "a prevented Tab is defaultPrevented");
+        assert!(fire_key(&root, "keydown", "a"), "an unprevented key keeps its default");
+        assert!(fire_key(&root, "keyup", "a"), "no on_key_up: the release passes through");
+        assert_eq!(*log.keys.borrow(), vec!["Tab".to_string(), "a".to_string()]);
+        handle.blur();
+        settle().await;
+        assert!(!active_is(&root));
+        assert_eq!(*log.focus.borrow(), vec![true, false], "own focus, deduped");
+        drop(realized);
+    }
+
+    /// A key aimed at something inside the view (a field, a nested
+    /// focusable view) is not this view's.
+    #[wasm_bindgen_test]
+    async fn focusable_view_ignores_keys_aimed_at_a_descendant() {
+        let (root, _handle, log, realized) = focusable_view(false);
+        let child = root.first_child().unwrap();
+        fire_key(&child, "keydown", "a");
+        assert!(log.keys.borrow().is_empty());
+        drop(realized);
+    }
+
+    /// With `on_text` the view holds a hidden textarea as its last child,
+    /// which is what takes focus (tab stop), and a press on the div hands
+    /// focus to it.
+    #[wasm_bindgen_test]
+    async fn text_view_focuses_its_sink_and_a_press_on_the_div_reaches_it() {
+        let (root, handle, log, realized) = focusable_view(true);
+        let sink = crate::primitives::focusable::text_sink(&root).expect("a sink");
+        assert_eq!(el(&root).get_attribute("tabindex").as_deref(), Some("-1"));
+        assert_eq!(sink.get_attribute("tabindex").as_deref(), Some("0"));
+        handle.focus();
+        settle().await;
+        assert!(active_is(sink.as_ref()), "focus() lands on the sink");
+        handle.blur();
+        settle().await;
+        // A press focuses the div (tabindex -1); it hands focus on.
+        let _ = root.clone().unchecked_into::<web_glue::dom::HtmlElement>().focus();
+        settle().await;
+        assert!(active_is(sink.as_ref()), "a press on the div ends on the sink");
+        assert_eq!(log.focus.borrow().first(), Some(&true));
+        assert_eq!(log.focus.borrow().iter().filter(|f| **f).count(), 2, "div→sink is one focus, not two");
+        drop(realized);
+    }
+
+    /// A paste and an input method's commit each reach `on_text` once, with
+    /// their source, and leave the sink empty; text while composing and an
+    /// empty input report nothing.
+    #[wasm_bindgen_test]
+    async fn text_view_reports_paste_and_ime_commit_once_and_empties_the_sink() {
+        let (root, _handle, log, realized) = focusable_view(true);
+        let sink = crate::primitives::focusable::text_sink(&root).unwrap();
+        fire_input(&sink, "ls -la\n", "insertFromPaste", false);
+        assert_eq!(sink.value(), "", "emptied after the paste");
+        fire_input(&sink, "に", "insertCompositionText", true);
+        fire_input(&sink, "日本", "insertCompositionText", true);
+        assert_eq!(sink.value(), "日本", "kept while composing");
+        let _ = sink.dispatch_event(&web_glue::dom::Event::new("compositionend").unwrap());
+        // Firefox follows the commit with a non-composing input.
+        fire_input(&sink, "", "insertCompositionText", false);
+        fire_input(&sink, "a", "insertText", false);
+        assert_eq!(sink.value(), "");
+        use runtime_shared::TextEventSource::*;
+        assert_eq!(
+            *log.texts.borrow(),
+            vec![("ls -la\n".to_string(), Paste), ("日本".to_string(), Ime), ("a".to_string(), Typed)]
+        );
+        drop(realized);
+    }
+
+    /// A key the view prevents is not typed: the sink's `keydown` default
+    /// is stopped (the browser then fires no `input`), and Enter's line
+    /// break is refused at `beforeinput`.
+    #[wasm_bindgen_test]
+    async fn text_view_prevents_keys_at_the_sink_and_refuses_enter_as_text() {
+        let (root, _handle, log, realized) = focusable_view(true);
+        let sink = crate::primitives::focusable::text_sink(&root).unwrap();
+        assert!(!fire_key(sink.as_ref(), "keydown", "x"), "the view's handler hears the sink's keys");
+        assert_eq!(*log.keys.borrow(), vec!["x".to_string()]);
+        let init = web_glue::dom::EventInit::new();
+        init.set_cancelable(true);
+        let ev = web_glue::dom::Event::new_with_event_init_dict("beforeinput", &init).unwrap();
+        AsRef::<JsValue>::as_ref(&ev).set("inputType", &JsValue::from_str("insertLineBreak")).unwrap();
+        assert!(!sink.dispatch_event(&ev).unwrap(), "Enter's line break is refused");
+        drop(realized);
+    }
+
+    /// The sink stays the view's last child through `insert`, `insert_at`
+    /// at the end and `clear_children`, so the reconciler's child indices
+    /// stay right.
+    #[wasm_bindgen_test]
+    async fn text_sink_stays_last_through_inserts_and_clears() {
+        let (mut root, _handle, _log, realized) = focusable_view(true);
+        let backend = realized.1.clone();
+        let doc = web_glue::dom::window().unwrap().document().unwrap();
+        let mk = || -> web_glue::dom::Node { doc.create_element("i").unwrap().unchecked_into() };
+        let is_sink_last = |n: &web_glue::dom::Node| {
+            el(&n.last_child().unwrap()).has_attribute(crate::primitives::focusable::SINK_ATTR)
+        };
+        Host::insert(&mut *backend.borrow_mut(), &mut root, mk());
+        assert!(is_sink_last(&root), "insert");
+        Host::insert_many(&mut *backend.borrow_mut(), &mut root, vec![mk(), mk()]);
+        assert!(is_sink_last(&root), "insert_many");
+        let n = root.child_nodes().length() as usize - 1;
+        Host::insert_at(&mut *backend.borrow_mut(), &mut root, mk(), n);
+        assert!(is_sink_last(&root), "insert_at the end");
+        assert_eq!(root.child_nodes().length() as usize, n + 2);
+        Host::clear_children(&mut *backend.borrow_mut(), &root);
+        assert_eq!(root.child_nodes().length(), 1, "only the sink survives a clear");
+        assert!(is_sink_last(&root));
+        drop(realized);
+    }
+
+    /// Turning `focusable` off drops a held focus and takes the view out of
+    /// the tab order; `focus()` then does nothing.
+    #[wasm_bindgen_test]
+    async fn focusable_off_blurs_and_refuses_focus() {
+        let (root, handle, log, realized) = focusable_view(false);
+        handle.focus();
+        settle().await;
+        assert!(active_is(&root));
+        crate::primitives::focusable::set_focusable(&root, false);
+        assert!(!active_is(&root), "turned off while focused: blurred");
+        assert!(!el(&root).has_attribute("tabindex"));
+        handle.focus();
+        settle().await;
+        assert!(!active_is(&root), "not focusable: focus() is a no-op");
+        assert_eq!(*log.focus.borrow(), vec![true, false]);
+        drop(realized);
     }
 }

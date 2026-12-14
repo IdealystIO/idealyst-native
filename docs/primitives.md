@@ -320,7 +320,8 @@ like a field: `click` and `focus` focus it, `key` runs its handlers, and
 | Backend | Focus and keys | Text |
 |---|---|---|
 | Vocabulary, Robot, remote components | handlers, ordering, `text_entry_focused`, robot dispatch | `on_text` through the robot and across the remote codec |
-| Web, iOS, Android, macOS, Linux, Windows, GPU engine and hosts, terminal, runtime-server | not yet: a focusable view renders as a plain view (LumiTask #3034) | not yet |
+| Web | the `<div>` is the tab stop (`tabindex="0"`) with `keydown` / `keyup` listeners; `PreventDefault` calls `preventDefault()` (Tab stays, Space and the arrows don't scroll) | the view holds one hidden `<textarea>` as its last child, and that is what takes focus: typing, an input method's commit (`compositionend`) and a paste become `TextEvent`s and the textarea is emptied after each; Enter is a key, never text |
+| iOS, Android, macOS, Linux, Windows, GPU engine and hosts, terminal, runtime-server | not yet: a focusable view renders as a plain view (LumiTask #3034) | not yet |
 
 ### `keyboard_avoiding_view` — a view that stays clear of the soft keyboard
 

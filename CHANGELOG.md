@@ -1972,6 +1972,13 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **A focusable view on web** (`backend-web` minor; #3034). `view(focusable = true)` is a tab
+  stop that a press focuses, its `on_key_down` / `on_key_up` run from listeners on its `<div>`
+  (before the app's `on_key`, which still hears a prevented key), and `ViewHandle::focus` /
+  `blur` are attach-safe. With `on_text` the view holds one hidden `<textarea>` as its last child
+  that takes focus, so typing, an input method's commit and a paste reach `on_text` (`Typed`,
+  `Ime`, `Paste`); Enter stays a key. `on_focus_change` reports the view's own focus.
+
 - **A view can take focus and hear keys and text: `focusable`, `on_key_down`, `on_key_up`,
   `on_text`, `on_focus_change`, `ViewHandle::focus`/`blur`** (`runtime-shared` minor,
   `runtime-vocabulary` minor, `runtime-macros-expand` minor, `host-mock` minor; #3034). A

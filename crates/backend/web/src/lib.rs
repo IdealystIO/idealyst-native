@@ -3644,12 +3644,24 @@ impl WebBackend {
     // correct here — no override needed.
 }
 
-/// Marker ops for `ViewHandle`. Views don't have methods yet (no
-/// scroll, no measure) — the trait is reserved for future
-/// additions. We still need an instance to satisfy
-/// `ViewHandle::new`'s `&'static dyn ViewOps` parameter.
+/// `ViewHandle`'s ops on web: frames, animated properties, and a
+/// focusable view's focus / blur.
 pub(crate) struct WebViewOps;
 impl runtime_shared::ViewOps for WebViewOps {
+    /// A focusable view's `ViewHandle::focus` (`primitives::focusable`):
+    /// attach-safe, a no-op on a view that isn't focusable.
+    fn focus(&self, node: &dyn std::any::Any) {
+        if let Some(n) = node.downcast_ref::<web_glue::dom::Node>() {
+            primitives::focusable::focus(n);
+        }
+    }
+
+    fn blur(&self, node: &dyn std::any::Any) {
+        if let Some(n) = node.downcast_ref::<web_glue::dom::Node>() {
+            primitives::focusable::blur(n);
+        }
+    }
+
     fn rect(&self, node: &dyn std::any::Any) -> runtime_shared::ViewportRect {
         match view_rect_from_node(node) {
             Some(r) => r,

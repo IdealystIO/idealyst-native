@@ -69,6 +69,11 @@ pub(crate) fn insert(parent: &mut Node, child: Node) {
             return;
         }
     }
+    // A text sink stays the last child (`focusable`).
+    if let Some(sink) = super::focusable::text_sink(parent) {
+        parent.insert_before(&child, Some(sink.as_ref())).expect("insert_before failed");
+        return;
+    }
     parent.append_child(&child).expect("append_child failed");
 }
 
@@ -103,14 +108,17 @@ pub(crate) fn insert_many(b: &mut crate::WebBackend, parent: &mut Node, children
     if children.is_empty() {
         return;
     }
+    // A text sink stays the last child (`focusable`).
+    let sink = super::focusable::text_sink(parent);
+    let before: Option<Node> = sink.map(|s| s.unchecked_into());
     if children.len() == 1 {
         // No point paying for the fragment dance for a single child.
         // The repeat path can legitimately hit this when the loop
         // bound is 1 at runtime.
         let mut iter = children.into_iter();
         parent
-            .append_child(&iter.next().unwrap())
-            .expect("append_child failed");
+            .insert_before(&iter.next().unwrap(), before.as_ref())
+            .expect("insert_before failed");
         return;
     }
     let frag = b
@@ -120,7 +128,7 @@ pub(crate) fn insert_many(b: &mut crate::WebBackend, parent: &mut Node, children
     for child in children {
         frag.append_child(&child).expect("append_child to fragment failed");
     }
-    parent.append_child(&frag).expect("append fragment to parent failed");
+    parent.insert_before(&frag, before.as_ref()).expect("append fragment to parent failed");
 }
 
 /// Splice one node into `parent` at child index `index` — the
@@ -138,7 +146,9 @@ pub(crate) fn insert_at(parent: &mut Node, child: Node, index: usize) {
         }
     }
     // `child_nodes()` counts 1:1 with the framework's inserted nodes
-    // (the backend never injects stray text nodes), so `index` lines up
+    // (the backend never injects stray text nodes; a focusable view's text
+    // sink is always the LAST child, after every framework child, so an
+    // index up to the child count lands before it), so `index` lines up
     // with the reconciler's running child index. `item(index)` past the
     // end returns `None` → `insert_before(child, None)` appends.
     let reference = parent.child_nodes().item(index as u32);
@@ -155,6 +165,9 @@ pub(crate) fn remove_child(parent: &Node, child: &Node) {
 }
 
 pub(crate) fn clear_children(node: &Node) {
+    // A focusable view's text sink is not a framework child: it survives
+    // the clear (`focusable`).
+    let sink = super::focusable::text_sink(node);
     // Single-FFI bulk detach. The previous per-child
     // `first_child` + `remove_child` loop was 2×N boundary crossings
     // — a 10k-row scope teardown crossed ~20,000 times and dominated
@@ -186,5 +199,8 @@ pub(crate) fn clear_children(node: &Node) {
         while let Some(child) = node.first_child() {
             node.remove_child(&child).expect("remove_child failed");
         }
+    }
+    if let Some(sink) = sink {
+        let _ = node.append_child(sink.as_ref());
     }
 }
