@@ -246,7 +246,6 @@ impl primitives::portal::AnchorableHandle for PressableHandle {
 #[derive(Clone)]
 pub struct ViewHandle {
     node: Rc<dyn Any>,
-    #[allow(dead_code)]
     ops: &'static dyn ViewOps,
 }
 
@@ -332,6 +331,21 @@ pub trait ViewOps {
     fn absolute_frame(&self, node: &dyn Any) -> Option<primitives::portal::ViewportRect> {
         None
     }
+
+    /// Give a `focusable` view keyboard focus ([`ViewHandle::focus`]).
+    /// **Attach-safe**, with the same contract as
+    /// [`TextInputOps::focus`](crate::TextInputOps::focus): a view that
+    /// can't take focus yet because it isn't attached records the request
+    /// and is focused once it is, and a [`blur`](Self::blur) before then
+    /// cancels it. A no-op on a view that isn't focusable. Default: no-op,
+    /// for a backend with no keyboard focus.
+    #[allow(unused_variables)]
+    fn focus(&self, node: &dyn Any) {}
+
+    /// Drop keyboard focus from a view ([`ViewHandle::blur`]), and cancel a
+    /// pending pre-attach [`focus`](Self::focus). Default: no-op.
+    #[allow(unused_variables)]
+    fn blur(&self, node: &dyn Any) {}
 
     /// Write a per-frame scalar animation property (opacity, scale,
     /// translateX/Y, rotateZ) onto the backend's native node. This is
@@ -423,6 +437,19 @@ pub trait ViewOps {
 }
 
 impl ViewHandle {
+    /// Move keyboard focus to this view. It must be `focusable`; on any
+    /// other view this does nothing. Safe to call right after mount, before
+    /// the view is attached: the focus waits for attach, and a
+    /// [`blur`](Self::blur) before then cancels it (see [`ViewOps::focus`]).
+    pub fn focus(&self) {
+        self.ops.focus(&*self.node);
+    }
+
+    /// Drop keyboard focus from this view, if it has it.
+    pub fn blur(&self) {
+        self.ops.blur(&*self.node);
+    }
+
     /// Rect in the parent's coordinate system. `None` if the view
     /// isn't laid out yet or the backend doesn't expose it.
     pub fn frame(&self) -> Option<primitives::portal::ViewportRect> {

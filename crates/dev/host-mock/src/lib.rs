@@ -113,6 +113,14 @@ pub struct GraphicsCapture {
 /// callbacks, and the live capability flags. One `Rc<Shared>` is held by
 /// the [`HostMock`] and one by the [`Harness`], so tests observe and
 /// configure while the mock is mounted behind `Rc<RefCell<…>>`.
+/// What `InputOps::install_key_handlers` received: the node, its
+/// `on_key_down` and its `on_key_up`.
+pub type ViewKeyHandlers = (
+    Node,
+    Option<primitives::key::KeyDownHandler>,
+    Option<runtime_shared::KeyUpHandler>,
+);
+
 pub struct Shared {
     /// The op log (one canonical string per recorded call).
     pub log: RefCell<Vec<String>>,
@@ -221,6 +229,14 @@ pub struct Shared {
     /// Focus-within handlers installed via `InputOps::install_focus_handler`
     /// (`view` / `pressable` `on_focus`), with their target node.
     pub focus_within_handlers: RefCell<Vec<(Node, runtime_shared::FocusWithinHandler)>>,
+    /// A focusable view's key handlers (`InputOps::install_key_handlers`):
+    /// node, `on_key_down`, `on_key_up`.
+    pub view_key_handlers: RefCell<Vec<ViewKeyHandlers>>,
+    /// A focusable view's `on_text` (`InputOps::install_text_handler`).
+    pub view_text_handlers: RefCell<Vec<(Node, runtime_shared::TextHandler)>>,
+    /// A focusable view's own-focus handler
+    /// (`InputOps::install_own_focus_handler`).
+    pub own_focus_handlers: RefCell<Vec<(Node, runtime_shared::FocusWithinHandler)>>,
     /// Every installed wheel handler, image load / error handler and text
     /// input focus handler, in install order — so tests can fire them.
     pub wheel_handlers: RefCell<Vec<(Node, WheelHandler)>>,
@@ -357,6 +373,9 @@ impl Default for Shared {
             touch_router: RefCell::new(Default::default()),
             hover_handlers: RefCell::new(Vec::new()),
             focus_within_handlers: RefCell::new(Vec::new()),
+            view_key_handlers: RefCell::new(Vec::new()),
+            view_text_handlers: RefCell::new(Vec::new()),
+            own_focus_handlers: RefCell::new(Vec::new()),
             wheel_handlers: RefCell::new(Vec::new()),
             image_load_handlers: RefCell::new(Vec::new()),
             image_error_handlers: RefCell::new(Vec::new()),
@@ -461,6 +480,12 @@ impl runtime_shared::ViewOps for RecordingViewOps {
     }
     fn absolute_frame(&self, node: &dyn Any) -> Option<ViewportRect> {
         placed_rect(node)
+    }
+    fn focus(&self, node: &dyn Any) {
+        handle_rec(node, "view_focus".into());
+    }
+    fn blur(&self, node: &dyn Any) {
+        handle_rec(node, "view_blur".into());
     }
     fn subscribe_layout(&self, node: &dyn Any, callback: Box<dyn Fn(f32, f32)>) -> runtime_shared::handles::LayoutSubscription {
         handle_rec(node, "subscribe_layout".into());
@@ -1051,6 +1076,34 @@ impl caps::InputOps for HostMock {
         self.s
             .rec_v("install_focus_handler", format!("install_focus_handler n{node}"));
         self.s.focus_within_handlers.borrow_mut().push((*node, handler));
+    }
+
+    fn set_focusable(&mut self, node: &Node, focusable: bool) {
+        self.s.rec("set_focusable", format!("set_focusable n{node} {focusable}"));
+    }
+
+    fn install_key_handlers(
+        &mut self,
+        node: &Node,
+        down: Option<primitives::key::KeyDownHandler>,
+        up: Option<runtime_shared::KeyUpHandler>,
+    ) {
+        self.s.rec(
+            "install_key_handlers",
+            format!("install_key_handlers n{node} down={} up={}", down.is_some(), up.is_some()),
+        );
+        self.s.view_key_handlers.borrow_mut().push((*node, down, up));
+    }
+
+    fn install_text_handler(&mut self, node: &Node, handler: runtime_shared::TextHandler) {
+        self.s.rec("install_text_handler", format!("install_text_handler n{node}"));
+        self.s.view_text_handlers.borrow_mut().push((*node, handler));
+    }
+
+    fn install_own_focus_handler(&mut self, node: &Node, handler: runtime_shared::FocusWithinHandler) {
+        self.s
+            .rec_v("install_own_focus_handler", format!("install_own_focus_handler n{node}"));
+        self.s.own_focus_handlers.borrow_mut().push((*node, handler));
     }
 
     fn mark_preserves_focus(&mut self, node: &Node) {
@@ -2436,6 +2489,9 @@ impl Harness {
         drop(std::mem::take(&mut *self.shared.touch_router.borrow_mut()));
         drop(std::mem::take(&mut *self.shared.hover_handlers.borrow_mut()));
         drop(std::mem::take(&mut *self.shared.focus_within_handlers.borrow_mut()));
+        drop(std::mem::take(&mut *self.shared.view_key_handlers.borrow_mut()));
+        drop(std::mem::take(&mut *self.shared.view_text_handlers.borrow_mut()));
+        drop(std::mem::take(&mut *self.shared.own_focus_handlers.borrow_mut()));
         drop(std::mem::take(&mut *self.shared.wheel_handlers.borrow_mut()));
         drop(std::mem::take(&mut *self.shared.image_load_handlers.borrow_mut()));
         drop(std::mem::take(&mut *self.shared.image_error_handlers.borrow_mut()));
@@ -2563,6 +2619,26 @@ impl Harness {
     /// holds it — call it the way a platform focus-in / focus-out would.
     pub fn focus_within_handler(&self, i: usize) -> (Node, runtime_shared::FocusWithinHandler) {
         let h = self.shared.focus_within_handlers.borrow();
+        (h[i].0, h[i].1.clone())
+    }
+
+    /// The i-th focusable view's key handlers (`InputOps::install_key_handlers`),
+    /// as the backend holds them.
+    pub fn view_key_handlers(&self, i: usize) -> ViewKeyHandlers {
+        self.shared.view_key_handlers.borrow()[i].clone()
+    }
+
+    /// The i-th focusable view's `on_text` (`InputOps::install_text_handler`).
+    pub fn view_text_handler(&self, i: usize) -> (Node, runtime_shared::TextHandler) {
+        let h = self.shared.view_text_handlers.borrow();
+        (h[i].0, h[i].1.clone())
+    }
+
+    /// The i-th focusable view's own-focus handler
+    /// (`InputOps::install_own_focus_handler`): call it the way the
+    /// platform's focus-in / focus-out on the view itself would.
+    pub fn own_focus_handler(&self, i: usize) -> (Node, runtime_shared::FocusWithinHandler) {
+        let h = self.shared.own_focus_handlers.borrow();
         (h[i].0, h[i].1.clone())
     }
 

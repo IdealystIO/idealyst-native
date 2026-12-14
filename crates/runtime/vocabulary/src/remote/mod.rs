@@ -118,7 +118,10 @@ pub mod wasm;
 ///   `content_inset_end`.
 /// - 26: [`Node::TextInput`] and [`Node::TextArea`] carry `on_paste`
 ///   (a [`WirePaste`]).
-pub const CODEC_VERSION: u32 = 26;
+/// - 27: [`Node::View`] carries `focusable`, `on_key_down`, `on_key_up`,
+///   `on_text` (a [`TextEvent`](runtime_shared::TextEvent)) and
+///   `on_focus_change`; a view handle takes `Focus` and `Blur`.
+pub const CODEC_VERSION: u32 = 27;
 
 /// A bundle-side callback id. Local to one bundle: a host serving several
 /// bundles holds one [`host::Link`] per bundle.
@@ -173,6 +176,16 @@ pub enum Node {
         on_hover: Option<Cb>,
         /// Takes a `bool` (CODEC_VERSION 8).
         on_focus: Option<Cb>,
+        /// `focusable = …` (CODEC_VERSION 27).
+        focusable: Option<Val<bool>>,
+        /// Take a [`KeyEvent`](runtime_shared::KeyEvent), reply a
+        /// [`KeyOutcome`](runtime_shared::KeyOutcome) (CODEC_VERSION 27).
+        on_key_down: Option<Cb>,
+        on_key_up: Option<Cb>,
+        /// Takes a [`TextEvent`](runtime_shared::TextEvent) (CODEC_VERSION 27).
+        on_text: Option<Cb>,
+        /// Takes a `bool` (CODEC_VERSION 27).
+        on_focus_change: Option<Cb>,
         /// Takes a [`WireFileDrop`].
         on_file_drop: Option<Cb>,
         children: Vec<Node>,

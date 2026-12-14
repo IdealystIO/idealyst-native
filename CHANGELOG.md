@@ -1972,6 +1972,24 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **A view can take focus and hear keys and text: `focusable`, `on_key_down`, `on_key_up`,
+  `on_text`, `on_focus_change`, `ViewHandle::focus`/`blur`** (`runtime-shared` minor,
+  `runtime-vocabulary` minor, `runtime-macros-expand` minor, `host-mock` minor; #3034). A
+  terminal, a canvas editor or a game board needed a hidden `text_area` to hold focus and hear
+  keys. `view(focusable = true)` makes the view a tab stop that a press focuses (a `Value<bool>`).
+  Its `on_key_down` / `on_key_up` take the fields' `KeyEvent` and `KeyOutcome` and run before the
+  app's `on_key` listeners; `PreventDefault` stops Tab's focus move, Escape's overlay dismissal
+  and the key becoming text. `on_text(TextEvent { text, source: Typed | Ime | Paste | Dictation })`
+  makes it a text client (soft keyboard, input method, paste), and `text_entry_focused()` is true
+  while it holds focus. `on_focus_change(bool)` is its own focus (`on_focus` stays focus-within).
+  New seams, all default no-ops: `InputOps::{set_focusable, install_key_handlers,
+  install_text_handler, install_own_focus_handler}` and `runtime_shared::ViewOps::{focus, blur}`;
+  new types `runtime_shared::{TextEvent, TextEventSource, TextHandler, KeyUpHandler}`. The Robot
+  focuses such a view on `click` / `focus`, runs its handlers on `key`, and `type_text` delivers
+  one `Typed` event. The remote codec carries the new props (`CODEC_VERSION` 27). Backends follow
+  one by one; until a backend implements the seam, a focusable view renders as a plain view there.
+  See `docs/primitives.md`.
+
 - **Per-origin request headers: images and webviews from an API behind sign-in** (new
   `origin-headers` crate; `net`, `webview`, `backend-apple-core`, `backend-android-mobile`,
   `backend-linux`, `backend-windows`, `runtime-vocabulary` minor; #3048). An `image()` with an

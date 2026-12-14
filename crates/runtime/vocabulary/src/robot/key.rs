@@ -28,12 +28,14 @@ impl KeyMechanism {
     }
 }
 
-/// What a text field gives the robot's dispatch fallback: its
-/// `on_key_down` (scope-guarded, as the backend holds it) and whether
-/// Enter types a newline.
-#[derive(Clone)]
+/// What a text field or a focusable view gives the robot's dispatch
+/// fallback: its `on_key_down` (scope-guarded, as the backend holds it),
+/// a view's `on_key_up` and `on_text`, and whether Enter types a newline.
+#[derive(Clone, Default)]
 pub(crate) struct KeyTarget {
     pub on_key_down: Option<KeyDownHandler>,
+    pub on_key_up: Option<runtime_shared::KeyUpHandler>,
+    pub on_text: Option<runtime_shared::TextHandler>,
     pub multiline: bool,
 }
 
@@ -171,7 +173,7 @@ fn dispatch_key(target: Option<ElementId>, window: Option<ElementId>, press: &Ke
     let mut traversal = Ok(());
     if !prevented {
         let edited = match &field {
-            Some(a) => edit_field(a, press, text_of(a)),
+            Some(a) => edit_field(a, press, text_of(a)) || type_into_view(a, press),
             None => false,
         };
         // Tab a field didn't take as text moves focus, in the platform's
@@ -193,8 +195,38 @@ fn dispatch_key(target: Option<ElementId>, window: Option<ElementId>, press: &Ke
         }
     }
     settle();
+    // A focusable view hears the release before the app, as the press.
+    if let Some(on_key_up) = field.as_ref().and_then(|a| a.keys.as_ref()).and_then(|k| k.on_key_up.clone()) {
+        on_key_up(&KeyEvent {
+            key: press.key.clone(),
+            shift: press.shift,
+            ctrl: press.ctrl,
+            alt: press.alt,
+            meta: press.meta,
+            ..Default::default()
+        });
+    }
     runtime_shared::key_input::deliver(&AppKeyEvent { phase: KeyPhase::Up, ..down });
     traversal
+}
+
+/// A focusable view's text: a key nobody prevented that makes a character
+/// reaches its `on_text` as typed text, as the platform's text input
+/// delivers it. Whether the key was the view's.
+fn type_into_view(actions: &ElementActions, press: &KeyPress) -> bool {
+    let Some(on_text) = actions.keys.as_ref().and_then(|k| k.on_text.clone()) else { return false };
+    if press.ctrl || press.meta || press.alt {
+        return false;
+    }
+    let c = match press.key.as_str() {
+        "Enter" | "Tab" | "Backspace" => return false,
+        _ => match press.text() {
+            Some(c) => c,
+            None => return false,
+        },
+    };
+    on_text(&runtime_shared::TextEvent::new(c.to_string(), runtime_shared::TextEventSource::Typed));
+    true
 }
 
 /// The text edit a key makes in a field with the caret at the end; whether

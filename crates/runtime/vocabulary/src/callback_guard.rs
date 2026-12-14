@@ -567,6 +567,18 @@ impl ScopeAlive {
         self.wrap1(f)
     }
 
+    /// A handler taking its argument by reference (`on_text`'s
+    /// `&TextEvent`). Dead scope → nothing runs.
+    pub fn wrap1_ref<A: ?Sized + 'static>(&self, f: Rc<dyn Fn(&A)>) -> Rc<dyn Fn(&A)> {
+        let anchor = self.0.clone();
+        Rc::new(move |a: &A| {
+            if anchor.alive() {
+                let _g = push_active(&anchor);
+                f(a)
+            }
+        })
+    }
+
     /// `on_focus` — plain notification, nothing to answer with.
     pub fn wrap_focus(
         &self,

@@ -1,10 +1,12 @@
 # Proposal: what a terminal view needs (LumiTask #3034)
 
-> **Status: accepted; being built.** Part 3 (`FontFamily::Monospace`, the
-> shared stack parser, the bundled mono face) is built. Part 2
-> (`font_metrics`) is built for web, iOS, macOS, the GPU engine and the
-> terminal backend; Android, Linux, Windows and runtime-server still answer
-> `None`. Part 1 is not started. See `docs/fonts.md`.
+> **Status: accepted; being built.** Parts 3 (`FontFamily::Monospace`, the
+> shared stack parser, the bundled mono face) and 2 (`font_metrics`, every
+> backend) are built; see `docs/fonts.md`. Part 1's vocabulary, Robot and
+> remote-codec side is built; the backends are being added one by one (the
+> table in `docs/primitives.md` says which). The text event's source enum
+> is `TextEventSource`, not `TextSource` as written below:
+> `runtime_shared::TextSource` already names a text's content source.
 > Filed by ade for the terminal
 > tab in its preview pane (ade #3032). Nicho chose on 2026-12-13 to settle the
 > API before any code, and answered the open questions the same day (see

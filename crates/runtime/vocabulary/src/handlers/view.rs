@@ -25,12 +25,25 @@ use super::bind_value;
 /// - `mark_container` is emitted, but there is no native inline-size
 ///   feedback signal on non-cascade backends yet (crate docs' known
 ///   gaps).
-pub fn mount_view<H>(cx: &mut MountCx<'_, H>, prim: ViewPrim, children: Vec<Element>) -> H::Node
+pub fn mount_view<H>(cx: &mut MountCx<'_, H>, mut prim: ViewPrim, children: Vec<Element>) -> H::Node
 where
     H: ViewOps + InputOps + StyleServices + SafeAreaOps + IntrospectionOps,
 {
     let backend = cx.backend().clone();
     let mut node = backend.borrow_mut().create_view(&prim.a11y);
+    // A focusable view's key, text and own-focus handlers, scope-guarded
+    // (`callback_guard`) before the backend or the robot holds them.
+    let keys = prim.focusable.is_some().then(|| {
+        let alive = crate::callback_guard::ScopeAlive::current();
+        FocusKeys {
+            down: prim.on_key_down.take().map(|h| alive.wrap_key(h)),
+            up: prim.on_key_up.take().map(|h| alive.wrap_key(h)),
+            text: prim.on_text.take().map(|h| alive.wrap1_ref(h)),
+            focus_change: prim.on_focus_change.take().map(|h| alive.wrap_focus(h)),
+        }
+    });
+    #[cfg(feature = "robot")]
+    let robot_focused = Rc::new(Cell::new(false));
     // Identity/robot registration: BEFORE children realize, so they
     // link to this view on the parent stack (guard pops on scope exit).
     #[cfg(feature = "robot")]
@@ -43,7 +56,10 @@ where
         // by: an author's a11y label, when there is one.
         prim.a11y.label.clone(),
         None,
-        crate::robot::MountActions::default(),
+        match &keys {
+            Some(keys) => focusable_robot_actions(&backend, &node, keys, &robot_focused, prim.on_touch.is_none()),
+            None => crate::robot::MountActions::default(),
+        },
     );
     if prim.is_container {
         // Before children, so descendants build inside the containment
@@ -116,6 +132,16 @@ where
             backend.borrow_mut().install_file_drop_handler(&node, h);
         }
     }
+    if let (Some(focusable), Some(keys)) = (prim.focusable, keys) {
+        install_focus_keys(
+            &backend,
+            &node,
+            focusable,
+            keys,
+            #[cfg(feature = "robot")]
+            robot_focused,
+        );
+    }
     if prim.preserves_focus {
         backend.borrow_mut().mark_preserves_focus(&node);
     }
@@ -124,6 +150,115 @@ where
         fill(handle);
     }
     node
+}
+
+/// A focusable view's handlers, already scope-guarded.
+struct FocusKeys {
+    down: Option<runtime_shared::primitives::key::KeyDownHandler>,
+    up: Option<runtime_shared::KeyUpHandler>,
+    text: Option<runtime_shared::TextHandler>,
+    focus_change: Option<runtime_shared::FocusWithinHandler>,
+}
+
+/// Hand a focusable view's handlers to the backend, then make it focusable
+/// (and follow a reactive `focusable`).
+///
+/// The own-focus handler is installed when anything needs the view's focus:
+/// the author's `on_focus_change`, `text_entry_focused` (a view with
+/// `on_text` counts as typing while it has focus; a keys-only one doesn't,
+/// so a game board's bare-key shortcuts keep working), and in robot builds
+/// the element's `focused` state. Repeats are dropped
+/// (`focus_transitions`), as for `on_focus`.
+fn install_focus_keys<H>(
+    backend: &Rc<std::cell::RefCell<H>>,
+    node: &H::Node,
+    focusable: Value<bool>,
+    keys: FocusKeys,
+    #[cfg(feature = "robot")] robot_focused: Rc<Cell<bool>>,
+) where
+    H: ViewOps + InputOps,
+{
+    let FocusKeys { down, up, text, focus_change } = keys;
+    let typing = text.is_some().then(|| super::widgets::text_entry_focus(None));
+    #[cfg(feature = "robot")]
+    let robot = Some(robot_focused);
+    #[cfg(not(feature = "robot"))]
+    let robot: Option<Rc<Cell<bool>>> = None;
+    if focus_change.is_some() || typing.is_some() || robot.is_some() {
+        let report: runtime_shared::FocusWithinHandler = Rc::new(move |focused: bool| {
+            if let Some(robot) = robot.as_ref() {
+                robot.set(focused);
+            }
+            if let Some(typing) = typing.as_ref() {
+                typing(focused);
+            }
+            if let Some(h) = focus_change.as_ref() {
+                h(focused);
+            }
+        });
+        backend.borrow_mut().install_own_focus_handler(node, focus_transitions(report));
+    }
+    if down.is_some() || up.is_some() {
+        backend.borrow_mut().install_key_handlers(node, down, up);
+    }
+    if let Some(text) = text {
+        backend.borrow_mut().install_text_handler(node, text);
+    }
+    let (b, n) = (backend.clone(), node.clone());
+    bind_value(focusable, move |&f| b.borrow_mut().set_focusable(&n, f));
+}
+
+/// What the robot drives a focusable view through: `focus` / `blur` by its
+/// `ViewHandle`, `focused` from the toolkit (or the last report), and the
+/// key dispatch fallback's [`KeyTarget`](crate::robot::KeyTarget) — the
+/// view's `on_key_down` / `on_key_up`, and `on_text` for a typed
+/// character and `type_text`. `click` focuses it, as a press does, unless
+/// the view has its own `on_touch` for the click to go through.
+#[cfg(feature = "robot")]
+fn focusable_robot_actions<H>(
+    backend: &Rc<std::cell::RefCell<H>>,
+    node: &H::Node,
+    keys: &FocusKeys,
+    focused: &Rc<Cell<bool>>,
+    click_focuses: bool,
+) -> crate::robot::MountActions
+where
+    H: ViewOps + IntrospectionOps,
+{
+    let handle_call = |blur: bool| {
+        let (b, n) = (backend.clone(), node.clone());
+        Rc::new(move || {
+            // The handle outlives the borrow: a focus change runs author
+            // handlers synchronously, and those may re-enter the backend.
+            let handle = b.borrow().make_view_handle(&n);
+            if blur {
+                handle.blur()
+            } else {
+                handle.focus()
+            }
+        }) as Rc<dyn Fn()>
+    };
+    let focus = handle_call(false);
+    let state = {
+        let (b, n, focused) = (backend.clone(), node.clone(), focused.clone());
+        Rc::new(move || crate::robot::ElementState {
+            focused: Some(super::widgets::queried_focus(&b, &n).unwrap_or_else(|| focused.get())),
+            ..Default::default()
+        }) as Rc<dyn Fn() -> crate::robot::ElementState>
+    };
+    crate::robot::MountActions {
+        click: click_focuses.then(|| focus.clone()),
+        focus: Some(focus),
+        blur: Some(handle_call(true)),
+        state: Some(state),
+        keys: Some(crate::robot::KeyTarget {
+            on_key_down: keys.down.clone(),
+            on_key_up: keys.up.clone(),
+            on_text: keys.text.clone(),
+            multiline: false,
+        }),
+        ..Default::default()
+    }
 }
 
 /// Forward only CHANGES of keyboard-focus-within to `h`, starting from

@@ -1857,6 +1857,71 @@ mod focus_within {
     }
 }
 
+/// A focusable `view` crosses (CODEC_VERSION 27): `focusable`, both key
+/// handlers (their `KeyOutcome` replies too), `on_text` and
+/// `on_focus_change` reach the backend on the same node and reach the
+/// author exactly like the native tree.
+mod focusable_view {
+    use super::*;
+    use runtime_shared::primitives::key::{KeyEvent, KeyOutcome};
+    use runtime_shared::{TextEvent, TextEventSource};
+
+    fn script(remote: bool) -> (Vec<String>, Vec<KeyOutcome>, Vec<String>) {
+        let h = Harness::new();
+        h.record_all();
+        let (tree, seen) = h.world.enter(|| {
+            let seen = signal(Vec::<String>::new());
+            let note = move |s: String| seen.update(|v| { let mut v = v.clone(); v.push(s); v });
+            let tree = view()
+                .focusable(true)
+                .on_key_down(move |e: &KeyEvent| {
+                    note(format!("down {}", e.key));
+                    if e.key == "Tab" { KeyOutcome::PreventDefault } else { KeyOutcome::Default }
+                })
+                .on_key_up(move |e: &KeyEvent| {
+                    note(format!("up {}", e.key));
+                    KeyOutcome::Default
+                })
+                .on_text(move |t: &TextEvent| note(format!("text {} {:?}", t.text, t.source)))
+                .on_focus_change(move |f| note(format!("focus {f}")))
+                .build();
+            (tree, seen)
+        });
+        let tree = if remote { cross(tree) } else { tree };
+        let realized = h.mount(tree);
+        h.flush();
+        let log: Vec<String> = h
+            .take_log()
+            .into_iter()
+            .filter(|l| l.starts_with("set_focusable") || l.starts_with("install_key") || l.starts_with("install_text"))
+            .collect();
+        let (_, down, up) = h.view_key_handlers(0);
+        let (down, up) = (down.unwrap(), up.unwrap());
+        let (_, text) = h.view_text_handler(0);
+        let (_, focus) = h.own_focus_handler(0);
+        focus(true);
+        let outcomes = vec![down(&KeyEvent::new("Tab")), down(&KeyEvent::new("a"))];
+        up(&KeyEvent::new("a"));
+        text(&TextEvent::new("é", TextEventSource::Ime));
+        focus(false);
+        h.flush();
+        let got = h.world.enter(|| seen.get());
+        drop(realized);
+        (got, outcomes, log)
+    }
+
+    #[test]
+    fn a_focusable_view_hears_keys_and_text_natively_and_crossed() {
+        let native = script(false);
+        assert_eq!(
+            native.0,
+            vec!["focus true", "down Tab", "down a", "up a", "text é Ime", "focus false"],
+        );
+        assert_eq!(native.1, vec![KeyOutcome::PreventDefault, KeyOutcome::Default]);
+        assert_eq!(script(true), native, "the crossed view behaves like the native one");
+    }
+}
+
 /// `toggle` / `slider` `disabled` crosses too (CODEC_VERSION 4): a crossed
 /// control goes inert exactly like the native one.
 mod control_disabled {

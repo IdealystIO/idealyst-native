@@ -330,7 +330,7 @@ fn gate_is_up(gate: &Option<Rc<Cell<bool>>>) -> bool {
 /// ([`IntrospectionOps::is_focused`]); `None` when the backend can't tell
 /// or is mid-mutation (a state read from inside a backend call).
 #[cfg(feature = "robot")]
-fn queried_focus<H: IntrospectionOps>(backend: &Rc<std::cell::RefCell<H>>, node: &H::Node) -> Option<bool> {
+pub(crate) fn queried_focus<H: IntrospectionOps>(backend: &Rc<std::cell::RefCell<H>>, node: &H::Node) -> Option<bool> {
     backend.try_borrow().ok().and_then(|b| b.is_focused(node))
 }
 
@@ -621,7 +621,7 @@ where
                 focus: Some(focus),
                 blur: Some(blur),
                 state: Some(state),
-                keys: Some(crate::robot::KeyTarget { on_key_down: robot_key_down, multiline: false }),
+                keys: Some(crate::robot::KeyTarget { on_key_down: robot_key_down, multiline: false, ..Default::default() }),
                 ..Default::default()
             },
         )
@@ -894,7 +894,7 @@ where
                 focus: Some(focus),
                 blur: Some(blur),
                 state: Some(state),
-                keys: Some(crate::robot::KeyTarget { on_key_down: robot_key_down, multiline: true }),
+                keys: Some(crate::robot::KeyTarget { on_key_down: robot_key_down, multiline: true, ..Default::default() }),
                 ..Default::default()
             },
         )

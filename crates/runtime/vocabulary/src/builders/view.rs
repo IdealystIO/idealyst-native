@@ -5,7 +5,7 @@ use std::rc::Rc;
 use runtime_shared::accessibility::{AccessibilityProps, AccessibilityTraits};
 use runtime_shared::primitives::scroll_view::{ScrollAxis, ScrollViewHandle};
 use runtime_shared::{
-    FileDropHandler, PressableHandle, SafeAreaSides, TouchHandler, ViewHandle,
+    FileDropHandler, KeyEvent, KeyOutcome, PressableHandle, SafeAreaSides, TextEvent, TouchHandler, ViewHandle,
     WheelHandler,
 };
 use runtime_scene::{item, Element};
@@ -27,6 +27,11 @@ pub fn view() -> ViewBuilder {
             on_wheel: None,
             on_hover: None,
             on_focus: None,
+            focusable: None,
+            on_key_down: None,
+            on_key_up: None,
+            on_text: None,
+            on_focus_change: None,
             on_file_drop: None,
             preserves_focus: false,
             is_container: false,
@@ -101,6 +106,40 @@ impl ViewBuilder {
 
     pub fn on_file_drop(mut self, handler: FileDropHandler) -> Self {
         self.prim.on_file_drop = Some(handler);
+        self
+    }
+
+    /// Make this view a keyboard focus target: a tab stop that a press
+    /// focuses. Its `on_key_down` / `on_key_up` / `on_text` /
+    /// `on_focus_change` fire only while it is.
+    pub fn focusable(mut self, focusable: impl IntoValue<bool>) -> Self {
+        self.prim.focusable = Some(focusable.into_value());
+        self
+    }
+
+    /// Key presses while this (focusable) view holds focus.
+    pub fn on_key_down(mut self, handler: impl Fn(&KeyEvent) -> KeyOutcome + 'static) -> Self {
+        self.prim.on_key_down = Some(Rc::new(handler));
+        self
+    }
+
+    /// Key releases while this (focusable) view holds focus.
+    pub fn on_key_up(mut self, handler: impl Fn(&KeyEvent) -> KeyOutcome + 'static) -> Self {
+        self.prim.on_key_up = Some(Rc::new(handler));
+        self
+    }
+
+    /// Text put into this (focusable) view: typed, from an input method,
+    /// dictated or pasted.
+    pub fn on_text(mut self, handler: impl Fn(&TextEvent) + 'static) -> Self {
+        self.prim.on_text = Some(Rc::new(handler));
+        self
+    }
+
+    /// This (focusable) view's own focus: `true` when it takes focus,
+    /// `false` when it loses it.
+    pub fn on_focus_change(mut self, handler: impl Fn(bool) + 'static) -> Self {
+        self.prim.on_focus_change = Some(Rc::new(handler));
         self
     }
 

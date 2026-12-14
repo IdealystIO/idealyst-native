@@ -444,6 +444,11 @@ fn encode_item(data: Box<dyn Any>, children: Vec<Element>) -> Node {
             on_wheel: p.on_wheel.map(|f| handler(move |e| f(e))),
             on_hover: p.on_hover.map(|f| handler(move |h: &bool| f(*h))),
             on_focus: p.on_focus.map(|f| handler(move |h: &bool| f(*h))),
+            focusable: p.focusable.map(val),
+            on_key_down: p.on_key_down.map(|f| handler(move |e| f(e))),
+            on_key_up: p.on_key_up.map(|f| handler(move |e| f(e))),
+            on_text: p.on_text.map(|f| handler(move |e| f(e))),
+            on_focus_change: p.on_focus_change.map(|f| handler(move |h: &bool| f(*h))),
             on_file_drop: p.on_file_drop.map(|f| handler(move |e: &WireFileDrop| f(&file_drop(e)))),
             children: encode_all(children),
         };

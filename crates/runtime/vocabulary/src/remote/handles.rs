@@ -235,6 +235,12 @@ mod bundle_side {
         fn absolute_frame(&self, node: &dyn Any) -> Option<ViewportRect> {
             call(node, HandleCall::AbsoluteFrame).flatten()
         }
+        fn focus(&self, node: &dyn Any) {
+            send(node, HandleCall::Focus)
+        }
+        fn blur(&self, node: &dyn Any) {
+            send(node, HandleCall::Blur)
+        }
         fn set_animated_f32(&self, node: &dyn Any, prop: AnimProp, value: f32) {
             send(node, HandleCall::SetAnimatedF32 { prop, value })
         }
@@ -791,6 +797,8 @@ mod host_side {
             (H::Pressable(h), C::Rect) => to_bytes(&h.rect()),
             (H::Button(h), C::Rect) => to_bytes(&h.rect()),
             (H::View(h), C::Frame) => to_bytes(&h.frame()),
+            (H::View(h), C::Focus) => unit(h.focus()),
+            (H::View(h), C::Blur) => unit(h.blur()),
             (H::View(h), C::AbsoluteFrame) => to_bytes(&h.absolute_frame()),
             (H::View(h), C::SetAnimatedF32 { prop, value }) => unit(h.set_animated_f32(prop, value)),
             (H::View(h), C::SetAnimatedColor { prop, value }) => unit(h.set_animated_color(prop, value)),

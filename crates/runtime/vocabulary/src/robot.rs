@@ -2584,9 +2584,20 @@ impl Robot {
         Ok(handler(&event))
     }
 
-    /// Replace a text input's value (paste-like).
+    /// Replace a text input's value (paste-like), or, on a focusable view
+    /// with `on_text`, deliver the text to it as one typed event.
     pub fn type_text(&self, element: &Element, text: &str) -> Result<(), RobotError> {
         self.with_actions(element.id, |a| {
+            // A focusable view with `on_text` keeps no text: the whole
+            // string arrives as one typed `TextEvent`.
+            if a.set_text.is_none() {
+                if let Some(on_text) = a.keys.as_ref().and_then(|k| k.on_text.clone()) {
+                    if !text.is_empty() {
+                        on_text(&runtime_shared::TextEvent::new(text, runtime_shared::TextEventSource::Typed));
+                    }
+                    return Ok(());
+                }
+            }
             let f = a
                 .set_text
                 .clone()

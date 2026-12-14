@@ -333,7 +333,9 @@ pub use primitives::icon::{FillRule, IconData, IconHandle, IconOps, StrokeAnimat
 pub use primitives::image::{
     ImageErrorHandler, ImageHandle, ImageLoadEvent, ImageLoadHandler, ImageOps, ImageSource,
 };
-pub use primitives::key::{AppKeyEvent, KeyEvent, KeyOutcome, KeyPhase, KeyboardSink};
+pub use primitives::key::{
+    AppKeyEvent, KeyEvent, KeyOutcome, KeyPhase, KeyUpHandler, KeyboardSink, TextEvent, TextEventSource, TextHandler,
+};
 pub use key_input::set_app_key_handler;
 pub use primitives::text_input::{TextInputHandle, TextInputOps};
 pub use primitives::text_area::{SelectionChangeHandler, TextAreaHandle, TextAreaOps};

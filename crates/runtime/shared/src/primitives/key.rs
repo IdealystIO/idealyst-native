@@ -140,6 +140,63 @@ pub enum KeyOutcome {
 /// methods. Aliased so the Backend trait signature stays readable.
 pub type KeyDownHandler = std::rc::Rc<dyn Fn(&KeyEvent) -> KeyOutcome>;
 
+/// A focusable `view`'s `on_key_up`: the release of a key while the view
+/// holds focus. `selection_start`/`selection_end` are `0`, as on its key
+/// down. `PreventDefault` matters on platforms that act on a release (none
+/// of the builtin backends do today); it is there so a down and an up
+/// handler have the same shape.
+pub type KeyUpHandler = std::rc::Rc<dyn Fn(&KeyEvent) -> KeyOutcome>;
+
+// ---------------------------------------------------------------------------
+// Text put into a focused view (`view(on_text = …)`).
+// ---------------------------------------------------------------------------
+
+/// How a [`TextEvent`]'s text was put in.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "remote-serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub enum TextEventSource {
+    /// A key whose `on_key_down` did not prevent it, and which makes a
+    /// character: a letter, a digit, a space, a soft keyboard's key.
+    #[default]
+    Typed,
+    /// An input method's commit: a Japanese or Chinese conversion, a dead
+    /// key's accented letter, an emoji picker.
+    Ime,
+    /// A paste (the platform's paste shortcut or Edit menu).
+    Paste,
+    /// Dictation.
+    Dictation,
+}
+
+/// Text the user put into a focused `view` that has `on_text`: a typed
+/// character whose key down was not prevented, an input method's commit,
+/// dictation, or a paste. The view holds no text of its own; each event is
+/// the new text only, and nothing is left behind in any native field.
+///
+/// Build one with [`TextEvent::new`], so a field added later doesn't break
+/// the construction.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "remote-serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub struct TextEvent {
+    /// The text, never empty.
+    pub text: String,
+    /// How it was put in.
+    pub source: TextEventSource,
+}
+
+impl TextEvent {
+    pub fn new(text: impl Into<String>, source: TextEventSource) -> Self {
+        TextEvent { text: text.into(), source }
+    }
+}
+
+/// A focusable `view`'s `on_text`. Setting one makes the view a text
+/// client: the platform's input method, soft keyboard and paste are routed
+/// to it while it holds focus.
+pub type TextHandler = std::rc::Rc<dyn Fn(&TextEvent)>;
+
 // ---------------------------------------------------------------------------
 // App-level keyboard input (key down AND key up, regardless of focus).
 // ---------------------------------------------------------------------------

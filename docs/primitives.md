@@ -272,6 +272,56 @@ what the platform has:
 A touch-only phone with no keyboard has no keyboard focus beyond the
 text field being typed into.
 
+**A view that takes focus, keys and text — `focusable`.** A terminal, a
+canvas editor or a game board needs every key while it has focus, and
+`on_key` hears keys wherever focus is. `focusable = true` makes the view
+itself a tab stop that a press focuses; then:
+
+```rust
+ui! {
+    view(
+        style = TermBox(),
+        focusable = true,                      // Value<bool>: turn it off live
+        on_key_down = on_key,                  // Fn(&KeyEvent) -> KeyOutcome
+        on_key_up = on_key_up,                 // Fn(&KeyEvent) -> KeyOutcome
+        on_text = on_text,                     // Fn(&TextEvent)
+        on_focus_change = move |f| focused.set(f),
+        bind = term_ref,                       // term_ref.with(|h| h.focus())
+    ) { … }
+}
+```
+
+- `on_key_down` / `on_key_up` get the same `KeyEvent` a text field's
+  `on_key_down` gets, with selection offsets of `0`. A key reaches the
+  view's handler first, then the app's `on_key` listeners (which still
+  hear a key the view prevented), then, if nothing prevented it, the
+  platform default: Escape closes the topmost overlay, Tab moves focus,
+  and a character becomes `on_text`. `PreventDefault` stops all three,
+  so vi in a terminal inside a modal keeps the modal open.
+- `on_text` gets a `TextEvent { text, source }`, `source` being `Typed`,
+  `Ime` (an input method's commit), `Paste` or `Dictation`. Setting it
+  makes the view a text client: a phone raises its soft keyboard when the
+  view takes focus, and `text_entry_focused()` is `true` while it has it,
+  so bare-key app shortcuts stand down. A view with keys but no `on_text`
+  doesn't count as typing (a game board's `T` shortcut keeps working).
+  The view keeps no text; each event is only the new text. An input
+  method's composition is not drawn inline; its result arrives as one
+  `Ime` event.
+- `on_focus_change(bool)` is the view's *own* focus, by any means (a
+  press, Tab, `ViewHandle::focus`). `on_focus` stays focus-within and
+  keyboard-only.
+- `ViewHandle::focus()` / `blur()` move focus from code, attach-safe like
+  `TextInputHandle::focus` (a focus before attach waits for it).
+
+Without `focusable` none of the four fire. The Robot drives such a view
+like a field: `click` and `focus` focus it, `key` runs its handlers, and
+`type_text` delivers one `Typed` text event.
+
+| Backend | Focus and keys | Text |
+|---|---|---|
+| Vocabulary, Robot, remote components | handlers, ordering, `text_entry_focused`, robot dispatch | `on_text` through the robot and across the remote codec |
+| Web, iOS, Android, macOS, Linux, Windows, GPU engine and hosts, terminal, runtime-server | not yet: a focusable view renders as a plain view (LumiTask #3034) | not yet |
+
 ### `keyboard_avoiding_view` — a view that stays clear of the soft keyboard
 
 ```rust

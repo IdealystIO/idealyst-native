@@ -307,12 +307,25 @@ fn build(conn: &Rc<Conn>, node: Node) -> Result<Element, DecodeError> {
             on_wheel,
             on_hover,
             on_focus,
+            focusable,
+            on_key_down,
+            on_key_up,
+            on_text,
+            on_focus_change,
             on_file_drop,
             children,
         } => {
             let (test_id, style, a11y, fill) = self::common(conn, common);
             runtime_scene::item(
                 PrimCell::new(ViewPrim {
+                    focusable: focusable.map(|v| value(conn, v)),
+                    on_key_down: on_key_down.map(|id| Rc::new(handler(conn, id, || KeyOutcome::Default)) as _),
+                    on_key_up: on_key_up.map(|id| Rc::new(handler(conn, id, || KeyOutcome::Default)) as _),
+                    on_text: on_text.map(|id| Rc::new(handler::<runtime_shared::TextEvent, ()>(conn, id, || ())) as _),
+                    on_focus_change: on_focus_change.map(|id| {
+                        let h = handler::<bool, ()>(conn, id, || ());
+                        Rc::new(move |v: bool| h(&v)) as _
+                    }),
                     test_id,
                     style,
                     safe_area: SafeAreaSides(safe_area),

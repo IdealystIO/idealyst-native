@@ -4,9 +4,10 @@ use std::rc::Rc;
 
 use runtime_shared::accessibility::{AccessibilityProps, AccessibilityTraits};
 use runtime_shared::primitives::scroll_view::{ScrollAxis, ScrollViewHandle};
+use runtime_shared::primitives::key::KeyDownHandler;
 use runtime_shared::{
-    FileDropHandler, FocusWithinHandler, HoverHandler, PressableHandle, SafeAreaSides, TouchHandler, ViewHandle,
-    WheelHandler,
+    FileDropHandler, FocusWithinHandler, HoverHandler, KeyUpHandler, PressableHandle, SafeAreaSides, TextHandler,
+    TouchHandler, ViewHandle, WheelHandler,
 };
 use runtime_world::Value;
 
@@ -30,6 +31,19 @@ pub struct ViewPrim {
     /// Keyboard focus entered (`true`) / left (`false`) this view or a
     /// descendant — `InputOps::install_focus_handler`.
     pub on_focus: Option<FocusWithinHandler>,
+    /// A keyboard focus target (`focusable = …`): a tab stop, focused by a
+    /// press — `InputOps::set_focusable`. The key, text and own-focus
+    /// handlers below are installed only on a view that has this.
+    pub focusable: Option<Value<bool>>,
+    /// Key presses while this view holds focus — `InputOps::install_key_handlers`.
+    pub on_key_down: Option<KeyDownHandler>,
+    /// Key releases while this view holds focus.
+    pub on_key_up: Option<KeyUpHandler>,
+    /// Text put in while this view holds focus; makes it a text client —
+    /// `InputOps::install_text_handler`.
+    pub on_text: Option<TextHandler>,
+    /// This view's own focus (not focus-within) — `InputOps::install_own_focus_handler`.
+    pub on_focus_change: Option<FocusWithinHandler>,
     pub on_file_drop: Option<FileDropHandler>,
     pub preserves_focus: bool,
     pub is_container: bool,

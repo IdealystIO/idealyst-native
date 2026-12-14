@@ -69,6 +69,67 @@ pub trait InputOps: Host {
         // default: no-op
     }
 
+    /// Make `node` a keyboard focus target (`view(focusable = …)`), or stop
+    /// it being one. While focusable it is a tab stop in the platform's
+    /// order and a pointer press on it takes focus; turning it off while it
+    /// holds focus blurs it. Called once at mount and again when a reactive
+    /// `focusable` changes. A view never made focusable can't be focused,
+    /// so its key and text handlers never fire.
+    ///
+    /// Default: no-op, for a backend with no keyboard focus.
+    #[allow(unused_variables)]
+    fn set_focusable(&mut self, node: &Self::Node, focusable: bool) {
+        // default: no-op
+    }
+
+    /// Wire a focusable view's key handlers: `down` for every key press
+    /// (and auto-repeat) while `node` holds focus, `up` for each release.
+    /// Either may be `None`. They run before the app-level keyboard sink
+    /// (`on_key` listeners), which still hears a key the view prevented.
+    /// `PreventDefault` from `down` stops the platform's default for the
+    /// key: focus traversal for Tab, scrolling for Space and the arrows on
+    /// web, the overlay Escape dismissal, and the key becoming `on_text`.
+    /// Events carry `selection_start`/`selection_end` of `0`.
+    ///
+    /// Default: no-op.
+    #[allow(unused_variables)]
+    fn install_key_handlers(
+        &mut self,
+        node: &Self::Node,
+        down: Option<runtime_shared::primitives::key::KeyDownHandler>,
+        up: Option<runtime_shared::KeyUpHandler>,
+    ) {
+        // default: no-op
+    }
+
+    /// Make a focusable view a text client (`view(on_text = …)`): while it
+    /// holds focus, the platform's input method, soft keyboard, dictation
+    /// and paste deliver their text to `handler`, and a key down that was
+    /// not prevented and makes a character arrives as
+    /// [`TextEventSource::Typed`](runtime_shared::TextEventSource::Typed).
+    /// Commit-only: an input method's composition is not shown inline, and
+    /// its result arrives as one [`Ime`](runtime_shared::TextEventSource::Ime)
+    /// event. No text is kept in any native field between events.
+    ///
+    /// Default: no-op.
+    #[allow(unused_variables)]
+    fn install_text_handler(&mut self, node: &Self::Node, handler: runtime_shared::TextHandler) {
+        // default: no-op
+    }
+
+    /// Wire `handler` to `node`'s OWN focus (`view(on_focus_change = …)`):
+    /// `true` when it takes focus, by a press, Tab or `ViewHandle::focus`,
+    /// and `false` when it loses it. Unlike
+    /// [`install_focus_handler`](Self::install_focus_handler) this is not
+    /// focus-within and counts pointer focus too. A backend may report
+    /// repeats; the vocabulary dedups. Installed only on a focusable view.
+    ///
+    /// Default: no-op.
+    #[allow(unused_variables)]
+    fn install_own_focus_handler(&mut self, node: &Self::Node, handler: runtime_shared::FocusWithinHandler) {
+        // default: no-op
+    }
+
     /// Mark `node`'s subtree as focus-preserving: a press inside it
     /// must not blur the focused text input (combobox capability).
     #[allow(unused_variables)]
