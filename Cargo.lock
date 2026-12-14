@@ -26,7 +26,7 @@ checksum = "366ffbaa4442f4684d91e2cd7c5ea7c4ed8add41959a31447066e279e432b618"
 
 [[package]]
 name = "accessibility-service"
-version = "5.0.0"
+version = "6.0.0"
 dependencies = [
  "futures-channel",
  "jni 0.21.1",
@@ -236,7 +236,7 @@ dependencies = [
 
 [[package]]
 name = "android-navigator-helpers"
-version = "15.0.0"
+version = "16.0.0"
 dependencies = [
  "backend-android-core",
  "backend-android-mobile",
@@ -353,7 +353,7 @@ checksum = "d301b3b94cb4b2f23d7917810addbbaff90738e0ca2be692bd027e70d7e0330c"
 
 [[package]]
 name = "app-icon"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "gtk4",
  "host-mock",
@@ -765,7 +765,7 @@ checksum = "21e4227379beff4205943696e6c3e0cd809bacdf3f0edd6e3dd153e2269571a4"
 
 [[package]]
 name = "audio"
-version = "13.0.0"
+version = "14.0.0"
 dependencies = [
  "async-channel",
  "gio",
@@ -787,7 +787,7 @@ dependencies = [
 
 [[package]]
 name = "audio-engine"
-version = "12.0.0"
+version = "13.0.0"
 dependencies = [
  "cpal",
  "crossbeam-queue",
@@ -810,7 +810,7 @@ dependencies = [
 
 [[package]]
 name = "auto-update"
-version = "13.0.0"
+version = "14.0.0"
 dependencies = [
  "ed25519-dalek",
  "net",
@@ -1384,7 +1384,7 @@ dependencies = [
 
 [[package]]
 name = "backend-android-core"
-version = "9.0.0"
+version = "10.0.0"
 dependencies = [
  "android_logger",
  "jni 0.21.1",
@@ -1396,7 +1396,7 @@ dependencies = [
 
 [[package]]
 name = "backend-android-mobile"
-version = "15.1.2"
+version = "16.0.0"
 dependencies = [
  "android_logger",
  "backend-android-core",
@@ -1421,7 +1421,7 @@ dependencies = [
 
 [[package]]
 name = "backend-android-tv"
-version = "15.0.0"
+version = "16.0.0"
 dependencies = [
  "android_logger",
  "backend-android-core",
@@ -1435,7 +1435,7 @@ dependencies = [
 
 [[package]]
 name = "backend-apple-core"
-version = "10.0.1"
+version = "11.0.0"
 dependencies = [
  "backend-image-source",
  "block2 0.5.1",
@@ -1447,7 +1447,7 @@ dependencies = [
 
 [[package]]
 name = "backend-cpu"
-version = "13.0.1"
+version = "14.0.0"
 dependencies = [
  "parity-goldens",
  "pico-args",
@@ -1462,7 +1462,7 @@ dependencies = [
 
 [[package]]
 name = "backend-email"
-version = "13.0.0"
+version = "14.0.0"
 dependencies = [
  "css",
  "parity-goldens",
@@ -1474,7 +1474,7 @@ dependencies = [
 
 [[package]]
 name = "backend-image-source"
-version = "9.0.0"
+version = "10.0.0"
 dependencies = [
  "resvg",
  "runtime-shared",
@@ -1482,7 +1482,7 @@ dependencies = [
 
 [[package]]
 name = "backend-ios-core"
-version = "11.1.0"
+version = "12.0.0"
 dependencies = [
  "backend-apple-core",
  "block2 0.5.1",
@@ -1496,7 +1496,7 @@ dependencies = [
 
 [[package]]
 name = "backend-ios-mobile"
-version = "16.2.0"
+version = "17.0.0"
 dependencies = [
  "backend-apple-core",
  "backend-image-source",
@@ -1519,14 +1519,14 @@ dependencies = [
 
 [[package]]
 name = "backend-ios-rs-shell"
-version = "16.0.0"
+version = "17.0.0"
 dependencies = [
  "backend-ios-mobile",
 ]
 
 [[package]]
 name = "backend-ios-tv"
-version = "16.0.0"
+version = "17.0.0"
 dependencies = [
  "backend-ios-core",
  "block2 0.5.1",
@@ -1541,7 +1541,7 @@ dependencies = [
 
 [[package]]
 name = "backend-linux"
-version = "13.0.2"
+version = "14.0.0"
 dependencies = [
  "arboard",
  "backend-image-source",
@@ -1569,7 +1569,7 @@ dependencies = [
 
 [[package]]
 name = "backend-macos"
-version = "16.1.2"
+version = "17.0.0"
 dependencies = [
  "backend-apple-core",
  "backend-image-source",
@@ -1591,7 +1591,7 @@ dependencies = [
 
 [[package]]
 name = "backend-roku"
-version = "13.0.0"
+version = "14.0.0"
 dependencies = [
  "backend-roku-macros",
  "parity-goldens",
@@ -1623,7 +1623,7 @@ dependencies = [
 
 [[package]]
 name = "backend-ssr"
-version = "13.0.0"
+version = "14.0.0"
 dependencies = [
  "axum",
  "css",
@@ -1639,7 +1639,7 @@ dependencies = [
 
 [[package]]
 name = "backend-terminal"
-version = "14.0.0"
+version = "15.0.0"
 dependencies = [
  "parity-goldens",
  "runtime-layout",
@@ -1651,7 +1651,7 @@ dependencies = [
 
 [[package]]
 name = "backend-web"
-version = "16.2.1"
+version = "17.0.0"
 dependencies = [
  "css",
  "dev-client",
@@ -1679,7 +1679,7 @@ dependencies = [
 
 [[package]]
 name = "backend-windows"
-version = "14.1.1"
+version = "15.0.0"
 dependencies = [
  "backend-image-source",
  "clipboard",
@@ -1987,7 +1987,7 @@ dependencies = [
 
 [[package]]
 name = "build-android"
-version = "6.1.0"
+version = "6.2.0"
 dependencies = [
  "anyhow",
  "build-ios",
@@ -1997,7 +1997,7 @@ dependencies = [
 
 [[package]]
 name = "build-ios"
-version = "5.3.1"
+version = "5.4.0"
 dependencies = [
  "anyhow",
  "semver",
@@ -2021,7 +2021,7 @@ dependencies = [
 
 [[package]]
 name = "build-macos"
-version = "5.0.1"
+version = "5.1.0"
 dependencies = [
  "anyhow",
  "build-ios",
@@ -2099,7 +2099,7 @@ dependencies = [
 
 [[package]]
 name = "build-ssr"
-version = "5.1.0"
+version = "5.2.0"
 dependencies = [
  "anyhow",
  "build-ios",
@@ -2118,7 +2118,7 @@ dependencies = [
 
 [[package]]
 name = "build-web"
-version = "11.1.0"
+version = "11.2.0"
 dependencies = [
  "anyhow",
  "brotli 7.0.0",
@@ -2142,7 +2142,7 @@ dependencies = [
 
 [[package]]
 name = "build-windows"
-version = "6.0.1"
+version = "6.1.0"
 dependencies = [
  "anyhow",
  "build-ios",
@@ -2220,7 +2220,7 @@ dependencies = [
 
 [[package]]
 name = "cache"
-version = "14.0.0"
+version = "15.0.0"
 dependencies = [
  "redis",
  "serde",
@@ -2280,7 +2280,7 @@ dependencies = [
 
 [[package]]
 name = "camera"
-version = "15.0.0"
+version = "16.0.0"
 dependencies = [
  "async-channel",
  "base64",
@@ -2332,14 +2332,14 @@ dependencies = [
 
 [[package]]
 name = "canvas"
-version = "13.0.0"
+version = "14.0.0"
 dependencies = [
  "canvas-core",
 ]
 
 [[package]]
 name = "canvas-core"
-version = "13.0.0"
+version = "14.0.0"
 dependencies = [
  "host-mock",
  "image",
@@ -2369,7 +2369,7 @@ dependencies = [
 
 [[package]]
 name = "canvas-native"
-version = "17.0.0"
+version = "18.0.0"
 dependencies = [
  "backend-android-core",
  "backend-android-mobile",
@@ -2402,7 +2402,7 @@ dependencies = [
 
 [[package]]
 name = "canvas-vello"
-version = "18.0.0"
+version = "19.0.0"
 dependencies = [
  "backend-linux",
  "backend-ssr",
@@ -2437,14 +2437,14 @@ dependencies = [
 
 [[package]]
 name = "canvas3d"
-version = "12.0.0"
+version = "13.0.0"
 dependencies = [
  "canvas3d-core",
 ]
 
 [[package]]
 name = "canvas3d-core"
-version = "12.0.0"
+version = "13.0.0"
 dependencies = [
  "base64",
  "canvas-core",
@@ -2474,7 +2474,7 @@ dependencies = [
 
 [[package]]
 name = "canvas3d-wgpu"
-version = "16.0.0"
+version = "17.0.0"
 dependencies = [
  "backend-ssr",
  "bytemuck",
@@ -2508,7 +2508,7 @@ checksum = "37b2a672a2cb129a2e41c10b1224bb368f9f37a2b16b612598138befd7b37eb5"
 
 [[package]]
 name = "catalog-scan"
-version = "7.0.0"
+version = "8.0.0"
 dependencies = [
  "mcp-catalog",
  "proc-macro2",
@@ -2578,7 +2578,7 @@ checksum = "613afe47fcd5fac7ccf1db93babcb082c5994d996f20b8b159f2ad1658eb5724"
 
 [[package]]
 name = "charts"
-version = "13.0.0"
+version = "14.0.0"
 dependencies = [
  "canvas-core",
  "charts-core",
@@ -2701,7 +2701,7 @@ checksum = "c8d4a3bb8b1e0c1050499d1815f5ab16d04f0959b233085fb31653fbfc9d98f9"
 
 [[package]]
 name = "clipboard"
-version = "13.2.0"
+version = "14.0.0"
 dependencies = [
  "arboard",
  "gtk4",
@@ -2753,7 +2753,7 @@ dependencies = [
 
 [[package]]
 name = "codeblock"
-version = "18.0.0"
+version = "19.0.0"
 dependencies = [
  "backend-android-mobile",
  "backend-ios-core",
@@ -2839,7 +2839,7 @@ dependencies = [
 
 [[package]]
 name = "configure"
-version = "1.6.0"
+version = "1.6.1"
 dependencies = [
  "anyhow",
  "serde",
@@ -2871,7 +2871,7 @@ dependencies = [
 
 [[package]]
 name = "connectivity"
-version = "13.0.0"
+version = "14.0.0"
 dependencies = [
  "async-channel",
  "block2 0.5.1",
@@ -3249,7 +3249,7 @@ dependencies = [
 
 [[package]]
 name = "css"
-version = "9.0.0"
+version = "10.0.0"
 dependencies = [
  "runtime-shared",
 ]
@@ -3447,7 +3447,7 @@ dependencies = [
 
 [[package]]
 name = "deep-link"
-version = "14.0.0"
+version = "15.0.0"
 dependencies = [
  "runtime-core",
  "runtime-shared",
@@ -3689,7 +3689,7 @@ dependencies = [
 
 [[package]]
 name = "dev-client"
-version = "15.0.0"
+version = "16.0.0"
 dependencies = [
  "host-mock",
  "mock-backend",
@@ -3772,7 +3772,7 @@ dependencies = [
 
 [[package]]
 name = "dev-server"
-version = "19.0.0"
+version = "20.0.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -3804,7 +3804,7 @@ dependencies = [
 
 [[package]]
 name = "dev-tui"
-version = "29.0.0"
+version = "30.0.0"
 dependencies = [
  "backend-terminal",
  "dev-events",
@@ -3819,7 +3819,7 @@ dependencies = [
 
 [[package]]
 name = "device-admin"
-version = "12.0.0"
+version = "13.0.0"
 dependencies = [
  "block2 0.5.1",
  "futures-channel",
@@ -3922,7 +3922,7 @@ dependencies = [
 
 [[package]]
 name = "dnd"
-version = "13.0.0"
+version = "14.0.0"
 dependencies = [
  "host-mock",
  "runtime-core",
@@ -4172,7 +4172,7 @@ dependencies = [
 
 [[package]]
 name = "email"
-version = "14.0.0"
+version = "15.0.0"
 dependencies = [
  "async-trait",
  "aws-config",
@@ -4469,7 +4469,7 @@ dependencies = [
 
 [[package]]
 name = "file-export"
-version = "12.0.0"
+version = "13.0.0"
 dependencies = [
  "ashpd",
  "backend-android-mobile",
@@ -4488,7 +4488,7 @@ dependencies = [
 
 [[package]]
 name = "file-picker"
-version = "14.2.0"
+version = "15.0.0"
 dependencies = [
  "ashpd",
  "backend-android-mobile",
@@ -4674,7 +4674,7 @@ checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 
 [[package]]
 name = "form"
-version = "16.0.0"
+version = "17.0.0"
 dependencies = [
  "backend-android-core",
  "backend-android-mobile",
@@ -4937,7 +4937,7 @@ dependencies = [
 
 [[package]]
 name = "gesture"
-version = "9.0.0"
+version = "10.0.0"
 dependencies = [
  "runtime-shared",
  "runtime-tls",
@@ -5241,7 +5241,7 @@ dependencies = [
 
 [[package]]
 name = "gpu-surface"
-version = "14.0.0"
+version = "15.0.0"
 dependencies = [
  "backend-linux",
  "js-sys",
@@ -5286,7 +5286,7 @@ dependencies = [
 
 [[package]]
 name = "graphql"
-version = "13.0.0"
+version = "14.0.0"
 dependencies = [
  "async-graphql",
  "graphql_client",
@@ -5697,7 +5697,7 @@ dependencies = [
 
 [[package]]
 name = "haptics"
-version = "13.0.0"
+version = "14.0.0"
 dependencies = [
  "jni 0.21.1",
  "ndk-context",
@@ -5867,7 +5867,7 @@ dependencies = [
 
 [[package]]
 name = "headless-screenshot"
-version = "17.0.0"
+version = "18.0.0"
 dependencies = [
  "base64",
  "dev-client",
@@ -5956,7 +5956,7 @@ dependencies = [
 
 [[package]]
 name = "host-android-gpu"
-version = "16.0.0"
+version = "17.0.0"
 dependencies = [
  "backend-android-mobile",
  "host-phone-policy",
@@ -5978,7 +5978,7 @@ dependencies = [
 
 [[package]]
 name = "host-android-mobile"
-version = "17.0.0"
+version = "18.0.0"
 dependencies = [
  "backend-android-mobile",
  "log",
@@ -5992,7 +5992,7 @@ dependencies = [
 
 [[package]]
 name = "host-appkit"
-version = "16.0.0"
+version = "17.0.0"
 dependencies = [
  "backend-apple-core",
  "backend-macos",
@@ -6006,7 +6006,7 @@ dependencies = [
 
 [[package]]
 name = "host-gtk"
-version = "13.0.0"
+version = "14.0.0"
 dependencies = [
  "backend-linux",
  "gtk4",
@@ -6018,7 +6018,7 @@ dependencies = [
 
 [[package]]
 name = "host-ios-gpu"
-version = "16.0.0"
+version = "17.0.0"
 dependencies = [
  "backend-apple-core",
  "host-phone-policy",
@@ -6041,7 +6041,7 @@ dependencies = [
 
 [[package]]
 name = "host-ios-mobile"
-version = "17.0.0"
+version = "18.0.0"
 dependencies = [
  "backend-ios-core",
  "backend-ios-mobile",
@@ -6058,7 +6058,7 @@ dependencies = [
 
 [[package]]
 name = "host-linux-desktop"
-version = "16.0.0"
+version = "17.0.0"
 dependencies = [
  "backend-linux",
  "log",
@@ -6073,7 +6073,7 @@ dependencies = [
 
 [[package]]
 name = "host-macos-desktop"
-version = "17.0.0"
+version = "18.0.0"
 dependencies = [
  "backend-macos",
  "log",
@@ -6090,7 +6090,7 @@ dependencies = [
 
 [[package]]
 name = "host-mock"
-version = "13.1.0"
+version = "14.0.0"
 dependencies = [
  "runtime-scene",
  "runtime-shared",
@@ -6100,7 +6100,7 @@ dependencies = [
 
 [[package]]
 name = "host-phone-policy"
-version = "15.0.0"
+version = "16.0.0"
 dependencies = [
  "render-api",
  "runtime-shared",
@@ -6108,7 +6108,7 @@ dependencies = [
 
 [[package]]
 name = "host-terminal"
-version = "15.0.0"
+version = "16.0.0"
 dependencies = [
  "backend-terminal",
  "crossterm",
@@ -6121,7 +6121,7 @@ dependencies = [
 
 [[package]]
 name = "host-web"
-version = "17.1.1"
+version = "18.0.0"
 dependencies = [
  "backend-web",
  "js-sys",
@@ -6140,7 +6140,7 @@ dependencies = [
 
 [[package]]
 name = "host-wgpu"
-version = "17.0.0"
+version = "18.0.0"
 dependencies = [
  "host-android-mobile",
  "host-ios-mobile",
@@ -6156,7 +6156,7 @@ dependencies = [
 
 [[package]]
 name = "host-wgpu-accesskit"
-version = "16.0.0"
+version = "17.0.0"
 dependencies = [
  "accesskit",
  "accesskit_winit",
@@ -6167,7 +6167,7 @@ dependencies = [
 
 [[package]]
 name = "host-win32"
-version = "15.0.0"
+version = "16.0.0"
 dependencies = [
  "backend-windows",
  "runtime-core",
@@ -6180,7 +6180,7 @@ dependencies = [
 
 [[package]]
 name = "host-windows-desktop"
-version = "16.0.0"
+version = "17.0.0"
 dependencies = [
  "backend-windows",
  "log",
@@ -6196,7 +6196,7 @@ dependencies = [
 
 [[package]]
 name = "host-winit"
-version = "17.4.0"
+version = "18.0.0"
 dependencies = [
  "host-wgpu-accesskit",
  "log",
@@ -6428,7 +6428,7 @@ dependencies = [
 
 [[package]]
 name = "i18n"
-version = "13.0.0"
+version = "14.0.0"
 dependencies = [
  "i18n-macros",
  "net",
@@ -6540,7 +6540,7 @@ dependencies = [
 
 [[package]]
 name = "icons-lucide"
-version = "13.0.0"
+version = "14.0.0"
 dependencies = [
  "mcp-catalog",
  "runtime-core",
@@ -6639,7 +6639,7 @@ dependencies = [
 
 [[package]]
 name = "idea-theme"
-version = "19.0.0"
+version = "20.0.0"
 dependencies = [
  "mcp-catalog",
  "runtime-core",
@@ -6649,7 +6649,7 @@ dependencies = [
 
 [[package]]
 name = "idea-theme-editor"
-version = "26.0.0"
+version = "27.0.0"
 dependencies = [
  "host-mock",
  "idea-theme",
@@ -6660,7 +6660,7 @@ dependencies = [
 
 [[package]]
 name = "idea-ui"
-version = "29.2.0"
+version = "30.0.0"
 dependencies = [
  "backend-ssr",
  "dnd",
@@ -6680,7 +6680,7 @@ dependencies = [
 
 [[package]]
 name = "idea-ui-docs"
-version = "34.0.0"
+version = "35.0.0"
 dependencies = [
  "anyhow",
  "backend-android-mobile",
@@ -6708,7 +6708,7 @@ dependencies = [
 
 [[package]]
 name = "idea-ui-docs-branded"
-version = "25.0.0"
+version = "26.0.0"
 dependencies = [
  "idea-theme",
  "idea-ui",
@@ -6721,7 +6721,7 @@ dependencies = [
 
 [[package]]
 name = "idea-ui-docs-gpu"
-version = "1.5.43"
+version = "1.5.44"
 dependencies = [
  "codeblock",
  "host-winit",
@@ -6732,7 +6732,7 @@ dependencies = [
 
 [[package]]
 name = "idea-ui-docs-gtk"
-version = "1.5.43"
+version = "1.5.44"
 dependencies = [
  "backend-linux",
  "host-gtk",
@@ -6743,7 +6743,7 @@ dependencies = [
 
 [[package]]
 name = "idea-ui-layout"
-version = "7.1.0"
+version = "8.0.0"
 dependencies = [
  "host-mock",
  "icons-lucide",
@@ -6759,7 +6759,7 @@ dependencies = [
 
 [[package]]
 name = "idea-ui-mail"
-version = "13.0.0"
+version = "14.0.0"
 dependencies = [
  "backend-email",
  "runtime-core",
@@ -6768,7 +6768,7 @@ dependencies = [
 
 [[package]]
 name = "idea-ui-nav"
-version = "26.0.0"
+version = "27.0.0"
 dependencies = [
  "host-mock",
  "idea-theme",
@@ -6779,7 +6779,7 @@ dependencies = [
 
 [[package]]
 name = "idealyst"
-version = "15.0.1"
+version = "16.0.0"
 dependencies = [
  "backend-android-mobile",
  "backend-ios-mobile",
@@ -6809,7 +6809,7 @@ dependencies = [
 
 [[package]]
 name = "idealyst-cli"
-version = "3.6.4"
+version = "3.7.0"
 dependencies = [
  "anyhow",
  "backend-roku-transpile",
@@ -6881,7 +6881,7 @@ dependencies = [
 
 [[package]]
 name = "idealyst-config"
-version = "14.0.0"
+version = "15.0.0"
 dependencies = [
  "aws-config",
  "cache",
@@ -7069,7 +7069,7 @@ dependencies = [
 
 [[package]]
 name = "ios-navigator-helpers"
-version = "16.0.0"
+version = "17.0.0"
 dependencies = [
  "backend-ios-core",
  "backend-ios-mobile",
@@ -7248,7 +7248,7 @@ dependencies = [
 
 [[package]]
 name = "jobs"
-version = "14.0.0"
+version = "15.0.0"
 dependencies = [
  "async-trait",
  "aws-config",
@@ -7332,7 +7332,7 @@ dependencies = [
 
 [[package]]
 name = "keep-awake"
-version = "5.0.0"
+version = "6.0.0"
 dependencies = [
  "host-mock",
  "jni 0.21.1",
@@ -7715,7 +7715,7 @@ dependencies = [
 
 [[package]]
 name = "lint"
-version = "1.9.0"
+version = "1.10.0"
 dependencies = [
  "anyhow",
  "proc-macro2",
@@ -7816,7 +7816,7 @@ checksum = "11d3d7f243d5c5a8b9bb5d6dd2b1602c0cb0b9db1621bafc7ed66e35ff9fe092"
 
 [[package]]
 name = "location"
-version = "15.0.0"
+version = "16.0.0"
 dependencies = [
  "async-io",
  "futures-channel",
@@ -7915,7 +7915,7 @@ checksum = "3e2e65a1a2e43cfcb47a895c4c8b10d1f4a61097f9f254f183aee60cad9c651d"
 
 [[package]]
 name = "maps"
-version = "16.0.0"
+version = "17.0.0"
 dependencies = [
  "backend-ios-mobile",
  "backend-web",
@@ -7932,7 +7932,7 @@ dependencies = [
 
 [[package]]
 name = "maps-core"
-version = "13.0.0"
+version = "14.0.0"
 dependencies = [
  "runtime-core",
 ]
@@ -7949,7 +7949,7 @@ dependencies = [
 
 [[package]]
 name = "maps-ios"
-version = "16.0.0"
+version = "17.0.0"
 dependencies = [
  "backend-ios-mobile",
  "maps-core",
@@ -7960,7 +7960,7 @@ dependencies = [
 
 [[package]]
 name = "maps-web"
-version = "13.0.0"
+version = "14.0.0"
 dependencies = [
  "maps-core",
  "wasm-bindgen-test",
@@ -7969,7 +7969,7 @@ dependencies = [
 
 [[package]]
 name = "markdown"
-version = "19.0.0"
+version = "20.0.0"
 dependencies = [
  "backend-android-mobile",
  "backend-ios-core",
@@ -8031,7 +8031,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-catalog"
-version = "2.17.2"
+version = "3.0.0"
 dependencies = [
  "catalog-scan",
  "inventory",
@@ -8074,7 +8074,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-design-server"
-version = "3.1.2"
+version = "4.0.0"
 dependencies = [
  "anyhow",
  "mcp-server",
@@ -8088,7 +8088,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-server"
-version = "7.6.0"
+version = "8.0.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -8233,7 +8233,7 @@ dependencies = [
 
 [[package]]
 name = "menu"
-version = "17.0.0"
+version = "18.0.0"
 dependencies = [
  "block2 0.5.1",
  "gtk4",
@@ -8273,7 +8273,7 @@ dependencies = [
 
 [[package]]
 name = "microphone"
-version = "15.0.0"
+version = "16.0.0"
 dependencies = [
  "cpal",
  "futures-channel",
@@ -8557,7 +8557,7 @@ dependencies = [
 
 [[package]]
 name = "net"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "block2 0.5.1",
  "futures-channel",
@@ -8671,7 +8671,7 @@ dependencies = [
 
 [[package]]
 name = "nfc"
-version = "10.0.0"
+version = "11.0.0"
 dependencies = [
  "block2 0.5.1",
  "futures-channel",
@@ -8736,7 +8736,7 @@ dependencies = [
 
 [[package]]
 name = "notifications"
-version = "15.0.1"
+version = "16.0.0"
 dependencies = [
  "async-channel",
  "backend-windows",
@@ -8758,7 +8758,7 @@ dependencies = [
 
 [[package]]
 name = "notifications-fcm"
-version = "6.0.0"
+version = "7.0.0"
 dependencies = [
  "notifications",
 ]
@@ -9393,7 +9393,7 @@ version = "0.1.0"
 
 [[package]]
 name = "ota"
-version = "12.0.0"
+version = "13.0.0"
 dependencies = [
  "files",
  "net",
@@ -9572,7 +9572,7 @@ dependencies = [
 
 [[package]]
 name = "pan"
-version = "13.0.0"
+version = "14.0.0"
 dependencies = [
  "runtime-core",
  "runtime-shared",
@@ -9677,7 +9677,7 @@ dependencies = [
 
 [[package]]
 name = "pdf"
-version = "13.0.0"
+version = "14.0.0"
 dependencies = [
  "canvas-core",
  "hayro-interpret",
@@ -9739,7 +9739,7 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "permissions"
-version = "14.0.1"
+version = "15.0.0"
 dependencies = [
  "backend-android-mobile",
  "backend-windows",
@@ -10147,7 +10147,7 @@ dependencies = [
 
 [[package]]
 name = "premint-dump"
-version = "2.0.0"
+version = "3.0.0"
 dependencies = [
  "css",
  "host-mock",
@@ -10283,7 +10283,7 @@ dependencies = [
 
 [[package]]
 name = "pubsub"
-version = "14.0.0"
+version = "15.0.0"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -10321,7 +10321,7 @@ dependencies = [
 
 [[package]]
 name = "pull-refresh"
-version = "7.0.0"
+version = "8.0.0"
 dependencies = [
  "backend-android-mobile",
  "backend-ios-mobile",
@@ -10381,7 +10381,7 @@ checksum = "e0c5ccf5294c6ccd63a74f1565028353830a9c2f5eb0c682c355c471726a6e3f"
 
 [[package]]
 name = "qr"
-version = "12.0.0"
+version = "13.0.0"
 dependencies = [
  "canvas",
  "canvas-vello",
@@ -10609,7 +10609,7 @@ dependencies = [
 
 [[package]]
 name = "random"
-version = "11.0.0"
+version = "12.0.0"
 dependencies = [
  "getrandom 0.2.17",
  "getrandom 0.3.4",
@@ -10896,7 +10896,7 @@ dependencies = [
 
 [[package]]
 name = "remote-host"
-version = "14.0.0"
+version = "15.0.0"
 dependencies = [
  "remote-abi",
  "remote-bundle",
@@ -10935,7 +10935,7 @@ dependencies = [
 
 [[package]]
 name = "render-api"
-version = "11.3.0"
+version = "12.0.0"
 dependencies = [
  "runtime-shared",
  "runtime-tls",
@@ -10955,7 +10955,7 @@ dependencies = [
 
 [[package]]
 name = "render-wgpu"
-version = "17.4.0"
+version = "18.0.0"
 dependencies = [
  "backend-image-source",
  "bytemuck",
@@ -11066,7 +11066,7 @@ dependencies = [
 
 [[package]]
 name = "rich-text"
-version = "7.1.0"
+version = "8.0.0"
 dependencies = [
  "backend-android-mobile",
  "backend-ios-mobile",
@@ -11186,7 +11186,7 @@ dependencies = [
 
 [[package]]
 name = "robot-test"
-version = "3.9.0"
+version = "3.10.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -11240,7 +11240,7 @@ dependencies = [
 
 [[package]]
 name = "run-android"
-version = "8.0.0"
+version = "8.1.0"
 dependencies = [
  "anyhow",
  "build-android",
@@ -11254,7 +11254,7 @@ dependencies = [
 
 [[package]]
 name = "run-ios"
-version = "6.0.0"
+version = "6.1.0"
 dependencies = [
  "anyhow",
  "build-ios",
@@ -11276,7 +11276,7 @@ dependencies = [
 
 [[package]]
 name = "run-macos"
-version = "5.0.1"
+version = "5.1.0"
 dependencies = [
  "anyhow",
  "build-ios",
@@ -11314,7 +11314,7 @@ dependencies = [
 
 [[package]]
 name = "runtime-core"
-version = "13.1.0"
+version = "14.0.0"
 dependencies = [
  "runtime-macros",
  "runtime-shared",
@@ -11324,7 +11324,7 @@ dependencies = [
 
 [[package]]
 name = "runtime-layout"
-version = "10.0.1"
+version = "11.0.0"
 dependencies = [
  "runtime-shared",
  "taffy",
@@ -11339,7 +11339,7 @@ dependencies = [
 
 [[package]]
 name = "runtime-macros-expand"
-version = "6.1.0"
+version = "6.2.0"
 dependencies = [
  "prettyplease",
  "proc-macro2",
@@ -11372,7 +11372,7 @@ dependencies = [
 
 [[package]]
 name = "runtime-server-shell-native"
-version = "15.0.0"
+version = "16.0.0"
 dependencies = [
  "dev-client",
  "runtime-shared",
@@ -11384,7 +11384,7 @@ dependencies = [
 
 [[package]]
 name = "runtime-shared"
-version = "9.4.0"
+version = "10.0.0"
 dependencies = [
  "base64",
  "bitflags 2.11.1",
@@ -11420,7 +11420,7 @@ version = "0.1.1"
 
 [[package]]
 name = "runtime-vocabulary"
-version = "14.3.0"
+version = "15.0.0"
 dependencies = [
  "dev-hot",
  "host-mock",
@@ -11445,7 +11445,7 @@ dependencies = [
 
 [[package]]
 name = "runtime-world"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "runtime-tls",
  "rustc-hash 2.1.2",
@@ -11748,7 +11748,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
 name = "screen-recorder"
-version = "17.0.0"
+version = "18.0.0"
 dependencies = [
  "ashpd",
  "backend-android-mobile",
@@ -12065,7 +12065,7 @@ dependencies = [
 
 [[package]]
 name = "server"
-version = "14.0.0"
+version = "15.0.0"
 dependencies = [
  "axum",
  "backend-ssr",
@@ -12093,7 +12093,7 @@ dependencies = [
 
 [[package]]
 name = "server-aws"
-version = "14.0.0"
+version = "15.0.0"
 dependencies = [
  "axum",
  "lambda_http",
@@ -12123,7 +12123,7 @@ dependencies = [
 
 [[package]]
 name = "server-kit"
-version = "14.0.0"
+version = "15.0.0"
 dependencies = [
  "axum",
  "cache",
@@ -12196,7 +12196,7 @@ dependencies = [
 
 [[package]]
 name = "share"
-version = "13.0.0"
+version = "14.0.0"
 dependencies = [
  "ashpd",
  "async-channel",
@@ -12767,7 +12767,7 @@ dependencies = [
 
 [[package]]
 name = "stack-navigator"
-version = "16.0.0"
+version = "17.0.0"
 dependencies = [
  "android-navigator-helpers",
  "backend-android-mobile",
@@ -12821,7 +12821,7 @@ checksum = "d7beae5182595e9a8b683fa98c4317f956c9a2dec3b9716990d20023cc60c766"
 
 [[package]]
 name = "storage"
-version = "13.0.0"
+version = "14.0.0"
 dependencies = [
  "jni 0.21.1",
  "ndk-context",
@@ -12996,7 +12996,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "svg"
-version = "17.0.0"
+version = "18.0.0"
 dependencies = [
  "backend-android-core",
  "backend-android-mobile",
@@ -13071,7 +13071,7 @@ dependencies = [
 
 [[package]]
 name = "swap-navigator"
-version = "13.0.0"
+version = "14.0.0"
 dependencies = [
  "backend-ssr",
  "host-mock",
@@ -13356,7 +13356,7 @@ dependencies = [
 
 [[package]]
 name = "sync"
-version = "14.0.0"
+version = "15.0.0"
 dependencies = [
  "runtime-core",
  "serde",
@@ -13389,7 +13389,7 @@ dependencies = [
 
 [[package]]
 name = "synth"
-version = "12.0.0"
+version = "13.0.0"
 dependencies = [
  "audio",
  "files",
@@ -13425,7 +13425,7 @@ dependencies = [
 
 [[package]]
 name = "table"
-version = "17.0.0"
+version = "18.0.0"
 dependencies = [
  "backend-ssr",
  "runtime-scene",
@@ -13891,7 +13891,7 @@ checksum = "756daf9b1013ebe47a8776667b466417e2d4c5679d441c26230efd9ef78692db"
 
 [[package]]
 name = "toolbar"
-version = "17.0.0"
+version = "18.0.0"
 dependencies = [
  "gtk4",
  "host-mock",
@@ -14729,7 +14729,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "video"
-version = "16.0.0"
+version = "17.0.0"
 dependencies = [
  "backend-android-core",
  "backend-android-mobile",
@@ -14773,7 +14773,7 @@ dependencies = [
 
 [[package]]
 name = "video-compose"
-version = "17.0.0"
+version = "18.0.0"
 dependencies = [
  "canvas-core",
  "canvas-vello",
@@ -14803,7 +14803,7 @@ dependencies = [
 
 [[package]]
 name = "video-decode"
-version = "9.0.0"
+version = "10.0.0"
 dependencies = [
  "async-channel",
  "block2 0.5.1",
@@ -14850,7 +14850,7 @@ dependencies = [
 
 [[package]]
 name = "virtualized"
-version = "13.0.0"
+version = "14.0.0"
 dependencies = [
  "runtime-core",
  "runtime-shared",
@@ -15435,7 +15435,7 @@ dependencies = [
 
 [[package]]
 name = "webview"
-version = "16.0.0"
+version = "17.0.0"
 dependencies = [
  "backend-android-core",
  "backend-android-mobile",
@@ -16290,7 +16290,7 @@ dependencies = [
 
 [[package]]
 name = "wire"
-version = "6.0.0"
+version = "7.0.0"
 dependencies = [
  "dev-client",
  "dev-server",
@@ -16726,7 +16726,7 @@ dependencies = [
 
 [[package]]
 name = "zoom"
-version = "13.1.0"
+version = "14.0.0"
 dependencies = [
  "runtime-core",
  "runtime-shared",
