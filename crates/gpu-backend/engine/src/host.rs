@@ -347,6 +347,9 @@ struct PanGesture {
     /// Pointer position at press-down. `pointer_up` measures total
     /// motion against it to tell a real pan from a tap on empty space.
     start: (f32, f32),
+    /// A finger went down on a text field: a tap there placed its caret
+    /// and keeps it focused, where a tap on empty space is a tap outside.
+    on_field: bool,
 }
 
 impl PanGesture {
@@ -358,6 +361,7 @@ impl PanGesture {
             last_time: Instant::now(),
             velocity: (0.0, 0.0),
             start,
+            on_field: false,
         }
     }
 }
@@ -1270,18 +1274,12 @@ impl Host {
 
         match &mut m.kind {
             ScrollMotionKind::Coast { velocity } => {
-                let before = match &m.scrollview.borrow().kind {
-                    NodeKind::ScrollView {
-                        offset_x, offset_y, ..
-                    } => (*offset_x, *offset_y),
-                    _ => return false,
+                let Some(before) = scroll_offset_of(&m.scrollview.borrow().kind) else {
+                    return false;
                 };
                 self.apply_scroll(&m.scrollview, -velocity.0 * dt, -velocity.1 * dt, false);
-                let after = match &m.scrollview.borrow().kind {
-                    NodeKind::ScrollView {
-                        offset_x, offset_y, ..
-                    } => (*offset_x, *offset_y),
-                    _ => return false,
+                let Some(after) = scroll_offset_of(&m.scrollview.borrow().kind) else {
+                    return false;
                 };
                 // Boundary hit → zero that axis. Without this
                 // the coast keeps trying to push past a clamped
@@ -1306,21 +1304,12 @@ impl Host {
                 // position) * (1 - exp(-k*dt)). Framerate-stable
                 // (same wall-clock rate at any tick frequency).
                 let factor = 1.0 - (-SCROLL_SPRINGBACK_RATE_PER_SEC * dt).exp();
-                let (cur_x, cur_y) = match &m.scrollview.borrow().kind {
-                    NodeKind::ScrollView {
-                        offset_x, offset_y, ..
-                    } => (*offset_x, *offset_y),
-                    _ => return false,
+                let Some((cur_x, cur_y)) = scroll_offset_of(&m.scrollview.borrow().kind) else {
+                    return false;
                 };
                 let dx = (target.0 - cur_x) * factor;
                 let dy = (target.1 - cur_y) * factor;
-                if let NodeKind::ScrollView {
-                    offset_x, offset_y, ..
-                } = &mut m.scrollview.borrow_mut().kind
-                {
-                    *offset_x = cur_x + dx;
-                    *offset_y = cur_y + dy;
-                }
+                set_scroll_offset(&mut m.scrollview.borrow_mut().kind, (cur_x + dx, cur_y + dy));
                 crate::node::fire_on_scroll(&m.scrollview);
                 crate::scheduler::request_redraw();
                 let gap =
@@ -1328,13 +1317,7 @@ impl Host {
                 if gap < SCROLL_SPRINGBACK_EPSILON {
                     // Snap to target so the final position is
                     // exactly the bound (no sub-pixel drift).
-                    if let NodeKind::ScrollView {
-                        offset_x, offset_y, ..
-                    } = &mut m.scrollview.borrow_mut().kind
-                    {
-                        *offset_x = target.0;
-                        *offset_y = target.1;
-                    }
+                    set_scroll_offset(&mut m.scrollview.borrow_mut().kind, *target);
                     crate::node::fire_on_scroll(&m.scrollview);
                     return false;
                 }
@@ -2039,6 +2022,15 @@ impl Host {
                 self.press_text_field(&node, &ev, was_focused, menu_was_open);
                 if touch {
                     self.hold(&ev, HoldTarget::Field(node.clone()));
+                    // A finger that drags instead scrolls: a text area's
+                    // overflowing lines (it heads the chain then), else
+                    // the scroller around the field, as a drag on a
+                    // `UITextView` or an `EditText` does.
+                    if !scroll_chain.is_empty() {
+                        let mut pan = PanGesture::new(scroll_chain, ev.position);
+                        pan.on_field = true;
+                        self.active_press = Some(ActivePress::Pan(pan));
+                    }
                 }
             }
             HitAction::Nothing => {
@@ -2611,6 +2603,7 @@ impl Host {
                 last_time,
                 velocity,
                 start,
+                on_field,
                 ..
             }) => {
                 // Compute total motion since press-down. A short
@@ -2627,8 +2620,9 @@ impl Host {
 
                 if !was_pan {
                     // Tap on empty area inside the scrollview —
-                    // treat as a dismiss gesture.
-                    is_tap_outside = true;
+                    // treat as a dismiss gesture. A tap on a field
+                    // focused it at the down.
+                    is_tap_outside = !on_field;
                 } else if let Some(scrollview) = scrollview {
                     // Real pan that moved a scroller: maybe hand off
                     // to momentum, don't dismiss the keyboard.
@@ -2890,6 +2884,11 @@ impl Host {
             let (tx, ty) = (pos.0 - pan.start.0, pos.1 - pan.start.1);
             if (tx * tx + ty * ty).sqrt() > PAN_THRESHOLD {
                 pan.scrollview = pick_pan_target(&self.backend.borrow(), &pan.chain, (-tx, -ty));
+                // A scroll is not the tap on a caret that opens the edit
+                // menu as the finger lifts.
+                if pan.scrollview.is_some() {
+                    self.menu_on_release = false;
+                }
             }
         }
         let Some(sv) = pan.scrollview.clone() else {
@@ -2929,18 +2928,17 @@ impl Host {
     /// during active pan. `false` hard-clamps — used by wheel
     /// and momentum-coast (which would otherwise spin past the
     /// edge forever).
+    ///
+    /// A text area's lines always hard-clamp, as a `<textarea>`'s and an
+    /// Android `EditText`'s do: the renderer clamps its scroll each frame
+    /// (`area_scroll`), so an overshoot would not survive to spring back.
     fn apply_scroll(&self, sv: &WgpuNode, dx: f32, dy: f32, rubber_band: bool) {
-        let (max_x, max_y, span_x, span_y) = {
+        let ((max_x, max_y), span_x, span_y) = {
             let backend = self.backend.borrow();
             let frame = backend.layout.frame_of(sv.borrow().layout);
-            let extent = scrollview_content_extent(&backend, sv);
-            (
-                (extent.0 - frame.width).max(0.0),
-                (extent.1 - frame.height).max(0.0),
-                frame.width.max(1.0),
-                frame.height.max(1.0),
-            )
+            (scroll_max(&backend, sv), frame.width.max(1.0), frame.height.max(1.0))
         };
+        let rubber_band = rubber_band && matches!(sv.borrow().kind, NodeKind::ScrollView { .. });
         let settle = |raw: f32, max: f32, span: f32| {
             if rubber_band {
                 rubberband(raw, 0.0, max, span)
@@ -2948,14 +2946,13 @@ impl Host {
                 raw.clamp(0.0, max)
             }
         };
-        if let NodeKind::ScrollView {
-            axis,
-            offset_x,
-            offset_y,
-            ..
-        } = &mut sv.borrow_mut().kind
-        {
-            match axis {
+        match &mut sv.borrow_mut().kind {
+            NodeKind::ScrollView {
+                axis,
+                offset_x,
+                offset_y,
+                ..
+            } => match axis {
                 // A single-axis scroller takes only its own axis's
                 // delta: a vertical wheel or drag over a horizontal
                 // scroller belongs to the vertical scroller around it
@@ -2969,7 +2966,9 @@ impl Host {
                     *offset_x = settle(*offset_x + dx, max_x, span_x);
                     *offset_y = settle(*offset_y + dy, max_y, span_y);
                 }
-            }
+            },
+            NodeKind::TextArea { edit, .. } => edit.scroll_y.set(settle(edit.scroll_y.get() + dy, max_y, span_y)),
+            _ => {}
         }
         crate::node::fire_on_scroll(sv);
         crate::scheduler::request_redraw();
@@ -2984,15 +2983,9 @@ impl Host {
     fn maybe_spring_back(&mut self, sv: &WgpuNode, now: Instant) {
         let (max_x, max_y, cur_x, cur_y) = {
             let backend = self.backend.borrow();
-            let frame = backend.layout.frame_of(sv.borrow().layout);
-            let extent = scrollview_content_extent(&backend, sv);
-            let max_x = (extent.0 - frame.width).max(0.0);
-            let max_y = (extent.1 - frame.height).max(0.0);
-            let (cx, cy) = match &sv.borrow().kind {
-                NodeKind::ScrollView {
-                    offset_x, offset_y, ..
-                } => (*offset_x, *offset_y),
-                _ => return,
+            let (max_x, max_y) = scroll_max(&backend, sv);
+            let Some((cx, cy)) = scroll_offset_of(&sv.borrow().kind) else {
+                return;
             };
             (max_x, max_y, cx, cy)
         };
@@ -4326,6 +4319,10 @@ fn collect_scroll_chain(
         NodeKind::ScrollView {
             offset_x, offset_y, ..
         } => ((x - *offset_x, y - *offset_y), true),
+        // A text area scrolls its lines, not children; it joins the
+        // chain only while they overflow it, so one that fits passes a
+        // wheel or drag straight to the scroller around it.
+        NodeKind::TextArea { .. } => ((x, y), backend.text_area_scroll_max(node) > 0.0),
         _ => ((x, y), false),
     };
     let before = out.len();
@@ -4347,33 +4344,18 @@ fn can_scroll_toward(backend: &WgpuBackend, sv: &WgpuNode, vertical: bool, delta
     if delta == 0.0 {
         return false;
     }
-    let (offset, scrolls) = match &sv.borrow().kind {
-        NodeKind::ScrollView {
-            axis,
-            offset_x,
-            offset_y,
-            ..
-        } => {
-            let scrolls = match axis {
-                runtime_shared::ScrollAxis::Vertical => vertical,
-                runtime_shared::ScrollAxis::Horizontal => !vertical,
-                runtime_shared::ScrollAxis::Both => true,
-            };
-            (if vertical { *offset_y } else { *offset_x }, scrolls)
-        }
-        _ => return false,
+    let (offset, scrolls) = {
+        let data = sv.borrow();
+        let (Some(axis), Some((offset_x, offset_y))) = (scroll_axis_of(&data.kind), scroll_offset_of(&data.kind)) else {
+            return false;
+        };
+        (if vertical { offset_y } else { offset_x }, axis_scrolls(axis, vertical))
     };
     if !scrolls {
         return false;
     }
-    let frame = backend.layout.frame_of(sv.borrow().layout);
-    let extent = scrollview_content_extent(backend, sv);
-    let max = if vertical {
-        extent.1 - frame.height
-    } else {
-        extent.0 - frame.width
-    }
-    .max(0.0);
+    let (max_x, max_y) = scroll_max(backend, sv);
+    let max = if vertical { max_y } else { max_x };
     if delta > 0.0 {
         offset < max - SCROLL_EDGE_EPSILON
     } else {
@@ -4420,12 +4402,10 @@ fn pick_pan_target(backend: &WgpuBackend, chain: &[WgpuNode], delta: (f32, f32))
         let vertical = gesture_axes(delta)[0];
         chain
             .iter()
+            // A text area hard-clamps (`apply_scroll`), so it has no
+            // overshoot to give: the drag goes on to a scroll view.
             .find(|sv| match &sv.borrow().kind {
-                NodeKind::ScrollView { axis, .. } => match axis {
-                    runtime_shared::ScrollAxis::Vertical => vertical,
-                    runtime_shared::ScrollAxis::Horizontal => !vertical,
-                    runtime_shared::ScrollAxis::Both => true,
-                },
+                NodeKind::ScrollView { axis, .. } => axis_scrolls(*axis, vertical),
                 _ => false,
             })
             .cloned()
@@ -4757,6 +4737,63 @@ fn walk_for_origin(
 /// to the frame on a non-scrolling one.
 pub(crate) fn scrollview_content_extent(backend: &WgpuBackend, sv: &WgpuNode) -> (f32, f32) {
     backend.layout.scroll_content_extent(sv.borrow().layout)
+}
+
+// A scroller is what the wheel, a drag and momentum move: a scroll view,
+// or a text area, vertically through its lines (`EditState::scroll_y`),
+// as a browser's `<textarea>` held at its max height scrolls inside its
+// box. These read and move either the same way.
+
+/// The axes a scroller moves along; `None` for any other node.
+fn scroll_axis_of(kind: &NodeKind) -> Option<runtime_shared::ScrollAxis> {
+    match kind {
+        NodeKind::ScrollView { axis, .. } => Some(*axis),
+        NodeKind::TextArea { .. } => Some(runtime_shared::ScrollAxis::Vertical),
+        _ => None,
+    }
+}
+
+/// Whether a scroller on `axis` moves along one axis (`vertical`, else
+/// horizontal).
+fn axis_scrolls(axis: runtime_shared::ScrollAxis, vertical: bool) -> bool {
+    match axis {
+        runtime_shared::ScrollAxis::Vertical => vertical,
+        runtime_shared::ScrollAxis::Horizontal => !vertical,
+        runtime_shared::ScrollAxis::Both => true,
+    }
+}
+
+/// A scroller's offset `(x, y)` in content space; `None` for any other
+/// node.
+fn scroll_offset_of(kind: &NodeKind) -> Option<(f32, f32)> {
+    match kind {
+        NodeKind::ScrollView { offset_x, offset_y, .. } => Some((*offset_x, *offset_y)),
+        NodeKind::TextArea { edit, .. } => Some((0.0, edit.scroll_y.get())),
+        _ => None,
+    }
+}
+
+/// Set a scroller's offset as is (no clamp); a no-op on any other node.
+fn set_scroll_offset(kind: &mut NodeKind, (x, y): (f32, f32)) {
+    match kind {
+        NodeKind::ScrollView { offset_x, offset_y, .. } => {
+            *offset_x = x;
+            *offset_y = y;
+        }
+        NodeKind::TextArea { edit, .. } => edit.scroll_y.set(y),
+        _ => {}
+    }
+}
+
+/// How far a scroller's offset can go on each axis: a scroll view's
+/// content past its frame, a text area's lines past its content box.
+fn scroll_max(backend: &WgpuBackend, sv: &WgpuNode) -> (f32, f32) {
+    if matches!(sv.borrow().kind, NodeKind::TextArea { .. }) {
+        return (0.0, backend.text_area_scroll_max(sv));
+    }
+    let frame = backend.layout.frame_of(sv.borrow().layout);
+    let extent = scrollview_content_extent(backend, sv);
+    ((extent.0 - frame.width).max(0.0), (extent.1 - frame.height).max(0.0))
 }
 
 /// Locate the absolute `(y, height)` of the node with layout id

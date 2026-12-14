@@ -46,6 +46,15 @@ pub struct EditState {
     /// How far a single-line input's text is scrolled left to keep the
     /// caret in view. The renderer keeps it up to date.
     pub(crate) scroll_x: Cell<f32>,
+    /// How far a text area's lines are scrolled up inside its box, once
+    /// they are taller than it: moved by the wheel and a drag (the host's
+    /// scroll chain) and by the renderer to keep a moved caret in view.
+    pub(crate) scroll_y: Cell<f32>,
+    /// The caret and the value's length when the renderer last drew the
+    /// field. A text area brings its caret into view only when one of
+    /// them changes, so a wheel that scrolls away from a still caret
+    /// stays where it scrolled.
+    pub(crate) caret_drawn: Cell<Option<(usize, usize)>>,
     /// Where the renderer last drew the field's text (its buffer's
     /// top-left), so a press can find the character under it.
     pub(crate) drawn_origin: Cell<Option<(f32, f32)>>,
@@ -221,6 +230,8 @@ impl EditState {
     pub fn value_replaced(&mut self, value: &str) {
         *self = EditState {
             scroll_x: Cell::new(self.scroll_x.get()),
+            scroll_y: Cell::new(self.scroll_y.get()),
+            caret_drawn: Cell::new(self.caret_drawn.get()),
             drawn_origin: Cell::new(self.drawn_origin.get()),
             ..EditState::at_end(value)
         };

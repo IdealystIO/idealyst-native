@@ -19,7 +19,30 @@ pub(crate) struct AppliedEdit {
     pub changed: Option<(String, Rc<dyn Fn(String)>)>,
 }
 
+/// How tall a laid-out buffer's lines are, top of the first to bottom of
+/// the last: what a text area grows to fit, and scrolls once its box
+/// stops growing.
+pub(crate) fn lines_height(buffer: &Buffer) -> f32 {
+    buffer.layout_runs().map(|run| run.line_top + run.line_height).fold(0.0f32, f32::max)
+}
+
 impl WgpuBackend {
+    /// How far the text area `node`'s lines can scroll up: their height
+    /// past the room the field gives them (its content box,
+    /// [`crate::renderer::text_field_room`]), as a `<textarea>` held at
+    /// its max height scrolls its text. 0 for any other node, and while
+    /// the lines fit.
+    pub(crate) fn text_area_scroll_max(&self, node: &WgpuNode) -> f32 {
+        let data = node.borrow();
+        if !matches!(data.kind, NodeKind::TextArea { .. }) {
+            return 0.0;
+        }
+        let room = crate::renderer::text_field_room(&self.layout, data.layout, self.skin.draws_widget_frames()).3;
+        let mut text = self.text.borrow_mut();
+        text.ensure_shaped(&mut self.font_system.borrow_mut(), data.layout);
+        text.buffers.get(&data.layout).map_or(0.0, |e| (lines_height(&e.buffer) - room).max(0.0))
+    }
+
     /// What `node` is as an editable field, or `None` for any other node.
     pub(crate) fn edit_field_of(&self, node: &WgpuNode) -> Option<Field> {
         let mac = self.platform_impl().is_apple();

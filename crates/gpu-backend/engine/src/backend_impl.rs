@@ -506,10 +506,7 @@ impl WgpuBackend {
                         }
                         let text = text.borrow();
                         let buffer = &text.buffers.get(&id)?.buffer;
-                        let content = buffer
-                            .layout_runs()
-                            .map(|run| run.line_top + run.line_height)
-                            .fold(0.0f32, f32::max);
+                        let content = crate::text_field::lines_height(buffer);
                         Some((buffer.metrics().line_height, content))
                     })
                     .unwrap_or((0.0, 0.0));

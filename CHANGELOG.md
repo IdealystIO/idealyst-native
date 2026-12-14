@@ -5978,6 +5978,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A GPU text area at its max height scrolls** (`render-wgpu` minor, `ios-sim`, `android-sim`
+  patch; #3273). A text area that grew to `max_rows` stopped growing, but its lines ran on past the
+  bottom edge, clipped, with the caret out of sight and nothing to scroll them. It now scrolls its
+  lines inside its box as a `<textarea>` does: the wheel, a trackpad and a finger drag scroll it
+  (through the same chain as a `scroll_view`, so a wheel over an area that fits or is at its end
+  goes on to the scroller around it), and typing, arrow keys and a selection dragged past the edge
+  keep the caret's line in view. A finger drag that starts on any text field now scrolls the
+  scroller around it, and a tap there still keeps the field focused. A skin's `paint_text_field`
+  receives the scroll as `TextFieldPaint::text_offset_y` and clips its caret and selection with
+  `TextFieldPaint::rows_in_frame`; a skin that builds its own `TextFieldPaint` sets the new field.
+
 - **A `SubMenu` opens from the keyboard** (`idea-ui` patch; #3266). The keys that drive an open
   menu (#3184) passed over a `SubMenu`'s own row, so a keyboard user could not open the submenu.
   The row is now one of the menu's rows: the arrows highlight it, ArrowRight, Enter or Space

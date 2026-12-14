@@ -89,20 +89,21 @@ pub fn text_input_defaults() -> StyleRules {
 /// selection highlight, the line or lines (the placeholder in a faded
 /// text color), and on a focused field the caret on its line. A single
 /// line sits centered in the content box, as a browser centers an
-/// `<input>`'s line; a text area's lines start at its top. The frame
-/// clips the text and the highlight, so a line running past the padding
-/// still stops at the field's edge.
+/// `<input>`'s line; a text area's lines start at its top, less how far
+/// they are scrolled. The frame clips the text, the highlight and the
+/// caret, so a line running past the padding, or scrolled out of the
+/// box, still stops at the field's edge.
 pub fn paint_text_field<'a>(paint: &TextFieldPaint<'a>, rects: &mut Vec<RectInstance>, texts: &mut Vec<StagedText<'a>>) {
     let (fx, fy, fw, fh) = paint.frame;
     let (cx, cy, cw, ch) = paint.content;
     let line_h = paint.buffer.metrics().line_height;
-    let text_y = if paint.multiline { cy } else { cy + (ch - line_h) * 0.5 };
+    let text_y = if paint.multiline { cy } else { cy + (ch - line_h) * 0.5 } + paint.text_offset_y;
     let text_x = cx + paint.text_offset_x;
     let (left, right) = (cx.max(fx), (cx + cw).min(fx + fw));
     for &[x, top, w, h] in &paint.selection {
         let (l, r) = ((text_x + x).max(left), (text_x + x + w).min(right));
-        if r > l {
-            rects.push(rect_inst(l, text_y + top, r - l, h, paint.selection_color, [0.0; 4], [0.0; 4], 0.0));
+        if let (true, Some((t, h))) = (r > l, paint.rows_in_frame(text_y + top, h)) {
+            rects.push(rect_inst(l, t, r - l, h, paint.selection_color, [0.0; 4], [0.0; 4], 0.0));
         }
     }
     let color = if paint.is_placeholder {
@@ -123,7 +124,9 @@ pub fn paint_text_field<'a>(paint: &TextFieldPaint<'a>, rects: &mut Vec<RectInst
         // An empty field's caret waits where typing starts, not after
         // the placeholder.
         let caret_x = if paint.is_placeholder { cx } else { text_x + x };
-        rects.push(rect_inst(caret_x, text_y + top, TEXT_INPUT_CARET_WIDTH, h, paint.text_color, [0.0; 4], [0.0; 4], 0.0));
+        if let Some((t, h)) = paint.rows_in_frame(text_y + top, h) {
+            rects.push(rect_inst(caret_x, t, TEXT_INPUT_CARET_WIDTH, h, paint.text_color, [0.0; 4], [0.0; 4], 0.0));
+        }
     }
 }
 

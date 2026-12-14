@@ -448,14 +448,15 @@ impl Painter for IosSim {
         let glyph_color = if paint.is_placeholder { IOS_PLACEHOLDER } else { paint.text_color };
         let inner_x = x + TEXT_INPUT_HPAD;
         let text_x = inner_x + paint.text_offset_x;
-        let text_y = y + TEXT_INPUT_VPAD;
+        let text_y = y + TEXT_INPUT_VPAD + paint.text_offset_y;
         let inner_w = (w - TEXT_INPUT_HPAD * 2.0).max(0.0);
         // The selection sits beneath the text, clipped to the field's
-        // inner width like the text.
+        // inner width like the text, and to its frame like a text area's
+        // scrolled lines.
         for &[sx, top, sw, sh] in &paint.selection {
             let (l, r) = ((text_x + sx).max(inner_x), (text_x + sx + sw).min(inner_x + inner_w));
-            if r > l {
-                rects.push(rect_inst(l, text_y + top, r - l, sh, paint.selection_color, [0.0; 4], [0.0; 4], 0.0));
+            if let (true, Some((t, sh))) = (r > l, paint.rows_in_frame(text_y + top, sh)) {
+                rects.push(rect_inst(l, t, r - l, sh, paint.selection_color, [0.0; 4], [0.0; 4], 0.0));
             }
         }
         texts.push(StagedText {
@@ -476,16 +477,18 @@ impl Painter for IosSim {
             // A single line's caret spans the field's inner height; a
             // text area's spans its line.
             let caret_h = if paint.multiline { line_h } else { h - TEXT_INPUT_VPAD * 2.0 };
-            rects.push(rect_inst(
-                text_x + cx,
-                text_y + top,
-                TEXT_INPUT_CARET_WIDTH,
-                caret_h,
-                IOS_BLUE,
-                [0.0; 4],
-                [0.0; 4],
-                0.0,
-            ));
+            if let Some((t, caret_h)) = paint.rows_in_frame(text_y + top, caret_h) {
+                rects.push(rect_inst(
+                    text_x + cx,
+                    t,
+                    TEXT_INPUT_CARET_WIDTH,
+                    caret_h,
+                    IOS_BLUE,
+                    [0.0; 4],
+                    [0.0; 4],
+                    0.0,
+                ));
+            }
         }
     }
 

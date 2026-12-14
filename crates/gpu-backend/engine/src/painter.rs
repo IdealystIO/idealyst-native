@@ -84,6 +84,12 @@ pub struct TextFieldPaint<'a> {
     /// the caret in view. A text area's buffer aligns its own lines, so
     /// its offset is 0.
     pub text_offset_x: f32,
+    /// How far the buffer sits below the content box's top: 0 for an
+    /// input (its line is centered), and for a text area minus how far
+    /// its lines are scrolled up, once they are taller than its box. A
+    /// skin draws the buffer, caret and selection this far down and clips
+    /// them to the frame.
+    pub text_offset_y: f32,
     /// The caret, local to the buffer: `[x, line top, line height]`.
     pub caret: [f32; 3],
     /// The selection's rectangles, local to the buffer:
@@ -95,6 +101,18 @@ pub struct TextFieldPaint<'a> {
     pub text_color: [f32; 4],
     /// The field's fill, for a skin that draws its frame.
     pub field_bg: Option<[f32; 4]>,
+}
+
+impl TextFieldPaint<'_> {
+    /// The rows of a rect from `top`, `h` tall, that lie inside the
+    /// field's frame: `(top, height)`, or `None` when it is wholly above
+    /// or below it. A text area's caret and selection go through this,
+    /// so a line scrolled out of the box draws none of either.
+    pub fn rows_in_frame(&self, top: f32, h: f32) -> Option<(f32, f32)> {
+        let (_, fy, _, fh) = self.frame;
+        let (t, b) = (top.max(fy), (top + h).min(fy + fh));
+        (b > t).then_some((t, b - t))
+    }
 }
 
 
@@ -220,13 +238,16 @@ pub trait Painter {
         texts: &mut Vec<StagedText<'a>>,
     ) {
         let (x, y, w, h) = paint.frame;
+        // The deprecated hook places a text area's lines at the content
+        // box's top, so its scroll moves that top.
+        let (cx, cy, cw, ch) = paint.content;
         #[allow(deprecated)]
         self.paint_text_input(
             x,
             y,
             w,
             h,
-            paint.content,
+            (cx, cy + paint.text_offset_y, cw, ch),
             paint.multiline,
             paint.is_focused,
             paint.draw_caret,

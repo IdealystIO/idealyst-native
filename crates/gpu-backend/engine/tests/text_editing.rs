@@ -36,6 +36,7 @@ struct Drawn {
     caret: [f32; 3],
     selection: Vec<[f32; 4]>,
     text_offset_x: f32,
+    text_offset_y: f32,
     /// The x of a caret before each byte index of `text` (at char
     /// boundaries), local to the buffer, and each index's line top.
     carets: HashMap<usize, (f32, f32)>,
@@ -75,6 +76,7 @@ impl Painter for Rec {
             caret: paint.caret,
             selection: paint.selection.clone(),
             text_offset_x: paint.text_offset_x,
+            text_offset_y: paint.text_offset_y,
             carets,
         };
     }
@@ -169,6 +171,8 @@ struct Opts {
     /// Give the field an `on_paste` that records each paste and, when
     /// `Some(true)`, skips its text.
     on_paste: Option<bool>,
+    /// A text area grows to at most this many rows.
+    max_rows: Option<u32>,
 }
 
 const MAC_INPUT: Opts = Opts {
@@ -180,6 +184,7 @@ const MAC_INPUT: Opts = Opts {
     secure: false,
     boxed: false,
     on_paste: None,
+    max_rows: None,
 };
 
 fn mount(o: Opts) -> Option<Fixture> {
@@ -196,7 +201,8 @@ fn mount(o: Opts) -> Option<Fixture> {
     let c = changes.clone();
     let area: Rc<RefCell<Option<runtime_shared::TextAreaHandle>>> = Rc::default();
     let fill = area.clone();
-    let (kind, value, width, claim, secure, boxed) = (o.kind, o.value, o.width, o.claim, o.secure, o.boxed);
+    let (kind, value, width, claim, secure, boxed, max_rows) =
+        (o.kind, o.value, o.width, o.claim, o.secure, o.boxed, o.max_rows);
     let pastes: Rc<RefCell<Vec<(Vec<String>, bool)>>> = Rc::default();
     let paste_handler = o.on_paste.map(|skip| {
         let pastes = pastes.clone();
@@ -242,7 +248,12 @@ fn mount(o: Opts) -> Option<Fixture> {
                 }
             }
             Kind::Area => {
-                let b = runtime_vocabulary::builders::text_area()
+                let b = runtime_vocabulary::builders::text_area();
+                let b = match max_rows {
+                    Some(rows) => b.max_rows(rows),
+                    None => b,
+                };
+                let b = b
                     .value(v)
                     .on_change(on_change)
                     .on_key_down(on_key)
@@ -642,6 +653,137 @@ fn regression_text_area_grew_a_few_characters_after_it_wrapped() {
         }
     }
     panic!("the text never wrapped");
+}
+
+/// The field inside its column: its frame, absolute (the column sits at
+/// the window's origin).
+fn field_frame(f: &Fixture) -> (f32, f32, f32, f32) {
+    let backend = f.shot.backend();
+    let b = backend.borrow();
+    let field = b.root().expect("mounted").borrow().children[0].clone();
+    let r = b.layout_frame(&field);
+    (r.x, r.y, r.width, r.height)
+}
+
+/// Six lines in a text area held at three rows.
+const SIX_LINES: &str = "one\ntwo\nthree\nfour\nfive\nsix";
+
+fn capped_area() -> Opts {
+    Opts { kind: Kind::Area, value: SIX_LINES, width: 200.0, boxed: true, max_rows: Some(3), ..MAC_INPUT }
+}
+
+/// The caret's line, absolute: `(top, bottom)`.
+fn caret_line(f: &Fixture) -> (f32, f32) {
+    let d = f.drawn.borrow();
+    (d.origin.1 + d.caret[1], d.origin.1 + d.caret[1] + d.caret[2])
+}
+
+/// Bug (#3273): a GPU text area that grew to its max height stopped
+/// growing, but its lines ran on past the bottom edge, clipped: the caret
+/// at the end sat out of sight. It scrolls its lines to keep the caret's
+/// line inside the box, as a browser's `<textarea>` does.
+#[test]
+fn regression_capped_text_area_scrolls_its_caret_into_view() {
+    let Some(mut f) = mount(capped_area()) else { return };
+    let (_, fy, _, fh) = field_frame(&f);
+    let row = f.drawn.borrow().caret[2];
+    assert!(fh < row * 4.0, "the area stopped growing at three rows: {fh} (row {row})");
+    assert_eq!(f.drawn.borrow().text_offset_y, 0.0, "unfocused, it shows its first line");
+    // Focus at the start, then move to the end of the last line.
+    let start = f.point_at(0);
+    f.click((start.0 + 1.0, start.1));
+    f.key(Key::ArrowDown, "M");
+    assert_eq!(f.caret_index(), SIX_LINES.len(), "the caret went to the end");
+    let (top, bottom) = caret_line(&f);
+    assert!(f.drawn.borrow().text_offset_y < -row, "the lines scrolled up: {}", f.drawn.borrow().text_offset_y);
+    assert!(top >= fy - 0.5 && bottom <= fy + fh + 0.5, "the caret's line {top}..{bottom} is inside the field {fy}..{}", fy + fh);
+    // Typing a line more keeps the new line in view.
+    f.press(Key::Enter, None, "Enter", "");
+    f.typ("seven");
+    let (top, bottom) = caret_line(&f);
+    assert!(top >= fy - 0.5 && bottom <= fy + fh + 0.5, "the typed line {top}..{bottom} is inside the field");
+    // Back to the start: the first line comes back.
+    f.key(Key::ArrowUp, "M");
+    assert_eq!(f.drawn.borrow().text_offset_y, 0.0, "scrolled back to the top");
+}
+
+/// Bug (#3273): a wheel over a text area held at its max height didn't
+/// scroll its lines. It scrolls them, within the text, and a still caret
+/// doesn't pull them back.
+#[test]
+fn regression_wheel_scrolls_a_capped_text_area() {
+    let Some(mut f) = mount(capped_area()) else { return };
+    let (fx, fy, fw, fh) = field_frame(&f);
+    let over = (fx + fw * 0.5, fy + fh * 0.5);
+    let wheel = |f: &mut Fixture, dy: f32| {
+        f.shot.host_mut().scroll(render_api::ScrollEvent { position: over, delta: (0.0, dy), phase: render_api::ScrollPhase::Unknown });
+        f.frame();
+        f.drawn.borrow().text_offset_y
+    };
+    let start = f.point_at(0);
+    f.click((start.0 + 1.0, start.1));
+    let moved = wheel(&mut f, 20.0);
+    assert!((moved + 20.0).abs() < 0.5, "a 20 px wheel scrolled the lines 20 px: {moved}");
+    let row = f.drawn.borrow().caret[2];
+    let end = wheel(&mut f, 10_000.0);
+    // Six rows of text in a box of three: about three rows to scroll.
+    assert!(end < moved && end > -row * 6.0, "a big wheel stops at the last line: {end} (rows of {row}, box {fh})");
+    assert_eq!(wheel(&mut f, 0.0), end, "the scroll holds while the caret stays put");
+    assert_eq!(wheel(&mut f, -10_000.0), 0.0, "and goes back to the first line");
+}
+
+/// A wheel over a text area whose lines fit goes on to the scroller
+/// around it; nothing in the area moves.
+#[test]
+fn wheel_over_a_text_area_that_fits_moves_nothing_in_it() {
+    let Some(mut f) = mount(Opts { kind: Kind::Area, value: "ab", width: 200.0, boxed: true, max_rows: Some(3), ..MAC_INPUT }) else {
+        return;
+    };
+    let (fx, fy, fw, fh) = field_frame(&f);
+    f.shot.host_mut().scroll(render_api::ScrollEvent {
+        position: (fx + fw * 0.5, fy + fh * 0.5),
+        delta: (0.0, 40.0),
+        phase: render_api::ScrollPhase::Unknown,
+    });
+    f.frame();
+    assert_eq!(f.drawn.borrow().text_offset_y, 0.0);
+}
+
+/// Bug (#3273): a finger dragging up over a text area held at its max
+/// height didn't scroll it. The drag scrolls the lines, and a tap on the
+/// area keeps it focused.
+#[test]
+fn regression_touch_drag_scrolls_a_capped_text_area() {
+    let Some(mut f) = mount(capped_area()) else { return };
+    let (fx, fy, fw, fh) = field_frame(&f);
+    let finger = |f: &mut Fixture, phase: &str, at: (f32, f32)| {
+        let ev = PointerEvent { id: PointerId(7), button: PointerButton::Primary, position: at };
+        let host = f.shot.host_mut();
+        match phase {
+            "down" => host.pointer_down(ev),
+            "move" => host.pointer_move(ev),
+            _ => host.pointer_up(ev),
+        }
+        f.frame();
+    };
+    let x = fx + fw * 0.5;
+    let low = fy + fh - 4.0;
+    // A tap focuses the area and leaves it focused.
+    finger(&mut f, "down", (x, low));
+    finger(&mut f, "up", (x, low));
+    f.typ("Z");
+    assert!(f.value().contains('Z'), "the tapped area took the typing: {:?}", f.value());
+    f.key(Key::ArrowUp, "M");
+    assert_eq!(f.drawn.borrow().text_offset_y, 0.0);
+    // A drag up by 30 px scrolls the lines up by 30 px.
+    finger(&mut f, "down", (x, low));
+    for step in 1..=6 {
+        finger(&mut f, "move", (x, low - step as f32 * 5.0));
+    }
+    finger(&mut f, "up", (x, low - 30.0));
+    let off = f.drawn.borrow().text_offset_y;
+    assert!(off < -20.0, "the drag scrolled the lines: {off}");
+    assert!(f.shot.host_mut().focused_input_layout().is_some(), "the area is still focused after the drag");
 }
 
 #[test]

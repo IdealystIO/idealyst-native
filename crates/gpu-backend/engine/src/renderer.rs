@@ -286,7 +286,7 @@ pub struct GraphicsRequest {
 /// border and padding. A skin that draws its own frame insets by its fixed
 /// [`crate::widgets::TEXT_INPUT_HPAD`] / [`crate::widgets::TEXT_INPUT_VPAD`]
 /// instead, as it always has.
-fn text_field_room(
+pub(crate) fn text_field_room(
     layout: &runtime_layout::LayoutTree,
     node: runtime_layout::LayoutNode,
     skin_frames: bool,
@@ -2003,6 +2003,13 @@ fn walk<'a>(
                         let align = crate::widgets::text_input_text_offset(r.text_align, content.2, line_w);
                         align - input_scroll(edit, is_focused, align + caret[0], line_w, content.2)
                     };
+                    // A text area held at its max height scrolls its lines.
+                    let text_offset_y = if multiline {
+                        let lines_h = crate::text_field::lines_height(&entry.buffer);
+                        -area_scroll(edit, is_focused, value.len(), caret, lines_h, content.3)
+                    } else {
+                        0.0
+                    };
                     // The caret hides while a selection shows, as on a Mac
                     // and in a browser's field.
                     let draw_caret = is_focused && caret_visible && !edit.has_selection();
@@ -2024,6 +2031,7 @@ fn walk<'a>(
                             is_placeholder,
                             buffer: &entry.buffer,
                             text_offset_x,
+                            text_offset_y,
                             caret,
                             selection: if is_focused { selection.clone() } else { Vec::new() },
                             selection_color: skin.text_selection_color(),
@@ -4211,6 +4219,41 @@ fn input_scroll(edit: &crate::text_edit::EditState, focused: bool, caret_x: f32,
     }
     let scroll = scroll.clamp(0.0, max);
     edit.scroll_x.set(scroll);
+    scroll
+}
+
+/// How far a text area's lines scroll up inside its content box: where
+/// the wheel or a drag left them (`EditState::scroll_y`, moved by the
+/// host's scroll chain), moved just enough to show the caret's line when
+/// the caret or the text changed since the field was last drawn (typing,
+/// an arrow key, a selection dragged past the edge), and never past the
+/// last line, so text that shrinks or a box that grows scrolls back. A
+/// still caret leaves the scroll alone: a wheel can scroll it out of
+/// sight, as in a browser's `<textarea>`. `caret` is the buffer's
+/// `[x, line top, line height]`, `lines_h` the lines' height and `room`
+/// the content box's.
+fn area_scroll(
+    edit: &crate::text_edit::EditState,
+    focused: bool,
+    value_len: usize,
+    caret: [f32; 3],
+    lines_h: f32,
+    room: f32,
+) -> f32 {
+    let max = (lines_h - room).max(0.0);
+    let mut scroll = edit.scroll_y.get();
+    let drawn = Some((edit.caret, value_len));
+    if focused && edit.caret_drawn.replace(drawn) != drawn {
+        let [_, top, h] = caret;
+        if top + h - scroll > room {
+            scroll = top + h - room;
+        }
+        if top - scroll < 0.0 {
+            scroll = top;
+        }
+    }
+    let scroll = scroll.clamp(0.0, max);
+    edit.scroll_y.set(scroll);
     scroll
 }
 

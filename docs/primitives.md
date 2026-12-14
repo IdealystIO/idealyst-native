@@ -826,6 +826,18 @@ buffer lay the placeholder out as the field's text, and a browser counts it
 in the `<textarea>`'s `scrollHeight`; iOS, macOS and Linux measure their
 drawn placeholder. Windows draws no text area placeholder.
 
+A `text_area` that has grown to `max_rows` (or to a `max_height`) stops
+growing and scrolls its lines inside its box, on every backend: the wheel,
+a trackpad and a finger drag scroll it, and typing, arrow keys and a
+selection dragged past the edge keep the caret's line in view. A scroll
+the reader made stays put while the caret doesn't move. The native
+backends get this from their text widget (`<textarea>`, `UITextView`,
+`EditText`, `NSTextView` in its `NSScrollView`); the GPU engine scrolls the
+area's text buffer itself, through the same wheel and drag chain as a
+`scroll_view` (a wheel or drag over an area whose lines fit, or that is at
+its end, goes on to the scroller around it), and clamps at the first and
+last line without overshoot.
+
 **Why controlled?** The rest of the framework's reactive shape
 assumes a single source of truth per piece of state. Uncontrolled
 inputs would create a parallel universe where the input's "real"
