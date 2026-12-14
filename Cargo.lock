@@ -1546,6 +1546,7 @@ dependencies = [
  "image",
  "inventory",
  "libc",
+ "origin-headers",
  "pango",
  "pollster 0.4.0",
  "reqwest",

@@ -87,6 +87,9 @@ libc = "0.2"
 backend-image-source = { workspace = true }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "blocking"] }
+# Headers the app set per origin (`origin_headers::set`): a remote image
+# fetch sends them (`image_load::request`).
+origin-headers = { workspace = true }
 # Not referenced by this crate's source: SDK handlers register on a
 # `runtime_scene::Registry` at boot, not through a link-time registrar.
 inventory = "0.3"

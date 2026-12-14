@@ -219,10 +219,21 @@ fn client() -> &'static reqwest::blocking::Client {
     })
 }
 
+/// The GET an image fetch sends: `url`, with the headers the app set for
+/// its origin (`origin_headers::set`, e.g. an API's `Authorization`).
+/// reqwest drops `Authorization` on a redirect to another host.
+fn request(url: &str) -> reqwest::blocking::RequestBuilder {
+    let mut req = client().get(url);
+    for (name, value) in origin_headers::for_url(url) {
+        req = req.header(name, value);
+    }
+    req
+}
+
 /// Fetch `url`. BLOCKING — call from a worker thread. A non-2xx status is
 /// an error even when the body is a decodable image (see module docs).
 pub(crate) fn fetch(url: &str) -> Result<Vec<u8>, FetchError> {
-    let resp = client().get(url).send().map_err(|e| FetchError::Transport(e.to_string()))?;
+    let resp = request(url).send().map_err(|e| FetchError::Transport(e.to_string()))?;
     let status = resp.status();
     if !status.is_success() {
         return Err(FetchError::Status(status.as_u16()));
@@ -286,6 +297,19 @@ mod tests {
     //! without touching the display thread.
     use super::*;
     use runtime_shared::image_src::vectors::{self, Expect};
+
+    /// #3048: an image from an API behind sign-in was a 401 — the fetch
+    /// had no way to carry `Authorization`. It carries the app's headers
+    /// for the URL's origin, and only its own.
+    #[test]
+    fn image_request_carries_the_origins_headers() {
+        origin_headers::set("https://gtk-img.test", "Authorization", "Bearer t");
+        let mine = request("https://gtk-img.test/files/1.png").build().unwrap();
+        let other = request("https://elsewhere.test/1.png").build().unwrap();
+        origin_headers::clear("https://gtk-img.test");
+        assert_eq!(mine.headers().get("authorization").unwrap(), "Bearer t");
+        assert!(other.headers().get("authorization").is_none());
+    }
 
     fn no_assets() -> HashMap<u64, AssetSource> {
         HashMap::new()
