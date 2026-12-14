@@ -4,17 +4,17 @@
 //! A payload whose type has a registered factory, mounted while the host
 //! has set a parent, becomes a `NodeKind::NativeView` node holding the
 //! platform view the factory built. Each frame the renderer's walks
-//! record where every such node landed ([`NativeViews::sight`]) and in
-//! which pass, then [`NativeViews::finish_frame`] hands each live view
-//! its placement.
+//! record where every such node landed ([`NativeViews::sight`]): in which
+//! pass, and how far into that pass's paint lists. Then
+//! [`NativeViews::finish_frame`] hands each live view its placement and
+//! what was painted over it.
 //!
 //! A platform view always sits above the GPU surface: it cannot be
-//! painted under a menu or a dialog the backend draws. So a view that a
-//! later pass paints over (the keyboard, a sliding screen, an overlay, a
-//! drawer) is hidden for that frame instead of covering it. Partial
-//! cover hides the whole view; cutting a platform view around a menu is
-//! not something every toolkit can do, and a half-hidden page reads
-//! worse than one that steps aside while the menu is open.
+//! painted under a panel, a menu or a dialog the backend draws. So what
+//! paints after the view (a later or higher-`z_index` sibling in the
+//! same walk, the keyboard, a sliding screen, an overlay, a drawer) is
+//! handed to the view as covered areas, and the view cuts them out of
+//! itself or hides (`NativeView::place_covered`).
 
 use std::rc::Rc;
 
@@ -22,9 +22,10 @@ use render_api::native_view::{NativePlacement, NativeRect, NativeView};
 use runtime_layout::LayoutNode;
 
 use crate::pipeline::Instance as RectInstance;
+use crate::renderer::{GraphicsRequest, ImageRequest};
 
-/// Which of the renderer's passes a view was seen in. A view is covered
-/// only by what a later pass paints.
+/// Which of the renderer's passes a view was seen in. Every later pass
+/// paints over it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Pass {
     /// The main tree walk.
@@ -35,11 +36,73 @@ pub(crate) enum Pass {
     Overlay = 2,
 }
 
+/// How far into a pass's paint lists the walk was: what is staged past
+/// these marks paints over what was staged before them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Marks {
+    pub(crate) rects: usize,
+    pub(crate) images: usize,
+    pub(crate) graphics: usize,
+}
+
+/// One pass's paint lists, in paint order.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Painted<'a> {
+    pub(crate) rects: &'a [RectInstance],
+    pub(crate) images: &'a [ImageRequest],
+    pub(crate) graphics: &'a [GraphicsRequest],
+}
+
+impl<'a> Painted<'a> {
+    /// What was staged at or past `marks`.
+    fn after(self, marks: Marks) -> Painted<'a> {
+        Painted {
+            rects: self.rects.get(marks.rects..).unwrap_or(&[]),
+            images: self.images.get(marks.images..).unwrap_or(&[]),
+            graphics: self.graphics.get(marks.graphics..).unwrap_or(&[]),
+        }
+    }
+
+    /// The parts of `area` these lists paint over, each cut to `area`.
+    fn cover(self, area: NativeRect, out: &mut Vec<NativeRect>) {
+        let clipped = |rect: NativeRect, clip: [f32; 4]| {
+            if clip[2] > 0.0 || clip[3] > 0.0 {
+                rect.intersect(NativeRect::new(clip[0], clip[1], clip[2], clip[3]))
+            } else {
+                Some(rect)
+            }
+        };
+        let mut add = |rect: Option<NativeRect>| {
+            if let Some(hit) = rect.and_then(|r| r.intersect(area)) {
+                out.push(hit);
+            }
+        };
+        for r in self.rects.iter().filter(|r| paints(r)) {
+            add(clipped(NativeRect::new(r.rect[0], r.rect[1], r.rect[2], r.rect[3]), r.clip_rect));
+        }
+        for (rect, opacity, clip) in self
+            .images
+            .iter()
+            .map(|i| (i.rect, i.opacity, i.clip.0))
+            .chain(self.graphics.iter().map(|g| (g.rect, g.opacity, g.clip.0)))
+        {
+            if opacity > 0.0 {
+                add(clipped(NativeRect::new(rect.0, rect.1, rect.2, rect.3), clip));
+            }
+        }
+    }
+}
+
 struct Sighting {
     layout: LayoutNode,
     placement: NativePlacement,
     pass: Pass,
+    marks: Marks,
 }
+
+/// What a live view is told for one frame: where it stands (`None`
+/// when off screen) and the parts of its visible area painted over it.
+pub(crate) type Placed = (Rc<dyn NativeView>, Option<NativePlacement>, Vec<NativeRect>);
 
 /// The backend's native views and this frame's sightings of them.
 pub(crate) struct NativeViews {
@@ -86,63 +149,66 @@ impl NativeViews {
     }
 
     /// The walk reached the node at `layout`, drawn at `frame` inside
-    /// `clip` (both `(x, y, w, h)` in logical px). A node clipped away
-    /// entirely is not seen.
-    pub(crate) fn sight(&mut self, layout: LayoutNode, frame: (f32, f32, f32, f32), clip: (f32, f32, f32, f32)) {
+    /// `clip` (both `(x, y, w, h)` in logical px), with the current
+    /// pass's paint lists at `marks`. A node clipped away entirely is
+    /// not seen.
+    pub(crate) fn sight(&mut self, layout: LayoutNode, frame: (f32, f32, f32, f32), clip: (f32, f32, f32, f32), marks: Marks) {
         let frame = NativeRect::new(frame.0, frame.1, frame.2, frame.3);
         let clip = NativeRect::new(clip.0, clip.1, clip.2, clip.3);
         if let Some(visible) = frame.intersect(clip) {
-            self.sightings.push(Sighting { layout, placement: NativePlacement { frame, visible }, pass: self.pass });
+            self.sightings.push(Sighting { layout, placement: NativePlacement { frame, visible }, pass: self.pass, marks });
         }
     }
 
-    /// Where every live view stands this frame. `above[p]` holds the
-    /// rects painted after pass `p`'s content: a view seen in pass `p`
-    /// is hidden when one of them paints over it. Views the walks did
-    /// not reach get `None`. The caller hands these to the views once
-    /// it has let go of the backend.
-    pub(crate) fn finish_frame(&mut self, above: [&[&[RectInstance]]; 3]) -> Vec<(Rc<dyn NativeView>, Option<NativePlacement>)> {
+    /// Where every live view stands this frame, given each pass's paint
+    /// lists (`passes[p]` for [`Pass`] `p`). What a view's own pass
+    /// staged after it, and everything a later pass staged, is painted
+    /// over it. Views the walks did not reach get `None`. The caller
+    /// hands these to the views once it has let go of the backend.
+    pub(crate) fn finish_frame(&mut self, passes: [Painted<'_>; 3]) -> Vec<Placed> {
         self.live
             .iter()
             .map(|(layout, view)| {
-                let at = self
-                    .sightings
-                    .iter()
-                    .find(|s| s.layout == *layout)
-                    .filter(|s| !above[s.pass as usize].iter().any(|rects| covers(rects, s.placement.visible)))
-                    .map(|s| s.placement);
-                (view.clone(), at)
+                let Some(s) = self.sightings.iter().find(|s| s.layout == *layout) else {
+                    return (view.clone(), None, Vec::new());
+                };
+                let mut covered = Vec::new();
+                let area = s.placement.visible;
+                passes[s.pass as usize].after(s.marks).cover(area, &mut covered);
+                for later in &passes[s.pass as usize + 1..] {
+                    later.cover(area, &mut covered);
+                }
+                (view.clone(), Some(s.placement), covered)
             })
             .collect()
     }
 }
 
-/// Whether any of `rects` paints over `area`. A rect paints when it
-/// fills, strokes, shades or draws a gradient; a fully transparent rect
-/// (an empty hit box) does not.
-pub(crate) fn covers(rects: &[RectInstance], area: NativeRect) -> bool {
-    rects.iter().any(|r| {
-        let paints = r.bg[3] > 0.0 || (r.border_width > 0.0 && r.border_color[3] > 0.0) || r.shadow_blur > 0.0 || r.gradient_kind > 0.0;
-        paints && NativeRect::new(r.rect[0], r.rect[1], r.rect[2], r.rect[3]).intersect(area).is_some()
-    })
+/// Whether a rect paints: it fills, strokes, shades or draws a
+/// gradient. A fully transparent rect (an empty hit box) does not.
+fn paints(r: &RectInstance) -> bool {
+    r.bg[3] > 0.0 || (r.border_width > 0.0 && r.border_color[3] > 0.0) || r.shadow_blur > 0.0 || r.gradient_kind > 0.0
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::RefCell;
 
     fn fill(x: f32, y: f32, w: f32, h: f32, alpha: f32) -> RectInstance {
         RectInstance { rect: [x, y, w, h], bg: [0.0, 0.0, 0.0, alpha], ..bytemuck::Zeroable::zeroed() }
     }
 
-    struct Seen(RefCell<Vec<Option<NativePlacement>>>, RefCell<bool>);
-    impl NativeView for Seen {
-        fn place(&self, at: Option<NativePlacement>) {
-            self.0.borrow_mut().push(at);
-        }
+    struct Nothing;
+    impl NativeView for Nothing {
+        fn place(&self, _at: Option<NativePlacement>) {}
+        fn release(&self) {}
+    }
+
+    struct Released(std::cell::Cell<bool>);
+    impl NativeView for Released {
+        fn place(&self, _at: Option<NativePlacement>) {}
         fn release(&self) {
-            *self.1.borrow_mut() = true;
+            self.0.set(true);
         }
     }
 
@@ -152,61 +218,95 @@ mod tests {
         (tree.new_node(), tree.new_node())
     }
 
+    fn rects(rects: &[RectInstance]) -> Painted<'_> {
+        Painted { rects, ..Default::default() }
+    }
+
+    fn whole() -> (f32, f32, f32, f32) {
+        (0.0, 0.0, 400.0, 400.0)
+    }
+
     #[test]
     fn a_transparent_rect_covers_nothing() {
         let area = NativeRect::new(0.0, 0.0, 100.0, 100.0);
-        assert!(!covers(&[fill(10.0, 10.0, 20.0, 20.0, 0.0)], area));
-        assert!(covers(&[fill(10.0, 10.0, 20.0, 20.0, 1.0)], area));
-        assert!(!covers(&[fill(200.0, 0.0, 20.0, 20.0, 1.0)], area), "a rect elsewhere covers nothing");
+        let cover = |r: RectInstance| {
+            let mut out = Vec::new();
+            rects(&[r]).cover(area, &mut out);
+            out
+        };
+        assert!(cover(fill(10.0, 10.0, 20.0, 20.0, 0.0)).is_empty());
+        assert_eq!(cover(fill(10.0, 10.0, 20.0, 20.0, 1.0)), vec![NativeRect::new(10.0, 10.0, 20.0, 20.0)]);
+        assert!(cover(fill(200.0, 0.0, 20.0, 20.0, 1.0)).is_empty(), "a rect elsewhere covers nothing");
+        let mut clipped = fill(50.0, 50.0, 100.0, 100.0, 1.0);
+        clipped.clip_rect = [0.0, 0.0, 60.0, 60.0];
+        assert_eq!(cover(clipped), vec![NativeRect::new(50.0, 50.0, 10.0, 10.0)], "cut to its own clip");
     }
 
     #[test]
     fn a_view_is_placed_at_its_frame_cut_to_its_clip() {
         let (a, _) = nodes();
         let mut views = NativeViews::default();
-        views.adopt(a, Rc::new(Seen(RefCell::new(Vec::new()), RefCell::new(false))));
+        views.adopt(a, Rc::new(Nothing));
         views.begin_frame();
-        views.sight(a, (0.0, 50.0, 300.0, 200.0), (0.0, 0.0, 300.0, 100.0));
-        let out = views.finish_frame([&[], &[], &[]]);
+        views.sight(a, (0.0, 50.0, 300.0, 200.0), (0.0, 0.0, 300.0, 100.0), Marks::default());
+        let out = views.finish_frame(Default::default());
         let at = out[0].1.expect("on screen");
         assert_eq!(at.frame, NativeRect::new(0.0, 50.0, 300.0, 200.0));
         assert_eq!(at.visible, NativeRect::new(0.0, 50.0, 300.0, 50.0));
+        assert!(out[0].2.is_empty());
     }
 
     #[test]
     fn a_view_the_walk_did_not_reach_is_hidden() {
         let (a, _) = nodes();
         let mut views = NativeViews::default();
-        views.adopt(a, Rc::new(Seen(RefCell::new(Vec::new()), RefCell::new(false))));
+        views.adopt(a, Rc::new(Nothing));
         views.begin_frame();
-        views.sight(a, (0.0, 200.0, 100.0, 100.0), (0.0, 0.0, 300.0, 100.0));
-        assert_eq!(views.finish_frame([&[], &[], &[]])[0].1, None, "scrolled out of its clip");
+        views.sight(a, (0.0, 200.0, 100.0, 100.0), (0.0, 0.0, 300.0, 100.0), Marks::default());
+        assert_eq!(views.finish_frame(Default::default())[0].1, None, "scrolled out of its clip");
+    }
+
+    /// The regression behind idealyst #3098: a panel staged after the
+    /// view in the same walk (a later, higher-`z_index` sibling) covers
+    /// it; what was staged before it (its own background) does not.
+    #[test]
+    fn what_its_own_pass_paints_after_it_covers_it() {
+        let (a, _) = nodes();
+        let mut views = NativeViews::default();
+        views.adopt(a, Rc::new(Nothing));
+        let main = [fill(0.0, 0.0, 400.0, 400.0, 1.0), fill(300.0, 12.0, 80.0, 100.0, 1.0)];
+        views.begin_frame();
+        views.sight(a, (0.0, 0.0, 400.0, 300.0), whole(), Marks { rects: 1, ..Default::default() });
+        let out = views.finish_frame([rects(&main), Painted::default(), Painted::default()]);
+        assert_eq!(out[0].2, vec![NativeRect::new(300.0, 12.0, 80.0, 100.0)]);
     }
 
     #[test]
-    fn a_view_under_a_later_pass_is_hidden_and_one_over_it_is_not() {
+    fn a_later_pass_covers_a_view_and_an_earlier_one_does_not() {
         let (a, b) = nodes();
         let mut views = NativeViews::default();
-        views.adopt(a, Rc::new(Seen(RefCell::new(Vec::new()), RefCell::new(false))));
-        views.adopt(b, Rc::new(Seen(RefCell::new(Vec::new()), RefCell::new(false))));
-        let menu = [fill(0.0, 0.0, 50.0, 50.0, 1.0)];
+        views.adopt(a, Rc::new(Nothing));
+        views.adopt(b, Rc::new(Nothing));
+        let main = [fill(0.0, 0.0, 50.0, 50.0, 1.0)];
+        let menu = [fill(60.0, 60.0, 10.0, 10.0, 1.0)];
         views.begin_frame();
-        views.sight(a, (0.0, 0.0, 100.0, 100.0), (0.0, 0.0, 400.0, 400.0));
+        views.sight(a, (0.0, 0.0, 100.0, 100.0), whole(), Marks { rects: 1, ..Default::default() });
         views.enter_pass(Pass::Overlay);
-        views.sight(b, (0.0, 0.0, 100.0, 100.0), (0.0, 0.0, 400.0, 400.0));
-        let out = views.finish_frame([&[&menu], &[&menu], &[]]);
-        assert_eq!(out[0].1, None, "the main-pass view is under the menu");
-        assert!(out[1].1.is_some(), "the overlay's own view stays");
+        views.sight(b, (0.0, 0.0, 100.0, 100.0), whole(), Marks::default());
+        let out = views.finish_frame([rects(&main), Painted::default(), rects(&menu)]);
+        assert_eq!(out[0].2, vec![NativeRect::new(60.0, 60.0, 10.0, 10.0)], "the main-pass view is under the menu");
+        assert_eq!(out[1].2, vec![NativeRect::new(60.0, 60.0, 10.0, 10.0)], "the overlay's view is under the menu staged after it");
+        assert!(views.finish_frame([rects(&main), Painted::default(), Painted::default()])[1].2.is_empty(), "main content is under an overlay's view");
     }
 
     #[test]
     fn releasing_a_node_releases_its_view() {
-        let view = Rc::new(Seen(RefCell::new(Vec::new()), RefCell::new(false)));
+        let view = Rc::new(Released(std::cell::Cell::new(false)));
         let (a, _) = nodes();
         let mut views = NativeViews::default();
         views.adopt(a, view.clone());
         views.release(a);
-        assert!(*view.1.borrow());
+        assert!(view.0.get());
         assert!(!views.any());
     }
 }

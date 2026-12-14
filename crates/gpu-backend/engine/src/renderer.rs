@@ -624,10 +624,6 @@ impl Renderer {
                 &mut header_hits,
             );
         }
-        // Rects pushed into the main batch past this point (the
-        // keyboard) paint over what the main walk drew.
-        let main_walk_rects = rects.len();
-
         // On-screen keyboard overlay. Painted *after* the tree
         // walk so it sits on top of regular content; deferred
         // Overlay subtrees paint after it again (modals stack
@@ -782,13 +778,14 @@ impl Renderer {
         // device chrome: a view under a translucent status bar stays up,
         // as it would on the device.
         if backend.native_views.borrow().any() {
+            use crate::native_views::Painted;
             let placements = backend.native_views.borrow_mut().finish_frame([
-                &[&rects[main_walk_rects..], &nav_top_rects, &overlay_rects],
-                &[&overlay_rects],
-                &[],
+                Painted { rects: &rects, images: &image_requests, graphics: &graphics_requests },
+                Painted { rects: &nav_top_rects, images: &nav_top_image_requests, graphics: &nav_top_graphics_requests },
+                Painted { rects: &overlay_rects, images: &overlay_image_requests, graphics: &overlay_graphics_requests },
             ]);
-            for (view, at) in placements {
-                view.place(at);
+            for (view, at, covered) in placements {
+                view.place_covered(at, &covered);
             }
         }
 
@@ -2099,10 +2096,17 @@ fn walk<'a>(
             }
             NodeKind::NativeView { .. } => {
                 // Paints nothing: the platform view sits over the
-                // surface. Record where it landed for placement after
-                // the frame; a transparent one is not shown.
+                // surface. Record where it landed, and how much this
+                // pass had staged by then (what is staged after it
+                // paints over it), for placement after the frame; a
+                // transparent one is not shown.
                 if node_opacity > 0.0 {
-                    backend.native_views.borrow_mut().sight(data.layout, (x, y, w, h), clip);
+                    let marks = crate::native_views::Marks {
+                        rects: rects.len(),
+                        images: image_requests.len(),
+                        graphics: graphics_requests.len(),
+                    };
+                    backend.native_views.borrow_mut().sight(data.layout, (x, y, w, h), clip, marks);
                 }
             }
             NodeKind::Graphics { .. } => {

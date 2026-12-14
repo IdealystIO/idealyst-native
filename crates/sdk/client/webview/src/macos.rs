@@ -12,8 +12,14 @@
 //! node's whole frame and the part of it its scrolling ancestors leave
 //! visible, so the clip view takes the visible part and the web view its
 //! whole frame inside it, scrolled content cut at the scroller's edge. The
-//! engine passes `None` when the node is off screen or under a menu it
-//! painted, and the clip view hides.
+//! engine passes `None` when the node is off screen, and the clip view
+//! hides.
+//!
+//! The view sits above everything the engine draws, so the engine also
+//! says which parts of it it painted over (a sibling panel with a higher
+//! `z_index`, a menu, a dialog). The clip view's layer takes a mask made of
+//! the visible part with those parts cut out, so what is drawn above the
+//! page shows through it, as it does on web.
 //!
 //! Positions arrive in the window's logical px. A host that scales a fixed
 //! device size into its window says by how much (`native_scale`): frames
@@ -21,15 +27,16 @@
 //! logical width the app sees.
 
 use std::any::{Any, TypeId};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::AnyObject;
+use objc2::encode::{Encode, Encoding};
 use objc2::{class, msg_send, msg_send_id};
 use objc2_foundation::{CGPoint, CGRect, CGSize, MainThreadMarker};
 use render_api::native_view::{
-    native_scale, register_native_view, NativeParent, NativePlacement, NativeView, NativeViewCx,
+    native_scale, register_native_view, NativeParent, NativePlacement, NativeRect, NativeView, NativeViewCx,
 };
 
 use crate::{apple, WebViewOps, WebViewProps};
@@ -91,7 +98,7 @@ fn build(payload: &Rc<dyn Any>, cx: &NativeViewCx) -> Rc<dyn NativeView> {
         let _: () = msg_send![&parent, addSubview: &*clip];
         clip
     };
-    let leaf = Rc::new(Leaf { parent, clip, web_view, last: Cell::new(None) });
+    let leaf = Rc::new(Leaf { parent, clip, web_view, last: RefCell::new(None) });
     BUILT.with(|b| *b.borrow_mut() = Some((Rc::as_ptr(&props), leaf.clone())));
     leaf
 }
@@ -101,17 +108,43 @@ pub(crate) struct Leaf {
     parent: Retained<AnyObject>,
     clip: Retained<AnyObject>,
     web_view: Retained<AnyObject>,
-    /// What [`NativeView::place`] last applied, with the scale it used.
-    last: Cell<Option<(Option<NativePlacement>, (f32, f32))>>,
+    /// What [`NativeView::place_covered`] last applied, with the scale it
+    /// used.
+    last: RefCell<Option<Applied>>,
+}
+
+/// One frame's placement, as applied.
+#[derive(PartialEq)]
+struct Applied {
+    at: Option<NativePlacement>,
+    covered: Vec<NativeRect>,
+    scale: (f32, f32),
+}
+
+/// `CGColorRef`, encoded as `^{CGColor=}`: `setBackgroundColor:` declares
+/// that, and objc2's debug encoding check aborts on a plain `^v`.
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+struct CGColorRef(*const std::ffi::c_void);
+
+unsafe impl Encode for CGColorRef {
+    const ENCODING: Encoding = Encoding::Pointer(&Encoding::Struct("CGColor", &[]));
 }
 
 impl NativeView for Leaf {
     fn place(&self, at: Option<NativePlacement>) {
-        let scale = native_scale();
-        if self.last.get() == Some((at, scale)) {
+        self.place_covered(at, &[]);
+    }
+
+    fn place_covered(&self, at: Option<NativePlacement>, covered: &[NativeRect]) {
+        let applied = Applied { at, covered: covered.to_vec(), scale: native_scale() };
+        if self.last.borrow().as_ref() == Some(&applied) {
             return;
         }
-        self.last.set(Some((at, scale)));
+        let scale = applied.scale;
+        *self.last.borrow_mut() = Some(applied);
+        // Covered whole: nothing of the page would show.
+        let at = at.filter(|at| covered.is_empty() || !at.visible.subtract(covered).is_empty());
         let Some(at) = at else {
             let _: () = unsafe { msg_send![&self.clip, setHidden: true] };
             return;
@@ -127,6 +160,7 @@ impl NativeView for Leaf {
             if zooms {
                 let _: () = msg_send![&self.web_view, setPageZoom: scale.0 as f64];
             }
+            self.mask(at, covered, scale);
             let _: () = msg_send![&self.clip, setHidden: false];
         }
     }
@@ -139,6 +173,53 @@ impl NativeView for Leaf {
             let _: () = msg_send![&self.clip, removeFromSuperview];
         }
     }
+}
+
+impl Leaf {
+    /// Mask the clip view's layer to the visible part less `covered`, or
+    /// clear the mask when nothing covers it. A layer mask shows its
+    /// receiver where the mask's own content and sublayers are opaque, so
+    /// the mask is a clear layer holding one opaque sublayer per piece.
+    unsafe fn mask(&self, at: NativePlacement, covered: &[NativeRect], scale: (f32, f32)) {
+        let layer: *mut AnyObject = msg_send![&self.clip, layer];
+        if layer.is_null() {
+            return;
+        }
+        if covered.is_empty() {
+            let none: *mut AnyObject = std::ptr::null_mut();
+            let _: () = msg_send![layer, setMask: none];
+            return;
+        }
+        let bounds: CGRect = msg_send![&self.clip, bounds];
+        let mask: Retained<AnyObject> = msg_send_id![class!(CALayer), layer];
+        let _: () = msg_send![&mask, setFrame: bounds];
+        let black: *mut AnyObject = msg_send![class!(NSColor), blackColor];
+        let opaque: CGColorRef = msg_send![black, CGColor];
+        for piece in pieces(at.visible, covered, scale) {
+            let sub: Retained<AnyObject> = msg_send_id![class!(CALayer), layer];
+            let _: () = msg_send![&sub, setFrame: piece];
+            let _: () = msg_send![&sub, setBackgroundColor: opaque];
+            let _: () = msg_send![&mask, addSublayer: &*sub];
+        }
+        let _: () = msg_send![layer, setMask: &*mask];
+    }
+}
+
+/// The parts of `visible` left once `covered` is cut out, in the clip
+/// view's own points: the clip view stands at `visible` and is not
+/// flipped, so y counts up from its bottom edge.
+fn pieces(visible: NativeRect, covered: &[NativeRect], scale: (f32, f32)) -> Vec<CGRect> {
+    let (sx, sy) = (scale.0 as f64, scale.1 as f64);
+    let height = visible.height as f64 * sy;
+    visible
+        .subtract(covered)
+        .into_iter()
+        .map(|p| {
+            let (x, y) = ((p.x - visible.x) as f64 * sx, (p.y - visible.y) as f64 * sy);
+            let (w, h) = (p.width as f64 * sx, p.height as f64 * sy);
+            CGRect::new(CGPoint::new(x, height - y - h), CGSize::new(w, h))
+        })
+        .collect()
 }
 
 /// Where the clip view goes in its parent, and the web view in the clip.
@@ -199,6 +280,76 @@ mod tests {
 
     fn placed(frame: NativeRect, visible: NativeRect) -> NativePlacement {
         NativePlacement { frame, visible }
+    }
+
+    /// A panel inset from the top, right and bottom of a page (idealyst
+    /// #3098): the mask keeps the page left of it and the strips above
+    /// and below it, in the clip view's bottom-up points.
+    #[test]
+    fn the_mask_leaves_the_page_around_a_covering_panel() {
+        let visible = NativeRect::new(100.0, 50.0, 400.0, 300.0);
+        let panel = NativeRect::new(148.0, 62.0, 340.0, 276.0);
+        let mut got = pieces(visible, &[panel], (1.0, 1.0));
+        got.sort_by(|a, b| (a.origin.y, a.origin.x).partial_cmp(&(b.origin.y, b.origin.x)).unwrap());
+        assert_eq!(
+            got,
+            vec![
+                rect(0.0, 0.0, 400.0, 12.0),
+                rect(0.0, 12.0, 48.0, 276.0),
+                rect(388.0, 12.0, 12.0, 276.0),
+                rect(0.0, 288.0, 400.0, 12.0),
+            ]
+        );
+        assert_eq!(pieces(visible, &[panel], (2.0, 2.0))[0].size.width, 800.0, "scaled into points");
+    }
+
+    fn ns_view(frame: CGRect) -> Retained<AnyObject> {
+        unsafe {
+            let v: Allocated<AnyObject> = msg_send_id![class!(NSView), alloc];
+            let v: Retained<AnyObject> = msg_send_id![v, initWithFrame: frame];
+            let _: () = msg_send![&v, setWantsLayer: true];
+            v
+        }
+    }
+
+    fn mask_frames(clip: &AnyObject) -> Option<Vec<CGRect>> {
+        unsafe {
+            let layer: *mut AnyObject = msg_send![clip, layer];
+            let mask: *mut AnyObject = msg_send![layer, mask];
+            if mask.is_null() {
+                return None;
+            }
+            let subs: *mut AnyObject = msg_send![mask, sublayers];
+            let n: usize = msg_send![subs, count];
+            Some((0..n).map(|i| {
+                let sub: *mut AnyObject = msg_send![subs, objectAtIndex: i];
+                msg_send![sub, frame]
+            }).collect())
+        }
+    }
+
+    /// The AppKit half of idealyst #3098, on real (windowless) views: a
+    /// covered placement masks the clip view's layer to the pieces left,
+    /// an uncovered one clears the mask, and one covered whole hides.
+    #[test]
+    fn a_covered_page_is_masked_and_an_uncovered_one_is_not() {
+        let parent = ns_view(rect(0.0, 0.0, 600.0, 400.0));
+        let clip = ns_view(rect(0.0, 0.0, 0.0, 0.0));
+        let web_view = ns_view(rect(0.0, 0.0, 0.0, 0.0));
+        let leaf = Leaf { parent, clip: clip.clone(), web_view, last: RefCell::new(None) };
+        let page = NativeRect::new(0.0, 0.0, 400.0, 300.0);
+        let at = Some(placed(page, page));
+        let hidden = || -> bool { unsafe { msg_send![&clip, isHidden] } };
+
+        leaf.place_covered(at, &[NativeRect::new(48.0, 12.0, 340.0, 276.0)]);
+        assert!(!hidden());
+        assert_eq!(mask_frames(&clip).map(|m| m.len()), Some(4), "the page around the panel");
+
+        leaf.place_covered(at, &[]);
+        assert_eq!(mask_frames(&clip), None, "nothing over it: no mask");
+
+        leaf.place_covered(at, &[page]);
+        assert!(hidden(), "covered whole");
     }
 
     #[test]

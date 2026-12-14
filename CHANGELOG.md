@@ -5899,6 +5899,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **A native view on the GPU host no longer covers what is drawn above it** (`render-wgpu`
+  patch, `render-api` minor, `webview` minor; #3098). The engine counted only a later pass
+  (overlay, drawer, sliding screen, keyboard) as covering a native view, so a later or
+  higher-`z_index` sibling (a floating panel over a `WebView`) sat under the `WKWebView`. Now
+  whatever paints after the view in walk order covers it too. New `NativeView::place_covered(at,
+  covered)`: the engine hands a view the parts of its visible area it painted over; the default
+  hides the view while anything covers it, as before. New `NativeRect::subtract(holes)`: the
+  disjoint pieces left. The macOS `WebView` masks those parts out of the page, so a panel, menu
+  or dialog shows through it as on web.
+
 - **A server-rendered page draws an overlay that is open at render time** (`backend-ssr`,
   `runtime-shared`, `runtime-vocabulary`, `css` minor; `backend-web` patch; #3047). A Modal held
   open during SSR was in the HTML but invisible: its portal root sat in document flow, and its

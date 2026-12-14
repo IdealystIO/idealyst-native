@@ -1,8 +1,8 @@
 //! Native views over the GPU surface, end to end: a payload whose type
 //! has a registered `render_api::native_view` factory, mounted while a
 //! parent is set, becomes a platform view the renderer places after
-//! each frame, hides when an overlay paints over it, and releases when
-//! its node goes.
+//! each frame, is told what the backend painted over it (an overlay, a
+//! later sibling), and releases when its node goes.
 //!
 //! The view here records what it is told instead of being a platform
 //! view: the placement contract is the backend's, the platform half is
@@ -31,14 +31,33 @@ use runtime_vocabulary::style_attach::{attach_style, on_teardown, IntoStyleProp,
 #[derive(Default)]
 struct Log {
     placed: Vec<Option<NativePlacement>>,
+    covered: Vec<Vec<NativeRect>>,
     released: bool,
 }
 
+/// Takes the default `place_covered`: hides while anything covers it.
 struct Recorder(Rc<RefCell<Log>>);
 
 impl NativeView for Recorder {
     fn place(&self, at: Option<NativePlacement>) {
         self.0.borrow_mut().placed.push(at);
+    }
+    fn release(&self) {
+        self.0.borrow_mut().released = true;
+    }
+}
+
+/// Cuts what is painted over it out of itself, as the macOS web view does.
+struct Cutter(Rc<RefCell<Log>>);
+
+impl NativeView for Cutter {
+    fn place(&self, at: Option<NativePlacement>) {
+        self.place_covered(at, &[]);
+    }
+    fn place_covered(&self, at: Option<NativePlacement>, covered: &[NativeRect]) {
+        let mut log = self.0.borrow_mut();
+        log.placed.push(at);
+        log.covered.push(covered.to_vec());
     }
     fn release(&self) {
         self.0.borrow_mut().released = true;
@@ -84,6 +103,72 @@ fn install(log: &Rc<RefCell<Log>>) {
     let log = log.clone();
     register_native_view(TypeId::of::<MapProps>(), Rc::new(move |_payload, _cx| Rc::new(Recorder(log.clone()))));
     set_native_parent(Some(NativeParent::AppKit { ns_view: NonNull::dangling() }));
+}
+
+/// As [`install`], with a view that cuts itself.
+fn install_cutter(log: &Rc<RefCell<Log>>) {
+    let log = log.clone();
+    register_native_view(TypeId::of::<MapProps>(), Rc::new(move |_payload, _cx| Rc::new(Cutter(log.clone()))));
+    set_native_parent(Some(NativeParent::AppKit { ns_view: NonNull::dangling() }));
+}
+
+/// The repro of idealyst #3098: a relative box holding a native view
+/// that fills it, and a later absolute sibling panel with a higher
+/// `z_index`, inset from the top, right and bottom edges.
+fn page_under_a_panel() -> Element {
+    runtime_vocabulary::view()
+        .style(StyleRules { position: Some(Position::Relative), width: px(400.0), height: px(300.0), ..Default::default() })
+        .child(map(StyleRules { width: px(400.0), height: px(300.0), ..Default::default() }))
+        .child(
+            runtime_vocabulary::view()
+                .style(StyleRules {
+                    position: Some(Position::Absolute),
+                    top: px(12.0),
+                    right: px(12.0),
+                    bottom: px(12.0),
+                    width: px(340.0),
+                    z_index: Some(10),
+                    background: Some(Tokenized::Literal(Color("#ffffff".into()))),
+                    ..Default::default()
+                })
+                .build(),
+        )
+        .build()
+}
+
+#[test]
+fn regression_3098_a_higher_z_sibling_panel_covers_a_native_view() {
+    let Some(mut shot) = try_screenshotter(400, 300) else { return };
+    let log = Rc::new(RefCell::new(Log::default()));
+    install_cutter(&log);
+    let _app = render_wgpu::newcore::start(
+        shot.backend(),
+        |r| {
+            r.register::<MapPrim, _>(mount_map);
+        },
+        page_under_a_panel,
+    );
+    shot.capture_rgba();
+    let log = log.borrow();
+    let at = log.placed.last().copied().flatten().expect("placed on screen");
+    assert_eq!(at.visible, NativeRect::new(0.0, 0.0, 400.0, 300.0));
+    assert_eq!(log.covered.last().cloned(), Some(vec![NativeRect::new(48.0, 12.0, 340.0, 276.0)]), "the panel is cut out of the view");
+}
+
+#[test]
+fn regression_3098_a_view_that_cannot_cut_itself_hides_under_a_sibling_panel() {
+    let Some(mut shot) = try_screenshotter(400, 300) else { return };
+    let log = Rc::new(RefCell::new(Log::default()));
+    install(&log);
+    let _app = render_wgpu::newcore::start(
+        shot.backend(),
+        |r| {
+            r.register::<MapPrim, _>(mount_map);
+        },
+        page_under_a_panel,
+    );
+    shot.capture_rgba();
+    assert_eq!(log.borrow().placed.last().copied(), Some(None), "hidden rather than drawn over the panel");
 }
 
 fn try_screenshotter(w: u32, h: u32) -> Option<Screenshotter> {

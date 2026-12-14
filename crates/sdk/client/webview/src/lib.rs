@@ -25,8 +25,9 @@
 //!   WebKit runs scripts asynchronously.
 //! - **macOS, GPU desktop host** — the same `WKWebView`, placed over the
 //!   GPU surface through `render_api::native_view` (`macos.rs`): the engine
-//!   places it at the node's frame each frame and hides it under a menu it
-//!   painted. The AppKit backend keeps the placeholder.
+//!   places it at the node's frame each frame, and the page is masked
+//!   where the engine painted over it (a panel, a menu). The AppKit
+//!   backend keeps the placeholder.
 //! - **Everywhere else** — [`register`] installs the External-placeholder
 //!   degradation path ([`ExternalOps::create_external`]): the host's
 //!   "not supported" box (a bare `<div>` on SSR), with author style +

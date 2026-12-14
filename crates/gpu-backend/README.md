@@ -66,11 +66,14 @@ cannot draw. `render_api::native_view` lets one sit over the surface:
   payload on the engine's placeholder.
 - The engine builds the view through the factory and, after every frame,
   tells it where it stands: its frame, the part of it its scrolling
-  ancestors leave visible, or `None` when it is off screen, transparent,
-  or under something a later pass painted (the keyboard, a sliding screen,
-  an overlay, a drawer). A platform view always sits above the surface, so
-  the engine hides it rather than let it cover a menu. Releasing the node
-  releases the view.
+  ancestors leave visible, and the parts of that the engine painted over
+  it (whatever paints after it: a later or higher-`z_index` sibling, the
+  keyboard, a sliding screen, an overlay, a drawer), or `None` when it is
+  off screen or transparent. A platform view always sits above the
+  surface, so a view that can cut itself overrides
+  `NativeView::place_covered` and masks those parts out (the macOS web
+  view does); any other view is hidden while something covers it, rather
+  than cover a panel or a menu. Releasing the node releases the view.
 
 ## Whole apps on phones: `ios-gpu` and `android-gpu`
 
