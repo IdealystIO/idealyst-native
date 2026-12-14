@@ -3645,6 +3645,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "design-live"
+version = "0.1.0"
+dependencies = [
+ "design-host",
+ "design-model",
+ "host-mock",
+ "idea-ui",
+ "idea-ui-layout",
+ "render-wgpu",
+ "runtime-core",
+ "runtime-scene",
+ "runtime-shared",
+ "runtime-vocabulary",
+ "runtime-world",
+ "serde_json",
+]
+
+[[package]]
 name = "design-mcp"
 version = "0.1.1"
 dependencies = [

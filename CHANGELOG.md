@@ -2040,6 +2040,18 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   slowest first. New public module `robot_test::trace` (`TRACE_ENV`, `file_name`,
   `read_summaries`, `format_summaries`, `TraceSummary`). See `docs/robot.md`.
 
+- **`design-live`: a design model drawn live in an app** (new crate `design-live`;
+  `runtime-vocabulary` minor; #3193, phase 4 of `docs/proposals/plugins.md`). `DesignView(model,
+  palette, state)` draws a design model with the components the app links, on any backend: real
+  state signals, the closed actions `set`/`toggle`/`toast` on press, a `bind` on a controlled
+  component written back through its `on_change`, each component node tagged with its model id as
+  its `test_id`, and a new revision rebuilding only the nodes whose own content changed (state
+  kept). `Palette::new(ComponentSet, Vocabulary)` is what a model may use; a revision is checked
+  against it and limited (2000 nodes, depth 64) before anything builds, and shows its errors in
+  place otherwise. In `runtime-vocabulary`'s previews: `State::writer`, and a one-argument
+  handler built from bound state (`PropControl::from_bound`) writes into it. Tests: host-mock
+  (`tests/live.rs`) and render-wgpu headless (`tests/gpu.rs`). See `docs/design-live.md`.
+
 - **`robot::with_test_id(element, id)`: a test id for an element built elsewhere**
   (`runtime-vocabulary` minor; #3193). A component's built element can't take `.test_id(…)`
   after the fact; wrapped, the first node registered inside it takes `id` (over an id of its

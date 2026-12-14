@@ -866,3 +866,21 @@ fn a_named_handler_runs_what_the_resolver_returns_inside_its_scope() {
         "the design model's mirror reads the same shape"
     );
 }
+
+/// A one-argument callback bound to state of its argument's type writes
+/// each value into it: how a design model's `bind` on a controlled
+/// component reaches the state through the component's `on_change`.
+#[test]
+fn a_bound_callback_writes_its_state() {
+    runtime_core::__with_fresh_world(|| {
+        let flag = runtime_core::signal(false);
+        let state = runtime_core::previews::State::new(flag);
+        let on_change = <Rc<dyn Fn(bool)> as PropControl>::from_bound(&state).expect("a bool writer");
+        on_change(true);
+        runtime_core::__flush_test_world();
+        assert!(flag.with_untracked(|v| *v));
+        assert!(<Rc<dyn Fn(String)> as PropControl>::from_bound(&state).is_none(), "another type writes nothing");
+        assert!(<Rc<dyn Fn()> as PropControl>::from_bound(&state).is_none(), "no argument, nothing to write");
+        assert!(<Option<Rc<dyn Fn(bool)>> as PropControl>::from_bound(&state).is_some());
+    });
+}

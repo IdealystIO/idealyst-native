@@ -475,21 +475,24 @@ impl<T: PropControl + Clone + 'static> PropControl for Reactive<T> {
     }
 }
 
-/// One piece of state a design model binds props to: a `Signal<T>` and a
-/// reader of it, both type-erased, so a preview host holds state of any
-/// value type and each field takes the half its type needs (a two-way
-/// prop the signal, a reactive one the reader).
+/// One piece of state a design model binds props to: a `Signal<T>`, a
+/// reader of it and a writer to it, type-erased, so a preview host holds
+/// state of any value type and each field takes the part its type needs (a
+/// two-way prop the signal, a reactive one the reader, a component's
+/// `on_change` the writer).
 #[derive(Clone)]
 pub struct State {
     signal: Rc<dyn Any>,
     reader: Rc<dyn Any>,
+    writer: Rc<dyn Any>,
 }
 
 impl State {
     /// State backed by `signal`.
     pub fn new<T: Clone + PartialEq + 'static>(signal: Signal<T>) -> Self {
         let read: Rc<dyn Fn() -> T> = Rc::new(move || signal.get());
-        State { signal: Rc::new(signal), reader: Rc::new(read) }
+        let write: Rc<dyn Fn(T)> = Rc::new(move |v| signal.set(v));
+        State { signal: Rc::new(signal), reader: Rc::new(read), writer: Rc::new(write) }
     }
 
     /// The signal, when this state holds a `T`.
@@ -500,6 +503,11 @@ impl State {
     /// A reader of the value, when this state holds a `T`.
     pub fn reader<T: 'static>(&self) -> Option<Rc<dyn Fn() -> T>> {
         self.reader.downcast_ref::<Rc<dyn Fn() -> T>>().cloned()
+    }
+
+    /// A writer of the value (`signal.set`), when this state holds a `T`.
+    pub fn writer<T: 'static>(&self) -> Option<Rc<dyn Fn(T)>> {
+        self.writer.downcast_ref::<Rc<dyn Fn(T)>>().cloned()
     }
 }
 
@@ -570,8 +578,13 @@ impl<T: PropControl + Clone + PartialEq + 'static> PropControl for ReadSignal<T>
 
 /// Callbacks: attached (a no-op the preview passes) or, inside an
 /// `Option`, left out. One impl per arity the framework's components use.
+/// A one-argument callback bound to state of its argument's type
+/// ([`PropControl::from_bound`]) writes each value it is called with into
+/// that state: a design model's `bind` on a controlled component (a
+/// `Switch`'s `value`) wires the component's `on_change` that way, so an
+/// edit reaches the state.
 macro_rules! handler_controls {
-    ($( [$($arg:ident),*] => $code:literal ),* $(,)?) => {$(
+    ($( [$($arg:ident),*] => $code:literal, bound: $bound:ident ),* $(,)?) => {$(
         impl<$($arg: 'static),*> PropControl for Rc<dyn Fn($($arg),*)> {
             fn control() -> Control {
                 Control::Handler
@@ -594,6 +607,9 @@ macro_rules! handler_controls {
             fn example() -> Option<Self> {
                 Some(Rc::new(|$(_: $arg),*| {}))
             }
+            fn from_bound(state: &State) -> Option<Self> {
+                $bound::<$($arg),*>(state)
+            }
             fn code(&self) -> Option<String> {
                 Some($code.to_string())
             }
@@ -603,10 +619,26 @@ macro_rules! handler_controls {
         }
     )*};
 }
+
+/// A callback with no argument writes nothing.
+fn bound_none(_: &State) -> Option<Rc<dyn Fn()>> {
+    None
+}
+
+/// A one-argument callback writing what it is called with into `state`.
+fn bound_writer<A: 'static>(state: &State) -> Option<Rc<dyn Fn(A)>> {
+    state.writer::<A>()
+}
+
+/// A two-argument callback writes nothing.
+fn bound_none2<A: 'static, B: 'static>(_: &State) -> Option<Rc<dyn Fn(A, B)>> {
+    None
+}
+
 handler_controls!(
-    [] => "Rc::new(|| {})",
-    [A] => "Rc::new(|_| {})",
-    [A, B] => "Rc::new(|_, _| {})",
+    [] => "Rc::new(|| {})", bound: bound_none,
+    [A] => "Rc::new(|_| {})", bound: bound_writer,
+    [A, B] => "Rc::new(|_, _| {})", bound: bound_none2,
 );
 
 /// The text an element slot's preview starts with.

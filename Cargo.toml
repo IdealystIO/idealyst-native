@@ -201,6 +201,7 @@ members = [
     # previewed and turned into `ui!` code.
     "crates/design/model",
     "crates/design/host",
+    "crates/design/live",
     "crates/design/codegen",
     "crates/design/rules",
     "crates/design/fixture",
@@ -581,6 +582,7 @@ mcp-server = { path = "crates/mcp/server", version = "9.0.0", registry = "idealy
 mcp-design-server = { path = "crates/mcp/design-server", version = "5.0.0", registry = "idealyst" }
 design-model = { path = "crates/design/model", version = "1.0.0", registry = "idealyst" }
 design-host = { path = "crates/design/host", version = "1.0.0", registry = "idealyst" }
+design-live = { path = "crates/design/live", version = "0.1.0", registry = "idealyst" }
 design-codegen = { path = "crates/design/codegen", version = "1.0.0", registry = "idealyst" }
 design-rules = { path = "crates/design/rules", version = "1.0.0", registry = "idealyst" }
 docs-macro = { path = "websites/docs-macro" }
