@@ -50,12 +50,26 @@ runner (`scripts/wasm-glue-test-runner.sh`, `.cargo/config.toml`) supplies
 tests cannot load.
 
 The suite runs in Chrome. Without `CHROMEDRIVER`, `wasm-bindgen-test-runner`
-takes the first driver it finds, which on macOS is `/usr/bin/safaridriver`,
-and in Safari some tests fail by design: the leak tests collect garbage
-through `window.gc` (Chrome's `--js-flags=--expose-gc`, from `webdriver.json`),
-the scrollport tests force 15px bars with `::-webkit-scrollbar`, and the
-breakpoint test overrides `window.innerWidth`, which WebKit ignores. A
-chromedriver must match Chrome's major version; one that doesn't refuses to
+takes the first driver it finds, which on macOS is `/usr/bin/safaridriver`.
+The suite runs in Safari too, with two differences:
+
+- The leak tests collect garbage through `window.gc` (Chrome's
+  `--js-flags=--expose-gc`, from `webdriver.json`). Safari has no way to
+  expose one, so in WebKit they return early (`tests::skip_in_webkit`),
+  report `ok`, and log `skipped in WebKit: …` to the console. A Chrome
+  started without the flag still fails them.
+- Which traversal wins when the user's Forward races an app's `pop()` is
+  the browser's call: Chrome drops the pop's back, WebKit drops the
+  Forward. The race test asserts what must hold in both (the screen is
+  the one the URL names) and Chrome's landing only in Chrome.
+
+The scrollbar tests force a bar with `::-webkit-scrollbar` and measure the
+thickness the browser draws (15px in Chrome; Safari's can measure 14), so
+they mean the same in both. Safari runs only what it renders: tests that
+wait on `ResizeObserver` or animation frames stall, and the runner kills
+the driver, while the Safari window is hidden or the screen is locked.
+
+A chromedriver must match Chrome's major version; one that doesn't refuses to
 start unless it is run with `--disable-build-check` (a two-line wrapper
 script named by `CHROMEDRIVER` does it).
 

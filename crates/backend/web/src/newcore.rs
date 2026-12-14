@@ -4227,6 +4227,9 @@ mod tests {
     /// they were, with no collection needed.
     #[wasm_bindgen_test]
     async fn regression_released_subtree_frees_its_element_handles_and_listeners() {
+        if crate::tests::skip_in_webkit(crate::tests::NEEDS_WINDOW_GC) {
+            return;
+        }
         let (backend, registry, world) = focus_harness();
         let cycle = || {
             let realized = world.enter(|| realize(&backend, &registry, interactive_screen()));

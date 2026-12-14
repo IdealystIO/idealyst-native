@@ -358,6 +358,9 @@ async fn regression_virtualized_table_exposes_rows_and_cells() {
 async fn regression_leaving_a_virtualized_table_screen_frees_its_cells() {
     use idea_ui::components::table::{ColumnId, ColumnPin, RowId, Table, TableColumn, TableProps, VirtualRows};
     use runtime_world::signal;
+    if crate::tests::skip_in_webkit(crate::tests::NEEDS_WINDOW_GC) {
+        return;
+    }
 
     let (backend, registry, world) = harness();
     crate::newcore::set_mounted_world_for_tests(Some(world.clone()));
@@ -448,8 +451,9 @@ async fn regression_leaving_a_virtualized_table_screen_frees_its_cells() {
 /// every element of them.
 ///
 /// Needs `window.gc`: `webdriver.json` beside the manifest starts Chrome
-/// with `--js-flags=--expose-gc`. A browser without it fails the test
-/// rather than passing it unchecked.
+/// with `--js-flags=--expose-gc`. A Chrome without it fails the test
+/// rather than passing it unchecked; WebKit, which has no way to expose
+/// one, skips it ([`crate::tests::skip_in_webkit`]).
 #[cfg(feature = "robot")]
 #[wasm_bindgen_test]
 async fn regression_a_left_screen_is_garbage_collected_in_a_robot_build() {
@@ -457,6 +461,9 @@ async fn regression_a_left_screen_is_garbage_collected_in_a_robot_build() {
     use runtime_shared::primitives::navigator::Route;
     use runtime_vocabulary::builders::{navigator_outlet, swap_navigator, text};
     use runtime_vocabulary::prims::{MountPolicy, NavHandle};
+    if crate::tests::skip_in_webkit(crate::tests::NEEDS_WINDOW_GC) {
+        return;
+    }
 
     const HOME: Route<()> = Route::new("home", "/");
     const PLAIN: Route<()> = Route::new("plain", "/plain");

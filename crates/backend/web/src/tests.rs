@@ -72,7 +72,8 @@ pub(crate) fn install_mount() {
 ///
 /// Needs `window.gc` (`webdriver.json` starts Chrome with
 /// `--js-flags=--expose-gc`); without it this panics rather than leaving
-/// the count to chance.
+/// the count to chance. A test that calls it skips in WebKit first
+/// ([`skip_in_webkit`] with [`NEEDS_WINDOW_GC`]): Safari has no `gc`.
 pub(crate) async fn collect_earlier_garbage() {
     let collect = web_glue::js::Function::new_no_args(
         "if (typeof gc !== 'function') throw new Error('window.gc is missing: run Chrome with --js-flags=--expose-gc (webdriver.json)');\
@@ -83,6 +84,40 @@ pub(crate) async fn collect_earlier_garbage() {
         collect.call0(&web_glue::JsValue::NULL).expect("window.gc").unchecked_into();
     web_glue::JsFuture::new(&promise).await.expect("garbage collected");
 }
+
+/// Whether the test page runs in WebKit (Safari, through safaridriver).
+/// Chrome's user agent also names AppleWebKit and Safari, so it is told
+/// apart by naming Chrome.
+pub(crate) fn in_webkit() -> bool {
+    let ua = web_glue::js::Function::new_no_args("return navigator.userAgent;")
+        .call0(&web_glue::JsValue::UNDEFINED)
+        .ok()
+        .and_then(|v| v.as_string())
+        .unwrap_or_default();
+    ua.contains("AppleWebKit") && !ua.contains("Chrome") && !ua.contains("Chromium")
+}
+
+/// Skip a test whose MECHANISM only Chrome has, when it runs in WebKit:
+/// `true` means return now. The suite runs in Chrome (see the crate
+/// README); this keeps a Safari run (the runner's fallback driver on
+/// macOS) to the tests that can mean something there. Only WebKit skips:
+/// a Chrome started without what the test needs (no `--expose-gc`) still
+/// fails, naming the cause. wasm-bindgen-test has no runtime skip, so the
+/// test reports `ok`; the warning names what was skipped and why.
+pub(crate) fn skip_in_webkit(why: &str) -> bool {
+    if !in_webkit() {
+        return false;
+    }
+    let _ = web_glue::js::Function::new_with_args("m", "console.warn(m);")
+        .call1(&web_glue::JsValue::UNDEFINED, &web_glue::JsValue::from_str(&format!("skipped in WebKit: {why}")));
+    true
+}
+
+/// Why the garbage-collection tests skip in WebKit: Safari has no
+/// `window.gc` and safaridriver no flag to expose one, and without a
+/// collection the count these tests read moves under them.
+pub(crate) const NEEDS_WINDOW_GC: &str =
+    "collects garbage through window.gc, which only Chrome exposes (--js-flags=--expose-gc)";
 
 /// REGRESSION TEST (#3265): the backend-web leak tests
 /// (`regression_released_subtree_frees_its_element_handles_and_listeners`,
@@ -95,6 +130,9 @@ pub(crate) async fn collect_earlier_garbage() {
 #[wasm_bindgen_test]
 async fn regression_collect_earlier_garbage_frees_dropped_elements_listeners() {
     use web_glue::Closure;
+    if skip_in_webkit(NEEDS_WINDOW_GC) {
+        return;
+    }
     collect_earlier_garbage().await;
     let before = Closure::live_count();
     {
@@ -6492,8 +6530,11 @@ async fn regression_graphics_window_handle_names_the_canvas_by_its_raw_handle_id
 
 /// The thickness of a scrollbar on an element carrying `attr`, after the
 /// test's `[attr]::-webkit-scrollbar{width:15px;height:15px}` sheet is in.
-/// 15 where the browser draws scrollbars and honours the forced size; 0
-/// where it draws none at all, which `::-webkit-scrollbar` cannot change.
+/// Chrome honours the forced size exactly (15); Safari draws the styled
+/// bar but not always at that size (14 in one test of a run that measured
+/// 15 in another). 0 where the browser draws no scrollbars at all,
+/// which `::-webkit-scrollbar` cannot change. The bar tests use what this
+/// measures, never a fixed 15, so they mean the same in both engines.
 fn forced_scrollbar_thickness(attr: &str) -> f64 {
     let doc = web_glue::dom::window().unwrap().document().unwrap();
     let probe = doc.create_element("div").unwrap();
@@ -6506,19 +6547,21 @@ fn forced_scrollbar_thickness(attr: &str) -> f64 {
     thick
 }
 
-/// Fail up front, naming the cause, when the browser draws no scrollbars.
+/// The forced bar's thickness ([`forced_scrollbar_thickness`]), failing
+/// up front, naming the cause, when the browser draws no scrollbars.
 /// Headless Chrome under Playwright runs with `--hide-scrollbars`: every
 /// bar is 0 thick, styled or not, and a bar-measuring test would fail on
 /// a number that says nothing about the grid (LumiTask #365). Run these
 /// with real scrollbars: the repo runner's chromedriver, or Playwright
 /// launched with `ignoreDefaultArgs: ["--hide-scrollbars"]`.
-fn require_forced_scrollbars(attr: &str) {
+fn require_forced_scrollbars(attr: &str) -> f32 {
     let thick = forced_scrollbar_thickness(attr);
-    assert_eq!(
-        thick, 15.0,
-        "this browser draws no 15px scrollbar ({thick}px): it hides scrollbars \
+    assert!(
+        thick > 0.0,
+        "this browser draws no scrollbar ({thick}px): it hides scrollbars \
          (headless Chrome's --hide-scrollbars), so this test cannot measure one"
     );
+    thick as f32
 }
 
 /// Fail up front, naming the cause, when the page is not being rendered.
@@ -6557,9 +6600,9 @@ fn require_rendering() {
 /// really does reserve the bar (a change to the shim's container — a
 /// fixed height, `overflow: scroll` on one axis — would break it).
 ///
-/// The bar is forced to a real 15px with `::-webkit-scrollbar` so the
-/// test means the same thing on overlay-scrollbar hosts (macOS), where
-/// a default bar would be 0 thick and the test would prove nothing.
+/// The bar is forced to a real thickness with `::-webkit-scrollbar` so
+/// the test means the same thing on overlay-scrollbar hosts (macOS),
+/// where a default bar would be 0 thick and the test would prove nothing.
 #[wasm_bindgen_test]
 async fn virtual_grid_fit_content_height_reserves_the_horizontal_scrollbar() {
     use std::rc::Rc;
@@ -6574,7 +6617,7 @@ async fn virtual_grid_fit_content_height_reserves_the_horizontal_scrollbar() {
         "[data-fit-grid]::-webkit-scrollbar{width:15px;height:15px;background:#ccc}",
     ));
     doc.body().unwrap().append_child(&sheet).unwrap();
-    require_forced_scrollbars("data-fit-grid");
+    let bar = f64::from(require_forced_scrollbars("data-fit-grid"));
 
     let num = |el: &web_glue::dom::Element, prop: &str| -> f64 {
         web_glue::js::Reflect::get(el, &web_glue::JsValue::from_str(prop))
@@ -6621,7 +6664,7 @@ async fn virtual_grid_fit_content_height_reserves_the_horizontal_scrollbar() {
         let (offset_h, client_h) = (num(&grid, "offsetHeight"), num(&grid, "clientHeight"));
         assert_eq!(num(&grid, "scrollWidth"), 3600.0, "content extent applied ({parent_height:?})");
         assert_eq!(client_h, 120.0, "every row visible ({parent_height:?})");
-        assert_eq!(offset_h, 135.0, "rows + the 15px horizontal bar ({parent_height:?})");
+        assert_eq!(offset_h, 120.0 + bar, "rows + the horizontal bar ({parent_height:?})");
         assert_eq!(num(&grid, "scrollHeight"), client_h, "nothing to scroll vertically ({parent_height:?})");
 
         crate::primitives::virtual_grid::release(&mut backend, &node);
@@ -6641,8 +6684,8 @@ async fn virtual_grid_fit_content_height_reserves_the_horizontal_scrollbar() {
 ///
 /// The grid holds the axis at `hidden` while its content fits, so the
 /// layout that runs ahead of the columns has no bar; content that really
-/// is wider gets `auto` back. The bar is forced to a real 15px so its
-/// presence shows in `clientHeight` on overlay-scrollbar hosts too.
+/// is wider gets `auto` back. The bar is forced to a real thickness so
+/// its presence shows in `clientHeight` on overlay-scrollbar hosts too.
 #[wasm_bindgen_test]
 async fn regression_virtual_grid_shows_no_sideways_bar_while_its_columns_trail_a_resize() {
     use runtime_shared::primitives::virtual_grid::GridCallbacks;
@@ -6718,9 +6761,10 @@ async fn regression_virtual_grid_shows_no_sideways_bar_while_its_columns_trail_a
         cs.get_property_value("overflow-x").unwrap()
     };
     // The bar's presence is read off `clientHeight`, which only a host
-    // that honours the forced 15px bar can show; `overflow-x` is asserted
+    // that draws the forced bar can show; `overflow-x` is asserted
     // everywhere.
-    let classic_bars = forced_scrollbar_thickness("data-trail-grid") == 15.0;
+    let bar = forced_scrollbar_thickness("data-trail-grid") as f32;
+    let classic_bars = bar > 0.0;
     let height = |want: f32, why: &str| {
         if classic_bars {
             assert_eq!(num(&grid, "clientHeight"), want, "{why}");
@@ -6749,7 +6793,7 @@ async fn regression_virtual_grid_shows_no_sideways_bar_while_its_columns_trail_a
     sleep_ms(50).await;
     assert_eq!(num(&grid, "scrollWidth"), 340.0);
     assert_eq!(sideways(), "auto", "content wider than the box scrolls sideways");
-    height(285.0, "and shows its bar");
+    height(300.0 - bar, "and shows its bar");
 
     // And goes again once they fit.
     size(340);
@@ -6773,10 +6817,11 @@ async fn regression_virtual_grid_shows_no_sideways_bar_while_its_columns_trail_a
 /// The handle now reports the box the cells show through (`clientWidth` /
 /// `clientHeight`) and each bar's thickness, and `on_scrollport` follows
 /// a bar APPEARING — the case a frame measurement can't see, because the
-/// grid's frame doesn't change. The bars are forced to a real 15px with
-/// `::-webkit-scrollbar` so the test means the same on overlay-scrollbar
-/// hosts (macOS), and the grid has a 2px border so a reading that forgot
-/// to take borders out would show up as a 4px "scrollbar".
+/// grid's frame doesn't change. The bars are forced to a real thickness
+/// with `::-webkit-scrollbar` (15px in Chrome; Safari's can measure 14)
+/// so the test means the same on overlay-scrollbar hosts (macOS), and
+/// the grid has a 2px border so a reading that forgot to take borders out
+/// would show up as a 4px "scrollbar".
 #[wasm_bindgen_test]
 async fn regression_virtual_grid_handle_reports_scrollport_and_scrollbar_thickness() {
     use runtime_shared::primitives::virtual_grid::{GridCallbacks, Scrollport};
@@ -6793,7 +6838,7 @@ async fn regression_virtual_grid_handle_reports_scrollport_and_scrollbar_thickne
     ));
     doc.body().unwrap().append_child(&sheet).unwrap();
     require_rendering();
-    require_forced_scrollbars("data-port-grid");
+    let bar = require_forced_scrollbars("data-port-grid");
     let num = |el: &web_glue::dom::Element, prop: &str| -> f32 {
         web_glue::js::Reflect::get(el, &web_glue::JsValue::from_str(prop))
             .unwrap()
@@ -6843,7 +6888,7 @@ async fn regression_virtual_grid_handle_reports_scrollport_and_scrollbar_thickne
     let first = handle.scrollport().expect("laid out");
     assert_eq!(first.width, num(&grid, "clientWidth"));
     assert_eq!(first.height, num(&grid, "clientHeight"));
-    assert_eq!((first.scrollbar_width, first.scrollbar_height), (0.0, 15.0), "{first:?}");
+    assert_eq!((first.scrollbar_width, first.scrollbar_height), (0.0, bar), "{first:?}");
     assert_eq!(first.height + first.scrollbar_height + 4.0, num(&grid, "offsetHeight"));
     assert_eq!(*seen.borrow(), vec![first], "the current value arrives at subscribe");
 
@@ -6855,8 +6900,8 @@ async fn regression_virtual_grid_handle_reports_scrollport_and_scrollbar_thickne
     sleep_ms(50).await;
     assert_eq!(num(&grid, "offsetWidth"), offset_w, "the grid's frame did not move");
     let barred = handle.scrollport().expect("laid out");
-    assert_eq!((barred.scrollbar_width, barred.scrollbar_height), (15.0, 15.0), "{barred:?}");
-    assert_eq!(barred.width, first.width - 15.0);
+    assert_eq!((barred.scrollbar_width, barred.scrollbar_height), (bar, bar), "{barred:?}");
+    assert_eq!(barred.width, first.width - bar);
     assert_eq!(
         seen.borrow().last().copied(),
         Some(barred),

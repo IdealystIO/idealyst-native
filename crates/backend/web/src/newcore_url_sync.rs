@@ -1338,6 +1338,14 @@ mod tests {
     /// pending traversal in the browser process, and calling both in one
     /// task is what makes the ordering deterministic (the renderer cannot
     /// commit the Forward until the task ends). Pre-fix: "S-root".
+    ///
+    /// Which traversal wins is the browser's call, and WebKit decides the
+    /// other way: the pop's later back supersedes the user's Forward, and
+    /// its one popstate lands on `/` (Safari 26.3). What must hold in both
+    /// is that the screen is the one the URL names, nothing is left
+    /// waiting for an echo, and the next traversal moves both together.
+    /// In Chrome the landing itself is asserted too, so the test keeps
+    /// exercising the swallow it was written for.
     #[wasm_bindgen_test]
     async fn regression_user_forward_racing_a_programmatic_pop_is_applied_not_swallowed() {
         let mount = setup_mount();
@@ -1357,16 +1365,30 @@ mod tests {
             crate::newcore::flush_sync();
         })
         .await;
-        assert_eq!(pathname(), "/deep", "the user's Forward landed");
+        let landed = pathname();
+        if !crate::tests::in_webkit() {
+            assert_eq!(landed, "/deep", "Chrome drops the pop's back: the user's Forward landed");
+        }
+        let screen = match landed.as_str() {
+            "/deep" => "S-deep",
+            "/" => "S-root",
+            other => panic!("the race landed on {other}, which neither traversal names"),
+        };
         assert!(
-            text_of(&mount).contains("S-deep"),
-            "the screen follows the user's Forward: {}",
+            text_of(&mount).contains(screen),
+            "the screen follows the URL {landed}: {}",
             text_of(&mount)
         );
         assert!(!self_back_pending(), "no wait left armed for a dropped back");
 
-        // History and screens agree: Back from here is an ordinary pop.
-        await_popstate(|| history.back().unwrap()).await;
+        // History and screens agree: the next traversal is an ordinary
+        // one. From `/deep`, Back pops to `/detail`; from `/`, the
+        // superseded Forward is still ahead, and taking it pushes `/detail`.
+        if landed == "/deep" {
+            await_popstate(|| history.back().unwrap()).await;
+        } else {
+            await_popstate(|| history.forward().unwrap()).await;
+        }
         assert_eq!(pathname(), "/detail");
         assert!(text_of(&mount).contains("S-detail"), "{}", text_of(&mount));
         stop();
