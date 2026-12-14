@@ -246,6 +246,9 @@ pub struct ImageRequest {
     /// Radians clockwise around `rect`'s centre: the turn of the rotated
     /// ancestors it sits in (`rotate_staged`).
     pub rotation: f32,
+    /// What its layer had staged before it: it draws over that and under
+    /// what was staged after it (`crate::draw_plan`).
+    pub(crate) slot: crate::draw_plan::PaintSlot,
 }
 
 /// One Graphics node recorded during the tree walk. Resolved
@@ -274,6 +277,8 @@ pub struct GraphicsRequest {
     /// Radians clockwise around `rect`'s centre, as
     /// [`ImageRequest::rotation`].
     pub rotation: f32,
+    /// Its place in its layer's paint order, as [`ImageRequest::slot`].
+    pub(crate) slot: crate::draw_plan::PaintSlot,
 }
 
 /// Where a text field's line goes, relative to the field: `(x, y, w, h)`.
@@ -852,28 +857,34 @@ impl Renderer {
                              keys: &[Option<ImageTexKey>],
                              rects: &mut Vec<RectInstance>,
                              cache: &std::collections::HashMap<ImageTexKey, ImageEntry>|
-         -> Vec<(ImageInstance, ImageTexKey)> {
+         -> Vec<(crate::draw_plan::PaintSlot, Result<(ImageInstance, ImageTexKey), std::ops::Range<u32>>)> {
             let mut out = Vec::new();
             for (req, key) in reqs.iter().zip(keys) {
                 match (&req.state, key.and_then(|k| cache.get(&k).map(|e| (k, e)))) {
                     (ImageDrawState::Loaded(_), Some((key, entry))) => {
                         let (rect, uv_rect) = fit_image(req.fit, req.rect, entry.size);
                         out.push((
-                            ImageInstance {
-                                rect,
-                                uv_rect,
-                                tint: [1.0, 1.0, 1.0, 1.0],
-                                rotation: req.rotation,
-                                opacity: req.opacity,
-                                _pad: [0.0; 2],
-                                clip_rect: req.clip.0,
-                                clip_radii: req.clip.1,
-                            },
-                            key,
+                            req.slot,
+                            Ok((
+                                ImageInstance {
+                                    rect,
+                                    uv_rect,
+                                    tint: [1.0, 1.0, 1.0, 1.0],
+                                    rotation: req.rotation,
+                                    opacity: req.opacity,
+                                    _pad: [0.0; 2],
+                                    clip_rect: req.clip.0,
+                                    clip_radii: req.clip.1,
+                                },
+                                key,
+                            )),
                         ));
                     }
                     (ImageDrawState::Pending, _) => {}
                     _ => {
+                        // The placeholder's rects go past the layer's
+                        // staged ones and draw at the image's slot.
+                        let from = rects.len() as u32;
                         paint_image_placeholder(
                             req.rect.0,
                             req.rect.1,
@@ -884,11 +895,16 @@ impl Renderer {
                             req.opacity,
                             rects,
                         );
+                        out.push((req.slot, Err(from..rects.len() as u32)));
                     }
                 }
             }
             out
         };
+        // How many rects each layer's walk staged, before placeholders.
+        let main_staged_rects = rects.len() as u32;
+        let nav_top_staged_rects = nav_top_rects.len() as u32;
+        let overlay_staged_rects = overlay_rects.len() as u32;
         let main_image_specs =
             resolve_draws(&image_requests, &main_keys, &mut rects, &self.image_cache);
         let nav_top_image_specs = resolve_draws(
@@ -1006,14 +1022,13 @@ impl Renderer {
         // Build textured-quad specs for each Graphics node so the
         // main / nav-top / overlay batches composite them via
         // the image pipeline alongside regular images.
-        let mut main_graphics_specs: Vec<(ImageInstance, runtime_layout::LayoutNode)> = Vec::new();
-        let mut nav_top_graphics_specs: Vec<(ImageInstance, runtime_layout::LayoutNode)> =
-            Vec::new();
-        let mut overlay_graphics_specs: Vec<(ImageInstance, runtime_layout::LayoutNode)> =
-            Vec::new();
+        type GraphicsSpec = (crate::draw_plan::PaintSlot, (ImageInstance, runtime_layout::LayoutNode));
+        let mut main_graphics_specs: Vec<GraphicsSpec> = Vec::new();
+        let mut nav_top_graphics_specs: Vec<GraphicsSpec> = Vec::new();
+        let mut overlay_graphics_specs: Vec<GraphicsSpec> = Vec::new();
         let resolve_graphics_draws =
             |reqs: &[GraphicsRequest],
-             out: &mut Vec<(ImageInstance, runtime_layout::LayoutNode)>,
+             out: &mut Vec<GraphicsSpec>,
              cache: &std::collections::HashMap<
                 runtime_layout::LayoutNode,
                 GraphicsTextureEntry,
@@ -1024,17 +1039,20 @@ impl Renderer {
                         continue;
                     }
                     out.push((
-                        ImageInstance {
-                            rect: [req.rect.0, req.rect.1, req.rect.2, req.rect.3],
-                            uv_rect: [0.0, 0.0, 1.0, 1.0],
-                            tint: [1.0, 1.0, 1.0, 1.0],
-                            rotation: req.rotation,
-                            opacity: req.opacity,
-                            _pad: [0.0; 2],
-                            clip_rect: req.clip.0,
-                            clip_radii: req.clip.1,
-                        },
-                        layout_id,
+                        req.slot,
+                        (
+                            ImageInstance {
+                                rect: [req.rect.0, req.rect.1, req.rect.2, req.rect.3],
+                                uv_rect: [0.0, 0.0, 1.0, 1.0],
+                                tint: [1.0, 1.0, 1.0, 1.0],
+                                rotation: req.rotation,
+                                opacity: req.opacity,
+                                _pad: [0.0; 2],
+                                clip_rect: req.clip.0,
+                                clip_radii: req.clip.1,
+                            },
+                            layout_id,
+                        ),
                     ));
                 }
             };
@@ -1075,21 +1093,49 @@ impl Renderer {
             instance: *inst,
             bind_group: &self.graphics_cache[layout_id].bind_group,
         };
-        let mut image_draws: Vec<ImageDraw<'_>> = Vec::new();
-        let mut layer_images = |specs: &[(ImageInstance, _)], graphics: &[(ImageInstance, runtime_layout::LayoutNode)]| {
-            let lo = image_draws.len() as u32;
-            image_draws.extend(specs.iter().map(image_draw));
-            image_draws.extend(graphics.iter().map(graphics_draw));
-            lo..image_draws.len() as u32
-        };
-        let main_images = layer_images(&main_image_specs, &main_graphics_specs);
-        let nav_top_images = layer_images(&nav_top_image_specs, &nav_top_graphics_specs);
-        let overlay_images = layer_images(&overlay_image_specs, &overlay_graphics_specs);
-
         // Rects: main, then nav-top, then overlay, in one buffer.
         let nav_top_rect_base = rects.len() as u32;
         let overlay_rect_base = nav_top_rect_base + nav_top_rects.len() as u32;
-        let rect_count = overlay_rect_base + overlay_rects.len() as u32;
+        // Each layer's pictures (images, failed images' placeholders,
+        // graphics) in staging order, as draws of the frame's buffers.
+        let mut image_draws: Vec<ImageDraw<'_>> = Vec::new();
+        let mut layer_pictures = |images: &[(crate::draw_plan::PaintSlot, Result<(ImageInstance, ImageTexKey), std::ops::Range<u32>>)],
+                                  graphics: &[GraphicsSpec],
+                                  rect_base: u32| {
+            use crate::draw_plan::PictureDraw;
+            let mut pictures: Vec<(crate::draw_plan::PaintSlot, PictureDraw)> = Vec::with_capacity(images.len() + graphics.len());
+            let (mut i, mut g) = (0, 0);
+            while i < images.len() || g < graphics.len() {
+                let image_next = match (images.get(i), graphics.get(g)) {
+                    (Some(a), Some(b)) => a.0 <= b.0,
+                    (a, _) => a.is_some(),
+                };
+                if image_next {
+                    let (slot, draw) = &images[i];
+                    i += 1;
+                    pictures.push((
+                        *slot,
+                        match draw {
+                            Ok(spec) => {
+                                image_draws.push(image_draw(spec));
+                                PictureDraw::Quad(image_draws.len() as u32 - 1)
+                            }
+                            Err(r) => PictureDraw::Rects(rect_base + r.start..rect_base + r.end),
+                        },
+                    ));
+                } else {
+                    let (slot, spec) = &graphics[g];
+                    g += 1;
+                    image_draws.push(graphics_draw(spec));
+                    pictures.push((*slot, PictureDraw::Quad(image_draws.len() as u32 - 1)));
+                }
+            }
+            pictures
+        };
+        let main_pictures = layer_pictures(&main_image_specs, &main_graphics_specs, 0);
+        let nav_top_pictures = layer_pictures(&nav_top_image_specs, &nav_top_graphics_specs, nav_top_rect_base);
+        let overlay_pictures = layer_pictures(&overlay_image_specs, &overlay_graphics_specs, overlay_rect_base);
+
         let mut all_rects = rects;
         all_rects.extend_from_slice(&nav_top_rects);
         all_rects.extend_from_slice(&overlay_rects);
@@ -1122,34 +1168,25 @@ impl Renderer {
             self.device_frame.upload(queue, viewport, device_corner_radius);
         }
 
-        // The main layer interleaves rects and texts in DOM order.
-        // `text_barriers[i]` is `rects.len()` at the moment `texts[i]`
-        // was staged, so the plan is:
-        //
-        //   rects[0..B0]  → texts[group_0]
-        //   rects[B0..B1] → texts[group_1]
-        //   ...
-        //   rects[B_last..rects.len()]   (final tail, no text)
-        let mut phases: Vec<(usize, usize, usize, usize)> = Vec::new();
-        {
-            let mut last_rect = 0usize;
-            let mut i = 0usize;
-            while i < text_barriers.len() {
-                let barrier = text_barriers[i];
-                let mut group_end = i + 1;
-                while group_end < text_barriers.len() && text_barriers[group_end] == barrier {
-                    group_end += 1;
-                }
-                phases.push((last_rect, barrier, i, group_end));
-                last_rect = barrier;
-                i = group_end;
-            }
-            // Tail rects with no following text.
-            let main_rects = nav_top_rect_base as usize;
-            if last_rect < main_rects {
-                phases.push((last_rect, main_rects, nav_top_text_base, nav_top_text_base));
-            }
-        }
+        // Each layer draws its rects, pictures and texts interleaved in
+        // the order the walk staged them (`crate::draw_plan`). The main
+        // layer's texts carry barriers (`text_barriers[i]` is how many
+        // rects were staged before `texts[i]`); the nav-top and overlay
+        // walks keep none, so their texts draw over the rest of the layer.
+        use crate::draw_plan::{plan, Step};
+        let main_plan = plan(0..main_staged_rects, 0..nav_top_text_base, Some(&text_barriers), &main_pictures);
+        let nav_top_plan = plan(
+            nav_top_rect_base..nav_top_rect_base + nav_top_staged_rects,
+            nav_top_text_base..overlay_text_base,
+            None,
+            &nav_top_pictures,
+        );
+        let overlay_plan = plan(
+            overlay_rect_base..overlay_rect_base + overlay_staged_rects,
+            overlay_text_base..text_count,
+            None,
+            &overlay_pictures,
+        );
 
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("idealyst-frame"),
@@ -1188,36 +1225,18 @@ impl Renderer {
             });
             pass.set_viewport(vx, vy, vw.max(1.0), vh.max(1.0), 0.0, 1.0);
 
-            // Main content + keyboard.
-            let last = phases.len().saturating_sub(1);
-            for (i, &(rect_lo, rect_hi, text_lo, text_hi)) in phases.iter().enumerate() {
-                self.rect.draw(&mut pass, rect_lo as u32..rect_hi as u32);
-                // Images draw in the LAST phase so they composite above
-                // the rect base AND below any text that wants to sit on
-                // top.
-                if i == last {
-                    self.image.draw(&mut pass, &image_draws, main_images.clone());
+            // Main content and the keyboard, then the nav-slide top
+            // screen over it, then the overlays; the device frame (opaque
+            // black outside the rounded display path) goes last so it
+            // sits on top of every other layer and the skin's chrome
+            // needs no corner masks.
+            for step in main_plan.iter().chain(&nav_top_plan).chain(&overlay_plan) {
+                match step {
+                    Step::Rects(r) => self.rect.draw(&mut pass, r.clone()),
+                    Step::Quads(r) => self.image.draw(&mut pass, &image_draws, r.clone()),
+                    Step::Texts(r) => draw_text(&self.text, &mut pass, text_range(r.start, r.end)),
                 }
-                draw_text(&self.text, &mut pass, text_range(text_lo, text_hi));
             }
-            if phases.is_empty() {
-                self.image.draw(&mut pass, &image_draws, main_images.clone());
-            }
-
-            // Nav-slide top screen, over the under-screen's content
-            // (including the on-screen keyboard, which paints into the
-            // main layer).
-            self.rect.draw(&mut pass, nav_top_rect_base..overlay_rect_base);
-            self.image.draw(&mut pass, &image_draws, nav_top_images);
-            draw_text(&self.text, &mut pass, text_range(nav_top_text_base, overlay_text_base));
-
-            // Overlays, then the device frame: opaque black outside the
-            // rounded display path, last so it sits on top of every
-            // other layer (app, drawer, modals, status bar, home
-            // indicator), so the skin's chrome needs no corner masks.
-            self.rect.draw(&mut pass, overlay_rect_base..rect_count);
-            self.image.draw(&mut pass, &image_draws, overlay_images);
-            draw_text(&self.text, &mut pass, text_range(overlay_text_base, text_count));
             if device_corner_radius > 0.0 {
                 self.device_frame.draw(&mut pass);
             }
@@ -2092,6 +2111,11 @@ fn walk<'a>(
                     fit: r.object_fit,
                     clip: ([clip.0, clip.1, clip.2, clip.3], clip_radii),
                     rotation: 0.0,
+                    slot: crate::draw_plan::PaintSlot {
+                        rects: rects.len(),
+                        texts: texts.len(),
+                        pictures: image_requests.len() + graphics_requests.len(),
+                    },
                 });
             }
             NodeKind::NativeView { .. } => {
@@ -2116,12 +2140,18 @@ fn walk<'a>(
                 // their commands into it, and the main pass
                 // composites the resulting texture via the
                 // image pipeline.
+                let slot = crate::draw_plan::PaintSlot {
+                    rects: rects.len(),
+                    texts: texts.len(),
+                    pictures: image_requests.len() + graphics_requests.len(),
+                };
                 graphics_requests.push(GraphicsRequest {
                     node: node.clone(),
                     rect: (x, y, w, h),
                     opacity: node_opacity,
                     clip: ([clip.0, clip.1, clip.2, clip.3], clip_radii),
                     rotation: 0.0,
+                    slot,
                 });
             }
             NodeKind::Icon {

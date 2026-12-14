@@ -38,6 +38,7 @@ mod device_frame_pipeline;
 /// sites live in `host-winit`; the slot is a no-op `Cell` read until
 /// `newcore::start` installs the flush driver.
 pub mod dispatch_hook;
+mod draw_plan;
 mod handles;
 mod host;
 pub mod image_load;

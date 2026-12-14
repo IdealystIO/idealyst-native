@@ -5907,17 +5907,6 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
-- **An open `Modal` (and so `Dialog`, `Sheet`) is a named modal dialog to assistive tech**
-  (`idea-ui` minor, `idea-ui-layout` patch, `runtime-shared` minor, `backend-ios-mobile` and
-  `backend-android-mobile` patch; #3114). The surface is a pressable (it swallows taps on the
-  card), so it read as a button, and the backdrop's tap target was a second, unnamed button. The
-  surface now has `Role::Dialog`, named by the new `ModalProps::accessibility_label` (`Dialog`
-  passes its title), and the backdrop's tap target is hidden from assistive tech. The web writes
-  `aria-modal="true"` for `Dialog` and `AlertDialog`. New `Role::labels_a_container()`: a
-  labelled dialog, drawer or popover stays a container on iOS (the label no longer forces
-  `isAccessibilityElement`) and Android (the label is the pane title, not the
-  `contentDescription`), so its content stays readable.
-
 - **Enter in a table cell editor's field saves once and leaves the editor closed** (`idea-ui`
   patch; #3120). On the web and desktop a text field's `on_key_down` runs first and the
   app-level key listener hears the same press after it. With `CellEdit::field_keys()` wired,
@@ -5925,6 +5914,14 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   with `EnterMove::Down`); Tab saved, moved, and moved again. The table now lets the listener's
   copy of a key the field acted on pass. Apps that passed `field_keys()` only on iOS and Android
   to dodge this can pass it everywhere.
+
+- **Images and graphics on the GPU host draw in paint order** (`render-wgpu` patch; #3093).
+  Every image and `graphics` node drew after all of its layer's rects, so a picture in a list
+  showed through an absolutely positioned dock or panel that came after the list. A layer now
+  draws its rects, pictures and texts interleaved in walk order, so a later or higher-`z_index`
+  sibling covers an image, as on every other backend. A failed image's placeholder draws in the
+  image's place too. Texts a layer stages after its last barrier (the phone skins' keyboard key
+  labels) draw over the layer; they were dropped.
 
 - **A native view on the GPU host no longer covers what is drawn above it** (`render-wgpu`
   patch, `render-api` minor, `webview` minor; #3098). The engine counted only a later pass

@@ -1697,3 +1697,70 @@ fn regression_gpu_icon_and_image_ignore_parent_opacity() {
     assert!(half.contains(&icon), "icon fades with a translucent parent, got {icon}");
     assert!(half.contains(&image), "image fades with a translucent parent, got {image}");
 }
+
+// ---------------------------------------------------------------------------
+// Paint order of pictures
+// ---------------------------------------------------------------------------
+
+/// idealyst #3093: a chat list's image, then a later absolutely
+/// positioned dock with a background over the list's bottom. Every image
+/// drew after every rect, so the picture covered the dock. It must draw
+/// in walk order: under the dock, over the bubble it sits in.
+#[test]
+fn regression_3093_image_drew_over_a_later_absolute_sibling() {
+    let (w, h) = (40u32, 40u32);
+    let Some(mut shot) = try_screenshotter(w, h) else {
+        return;
+    };
+    let px = |v: f32| Some(Tokenized::Literal(Length::Px(v)));
+    let fill = |c: &str| Some(Tokenized::Literal(Color(c.to_string())));
+    let src = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4'%3E%3Crect width='4' height='4' fill='%23737373'/%3E%3C/svg%3E";
+    let _app = render_wgpu::newcore::start(shot.backend(), |_| {}, move || {
+        runtime_vocabulary::view()
+            .style(StyleRules {
+                position: Some(runtime_shared::Position::Relative),
+                width: px(40.0),
+                height: px(40.0),
+                background: fill("#000000"),
+                ..Default::default()
+            })
+            .child(
+                // The bubble: the image fills it.
+                runtime_vocabulary::view()
+                    .style(StyleRules { width: px(40.0), height: px(40.0), background: fill("#0000ff"), ..Default::default() })
+                    .child(
+                        runtime_vocabulary::image()
+                            .src(src)
+                            .style(StyleRules {
+                                width: px(40.0),
+                                height: px(40.0),
+                                object_fit: Some(runtime_shared::ObjectFit::Fill),
+                                ..Default::default()
+                            })
+                            .build(),
+                    )
+                    .build(),
+            )
+            .child(
+                // The dock over the bottom half.
+                runtime_vocabulary::view()
+                    .style(StyleRules {
+                        position: Some(runtime_shared::Position::Absolute),
+                        left: px(0.0),
+                        right: px(0.0),
+                        bottom: px(0.0),
+                        height: px(20.0),
+                        background: fill("#ffffff"),
+                        ..Default::default()
+                    })
+                    .build(),
+            )
+            .build()
+    });
+    let rgba = shot.capture_rgba();
+    maybe_dump(&mut shot, "image_under_dock.png");
+    let top = pixel(&rgba, w, 20, 5);
+    assert!(top[0].abs_diff(GRAY) <= 2 && top[2].abs_diff(GRAY) <= 2, "the image shows above the dock, got {top:?}");
+    let bottom = pixel(&rgba, w, 20, 35);
+    assert_eq!(&bottom[..3], &[255, 255, 255], "the dock covers the image");
+}
