@@ -224,6 +224,10 @@ pub fn mouse_down(
     let on_down = if primary { scene::pressable_down_at(&b, point.0, point.1) } else { None };
     drop(b);
     if primary {
+        // A press on or inside a focusable view focuses it.
+        crate::focus_view::press(cell, &chain);
+    }
+    if primary {
         set_down_press(cell, false);
     }
     let pressed = primary && press_states(cell, &chain);

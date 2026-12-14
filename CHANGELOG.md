@@ -2017,6 +2017,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   that takes focus, so typing, an input method's commit and a paste reach `on_text` (`Typed`,
   `Ime`, `Paste`); Enter stays a key. `on_focus_change` reports the view's own focus.
 
+- **A focusable view on Windows** (`backend-windows` minor, `host-win32` minor; #3034). Views have
+  no HWNDs, so the backend holds the view's focus: a primary press on or inside it focuses it
+  (taking focus back from a field), a field taking focus blurs it, and `ViewHandle::focus` /
+  `blur` move it. The host's message pump offers keys to the focused view first
+  (`focus_view::pre_dispatch`): its `on_key_down` / `on_key_up`, then the app's `on_key`
+  listeners, and a prevented key is never translated or dispatched. With `on_text`, an
+  unprevented key's `WM_CHAR` is `Typed`, a dead key's character `Ime`, an input method's result
+  string one `Ime` event, and Ctrl+V or Shift+Insert `Paste`. No Tab stop: the backend has no Tab
+  traversal for any control. Cross-compiled only; not run on Windows.
 - **A focusable view on Linux** (`backend-linux` minor; #3034). `view(focusable = true)` is a
   focusable GTK widget (a Tab stop), a primary press on or inside it grabs focus, and
   `ViewHandle::focus` before the window maps waits for it. While it is the focus widget its

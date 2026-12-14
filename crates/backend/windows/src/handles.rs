@@ -53,6 +53,22 @@ struct Win32ViewOps;
 static WIN32_VIEW_OPS: Win32ViewOps = Win32ViewOps;
 
 impl ViewOps for Win32ViewOps {
+    fn focus(&self, node: &dyn Any) {
+        if let Some(state) = node.downcast_ref::<HandleState>() {
+            if let Some(b) = state.backend.upgrade() {
+                crate::focus_view::focus(&b, state.node.id);
+            }
+        }
+    }
+
+    fn blur(&self, node: &dyn Any) {
+        if let Some(state) = node.downcast_ref::<HandleState>() {
+            if let Some(b) = state.backend.upgrade() {
+                crate::focus_view::blur(&b, state.node.id);
+            }
+        }
+    }
+
     fn set_animated_f32(&self, node: &dyn Any, prop: AnimProp, value: f32) {
         if let Some(state) = node.downcast_ref::<HandleState>() {
             state.with_backend_mut(|b, n| b.set_animated_f32(n, prop, value));

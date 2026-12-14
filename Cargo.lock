@@ -1677,6 +1677,7 @@ name = "backend-windows"
 version = "14.1.1"
 dependencies = [
  "backend-image-source",
+ "clipboard",
  "image-webp",
  "origin-headers",
  "raw-window-handle",

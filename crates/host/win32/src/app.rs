@@ -266,13 +266,22 @@ where
             // key (`PreventDefault`) skips translation too, so no
             // `WM_CHAR` types it. No backend borrow is held here — the
             // slot is shared.
-            // The focused field's own `on_key_down` first (the DOM's
-            // order: the input's keydown before window listeners).
-            if backend_windows::field_keys::pre_dispatch(&backend, msg) {
-                return;
-            }
-            if keyboard.pre_dispatch(msg) {
-                return;
+            // A focused `view(focusable)` first: it runs its own handler,
+            // then delivers to the app sink itself, so the field and
+            // app-level paths below skip a key it took.
+            match backend_windows::focus_view::pre_dispatch(&backend, &keyboard, msg) {
+                backend_windows::focus_view::Routed::Swallow => return,
+                backend_windows::focus_view::Routed::Delivered => {}
+                backend_windows::focus_view::Routed::NotMine => {
+                    // The focused field's own `on_key_down` first (the DOM's
+                    // order: the input's keydown before window listeners).
+                    if backend_windows::field_keys::pre_dispatch(&backend, msg) {
+                        return;
+                    }
+                    if keyboard.pre_dispatch(msg) {
+                        return;
+                    }
+                }
             }
             // Escape closes the topmost overlay that has an `on_dismiss`,
             // the platform dismissal web and macOS give it. After the app
@@ -844,6 +853,17 @@ unsafe extern "system" fn wnd_proc(
                 action();
             }
             LRESULT(0)
+        }
+        // An input method's result string, for a focusable view's
+        // `on_text` (`backend_windows::focus_view`). Handled there, the
+        // default (which types it again as WM_IME_CHAR) is skipped.
+        backend_windows::focus_view::WM_IME_COMPOSITION => {
+            if let Some(state) = host_state(hwnd) {
+                if backend_windows::focus_view::ime_composition(&state.backend, hwnd, lparam.0) {
+                    return LRESULT(0);
+                }
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
         }
         WM_ACTIVATE => {
             // LOWORD(wParam) == WA_INACTIVE: the window stopped being the

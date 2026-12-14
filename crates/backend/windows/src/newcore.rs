@@ -698,6 +698,38 @@ impl caps::InputOps for WindowsBackend {
         self.view_input.focus.insert(node.id, flushing1(handler));
     }
 
+    fn set_focusable(&mut self, node: &Self::Node, focusable: bool) {
+        crate::focus_view::set_focusable(self, node.id, focusable);
+    }
+
+    fn install_key_handlers(
+        &mut self,
+        node: &Self::Node,
+        down: Option<primitives::key::KeyDownHandler>,
+        up: Option<runtime_shared::KeyUpHandler>,
+    ) {
+        let flushing = |f: primitives::key::KeyDownHandler| -> primitives::key::KeyDownHandler {
+            Rc::new(move |ev| {
+                let outcome = f(ev);
+                schedule_flush();
+                outcome
+            })
+        };
+        crate::focus_view::set_key_handlers(self, node.id, down.map(flushing), up.map(flushing));
+    }
+
+    fn install_text_handler(&mut self, node: &Self::Node, handler: runtime_shared::TextHandler) {
+        let handler: runtime_shared::TextHandler = Rc::new(move |ev: &runtime_shared::TextEvent| {
+            handler(ev);
+            schedule_flush();
+        });
+        crate::focus_view::set_text_handler(self, node.id, handler);
+    }
+
+    fn install_own_focus_handler(&mut self, node: &Self::Node, handler: runtime_shared::FocusWithinHandler) {
+        crate::focus_view::set_own_focus_handler(self, node.id, flushing1(handler));
+    }
+
     fn install_file_drop_handler(&mut self, node: &Self::Node, handler: FileDropHandler) {
         let f = handler;
         let handler: FileDropHandler = Rc::new(move |ev| {

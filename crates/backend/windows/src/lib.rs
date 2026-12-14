@@ -130,6 +130,8 @@ mod edit_caret;
 mod file_drop;
 /// `on_key_down` for text fields, from the host's message pump.
 pub mod field_keys;
+/// A focusable `view`'s focus, keys and text, from the host's pump.
+pub mod focus_view;
 mod font;
 mod fullscreen;
 mod gradient_raster;
@@ -950,6 +952,8 @@ pub struct WindowsBackend {
     /// Per-view `on_touch` / `on_wheel` / `on_hover` handlers and the live
     /// gesture, fed by the host's mouse messages (see `view_input`).
     pub(crate) view_input: view_input::ViewInput,
+    /// Focusable views and the one that holds focus (`focus_view.rs`).
+    pub(crate) focus_views: focus_view::FocusViews,
     /// The host window's OLE drop target, registered with the first
     /// `on_file_drop` handler (`file_drop.rs`).
     drop_target: Option<windows::Win32::System::Ole::IDropTarget>,
@@ -1152,6 +1156,7 @@ impl WindowsBackend {
             assets: HashMap::new(),
             image_events: HashMap::new(),
             view_input: view_input::ViewInput::default(),
+            focus_views: focus_view::FocusViews::default(),
             drop_target: None,
             overlays: RefCell::new(overlay::Overlays::default()),
             image_pump: None,
@@ -1612,11 +1617,17 @@ impl WindowsBackend {
                 // one wrapper reports KILLFOCUS `false` then SETFOCUS
                 // `true`; the vocabulary dedups to transitions.
                 let within = self.focus_within_chain(e.node);
-                if on_focus.is_none() && state.is_none() && on_blur.is_none() && within.is_empty() {
+                // A field taking focus takes it from a focusable view.
+                // (After the borrow is released, inside the returned action.)
+                let view_blur = (on && self.focus_views.has_focus()).then(|| self.self_ref.clone());
+                if on_focus.is_none() && state.is_none() && on_blur.is_none() && within.is_empty() && view_blur.is_none() {
                     return None;
                 }
                 let hwnd = e.hwnd;
                 Some(Rc::new(move || {
+                    if let Some(me) = view_blur.as_ref().and_then(|w| w.upgrade()) {
+                        focus_view::edit_took_focus(&me);
+                    }
                     if let Some(s) = &state {
                         s(runtime_shared::StateBits::FOCUSED, on);
                     }
@@ -1985,6 +1996,7 @@ impl WindowsBackend {
         // entry and is dropped.
         self.image_events.remove(&id);
         self.view_input.forget(id);
+        self.focus_views.forget(id);
         // A list torn down with its subtree: its rows are in `children`
         // and went with the recursion above.
         self.virtualizers.remove(&id);

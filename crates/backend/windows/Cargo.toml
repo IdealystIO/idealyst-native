@@ -69,6 +69,10 @@ windows = { version = "0.62", features = [
     # EnableWindow / GetFocus / SetFocus — the native disabled state
     # behind `StyleOps::set_disabled`.
     "Win32_UI_Input_KeyboardAndMouse",
+    # ImmGetContext / ImmGetCompositionStringW: an input method's result
+    # string for a focusable view's `on_text` (`focus_view.rs`).
+    "Win32_UI_Input_Ime",
+    "Win32_Globalization",
     # Raw input (RegisterRawInputDevices / GetRawInputData) — unaccelerated
     # mouse movement while the pointer is locked (`app_pointer.rs`).
     "Win32_UI_Input",
@@ -123,6 +127,9 @@ raw-window-handle = "0.6"
 # Headers the app set per origin (`origin_headers::set`): a remote image
 # fetch sends them (`image_fetch::header_block`).
 origin-headers = { workspace = true }
+# A focusable view's paste (`focus_view.rs`) reads the clipboard through the
+# clipboard SDK, the read every backend on Windows shares.
+clipboard = { workspace = true }
 
 [target.'cfg(target_os = "windows")'.dev-dependencies]
 # `file_drop` tests build a real shell data object from file paths

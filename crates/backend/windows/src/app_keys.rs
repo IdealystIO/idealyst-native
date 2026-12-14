@@ -112,6 +112,12 @@ impl KeyboardSlot {
         matches!(sink.key(&ev), KeyOutcome::PreventDefault)
     }
 
+    /// Deliver one key to the sink, for a focusable view that ran its own
+    /// handler first (`focus_view.rs`). `Default` while none is installed.
+    pub(crate) fn deliver(&self, ev: &AppKeyEvent) -> KeyOutcome {
+        self.sink().map_or(KeyOutcome::Default, |sink| sink.key(ev))
+    }
+
     /// The window was deactivated: release every held key.
     pub fn focus_lost(&self) {
         if let Some(sink) = self.sink() {
