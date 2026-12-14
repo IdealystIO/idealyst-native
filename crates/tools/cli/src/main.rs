@@ -147,6 +147,13 @@ enum Command {
 }
 
 fn main() -> anyhow::Result<()> {
+    // A web app with `plugin_components` links its wasm through this binary
+    // under the name `rust-lld` (`build_web::link_shim`). First, before the
+    // rustc-wrapper checks below: a linker started by a wrapped rustc
+    // inherits their variables too.
+    if let Some(code) = build_web::link_shim::run_if_invoked() {
+        std::process::exit(code);
+    }
     // When cargo invokes us via `RUSTC_WORKSPACE_WRAPPER`, our
     // argv is `<idealyst-binary> <real-rustc> <rustc-args>` — clap
     // would mis-parse the rustc path as a subcommand. Sniff the

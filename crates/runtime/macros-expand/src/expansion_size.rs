@@ -84,7 +84,7 @@ fn generated_code_per_use_stays_within_its_budget() {
 }
 
 // Includes the wasm32 registration export's name (`@table
-// __idealyst_table_component__…`), about 70 characters per component.
+// "__idealyst_table_component__<hash>__" "Name"`), about 60 characters per component.
 const BUDGET_ZERO_ARG: usize = 1150;
 const BUDGET_INLINE: usize = 2360;
 const BUDGET_PROPS: usize = 465;

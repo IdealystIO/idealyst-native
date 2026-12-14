@@ -727,8 +727,9 @@ Nicho answered one more on 2026-12-14, as recommended:
 Differences from §2 and §5 worth knowing:
 
 - **Each registration is an exported function** returning its entry,
-  `__idealyst_table_<kind>__<crate>__<name>__<hash>`; the proc macros mint
-  the name (`@table` on `__remote_app_component!`, `__remote_key!`,
+  `__idealyst_table_<kind>__<hash>__<path>` (`<path>` is
+  `module_path!()::<Name>`, so the build reads which component an export is
+  from its name); the proc macros mint the name (`@table` on `__remote_app_component!`, `__remote_key!`,
   `__remote_context_entry!`, and `runtime_core::__remote_key_table!` for a
   `macro_rules!` like `tone!`). The hash covers the file, not the line, so an
   edit that moves a component doesn't rename it.
@@ -761,3 +762,16 @@ Differences from §2 and §5 worth knowing:
   next was one pass, and a table naming a deleted registration was retried
   without it and rewritten. The size the web loader adds is in
   `remote-components-internals.md`.
+
+### #3300 as built: trimming the web table
+
+Nicho chose, on 2026-12-14, a list in the app's Cargo.toml over an in-code
+macro: `[package.metadata.idealyst.app.web] plugin_components`, the same
+entries a `ComponentSet` takes. The table names only the listed components
+(every keyed value and context stays). Dropping the registration exports
+after the link saved 1% (each entry's function pointers were already in the
+function table), so a listed app links through a linker shim
+(`build_web::link_shim`) that keeps the registrations from being exported at
+all, and the table's references are what keep the listed ones. Measured on
+the test app: 5.84 MB → 3.26 MB main wasm (brotli 1.21 → 0.83 MB). The
+export names now carry the item's path so the build can match the list.

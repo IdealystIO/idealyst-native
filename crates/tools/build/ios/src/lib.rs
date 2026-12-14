@@ -392,6 +392,20 @@ pub struct WebMetadata {
     /// `"import"` (the app ships its own worker, which calls
     /// `importScripts("idealyst-sw.js")`). Validated by the web build.
     pub service_worker_registration: Option<String>,
+
+    /// The app components plugins may build, for an app that loads remote
+    /// bundles on web. Declared as:
+    /// ```toml
+    /// [package.metadata.idealyst.app.web]
+    /// plugin_components = ["idea_ui::components::card", "idea_ui::components::button::Button"]
+    /// ```
+    /// Entries are what `ComponentSet::crates` / `ComponentSet::paths` take:
+    /// a crate, a module or a component, matched at `::` boundaries. The
+    /// web build's component table (`build-web`'s `remote_table`) names only
+    /// these, so the rest of a component library drops out of the wasm as
+    /// dead code. `None` (the default) names every component the app links;
+    /// an empty list names none. Native builds keep every registration.
+    pub plugin_components: Option<Vec<String>>,
 }
 
 impl AppMetadata {
@@ -631,6 +645,8 @@ struct RawWebMetadata {
     font_dirs: Option<Vec<String>>,
     #[serde(default)]
     service_worker_registration: Option<String>,
+    #[serde(default)]
+    plugin_components: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -712,6 +728,7 @@ pub fn parse_manifest(project_dir: &Path) -> Result<Manifest> {
         assets: raw_web.assets.unwrap_or_default(),
         font_dirs: raw_web.font_dirs.unwrap_or_default(),
         service_worker_registration: raw_web.service_worker_registration,
+        plugin_components: raw_web.plugin_components,
     };
 
     let raw_macos = app_raw.macos.unwrap_or_default();

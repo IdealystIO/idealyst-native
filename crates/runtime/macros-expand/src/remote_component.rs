@@ -294,39 +294,44 @@ pub(crate) fn import_key(
 }
 
 /// The name of an app item's wasm32 registration export
-/// (`runtime_vocabulary::remote::table`):
-/// `__idealyst_table_<kind>__<crate>__<name>__<hash>`. The table a web build
-/// installs names these, read back from the linked module's exports, so the
+/// (`runtime_vocabulary::remote::table`), as the two literals
+/// `__remote_table_entry!` joins around the module path:
+/// `"__idealyst_table_<kind>__<hash>__" "<name>"` names the export
+/// `__idealyst_table_<kind>__<hash>__<module_path>::<name>`. The path is the
+/// one the item is registered under (`module_path::Name`), so the web build
+/// reads which component an export is, and applies an app's
+/// `plugin_components` list, from the name alone. The table a web build
+/// installs names these exports, read back from the linked module, so a
 /// name only has to be unique within one link and stable from one build to
 /// the next. The hash covers the file `at` is in, not its line: a table
 /// names the previous build's exports, and moving an item down a line must
-/// not rename it (the table would name a symbol that no longer exists). Two
-/// items of one name in one file (in two inline modules) would export one
-/// symbol twice, a duplicate-symbol link error that names it.
-pub(crate) fn table_symbol(kind: &str, name: &str, at: proc_macro2::Span) -> syn::Ident {
+/// not rename it (the table would name a symbol that no longer exists). It
+/// keeps two copies of one crate (two versions in one graph) from exporting
+/// one name twice.
+pub(crate) fn table_symbol(kind: &str, name: &str, at: proc_macro2::Span) -> TokenStream2 {
     table_symbol_salted(kind, name, at, "")
 }
 
 /// [`table_symbol`] with `salt` in the hash too: for a registration made
 /// inside a `macro_rules!` expansion, where the name says little and the
 /// arguments' text tells two registrations apart.
-pub(crate) fn table_symbol_salted(kind: &str, name: &str, at: proc_macro2::Span, salt: &str) -> syn::Ident {
-    let krate = std::env::var("CARGO_CRATE_NAME").unwrap_or_default();
+pub(crate) fn table_symbol_salted(kind: &str, name: &str, at: proc_macro2::Span, salt: &str) -> TokenStream2 {
     // FNV-1a: stable across toolchains and runs, unlike `DefaultHasher`.
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for b in format!("{}:{salt}", at.file()).bytes() {
         hash ^= u64::from(b);
         hash = hash.wrapping_mul(0x0100_0000_01b3);
     }
-    format_ident!("__idealyst_table_{}__{}__{}__{:016x}", kind, krate, name, hash)
+    let prefix = format!("__idealyst_table_{kind}__{hash:016x}__");
+    quote! { #prefix #name }
 }
 
 /// `__remote_key_table!(path::to::__remote_key; $ty, |v| $key, $value)`:
-/// the call `path::to::__remote_key!(@table <symbol>, $ty, |v| $key, $value)`,
+/// the call `path::to::__remote_key!(@table <name>, $ty, |v| $key, $value)`,
 /// with a registration export name minted here. For a keyed value declared
-/// by a `macro_rules!` (idea-theme's `tone!`), which can't make an
-/// identifier of its own; the symbol is salted with the arguments' text,
-/// so two values registered from one macro call get two names.
+/// by a `macro_rules!` (idea-theme's `tone!`), which has no span of its own
+/// to hash; the name is salted with the arguments' text, so two values
+/// registered from one macro call get two names.
 pub(crate) fn remote_key_table(input: TokenStream2) -> syn::Result<TokenStream2> {
     let mut tokens = input.into_iter();
     let mut path = TokenStream2::new();
@@ -393,16 +398,20 @@ pub(crate) fn export_name(name: &str) -> String {
 mod tests {
     use super::*;
 
-    /// A registration export's name is an identifier, carries its kind and
-    /// item name, and depends on the file and salt alone: the same item
-    /// gets the same name on every build, so the previous build's table
+    /// A registration export's name is two literals: a prefix carrying the
+    /// kind and a hash of the file and salt alone, and the item's name
+    /// (`__remote_table_entry!` puts the module path between them). The same
+    /// item gets the same name on every build, so the previous build's table
     /// still links after an edit that moves it.
     #[test]
-    fn table_symbols_are_stable_identifiers_named_by_kind_and_item() {
+    fn table_symbols_are_a_stable_prefix_and_the_item_name() {
         let at = proc_macro2::Span::call_site();
         let a = table_symbol("component", "Card", at).to_string();
-        assert!(a.starts_with("__idealyst_table_component__") && a.contains("__Card__"), "{a}");
-        assert!(a.chars().all(|c| c == '_' || c.is_ascii_alphanumeric()), "{a}");
+        let (prefix, item) = a.split_once(' ').expect("two literals");
+        assert!(prefix.starts_with("\"__idealyst_table_component__") && prefix.ends_with("__\""), "{a}");
+        let hash = &prefix["\"__idealyst_table_component__".len()..prefix.len() - "__\"".len()];
+        assert!(hash.len() == 16 && hash.chars().all(|c| c.is_ascii_hexdigit()), "{a}");
+        assert_eq!(item, "\"Card\"");
         assert_eq!(a, table_symbol("component", "Card", at).to_string());
         assert_ne!(a, table_symbol("component", "Tag", at).to_string());
         assert_ne!(
@@ -419,7 +428,7 @@ mod tests {
         let out = remote_key_table(quote! { crate::__vocab::__remote_key; Ref, |v| v.0.key(), Ref::from(Primary) })
             .unwrap()
             .to_string();
-        assert!(out.starts_with("crate :: __vocab :: __remote_key ! (@ table __idealyst_table_keyed__"), "{out}");
+        assert!(out.starts_with("crate :: __vocab :: __remote_key ! (@ table \"__idealyst_table_keyed__"), "{out}");
         assert!(out.ends_with(", Ref , | v | v . 0 . key () , Ref :: from (Primary)) ;"), "{out}");
         assert!(remote_key_table(quote! { path; }).is_err(), "no arguments");
     }

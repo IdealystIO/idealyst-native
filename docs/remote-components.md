@@ -569,6 +569,25 @@ let tab = plugins.mount::<PreviewTab>(&plugin.id, "pr", props);
   plugin asks for shows why in its place.
 - **Booting without `entry!`** (a test, an embedder), install the table
   yourself with `runtime_vocabulary::remote::table::install`.
+- **Name the components your plugins may build**, and the rest of a
+  component library drops out of the app's wasm:
+
+  ```toml
+  [package.metadata.idealyst.app.web]
+  plugin_components = ["idea_ui::components::card", "idea_ui::components::button::Button"]
+  ```
+
+  Entries are what `ComponentSet::crates` and `ComponentSet::paths` take (a
+  crate, a module or a component), so copy the list your `Sandbox` uses.
+  Without the list the table names every component the app links, and all
+  of them ship. A plugin asking for a component outside the list gets what
+  it gets for one the app doesn't have: its tree shows why in its place,
+  and it keeps running. Native builds keep every component either way. The
+  build links the app through its own linker shim to do this, so it refuses
+  a `CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_LINKER` of your own, and an app with
+  the list builds in a target directory of its own (the first build after
+  adding it is a cold one). In the test app below, listing the three
+  components its plugin uses took the main wasm from 5.84 MB to 3.26 MB.
 - **It costs** wasmi's code in the app's wasm and interpretation in the
   browser: see "What it costs" in
   [remote-components-internals.md](remote-components-internals.md).

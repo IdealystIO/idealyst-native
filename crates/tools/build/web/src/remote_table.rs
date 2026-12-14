@@ -21,6 +21,17 @@
 //! without remote components on exports none, gets no file and no
 //! variable, and pays nothing.
 //!
+//! An export's name ends in the path its item is registered under
+//! (`__idealyst_table_<kind>__<hash>__<module_path>::<Name>`), so an app's
+//! `[package.metadata.idealyst.app.web] plugin_components` list (the same
+//! entries a `ComponentSet` takes) limits which components the table names
+//! ([`Registrations::limited_to`]). Such an app links through the shim in
+//! [`super::link_shim`]: it keeps every registration from being exported
+//! and writes their names for step 2 instead, so the table's references
+//! are all that keep a registration in the module, and the components it
+//! leaves out are dropped at the link like any dead code. Without a list
+//! the registrations stay exports and the table names all of them.
+//!
 //! The previous build's table can name a registration that no longer
 //! exists (a component deleted or renamed since): that link fails on the
 //! undefined `__idealyst_table_` symbol, and the build retries once with
@@ -50,47 +61,124 @@ impl Registrations {
     }
 }
 
-/// The registration exports of the wasm module `wasm`. An export whose kind
-/// isn't one of the three, or whose name isn't an identifier (it is spliced
-/// into Rust), is an error: it means the framework and this tool disagree
-/// about the format.
+/// The registration exports of the wasm module `wasm`. An export whose
+/// kind isn't one of the three, or whose name isn't
+/// `<prefix><kind>__<16 hex digits>__<path>` with a Rust path after it, is
+/// an error: it means the framework and this tool disagree about the
+/// format.
 pub fn registrations(wasm: &[u8]) -> anyhow::Result<Registrations> {
-    let mut out = Registrations::default();
+    let mut names = Vec::new();
     for payload in wasmparser::Parser::new(0).parse_all(wasm) {
         let wasmparser::Payload::ExportSection(exports) = payload? else { continue };
         for export in exports {
             let export = export?;
-            let Some(rest) = export.name.strip_prefix(TABLE_PREFIX) else { continue };
-            if !is_ident(export.name) {
-                anyhow::bail!("registration export `{}` is not an identifier", export.name);
+            if export.name.starts_with(TABLE_PREFIX) {
+                names.push(export.name.to_string());
             }
-            let list = match rest.split("__").next() {
-                Some("component") => &mut out.components,
-                Some("keyed") => &mut out.keyed,
-                Some("context") => &mut out.contexts,
-                _ => anyhow::bail!("registration export `{}` has an unknown kind", export.name),
-            };
-            list.push(export.name.to_string());
         }
+    }
+    registrations_named(names.iter().map(String::as_str))
+}
+
+/// The registrations `names` are (each a registration export's name), as
+/// [`registrations`] reads them from a module's exports: what the link
+/// shim took out of the app's link ([`super::link_shim`]).
+pub fn registrations_named<'a>(names: impl IntoIterator<Item = &'a str>) -> anyhow::Result<Registrations> {
+    let mut out = Registrations::default();
+    for name in names {
+        let Some(rest) = name.strip_prefix(TABLE_PREFIX) else {
+            anyhow::bail!("`{name}` is not a registration export");
+        };
+        let Some((kind, _path)) = parse(rest) else {
+            anyhow::bail!(
+                "registration export `{name}` is not `{TABLE_PREFIX}<kind>__<hash>__<path>`: \
+                 the framework and this CLI disagree about the format (update the one that is older)"
+            );
+        };
+        let list = match kind {
+            "component" => &mut out.components,
+            "keyed" => &mut out.keyed,
+            "context" => &mut out.contexts,
+            _ => anyhow::bail!("registration export `{name}` has an unknown kind"),
+        };
+        list.push(name.to_string());
     }
     out.components.sort();
     out.keyed.sort();
     out.contexts.sort();
+    out.components.dedup();
+    out.keyed.dedup();
+    out.contexts.dedup();
     Ok(out)
 }
 
-fn is_ident(s: &str) -> bool {
-    let mut chars = s.chars();
-    chars.next().is_some_and(|c| c == '_' || c.is_ascii_alphabetic()) && chars.all(|c| c == '_' || c.is_ascii_alphanumeric())
+/// `<kind>__<hash>__<path>` (an export's name after [`TABLE_PREFIX`]) as
+/// its kind and path; `None` when it isn't that shape.
+fn parse(rest: &str) -> Option<(&str, &str)> {
+    let (kind, rest) = rest.split_once("__")?;
+    let (hash, path) = rest.split_once("__")?;
+    let path_ok = !path.is_empty()
+        && path.split("::").all(|seg| {
+            let mut chars = seg.chars();
+            chars.next().is_some_and(|c| c == '_' || c.is_ascii_alphabetic())
+                && chars.all(|c| c == '_' || c.is_ascii_alphanumeric())
+        });
+    (hash.len() == 16 && hash.chars().all(|c| c.is_ascii_hexdigit()) && path_ok).then_some((kind, path))
 }
 
-/// The table's source: one `__remote_table!` call, which declares each name
-/// as an import of its export and defines the function `entry!`'s `main`
-/// calls.
+/// The path a registration export is registered under
+/// (`idea_ui::components::card::Card`).
+fn path_of(export: &str) -> &str {
+    export.strip_prefix(TABLE_PREFIX).and_then(parse).map_or(export, |(_, path)| path)
+}
+
+/// Whether `path` is under one of `entries`: equal to one, or below one at
+/// a `::` boundary. The rule `ComponentSet::contains` applies at run time
+/// (`runtime_vocabulary::remote::sandbox`), so a list copied from the
+/// sandbox's set keeps exactly what the sandbox lets plugins build.
+fn listed(entries: &[String], path: &str) -> bool {
+    entries.iter().any(|p| path == p || path.strip_prefix(p.as_str()).is_some_and(|rest| rest.starts_with("::")))
+}
+
+impl Registrations {
+    /// These registrations with only the components `plugin_components`
+    /// lists (`[package.metadata.idealyst.app.web]`); every one without a
+    /// list. Keyed values and contexts all stay: they are small, and a
+    /// listed component's props may name any of them.
+    pub fn limited_to(mut self, plugin_components: Option<&[String]>) -> Registrations {
+        if let Some(entries) = plugin_components {
+            self.components.retain(|c| listed(entries, path_of(c)));
+        }
+        self
+    }
+}
+
+/// The first line of every table this version writes. A table file from a
+/// build whose format differs (one that named exports as identifiers) would
+/// not compile against this framework, so the build ignores a file without
+/// it ([`is_current`]) and writes a new one.
+pub const HEADER: &str =
+    "// @generated by `idealyst build --web` from the app's registrations (table format 2). Do not edit.";
+
+/// Whether `table` (a table file's contents) was written in this version's
+/// format.
+pub fn is_current(table: &str) -> bool {
+    table.lines().next() == Some(HEADER)
+}
+
+/// Where the link shim writes the app's registration names: beside the
+/// module.
+pub fn seen_path(module: &Path) -> PathBuf {
+    module.with_extension("registrations")
+}
+
+/// The table's source: one `__remote_table!` call naming each export as a
+/// string (an export name holds `::`), which declares each as an import of
+/// its export and defines the function `entry!`'s `main` calls.
 pub fn table_source(r: &Registrations) -> String {
-    let list = |names: &[String]| names.iter().map(|n| format!("\n        {n},")).collect::<String>();
+    let list = |names: &[String]| names.iter().map(|n| format!("\n        {n:?},")).collect::<String>();
     format!(
-        "// @generated by `idealyst build --web` from the linked module's exports. Do not edit.\n\
+        "{HEADER}\n\
          ::idealyst::runtime_vocabulary::__remote_table! {{\n    \
          components: [{}\n    ],\n    \
          keyed: [{}\n    ],\n    \
@@ -173,26 +261,50 @@ mod tests {
         module.emit_wasm()
     }
 
-    #[test]
-    fn registrations_are_read_by_kind_and_sorted() {
-        let wasm = module(&[
-            "main",
-            "__idealyst_table_component__app__Zed__00",
-            "__idealyst_table_component__app__Card__00",
-            "__idealyst_table_keyed__idea_ui__Variant__Elevated__00",
-            "__idealyst_table_context__app__Accent__00",
-            "__idealyst_preview__app__Card__3_4",
-        ]);
-        let r = registrations(&wasm).unwrap();
-        assert_eq!(r.components, ["__idealyst_table_component__app__Card__00", "__idealyst_table_component__app__Zed__00"]);
-        assert_eq!(r.keyed, ["__idealyst_table_keyed__idea_ui__Variant__Elevated__00"]);
-        assert_eq!(r.contexts, ["__idealyst_table_context__app__Accent__00"]);
+    const H: &str = "00112233aabbccdd";
+
+    /// An export name as `__remote_table_entry!` makes it.
+    fn ex(kind: &str, path: &str) -> String {
+        format!("{TABLE_PREFIX}{kind}__{H}__{path}")
     }
 
     #[test]
-    fn an_unknown_kind_or_a_name_that_is_not_an_identifier_is_refused() {
-        assert!(registrations(&module(&["__idealyst_table_widget__x"])).is_err());
-        assert!(registrations(&module(&["__idealyst_table_component__a::b"])).is_err());
+    fn registrations_are_read_by_kind_and_sorted() {
+        let (zed, card) = (ex("component", "app::Zed"), ex("component", "app::screens::Card"));
+        let (variant, accent) = (ex("keyed", "idea_ui::components::card::key"), ex("context", "app::Accent"));
+        let wasm = module(&["main", &zed, &card, &variant, &accent, "__idealyst_preview__app__Card__3_4"]);
+        let r = registrations(&wasm).unwrap();
+        assert_eq!(r.components, [zed.clone(), card.clone()], "sorted by name: `app::Zed` < `app::screens::Card`");
+        assert_eq!(r.keyed, [variant]);
+        assert_eq!(r.contexts, [accent]);
+        assert_eq!(path_of(&card), "app::screens::Card");
+    }
+
+    #[test]
+    fn an_unknown_kind_or_a_name_not_in_the_format_is_refused() {
+        assert!(registrations(&module(&[&ex("widget", "x::Y")])).is_err());
+        assert!(registrations(&module(&[&ex("component", "a::b\"c")])).is_err(), "not a path");
+        assert!(registrations(&module(&[&ex("component", "")])).is_err(), "no path");
+        // The format before paths: crate, name, hash, all identifiers.
+        assert!(registrations(&module(&["__idealyst_table_component__app__Card__00112233aabbccdd"])).is_err());
+    }
+
+    /// The shim's names read the same as a module's exports, and the table
+    /// written from them carries this version's header, so a table file in
+    /// an older format (identifiers, no header) is ignored, not compiled.
+    #[test]
+    fn names_from_the_shim_read_as_exports_do_and_the_table_is_versioned() {
+        let card = ex("component", "app::Card");
+        let accent = ex("context", "app::Accent");
+        let named = registrations_named([accent.as_str(), card.as_str(), card.as_str()]).unwrap();
+        assert_eq!(named, registrations(&module(&[&card, &accent])).unwrap(), "a name seen twice counts once");
+        assert!(registrations_named(["main"]).is_err());
+        let source = table_source(&named);
+        assert!(is_current(&source), "{source}");
+        let old = "// @generated by `idealyst build --web` from the linked module's exports. Do not edit.\n\
+                   ::idealyst::runtime_vocabulary::__remote_table! {\n    components: [\n        __idealyst_table_component__app__Card__00,\n    ],";
+        assert!(!is_current(old), "the identifier format is not this one");
+        assert_eq!(seen_path(Path::new("/t/app.wasm")), Path::new("/t/app.registrations"));
     }
 
     #[test]
@@ -203,24 +315,51 @@ mod tests {
 
     #[test]
     fn a_first_build_with_registrations_writes_the_table_and_rebuilds() {
-        let r = registrations(&module(&["__idealyst_table_component__app__Card__00"])).unwrap();
+        let card = ex("component", "app::Card");
+        let r = registrations(&module(&[&card])).unwrap();
         let Next::Rebuild(source) = next_step(None, &r) else { panic!("expected a rebuild") };
         assert!(source.contains("::idealyst::runtime_vocabulary::__remote_table!"), "{source}");
-        assert!(source.contains("__idealyst_table_component__app__Card__00,"), "{source}");
+        assert!(source.contains(&format!("\"{card}\",")), "names are string literals: {source}");
         assert_eq!(next_step(Some(&source), &r), Next::Done, "the next build matches: one pass");
     }
 
     #[test]
     fn a_changed_set_rewrites_the_table_and_a_removed_one_empties_it() {
-        let one = registrations(&module(&["__idealyst_table_component__app__Card__00"])).unwrap();
-        let two = registrations(&module(&["__idealyst_table_component__app__Card__00", "__idealyst_table_context__app__Accent__00"]))
-            .unwrap();
+        let (card, accent) = (ex("component", "app::Card"), ex("context", "app::Accent"));
+        let one = registrations(&module(&[&card])).unwrap();
+        let two = registrations(&module(&[&card, &accent])).unwrap();
         let compiled = table_source(&one);
         assert!(matches!(next_step(Some(&compiled), &two), Next::Rebuild(s) if s.contains("Accent")));
         // Remote turned off: the file stays, now empty, so the next build's
         // `entry!` still finds it and installs nothing.
         let none = Registrations::default();
         assert!(matches!(next_step(Some(&compiled), &none), Next::Rebuild(s) if !s.contains("__idealyst_table_component")));
+    }
+
+    /// `plugin_components` keeps the components it lists, by crate, module
+    /// or component, at `::` boundaries as `ComponentSet::contains` does;
+    /// keyed values and contexts all stay; no list keeps everything.
+    #[test]
+    fn plugin_components_limits_the_table_to_the_listed_components() {
+        let card = ex("component", "idea_ui::components::card::Card");
+        let button = ex("component", "idea_ui::components::button::Button");
+        let modal = ex("component", "idea_ui::components::modal::Modal");
+        let shell = ex("component", "idea_ui_layout::Shell");
+        let own = ex("component", "app::Home");
+        let (key, ctx) = (ex("keyed", "idea_ui::components::card::key"), ex("context", "idea_ui::Weekday"));
+        let all = registrations(&module(&[&card, &button, &modal, &shell, &own, &key, &ctx])).unwrap();
+
+        assert_eq!(all.clone().limited_to(None), all, "no list: every registration");
+
+        let list = ["idea_ui::components::card".to_string(), "idea_ui::components::button::Button".to_string()];
+        let some = all.clone().limited_to(Some(&list));
+        assert_eq!(some.components, [button.clone(), card.clone()], "a module and a component");
+        assert_eq!((some.keyed, some.contexts), (all.keyed.clone(), all.contexts.clone()));
+
+        let krate = all.clone().limited_to(Some(&["idea_ui".to_string()]));
+        assert_eq!(krate.components, [button, card, modal], "a crate, never `idea_ui_layout`");
+
+        assert!(all.limited_to(Some(&[])).components.is_empty(), "an empty list: none");
     }
 
     #[test]

@@ -47,6 +47,7 @@ use build_ios::{
 };
 
 mod premint;
+pub mod link_shim;
 pub mod remote_table;
 pub mod service_worker;
 pub use premint::PREMINT_CSS_NAME;
@@ -793,6 +794,7 @@ pub fn compile_only(project_dir: &Path, opts: BuildOptions) -> Result<()> {
         &opts.user_features,
         &opts.source,
         &project_dir,
+        manifest.app.web.plugin_components.as_deref(),
     )
     .map(drop)
 }
@@ -940,6 +942,7 @@ fn build_inner(project_dir: &Path, opts: BuildOptions, run_cargo: bool) -> Resul
                 &opts.user_features,
                 &opts.source,
                 &project_dir,
+                manifest.app.web.plugin_components.as_deref(),
             )
         })?;
         let mut units = build_ios::target_gc::CargoUnits::default();
@@ -3021,6 +3024,14 @@ fn config_key(opts: &BuildOptions, project_dir: &Path) -> String {
         h.update(b"\x1f");
         h.update(f.as_bytes());
     }
+    // An app with `plugin_components` links through the linker shim
+    // (`link_shim`), and cargo puts the wasm32 linker in every unit's
+    // fingerprint: sharing a dir with an app that links without it would
+    // rebuild the whole graph each time the other one built. Hashed only
+    // when on, so every other app keeps its key.
+    if parse_manifest(project_dir).is_ok_and(|m| m.app.web.plugin_components.is_some()) {
+        h.update(b"\x1flink-shim");
+    }
     let digest = h.finalize();
     digest[..4].iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -3347,6 +3358,7 @@ fn cargo_build_wasm(
     user_features: &[String],
     source: &FrameworkSource,
     project_root: &Path,
+    plugin_components: Option<&[String]>,
 ) -> Result<Vec<String>> {
     let mut cmd = Command::new("cargo");
     // `panic_immediate_abort` lives in std/core, so stripping panics
@@ -3532,12 +3544,22 @@ fn cargo_build_wasm(
         .join(if release { "release" } else { "debug" })
         .join(format!("{bin_name}.wasm"));
     let table = remote_table::table_path(&module);
-    let mut use_table = table.is_file();
+    let mut use_table = fs::read_to_string(&table).is_ok_and(|t| remote_table::is_current(&t));
+    // An app that names its `plugin_components` links through the shim, which
+    // keeps the registrations from being exported (see `link_shim`) and
+    // writes their names here for the table.
+    let seen = remote_table::seen_path(&module);
+    if plugin_components.is_some() {
+        let toolchain = strip_panics.then(|| std::env::var("IDEALYST_NIGHTLY").unwrap_or_else(|_| default_nightly_toolchain()));
+        for (key, value) in link_shim::env(&target_dir.join("idealyst-link"), project_dir, toolchain.as_deref(), &bin_name.replace('-', "_"), &seen)? {
+            cmd.env(key, value);
+        }
+    }
     let mut stale_retried = false;
     let mut unit_messages = Vec::new();
-    // At most: a stale table's failed link, the link without it, and the
-    // link with the rewritten one.
-    for _ in 0..3 {
+    // At most: a link before the shim was in use, a stale table's failed
+    // link, the link without it, and the link with the rewritten one.
+    for _ in 0..4 {
         // A copy per pass: `run_cargo` appends its own flags to the
         // command it is given, and cargo refuses `--color` twice.
         let mut pass = remote_table::command_copy(&cmd);
@@ -3567,8 +3589,22 @@ fn cargo_build_wasm(
             return Err(cargo_failure(status, strip_panics));
         }
         let compiled = if use_table { fs::read_to_string(&table).ok() } else { None };
-        let wasm = fs::read(&module).with_context(|| format!("read {}", module.display()))?;
-        match remote_table::next_step(compiled.as_deref(), &remote_table::registrations(&wasm)?) {
+        let linked = if plugin_components.is_some() {
+            let Some(names) = link_shim::read_seen(&seen) else {
+                // Linked before the shim was in use (cargo found the module
+                // fresh): remove cargo's own output for the bin, which makes
+                // it link again, through the shim. The copy cargo makes of it
+                // (`module`) is not one it checks.
+                remove_bin_outputs(&module, &bin_name.replace('-', "_"))?;
+                continue;
+            };
+            remote_table::registrations_named(names.iter().map(String::as_str))?
+        } else {
+            let wasm = fs::read(&module).with_context(|| format!("read {}", module.display()))?;
+            remote_table::registrations(&wasm)?
+        }
+        .limited_to(plugin_components);
+        match remote_table::next_step(compiled.as_deref(), &linked) {
             remote_table::Next::Done => return Ok(unit_messages),
             remote_table::Next::Rebuild(source) => {
                 fs::write(&table, source).with_context(|| format!("write {}", table.display()))?;
@@ -3577,7 +3613,21 @@ fn cargo_build_wasm(
             }
         }
     }
-    anyhow::bail!("the component table at {} did not settle after three links", table.display())
+    anyhow::bail!("the component table at {} did not settle after four links", table.display())
+}
+
+/// Remove the modules rustc linked for bin crate `krate`
+/// (`deps/<krate>-<hash>.wasm` beside `module`), so the next cargo build
+/// links it again.
+fn remove_bin_outputs(module: &Path, krate: &str) -> Result<()> {
+    let deps = module.parent().map(|d| d.join("deps")).context("the module has no directory")?;
+    for entry in fs::read_dir(&deps).with_context(|| format!("read {}", deps.display()))? {
+        let path = entry?.path();
+        if link_shim::is_module_of(&path, krate) {
+            fs::remove_file(&path).with_context(|| format!("remove {}", path.display()))?;
+        }
+    }
+    Ok(())
 }
 
 /// The error for a failed `cargo build` of the app's wasm.
@@ -4628,6 +4678,31 @@ mod regression_tests {
             assert!(!seen.contains(&k), "{name} collided with an earlier key");
             seen.push(k);
         }
+    }
+
+    /// An app with `plugin_components` links through the shim, and cargo
+    /// fingerprints the linker in every unit, so it gets a target dir of its
+    /// own: measured, a listed and an unlisted app sharing one rebuilt all
+    /// 66 dependencies on every switch. An app without the list keeps the
+    /// key it had.
+    #[test]
+    fn regression_an_app_linking_through_the_shim_gets_its_own_target_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest = |extra: &str| {
+            format!(
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+                 [package.metadata.idealyst.app]\nname = \"App\"\n{extra}"
+            )
+        };
+        fs::write(dir.path().join("Cargo.toml"), manifest("")).unwrap();
+        let plain = config_key(&key_opts(), dir.path());
+        assert_eq!(plain, config_key(&key_opts(), Path::new("/project")), "no list: the key every app had");
+        fs::write(
+            dir.path().join("Cargo.toml"),
+            manifest("\n[package.metadata.idealyst.app.web]\nplugin_components = [\"idea_ui\"]\n"),
+        )
+        .unwrap();
+        assert_ne!(config_key(&key_opts(), dir.path()), plain);
     }
 
     /// Regression: with the hot-patch tier armed, two apps must never

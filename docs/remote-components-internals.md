@@ -440,10 +440,11 @@ every target:
 - **Natively** each `#[component]`, keyed axis value and `#[derive(Remote)]`
   context is a `linkme` element, so the link builds the table.
 - **On wasm32** `linkme` has no support. Each registration is an exported
-  function instead, `__idealyst_table_<kind>__<crate>__<name>__<hash>`,
-  returning its entry. Exports survive dead-code removal, LTO and
-  wasm-split, but code inside a module can't list the module's exports, so
-  the app installs a table that names them (`table::install`).
+  function instead, `__idealyst_table_<kind>__<hash>__<path>`, returning
+  its entry; `<path>` is what the item is registered under
+  (`idea_ui::components::card::Card`). Exports survive dead-code removal,
+  LTO and wasm-split, but code inside a module can't list the module's
+  exports, so the app installs a table that names them (`table::install`).
   `idealyst build/dev --web` writes that table from the linked module's own
   exports (`build_web::remote_table`): cargo builds with
   `IDEALYST_REMOTE_TABLE` naming the table file, `idealyst::entry!` includes
@@ -461,6 +462,26 @@ every target:
 - Keyed values a `macro_rules!` declares (idea-theme's `tone!`) get their
   names from `runtime_core::__remote_key_table!`, a proc macro that mints one
   the `macro_rules!` can't.
+- **Only what the table names ships.** An export is a root for LLD's
+  `--gc-sections`, so every registration export keeps its component's whole
+  build path, whatever the table names. Dropping the exports after the link
+  is too late: each entry's function pointers already sit in the module's
+  function table, which no later pass can prune (measured: 5.82 MB to
+  5.78 MB). So an app that sets `[package.metadata.idealyst.app.web]
+  plugin_components` (the same entries a `ComponentSet` takes, matched
+  against each export's path by `ComponentSet::contains`'s rule) links
+  through a shim (`build_web::link_shim`): cargo's wasm32 linker becomes the
+  `idealyst` binary under the name `rust-lld`, which takes every
+  `--export __idealyst_table_…` out of the app's link, writes those names
+  beside the module for the table, and runs the toolchain's real `rust-lld`
+  with the rest. The table's references from `main` are then all that keep
+  a registration, and the components it leaves out are dead code at the
+  link. Keyed values and contexts all stay in the table. Only the link that
+  writes the app's module changes; a bundle a build script links passes
+  through. Cargo puts the wasm32 linker in every unit's fingerprint, so an
+  app with the list gets a web target directory of its own
+  (`build_web::config_key`); sharing one with an app linking without the
+  shim rebuilt all 66 of its dependencies on every switch.
 
 ## What it costs
 
@@ -505,21 +526,29 @@ a Button from the app's idea-ui):
   WebAssembly (with fuel counters inserted at load) can replace wasmi there:
   the loader's engine is the place for it.
 
-**What remote adds to a web app's download.** Two release builds by
-`idealyst build --web --release`: one app that mounts the plugin above, and
+**What remote adds to a web app's download.** Release builds by
+`idealyst build --web --release`: an app that mounts the plugin above, the
+same app with `plugin_components` naming the three components the plugin
+builds (`idea_ui::components::{card::Card, tag::Tag, button::Button}`), and
 one that builds the same card from idea-ui directly, without `remote`:
 
-| | Without remote | With remote |
-|---|---|---|
-| Main wasm | 1.15 MB | 5.82 MB |
-| Brotli (q 11) | 0.35 MB | 1.21 MB |
+| | Without remote | With remote | With remote and `plugin_components` |
+|---|---|---|---|
+| Main wasm | 1.15 MB | 5.84 MB | 3.26 MB |
+| Brotli (q 11) | 0.35 MB | 1.21 MB | 0.83 MB |
 
 Before wasm-opt, the extra code splits roughly into:
-- **~1.4 MB: every idea-ui component.** The component table names every
-  registration in the app's dependencies, since any bundle may build any of
-  them, so none of them is dropped as dead code. Native builds keep them
-  too.
-- **~1.0 MB: wasmi and wasmparser.**
+- **~1.4 MB: every idea-ui component.** Without a list the component table
+  names every registration in the app's dependencies, since any bundle may
+  build any of them, so none of them is dropped as dead code. With
+  `plugin_components` only the listed ones (and every keyed value and
+  context) are linked: the 2.58 MB the list saves here is idea-ui's other 64
+  components with their props decoding. Native builds keep them all.
+- **~1.0 MB: wasmi and wasmparser.** wasmi is already built with only the
+  features the loader needs (`std`, `validate` for untrusted bundles,
+  `portable-dispatch`) and, in an `idealyst build --web --release`, at the
+  build's `opt-level = "z"`: neither has an easy cut left. (The framework
+  workspace's own `opt-level = 3` for wasmi is for speed and adds size.)
 - **~1.6 MB: the bridged kernel and the element codec** in the runtime
   crates.
 

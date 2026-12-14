@@ -32,9 +32,9 @@ use super::host::{AppComponent, KeyedEntry, RemoteMount};
 use super::ContextEntry;
 
 /// The prefix of every exported registration on wasm32. After it comes the
-/// kind (`component`, `keyed`, `context`), `__`, then a name unique to the
-/// declaration (`runtime-macros` builds it from the crate, the item's name
-/// and where it is written).
+/// kind (`component`, `keyed`, `context`), `__`, a hash of the file it is
+/// declared in, `__`, then the path it is registered under
+/// (`module_path::Name`; `__remote_table_entry!`).
 pub const TABLE_PREFIX: &str = "__idealyst_table_";
 
 /// The kinds of registration, as they follow [`TABLE_PREFIX`].
@@ -195,14 +195,15 @@ mod web {
 ///
 /// ```ignore
 /// runtime_vocabulary::__remote_table! {
-///     components: [__idealyst_table_component__app__Card__1a2b3c4d5e6f7a8b],
+///     components: ["__idealyst_table_component__1a2b3c4d5e6f7a8b__app::Card"],
 ///     keyed: [],
 ///     contexts: [],
 /// }
 /// ```
 ///
 /// declares each name as an `extern "Rust"` function (the registration
-/// `#[component]` exported) and defines `fn __idealyst_remote_table()`
+/// `__remote_table_entry!` exported under that name; a string, since the
+/// name holds the item's path) and defines `fn __idealyst_remote_table()`
 /// passing what they return to [`install`]. A name no linked crate exports
 /// is a link error, which is why the build writes the table from the linked
 /// module's own exports.
@@ -210,21 +211,28 @@ mod web {
 #[macro_export]
 #[doc(hidden)]
 macro_rules! __remote_table {
-    (components: [$($c:ident),* $(,)?], keyed: [$($k:ident),* $(,)?], contexts: [$($x:ident),* $(,)?] $(,)?) => {
-        #[allow(improper_ctypes, dead_code)]
-        unsafe extern "Rust" {
-            $( fn $c() -> &'static $crate::remote::host::AppComponent; )*
-            $( fn $k() -> &'static $crate::remote::host::KeyedEntry; )*
-            $( fn $x() -> &'static $crate::remote::ContextEntry; )*
-        }
+    (components: [$($c:literal),* $(,)?], keyed: [$($k:literal),* $(,)?], contexts: [$($x:literal),* $(,)?] $(,)?) => {
         fn __idealyst_remote_table() {
             // SAFETY: each name is a registration export `#[component]`,
             // an axis value or `#[derive(Remote)]` defined with exactly this
             // signature (`__remote_table_entry!`); the build read the names
             // from the module it linked.
             unsafe {
-                $crate::remote::table::install(&[$( $c() ),*], &[$( $k() ),*], &[$( $x() ),*]);
+                $crate::remote::table::install(
+                    &[$( $crate::__remote_table!(@get $c, $crate::remote::host::AppComponent) ),*],
+                    &[$( $crate::__remote_table!(@get $k, $crate::remote::host::KeyedEntry) ),*],
+                    &[$( $crate::__remote_table!(@get $x, $crate::remote::ContextEntry) ),*],
+                );
             }
         }
     };
+    // One registration: its export, imported under a local name.
+    (@get $name:literal, $ty:ty) => {{
+        #[allow(improper_ctypes)]
+        unsafe extern "Rust" {
+            #[link_name = $name]
+            fn __registration() -> &'static $ty;
+        }
+        __registration()
+    }};
 }

@@ -29,6 +29,13 @@ wasm_bindgen_test_configure!(run_in_browser);
 /// test` binary has no such step, so the test reads the same exports
 /// through JS. Each registration export returns its entry's address.
 fn install_table_from_own_exports() -> (usize, usize, usize) {
+    install_table_from_own_exports_where(|_| true)
+}
+
+/// [`install_table_from_own_exports`] with only the components whose
+/// registered path `keep` takes: the table `idealyst build --web` writes for
+/// an app with a `plugin_components` list.
+fn install_table_from_own_exports_where(keep: impl Fn(&str) -> bool) -> (usize, usize, usize) {
     let exports: Object = wasm_bindgen::exports().unchecked_into();
     let (mut components, mut keyed, mut contexts) = (Vec::new(), Vec::new(), Vec::new());
     for name in Object::keys(&exports).iter() {
@@ -40,7 +47,12 @@ fn install_table_from_own_exports() -> (usize, usize, usize) {
         // `&'static` entry of that kind (`__remote_table_entry!`).
         unsafe {
             match rest.split("__").next().unwrap() {
-                table::KIND_COMPONENT => components.push(&*(addr as *const AppComponent)),
+                table::KIND_COMPONENT => {
+                    let entry = &*(addr as *const AppComponent);
+                    if keep(entry.name) {
+                        components.push(entry);
+                    }
+                }
                 table::KIND_KEYED => keyed.push(&*(addr as *const KeyedEntry)),
                 table::KIND_CONTEXT => contexts.push(&*(addr as *const ContextEntry)),
                 other => panic!("unknown registration kind {other} in {name}"),
@@ -166,6 +178,33 @@ async fn web_without_a_table_shows_the_missing_component_in_place() {
     install_table_from_own_exports();
 }
 
+/// A table limited to some components (an app's `plugin_components` list)
+/// treats a component outside it as one the app doesn't have: the plugin's
+/// tree that asks for it (the panel's Card holds a Button) shows why in its
+/// place, naming the component, and the plugin keeps running.
+#[wasm_bindgen_test]
+async fn a_limited_table_shows_a_left_out_component_in_place() {
+    let (components, _, _) = install_table_from_own_exports_where(|path| {
+        path.starts_with("idea_ui::components::card::") || path.starts_with("idea_ui::components::tag::")
+    });
+    assert_eq!(components, 2, "Card and Tag only");
+    let plugins = Rc::new(install_empty(Options::default()));
+    plugins.set_sandboxed(PLUGIN, &signed_plugin(), sandbox()).expect("loads");
+    let selector = mount_point("limited");
+    let p = plugins.clone();
+    backend_web::newcore::start_in(&selector, |_| {}, move || {
+        runtime_core::ui! { view(test_id = "limited") { p.mount::<spike_points::Panel>(PLUGIN, "card", spike_points::PanelProps { title: "t".into() }) } }
+    });
+    microtask().await;
+    let tree = tree_text(&subtree("limited"));
+    assert!(
+        tree.contains("app component `idea_ui::components::button::Button`, which this app does not export"),
+        "the left-out Button is named in place:\n{tree}"
+    );
+    assert_eq!(plugins.stop_reason(PLUGIN), None, "a left-out component degrades, it doesn't stop the bundle");
+    install_table_from_own_exports();
+}
+
 /// The macro `idealyst build --web` writes compiles, declares each name as
 /// an import of its registration export, and installs what they return.
 #[wasm_bindgen_test]
@@ -176,12 +215,12 @@ fn generated_table_installs_the_named_registrations() {
             ui! { text { "local" } }
         }
         runtime_vocabulary::__remote_app_component!(
-            @table __idealyst_table_component__stream_spike_web__Local__0000000000000000,
+            @table "__idealyst_table_component__0000000000000000__" "Local",
             "web::local::Local", (), (), |__p| { let () = __p; local() }
         );
     }
     runtime_vocabulary::__remote_table! {
-        components: [__idealyst_table_component__stream_spike_web__Local__0000000000000000],
+        components: ["__idealyst_table_component__0000000000000000__web::local::Local"],
         keyed: [],
         contexts: [],
     }

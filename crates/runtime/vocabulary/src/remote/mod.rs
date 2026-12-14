@@ -2542,15 +2542,15 @@ macro_rules! __remote_key {
     // `@table`: the name of its wasm32 registration export
     // ([`table`](crate::remote::table)). An older `runtime-macros` emits the
     // call without one: such an entry registers natively only.
-    (@table $sym:ident, $ty:ty, |$v:ident| $key:expr, $value:expr) => {
-        $crate::__remote_key!(@entry [$sym] $ty, |$v| $key, $value);
+    (@table $sym:literal $item:literal, $ty:ty, |$v:ident| $key:expr, $value:expr) => {
+        $crate::__remote_key!(@entry [$sym $item] $ty, |$v| $key, $value);
     };
-    (@entry [$($sym:ident)?] $ty:ty, |$v:ident| $key:expr, $value:expr) => {
+    (@entry [$($sym:literal $item:literal)?] $ty:ty, |$v:ident| $key:expr, $value:expr) => {
         const _: () = {
             fn __make() -> $ty {
                 $value
             }
-            $crate::__remote_table_entry!(keyed [$($sym)?] $crate::remote::host::KeyedEntry {
+            $crate::__remote_table_entry!(keyed [$($sym $item)?] $crate::remote::host::KeyedEntry {
                 ty: ::core::any::TypeId::of::<$ty>,
                 key: || {
                     let $v = &__make();
@@ -2567,24 +2567,31 @@ macro_rules! __remote_key {
 }
 
 /// One registration of the app's ([`table`](crate::remote::table)): a
-/// `linkme` element natively, and on wasm32 a static plus the exported
-/// function `$sym` returning it (none without a `$sym`: a call from an
-/// older `runtime-macros`). `$kind` picks the slice and type.
+/// `linkme` element natively, and on wasm32 a static plus an exported
+/// function returning it (none without a name: a call from an older
+/// `runtime-macros`). `$kind` picks the slice and type.
+///
+/// The export is named `$sym`, the module the registration is written in,
+/// `::`, then `$item`: `runtime-macros` mints `$sym`
+/// (`__idealyst_table_<kind>__<hash>__`) and `$item` (the item's name), and
+/// the path comes from `module_path!()` here, where it expands. A component's
+/// or context's export name thus ends in the path it is registered under,
+/// which is how the web build applies an app's `plugin_components` list.
 #[cfg(all(feature = "remote", not(idealyst_stream_guest), not(target_arch = "wasm32")))]
 #[macro_export]
 #[doc(hidden)]
 macro_rules! __remote_table_entry {
-    (component [$($sym:ident)?] $value:expr) => {
+    (component [$($sym:literal $item:literal)?] $value:expr) => {
         #[$crate::remote::__linkme::distributed_slice($crate::remote::host::APP_COMPONENTS)]
         #[linkme(crate = $crate::remote::__linkme)]
         static __ENTRY: $crate::remote::host::AppComponent = $value;
     };
-    (keyed [$($sym:ident)?] $value:expr) => {
+    (keyed [$($sym:literal $item:literal)?] $value:expr) => {
         #[$crate::remote::__linkme::distributed_slice($crate::remote::host::KEYED)]
         #[linkme(crate = $crate::remote::__linkme)]
         static __ENTRY: $crate::remote::host::KeyedEntry = $value;
     };
-    (context [$($sym:ident)?] $value:expr) => {
+    (context [$($sym:literal $item:literal)?] $value:expr) => {
         #[$crate::remote::__linkme::distributed_slice($crate::remote::REMOTE_CONTEXTS)]
         #[linkme(crate = $crate::remote::__linkme)]
         static __ENTRY: $crate::remote::ContextEntry = $value;
@@ -2595,22 +2602,22 @@ macro_rules! __remote_table_entry {
 #[doc(hidden)]
 macro_rules! __remote_table_entry {
     ($kind:ident [] $value:expr) => {};
-    (component [$sym:ident] $value:expr) => {
-        $crate::__remote_table_entry!(@export $sym, $crate::remote::host::AppComponent, $value);
+    (component [$sym:literal $item:literal] $value:expr) => {
+        $crate::__remote_table_entry!(@export $sym $item, $crate::remote::host::AppComponent, $value);
     };
-    (keyed [$sym:ident] $value:expr) => {
-        $crate::__remote_table_entry!(@export $sym, $crate::remote::host::KeyedEntry, $value);
+    (keyed [$sym:literal $item:literal] $value:expr) => {
+        $crate::__remote_table_entry!(@export $sym $item, $crate::remote::host::KeyedEntry, $value);
     };
-    (context [$sym:ident] $value:expr) => {
-        $crate::__remote_table_entry!(@export $sym, $crate::remote::ContextEntry, $value);
+    (context [$sym:literal $item:literal] $value:expr) => {
+        $crate::__remote_table_entry!(@export $sym $item, $crate::remote::ContextEntry, $value);
     };
-    (@export $sym:ident, $ty:ty, $value:expr) => {
+    (@export $sym:literal $item:literal, $ty:ty, $value:expr) => {
         static __ENTRY: $ty = $value;
         /// A registration export: the generated table names it
         /// (`__remote_table!`).
         #[doc(hidden)]
-        #[unsafe(no_mangle)]
-        pub fn $sym() -> &'static $ty {
+        #[unsafe(export_name = ::core::concat!($sym, ::core::module_path!(), "::", $item))]
+        pub fn __idealyst_table_export() -> &'static $ty {
             &__ENTRY
         }
     };
@@ -2622,10 +2629,10 @@ macro_rules! __remote_table_entry {
 #[doc(hidden)]
 macro_rules! __remote_app_component {
     // `@table`: see `__remote_key!`.
-    (@table $sym:ident, $name:expr, $props:ty, $defaults:expr, |$p:ident| $call:expr) => {
-        $crate::__remote_app_component!(@entry [$sym] $name, $props, $defaults, |$p| $call);
+    (@table $sym:literal $item:literal, $name:expr, $props:ty, $defaults:expr, |$p:ident| $call:expr) => {
+        $crate::__remote_app_component!(@entry [$sym $item] $name, $props, $defaults, |$p| $call);
     };
-    (@entry [$($sym:ident)?] $name:expr, $props:ty, $defaults:expr, |$p:ident| $call:expr) => {
+    (@entry [$($sym:literal $item:literal)?] $name:expr, $props:ty, $defaults:expr, |$p:ident| $call:expr) => {
         const _: () = {
             fn __build(
                 __in: &mut &[u8],
@@ -2650,7 +2657,7 @@ macro_rules! __remote_app_component {
                 (&$crate::remote::Arg::<$props>::new()).check_props(&mut __c);
                 __c.into_failures()
             }
-            $crate::__remote_table_entry!(component [$($sym)?] $crate::remote::host::AppComponent {
+            $crate::__remote_table_entry!(component [$($sym $item)?] $crate::remote::host::AppComponent {
                 name: $name,
                 build: __build,
                 props: __props,
@@ -3078,7 +3085,7 @@ pub fn register_contexts() {
 #[doc(hidden)]
 macro_rules! __remote_context_entry {
     // A bundle registers through its own exports, not the app's table.
-    (@table $sym:ident, $name:ident) => {
+    (@table $sym:literal $item:literal, $name:ident) => {
         $crate::__remote_context_entry!($name);
     };
     ($name:ident) => {
@@ -3113,18 +3120,18 @@ macro_rules! __remote_context_entry {
 #[doc(hidden)]
 macro_rules! __remote_context_entry {
     // `@table`: see `__remote_key!`.
-    (@table $sym:ident, $name:ident) => {
-        $crate::__remote_context_entry!(@entry [$sym] $name);
+    (@table $sym:literal $item:literal, $name:ident) => {
+        $crate::__remote_context_entry!(@entry [$sym $item] $name);
     };
     ($name:ident) => {
         $crate::__remote_context_entry!(@entry [] $name);
     };
-    (@entry [$($sym:ident)?] $name:ident) => {
+    (@entry [$($sym:literal $item:literal)?] $name:ident) => {
         impl $crate::remote::RemoteContext for $name {
             const NAME: &'static str = ::core::concat!(::core::module_path!(), "::", ::core::stringify!($name));
         }
         const _: () = {
-            $crate::__remote_table_entry!(context [$($sym)?] $crate::remote::ContextEntry {
+            $crate::__remote_table_entry!(context [$($sym $item)?] $crate::remote::ContextEntry {
                 name: <$name as $crate::remote::RemoteContext>::NAME,
                 export: __export,
                 register: __register,

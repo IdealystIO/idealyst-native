@@ -2029,6 +2029,27 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   slowest first. New public module `robot_test::trace` (`TRACE_ENV`, `file_name`,
   `read_summaries`, `format_summaries`, `TraceSummary`). See `docs/robot.md`.
 
+- **Plugins on web: name the components plugins may build, and the rest drops out of the wasm**
+  (`build-web`, `build-ios`, `idealyst-cli`, `runtime-vocabulary`, `runtime-macros-expand`
+  minor; #3300). A web app that loads plugins compiled every component it linked into its wasm,
+  because each one's registration was an export and the component table named all of them
+  (idea-ui alone is about 1.4 MB). An app now lists what its plugins may build:
+  `[package.metadata.idealyst.app.web] plugin_components = ["idea_ui::components::card", …]`,
+  the same entries `ComponentSet::crates` / `ComponentSet::paths` take. The table then names
+  only those, and the build links the app through its own linker shim
+  (`build_web::link_shim`: the `idealyst` binary under the name `rust-lld`, which takes the
+  registrations' `--export`s out of the app's link), so whatever the table leaves out is dead
+  code at the link. Measured on the #3190 test app (`idealyst build --web --release`, a plugin
+  building a Card, Tag and Button): main wasm 5.84 MB → 3.26 MB (brotli 1.21 MB →
+  0.83 MB); the same app without `remote` is 1.15 MB. Without the list nothing
+  changes. A plugin asking for a component outside the list gets what it gets for one the app
+  doesn't have: its tree shows why in its place. The registration exports are now named
+  `__idealyst_table_<kind>__<hash>__<module_path>::<Name>` (the format is new in this release),
+  and the generated table names them as strings; a table file in the earlier format is ignored
+  and rewritten. An app with the list builds in a web target directory of its own (cargo puts
+  the linker in every unit's fingerprint), and a `CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_LINKER` of
+  the app's own is refused with the list on. See `docs/remote-components.md` ("Plugins in a web app").
+
 - **Plugins on web: a web app loads signed bundles at runtime and mounts them through points**
   (`runtime-vocabulary`, `runtime-world`, `runtime-macros`, `runtime-core`, `remote-host`,
   `remote-bundle`, `idealyst`, `idealyst-macros`, `idea-theme`, `build-web`, `dev-events`
