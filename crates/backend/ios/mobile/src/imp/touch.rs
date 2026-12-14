@@ -22,7 +22,7 @@ use runtime_shared::{TouchEvent, TouchHandler, TouchId, TouchPhase, TouchPoint, 
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{declare_class, msg_send, msg_send_id, mutability, ClassType, DeclaredClass};
-use objc2_foundation::{CGFloat, CGPoint, CGRect, MainThreadMarker, NSArray, NSSet};
+use objc2_foundation::{CGFloat, CGPoint, CGRect, MainThreadMarker, NSArray, NSObject, NSSet, NSString};
 use objc2_ui_kit::{UIEvent, UIScrollView, UITouch, UIView};
 
 pub(crate) struct TouchViewIvars {
@@ -57,6 +57,9 @@ pub(crate) struct TouchViewIvars {
     /// (`accessibilityActivate`) and the handle's `PressableOps::click` run.
     /// `None` on every other view.
     activate: RefCell<Option<Rc<dyn Fn()>>>,
+    /// `view(focusable = …)` and its key, text and own-focus handlers
+    /// (`imp::focus_view`). Defaults on every view that never sets them.
+    focus_keys: crate::imp::focus_view::FocusKeys,
 }
 
 declare_class!(
@@ -75,6 +78,11 @@ declare_class!(
     unsafe impl IdealystTouchView {
         #[method(touchesBegan:withEvent:)]
         fn touches_began(&self, touches: &NSSet<UITouch>, event: Option<&UIEvent>) {
+            // A focusable view takes focus on a touch that begins on it or
+            // bubbles up to it unconsumed.
+            crate::imp::ffi_guard::guard_ffi("IdealystTouchView::touchFocus", || {
+                crate::imp::focus_view::touch_focuses(self)
+            });
             let any_consumed = self.dispatch_touches(touches, TouchPhase::Began);
             if !any_consumed {
                 // Unconsumed → call super so UIKit's responder
@@ -154,8 +162,171 @@ declare_class!(
             let _ = self.dispatch_touches(touches, TouchPhase::Cancelled);
             let _: () = unsafe { msg_send![super(self), touchesCancelled: touches, withEvent: event] };
         }
+
+        // --- A focusable view (`imp::focus_view`) ---------------------------
+
+        #[method(canBecomeFirstResponder)]
+        fn can_become_first_responder(&self) -> bool {
+            self.ivars().focus_keys.is_focusable()
+        }
+
+        #[method(becomeFirstResponder)]
+        fn become_first_responder(&self) -> bool {
+            let ok: bool = unsafe { msg_send![super(self), becomeFirstResponder] };
+            if ok && self.ivars().focus_keys.is_focusable() {
+                crate::imp::focus_view::report_own_focus(self, true);
+            }
+            ok
+        }
+
+        #[method(resignFirstResponder)]
+        fn resign_first_responder(&self) -> bool {
+            let held: bool = unsafe { msg_send![self, isFirstResponder] };
+            let ok: bool = unsafe { msg_send![super(self), resignFirstResponder] };
+            if held && ok {
+                crate::imp::focus_view::report_own_focus(self, false);
+                // Focus left for nowhere with an overlay open: keep a
+                // responder for its Escape (`keyboard::claim_key_focus`).
+                crate::imp::keyboard::claim_key_focus_soon();
+            }
+            ok
+        }
+
+        // Attach notification for `ViewHandle::focus` before attach.
+        #[method(didMoveToWindow)]
+        fn did_move_to_window(&self) {
+            let _: () = unsafe { msg_send![super(self), didMoveToWindow] };
+            crate::imp::pending_focus::view_moved_to_window(self);
+        }
+
+        #[method(pressesBegan:withEvent:)]
+        fn presses_began(&self, presses: *mut NSObject, event: *mut NSObject) {
+            let forward = crate::imp::ffi_guard::guard_ffi("IdealystTouchView::pressesBegan", || unsafe {
+                crate::imp::focus_view::presses_began(self, presses)
+            });
+            if let Some(set) = forward {
+                let _: () = unsafe { msg_send![super(self), pressesBegan: &*set, withEvent: event] };
+            }
+        }
+
+        #[method(pressesEnded:withEvent:)]
+        fn presses_ended(&self, presses: *mut NSObject, event: *mut NSObject) {
+            let forward = crate::imp::ffi_guard::guard_ffi("IdealystTouchView::pressesEnded", || unsafe {
+                crate::imp::focus_view::presses_ended(self, presses)
+            });
+            if let Some(set) = forward {
+                let _: () = unsafe { msg_send![super(self), pressesEnded: &*set, withEvent: event] };
+            }
+        }
+
+        #[method(pressesCancelled:withEvent:)]
+        fn presses_cancelled(&self, presses: *mut NSObject, event: *mut NSObject) {
+            let forward = crate::imp::ffi_guard::guard_ffi("IdealystTouchView::pressesCancelled", || unsafe {
+                crate::imp::focus_view::presses_ended(self, presses)
+            });
+            if let Some(set) = forward {
+                let _: () = unsafe { msg_send![super(self), pressesCancelled: &*set, withEvent: event] };
+            }
+        }
+
+        // `UIKeyInput`, answered only while the view takes text: UIKit
+        // asks the instance whether it conforms before it raises a keyboard
+        // for its first responder.
+        #[method(conformsToProtocol:)]
+        fn conforms_to_protocol(&self, protocol: *mut AnyObject) -> bool {
+            (crate::imp::focus_view::is_key_input_protocol(protocol) && self.ivars().focus_keys.takes_text())
+                || unsafe { msg_send![super(self), conformsToProtocol: protocol] }
+        }
+
+        #[method(insertText:)]
+        fn insert_text(&self, text: *mut NSString) {
+            crate::imp::ffi_guard::guard_ffi("IdealystTouchView::insertText", || {
+                let text = if text.is_null() { String::new() } else { unsafe { (*text).to_string() } };
+                crate::imp::focus_view::insert_text(self, text)
+            });
+        }
+
+        #[method(deleteBackward)]
+        fn delete_backward(&self) {
+            crate::imp::ffi_guard::guard_ffi("IdealystTouchView::deleteBackward", || {
+                crate::imp::focus_view::delete_backward(self)
+            });
+        }
+
+        // The view keeps no text, so the delete key is always live.
+        #[method(hasText)]
+        fn has_text(&self) -> bool {
+            self.ivars().focus_keys.takes_text()
+        }
+
+        // `UITextInputTraits` for a text-taking view: it keeps no text, so
+        // there is nothing to autocorrect, capitalize or smarten.
+        #[method(autocorrectionType)]
+        fn autocorrection_type(&self) -> isize {
+            1 // UITextAutocorrectionTypeNo
+        }
+
+        #[method(autocapitalizationType)]
+        fn autocapitalization_type(&self) -> isize {
+            0 // UITextAutocapitalizationTypeNone
+        }
+
+        #[method(spellCheckingType)]
+        fn spell_checking_type(&self) -> isize {
+            1 // UITextSpellCheckingTypeNo
+        }
+
+        #[method(smartQuotesType)]
+        fn smart_quotes_type(&self) -> isize {
+            1 // UITextSmartQuotesTypeNo
+        }
+
+        #[method(smartDashesType)]
+        fn smart_dashes_type(&self) -> isize {
+            1 // UITextSmartDashesTypeNo
+        }
+
+        #[method(smartInsertDeleteType)]
+        fn smart_insert_delete_type(&self) -> isize {
+            1 // UITextSmartInsertDeleteTypeNo
+        }
+
+        #[method(canPerformAction:withSender:)]
+        fn can_perform_action(&self, action: objc2::runtime::Sel, sender: *mut NSObject) -> bool {
+            if action == objc2::sel!(paste:) && self.ivars().focus_keys.takes_text() {
+                crate::imp::focus_view::offers_paste(self)
+            } else {
+                unsafe { msg_send![super(self), canPerformAction: action, withSender: sender] }
+            }
+        }
+
+        #[method(paste:)]
+        fn paste(&self, _sender: *mut NSObject) {
+            crate::imp::ffi_guard::guard_ffi("IdealystTouchView::paste", || crate::imp::focus_view::paste(self));
+        }
     }
 );
+
+impl IdealystTouchView {
+    /// A `view` node's `IdealystTouchView`, the one a focusable view's
+    /// state lives on.
+    pub(crate) fn of_node(node: &crate::imp::IosNode) -> Option<&IdealystTouchView> {
+        let crate::imp::IosNode::View(view) = node else { return None };
+        let is_touch: bool = unsafe { msg_send![&**view, isKindOfClass: IdealystTouchView::class()] };
+        // SAFETY: dynamic class confirmed `IdealystTouchView`.
+        is_touch.then(|| unsafe { &*(Retained::as_ptr(view) as *const IdealystTouchView) })
+    }
+}
+
+impl crate::imp::focus_view::FocusHost for IdealystTouchView {
+    fn focus_keys(&self) -> &crate::imp::focus_view::FocusKeys {
+        &self.ivars().focus_keys
+    }
+
+    fn as_view(&self) -> &UIView {
+        self
+    }
+}
 
 /// `layer.zPosition` of each view — where the static `z_index`
 /// (`StyleRules::stacking_z`) and animated `AnimProp::ZIndex` both land.
@@ -472,6 +643,7 @@ impl IdealystTouchView {
             observing: RefCell::new(HashSet::new()),
             pointer_events: Cell::new(None),
             activate: RefCell::new(None),
+            focus_keys: Default::default(),
         });
         let this: Retained<Self> = unsafe { msg_send_id![super(this), init] };
         // multipleTouchEnabled = YES so every finger reaches us, not

@@ -900,6 +900,39 @@ mod ios_impl {
         fn install_focus_handler(&mut self, node: &Self::Node, handler: runtime_shared::FocusWithinHandler) {
             IosBackend::install_focus_handler_impl(self, node, flushing1(handler))
         }
+
+        fn set_focusable(&mut self, node: &Self::Node, focusable: bool) {
+            if let Some(view) = crate::imp::touch::IdealystTouchView::of_node(node) {
+                crate::imp::focus_view::set_focusable(view, focusable);
+            }
+        }
+
+        fn install_key_handlers(
+            &mut self,
+            node: &Self::Node,
+            down: Option<primitives::key::KeyDownHandler>,
+            up: Option<runtime_shared::KeyUpHandler>,
+        ) {
+            if let Some(view) = crate::imp::touch::IdealystTouchView::of_node(node) {
+                crate::imp::focus_view::set_key_handlers(view, down.map(flushing_key), up.map(flushing_key));
+            }
+        }
+
+        fn install_text_handler(&mut self, node: &Self::Node, handler: runtime_shared::TextHandler) {
+            if let Some(view) = crate::imp::touch::IdealystTouchView::of_node(node) {
+                let handler: runtime_shared::TextHandler = Rc::new(move |ev: &runtime_shared::TextEvent| {
+                    handler(ev);
+                    schedule_flush();
+                });
+                crate::imp::focus_view::set_text_handler(view, handler);
+            }
+        }
+
+        fn install_own_focus_handler(&mut self, node: &Self::Node, handler: runtime_shared::FocusWithinHandler) {
+            if let Some(view) = crate::imp::touch::IdealystTouchView::of_node(node) {
+                crate::imp::focus_view::set_own_focus_handler(view, flushing1(handler));
+            }
+        }
     }
 
     impl caps::PressableOps for IosBackend {

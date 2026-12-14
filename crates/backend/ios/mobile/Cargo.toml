@@ -235,6 +235,14 @@ harness = false
 name = "key_focus"
 harness = false
 
+# A focusable `view` (`src/imp/focus_view.rs`, #3034): attach-safe focus,
+# own-focus reports, UIKeyInput only while it takes text, soft-keyboard text
+# and keys, Paste through a named pasteboard. Run on a booted simulator
+# (file header).
+[[test]]
+name = "focusable_view"
+harness = false
+
 [[test]]
 name = "focus_within"
 harness = false

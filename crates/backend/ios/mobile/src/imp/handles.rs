@@ -113,6 +113,18 @@ pub(crate) static IOS_PRESSABLE_OPS: IosPressableOps = IosPressableOps;
 
 pub(crate) struct IosViewOps;
 impl ViewOps for IosViewOps {
+    fn focus(&self, node: &dyn Any) {
+        if let Some(view) = node.downcast_ref::<IosNode>().and_then(crate::imp::touch::IdealystTouchView::of_node) {
+            crate::imp::focus_view::focus(view);
+        }
+    }
+
+    fn blur(&self, node: &dyn Any) {
+        if let Some(view) = node.downcast_ref::<IosNode>().and_then(crate::imp::touch::IdealystTouchView::of_node) {
+            crate::imp::focus_view::blur(view);
+        }
+    }
+
     fn subscribe_layout(
         &self,
         node: &dyn Any,

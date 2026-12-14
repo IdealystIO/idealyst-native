@@ -1989,6 +1989,17 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
   that takes focus, so typing, an input method's commit and a paste reach `on_text` (`Typed`,
   `Ime`, `Paste`); Enter stays a key. `on_focus_change` reports the view's own focus.
 
+- **A focusable view on iOS** (`backend-ios-mobile` minor, `clipboard` patch; #3034).
+  `view(focusable = true)` can become first responder, a touch on it (or bubbling up to it)
+  focuses it, and `ViewHandle::focus` before attach waits for the window. While it holds focus
+  its `pressesBegan:` runs its `on_key_down`, then the app's `on_key` listeners, then Escape's
+  overlay dismissal, and a prevented press never reaches UIKit; `pressesEnded:` runs
+  `on_key_up`. With `on_text` the view answers `UIKeyInput` (only then, so pressables and
+  keys-only views never raise a keyboard): taking focus raises the soft keyboard, its keys and
+  unprevented hardware keys arrive as `Typed` text, its return and delete as `Enter` /
+  `Backspace` key downs with `KeySource::SoftKeyboard`, and the edit menu's Paste as `Paste`.
+  On iOS `clipboard::text()` and `text_now()` now read a test's pasteboard too
+  (`use_pasteboard_for_tests`).
 - **A focusable view on macOS** (`backend-macos` minor, `clipboard` minor; #3034).
   `view(focusable = true)` accepts first responder, is a tab stop (like a text field, not gated
   on Full Keyboard Access), and a press on or inside it focuses it; `ViewHandle::focus` before

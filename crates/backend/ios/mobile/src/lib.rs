@@ -68,6 +68,11 @@ mod key_input_policy;
 // so the tests run from any host.
 #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
 mod field_key_policy;
+// A focusable view's press routing (`imp/focus_view.rs`): the key order
+// and which `deleteBackward` came from the soft keyboard. Un-gated so the
+// tests run from any host.
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+mod focus_view_policy;
 // Pure halves of the app-level pointer source + app-situation reporting
 // (GameController translation, scroll-pan wheel, pointer-lock state
 // machine, UIApplicationState mapping). Un-gated so the tests run on any

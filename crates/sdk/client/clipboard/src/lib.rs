@@ -251,7 +251,7 @@ pub fn html() -> Option<String> {
 }
 
 /// Make the Apple reads ([`files`], [`has_files`], [`has_text`], [`html`],
-/// and on macOS [`text`] and [`text_now`]) go to `pasteboard` (a
+/// [`text`] and [`text_now`]) go to `pasteboard` (a
 /// `UIPasteboard*` or `NSPasteboard*`, retained by the caller for as long as
 /// it is set; null restores the general one), on this thread. For tests
 /// only. On iOS a read of the general pasteboard that isn't a user's Paste

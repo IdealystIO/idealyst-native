@@ -16,6 +16,7 @@ pub(crate) mod paste;
 pub(crate) mod portal;
 pub(crate) mod press_state;
 pub(crate) mod phase_timer;
+pub(crate) mod focus_view;
 pub(crate) mod keyboard;
 pub(crate) mod keyboard_kind;
 pub(crate) mod pending_focus;

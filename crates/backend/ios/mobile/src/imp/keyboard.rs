@@ -397,6 +397,14 @@ pub(crate) fn claim_key_focus_soon() {
     });
 }
 
+/// The app-level sink, for a responder that holds first responder in the
+/// app key responder's place and delivers keys to it itself (a focusable
+/// view, `imp::focus_view`). `None` with no app key listener installed.
+pub(crate) fn app_sink() -> Option<KeyboardSink> {
+    let app = KEY_FOCUS.with(|k| k.borrow().app.clone())?;
+    current_sink(&app.ivars().sink)
+}
+
 /// The installed app-level key source: the responder view and the slot its
 /// sink lives in (swappable without re-taking first responder).
 pub(crate) struct AppKeyboard {

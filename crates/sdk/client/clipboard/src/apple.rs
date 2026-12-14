@@ -62,8 +62,7 @@ pub(crate) async fn set_text(text: &str) -> Result<(), ClipboardError> {
 #[cfg(any(target_os = "ios", target_os = "tvos"))]
 pub(crate) async fn text() -> Result<Option<String>, ClipboardError> {
     unsafe {
-        let pasteboard: *mut AnyObject =
-            msg_send![class!(UIPasteboard), generalPasteboard];
+        let pasteboard: *mut AnyObject = ui_files::general();
         if pasteboard.is_null() {
             return Err(ClipboardError::Backend(
                 "UIPasteboard generalPasteboard was nil".into(),
@@ -405,7 +404,7 @@ pub(crate) mod ui_files {
     }
 
     /// The pasteboard the reads go to: the general one, or a test's.
-    unsafe fn general() -> *mut AnyObject {
+    pub(crate) unsafe fn general() -> *mut AnyObject {
         let test = TEST_PASTEBOARD.with(|p| p.get());
         if !test.is_null() {
             return test;
