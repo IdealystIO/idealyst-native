@@ -411,6 +411,9 @@ pub(super) fn run_size(
     for f in &na_files {
         let _ = std::fs::remove_file(f);
     }
+    // Every worker's tests trace into the size's one directory: their
+    // names differ, so their files do.
+    let trace = super::trace_dir(&size.label);
     let shared: Vec<(usize, u16, SocketAddr, Vec<(String, String)>, Option<SocketAddr>, engines::Engine)> = workers
         .iter()
         .map(|w| (w.index, w.port, w.bridge, w.env.clone(), w.control, size.engine))
@@ -431,6 +434,9 @@ pub(super) fn run_size(
                 .env(robot_test::RESULTS_ENV, &na_files[slot]);
             // Workers are web-only.
             cmd.envs(super::runner_env(*control, true, *engine, "web"));
+            if let Some(trace) = &trace {
+                cmd.env(robot_test::trace::TRACE_ENV, trace);
+            }
             cmd.args(["--exact", name]);
             if ignored(name) {
                 cmd.arg("--include-ignored");
@@ -477,6 +483,7 @@ pub(super) fn run_size(
         outcome: if failed { Outcome::Failed(Some(101)) } else { Outcome::Passed },
         tests,
         not_applicable,
+        trace,
     }
 }
 

@@ -580,12 +580,52 @@ struct RunResult {
     outcome: Outcome,
     tests: Vec<(String, TestStatus)>,
     not_applicable: Vec<(String, String)>,
+    /// Where the run's per-call traces went, with `IDEALYST_ROBOT_TRACE`
+    /// set ([`trace_dir`]).
+    trace: Option<PathBuf>,
 }
 
 impl RunResult {
     fn new(label: impl Into<String>, outcome: Outcome) -> Self {
-        Self { label: label.into(), outcome, tests: Vec::new(), not_applicable: Vec::new() }
+        Self { label: label.into(), outcome, tests: Vec::new(), not_applicable: Vec::new(), trace: None }
     }
+}
+
+/// Where one run's per-call traces go, when `IDEALYST_ROBOT_TRACE=<dir>` is
+/// set for `idealyst test`: `<dir>/<run label>`, absolute (the suite runs in
+/// its own package's directory, where a relative path would land), so the
+/// sizes and platforms of one run don't overwrite each other's files.
+fn trace_dir(label: &str) -> Option<PathBuf> {
+    trace_dir_in(std::env::var_os(robot_test::trace::TRACE_ENV)?, label)
+}
+
+fn trace_dir_in(root: std::ffi::OsString, label: &str) -> Option<PathBuf> {
+    if root.is_empty() {
+        return None;
+    }
+    let dir = std::path::absolute(PathBuf::from(root)).ok()?;
+    let leaf: String =
+        label.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' }).collect();
+    Some(dir.join(leaf))
+}
+
+/// Each traced run's per-test summary, for the tests it ran: a directory
+/// used before keeps the files of tests this run didn't, and they are left
+/// out.
+fn trace_report(results: &[RunResult]) -> String {
+    let mut out = String::new();
+    for r in results {
+        let Some(dir) = &r.trace else { continue };
+        let ran: std::collections::HashSet<&str> = r.tests.iter().map(|(n, _)| n.as_str()).collect();
+        let rows: Vec<_> =
+            robot_test::trace::read_summaries(dir).into_iter().filter(|s| ran.contains(s.test.as_str())).collect();
+        if rows.is_empty() {
+            continue;
+        }
+        out.push_str(&format!("\ntrace: {} ({})\n", r.label, dir.display()));
+        out.push_str(&robot_test::trace::format_summaries(&rows));
+    }
+    out
 }
 
 /// libtest's `--logfile`: `ok <name>` / `failed <name>` / `ignored <name>`.
@@ -954,6 +994,10 @@ pub fn run(args: Args) -> Result<()> {
             Ok(()) => note!("JUnit report: {}", path.display()),
             Err(e) => note!("could not write the JUnit report {}: {e}", path.display()),
         }
+    }
+    let traces = trace_report(&results);
+    if !traces.is_empty() {
+        eprintln!("{traces}");
     }
     let (summary, mut code) = summarize(&results);
     eprintln!("\n{summary}");
@@ -1380,6 +1424,7 @@ fn run_launch(ctx: &LaunchCtx, launch: &Launch, results: &mut Vec<RunResult>) ->
         // libtest's per-test results, for the summary and the JUnit report.
         let test_log = std::env::temp_dir().join(format!("idealyst-test-log-{}-{index}-{n}.txt", std::process::id()));
         let _ = std::fs::remove_file(&test_log);
+        let trace = trace_dir(&size.label);
         let ran = (|| -> Result<Outcome> {
             if let (true, Some(e)) = (web, &size.emulation) {
                 let mut slot = browser.lock().unwrap();
@@ -1440,6 +1485,9 @@ fn run_launch(ctx: &LaunchCtx, launch: &Launch, results: &mut Vec<RunResult>) ->
             // One shared app: tests run serialized against it.
             suite_cmd.args(["--test-threads=1", "--nocapture"]);
             suite_cmd.arg("--logfile").arg(&test_log);
+            if let Some(trace) = &trace {
+                suite_cmd.env(robot_test::trace::TRACE_ENV, trace);
+            }
             if let Some(log) = suite_log {
                 let file = std::fs::OpenOptions::new()
                     .create(true)
@@ -1459,7 +1507,7 @@ fn run_launch(ctx: &LaunchCtx, launch: &Launch, results: &mut Vec<RunResult>) ->
         let _ = std::fs::remove_file(&na_file);
         let tests = read_test_log(&test_log);
         let _ = std::fs::remove_file(&test_log);
-        results.push(RunResult { label: size.label.clone(), outcome, tests, not_applicable });
+        results.push(RunResult { label: size.label.clone(), outcome, tests, not_applicable, trace });
     }
     browser.lock().unwrap().take();
     drop(kill); // tear down the dev session
@@ -3329,6 +3377,37 @@ mod tests {
         assert!(matches!(&merged[1], Job::Run { platform, .. } if platform == "ios"));
     }
 
+    /// A traced run's report lists the tests that run ran, slowest first,
+    /// and leaves out a file an earlier run left in the same directory.
+    #[test]
+    fn the_trace_report_lists_only_the_tests_the_run_ran() {
+        let dir = tempfile::tempdir().unwrap();
+        let summary = |test: &str, total: f64| {
+            serde_json::json!({ "summary": { "test": test, "outcome": "passed", "total_ms": total, "calls": 3,
+                "retries": 0, "round_trip_ms": 60.0, "poll_ms": 0.0, "hold_ms": 0.0, "other_sleep_ms": 0.0,
+                "host_ms": total - 60.0 } })
+        };
+        for (name, total) in [("flows::a", 200.0), ("flows::b", 900.0), ("old::gone", 5000.0)] {
+            let file = dir.path().join(robot_test::trace::file_name(name));
+            std::fs::write(file, format!("{}\n", summary(name, total))).unwrap();
+        }
+        let mut run = RunResult::new("web 1280x800", Outcome::Passed);
+        run.tests = vec![("flows::a".into(), TestStatus::Ok), ("flows::b".into(), TestStatus::Ok)];
+        run.trace = Some(dir.path().to_path_buf());
+        let report = trace_report(&[run, RunResult::new("untraced", Outcome::Passed)]);
+        assert!(report.contains("trace: web 1280x800"), "{report}");
+        assert!(!report.contains("old::gone") && !report.contains("untraced"), "{report}");
+        assert!(report.find("flows::b").unwrap() < report.find("flows::a").unwrap(), "slowest first: {report}");
+    }
+
+    #[test]
+    fn a_runs_trace_dir_is_absolute_and_named_for_its_label() {
+        let got = trace_dir_in("traces".into(), "phone on web (chromium:iphone-15)").unwrap();
+        assert_eq!(trace_dir_in("".into(), "web"), None);
+        assert!(got.is_absolute(), "{}", got.display());
+        assert!(got.ends_with("traces/phone_on_web__chromium_iphone-15_"), "{}", got.display());
+    }
+
     /// libtest's log names each test's result; the summary lists a failed
     /// run's failing tests, and the JUnit report has a case per test with
     /// n/a and skipped runs as `skipped`, a run that never ran as an `error`.
@@ -3344,6 +3423,7 @@ mod tests {
             outcome: Outcome::Failed(Some(101)),
             tests,
             not_applicable: vec![("kb::phone_only".into(), "needs phone; the app is a <desktop>".into())],
+            trace: None,
         };
         let (text, _) = summarize(&[run.clone()]);
         assert!(text.contains("FAIL   phone on web") && text.contains("failed b"), "{text}");

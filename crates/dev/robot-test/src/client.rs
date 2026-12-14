@@ -132,7 +132,26 @@ impl RobotClient {
     /// Issue a verb; return the `ok` payload, or `Err` on a bridge `err`.
     /// A failure the bridge or relay reports, or a reply that never came,
     /// is a [`CallError`] inside the error.
+    ///
+    /// With `IDEALYST_ROBOT_TRACE` set, the call is written to the running
+    /// test's trace ([`crate::trace`]).
     pub fn call(&mut self, cmd: &str, args: Value) -> anyhow::Result<Value> {
+        // Cloned only when a trace will read it.
+        let traced = crate::trace::active().then(|| args.clone());
+        let start = Instant::now();
+        let result = self.send(cmd, args);
+        if let Some(args) = traced {
+            let outcome = match &result {
+                Ok(_) => "ok",
+                Err(e) if is_transient(e) => "busy",
+                Err(_) => "error",
+            };
+            crate::trace::call(cmd, &args, start, start.elapsed(), outcome);
+        }
+        result
+    }
+
+    fn send(&mut self, cmd: &str, args: Value) -> anyhow::Result<Value> {
         let id = self.next_id;
         self.next_id += 1;
         let relay_wait = self.io_timeout.saturating_sub(RELAY_MARGIN).max(Duration::from_millis(1));
@@ -190,7 +209,7 @@ impl RobotClient {
             if Instant::now() >= deadline {
                 anyhow::bail!("app not ready within {timeout:?}");
             }
-            std::thread::sleep(Duration::from_millis(200));
+            crate::trace::sleep(Duration::from_millis(200), crate::trace::Sleep::Ready);
         }
     }
 }

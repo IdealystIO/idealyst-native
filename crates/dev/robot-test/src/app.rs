@@ -529,8 +529,9 @@ impl App {
             return outcome;
         }
         let deadline = Instant::now() + self.timeout;
+        let _wait = crate::trace::wait(&format!("open_link({url:?})"));
         while Instant::now() < deadline {
-            std::thread::sleep(POLL);
+            crate::trace::poll(POLL, crate::trace::After::NotYet);
             match self.query("open_link", json!({ "url": url, "resume": true })) {
                 Ok(v) => {
                     outcome = LinkOutcome::from_answer(&v)
@@ -638,6 +639,7 @@ impl App {
     /// async call outlasts the timeout.
     pub fn try_call_function(&mut self, name: &str, args: Value) -> Result<Value, String> {
         let deadline = Instant::now() + self.timeout;
+        let _wait = crate::trace::wait(&format!("function({name:?})"));
         // Only "not registered" is retried: the function did not run, so
         // asking again cannot run it twice.
         let first = loop {
@@ -651,7 +653,7 @@ impl App {
                     if Instant::now() >= deadline {
                         panic!("function({name:?}) — still not registered after {:?}: {e}", self.timeout);
                     }
-                    std::thread::sleep(POLL);
+                    crate::trace::poll(POLL, crate::trace::After::NotYet);
                 }
             }
         };
@@ -669,7 +671,8 @@ impl App {
                 Ok(_) | Err(_) if Instant::now() >= deadline => {
                     panic!("function({name:?}) — still running after {:?}", self.timeout)
                 }
-                Ok(_) | Err(_) => std::thread::sleep(POLL),
+                Ok(_) => crate::trace::poll(POLL, crate::trace::After::NotYet),
+                Err(e) => crate::trace::poll(POLL, e.after()),
             }
         }
     }
@@ -712,6 +715,7 @@ impl App {
     /// and return it. See [`opened_urls`](Self::opened_urls).
     pub fn wait_opened_url(&mut self, substring: &str) -> String {
         let deadline = Instant::now() + self.timeout;
+        let _wait = crate::trace::wait(&format!("wait_opened_url({substring:?})"));
         loop {
             let urls = self.opened_urls();
             if let Some(u) = urls.iter().find(|u| u.contains(substring)) {
@@ -720,7 +724,7 @@ impl App {
             if Instant::now() >= deadline {
                 panic!("the app opened no URL containing {substring:?} within {:?}; it opened {urls:?}", self.timeout);
             }
-            std::thread::sleep(POLL);
+            crate::trace::poll(POLL, crate::trace::After::NotYet);
         }
     }
 
@@ -851,6 +855,7 @@ impl App {
     /// with `desc` and the last error. A [`Failure::Fatal`] panics at once.
     fn wait<T>(&mut self, desc: &str, mut attempt: impl FnMut(&mut App) -> Result<T, Failure>) -> T {
         let deadline = Instant::now() + self.timeout;
+        let _wait = crate::trace::wait(desc);
         loop {
             match attempt(self) {
                 Ok(v) => return v,
@@ -858,7 +863,7 @@ impl App {
                 Err(last) if Instant::now() >= deadline => {
                     panic!("{desc} — still failing after {:?}: {}", self.timeout, last.message())
                 }
-                Err(_) => std::thread::sleep(POLL),
+                Err(e) => crate::trace::poll(POLL, e.after()),
             }
         }
     }
@@ -907,6 +912,14 @@ enum Failure {
 }
 
 impl Failure {
+    /// Why a wait sleeps after this failure, for the trace.
+    fn after(&self) -> crate::trace::After {
+        match self {
+            Failure::Busy(_) => crate::trace::After::Busy,
+            Failure::NotYet(_) | Failure::Fatal(_) => crate::trace::After::NotYet,
+        }
+    }
+
     fn message(&self) -> &str {
         match self {
             Failure::Busy(m) | Failure::NotYet(m) | Failure::Fatal(m) => m,
@@ -1423,6 +1436,7 @@ impl<'a> Locator<'a> {
     fn resolve_now(&mut self, what: &str) -> Option<Value> {
         let desc = format!("{}.{what}", self.sel.desc);
         let deadline = Instant::now() + self.app.timeout;
+        let _wait = crate::trace::wait(&desc);
         loop {
             match self.resolve() {
                 Ok(v) => return Some(v),
@@ -1431,7 +1445,7 @@ impl<'a> Locator<'a> {
                 Err(Failure::Busy(e)) if Instant::now() >= deadline => {
                     panic!("{desc} — still failing after {:?}: {e}", self.app.timeout)
                 }
-                Err(Failure::Busy(_)) => std::thread::sleep(POLL),
+                Err(Failure::Busy(_)) => crate::trace::poll(POLL, crate::trace::After::Busy),
             }
         }
     }
@@ -1462,6 +1476,7 @@ impl<'a> Locator<'a> {
     fn act(mut self, verb: &str, args: Value) {
         let desc = format!("{}.{verb}", self.sel.desc);
         let deadline = Instant::now() + self.app.timeout;
+        let _wait = crate::trace::wait(&desc);
         loop {
             let attempt = self.resolve().and_then(|el| Self::id_of(&el)).and_then(|id| {
                 let mut args = args.clone();
@@ -1476,7 +1491,7 @@ impl<'a> Locator<'a> {
                 Err(e) if Instant::now() >= deadline => {
                     panic!("{desc} — still failing after {:?}: {}", self.app.timeout, e.message())
                 }
-                Err(_) => std::thread::sleep(POLL),
+                Err(e) => crate::trace::poll(POLL, e.after()),
             }
         }
     }
@@ -1486,19 +1501,20 @@ impl<'a> Locator<'a> {
     fn expect(mut self, what: &str, mut check: impl FnMut(&Value) -> Result<(), String>) {
         let desc = format!("{}.{what}", self.sel.desc);
         let deadline = Instant::now() + self.app.timeout;
+        let _wait = crate::trace::wait(&desc);
         loop {
-            let last = match self.resolve() {
+            let (last, after) = match self.resolve() {
                 Ok(el) => match check(&el) {
                     Ok(()) => return,
-                    Err(e) => e,
+                    Err(e) => (e, crate::trace::After::NotYet),
                 },
                 Err(Failure::Fatal(e)) => panic!("{desc}: {e}"),
-                Err(e) => e.message().to_string(),
+                Err(e) => (e.message().to_string(), e.after()),
             };
             if Instant::now() >= deadline {
                 panic!("{desc} — still failing after {:?}: {last}", self.app.timeout);
             }
-            std::thread::sleep(POLL);
+            crate::trace::poll(POLL, after);
         }
     }
 
@@ -1582,6 +1598,7 @@ impl<'a> Locator<'a> {
     fn pointer(&mut self, name: &str, send: &str, args: Value, fallback: Option<&str>) -> (String, u64) {
         let desc = format!("{}.{name}", self.sel.desc);
         let deadline = Instant::now() + self.app.timeout;
+        let _wait = crate::trace::wait(&desc);
         loop {
             let attempt = self.resolve().and_then(|el| {
                 if el["visible"] == false {
@@ -1626,7 +1643,7 @@ impl<'a> Locator<'a> {
                 Err(e) if Instant::now() >= deadline => {
                     panic!("{desc} — still failing after {:?}: {}", self.app.timeout, e.message())
                 }
-                Err(_) => std::thread::sleep(POLL),
+                Err(e) => crate::trace::poll(POLL, e.after()),
             }
         }
     }
@@ -1642,7 +1659,7 @@ impl<'a> Locator<'a> {
     /// [`LONG_PRESS`] clears every platform's long-press threshold.
     pub fn long_press(mut self, hold: Duration) -> String {
         let (how, id) = self.pointer("long_press", "press_native", json!({}), None);
-        std::thread::sleep(hold);
+        crate::trace::sleep(hold, crate::trace::Sleep::Hold);
         // Sent once, never retried: a release the app did not answer may
         // still land, and a second one would lift a press nobody made.
         if let Err(e) = self.app.client.call("release_native", json!({ "element_id": id })) {
@@ -1765,6 +1782,7 @@ impl<'a> Locator<'a> {
     pub fn state(mut self) -> ElementState {
         let desc = format!("{}.state()", self.sel.desc);
         let deadline = Instant::now() + self.app.timeout;
+        let _wait = crate::trace::wait(&desc);
         loop {
             match self.resolve() {
                 Ok(el) => return state_of(&el),
@@ -1772,7 +1790,7 @@ impl<'a> Locator<'a> {
                 Err(e) if Instant::now() >= deadline => {
                     panic!("{desc} — still failing after {:?}: {}", self.app.timeout, e.message())
                 }
-                Err(_) => std::thread::sleep(POLL),
+                Err(e) => crate::trace::poll(POLL, e.after()),
             }
         }
     }
@@ -1809,18 +1827,19 @@ impl<'a> Locator<'a> {
     pub fn assert_hidden(mut self) {
         let desc = format!("{}.assert_hidden()", self.sel.desc);
         let deadline = Instant::now() + self.app.timeout;
+        let _wait = crate::trace::wait(&desc);
         loop {
-            let last = match self.resolve() {
+            let (last, after) = match self.resolve() {
                 Ok(el) if el.get("visible") == Some(&Value::Bool(false)) => return,
                 Err(Failure::NotYet(_)) => return,
                 Err(Failure::Fatal(e)) => panic!("{desc}: {e}"),
-                Ok(_) => "the element is still visible".to_string(),
-                Err(Failure::Busy(e)) => e,
+                Ok(_) => ("the element is still visible".to_string(), crate::trace::After::NotYet),
+                Err(Failure::Busy(e)) => (e, crate::trace::After::Busy),
             };
             if Instant::now() >= deadline {
                 panic!("{desc} — still failing after {:?}: {last}", self.app.timeout);
             }
-            std::thread::sleep(POLL);
+            crate::trace::poll(POLL, after);
         }
     }
 
@@ -1908,6 +1927,7 @@ impl<'a> Locator<'a> {
     pub fn style(mut self) -> Style {
         let desc = format!("{}.style()", self.sel.desc);
         let deadline = Instant::now() + self.app.timeout;
+        let _wait = crate::trace::wait(&desc);
         loop {
             match self.read_style() {
                 Ok(s) => return s,
@@ -1915,7 +1935,7 @@ impl<'a> Locator<'a> {
                 Err(e) if Instant::now() >= deadline => {
                     panic!("{desc} — still failing after {:?}: {}", self.app.timeout, e.message())
                 }
-                Err(_) => std::thread::sleep(POLL),
+                Err(e) => crate::trace::poll(POLL, e.after()),
             }
         }
     }
@@ -1925,17 +1945,18 @@ impl<'a> Locator<'a> {
     pub fn assert_style(mut self, check: impl Fn(&Style) -> bool) {
         let desc = format!("{}.assert_style(…)", self.sel.desc);
         let deadline = Instant::now() + self.app.timeout;
+        let _wait = crate::trace::wait(&desc);
         loop {
-            let last = match self.read_style() {
+            let (last, after) = match self.read_style() {
                 Ok(s) if check(&s) => return,
-                Ok(s) => format!("the style is {s:?}"),
+                Ok(s) => (format!("the style is {s:?}"), crate::trace::After::NotYet),
                 Err(Failure::Fatal(e)) => panic!("{desc}: {e}"),
-                Err(e) => e.message().to_string(),
+                Err(e) => (e.message().to_string(), e.after()),
             };
             if Instant::now() >= deadline {
                 panic!("{desc} — still failing after {:?}: {last}", self.app.timeout);
             }
-            std::thread::sleep(POLL);
+            crate::trace::poll(POLL, after);
         }
     }
 
@@ -2203,6 +2224,7 @@ impl SignalAssert<'_> {
     fn expect(mut self, what: &str, mut check: impl FnMut(&str) -> bool) {
         let desc = format!("signal({:?}).{what}", self.name);
         let deadline = Instant::now() + self.app.timeout;
+        let _wait = crate::trace::wait(&desc);
         loop {
             let last = match self.read() {
                 Ok(v) if check(&v) => return,
@@ -2212,7 +2234,9 @@ impl SignalAssert<'_> {
             if Instant::now() >= deadline {
                 panic!("{desc} — still failing after {:?}: {last}", self.app.timeout);
             }
-            std::thread::sleep(POLL);
+            // A read the bridge refused shows as a `busy` or `error` call
+            // just before.
+            crate::trace::poll(POLL, crate::trace::After::NotYet);
         }
     }
 

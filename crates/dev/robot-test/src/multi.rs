@@ -108,7 +108,7 @@ impl App {
                 "connect_project({}): no running app registered for it (start `idealyst dev` there)",
                 dir.display()
             );
-            std::thread::sleep(Duration::from_millis(250));
+            crate::trace::sleep(Duration::from_millis(250), crate::trace::Sleep::Dial);
         };
         let mut client = RobotClient::connect(addr)
             .unwrap_or_else(|e| panic!("connect_project({}): {addr}: {e}", dir.display()));

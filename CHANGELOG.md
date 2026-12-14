@@ -1989,6 +1989,16 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **`IDEALYST_ROBOT_TRACE`: where a robot test's time goes** (`robot-test` minor, `idealyst-cli`
+  minor; #3287). With the variable set to a directory, robot-test writes each test's bridge
+  calls (verb, target, round trip, `ok`/`busy`/`error`), its poll sleeps between a waiting
+  action's attempts (after `not_yet` or `busy`) and its long-press holds to
+  `<dir>/<test>.jsonl`, tagging the calls a wait retried, and ends the file with a summary:
+  total, calls, retries, and the time in round trips, polls, holds and the test's own work.
+  `idealyst test` traces each run into `<dir>/<run label>` and prints the per-test summaries,
+  slowest first. New public module `robot_test::trace` (`TRACE_ENV`, `file_name`,
+  `read_summaries`, `format_summaries`, `TraceSummary`). See `docs/robot.md`.
+
 - **Plugins on web: a web app loads signed bundles at runtime and mounts them through points**
   (`runtime-vocabulary`, `runtime-world`, `runtime-macros`, `runtime-core`, `remote-host`,
   `remote-bundle`, `idealyst`, `idealyst-macros`, `idea-theme`, `build-web`, `dev-events`

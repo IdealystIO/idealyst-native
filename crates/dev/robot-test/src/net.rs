@@ -83,6 +83,7 @@ impl Net<'_> {
     /// test waits for the request to arrive before acting on it in flight.
     pub fn wait_held(&mut self, rule: NetRule) -> HeldRequest {
         let deadline = Instant::now() + self.app.timeout;
+        let _wait = crate::trace::wait(&format!("net.wait_held({})", rule.0));
         loop {
             if let Some(h) = self.held().into_iter().find(|h| h.rule == rule.0) {
                 return h;
@@ -90,7 +91,7 @@ impl Net<'_> {
             if Instant::now() >= deadline {
                 panic!("net: rule {} held no request within {:?}", rule.0, self.app.timeout);
             }
-            std::thread::sleep(Duration::from_millis(25));
+            crate::trace::poll(Duration::from_millis(25), crate::trace::After::NotYet);
         }
     }
 

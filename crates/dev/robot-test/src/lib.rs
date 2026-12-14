@@ -48,6 +48,9 @@
 //! `--ios`, `--android`, `--linux`, `--windows`), stands up the relay, points the tests at it via
 //! `IDEALYST_ROBOT_BRIDGE`, and runs the very same `cargo test`. One suite,
 //! every platform — the relay makes them all reachable as the same bridge.
+//!
+//! Set `IDEALYST_ROBOT_TRACE=<dir>` to see where a test's time goes: every
+//! bridge call, poll and hold is written to a file per test ([`trace`]).
 
 mod app;
 mod camera;
@@ -61,6 +64,7 @@ mod client;
 pub mod fixture;
 mod harness;
 pub mod parity;
+pub mod trace;
 
 pub use app::{
     parse_key, App, AppState, ColorScheme, Component, Cookie, ElementState, FunctionArg, FunctionInfo, LinkOutcome, Locator, NavigatorInfo, Orientation, Platform, ScrollOffset,

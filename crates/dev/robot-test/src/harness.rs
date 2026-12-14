@@ -58,10 +58,12 @@ impl std::ops::Deref for AppGuard {
 /// both are left for the next [`__acquire`].
 impl Drop for AppGuard {
     fn drop(&mut self) {
-        if !std::thread::panicking() {
+        let panicking = std::thread::panicking();
+        if !panicking {
             self.0.restore_screen();
             self.0.release_held();
         }
+        crate::trace::end(if panicking { "failed" } else { "passed" });
     }
 }
 
@@ -96,6 +98,9 @@ fn acquire(_test: &str) -> Acquire {
             // A panicking test poisons the mutex; recover the inner app so the
             // next test still runs rather than cascading false failures.
             let mut app = m.lock().unwrap_or_else(|p| p.into_inner());
+            // From here every call is this test's, the previous test's
+            // cleanup below included.
+            crate::trace::begin(&trace_name(_test));
             // A test that failed with the screen resized or turned left it
             // that way: its guard can't restore while unwinding (a second
             // panic there aborts the run). Put it back before this test.
@@ -114,6 +119,17 @@ fn acquire(_test: &str) -> Acquire {
             Acquire::Ready(AppGuard(app))
         }
         Conn::Skip(why) => Acquire::Skip(why.clone()),
+    }
+}
+
+/// The name a test is traced under: libtest's name for it (the thread it
+/// runs on is named after it: `flows::sign_in`), so two tests named alike
+/// in different modules get their own files; the fn name when run off a
+/// libtest thread.
+fn trace_name(test: &str) -> String {
+    match std::thread::current().name() {
+        Some(name) if name != "main" => name.to_string(),
+        _ => test.to_string(),
     }
 }
 

@@ -48,12 +48,13 @@ impl App {
         let desc = format!("press_key({key:?})");
         let args = key_args(key);
         let deadline = Instant::now() + self.timeout;
+        let _wait = crate::trace::wait(&desc);
         loop {
             match self.client.call("key", args.clone()) {
                 Ok(v) => return mechanism(&v),
                 // The relay had no app: the key never reached one.
                 Err(e) if matches!(CallError::of(&e), Some(CallError::NoApp(_))) && Instant::now() < deadline => {
-                    std::thread::sleep(POLL)
+                    crate::trace::poll(POLL, crate::trace::After::Busy)
                 }
                 Err(e) => panic!("{desc}: {e}"),
             }
@@ -70,6 +71,7 @@ impl Locator<'_> {
     pub fn press_key(mut self, key: &str) -> String {
         let desc = format!("{}.press_key({key:?})", self.sel.desc);
         let deadline = Instant::now() + self.app.timeout;
+        let _wait = crate::trace::wait(&desc);
         loop {
             let attempt = self.resolve().and_then(|el| Self::id_of(&el)).and_then(|id| {
                 let mut args = key_args(key);
@@ -88,7 +90,7 @@ impl Locator<'_> {
                 Err(e) if Instant::now() >= deadline => {
                     panic!("{desc} — still failing after {:?}: {}", self.app.timeout, e.message())
                 }
-                Err(_) => std::thread::sleep(POLL),
+                Err(e) => crate::trace::poll(POLL, e.after()),
             }
         }
     }

@@ -798,6 +798,21 @@ after it in reverse — also when the body panics. A fixture can build on
 another by calling its `setup`. See `crates/dev/robot-test/src/fixture.rs`
 and the testing guide.
 
+**Where a test's time goes.** With `IDEALYST_ROBOT_TRACE=<dir>` set,
+robot-test writes a trace per test to `<dir>/<test>.jsonl` (the libtest
+name, `::` as `.`): one JSON line per bridge call (the verb, its
+`element_id` or arguments, when it started, its round trip, and `ok`,
+`busy` or `error`), one per sleep (the 50 ms poll between a waiting
+action's or assertion's attempts, with whether the look before it was
+`not_yet` or `busy`; a long press's hold), and a summary last: the test's
+total, its calls and retries, and how much of it went to round trips,
+polls, holds and the test's own work between calls (`host_ms`). A call
+made inside a waiting action or assertion names it (`wait`) and its
+`attempt`; above 1 is a retry. `idealyst test` gives each run its own
+directory, `<dir>/<run label>`, and prints each run's per-test summary,
+slowest first, before the results. Nothing is traced without the variable.
+`crates/dev/robot-test/src/trace.rs` has the line format.
+
 ### Two apps in one test
 
 A test can hold more than one [`App`], each its own connection driving
