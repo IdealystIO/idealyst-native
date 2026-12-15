@@ -5,7 +5,8 @@
 //! at the top. Native scroll views keep their offset while detached. The
 //! navigators detach a kept screen (`clear_children` on the outlet) and
 //! insert the same node when it is shown again, and a keyed list moves a
-//! row with `insertBefore`, which is a remove and an insert, so without
+//! row with `insertBefore` where the browser has no `moveBefore`
+//! (`focus_keep::place`), which is a remove and an insert, so without
 //! this the web alone brought every scroller inside a kept screen or a
 //! moved row back at the top (#2933).
 //!

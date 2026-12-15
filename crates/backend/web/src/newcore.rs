@@ -2722,6 +2722,98 @@ mod tests {
         drop(world);
     }
 
+    /// #3350: moving a row of a keyed list must keep keyboard focus on
+    /// the element inside it. The reconciler moves a mounted row with
+    /// `Host::insert_at`; an `insertBefore` of a connected node removes it
+    /// first, which blurs its focused descendant, so a list reordered from
+    /// the keyboard left focus on `<body>`. Run on both paths: the
+    /// browser's `moveBefore`, and the record-and-refocus fallback for a
+    /// browser without it (which must also put a text field's selection
+    /// back).
+    #[wasm_bindgen_test]
+    async fn regression_keyed_row_move_keeps_focus_inside_the_row() {
+        for fallback in [false, true] {
+            crate::focus_keep::set_move_before_disabled(fallback);
+            setup_mount();
+            let backend = Rc::new(RefCell::new(WebBackend::new("#app")));
+            crate::install_global_self(&backend);
+            let mut registry: Registry<WebBackend> = Registry::new();
+            runtime_vocabulary::register_builtins(&mut registry);
+            let registry = Rc::new(registry);
+            let world = World::new();
+
+            let (rows, realized) = world.enter(|| {
+                let rows = signal(vec![1u32, 2, 3, 4]);
+                let tree = view()
+                    .child(runtime_scene::keyed(
+                        move || rows.get(),
+                        |n| *n,
+                        |n| {
+                            view()
+                                .child(runtime_vocabulary::builders::text_input().value(format!("row-{n}")).build())
+                                .build()
+                        },
+                    ))
+                    .build();
+                (rows, realize(&backend, &registry, tree))
+            });
+            let root = realized.collect_nodes().pop().expect("one root");
+            setup_mount().append_child(&root).unwrap();
+            microtask().await;
+            let root_el: web_glue::dom::Element = root.clone().unchecked_into();
+            let input_of = |n: u32| -> web_glue::dom::HtmlInputElement {
+                let list = root_el.query_selector_all("input").unwrap();
+                (0..list.length())
+                    .filter_map(|i| list.item(i))
+                    .map(|n| n.unchecked_into::<web_glue::dom::HtmlInputElement>())
+                    .find(|i| i.value() == format!("row-{n}"))
+                    .expect("the row's input")
+            };
+            let order = || -> Vec<String> {
+                let list = root_el.query_selector_all("input").unwrap();
+                (0..list.length())
+                    .filter_map(|i| list.item(i))
+                    .map(|n| n.unchecked_into::<web_glue::dom::HtmlInputElement>().value())
+                    .collect()
+            };
+            let doc = web_glue::dom::window().unwrap().document().unwrap();
+
+            // Focus each row in turn and reverse the list: every row is
+            // moved by at least one of the reversals.
+            for focused in [1u32, 2, 3, 4] {
+                let input = input_of(focused);
+                input.focus().unwrap();
+                input.set_selection_range(1, 3).unwrap();
+                let active = doc.active_element().expect("focus landed");
+                assert!(active.is_same_node(Some(input.as_ref())), "row-{focused} focused before the move");
+                let before = order();
+
+                rows.update(|r| r.iter().rev().copied().collect());
+                world.flush();
+                microtask().await;
+
+                let mut expected = before.clone();
+                expected.reverse();
+                assert_eq!(order(), expected, "the rows moved");
+                assert!(input.is_connected(), "the same input, moved, not rebuilt");
+                let active = doc.active_element().expect("something focused");
+                assert!(
+                    active.is_same_node(Some(input.as_ref())),
+                    "row-{focused} keeps focus across the move (fallback={fallback}), focus is on <{}>",
+                    active.tag_name()
+                );
+                assert_eq!(
+                    (input.selection_start().unwrap(), input.selection_end().unwrap()),
+                    (Some(1), Some(3)),
+                    "row-{focused} keeps its selection (fallback={fallback})"
+                );
+            }
+            drop(realized);
+            drop(world);
+        }
+        crate::focus_keep::set_move_before_disabled(false);
+    }
+
     /// Regression (flat_list rendered ZERO rows on web): the
     /// JS windowing machinery invokes the vocabulary handler's
     /// `mount_item` from its own deferred fill — OUTSIDE `World::enter`

@@ -96,6 +96,7 @@ mod font_metrics;
 pub mod logger;
 mod page_meta;
 mod pending_focus;
+mod focus_keep;
 mod scroll_keep;
 mod phase_timer;
 mod primitives;

@@ -69,12 +69,10 @@ pub(crate) fn insert(parent: &mut Node, child: Node) {
             return;
         }
     }
-    // A text sink stays the last child (`focusable`).
-    if let Some(sink) = super::focusable::text_sink(parent) {
-        parent.insert_before(&child, Some(sink.as_ref())).expect("insert_before failed");
-        return;
-    }
-    parent.append_child(&child).expect("append_child failed");
+    // A text sink stays the last child (`focusable`). `place` keeps the
+    // focus inside a node that is already in the document and moves here.
+    let sink: Option<Node> = super::focusable::text_sink(parent).map(|s| s.unchecked_into());
+    crate::focus_keep::place(parent, &child, sink.as_ref());
 }
 
 /// Batched insertion. Builds a `DocumentFragment`, appends every
@@ -115,12 +113,12 @@ pub(crate) fn insert_many(b: &mut crate::WebBackend, parent: &mut Node, children
         // No point paying for the fragment dance for a single child.
         // The repeat path can legitimately hit this when the loop
         // bound is 1 at runtime.
-        let mut iter = children.into_iter();
-        parent
-            .insert_before(&iter.next().unwrap(), before.as_ref())
-            .expect("insert_before failed");
+        crate::focus_keep::place(parent, &children[0], before.as_ref());
         return;
     }
+    // A child already in the document leaves it when appended to the
+    // fragment: keep the focus inside it across the trip.
+    let kept: Vec<_> = children.iter().filter_map(crate::focus_keep::before_move).collect();
     let frag = b
         .doc
         .create_document_fragment()
@@ -129,14 +127,18 @@ pub(crate) fn insert_many(b: &mut crate::WebBackend, parent: &mut Node, children
         frag.append_child(&child).expect("append_child to fragment failed");
     }
     parent.insert_before(&frag, before.as_ref()).expect("append fragment to parent failed");
+    for k in kept {
+        crate::focus_keep::restore(Some(k));
+    }
 }
 
 /// Splice one node into `parent` at child index `index` — the
 /// `insert_at` half of child-splicing, used by keyed `Each`
-/// reconciliation. `insertBefore` handles BOTH cases the reconciler
-/// needs: a node not yet in the DOM is inserted, and a node already
-/// elsewhere in `parent` is MOVED to the new position. A reference of
-/// `None` (index past the end) appends.
+/// reconciliation. It handles BOTH cases the reconciler needs: a node
+/// not yet in the DOM is inserted, and a node already elsewhere in
+/// `parent` is MOVED to the new position, keeping the focus inside it
+/// (`focus_keep::place`). A reference of `None` (index past the end)
+/// appends.
 pub(crate) fn insert_at(parent: &mut Node, child: Node, index: usize) {
     // Same overlay guard as `insert`: portaled overlay content lives
     // under `<body>` and must not be yanked into the layout tree.
@@ -151,10 +153,15 @@ pub(crate) fn insert_at(parent: &mut Node, child: Node, index: usize) {
     // index up to the child count lands before it), so `index` lines up
     // with the reconciler's running child index. `item(index)` past the
     // end returns `None` → `insert_before(child, None)` appends.
+    //
+    // A node already in `parent` is moved with `moveBefore` where the
+    // browser has it, else focus inside it is put back (`focus_keep`).
     let reference = parent.child_nodes().item(index as u32);
-    parent
-        .insert_before(&child, reference.as_ref())
-        .expect("insert_before failed");
+    // The child is its own reference: it is already in place.
+    if reference.as_ref().is_some_and(|r| r.is_same_node(Some(&child))) {
+        return;
+    }
+    crate::focus_keep::place(parent, &child, reference.as_ref());
 }
 
 /// Detach exactly one child — the `remove_child` half of child-splicing.

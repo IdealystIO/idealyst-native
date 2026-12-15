@@ -60,6 +60,9 @@ crate::import! {
     #[catch]
     fn js_insert_before(p: u32, c: u32, r: u32) -> u32 =
         "(p, c, r) => G.add(G.get(p).insertBefore(G.get(c), G.get(r)))";
+    fn js_move_before(p: u32, c: u32, r: u32) -> u32 =
+        "(p, c, r) => { const x = G.get(p); if (typeof x.moveBefore !== 'function') return 0; \
+           try { x.moveBefore(G.get(c), G.get(r)); return 1; } catch (_) { return 0; } }";
     #[catch]
     fn js_remove_child(p: u32, c: u32) -> u32 = "(p, c) => G.add(G.get(p).removeChild(G.get(c)))";
     #[catch]
@@ -561,6 +564,16 @@ impl Node {
     pub fn insert_before(&self, child: &Node, reference: Option<&Node>) -> Result<Node, JsError> {
         let r = reference.map_or(1, |r| h(r)); // slot 1 is null
         unsafe { js_insert_before(h(self), h(child), r) }.map(owned)
+    }
+    /// `this.moveBefore(child, reference)`: a state-preserving move (focus,
+    /// scroll offsets, running animations and iframes survive, where
+    /// `insertBefore` removes and re-inserts). `false`, having changed
+    /// nothing, when the browser has no `moveBefore` or refuses the move
+    /// (either node outside the document, or the two in different roots);
+    /// the caller then inserts the ordinary way.
+    pub fn move_before(&self, child: &Node, reference: Option<&Node>) -> bool {
+        let r = reference.map_or(1, |r| h(r)); // slot 1 is null
+        unsafe { js_move_before(h(self), h(child), r) != 0 }
     }
     pub fn remove_child(&self, child: &Node) -> Result<Node, JsError> {
         unsafe { js_remove_child(h(self), h(child)) }.map(owned)

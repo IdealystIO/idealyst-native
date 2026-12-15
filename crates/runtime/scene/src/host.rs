@@ -31,6 +31,9 @@ pub trait Host: 'static {
     /// Insert `child` at `index` among `parent`'s children. For an
     /// ALREADY-mounted child this is a move (DOM `insertBefore`
     /// semantics) — the keyed reconciler relies on that for reorders.
+    /// A move keeps the state of the moved subtree: keyboard focus inside
+    /// it stays where it was (a list reordered from the keyboard keeps
+    /// its focused row focused), as do scroll offsets.
     fn insert_at(&mut self, parent: &mut Self::Node, child: Self::Node, index: usize);
 
     /// Detach `child` from `parent`, leaving siblings untouched.

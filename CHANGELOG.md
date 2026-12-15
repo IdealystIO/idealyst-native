@@ -6242,6 +6242,15 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **Web: moving a row of a keyed list keeps the focus inside it** (`backend-web` patch,
+  `web-glue` minor; #3350). The keyed reconciler moves a mounted row with `insertBefore`, which
+  removes the node and inserts it again, and the remove blurred whatever had focus inside the
+  row: a list reordered from the keyboard (Alt+Up on the focused row) left focus on `<body>`, so
+  the next key did nothing. A node already in the document now moves with `Element.moveBefore`
+  where the browser has it (focus, selection and scroll offsets survive, no blur/focus events);
+  elsewhere the backend records the focused element inside the moving node, with a text field's
+  selection, and focuses it again once the move lands. web-glue: `Node::move_before`.
+
 - **Canvases draw on the GPU host** (`canvas-vello` minor, `render-wgpu` major, `host-winit`,
   `host-macos-desktop`, `host-linux-desktop`, `host-windows-desktop`, `host-ios-gpu`,
   `host-ios-mobile` patch; #3344). On render-wgpu (host-winit and the other GPU shells) a
