@@ -3,6 +3,7 @@
 //! which writes a project's vocabulary for a live design palette
 //! (`design-live`) and for anything that checks models against it.
 
+pub mod guide;
 pub mod host;
 pub mod project;
 

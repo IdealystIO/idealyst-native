@@ -33,3 +33,4 @@ design-rules = { workspace = true }
 design-codegen = { workspace = true }
 # `theme-only` over the code a model's escape nodes reach.
 lint = { workspace = true }
+mcp-design-server = { workspace = true }

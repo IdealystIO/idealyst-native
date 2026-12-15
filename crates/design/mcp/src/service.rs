@@ -1,4 +1,4 @@
-//! The tools (`docs/proposals/design-mcp.md` §3, the phase 1 set).
+//! The tools (`docs/proposals/design-mcp.md` §3).
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -23,6 +23,16 @@ pub struct DesignService {
     tool_router: ToolRouter<DesignService>,
     host: Arc<Mutex<Host>>,
     vocab: Arc<Mutex<Option<Vocabulary>>>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct GuideRequest {
+    /// skill, recipe, rule or search.
+    pub kind: String,
+    /// Exact slug. Omit to list.
+    pub name: Option<String>,
+    /// Required for search.
+    pub query: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -327,8 +337,16 @@ impl design_codegen::Speller for HostSpeller<'_> {
 
 #[tool_router]
 impl DesignService {
-    #[tool(description = "What a design model can use, in model terms: components (default: the kit, idea-ui + idea-ui-layout), layouts, tokens or icons. With `name`, one component's props: what values each accepts (text, choice keys, read/bind, handler…), its default, its regions and restyle slots.")]
+    #[tool(description = "List or read design skills, recipe source and named layout rules. Use kind search with query to find all three.")]
+    async fn design_guide(&self, Parameters(req): Parameters<GuideRequest>) -> Result<CallToolResult, McpError> {
+        ok(tri!(design_mcp::guide::read(&req.kind, req.name.as_deref(), req.query.as_deref())))
+    }
+
+    #[tool(description = "Discover recipe, skill, rule and server_fn entries. What a design model can use, in model terms: components (default: the kit, idea-ui + idea-ui-layout), layouts, tokens or icons. With `name`, one component's props: what values each accepts (text, choice keys, read/bind, handler…), its default, its regions and restyle slots.")]
     async fn vocabulary(&self, Parameters(req): Parameters<VocabularyRequest>) -> Result<CallToolResult, McpError> {
+        if let Some(kind @ ("recipe" | "skill" | "rule")) = req.kind.as_deref() {
+            return ok(tri!(design_mcp::guide::read(kind, req.name.as_deref(), req.filter.as_deref())));
+        }
         let vocab = tri!(self.vocab());
         let filter = req.filter.unwrap_or_default().to_lowercase();
         let kind = req.kind.as_deref().unwrap_or("component");
@@ -803,7 +821,7 @@ impl ServerHandler for DesignService {
 }
 
 const INSTRUCTIONS: &str = "design-mcp: design idealyst screens and apps as data, then generate their code.\n\
-Use kind app to connect screens by route id with swap or stack. Each route has id, label, path and screen (file). Use navigate with a route id or back. A screen model (design/<name>.json) is a tree of idea-ui and idea-ui-layout components with stable node ids, \
+Use design_guide to search skills, recipes and layout rules. Use kind app to connect screens by route id with swap or stack. Each route has id, label, path and screen (file). Use navigate with a route id or back. A screen model (design/<name>.json) is a tree of idea-ui and idea-ui-layout components with stable node ids, \
 in the framework's own vocabulary; it holds no Rust and no raw colours or sizes, so a screen built from \
 it stays on the app's theme. Workflow: design_new (pick a layout) → vocabulary (props of a component) → \
 design_edit (ops) → design_check → design_preview (phone and desktop, real theme) → design_generate \

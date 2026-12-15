@@ -137,3 +137,16 @@ clears the error on retry and optionally refetches `refresh` on success.
 Completion runs in the component scope. Other actions in the same handler
 run immediately. Previews use sample rows and ignore calls. The fixture
 uses the server feature for local tests (`server` and `invite`).
+
+## Design guidance
+
+Use `design_guide` with `kind: "search"` and a query such as
+`"ListStates"`. For `skill`, `recipe` or `rule`, omit `name` to list
+entries or supply a slug to read one. Try the `states` skill,
+`settings_form` and `collection_states` recipes, and the `failed-state`
+rule. These kinds also work in `vocabulary` with a substring filter.
+Guidance is embedded and needs no preview host build.
+
+When changing the kit rules, copy `crates/ui/idea-ui-layout/RULES.md`
+to `crates/design/mcp/RULES.md` for packaging. The fixture's `guide`
+test checks the files match.
