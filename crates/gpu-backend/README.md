@@ -52,6 +52,19 @@ implementation.
 | Painter | [`painter/`](./painter) | Per-primitive look. The Engine receives `create_button` from the capability traits and asks the Painter what a button looks like. Sub-crates: `ios-sim`, `android-sim`. Each defines the platform's chrome. |
 | Variant | [`variant/`](./variant) | Form-factor bundles. `phone`, `tablet`, `tv` — each picks a (host, painter, profile) trio and exposes one `run(...)` entry point. |
 
+## Viewport overlays
+
+The engine lays out a viewport portal using the shared
+`viewport_container_rules`. A `Bottom` overlay stretches across the viewport
+at its natural height along the bottom edge. Paint, view measurements and
+input use the same child frames.
+
+With `click_through(true)`, content inherits the portal's
+`PointerEvents::None`. A descendant can set `PointerEvents::Auto` to accept
+input within its box. For example, a toast card receives presses and shields
+the page under its padding, while empty space around the card passes presses
+and hover through to the page.
+
 ## Native views over the surface
 
 A few SDK payloads are a platform's own view (a web view) that the GPU

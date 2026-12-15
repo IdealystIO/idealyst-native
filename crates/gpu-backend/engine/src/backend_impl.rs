@@ -1377,6 +1377,7 @@ impl WgpuBackend {
             _ => None,
         };
         let node = new_node(NodeKind::Portal { target, on_dismiss, placer, origin: Default::default(), hidden: Default::default() }, layout);
+        self.apply_style_defaults(&node);
         init_node_a11y(&node, a11y, PrimitiveKind::Portal);
         self.roots.push(node.clone());
         node
@@ -1504,11 +1505,12 @@ impl WgpuBackend {
                 .is_some_and(|p| self.scroll_view_layouts.contains(&p)),
             _ => false,
         };
-        // Portal nodes are taken out of normal flow at the
-        // Taffy level so the parent's flex layout doesn't
-        // reserve inline space for them. The actual screen
-        // position is computed in the renderer's top-z pass.
-        let child_is_portal = matches!(child.borrow().kind, NodeKind::Portal { .. });
+        // Viewport portals carry absolute positioning in their layout
+        // defaults. A position-only write would reset FullScreen's grid.
+        let needs_floating_style = matches!(
+            child.borrow().kind,
+            NodeKind::Portal { target: runtime_shared::primitives::portal::PortalTarget::Anchor { .. }, .. }
+        );
         self.layout.add_child_at_index(parent_layout, child_layout, index);
         parent.borrow_mut().children.insert(at, child.clone());
         // The child is no longer orphaned — drop it from `roots`.
@@ -1521,7 +1523,7 @@ impl WgpuBackend {
             &self.scroll_view_layouts,
         );
 
-        if child_is_portal {
+        if needs_floating_style {
             // `position: absolute` removes the node from flex
             // flow; the renderer's portal pass places it
             // against the viewport directly, so we don't need
@@ -2227,10 +2229,19 @@ impl WgpuBackend {
         node.borrow_mut().state_setter = None;
     }
 
-    /// The skin's default style for a primitive of `kind`, merged under
+    /// The backend's default style for a primitive of `kind`, merged under
     /// the author's, or `None` when it has none.
     fn style_defaults_for(&self, kind: &NodeKind) -> Option<StyleRules> {
+        use runtime_shared::primitives::portal::{viewport_container_rules, PortalTarget};
         let defaults = match kind {
+            // The portal fills the viewport. Taffy places its content so
+            // painting, hit testing and view measurements see the same frame.
+            NodeKind::Portal { target: PortalTarget::Viewport(placement), .. } => {
+                return Some(StyleRules {
+                    position: Some(runtime_shared::Position::Absolute),
+                    ..viewport_container_rules(*placement)
+                });
+            }
             NodeKind::Button { .. } => self.skin.button_defaults(),
             NodeKind::TextInput { .. } | NodeKind::TextArea { .. } => self.skin.text_input_defaults(),
             _ => return None,
@@ -2238,7 +2249,7 @@ impl WgpuBackend {
         (!defaults_are_empty(&defaults)).then_some(defaults)
     }
 
-    /// Give a just-created node its skin's default style, so an unstyled
+    /// Give a just-created node its default style, so an unstyled
     /// one looks right before (or without) an author `apply_style`.
     fn apply_style_defaults(&mut self, node: &WgpuNode) {
         if self.style_defaults_for(&node.borrow().kind).is_some() {

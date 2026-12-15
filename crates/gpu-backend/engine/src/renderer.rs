@@ -3135,19 +3135,11 @@ fn walk_overlay<'a>(
     // so it just paints through the regular child walk below.
     let viewport_clip = (0.0, 0.0, viewport.0, viewport.1);
 
-    // Content origin: derive from the portal's target. `Viewport`
-    // uses the placement enum; `Anchor` re-queries the anchor rect
-    // each frame (free because we render every frame); `Named`
-    // shouldn't reach here — `create_portal` panics on construction.
+    // Viewport placement is in the child frames from viewport_container_rules.
+    // Only an anchored portal needs a translation at paint time.
     let (content_x, content_y) = match &data.kind {
         NodeKind::Portal { target, placer, .. } => match target {
-            runtime_shared::primitives::portal::PortalTarget::Viewport(placement) => place_overlay(
-                *placement,
-                frame.width,
-                frame.height,
-                viewport.0,
-                viewport.1,
-            ),
+            runtime_shared::primitives::portal::PortalTarget::Viewport(_) => (0.0, 0.0),
             runtime_shared::primitives::portal::PortalTarget::Anchor { target, .. } => {
                 // The portal root is viewport-sized; what gets placed is its
                 // content, inserted last.
@@ -3236,37 +3228,6 @@ fn walk_overlay<'a>(
             rects,
             texts,
         );
-    }
-}
-
-/// Compute the top-left origin for an overlay's content given
-/// its `placement` and the viewport size. `Top` / `Bottom` etc.
-/// pin to one edge with the cross axis full-width; `Center`
-/// centers in both axes; `FullScreen` paints at the origin.
-fn place_overlay(
-    placement: runtime_shared::primitives::portal::ViewportPlacement,
-    content_w: f32,
-    content_h: f32,
-    viewport_w: f32,
-    viewport_h: f32,
-) -> (f32, f32) {
-    use runtime_shared::primitives::portal::ViewportPlacement;
-    match placement {
-        ViewportPlacement::Center => (
-            ((viewport_w - content_w) * 0.5).max(0.0),
-            ((viewport_h - content_h) * 0.5).max(0.0),
-        ),
-        ViewportPlacement::Top => (((viewport_w - content_w) * 0.5).max(0.0), 0.0),
-        ViewportPlacement::Bottom => (
-            ((viewport_w - content_w) * 0.5).max(0.0),
-            (viewport_h - content_h).max(0.0),
-        ),
-        ViewportPlacement::Left => (0.0, ((viewport_h - content_h) * 0.5).max(0.0)),
-        ViewportPlacement::Right => (
-            (viewport_w - content_w).max(0.0),
-            ((viewport_h - content_h) * 0.5).max(0.0),
-        ),
-        ViewportPlacement::FullScreen => (0.0, 0.0),
     }
 }
 

@@ -6267,6 +6267,12 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **ToastHost leaves the header clickable on GPU** (`render-wgpu` patch,
+  #3361). Click-through overlays pass input through empty space while
+  individual cards can opt back in. Viewport overlays use the shared
+  placement rules, so bottom toasts paint and receive presses at the
+  bottom of the window.
+
 - **Menus stay in place when their trigger disappears during exit**
   (`runtime-vocabulary` patch, #3373). Each mounted anchored overlay reuses
   its last nonempty anchor rectangle until the trigger can be measured again

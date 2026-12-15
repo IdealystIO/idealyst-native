@@ -3958,8 +3958,9 @@ pub(crate) fn tab_stops(backend: &WgpuBackend) -> Vec<WgpuNode> {
     for root in &backend.roots {
         collect(backend, root, PointerEvents::Auto, &mut stops);
         for layer in overlay_layers(root).iter().rev() {
+            let inherited = effective_pointer_events(layer, PointerEvents::Auto);
             for child in in_flow_children(layer) {
-                collect(backend, &child, PointerEvents::Auto, &mut stops);
+                collect(backend, &child, inherited, &mut stops);
             }
         }
     }
@@ -4056,14 +4057,12 @@ fn overlay_layers(root: &WgpuNode) -> Vec<WgpuNode> {
 /// screen painted beneath it.
 fn layer_claims(backend: &WgpuBackend, layer: &WgpuNode, point: (f32, f32)) -> bool {
     let (ox, oy) = portal_origin(layer).unwrap_or_default();
-    in_flow_children(layer).iter().any(|child| {
-        let f = backend.layout.frame_of(child.borrow().layout);
-        let (x, y) = (ox + f.x, oy + f.y);
-        effective_pointer_events(child, PointerEvents::Auto) != PointerEvents::None
-            && point.0 >= x
-            && point.0 <= x + f.width
-            && point.1 >= y
-            && point.1 <= y + f.height
+    let inherited = effective_pointer_events(layer, PointerEvents::Auto);
+    // An opted-in card's padding owns the point even when its wrapper
+    // passes clicks through. Use the responder walk's claim result with
+    // no handlers to collect, so the empty path never allocates.
+    in_flow_children(layer).iter().rev().any(|child| {
+        collect_path_inherited::<()>(backend, child, ox, oy, point, &mut Vec::new(), inherited, |_| None)
     })
 }
 
@@ -4078,8 +4077,9 @@ pub(crate) fn hit_test_at(
 ) -> Option<(WgpuNode, f32, f32, f32, f32)> {
     for layer in overlay_layers(root) {
         let (ox, oy) = portal_origin(&layer).unwrap_or_default();
+        let inherited = effective_pointer_events(&layer, PointerEvents::Auto);
         for child in in_flow_children(&layer).iter().rev() {
-            if let Some(hit) = hit_test_inherited(backend, child, ox, oy, point, PointerEvents::Auto) {
+            if let Some(hit) = hit_test_inherited(backend, child, ox, oy, point, inherited) {
                 return Some(hit);
             }
         }
@@ -4123,8 +4123,9 @@ fn path_at<H: Clone>(
 ) {
     for layer in overlay_layers(root) {
         let (ox, oy) = portal_origin(&layer).unwrap_or_default();
+        let inherited = effective_pointer_events(&layer, PointerEvents::Auto);
         for child in in_flow_children(&layer).iter().rev() {
-            if collect_path_inherited(backend, child, ox, oy, point, out, PointerEvents::Auto, pick) {
+            if collect_path_inherited(backend, child, ox, oy, point, out, inherited, pick) {
                 return;
             }
         }
@@ -4197,13 +4198,11 @@ pub(crate) fn pointer_path_at(backend: &WgpuBackend, root: &WgpuNode, point: (f3
     let mut out = Vec::new();
     for layer in overlay_layers(root) {
         let (ox, oy) = portal_origin(&layer).unwrap_or_default();
+        let inherited = effective_pointer_events(&layer, PointerEvents::Auto);
         for child in in_flow_children(&layer).iter().rev() {
-            if collect_pointer_path(backend, child, ox, oy, point, &mut out, PointerEvents::Auto) {
+            if collect_pointer_path(backend, child, ox, oy, point, &mut out, inherited) {
                 return out;
             }
-        }
-        if layer_claims(backend, &layer, point) {
-            return out;
         }
     }
     collect_pointer_path(backend, root, 0.0, 0.0, point, &mut out, PointerEvents::Auto);
