@@ -59,7 +59,10 @@ finding.
 
 All four tiers are wired. `robot` + `playwright` need a live app: `arena
 build <proj> --robot`, then `arena live <proj>` (serve + relay + headless
-client) stays up while `arena score --locate-dir …` verifies. The locator is
+client) stays up while `arena score --locate-dir …` verifies. `live` serves
+deep links: a path with no file extension that isn't a file gets
+`index.html`, so a routed app loads at `/projects/2`; a missing asset is
+still a 404. The locator is
 the `arena-locator` subagent; its `{passed, evidence}` replies persist via
 `arena verdict`. Items with no live app or verdict `skip` (never for/against).
 

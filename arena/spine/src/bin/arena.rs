@@ -197,18 +197,9 @@ fn run() -> anyhow::Result<()> {
             );
             let relay = robot_web::start_relay(&project_dir, &dist)?;
             let bridge = relay.tcp_addr;
-            let mut server = std::process::Command::new("python3")
-                .arg("-m")
-                .arg("http.server")
-                .arg(port.to_string())
-                .arg("--bind")
-                .arg("0.0.0.0")
-                .arg("--directory")
-                .arg(&dist)
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-                .map_err(|e| anyhow::anyhow!("starting python3 http.server: {e}"))?;
+            // Deep links answer with index.html (`harness::serve`): a routed
+            // app must load at /projects/2, not only at /.
+            let mut server = arena_spine::harness::serve::spawn(&dist, "0.0.0.0", port)?;
             let profile = project_dir.join(".idealyst").join("arena-live-profile");
             let host = match robot_web::host(relay, &format!("http://127.0.0.1:{port}"), &profile) {
                 Ok(h) => h,
