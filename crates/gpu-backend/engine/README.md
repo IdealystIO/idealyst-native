@@ -77,7 +77,9 @@ frame is needed.
 After layout, the engine samples `on_end_reached` for scroll views and
 virtualizers. Releasing a subtree retires its watchers on the next sample,
 even when a callback still holds a scroll handle. A detached screen kept
-for navigation retains its watchers.
+for navigation retains its watchers. A released handle has no local or
+absolute frame, and calling `scroll_to` on it leaves the offset alone
+and fires no callback.
 
 Scroll limits, scrollbar thumbs and end detection use the same content
 extent. Ordinary absolute children count toward it. The renderer lays out

@@ -64,6 +64,11 @@ pub trait AnimationOps: Host {
 /// `absolute_frame`, `device_frame`, `introspect_native`,
 /// `capture_screenshot`) and overlay anchoring.
 pub trait IntrospectionOps: Host {
+    /// Whether the backend has released this node before scene teardown
+    /// deregisters it. Missing geometry alone can also mean a live node
+    /// awaiting layout. A temporarily detached node is still live.
+    fn is_released(&self, _node: &Self::Node) -> bool { false }
+
     /// True during a live stylesheet interpolation on this node. Backends
     /// that snap styles (including static renderers) have nothing to wait for.
     fn style_transition_active(&self, _node: &Self::Node) -> bool { false }

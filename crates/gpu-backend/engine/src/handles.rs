@@ -336,7 +336,12 @@ impl runtime_shared::primitives::scroll_view::ScrollViewOps for WgpuScrollViewOp
         let Some(rc) = crate::backend_impl::global_self().and_then(|w| w.upgrade()) else { return };
         let (max_x, max_y) = {
             let Ok(backend) = rc.try_borrow() else { return };
-            let frame = backend.layout.frame_of(n.borrow().layout);
+            let layout = n.borrow().layout;
+            // A zero range would still dispatch on_scroll on a released handle.
+            if backend.layout.is_dropped(layout) {
+                return;
+            }
+            let frame = backend.layout.frame_of(layout);
             let extent = crate::host::scrollview_content_extent(&backend, n);
             ((extent.0 - frame.width).max(0.0), (extent.1 - frame.height).max(0.0))
         };

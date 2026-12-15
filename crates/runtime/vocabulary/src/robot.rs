@@ -400,6 +400,8 @@ pub(crate) struct ElementActions {
     /// only those (UIKit takes any content offset it is given, so asking
     /// a horizontal strip for a vertical one would shift it off its rail).
     pub scroll_axis: Option<runtime_shared::primitives::scroll_view::ScrollAxis>,
+    /// A backend can release the node before its registration is torn down.
+    pub released: Option<Rc<dyn Fn() -> bool>>,
     pub frame: Option<Rc<dyn Fn() -> Option<ViewportRect>>>,
     pub style_transition_active: Option<Rc<dyn Fn() -> bool>>,
     pub absolute_frame: Option<Rc<dyn Fn() -> Option<ViewportRect>>>,
@@ -955,6 +957,11 @@ pub(crate) fn register_mount<H: IntrospectionOps>(
     } = actions;
     // Geometry / introspection closures: borrow the backend at QUERY
     // time (never held across the query's own callback).
+    let released = {
+        let b = backend.clone();
+        let n = node.clone();
+        Rc::new(move || b.borrow().is_released(&n))
+    };
     let frame = {
         let b = backend.clone();
         let n = node.clone();
@@ -1072,6 +1079,7 @@ pub(crate) fn register_mount<H: IntrospectionOps>(
                 blur,
                 set_scroll,
                 scroll_axis,
+                released: Some(released),
                 frame: Some(frame),
                 style_transition_active: Some(style_transition_active),
                 absolute_frame: Some(absolute_frame),
@@ -2751,8 +2759,11 @@ impl Robot {
             port: Option<PortFn>,
             set_port: Option<SetPortFn>,
         }
+        // Check for release before inspecting or moving any scroll ports.
+        let mut target = self.geometry(element, |a| a.absolute_frame.clone(), ACTION)?
+            .ok_or(RobotError::ActionNotAvailable(ACTION))?;
         // Closures cloned out under one borrow; none runs with it held.
-        let (frame, candidates) = REGISTRY.with(|r| {
+        let candidates = REGISTRY.with(|r| {
             let reg = r.borrow();
             let entry = reg.get(element.id).ok_or(RobotError::ElementGone)?;
             let mut out: Vec<Candidate> = Vec::new();
@@ -2784,11 +2795,8 @@ impl Robot {
                 port: root.1.actions.scroll_port.clone(),
                 set_port: root.1.actions.set_scroll_port.clone(),
             });
-            Ok::<_, RobotError>((entry.actions.absolute_frame.clone(), out))
+            Ok::<_, RobotError>(out)
         })?;
-        // No laid-out box (not laid out yet, or a backend that doesn't
-        // report one): nothing to scroll to.
-        let mut target = frame.and_then(|f| f()).ok_or(RobotError::ActionNotAvailable(ACTION))?;
         let window = runtime_shared::viewport::viewport_size().get();
         let window = (window.width > 0.0 && window.height > 0.0)
             .then_some(ViewportRect { x: 0.0, y: 0.0, width: window.width, height: window.height });
@@ -3118,12 +3126,15 @@ impl Robot {
         pick: impl FnOnce(&ElementActions) -> Option<Rc<dyn Fn() -> Option<ViewportRect>>>,
         name: &'static str,
     ) -> Result<Option<ViewportRect>, RobotError> {
-        let cb = REGISTRY.with(|r| {
+        let (cb, released) = REGISTRY.with(|r| {
             r.borrow()
                 .get(element.id)
-                .map(|e| pick(&e.actions))
+                .map(|e| (pick(&e.actions), e.actions.released.clone()))
                 .ok_or(RobotError::ElementGone)
         })?;
+        if released.is_some_and(|check| check()) {
+            return Err(RobotError::ElementGone);
+        }
         match cb {
             Some(cb) => Ok(cb()),
             None => Err(RobotError::ActionNotAvailable(name)),

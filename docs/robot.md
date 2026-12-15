@@ -379,6 +379,11 @@ bigger than its scroll view is aligned to the start; an element already in
 view moves nothing. It answers `{scrolled: [{element_id, x, y, page?}]}`, the
 scrollers it moved and their new offsets.
 
+A released GPU target returns `RobotError::ElementGone` for frame queries
+and `scroll_into_view`, even during teardown while its registration still
+exists. No ancestor scrolls in that case. A live zero-sized frame remains
+valid geometry.
+
 The scrollers are every registered ancestor the toolkit scrolls — a
 `scroll_view`, and any other element whose native object scrolls
 (`IntrospectionOps::scroll_port`: a virtualizer's own scroller, a web element

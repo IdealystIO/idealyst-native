@@ -1164,7 +1164,13 @@ impl LayoutTree {
     /// A node a containing block still lists as a hoisted out-of-flow
     /// child keeps its Taffy slot, detached and childless, until no list
     /// names it (see [`Self::release_held`]); to every caller it is gone.
+    /// Retained handles see empty geometry, no tree links and no pending
+    /// layout. Late measurement and animation updates are ignored. Attaching
+    /// children or applying author styles to a freed node is a lifecycle error.
     pub fn remove_node(&mut self, node: LayoutNode) {
+        if self.is_dropped(node) {
+            return;
+        }
         self.detach(node.0);
         // The children's flat nodes are already unlinked: a contents
         // node's by `detach` (they hung off the ancestor), a real node's
@@ -1479,6 +1485,9 @@ impl LayoutTree {
     /// `position` and `display` among them) as it is. A later author style
     /// that declares `flex_shrink` overrides it.
     pub fn set_flex_shrink(&mut self, node: LayoutNode, shrink: f32) {
+        if self.is_dropped(node) {
+            return;
+        }
         let Ok(existing) = self.tree.style(node.0) else { return };
         if existing.flex_shrink == shrink {
             return;
@@ -1494,7 +1503,7 @@ impl LayoutTree {
     /// while their style declares it, this becomes the value the size
     /// reverts to when the declaration goes away. `None` writes `auto`.
     pub fn set_backend_size(&mut self, node: LayoutNode, horizontal: bool, size: Option<f32>) {
-        if self.contents.contains(&node.0) {
+        if self.is_dropped(node) || self.contents.contains(&node.0) {
             return;
         }
         let dim = size.map_or(Dimension::auto(), Dimension::length);
@@ -2294,6 +2303,9 @@ impl LayoutTree {
     /// expecting the intrinsic main-axis size in return. Wrapping text
     /// that reads only its width takes [`Self::set_text_measure_fn`].
     pub fn set_measure_fn(&mut self, node: LayoutNode, f: MeasureFn) {
+        if self.is_dropped(node) {
+            return;
+        }
         self.measures.text.remove(&node.0);
         self.measures.fns.insert(node.0, f);
         // Tell Taffy this leaf has a measure func so it doesn't
@@ -2306,6 +2318,9 @@ impl LayoutTree {
     /// the width it wraps at; anything that reads the offered height (a
     /// scroller, a control that fills) keeps a [`MeasureFn`].
     pub fn set_text_measure_fn(&mut self, node: LayoutNode, f: TextMeasureFn) {
+        if self.is_dropped(node) {
+            return;
+        }
         self.measures.fns.remove(&node.0);
         self.measures.text.insert(node.0, TextMeasure::new(f));
         let _ = self.tree.mark_dirty(node.0);
@@ -2329,6 +2344,9 @@ impl LayoutTree {
     /// layout style nor the children topology changed — Taffy would
     /// otherwise use its cached size.
     pub fn mark_dirty(&mut self, node: LayoutNode) {
+        if self.is_dropped(node) {
+            return;
+        }
         // A contents node has no Taffy footprint; the real ancestor
         // owns its children's layout.
         if let Some(n) = self.real_ancestor(node.0) {
@@ -2344,6 +2362,9 @@ impl LayoutTree {
     /// N × per-root layout cost on every refresh, even though only
     /// one root is active.
     pub fn is_dirty(&self, node: LayoutNode) -> bool {
+        if self.is_dropped(node) {
+            return false;
+        }
         match self.real_ancestor(node.0) {
             Some(n) => self.tree.dirty(n).unwrap_or(true),
             None => true,
@@ -2405,6 +2426,9 @@ impl LayoutTree {
     /// [`set_overflow_scroll`](Self::set_overflow_scroll), with or without
     /// the fill seed.
     fn mark_overflow_scroll(&mut self, node: LayoutNode, axis: runtime_shared::ScrollAxis, seed_fill: bool) {
+        if self.is_dropped(node) {
+            return;
+        }
         let _ = self.tree.set_style(node.0, {
             let mut style = self
                 .tree
@@ -2524,6 +2548,9 @@ impl LayoutTree {
     /// Taffy's own `set_style` marks the node dirty, so the next
     /// `compute()` reflows it (and its siblings).
     pub fn set_animated_max_height(&mut self, node: LayoutNode, value: Option<f32>) {
+        if self.is_dropped(node) {
+            return;
+        }
         let mut style = self
             .tree
             .style(node.0)
@@ -2553,6 +2580,9 @@ impl LayoutTree {
     /// Author styles that explicitly set `width`/`height` still
     /// override — `set_style` writes those into `size` directly.
     pub fn set_intrinsic_size(&mut self, node: LayoutNode, width: f32, height: f32) {
+        if self.is_dropped(node) {
+            return;
+        }
         let mut style = self
             .tree
             .style(node.0)
@@ -2586,6 +2616,9 @@ impl LayoutTree {
     /// Authors are presumed to want the root to fill its host area
     /// unless they explicitly override.
     pub fn compute(&mut self, root: LayoutNode, width: f32, height: f32) {
+        if self.is_dropped(root) {
+            return;
+        }
         let _t = PhaseTimer::start("layout_compute");
         self.compute_inner(root, width, height);
         // The pass rebuilt the hoisted list of every block it laid out as
@@ -3411,7 +3444,7 @@ impl LayoutTree {
     /// the measuring layout behind: call `compute` with the final box
     /// before reading frames.
     pub fn measure_main(&mut self, root: LayoutNode, horizontal: bool, cross: f32) -> f32 {
-        if self.contents.contains(&root.0) {
+        if self.is_dropped(root) || self.contents.contains(&root.0) {
             return 0.0;
         }
         let mut style = self.tree.style(root.0).cloned().unwrap_or_default();
@@ -3485,6 +3518,9 @@ impl LayoutTree {
     /// on the GPU backend) wraps and places it in this box. A contents
     /// node has no box of its own: its content box is its frame.
     pub fn content_box_of(&self, node: LayoutNode) -> Frame {
+        if self.is_dropped(node) {
+            return Frame::default();
+        }
         if self.contents.contains(&node.0) {
             let f = self.frame_of(node);
             return Frame { x: 0.0, y: 0.0, width: f.width, height: f.height };
@@ -3537,6 +3573,9 @@ impl LayoutTree {
     /// i.e. it's taken out of normal flow and contributes no in-flow
     /// size to its parent.
     pub fn is_absolute(&self, node: LayoutNode) -> bool {
+        if self.is_dropped(node) {
+            return false;
+        }
         self.tree
             .style(node.0)
             .map(|s| s.position == Position::Absolute)
@@ -3553,6 +3592,9 @@ impl LayoutTree {
     /// children are roots of their own while it is unattached, and link
     /// under the real ancestor once it is.
     pub fn is_root(&self, node: LayoutNode) -> bool {
+        if self.is_dropped(node) {
+            return false;
+        }
         !self.contents.contains(&node.0) && self.tree.parent(node.0).is_none()
     }
 
@@ -3561,6 +3603,9 @@ impl LayoutTree {
     /// matter for "why isn't this view positioned where I expect"
     /// debugging.
     pub fn debug_style(&self, node: LayoutNode) -> String {
+        if self.is_dropped(node) {
+            return "removed".to_string();
+        }
         if self.contents.contains(&node.0) {
             return "display=contents".to_string();
         }
@@ -3602,6 +3647,9 @@ impl LayoutTree {
     /// [`Self::children_of`] without allocating, for walks a backend runs
     /// over the whole tree on every pass.
     pub fn for_each_child(&self, node: LayoutNode, mut f: impl FnMut(LayoutNode)) {
+        if self.is_dropped(node) {
+            return;
+        }
         if self.contents.contains(&node.0) {
             self.for_each_logical_child(node, f);
             return;
@@ -3629,6 +3677,9 @@ impl LayoutTree {
     /// children (their frames are relative to its real ancestor, which
     /// is also what its own synthesized frame spans).
     pub fn children_of(&self, node: LayoutNode) -> Vec<LayoutNode> {
+        if self.is_dropped(node) {
+            return Vec::new();
+        }
         if self.contents.contains(&node.0) {
             return self
                 .logical_children
@@ -3646,6 +3697,9 @@ impl LayoutTree {
     /// backend lays it out against the viewport. Its entire subtree is
     /// outside the content space of ancestor scrollers until removal.
     pub fn mark_hoisted_portal(&mut self, node: LayoutNode) {
+        if self.is_dropped(node) {
+            return;
+        }
         self.hoisted_portals.insert(node.0);
     }
 
@@ -3654,6 +3708,7 @@ impl LayoutTree {
     /// `contentSize` — by walking the node's descendants in its content
     /// coordinate space, **respecting clipping**. Absolute children count
     /// unless the backend marks them with [`Self::mark_hoisted_portal`].
+    /// A removed scroller has zero extent on both axes.
     ///
     /// A naive "bounding box of every descendant frame on both axes" walk
     /// over-reports: it counts content that is clipped (never visible /
@@ -3683,6 +3738,9 @@ impl LayoutTree {
     /// non-wrapping button row, a wide table) from turning a vertical
     /// scroller into a horizontal one.
     pub fn scroll_content_extent(&self, scroll: LayoutNode) -> (f32, f32) {
+        if self.is_dropped(scroll) {
+            return (0.0, 0.0);
+        }
         let style = self.tree.style(scroll.0).cloned().unwrap_or(Style::default());
         let sf = self.frame_of(scroll);
         // The SCROLL axis is unbounded; the CROSS axis clips to the frame.
@@ -3740,6 +3798,9 @@ impl LayoutTree {
     /// so a contents node is skipped: a child of one reports the real
     /// ancestor, and a contents node reports its own real ancestor.
     pub fn parent_of(&self, node: LayoutNode) -> Option<LayoutNode> {
+        if self.is_dropped(node) {
+            return None;
+        }
         if self.contents.contains(&node.0) {
             return self
                 .logical_parent
@@ -5313,6 +5374,49 @@ mod tests {
             t.is_dropped(child),
             "remove_node is what actually retires the orphan"
         );
+    }
+
+    #[test]
+    fn regression_released_scroll_handle_reads_stale_taffy_style() {
+        let mut tree = LayoutTree::new();
+        let node = tree.new_node();
+        tree.set_overflow_scroll(node, false);
+        tree.remove_node(node);
+        assert_eq!(tree.scroll_content_extent(node), (0.0, 0.0));
+    }
+
+    #[test]
+    fn regression_released_handle_late_measurement_writes_index_stale_slots() {
+        let mut tree = LayoutTree::new();
+        let node = tree.new_node();
+        tree.remove_node(node);
+        tree.set_intrinsic_size(node, 40.0, 20.0);
+        tree.set_animated_max_height(node, Some(30.0));
+        tree.set_backend_size(node, true, Some(40.0));
+        tree.set_flex_shrink(node, 0.0);
+        tree.set_overflow_scroll(node, false);
+        tree.set_measure_fn(node, Rc::new(|_, _| Size::ZERO));
+        tree.set_text_measure_fn(node, Rc::new(|_| Size::ZERO));
+        assert!(!tree.measures.contains(node.0));
+        tree.remove_node(node);
+    }
+
+    #[test]
+    fn regression_released_handle_indexes_stale_content_box_and_tree_links() {
+        let mut tree = LayoutTree::new();
+        let node = tree.new_node();
+        tree.remove_node(node);
+        assert_eq!(tree.content_box_of(node), Frame::default());
+        assert_eq!(tree.parent_of(node), None);
+        assert!(!tree.is_root(node));
+        assert!(!tree.is_absolute(node));
+        assert_eq!(tree.debug_style(node), "removed");
+        assert!(tree.children_of(node).is_empty());
+        tree.for_each_child(node, |_| panic!("removed node has a child"));
+        tree.mark_dirty(node);
+        assert!(!tree.is_dirty(node));
+        assert_eq!(tree.measure_main(node, false, 100.0), 0.0);
+        tree.compute(node, 100.0, 100.0);
     }
 
     #[test]

@@ -2103,9 +2103,13 @@ impl WgpuBackend {
         &self,
         node: &WgpuNode,
     ) -> Option<runtime_shared::primitives::portal::ViewportRect> {
+        let layout = node.borrow().layout;
+        if self.layout.is_dropped(layout) {
+            return None;
+        }
         // Local frame (relative to the parent's content box) —
         // straight out of Taffy's computed layout.
-        let frame = self.layout.frame_of(node.borrow().layout);
+        let frame = self.layout.frame_of(layout);
         Some(runtime_shared::primitives::portal::ViewportRect {
             x: frame.x,
             y: frame.y,
@@ -2118,12 +2122,16 @@ impl WgpuBackend {
         &self,
         node: &WgpuNode,
     ) -> Option<runtime_shared::primitives::portal::ViewportRect> {
+        let layout = node.borrow().layout;
+        if self.layout.is_dropped(layout) {
+            return None;
+        }
         // Walk down from each root accumulating origins until we
         // hit `node`. `absolute_origin` already does this for the
         // host's pointer dispatch; the rect's size is just the
         // Taffy frame at the node.
         let origin = crate::host::absolute_origin(self, node);
-        let size = self.layout.frame_of(node.borrow().layout);
+        let size = self.layout.frame_of(layout);
         Some(runtime_shared::primitives::portal::ViewportRect {
             x: origin.0,
             y: origin.1,
@@ -3416,6 +3424,53 @@ mod a11y_tests {
         let (f1, f2) = (b.layout.frame_of(first.borrow().layout), b.layout.frame_of(second.borrow().layout));
         assert_eq!(f1.y, f2.y, "side by side, got {f1:?} and {f2:?}");
         assert!(f2.x >= f1.x + f1.width, "the second follows the first, got {f1:?} and {f2:?}");
+    }
+
+    #[test]
+    fn regression_released_scroll_handle_still_dispatches_scroll() {
+        use runtime_shared::primitives::scroll_view::ScrollViewOps;
+        let mut b = make_backend();
+        let scroll = b.create_scroll_view_impl(
+            runtime_shared::ScrollAxis::Vertical,
+            Some(Rc::new(|_, _| panic!("released handle fired on_scroll"))),
+            &Default::default(),
+        );
+        b.release_subtree_impl(&scroll);
+        let backend = Rc::new(RefCell::new(b));
+        install_global_self(Rc::downgrade(&backend));
+        crate::handles::WGPU_SCROLL_VIEW_OPS.scroll_to(&scroll, 0.0, 30.0);
+    }
+
+    #[test]
+    fn regression_released_handle_reports_a_phantom_zero_rect() {
+        let mut b = make_backend();
+        let node = b.create_view_impl(&Default::default());
+        // A live zero-sized box is still a valid frame.
+        assert!(b.frame_impl(&node).is_some());
+        assert!(b.absolute_frame_impl(&node).is_some());
+        b.release_subtree_impl(&node);
+        assert!(b.frame_impl(&node).is_none());
+        assert!(b.absolute_frame_impl(&node).is_none());
+    }
+
+    #[cfg(feature = "robot")]
+    #[test]
+    fn regression_robot_treats_released_geometry_as_a_scroll_target() {
+        use runtime_vocabulary::robot::{Query, Robot, RobotError};
+        let backend = Rc::new(RefCell::new(make_backend()));
+        let _app = crate::newcore::start(backend.clone(), |_| {}, || {
+            runtime_vocabulary::view().test_id("target").build()
+        });
+        let robot = Robot::new();
+        let target = robot.find(Query::test_id("target")).unwrap();
+        assert!(robot.frame(&target).unwrap().is_some());
+        // Exercise the interval before the scene teardown removes the
+        // Robot registration, with the backend node already released.
+        let node = backend.borrow().root().unwrap();
+        backend.borrow_mut().release_subtree_impl(&node);
+        assert!(matches!(robot.frame(&target), Err(RobotError::ElementGone)));
+        assert!(matches!(robot.absolute_frame(&target), Err(RobotError::ElementGone)));
+        assert!(matches!(robot.scroll_into_view(&target), Err(RobotError::ElementGone)));
     }
 
     #[test]

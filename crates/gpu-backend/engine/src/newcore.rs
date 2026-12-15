@@ -1732,6 +1732,10 @@ impl caps::AnimationOps for WgpuBackend {
 }
 
 impl caps::IntrospectionOps for WgpuBackend {
+    fn is_released(&self, node: &Self::Node) -> bool {
+        self.layout.is_dropped(node.borrow().layout)
+    }
+
     fn style_transition_active(&self, node: &Self::Node) -> bool {
         self.animator.style_transition_active(node.borrow().layout, crate::time::Instant::now())
     }
