@@ -3,8 +3,7 @@
 //! Drives the exact wiring the sidecar session thread installs —
 //! [`dev_server::newcore::install_robot_env`] — through the shared TCP
 //! bridge's in-process dispatch (`runtime_shared::robot::bridge::
-//! invoke_command`, the same path `BridgeHandle::poll` runs per socket
-//! command) and asserts the routing contract from both sides:
+//! invoke_command`) and asserts the synchronous routing contract from both sides:
 //!
 //! - element verbs (`find_element`, `click`) answer from the VOCABULARY
 //!   registry, with queries world-entered and actions settled through
@@ -63,7 +62,7 @@ fn newcore_session_serves_robot_verbs_and_catalog_over_one_bridge() {
 
     // Action + settle: the staged write must be committed (and the
     // label re-resolved) by the time the NEXT query answers.
-    invoke("click", serde_json::json!({ "element_id": id })).expect("click dispatches");
+    invoke("click", serde_json::json!({ "element_id": id, "wait": false })).expect("click dispatches");
     let after = invoke("find_element", serde_json::json!({ "test_id": "inc" }))
         .expect("re-query after click");
     let el2: serde_json::Value = serde_json::from_str(&after).unwrap();
@@ -109,7 +108,7 @@ fn newcore_session_serves_robot_verbs_and_catalog_over_one_bridge() {
 
     // A REAL vocab verb error (bad args) must NOT be masked by the
     // fallback — only the `unknown command:` marker falls through.
-    let err = invoke("click", serde_json::json!({})).expect_err("click without id errors");
+    let err = invoke("click", serde_json::json!({ "wait": false })).expect_err("click without id errors");
     assert!(
         !err.starts_with("unknown command:"),
         "real verb errors surface as-is: {err}"

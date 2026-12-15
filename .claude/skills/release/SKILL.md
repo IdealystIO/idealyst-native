@@ -300,6 +300,7 @@ plan names, on the targets they actually ship to:
 ```sh
 cargo test -q -p runtime-shared
 cargo test -q -p runtime-vocabulary
+cargo test -q -p render-wgpu --features robot
 cargo test -q -p idea-ui
 # Every backend's capability gaps are listed (reads source, no build of the
 # backends). It went red for a month unnoticed (#3264); CI's `checks`

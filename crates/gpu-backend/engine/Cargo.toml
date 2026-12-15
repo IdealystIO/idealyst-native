@@ -149,6 +149,8 @@ backend-image-source = { workspace = true }
 # `cargo test -p render-wgpu --target wasm32-unknown-unknown --lib` with
 # CHROMEDRIVER set (the workspace runner supplies web-glue's JS).
 [dev-dependencies]
+# Pump asynchronous Robot replies on the scene thread in tests/robot.rs.
+host-mock = { workspace = true }
 # `tests/robot.rs` reads the bridge's JSON replies.
 serde_json = { workspace = true }
 # `tests/capture.rs` blocks on its own device request.
