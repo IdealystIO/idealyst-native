@@ -1132,6 +1132,81 @@ and a `Dialog`, plus one project component.
    `RadioOption`, `SelectOption` and `SegmentOption` are records a model
    can set (LumiTask #3345, ad814ec5d).
 
+   **Ruling (Nicho, 2026-12-14), from design-projects:** `arena live`
+   serves the build with plain `python3 -m http.server`, which answers
+   404 at a route such as `/projects/2`, so four of design-projects'
+   eight browser items (13 of 22 points) failed in every run on the 404
+   alone. Each design-projects run is served instead through a static
+   server that sends `index.html` for an extensionless route
+   (`suite-tools/spa-serve.py`, swapped in on the same port once the
+   app is live). Plain run-0 was re-judged under it. `arena live`'s own
+   fallback is LumiTask #3349.
+
+   `design-projects` (max 41 points; runs run-0, run-1, run-2 plain, run-3, run-4, run-5 design)
+
+   | | idealyst MCP only | + design-mcp |
+   |---|---|---|
+   | Rubric points, mean (each run) | 41 (41/41/41) | 40 (41/37/41) |
+   | `idealyst lint` findings | 1 (4/0/0) | 2 (0/2/4) |
+   | Off-theme items failed (hex, px) | 0 (0/0/0) | 0 (0/0/0) |
+   | Compile commands the agent ran | 10 (9/9/11) | 9 (10/10/7) |
+   | `design_generate` calls | 0 (0/0/0) | 2 (1/3/1) |
+   | Active time, min | 13.3 (11.2/17.5/11.0) | 10.8 (10.3/12.0/10.2) |
+   | Turns | 168 (174/149/180) | 177 (165/196/170) |
+   | Agent tokens, k | 486 (430/511/518) | 473 (413/496/509) |
+   | idealyst MCP payload, k | 50.9 (45.3/61.2/46.1) | 31.1 (31.5/27.0/34.7) |
+   | Cost, $ | 6.65 (6.82/5.92/7.20) | 6.52 (6.08/7.32/6.16) |
+   | MCP calls | 86 (90/81/87) | 98 (80/115/100) |
+   | MCP errors | 2 (3/1/2) | 2 (1/2/2) |
+   | Framework-source reads | 24 (28/20/25) | 21 (22/15/25) |
+
+   design-projects: five of six runs scored full marks. Design run-4 lost
+   the keyboard reorder (37 of 41): after two Alt+Up moves the focus
+   fell to the page, so Alt+Down did nothing. Every run in both arms
+   wrote its own code to put focus back on a task after it moved,
+   because on web a keyed `for` moves a row with `insertBefore`, which
+   blurs what was focused inside it; run-4's version held for one move.
+   That is a framework gap (LumiTask #3350). Every design run built a
+   model and generated, with the list rows and the keyboard handling in
+   code slots. The arms cost the same, design-mcp a little faster. The
+   lint findings are `prefer-component` in both arms: plain run-0 on its
+   positional screen functions, the design runs on slot functions
+   (before #3271).
+
+   **The suite (six scenarios, 18 runs per arm):**
+
+   | | idealyst MCP only | + design-mcp |
+   |---|---|---|
+   | Rubric points, of the full maximum | 730 / 738 (98.9%) | 724 / 738 (98.1%) |
+   | Runs below full marks | 3 (all in members) | 5 (members 3, settings 1, projects 1) |
+   | `idealyst lint` findings, all runs | 4 | 45 |
+   | Cost per run, $ | 3.24 | 3.42 |
+   | Active time per run, min | 7.8 | 9.3 |
+
+   The proposal predicted fewer compile cycles, lint findings and
+   off-theme values with design-mcp. None of that showed: a naive agent
+   with the idealyst MCP alone built every scenario to within a few
+   points of full marks (members' `ListStates` points were missed in
+   both arms), on the kit and the theme, so design-mcp had little
+   to remove. Where it helped: the agent read far less of the idealyst
+   MCP's answers (its payload fell by 39% to 96%); it read less
+   framework source on settings, invite and projects; and
+   design-settings was cheaper with it ($0.99 against $1.29). Where it
+   hurt: more turns everywhere, more time on notes, members and invite
+   (notes about twice as long and 50% dearer), more framework-source
+   reads on notes, members and setup,
+   `design_edit` ops the agent got wrong, a preview-host error that
+   pointed at framework paths, and lint findings from the slot shape it
+   asked for (#3271, after the snapshot). The model also couldn't hold
+   every kit prop: design-setup's agents abandoned it for hand-written
+   code when `Flow`'s steps and `RadioGroup`'s options were missing
+   (#3345). The design arm's two extra misses (settings run-5 left the
+   template's demo code in place; projects run-4's focus workaround held
+   for one move) are agent slips the plain arm happened not to make. With the fixes since
+   the snapshot (#3271, #3282, #3345) a rerun should lose most of the
+   design arm's lint and errors; whether it then beats the plain arm is
+   not shown here.
+
 **Phase 2: apps and data.** App files with `AppFrame`, swap and stack
 navigators and routes; `SplitView` and `Flow` screens; the primitives
 tier with sheet references; `resource` bindings through `ListStates`;
