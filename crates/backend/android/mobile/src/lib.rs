@@ -43,6 +43,8 @@ mod imp;
 #[cfg(target_os = "android")]
 mod logger;
 mod native_readback_policy;
+#[cfg(any(target_os = "android", test))]
+mod splice_policy;
 
 /// Post-dispatch hook: thread-local `fn()` slot the scheduler /
 /// async-executor fire after invoking a callback that may run author

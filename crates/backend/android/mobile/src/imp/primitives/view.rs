@@ -85,7 +85,7 @@ pub(crate) fn remove_child(b: &mut AndroidBackend, parent: &GlobalRef, child: &G
 /// Anchorless regions splice their rows at a stable `base_index` so a
 /// region with trailing static siblings rebuilds in place. Mirrors
 /// `insert`'s portal / detached-root skips + Taffy wiring, but uses the
-/// indexed `addView(View, int)` overload and `add_child_at_index`.
+/// indexed insertion for new children and a temporary detach for moves.
 pub(crate) fn insert_at(
     b: &mut AndroidBackend,
     parent: &mut GlobalRef,
@@ -99,21 +99,64 @@ pub(crate) fn insert_at(
         return;
     }
     let target = super::scroll_view::inner_for(b, parent).unwrap_or_else(|| parent.clone());
-    // Clamp to the current child count so an out-of-range index appends.
-    let child_count = with_env(|env| {
-        env.call_method(target.as_obj(), "getChildCount", "()I", &[])
-            .and_then(|v| v.i())
-            .unwrap_or(0)
-    });
-    let idx = (index as i32).min(child_count);
+    use crate::splice_policy::{placement, Placement};
     with_env(|env| {
-        jcall!(env, target.as_obj(), "android/view/ViewGroup", "addView", "(Landroid/view/View;I)V", [JValue::Object(&child.as_obj()), JValue::Int(idx)])
-        .unwrap();
+        let group = target.as_obj();
+        let view = JValue::Object(child.as_obj());
+        let count = env
+            .call_method(group, "getChildCount", "()I", &[])
+            .unwrap()
+            .i()
+            .unwrap();
+        let old = env
+            .call_method(group, "indexOfChild", "(Landroid/view/View;)I", &[view])
+            .unwrap()
+            .i()
+            .unwrap();
+        match placement(index, count, old) {
+            Placement::Stay => {}
+            Placement::Add(idx) => {
+                env.call_method(
+                    group,
+                    "addView",
+                    "(Landroid/view/View;I)V",
+                    &[view, JValue::Int(idx)],
+                )
+                .unwrap();
+            }
+            Placement::Move(idx) => {
+                // removeView clears descendant focus. The temporary detach pair
+                // keeps the row in the window and must finish in this UI turn.
+                let params = env
+                    .call_method(
+                        child.as_obj(),
+                        "getLayoutParams",
+                        "()Landroid/view/ViewGroup$LayoutParams;",
+                        &[],
+                    )
+                    .unwrap()
+                    .l()
+                    .unwrap();
+                let params = env.auto_local(params);
+                env.call_method(group, "detachViewFromParent", "(I)V", &[JValue::Int(old)])
+                    .unwrap();
+                env.call_method(
+                    group,
+                    "attachViewToParent",
+                    "(Landroid/view/View;ILandroid/view/ViewGroup$LayoutParams;)V",
+                    &[view, JValue::Int(idx), JValue::Object(&params)],
+                )
+                .unwrap();
+                env.call_method(group, "requestLayout", "()V", &[]).unwrap();
+                env.call_method(group, "invalidate", "()V", &[]).unwrap();
+            }
+        }
     });
+    // LayoutTree resolves the reference before unlinking independently.
     let parent_layout = b.layout_for_view(&target);
     let child_layout = b.layout_for_view(&child);
     b.layout
-        .add_child_at_index(parent_layout, child_layout, idx as usize);
+        .add_child_at_index(parent_layout, child_layout, index);
     b.layout.mark_dirty(parent_layout);
 }
 

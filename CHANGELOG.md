@@ -6267,6 +6267,9 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **backend-android-mobile** — Reordering keyed rows keeps the focused
+  editor attached without calling `addView` on an already-parented row (#3357).
+
 - **ToastHost leaves the header clickable on GPU** (`render-wgpu` patch,
   #3361). Click-through overlays pass input through empty space while
   individual cards can opt back in. Viewport overlays use the shared

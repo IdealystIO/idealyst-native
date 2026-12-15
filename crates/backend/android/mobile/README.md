@@ -3,6 +3,18 @@
 Android backend for the framework. Drives the Android `View` hierarchy
 via JNI from Rust.
 
+## Keyed moves
+
+`Host::insert_at` resolves the sibling before unlinking a row. A child
+already in the target ViewGroup keeps its layout parameters and focus
+through a temporary detach and attach. The layout tree receives the
+original reference index and accounts for the old slot independently.
+
+Run `cargo test -p backend-android-mobile` for the placement policy. With
+the debug CLI built, run `bash tests/keyed-move/build.sh` from this crate,
+then `ANDROID_SERIAL=emulator-… python3 tests/keyed-move/check.py` on
+a dedicated emulator to check native order and EditText focus.
+
 ## Architecture
 
 Two pieces ship together, both inside this crate's directory:

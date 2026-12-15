@@ -1,0 +1,23 @@
+[package]
+name = "keyed-move-probe"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+idealyst = { path = "../../../../../idealyst" }
+runtime-core = { path = "../../../../../runtime/core" }
+runtime-vocabulary = { path = "../../../../../runtime/vocabulary" }
+runtime-scene = { path = "../../../../../runtime/scene" }
+runtime-shared = { path = "../../../../../runtime/shared" }
+
+[package.metadata.idealyst.app]
+name      = "Keyed Move Probe"
+bundle_id = "io.idealyst.keyedmove"
+version   = "0.0.1"
+targets   = ["android"]
