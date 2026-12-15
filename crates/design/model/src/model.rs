@@ -118,6 +118,15 @@ pub struct HandlerDecl {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Action {
+    /// Start a scoped mutation and optionally refresh a collection on success.
+    Call {
+        call: String,
+        args: BTreeMap<String, Value>,
+        busy: String,
+        error: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        refresh: Option<String>,
+    },
     /// An app route id or "back".
     Navigate { navigate: String },
     /// Set a state to a literal.

@@ -27,7 +27,7 @@ pub struct DesignService {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct VocabularyRequest {
-    /// `component` (default), `layout`, `primitive`, `sheet`, `token` or `icon`.
+    /// `component` (default), `server_fn`, `layout`, `primitive`, `sheet`, `token` or `icon`.
     pub kind: Option<String>,
     /// One entry in full (`idea_ui::Button`, `spacing.md`).
     pub name: Option<String>,
@@ -333,6 +333,13 @@ impl DesignService {
         let filter = req.filter.unwrap_or_default().to_lowercase();
         let kind = req.kind.as_deref().unwrap_or("component");
         match kind {
+            "server_fn" => {
+                let entries:Vec<_>=vocab.server_fns.iter().filter(|(path,_)| path.to_lowercase().contains(&filter) &&
+                    req.name.as_ref().is_none_or(|name|name==*path))
+                    .map(|(path,f)|json!({"path":path,"args":f.args,"collection":f.collection})).collect();
+                if entries.is_empty() && req.name.is_some() {return fail("unknown server function");}
+                return ok(json!(entries).to_string());
+            }
             "primitive" => return ok(design_model::PRIMITIVES.join(", ") + " (opt in with primitives. view and scroll_view take children, text takes content, image takes src and alt, icon takes data. style accepts {\"sheet\": path})"),
             "sheet" => {
                 return ok(vocab
@@ -496,7 +503,7 @@ impl DesignService {
     }
 
     #[tool(
-        description = "For apps use set_file on routes, navigator or name. Set resources via set_file with [{id,query,fetch,preview,blank,failed_title,retry_label,no_match}]. Bind ListStates with node.resource and iterate its id in regions.rows using key self. Screen handlers may navigate by route id or back. Edit a model with ops (all or none) and save it; returns the check result. Values: {\"text\"}, {\"bool\"}, {\"number\"}, {\"choice\": key}, {\"some\"}, {\"none\": true}, {\"list\": […]}, {\"record\": type, part: value…}, {\"token\": path}, {\"icon\": set::name}, {\"read\": state}, {\"bind\": state}, {\"handler\": id}, {\"slot\": fn}. Nodes: {\"id\", \"c\": component path, \"props\", \"regions\": {name: node}, \"children\": […]}, or {\"id\", \"if\": {\"read\": s}, \"children\", \"else\"}, {\"id\", \"for\": list_state, \"as\", \"key\", \"children\"}, {\"id\", \"code\": slot}. Handlers: {\"id\", \"do\": [{\"set\": state, \"to\": value}, {\"toggle\": state}, {\"toast\": message}]} or {\"id\", \"slot\": fn}."
+        description = "For apps use set_file on routes, navigator or name. Set resources via set_file with [{id,query,fetch,preview,blank,failed_title,retry_label,no_match}]. Bind ListStates with node.resource and iterate its id in regions.rows using key self. Use vocabulary server_fn paths for fetch or a handler action {call, args: {name: value}, busy: bool_state, error: string_state, refresh?: resource}. Screen handlers may navigate by route id or back. Edit a model with ops (all or none) and save it; returns the check result. Values: {\"text\"}, {\"bool\"}, {\"number\"}, {\"choice\": key}, {\"some\"}, {\"none\": true}, {\"list\": […]}, {\"record\": type, part: value…}, {\"token\": path}, {\"icon\": set::name}, {\"read\": state}, {\"bind\": state}, {\"handler\": id}, {\"slot\": fn}. Nodes: {\"id\", \"c\": component path, \"props\", \"regions\": {name: node}, \"children\": […]}, or {\"id\", \"if\": {\"read\": s}, \"children\", \"else\"}, {\"id\", \"for\": list_state, \"as\", \"key\", \"children\"}, {\"id\", \"code\": slot}. Handlers: {\"id\", \"do\": [{\"set\": state, \"to\": value}, {\"toggle\": state}, {\"toast\": message}]} or {\"id\", \"slot\": fn}."
     )]
     async fn design_edit(&self, Parameters(req): Parameters<EditRequest>) -> Result<CallToolResult, McpError> {
         if let Some(app) = tri!(self.app(&req.path)) {

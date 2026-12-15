@@ -406,6 +406,7 @@ impl Walker {
                     state::toggle(&h.state);
                 }
             }
+            Action::Call { .. } => {} // Previews never dispatch RPCs.
             Action::Navigate { navigate } => {
                 if let Some(go) = go {
                     go(navigate);

@@ -110,3 +110,30 @@ and refetches on retry. Previews use only the declaration's `preview`
 (`"loading"`, `{"failed":"Offline"}`, or `{"rows":["Ada"]}`). To see no
 results use empty rows and force a nonempty query. The fixture tests
 `resources` and `retry` cover previews, SSR and mounted input.
+
+## Server calls
+
+`vocabulary(kind: "server_fn")` discovers public and crate-visible
+`#[server]` async functions in the app library's ordinary module tree.
+It reads Rust signatures from source, so keep the functions and their
+modules visible to the generated client. Feature conditions, re-exports,
+custom module paths and type aliases aren't resolved. Use String, bool,
+i32, u32 or f64 arguments. The host skips `#[ctx]` extractors.
+Return a Result with a displayable error.
+
+Use a function taking one String and returning a string list as the
+resource's `fetch` path. For a mutation use a handler like this one from
+[invite](fixture/design/invite.screen.json).
+
+```json
+{"id":"send","do":[{"call":"crate::directory::invite",
+  "args":{"name":{"read":"name"},"notify":{"bool":true}},
+  "busy":"busy","error":"failure","refresh":"members"}]}
+```
+
+The named arguments are literals or state reads. Declare bool `busy`
+and String `failure` state. The screen ignores repeat presses while busy,
+clears the error on retry and optionally refetches `refresh` on success.
+Completion runs in the component scope. Other actions in the same handler
+run immediately. Previews use sample rows and ignore calls. The fixture
+uses the server feature for local tests (`server` and `invite`).

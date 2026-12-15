@@ -15,3 +15,4 @@ pub mod workspace;
 pub mod tile_screen;
 pub mod members_screen;
 pub mod members_screen_slots;
+pub mod invite_screen;

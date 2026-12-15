@@ -1,0 +1,150 @@
+{
+  "format": 1,
+  "kind": "screen",
+  "name": "InviteScreen",
+  "state": [
+    {
+      "id": "query",
+      "type": "String",
+      "init": {
+        "text": ""
+      }
+    },
+    {
+      "id": "name",
+      "type": "String",
+      "init": {
+        "text": ""
+      }
+    },
+    {
+      "id": "busy",
+      "type": "bool",
+      "init": {
+        "bool": false
+      }
+    },
+    {
+      "id": "failure",
+      "type": "String",
+      "init": {
+        "text": ""
+      }
+    }
+  ],
+  "resources": [
+    {
+      "id": "members",
+      "query": "query",
+      "fetch": "crate::directory::members",
+      "preview": {
+        "rows": [
+          "Ada"
+        ]
+      },
+      "blank": "No members yet",
+      "failed_title": "Cannot load members",
+      "retry_label": "Try again",
+      "no_match": "No matching members"
+    }
+  ],
+  "tree": {
+    "id": "body",
+    "c": "idea_ui::Stack",
+    "children": [
+      {
+        "id": "name_field",
+        "c": "idea_ui::Field",
+        "props": {
+          "value": {
+            "bind": "name"
+          }
+        }
+      },
+      {
+        "id": "submit",
+        "c": "idea_ui::Button",
+        "props": {
+          "label": {
+            "text": "Invite"
+          },
+          "disabled": {
+            "read": "busy"
+          },
+          "on_click": {
+            "handler": "send"
+          }
+        }
+      },
+      {
+        "id": "message",
+        "c": "idea_ui::Typography",
+        "props": {
+          "content": {
+            "read": "failure"
+          }
+        }
+      },
+      {
+        "id": "states",
+        "c": "idea_ui_layout::ListStates",
+        "resource": "members",
+        "regions": {
+          "loading": {
+            "id": "wait",
+            "c": "idea_ui::Typography",
+            "props": {
+              "content": {
+                "text": "Loading members"
+              }
+            }
+          },
+          "rows": {
+            "id": "list",
+            "c": "idea_ui::List",
+            "children": [
+              {
+                "id": "entries",
+                "for": "members",
+                "as": "member",
+                "key": "self",
+                "children": [
+                  {
+                    "id": "row",
+                    "c": "idea_ui::ListItem",
+                    "props": {
+                      "label": {
+                        "read": "member"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "handlers": [
+    {
+      "id": "send",
+      "do": [
+        {
+          "call": "crate::directory::invite",
+          "args": {
+            "name": {
+              "read": "name"
+            },
+            "notify": {
+              "bool": true
+            }
+          },
+          "busy": "busy",
+          "error": "failure",
+          "refresh": "members"
+        }
+      ]
+    }
+  ]
+}

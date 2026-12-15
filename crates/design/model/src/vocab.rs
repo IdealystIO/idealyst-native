@@ -110,6 +110,13 @@ impl Tier {
 /// The crates whose components are the kit tier.
 pub const KIT_CRATES: &[&str] = &["idea_ui", "idea_ui_layout", "idea_ui_nav"];
 
+/// Client arguments in declaration order, excluding request extractors.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServerFn {
+    pub args: Vec<(String,String)>,
+    pub collection: bool,
+}
+
 /// What a model can use, served by the preview host.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Vocabulary {
@@ -130,6 +137,8 @@ pub struct Vocabulary {
     #[serde(default)]
     pub crates: BTreeMap<String, String>,
     pub components: Vec<ComponentSpec>,
+    #[serde(default)]
+    pub server_fns: BTreeMap<String, ServerFn>,
     #[serde(default)]
     pub tokens: Vec<TokenSpec>,
     #[serde(default)]

@@ -97,6 +97,7 @@ pub fn build(project: &str) -> Vocabulary {
         surface: String::new(),
         crates: BTreeMap::new(),
         components,
+        server_fns: BTreeMap::new(),
         tokens,
         sheets,
         icons,

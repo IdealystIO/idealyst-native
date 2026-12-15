@@ -28,3 +28,11 @@ lint = { workspace = true }
 # Drives the generated screen's controls (typing, pressing) in process.
 host-mock = { path = "../../dev/host-mock" }
 serde_json = { workspace = true }
+
+[features]
+# Run the annotated functions in process in the fixture.
+default = ["server"]
+server = ["server/server"]
+
+[dependencies.server]
+workspace = true

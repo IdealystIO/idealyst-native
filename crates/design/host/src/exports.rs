@@ -16,6 +16,7 @@ mod source_extract;
 /// Component files the catalog records relative to a workspace are
 /// resolved against `root` and its ancestors.
 pub fn fill(vocab: &mut Vocabulary, root: &Path) {
+    crate::server_fns::fill(vocab, root);
     let components: Vec<serde_json::Value> = vocab
         .components
         .iter()

@@ -128,8 +128,17 @@ impl Cx<'_> {
         }
         for r in &m.resources {
             let error = |msg| Diagnostic::error("resource", None, Some(&r.id), msg);
-            if !is_ident(&r.fetch) || m.state(&r.query).is_none_or(|s| normalize_type(&s.ty) != "String") {
-                self.out.push(error("expected a fetch slot and String query state"));
+            let valid_fetch = if r.fetch.starts_with("crate::") {
+                self.vocab
+                    .server_fns
+                    .get(&r.fetch)
+                    .is_some_and(|f| f.collection && matches!(f.args.as_slice(), [(_,ty)] if ty=="String"))
+            } else {
+                is_ident(&r.fetch)
+            };
+            if !valid_fetch || m.state(&r.query).is_none_or(|s| normalize_type(&s.ty) != "String") {
+                self.out
+                    .push(error("expected a fetch slot or catalogued String → string list server function and String query state"));
             }
             if [&r.blank, &r.failed_title, &r.retry_label, &r.no_match].iter().any(|s| s.trim().is_empty()) {
                 self.out.push(error("supply blank, failed_title, retry_label and no_match text"));
@@ -204,6 +213,30 @@ impl Cx<'_> {
 
     fn action(&mut self, handler: &str, action: &Action) {
         let (target, check): (&str, TypeCheck<'_>) = match action {
+            Action::Call { call, args, busy, error, refresh } => {
+                let bad = |msg| Diagnostic::error("server-call", None, Some(handler), msg);
+                let Some(f) = self.vocab.server_fns.get(call) else {
+                    self.out.push(bad("unknown server function, check vocabulary server_fn"));
+                    return;
+                };
+                let state_is = |id: &str, ty: &str| self.model.state(id).is_some_and(|s| normalize_type(&s.ty) == ty);
+                if f.args.len() != args.len()
+                    || !f.args.iter().all(|(name, ty)| match args.get(name) {
+                        Some(Value::Read(id)) => state_is(id, ty),
+                        Some(v) => literal_fits(v, ty).is_ok(),
+                        None => false,
+                    })
+                {
+                    self.out.push(bad("supply each server argument by name with a matching literal or state read"));
+                }
+                if !state_is(busy, "bool")
+                    || !state_is(error, "String")
+                    || refresh.as_ref().is_some_and(|id| self.model.resource(id).is_none())
+                {
+                    self.out.push(bad("expected bool busy and String error states and an optional resource to refresh"));
+                }
+                return;
+            }
             Action::Navigate { navigate } => {
                 if navigate.is_empty() || !navigate.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
                     self.out.push(Diagnostic::error(
@@ -646,7 +679,9 @@ fn literal_fits(value: &Value, ty: &str) -> Result<(), String> {
     let ok = match (ty.as_str(), value) {
         ("String", Value::Text(_)) | ("bool", Value::Bool(_)) => true,
         ("f32" | "f64", Value::Number(_)) => true,
-        ("i8" | "i16" | "i32" | "i64" | "isize" | "u8" | "u16" | "u32" | "u64" | "usize", Value::Number(n)) => n.fract() == 0.0,
+        ("i32", Value::Number(n)) => n.fract() == 0.0 && (i32::MIN as f64..=i32::MAX as f64).contains(n),
+        ("u32", Value::Number(n)) => n.fract() == 0.0 && (0.0..=u32::MAX as f64).contains(n),
+        ("i8" | "i16" | "i64" | "isize" | "u8" | "u16" | "u64" | "usize", Value::Number(n)) => n.fract() == 0.0,
         (t, Value::None) => t.starts_with("Option<"),
         (t, Value::Some(inner)) => match t.strip_prefix("Option<").and_then(|t| t.strip_suffix('>')) {
             Some(inner_ty) => return literal_fits(inner, inner_ty),

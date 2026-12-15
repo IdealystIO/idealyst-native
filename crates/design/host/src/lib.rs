@@ -20,6 +20,7 @@
 //! A host's `main` is one call: `design_host::serve(HostConfig { project:
 //! "my_app", install_theme: my_app::brand::install, root: "/path/to/my_app" })`.
 
+mod server_fns;
 pub mod exports;
 pub mod probe;
 pub mod protocol;

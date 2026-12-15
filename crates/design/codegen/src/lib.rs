@@ -92,6 +92,9 @@ pub fn generate(model: &Model, vocab: &Vocabulary, speller: &dyn Speller, source
     gen.spelled = spelled;
     let tree = gen.node(&model.tree, 2, &BTreeSet::new())?;
     for r in &model.resources {
+        if r.fetch.starts_with("crate::") {
+            continue;
+        }
         let name = &r.fetch;
         let signature = format!("pub async fn {name}(query: String) -> Result<Vec<String>, String>");
         if gen.slots.iter().any(|s| &s.name == name && s.signature != signature)
@@ -607,7 +610,12 @@ impl<'a> Gen<'a> {
         }
         for r in &model.resources {
             self.core.insert("resource");
-            body.push(format!("    let {} = resource({}, move |q, _cancel| slots::{}(q));", r.id, r.query, r.fetch));
+            let fetch = if r.fetch.starts_with("crate::") {
+                format!("async move {{ {}(q).await.map_err(|e| e.to_string()) }}", r.fetch)
+            } else {
+                format!("slots::{}(q)", r.fetch)
+            };
+            body.push(format!("    let {} = resource({}, move |q, _cancel| {fetch});", r.id, r.query));
         }
         let needs_state = self.uses_state || !model.derived.is_empty() || model.handlers.iter().any(|h| h.slot.is_some());
         if needs_state {
@@ -637,7 +645,11 @@ impl<'a> Gen<'a> {
                         self.imports.insert("idea_ui::push_toast".to_string());
                         self.imports.insert("idea_ui::tone".to_string());
                     }
-                    let steps: Vec<String> = h.actions.iter().map(|a| action_code(model, a)).collect();
+                    if h.actions.iter().any(|a| matches!(a, Action::Call { .. })) {
+                        self.core.extend(["spawn_then_in", "ScopeAlive"]);
+                        body.push("    let __alive = ScopeAlive::current();".into());
+                    }
+                    let steps: Vec<String> = h.actions.iter().map(|a| action_code(model, self.vocab, a)).collect();
                     format!("{{ {unused}{} }}", steps.join(" "))
                 }
             };
@@ -789,8 +801,21 @@ fn literal(value: &Value, ty: &str) -> String {
     }
 }
 
-fn action_code(model: &Model, action: &Action) -> String {
+fn action_code(model: &Model, vocab: &Vocabulary, action: &Action) -> String {
     match action {
+        Action::Call { call, args, busy, error, refresh } => {
+            let params = vocab.server_fns[call]
+                .args
+                .iter()
+                .map(|(name, ty)| match &args[name] {
+                    Value::Read(id) => format!("{id}.get()"),
+                    value => literal(value, ty),
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let success = refresh.as_ref().map(|id| format!("{id}.refetch();")).unwrap_or_default();
+            format!("if !{busy}.get() {{ let __task = {call}({params}); {busy}.set(true); {error}.set(String::new()); spawn_then_in(&__alive, __task, move |result| {{ {busy}.set(false); match result {{ Ok(_) => {{ {success} }}, Err(e) => {error}.set(e.to_string()) }} }}); }}")
+        }
         Action::Set { set, to } => {
             let ty = model.value_type(set).expect("checked");
             format!("{set}.set({});", literal(to, ty))
@@ -837,7 +862,10 @@ mod tests {
     #[test]
     fn a_toast_action_pushes_a_neutral_toast() {
         let model = Model::load(r#"{"format": 1, "kind": "screen", "name": "S", "tree": {"id": "r", "c": "x::Y"}}"#).unwrap();
-        assert_eq!(action_code(&model, &Action::Toast { toast: "Saved \"now\"".into() }), r#"push_toast("Saved \"now\"", tone::Neutral);"#);
+        assert_eq!(
+            action_code(&model, &Vocabulary::default(), &Action::Toast { toast: "Saved \"now\"".into() }),
+            r#"push_toast("Saved \"now\"", tone::Neutral);"#
+        );
     }
 
     #[test]
