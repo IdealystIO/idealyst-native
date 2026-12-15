@@ -77,3 +77,35 @@ fn a_bound_switchs_own_handler_runs_after_the_write() {
     assert!(checked(&h, "Weekly digest"), "the bind wrote the digest's state");
     assert!(checked(&h, "Product updates"), "the model's handler ran with the new value");
 }
+#[test]
+fn stack_actions_push_and_return() {
+    std::thread::Builder::new()
+        .stack_size(32 << 20)
+        .spawn(|| {
+            host_mock::pump::install_scheduler();
+            let h = Harness::new();
+            let _root = h.mount(h.world.enter(|| {
+                design_fixture::brand::install();
+                runtime_core::ui! { design_fixture::design::portfolio::Portfolio() }
+            }));
+            h.flush();
+            let active = || {
+                h.world.enter(|| {
+                    runtime_core::inject::<runtime_vocabulary::prims::StackNav>()
+                        .unwrap()
+                        .active_route
+                        .get()
+                })
+            };
+            assert_eq!(active(), "index");
+            h.world.enter(|| h.press_labelled("Open project"));
+            h.flush();
+            assert_eq!(active(), "project");
+            h.world.enter(|| h.press_labelled("Return to projects"));
+            h.flush();
+            assert_eq!(active(), "index");
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}

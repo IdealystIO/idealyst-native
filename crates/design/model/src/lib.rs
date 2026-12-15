@@ -16,6 +16,7 @@
 //!
 //! Data only (serde): the crate builds for wasm32.
 
+pub mod app;
 pub mod check;
 pub mod lower;
 pub mod migrate;

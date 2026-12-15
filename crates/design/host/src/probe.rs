@@ -121,8 +121,13 @@ pub fn compare(model: &Model, vocab: &Vocabulary, install_theme: fn(), width: f3
         let Some(NodeKind::Component(path)) = node.kind() else { continue };
         let Some(spec) = vocab.component(path) else { continue };
         let render = |theme| {
-            let request = RenderRequest { width, height: 900.0, theme, state: state.clone() };
-            crate::render::ssr(model, vocab, install_theme, &request, Some(node.id.clone()))
+            let request = RenderRequest {
+                width,
+                height: 900.0,
+                theme,
+                state: state.clone(),
+            };
+            crate::render::ssr(model, vocab, install_theme, &request, Some(node.id.clone()), None)
                 .map(|(page, _)| resolve(&page.html, &page.head_css))
                 .map_err(|e| format!("node `{}`: {e}", node.id))
         };

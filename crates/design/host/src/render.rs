@@ -11,8 +11,12 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
-use design_model::{Model, Node, NodeKind, Value, Vocabulary};
 use design_live::walk::Walker;
+use design_model::app::{App, Navigator};
+use design_model::{Model, Node, NodeKind, Value, Vocabulary};
+use runtime_core::{Element, component, rx, signal, ui};
+include!(concat!(env!("OUT_DIR"), "/frame.rs"));
+
 use runtime_core::previews::ControlValue;
 use serde::{Deserialize, Serialize};
 
@@ -88,7 +92,18 @@ pub struct RenderError {
 /// Render `model` as `request` asks. `install_theme` is the app's theme
 /// install, run first in the render's world.
 pub fn render(model: &Model, vocab: &Vocabulary, install_theme: fn(), request: &RenderRequest) -> Result<Rendered, RenderError> {
-    let page = match ssr(model, vocab, install_theme, request, None) {
+    render_route(model, vocab, install_theme, request, None)
+}
+
+/// A still preview uses the selected screen in the same frame as the navigator.
+pub fn render_route(
+    model: &Model,
+    vocab: &Vocabulary,
+    install_theme: fn(),
+    request: &RenderRequest,
+    frame: Option<(App, String)>,
+) -> Result<Rendered, RenderError> {
+    let page = match ssr(model, vocab, install_theme, request, None, frame) {
         Ok(page) => page,
         Err(message) => {
             // The builder's own failures name their node; a component's
@@ -114,6 +129,7 @@ pub(crate) fn ssr(
     install_theme: fn(),
     request: &RenderRequest,
     only: Option<String>,
+    frame: Option<(App, String)>,
 ) -> Result<(backend_ssr::RenderedPage, Vec<String>), String> {
     let vocab = vocab.clone();
     let request = request.clone();
@@ -141,7 +157,10 @@ pub(crate) fn ssr(
                     }
                     None => {
                         let tree = walker.model().tree.clone();
-                        walker.node(&tree, &HashMap::new())
+                        let screen=walker.node(&tree, &HashMap::new());
+                        let Some((app,active))=frame else {return screen};
+                        let tabs=signal(app.routes.into_iter().map(|r|Tab::new(r.id,r.label)).collect::<Vec<_>>());
+                        ui!{RouteFrame(tabs=tabs, active=active, navigate=Rc::new(|_:&str|{}) as Rc<dyn Fn(&str)>, swap=app.navigator==Navigator::Swap){screen}}
                     }
                 }
             });
@@ -171,7 +190,9 @@ fn culprit(model: &Model, vocab: &Vocabulary, install_theme: fn(), request: &Ren
         .collect();
     // Deepest first: a parent built alone renders without the child that
     // broke it.
-    ids.into_iter().rev().find(|id| ssr(model, vocab, install_theme, request, Some(id.clone())).is_err())
+    ids.into_iter()
+        .rev()
+        .find(|id| ssr(model, vocab, install_theme, request, Some(id.clone()), None).is_err())
 }
 
 /// A model control value as the preview layer's: the walker's, shared so

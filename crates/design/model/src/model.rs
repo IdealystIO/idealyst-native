@@ -93,6 +93,8 @@ pub struct HandlerDecl {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Action {
+    /// An app route id or "back".
+    Navigate { navigate: String },
     /// Set a state to a literal.
     Set { set: String, to: Value },
     /// Flip a `bool` state.

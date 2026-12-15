@@ -299,18 +299,19 @@ impl Walker {
         Rc::new(move |id: &str| {
             let this = this.clone();
             let id = id.to_string();
+            let go = runtime_world::inject::<Rc<dyn Fn(&str)>>();
             Some(Rc::new(move || {
                 let Some(walker) = this.upgrade() else { return };
                 let model = walker.model();
                 let Some(handler) = model.handler(&id) else { return };
                 for action in &handler.actions {
-                    walker.run(action);
+                    walker.run(action, go.as_deref());
                 }
             }) as Rc<dyn Fn()>)
         })
     }
 
-    fn run(&self, action: &Action) {
+    fn run(&self, action: &Action, go: Option<&dyn Fn(&str)>) {
         match action {
             Action::Set { set, to } => {
                 if let Some(h) = self.states.borrow().get(set) {
@@ -320,6 +321,11 @@ impl Walker {
             Action::Toggle { toggle } => {
                 if let Some(h) = self.states.borrow().get(toggle) {
                     state::toggle(&h.state);
+                }
+            }
+            Action::Navigate { navigate } => {
+                if let Some(go) = go {
+                    go(navigate);
                 }
             }
             Action::Toast { toast } => {

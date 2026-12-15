@@ -13,6 +13,9 @@
 //! props at their default left out, lowercase primitives, no
 //! `.into_element()`.
 
+mod app;
+pub use app::generate_app;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use design_model::lower::to_control_value;
@@ -578,7 +581,14 @@ impl<'a> Gen<'a> {
                     format!("{{ {unused}{} }}", steps.join(" "))
                 }
             };
-            body.push(format!("    let {} = handle({head} {call});", h.id));
+            if h.actions.iter().any(|a| matches!(a, Action::Navigate { .. })) {
+                body.push(format!(
+                    "    let {} = {{ let __go = __navigate.clone(); handle({head} {call}) }};",
+                    h.id
+                ));
+            } else {
+                body.push(format!("    let {} = handle({head} {call});", h.id));
+            }
         }
         let slots_mod = format!("{}_slots", snake_case(&model.name));
         let mut uses = vec![format!("use {}::{{{}}};", self.vocab.surface(), self.core.iter().copied().collect::<Vec<_>>().join(", "))];
@@ -593,8 +603,11 @@ impl<'a> Gen<'a> {
         };
         let doc: String = model.doc.lines().map(|l| format!("/// {l}\n")).collect();
         let lets = if body.is_empty() { String::new() } else { format!("{}\n\n", body.join("\n")) };
+        let navigation = if app::navigates(model) {
+            "#[prop(static)] __navigate: Option<std::rc::Rc<dyn Fn(&str)>>"
+        } else { "" };
         let module = format!(
-            "{GENERATED_MARK} from {source}: edit the model, not this file.\n\n{}\n{slots_use}\n{doc}#[component]\npub fn {}() -> Element {{\n{lets}    ui! {{\n{tree}\n    }}\n}}\n",
+            "{GENERATED_MARK} from {source}: edit the model, not this file.\n\n{}\n{slots_use}\n{doc}#[component]\npub fn {}({navigation}) -> Element {{\n{lets}    ui! {{\n{tree}\n    }}\n}}\n",
             uses.join("\n"),
             model.name,
         );
@@ -711,6 +724,7 @@ fn action_code(model: &Model, action: &Action) -> String {
             format!("{set}.set({});", literal(to, ty))
         }
         Action::Toggle { toggle } => format!("{toggle}.update(|on| !*on);"),
+        Action::Navigate { navigate } => format!("if let Some(go) = &__go {{ go({navigate:?}); }}"),
         Action::Toast { toast } => format!("push_toast({toast:?}, tone::Neutral);"),
     }
 }
@@ -761,3 +775,6 @@ mod tests {
         assert_eq!(pascal_case("usage"), "Usage");
     }
 }
+
+/// Shared with the preview host, which compiles this same template.
+pub const FRAME: &str = include_str!("frame.rs");

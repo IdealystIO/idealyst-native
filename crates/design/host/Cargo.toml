@@ -25,7 +25,8 @@ syn = { version = "2", features = ["full"] }
 # Line numbers off a parsed span, which the resolver's source slicing reads.
 proc-macro2 = { version = "1", features = ["span-locations"] }
 
-[dev-dependencies]
-# The kit a model builds from, rendered for real in the host's tests.
 idea-ui = { workspace = true }
 idea-ui-layout = { workspace = true, features = ["previews"] }
+
+[build-dependencies]
+design-codegen = { workspace = true }

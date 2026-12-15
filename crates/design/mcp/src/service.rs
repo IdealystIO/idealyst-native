@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
+use design_model::app::App;
 use design_model::lower::from_control_value;
 use design_model::spell::{SpellItem, Spelled};
 use design_model::vocab::{binding_of, Binding, Tier};
@@ -38,13 +39,17 @@ pub struct VocabularyRequest {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct NewRequest {
-    /// `screen` (default) or `component`.
+    /// `screen` (default), `component` or `app`.
     pub kind: Option<String>,
     /// PascalCase name (`SettingsScreen`).
     pub name: String,
     /// `content` (a scrolling page of sections and forms; default), `table`
     /// (one scrolling table), `blank`, `split_nav`, `split_detail`, `inspector` or `flow`.
     pub layout: Option<String>,
+    /// For an app, swap (default) or stack.
+    pub navigator: Option<String>,
+    /// App destinations in order, root first. Each has id, path, label and project-relative screen file.
+    pub routes: Option<Vec<Json>>,
     /// Where to write it; default `design/<snake name>.json`.
     pub path: Option<String>,
 }
@@ -80,6 +85,8 @@ pub struct PathRequest {
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct PreviewRequest {
     pub path: String,
+    /// App route id or path (default first).
+    pub route: Option<String>,
     /// Widths to render (default phone 390 and desktop 1280).
     pub widths: Option<Vec<f32>>,
     /// `light` (the app's theme, default) or `probe` (every token moved:
@@ -154,6 +161,28 @@ impl DesignService {
         let file = self.root().join(path);
         let text = std::fs::read_to_string(&file).map_err(|e| anyhow::anyhow!("read {}: {e}", file.display()))?;
         Ok((file, Model::load(&text).map_err(|e| anyhow::anyhow!("{path}: {e}"))?))
+    }
+
+    fn app(&self, path: &str) -> anyhow::Result<Option<App>> {
+        let raw: Json = serde_json::from_str(&std::fs::read_to_string(self.root().join(path))?)?;
+        if raw["kind"] == "app" {
+            Ok(Some(serde_json::from_value(raw)?))
+        } else {
+            Ok(None)
+        }
+    }
+
+    fn screens(&self, app: &App) -> Result<Vec<Model>, String> {
+        app.resolve(|path| self.load(path).map(|(_, m)| m).map_err(|e| e.to_string()))
+    }
+
+    fn app_report(&self, app: &App, screens: &[Model], vocab: &Vocabulary) -> String {
+        app.routes
+            .iter()
+            .zip(screens)
+            .map(|(r, m)| format!("{}: {}", r.screen, self.report(m, vocab).0))
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     /// Layers 1–5 and the escape list, as text an agent reads.
@@ -385,21 +414,32 @@ impl DesignService {
         ok(list.join("\n"))
     }
 
-    #[tool(description = "Start a new model on a kit layout: a Page with a PageHeader and a content, table, blank, split_nav, split_detail, inspector or flow body, written to design/<name>.json.")]
+    #[tool(
+        description = "Start an app with routes or a new model on a kit layout: a Page with a PageHeader and a content, table, blank, split_nav, split_detail, inspector or flow body, written to design/<name>.json."
+    )]
     async fn design_new(&self, Parameters(req): Parameters<NewRequest>) -> Result<CallToolResult, McpError> {
-        let kind = match req.kind.as_deref().unwrap_or("screen") {
-            "screen" => ModelKind::Screen,
-            "component" => ModelKind::Component,
-            other => return fail(format!("unknown kind `{other}`: screen or component")),
-        };
-        let layout = tri!(Layout::parse(req.layout.as_deref().unwrap_or("content")));
-        let model = tri!(scaffold(kind, &req.name, layout));
         let path = req.path.unwrap_or_else(|| format!("design/{}.json", snake_case(&req.name)));
         let file = self.root().join(&path);
         if file.exists() {
             return fail(format!("{path} already exists"));
         }
-        tri!(std::fs::create_dir_all(file.parent().expect("a file in a directory")));
+        if req.kind.as_deref() == Some("app") {
+            let app: App = tri!(serde_json::from_value(
+                json!({"format":design_model::FORMAT,"kind":"app","name":req.name,"navigator":req.navigator.as_deref().unwrap_or("swap"),"routes":req.routes})
+            ));
+            tri!(self.screens(&app));
+            tri!(std::fs::create_dir_all(file.parent().unwrap()));
+            tri!(std::fs::write(file, app.save()));
+            return ok(format!("Wrote {path}.\n{}", app.save()));
+        }
+        let kind = match req.kind.as_deref().unwrap_or("screen") {
+            "screen" => ModelKind::Screen,
+            "component" => ModelKind::Component,
+            other => return fail(format!("unknown kind `{other}`: screen, component or app")),
+        };
+        let layout = tri!(Layout::parse(req.layout.as_deref().unwrap_or("content")));
+        let model = tri!(scaffold(kind, &req.name, layout));
+        tri!(std::fs::create_dir_all(file.parent().unwrap()));
         tri!(std::fs::write(&file, model.save()));
         let regions = match layout {
             Layout::SplitNav | Layout::SplitDetail | Layout::Inspector => "split (SplitView), first and second (Stacks)",
@@ -411,6 +451,12 @@ impl DesignService {
 
     #[tool(description = "Read a model, or one node's subtree, with its ids.")]
     async fn design_get(&self, Parameters(req): Parameters<GetRequest>) -> Result<CallToolResult, McpError> {
+        if let Some(app) = tri!(self.app(&req.path)) {
+            if req.node.is_some() {
+                return ok(serde_json::to_string_pretty(tri!(app.route(req.node.as_deref()))).unwrap());
+            }
+            return ok(app.save());
+        }
         let (_, model) = tri!(self.load(&req.path));
         match req.node {
             Some(id) => match model.tree.find(&id) {
@@ -421,8 +467,17 @@ impl DesignService {
         }
     }
 
-    #[tool(description = "Edit a model with ops (all or none) and save it; returns the check result. Values: {\"text\"}, {\"bool\"}, {\"number\"}, {\"choice\": key}, {\"some\"}, {\"none\": true}, {\"list\": […]}, {\"record\": type, part: value…}, {\"token\": path}, {\"icon\": set::name}, {\"read\": state}, {\"bind\": state}, {\"handler\": id}, {\"slot\": fn}. Nodes: {\"id\", \"c\": component path, \"props\", \"regions\": {name: node}, \"children\": […]}, or {\"id\", \"if\": {\"read\": s}, \"children\", \"else\"}, {\"id\", \"for\": list_state, \"as\", \"key\", \"children\"}, {\"id\", \"code\": slot}. Handlers: {\"id\", \"do\": [{\"set\": state, \"to\": value}, {\"toggle\": state}, {\"toast\": message}]} or {\"id\", \"slot\": fn}.")]
+    #[tool(
+        description = "For apps use set_file on routes, navigator or name. Screen handlers may navigate by route id or back. Edit a model with ops (all or none) and save it; returns the check result. Values: {\"text\"}, {\"bool\"}, {\"number\"}, {\"choice\": key}, {\"some\"}, {\"none\": true}, {\"list\": […]}, {\"record\": type, part: value…}, {\"token\": path}, {\"icon\": set::name}, {\"read\": state}, {\"bind\": state}, {\"handler\": id}, {\"slot\": fn}. Nodes: {\"id\", \"c\": component path, \"props\", \"regions\": {name: node}, \"children\": […]}, or {\"id\", \"if\": {\"read\": s}, \"children\", \"else\"}, {\"id\", \"for\": list_state, \"as\", \"key\", \"children\"}, {\"id\", \"code\": slot}. Handlers: {\"id\", \"do\": [{\"set\": state, \"to\": value}, {\"toggle\": state}, {\"toast\": message}]} or {\"id\", \"slot\": fn}."
+    )]
     async fn design_edit(&self, Parameters(req): Parameters<EditRequest>) -> Result<CallToolResult, McpError> {
+        if let Some(app) = tri!(self.app(&req.path)) {
+            let next = tri!(app.edit(req.ops));
+            let screens = tri!(self.screens(&next));
+            let vocab = tri!(self.vocab());
+            tri!(std::fs::write(self.root().join(req.path), next.save()));
+            return ok(self.app_report(&next, &screens, &vocab));
+        }
         let (file, model) = tri!(self.load(&req.path));
         let mut ops = Vec::new();
         for (i, raw) in req.ops.into_iter().enumerate() {
@@ -443,6 +498,9 @@ impl DesignService {
 
     #[tool(description = "Check a model: errors (won't generate: unknown props, wrong values, bad bindings, off-theme restyles), warnings (the kit's RULES.md rules and house rules, by name), theme-only findings in escape code, and the nodes outside the kit.")]
     async fn design_check(&self, Parameters(req): Parameters<PathRequest>) -> Result<CallToolResult, McpError> {
+        if let Some(app) = tri!(self.app(&req.path)) {
+            return ok(self.app_report(&app, &tri!(self.screens(&app)), &tri!(self.vocab())));
+        }
         let (_, model) = tri!(self.load(&req.path));
         let vocab = tri!(self.vocab());
         let (report, _) = self.report(&model, &vocab);
@@ -451,7 +509,15 @@ impl DesignService {
 
     #[tool(description = "Preview a model with the project's real components and theme at phone and desktop width: an outline of which nodes' text rendered, notes on what only runs in the app, and a PNG per width. theme=probe lists escape nodes whose look didn't follow the theme.")]
     async fn design_preview(&self, Parameters(req): Parameters<PreviewRequest>) -> Result<CallToolResult, McpError> {
-        let (_, model) = tri!(self.load(&req.path));
+        let (model, frame) = if let Some(app) = tri!(self.app(&req.path)) {
+            let r = tri!(app.route(req.route.as_deref()));
+            let active = r.id.clone();
+            let screens = tri!(self.screens(&app));
+            let idx = app.routes.iter().position(|r| r.id == active).unwrap();
+            (screens[idx].clone(), Some((app, active)))
+        } else {
+            (tri!(self.load(&req.path)).1, None)
+        };
         let widths = req.widths.unwrap_or_else(|| vec![390.0, 1280.0]);
         let mut content = Vec::new();
         let mut text = String::new();
@@ -470,7 +536,8 @@ impl DesignService {
         let _ = std::fs::create_dir_all(&preview_dir);
         for w in widths {
             let request = json!({"width": w, "height": 900.0, "theme": "app", "state": req.state.clone().unwrap_or(json!({}))});
-            let (rendered, note) = tri!(self.host_request(json!({"op": "render", "model": model_json, "request": request})));
+            let (rendered, note) =
+                tri!(self.host_request(json!({"op": "render", "frame": frame, "model": model_json, "request": request})));
             if let Some(note) = note {
                 text += &format!("{note}\n");
             }
@@ -498,41 +565,73 @@ impl DesignService {
 
     #[tool(description = "Generate the model's #[component] + ui! module (and, the first time, its slot stub: the hand-written functions it calls). write=true writes them into the crate; check=true then runs cargo check and returns its errors.")]
     async fn design_generate(&self, Parameters(req): Parameters<GenerateRequest>) -> Result<CallToolResult, McpError> {
-        let (_, model) = tri!(self.load(&req.path));
         let vocab = tri!(self.vocab());
-        let (report, errors) = self.report(&model, &vocab);
-        if errors {
-            return fail(format!("The model has errors; fix them first.\n{report}"));
+        let app = tri!(self.app(&req.path));
+        let screens = match &app {
+            Some(app) => tri!(self.screens(app)),
+            None => vec![tri!(self.load(&req.path)).1],
+        };
+        let mut outputs = Vec::new();
+        for (i, model) in screens.iter().enumerate() {
+            let path = app.as_ref().map_or(&req.path, |a| &a.routes[i].screen);
+            let (report, errors) = self.report(model, &vocab);
+            if errors {
+                return fail(format!("{path}: {report}"));
+            }
+            outputs.push(tri!(design_codegen::generate(model, &vocab, &HostSpeller(self), path)));
         }
-        let out = tri!(design_codegen::generate(&model, &vocab, &HostSpeller(self), &req.path).map_err(anyhow::Error::msg));
+        if let Some(app) = app {
+            outputs.push(design_codegen::Output {
+                module: design_codegen::generate_app(&app, &screens, &vocab, &req.path),
+                module_path: format!("src/design/{}.rs", snake_case(&app.name)),
+                slots_path: String::new(),
+                slots_stub: String::new(),
+                slot_fns: vec![],
+            });
+        }
         let root = self.root();
         let mut text = String::new();
-        if !req.write.unwrap_or(false) {
-            text += &format!("// {}\n{}\n// {} (written once, then yours)\n{}", out.module_path, out.module, out.slots_path, out.slots_stub);
-            return ok(text);
-        }
-        let module_file = root.join(&out.module_path);
-        let slots_file = root.join(&out.slots_path);
-        tri!(std::fs::create_dir_all(module_file.parent().expect("a file in a directory")));
-        tri!(std::fs::write(&module_file, &out.module));
-        text += &format!("Wrote {}.\n", out.module_path);
-        match std::fs::read_to_string(&slots_file) {
-            Ok(existing) => {
-                let missing: Vec<&design_codegen::SlotFn> =
-                    out.slot_fns.iter().filter(|s| !existing.contains(&format!("fn {}(", s.item))).collect();
-                if !missing.is_empty() {
-                    text += &format!("{} is missing these slot functions; add them:\n", out.slots_path);
-                    for s in missing {
-                        text += &format!("{}\n", s.stub);
+        for out in outputs {
+            if !req.write.unwrap_or(false) {
+                text += &format!("// {}\n{}\n", out.module_path, out.module);
+                if !out.slots_path.is_empty() {
+                    text += &format!("// {} (written once, then yours)\n{}", out.slots_path, out.slots_stub);
+                }
+                continue;
+            }
+            let module_file = root.join(&out.module_path);
+            let slots_file = root.join(&out.slots_path);
+            tri!(std::fs::create_dir_all(module_file.parent().expect("a file in a directory")));
+            tri!(std::fs::write(&module_file, &out.module));
+            text += &format!("Wrote {}.\n", out.module_path);
+            if out.slots_path.is_empty() {
+                text += &register_modules(&root, &module_file, None);
+                continue;
+            }
+            match std::fs::read_to_string(&slots_file) {
+                Ok(existing) => {
+                    let missing: Vec<&design_codegen::SlotFn> = out
+                        .slot_fns
+                        .iter()
+                        .filter(|s| !existing.contains(&format!("fn {}(", s.item)))
+                        .collect();
+                    if !missing.is_empty() {
+                        text += &format!("{} is missing these slot functions; add them:\n", out.slots_path);
+                        for s in missing {
+                            text += &format!("{}\n", s.stub);
+                        }
                     }
                 }
+                Err(_) => {
+                    tri!(std::fs::write(&slots_file, &out.slots_stub));
+                    text += &format!("Wrote the slot stub {}: fill in each todo!() (it is yours from now on).\n", out.slots_path);
+                }
             }
-            Err(_) => {
-                tri!(std::fs::write(&slots_file, &out.slots_stub));
-                text += &format!("Wrote the slot stub {}: fill in each todo!() (it is yours from now on).\n", out.slots_path);
-            }
+            text += &register_modules(&root, &module_file, Some(&slots_file));
         }
-        text += &register_modules(&root, &module_file, &slots_file);
+        if !req.write.unwrap_or(false) {
+            return ok(text);
+        }
         if let Some(gap) = crate::project::theme_install_gap(&root) {
             text += &format!("{gap}\n");
         }
@@ -550,14 +649,14 @@ impl DesignService {
 /// Make sure the crate declares the generated modules: `src/design/mod.rs`
 /// lists each, and `src/lib.rs` needs `pub mod design;` (said, not edited:
 /// the crate root is the developer's).
-fn register_modules(root: &Path, module: &Path, slots: &Path) -> String {
+fn register_modules(root: &Path, module: &Path, slots: Option<&Path>) -> String {
     let Some(dir) = module.parent() else { return String::new() };
     let mod_rs = dir.join("mod.rs");
     let mut text = std::fs::read_to_string(&mod_rs).unwrap_or_else(|_| {
         "//! Screens designed as models (`design/*.json`). Each module is generated\n//! by design-mcp; each `*_slots` module is the hand-written half.\n\n".to_string()
     });
     let mut added = Vec::new();
-    for file in [module, slots] {
+    for file in std::iter::once(module).chain(slots) {
         let Some(stem) = file.file_stem().and_then(|s| s.to_str()) else { continue };
         let line = format!("pub mod {stem};");
         if !text.contains(&line) {
@@ -668,8 +767,8 @@ impl ServerHandler for DesignService {
     }
 }
 
-const INSTRUCTIONS: &str = "design-mcp: design idealyst screens as data, then generate their code.\n\
-A model (design/<name>.json) is a tree of idea-ui and idea-ui-layout components with stable node ids, \
+const INSTRUCTIONS: &str = "design-mcp: design idealyst screens and apps as data, then generate their code.\n\
+Use kind app to connect screens by route id with swap or stack. Each route has id, label, path and screen (file). Use navigate with a route id or back. A screen model (design/<name>.json) is a tree of idea-ui and idea-ui-layout components with stable node ids, \
 in the framework's own vocabulary; it holds no Rust and no raw colours or sizes, so a screen built from \
 it stays on the app's theme. Workflow: design_new (pick a layout) → vocabulary (props of a component) → \
 design_edit (ops) → design_check → design_preview (phone and desktop, real theme) → design_generate \

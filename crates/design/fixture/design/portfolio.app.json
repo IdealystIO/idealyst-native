@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "kind": "app",
+  "name": "Portfolio",
+  "navigator": "stack",
+  "routes": [
+    {
+      "id": "index",
+      "path": "/",
+      "label": "Index",
+      "screen": "design/index.screen.json"
+    },
+    {
+      "id": "project",
+      "path": "/project",
+      "label": "Project",
+      "screen": "design/project.screen.json"
+    }
+  ]
+}

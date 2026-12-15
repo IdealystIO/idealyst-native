@@ -175,6 +175,17 @@ impl Cx<'_> {
 
     fn action(&mut self, handler: &str, action: &Action) {
         let (target, check): (&str, TypeCheck<'_>) = match action {
+            Action::Navigate { navigate } => {
+                if navigate.is_empty() || !navigate.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                    self.out.push(Diagnostic::error(
+                        "bad-action",
+                        None,
+                        Some(handler),
+                        "navigate needs a route id or back",
+                    ));
+                }
+                return;
+            }
             Action::Toast { toast } => {
                 if toast.trim().is_empty() {
                     self.out.push(Diagnostic::error("bad-action", None, Some(handler), format!("handler `{handler}`: `toast` needs a message")));

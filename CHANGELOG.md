@@ -2062,6 +2062,11 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Added
 
+- **design-mcp, design-model, design-codegen, design-host, design-live** (#2785).
+  App files link screen models through an AppFrame with swap or stack navigation.
+  Preview a route by path or id, and use `navigate` in a screen handler to
+  open a destination or go back. See [design apps](crates/design/README.md#apps).
+
 - **charts, charts-core** — Cap bars with `BarStyle::max_width`, separate
   segments with `gap`, and thin category labels with `Axis::label_every`.
   Cartesian legends wrap measured names in theme text color beside swatches.

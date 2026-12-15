@@ -28,9 +28,18 @@ use crate::HostConfig;
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Request {
     Vocabulary,
-    Render { model: Json, request: RenderRequest },
-    Probe { model: Json, width: f32 },
-    Spell { items: Vec<SpellItem> },
+    Render {
+        model: Json,
+        request: RenderRequest,
+        frame: Option<(design_model::app::App, String)>,
+    },
+    Probe {
+        model: Json,
+        width: f32,
+    },
+    Spell {
+        items: Vec<SpellItem>,
+    },
 }
 
 /// Serve requests from stdin until it closes.
@@ -71,9 +80,9 @@ fn model(json: Json) -> Result<Model, String> {
 fn run(config: &HostConfig, vocab: &Vocabulary, req: Request) -> Result<Json, String> {
     Ok(match req {
         Request::Vocabulary => serde_json::to_value(vocab).expect("serializes"),
-        Request::Render { model: m, request } => {
+        Request::Render { model: m, request, frame } => {
             let m = model(m)?;
-            match crate::render::render(&m, vocab, config.install_theme, &request) {
+            match crate::render::render_route(&m, vocab, config.install_theme, &request, frame) {
                 Ok(r) => serde_json::to_value(r).expect("serializes"),
                 Err(e) => return Err(serde_json::to_string(&e).expect("serializes")),
             }

@@ -1,0 +1,42 @@
+{
+  "format": 1,
+  "kind": "screen",
+  "name": "ProjectScreen",
+  "handlers": [
+    {
+      "id": "open_page",
+      "do": [
+        {
+          "navigate": "back"
+        }
+      ]
+    }
+  ],
+  "tree": {
+    "id": "page",
+    "c": "idea_ui_layout::Page",
+    "regions": {
+      "header": {
+        "id": "header",
+        "c": "idea_ui_layout::PageHeader",
+        "props": {
+          "title": {
+            "text": "Roadmap"
+          }
+        }
+      },
+      "body": {
+        "id": "body",
+        "c": "idea_ui::Button",
+        "props": {
+          "label": {
+            "text": "Return to projects"
+          },
+          "on_click": {
+            "handler": "open_page"
+          }
+        }
+      }
+    }
+  }
+}
