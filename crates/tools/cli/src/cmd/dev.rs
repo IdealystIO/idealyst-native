@@ -6595,28 +6595,51 @@ mod tests {
     use std::process::Command;
     use std::time::{Duration, Instant};
 
-    /// Regression (#2767): `dev --android --gpu` from the framework
-    /// checkout watched only the app's crates, so a save to the GPU shell
-    /// (a dependency of the generated wrapper, not of the app) neither
-    /// rebuilt nor relaunched the app. Runs `cargo metadata` over this
-    /// checkout.
+    /// Tiny path-only packages keep the app's dependency closure independent
+    /// of workspace feature unification and the examples' dev dependencies.
+    fn watch_package(dir: &Path, name: &str, deps: &str) {
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/lib.rs"), "").unwrap();
+        std::fs::write(
+            dir.join("Cargo.toml"),
+            format!("[workspace]\n[package]\nname = '{name}'\nversion = '0.0.0'\nedition = '2021'\n[dependencies]\n{deps}"),
+        ).unwrap();
+    }
+
     #[test]
     fn regression_gpu_dev_watches_the_shell_crate_from_a_checkout() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(3).unwrap().to_path_buf();
-        let app = root.join("examples/keyboard-avoid");
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let app = root.join("app");
+        watch_package(&app, "app", "");
+        watch_package(&root.join("crates/gpu-backend/engine"), "engine", "");
+        let alone = gpu_watch_roots(&app, "android", None);
+        assert_eq!(alone, vec![app.join("Cargo.toml"), app.join("src")]);
         for (target, shell) in [
             ("android", "crates/gpu-backend/host/android-gpu"),
             ("ios", "crates/gpu-backend/host/ios-gpu"),
             ("macos", "crates/gpu-backend/host/winit"),
         ] {
+            watch_package(&root.join(shell), target, "engine = { path = '../../engine' }");
             let roots = gpu_watch_roots(&app, target, Some(&root));
             assert!(roots.contains(&root.join(shell).join("src")), "{target}: {roots:?}");
             assert!(roots.contains(&root.join("crates/gpu-backend/engine/src")), "{target}: the renderer too");
             assert!(roots.contains(&app.join("src")), "{target}: and the app");
         }
-        // A registry framework's shell is not editable: the app alone.
+    }
+
+    #[test]
+    fn a_shell_already_in_the_app_graph_is_watched_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let app = root.join("app");
+        let shell = root.join("crates/gpu-backend/host/android-gpu");
+        watch_package(&shell, "shell", "");
+        watch_package(&app, "app", "shell = { path = '../crates/gpu-backend/host/android-gpu' }");
         let alone = gpu_watch_roots(&app, "android", None);
-        assert!(!alone.iter().any(|r| r.starts_with(root.join("crates/gpu-backend"))), "{alone:?}");
+        assert!(alone.contains(&shell.join("src")));
+        assert!(alone.contains(&shell.join("Cargo.toml")));
+        assert_eq!(gpu_watch_roots(&app, "android", Some(&root)), alone);
     }
 
     /// Bug (#940): `dev --ios --gpu` logged a literal `[dev {target}]`:
