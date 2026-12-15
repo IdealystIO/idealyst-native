@@ -23,10 +23,10 @@ rubric_points,max_points,final_score,agent_total_tokens,mcp_payload_tokens,\
 total_calls,duplicate_calls,mcp_calls,mcp_errors,mcp_tools_used,doc_bypass_reads,\
 items_passed,items_failed,items_skipped,items_neutralized,\
 lint_clean,lint_diagnostics,judge_visual_polish,judge_layout_sanity,judge_accessibility,\
-judge_error_handling,judge_code_organization";
+judge_error_handling,judge_code_organization,agent";
 
 pub const ITEMS_HEADER: &str =
-    "recorded_at_epoch,scenario_id,run_id,item_id,passed,skipped,neutralized,awarded,points";
+    "recorded_at_epoch,scenario_id,run_id,item_id,passed,skipped,neutralized,awarded,points,agent,model";
 
 /// Everything a record needs, pre-loaded by the CLI from the run dir.
 pub struct RunRecord<'a> {
@@ -115,6 +115,7 @@ pub fn summary_row(r: &RunRecord) -> String {
         judge("accessibility"),
         judge("error-handling"),
         judge("code-organization"),
+        csv_quote(s.agent.as_deref().unwrap_or("")),
     ]
     .join(",")
 }
@@ -134,6 +135,8 @@ pub fn item_rows(r: &RunRecord) -> Vec<String> {
                 o.neutralized.to_string(),
                 o.awarded.to_string(),
                 o.points.to_string(),
+                csv_quote(r.scored.agent.as_deref().unwrap_or("")),
+                csv_quote(r.scored.model.as_deref().unwrap_or("")),
             ]
             .join(",")
         })
@@ -164,20 +167,40 @@ pub fn append(
         }
     }
 
-    let mut summary_out = std::fs::read_to_string(&summary_path).unwrap_or_default();
-    if summary_out.is_empty() {
-        summary_out.push_str(SUMMARY_HEADER);
-        summary_out.push('\n');
+    // Upgrade the existing ledger on first append. Unknown historical
+    // identities stay empty, including items without their own model field.
+    fn ledger(path: &Path, header: &str, suffix: &str) -> anyhow::Result<String> {
+        let data = if path.exists() {
+            std::fs::read_to_string(path)?
+        } else {
+            String::new()
+        };
+        if data.is_empty() {
+            return Ok(format!("{header}\n"));
+        }
+        let mut lines = data.lines();
+        let first = lines.next().unwrap();
+        if first == header {
+            return Ok(data);
+        }
+        anyhow::ensure!(
+            Some(first) == header.strip_suffix(suffix),
+            "unknown CSV header in {}",
+            path.display()
+        );
+        let mut out = format!("{header}\n");
+        let padding = ",".repeat(suffix.matches(',').count());
+        for line in lines {
+            out.push_str(&format!("{line}{padding}\n"));
+        }
+        Ok(out)
     }
+    let mut summary_out = ledger(&summary_path, SUMMARY_HEADER, ",agent")?;
+    let mut items_out = ledger(&items_path, ITEMS_HEADER, ",agent,model")?;
     summary_out.push_str(summary);
     summary_out.push('\n');
     std::fs::write(&summary_path, summary_out)?;
 
-    let mut items_out = std::fs::read_to_string(&items_path).unwrap_or_default();
-    if items_out.is_empty() {
-        items_out.push_str(ITEMS_HEADER);
-        items_out.push('\n');
-    }
     for row in items {
         items_out.push_str(row);
         items_out.push('\n');
@@ -219,6 +242,7 @@ mod tests {
             mcp_payload_tokens: 50,
             final_score: 12.5,
             framework_findings: vec![],
+            agent: Some("claude".into()),
             model: Some("claude-opus-4-8".into()),
         }
     }
@@ -250,6 +274,49 @@ mod tests {
     }
 
     #[test]
+    fn codex_record_upgrades_both_legacy_headers() {
+        let dir = std::env::temp_dir().join(format!("arena-upgrade-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut s = scored();
+        s.agent = Some("codex".into());
+        s.model = Some("gpt-test".into());
+        let r = record(&s);
+        let summary = dir.join("test.csv");
+        let items = dir.join("test-items.csv");
+        std::fs::write(
+            &summary,
+            format!("{}\nold\n", SUMMARY_HEADER.trim_end_matches(",agent")),
+        )
+        .unwrap();
+        std::fs::write(
+            &items,
+            format!("{}\nold\n", ITEMS_HEADER.trim_end_matches(",agent,model")),
+        )
+        .unwrap();
+        append(
+            &dir,
+            "test",
+            "run-9",
+            &summary_row(&r),
+            &item_rows(&r),
+            false,
+        )
+        .unwrap();
+        let data = std::fs::read_to_string(summary).unwrap();
+        assert!(data.contains("\nold,\n"));
+        assert!(data.contains(",gpt-test,"));
+        assert!(data.ends_with(",codex\n"));
+        let data = std::fs::read_to_string(items).unwrap();
+        assert!(data.contains("\nold,,\n"));
+        assert!(data.ends_with(",codex,gpt-test\n"));
+        assert_eq!(
+            data.lines().last().unwrap().split(',').count(),
+            ITEMS_HEADER.split(',').count()
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn append_creates_headers_and_guards_duplicates() {
         let tmp = std::env::temp_dir().join(format!("arena-record-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
@@ -267,7 +334,11 @@ mod tests {
         // --force appends the re-record.
         assert!(append(&tmp, "todo-app", "run-9", &row, &items, true).unwrap());
         let items_csv = std::fs::read_to_string(tmp.join("todo-app-items.csv")).unwrap();
-        assert_eq!(items_csv.lines().count(), 1 + 4, "header + 2 items × 2 records");
+        assert_eq!(
+            items_csv.lines().count(),
+            1 + 4,
+            "header + 2 items × 2 records"
+        );
         std::fs::remove_dir_all(&tmp).ok();
     }
 }

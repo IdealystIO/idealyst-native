@@ -42,6 +42,8 @@ pub struct ScoredRun {
     pub final_score: f64,
     /// Outcome failures attributable to the framework, not the agent.
     pub framework_findings: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub agent: Option<String>,
     /// Model id of the implementation agent (from its transcript). Scores are
     /// only comparable within one model. None when scored without a transcript.
     #[serde(skip_serializing_if = "Option::is_none", default)]
@@ -137,6 +139,7 @@ pub fn score_from_results(
         mcp_payload_tokens,
         final_score,
         framework_findings: findings,
+        agent: None,
         model: None,
     }
 }
@@ -219,7 +222,11 @@ mod tests {
             "neutralized outcome leaves the denominator"
         );
         assert_eq!(scored.framework_findings.len(), 1);
-        let neutralized = scored.outcomes.iter().find(|o| o.item_id == "x-renders").unwrap();
+        let neutralized = scored
+            .outcomes
+            .iter()
+            .find(|o| o.item_id == "x-renders")
+            .unwrap();
         assert!(neutralized.neutralized);
     }
 

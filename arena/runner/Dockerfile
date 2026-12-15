@@ -66,6 +66,15 @@ RUN WBG=$(grep -A1 'name = "wasm-bindgen"' /build/repo/Cargo.lock | grep version
     && install target/debug/arena /usr/local/cargo/bin/arena \
     && rm -rf /build/repo
 
+# The platform package contains the native executable and its sibling helpers.
+# Only the binaries belong in the image. Login is a per-run file mount.
+ARG TARGETARCH
+ARG CODEX_VERSION=0.177.4
+RUN mkdir -p "$HOME/.local" \
+    && curl -fsSL "https://registry.npmjs.org/@openai/codex/-/codex-${CODEX_VERSION}-linux-${TARGETARCH}.tgz" -o /tmp/codex.tgz \
+    && tar xzf /tmp/codex.tgz --strip-components=3 -C "$HOME/.local" \
+    && rm /tmp/codex.tgz && codex --version
+
 ARG COMMIT=unknown
 ENV IDEALYST_BUILD_COMMIT=${COMMIT}
 LABEL org.idealyst.arena.commit=${COMMIT}

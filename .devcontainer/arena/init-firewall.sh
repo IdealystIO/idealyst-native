@@ -37,6 +37,9 @@ ALLOWED_DOMAINS=(
   # not docs; without it a missing wasm target is unfixable in-container.
   static.rust-lang.org
 )
+if [ "${1:-}" = codex ]; then
+  ALLOWED_DOMAINS+=(chatgpt.com auth.openai.com api.openai.com)
+fi
 
 # Plain per-IP iptables rules, no ipset: ipset's hash:ip needs ip_set kernel
 # modules loaded on the HOST (containers share the host kernel), which fails

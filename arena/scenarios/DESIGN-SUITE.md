@@ -36,11 +36,11 @@ page load, which resets the stand-in's counters.
 
 ## What each agent gets
 
-Both arms are the same agent in the same box, and differ only in one MCP
+In the design-mcp comparison both arms are the same agent in the same box, and differ only in one MCP
 server and one line of the prompt.
 
 - **The box.** An arena runner container (`arena/runner/Dockerfile`),
-  firewalled to Anthropic and crates.io. The project is a fresh
+  firewalled to model providers and Rust package hosts. The project is a fresh
   `idealyst new` app made by `arena scaffold`, with idea-ui and
   idea-ui-layout added (`assets/Cargo.append.toml`) and the scenario's
   `assets/src/` copied in. The framework checkout is mounted read-only at
@@ -99,3 +99,22 @@ locator), and compared on what the first comparison measured: compile
 commands, `idealyst lint` findings, off-theme values, active time, turns,
 tokens, cost, MCP calls and errors, and framework-source reads, plus the
 quality judge's grades.
+
+## Agent and model comparison
+
+Use the [arm runner](../README.md#comparing-agents) with the same MCP
+mode, snapshot and scenario for every agent. Start with idealyst alone.
+Pass all selected run directories to `arena/runner/table.py`. Columns
+group by CLI, model and MCP mode. Each cell gives the mean and individual
+values. Compare rubric points and coverage before interpreting token bonuses.
+
+Claude Code reads strict `.mcp.json` and reports a resolved model.
+Codex exec gets the same stdio commands and arguments through required
+MCP config entries. Its label is the requested model. Verify idealyst
+calls in each transcript. Discovery, tool schemas, shell batching,
+context sizes and compaction vary by client. Completed Codex MCP, shell
+and file events map to MCP, Bash and Edit calls. Source-read counts are
+heuristic. Both totals exclude cached reads. Codex input includes those
+reads, so the spine subtracts them once. Tokenizers differ. Claude reports
+a dollar estimate and turns. Codex missing prices and turns appear as
+dashes. Subscription charges cannot be inferred from these estimates.

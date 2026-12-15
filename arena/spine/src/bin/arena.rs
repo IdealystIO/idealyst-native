@@ -135,6 +135,7 @@ fn run() -> anyhow::Result<()> {
                 locate_dir,
             };
             let mut scored = score_run(&rubric, &ctx, total_tokens, mcp_payload, scenario.token_budget);
+            scored.agent = agent_run.as_ref().and_then(|a| a.agent.clone());
             scored.model = agent_run.as_ref().and_then(|a| a.model.clone());
 
             // Pathologies + doc-bypass come from the parsed transcript (empty
@@ -144,6 +145,9 @@ fn run() -> anyhow::Result<()> {
             let doc_bypass = metrics::doc_bypass_reads(&transcript, &project_dir);
 
             let mut md = report::render_markdown(&scenario.id, &scored);
+            if let Some(agent) = &scored.agent {
+                md.push_str(&format!("\n**Agent:** `{agent}`\n"));
+            }
             if let Some(model) = &scored.model {
                 md.push_str(&format!("\n**Model:** `{model}`\n"));
             }
@@ -166,6 +170,7 @@ fn run() -> anyhow::Result<()> {
                 "pathologies": pathologies,
                 "doc_bypass_reads": doc_bypass,
                 "cache_read_tokens": cache_read_tokens,
+                "agent": scored.agent,
                 "model": scored.model,
                 "transcript_path": transcript_path_str,
             });

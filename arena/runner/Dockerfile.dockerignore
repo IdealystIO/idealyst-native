@@ -6,3 +6,6 @@
 **/dist
 arena/runs
 **/.idealyst
+**/.codex
+**/codex-auth.json
+**/claude-oauth-token

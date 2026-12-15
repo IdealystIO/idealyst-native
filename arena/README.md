@@ -29,8 +29,8 @@ arena/
    use it"* — plus the scenario's `prompt`. Nothing about *how* to navigate the
    MCP; that would mask the doc deficiencies the arena exists to find.
 3. **Implement.** The agent codes, building/running via the CLI and
-   introspecting **only** through Robot (an MCP tool). It has no Playwright, no
-   framework source, no web search.
+   introspecting **only** through Robot (an MCP tool). The framework is mounted read-only. The spine counts
+   apparent source reads as documentation bypasses.
 4. **Verify.** Each rubric item is checked at its tier (below). The evaluator
    *does* get Playwright/CLI.
 5. **Score + feed back.** A score per run, plus a two-pass feedback report that
@@ -107,3 +107,34 @@ files can lift into a database table unchanged when the time comes.
 cargo run -p arena-spine --bin arena -- verify scenarios/todo-app <project_dir>
 cargo run -p arena-spine --bin arena -- metrics <transcript.json>
 ```
+
+## Comparing agents
+
+Use Python 3.11+ from the repo root. Build the host spine for recording
+and the runner from one committed snapshot. Set `FW` to an extracted
+`git archive` under the runs directory, with a writable `target/` and
+the same short SHA in `.arena-commit` and Docker build argument `COMMIT`.
+
+Choose `claude:opus`, `claude:sonnet`, `claude:haiku` or `codex:MODEL`.
+The launcher reads only the selected subscription login at runtime.
+Claude uses `~/.config/arena/claude-oauth-token`. For Codex set
+`ARENA_CODEX_AUTH` to a ChatGPT CLI login file outside the checkout
+(default `~/.config/arena/codex-auth.json`). The file mounts read-only
+and the disposable container gets its own writable copy. Refreshes stay
+in that container. Never put a login in a build context or results.
+
+```bash
+python3 arena/runner/arm.py start design-settings 8 claude:opus
+# Run the locator on each locate-prompts.json item from a fresh page.
+# Save its raw reply as reply-<item_id>.json in the same run directory.
+python3 arena/runner/arm.py finish design-settings 8 claude:opus
+python3 -I arena/runner/table.py "$FW"/../design-settings/run-8
+```
+
+Use a fresh index for every arm. Pass `--mcp design` on both commands
+to add design-mcp. Start waits for the firewall, warms the catalog,
+captures native events after an `arena.arm` line, builds and serves.
+Finish applies verdicts, scores inside the runner, records the snapshot
+in both CSVs and removes the container. Historical rows gain empty
+columns on first append. Run tests with `python3 -B -m unittest discover
+-s arena/runner` and `cargo test --manifest-path arena/Cargo.toml -p arena-spine`.

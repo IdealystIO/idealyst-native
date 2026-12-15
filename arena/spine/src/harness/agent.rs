@@ -1,12 +1,7 @@
 //! Distill an implementer transcript into what the spine scores over.
 //!
-//! This crate never spawns the implementation agent — the orchestrating
-//! session runs it (see `.claude/skills/arena-bench`): a headless `claude -p
-//! --output-format stream-json` session inside the arena container, whose
-//! stdout is the run's `impl-transcript.jsonl`, or — the legacy fallback — an
-//! `arena-implementer` subagent, whose event log Claude Code writes to
-//! `~/.claude/projects/<proj>/<session-id>/subagents/agent-<agentId>.jsonl`.
-//! Both are JSONL event streams with the same `assistant`/`user` event shape.
+//! The runner prefixes Claude stream-json or Codex exec JSONL with an
+//! arena.arm event. Plain Claude subagent logs are also accepted.
 //! This module parses one of those files into:
 //!   * a [`crate::metrics::Transcript`] (tool calls) for the pathology pass, and
 //!   * token totals, including an estimate of MCP **payload** tokens — the
@@ -20,6 +15,7 @@ use std::path::{Path, PathBuf};
 /// What a parsed subagent transcript yields.
 #[derive(Debug, Clone)]
 pub struct AgentRun {
+    pub agent: Option<String>,
     pub transcript: Transcript,
     /// NEW input-side tokens (uncached input + cache creation), summed across
     /// the agent's assistant turns. Cache READS are deliberately excluded: they
@@ -62,7 +58,7 @@ pub fn load_session_jsonl(path: &Path) -> anyhow::Result<AgentRun> {
     Ok(run)
 }
 
-/// Parse a Claude Code subagent JSONL log into a transcript + token totals.
+/// Parse a runner JSONL log (Claude Code or Codex exec) into a transcript + token totals.
 /// Defensive throughout: the schema is broad and we only pull the fields we
 /// understand, so unrelated event types (`queue-operation`, `attachment`,
 /// `file-history-snapshot`, …) are simply ignored.
@@ -83,6 +79,7 @@ pub fn parse_session_jsonl(bytes: &[u8]) -> AgentRun {
     let mut cache_read_tokens = 0u64;
     let mut mcp_payload_chars = 0usize;
     let mut final_text = String::new();
+    let mut agent = None;
     let mut model: Option<String> = None;
 
     for line in text.lines() {
@@ -94,7 +91,59 @@ pub fn parse_session_jsonl(bytes: &[u8]) -> AgentRun {
             continue;
         };
         match ev.get("type").and_then(|t| t.as_str()) {
+            // The host prefixes native CLI events with the requested arm.
+            // Claude reports its resolved model, Codex exec may only emit usage.
+            Some("arena.arm") => {
+                agent = ev["agent"].as_str().map(String::from);
+                if agent.as_deref() == Some("codex") {
+                    model = ev["model"].as_str().map(String::from);
+                }
+            }
+            Some("turn.completed") => {
+                let usage = &ev["usage"];
+                let cached = usage["cached_input_tokens"].as_u64().unwrap_or_default();
+                cache_read_tokens += cached;
+                input_tokens += usage["input_tokens"]
+                    .as_u64()
+                    .unwrap_or_default()
+                    .saturating_sub(cached);
+                output_tokens += usage["output_tokens"].as_u64().unwrap_or_default();
+            }
+            Some("item.completed") => {
+                let item = &ev["item"];
+                match item["type"].as_str() {
+                    Some("mcp_tool_call") => {
+                        let server = item["server"].as_str().unwrap_or_default();
+                        let tool = item["tool"].as_str().unwrap_or_default();
+                        if server == "idealyst" {
+                            mcp_payload_chars += tool_result_len(item["result"].get("content"));
+                        }
+                        calls.push(ToolCall {
+                            tool: format!("mcp__{server}__{tool}"),
+                            args: item["arguments"].clone(),
+                            error: item["status"] == "failed"
+                                || !item["error"].is_null()
+                                || item["result"]["isError"] == true,
+                        });
+                    }
+                    Some("command_execution") => calls.push(ToolCall {
+                        tool: "Bash".into(),
+                        args: serde_json::json!({"command": item["command"]}),
+                        error: item["status"] == "failed",
+                    }),
+                    Some("file_change") => calls.push(ToolCall {
+                        tool: "Edit".into(),
+                        args: item["changes"].clone(),
+                        error: item["status"] == "failed",
+                    }),
+                    Some("agent_message") => {
+                        final_text = item["text"].as_str().unwrap_or_default().into()
+                    }
+                    _ => {}
+                }
+            }
             Some("assistant") => {
+                agent.get_or_insert_with(|| "claude".into());
                 let msg = ev.get("message");
                 if model.is_none() {
                     model = msg
@@ -184,6 +233,7 @@ pub fn parse_session_jsonl(bytes: &[u8]) -> AgentRun {
     }
 
     AgentRun {
+        agent,
         transcript: Transcript { calls },
         input_tokens,
         output_tokens,
@@ -201,7 +251,12 @@ pub fn parse_session_jsonl(bytes: &[u8]) -> AgentRun {
 /// their own counter — see the `AgentRun::input_tokens` docs for why folding
 /// them into the total broke the token bonus. There is no cumulative `result`
 /// event in the subagent log, so summation is the only way to total it.
-fn accumulate_usage(usage: Option<&Value>, input: &mut u64, output: &mut u64, cache_read: &mut u64) {
+fn accumulate_usage(
+    usage: Option<&Value>,
+    input: &mut u64,
+    output: &mut u64,
+    cache_read: &mut u64,
+) {
     let Some(u) = usage else { return };
     let get = |k: &str| u.get(k).and_then(|v| v.as_u64()).unwrap_or(0);
     *input += get("input_tokens") + get("cache_creation_input_tokens");
@@ -226,6 +281,28 @@ fn tool_result_len(content: Option<&Value>) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn codex_counts_completed_calls_once_and_excludes_cache_reads() {
+        let run = parse_session_jsonl(br#"
+{"type":"arena.arm","agent":"codex","model":"gpt-test"}
+{"type":"item.started","item":{"type":"mcp_tool_call"}}
+{"type":"item.completed","item":{"type":"mcp_tool_call","server":"idealyst","tool":"list","arguments":{},"result":{"content":[{"text":"abcdefgh"}]}}}
+{"type":"item.completed","item":{"type":"mcp_tool_call","server":"design","tool":"design_get","status":"failed"}}
+{"type":"item.completed","item":{"type":"command_execution","command":"cargo check"}}
+{"type":"turn.completed","usage":{"input_tokens":40,"cached_input_tokens":30,"output_tokens":6}}
+"#);
+        assert_eq!(run.agent.as_deref(), Some("codex"));
+        assert_eq!(run.model.as_deref(), Some("gpt-test"));
+        assert_eq!(run.total_tokens(), 16);
+        assert_eq!(run.cache_read_tokens, 30);
+        assert_eq!(run.mcp_payload_tokens, 2);
+        let calls = run.transcript.calls;
+        assert_eq!(calls.len(), 3);
+        assert_eq!(calls[0].tool, "mcp__idealyst__list");
+        assert!(calls[1].error);
+        assert_eq!(calls[2].args["command"], "cargo check");
+    }
 
     #[test]
     fn parses_tool_calls_summed_tokens_and_mcp_payload() {
