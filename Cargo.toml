@@ -537,8 +537,8 @@ license = "MIT OR Apache-2.0"
 # The app-facing facade. An app depends on this, writes
 # `idealyst::entry!(<lib>)` in `src/main.rs`, and builds with plain
 # cargo — there is no CLI-generated web wrapper crate any more.
-idealyst = { path = "crates/idealyst", version = "17.0.0", registry = "idealyst" }
-runtime-core = { path = "crates/runtime/core", version = "14.1.0", registry = "idealyst" }
+idealyst = { path = "crates/idealyst", version = "17.0.1", registry = "idealyst" }
+runtime-core = { path = "crates/runtime/core", version = "14.1.1", registry = "idealyst" }
 runtime-shared = { path = "crates/runtime/shared", version = "10.1.0", registry = "idealyst" }
 runtime-world = { path = "crates/runtime/world", version = "2.1.0", registry = "idealyst" }
 runtime-tls = { path = "crates/runtime/tls", version = "0.1.1", registry = "idealyst" }
@@ -574,12 +574,12 @@ pack = { path = "crates/tools/pack", version = "2.0.0", registry = "idealyst" }
 # the dump run never renders.
 linkme = "0.3"
 dev-hot = { path = "crates/dev/hot", version = "1.7.1", registry = "idealyst" }
-runtime-macros = { path = "crates/runtime/macros", version = "6.1.0", registry = "idealyst" }
+runtime-macros = { path = "crates/runtime/macros", version = "7.0.0", registry = "idealyst" }
 runtime-macros-parse = { path = "crates/runtime/macros-parse", version = "2.0.0", registry = "idealyst" }
-runtime-macros-expand = { path = "crates/runtime/macros-expand", version = "6.3.0", registry = "idealyst" }
+runtime-macros-expand = { path = "crates/runtime/macros-expand", version = "7.0.0", registry = "idealyst" }
 mcp-catalog = { path = "crates/mcp/catalog", version = "3.1.0", registry = "idealyst" }
-catalog-scan = { path = "crates/mcp/catalog-scan", version = "8.0.0", registry = "idealyst" }
-mcp-server = { path = "crates/mcp/server", version = "9.0.0", registry = "idealyst" }
+catalog-scan = { path = "crates/mcp/catalog-scan", version = "9.0.0", registry = "idealyst" }
+mcp-server = { path = "crates/mcp/server", version = "9.0.1", registry = "idealyst" }
 mcp-design-server = { path = "crates/mcp/design-server", version = "5.0.0", registry = "idealyst" }
 design-model = { path = "crates/design/model", version = "1.0.0", registry = "idealyst" }
 design-host = { path = "crates/design/host", version = "1.0.0", registry = "idealyst" }
@@ -593,7 +593,7 @@ zone-offset = { path = "crates/runtime/zone-offset", version = "1.6.1", registry
 test-clock = { path = "crates/runtime/test-clock", version = "0.1.0", registry = "idealyst" }
 test-net = { path = "crates/runtime/test-net", version = "0.2.0", registry = "idealyst" }
 origin-headers = { path = "crates/runtime/origin-headers", version = "0.1.0", registry = "idealyst" }
-wire = { path = "crates/dev/wire", version = "7.0.0", registry = "idealyst" }
+wire = { path = "crates/dev/wire", version = "7.0.1", registry = "idealyst" }
 dev-client = { path = "crates/dev/client", version = "16.0.0", registry = "idealyst" }
 dev-server = { path = "crates/dev/server", version = "21.0.0", registry = "idealyst" }
 mock-backend = { path = "crates/dev/mock-backend" }
@@ -859,7 +859,7 @@ swap-demo = { path = "crates/sdk/client/navigators/swap/examples/swap-demo", ver
 todo-sync-demo = { path = "crates/sdk/client/sync/examples/todo-sync-demo", version = "1.5.2", registry = "idealyst" }
 toolbar-demo = { path = "crates/sdk/client/toolbar/examples/toolbar-demo", version = "1.5.2", registry = "idealyst" }
 video-compose-demo = { path = "crates/sdk/client/video-compose/examples/video-compose-demo", version = "1.5.2", registry = "idealyst" }
-idealyst-cli = { path = "crates/tools/cli", version = "3.8.0", registry = "idealyst" }
+idealyst-cli = { path = "crates/tools/cli", version = "3.8.1", registry = "idealyst" }
 ota-publish = { path = "crates/ota/publish", version = "1.0.0", registry = "idealyst" }
 design-mcp = { path = "crates/design/mcp", version = "0.1.1", registry = "idealyst" }
 

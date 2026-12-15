@@ -2508,7 +2508,7 @@ checksum = "37b2a672a2cb129a2e41c10b1224bb368f9f37a2b16b612598138befd7b37eb5"
 
 [[package]]
 name = "catalog-scan"
-version = "8.0.0"
+version = "9.0.0"
 dependencies = [
  "mcp-catalog",
  "proc-macro2",
@@ -3646,8 +3646,13 @@ dependencies = [
 ]
 
 [[package]]
+<<<<<<< /tmp/rel3merge/Cargo.lock.ours
 name = "design-live"
 version = "0.1.0"
+=======
+name = "design-mcp"
+version = "0.1.1"
+>>>>>>> /tmp/rel3merge/Cargo.lock.theirs
 dependencies = [
  "design-host",
  "design-model",
@@ -6818,7 +6823,11 @@ dependencies = [
 
 [[package]]
 name = "idealyst"
+<<<<<<< /tmp/rel3merge/Cargo.lock.ours
 version = "17.0.0"
+=======
+version = "17.0.1"
+>>>>>>> /tmp/rel3merge/Cargo.lock.theirs
 dependencies = [
  "backend-android-mobile",
  "backend-ios-mobile",
@@ -6848,7 +6857,11 @@ dependencies = [
 
 [[package]]
 name = "idealyst-cli"
+<<<<<<< /tmp/rel3merge/Cargo.lock.ours
 version = "3.8.0"
+=======
+version = "3.8.1"
+>>>>>>> /tmp/rel3merge/Cargo.lock.theirs
 dependencies = [
  "anyhow",
  "backend-roku-transpile",
@@ -8129,7 +8142,11 @@ dependencies = [
 
 [[package]]
 name = "mcp-server"
+<<<<<<< /tmp/rel3merge/Cargo.lock.ours
 version = "9.0.0"
+=======
+version = "9.0.1"
+>>>>>>> /tmp/rel3merge/Cargo.lock.theirs
 dependencies = [
  "anyhow",
  "base64",
@@ -11356,7 +11373,11 @@ dependencies = [
 
 [[package]]
 name = "runtime-core"
+<<<<<<< /tmp/rel3merge/Cargo.lock.ours
 version = "14.1.0"
+=======
+version = "14.1.1"
+>>>>>>> /tmp/rel3merge/Cargo.lock.theirs
 dependencies = [
  "runtime-macros",
  "runtime-shared",
@@ -11374,14 +11395,22 @@ dependencies = [
 
 [[package]]
 name = "runtime-macros"
+<<<<<<< /tmp/rel3merge/Cargo.lock.ours
 version = "6.1.0"
+=======
+version = "7.0.0"
+>>>>>>> /tmp/rel3merge/Cargo.lock.theirs
 dependencies = [
  "runtime-macros-expand",
 ]
 
 [[package]]
 name = "runtime-macros-expand"
+<<<<<<< /tmp/rel3merge/Cargo.lock.ours
 version = "6.3.0"
+=======
+version = "7.0.0"
+>>>>>>> /tmp/rel3merge/Cargo.lock.theirs
 dependencies = [
  "prettyplease",
  "proc-macro2",
@@ -16381,7 +16410,7 @@ dependencies = [
 
 [[package]]
 name = "wire"
-version = "7.0.0"
+version = "7.0.1"
 dependencies = [
  "dev-client",
  "dev-server",
