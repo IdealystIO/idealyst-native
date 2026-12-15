@@ -34,6 +34,7 @@ mod app_pointer;
 mod backend_impl;
 mod border_marks;
 mod device_frame_pipeline;
+mod device_limits;
 /// Post-dispatch hook for the flush driver. `pub` because the fire
 /// sites live in `host-winit`; the slot is a no-op `Cell` read until
 /// `newcore::start` installs the flush driver.
@@ -131,3 +132,4 @@ pub use painter::{
 };
 pub use renderer::{lay_out, paint_icon, target_format, Renderer};
 pub use scheduler::{install_redraw_hook, request_redraw};
+pub use device_limits::{device_limits, meets_webgpu_defaults};

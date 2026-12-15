@@ -71,8 +71,7 @@ impl GpuRequest {
             &wgpu::DeviceDescriptor {
                 label: Some("idealyst-wgpu-device"),
                 required_features: wgpu::Features::empty(),
-                required_limits: wgpu::Limits::downlevel_defaults()
-                    .using_resolution(adapter.limits()),
+                required_limits: render_wgpu::device_limits(&adapter.limits()),
                 memory_hints: wgpu::MemoryHints::default(),
                 experimental_features: wgpu::ExperimentalFeatures::default(),
                 trace: wgpu::Trace::Off,

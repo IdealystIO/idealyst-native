@@ -6202,6 +6202,21 @@ behaviour an app can observe, and the `ui!` one stops code that compiled
 
 ### Fixed
 
+- **Canvases draw on the GPU host** (`canvas-vello` minor, `render-wgpu` major, `host-winit`,
+  `host-macos-desktop`, `host-linux-desktop`, `host-windows-desktop`, `host-ios-gpu`,
+  `host-ios-mobile` patch; #3344). On render-wgpu (host-winit and the other GPU shells) a
+  canvas drew nothing, so a chart showed its labels and legend around an empty plot. That
+  host draws a `graphics` node into its own frame and never fires the `on_ready` surface
+  that canvas-vello's window path waits for, and canvas-native has no handler for it. The
+  bars were missing from the window itself; the Robot's capture was not the cause.
+  canvas-vello's new `gpu` feature (`canvas-vello = { features = ["gpu"] }`) installs a
+  handler for that host. It renders through the host's per-frame drawer: vello renders into
+  its own texture, which is copied into the node's target, and the canvas reports its size
+  so size-driven painters lay out. `GraphicsFrame` gains `texture` and `scale` for that.
+  Native GPU hosts now request the WebGPU default limits when the adapter has them
+  (`render_wgpu::device_limits`), because vello's shaders need more storage buffers per
+  stage than the downlevel defaults allow.
+
 - **GPU icon paths read smooth curves** (`render-wgpu` patch; #3288). The icon path reader
   handled `M L H V C Q A Z` and stopped at the first `S`/`s` or `T`/`t`, so a filled mark
   using a smooth curve (Qwen's uses `s` four times) drew as a sliver on the GPU host while

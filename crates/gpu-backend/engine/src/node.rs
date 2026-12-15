@@ -622,6 +622,13 @@ pub struct GraphicsFrame<'a> {
     /// a `Rgba8UnormSrgb` 2D texture sized to the node's current
     /// pixel-space frame: write linear color and the GPU encodes it.
     pub view: &'a wgpu::TextureView,
+    /// The texture behind `view`, for a drawer that fills it by copy
+    /// rather than a render pass: a compute renderer (vello) needs a
+    /// storage target, which an sRGB format can't be, so it renders into
+    /// its own `Rgba8Unorm` texture holding sRGB-encoded bytes and copies
+    /// that here (`copy_texture_to_texture` allows formats that differ
+    /// only in sRGB-ness). Usable as `COPY_DST`.
+    pub texture: &'a wgpu::Texture,
     /// Same encoder the host uses for the rest of the frame.
     /// Authors call `encoder.begin_render_pass(...)` to draw.
     pub encoder: &'a mut wgpu::CommandEncoder,
@@ -629,6 +636,9 @@ pub struct GraphicsFrame<'a> {
     /// for the current frame; resizes happen at frame boundaries
     /// so this is always coherent with `view`.
     pub size: (u32, u32),
+    /// Physical pixels per logical pixel: `size` divided by this is the
+    /// node's laid-out size in the units the app's layout uses.
+    pub scale: f32,
     /// Wall-clock duration since the Graphics node was created.
     /// Convenient driver for procedural animations.
     pub elapsed: std::time::Duration,

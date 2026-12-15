@@ -180,7 +180,6 @@ pub struct Renderer {
 /// the offscreen texture, a default 2D view over it, and the
 /// pre-built bind group the image pipeline samples it with.
 struct GraphicsTextureEntry {
-    #[allow(dead_code)]
     texture: wgpu::Texture,
     view: wgpu::TextureView,
     bind_group: wgpu::BindGroup,
@@ -394,8 +393,10 @@ impl Renderer {
                 // bytes land unchanged on the target, which holds
                 // sRGB numbers (the same contract as image textures).
                 format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                // COPY_DST: a drawer may fill it by copy (`GraphicsFrame::texture`).
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                    | wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[wgpu::TextureFormat::Rgba8Unorm],
             });
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
@@ -1005,8 +1006,10 @@ impl Renderer {
                     device,
                     queue,
                     view: &entry.view,
+                    texture: &entry.texture,
                     encoder: &mut encoder0,
                     size: p.size,
+                    scale: scale_x,
                     elapsed: crate::time::Instant::now().saturating_duration_since(p.created_at),
                 };
                 if let NodeKind::Graphics { drawer, .. } = &p.node.borrow().kind {

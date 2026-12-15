@@ -852,11 +852,12 @@ fn request_device(view: &GpuView) -> Result<Awaiting, String> {
                 }))
                 .map_err(|e| format!("no Metal adapter: {e}"))?;
                 // The Simulator's Metal reports lower limits than
-                // hardware; ask for exactly what the adapter advertises.
+                // hardware; `device_limits` asks for the WebGPU defaults
+                // only when the adapter meets them.
                 let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
                     label: Some("host-ios-gpu"),
                     required_features: wgpu::Features::empty(),
-                    required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
+                    required_limits: render_wgpu::device_limits(&adapter.limits()),
                     memory_hints: wgpu::MemoryHints::default(),
                     experimental_features: wgpu::ExperimentalFeatures::default(),
                     trace: wgpu::Trace::Off,

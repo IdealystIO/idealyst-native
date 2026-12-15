@@ -243,22 +243,18 @@ async fn init_wgpu(
         })
         .await
         .map_err(|_| MountError::NoAdapter)?;
-    // Constrain limits to what the actual Metal adapter exposes.
-    // The iOS Simulator's Metal implementation reports lower
-    // caps than real hardware (no `non_uniform_indexing`, lower
-    // `max_storage_buffers_per_shader_stage`, etc.); requesting
-    // `wgpu::Limits::default()` fails with `RequestDeviceError` at
-    // device creation. `adapter.limits()` is the safe pick — it's
-    // exactly what the adapter advertises, so the
-    // `using_resolution(...)` clamp ensures we never ask for more
-    // than what's available on either simulator or device.
+    // The iOS Simulator's Metal reports lower caps than real hardware
+    // (lower `max_storage_buffers_per_shader_stage`, etc.), so asking it
+    // for `wgpu::Limits::default()` fails at device creation.
+    // `device_limits` asks for those defaults only when the adapter
+    // meets them, the downlevel defaults otherwise, with the adapter's
+    // own texture sizes either way.
     let adapter_limits = adapter.limits();
     let (device, queue) = adapter
         .request_device(&wgpu::DeviceDescriptor {
             label: Some("host-ios-mobile-device"),
             required_features: wgpu::Features::empty(),
-            required_limits: wgpu::Limits::downlevel_defaults()
-                .using_resolution(adapter_limits),
+            required_limits: render_wgpu::device_limits(&adapter_limits),
             memory_hints: wgpu::MemoryHints::default(),
             experimental_features: wgpu::ExperimentalFeatures::default(),
             trace: wgpu::Trace::Off,

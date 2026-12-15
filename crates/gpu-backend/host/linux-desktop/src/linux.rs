@@ -485,15 +485,14 @@ async fn adopt(gl: &GlTarget) -> Result<(wgpu::Device, wgpu::Queue), MountError>
     // SAFETY: as above — the adapter is built from the current context.
     let adapter = unsafe { instance.create_adapter_from_hal(exposed) };
     let adapter_limits = adapter.limits();
-    // GL reports lower caps than Metal/Vulkan, so clamping the
-    // downlevel baseline to what this adapter actually advertises is
-    // load-bearing here rather than the no-op it is on desktop Metal.
+    // GL reports lower caps than Metal/Vulkan, so `device_limits`
+    // falling back to the downlevel defaults (with this adapter's
+    // texture sizes) is load-bearing here.
     adapter
         .request_device(&wgpu::DeviceDescriptor {
             label: Some("host-linux-desktop-device"),
             required_features: wgpu::Features::empty(),
-            required_limits: wgpu::Limits::downlevel_defaults()
-                .using_resolution(adapter_limits),
+            required_limits: render_wgpu::device_limits(&adapter_limits),
             memory_hints: wgpu::MemoryHints::default(),
             experimental_features: wgpu::ExperimentalFeatures::default(),
             trace: wgpu::Trace::Off,

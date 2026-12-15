@@ -2806,7 +2806,11 @@ impl runtime_shared::primitives::graphics::GraphicsOps for WgpuGraphicsOps {}
 /// The closure is invoked from the renderer's pre-pass each
 /// frame with a [`GraphicsFrame`] holding the shared
 /// `wgpu::Device` / `Queue`, the node's offscreen texture
-/// view, and the elapsed time since the node was created. The
+/// and its view, the pixel scale, and the elapsed time since
+/// the node was created. The device meets the WebGPU default
+/// limits when the adapter does ([`crate::device_limits`]); a
+/// drawer that needs them checks [`crate::meets_webgpu_defaults`].
+/// The
 /// closure encodes draw calls against `frame.encoder` and
 /// returns — the host owns the queue submit and composites the
 /// resulting texture into the main UI walk.

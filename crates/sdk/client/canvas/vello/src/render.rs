@@ -65,6 +65,11 @@ pub use gpu_surface::RenderedImage;
 /// - `Recorded` (the runtime-server dev recorder): it steps aside without
 ///   probing. The device, not the sidecar, has the GPU; canvas-native's
 ///   handler (registered first) carries the canvas to it.
+/// - The GPU backend (render-wgpu, under host-winit) draws the canvas
+///   through its per-frame drawer, with the `gpu` feature on. That backend
+///   has no window surface to give the ordinary path, so without the
+///   feature a canvas there stays blank (canvas-native has no handler for
+///   it either).
 pub fn register<H>(registry: &mut Registry<H>)
 where
     H: GraphicsOps + StyleServices + 'static,
@@ -91,6 +96,16 @@ fn register_for<H>(
     if output == HostOutput::Recorded {
         return;
     }
+    // The GPU backend gives no window surface to the path below; it takes
+    // a per-frame drawer instead (`gpu_host`).
+    #[cfg(feature = "gpu")]
+    {
+        let any: &mut dyn std::any::Any = registry;
+        if let Some(reg) = any.downcast_mut::<Registry<render_wgpu::WgpuBackend>>() {
+            reg.register::<CanvasPrim, _>(crate::gpu_host::mount_canvas);
+            return;
+        }
+    }
     if gpu_runs_vello() {
         registry.register::<CanvasPrim, _>(mount_canvas::<H>);
     }
@@ -116,7 +131,7 @@ where
 /// Shared mount tail: author style onto the graphics node, then the
 /// scope-tied `release_external` teardown (every external mount releases
 /// at unmount, handler-backed or not).
-fn finish_mount<H>(backend: &Rc<RefCell<H>>, node: &H::Node, prim: &CanvasPrim)
+pub(crate) fn finish_mount<H>(backend: &Rc<RefCell<H>>, node: &H::Node, prim: &CanvasPrim)
 where
     H: GraphicsOps + StyleServices,
 {
